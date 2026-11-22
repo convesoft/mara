@@ -49,7 +49,7 @@ filterset = "none()"
 # that would silence them.
 [[workspace.metadata.ripple.rule]]
 paths = ["docs/**"]
-filterset = "test(/^$/)"
+filterset = "package(=docs-checks)"
 
 # A `mara` that a test kills writes no coverage.
 [[workspace.metadata.ripple.rule]]
