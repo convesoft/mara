@@ -3,6 +3,7 @@
 //! as `XDG_RUNTIME_DIR`. Dropping [`Daemons`] kills those that still run, and only those, also
 //! when the test panics. Linux only: it reads `/proc`.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,19 @@ pub struct Daemons {
     base: PathBuf,
     /// A directory whose executables are copies of the binary under test, if any.
     copies: Option<PathBuf>,
+    /// Set by [`Daemons::kill_once`], so that dropping them does not wait again.
+    finished: bool,
+}
+
+thread_local! {
+    /// The waits of [`Daemons::kill`] on this thread, which a test of a helper counts.
+    static WAITS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// How often [`Daemons::kill`] has waited on this thread.
+#[allow(dead_code, reason = "only the code tests count the waits")]
+pub fn waits() -> u32 {
+    WAITS.get()
 }
 
 impl Daemons {
@@ -22,6 +36,7 @@ impl Daemons {
         Daemons {
             base: base.to_owned(),
             copies: copies.map(Path::to_owned),
+            finished: false,
         }
     }
 
@@ -63,6 +78,7 @@ impl Daemons {
     /// so that an instrumented daemon exits and writes its coverage profile, and SIGKILL when it
     /// still runs one second later, as a stopped daemon does.
     pub fn kill(&self) {
+        WAITS.set(WAITS.get() + 1);
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut quiet_since: Option<Instant> = None;
         let mut asked: HashMap<u32, Instant> = HashMap::new();
@@ -95,8 +111,24 @@ impl Daemons {
     }
 }
 
-impl Drop for Daemons {
-    fn drop(&mut self) {
+impl Daemons {
+    /// Kills them as [`Daemons::kill`] does, for a caller that is finished with them: dropping
+    /// them then does not wait a second time.
+    #[allow(
+        dead_code,
+        reason = "only the code tests are finished with their daemons early"
+    )]
+    pub fn kill_once(mut self) {
         self.kill();
+        self.finished = true;
+    }
+}
+
+impl Drop for Daemons {
+    /// Kills them unless [`Daemons::kill_once`] has.
+    fn drop(&mut self) {
+        if !self.finished {
+            self.kill();
+        }
     }
 }
