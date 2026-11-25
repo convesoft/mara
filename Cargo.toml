@@ -64,3 +64,19 @@ filterset = "package(=docs-checks)"
 [[workspace.metadata.ripple.rule]]
 paths = ["crates/mara-engine/src/**", "crates/mara/src/**"]
 filterset = "(binary_id(=mara::programs) & test(/^interrupt::/)) | (binary_id(=mara::daemon) & test(/killed|ends_before_it_answers|stale_socket/))"
+
+# Coverage does not reach the code that Node and the browser run.
+[[workspace.metadata.ripple.rule]]
+paths = [
+    "crates/mara-engine/src/**",
+    "crates/mara/src/**",
+    "crates/mara-node/**",
+    "crates/mara-wasm/**",
+    "crates/mara/tests/hosts/**",
+    "packages/**",
+    "package.json",
+    "pnpm-lock.yaml",
+    "tsconfig.base.json",
+    "souffle/**",
+]
+filterset = "binary_id(=mara::hosts)"
