@@ -111,7 +111,7 @@ The dispatcher:
 | Status | Accepted |
 | Contributes to | [GOAL-FAST-AT-SCALE](product.mara.md#01M7BF6H5JHS6GZ8CMB98MBTMM) |
 
-- The workflow `.github/workflows/ci.yml` runs on each push to `chore/clear-worktree-for-rewrite` and to `main`, and on each pull request. A newer run of the same pull request cancels the older one; a push run is never cancelled.
+- The workflow `.github/workflows/ci.yml` runs on each push to `main`, and on each pull request. A newer run of the same pull request cancels the older one; a push run is never cancelled.
 - Its permissions are `contents: read`, for every job. It uses no secret and writes nothing: no publication, tag, release, comment or cache entry other than its own CI cache.
 - One job per image, `Checks (ubuntu-22.04)` and `Checks (ubuntu-22.04-arm)`, neither stopped by the other's failure. The images are the release's build images ([ADR-LINUX-BUILD-IMAGE](decisions.mara.md#01M82C8WTKAM5575JF0MN21ZA4)), so a commit whose CI passed passed the checks where its binaries are built ([ADR-CI-CHECKS](decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES)). Each job, in order:
 
