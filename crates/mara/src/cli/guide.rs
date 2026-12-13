@@ -45,8 +45,9 @@ cli: Run `{{project init}}` in the project root or `{{project init}} --project <
 mcp: Call `{{project init}}`.
 mcp-unbound: `{{--project}}` names the project root. It defaults to the directory the server started in.
 The default `lean` template defines goals, requirements, decisions and risks. Set `{{--template}}` to `engineering` for readiness gates or `empty` for a schema without types or relations.
+To link checks in a lean project, configure `[code.languages.<name>]` in `.mara/config.toml`. Mara ignores markers outside the configured files.
 cli: Then run this command again for the workflow.
-mcp: Start the server in the project to get the workflow.
+mcp: Restart the server in the project to refresh these instructions.
 ";
 
 /// In a 0.3.0 project, which only the conversion reads (DES-PROJECT-CONFIGURATION).
