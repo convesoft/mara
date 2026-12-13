@@ -11,7 +11,7 @@
 | ID | VER-NODE-LIBRARY |
 | Status | Accepted |
 | Methods | Test |
-| Verifies | [REQ-NODE-LIBRARY](index.mara.md#01M7BF6H09NQCQTEZA4WEZAXEZ) |
+| Verifies | [REQ-NODE-LIBRARY](../hosts.mara.md#01M7BF6H09NQCQTEZA4WEZAXEZ) |
 
 In the setup of [VER-HOST-COMPARISON](../verification.mara.md#01M7D3NAQHP8HX0X0GCZMXD1Q9), which holds the Node parity cases, Node runs ES modules of the test that import the package by its name; its daemon cases are in [VER-DAEMON-START](../daemon/verification.mara.md#01M7JKW7JWB2RANYKNE6BHYM26). `tsc` is TypeScript's compiler.
 
@@ -35,9 +35,9 @@ In the setup of [VER-HOST-COMPARISON](../verification.mara.md#01M7D3NAQHP8HX0X0G
 | ID | VER-BROWSER-WORKSPACE |
 | Status | Accepted |
 | Methods | Test |
-| Verifies | [REQ-BROWSER-LOCAL-WORKSPACE](index.mara.md#01M7BF6H0G63VTGGYK0HSE5XDE) |
+| Verifies | [REQ-BROWSER-LOCAL-WORKSPACE](../hosts.mara.md#01M7BF6H0G63VTGGYK0HSE5XDE) |
 
-In the browser setup of [VER-HOST-COMPARISON](../verification.mara.md#01M7D3NAQHP8HX0X0GCZMXD1Q9), which holds the parity cases, a page of the test creates a workspace from the files of a disposable project of `empty` with a schema, items in two documents and no program, `.git` left out ([DES-BROWSER-WORKSPACE](index.mara.md#01M7JQJKGBJ7KQFM9PJV8RK8H7)). Before the package loads, the page wraps `WebAssembly.compile`, `compileStreaming`, `instantiate`, `instantiateStreaming`, `Module` and `Instance` to count their calls. A copy of the project receives the same writes in CLI direct mode; its files are the expected bytes, MIDs paired as the parity cases pair them. The test computes the BLAKE3 hash of each supplied file.
+In the browser setup of [VER-HOST-COMPARISON](../verification.mara.md#01M7D3NAQHP8HX0X0GCZMXD1Q9), which holds the parity cases, a page of the test creates a workspace from the files of a disposable project of `empty` with a schema, items in two documents and no program, `.git` left out ([DES-BROWSER-WORKSPACE](../hosts.mara.md#01M7JQJKGBJ7KQFM9PJV8RK8H7)). Before the package loads, the page wraps `WebAssembly.compile`, `compileStreaming`, `instantiate`, `instantiateStreaming`, `Module` and `Instance` to count their calls. A copy of the project receives the same writes in CLI direct mode; its files are the expected bytes, MIDs paired as the parity cases pair them. The test computes the BLAKE3 hash of each supplied file.
 
 | Case | Expectation |
 | --- | --- |
@@ -62,15 +62,15 @@ In the browser setup of [VER-HOST-COMPARISON](../verification.mara.md#01M7D3NAQH
 | ID | VER-CLI-MCP-PARITY |
 | Status | Accepted |
 | Methods | Test |
-| Verifies | [REQ-CLI-MCP-PARITY](index.mara.md#01M7BF6H00N50GBQGCYF4RSR1Z) |
+| Verifies | [REQ-CLI-MCP-PARITY](../hosts.mara.md#01M7BF6H00N50GBQGCYF4RSR1Z) |
 
 Rust integration tests send each request through the real CLI with `--format json` and through the real stdio MCP server, `mara mcp`, on one disposable project restored to the same files at the same path between the two. Each MID that a request generates, as `item create` and `project fix` do, differs between the two runs. The test pairs those MIDs by the path and line of their anchors, which are the same in both runs, and replaces the MCP run's with the CLI run's in its result and files. A `revision` of an item that holds a generated MID must be the hash of that item's region in its own run, and is left out of the comparison.
 
 | Case | Expectation |
 | --- | --- |
-| The server's tool list | One tool per document operation of [DES-OPERATIONS](index.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS), named as it says, and no other; each tool's parameters are the arguments and options of its CLI operation |
+| The server's tool list | One tool per document operation of [DES-OPERATIONS](../hosts.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS), named as it says, and no other; each tool's parameters are the arguments and options of its CLI operation |
 | Each document operation with the same inputs, failing requests included | After the replacement, the tool returns the JSON object the CLI prints, and the project's files are the same after both runs |
 | An undeclared option or argument, on each surface | Rejected with `invalid-argument`, exit status 2 on the CLI, before anything runs: the CLI's debug stats count no work and no file changes |
-| An option that does not repeat given twice on the CLI, and as an array of two to MCP, each in direct mode and with a daemon running, and a request that repeats it sent to the daemon itself | Rejected with `invalid-argument` by the CLI and by the MCP server, the text the same in direct mode as with the daemon; the daemon refuses the request sent to it with `malformed-request`, without running it ([DES-OPERATIONS](index.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS)) |
+| An option that does not repeat given twice on the CLI, and as an array of two to MCP, each in direct mode and with a daemon running, and a request that repeats it sent to the daemon itself | Rejected with `invalid-argument` by the CLI and by the MCP server, the text the same in direct mode as with the daemon; the daemon refuses the request sent to it with `malformed-request`, without running it ([DES-OPERATIONS](../hosts.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS)) |
 | A server started with `--project`, and one given the project on each call | Every call runs against that project |
 | The `query` operations, from 0.4.0-alpha.3 (mara-bx82k0) | As every other document operation |

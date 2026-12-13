@@ -1,5 +1,5 @@
 //! The CLI and the MCP server as clients of the daemon (REQ-FIRST-CALL-IN-PROCESS and
-//! DES-DAEMON-LIFECYCLE in `docs/daemon/index.mara.md`).
+//! DES-DAEMON-LIFECYCLE in `docs/daemon.mara.md`).
 //!
 //! A document operation goes to the daemon of this build when one runs ([`request`]). When none
 //! runs, the client starts one in the background with `mara daemon start` and runs the operation

@@ -1,5 +1,5 @@
 //! Grammars of the grammar level (DES-GRAMMAR-ASSETS and DES-CODE-MARKERS in
-//! `docs/code/index.mara.md`): a pinned grammar's files in the per-user cache, checked against
+//! `docs/code.mara.md`): a pinned grammar's files in the per-user cache, checked against
 //! the pin, loaded into tree-sitter's WebAssembly store and run on a thread of its own, which a
 //! request leaves behind when it does not answer in time.
 //!

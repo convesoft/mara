@@ -1,4 +1,4 @@
-//! A document operation called as an MCP tool is (DES-MCP-SERVER in `docs/hosts/index.mara.md`):
+//! A document operation called as an MCP tool is (DES-MCP-SERVER in `docs/hosts.mara.md`):
 //! by its tool name, `<group>_<verb>`, with its arguments as one JSON object. `mara mcp` and the
 //! browser workspace (`workspace.rs`, in the WebAssembly build) call operations so, and check the
 //! arguments as the CLI checks its own.

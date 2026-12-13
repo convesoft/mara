@@ -8,7 +8,7 @@ Run these at the root of a 0.3.0 project, the directory whose `.mara/` holds `pr
 2. `mara project convert`. If it refuses with `invalid-argument` for items without a status or a schema without status values, rerun it as `mara project convert --status <status>` with the status those items get.
 3. Review `git diff`, open the new `.mara/config.toml` and `.mara/schema.toml`, and read the entries of `.mara/conversion-report.json`: each names a 0.3.0 file and line and what was left out or changed there. [Conversion mapping](#01M7CMW71TXDY6VCTJS7XNSQRM) lists every case.
 4. Carry over by hand what the report names and no tool converts:
-   - Code links, such as `[[implemented_by:code:<path>]]`, stay as text. Declare each code language under `[code]` in `.mara/config.toml` and add a marker in the code ([DES-CODE-MARKERS](code/index.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)); a marker in an undeclared language links nothing. Delete the old text only once `mara relation list <ID>` shows the link.
+   - Code links, such as `[[implemented_by:code:<path>]]`, stay as text. Declare each code language under `[code]` in `.mara/config.toml` and add a marker in the code ([DES-CODE-MARKERS](code.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)); a marker in an undeclared language links nothing. Delete the old text only once `mara relation list <ID>` shows the link.
    - YAML rules become Soufflé programs that you write over the fact bridge ([DES-FACT-BRIDGE](rules/index.mara.md#01M7BF6HEHHJ7XZM8HDFXK115J)) and register, with a consumer entry each, in `.mara/config.toml` ([DES-RULE-CONSUMERS](rules/index.mara.md#01M7BF6HE529B61Q2ZNXFQ1JXE)); the conversion configures none. `mara query list` shows the entries; `mara project validate` runs the invariants, and `mara query execute`, `view` and `gate` the others.
    - Items reported with an empty body need their text.
 5. `mara project validate` must report 0 errors.
@@ -136,12 +136,12 @@ A one-shot converter rewrites a 0.3.0 project (its `:::mara` documents, schema a
 | 0.3.0 capability | In v0.4.0 |
 | --- | --- |
 | `trace matrix` | A coverage matrix is a view over a program's output ([DES-RULE-CONSUMERS](rules/index.mara.md#01M7BF6HE529B61Q2ZNXFQ1JXE)) |
-| `related` and `relation get` | `relation list` ([REQ-DIRECT-NEIGHBOURS](retrieval/index.mara.md#01M7BF6HBCR1H0P6S8KWBV3DAS)) |
+| `related` and `relation get` | `relation list` ([REQ-DIRECT-NEIGHBOURS](retrieval.mara.md#01M7BF6HBCR1H0P6S8KWBV3DAS)) |
 | `minimal` template; the 0.3.0 `engineering` vocabulary | `empty`, and `engineering` with a new vocabulary ([DES-ENGINEERING-VOCABULARY](template/vocabulary.mara.md#01M7BF6HH8CA2B9TQJ9DT32WDG)) |
 | Symmetric relations; relation targets that are not items | None |
 | `[[ID]]` mentions, inline typed relations, authoring a relation from its target | Links and rows on the source item ([DES-RELATION-LINKS](identity.mara.md#01M7BF6H29JGHG65SV91K6D11V)) |
 | YAML rule files | Soufflé programs ([DES-RULE-CONSUMERS](rules/index.mara.md#01M7BF6HE529B61Q2ZNXFQ1JXE)) |
-| SCIP indexers | Comment markers ([DES-CODE-MARKERS](code/index.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)) |
+| SCIP indexers | Comment markers ([DES-CODE-MARKERS](code.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)) |
 | Brace alternatives and character classes in include patterns | `**`, `*` and `?` ([DES-PROJECT-CONFIGURATION](project.mara.md#01M7BF6H9RDYSET9QTAKJWTX27)) |
 | Mutation journal and `project transaction rollback` | Ordered writes ([DES-WRITE-PROCEDURE](authoring/writes.mara.md#01M7BF6HJA1E3SE8WJH77FGP17)) |
 | `project mid backfill` | Fix ([REQ-ONE-FIX-OPERATION](authoring/index.mara.md#01M7BF6GNPRRHNP2TRX7MKZRRH)) |

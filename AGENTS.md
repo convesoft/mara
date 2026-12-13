@@ -27,7 +27,7 @@ For every document in this repository, this file included:
 - `Accepted` means decided, not built. `Draft` marks a proposal or a provisional number.
 - Add only relations that carry meaning. Never add an item or a link just to complete a chain.
 - Update the affected items in the same change as the code.
-- Code that implements an Accepted requirement carries `@mara implements <ID>` ([DES-CODE-MARKERS](docs/code/index.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)) on each function or type that carries out a distinct obligation of it, for the hosts that exist; a requirement that no single place or only `.mara/rules/*.dl` implements carries none. Markers change with the code. Every `.rs` file under `crates/` is scanned at the grammar level, so only comments hold markers.
+- Code that implements an Accepted requirement carries `@mara implements <ID>` ([DES-CODE-MARKERS](docs/code.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)) on each function or type that carries out a distinct obligation of it, for the hosts that exist; a requirement that no single place or only `.mara/rules/*.dl` implements carries none. Markers change with the code. Every `.rs` file under `crates/` is scanned at the grammar level, so only comments hold markers.
 - Read and change `docs/` with the binary built in your worktree, in direct mode, as `cargo run --quiet --bin mara -- --no-daemon <operation>`. When your context lacks its guide, headed `# Mara workflow`, run `cargo run --quiet --bin mara -- prime` first.
 - A requirement is Accepted together with its Verification item. The rewrite is the exception: until 0.4.0 ships, a slice's Verification items are written before its work starts, by the issue that blocks the slice's epic.
 - Ask before deciding anything that changes user-visible behaviour, a persisted format, data safety or scope. Small reversible choices need no question. Until 0.4.0 is published, [Deciding during the rewrite](#deciding-during-the-rewrite) replaces this rule.
@@ -68,7 +68,7 @@ The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` le
 
 - Once in a fresh worktree: `pnpm install --frozen-lockfile`. The checks build Soufflé and its WebAssembly module when they are missing.
 - Once on each machine: the Emscripten SDK of the version that `scripts/build-souffle-wasm.sh` pins, installed with emsdk outside the checkout (on this machine under `$TMPDIR`), with its `upstream/emscripten` on `PATH` while the module is built ([DES-SOUFFLE-BUILD](docs/distribution.mara.md#01M7BF6GX9WNFK70C6H1RBQJ5R)).
-- Once on each machine: `cargo run --quiet --bin mara -- --no-daemon code add rust`, because `mara:validate` needs this repository's pinned grammar in the per-user cache ([DES-GRAMMAR-ASSETS](docs/code/index.mara.md#01M7BF6GQC7MW6ZSA9NMEQRQHM)).
+- Once on each machine: `cargo run --quiet --bin mara -- --no-daemon code add rust`, because `mara:validate` needs this repository's pinned grammar in the per-user cache ([DES-GRAMMAR-ASSETS](docs/code.mara.md#01M7BF6GQC7MW6ZSA9NMEQRQHM)).
 - `rustup` installs the toolchain, components and target that `rust-toolchain.toml` pins.
 - Once on each machine: `pnpm exec playwright install chromium`, the browser that the host tests drive ([VER-HOST-COMPARISON](docs/verification.mara.md#01M7D3NAQHP8HX0X0GCZMXD1Q9)), at the revision that the pinned Playwright names, into Playwright's per-user cache. They need Node 26.1.0 or later.
 - Install cargo-nextest, at the version that [DES-CI-WORKFLOW](docs/distribution.mara.md#01M82C8WTKYXH8S92ZJQ4FX73R) pins, before running the local checks.

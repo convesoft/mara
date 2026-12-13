@@ -1,4 +1,4 @@
-//! Watching the sessions' inputs (DES-DAEMON-SESSIONS in `docs/daemon/index.mara.md`): one
+//! Watching the sessions' inputs (DES-DAEMON-SESSIONS in `docs/daemon.mara.md`): one
 //! inotify instance per daemon watches the directories that may hold an input of an open
 //! session ([`Session::directories`]). A burst of changes in a session's directories is
 //! debounced ([`DEBOUNCE`], at most [`LONGEST_DELAY`] after its first change), then the session

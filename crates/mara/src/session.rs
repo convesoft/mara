@@ -1,4 +1,4 @@
-//! A daemon's sessions (DES-DAEMON-SESSIONS and DES-IDLE-SESSIONS in `docs/daemon/index.mara.md`):
+//! A daemon's sessions (DES-DAEMON-SESSIONS and DES-IDLE-SESSIONS in `docs/daemon.mara.md`):
 //! one per canonical project root, holding that project's inputs between requests.
 //!
 //! A request runs against a view of its session's inputs ([`Inputs::shared`]): every request

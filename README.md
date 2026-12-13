@@ -13,7 +13,7 @@ npx -y @convesoft/mara@next --version
 npm install --save-dev --save-exact @convesoft/mara@next    # in a project; then npx mara …
 ```
 
-From `0.4.0-rc.2`, the package carries the documentation of its own version: `node_modules/@convesoft/mara/docs/`, starting at `docs/index.mara.md`. It is also the [Node library](docs/hosts/index.mara.md#01M89K1J6C11NRR3S3X1KXQ5AF), `import { createClient } from "@convesoft/mara"`, and the [browser workspace](docs/hosts/index.mara.md#01M7JQJKGBJ7KQFM9PJV8RK8H7), `import { createWorkspace } from "@convesoft/mara/browser"`.
+From `0.4.0-rc.2`, the package carries the documentation of its own version: `node_modules/@convesoft/mara/docs/`, starting at `docs/index.mara.md`. It is also the [Node library](docs/hosts.mara.md#01M89K1J6C11NRR3S3X1KXQ5AF), `import { createClient } from "@convesoft/mara"`, and the [browser workspace](docs/hosts.mara.md#01M7JQJKGBJ7KQFM9PJV8RK8H7), `import { createWorkspace } from "@convesoft/mara/browser"`.
 
 ## First steps
 
@@ -25,7 +25,7 @@ From `0.4.0-rc.2`, the package carries the documentation of its own version: `no
 | Convert a 0.3.0 project             | [Migration steps](docs/migration.mara.md#steps)                                                     |
 | See the types and relations         | `mara schema list`                                                                                  |
 | Add an item                         | `mara item create goal docs/first.mara.md --title 'Review example' --body 'Record the review result.' --field status=draft`, or by hand ([item format](docs/format.mara.md)) |
-| Link checks to lean requirements    | Configure [code indexing](docs/code/index.mara.md) to link checks. See [lean enforcement](docs/project.mara.md#01M9R71EW5N84CVDX5ZA6DZG5S) for required checks and waivers. |
+| Link checks to lean requirements    | Configure [code indexing](docs/code.mara.md) to link checks. See [lean enforcement](docs/project.mara.md#01M9R71EW5N84CVDX5ZA6DZG5S) for required checks and waivers. |
 | Check the project                   | `mara project validate`                                                                             |
 | Find and read items                 | `mara search <query>`, `mara get <ID>`                                                              |
 | Give an agent the workflow          | `mara prime`, or the MCP server `mara mcp --project <root>` ([agent guidance](docs/agents.mara.md)) |

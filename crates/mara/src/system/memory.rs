@@ -1,4 +1,4 @@
-//! The filesystem of a browser workspace (DES-BROWSER-WORKSPACE in `docs/hosts/index.mara.md`):
+//! The filesystem of a browser workspace (DES-BROWSER-WORKSPACE in `docs/hosts.mara.md`):
 //! the workspace's files in memory, behind the part of `std::fs` that the host's code uses, so
 //! that the operations, the inventory and the write procedure run unchanged on supplied contents.
 //!

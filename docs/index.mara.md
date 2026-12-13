@@ -18,9 +18,9 @@
 | Subject | Holds |
 | --- | --- |
 | [Authoring](authoring/index.mara.md) | Create, update, move, rename, delete, relations, fix; write safety |
-| [Retrieval](retrieval/index.mara.md) | Search, get, relation list, item list, narrative units, paging, read results |
+| [Retrieval](retrieval.mara.md) | Search, get, relation list, item list, narrative units, paging, read results |
 | [Rules](rules/index.mara.md) | Soufflé programs, consumers, gates, request inputs, fact bridge, evaluation |
 | [Engineering template](template/index.mara.md) | Knowledge rules, readiness, vocabulary |
-| [Hosts](hosts/index.mara.md) | Execution modes, operations, CLI and MCP, Node, browser |
-| [Daemon](daemon/index.mara.md) | Lifecycle, sessions, watching, browser listener |
-| [Code links](code/index.mara.md) | Comment markers, grammars, operations that read code |
+| [Hosts](hosts.mara.md) | Execution modes, operations, CLI and MCP, Node, browser |
+| [Daemon](daemon.mara.md) | Lifecycle, sessions, watching, browser listener |
+| [Code links](code.mara.md) | Comment markers, grammars, operations that read code |

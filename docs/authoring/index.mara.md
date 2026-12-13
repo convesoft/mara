@@ -61,7 +61,7 @@ Moving an item to another document or position keeps its MID and content. It rew
 | Status | Accepted |
 | Satisfies | [NEED-SAFE-AUTHORING](../product.mara.md#01M7BF6H67YSV2DQ3QYBVQCN9V) |
 
-Renaming an ID keeps the MID and rewrites the text of every inbound relation link, every mention whose text is exactly the old ID, and every code marker that names the old ID ([DES-CODE-MARKERS](../code/index.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)). It leaves no alias: the old ID no longer resolves.
+Renaming an ID keeps the MID and rewrites the text of every inbound relation link, every mention whose text is exactly the old ID, and every code marker that names the old ID ([DES-CODE-MARKERS](../code.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)). It leaves no alias: the old ID no longer resolves.
 
 ---
 
@@ -180,7 +180,7 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 | Satisfies | [REQ-UPDATE-ITEM](#01M7BF6GM3N7AHGMTQ9JMT69ZP) |
 | Satisfies | [REQ-DELETE-ITEM](#01M7BF6GMX0QVD78B1ZTMY7PKF) |
 | Satisfies | [REQ-EDIT-RELATIONS](#01M7BF6GN8DJ66NPBMQK83H9PW) |
-| Satisfies | [REQ-CLI-MCP-PARITY](../hosts/index.mara.md#01M7BF6H00N50GBQGCYF4RSR1Z) |
+| Satisfies | [REQ-CLI-MCP-PARITY](../hosts.mara.md#01M7BF6H00N50GBQGCYF4RSR1Z) |
 
 | Operation | Takes |
 | --- | --- |
@@ -189,7 +189,7 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 | `item delete` | An item |
 | `relation add`, `relation remove` | A source item, a relation name, a target item |
 
-- An item is named by its ID, its MID or `<path>:<line>`, as [DES-READ-RESULTS](../retrieval/index.mara.md#01M7DMT8GAJCAFTW0Y2939JFF1) names a node. Type, relation, key and enum or `Status` value names match as labels do ([DES-METADATA-TABLE](../format.mara.md#01M7BF6GZNS6VM3T94VS9A5HTD)); values are written as labels.
+- An item is named by its ID, its MID or `<path>:<line>`, as [DES-READ-RESULTS](../retrieval.mara.md#01M7DMT8GAJCAFTW0Y2939JFF1) names a node. Type, relation, key and enum or `Status` value names match as labels do ([DES-METADATA-TABLE](../format.mara.md#01M7BF6GZNS6VM3T94VS9A5HTD)); values are written as labels.
 - `Status` is a `--field` key. `--field type=…` and `--field id=…` are rejected arguments: the type is fixed at creation, and `item rename` changes the ID. `item create` needs `--title` and `--body`.
 - Each operation runs the write procedure ([DES-WRITE-PROCEDURE](writes.mara.md#01M7BF6HJA1E3SE8WJH77FGP17)) and writes one document. The engine computes the edit and reads it back; the host checks a new document's path, generates the MID and writes.
 - A result is a JSON object of `format_version` (1), `item`, the node of the item created, updated or deleted, or of the relation's source, as written (as it was, for a delete), and `files`, the paths written. A relation result adds `relation` (the forward name), `target` (a node) and `line`, that of the row written or removed. The human form is one line.
@@ -225,7 +225,7 @@ Relations:
 - `relation remove` deletes every row of that relation on the source whose link targets the target's MID, whatever its path or text. Both are refused with `invalid-item` when the source's type is no source of the relation, whose rows of that name are fields or undeclared keys.
 - An inverse name is refused with the forward request, `mara relation <verb> <target> <forward name> <source>`.
 
-Failure codes, besides those of [DES-OPERATIONS](../hosts/index.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS):
+Failure codes, besides those of [DES-OPERATIONS](../hosts.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS):
 
 | Code | Failure |
 | --- | --- |

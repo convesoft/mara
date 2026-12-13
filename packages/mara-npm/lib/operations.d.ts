@@ -1,4 +1,4 @@
-// The document operations of every Mara client (DES-NODE-LIBRARY in `docs/hosts/index.mara.md`):
+// The document operations of every Mara client (DES-NODE-LIBRARY in `docs/hosts.mara.md`):
 // each operation's MCP tool name, its arguments as the tool takes them (DES-MCP-SERVER) and its
 // result as `--format json` prints it (DES-OPERATIONS, DES-READ-RESULTS, DES-AUTHORING-REQUESTS,
 // DES-QUERY-RESULTS, DES-DIAGNOSTICS, DES-FIX-REPAIRS). No type holds `any`. The Node library

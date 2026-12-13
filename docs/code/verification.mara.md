@@ -11,9 +11,9 @@
 | ID | VER-CODE-MARKERS |
 | Status | Accepted |
 | Methods | Test |
-| Verifies | [REQ-CODE-MARKER-LINKS](index.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) |
+| Verifies | [REQ-CODE-MARKER-LINKS](../code.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) |
 
-Rust integration tests run the real CLI on a disposable project initialized from `engineering`. Its configuration declares three languages at the basic level ([DES-CODE-MARKERS](index.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)): Rust in `src/**/*.rs` with the comment prefixes `//`, `///` and `*`, Python in `scripts/**/*.py` with `#`, and TypeScript in `web/**/*.ts` with `//` and `*`. Markers use the `implements` relation of the engineering vocabulary, whose inverse is `implemented_by`.
+Rust integration tests run the real CLI on a disposable project initialized from `engineering`. Its configuration declares three languages at the basic level ([DES-CODE-MARKERS](../code.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)): Rust in `src/**/*.rs` with the comment prefixes `//`, `///` and `*`, Python in `scripts/**/*.py` with `#`, and TypeScript in `web/**/*.ts` with `//` and `*`. Markers use the `implements` relation of the engineering vocabulary, whose inverse is `implemented_by`.
 
 | Case | Expectation |
 | --- | --- |
@@ -21,11 +21,11 @@ Rust integration tests run the real CLI on a disposable project initialized from
 | `relation list <path>:<line>` of a marker's line, and `relation list <path>` of its file | That marker's outgoing `implements` connection to its item; every marker of the file, in line order |
 | `relation list` of an item narrowed to `implemented_by`, and to another relation | Only its code links; none of them |
 | `get <path>:<line>` of a marker's line, and `get <path>` | The file from that line to its end; the whole file |
-| `get <path>` and `get <path>:<line>` of a Rust file under a `src/.gitignore` whose pattern `[z-a].rs` the `ignore` crate refuses | Fails with `unknown-item`, carrying `unsupported-gitignore` at `src/.gitignore` line 1 ([DES-CODE-READERS](index.mara.md#01M7CQ57TTB40GWX8YHKB259DK)) |
+| `get <path>` and `get <path>:<line>` of a Rust file under a `src/.gitignore` whose pattern `[z-a].rs` the `ignore` crate refuses | Fails with `unknown-item`, carrying `unsupported-gitignore` at `src/.gitignore` line 1 ([DES-CODE-READERS](../code.mara.md#01M7CQ57TTB40GWX8YHKB259DK)) |
 | `// @mara implements` without an ID, `// @mara implements REQ-A REQ-B`, and `// @mara implemnts REQ-A` | `invalid-marker` at each line; no connection |
 | A marker whose ID no item has: a typo, the ID of an item whose `ID` row was changed by hand, and the ID of an item removed by hand | `unresolved-marker` at each marker; invalid, exit status 1; `relation list` of the item under its new ID has no code link |
 | `implements` naming a Need | `disallowed-target` at the marker |
-| A string literal `" // @mara implements <ID>"`, its prefix after a space | Read as a comment start at the basic level: `invalid-marker`, since the quote follows the ID ([DES-CODE-MARKERS](index.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)) |
+| A string literal `" // @mara implements <ID>"`, its prefix after a space | Read as a comment start at the basic level: `invalid-marker`, since the quote follows the ID ([DES-CODE-MARKERS](../code.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)) |
 | `@mara implements <ID>` after other words in a comment, in a string literal right after its quote (`"// @mara implements <ID>"`), in a `.txt` file under `src/`, in a `.rs` file that a `.gitignore` ignores, in a `.rs` file below a nested project's root, and in a symbolic link to a `.rs` file | No connection and no diagnostic |
 | The same marker in two files, as in a copied file | Two connections, each with its own file and line; no diagnostic |
 | A marker naming an ID that two items have | One connection to each item; no diagnostic besides the items' `duplicate-id` |
@@ -48,10 +48,10 @@ Rust integration tests run the real CLI on a disposable project initialized from
 | Status | Accepted |
 | Methods | Test |
 | Methods | Inspection |
-| Verifies | [REQ-CODE-MARKER-LINKS](index.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) |
-| Verifies | [REQ-ONLY-CODE-ADD-DOWNLOADS](index.mara.md#01M7BF6GPR0B36WAK7ESQH41WM) |
+| Verifies | [REQ-CODE-MARKER-LINKS](../code.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) |
+| Verifies | [REQ-ONLY-CODE-ADD-DOWNLOADS](../code.mara.md#01M7BF6GPR0B36WAK7ESQH41WM) |
 
-In the setup of [VER-CODE-MARKERS](#01M7JKT47QKGBA9KQYFWDE21Q9), the test's fixtures hold the official release files, the `.wasm` and `queries/tags.scm`, of the tree-sitter grammars for Rust 0.24.2 and Python 0.25.0. The test installs them in the per-user cache under its own `HOME` and pins them in the configuration, as `code add` stores and pins them ([DES-GRAMMAR-ASSETS](index.mara.md#01M7BF6GQC7MW6ZSA9NMEQRQHM)).
+In the setup of [VER-CODE-MARKERS](#01M7JKT47QKGBA9KQYFWDE21Q9), the test's fixtures hold the official release files, the `.wasm` and `queries/tags.scm`, of the tree-sitter grammars for Rust 0.24.2 and Python 0.25.0. The test installs them in the per-user cache under its own `HOME` and pins them in the configuration, as `code add` stores and pins them ([DES-GRAMMAR-ASSETS](../code.mara.md#01M7BF6GQC7MW6ZSA9NMEQRQHM)).
 
 | Case | Expectation |
 | --- | --- |
@@ -82,16 +82,16 @@ Inspection: review of mara-s9gak4 finds that the grammar's ABI version is compar
 | Status | Accepted |
 | Methods | Test |
 | Methods | Inspection |
-| Verifies | [REQ-ONLY-CODE-ADD-DOWNLOADS](index.mara.md#01M7BF6GPR0B36WAK7ESQH41WM) |
+| Verifies | [REQ-ONLY-CODE-ADD-DOWNLOADS](../code.mara.md#01M7BF6GPR0B36WAK7ESQH41WM) |
 
-Rust integration tests run the real CLI with `HOME` and the per-user cache inside the test's temporary directory. The test serves the grammar fixtures of [VER-GRAMMAR-MARKERS](#01M7JKT47QR2NYFK59JRV8EV7G) over HTTP on a loopback port as a given repository, in its layout ([DES-GRAMMAR-ASSETS](index.mara.md#01M7BF6GQC7MW6ZSA9NMEQRQHM)), and counts the connections it accepts. The catalog cases give the debug binary a catalog of that server's URLs through `MARA_TEST_GRAMMAR_CATALOG`.
+Rust integration tests run the real CLI with `HOME` and the per-user cache inside the test's temporary directory. The test serves the grammar fixtures of [VER-GRAMMAR-MARKERS](#01M7JKT47QR2NYFK59JRV8EV7G) over HTTP on a loopback port as a given repository, in its layout ([DES-GRAMMAR-ASSETS](../code.mara.md#01M7BF6GQC7MW6ZSA9NMEQRQHM)), and counts the connections it accepts. The catalog cases give the debug binary a catalog of that server's URLs through `MARA_TEST_GRAMMAR_CATALOG`.
 
 | Case | Expectation |
 | --- | --- |
 | `code add rust` from that repository | The files are in the cache; the configuration pins version, checksum and repository, and no other project file changes; markers in Rust files then have declaration endpoints |
 | `code add rust` in a copy of that project with an empty cache, the server now serving other bytes | Refused, naming the checksum mismatch; the cache and the configuration unchanged |
 | A cached file changed after `code add` | `unavailable-grammar`; file-and-line endpoints; 0 connections |
-| Every other operation of [DES-OPERATIONS](../hosts/index.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS), as the cases of the performance harness run it, through the CLI and each MCP tool, with the pinned grammar absent from an empty cache | 0 connections; the exit status of the case; `unavailable-grammar` in the result of each operation that reads code and returns diagnostics |
+| Every other operation of [DES-OPERATIONS](../hosts.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS), as the cases of the performance harness run it, through the CLI and each MCP tool, with the pinned grammar absent from an empty cache | 0 connections; the exit status of the case; `unavailable-grammar` in the result of each operation that reads code and returns diagnostics |
 | A given repository `http://` on a host that is not a loopback address, or `ftp://` | Rejected with `invalid-argument`; nothing written |
 | A language the catalog lacks, without a repository | Refused; nothing written |
 | The built-in catalog | Each entry's version and checksum are those of a grammar fixture, and its URLs name that version's tag |
@@ -148,7 +148,7 @@ In the setup of [VER-PROGRAM-CONSUMERS](../rules/verification.mara.md#01M7HZYK9D
 | An unresolved marker and an invalid one; at the grammar level, a marker-like line in a string | No row |
 | At the grammar level, a grammar that is missing from the cache, and one dropped while the request scans a later file | Basic-level rows for every file of its language, as `relation list` gives them in the same conditions; `unavailable-grammar` among the request's diagnostics |
 | `query report` of an invariant row that rests on a code link, at each level | A `code_link` leaf at the code file and the marker's line ([DES-RULE-EXECUTION](../rules/evaluation.mara.md#01M7BF6HD6K4B2K5Q7FJVGCDNH)) |
-| Every code file read, at either level, also with a grammar that fell back to the basic level; a project that declares no code language | `source_complete("code")` ([DES-CODE-READERS](index.mara.md#01M7CQ57TTB40GWX8YHKB259DK)) |
+| Every code file read, at either level, also with a grammar that fell back to the basic level; a project that declares no code language | `source_complete("code")` ([DES-CODE-READERS](../code.mara.md#01M7CQ57TTB40GWX8YHKB259DK)) |
 | A code file without read permission, the test running as a user without `CAP_DAC_OVERRIDE` | No `source_complete("code")`; the readable files' rows |
 | A program that does not name the code-link relation, run by `query execute` | Its rows as without the code files, and no code file read ([VER-CODE-WORK-COUNTERS](#01M7JKT47QNN11F4ZG7SG03CG8)); `project validate` still scans code and reports marker diagnostics |
 
@@ -192,8 +192,8 @@ Warm rows, against the daemon, besides the code row of [VER-WORK-COUNTERS](../ve
 | Code files edited, then a request that reads no code | No read, hash or scan of a code file; the next request that reads code scans each edited file once |
 | A document edited, then `relation list` | 0 code scans |
 | A language's comment prefixes changed in the configuration, or its grammar added by `code add` | 1 code scan per distinct content of that language's files, none of another language's; 0 parses |
-| `item rename` that rewrites markers, each content it writes into code new to the session | No code scan in the write, which reads back no code file ([DES-CODE-READERS](index.mara.md#01M7CQ57TTB40GWX8YHKB259DK)); the next request that reads code scans each distinct code content written once, and no other code file. Written contents that a scan of the session already holds under the same key ([DES-INPUTS-AND-KEYS](../engine.mara.md#01M7BF6GYCNTZQ0VXCMGJYPZHY)) are not scanned again. Decided during the rewrite on 2026-11-21 (mara-9fphtg) |
+| `item rename` that rewrites markers, each content it writes into code new to the session | No code scan in the write, which reads back no code file ([DES-CODE-READERS](../code.mara.md#01M7CQ57TTB40GWX8YHKB259DK)); the next request that reads code scans each distinct code content written once, and no other code file. Written contents that a scan of the session already holds under the same key ([DES-INPUTS-AND-KEYS](../engine.mara.md#01M7BF6GYCNTZQ0VXCMGJYPZHY)) are not scanned again. Decided during the rewrite on 2026-11-21 (mara-9fphtg) |
 | `get` of a code location, at either level, when the session holds no contents of that file as it is, also after the code file changed | 1 read and 1 hash of that code file, its contents as on disk, and of each `.gitignore` on the way to it of which the session holds no record as it is, also in a session that never listed code; 1 code scan at the grammar level, 0 at the basic level; 0 parses and 0 snapshot builds; the next request that reads documents parses none and builds no snapshot |
-| The same `get` again, the code file, the directories above it and their `.gitignore` files unchanged since a check 2 s or more after their change, also in a session that never listed code, with the code tree of the cold row, and again after `project validate` and `item list` | 0 of every count at either level, and no diagnostic of another directory: the session keeps the listings and `.gitignore` files on the way to the file, its contents and its scan ([DES-DAEMON-SESSIONS](../daemon/index.mara.md#01M7BF6GRG3NJZTA29TYVRVFT7)) |
+| The same `get` again, the code file, the directories above it and their `.gitignore` files unchanged since a check 2 s or more after their change, also in a session that never listed code, with the code tree of the cold row, and again after `project validate` and `item list` | 0 of every count at either level, and no diagnostic of another directory: the session keeps the listings and `.gitignore` files on the way to the file, its contents and its scan ([DES-DAEMON-SESSIONS](../daemon.mara.md#01M7BF6GRG3NJZTA29TYVRVFT7)) |
 
 Scaling: the hub project of [DES-PERFORMANCE-HARNESS](../performance.mara.md#01M7BF6H4HKH0B0TXQZM3VXASA) also declares Rust and holds 10 × size Rust files of distinct contents with 100 markers each naming the hub item. `project validate`, `relation list` of the hub and `item rename` of the hub on it are counter and scaling cases: each counts 1 code scan per code file, and its growth per doubling stays within the limit of [REQ-NEAR-LINEAR-SCALING](../performance.mara.md#01M7BF6H3K1M4HMG6CW2B85VQK).

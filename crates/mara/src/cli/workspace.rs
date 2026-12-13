@@ -1,5 +1,5 @@
 //! The browser workspace (REQ-BROWSER-LOCAL-WORKSPACE and DES-BROWSER-WORKSPACE in
-//! `docs/hosts/index.mara.md`): the document operations on supplied files, held in the module's
+//! `docs/hosts.mara.md`): the document operations on supplied files, held in the module's
 //! memory ([`mara::system::memory`]), and the change set of what they and the caller changed.
 //!
 //! The memory holds the project at its root, `/`. A request runs as an MCP tool call runs

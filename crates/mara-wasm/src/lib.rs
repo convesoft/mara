@@ -1,8 +1,8 @@
 //! The WebAssembly module of the browser workspace (DES-BROWSER-WORKSPACE in
-//! `docs/hosts/index.mara.md`): the calls of the package's worker, over the workspace of the
+//! `docs/hosts.mara.md`): the calls of the package's worker, over the workspace of the
 //! `mara` library ([`mara::cli::workspace`]). It is built for `wasm32-unknown-unknown` and
 //! exports plain functions, without generated bindings (ADR-RAW-WASM-MODULE in
-//! `docs/hosts/index.mara.md`); on any other target the crate is empty.
+//! `docs/hosts.mara.md`); on any other target the crate is empty.
 //!
 //! A call is one message in the module's memory, and its answer another, each a frame: the
 //! length of a JSON header as a 32-bit little-endian number, the header, then the bytes of the

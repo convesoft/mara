@@ -4,7 +4,7 @@
 //! the snapshot rebuilt only when its key changed.
 //!
 //! Code files are inputs too, read only by a request that reads code (DES-CODE-READERS in
-//! `docs/code/index.mara.md`): each is read and hashed only when its stat changed, and scanned for
+//! `docs/code.mara.md`): each is read and hashed only when its stat changed, and scanned for
 //! markers only when its contents, its language's comment prefixes or its grammar changed. A
 //! language's pinned grammar is loaded once per process, again only when its files' stats change
 //! ([`crate::grammar`]).

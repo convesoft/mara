@@ -1,4 +1,4 @@
-# The built-in grammar catalog of `code add` (DES-GRAMMAR-ASSETS in docs/code/index.mara.md):
+# The built-in grammar catalog of `code add` (DES-GRAMMAR-ASSETS in docs/code.mara.md):
 # one `[languages.<name>]` table per grammar, with `version`, `wasm` and `tags` (the URLs of the
 # release's `.wasm` and of its `queries/tags.scm`), `checksum` ("blake3:<hex>"), `extensions` and
 # `comment_prefixes`. Each checksum is that of the fixture grammar in

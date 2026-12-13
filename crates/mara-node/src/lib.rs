@@ -1,4 +1,4 @@
-//! The Node addon (REQ-NODE-LIBRARY and DES-NODE-LIBRARY in `docs/hosts/index.mara.md`): one
+//! The Node addon (REQ-NODE-LIBRARY and DES-NODE-LIBRARY in `docs/hosts.mara.md`): one
 //! asynchronous function, `call`, that runs a document operation by its MCP tool name, as `mara
 //! mcp` runs a tool call ([`mara::cli::tool::call`]), on a thread of libuv's pool, so that Node's
 //! event loop never waits for it.

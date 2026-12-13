@@ -1,4 +1,4 @@
-//! The case of DES-PERFORMANCE-HARNESS and ADR-TEST-IDLE-PERIOD (`docs/daemon/index.mara.md`)
+//! The case of DES-PERFORMANCE-HARNESS and ADR-TEST-IDLE-PERIOD (`docs/daemon.mara.md`)
 //! that finds no trace of the test idle period in a release build: a daemon started with the
 //! variable set keeps the session it opened past that period. That the binary does not hold the
 //! variable's name is the one check of `pause_points.rs`.

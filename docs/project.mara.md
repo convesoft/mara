@@ -103,7 +103,7 @@ Schema inspection lists the types and relations and returns each one's descripti
 | Satisfies | [REQ-ONE-PROJECT-PER-OPERATION](#01M7BF6H8ND7YSXFMWCM0KXAAY) |
 
 - The configuration is `.mara/config.toml`. The directory that contains `.mara/` is the project root.
-- It declares every input by a path or pattern relative to the project root: document include patterns, the schema, Soufflé programs, and code languages with their include patterns, comment prefixes and optional grammar pin (version, checksum and, for a given repository, the repository), in the optional `[code]` that [DES-CODE-MARKERS](code/index.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1) defines.
+- It declares every input by a path or pattern relative to the project root: document include patterns, the schema, Soufflé programs, and code languages with their include patterns, comment prefixes and optional grammar pin (version, checksum and, for a given repository, the repository), in the optional `[code]` that [DES-CODE-MARKERS](code.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1) defines.
 - A directory below the project root whose `.mara/` holds `config.toml` or `project.toml` is the root of another project. Nothing below it is an input, even where a pattern matches. A `config.toml` outside a `.mara/` directory makes no project.
 - `project init` writes a template's configuration, schema and programs ([DES-PROJECT-INIT](#01M7FVWHVXW71CWC0HJ52NTEQJ)).
 - The configuration and the schema are TOML. Each carries its own `format_version`, starting at 1. The configuration also holds the version of the document syntax, `[documents] format_version`.
@@ -165,7 +165,7 @@ include = ["docs/**/*.mara.md"]
 | Field | Name, value kind (`text` or `enum`), allowed values, required, repeatable |
 | Relation | Forward name, inverse name, description, allowed target types per source type, same-type constraint, acyclic constraint |
 
-- The source `code` in a relation's targets stands for code markers ([DES-CODE-MARKERS](code/index.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)). No type may be named `code`.
+- The source `code` in a relation's targets stands for code markers ([DES-CODE-MARKERS](code.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)). No type may be named `code`.
 - "Type" replaces the term "flavour" used before v0.4.0.
 - `types`, `relations`, `fields` and the flags `required`, `repeatable`, `same_type` and `acyclic` are optional; a flag defaults to `false`. Every other key of the example is required. A description is not empty.
 - Every name, statuses and values included, is lowercase ASCII letters and digits in parts joined by single `_` or `-`. An ID prefix is uppercase letters and digits in parts that each end with `-` ([DES-ITEM-IDS](identity.mara.md#01M7BF6H1ZBTKWTF9ZXEJ8EBGS)).
@@ -244,7 +244,7 @@ acyclic = true
 
 - The configuration is the example of [DES-PROJECT-CONFIGURATION](project.mara.md#01M7BF6H9RDYSET9QTAKJWTX27). Both `lean` and `engineering` set `programs = [".mara/rules/*.dl"]` in `[rules]` and register their queries, views and invariants. Each invariant has error severity. Only `engineering` registers gates. Mara writes the configuration last so no operation can select a partial project.
 - The lean configuration leaves `[code.languages.<name>]` commented out. Until you configure a language, the code index is empty and no marker can satisfy a check. Use `query view grounding --id REQ-EXAMPLE` for an item, `query view file-grounding --input path=src/` for a directory and `query view enforcement-map` for the whole project.
-- Before it creates anything, `project init` refuses a 0.3.0 project with `legacy-project`, a `.mara` that is a symbolic link with `symbolic-link`, and a file it would write that exists, whatever it is, or a `.mara` that is no directory, with `existing-file` ([DES-OPERATIONS](hosts/index.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS)). The message and a diagnostic at line 1 name each such file.
+- Before it creates anything, `project init` refuses a 0.3.0 project with `legacy-project`, a `.mara` that is a symbolic link with `symbolic-link`, and a file it would write that exists, whatever it is, or a `.mara` that is no directory, with `existing-file` ([DES-OPERATIONS](hosts.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS)). The message and a diagnostic at line 1 name each such file.
 - The write procedure writes the files as files the edit creates ([DES-WRITE-PROCEDURE](authoring/writes.mara.md#01M7BF6HJA1E3SE8WJH77FGP17)). A new project has no `.mara` to lock: `project init` creates `.mara` just before step 1, then takes the lock on it.
 - A failure before the first rename removes each directory that `project init` created and that is empty again, the last created first. A directory that holds another program's file stays.
 - A stop after the first rename leaves no configuration, so no project. A rerun refuses the files already written until they are removed.

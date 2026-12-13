@@ -1,5 +1,5 @@
 //! What an operation takes from the process of its client, rather than from the process that
-//! runs it (DES-DAEMON-LIFECYCLE in `docs/daemon/index.mara.md`): the umask, which sets the mode
+//! runs it (DES-DAEMON-LIFECYCLE in `docs/daemon.mara.md`): the umask, which sets the mode
 //! of every file and directory it creates, and the temporary directory.
 //!
 //! In direct mode the operation runs in the client's process, and both are that process's own.

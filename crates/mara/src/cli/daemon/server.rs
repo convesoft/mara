@@ -1,5 +1,5 @@
 //! The daemon process (DES-DAEMON-LIFECYCLE and DES-DAEMON-SESSIONS in
-//! `docs/daemon/index.mara.md`).
+//! `docs/daemon.mara.md`).
 //!
 //! `daemon start` forks it while holding the build's lock, which the daemon keeps until it
 //! exits. It leaves the caller's session, standard streams and working directory, binds the

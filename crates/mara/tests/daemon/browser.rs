@@ -1,6 +1,6 @@
 //! VER-BROWSER-ACCESS (`docs/daemon/verification.mara.md`) but its Chromium case: the daemon's
 //! listener for browsers (DES-BROWSER-LISTENER and DES-BROWSER-PROTOCOL in
-//! `docs/daemon/index.mara.md`), reached by an HTTP/1.1 client of the test at `127.0.0.1`.
+//! `docs/daemon.mara.md`), reached by an HTTP/1.1 client of the test at `127.0.0.1`.
 //!
 //! Each listening daemon is started from the test's directory, outside every project, allowing
 //! the origins [`ORIGIN`] and [`SECOND`] and the projects A and C; B is a third project. The

@@ -1,7 +1,7 @@
 //! The daemon's tests (`docs/daemon/verification.mara.md`): here the cases of VER-DAEMON-START
 //! for `mara daemon status | start | stop`, the runtime directory, the lock and the build, each
 //! through `mara daemon start`, and the daemon's idle exit (DES-DAEMON-LIFECYCLE,
-//! ADR-TEST-IDLE-PERIOD in `docs/daemon/index.mara.md`); the CLI and MCP clients in [`client`]
+//! ADR-TEST-IDLE-PERIOD in `docs/daemon.mara.md`); the CLI and MCP clients in [`client`]
 //! and [`mcp`]; VER-NEVER-STALE in [`fresh`]; VER-DAEMON-WRITES in [`writes`]; the client's deadlines in
 //! [`deadlines`]; VER-BROWSER-ACCESS in [`browser`].
 //!

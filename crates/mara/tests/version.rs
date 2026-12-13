@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-//! `mara --version` through the real binary (DES-OPERATIONS in `docs/hosts/index.mara.md`):
+//! `mara --version` through the real binary (DES-OPERATIONS in `docs/hosts.mara.md`):
 //! alone it prints the version that `mara mcp` reports, beside another argument it is rejected,
 //! and the `--version` option of `code add` (DES-GRAMMAR-ASSETS) keeps its meaning.
 

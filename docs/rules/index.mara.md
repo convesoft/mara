@@ -153,7 +153,7 @@ A gate request names the items to judge; an empty scope is refused. Mara judges 
 - An inline value is one row of one column, written as a decimal integer for a number column. A file path is relative to the directory the command runs in.
 - A request that omits a listed input, supplies one its consumer does not list or supplies one twice, or marks one complete that its consumer does not list, is refused and names it.
 - Mara checks every supplied row before the run: the number of columns, a string for a symbol column, and an integer from −2,147,483,648 to 2,147,483,647 for a number column. A wrong row refuses the request and names its row and column, because Soufflé would read it as 0 or an empty string.
-- `--complete <input>` states that the input holds every record of its source; Mara then adds `source_complete("<input>")`. Mara itself adds `source_complete("code")` when it has read all code ([DES-CODE-READERS](../code/index.mara.md#01M7CQ57TTB40GWX8YHKB259DK)).
+- `--complete <input>` states that the input holds every record of its source; Mara then adds `source_complete("<input>")`. Mara itself adds `source_complete("code")` when it has read all code ([DES-CODE-READERS](../code.mara.md#01M7CQ57TTB40GWX8YHKB259DK)).
 - Inputs are never stored. They are part of the evaluation key ([DES-RULE-EXECUTION](evaluation.mara.md#01M7BF6HD6K4B2K5Q7FJVGCDNH)).
 
 ---
@@ -167,7 +167,7 @@ A gate request names the items to judge; an empty scope is refused. Mara judges 
 | ID | DES-QUERY-RESULTS |
 | Status | Accepted |
 | Satisfies | [REQ-PROJECT-AUTHORED-LOGIC](#01M7BF6HDMR4G13G7VFDA770ZN) |
-| Satisfies | [REQ-CLI-MCP-PARITY](../hosts/index.mara.md#01M7BF6H00N50GBQGCYF4RSR1Z) |
+| Satisfies | [REQ-CLI-MCP-PARITY](../hosts.mara.md#01M7BF6H00N50GBQGCYF4RSR1Z) |
 
 | Operation | Takes | Result |
 | --- | --- | --- |
@@ -181,7 +181,7 @@ A gate request names the items to judge; an empty scope is refused. Mara judges 
 - A request is refused before any run for a name that no entry of the operation's kind has (`unknown-entry`, naming the operation that runs it), an unknown or ambiguous `--id`, or an input refusal of [DES-REQUEST-INPUTS](#01M7CT60KMGA2M9WMQ8RRJREPG) (`missing-input`, `unlisted-input`, `repeated-input`, `invalid-input`).
 - A query or view whose program gives no rows, a missing or refused program, an entry that does not fit it, a compile error or a fault, fails with `program-failed`, those problems as its diagnostics. A gate is then `unavailable` with every item, no rows, and those problems first in its `diagnostics`, each on every page whatever its size, before the inventory's, which keep their budget.
 - A project whose configuration or schema has an error refuses every `query` request as `invalid-project` before any outcome, as every operation but validation ([DES-PROJECT-CONFIGURATION](../project.mara.md#01M7BF6H9RDYSET9QTAKJWTX27)); `unavailable` is the outcome of a gate whose evaluation failed.
-- Results page as reads do ([DES-READ-RESULTS](../retrieval/index.mara.md#01M7DMT8GAJCAFTW0Y2939JFF1)). The result key covers the evaluation key, the operation, the entry and the named items' MIDs.
+- Results page as reads do ([DES-READ-RESULTS](../retrieval.mara.md#01M7DMT8GAJCAFTW0Y2939JFF1)). The result key covers the evaluation key, the operation, the entry and the named items' MIDs.
 - Both forms of `query execute` and `query view` hold the same JSON; the human form of a view is a Markdown table under the column names, that of a query one line per row. A gate exits with 0 only when it passed.
 - A file that `--input` names counts as a file read, not hashed: it is no input of the project.
 - `query report` takes an invariant or a gate and the item `--id` names. Its rows are those that make the entry's outcome for the item: an invariant's rows about the item, the outcome `failed` when there is one and `passed` otherwise; a gate's rows that `query gate` lists for the item, with the item's outcome there. Its one run is in provenance mode ([DES-RULE-EXECUTION](evaluation.mara.md#01M7BF6HD6K4B2K5Q7FJVGCDNH)): its outputs give the outcome and the rows, and the explanations never change them. A fault leaves the report `unavailable` with no rows and its problems in `diagnostics`, as a gate's. It exits with 0 only when each of its rows is explained.
@@ -234,8 +234,8 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 - `folded` lowercases as search does, then applies NFC.
 - The engine derives the rows and their JSON text once per snapshot and keeps them with it; the host writes that text into each run's private directory, one `<relation>.json` per relation.
 - `source_complete` names a source whose records are all present ([DES-REQUEST-INPUTS](#01M7CT60KMGA2M9WMQ8RRJREPG)).
-- `code_link` holds a row for each code link ([DES-CODE-MARKERS](../code/index.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)) and each item whose ID its marker names: the marker's relation, the item's MID, the code location's path and line, the marker's line, and the owning declaration's name. At the basic level the location's line is the marker's and the name is empty, so the grammar level changes values, never columns.
-- A marker that is invalid or names no item gives no row; one whose relation does not lead from `code` to the item's type gives one. `code_link` is empty in a run of a request that reads no code ([DES-CODE-READERS](../code/index.mara.md#01M7CQ57TTB40GWX8YHKB259DK)).
+- `code_link` holds a row for each code link ([DES-CODE-MARKERS](../code.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)) and each item whose ID its marker names: the marker's relation, the item's MID, the code location's path and line, the marker's line, and the owning declaration's name. At the basic level the location's line is the marker's and the name is empty, so the grammar level changes values, never columns.
+- A marker that is invalid or names no item gives no row; one whose relation does not lead from `code` to the item's type gives one. `code_link` is empty in a run of a request that reads no code ([DES-CODE-READERS](../code.mara.md#01M7CQ57TTB40GWX8YHKB259DK)).
 - The file's format version starts at 1 and changes only with a released contract change, never for internal iterations.
 
 ---

@@ -1,7 +1,7 @@
 //! What the host takes from the system it runs on: the filesystem, the clock, random bytes and
 //! its process ID (DES-ENGINE-BOUNDARY in `docs/engine.mara.md`). Natively they are the operating
 //! system's. In the WebAssembly build of the browser workspace (DES-BROWSER-WORKSPACE in
-//! `docs/hosts/index.mara.md`) the filesystem is the workspace's files in memory ([`memory`]),
+//! `docs/hosts.mara.md`) the filesystem is the workspace's files in memory ([`memory`]),
 //! and the worker that runs the module supplies the time and the random bytes.
 //!
 //! The host's code that a browser workspace runs names the filesystem as `crate::system::fs`.
@@ -80,7 +80,7 @@ pub fn create_new(path: &Path) -> io::Result<fs::File> {
 static EMBEDDED: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 /// Makes this process a host embedded in another program, the Node addon (DES-NODE-LIBRARY in
-/// `docs/hosts/index.mara.md`), whose build is the `mara` executable `executable`: the daemon it
+/// `docs/hosts.mara.md`), whose build is the `mara` executable `executable`: the daemon it
 /// reaches and starts, and the Soufflé beside it ([`executable`]). The host then leaves the
 /// process's signals to the program ([`embedded`]). The first call wins; a later one returns
 /// false and changes nothing.

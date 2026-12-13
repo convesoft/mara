@@ -1,4 +1,4 @@
-//! Code markers (DES-CODE-MARKERS and DES-CODE-READERS in `docs/code/index.mara.md`): the scan
+//! Code markers (DES-CODE-MARKERS and DES-CODE-READERS in `docs/code.mara.md`): the scan
 //! of one code file, keyed by its contents, its language's comment prefixes and grammar, the code
 //! layer of every scanned file, and the code links that its markers make with a snapshot's items.
 //! At the grammar level the host parses the file and the scan reads what the grammar found

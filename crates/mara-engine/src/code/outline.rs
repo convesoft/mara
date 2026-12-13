@@ -1,4 +1,4 @@
-//! Markers at the grammar level (DES-CODE-MARKERS in `docs/code/index.mara.md`): from the
+//! Markers at the grammar level (DES-CODE-MARKERS in `docs/code.mara.md`): from the
 //! comments, attributes and declarations that a grammar found in a file, the markers of its
 //! comments and the declaration that owns each marker and each line.
 
