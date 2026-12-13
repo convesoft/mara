@@ -1,47 +1,44 @@
 # Item format
 
-When writing by hand, omit the anchor and use bare target IDs in relation rows. Run `mara project fix` to assign MIDs and link the rows, then `mara project validate`. Keep existing anchors unchanged. This example assumes the goal already exists.
+For a new lean project, save this example as `docs/auth.mara.md`. Run `mara project fix` to assign anchors and turn bare IDs into links, then `mara project validate`. Keep existing anchors unchanged when editing. Leave the requirement in Draft until you [link its check](project.mara.md#ground-a-change-in-a-lean-project).
 
 ```markdown
 # Authentication
 
-How users sign in.
-
 ---
 
-<a id="01M1PXP2KGVW5ZF2JGP9K4XE9B"></a>
+## Secure sign-in
+
+| Type | Goal |
+| --- | --- |
+| ID | GOAL-SECURE-SIGN-IN |
+| Status | Accepted |
+
+Users can sign in without exposing a reusable secret.
+
+---
 
 ## Phishing-resistant authentication
 
-| Type      | Requirement |
-| --------- | ----------- |
-| ID        | REQ-PHISHING-RESISTANT-AUTH |
-| Status    | Accepted |
-| Contributes to | [GOAL-SECURE-SIGN-IN](product.mara.md#01M1PXQ0R8T4D2VW6YH3KJ5N7A) |
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-PHISHING-RESISTANT-AUTH |
+| Status | Draft |
+| Contributes to | GOAL-SECURE-SIGN-IN |
 
-Users must authenticate using phishing-resistant MFA.
-
-### Acceptance criteria
-
-- Passkeys must be supported.
+Users can sign in with a passkey.
 
 ---
-
-<a id="01M1PXP3KGVW5ZF2JGP9K4XE9C"></a>
 
 ## Use WebAuthn
 
 | Type | Decision |
 | --- | --- |
 | ID | ADR-USE-WEBAUTHN |
-| Status | Accepted |
-| Justifies | [REQ-PHISHING-RESISTANT-AUTH](#01M1PXP2KGVW5ZF2JGP9K4XE9B) |
+| Status | Draft |
+| Justifies | REQ-PHISHING-RESISTANT-AUTH |
 
-WebAuthn provides phishing-resistant authentication.
-
----
-
-Closing narrative that belongs to no item.
+Use WebAuthn to bind each credential to the site. A one-time code can be relayed to another site.
 ```
 
 ## Documents and regions
