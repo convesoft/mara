@@ -1,8 +1,9 @@
 ---
 title: Make lean the default and migrate Mara to four document types
-status: todo
+status: done
 type: epic
 created_at: 2026-12-13T16:52:47Z
+closed_at: 2026-12-13T20:13:29Z
 ---
 
 Make `mara project init` default to lean, keep explicit engineering and empty projects working, and use the same four types in this repository. Require approval for every proposed change to the original backlog.
@@ -34,3 +35,13 @@ origin/main + plan
 After D, run the swarm in read-only mode on the pinned migration head and original issue set. Split by release dependencies, follow-up audits, deferred product work and remaining issues. Assign each ID once, including tagged issues for inspection only. Codex `gpt-6.3-astra` Medium workers return evidence by slice. The parent reconciles cross-slice merges and checks every ID against live code, history and the surviving Mara IDs. Report blockers and retry missing coverage before claiming completion.
 
 Present 129 rows with ID, action, code path and commit evidence, replacement IDs or merge destination, and blocker impact. Distinguish obsolete work from work still needed by explicit engineering users. Keep E in draft until the operator approves the table. Leave disputed and changed rows untouched.
+
+## Summary of Changes
+
+All five children closed locally. The built-in lean template is the default for CLI and MCP. Engineering and empty remain explicit choices. Parser and template checks own their fixtures. The repository retains 120 items and checks all 61 accepted obligations requiring proof with no waiver. See mara-wxzmrg for the migration and mara-pnpabb for all 129 backlog dispositions and readiness changes.
+
+## Decisions made
+
+- Keep the pinned Rust coverage and index the JavaScript install verifier for package checks.
+- Keep the draft timing budget unmeasured pending the reference machine. The extra local package verification still reports the three baseline glibc symbol failures. Keep the 2.35 ceiling.
+- Keep operator review of onboarding and project usage before submission. No push, pull request, merge, tag or publication occurred.
