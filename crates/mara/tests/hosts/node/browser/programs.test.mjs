@@ -8,7 +8,7 @@ import { cliStats, launchBrowser, openPage, requireSouffle, startServer } from "
 import { PROGRAMS_LINE, admitted, bothSeverities, declare, invariant, mid } from "../support/programs.mjs";
 import { Compared } from "../support/workspace.mjs";
 
-/** program: each fact relation copied into one that starts with an item's MID. */
+/** Copy each fact relation into one that starts with an item's MID. */
 const FACTS = `.include "mara.dl"
 .decl note(text: symbol)
 
@@ -46,7 +46,7 @@ function factsConfig() {
   return config;
 }
 
-/** join of `item`, `field` and `edge`, and a gate on a supplied input. */
+/** Join `item`, `field` and `edge` and gate on a supplied input. */
 const JOIN = `.include "mara.dl"
 .decl joined(m: Mid, n: Mid, o: symbol)
 joined(m, n, o) :- item(m, "requirement", _, "accepted", _, _), field(m, "owner", o),
@@ -157,7 +157,7 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     await server?.close();
   });
 
-  test("VER-FACT-ROWS: each fact relation and a supplied input read back through a query", async () => {
+  test("each fact relation and a supplied input read back through a query", async () => {
     const workspace = await Compared.create(page, "facts");
     await workspace.write(".mara/rules/facts.dl", FACTS);
     await workspace.write(".mara/config.toml", factsConfig());
@@ -177,7 +177,7 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     assert.equal(failed.error.diagnostics[0].code, "program-error", JSON.stringify(failed));
   });
 
-  test("VER-EXPLANATIONS: rows of invariants and gates are explained with the proofs of CLI direct mode", async () => {
+  test("rows of invariants and gates are explained with the proofs of CLI direct mode", async () => {
     const workspace = await Compared.create(page, "programs");
     await declare(workspace, JOIN, JOIN_ENTRIES);
     const failing = { name: "release", id: "REQ-A", input: { result: [[mid(1), "fail"]] } };
@@ -235,7 +235,7 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     }
   });
 
-  test("VER-EXPLANATIONS: an ancestry closure over a chain of 8 links is expanded", async () => {
+  test("an ancestry closure over a chain of 8 links is expanded", async () => {
     const workspace = await Compared.create(page, "programs");
     const schema = workspace.supplied.files.get(".mara/schema.toml").toString("utf8");
     await workspace.write(
@@ -266,7 +266,7 @@ deep(a, b) :- above(a, b), item(a, _, "C0", _, _, _), item(b, _, "C8", _, _, _).
     assert.equal(leaves.length, 8, JSON.stringify(reported));
   });
 
-  test("VER-PROGRAM-FAULTS: each runtime fault makes the outcome unavailable", async () => {
+  test("each runtime fault makes the outcome unavailable", async () => {
     const workspace = await Compared.create(page, "programs");
     const copies = Array(128).fill("t").join(", ");
     for (const [what, program, reason] of [
@@ -332,7 +332,7 @@ deep(a, b) :- above(a, b), item(a, _, "C0", _, _, _), item(b, _, "C8", _, _, _).
     assert.equal(cliStats(fresh.root, "project_validate").program_runs, 2);
   });
 
-  test("VER-PROGRAM-REACH-CASES: integer arithmetic at the limits of 32 bits gives the rows of CLI direct mode", async () => {
+  test("integer arithmetic at the limits of 32 bits gives the rows of CLI direct mode", async () => {
     const workspace = await Compared.create(page, "programs");
     const checks =
       ", 2147483647 + 2 = -2147483647, -2147483648 - 2 = 2147483646, 2147483647 * 2 = -2, " +

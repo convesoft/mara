@@ -142,7 +142,7 @@ impl Drop for Daemon {
 )]
 fn warm_daemon_growth_per_doubling() {
     if cfg!(debug_assertions) {
-        panic!("VER-SCALING times a release build");
+        panic!("scaling tests require a release build");
     }
     let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
         .iter()

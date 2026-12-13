@@ -59,6 +59,7 @@ fn pinned_by(root: &Path, args: &[String], original: &[u8]) -> WorkCounts {
 /// before the run, so neither check reads it; or with a modification time ahead of the run's
 /// clock, which keeps the record unsettled at each check, so both read it. No document or code
 /// file is read, parsed or scanned.
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn code_add_counts() {
     let (server, args) = repository();
@@ -98,6 +99,7 @@ fn code_add_counts() {
 
 /// Times `code add` alone: the configuration it pinned is restored before each run, outside the
 /// timed span. Each run trusts the repository anew, so it fetches and caches the files again.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -105,7 +107,7 @@ fn code_add_counts() {
 )]
 fn code_add_growth_per_doubling() {
     if cfg!(debug_assertions) {
-        panic!("VER-SCALING times a release build");
+        panic!("scaling tests require a release build");
     }
     let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
         .iter()

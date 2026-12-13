@@ -13,6 +13,7 @@ fn targets() -> tempfile::TempDir {
         .expect("create a temporary directory")
 }
 
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn project_init_counts() {
     let targets = targets();
@@ -38,6 +39,7 @@ fn project_init_counts() {
     }
 }
 
+// @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -45,7 +47,7 @@ fn project_init_counts() {
 )]
 fn project_init_growth_per_doubling() {
     if cfg!(debug_assertions) {
-        panic!("VER-SCALING times a release build");
+        panic!("scaling tests require a release build");
     }
     let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
         .iter()

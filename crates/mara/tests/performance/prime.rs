@@ -5,6 +5,7 @@ use mara_engine::work::WorkCounts;
 use crate::corpus::Corpus;
 use crate::{PULL_REQUEST_SIZES, SEED, cli, scaling};
 
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn prime_counts() {
     let outside = tempfile::Builder::new()
@@ -25,6 +26,7 @@ fn prime_counts() {
     }
 }
 
+// @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -32,7 +34,7 @@ fn prime_counts() {
 )]
 fn prime_growth_per_doubling() {
     if cfg!(debug_assertions) {
-        panic!("VER-SCALING times a release build");
+        panic!("scaling tests require a release build");
     }
     let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
         .iter()
