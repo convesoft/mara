@@ -475,7 +475,7 @@ impl<'s> Conversion<'s> {
         if is_address(token.target) {
             let message = format!(
                 "{shown} stays as text: its target is not an item, and a relation leads to an item; \
-                 a code marker in that file can link it (docs/code.mara.md)"
+                 a code marker in that file can link it"
             );
             self.entry(source, line, message);
             return None;
@@ -781,7 +781,7 @@ fn is_address(target: &str) -> bool {
 fn not_an_item(shown: &str) -> String {
     format!(
         "{shown} is left out: its target is not an item, and a relation leads to an item; a code \
-         marker in that file can link it (docs/code.mara.md)"
+         marker in that file can link it"
     )
 }
 

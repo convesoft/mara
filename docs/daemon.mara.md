@@ -160,8 +160,8 @@ The daemon serves browsers over loopback HTTP only, and only requests that carry
 | Status | Accepted |
 | Justifies | [REQ-WORK-FOLLOWS-CHANGE](performance.mara.md#01M7BF6H3A6YQ43351V9YSV3SQ) |
 
-- No on-disk store. Documents and code markers rebuild in milliseconds to seconds, so a restart is cheap.
-- An on-disk store.
+- **Decision** Keep caches in memory. Rebuilding the document and code indexes takes milliseconds to seconds after a restart.
+- **Rejected** A persistent cache on disk.
 
 ---
 
@@ -175,8 +175,8 @@ The daemon serves browsers over loopback HTTP only, and only requests that carry
 | Status | Accepted |
 | Justifies | [REQ-FIRST-CALL-IN-PROCESS](#01M7BF6GQK5GM340Z7CP4C83B8) |
 
-- Clients start the daemon in the background; it watches declared inputs, so the next request is already warm, and exits when idle.
-- Explicit start only, as in 0.4.0-alpha.1. The CLI never started a daemon, so most calls ran cold.
+- **Decision** Clients start the daemon in the background; it watches declared inputs, so the next request is already warm, and exits when idle.
+- **Rejected** Explicit start only, as in 0.4.0-alpha.1. The CLI never started a daemon, so most calls ran cold.
 
 ---
 
@@ -205,8 +205,8 @@ The daemon serves browsers over loopback HTTP only, and only requests that carry
 | Status | Accepted |
 | Justifies | [REQ-BROWSER-ACCESS-AUTHORIZED](#01M7BF6GR0N9J4C8Z5QQ4CSCB7) |
 
-- The user turns the listener on and names origins and projects when starting the daemon. Nothing is persisted.
-- Allowed origins in the project configuration. A cloned repository could grant a web origin access to itself.
+- **Decision** The user turns the listener on and names origins and projects when starting the daemon. Nothing is persisted.
+- **Rejected** Allowed origins in the project configuration. A cloned repository could grant a web origin access to itself.
 
 ---
 

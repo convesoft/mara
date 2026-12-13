@@ -12,8 +12,8 @@
 | Status | Accepted |
 | Justifies | [REQ-SOURCE-IS-PUBLISHED-FORM](format.mara.md#01M7BF6GYWE2DT7WSXQH2QPNPA) |
 
-- An item is an HTML anchor, an ATX heading and a GFM table.
-- `:::mara` directive blocks. GitHub shows them as raw text, without highlighting, rendering or link navigation.
+- **Decision** An item is an HTML anchor, an ATX heading and a GFM table.
+- **Rejected** `:::mara` directive blocks. GitHub shows them as raw text, without highlighting, rendering or link navigation.
 
 ---
 
@@ -27,9 +27,9 @@
 | Status | Accepted |
 | Justifies | [REQ-STABLE-IDENTITY](identity.mara.md#01M7BF6H1AN6G9GP3DV62342WJ) |
 
-- `<a id="<MID>"></a>` is the only place a MID is stored; it is the identity and the link target at once.
-- Heading slugs as link targets. They change with the title.
-- Lowercase MIDs in anchors and links. GitHub already matches fragments case-insensitively.
+- **Decision** `<a id="<MID>"></a>` is the only place a MID is stored; it is the identity and the link target at once.
+- **Rejected** Heading slugs as link targets. They change with the title.
+- **Rejected** Lowercase MIDs in anchors and links. GitHub already matches fragments case-insensitively.
 
 ---
 
@@ -43,10 +43,10 @@
 | Status | Accepted |
 | Justifies | [REQ-EDIT-RELATIONS](authoring/index.mara.md#01M7BF6GN8DJ66NPBMQK83H9PW) |
 
-- One row on the source item, under the forward relation name, holding a Markdown link.
-- `[[ID]]` and `[[relation:target]]` syntax. It is not Markdown and does not navigate on GitHub.
-- Rows under the inverse name on the target item. One edge would have two spellings.
-- An inverse name in `relation add`, written as the forward row on the other item. The operation would edit an item it was not pointed at.
+- **Decision** One row on the source item, under the forward relation name, holding a Markdown link.
+- **Rejected** `[[ID]]` and `[[relation:target]]` syntax. It is not Markdown and does not navigate on GitHub.
+- **Rejected** Rows under the inverse name on the target item. One edge would have two spellings.
+- **Rejected** An inverse name in `relation add`, written as the forward row on the other item. The operation would edit an item it was not pointed at.
 
 ---
 
@@ -60,9 +60,9 @@
 | Status | Accepted |
 | Justifies | [REQ-ONE-PROJECT-PER-OPERATION](project.mara.md#01M7BF6H8ND7YSXFMWCM0KXAAY) |
 
-- `.mara/config.toml` and `.mara/schema.toml`, each with its own format version starting at 1.
-- The 0.3.0 names, `.mara/project.toml` and `.mara/schema.yaml`. YAML needs a second parser, and the format versions would continue at 4.
-- One `mara.toml` at the project root. A schema edit would change the configuration hash, and `project init` could not write the schema as its own file.
+- **Decision** `.mara/config.toml` and `.mara/schema.toml`, each with its own format version starting at 1.
+- **Rejected** The 0.3.0 names, `.mara/project.toml` and `.mara/schema.yaml`. YAML needs a second parser, and the format versions would continue at 4.
+- **Rejected** One `mara.toml` at the project root. A schema edit would change the configuration hash, and `project init` could not write the schema as its own file.
 
 ---
 
@@ -76,8 +76,8 @@
 | Status | Accepted |
 | Justifies | [REQ-RUN-WITHOUT-TOOLCHAIN](distribution.mara.md#01M7BF6GWPMWDV4VT1BA7NEZYN) |
 
-- A dispatcher package with one optional dependency per platform.
-- An install-time downloader. It depends on lifecycle scripts, which restricted environments disable.
+- **Decision** A dispatcher package with one optional dependency per platform.
+- **Rejected** An install-time downloader. It depends on lifecycle scripts, which restricted environments disable.
 
 ---
 
@@ -136,8 +136,8 @@
 | Status | Accepted |
 | Justifies | [REQ-NODE-LIBRARY](hosts.mara.md#01M7BF6H09NQCQTEZA4WEZAXEZ) |
 
-- An N-API addon over the same Rust host code as the CLI, shipped in the native packages.
-- The WASM engine with a host written in JavaScript. A second host would have to match the Rust one in file access, hashing, caching and running Soufflé.
+- **Decision** An N-API addon over the same Rust host code as the CLI, shipped in the native packages.
+- **Rejected** The WASM engine with a host written in JavaScript. A second host would have to match the Rust one in file access, hashing, caching and running Soufflé.
 
 ---
 
@@ -165,8 +165,10 @@
 | ID | ADR-DISPATCHED-RELEASE |
 | Status | Accepted |
 
-- Require an explicit dispatch on a tested commit, dry by default. Publish verified tarballs before tagging the commit.
-- Tag-triggered builds leave tags for failed releases. Rebuilding during retries can change the artifacts.
+- **Decision** Dispatch releases manually from a tested commit on `main`. Default to a dry run. Publish verified tarballs before tagging the commit.
+- **Rejected** Publishing on every merge that changes `CHANGELOG.md` would turn a changelog edit into a release.
+- **Rejected** Publishing from the integration branch would conflict with the release environment’s branch policy and existing provenance.
+- **Rejected** Automatic dry runs on every push would queue ahead of manual releases.
 
 ---
 
@@ -194,8 +196,8 @@
 | Status | Accepted |
 | Justifies | [REQ-AGENT-GUIDE](agents.mara.md#01M7BGRHWB2MGXEY5G41YP8E0G) |
 
-- The guide is compiled into the binary and delivered by `mara prime` and the MCP server instructions, as [zban](https://github.com/convesoft/zban) does.
-- A standalone skill, as in 0.3.0. It was installed separately and had to be matched to the binary's version by hand.
+- **Decision** The guide is compiled into the binary and delivered by `mara prime` and the MCP server instructions, as [zban](https://github.com/convesoft/zban) does.
+- **Rejected** A standalone skill, as in 0.3.0. It was installed separately and had to be matched to the binary's version by hand.
 
 ---
 
@@ -209,9 +211,9 @@
 | Status | Accepted |
 | Justifies | [REQ-AGENT-GUIDE](agents.mara.md#01M7BGRHWB2MGXEY5G41YP8E0G) |
 
-- Outside a project, `mara prime` and the MCP instructions say how to initialize one, and nothing more.
-- The full guide everywhere. It fills the context of projects that do not rely on Mara.
-- No output at all. Nothing would tell a user or agent how to start.
+- **Decision** Outside a project, `mara prime` and the MCP instructions say how to initialize one, and nothing more.
+- **Rejected** The full guide everywhere. It fills the context of projects that do not rely on Mara.
+- **Rejected** No output at all. Nothing would tell a user or agent how to start.
 
 ---
 
@@ -225,8 +227,8 @@
 | Status | Accepted |
 | Justifies | [REQ-AGENT-GUIDE](agents.mara.md#01M7BGRHWB2MGXEY5G41YP8E0G) |
 
-- One guide per binary, which sends the agent to schema inspection.
-- Listing the project's types and ID prefixes. MCP instructions are sent once per connection, so the list goes stale after a schema edit, and a large schema exceeds the size limit.
+- **Decision** One guide per binary, which sends the agent to schema inspection.
+- **Rejected** Listing the project's types and ID prefixes. MCP instructions are sent once per connection, so the list goes stale after a schema edit, and a large schema exceeds the size limit.
 
 ---
 
@@ -240,9 +242,9 @@
 | Status | Accepted |
 | Justifies | [REQ-WORK-FOLLOWS-CHANGE](performance.mara.md#01M7BF6H3A6YQ43351V9YSV3SQ) |
 
-- Each derived value has its own key, built from the hashes of the inputs it reads.
-- One fingerprint over the repository. Any unrelated file, `.git` change, failed request or idle period dropped everything.
-- Keys from paths or timestamps.
+- **Decision** Each derived value has its own key, built from the hashes of the inputs it reads.
+- **Rejected** One fingerprint over the repository. Any unrelated file, `.git` change, failed request or idle period dropped everything.
+- **Rejected** Keys from paths or timestamps.
 
 ---
 
@@ -256,9 +258,9 @@
 | Status | Accepted |
 | Justifies | [REQ-ONE-PROJECT-PER-OPERATION](project.mara.md#01M7BF6H8ND7YSXFMWCM0KXAAY) |
 
-- Include patterns select documents and code files, and `.gitignore` files in the project tree exclude them.
-- Configuration patterns only. Every project would list `target/`, `node_modules/` and its build output itself.
-- Git's global excludes and `.git/info/exclude`. They differ per machine, so hosts would disagree.
+- **Decision** Include patterns select documents and code files, and `.gitignore` files in the project tree exclude them.
+- **Rejected** Configuration patterns only. Every project would list `target/`, `node_modules/` and its build output itself.
+- **Rejected** Git's global excludes and `.git/info/exclude`. They differ per machine, so hosts would disagree.
 
 ---
 

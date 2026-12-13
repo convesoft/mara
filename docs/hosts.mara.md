@@ -172,8 +172,8 @@ In a browser the engine runs as WASM in a worker over supplied file contents. Ed
 | Status | Accepted |
 | Justifies | [REQ-CLI-MCP-PARITY](#01M7BF6H00N50GBQGCYF4RSR1Z) |
 
-- The `rmcp` SDK, as in 0.3.0, so that Mara does not maintain the protocol's edges itself. Its async runtime starts only in `mara mcp`, single-threaded.
-- A hand-written JSON-RPC server on `serde_json`. Every lifecycle, version and error rule of each protocol revision would be Mara's to keep.
+- **Decision** The `rmcp` SDK, as in 0.3.0, so that Mara does not maintain the protocol's edges itself. Its async runtime starts only in `mara mcp`, single-threaded.
+- **Rejected** A hand-written JSON-RPC server on `serde_json`. Every lifecycle, version and error rule of each protocol revision would be Mara's to keep.
 
 ---
 
@@ -187,9 +187,9 @@ In a browser the engine runs as WASM in a worker over supplied file contents. Ed
 | Status | Accepted |
 | Justifies | [REQ-CLI-MCP-PARITY](#01M7BF6H00N50GBQGCYF4RSR1Z) |
 
-- `<group> <verb>` for every operation. Only `search` and `get` stay top-level, because they return items, narrative and code alike.
-- A top-level `related`, as in 0.3.0. It lists relations from outside the `relation` group.
-- `relation get`, as in 0.3.0. A relation is one row, which `relation list` already returns with its location.
+- **Decision** `<group> <verb>` for every operation. Only `search` and `get` stay top-level, because they return items, narrative and code alike.
+- **Rejected** A top-level `related`, as in 0.3.0. It lists relations from outside the `relation` group.
+- **Rejected** `relation get`, as in 0.3.0. A relation is one row, which `relation list` already returns with its location.
 
 ---
 

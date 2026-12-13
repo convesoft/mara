@@ -126,8 +126,8 @@ When two Mara processes edit the same project at the same time, neither edit is 
 | Status | Accepted |
 | Justifies | [REQ-INTERRUPTED-EDIT-LOSES-NOTHING](#01M7BF6HJ3758Y06V61901ZSKK) |
 
-- A rename rewrites code markers and mention text, then the `ID` row, then inbound relation link text. A rename stopped before the `ID` row is completed by a rerun; one stopped after it leaves only stale relation link text, which validation reports and fix rewrites.
-- Mention text after the `ID` row, with the relation link text. A stop after the `ID` row would leave mentions with the old ID that no diagnostic reports, since mention text is free, and that no rerun reaches.
+- **Decision** A rename rewrites code markers and mention text, then the `ID` row, then inbound relation link text. A rename stopped before the `ID` row is completed by a rerun; one stopped after it leaves only stale relation link text, which validation reports and fix rewrites.
+- **Rejected** Mention text after the `ID` row, with the relation link text. A stop after the `ID` row would leave mentions with the old ID that no diagnostic reports, since mention text is free, and that no rerun reaches.
 
 ---
 
@@ -157,6 +157,6 @@ When two Mara processes edit the same project at the same time, neither edit is 
 | Status | Accepted |
 | Justifies | [REQ-INTERRUPTED-EDIT-LOSES-NOTHING](#01M7BF6HJ3758Y06V61901ZSKK) |
 
-- Check every target before the first write, then order the writes so that an interruption leaves only states validation reports. The MID in each link fragment keeps identity intact meanwhile, and one write lock per project serializes Mara's writers.
-- A journal of preimages with an explicit rollback command, as in 0.3.0. It adds transaction state that blocks writers, and recovery code.
-- Fix removing one copy after an interrupted move. Fix would delete an item and guess between the copies.
+- **Decision** Check every target before the first write, then order the writes so that an interruption leaves only states validation reports. The MID in each link fragment keeps identity intact meanwhile, and one write lock per project serializes Mara's writers.
+- **Rejected** A journal of preimages with an explicit rollback command, as in 0.3.0. It adds transaction state that blocks writers, and recovery code.
+- **Rejected** Fix removing one copy after an interrupted move. Fix would delete an item and guess between the copies.

@@ -89,10 +89,10 @@ In a project that uses the `engineering` template, an accepted item that breaks 
 | Justifies | [REQ-TEMPLATE-ACCEPTANCE-RULES](#01M7CT60KVJ75RV9GPP3SEF0WX) |
 | Justifies | [REQ-TEMPLATE-GATES-PROVE-READINESS](readiness.mara.md#01M7CT60MNF0XPXR9NB6X74F3B) |
 
-- Invariants judge only whether accepted knowledge is authoritative, gates judge named items for a candidate, and missing downstream work is neither.
-- One validity that also covers implementation and results. It turns the whole development lifecycle into document validity.
-- Implemented, verified or ready as a status or a field. They depend on the candidate and go stale.
-- A mandatory chain from goal to code. A small change needs only a requirement and its verification.
+- **Decision** Invariants judge only whether accepted knowledge is authoritative, gates judge named items for a candidate, and missing downstream work is neither.
+- **Rejected** One validity that also covers implementation and results. It turns the whole development lifecycle into document validity.
+- **Rejected** Implemented, verified or ready as a status or a field. They depend on the candidate and go stale.
+- **Rejected** A mandatory chain from goal to code. A small change needs only a requirement and its verification.
 
 ---
 
@@ -106,9 +106,9 @@ In a project that uses the `engineering` template, an accepted item that breaks 
 | Status | Accepted |
 | Justifies | [REQ-TEMPLATE-GATES-PROVE-READINESS](readiness.mara.md#01M7CT60MNF0XPXR9NB6X74F3B) |
 
-- A default of 25 cells informed by NASA/SP-2011-3422 §4.3.2.6, which a project tailors. It is neither NASA's own matrix nor a compliance claim.
-- No default. Every result that depends on a risk level would stay unavailable until a project writes 25 cells.
-- Likelihood times consequence as a score. A multiplication is not an adopted policy.
+- **Decision** A default of 25 cells informed by NASA/SP-2011-3422 §4.3.2.6, which a project tailors. It is neither NASA's own matrix nor a compliance claim.
+- **Rejected** No default. Every result that depends on a risk level would stay unavailable until a project writes 25 cells.
+- **Rejected** Likelihood times consequence as a score. A multiplication is not an adopted policy.
 
 ---
 
@@ -123,5 +123,5 @@ In a project that uses the `engineering` template, an accepted item that breaks 
 | Enforcement | Behavioral |
 | Justifies | [REQ-TEMPLATE-ACCEPTANCE-RULES](#01M7CT60KVJ75RV9GPP3SEF0WX) |
 
-- A `Supersedes` link stays valid after the replacing item retires.
-- Requiring an accepted source for every `Supersedes` link. A second replacement would invalidate the lineage that the first one records.
+- **Decision** A `Supersedes` link stays valid after the replacing item retires.
+- **Rejected** Requiring an accepted source for every `Supersedes` link. A second replacement would invalidate the lineage that the first one records.

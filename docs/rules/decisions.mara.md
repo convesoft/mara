@@ -12,11 +12,10 @@
 | Status | Accepted |
 | Justifies | [REQ-PROJECT-AUTHORED-LOGIC](index.mara.md#01M7BF6HDMR4G13G7VFDA770ZN) |
 
-- Soufflé. A program declares its typed input and output relations, mistakes are rejected before evaluation, and modules are native (`.include`, `.once`, `.comp`).
-- Fallback if Soufflé becomes unworkable: Nemo. Not chosen first because it is dynamically typed and silently skips mismatching rows.
-- GraphQL. Computed fields need custom resolvers or Mara-specific directives.
-- SPARQL. It has no modules or typed input and output declarations, so it needed a JSON wrapper plus separate SHACL constraints.
-- Rego (`regorus`). It forbids recursive rules.
+- **Decision** Soufflé. A program declares its typed input and output relations, mistakes are rejected before evaluation, and modules are native (`.include`, `.once`, `.comp`). Keep Nemo as a fallback if Soufflé becomes unworkable. Its dynamic typing can silently skip mismatched rows.
+- **Rejected** GraphQL. Computed fields need custom resolvers or Mara-specific directives.
+- **Rejected** SPARQL. It has no modules or typed input and output declarations, so it needed a JSON wrapper plus separate SHACL constraints.
+- **Rejected** Rego (`regorus`). It forbids recursive rules.
 
 ---
 
@@ -30,9 +29,9 @@
 | Status | Accepted |
 | Justifies | [REQ-PROJECT-AUTHORED-LOGIC](index.mara.md#01M7BF6HDMR4G13G7VFDA770ZN) |
 
-- Named configuration entries that point at a program's output relations. Programs stay plain Soufflé.
-- Output relations that register themselves by name, such as `invariant_error_<name>`. Names would carry hidden meaning, and a message has no place.
-- Reaching any output relation by program file and relation name. Helper relations would become public, without a description.
+- **Decision** Named configuration entries that point at a program's output relations. Programs stay plain Soufflé.
+- **Rejected** Output relations that register themselves by name, such as `invariant_error_<name>`. Names would carry hidden meaning, and a message has no place.
+- **Rejected** Reaching any output relation by program file and relation name. Helper relations would become public, without a description.
 
 ---
 
@@ -46,9 +45,9 @@
 | Status | Accepted |
 | Justifies | [REQ-PROJECT-AUTHORED-LOGIC](index.mara.md#01M7BF6HDMR4G13G7VFDA770ZN) |
 
-- Soufflé's command-line contract: a bundled child process natively, the Emscripten build in the browser worker.
-- The C++ interface ([`souffle/SouffleInterface.h`](https://souffle-lang.github.io/interface)) and [SWIG](https://souffle-lang.github.io/swig). They run only programs translated with `souffle -g` and compiled; the interpreter's `ProgInterface` leaves `run()` and `loadAll()` empty (`src/interpreter/ProgInterface.h:258`). Every rule change would need a C++ compiler on the user's machine, and none of it works in a browser.
-- In-process evaluation. Even with `SOUFFLE_ALLOW_SIGNALS` (`src/include/souffle/SignalHandler.h:96`), integer division by zero raises SIGFPE, and any C++ exception reaches `SignalHandler::error()`, which calls `exit(1)` (`SignalHandler.h:148–154`). A child process contains both.
+- **Decision** Soufflé's command-line contract: a bundled child process natively, the Emscripten build in the browser worker.
+- **Rejected** The C++ interface ([`souffle/SouffleInterface.h`](https://souffle-lang.github.io/interface)) and [SWIG](https://souffle-lang.github.io/swig). They run only programs translated with `souffle -g` and compiled; the interpreter's `ProgInterface` leaves `run()` and `loadAll()` empty (`src/interpreter/ProgInterface.h:258`). Every rule change would need a C++ compiler on the user's machine, and none of it works in a browser.
+- **Rejected** In-process evaluation. Even with `SOUFFLE_ALLOW_SIGNALS` (`src/include/souffle/SignalHandler.h:96`), integer division by zero raises SIGFPE, and any C++ exception reaches `SignalHandler::error()`, which calls `exit(1)` (`SignalHandler.h:148–154`). A child process contains both.
 
 ---
 
@@ -78,9 +77,9 @@
 | Status | Accepted |
 | Justifies | [REQ-PROJECT-AUTHORED-LOGIC](index.mara.md#01M7BF6HDMR4G13G7VFDA770ZN) |
 
-- `mara.dl` declares only what every vocabulary has. A template declares its own inputs, such as results, and a request supplies them.
-- `verification_result` and `validation_result` in `mara.dl`. Other vocabularies would carry them, and changing a column would need a Mara release.
-- Stored result files. Run results are not documentation.
+- **Decision** `mara.dl` declares only what every vocabulary has. A template declares its own inputs, such as results, and a request supplies them.
+- **Rejected** `verification_result` and `validation_result` in `mara.dl`. Other vocabularies would carry them, and changing a column would need a Mara release.
+- **Rejected** Stored result files. Run results are not documentation.
 
 ---
 
@@ -94,9 +93,9 @@
 | Status | Accepted |
 | Justifies | [REQ-PROJECT-AUTHORED-LOGIC](index.mara.md#01M7BF6HDMR4G13G7VFDA770ZN) |
 
-- A gate names subject, condition and unavailable relations, and Mara derives the outcome of each named item.
-- An outcome relation that each program fills. Every program would repeat the precedence of failed over unavailable and the handling of a wrong or empty scope.
-- A separate `required_validation` gate, as in the previous template. A validation is a named item of `release-ready`.
+- **Decision** A gate names subject, condition and unavailable relations, and Mara derives the outcome of each named item.
+- **Rejected** An outcome relation that each program fills. Every program would repeat the precedence of failed over unavailable and the handling of a wrong or empty scope.
+- **Rejected** A separate `required_validation` gate, as in the previous template. A validation is a named item of `release-ready`.
 
 ---
 

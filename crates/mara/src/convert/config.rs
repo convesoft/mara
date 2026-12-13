@@ -138,7 +138,7 @@ pub fn read(contents: &[u8], entries: &mut Vec<Entry>) -> Result<Legacy, Vec<Dia
                     line,
                     format!(
                         "the YAML rule files {files} are left out: 0.4.0 checks are Soufflé \
-                         programs (docs/rules/index.mara.md), and the files stay where they are"
+                         programs, and the files stay where they are"
                     ),
                 ));
             }
@@ -158,7 +158,7 @@ pub fn read(contents: &[u8], entries: &mut Vec<Entry>) -> Result<Legacy, Vec<Dia
                         line_of(language.span()),
                         format!(
                             "code language `{}` is left out: 0.4.0 finds code links in code \
-                             markers, not in SCIP indexes (docs/code.mara.md)",
+                             markers, not in SCIP indexes",
                             name.unwrap_or_default()
                         ),
                     ));

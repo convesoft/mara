@@ -154,8 +154,8 @@ No operation other than `mara code add` connects to another machine. With a gram
 | Status | Accepted |
 | Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
 
-- `@mara` comment markers, located by file and line or by a tree-sitter declaration.
-- SCIP indexers. `rust-analyzer scip` cost 14–20 s and about 3.3 GB on every read.
+- **Decision** `@mara` comment markers, located by file and line or by a tree-sitter declaration.
+- **Rejected** SCIP indexers. `rust-analyzer scip` cost 14–20 s and about 3.3 GB on every read.
 
 ---
 

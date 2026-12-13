@@ -111,9 +111,9 @@ A one-shot converter rewrites a 0.3.0 project (its `:::mara` documents, schema a
 | Justifies | [REQ-INTERRUPTED-EDIT-LOSES-NOTHING](authoring/writes.mara.md#01M7BF6HJ3758Y06V61901ZSKK) |
 | Justifies | [REQ-CONVERT-DIRECTIVE-CORPUS](#01M7BF6H30RYJTH5Z2YERBJ690) |
 
-- The documents first and the configuration last, so an interrupted conversion leaves a 0.3.0 project that rerunning the conversion completes, and that leftover joins those of [REQ-INTERRUPTED-EDIT-LOSES-NOTHING](authoring/writes.mara.md#01M7BF6HJ3758Y06V61901ZSKK). No user data is lost.
-- Holding the conversion to the leftovers of the other edits. A partly converted project is none of them.
-- The configuration first. A 0.4.0 project would read the unconverted `:::mara` blocks as narrative, so their items would drop out without a diagnostic.
+- **Decision** The documents first and the configuration last, so an interrupted conversion leaves a 0.3.0 project that rerunning the conversion completes, and that leftover joins those of [REQ-INTERRUPTED-EDIT-LOSES-NOTHING](authoring/writes.mara.md#01M7BF6HJ3758Y06V61901ZSKK). No user data is lost.
+- **Rejected** Holding the conversion to the leftovers of the other edits. A partly converted project is none of them.
+- **Rejected** The configuration first. A 0.4.0 project would read the unconverted `:::mara` blocks as narrative, so their items would drop out without a diagnostic.
 
 ---
 
@@ -127,6 +127,6 @@ A one-shot converter rewrites a 0.3.0 project (its `:::mara` documents, schema a
 | Status | Accepted |
 | Justifies | [REQ-CONVERT-DIRECTIVE-CORPUS](#01M7BF6H30RYJTH5Z2YERBJ690) |
 
-- Before writing any document, the converter writes the whole report to a file in the project with its own format version. The file stays as the record of the conversion, and a rerun keeps the entries of documents already converted and returns the whole report. It is complete on every surface and survives a power loss, at the cost of one persisted file in every converted project.
-- Printing the report before the first write. With `--format json`, through MCP or with a lost terminal, an interrupted run would still lose the omissions of the documents it had converted.
-- Keeping the dropped text in the converted document as an HTML comment. Every conversion's output would carry it.
+- **Decision** Before writing any document, the converter writes the whole report to a file in the project with its own format version. The file stays as the record of the conversion, and a rerun keeps the entries of documents already converted and returns the whole report. It is complete on every surface and survives a power loss, at the cost of one persisted file in every converted project.
+- **Rejected** Printing the report before the first write. With `--format json`, through MCP or with a lost terminal, an interrupted run would still lose the omissions of the documents it had converted.
+- **Rejected** Keeping the dropped text in the converted document as an HTML comment. Every conversion's output would carry it.

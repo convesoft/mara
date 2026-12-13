@@ -98,5 +98,5 @@ A gate of the `engineering` template passes only when every named item is proven
 | Enforcement | Behavioral |
 | Justifies | [REQ-TEMPLATE-GATES-PROVE-READINESS](#01M7CT60MNF0XPXR9NB6X74F3B) |
 
-- A result carries the revision of its Verification or Validation and of the Requirement, Need or Goal it was produced for, and counts only while both are current.
-- The revision of the Verification or Validation alone. A requirement that changes while its verification stays the same would keep its old passes.
+- **Decision** A result carries the revision of its Verification or Validation and of the Requirement, Need or Goal it was produced for, and counts only while both are current.
+- **Rejected** The revision of the Verification or Validation alone. A requirement that changes while its verification stays the same would keep its old passes.
