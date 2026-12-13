@@ -1,5 +1,5 @@
 ---
-title: "Read-back guard: close the six findings of re-check 3 on the item writer"
+title: Check the writer’s read-back guarantees for inserted and untouched text
 status: todo
 type: bug
 priority: deferred
@@ -15,7 +15,7 @@ created_at: 2026-11-15T14:49:59Z
 
 Goal: the writer's read-back guard refuses every edit after which bytes the edit did not write read differently, refuses no valid edit, and does near-linear work.
 
-Context: DES-ITEM-WRITER and ADR-READ-BACK-EVERY-EDIT in docs/authoring.mara.md; REQ-NEAR-LINEAR-SCALING, VER-SCALING, VER-WORK-COUNTERS and DES-PERFORMANCE-HARNESS in docs/verification.mara.md; code in `crates/mara-engine/src/write.rs`, `crates/mara-engine/src/write/read_back.rs`, `crates/mara-engine/src/document.rs`; history in mara-6ex559 (archived: "Review round 1" to "Review round 3").
+Context: `docs/authoring/index.mara.md#writing-item-text` and ADR-READ-BACK-EVERY-EDIT in docs/authoring/index.mara.md; REQ-NEAR-LINEAR-SCALING, the release scaling and work-counter tests and `docs/performance.mara.md#measure-work-and-scaling`; code in `crates/mara-engine/src/write.rs`, `crates/mara-engine/src/write/read_back.rs`, `crates/mara-engine/src/document.rs`; history in mara-6ex559 (archived: "Review round 1" to "Review round 3").
 
 ## Why this issue exists
 
@@ -48,8 +48,8 @@ Passed in re-check 3 and not to be re-opened: the D1/D2 cases of re-check 2; 144
 - [ ] D1, D2 and D6: no accepted edit changes what bytes it did not write read as (items, titles, rows, values, links and their targets, mentions, images, footnotes, headings, front matter, search words). Each with a test that fails without the fix
 - [ ] D3 and the inverse of D6: valid edits pass
 - [ ] D4: `insert`, `remove` and the guard are near-linear for many splices in one edit
-- [ ] D5: the wall-clock test is replaced by tests that fail on a planted quadratic path and cannot fail without a fault, in the way docs/verification.mara.md prescribes (work counters, or the release `performance` harness)
-- [ ] DES-ITEM-WRITER and ADR-READ-BACK-EVERY-EDIT state the rule as built
+- [ ] D5: the wall-clock test is replaced by tests that fail on a planted quadratic path and cannot fail without a fault, as `docs/performance.mara.md#measure-work-and-scaling` specifies (work counters, or the release `performance` harness)
+- [ ] `docs/authoring/index.mara.md#writing-item-text` and ADR-READ-BACK-EVERY-EDIT state the rule as built
 
 ## Moved to the backlog, 2026-11-15
 
@@ -63,3 +63,11 @@ The orchestrator's triage of the six findings, all exotic:
 - D4 needs as many blank lines in one gap, or as many front matter lines, as the edit has insertions or removals.
 - D5: the timing test has a 20× threshold against measured ratios of 0.1 to 0.9, and no false failure has been seen. If it ever fails without a fault, pull this finding back.
 - D6 needs two footnote labels that differ only by Unicode case folding, such as `ß` and `SS`.
+
+## mara-w8gafr
+
+Add the early-ending inserted item as its own case. Decide whether the guard requires an exact span, align Expect::Item and the guidance, and preserve the create and update refusals.
+
+- [ ] Decide whether the guard itself should refuse an inserted item that ends before its text, and align `docs/authoring/index.mara.md#writing-item-text` and the `Expect::Item` comment
+
+See REQ-MINIMAL-REWRITE, REQ-WORK-FOLLOWS-CHANGE.

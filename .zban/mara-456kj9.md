@@ -1,5 +1,5 @@
 ---
-title: One record per path for what a session holds of directories, ignore files and code
+title: Reuse session inputs across reads, scans and writes without stale or unbounded records
 status: todo
 type: task
 priority: deferred
@@ -14,6 +14,8 @@ related:
   - mara-enc837
   - mara-dskbzq
   - mara-dv7ad1
+  - mara-k9hywy
+  - mara-es7j9r
 discovered_from: mara-779tms
 created_at: 2026-11-21T21:32:26Z
 ---
@@ -27,9 +29,47 @@ Context: found by the architecture audit after 0.4.0-alpha.5 (Gemini, at `368fad
 - A file edited in place after a `get` kept its contents leaves the old contents and scan in `code_contents` and `code_scans` until the file is deleted (memory).
 - Every listing of the code files copies all directory and `.gitignore` records into `ancestors`, every other walk goes over `ancestors` to refresh it, and the walk reconciles the two maps (`held`, `Walk::kept`, `keep_ancestors`, `refresh_ancestors`).
 
-The auditor's suggestion: one cache with a map per kind, valid while its record holds for the file's metadata, and a code record `{ contents, scan }` shared by `read_code`, `scan_code` and `scan_listed`, with the lookup by `MarkerKey` shared too; membership (which directories a session watches, which files a request's view holds) kept apart from the cache; one rule for merging an unlocked read back under the session's lock (only while the file is still as read); full walks evict what they did not visit. Items: DES-INPUTS-AND-KEYS (docs/engine.mara.md), DES-DAEMON-SESSIONS (docs/daemon/index.mara.md), DES-CODE-READERS (docs/code/index.mara.md), REQ-NEVER-STALE, REQ-WORK-FOLLOWS-CHANGE, the decision of mara-agdnwh on how a session forgets code files (mara-7ztypp). High-risk: it is the session's freshness code.
+The auditor's suggestion: one cache with a map per kind, valid while its record holds for the file's metadata, and a code record `{ contents, scan }` shared by `read_code`, `scan_code` and `scan_listed`, with the lookup by `MarkerKey` shared too; membership (which directories a session watches, which files a request's view holds) kept apart from the cache; one rule for merging an unlocked read back under the session's lock (only while the file is still as read); full walks evict what they did not visit. Items: `docs/engine.mara.md#project-inputs`, `docs/daemon.mara.md#sessions-watching-and-concurrency`, `docs/code.mara.md#operations-that-read-code`, REQ-NEVER-STALE, REQ-WORK-FOLLOWS-CHANGE, the decision of mara-agdnwh on how a session forgets code files (mara-7ztypp). High-risk: it is the session's freshness code.
 
 - [ ] One record per path and kind; `ancestors`, `code_contents` and `code_scans` are gone, with `held`, `keep_ancestors`, `refresh_ancestors` and `Walk::kept`
-- [ ] One rule gives an unlocked read back to the session, and one rule forgets; DES-DAEMON-SESSIONS states them
-- [ ] The warm rows of VER-WORK-COUNTERS and VER-CODE-WORK-COUNTERS hold as before, and gain the rows for `get` then a listing of the code files (no second read, hash or parse) and for a `get` of a file whose contents the session already scanned under another path
-- [ ] Say which of mara-yv42pq, mara-2ndg14, mara-cytrb4 and mara-enc837 this closes
+- [ ] One rule gives an unlocked read back to the session, and one rule forgets; `docs/daemon.mara.md#sessions-watching-and-concurrency` states them
+- [ ] The warm rows of the work-counter tests and the code work-counter tests hold as before, and gain the rows for `get` then a listing of the code files (no second read, hash or parse) and for a `get` of a file whose contents the session already scanned under another path
+- [ ] Report which reuse cases below the implementation covers and coordinate the remaining watch policy with mara-es7j9r
+
+## mara-dv7ad1
+
+Read and hash a path used as both document and program only once per request.
+
+- [ ] `Walk::check` shares the read when the file has both roles; a work-counter test
+
+## mara-2ndg14
+
+After project validate, the first get of an unchanged, unmarked code file must record zero file reads. Cover this direction as well as get followed by a scan. Keep the memory bound and freshness checks.
+
+- [ ] Keep the contents of every scanned code file the session tracks, or record them from the scan in `State::code_contents`, within the session's memory
+- [ ] A warm test: `project validate`, then `get` of an unmarked code file's line counts 0 file reads
+- [ ] Update `docs/daemon.mara.md#sessions-watching-and-concurrency` (the bullet on code files)
+
+## mara-k9hywy
+
+Retain the warm counter checks for delayed derivation, moves, schema reloads and unchanged code.
+
+- [ ] Resolve each of the seven cases in mara-k9hywy or explain each exclusion. Check move and schema hashes, late settlement, charged watcher reads, untimed work, report timing, cross-project queries, repeat rules and fallback reuse.
+
+## mara-cytrb4
+
+Show that a session write and a code get do not copy unchanged inventory maps.
+
+- [ ] A write served in a session does not copy the inventory
+- [ ] `get` of a code location lists without cloning the inventory's maps
+
+## mara-yv42pq
+
+Bound retained records and check overlapping gets, unsettled ignores and paths matching both code and ignore files.
+
+- [ ] A `.gitignore` edited and read by a `get` while unsettled: the next `get` in the 2 s after the edit compares its reread with the inventory's older record, not with the record the `get` kept, and compiles the same rules again (`held` falls back to the first record when neither holds; prefer the record whose stat is the file's). No counter shows it
+- [ ] Kept records are bounded by the session's history, not by its current paths: a session that only runs `get` keeps the listings and compiled ignores of directories it no longer reaches until a listing of the code files or the idle period
+- [ ] Two overlapping `get`s around a `.gitignore` edit: the older one can remove the record the newer one kept, which costs one more read later
+- [ ] A `.gitignore` that a code include pattern also matches is read and hashed twice by a cold `get` of it (there before mara-h4z424)
+
+See REQ-NEAR-LINEAR-SCALING, ADR-DEBUG-PAUSE-POINT, ADR-CONTENT-KEYED-VALUES.

@@ -1,5 +1,5 @@
 ---
-title: When CARGO_TARGET_DIR is not `target`, the Soufflé that build-souffle.sh writes is not where the binary and the Nx keys look
+title: Use the configured Cargo output directory consistently for Soufflé
 status: todo
 type: bug
 priority: deferred
@@ -26,3 +26,15 @@ The binary also looks first for `souffle` beside its own executable (`crates/mar
 - [ ] Decide one place: the script follows `CARGO_TARGET_DIR`, or the binary also looks in the checkout's `target/`. Then align the script, the tests, the Nx inputs and the `souffle` target's output with it.
 
 The browser package's `mara-browser:build` (mara-jptfbq) refuses to copy the WebAssembly module when Cargo's target directory is not `target/` of the workspace, naming the directory and this issue, since Nx stores `mara-wasm:build`'s module only there.
+
+Check the sibling executable path in the test and validation cache keys. Exercise both browser copying and dispatcher packaging with redirected WebAssembly output.
+
+## mara-qwj7c1
+
+Make pack-native and validation resolve the same artifacts as Cargo. Share hook inputs and narrow validation outputs once lookup is fixed.
+
+- [ ] Shared named inputs for the hooks and the Soufflé key, used by both targets
+- [ ] `pack-native` resolves Soufflé from the artifact directory
+- [ ] `mara:validate`'s dependency-output glob is narrowed to what it reads, once the tests cover the lookup paths
+
+See ADR-NX-RUST-TASKS, ADR-SOUFFLE-AS-PROCESS.
