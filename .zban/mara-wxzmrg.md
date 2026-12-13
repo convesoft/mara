@@ -1,6 +1,6 @@
 ---
 title: D. Migrate Mara's own documents, Rust evidence and agent workflow together
-status: todo
+status: in-progress
 type: task
 parent: mara-nr89es
 blocked_by:
