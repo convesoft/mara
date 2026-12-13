@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -5,7 +6,7 @@ use mara_engine::config::{Config, parse_config};
 use mara_engine::facts::MARA_DL;
 use mara_engine::program::{Files, admit};
 use mara_engine::read::{Paging, ReadError, SchemaLayer, schema_get, schema_layer, schema_list};
-use mara_engine::schema::{Schema, parse_schema};
+use mara_engine::schema::{FieldKind, Schema, parse_schema};
 use serde_json::{Value, json};
 
 const TEMPLATES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../mara/templates");
@@ -62,6 +63,58 @@ fn engineering_lists_its_types_and_relations_and_exposes_their_details() {
 }
 
 #[test]
+fn lean_declares_four_types_and_their_enforcement_links() {
+    let (_, schema) = template("lean");
+    assert_eq!(schema.statuses, ["draft", "accepted", "retired"]);
+    let types: Vec<_> = schema
+        .types
+        .iter()
+        .map(|(name, ty)| (name.as_str(), ty.id_prefix.as_deref().unwrap()))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("decision", "ADR-"),
+            ("goal", "GOAL-"),
+            ("requirement", "REQ-"),
+            ("risk", "RISK-")
+        ]
+    );
+    for (name, field, values) in [
+        ("decision", "enforcement", ["structural", "behavioral"]),
+        ("requirement", "enforcement", ["structural", "behavioral"]),
+        ("risk", "kind", ["operational", "verification-gap"]),
+    ] {
+        let field = &schema.types[name].fields[field];
+        assert!(!field.required && !field.repeatable);
+        assert_eq!(field.kind, FieldKind::Enum(values.map(String::from).into()));
+    }
+    let relations: Vec<_> = schema.relations.keys().map(String::as_str).collect();
+    assert_eq!(
+        relations,
+        [
+            "accepts",
+            "contributes_to",
+            "decomposes",
+            "derives_from",
+            "enforces",
+            "implements",
+            "justifies",
+            "mitigates",
+            "supersedes",
+            "threatens",
+            "verifies"
+        ]
+    );
+    for name in ["implements", "verifies", "enforces"] {
+        assert_eq!(
+            schema.relations[name].targets["code"],
+            ["requirement", "decision"]
+        );
+    }
+}
+
+#[test]
 fn empty_has_statuses_but_no_declarations_or_rules() {
     let (config, schema) = template("empty");
     assert!(config.rules.is_none());
@@ -77,12 +130,26 @@ fn empty_has_statuses_but_no_declarations_or_rules() {
 
 #[test]
 fn engineering_programs_declare_the_relations_their_consumers_read() {
-    let (config, _) = template("engineering");
+    check_programs(
+        "engineering",
+        ["knowledge.dl", "readiness.dl", "risk-matrix.dl"],
+        ["knowledge.dl", "readiness.dl"],
+    );
+}
+
+#[test]
+fn lean_programs_declare_the_relations_their_consumers_read() {
+    let files = ["invariants.dl", "grounding.dl"];
+    check_programs("lean", files, files);
+}
+
+fn check_programs<const N: usize>(name: &str, paths: [&str; N], entries: [&str; 2]) {
+    let (config, _) = template(name);
     let rules = config.rules.unwrap();
     assert_eq!(rules.programs[0].path, ".mara/rules/*.dl");
-    let programs = ["knowledge.dl", "readiness.dl", "risk-matrix.dl"]
+    let programs = paths
         .map(|file| {
-            let path = Path::new(TEMPLATES).join("engineering/rules").join(file);
+            let path = Path::new(TEMPLATES).join(name).join("rules").join(file);
             (format!(".mara/rules/{file}"), fs::read(path).unwrap())
         })
         .into();
@@ -90,15 +157,14 @@ fn engineering_programs_declare_the_relations_their_consumers_read() {
         declarations: MARA_DL.as_bytes(),
         programs: &programs,
     };
-    let knowledge = admit(".mara/rules/knowledge.dl", &files).unwrap();
-    let readiness = admit(".mara/rules/readiness.dl", &files).unwrap();
+    let programs = BTreeMap::from(entries.map(|file| {
+        let path = format!(".mara/rules/{file}");
+        let program = admit(&path, &files).unwrap();
+        (path, program)
+    }));
     assert!(!rules.entries.is_empty());
     for entry in &rules.entries {
-        let program = match entry.program.path.as_str() {
-            ".mara/rules/knowledge.dl" => &knowledge,
-            ".mara/rules/readiness.dl" => &readiness,
-            path => panic!("unexpected program {path}"),
-        };
+        let program = &programs[&entry.program.path];
         for relation in entry.relations().into_iter().chain(&entry.inputs) {
             program.boundary(&relation.name).unwrap_or_else(|error| {
                 panic!("{} reads {}: {error:?}", entry.name, relation.name)

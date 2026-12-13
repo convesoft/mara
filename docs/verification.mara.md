@@ -317,16 +317,32 @@ Rust integration tests run every validation and read operation of the CLI, faili
 | Methods | Test |
 | Verifies | [REQ-PROJECT-INIT](project.mara.md#01M7BF6H8Z02SNKXD2XPGVD87M) |
 
-Rust integration tests run `project init` with the real CLI in disposable directories (`crates/mara/tests/init.rs`). For `schema list` and `schema get`, the CLI output must match the engine's output for the template. `crates/docs-checks/tests/template.rs` reads each shipped configuration and schema directly. It checks the engineering declarations, the relations its programs supply and the absence of declarations and rules in `empty`.
+Rust integration tests run `project init` with the real CLI in disposable directories (`crates/mara/tests/init.rs`). For `schema list` and `schema get`, the CLI output must match the engine's output for the template. `crates/docs-checks/tests/template.rs` reads each shipped configuration and schema directly. It checks the lean and engineering declarations, the relations their programs supply and the absence of declarations and rules in `empty`.
 
 | Case | Expectation |
 | --- | --- |
-| No template named, in the working directory and in a named one | The template's files are written there; the output lists exactly the files created; `project validate` reports no diagnostic |
-| `schema list` and `schema get` of that project | Every type and relation of [DES-ENGINEERING-VOCABULARY](template/vocabulary.mara.md#01M7BF6HH8CA2B9TQJ9DT32WDG), with its ID prefix, description, fields, allowed values, target types and constraints, and nothing else |
-| Items of that project with each of the statuses `Draft`, `Accepted` and `Retired`, and with another status | Valid; invalid |
+| No template named and each explicit template, in the working directory and a named one | The listed files match the shipped bytes in write order. Omitting the template gives the same result as `--template lean`. The project validates |
+| `schema list` and `schema get` of `engineering` | Every type and relation of [DES-ENGINEERING-VOCABULARY](template/vocabulary.mara.md#01M7BF6HH8CA2B9TQJ9DT32WDG), with its ID prefix, description, fields, allowed values, target types and constraints, and nothing else |
+| Items of `engineering` with each of the statuses `Draft`, `Accepted` and `Retired`, and with another status | Valid; invalid |
 | `empty` named | A configuration and a schema that declares no type and no relation; `project validate` reports no diagnostic |
 | A directory in which one of the files to write exists | Refused, naming that file; no file or directory is created |
 | The programs of `engineering` | Written under `.mara/rules/` and listed; `project validate` compiles them without a diagnostic; `query list` lists the template's invariants, queries, gates and three views ([DES-TEMPLATE-VIEWS](template/readiness.mara.md#01M7CT60NHPG3GY0V1F0MZ5QF0)) |
+
+---
+
+<a id="01M9R71FBT2NVXFJP5XCY2Y7FA"></a>
+
+### Check lean validation and views against indexed code
+
+| Type | Verification |
+| --- | --- |
+| ID | VER-LEAN-RULES |
+| Status | Accepted |
+| Methods | Test |
+| Verifies | [REQ-LEAN-GROUNDING](project.mara.md#01M9R71EQ863F87PMYD707BSF0) |
+| Verifies | [REQ-LEAN-ENFORCEMENT](project.mara.md#01M9R71EW5N84CVDX5ZA6DZG5S) |
+
+Run the CLI in a disposable lean project that indexes Rust comments. Compare the diagnostics and the rows of `grounding`, `file-grounding` and `enforcement-map` before and after removing the only check. Test a structural check, a behavioral check, an implementation alone and a decision without enforcement. Vary the risk kind, target, acceptance status and accepting decision independently, including a decision accepting its own gap.
 
 ---
 
@@ -375,11 +391,12 @@ Rust integration tests run `mara prime` and read the instructions of the real st
 | Case | Expectation |
 | --- | --- |
 | Inside a project, found from the working directory or named by `--project` | Both open with the same fixed heading and have the sections find and read, author, repair after hand edits, link code, and validate; operations appear as commands in `prime` and as tools in the MCP instructions |
-| Outside every project | Both say how to initialize a project and name no other operation or tool |
+| Outside every project | Both name the lean default, engineering and empty, and only the initialization operation |
 | A 0.3.0 project | Both say how to convert it and name no other operation or tool |
 | Each operation, option, tool and parameter that either rendering names | The CLI declares it or the MCP server lists it, compared as [DES-AGENT-GUIDE](agents.mara.md#01M7BGRHWQHQJJHC6XCXVDWDM8) describes |
 | Each operation that works in a project | The full guide names it, as a command in `prime` and as a tool in the MCP instructions |
-| Two projects whose schemas differ | The same guide |
+| All three templates | The same guide |
+| Paste the example into lean and engineering projects with its target present | One `project fix` resolves the link and the project validates |
 | A project whose configuration has an error | The full guide |
 | A server started with and one started without `--project` | The same instructions but for the sentence on the project; each names only parameters its tools list |
 | The MCP instructions | At most 3,800 characters |

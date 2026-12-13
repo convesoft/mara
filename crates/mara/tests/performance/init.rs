@@ -20,23 +20,21 @@ fn project_init_counts() {
     let targets = targets();
     for size in PULL_REQUEST_SIZES {
         let corpus = Corpus::generate(size, SEED);
-        for template in ["engineering", "empty"] {
-            let target = targets.path().join(format!("{template}-{size}"));
+        for template in [None, Some("lean"), Some("engineering"), Some("empty")] {
+            let target = targets
+                .path()
+                .join(format!("{}-{size}", template.unwrap_or("default")));
             let target = target.to_str().expect("a UTF-8 temporary directory");
-            let args = [
-                "project",
-                "init",
-                "--template",
-                template,
-                "--project",
-                target,
-            ];
+            let mut args = vec!["project", "init", "--project", target];
+            if let Some(name) = template {
+                args.extend(["--template", name]);
+            }
             let run = cli::run(corpus.root(), &args, 0);
             // 0 file reads, 0 hashes, 0 parses, 0 snapshot builds, and no other work.
             assert_eq!(
                 run.work,
                 WorkCounts::default(),
-                "mara project init --template {template} at {size}×"
+                "mara project init {template:?} at {size}×"
             );
         }
     }

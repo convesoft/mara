@@ -28,7 +28,7 @@ Name an item by its ID, MID or `<path>:<line>`, and types, relations, fields and
 
 ## Repair after hand edits
 
-Items written by hand may lack an anchor and have bare IDs as relation targets:
+Handwritten items can omit the anchor and use bare target IDs. This example assumes `REQ-SIGN-IN` exists and the schema allows the relation.
 
 ```markdown
 ---
@@ -39,7 +39,7 @@ Items written by hand may lack an anchor and have bare IDs as relation targets:
 | --- | --- |
 | ID | REQ-PASSKEYS |
 | Status | Draft |
-| Satisfies | NEED-SIGN-IN |
+| Derives from | REQ-SIGN-IN |
 
 Users sign in with a passkey.
 ```

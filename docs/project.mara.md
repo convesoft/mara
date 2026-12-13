@@ -28,7 +28,35 @@ An operation uses the nearest ancestor directory that holds a project configurat
 | Status | Accepted |
 | Satisfies | [NEED-STRUCTURED-KNOWLEDGE](product.mara.md#01M7BF6H61ST5R4855YZKCNJHC) |
 
-`project init` writes a project configuration and the schema and programs of a template into the current or a named directory: `engineering` unless `empty` is named. It refuses to overwrite an existing file and reports every file it created.
+In the current or a named directory, `project init` writes the same files in the same order with no template as with `--template lean`. The caller can also select `engineering` or `empty`. Mara refuses to overwrite an existing file and reports every file it creates.
+
+---
+
+<a id="01M9R71EW5N84CVDX5ZA6DZG5S"></a>
+
+### Check accepted requirements and decisions in lean projects
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-LEAN-ENFORCEMENT |
+| Status | Accepted |
+| Satisfies | [NEED-CONFORMANCE-FEEDBACK](product.mara.md#01M7BF6H6S3P42Y9TQ30T38WG6) |
+
+With a complete code index, lean validation requires `enforces` or `verifies` for each accepted requirement and each accepted decision with behavioral enforcement. Structural enforcement requires `enforces`, and decisions without an enforcement field need no check. Only an accepted `verification-gap` risk can waive a check, and only if it threatens the item and an accepted decision distinct from the item accepts the risk.
+
+---
+
+<a id="01M9R71EQ863F87PMYD707BSF0"></a>
+
+### Find the items that govern a change
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-LEAN-GROUNDING |
+| Status | Accepted |
+| Satisfies | [NEED-CODE-LINKS](product.mara.md#01M7BF6H7D3K8R07DTSRVVGX0G) |
+
+In a lean project, `grounding` shows a requirement or decision and its governing items. With code indexing enabled, `file-grounding` shows that context for the items linked from a file or directory. The `enforcement-map` view shows the required and observed checks, marker counts and waiver status for each non-retired requirement and decision.
 
 ---
 
@@ -205,15 +233,17 @@ acyclic = true
 | Status | Accepted |
 | Satisfies | [REQ-PROJECT-INIT](project.mara.md#01M7BF6H8Z02SNKXD2XPGVD87M) |
 
-- `project init [--template engineering|empty]` initializes the working directory, or the directory that `--project` names. That directory and each missing directory above it are created, and symbolic links in its path are resolved, as selection resolves a root.
-- The templates are embedded in the binary. Each writes its files in this order:
+- `project init [--template lean|engineering|empty]` initializes the working directory, or the directory that `--project` names. That directory and each missing directory above it are created, and symbolic links in its path are resolved, as selection resolves a root.
+- The templates are embedded in the binary. The table lists files in write order.
 
 | Template | Files |
 | --- | --- |
-| `engineering` | `.mara/schema.toml`, the vocabulary of [DES-ENGINEERING-VOCABULARY](template/vocabulary.mara.md#01M7BF6HH8CA2B9TQJ9DT32WDG) as the same text as this repository's `.mara/schema.toml`; `.mara/rules/knowledge.dl`, `.mara/rules/readiness.dl` and `.mara/rules/risk-matrix.dl`, the template's programs ([DES-TEMPLATE-QUERIES](template/readiness.mara.md#01M7CT60MW58QYX605NJNARD6H)), as the same text as this repository's; `.mara/config.toml` |
+| `lean` (default) | `.mara/schema.toml` with Goal, Requirement, Decision and Risk, `.mara/rules/invariants.dl` for [REQ-LEAN-ENFORCEMENT](#01M9R71EW5N84CVDX5ZA6DZG5S), `.mara/rules/grounding.dl` for [REQ-LEAN-GROUNDING](#01M9R71EQ863F87PMYD707BSF0), `.mara/config.toml` |
+| `engineering` | `.mara/schema.toml`, the vocabulary of [DES-ENGINEERING-VOCABULARY](template/vocabulary.mara.md#01M7BF6HH8CA2B9TQJ9DT32WDG), the programs `.mara/rules/knowledge.dl`, `.mara/rules/readiness.dl` and `.mara/rules/risk-matrix.dl` ([DES-TEMPLATE-QUERIES](template/readiness.mara.md#01M7CT60MW58QYX605NJNARD6H)), `.mara/config.toml` |
 | `empty` | `.mara/schema.toml`, with the statuses `draft`, `accepted` and `retired` and no type or relation; `.mara/config.toml` |
 
-- The configuration is the example of [DES-PROJECT-CONFIGURATION](project.mara.md#01M7BF6H9RDYSET9QTAKJWTX27). That of `engineering` adds `[rules]` with `programs = [".mara/rules/*.dl"]` and an entry for each of the template's queries, views, invariants and gates, every invariant of error severity. It comes last: until it exists, no operation selects the directory as a project.
+- The configuration is the example of [DES-PROJECT-CONFIGURATION](project.mara.md#01M7BF6H9RDYSET9QTAKJWTX27). Both `lean` and `engineering` set `programs = [".mara/rules/*.dl"]` in `[rules]` and register their queries, views and invariants. Each invariant has error severity. Only `engineering` registers gates. Mara writes the configuration last so no operation can select a partial project.
+- The lean configuration leaves `[code.languages.<name>]` commented out. Until you configure a language, the code index is empty and no marker can satisfy a check. Use `query view grounding --id REQ-EXAMPLE` for an item, `query view file-grounding --input path=src/` for a directory and `query view enforcement-map` for the whole project.
 - Before it creates anything, `project init` refuses a 0.3.0 project with `legacy-project`, a `.mara` that is a symbolic link with `symbolic-link`, and a file it would write that exists, whatever it is, or a `.mara` that is no directory, with `existing-file` ([DES-OPERATIONS](hosts/index.mara.md#01M7BF6H124JRJAQSYVQ21Q2JS)). The message and a diagnostic at line 1 name each such file.
 - The write procedure writes the files as files the edit creates ([DES-WRITE-PROCEDURE](authoring/writes.mara.md#01M7BF6HJA1E3SE8WJH77FGP17)). A new project has no `.mara` to lock: `project init` creates `.mara` just before step 1, then takes the lock on it.
 - A failure before the first rename removes each directory that `project init` created and that is empty again, the last created first. A directory that holds another program's file stays.

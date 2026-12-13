@@ -18,25 +18,19 @@ use serde_json::{Value, json};
 const SCHEMA: &str = ".mara/schema.toml";
 const CONFIG: &str = ".mara/config.toml";
 
-/// The files `project init` writes for the `engineering` template, in the order it writes them.
-const FILES: [&str; 5] = [
+const LEAN: [&str; 4] = [
+    SCHEMA,
+    ".mara/rules/invariants.dl",
+    ".mara/rules/grounding.dl",
+    CONFIG,
+];
+const ENGINEERING: [&str; 5] = [
     SCHEMA,
     ".mara/rules/knowledge.dl",
     ".mara/rules/readiness.dl",
     ".mara/rules/risk-matrix.dl",
     CONFIG,
 ];
-
-/// What `project init` writes into each of [`FILES`], unchanged.
-const TEMPLATE: [&str; 5] = [
-    include_str!("../templates/engineering/schema.toml"),
-    include_str!("../templates/engineering/rules/knowledge.dl"),
-    include_str!("../templates/engineering/rules/readiness.dl"),
-    include_str!("../templates/engineering/rules/risk-matrix.dl"),
-    include_str!("../templates/engineering/config.toml"),
-];
-
-/// The files of the `empty` template, in the order they are written.
 const EMPTY: [&str; 2] = [SCHEMA, CONFIG];
 
 /// A disposable directory under `$TMPDIR`, removed on drop.
@@ -159,45 +153,77 @@ fn changed(before: &Tree, after: &Tree) -> Vec<String> {
 }
 
 #[test]
-fn writes_the_engineering_template_into_the_working_or_a_named_directory() {
-    for named in [None, Some("existing"), Some("new/project")] {
-        let dir = Dir::new();
-        if named == Some("existing") {
-            fs::create_dir(dir.root.join("existing")).unwrap();
+fn writes_each_template_in_order_into_the_working_or_a_named_directory() {
+    let lean = [
+        include_str!("../templates/lean/schema.toml"),
+        include_str!("../templates/lean/rules/invariants.dl"),
+        include_str!("../templates/lean/rules/grounding.dl"),
+        include_str!("../templates/lean/config.toml"),
+    ];
+    let engineering = [
+        include_str!("../templates/engineering/schema.toml"),
+        include_str!("../templates/engineering/rules/knowledge.dl"),
+        include_str!("../templates/engineering/rules/readiness.dl"),
+        include_str!("../templates/engineering/rules/risk-matrix.dl"),
+        include_str!("../templates/engineering/config.toml"),
+    ];
+    let empty = [
+        include_str!("../templates/empty/schema.toml"),
+        include_str!("../templates/empty/config.toml"),
+    ];
+    for (template, files, shipped) in [
+        (None, LEAN.as_slice(), lean.as_slice()),
+        (Some("lean"), LEAN.as_slice(), lean.as_slice()),
+        (
+            Some("engineering"),
+            ENGINEERING.as_slice(),
+            engineering.as_slice(),
+        ),
+        (Some("empty"), EMPTY.as_slice(), empty.as_slice()),
+    ] {
+        assert_eq!(files.len(), shipped.len());
+        for named in [None, Some("existing"), Some("new/project")] {
+            let dir = Dir::new();
+            if named == Some("existing") {
+                fs::create_dir(dir.root.join("existing")).unwrap();
+            }
+            let before = tree(&dir.root);
+            let mut args = vec!["project", "init", "--format", "json"];
+            args.extend(template.iter().flat_map(|name| ["--template", *name]));
+            args.extend(named.iter().flat_map(|named| ["--project", *named]));
+            let run = dir.run(&args).status(0);
+            assert_eq!(
+                run.json(),
+                json!({"format_version": 1, "created": files}),
+                "{named:?}"
+            );
+            // Exactly the files reported, with the directories that hold them.
+            let target = named.map_or(String::new(), |named| format!("{named}/"));
+            let mut expected: Vec<String> = match named {
+                Some("new/project") => vec!["new".into(), "new/project".into()],
+                _ => Vec::new(),
+            };
+            expected.push(format!("{target}.mara"));
+            if template != Some("empty") {
+                expected.push(format!("{target}.mara/rules"));
+            }
+            expected.extend(files.iter().map(|file| format!("{target}{file}")));
+            expected.sort();
+            assert_eq!(changed(&before, &tree(&dir.root)), expected, "{named:?}");
+            // Each file matches the shipped template byte for byte.
+            for (file, contents) in files.iter().zip(shipped) {
+                assert_eq!(dir.read(&format!("{target}{file}")), *contents, "{file}");
+            }
+            let mut validate = vec!["project", "validate", "--format", "json"];
+            validate.extend(named.iter().flat_map(|named| ["--project", *named]));
+            let run = dir.run(&validate).status(0);
+            assert_eq!(run.json()["diagnostics"], json!([]), "{named:?}");
         }
-        let before = tree(&dir.root);
-        let mut args = vec!["project", "init", "--format", "json"];
-        args.extend(named.iter().flat_map(|named| ["--project", *named]));
-        let run = dir.run(&args).status(0);
-        assert_eq!(
-            run.json(),
-            json!({"format_version": 1, "created": FILES}),
-            "{named:?}"
-        );
-        // Exactly the files reported, with the directories that hold them.
-        let target = named.map_or(String::new(), |named| format!("{named}/"));
-        let mut expected: Vec<String> = match named {
-            Some("new/project") => vec!["new".into(), "new/project".into()],
-            _ => Vec::new(),
-        };
-        expected.push(format!("{target}.mara"));
-        expected.push(format!("{target}.mara/rules"));
-        expected.extend(FILES.iter().map(|file| format!("{target}{file}")));
-        expected.sort();
-        assert_eq!(changed(&before, &tree(&dir.root)), expected, "{named:?}");
-        // Each file matches the shipped template byte for byte.
-        for (file, contents) in FILES.iter().zip(TEMPLATE) {
-            assert_eq!(dir.read(&format!("{target}{file}")), contents, "{file}");
-        }
-        let mut validate = vec!["project", "validate", "--format", "json"];
-        validate.extend(named.iter().flat_map(|named| ["--project", *named]));
-        let run = dir.run(&validate).status(0);
-        assert_eq!(run.json()["diagnostics"], json!([]), "{named:?}");
     }
     // The human form lists the same files.
     let dir = Dir::new();
     let run = dir.run(&["project", "init"]).status(0);
-    let lines: String = FILES
+    let lines: String = LEAN
         .iter()
         .map(|file| format!("created {file}\n"))
         .collect();
@@ -211,7 +237,8 @@ fn writes_the_engineering_template_into_the_working_or_a_named_directory() {
 #[test]
 fn the_engineering_programs_compile_and_are_listed() {
     let dir = Dir::new();
-    dir.run(&["project", "init"]).status(0);
+    dir.run(&["project", "init", "--template", "engineering"])
+        .status(0);
     dir.write(
         "docs/a.mara.md",
         "<a id=\"01M7D8DZ2663WP3A0300000001\"></a>\n\n### Need\n\n| Type | Need |\n\
@@ -275,8 +302,12 @@ fn the_engineering_programs_compile_and_are_listed() {
 #[test]
 fn the_engineering_schema_declares_the_engineering_vocabulary_and_nothing_else() {
     let dir = Dir::new();
-    dir.run(&["project", "init"]).status(0);
-    let (schema, diagnostics) = parse_schema(SCHEMA, TEMPLATE[0].as_bytes());
+    dir.run(&["project", "init", "--template", "engineering"])
+        .status(0);
+    let (schema, diagnostics) = parse_schema(
+        SCHEMA,
+        include_bytes!("../templates/engineering/schema.toml"),
+    );
     assert_eq!(diagnostics, []);
     let schema = schema.unwrap();
     let layer = SchemaLayer {
@@ -314,7 +345,8 @@ fn the_engineering_schema_declares_the_engineering_vocabulary_and_nothing_else()
 #[test]
 fn takes_each_status_of_the_engineering_template_and_no_other() {
     let dir = Dir::new();
-    dir.run(&["project", "init"]).status(0);
+    dir.run(&["project", "init", "--template", "engineering"])
+        .status(0);
     let item = |n: usize, status: &str| {
         format!(
             "<a id=\"01M7D8DZ2663WP3A030000000{n}\"></a>\n\n### Term {n}\n\n| Type | Term |\n\
@@ -343,27 +375,15 @@ fn takes_each_status_of_the_engineering_template_and_no_other() {
 }
 
 #[test]
-fn writes_the_empty_template() {
+fn empty_declares_no_types_or_relations() {
     let dir = Dir::new();
-    let run = dir
-        .run(&["project", "init", "--template", "empty", "--format", "json"])
+    dir.run(&["project", "init", "--template", "empty"])
         .status(0);
-    assert_eq!(run.json(), json!({"format_version": 1, "created": EMPTY}));
-    let entries: Vec<String> = tree(&dir.root).into_keys().collect();
-    assert_eq!(entries, [".mara", CONFIG, SCHEMA]);
     let listed = dir
         .run(&["schema", "list", "--format", "json"])
         .status(0)
         .json();
     assert_eq!(listed["declarations"], json!([]));
-    let run = dir
-        .run(&["project", "validate", "--format", "json"])
-        .status(0);
-    assert_eq!(run.json()["diagnostics"], json!([]));
-    assert_eq!(
-        dir.read(CONFIG),
-        include_str!("../templates/empty/config.toml")
-    );
 }
 
 /// A case of the refusals, and what it puts into the directory before `project init` runs.
@@ -371,11 +391,11 @@ type Setup = (&'static str, fn(&Dir));
 
 #[test]
 fn refuses_to_overwrite_and_changes_nothing() {
-    let setups: [Setup; 9] = [
+    let setups: [Setup; 10] = [
         ("configuration", |dir| dir.write(CONFIG, "mine\n")),
         ("schema", |dir| dir.write(SCHEMA, "mine\n")),
         ("all", |dir| {
-            for file in FILES {
+            for file in LEAN {
                 dir.write(file, "mine\n");
             }
         }),
@@ -383,6 +403,10 @@ fn refuses_to_overwrite_and_changes_nothing() {
         ("a dangling link", |dir| {
             fs::create_dir(dir.root.join(".mara")).unwrap();
             std::os::unix::fs::symlink("missing", dir.root.join(CONFIG)).unwrap();
+        }),
+        ("a rule link", |dir| {
+            fs::create_dir_all(dir.root.join(".mara/rules")).unwrap();
+            std::os::unix::fs::symlink("missing", dir.root.join(LEAN[2])).unwrap();
         }),
         ("a directory", |dir| {
             fs::create_dir_all(dir.root.join(SCHEMA)).unwrap()
@@ -418,7 +442,8 @@ fn refuses_to_overwrite_and_changes_nothing() {
                 ("existing-file", &[CONFIG])
             }
             "schema" | "a directory" => ("existing-file", &[SCHEMA]),
-            "all" => ("existing-file", &FILES),
+            "a rule link" => ("existing-file", &LEAN[2..3]),
+            "all" => ("existing-file", &LEAN),
             ".mara is a file" => ("existing-file", &[".mara"]),
             "0.3.0" => ("legacy-project", &[]),
             _ => ("symbolic-link", &[CONFIG]),
@@ -448,7 +473,14 @@ fn refuses_to_overwrite_and_changes_nothing() {
             "invalid-argument",
         ),
         (
-            &["project", "init", "--template", "other"][..],
+            &[
+                "project",
+                "init",
+                "--template",
+                "other",
+                "--project",
+                "missing",
+            ][..],
             2,
             "invalid-argument",
         ),
@@ -460,6 +492,13 @@ fn refuses_to_overwrite_and_changes_nothing() {
         args.extend(["--format", "json"]);
         let run = dir.run(&args).status(status);
         assert_eq!(run.json()["error"]["code"], code, "{args:?}");
+        if args.contains(&"other") {
+            let error = run.json();
+            let message = error["error"]["message"].as_str().unwrap();
+            for name in ["lean", "engineering", "empty", "other"] {
+                assert!(message.contains(name), "{message}");
+            }
+        }
         assert_eq!(
             changed(&before, &tree(&dir.root)),
             [] as [&str; 0],
@@ -483,12 +522,12 @@ fn refuses_a_file_created_while_it_waits_and_leaves_nothing_behind() {
     let (run, seen) = paused(&dir, |_, _| {});
     run.status(0);
     let mut order = vec![""];
-    order.extend(FILES);
+    order.extend(LEAN);
     assert_eq!(seen, order);
 
     for with_mara in [false, true] {
         // Step 2: the first or the later file created before writing began.
-        for file in FILES {
+        for file in LEAN {
             let dir = Dir::new();
             if with_mara {
                 fs::create_dir(dir.root.join(".mara")).unwrap();

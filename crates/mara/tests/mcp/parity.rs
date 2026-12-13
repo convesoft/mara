@@ -109,6 +109,35 @@ impl Parity {
     }
 }
 
+#[test]
+fn init_defaults_to_lean_and_refuses_existing_projects() {
+    for args in [
+        &["project", "init"][..],
+        &["project", "init", "--template", "lean"],
+        &["project", "init", "--template", "empty"],
+    ] {
+        let mut p = Parity::new(Dir::new());
+        let created = p.expect(args, 0);
+        if !args.contains(&"empty") {
+            assert_eq!(
+                created["created"],
+                json!([
+                    ".mara/schema.toml",
+                    ".mara/rules/invariants.dl",
+                    ".mara/rules/grounding.dl",
+                    ".mara/config.toml"
+                ])
+            );
+        }
+        p.expect(&["schema", "validate"], 0);
+        p.expect(&["project", "validate"], 0);
+        let before = p.dir.files();
+        p.refused(args, "existing-file");
+        assert_eq!(p.dir.files(), before);
+        p.finish();
+    }
+}
+
 /// The real workflow: an agent initializes a project, creates, relates, updates, reads, moves
 /// and renames items, repairs hand edits with fix and validates clean, and meets failures.
 #[test]
@@ -486,6 +515,7 @@ fn undeclared_or_malformed_arguments_are_rejected_before_anything_runs() {
     let before = dir.files();
     for args in [
         &["item", "list", "--no-such-option", "x"][..],
+        &["project", "init", "--template", "other"],
         &[
             "item",
             "create",
@@ -515,6 +545,7 @@ fn undeclared_or_malformed_arguments_are_rejected_before_anything_runs() {
     };
     for (tool, arguments) in [
         ("item_list", json!({"no-such-option": "x"})),
+        ("project_init", json!({"template": "other"})),
         ("item_create", create(json!({"colour": "red"}))),
         ("item_create", create(json!({"line": "1"}))),
         ("item_create", create(json!({"line": 1.5}))),

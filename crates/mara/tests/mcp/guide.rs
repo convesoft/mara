@@ -168,6 +168,9 @@ fn outside_every_project_only_initialization_is_named() {
             seen.instructions
         );
         seen.check_names(&prime(&outside.root(), options), bound);
+        for text in ["default `lean`", "`engineering`", "`empty`"] {
+            assert!(seen.instructions.contains(text), "{}", seen.instructions);
+        }
         let expected = BTreeSet::from(["project_init".to_owned()]);
         assert_eq!(seen.tools_named(), expected, "{}", seen.instructions);
     }
@@ -191,6 +194,8 @@ fn a_legacy_project_gets_only_its_conversion() {
 #[test]
 fn the_instructions_depend_on_no_schema_and_no_valid_configuration() {
     let engineering = Seen::of(&Dir::project("engineering").root(), &[]);
+    let lean = Seen::of(&Dir::project("lean").root(), &[]);
+    assert_eq!(lean.instructions, engineering.instructions);
     let empty = Seen::of(&Dir::project("empty").root(), &[]);
     assert_eq!(empty.instructions, engineering.instructions);
     let broken = Dir::project("engineering");

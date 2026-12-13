@@ -385,6 +385,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     const httpBefore = filesOf(roots.http);
     for (const [root, name, args] of [
       [roots.http, "project_init", {}],
+      [roots.http, "project_init", { template: "lean" }],
       [roots.http, "project_init", { template: "engineering" }],
       [roots.http, "project_init", { template: "empty" }],
       // Arguments of no shape: the operation is unavailable before they are read.
