@@ -1,11 +1,12 @@
 ---
 title: D. Migrate Mara's own documents, Rust evidence and agent workflow together
-status: in-progress
+status: done
 type: task
 parent: mara-nr89es
 blocked_by:
   - mara-14r1ad
 created_at: 2026-12-13T16:52:55Z
+closed_at: 2026-12-13T18:26:29Z
 ---
 
 Keep one valid project at the landing commit. The old schema cannot express code verifies or enforces. Lean cannot read the old types and relations.
@@ -18,8 +19,8 @@ Keep one valid project at the landing commit. The old schema cannot express code
 - [x] Mark boundary implementations and actual structural or behavioral checks on surviving REQ or ADR IDs. Check grammar-derived relations, including tests. Do not count strings as markers. Add a missing check where possible. Bring genuine gaps and their separate accepting decisions to operator review. Never lower acceptance or invent a waiver to clear validation.
 - [x] Replace engineering-only instructions and broken pointers in AGENTS.md. Keep the worktree binary, direct mode, Nx environment, frozen install, both check commands, Berth, safety, tracking and integration rules. Preserve the managed Nx block byte for byte. Keep at most 120 other lines and at most 60 README lines.
 - [x] **Unit** Run `pnpm nx run docs-checks:test`, `pnpm nx run mara:test` and `pnpm nx run mara:validate`. Require the C enforcement cases and retained engineering cases to pass. Compare the ID map against paged results. Require zero missing survivor MIDs, removed item types or broken navigation links.
-- [ ] **Live** With the worktree binary run `project fix`, `schema validate`, `project validate` and a second fix with no new diff. Require zero errors. Inspect all pages of `query view enforcement-map` for accepted obligations. Require zero unexplained gaps or unavailable checks. Verify `query view file-grounding --input path=crates/mara/src/cli/init.rs` and `query view grounding --id REQ-PROJECT-INIT` return the expected intent. Follow README and index links in the committed package docs. Record the review of retained contracts and gaps.
-- [ ] **Perf** Compare the existing validation work counters and CPU scaling with trunk on the fixed corpus. Require zero counter regressions and growth at or below 2.3×. A smaller docs tree alone proves no speedup.
+- [x] **Live** With the worktree binary run `project fix`, `schema validate`, `project validate` and a second fix with no new diff. Require zero errors. Inspect all pages of `query view enforcement-map` for accepted obligations. Require zero unexplained gaps or unavailable checks. Verify `query view file-grounding --input path=crates/mara/src/cli/init.rs` and `query view grounding --id REQ-PROJECT-INIT` return the expected intent. Follow README and index links in the committed package docs. Record the review of retained contracts and gaps.
+- [x] **Perf** Compare the existing validation work counters and CPU scaling with trunk on the fixed corpus. Require zero counter regressions and growth at or below 2.3×. A smaller docs tree alone proves no speedup.
 
 ## Decisions made
 
@@ -35,3 +36,11 @@ Keep one valid project at the landing commit. The old schema cannot express code
 - Inspected both pages of `enforcement-map` and all three pages of `enforcement-links`. The 116 rows cover 53 accepted requirements and 8 decisions with proof, 52 decisions with no check required, and 3 drafts. The 112 implementation, 124 behavioral and 2 structural links matched the map. No accepted gaps, unavailable checks or waivers. Rust check links resolved to declarations. The install verifier resolved to its two comment lines.
 - REQ-TIME-BUDGETS remains provisional and has no proof. REQ-READS-DURING-VALIDATION has CLI and MCP tests for progress during validation and parity with direct mode. They do not measure the draft 20 ms target.
 - Independent review, both aggregate gates, release performance and verification of the committed package docs remain with the parent. Leave Live and Perf open until those results are recorded.
+
+## Integration
+
+- The integrated move and migration are 78b6c9a and 09f436b. Claude reviewed 22604cd..a2c0d07. We clarified 31 decisions, restored the recorded release alternatives, removed ambiguous file references from the conversion report and replaced 13 obsolete test labels. We also linked ten operation checks and validated the hand-written example in a fresh lean project.
+- At 7641f44 both project fix runs reported no changes. Schema and project validation reported zero errors and warnings. Both init grounding queries returned REQ-PROJECT-INIT and GOAL-ONE-SOURCE. The complete inventory confirmed all 120 surviving MIDs, 133 retirements, 24 reachable pages, no broken links, unchanged Rust configuration and 96 contributor lines outside the unchanged Nx block.
+- The 116 map rows and 248 code links agree with the source. Of these links, 112 implement, 134 verify and two enforce. All 53 accepted requirements and eight decisions requiring checks have proof. No waiver or unavailable result. The provisional time budget remains unmeasured.
+- pnpm run checks:fast and berth --exclusive pnpm run checks both exited 0 at 7641f44. The 634 selected Mara tests and 11 docs-checks tests passed. Baseline 9d74ad1 and head both passed all 32 selected release tests with two skipped, including cold_counts, growth_per_doubling and the release hook scan. No counter or 2.3× growth violation.
+- Both package builds passed. The installed documentation matched the checkout. All 15 installed workflow and file cases passed. As on ecfe932, the extra verify-install target exited 1 only for the same three glibc symbol ceiling failures in locally built artifacts. The release ABI ceiling remains 2.35. No publishing or release run. The operator retains the pre-merge review.
