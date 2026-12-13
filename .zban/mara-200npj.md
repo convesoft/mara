@@ -1,6 +1,6 @@
 ---
 title: A. Test parser and template behavior independently of the checkout
-status: todo
+status: in-progress
 type: task
 parent: mara-nr89es
 created_at: 2026-12-13T16:52:55Z
