@@ -262,8 +262,8 @@ impl Server {
 /// A project of the engineering template with one need and one requirement that satisfies it.
 pub fn engineering_project() -> Dir {
     let dir = Dir::new();
-    assert_eq!(cli(&dir.root(), &["project", "init"]).status, 0);
     for args in [
+        &["project", "init", "--template", "engineering"][..],
         &[
             "item",
             "create",
@@ -275,7 +275,7 @@ pub fn engineering_project() -> Dir {
             "status=draft",
             "--body",
             "Agents get answers quickly.",
-        ][..],
+        ],
         &[
             "item",
             "create",

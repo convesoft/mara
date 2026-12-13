@@ -111,7 +111,7 @@ impl Project {
     )]
     pub fn new() -> Project {
         let project = Project::bare();
-        project.run(&["project", "init"], 0);
+        project.run(&["project", "init", "--template", "engineering"], 0);
         let config = project.read(".mara/config.toml");
         project.write(".mara/config.toml", format!("{config}{CODE}"));
         let items = [

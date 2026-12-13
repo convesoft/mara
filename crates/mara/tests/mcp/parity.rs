@@ -114,7 +114,7 @@ impl Parity {
 #[test]
 fn an_agent_works_through_mcp_as_through_the_cli() {
     let mut p = Parity::new(Dir::new());
-    p.expect(&["project", "init"], 0);
+    p.expect(&["project", "init", "--template", "engineering"], 0);
     p.expect(&["schema", "list"], 0);
     p.expect(&["schema", "get", "requirement"], 0);
     p.expect(&["schema", "validate"], 0);

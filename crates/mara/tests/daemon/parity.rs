@@ -313,7 +313,8 @@ const NOT_IMPLEMENTED: &str = "requirement-implemented";
 fn project(test: &Test) -> PathBuf {
     let root = test.path().join("project");
     fs::create_dir(&root).unwrap();
-    test.direct(&root, &["project", "init"]).succeeded();
+    test.direct(&root, &["project", "init", "--template", "engineering"])
+        .succeeded();
     let config = root.join(".mara/config.toml");
     let template = fs::read_to_string(&config).unwrap();
     let rules = template.find("[rules]\n").expect("the template's rules");

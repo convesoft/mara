@@ -151,7 +151,7 @@ impl Project {
         for directory in ["home", "tmp", "project"] {
             fs::create_dir_all(project.root().join(directory)).unwrap();
         }
-        let init = project.mara(&["project", "init"]);
+        let init = project.mara(&["project", "init", "--template", "engineering"]);
         assert_eq!(init.status, 0, "{init:#?}");
         project
     }
