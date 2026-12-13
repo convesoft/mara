@@ -25,7 +25,7 @@ use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 /// The oldest Node that the packages support (DES-PACKAGES).
-const NODE_MAJOR: u32 = 24;
+const NODE_MINIMUM: (u32, u32) = (26, 1);
 
 /// The temporary directory of one test.
 pub struct Host {
@@ -144,25 +144,28 @@ impl Host {
     }
 }
 
-/// Checks that `node` is Node 24 or later, which every case needs.
+/// Checks the Node version required by every host case.
 fn node_version() {
+    let (major, minor) = NODE_MINIMUM;
     let output = Command::new("node").arg("--version").output();
     let version = match output {
         Ok(output) if output.status.success() => {
             String::from_utf8_lossy(&output.stdout).into_owned()
         }
         Ok(output) => panic!(
-            "the Node and browser cases need Node {NODE_MAJOR} or later: `node --version` failed: {output:?}"
+            "the Node and browser cases need Node {major}.{minor}.0 or later: `node --version` failed: {output:?}"
         ),
         Err(error) => {
-            panic!("the Node and browser cases need Node {NODE_MAJOR} or later on PATH: {error}")
+            panic!(
+                "the Node and browser cases need Node {major}.{minor}.0 or later on PATH: {error}"
+            )
         }
     };
-    let major = version.trim().trim_start_matches('v').split('.').next();
-    let major: Option<u32> = major.and_then(|major| major.parse().ok());
+    let mut parts = version.trim().trim_start_matches('v').split('.');
+    let mut next = || parts.next()?.parse::<u32>().ok();
     assert!(
-        major.is_some_and(|major| major >= NODE_MAJOR),
-        "the Node and browser cases need Node {NODE_MAJOR} or later, not {}",
+        next().zip(next()).is_some_and(|v| v >= NODE_MINIMUM),
+        "the Node and browser cases need Node {major}.{minor}.0 or later, not {}",
         version.trim()
     );
 }

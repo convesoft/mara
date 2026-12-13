@@ -95,7 +95,6 @@ export function install(dir, { binary = true, addon: withAddon = true } = {}) {
       name: "@convesoft/mara",
       version,
       bin: { mara: "bin/mara.cjs" },
-      engines: { node: ">=24" },
       optionalDependencies: { [nativeName]: version },
       ...libraryManifest,
     }),

@@ -3,7 +3,7 @@
 # cache: CI restores its own entries after it, and the release restores none.
 name: Set up the toolchains and dependencies
 description: >-
-  Installs the Rust toolchain that rust-toolchain.toml pins, the pnpm of packageManager, Node 24
+  Installs the Rust toolchain that rust-toolchain.toml pins, the pnpm of packageManager, Node 26
   and the pinned cargo-nextest, then runs pnpm install --frozen-lockfile.
 runs:
   using: composite
@@ -13,11 +13,11 @@ runs:
       run: rustup toolchain install
     # Installs the pnpm version that `packageManager` in package.json names.
     - uses: pnpm/action-setup@v6
-    # Node 24, the oldest Node that DES-PACKAGES supports. Both images have every tool that
+    # Node 26, the oldest major that DES-PACKAGES supports. Both images have every tool that
     # scripts/build-souffle.sh names, so no build tool is installed.
     - uses: actions/setup-node@v7
       with:
-        node-version: 24
+        node-version: "^26.1.0"
         package-manager-cache: false
     # cargo-nextest, which runs every `test` task (ADR-NX-RUST-TASKS): the prebuilt release for the
     # runner's architecture, checked against its pinned SHA-256. Moving the pin changes all three.
