@@ -30,7 +30,7 @@ Tasks:
 - [ ] macOS job in CI and in the release workflow
 - [ ] The test suite passes on macOS, including the daemon (runtime directory, file watching) and input discovery
 - [ ] Native package for macOS arm64 with the CLI, the Node addon and `souffle`
-- [ ] Install smoke test for CLI and MCP on macOS arm64, without lifecycle scripts
+- [ ] Before publication, run the install smoke test on macOS arm64 against staged packages in an isolated registry (mara-a4m588). In a clean environment without an external toolchain, run `npx --yes --ignore-scripts @convesoft/mara@0.4.0` with lifecycle scripts disabled. Exercise the CLI, MCP and daemon, including rule evaluation with the bundled Soufflé.
 - [ ] The settled bullet removed from docs/distribution.mara.md
 - [ ] The macOS check of REQ-BROWSER-ACCESS-AUTHORIZED: `lsof -a -p <pid> -iTCP -sTCP:LISTEN` lists no listening socket of a daemon started on demand or by plain `mara daemon start`, beside the Linux check in `crates/mara/tests/daemon/browser.rs` (mara-fkkcad)
 

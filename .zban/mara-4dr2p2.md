@@ -5,6 +5,8 @@ type: task
 tags:
   - deferred
 parent: mara-qzp1gd
+related:
+  - mara-hh81bw
 created_at: 2026-11-14T11:05:37Z
 ---
 
@@ -13,7 +15,7 @@ Run nightly checks for REQ-WORK-FOLLOWS-CHANGE and measure REQ-TIME-BUDGETS. The
 The maintainer deferred nightly measurements on 2026-11-14. Continue running required counter cases locally before handoff and integration. CI covers ordinary checks and the native and WebAssembly builds (mara-1avrq4 and mara-xsm8w6). Publishing belongs to mara-a3aq0n and mara-chjvk9.
 
 - [ ] Schedule both ignored 64× work-counter tests nightly. Keep the existing scaling and counter checks in CI.
-- [ ] Run `hyperfine` nightly on a reference machine named by the maintainer. Include a read during a long validation (mara-p27z9t).
+- [ ] Run `hyperfine` nightly on a reference machine named by the maintainer. Include a read during a long validation (mara-p27z9t) and a warm daemon read after a one-document edit at 16× and 64×. If the read exceeds its budget, profile the snapshot rebuild. Reopen mara-hh81bw if the rebuild is responsible.
 - [ ] Set budgets from the first measurements, add direct checks and move REQ-TIME-BUDGETS to Accepted once the proof is in place.
 
 See REQ-NEAR-LINEAR-SCALING, REQ-READS-DURING-VALIDATION.
