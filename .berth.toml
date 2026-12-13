@@ -1,0 +1,39 @@
+skip = [
+  "* {--help,-h,--version,-V}",
+  "nx {show,graph,watch,format:check}",
+  "nx {--watch,--watch=true}",
+]
+
+shared = [
+  "cargo {build,b,check,c,clippy,test,t,doc,d,rustc,run,r}",
+  "cargo nextest run",
+  "pnpm checks:fast",
+  "scripts/build-souffle.sh",
+  "scripts/build-souffle-wasm.sh",
+  "nx {build,test,lint,check,typecheck,validate,souffle,souffle-wasm,run-many,affected}",
+  "nx *:{build,test,lint,check,typecheck,validate,souffle,souffle-wasm}",
+  "nx *:{build,test,lint,check,typecheck,validate,souffle,souffle-wasm}:*",
+]
+
+# Full checks include the release performance test.
+exclusive = [
+  "cargo bench",
+  "hyperfine",
+  "pnpm checks",
+  "nx mara:test:performance",
+  "nx mara:test {-c,--configuration}=performance",
+  "nx mara:test {-c,--configuration} performance",
+  "nx test mara {-c,--configuration}=performance",
+  "nx test mara {-c,--configuration} performance",
+  "nx {run-many,affected} {-c,--configuration}=performance",
+  "nx {run-many,affected} {-c,--configuration} performance",
+  "cargo {test,t} {--release,-r,--profile=release}",
+  "cargo {test,t} --profile release",
+  "cargo nextest run {--release,-r,--cargo-profile=release}",
+  "cargo nextest run --cargo-profile release",
+  "nx bench",
+  "nx *:bench",
+  "nx *:bench:*",
+  "nx {-t,--target,--targets} *bench*",
+  "nx {-t,--target,--targets}=*bench*",
+]

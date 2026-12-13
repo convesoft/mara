@@ -73,7 +73,7 @@ The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` le
 - Once on each machine: `pnpm exec playwright install chromium`, the browser that the host tests drive ([VER-HOST-COMPARISON](docs/verification.mara.md#01M7D3NAQHP8HX0X0GCZMXD1Q9)), at the revision that the pinned Playwright names, into Playwright's per-user cache. They need Node 26.1.0 or later.
 - Install cargo-nextest, at the version that [DES-CI-WORKFLOW](docs/distribution.mara.md#01M82C8WTKYXH8S92ZJQ4FX73R) pins, before running the local checks.
 - `mara-engine:build:wasm32` is an architecture check of [VER-HOST-COMPARISON](docs/verification.mara.md#01M7D3NAQHP8HX0X0GCZMXD1Q9); `mara:test:performance` times a release build for [VER-SCALING](docs/verification.mara.md#01M7BF6HGRNQ5SJVNP89G1CCBW).
-- On this machine run Nx with `NX_DAEMON=false NX_USE_LOCAL=true` (no daemon, the worktree's own Nx) under `berth --`, and `pnpm run checks` under `berth --exclusive --`, because the performance test needs the machine to itself.
+- Run Nx with `NX_DAEMON=false NX_USE_LOCAL=true` to use the worktree's Nx without a daemon. Berth hooks apply [the checkout rules](.berth.toml) automatically. Without hooks, use `berth --exclusive pnpm run checks` on shared machines so the performance test runs alone.
 - CI runs the local checks on the pushes and pull requests named by [DES-CI-WORKFLOW](docs/distribution.mara.md#01M82C8WTKYXH8S92ZJQ4FX73R). CI replaces no local run.
 
 ## Review
