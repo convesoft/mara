@@ -43,69 +43,22 @@ fn engineering_lists_its_types_and_relations_and_exposes_their_details() {
     let listed = schema_list(&layer, &paging).unwrap();
     assert_eq!(listed.next_cursor, None);
     let data: Value = serde_json::from_str(&listed.json).unwrap();
-    let names: Vec<_> = data["declarations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| (row["kind"].as_str().unwrap(), row["name"].as_str().unwrap()))
-        .collect();
-    assert_eq!(
-        names,
-        [
-            ("type", "decision"),
-            ("type", "design"),
-            ("type", "evidence"),
-            ("type", "goal"),
-            ("type", "need"),
-            ("type", "requirement"),
-            ("type", "risk"),
-            ("type", "scenario"),
-            ("type", "term"),
-            ("type", "validation"),
-            ("type", "verification"),
-            ("relation", "accepts"),
-            ("relation", "contributes_to"),
-            ("relation", "decomposes"),
-            ("relation", "derives_from"),
-            ("relation", "exercises"),
-            ("relation", "implements"),
-            ("relation", "justifies"),
-            ("relation", "mitigates"),
-            ("relation", "satisfies"),
-            ("relation", "supersedes"),
-            ("relation", "supports"),
-            ("relation", "threatens"),
-            ("relation", "validates"),
-            ("relation", "verifies"),
-        ]
-    );
-    let get = |name| {
+    let listed = data["declarations"].as_array().unwrap();
+    let expected: Vec<Value> =
+        serde_json::from_str(include_str!("fixtures/engineering.json")).unwrap();
+    assert_eq!(listed.len(), expected.len());
+    for (row, declaration) in listed.iter().zip(expected) {
+        let name = declaration["name"].as_str().unwrap();
+        assert_eq!(row["kind"], declaration["kind"], "{name}");
+        assert_eq!(row["name"], name);
         let page = schema_get(&layer, name, &paging).unwrap();
+        assert_eq!(page.next_cursor, None);
         let data: Value = serde_json::from_str(&page.json).unwrap();
-        assert_eq!(data["declarations"].as_array().unwrap().len(), 1);
-        data["declarations"][0].clone()
-    };
-    let risk = get("risk");
-    assert_eq!(
-        risk["description"],
-        "An uncertain cause with an adverse consequence."
-    );
-    assert_eq!(risk["id_prefix"], "RISK-");
-    assert_eq!(risk["statuses"], json!(["draft", "accepted", "retired"]));
-    assert_eq!(risk["fields"][1]["name"], "likelihood");
-    assert_eq!(
-        risk["fields"][1]["values"],
-        json!(["rare", "unlikely", "possible", "likely", "almost-certain"])
-    );
-    let supersedes = get("supersedes");
-    assert_eq!(supersedes["same_type"], true);
-    assert_eq!(supersedes["acyclic"], true);
-    let implements = get("implemented_by");
-    assert_eq!(implements["name"], "implements");
-    assert_eq!(
-        implements["targets"],
-        json!({"code": ["requirement", "design", "verification"]})
-    );
+        assert_eq!(data["declarations"], json!([declaration]), "{name}");
+    }
+    let inverse = schema_get(&layer, "implemented_by", &paging).unwrap();
+    let data: Value = serde_json::from_str(&inverse.json).unwrap();
+    assert_eq!(data["declarations"][0]["name"], "implements");
 }
 
 #[test]
