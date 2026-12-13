@@ -1,6 +1,6 @@
 ---
 title: C. Make lean the default project template
-status: todo
+status: in-progress
 type: feature
 parent: mara-nr89es
 blocked_by:
