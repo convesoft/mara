@@ -11,6 +11,7 @@ related:
   - mara-h8bc9x
   - mara-y9yz9c
   - mara-rhaycg
+  - mara-jnvzxr
 discovered_from: mara-esxqzv
 created_at: 2026-11-15T15:39:30Z
 ---
@@ -49,6 +50,6 @@ Retain the destination of relative links to ordinary files and images after movi
 
 Test repair and move against ambiguous destinations. Preserve the separate decision on escaped references in project fix.
 
-- [ ] For escaped destinations in `project fix`, locate the written destination from parser events or document the remaining ambiguity.
+- [ ] For backslash escapes, character references and repeated destinations in titles during `project fix`, locate the written destination from parser events or document the remaining ambiguity.
 
 See REQ-MOVE-ITEM, REQ-ONE-FIX-OPERATION, REQ-INVALID-ROWS-REPORTED, ADR-READ-BACK-EVERY-EDIT.

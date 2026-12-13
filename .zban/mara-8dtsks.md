@@ -16,7 +16,7 @@ created_at: 2026-11-16T20:48:19Z
 
 Goal: an evaluation stopped at its memory or output limit, and the `mara` process that the interrupted-write tests kill by `SIGXFSZ`, leave no crash record also where `kernel.core_pattern` names a socket.
 
-Context: mara-2dnzjc gives the Soufflé child, and the tests' `mara` child, a soft core limit of 1 byte where the hard limit allows it (ADR-LIMIT-STOPS-NOT-CRASHES in `docs/rules/decisions.mara.md`, `docs/rules/evaluation.mara.md#evaluation-limits-and-errors`). The kernel checks that limit only for a piped `core_pattern`. A pattern that names a socket (`@@…`, systemd's kernel socket handler on hosts that enable it) ignores it, and systemd-coredump still writes the journal entry, without the core. The two stops are Soufflé's `abort()` after `std::bad_alloc` at `RLIMIT_AS` and `SIGXFSZ` at `RLIMIT_FSIZE`. A piped handler under an inherited hard core limit of 0 also keeps the record; the options below would cover that case too. The mechanism stays inside `limit()` and `spawn_and_wait` in `crates/mara/src/rules.rs`, which mara-ptq6xc (the Linux sandbox) may replace.
+Context: mara-2dnzjc gives the Soufflé child, and the tests' `mara` child, a soft core limit of 1 byte where the hard limit allows it (ADR-LIMIT-STOPS-NOT-CRASHES in `docs/rules/decisions.mara.md`, `docs/rules/evaluation.mara.md#evaluation-limits-and-errors`). The kernel checks that limit only for a piped `core_pattern`. A pattern that names a socket (`@@…`, systemd's kernel socket handler on hosts that enable it) ignores it, and systemd-coredump still writes the journal entry, without the core. The two stops are Soufflé's `abort()` after `std::bad_alloc` at `RLIMIT_AS` and `SIGXFSZ` at `RLIMIT_FSIZE`. A piped handler under an inherited hard core limit of 0 also keeps the record; the options below would cover that case too. The mechanism stays inside `limit()` and `spawn_and_wait` in `crates/mara/src/rules.rs` (see the Linux sandbox work in mara-ptq6xc).
 
 Options, not chosen:
 - Ignore `SIGXFSZ` in the child and read the output limit from the file sizes: an ignored signal survives `exec`, the write fails with `EFBIG`, and a file whose size reached `output_bytes` means `Limit::Output`.
@@ -37,7 +37,7 @@ Bound memory used by Mara itself when decoding up to 64 MiB per output. Retain a
 
 Test a gradual memory-limit stop under load and check for crash records separately from allocation failures.
 
-- [ ] Choose a gradual memory growth case and explain the choice in the program fault test.
+- [ ] Choose a gradual growth case that reaches the memory limit before the timeout even under load. Explain it in the test. Keep production limits unchanged and test hooks out of release builds.
 - [ ] Add the test; it passes repeatedly on `ubuntu-22.04` x64 under load
 
 See REQ-INTERRUPTED-EDIT-LOSES-NOTHING, ADR-GENERATED-JSON-IO, REQ-PROGRAM-FAULTS-REPORTED.

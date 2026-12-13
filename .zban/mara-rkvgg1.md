@@ -24,7 +24,7 @@ Send a ping after malformed input to check recovery. Obtain authorization before
 
 ## mara-qdmsnd
 
-Cover duplicate argument keys as well as malformed JSON. Preserve the maintainer decision about protocol compatibility.
+Compare duplicate keys in a JSON-RPC call with repeated CLI options. The `rmcp` map retains only the last value. The maintainer still needs to decide whether to match the CLI.
 
 - [ ] Decide: accept the parser's behaviour and say so in `docs/hosts.mara.md#mcp-server`, or reject duplicates and say how without re-implementing `rmcp`'s parsing
 

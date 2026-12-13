@@ -20,8 +20,8 @@ Everything connected to macOS is deferred to this issue on purpose (maintainer's
 
 Until this issue starts:
 
-- No workflow has a macOS job. CI and the release workflow start with the rc.1 epic (mara-1avrq4, mara-a3aq0n), on Linux only.
-- No other issue builds, tests or packages anything for macOS, or asks the maintainer to try something on a Mac.
+- No workflow has a macOS job. CI and the release workflow run on Linux (mara-1avrq4 and mara-a3aq0n).
+- Keep the platform probes in mara-sqgta5 deferred until a macOS runner is available. The packaging work in mara-a4m588 can finish on Linux.
 - macOS arm64 stays a supported platform of 0.4.0. This issue delivers it; the release waits for it.
 
 Tasks:

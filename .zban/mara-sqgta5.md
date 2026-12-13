@@ -30,7 +30,7 @@ Exercise native file watching on macOS, with a full rescan on dropped events and
 
 Verify concurrency cases and daemon CPU scaling on macOS alongside the platform resource-limit probes.
 
-- [ ] Measure daemon CPU time on macOS and document the method in `docs/performance.mara.md#measure-work-and-scaling`.
+- [ ] Measure daemon CPU time on macOS, evaluating `proc_pid_rusage` as a replacement for Linux `/proc`, and document the method in `docs/performance.mara.md#measure-work-and-scaling`.
 - [ ] The concurrency cases and the daemon scaling cases compile and pass on macOS
 
 See REQ-PROGRAM-FAULTS-REPORTED, ADR-KEEP-PLATFORMS-AND-NODE, ADR-ON-DEMAND-DAEMON, REQ-NEVER-STALE, REQ-READS-DURING-VALIDATION, REQ-NEAR-LINEAR-SCALING, ADR-SCALING-CPU-TIME.
