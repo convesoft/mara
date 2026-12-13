@@ -24,6 +24,7 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -236,7 +237,7 @@ function compareVersions(left, right) {
 
 // Starts `mara --no-daemon mcp`, sends `initialize`, closes its standard input and waits for it to
 // end. Settles on the child's `close`, or on its `error` when it cannot start.
-function mcpInitialize(mara, cwd, env) {
+function mcpInitialize(mara, binary, cwd, env) {
   const args = ["--no-daemon", "mcp"];
   return new Promise((resolve) => {
     const output = { stdout: "", stderr: "" };
@@ -295,6 +296,11 @@ function mcpInitialize(mara, cwd, env) {
       }
       if (serverInfo?.name !== "mara" || serverInfo?.version !== version) {
         problem = `expected serverInfo mara ${version}`;
+      }
+      // While stdin is open the original PID must already be the installed native server.
+      const executable = processExecutables().find((entry) => entry.pid === child.pid)?.executable;
+      if (executable !== binary) {
+        problem ??= `expected PID ${child.pid} to run ${binary}, found ${executable ?? "no process"}`;
       }
       closedAt = Date.now();
       child.stdin.end();
@@ -441,8 +447,10 @@ async function main() {
     };
   });
 
-  await verifyCase("mara mcp answers initialize", () =>
-    mcpInitialize(mara(installed), project, environment),
+  const nativeDirectory = path.join(installed, "node_modules", ...platform.name.split("/"));
+  const binary = path.join(nativeDirectory, "bin", "mara");
+  await verifyCase("mara mcp answers initialize at the dispatcher's PID", () =>
+    mcpInitialize(mara(installed), binary, project, environment),
   );
 
   await verifyCase("the daemon serves a validation", async () => {
@@ -498,7 +506,6 @@ async function main() {
       : JSON.stringify(reply) !== JSON.stringify(expected)
         ? "the result differs from what mara --format json project validate prints"
         : undefined;
-  const nativeDirectory = path.join(installed, "node_modules", ...platform.name.split("/"));
 
   await verifyCase("the Node library runs an operation embedded through the addon", () => {
     if (expected === undefined) {
@@ -639,6 +646,23 @@ import(${JSON.stringify(`${dispatcherName}/browser`)}).then(
     },
   );
 
+  await verifyCase("the native package is installed but its executable is missing", () => {
+    const saved = path.join(work, "saved-mara");
+    renameSync(binary, saved);
+    try {
+      const { result, details } = run(["--version"]);
+      return {
+        problem:
+          result.status === 1 && result.stdout === "" && result.stderr.includes(binary)
+            ? undefined
+            : "expected exit 1 and a message naming the missing executable",
+        details,
+      };
+    } finally {
+      renameSync(saved, binary);
+    }
+  });
+
   const refused = (env, description) => {
     const { result, details } = run(["--version"], { directory: withoutOptional, env });
     return {
@@ -744,10 +768,9 @@ import(${JSON.stringify(`${dispatcherName}/browser`)}).then(
   }
 
   if (platform.libc === "glibc") {
-    const directory = path.join(installed, "node_modules", ...platform.name.split("/"), "bin");
-    for (const binary of ["mara", "souffle", "mara.node"]) {
-      await verifyCase(`bin/${binary} needs no GLIBC_ version above ${minimumGlibc}`, () => {
-        const file = path.join(directory, binary);
+    for (const name of ["mara", "souffle", "mara.node"]) {
+      await verifyCase(`bin/${name} needs no GLIBC_ version above ${minimumGlibc}`, () => {
+        const file = path.join(nativeDirectory, "bin", name);
         const symbols = execFileSync("objdump", ["-T", file], {
           encoding: "utf8",
           maxBuffer: 256 * 1024 * 1024,

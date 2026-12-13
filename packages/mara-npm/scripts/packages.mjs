@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 export const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const root = path.resolve(project, "..", "..");
 export const dispatcherScript = path.join(project, "bin", "mara.cjs");
-export const { minimumGlibc, platforms } = createRequire(import.meta.url)(dispatcherScript);
+export const { minimumNode, minimumGlibc, platforms } = createRequire(import.meta.url)(
+  dispatcherScript,
+);
 export const dispatcherName = "@convesoft/mara";
 
 // The Node library in the dispatcher (DES-NODE-LIBRARY), which loads the native package's addon,
@@ -42,6 +44,7 @@ export const browserFiles = {
 // The members of the dispatcher's manifest that let an application import the library by the
 // package's name and the browser workspace as `@convesoft/mara/browser`.
 export const libraryManifest = {
+  engines: { node: `>=${minimumNode}` },
   type: "module",
   exports: {
     ".": { types: "./lib/index.d.ts", default: "./lib/index.js" },

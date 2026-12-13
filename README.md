@@ -4,12 +4,12 @@ Mara keeps project knowledge (goals, requirements, designs, decisions and the li
 
 ## Install the prerelease
 
-v0.4.0 is a rewrite from scratch. When published, `0.4.0-rc.1` is available under the npm dist-tag `next`: the CLI, the MCP server, the daemon and rule evaluation, for Linux x64 and arm64 with glibc 2.35 or later, Landlock for rule evaluation, and Node 24 or later. [Packages and platforms](docs/distribution.mara.md#01M7BF6GWZ72PGJNA3VQNZMDC8) lists what each later version adds.
+The npm dist-tag `next` installs the 0.4.0 prerelease for Linux x64 and arm64 with glibc 2.35 or later. Rule evaluation requires Landlock. Releases after `0.4.0-rc.2` require Node 26.1.0 or later for the CLI and Node library. See [Packages and platforms](docs/distribution.mara.md#01M7BF6GWZ72PGJNA3VQNZMDC8).
 
 `latest` is still 0.3.0 (source at tag `v0.3.0`), which reads the `:::mara` format that v0.4.0 replaces and converts ([migration](docs/migration.mara.md)). For one-off runs, name the version or tag:
 
 ```sh
-npx -y @convesoft/mara@next --version                       # mara 0.4.0-rc.1
+npx -y @convesoft/mara@next --version
 npm install --save-dev --save-exact @convesoft/mara@next    # in a project; then npx mara …
 ```
 

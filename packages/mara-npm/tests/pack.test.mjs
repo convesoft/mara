@@ -172,6 +172,7 @@ test("the dispatcher holds the Node library, the browser workspace with both mod
   assert.equal(result.status, 0, result.stderr);
   const manifest = JSON.parse(extract(result.tarball, "package.json", fixture));
   assert.equal(manifest.license, "(MIT OR Apache-2.0) AND UPL-1.0");
+  assert.deepEqual(manifest.engines, { node: ">=26.1.0" });
   assert.equal(manifest.type, "module");
   assert.deepEqual(manifest.exports, {
     ".": { types: "./lib/index.d.ts", default: "./lib/index.js" },
