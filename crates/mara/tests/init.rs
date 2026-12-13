@@ -185,8 +185,7 @@ fn writes_the_engineering_template_into_the_working_or_a_named_directory() {
         expected.extend(FILES.iter().map(|file| format!("{target}{file}")));
         expected.sort();
         assert_eq!(changed(&before, &tree(&dir.root)), expected, "{named:?}");
-        // Each file is the template's, unchanged; that the template is this repository's
-        // project is a check of `docs-checks`.
+        // Each file matches the shipped template byte for byte.
         for (file, contents) in FILES.iter().zip(TEMPLATE) {
             assert_eq!(dir.read(&format!("{target}{file}")), contents, "{file}");
         }
@@ -271,9 +270,8 @@ fn the_engineering_programs_compile_and_are_listed() {
     assert_eq!(entries.len(), 4, "{entries:?}");
 }
 
-/// `schema list` and `schema get` of the project return every declaration of the template's
-/// schema, as the engine reads it, and nothing else; that the schema declares the vocabulary page
-/// is a check of `docs-checks`.
+/// `schema list` and `schema get` return exactly the declarations the engine reads from the
+/// shipped schema.
 #[test]
 fn the_engineering_schema_declares_the_engineering_vocabulary_and_nothing_else() {
     let dir = Dir::new();
