@@ -1,10 +1,6 @@
-//! VER-READS-DURING-VALIDATION (`docs/daemon/verification.mara.md`, REQ-READS-DURING-VALIDATION):
-//! a read of a project is answered while a long validation of the same project runs, from the
-//! CLI and from one `mara mcp` session, and while a write of the project waits before its step 2
-//! (DES-WRITE-PROCEDURE). The test's directory is the `TMPDIR` of the daemon; the validation's
-//! `souffle` is a child of the daemon's process with its working directory in it. By order, each
-//! read returns while that process still runs and the validation has not answered, and the
-//! daemon's count of served requests rises by one with each read: the daemon answered it.
+//! Compare CLI and MCP reads with direct mode while a validation runs or a writer waits. Locate
+//! the validation's Soufflé child by the test's private temporary directory. Each read must
+//! increment the daemon's served count before validation finishes.
 
 use std::collections::HashMap;
 use std::fs;
@@ -35,8 +31,8 @@ const READS: [(&[&str], &str, &str); 3] = [
     ),
 ];
 
-/// A project whose invariant uses the long program of VER-EVALUATION-TIME-LIMIT, with a time
-/// limit of 60 s, and a started daemon serving it: the project's root and the daemon's process.
+/// A project whose invariant uses the long-running deadline fixture, with a time limit
+/// of 60 s, and a started daemon serving it: the project's root and the daemon's process.
 fn long_project(test: &Test) -> (PathBuf, u32) {
     let root = project(test, "project");
     fs::write(root.join(".mara/rules/flag.dl"), LONG).unwrap();
@@ -109,6 +105,7 @@ fn stop(test: &Test, souffle: u32) {
     }
 }
 
+// @mara verifies REQ-READS-DURING-VALIDATION
 #[test]
 fn reads_from_the_cli_are_answered_while_a_validation_runs() {
     let test = Test::new();
@@ -232,6 +229,7 @@ impl Session {
     }
 }
 
+// @mara verifies REQ-READS-DURING-VALIDATION
 #[test]
 fn reads_from_one_mcp_session_are_answered_while_its_validation_runs() {
     let test = Test::new();

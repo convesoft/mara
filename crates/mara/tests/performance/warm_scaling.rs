@@ -1,13 +1,12 @@
-//! The daemon cases of VER-SCALING (`docs/verification.mara.md`), timed as DES-PERFORMANCE-HARNESS
-//! says: `search`, `item list` and `project validate`, each repeated on settled inputs, and
-//! `search` and `item list` after one document edit, sent to one daemon the test starts with its
-//! own runtime directory. A run's time adds the daemon's CPU time, from a reading taken while it
-//! is idle, before the edit, to one taken once its CPU time has stopped advancing for 100 ms
-//! longer than the watcher's debounce after the response, so re-derivation counts in the run
-//! that needed it, whoever did it. Each run asserts the warm counts of its row of
-//! VER-WORK-COUNTERS, so no run that reruns a program, whose `souffle` the daemon's clock would
-//! miss, is timed, and the daemon's count of served requests rises by one with each, so no run
-//! served in-process is timed as the daemon's.
+//! Daemon CPU scaling: `search`, `item
+//! list` and `project validate`, each repeated on settled inputs, and `search` and `item list`
+//! after one document edit, sent to one daemon the test starts with its own runtime directory. A
+//! run's time adds the daemon's CPU time, from a reading taken while it is idle, before the edit,
+//! to one taken once its CPU time has stopped advancing for 100 ms longer than the watcher's
+//! debounce after the response, so re-derivation counts in the run that needed it, whoever did it.
+//! Each run asserts the warm counts of its expected work counts, so no run that reruns a program,
+//! whose `souffle` the daemon's clock would miss, is timed, and the daemon's count of served
+//! requests rises by one with each, so no run served in-process is timed as the daemon's.
 
 use std::cell::Cell;
 use std::fs;
@@ -38,7 +37,7 @@ struct Daemon {
 
 impl Daemon {
     fn start() -> Daemon {
-        // Short enough for the socket path; mode 0700, as DES-DAEMON-LIFECYCLE requires.
+        // Short enough for the socket path; mode 0700, as "Lifecycle" requires.
         let runtime = tempfile::Builder::new()
             .prefix("mara-scale-")
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
@@ -135,6 +134,7 @@ impl Drop for Daemon {
     }
 }
 
+// @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,

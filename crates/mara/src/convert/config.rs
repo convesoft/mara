@@ -1,6 +1,6 @@
 //! The 0.3.0 configuration, `.mara/project.toml`, and the configuration that replaces it
-//! (DES-CONVERSION-MAPPING in `docs/migration.mara.md`, DES-PROJECT-CONFIGURATION in
-//! `docs/project.mara.md`).
+//! (`docs/migration.mara.md` (Conversion mapping), `docs/project.mara.md` (Project
+//! configuration)).
 
 use std::ops::Range;
 
@@ -138,7 +138,7 @@ pub fn read(contents: &[u8], entries: &mut Vec<Entry>) -> Result<Legacy, Vec<Dia
                     line,
                     format!(
                         "the YAML rule files {files} are left out: 0.4.0 checks are Soufflé \
-                         programs (DES-RULE-CONSUMERS), and the files stay where they are"
+                         programs (docs/rules/index.mara.md), and the files stay where they are"
                     ),
                 ));
             }
@@ -158,7 +158,7 @@ pub fn read(contents: &[u8], entries: &mut Vec<Entry>) -> Result<Legacy, Vec<Dia
                         line_of(language.span()),
                         format!(
                             "code language `{}` is left out: 0.4.0 finds code links in code \
-                             markers, not in SCIP indexes (DES-CODE-MARKERS)",
+                             markers, not in SCIP indexes (docs/code.mara.md)",
                             name.unwrap_or_default()
                         ),
                     ));
@@ -238,7 +238,7 @@ fn relative(path: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// The converted configuration: the example of DES-PROJECT-CONFIGURATION with the 0.3.0 include
+/// The converted configuration: the example of "Project configuration" with the 0.3.0 include
 /// patterns, kept as written.
 pub fn render(include: &[(String, usize)]) -> String {
     let patterns: Vec<String> = include

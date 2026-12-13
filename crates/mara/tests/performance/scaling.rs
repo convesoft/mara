@@ -1,4 +1,4 @@
-//! VER-SCALING: growth per doubling of each operation's CPU time on a release build.
+//! Growth per doubling of each operation's CPU time on a release build.
 //!
 //! Each operation adds its case to `cli::cases`, which `growth_per_doubling` times, as it times
 //! the calls of `mcp::cases` through `mara mcp`.
@@ -24,6 +24,7 @@ const MARGIN: f64 = 4.0;
 /// Timed runs of each size of a pair that does not pass after the rounds.
 const RUNS: usize = 60;
 
+// @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -155,7 +156,7 @@ fn growth_per_doubling() {
 }
 
 /// At the grammar level: a marker before a long run of comments, whose owner, the declaration
-/// after the run, is found with work linear in the run (VER-CODE-WORK-COUNTERS).
+/// after the run, is found with work linear in the run.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -214,8 +215,8 @@ impl Documented {
     }
 }
 
-/// Work per row, holder or finding, which the item-and-edge check steps do not measure, so
-/// that no change makes it grow faster than the project (DES-PERFORMANCE-HARNESS).
+/// Work per row, holder or finding, which the item-and-edge check steps do not measure, so that no
+/// change makes it grow faster than the project.
 #[test]
 #[cfg_attr(
     debug_assertions,

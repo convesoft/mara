@@ -1,8 +1,7 @@
-//! Code markers (DES-CODE-MARKERS and DES-CODE-READERS in `docs/code.mara.md`): the scan
-//! of one code file, keyed by its contents, its language's comment prefixes and grammar, the code
-//! layer of every scanned file, and the code links that its markers make with a snapshot's items.
-//! At the grammar level the host parses the file and the scan reads what the grammar found
-//! ([`Syntax`]).
+//! Code markers: the scan of one code file, keyed by its contents, its language's comment prefixes
+//! and grammar, the code layer of every scanned file, and the code links that its markers make
+//! with a snapshot's items. At the grammar level the host parses the file and the scan reads what
+//! the grammar found ([`Syntax`]).
 
 mod outline;
 #[cfg(test)]
@@ -26,7 +25,7 @@ pub const SCANNER_VERSION: u32 = 2;
 /// The version of the code layer's key.
 const LAYER_VERSION: u32 = 1;
 
-/// The diagnostic codes of markers (DES-CODE-MARKERS, DES-SCHEMA-CHECKS).
+/// The diagnostic codes of markers.
 pub const INVALID_MARKER: &str = "invalid-marker";
 pub const UNRESOLVED_MARKER: &str = "unresolved-marker";
 pub const DISALLOWED_TARGET: &str = "disallowed-target";
@@ -34,8 +33,8 @@ pub const DISALLOWED_TARGET: &str = "disallowed-target";
 /// What starts a marker after its comment start.
 const MARA: &[u8] = b"@mara";
 
-/// The key of one file's markers: scanner version, the language's comment prefixes, its
-/// grammar's checksum at the grammar level and the file's hash (DES-INPUTS-AND-KEYS).
+/// The key of one file's markers: scanner version, the language's comment prefixes, its grammar's
+/// checksum at the grammar level and the file's hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MarkerKey(pub Hash);
 
@@ -99,13 +98,12 @@ pub struct ScannedFile {
     pub lines: usize,
     /// At the grammar level, the file's declarations and the owner of each line.
     pub outline: Option<Outline>,
-    /// Why the grammar of the file's language did not scan it, which was then scanned at the
-    /// basic level (DES-GRAMMAR-ASSETS).
+    /// Why the grammar of the file's language did not scan it, which was then scanned at the basic
+    /// level.
     pub fallback: Option<String>,
 }
 
-/// A code location (DES-CODE-MARKERS): its first line, and its declaration's name at the
-/// grammar level.
+/// A code location: its first line, and its declaration's name at the grammar level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Location<'a> {
     pub line: usize,
@@ -227,8 +225,8 @@ impl ScannedFile {
         }
     }
 
-    /// The owner of line `line`, 1-based: that line at the basic level, at the grammar level
-    /// the declaration that owns it, else the file (DES-CODE-MARKERS).
+    /// The owner of line `line`, 1-based: that line at the basic level, at the grammar level the
+    /// declaration that owns it, else the file.
     pub fn owner(&self, line: usize) -> Owner {
         match &self.outline {
             Some(outline) => outline.owner(line),
@@ -344,14 +342,14 @@ pub struct CodeFile {
     pub scanned: Arc<ScannedFile>,
 }
 
-/// Every code file that the configuration declares and the request read, by path, with the
-/// key of their sorted (path, marker key) pairs (DES-INPUTS-AND-KEYS).
+/// Every code file that the configuration declares and the request read, by path, with the key of
+/// their sorted (path, marker key) pairs.
 #[derive(Clone, Debug)]
 pub struct CodeLayer {
     files: Vec<CodeFile>,
     key: Hash,
-    /// The inventory's problems that may hide code: a code file that cannot be read, or a
-    /// place that may hold one. Code is completely read when there is none (DES-CODE-READERS).
+    /// The inventory's problems that may hide code: a code file that cannot be read, or a place
+    /// that may hold one. Code is completely read when there is none.
     pub unread: Vec<Diagnostic>,
 }
 
@@ -431,7 +429,7 @@ impl CodeLinks {
         let mut incoming: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut naming: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
         let mut problems = Vec::new();
-        // Each target's type is read once: an item's rows may be many (DES-PERFORMANCE-HARNESS).
+        // Each target's type is read once: an item's rows may be many.
         let mut types: HashMap<usize, String> = HashMap::new();
         let schema = snapshot.schema();
         let from_code: Vec<&str> = schema
@@ -593,10 +591,9 @@ pub struct CodeEdit {
 /// The edits that rename the ID `old_id` to `new_id` in every marker of `layer` that names it:
 /// only the ID's bytes change. A file with no such marker is not edited.
 ///
-/// Each edit is checked before it is returned: the bytes replaced are the old ID, and the new
-/// ID has the form of an ID, so the line stays a marker of the same relation that names the new
-/// ID (DES-CODE-READERS). A check that fails returns the file's path, and nothing is to be
-/// written.
+/// Each edit is checked before it is returned: the bytes replaced are the old ID, and the new ID
+/// has the form of an ID, so the line stays a marker of the same relation that names the new ID. A
+/// check that fails returns the file's path, and nothing is to be written.
 pub fn rename(layer: &CodeLayer, old_id: &str, new_id: &str) -> Result<Vec<CodeEdit>, String> {
     let mut edits = Vec::new();
     if old_id == new_id {

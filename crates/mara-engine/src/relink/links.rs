@@ -1,7 +1,7 @@
-//! Where a link writes the parts that a move or a rename rewrites: the path of its destination,
-//! in the link itself or in the link reference definition it uses, and its text
-//! (DES-MOVE-AND-RENAME). Each place is checked against what the parser read, so a link written
-//! in a way these functions do not follow is refused instead of rewritten wrongly.
+//! Where a link writes the parts that a move or a rename rewrites: the path of its destination, in
+//! the link itself or in the link reference definition it uses, and its text. Each place is
+//! checked against what the parser read, so a link written in a way these functions do not follow
+//! is refused instead of rewritten wrongly.
 
 use std::ops::Range;
 

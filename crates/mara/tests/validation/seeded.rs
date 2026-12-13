@@ -1,6 +1,5 @@
-//! VER-SEEDED-PROBLEMS: one instance of each failure of the built-in checks, several to a file,
-//! with an unknown configuration setting and an invalid schema declaration. Also the
-//! `project validate` case of VER-INVALID-ROWS and the inventory's problems.
+//! Seed several independent problems per file. Compare the diagnostics and whole-project verdict
+//! across pages, paths and individual item requests.
 
 use crate::{CONFIG, Dir, SCHEMA, at, document, item, json, line_of};
 
@@ -449,6 +448,7 @@ fn expected(dir: &Dir) -> Vec<(String, String, u64)> {
     expected
 }
 
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
 #[test]
 fn project_validate_reports_each_seeded_problem_once_and_nothing_else() {
     let dir = project(false);
@@ -571,6 +571,7 @@ fn item_validate_reports_the_problems_of_one_item_only() {
     );
 }
 
+// @mara verifies REQ-VALIDITY-COVERS-WHOLE-PROJECT
 #[test]
 fn a_page_or_a_path_keeps_the_validity_and_counts_of_the_whole_project() {
     let dir = project(false);
@@ -633,8 +634,8 @@ fn a_page_or_a_path_keeps_the_validity_and_counts_of_the_whole_project() {
     );
 }
 
-/// `--path` reads `.` parts, repeated and trailing `/` as 0.3.0 did, and refuses a path
-/// outside the project (DES-DIAGNOSTICS).
+/// `--path` reads `.` parts, repeated and trailing `/` as 0.3.0 did, and refuses a path outside
+/// the project.
 #[test]
 fn every_spelling_of_a_path_selects_the_same_diagnostics_and_key() {
     let dir = project(false);
@@ -707,8 +708,9 @@ fn the_project_without_its_problems_is_valid() {
     );
 }
 
-/// VER-INVALID-ROWS: an undeclared key, a value outside its field's allowed set and a row
-/// that repeats another give one diagnostic each.
+/// An undeclared key, a value outside its field's allowed set and a row that repeats another give
+/// one diagnostic each.
+// @mara verifies REQ-INVALID-ROWS-REPORTED
 #[test]
 fn reports_each_invalid_row_once() {
     let dir = Dir::project(SCHEMA);

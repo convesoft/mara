@@ -1,8 +1,7 @@
-//! `project init`: REQ-PROJECT-INIT in `docs/project.mara.md` and DES-PROJECT-INIT in
-//! `docs/project.mara.md`.
+//! `project init`: REQ-PROJECT-INIT in `docs/project.mara.md`.
 //!
-//! The templates are embedded in the binary. Their files are written through the write
-//! procedure (DES-WRITE-PROCEDURE) as files that must not exist, the configuration last.
+//! The templates are embedded in the binary. Their files are written through the write procedure
+//! as files that must not exist, the configuration last.
 
 use std::fs::{self, File};
 use std::io;
@@ -61,9 +60,7 @@ const LEAN: &[(&str, &str)] = &[
     ),
 ];
 
-/// The files of the `engineering` template: the vocabulary of DES-ENGINEERING-VOCABULARY, the
-/// programs of the template's knowledge rules and readiness, and the example configuration of
-/// DES-PROJECT-CONFIGURATION with their entries.
+/// Engineering ships its own vocabulary, knowledge rules, risk matrix and readiness gates.
 const ENGINEERING: &[(&str, &str)] = &[
     (
         ".mara/schema.toml",
@@ -87,8 +84,7 @@ const ENGINEERING: &[(&str, &str)] = &[
     ),
 ];
 
-/// The files of the `empty` template: the statuses and no type or relation, and the example
-/// configuration of DES-PROJECT-CONFIGURATION.
+/// The empty template declares statuses but no types or relations.
 const EMPTY: &[(&str, &str)] = &[
     (
         ".mara/schema.toml",

@@ -1,6 +1,6 @@
 //! The 0.3.0 schema, `schema.yaml`, as the vocabulary of the converted project, and the schema
-//! file that replaces it (DES-CONVERSION-MAPPING in `docs/migration.mara.md`, DES-SCHEMA-MODEL in
-//! `docs/project.mara.md`).
+//! file that replaces it (`docs/migration.mara.md` (Conversion mapping), `docs/project.mara.md`
+//! (Schema file)).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -174,7 +174,7 @@ fn key(name: &str) -> String {
 }
 
 /// Whether `name` is a schema name: lowercase ASCII letters and digits in parts joined by single
-/// `_` or `-` (DES-SCHEMA-MODEL).
+/// `_` or `-`.
 pub fn is_name(name: &str) -> bool {
     !name.is_empty()
         && name.split(['_', '-']).all(|part| {
@@ -185,7 +185,7 @@ pub fn is_name(name: &str) -> bool {
         })
 }
 
-/// The schema name that a 0.3.0 value becomes, read as a label (DES-METADATA-TABLE).
+/// The schema name that a 0.3.0 value becomes, read as a label.
 pub fn name_of(value: &str) -> String {
     label_name(value)
 }
@@ -508,7 +508,7 @@ impl Reader<'_> {
 }
 
 /// `values`, each with the name it becomes. Two values that become one label, and a value that
-/// becomes no name, are problems at the later value's line (DES-CONVERSION-MAPPING).
+/// becomes no name, are problems at the later value's line.
 fn names(
     path: &str,
     place: &str,

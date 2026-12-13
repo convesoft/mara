@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The npm part of release.yml's Dry run (DES-RELEASE-WORKFLOW in docs/distribution.mara.md):
+# The npm part of release.yml's Dry run:
 #
 #   release-dry-run.sh <directory>
 #

@@ -1,5 +1,4 @@
-//! List pages and the JSON form of read results (REQ-BOUNDED-PAGES and DES-PAGING in
-//! `docs/retrieval.mara.md`, DES-READ-RESULTS in `docs/retrieval.mara.md`).
+//! List pages and the JSON form of read results (REQ-BOUNDED-PAGES in `docs/retrieval.mara.md`).
 
 use crate::diagnostic::Diagnostic;
 use crate::hash::Hash;
@@ -8,8 +7,8 @@ use crate::paging::{self, Cursor, PAGE_BYTES};
 
 use super::{FORMAT_VERSION, Page, Paging, ReadError, TOO_LARGE};
 
-/// The most bytes of JSON that the inventory's diagnostics take on one page: the first of them,
-/// in path and line order, as many as fit (DES-READ-RESULTS).
+/// The most bytes of JSON that the inventory's diagnostics take on one page: the first of them, in
+/// path and line order, as many as fit.
 pub const DIAGNOSTIC_BYTES: usize = 8_192;
 
 /// How many of `diagnostics`, from the first, a page shows: the first `kept`, whatever their

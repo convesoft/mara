@@ -1,9 +1,11 @@
-//! VER-RENAME-ID, and the `item rename` row of VER-MID-RESOLUTION.
+//! Rename a handle and resolve the item by its original MID.
 
 use serde_json::json;
 
 use crate::{Project, X, documents, unchanged};
 
+// @mara verifies REQ-RENAME-ID
+// @mara verifies REQ-STABLE-IDENTITY
 #[test]
 fn renames_an_id_wherever_it_is_a_handle() {
     let project = Project::three_directories();
@@ -63,7 +65,7 @@ fn renames_an_id_wherever_it_is_a_handle() {
         assert_eq!(result["error"]["code"], "unknown-item", "{args:?}");
         unchanged(&tree, &project.tree(), &args.join(" "));
     }
-    // `get` and `relation list` of the MID (VER-MID-RESOLUTION).
+    // `get` and `relation list` of the MID.
     let got = project.json(&["get", X], 0);
     assert_eq!(got["node"]["id"], "REQ-RENAMED");
     assert_eq!(incoming(&project), sources);

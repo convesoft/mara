@@ -1,7 +1,7 @@
-//! Putting an edit on disk (DES-WRITE-PROCEDURE in `docs/authoring/writes.mara.md`): the project's write
-//! lock, the checks that refuse an edit whose files changed after it was computed, and each file
-//! replaced through a temporary file, in the order the edit gives. Nothing is read, hashed,
-//! parsed or built after the renames (ADR-NO-REDERIVATION-IN-CLI).
+//! Putting an edit on disk: the project's write lock, the checks that refuse an edit whose files
+//! changed after it was computed, and each file replaced through a temporary file, in the order
+//! the edit gives. Nothing is read, hashed, parsed or built after the renames
+//! (ADR-NO-REDERIVATION-IN-CLI).
 //!
 //! An operation takes the [`WriteLock`], loads its inputs, computes the edit as [`FileWrite`]s
 //! with the [`Basis`] of each file, and passes them to [`apply`].
@@ -34,9 +34,9 @@ pub struct WriteLock {
 
 impl WriteLock {
     // @mara implements REQ-WRITERS-SERIALIZED
-    /// Takes the write lock of the project at `root`, the canonical root that selection
-    /// returns, waiting while another process holds it. A `.mara` that is a symbolic link is
-    /// refused, never followed (DES-PROJECT-CONFIGURATION).
+    /// Takes the write lock of the project at `root`, the canonical root that selection returns,
+    /// waiting while another process holds it. A `.mara` that is a symbolic link is refused, never
+    /// followed.
     pub fn take(root: &Path) -> Result<WriteLock, WriteError> {
         let mara = root.join(".mara");
         let refuse = |code, message| WriteError {
@@ -101,7 +101,7 @@ pub enum Basis {
 }
 
 /// Contents as a check read them: their hash, and the file's stat and the time of that check, so
-/// that a later check reads and hashes the file again only when DES-INPUTS-AND-KEYS would.
+/// that a later check reads and hashes the file again only when "Project inputs" would.
 #[derive(Clone, Debug)]
 pub struct Version(Tracked<()>);
 
@@ -241,10 +241,10 @@ impl Refusal {
 // @mara implements REQ-REFUSED-EDIT-CHANGES-NOTHING
 // @mara implements REQ-INTERRUPTED-EDIT-LOSES-NOTHING
 // @mara implements REQ-WRITERS-SERIALIZED
-/// Writes the edit `files` into the locked project (DES-WRITE-PROCEDURE): checks that every
-/// file still has its basis, which refuses the whole edit otherwise, then replaces each file in
-/// order through a temporary file in its directory, checked once more just before its rename.
-/// A change found after the first rename stops the edit there.
+/// Writes the edit `files` into the locked project: checks that every file still has its basis,
+/// which refuses the whole edit otherwise, then replaces each file in order through a temporary
+/// file in its directory, checked once more just before its rename. A change found after the first
+/// rename stops the edit there.
 pub fn apply(
     lock: &WriteLock,
     files: &[FileWrite],
@@ -340,7 +340,7 @@ impl<'r> Target<'r> {
 
     /// Whether the file still has the contents of `basis`: still absent, or with the same hash,
     /// read again only when its stat changed or the last check that read it came less than 2 s
-    /// after it changed (DES-INPUTS-AND-KEYS).
+    /// after it changed.
     fn check(&self, basis: &Basis, work: &mut WorkCounts) -> Result<Current, Refusal> {
         let metadata = self.metadata()?;
         match (basis, metadata) {
@@ -481,8 +481,7 @@ fn sync_directory(directory: &Path) -> io::Result<()> {
     File::open(directory)?.sync_all()
 }
 
-/// A new MID from the current time and 80 bits of the system's random source
-/// (DES-ENGINE-BOUNDARY).
+/// A new MID from the current time and 80 bits of the system's random source.
 pub fn new_mid() -> io::Result<String> {
     let millis = system::now()
         .duration_since(UNIX_EPOCH)

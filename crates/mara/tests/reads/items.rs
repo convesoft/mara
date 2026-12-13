@@ -1,4 +1,4 @@
-//! VER-ITEM-LIST: `item list` on a project with items in several documents.
+//! `item list` on a project with items in several documents.
 
 use crate::search::{FILTER_CASES, filter_project};
 use crate::{Project, document, item, mid, names};
@@ -9,6 +9,7 @@ fn listed(project: &Project, args: &[&str]) -> Vec<String> {
     names(&project.run(&all).ok().json()["items"])
 }
 
+// @mara verifies REQ-LIST-ITEMS
 #[test]
 fn lists_every_item_once_in_path_and_source_order() {
     let project = filter_project();

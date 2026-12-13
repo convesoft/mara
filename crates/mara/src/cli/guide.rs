@@ -1,4 +1,4 @@
-//! `prime` and the agent guide: REQ-AGENT-GUIDE and DES-AGENT-GUIDE in `docs/agents.mara.md`.
+//! `prime` and the agent guide: REQ-AGENT-GUIDE in `docs/agents.mara.md`.
 //!
 //! One template, rendered by [`render`] for each surface: `prime` prints it, and the MCP server
 //! sends it as its instructions. In the template, `{{<words> <arguments>}}` names an operation
@@ -50,7 +50,7 @@ cli: Then run this command again for the workflow.
 mcp: Restart the server in the project to refresh these instructions.
 ";
 
-/// In a 0.3.0 project, which only the conversion reads (DES-PROJECT-CONFIGURATION).
+/// In a 0.3.0 project, which only the conversion reads.
 const LEGACY: &str = "\
 This is a Mara 0.3.0 project (`.mara/project.toml`), which this Mara only converts.
 

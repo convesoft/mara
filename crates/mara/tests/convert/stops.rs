@@ -1,5 +1,5 @@
-//! The `project convert` cases of VER-INTERRUPTED-EDITS: a conversion stopped at each file it
-//! writes, in each of the four ways, then rerun (ADR-CONVERSION-RERUN).
+//! The `project convert` cases of interrupted edits: a conversion stopped at each file it writes,
+//! in each of the four ways, then rerun (ADR-CONVERSION-RERUN).
 
 use std::fs;
 use std::io;
@@ -78,7 +78,7 @@ fn limited(project: &Project, limit: u64, ignore: bool) -> crate::Run {
                 return Err(io::Error::last_os_error());
             }
             // A soft core limit of 1 byte where the hard limit allows it: then a piped
-            // `core_pattern` records no crash for SIGXFSZ (DES-RULE-EXECUTION).
+            // `core_pattern` records no crash for SIGXFSZ.
             let mut core = libc::rlimit {
                 rlim_cur: 0,
                 rlim_max: 0,

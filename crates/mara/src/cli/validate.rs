@@ -1,8 +1,7 @@
 //! `project validate`, `item validate` and `schema validate`: REQ-REPORT-EVERY-PROBLEM,
-//! REQ-VALIDITY-COVERS-WHOLE-PROJECT and DES-DIAGNOSTICS in `docs/validation.mara.md`.
+//! REQ-VALIDITY-COVERS-WHOLE-PROJECT in `docs/validation.mara.md`.
 //!
-//! Validation is never refused: configuration and schema errors are reported with the rest
-//! (DES-PROJECT-CONFIGURATION).
+//! Validation is never refused: configuration and schema errors are reported with the rest.
 
 use std::fmt::Write as _;
 
@@ -83,8 +82,8 @@ fn input_keys(generation: &mara::inputs::Generation, evaluations: &[Hash]) -> Ve
 }
 
 // @mara implements REQ-REPORT-EVERY-PROBLEM
-/// Every problem of the project: configuration, schema, inventory, built-in checks, code
-/// markers (DES-CODE-READERS), programs and invariants.
+/// Every problem of the project: configuration, schema, inventory, built-in checks, code markers,
+/// programs and invariants.
 fn project_validate(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let root = context.root()?;
     let generation = context
@@ -95,7 +94,7 @@ fn project_validate(context: &mut Context, args: &Args) -> Result<Response, Fail
     let findings = generation.check(context.work);
     let mut facts = |_: &mut _| CodeFacts::new(&code, &generation.snapshot);
     let invariants = rules::invariants(&generation, Scope::Project, &mut facts, context.work);
-    // One key for every spelling of the same paths (DES-DIAGNOSTICS).
+    // One key for every spelling of the same paths.
     let mut paths: Vec<String> = args
         .values(PATH.name)
         .map(|path| project_path(path).expect("checked before the operation ran"))
@@ -124,9 +123,9 @@ fn project_validate(context: &mut Context, args: &Args) -> Result<Response, Fail
 }
 
 // @mara implements REQ-REPORT-EVERY-PROBLEM
-/// The problems of one item, named by its ID or MID, checked against the whole project. Code
-/// is listed, and read only when an invariant's program uses code links (DES-CODE-READERS); the
-/// problems of reading it are then the item's too.
+/// The problems of one item, named by its ID or MID, checked against the whole project. Code is
+/// listed, and read only when an invariant's program uses code links; the problems of reading it
+/// are then the item's too.
 fn item_validate(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let reference = args.argument(0);
     let root = context.root()?;

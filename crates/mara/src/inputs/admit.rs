@@ -1,5 +1,5 @@
-//! Whether a document that an edit creates would be an input of the project (DES-INPUTS-AND-KEYS
-//! in `docs/engine.mara.md`), judged from what the last request listed.
+//! Whether a document that an edit creates would be an input of the project, judged from what the
+//! last request listed.
 
 use std::sync::Arc;
 
@@ -17,8 +17,7 @@ pub struct Inadmissible {
     pub message: String,
 }
 
-/// The failure code of a path where an edit would create a document that is no input
-/// (DES-OPERATIONS).
+/// The failure code of a path where an edit would create a document that is no input.
 pub const NOT_AN_INPUT: &str = "not-an-input";
 
 impl Inputs {

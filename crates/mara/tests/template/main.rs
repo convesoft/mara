@@ -1,8 +1,7 @@
 #![cfg(unix)]
 
-//! VER-LEAN-RULES and VER-TEMPLATE-CASES run the real CLI on disposable projects.
-//! For engineering, `query report` must explain each failing invariant row and each row
-//! that makes a gate's item failed or unavailable.
+//! Run both templates through the CLI in disposable projects. For engineering, require `query
+//! report` to explain each failed invariant and every failed or unavailable gate row.
 //!
 //! The binary runs in direct mode (`MARA_NO_DAEMON=1`) with an environment of only `HOME` and
 //! `TMPDIR`, both inside the test's temporary directory; it finds the pinned `souffle` beside its
@@ -21,7 +20,7 @@ use std::process::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
-/// Rust at the basic level (DES-CODE-MARKERS).
+/// Rust at the basic level.
 const RUST: &str = "\n[code]\nformat_version = 1\n\n[code.languages.rust]\n\
                     include = [\"src/**/*.rs\"]\ncomment_prefixes = [\"//\"]\n";
 

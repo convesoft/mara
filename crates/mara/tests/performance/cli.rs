@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use crate::corpus::{CANDIDATE, Corpus, ITEM_VALIDATION_RUNS, RESULTS, VALIDATION_RUNS};
 use crate::cpu_time;
 
-/// One invocation of an operation on a corpus: a case of DES-PERFORMANCE-HARNESS.
+/// One invocation of an operation on a corpus: a case of "Measure work and scaling".
 pub struct Case {
     pub args: Vec<String>,
     /// The exit status on a generated corpus.
@@ -23,7 +23,7 @@ pub struct Case {
     pub code: Code,
 }
 
-/// The code files an operation reads (DES-CODE-READERS).
+/// The code files an operation reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
     None,
@@ -38,8 +38,8 @@ pub enum Code {
 pub enum Reads {
     /// The configuration and the schema.
     Schema,
-    /// The configuration, the schema and the `.gitignore` files where a code file can be, and
-    /// no document or program: `get` of a code location (DES-CODE-READERS).
+    /// The configuration, the schema and the `.gitignore` files where a code file can be, and no
+    /// document or program: `get` of a code location.
     Code,
     /// The configuration, the schema, the `.gitignore` files, every document and every program,
     /// which it parses into a snapshot and checks, and `runs` program runs.
@@ -101,8 +101,8 @@ pub fn cases(corpus: &Corpus) -> Vec<Case> {
         case(&["schema", "list"], Reads::Schema),
         case(&["schema", "get", "requirement"], Reads::Schema),
         case(&["query", "list"], Reads::Schema),
-        // `readiness.dl` uses code links and `knowledge.dl` does not (DES-TEMPLATE-QUERIES), so
-        // only the first reads code (DES-CODE-READERS).
+        // `readiness.dl` uses code links and `knowledge.dl` does not, so only the first reads
+        // code.
         with_code(
             &["query", "execute", "relevant-risks"],
             Reads::Evaluates { input_files: 0 },
@@ -210,8 +210,8 @@ pub fn cases(corpus: &Corpus) -> Vec<Case> {
     ]
 }
 
-/// The counters of the stats line (DES-PERFORMANCE-HARNESS), written here independently of
-/// `WorkCounts`, so a dropped or renamed counter fails.
+/// The counters of the stats line, written here independently of `WorkCounts`, so a dropped or
+/// renamed counter fails.
 const COUNTERS: [&str; 8] = [
     "file_reads",
     "hashes",
@@ -237,7 +237,7 @@ pub fn run(directory: &Path, args: &[impl AsRef<std::ffi::OsStr>], status: i32) 
 }
 
 /// [`run`] with the environment holding only `env`, and `MARA_NO_DAEMON=1` unless `env` names a
-/// runtime directory of the test as `XDG_RUNTIME_DIR` (DES-PERFORMANCE-HARNESS).
+/// runtime directory of the test as `XDG_RUNTIME_DIR`.
 pub fn run_with(
     directory: &Path,
     args: &[impl AsRef<std::ffi::OsStr>],

@@ -1,7 +1,7 @@
-//! The documents of a 0.3.0 project in the item format (DES-CONVERSION-MAPPING in
-//! `docs/migration.mara.md`): each `:::mara` block becomes an item written by the item writer,
-//! each relation one row on its source item, each `[[…]]` mention a mention link. Narrative and
-//! items already in the item format, as a stopped conversion leaves them, keep their bytes.
+//! The documents of a 0.3.0 project in the item format: each `:::mara` block becomes an item
+//! written by the item writer, each relation one row on its source item, each `[[…]]` mention a
+//! mention link. Narrative and items already in the item format, as a stopped conversion leaves
+//! them, keep their bytes.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -475,7 +475,7 @@ impl<'s> Conversion<'s> {
         if is_address(token.target) {
             let message = format!(
                 "{shown} stays as text: its target is not an item, and a relation leads to an item; \
-                 a code marker in that file can link it (DES-CODE-MARKERS)"
+                 a code marker in that file can link it (docs/code.mara.md)"
             );
             self.entry(source, line, message);
             return None;
@@ -781,7 +781,7 @@ fn is_address(target: &str) -> bool {
 fn not_an_item(shown: &str) -> String {
     format!(
         "{shown} is left out: its target is not an item, and a relation leads to an item; a code \
-         marker in that file can link it (DES-CODE-MARKERS)"
+         marker in that file can link it (docs/code.mara.md)"
     )
 }
 

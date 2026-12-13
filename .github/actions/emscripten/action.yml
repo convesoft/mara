@@ -1,6 +1,6 @@
-# The Emscripten SDK step of DES-CI-WORKFLOW (docs/distribution.mara.md), shared by ci.yml, before
-# it builds Soufflé's WebAssembly module, and release.yml, whose Pack dispatcher builds the module it
-# packs (DES-RELEASE-WORKFLOW). Runs after the checkout.
+# The Emscripten SDK step of "Continuous integration" (docs/distribution.mara.md), shared by
+# ci.yml, before it builds Soufflé's WebAssembly module, and release.yml, whose Pack dispatcher
+# builds the module it packs. Runs after the checkout.
 name: Install the Emscripten SDK
 description: >-
   Installs the Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, from emsdk's

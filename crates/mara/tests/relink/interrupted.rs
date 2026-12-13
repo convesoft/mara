@@ -1,6 +1,5 @@
-//! VER-INTERRUPTED-EDITS for move and rename: each run stops the operation at one file F it
-//! writes, in one of four ways, for every F; then `project validate` and, where the item says
-//! so, a rerun.
+//! Interrupt a move or rename in four ways at each file it writes. Validate the result and retry
+//! the operation when the original item still exists.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -23,7 +22,7 @@ enum Stop {
 
 struct Operation {
     args: &'static [&'static str],
-    /// The order of DES-WRITE-PROCEDURE.
+    /// Write order across files.
     order: [&'static str; 3],
 }
 
@@ -59,11 +58,13 @@ fn contents(project: &Project) -> Contents {
         .collect()
 }
 
+// @mara verifies REQ-INTERRUPTED-EDIT-LOSES-NOTHING
 #[test]
 fn stops_a_move_at_each_file_in_each_way() {
     stop_everywhere(&MOVE);
 }
 
+// @mara verifies REQ-INTERRUPTED-EDIT-LOSES-NOTHING
 #[test]
 fn stops_a_rename_at_each_file_in_each_way() {
     stop_everywhere(&RENAME);
@@ -97,7 +98,7 @@ fn stop_everywhere(operation: &Operation) {
             Stop::Changed,
             Stop::RenameFails,
         ] {
-            // The first file changed at its pause is VER-REFUSED-EDITS'.
+            // Changing the first file at its pause refuses the entire edit.
             if stop == Stop::Changed && index == 0 {
                 continue;
             }
@@ -135,7 +136,7 @@ fn stopped(operation: &Operation, index: usize, stop: Stop, limit: usize, new: &
                         return Err(std::io::Error::last_os_error());
                     }
                     // A soft core limit of 1 byte where the hard limit allows it: then a piped
-                    // `core_pattern` records no crash for SIGXFSZ (DES-RULE-EXECUTION).
+                    // `core_pattern` records no crash for SIGXFSZ.
                     let mut core = libc::rlimit {
                         rlim_cur: 0,
                         rlim_max: 0,

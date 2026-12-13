@@ -1,7 +1,6 @@
-//! Grammars in a browser workspace, which loads none (DES-BROWSER-WORKSPACE in
-//! `docs/hosts.mara.md`): every pinned grammar is `unavailable-grammar`, and its language's
-//! files are scanned at the basic level (DES-GRAMMAR-ASSETS in `docs/code.mara.md`). The
-//! native hosts' module, `grammar.rs`, loads them with tree-sitter, which this build leaves out.
+//! Grammars in a browser workspace, which loads none: every pinned grammar is
+//! `unavailable-grammar`, and its language's files are scanned at the basic level. The native
+//! hosts' module, `grammar.rs`, loads them with tree-sitter, which this build leaves out.
 
 use std::sync::Arc;
 

@@ -15,7 +15,7 @@ const NOT_TOOLS: [&str; 6] = [
     "prime",
 ];
 
-/// The document operations of DES-OPERATIONS, as tools.
+/// The document operations exposed as MCP tools.
 const TOOLS: [&str; 24] = [
     "project_init",
     "project_validate",
@@ -193,8 +193,8 @@ fn every_document_operation_is_a_tool_with_its_arguments_and_options() {
         for (option, repeatable) in &usage.options {
             let property = &properties[option];
             assert!(property["description"].is_string(), "{name} {option}");
-            // The inputs of a request: an object from each input's name to one value or to
-            // its rows (DES-MCP-SERVER).
+            // The inputs of a request: an object from each input's name to one value or to its
+            // rows.
             if option == "input" {
                 assert!(*repeatable, "{name} {option}");
                 assert_eq!(property["type"], "object", "{name} {option}");

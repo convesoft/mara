@@ -1,6 +1,6 @@
-// VER-BROWSER-WORKSPACE (docs/hosts/verification.mara.md): a page of the test works on the files
-// of a disposable project in a browser workspace; a copy of the project receives the same
-// requests and writes in CLI direct mode, and its files are the expected bytes.
+// A page of the test works on the files of a disposable project in a browser workspace; a copy of
+// the project receives the same requests and writes in CLI direct mode, and its files are the
+// expected bytes.
 
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";

@@ -1,6 +1,4 @@
-//! The validation operations through the real `mara` binary, on disposable projects under the
-//! temporary directory (`docs/validation.mara.md`; Verification items in
-//! `docs/verification.mara.md`).
+//! Run validation through the CLI on disposable projects with their own configuration.
 
 mod nested;
 mod rendering;

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The publication of release.yml's Publish job (DES-RELEASE-WORKFLOW in
-# docs/distribution.mara.md):
+# The publication of release.yml's Publish job:
 #
 #   release-publish.sh <directory> [<npm publish option>...]
 #

@@ -1,6 +1,6 @@
-//! VER-EXPLANATIONS (REQ-EXPLAIN-OUTCOMES, DES-RULE-EXECUTION, DES-QUERY-RESULTS): `query
-//! report` of rows of invariants and gates, compared with what `get` and `relation list` give
-//! for each leaf, and with the outcomes of `project validate` and `query gate`.
+//! REQ-EXPLAIN-OUTCOMES: `query report` of rows of invariants and gates, compared with what `get`
+//! and `relation list` give for each leaf, and with the outcomes of `project validate` and `query
+//! gate`.
 
 use std::fs;
 
@@ -66,6 +66,7 @@ fn join_entries() -> String {
            subjects = [\"subject\"]\nconditions = [\"condition\"]\ninputs = [\"result\"]\n"
 }
 
+// @mara verifies REQ-EXPLAIN-OUTCOMES
 #[test]
 fn an_invariant_row_is_explained_down_to_its_item_and_relation_rows() {
     let sandbox = Sandbox::new();
@@ -132,6 +133,7 @@ fn an_invariant_row_is_explained_down_to_its_item_and_relation_rows() {
     )));
 }
 
+// @mara verifies REQ-EXPLAIN-OUTCOMES
 #[test]
 fn a_gate_condition_row_names_the_supplied_input() {
     let sandbox = Sandbox::new();

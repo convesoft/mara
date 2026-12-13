@@ -1,7 +1,7 @@
-//! The case of DES-PERFORMANCE-HARNESS and ADR-TEST-IDLE-PERIOD (`docs/daemon.mara.md`)
-//! that finds no trace of the test idle period in a release build: a daemon started with the
-//! variable set keeps the session it opened past that period. That the binary does not hold the
-//! variable's name is the one check of `pause_points.rs`.
+//! The case of "Measure work and scaling" and ADR-TEST-IDLE-PERIOD (`docs/daemon.mara.md`) that
+//! finds no trace of the test idle period in a release build: a daemon started with the variable
+//! set keeps the session it opened past that period. That the binary does not hold the variable's
+//! name is the one check of `pause_points.rs`.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -26,6 +26,7 @@ fn mara(runtime: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+// @mara verifies ADR-TEST-IDLE-PERIOD
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -35,7 +36,7 @@ fn a_release_build_has_no_test_idle_period() {
     if cfg!(debug_assertions) {
         panic!("the test idle period is absent from a release build only");
     }
-    // A short path, mode 0700: a runtime directory as DES-DAEMON-LIFECYCLE requires.
+    // A short path, mode 0700: a runtime directory as "Lifecycle" requires.
     let runtime = tempfile::Builder::new()
         .prefix("mara-idle-")
         .permissions(std::fs::Permissions::from_mode(0o700))

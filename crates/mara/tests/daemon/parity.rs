@@ -1,11 +1,5 @@
-//! The daemon case of VER-HOST-COMPARISON (`docs/verification.mara.md`), which verifies
-//! REQ-SAME-RESULT-ON-EVERY-HOST: each document operation that the daemon serves, failing
-//! requests and writes included, sent from the CLI and from `mara mcp` to a daemon of the test
-//! whose session an earlier request opened, returns the JSON of CLI direct mode and leaves the
-//! files that direct mode leaves. Generated MIDs are paired as VER-CLI-MCP-PARITY pairs them.
-//! That daemon answered each request: `served` of `mara daemon status` rose by one across it
-//! (VER-DAEMON-START). The project declares Rust at the basic level, so the operations that read
-//! code (DES-CODE-READERS) read the markers of its code files.
+//! Compare daemon responses and changed files with CLI direct mode on a second project. Pair
+//! generated MIDs across runs. Check that the daemon's served count rises once per request.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -21,8 +15,8 @@ use requests::{Files, Usage, files, mcp_request, pair_mids, usage};
 use crate::mcp::Server;
 use crate::{Run, Test, settle};
 
-/// The document operations that run in the client's process, never in the daemon
-/// (DES-DAEMON-LIFECYCLE), so the daemon case leaves them out.
+/// The document operations that run in the client's process, never in the daemon, so the daemon
+/// case leaves them out.
 const IN_PROCESS: &[&str] = &["project_init", "project_convert"];
 
 /// A project, a daemon of the test that holds its session, and a `mara mcp` that sends its
@@ -36,7 +30,7 @@ struct Comparison<'a> {
     served: u64,
     server: Server,
     /// A `mara mcp --no-daemon`: what the server prints for arguments it rejects itself, which
-    /// name the parameter, not the CLI's option (DES-MCP-SERVER).
+    /// name the parameter, not the CLI's option.
     direct_server: Server,
     usages: Vec<Usage>,
     tools: Vec<Value>,
@@ -169,15 +163,15 @@ impl<'a> Comparison<'a> {
     }
 
     /// A required option left out: the CLI's operation rejects it in the daemon, and `mara mcp`
-    /// before it sends the call, naming the parameter (DES-MCP-SERVER).
+    /// before it sends the call, naming the parameter.
     fn rejected_by_mcp(&mut self, args: &[&str]) {
         let run = self.request_as(args, true, false);
         assert_eq!(run.status.code(), Some(2), "{args:?}: {run:?}");
         assert_eq!(run.json()["error"]["code"], "invalid-argument", "{args:?}");
     }
 
-    /// Arguments that the client rejects before it sends the request: a value that the option
-    /// does not take (DES-OPERATIONS).
+    /// Arguments that the client rejects before it sends the request: a value that the option does
+    /// not take.
     fn rejected_by_client(&mut self, args: &[&str]) {
         let run = self.request(args, false);
         assert_eq!(run.status.code(), Some(2), "{args:?}: {run:?}");
@@ -292,13 +286,13 @@ subjects = ["bad"]
 conditions = ["bad"]
 "#;
 
-/// Rust at the basic level (DES-CODE-MARKERS), declared before the template's `[rules]`, which
-/// the test later replaces by hand.
+/// Rust at the basic level, declared before the template's `[rules]`, which the test later
+/// replaces by hand.
 const CODE: &str = "[code]\nformat_version = 1\n\n[code.languages.rust]\n\
                     include = [\"src/**/*.rs\"]\ncomment_prefixes = [\"//\"]\n\n";
 
 /// An invariant over code links: the template's `readiness.dl` names `code_link`, so an item
-/// validation reads code (DES-CODE-READERS). Its views and gates read code too.
+/// validation reads code. Its views and gates read code too.
 const IMPLEMENTED: &str = "\n[invariants.requirement-implemented]\n\
                            program = \".mara/rules/readiness.dl\"\nrelation = \"not_implemented\"\n\
                            severity = \"warning\"\nmessage = \"No code implements this requirement\"\n";
@@ -354,6 +348,7 @@ fn project(test: &Test) -> PathBuf {
 /// An agent's work through the daemon as in direct mode: it creates, relates, updates, reads,
 /// moves and renames items, repairs hand edits with fix, runs the queries, and meets failures,
 /// up to a schema broken by hand.
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
 #[test]
 fn the_daemon_answers_each_document_operation_as_direct_mode() {
     let test = Test::new();
@@ -423,8 +418,8 @@ fn the_daemon_answers_each_document_operation_as_direct_mode() {
         "inverse-relation",
     );
 
-    // Code that implements the requirements, a marker that does not resolve, and the
-    // operations that read code (DES-CODE-READERS).
+    // Code that implements the requirements, a marker that does not resolve, and the operations
+    // that read code.
     c.write(
         "src/read.rs",
         "// @mara implements REQ-COLD-READ-TIME\npub fn cold() {\n    \

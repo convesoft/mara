@@ -1,5 +1,4 @@
-//! `prime`: its row of VER-WORK-COUNTERS and its VER-SCALING case. It reads no file, inside a
-//! project or outside one.
+//! Measure `prime` inside and outside a project. Neither invocation reads file contents.
 
 use mara_engine::work::WorkCounts;
 

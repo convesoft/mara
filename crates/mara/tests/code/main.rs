@@ -1,11 +1,8 @@
-//! Code markers through the real `mara` binary and `mara mcp`, on disposable projects
-//! initialized from `engineering`: VER-CODE-MARKERS, VER-GRAMMAR-MARKERS, VER-CODE-EDITS and
-//! VER-CODE-FACTS and VER-CODE-ADD in `docs/code/verification.mara.md`, and the code rows of
-//! VER-DELETE-ITEM and VER-INTERRUPTED-EDITS.
+//! Exercise markers, grammar installation, edits and code facts through the CLI and MCP in
+//! disposable engineering projects.
 //!
 //! On Linux, every request that [`Project::json`] sends and a daemon serves also runs through a
-//! daemon of the project, which must answer it as direct mode does: the daemon case of each of
-//! those verification items ([`Daemon`]).
+//! daemon of the project, which must answer it as direct mode does ([`Daemon`]).
 
 #![cfg(unix)]
 
@@ -32,7 +29,7 @@ use std::time::SystemTime;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-/// Rust, Python and TypeScript at the basic level (VER-CODE-MARKERS).
+/// Rust, Python and TypeScript at the basic level.
 pub const CODE: &str = r##"
 [code]
 format_version = 1
@@ -73,8 +70,8 @@ pub struct Files {
     pub modes: BTreeMap<String, u32>,
 }
 
-/// The official release files of the grammars that the tests install (VER-GRAMMAR-MARKERS):
-/// language, version, and the `.wasm` file's name in its fixture directory.
+/// The official release files of the grammars that the tests install: language, version, and the
+/// `.wasm` file's name in its fixture directory.
 pub const GRAMMARS: [(&str, &str, &str); 2] = [
     ("rust", "0.24.2", "tree-sitter-rust.wasm"),
     ("python", "0.25.0", "tree-sitter-python.wasm"),
@@ -83,9 +80,9 @@ pub const GRAMMARS: [(&str, &str, &str); 2] = [
 /// A disposable project, removed on drop.
 pub struct Project {
     dir: TempDir,
-    /// The `HOME` of its runs, which holds the per-user grammar cache once a grammar is
-    /// installed. It exists from the start, so that a daemon of the project, which finds the
-    /// cache from the environment it started with (DES-GRAMMAR-ASSETS), has it.
+    /// The `HOME` of its runs, which holds the per-user grammar cache once a grammar is installed.
+    /// It exists from the start, so that a daemon of the project, which finds the cache from the
+    /// environment it started with, has it.
     home: TempDir,
     /// The daemon of the project, started by the first request that [`Project::json`] sends to
     /// one.
@@ -149,8 +146,8 @@ impl Project {
     }
 
     /// Installs the fixture grammar of `language` in the per-user cache, as `code add` stores it,
-    /// and pins it in the configuration's `[code.languages.<language>]` (DES-GRAMMAR-ASSETS).
-    /// Returns the cache directory and the configuration line of the pin.
+    /// and pins it in the configuration's `[code.languages.<language>]`. Returns the cache
+    /// directory and the configuration line of the pin.
     pub fn install_grammar(&mut self, language: &str) -> (PathBuf, u64) {
         let (_, version, wasm) = GRAMMARS
             .iter()
@@ -370,8 +367,8 @@ fn client(root: &Path, home: &Path, args: &[&str]) -> Command {
     command
 }
 
-/// Whether a daemon serves the request `args`: every operation but those that run in the
-/// client's process (DES-DAEMON-LIFECYCLE, DES-GRAMMAR-ASSETS).
+/// Whether a daemon serves the request `args`: every operation but those that run in the client's
+/// process.
 fn served(args: &[&str]) -> bool {
     let words: Vec<&str> = args
         .iter()
@@ -385,12 +382,12 @@ fn served(args: &[&str]) -> bool {
 }
 
 /// A daemon of a project, with a runtime directory of its own, which serves each request that
-/// [`Project::json`] sends besides direct mode: the daemon case of VER-CODE-MARKERS,
-/// VER-CODE-EDITS and VER-GRAMMAR-MARKERS, which runs the same cases through the daemon. Each
-/// request must print what direct mode printed and leave the files direct mode left, and the
-/// daemon must have answered it: `served` of `mara daemon status` rose by one across it
-/// (VER-DAEMON-START). The daemon keeps its session across the requests of a test, so a request
-/// finds what earlier requests left in it, as an agent's requests do.
+/// [`Project::json`] sends besides direct mode: the daemon case of marker tests, marker edits and
+/// grammar tests, which runs the same cases through the daemon. Each request must print what
+/// direct mode printed and leave the files direct mode left, and the daemon must have answered it:
+/// `served` of `mara daemon status` rose by one across it. The daemon keeps its session across the
+/// requests of a test, so a request finds what earlier requests left in it, as an agent's requests
+/// do.
 #[cfg(target_os = "linux")]
 struct Daemon {
     /// Kills the daemon when dropped, if `daemon stop` did not end it, before `runtime` goes.
@@ -405,7 +402,7 @@ struct Daemon {
 impl Daemon {
     /// Starts a daemon in `root` whose environment holds `home` as `HOME`.
     fn start(root: &Path, home: &Path) -> Daemon {
-        // Short enough for the socket path, with mode 0700 (DES-DAEMON-LIFECYCLE).
+        // Short enough for the socket path, with mode 0700.
         let runtime = tempfile::Builder::new()
             .prefix("mara-run-")
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
@@ -553,9 +550,9 @@ pub fn documents(tree: &Tree) -> Tree {
     documents.map(|(p, v)| (p.clone(), v.clone())).collect()
 }
 
-/// Runs `mara <args>` with the pause points of the debug binary on (DES-WRITE-PROCEDURE): at
-/// each pause, calls `at` with what `paused` holds, empty before step 2 and otherwise a file's
-/// path, then removes `paused`. Returns the output and what each pause held.
+/// Runs `mara <args>` with the pause points of the debug binary on: at each pause, calls `at` with
+/// what `paused` holds, empty before step 2 and otherwise a file's path, then removes `paused`.
+/// Returns the output and what each pause held.
 pub fn paused(project: &Project, args: &[&str], mut at: impl FnMut(&str)) -> (Output, Vec<String>) {
     let pauses = tempfile::Builder::new()
         .prefix("mara-pauses-")

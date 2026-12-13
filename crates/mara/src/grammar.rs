@@ -1,5 +1,4 @@
-//! Grammars of the grammar level (DES-GRAMMAR-ASSETS and DES-CODE-MARKERS in
-//! `docs/code.mara.md`): a pinned grammar's files in the per-user cache, checked against
+//! Grammars of the grammar level: a pinned grammar's files in the per-user cache, checked against
 //! the pin, loaded into tree-sitter's WebAssembly store and run on a thread of its own, which a
 //! request leaves behind when it does not answer in time.
 //!
@@ -42,7 +41,7 @@ pub const WASM_FILE: &str = "grammar.wasm";
 /// The grammar's upstream `queries/tags.scm` in its cache directory.
 pub const TAGS_FILE: &str = "tags.scm";
 
-/// Node kinds that are comments (DES-CODE-MARKERS).
+/// Node kinds that are comments.
 const COMMENTS: &[&str] = &["comment", "line_comment", "block_comment"];
 /// Node kinds that are attributes, decorators or annotations, which may stand between a marker's
 /// comment and its declaration.

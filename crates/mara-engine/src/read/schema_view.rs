@@ -1,5 +1,4 @@
-//! `schema list` and `schema get` (REQ-SCHEMA-INSPECTION and DES-SCHEMA-MODEL in
-//! `docs/project.mara.md`).
+//! `schema list` and `schema get` (REQ-SCHEMA-INSPECTION in `docs/project.mara.md`).
 
 use crate::diagnostic::Diagnostic;
 use crate::document::label_name;
@@ -166,7 +165,7 @@ pub fn schema_list<'s>(
 
 // @mara implements REQ-SCHEMA-INSPECTION
 /// `schema get`: the type and the relation that `name` names, as loaded. A relation is named by
-/// its forward or inverse name; names match as labels do (DES-METADATA-TABLE).
+/// its forward or inverse name; names match as labels do.
 pub fn schema_get<'s>(
     layer: &SchemaLayer<'s>,
     name: &str,

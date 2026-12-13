@@ -1,5 +1,4 @@
-//! The daemon process (DES-DAEMON-LIFECYCLE and DES-DAEMON-SESSIONS in
-//! `docs/daemon.mara.md`).
+//! The daemon process.
 //!
 //! `daemon start` forks it while holding the build's lock, which the daemon keeps until it
 //! exits. It leaves the caller's session, standard streams and working directory, binds the
@@ -42,8 +41,8 @@ mod http;
 
 pub(super) use http::{Listener, bind};
 
-/// How long a session lasts without a request, and the daemon without a request while it opened
-/// no session (DES-IDLE-SESSIONS).
+/// How long a session lasts without a request, and the daemon without a request while it opened no
+/// session.
 const IDLE_PERIOD: Duration = Duration::from_secs(30 * 60);
 /// How long the daemon waits for a client to take an answer.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);

@@ -1,7 +1,6 @@
-//! A document operation called as an MCP tool is (DES-MCP-SERVER in `docs/hosts.mara.md`):
-//! by its tool name, `<group>_<verb>`, with its arguments as one JSON object. `mara mcp` and the
-//! browser workspace (`workspace.rs`, in the WebAssembly build) call operations so, and check the
-//! arguments as the CLI checks its own.
+//! A document operation called as an MCP tool is: by its tool name, `<group>_<verb>`, with its
+//! arguments as one JSON object. `mara mcp` and the browser workspace (`workspace.rs`, in the
+//! WebAssembly build) call operations so, and check the arguments as the CLI checks its own.
 
 use std::path::PathBuf;
 
@@ -83,9 +82,8 @@ pub fn args(
         let value = value.ok_or_else(|| rejected(format!("`{tool}` needs `{}`", argument.name)))?;
         args.arguments.push(value);
     }
-    // A required option, as the tool's schema lists it, with no value, an empty array
-    // included: refused before the operation runs, so before a client sends it to the daemon
-    // (DES-MCP-SERVER).
+    // A required option, as the tool's schema lists it, with no value, an empty array included:
+    // refused before the operation runs, so before a client sends it to the daemon.
     if let Some(option) = (operation.options.iter()).find(|option| {
         option.required && option.kind != Kind::Inputs && args.value(option.name).is_none()
     }) {
@@ -183,9 +181,9 @@ fn scalar(option: &Opt, value: &Value) -> Result<String, Failure> {
     }
 }
 
-/// The inputs that the parameter `name` passes: an object from each input's name to one value
-/// as a string, or to a list of rows (DES-REQUEST-INPUTS). A string is always one value: MCP
-/// passes rows, not files. The rows are checked with the request's other inputs.
+/// The inputs that the parameter `name` passes: an object from each input's name to one value as a
+/// string, or to a list of rows. A string is always one value: MCP passes rows, not files. The
+/// rows are checked with the request's other inputs.
 fn inputs(name: &str, value: &Value) -> Result<Vec<(String, Supplied)>, Failure> {
     let refuse = || {
         rejected(format!(

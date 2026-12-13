@@ -1,6 +1,4 @@
-//! `project init`: its row of VER-WORK-COUNTERS and its VER-SCALING case. It reads nothing, so
-//! each run, at each corpus size, initializes a new directory outside the corpus from the
-//! corpus root, and no run has anything to restore.
+//! Check work counts and CPU growth for `project init` on fresh directories.
 
 use mara_engine::work::WorkCounts;
 

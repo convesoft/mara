@@ -1,5 +1,5 @@
-//! The configuration's new text with a grammar pinned (DES-GRAMMAR-ASSETS): the least change that
-//! pins it, checked by reading the result back.
+//! The configuration's new text with a grammar pinned: the least change that pins it, checked by
+//! reading the result back.
 
 use std::ops::Range;
 

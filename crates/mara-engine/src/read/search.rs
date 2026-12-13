@@ -21,7 +21,7 @@ use super::{Documents, Page, Paging, ReadError, TOO_LARGE, result_key};
 
 /// Filters of search and `item list`. Values within one filter are alternatives; filters, and
 /// field filters of different keys, all apply. Every value matches exactly; keys, type names,
-/// relation names, `Status` values and enum values match as labels do (DES-METADATA-TABLE).
+/// relation names, `Status` values and enum values match as labels do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filters {
     /// Type names.
@@ -502,7 +502,7 @@ fn excerpt(snapshot: &Snapshot, node: Node, at: Option<usize>) -> Excerpt {
     Excerpt { line, text }
 }
 
-/// The line breaks in `text`: LF, CRLF or a lone CR (DES-REGIONS).
+/// The line breaks in `text`: LF, CRLF or a lone CR.
 fn line_breaks(text: &str) -> usize {
     let bytes = text.as_bytes();
     let lone_cr = |at: usize| bytes[at] == b'\r' && bytes.get(at + 1) != Some(&b'\n');
@@ -511,7 +511,7 @@ fn line_breaks(text: &str) -> usize {
         .count()
 }
 
-/// The lines of `text`, ending at LF, CRLF or a lone CR (DES-REGIONS), without their endings.
+/// The lines of `text`, ending at LF, CRLF or a lone CR, without their endings.
 fn source_lines(text: &str) -> impl Iterator<Item = &str> {
     text.split('\n')
         .flat_map(|line| line.strip_suffix('\r').unwrap_or(line).split('\r'))

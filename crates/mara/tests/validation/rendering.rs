@@ -1,17 +1,15 @@
-//! VER-GITHUB-RENDERING: documents checked against their GitHub rendering.
+//! Documents checked against their GitHub rendering.
 //!
 //! Analysis of GitHub's handling of the links of `links_resolve_from_the_linking_file`: every
 //! relation link and mention there is `[text](<relative path>#<MID>)` or `[text](#<MID>)`, with
-//! the MID in uppercase, in a table cell or in a paragraph. EVD-GITHUB-FRAGMENT-MATCHING found
-//! that GitHub keeps such hrefs as written, resolves the path from the linking file, and
-//! navigates to the anchor `user-content-<lowercase MID>` by matching the fragment
-//! case-insensitively, for same-file, cross-file and table-cell links. The test checks that
-//! each path, resolved from the linking file as GitHub resolves it, names the file that holds
-//! the MID's anchor; so each link navigates to its target.
+//! the MID in uppercase, in a table cell or in a paragraph. GitHub keeps such hrefs as written, resolves the path from the linking file, and navigates to
+//! the anchor `user-content-<lowercase MID>` by matching the fragment case-insensitively, for
+//! same-file, cross-file and table-cell links. The test checks that each path, resolved from the
+//! linking file as GitHub resolves it, names the file that holds the MID's anchor; so each link
+//! navigates to its target.
 //!
-//! Inspection of the CLI's operations: `project validate`, `item validate` and `schema
-//! validate` write no file (VER-UNCHANGED-SOURCES checks it), so none writes documents in
-//! another format.
+//! Inspection of the CLI's operations: `project validate`, `item validate` and `schema validate`
+//! write no file (the read-only tests check this), so none writes documents in another format.
 
 use std::collections::HashMap;
 

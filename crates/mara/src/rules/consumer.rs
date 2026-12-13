@@ -1,6 +1,6 @@
 //! One entry evaluated for a request: a query, a view or a gate, with the inputs the request
-//! supplies (DES-RULE-CONSUMERS and DES-REQUEST-INPUTS in `docs/rules/index.mara.md`,
-//! DES-RULE-EXECUTION in `docs/rules/evaluation.mara.md`).
+//! supplies ("Programs and their consumers" and `docs/rules/index.mara.md` (Inputs a request
+//! supplies), `docs/rules/evaluation.mara.md` (Evaluation limits and errors)).
 
 use std::collections::BTreeMap;
 
@@ -39,9 +39,9 @@ pub struct Consumed<T = Rows> {
 /// that only another entry lists is read empty, as validation reads it. Nothing supplied is
 /// stored.
 ///
-/// A program that uses code links (DES-CODE-READERS) reads the code links that `code` gives,
-/// called once after the inputs were checked, and `source_complete("code")` when all code was
-/// read; `code` is not called for any other program.
+/// A program that uses code links reads the code links that `code` gives, called once after the
+/// inputs were checked, and `source_complete("code")` when all code was read; `code` is not called
+/// for any other program.
 pub fn consume(
     generation: &Generation,
     entry: usize,
@@ -51,7 +51,7 @@ pub fn consume(
     evaluations: &mut Evaluations,
     work: &mut WorkCounts,
 ) -> Result<Consumed, InputError> {
-    // A session's request reads what an earlier request of the session ran (DES-DAEMON-SESSIONS).
+    // A session's request reads what an earlier request of the session ran.
     let evaluate = |run: &Run, key, work: &mut WorkCounts| match &generation.evaluated {
         Some(evaluated) => (*evaluated.evaluate(key, run, work)).clone(),
         None => evaluations.evaluate(key, run, work).clone(),
@@ -60,10 +60,9 @@ pub fn consume(
 }
 
 /// The entry evaluated as [`consume`] does, code links included, but in one run in provenance
-/// mode, which also explains the rows that `select` chooses from its outputs
-/// ([`super::explain`]). It is no evaluation that another consumer reads; a session's request
-/// reads the run of an earlier request with the same key that explained the rows `select`
-/// chooses (DES-DAEMON-SESSIONS).
+/// mode, which also explains the rows that `select` chooses from its outputs ([`super::explain`]).
+/// It is no evaluation that another consumer reads; a session's request reads the run of an
+/// earlier request with the same key that explained the rows `select` chooses.
 pub fn consume_explained(
     generation: &Generation,
     entry: usize,

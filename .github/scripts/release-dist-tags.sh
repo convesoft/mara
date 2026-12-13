@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The dist-tags baseline of release.yml (DES-RELEASE-WORKFLOW in docs/distribution.mara.md):
+# The dist-tags baseline of release.yml:
 #
 #   release-dist-tags.sh record <file>
 #       Publish, before its first publication: keeps <file> when an earlier attempt of the run

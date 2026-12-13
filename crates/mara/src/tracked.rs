@@ -1,6 +1,5 @@
 //! Change detection by stat: a file is read and hashed again, and a directory listed again, only
-//! when its stat changed or its last check came too soon after it changed (DES-INPUTS-AND-KEYS
-//! in `docs/engine.mara.md`).
+//! when its stat changed or its last check came too soon after it changed.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -159,9 +158,9 @@ impl Read {
 }
 
 /// The project files read so far in one request, by path, so that a file with another role as
-/// well, such as a schema that a pattern also matches as a document, is read and hashed once
-/// per request (DES-INPUTS-AND-KEYS); and which unsettled files a derivation that serves no
-/// request keeps without reading ([`Keep`]).
+/// well, such as a schema that a pattern also matches as a document, is read and hashed once per
+/// request; and which unsettled files a derivation that serves no request keeps without reading
+/// ([`Keep`]).
 #[derive(Debug, Default)]
 pub(crate) struct Reads {
     files: HashMap<PathBuf, (Stat, Hash, Arc<[u8]>)>,
@@ -169,9 +168,9 @@ pub(crate) struct Reads {
 }
 
 /// Which files whose stat is that of their last check, but which that check did not settle, a
-/// derivation keeps without reading them again. Only a derivation that answers no request
-/// keeps any (DES-DAEMON-SESSIONS): the next request's own check reads them, since their record
-/// stays unsettled (REQ-NEVER-STALE).
+/// derivation keeps without reading them again. Only a derivation that answers no request keeps
+/// any: the next request's own check reads them, since their record stays unsettled
+/// (REQ-NEVER-STALE).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Keep {
     /// None: a request's check.

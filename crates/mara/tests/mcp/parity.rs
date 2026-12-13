@@ -1,5 +1,5 @@
 //! Each request through the CLI with `--format json` and through `mara mcp`, from the same files
-//! at the same path: the same JSON and the same files (VER-CLI-MCP-PARITY).
+//! at the same path: the same JSON and the same files.
 
 use std::fs;
 
@@ -70,9 +70,9 @@ impl Parity {
         assert_eq!(json["error"]["code"], code, "{args:?}: {json}");
     }
 
-    /// A required option left out (DES-MCP-SERVER): the CLI's operation rejects it with exit
-    /// status 2, and `mara mcp` before the operation runs, in a message that names the tool's
-    /// parameter, `missing`. Neither changes a file.
+    /// A required option left out: the CLI's operation rejects it with exit status 2, and `mara
+    /// mcp` before the operation runs, in a message that names the tool's parameter, `missing`.
+    /// Neither changes a file.
     fn missing(&mut self, args: &[&str], missing: &str) {
         let before = self.dir.files();
         let run = cli(&self.dir.root(), args);
@@ -109,6 +109,7 @@ impl Parity {
     }
 }
 
+// @mara verifies REQ-PROJECT-INIT
 #[test]
 fn init_defaults_to_lean_and_refuses_existing_projects() {
     for args in [
@@ -140,6 +141,7 @@ fn init_defaults_to_lean_and_refuses_existing_projects() {
 
 /// The real workflow: an agent initializes a project, creates, relates, updates, reads, moves
 /// and renames items, repairs hand edits with fix and validates clean, and meets failures.
+// @mara verifies REQ-CLI-MCP-PARITY
 #[test]
 fn an_agent_works_through_mcp_as_through_the_cli() {
     let mut p = Parity::new(Dir::new());
@@ -653,8 +655,8 @@ subjects = ["bad"]
 conditions = ["bad"]
 "#;
 
-/// The `query` operations, failing requests included, with the inputs a file holds on the CLI
-/// and passed as rows through MCP (VER-CLI-MCP-PARITY, VER-REQUEST-INPUTS).
+/// The `query` operations, failing requests included, with the inputs a file holds on the CLI and
+/// passed as rows through MCP.
 #[test]
 fn the_query_operations_through_mcp_as_through_the_cli() {
     let dir = engineering_project();

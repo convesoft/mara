@@ -1,7 +1,6 @@
 //! Running programs: the files a program run reads, the fact relations of a snapshot and the
-//! supplied inputs, one JSON file per relation (DES-FACT-BRIDGE in `docs/rules/index.mara.md`),
-//! the inputs a command line supplies (DES-REQUEST-INPUTS in `docs/rules/index.mara.md`), and the
-//! evaluation by the pinned Soufflé (DES-RULE-EXECUTION in `docs/rules/evaluation.mara.md`).
+//! supplied inputs, one JSON file per relation, the inputs a command line supplies, and the
+//! evaluation by the pinned Soufflé.
 
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod browser;
@@ -78,10 +77,10 @@ pub fn supplied_input(
     Ok((name.to_owned(), Supplied::Rows(rows)))
 }
 
-/// The pinned Soufflé (DES-SOUFFLE-BUILD in `docs/distribution.mara.md`): `souffle` beside the
-/// host's `mara` binary ([`crate::system::executable`]), as a package installs them, else
-/// `../souffle-2.5/souffle` from it, where `scripts/build-souffle.sh` puts it for a binary that
-/// Cargo built in the same `target/`. Never a `souffle` on `PATH`, which could be another version.
+/// The pinned Soufflé: `souffle` beside the host's `mara` binary ([`crate::system::executable`]),
+/// as a package installs them, else `../souffle-2.5/souffle` from it, where
+/// `scripts/build-souffle.sh` puts it for a binary that Cargo built in the same `target/`. Never a
+/// `souffle` on `PATH`, which could be another version.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn souffle() -> Result<PathBuf, String> {
     let exe = crate::system::executable().map_err(|error| {
@@ -183,13 +182,13 @@ impl Left for &Path {
 }
 
 // @mara implements REQ-PROJECT-AUTHORED-LOGIC
-/// Evaluates `run.program` with Soufflé as a child process, in a new private directory under
-/// the system's temporary directory that is removed when it ends: the parsed copies of the
-/// program's files, the facts and inputs it reads and the generated wrapper, run as
-/// `souffle --no-preprocessor -l "" wrapper.dl` there, with an empty environment and within
-/// the limits (DES-RULE-EXECUTION). Returns the rows of every output relation, or the fault
-/// that makes the outcome unavailable. Counts one subprocess spawn and one program run. In a
-/// browser workspace the package's Soufflé worker runs it ([`browser::evaluate`]).
+/// Evaluates `run.program` with Soufflé as a child process, in a new private directory under the
+/// system's temporary directory that is removed when it ends: the parsed copies of the program's
+/// files, the facts and inputs it reads and the generated wrapper, run as `souffle
+/// --no-preprocessor -l "" wrapper.dl` there, with an empty environment and within the limits.
+/// Returns the rows of every output relation, or the fault that makes the outcome unavailable.
+/// Counts one subprocess spawn and one program run. In a browser workspace the package's Soufflé
+/// worker runs it ([`browser::evaluate`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn evaluate(run: &Run, work: &mut WorkCounts) -> Result<Rows, Fault> {
     // Declared before the directory, so that it is dropped after it.
@@ -198,10 +197,9 @@ pub fn evaluate(run: &Run, work: &mut WorkCounts) -> Result<Rows, Fault> {
     run_in(run, dir.path(), work)
 }
 
-/// An evaluation that began, before its private directory exists: counted until it is dropped,
-/// so that a stopping daemon waits for it (DES-DAEMON-LIFECYCLE), and with the signals deferred.
-/// Dropped after the directory, it ends Mara for a deferred signal only once the directory is
-/// removed.
+/// An evaluation that began, before its private directory exists: counted until it is dropped, so
+/// that a stopping daemon waits for it, and with the signals deferred. Dropped after the
+/// directory, it ends Mara for a deferred signal only once the directory is removed.
 #[cfg(not(target_arch = "wasm32"))]
 struct Started {
     _interrupts: interrupt::Deferred,
@@ -520,8 +518,8 @@ fn limit(_: &mut Command, _: Limits) {}
 #[cfg(unix)]
 const CORE_LIMIT_BYTES: u64 = 1;
 
-/// Ending the evaluations of a daemon that stops (DES-DAEMON-LIFECYCLE): the daemon blocks the
-/// signals that [`interrupt`] takes, so it ends them through this flag instead.
+/// Ending the evaluations of a daemon that stops: the daemon blocks the signals that [`interrupt`]
+/// takes, so it ends them through this flag instead.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cancel {
     use std::io;
@@ -608,7 +606,7 @@ mod interrupt {
 
     /// Defers the signals while it lives; dropping it acts on one received meanwhile. A host
     /// embedded in another program, such as Node, registers no handler and defers nothing: the
-    /// program owns its signals (DES-RULE-EXECUTION).
+    /// program owns its signals.
     pub(super) struct Deferred {
         active: bool,
     }

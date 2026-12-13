@@ -1,6 +1,6 @@
-//! Project selection and loading through the validation operations, with the codes of
-//! DES-PROJECT-CONFIGURATION. Configuration and schema errors never refuse validation: each is
-//! a diagnostic of a result.
+//! Project selection and loading through the validation operations, with the codes of "Project
+//! configuration". Configuration and schema errors never refuse validation: each is a diagnostic
+//! of a result.
 
 use std::fs;
 

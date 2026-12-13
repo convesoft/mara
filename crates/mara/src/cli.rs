@@ -1,5 +1,5 @@
-//! The command line: arguments, operations, output and exit status (REQ-CLI-MCP-PARITY and
-//! DES-OPERATIONS in `docs/hosts.mara.md`).
+//! The command line: arguments, operations, output and exit status (REQ-CLI-MCP-PARITY in
+//! `docs/hosts.mara.md`).
 //!
 //! An operation is an [`Operation`] in [`OPERATIONS`]: its words, positional arguments and
 //! options, and a function from a [`Context`] and its [`Args`] to a [`Response`] or a
@@ -89,8 +89,8 @@ const OPERATIONS: &[Operation] = &[
     guide::PRIME,
 ];
 
-/// The operations of a browser workspace: the document operations (DES-BROWSER-WORKSPACE), of
-/// which it refuses `project init` and `project convert` ([`workspace`]).
+/// The operations of a browser workspace: the document operations, of which it refuses `project
+/// init` and `project convert` ([`workspace`]).
 #[cfg(target_arch = "wasm32")]
 const OPERATIONS: &[Operation] = &[
     validate::PROJECT,
@@ -184,14 +184,14 @@ pub enum Kind {
     /// A whole number: a JSON integer in MCP.
     Integer,
     /// `<name>=<value>` or `<name>=@<file>`, an input a request supplies: in MCP one object from
-    /// each input's name to one value as a string or to a list of rows (DES-REQUEST-INPUTS).
+    /// each input's name to one value as a string or to a list of rows.
     Inputs,
     /// No value: `--<name>` alone, kept as an empty value. Only `daemon start` has one, and it
     /// is no MCP tool.
     Flag,
 }
 
-/// `--project <dir>`: the project root, relative to the working directory (DES-PROJECT-CONFIGURATION).
+/// `--project <dir>`: the project root, relative to the working directory.
 const PROJECT: Opt = Opt {
     name: "project",
     value: "dir",
@@ -218,17 +218,16 @@ const FORMAT: Opt = Opt {
     },
 };
 
-/// The flag that prints the work counts (DES-PERFORMANCE-HARNESS).
+/// The flag that prints the work counts.
 #[cfg(not(target_arch = "wasm32"))]
 const DEBUG_STATS: &str = "debug-stats";
 
-/// The top-level flag that prints `mara <version>`, alone (DES-OPERATIONS). An operation's own
-/// `--version` option is another option.
+/// The top-level flag that prints `mara <version>`, alone. An operation's own `--version` option
+/// is another option.
 #[cfg(not(target_arch = "wasm32"))]
 const VERSION: &str = "version";
 
-/// The direct-mode flag: the request runs in-process, and no daemon is reached or started
-/// (DES-DAEMON-LIFECYCLE).
+/// The direct-mode flag: the request runs in-process, and no daemon is reached or started.
 #[cfg(not(target_arch = "wasm32"))]
 const NO_DAEMON: &str = "no-daemon";
 
@@ -243,7 +242,7 @@ pub const LIMIT: Opt = Opt {
     check: |value| paging::parse_limit(value).map(drop),
 };
 
-/// `--cursor <cursor>`: where the next page starts (DES-PAGING).
+/// `--cursor <cursor>`: where the next page starts.
 pub const CURSOR: Opt = Opt {
     name: "cursor",
     value: "cursor",
@@ -324,16 +323,15 @@ pub struct Args {
     /// The inputs an MCP call passes as values ([`Kind::Inputs`]); the CLI gives them as
     /// option values.
     supplied: Vec<(String, Supplied)>,
-    /// Whether the CLI read the direct-mode flag (DES-DAEMON-LIFECYCLE).
+    /// Whether the CLI read the direct-mode flag.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     no_daemon: bool,
 }
 
 impl Args {
-    /// Adds `value` of `option`, which the CLI, the daemon and MCP all check this way
-    /// (DES-OPERATIONS): the option's own check, then a value of an option that does not
-    /// repeat given before. The reason it is rejected names no option: each caller names it as
-    /// its request does.
+    /// Adds `value` of `option`, which the CLI, the daemon and MCP all check this way: the
+    /// option's own check, then a value of an option that does not repeat given before. The reason
+    /// it is rejected names no option: each caller names it as its request does.
     pub fn push(&mut self, option: &Opt, value: &str) -> Result<(), String> {
         (option.check)(value)?;
         if !option.repeatable && self.value(option.name).is_some() {
@@ -398,9 +396,9 @@ pub struct Context<'w> {
     /// The client's umask and temporary directory, which a request to the daemon carries.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     caller: Caller,
-    /// The session of the request's project, when the daemon serves it (DES-DAEMON-SESSIONS).
+    /// The session of the request's project, when the daemon serves it.
     session: Option<Arc<Session>>,
-    /// The inputs that a browser workspace keeps between requests (DES-BROWSER-WORKSPACE).
+    /// The inputs that a browser workspace keeps between requests.
     #[cfg(target_arch = "wasm32")]
     kept: Option<&'w workspace::Kept>,
 }
@@ -549,8 +547,7 @@ impl Failure {
 }
 
 impl From<WriteError> for Failure {
-    /// A refused or stopped edit, with a diagnostic at the file concerned
-    /// (DES-WRITE-PROCEDURE).
+    /// A refused or stopped edit, with a diagnostic at the file concerned.
     fn from(error: WriteError) -> Failure {
         Failure {
             diagnostics: vec![error.diagnostic()],

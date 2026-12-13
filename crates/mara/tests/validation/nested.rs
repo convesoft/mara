@@ -1,5 +1,5 @@
-//! VER-NESTED-PROJECTS for the validation operations: a project that holds a second project
-//! in a subdirectory, both including every `*.mara.md` below their roots.
+//! Project selection for the validation operations: a project that holds a second project in a
+//! subdirectory, both including every `*.mara.md` below their roots.
 
 use std::fs;
 use std::path::Path;
@@ -81,6 +81,7 @@ fn selected_root(dir: &Dir, directory: &str, extra: &[&str]) -> std::path::PathB
     }
 }
 
+// @mara verifies REQ-ONE-PROJECT-PER-OPERATION
 #[test]
 fn each_operation_uses_only_the_project_it_selects() {
     let dir = nested();

@@ -19,7 +19,7 @@ pub struct Create<'r> {
     /// A type name, matched as a label.
     pub type_name: &'r str,
     /// The document, relative to the project root. One that the snapshot lacks is created; the
-    /// host has checked that it would be an input (DES-INPUTS-AND-KEYS).
+    /// host has checked that it would be an input.
     pub path: &'r str,
     pub title: &'r str,
     /// The ID, or `None` to take the one proposed from the type's prefix and the title.
@@ -29,7 +29,7 @@ pub struct Create<'r> {
     pub body: &'r str,
     /// The line where the item goes, 1-based; `None` for the end of the document.
     pub line: Option<usize>,
-    /// The new MID, which the host generates (DES-ENGINE-BOUNDARY) and no item has.
+    /// The new MID, which the host generates and no item has.
     pub mid: &'r str,
 }
 
@@ -162,9 +162,9 @@ pub fn create(
     })
 }
 
-/// The ID proposed for an item of the type with ID prefix `prefix` and title `title`: the
-/// prefix, then the title's ASCII letters and digits in uppercase, each run of other characters
-/// written as one `-` (DES-ITEM-IDS).
+/// The ID proposed for an item of the type with ID prefix `prefix` and title `title`: the prefix,
+/// then the title's ASCII letters and digits in uppercase, each run of other characters written as
+/// one `-`.
 pub(crate) fn propose(prefix: Option<&str>, title: &str) -> String {
     let mut id = prefix.unwrap_or_default().to_owned();
     let mut slug = String::new();
@@ -184,8 +184,7 @@ pub(crate) fn propose(prefix: Option<&str>, title: &str) -> String {
     id
 }
 
-/// Refuses an ID that has not the form of one, lacks the type's prefix, or that another item
-/// has (DES-ITEM-IDS).
+/// Refuses an ID that has not the form of one, lacks the type's prefix, or that another item has.
 fn check_id(
     snapshot: &Snapshot,
     kind: &str,

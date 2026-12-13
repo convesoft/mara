@@ -1,8 +1,6 @@
 #![cfg(unix)]
 
-//! `project init` through the real `mara` binary in disposable directories: VER-PROJECT-INIT in
-//! `docs/verification.mara.md` and the `project init` cases of VER-REFUSED-EDITS in
-//! `docs/authoring/verification.mara.md`.
+//! Check template selection, write order and conflicts through the CLI in disposable projects.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -152,6 +150,7 @@ fn changed(before: &Tree, after: &Tree) -> Vec<String> {
         .collect()
 }
 
+// @mara verifies REQ-PROJECT-INIT
 #[test]
 fn writes_each_template_in_order_into_the_working_or_a_named_directory() {
     let lean = [
@@ -231,7 +230,7 @@ fn writes_each_template_in_order_into_the_working_or_a_named_directory() {
     assert_eq!(run.stderr, "");
 }
 
-/// The programs row of VER-PROJECT-INIT: `project validate` compiles the programs, with the
+/// `project validate` compiles the programs, with the
 /// facts of a document for the invariants' program, and `query list` lists the template's
 /// invariants, queries, gates and three views.
 #[test]
@@ -389,6 +388,8 @@ fn empty_declares_no_types_or_relations() {
 /// A case of the refusals, and what it puts into the directory before `project init` runs.
 type Setup = (&'static str, fn(&Dir));
 
+// @mara verifies REQ-PROJECT-INIT
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
 #[test]
 fn refuses_to_overwrite_and_changes_nothing() {
     let setups: [Setup; 10] = [
@@ -507,9 +508,9 @@ fn refuses_to_overwrite_and_changes_nothing() {
     }
 }
 
-/// The pause points of the debug binary (DES-WRITE-PROCEDURE): a file of the template created
-/// by another program while `project init` waits before step 2 or before that file's second
-/// check, and a failure after `.mara` is created.
+/// The pause points of the debug binary: a file of the template created by another program while
+/// `project init` waits before step 2 or before that file's second check, and a failure after
+/// `.mara` is created.
 #[cfg(debug_assertions)]
 #[test]
 fn refuses_a_file_created_while_it_waits_and_leaves_nothing_behind() {

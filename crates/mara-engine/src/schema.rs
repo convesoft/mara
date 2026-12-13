@@ -1,5 +1,4 @@
-//! The project's schema: types, fields, statuses and relations (DES-SCHEMA-MODEL in
-//! `docs/project.mara.md`).
+//! The project's schema: types, fields, statuses and relations.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -59,9 +58,9 @@ pub struct RelationDecl {
 }
 
 impl Schema {
-    /// The relation `name` when an item of type `source` may have it: the type is declared and
-    /// is a source of the relation (DES-SCHEMA-MODEL). A row of any other item that is keyed by
-    /// `name` is no relation of that item (DES-SNAPSHOT).
+    /// The relation `name` when an item of type `source` may have it: the type is declared and is
+    /// a source of the relation. A row of any other item that is keyed by `name` is no relation of
+    /// that item.
     pub fn relation_from(&self, source: &str, name: &str) -> Option<&RelationDecl> {
         self.relations.get(name).filter(|relation| {
             self.types.contains_key(source) && relation.targets.contains_key(source)
@@ -557,8 +556,8 @@ pub(crate) fn is_name(name: &str) -> bool {
         })
 }
 
-/// An uppercase letter, then uppercase letters and digits in parts that each end with `-`:
-/// the start of an ID matching `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+` (DES-ITEM-IDS).
+/// An uppercase letter, then uppercase letters and digits in parts that each end with `-`: the
+/// start of an ID matching `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+`.
 fn is_id_prefix(prefix: &str) -> bool {
     let Some(body) = prefix.strip_suffix('-') else {
         return false;

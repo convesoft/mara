@@ -1,6 +1,6 @@
 # Grammar fixtures
 
-Official release files of tree-sitter grammars, unchanged, for VER-GRAMMAR-MARKERS ([code link verification](../../../../../docs/code/verification.mara.md)). Each `.wasm` is the release asset; each `tags.scm` is `queries/tags.scm` from the release's `tree-sitter-<language>.tar.gz`. Each directory keeps the grammar's MIT licence as `LICENSE`.
+Official release files of tree-sitter grammars, unchanged, for the [grammar tests](../../code/grammar.rs). Each `.wasm` is the release asset; each `tags.scm` is `queries/tags.scm` from the release's `tree-sitter-<language>.tar.gz`. Each directory keeps the grammar's MIT licence as `LICENSE`.
 
 | File | Source | SHA-256 |
 | --- | --- | --- |
@@ -9,4 +9,4 @@ Official release files of tree-sitter grammars, unchanged, for VER-GRAMMAR-MARKE
 | `python/tree-sitter-python.wasm` | <https://github.com/tree-sitter/tree-sitter-python/releases/tag/v0.25.0> | `16108b50df4ee9a30168794252ab55e7c93bfc5765d7fa0aa3e335752c515f47` |
 | `python/tags.scm` | same release, `tree-sitter-python.tar.gz` (SHA-256 `7bce887eb2f33e94bf74a69645cf5138d4096720e54fd3269a6124c06b93c584`) | `d0f3e577878167bfabc30e526e497bce58d1699b9bcabf8ab3a50698efb5ca3e` |
 
-The release assets' SHA-256 digests match those GitHub publishes for them. The tests compute each grammar's pin checksum ([DES-GRAMMAR-ASSETS](../../../../../docs/code.mara.md#01M7BF6GQC7MW6ZSA9NMEQRQHM)) from these files.
+The release assets' SHA-256 digests match those GitHub publishes for them. The tests compute each grammar's pin checksum ([grammar assets](../../../../../docs/code.mara.md#grammar-assets)) from these files.

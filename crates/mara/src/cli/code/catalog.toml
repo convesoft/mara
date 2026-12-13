@@ -1,8 +1,8 @@
-# The built-in grammar catalog of `code add` (DES-GRAMMAR-ASSETS in docs/code.mara.md):
-# one `[languages.<name>]` table per grammar, with `version`, `wasm` and `tags` (the URLs of the
-# release's `.wasm` and of its `queries/tags.scm`), `checksum` ("blake3:<hex>"), `extensions` and
-# `comment_prefixes`. Each checksum is that of the fixture grammar in
-# crates/mara/tests/fixtures/grammars; a test of crates/mara/tests/code/add.rs holds them equal.
+# The built-in grammar catalog of `code add`: one `[languages.<name>]` table per grammar, with
+# `version`, `wasm` and `tags` (the URLs of the release's `.wasm` and of its `queries/tags.scm`),
+# `checksum` ("blake3:<hex>"), `extensions` and `comment_prefixes`. Each checksum is that of the
+# fixture grammar in crates/mara/tests/fixtures/grammars; a test of crates/mara/tests/code/add.rs
+# holds them equal.
 [languages]
 
 [languages.python]

@@ -1,6 +1,6 @@
-//! The warm rows of VER-WORK-COUNTERS (`docs/verification.mara.md`) at 1×, through the real CLI
-//! against a daemon the test starts with its own runtime directory (VER-DAEMON-START), every
-//! change made while it watches. Each row is its own test and starts settled ([`Warm::settled`]).
+//! Warm work counts at 1×, through the real CLI against a daemon the test starts
+//! with its own runtime directory, every change made while it watches. Each row is its own test
+//! and starts settled ([`Warm::settled`]).
 //!
 //! A row's counts are those of the response after its situation, background derivations
 //! included. The daemon reports each derivation to a file of the test (`MARA_TEST_DERIVED`, debug
@@ -38,9 +38,8 @@ pub(crate) struct Warm {
     pub(crate) reports: Reports,
     pub(crate) corpus: Corpus,
     runtime: tempfile::TempDir,
-    /// The `HOME` of every run, the daemon's included: a private directory, or the one the
-    /// test gives ([`Warm::with_home`]), which holds the per-user grammar cache
-    /// (DES-GRAMMAR-ASSETS).
+    /// The `HOME` of every run, the daemon's included: a private directory, or the one the test
+    /// gives ([`Warm::with_home`]), which holds the per-user grammar cache.
     home: tempfile::TempDir,
 }
 
@@ -48,7 +47,7 @@ impl Warm {
     /// A corpus whose files last changed 2 s ago, and no daemon yet.
     pub(crate) fn new() -> Warm {
         let corpus = Corpus::generate(1, SEED);
-        // Short enough for the socket path; mode 0700, as DES-DAEMON-LIFECYCLE requires.
+        // Short enough for the socket path; mode 0700, as "Lifecycle" requires.
         let runtime = tempfile::Builder::new()
             .prefix("mara-warm-")
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
@@ -205,8 +204,7 @@ fn the_same_read_request_again_does_no_work() {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         warm.run_in(warm.root(), &args, status);
         let again = warm.run_in(warm.root(), &args, status);
-        // Every request reads a file that `--input` names, which is no input of the session
-        // (DES-DAEMON-SESSIONS).
+        // Every request reads a file that `--input` names, which is no input of the session.
         let supplied = args.iter().filter(|arg| arg.contains("=@")).count() as u64;
         let expected = WorkCounts {
             file_reads: supplied,
@@ -216,6 +214,7 @@ fn the_same_read_request_again_does_no_work() {
     }
 }
 
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn another_request_on_unchanged_inputs_reads_nothing() {
     let warm = Warm::start();
@@ -235,7 +234,7 @@ fn another_request_on_unchanged_inputs_reads_nothing() {
 fn a_request_finds_the_evaluations_that_an_earlier_request_ran_with_the_same_keys() {
     let warm = Warm::start();
     // `project validate` ran `knowledge.dl` with the snapshot's facts, as its queries do, and
-    // compiled `readiness.dl` against empty facts (DES-RULE-EXECUTION): its first view runs it.
+    // compiled `readiness.dl` against empty facts: its first view runs it.
     let earlier: [(&[&str], u64); 5] = [
         (&["query", "execute", "requirement-basis"], 0),
         (&["query", "execute", "design-basis"], 0),
@@ -599,8 +598,8 @@ fn after_a_document_edit_only_programs_given_the_snapshots_facts_run_again() {
     warm.settled(SystemTime::now());
     edit_in_place(&path, 1);
     let work = warm.run(VALIDATE);
-    // `knowledge.dl` holds the invariants, given the snapshot's facts; `readiness.dl` is
-    // compiled against empty facts (DES-RULE-EXECUTION).
+    // `knowledge.dl` holds the invariants, given the snapshot's facts; `readiness.dl` is compiled
+    // against empty facts.
     assert_counts(&work, &[("program_runs", 1)], "validate after the edit");
     let work = warm.run(&gate);
     assert_counts(&work, &[("program_runs", 1)], "gate after the edit");

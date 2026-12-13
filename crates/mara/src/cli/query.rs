@@ -1,7 +1,6 @@
-//! `query list`, `query execute`, `query view`, `query gate` and `query report`: a project's
-//! named consumers of its programs (DES-RULE-CONSUMERS, DES-GATE-OUTCOME, DES-REQUEST-INPUTS
-//! and DES-QUERY-RESULTS in `docs/rules/index.mara.md`), and the explanation of an outcome
-//! (REQ-EXPLAIN-OUTCOMES in `docs/rules/evaluation.mara.md`).
+//! `query list`, `query execute`, `query view`, `query gate` and `query report`: a project's named
+//! consumers of its programs, and the explanation of an outcome (REQ-EXPLAIN-OUTCOMES in
+//! `docs/rules/evaluation.mara.md`).
 //!
 //! Each refuses a project whose configuration or schema has an error, as every read does. A
 //! request is refused before any program runs when it names no entry of its kind, an unknown or
@@ -112,7 +111,7 @@ const ID: Opt = Opt {
     check: |_| Ok(()),
 };
 
-/// `--input <name>=<value>`: an input the entry lists (DES-REQUEST-INPUTS). Repeatable.
+/// `--input <name>=<value>`: an input the entry lists. Repeatable.
 const INPUT: Opt = Opt {
     name: "input",
     value: "name=value",
@@ -263,7 +262,7 @@ fn refuse(error: InputError) -> Failure {
 type Supplying = (Vec<(String, Supplied)>, Vec<String>);
 
 fn supplied(context: &mut Context, args: &Args) -> Result<Supplying, Failure> {
-    // The client's directory: a file an argument names is the client's (DES-DAEMON-LIFECYCLE).
+    // The client's directory: a file an argument names is the client's.
     let base = context.cwd()?.to_owned();
     let mut supplied: Vec<(String, Supplied)> = Vec::new();
     for argument in args.values(INPUT.name) {
@@ -275,8 +274,8 @@ fn supplied(context: &mut Context, args: &Args) -> Result<Supplying, Failure> {
 }
 
 /// The inputs the request supplies, then the entry evaluated with them. The code files are read
-/// only when the entry's program uses code links (DES-CODE-READERS); a code file that cannot be
-/// read then joins the request's diagnostics.
+/// only when the entry's program uses code links; a code file that cannot be read then joins the
+/// request's diagnostics.
 fn evaluate(
     context: &mut Context,
     args: &Args,
@@ -307,9 +306,9 @@ fn evaluate(
     Ok(consumed)
 }
 
-/// The code facts of the code files that `generation`, of the request that began at `now`,
-/// listed, read through `inputs` (DES-CODE-READERS). The scan's diagnostics, such as a code
-/// file that cannot be read or `unavailable-grammar`, go to `unread`.
+/// The code facts of the code files that `generation`, of the request that began at `now`, listed,
+/// read through `inputs`. The scan's diagnostics, such as a code file that cannot be read or
+/// `unavailable-grammar`, go to `unread`.
 fn read_code(
     inputs: &mut Inputs,
     generation: &Generation,

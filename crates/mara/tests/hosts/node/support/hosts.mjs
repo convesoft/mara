@@ -1,7 +1,7 @@
-// The setup of the Node and browser cases (VER-HOST-COMPARISON): the fixtures and CLI direct
-// mode on copies of them, the loopback page server, Playwright's Chromium with a new profile in
-// the test's directory, and a page that holds a browser workspace. `hosts/node.rs` starts each
-// module with the environment that `env` reads.
+// The setup of the Node and browser cases: the fixtures and CLI direct mode on copies of them, the
+// loopback page server, Playwright's Chromium with a new profile in the test's directory, and a
+// page that holds a browser workspace. `hosts/node.rs` starts each module with the environment
+// that `env` reads.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -158,7 +158,7 @@ export function cli(root, name, args = {}) {
 
 /**
  * The stats line of the MCP tool call `name` with `args` run as `mara --no-daemon --debug-stats`
- * in `root`, in the environment of [`cli`] (DES-PERFORMANCE-HARNESS).
+ * in `root`, in the environment of [`cli`].
  */
 export function cliStats(root, name, args = {}) {
   const argv = ["--no-daemon", "--debug-stats", "--format", "json", ...cliArguments(name, args)];
@@ -187,10 +187,9 @@ function anchors(files) {
 }
 
 /**
- * The MIDs that a run on the files `before` generated, each paired with the one that the run
- * which left `expected` generated at the same path and line (VER-CLI-MCP-PARITY): a map from
- * each of `files`' new MIDs to `expected`'s. Both runs must have generated MIDs at the same
- * places.
+ * The MIDs that a run on the files `before` generated, each paired with the one that the run which
+ * left `expected` generated at the same path and line: a map from each of `files`' new MIDs to
+ * `expected`'s. Both runs must have generated MIDs at the same places.
  */
 export function pairMids(before, expected, files) {
   const known = new Set(anchors(before).values());
@@ -216,7 +215,7 @@ export function replaceMids(text, pairs) {
   return out;
 }
 
-/** `value` without the `revision` of each object that holds one of `mids` (VER-CLI-MCP-PARITY). */
+/** `value` without the `revision` of each object that holds one of `mids`. */
 export function withoutGeneratedRevisions(value, mids) {
   if (Array.isArray(value)) {
     return value.map((element) => withoutGeneratedRevisions(element, mids));
@@ -274,8 +273,8 @@ const { browserFiles } = await import(join(env("MARA_DISPATCHER"), "scripts", "p
 const packageFiles = Object.keys(browserFiles).map((file) => file.slice("browser/".length));
 
 /**
- * Checks that the package holds Soufflé's module, which every case that runs a program needs
- * (VER-HOST-COMPARISON); without it each evaluation would be a fault.
+ * Checks that the package holds Soufflé's module, which every case that runs a program needs;
+ * without it each evaluation would be a fault.
  */
 export function requireSouffle() {
   for (const name of SOUFFLE_MODULE) {
@@ -455,7 +454,7 @@ try {
         return {};
       }),
     run: (name, args, options) => call(() => workspace.run(name, args, options).then((result) => (options?.debugStats ? result : { result }))),
-    // A client of the daemon's listener (DES-NODE-LIBRARY), and its calls.
+    // A client of the daemon's listener, and its calls.
     connect: (url, token, project) => {
       daemonClient = connectDaemon({ url, token, project });
       return {};

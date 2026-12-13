@@ -1,10 +1,10 @@
 // The smoke run of scripts/build-souffle-wasm.sh: `node souffle-wasm-smoke.mjs <dir>` runs the
 // module `<dir>/souffle.js` with `<dir>/souffle.wasm` as the browser workspace's Soufflé worker
-// does (DES-RULE-EXECUTION in docs/rules/evaluation.mara.md): compiled once, a fresh instance on
-// an in-memory filesystem, Mara's arguments, JSON facts and outputs, and the exit status of
-// `main`. It fails unless the program's rows are those that the native smoke run expects, and
-// unless the worker's output-size guard (packages/mara-browser/output-limit.js) stops the same
-// run at a bound of 16 bytes: a module whose writes bypass the guard fails here.
+// does: compiled once, a fresh instance on an in-memory filesystem, Mara's arguments, JSON facts
+// and outputs, and the exit status of `main`. It fails unless the program's rows are those that
+// the native smoke run expects, and unless the worker's output-size guard
+// (packages/mara-browser/output-limit.js) stops the same run at a bound of 16 bytes: a module
+// whose writes bypass the guard fails here.
 
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";

@@ -1,6 +1,5 @@
-//! `daemon status | start | stop`: their row of VER-WORK-COUNTERS and their VER-SCALING case.
-//! They do no project work. Each run has a runtime directory of the test, so it reaches no
-//! daemon of the user's (VER-DAEMON-START); the test kills its daemons also when it fails.
+//! Measure daemon control operations in an isolated runtime directory. Stop only the daemons that
+//! the test started.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

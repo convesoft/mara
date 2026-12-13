@@ -16,7 +16,7 @@ use std::time::Duration;
 /// A hook, by the variable that sets it.
 #[derive(Clone, Copy, Debug)]
 pub enum Hook {
-    /// `MARA_TEST_PAUSE`: the writer's pause points (DES-WRITE-PROCEDURE).
+    /// `MARA_TEST_PAUSE`: the writer's pause points.
     Pause,
     /// `MARA_TEST_PAUSE_EVALUATION`: a rule evaluation's pause point.
     PauseEvaluation,

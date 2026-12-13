@@ -1,4 +1,4 @@
-//! VER-SCHEMA-INSPECTION: `schema list` and `schema get` against the schema file.
+//! `schema list` and `schema get` against the schema file.
 
 use serde_json::{Value, json};
 
@@ -51,6 +51,7 @@ fn declarations(project: &Project, args: &[&str]) -> Value {
     project.run(&all).ok().json()["declarations"].clone()
 }
 
+// @mara verifies REQ-SCHEMA-INSPECTION
 #[test]
 fn schema_list_holds_every_declared_type_and_relation() {
     let project = project();
@@ -77,6 +78,7 @@ fn schema_list_holds_every_declared_type_and_relation() {
     );
 }
 
+// @mara verifies REQ-SCHEMA-INSPECTION
 #[test]
 fn schema_get_of_a_type_returns_it_as_declared() {
     let project = project();
@@ -96,6 +98,7 @@ fn schema_get_of_a_type_returns_it_as_declared() {
     );
 }
 
+// @mara verifies REQ-SCHEMA-INSPECTION
 #[test]
 fn schema_get_of_a_relation_returns_it_as_declared() {
     let project = project();

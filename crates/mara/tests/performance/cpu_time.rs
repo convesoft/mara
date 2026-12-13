@@ -1,6 +1,6 @@
-//! CPU time, user plus system, which the scaling test measures instead of wall-clock time
-//! (DES-PERFORMANCE-HARNESS): it leaves out the time a process waited for a CPU that other work
-//! held. Linux and macOS provide it through `clock_gettime` and `wait4`.
+//! CPU time, user plus system, which the scaling test measures instead of wall-clock time: it
+//! leaves out the time a process waited for a CPU that other work held. Linux and macOS provide it
+//! through `clock_gettime` and `wait4`.
 
 use std::cell::Cell;
 use std::io;
@@ -35,8 +35,8 @@ pub fn charge(time: Duration) {
     CHILDREN.set(CHILDREN.get() + time);
 }
 
-/// The CPU time of the process `pid` so far, user plus system, its exited threads included and
-/// its child processes not: its process CPU clock (DES-PERFORMANCE-HARNESS).
+/// The CPU time of the process `pid` so far, user plus system, its exited threads included and its
+/// child processes not: its process CPU clock.
 #[cfg(target_os = "linux")]
 pub fn of_process(pid: u32) -> Duration {
     let mut clock: libc::clockid_t = 0;

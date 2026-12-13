@@ -12,10 +12,10 @@ use crate::work::WorkCounts;
 use crate::write::{self, ReadBack, label};
 
 // @mara implements REQ-DELETE-ITEM
-/// Removes the item that `address` names, with one separator next to it (DES-ITEM-WRITER),
-/// unless a relation or mention in another item or in narrative targets its MID, or a code
-/// marker of `code` names its ID (REQ-DELETE-ITEM, DES-CODE-READERS). The refusal has a
-/// diagnostic at each of them. Its own links to itself do not count.
+/// Removes the item that `address` names, with one separator next to it, unless a relation or
+/// mention in another item or in narrative targets its MID, or a code marker of `code` names its
+/// ID (REQ-DELETE-ITEM). The refusal has a diagnostic at each of them. Its own links to itself do
+/// not count.
 pub fn delete(
     snapshot: &Snapshot,
     code: Option<&CodeLinks>,

@@ -1,6 +1,6 @@
-# The packed tarballs of a release run (DES-RELEASE-WORKFLOW in docs/distribution.mara.md), for
-# the Dry run, Publish and Tag jobs of release.yml: downloads every `npm-*` artifact of the run and
-# checks them with `.github/scripts/release-tarballs.sh collect`.
+# The packed tarballs of a release run, for the Dry run, Publish and Tag jobs of release.yml:
+# downloads every `npm-*` artifact of the run and checks them with
+# `.github/scripts/release-tarballs.sh collect`.
 name: Collect the verified tarballs
 description: >-
   Downloads the tarballs that the Pack dispatcher and Build jobs uploaded and checks them against

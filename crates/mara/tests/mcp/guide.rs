@@ -1,5 +1,5 @@
-//! The MCP side of VER-AGENT-GUIDE: the instructions of the real stdio server, started inside
-//! and outside disposable projects, compared with its tool list and with `mara prime`.
+//! The MCP side of guide tests: the instructions of the real stdio server, started inside and
+//! outside disposable projects, compared with its tool list and with `mara prime`.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::{Dir, Server, cli};
 
-/// The heading that opens the full guide in both renderings (DES-AGENT-GUIDE).
+/// The heading that opens the full guide in both renderings.
 const HEADING: &str = "# Mara workflow\n";
 /// Its sections, in order.
 const SECTIONS: [&str; 5] = [
@@ -20,7 +20,7 @@ const SECTIONS: [&str; 5] = [
 ];
 /// The tools the full guide leaves to the notes.
 const NOTE_TOOLS: [&str; 2] = ["project_init", "project_convert"];
-/// The most characters of the instructions (DES-AGENT-GUIDE).
+/// The most characters of the instructions.
 const LIMIT: usize = 3_800;
 
 /// What a server started in `directory` with `options` tells a client.
@@ -117,6 +117,7 @@ fn full_guide(seen: &Seen) {
     }
 }
 
+// @mara verifies REQ-AGENT-GUIDE
 #[test]
 fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() {
     let dir = Dir::project("engineering");

@@ -50,8 +50,8 @@ struct BlockAnchor {
     before: usize,
 }
 
-/// Text without Markdown syntax, link destinations or HTML, with where each piece of it starts
-/// in the source, so that each word has a source offset (DES-SNAPSHOT).
+/// Text without Markdown syntax, link destinations or HTML, with where each piece of it starts in
+/// the source, so that each word has a source offset.
 #[derive(Clone, Default)]
 struct Prose {
     text: String,
@@ -157,7 +157,7 @@ struct TableRow {
 }
 
 impl TableRow {
-    /// Key and value: the first two cells, when both have text (DES-METADATA-TABLE).
+    /// Key and value: the first two cells, when both have text.
     fn key_value(&self) -> Option<(&Cell, &Cell)> {
         match self.cells.as_slice() {
             [key, value, ..] if !key.text.is_empty() && !value.text.is_empty() => {
@@ -323,7 +323,7 @@ impl OpenBlock {
     }
 }
 
-/// Where the parts of an item are among the first blocks of a region (DES-ITEM-STRUCTURE).
+/// Where the parts of an item are among the first blocks of a region.
 struct Head {
     anchor: Option<Anchor>,
     heading: Option<usize>,
@@ -455,7 +455,7 @@ impl<'t> Reader<'t> {
                     .take_while(|&b| b == b'`')
                     .count();
                 let content = span.start + opening..span.end - closing;
-                // A code span over several lines is one run at its start (DES-SEARCH-REQUESTS).
+                // A code span over several lines is one run at its start.
                 let runs = match source.contains(['\n', '\r']) {
                     true => vec![inexact(0..text.len(), span.start..span.start + 1)],
                     false => align(self.text, &text, content, true),
@@ -472,7 +472,7 @@ impl<'t> Reader<'t> {
             Event::InlineHtml(html) => {
                 if let Some(block) = &mut self.block {
                     block.boundary();
-                    // Only the full spelling `<a id="<MID>"></a>` is an anchor (DES-MID-ANCHOR).
+                    // Only the full spelling `<a id="<MID>"></a>` is an anchor.
                     let mid = html
                         .strip_prefix("<a id=\"")
                         .and_then(|rest| rest.strip_suffix("\">"))
@@ -569,7 +569,7 @@ impl<'t> Reader<'t> {
             block.boundary();
         }
         // A heading inside another block, such as a block quote or a list, collects its text
-        // apart, for the heading zone (DES-SNAPSHOT).
+        // apart, for the heading zone.
         if nested && matches!(tag, Tag::Heading { .. }) {
             block.in_heading = true;
         }
@@ -668,7 +668,7 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// Reports a setext heading: its underline is the last line of its source (DES-REGIONS).
+    /// Reports a setext heading: its underline is the last line of its source.
     fn check_setext(&mut self, span: &Range<usize>) {
         let source = self.text[span.clone()].trim_end_matches(['\n', '\r']);
         if let Some(end) = source.rfind(['\n', '\r']) {
@@ -721,10 +721,9 @@ impl<'t> Reader<'t> {
         self.region.push(block);
     }
 
-    /// Starts a new region at the region's last block, a heading followed by an item's table
-    /// that lacks the `---` before it, or at the paragraph of inline HTML right before that
-    /// heading, which stands in the anchor's place (DES-REGIONS). Reports `missing-separator`
-    /// where the `---` belongs.
+    /// Starts a new region at the region's last block, a heading followed by an item's table that
+    /// lacks the `---` before it, or at the paragraph of inline HTML right before that heading,
+    /// which stands in the anchor's place. Reports `missing-separator` where the `---` belongs.
     fn split_before_heading(&mut self) {
         let heading = self.region.pop().expect("a heading precedes the table");
         let html = match self.region.last() {
@@ -782,7 +781,7 @@ impl<'t> Reader<'t> {
 
     /// Reads a region that is no item as narrative units, each a heading and the blocks up to the
     /// next one, or the blocks before the first heading, and adds its mentions, except those in
-    /// the block at `table`, to the narrative (DES-NARRATIVE-UNITS).
+    /// the block at `table`, to the narrative.
     fn read_narrative(&mut self, mut blocks: Vec<Block>, table: Option<usize>) {
         let mut start = 0;
         for end in 1..=blocks.len() {
@@ -831,8 +830,8 @@ impl<'t> Reader<'t> {
         });
     }
 
-    /// Reads a region meant as an item, reporting each problem of its structure, and keeps it
-    /// as an item when it has an anchor, a heading and a `Type` row (DES-ITEM-STRUCTURE).
+    /// Reads a region meant as an item, reporting each problem of its structure, and keeps it as
+    /// an item when it has an anchor, a heading and a `Type` row.
     fn read_item(&mut self, head: Head, mut blocks: Vec<Block>, next: Option<usize>) {
         // An item starts at its anchor, even one merged into its first block.
         let start = head
@@ -925,14 +924,14 @@ impl<'t> Reader<'t> {
         };
         let mid = mid.clone();
         // Text before a merged anchor is narrative: a unit of its own. The text after it in its
-        // paragraph starts the item's body (DES-NARRATIVE-UNITS).
+        // paragraph starts the item's body.
         let merged = head.anchor.as_ref().filter(|anchor| !anchor.exact);
         let prefix = merged.map_or(0, |anchor| anchor.before);
         let first = &blocks[0];
         let before = trim(self.text, &(first.span.start..start));
         let lead = match merged {
             Some(anchor) => {
-                // The anchor is exactly `<a id="<MID>"></a>` (DES-MID-ANCHOR).
+                // The anchor is exactly `<a id="<MID>"></a>`.
                 let anchor_end = start + format!("<a id=\"{}\"></a>", anchor.mid).len();
                 trim(self.text, &(anchor_end.min(first.span.end)..first.span.end))
             }
@@ -990,8 +989,7 @@ impl<'t> Reader<'t> {
     // @mara implements REQ-INVALID-ROWS-REPORTED
     /// The rows of the metadata table `table` that have a key and a value, reporting malformed
     /// ones, with the text of each value and where its pieces start. `next` is where the block
-    /// after the table
-    /// starts, if any (DES-METADATA-TABLE).
+    /// after the table starts, if any.
     fn metadata_rows(
         &mut self,
         table: &Block,
@@ -1046,8 +1044,8 @@ impl<'t> Reader<'t> {
         (read, values)
     }
 
-    /// Adds the search words of the next item, zone by zone (DES-SNAPSHOT). Every text comes
-    /// from the event pass: no link destination and no HTML.
+    /// Adds the search words of the next item, zone by zone. Every text comes from the event pass:
+    /// no link destination and no HTML.
     fn add_item_words(&mut self, item: &ItemWords<'_>) {
         let node = Node::Item(self.document.items.len());
         // The MID stands after `<a id="` in its anchor.
@@ -1232,10 +1230,10 @@ struct ItemWords<'i> {
     body: &'i [Block],
 }
 
-/// Whether a table after a heading that is not the first block of its region makes an item
-/// that lacks its separator: its first row is a `Type` row, and it has an `ID` or a `Status`
-/// row, whatever their values (DES-REGIONS). A table of field types with a `Type` column and
-/// neither row is no item's.
+/// Whether a table after a heading that is not the first block of its region makes an item that
+/// lacks its separator: its first row is a `Type` row, and it has an `ID` or a `Status` row,
+/// whatever their values. A table of field types with a `Type` column and neither row is no
+/// item's.
 fn is_item_table(rows: &[TableRow]) -> bool {
     let key = |row: &TableRow| row.cells.first().map(|key| label_name(&key.text));
     rows.first().is_some_and(TableRow::is_type_row)

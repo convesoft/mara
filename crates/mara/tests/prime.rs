@@ -1,7 +1,6 @@
 #![cfg(unix)]
 
-//! `mara prime` through the real binary in disposable directories: the CLI side of
-//! VER-AGENT-GUIDE in `docs/verification.mara.md`.
+//! `mara prime` through the real binary in disposable directories: the CLI side of guide tests.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -10,7 +9,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-/// The heading that opens the full guide (DES-AGENT-GUIDE).
+/// The heading that opens the full guide.
 const HEADING: &str = "# Mara workflow\n";
 /// Its sections, in order.
 const SECTIONS: [&str; 5] = [
@@ -21,7 +20,7 @@ const SECTIONS: [&str; 5] = [
     "## Validate",
 ];
 /// The operations the full guide leaves to the notes, `prime` itself, the MCP server, `code add`
-/// and the daemon's control (DES-AGENT-GUIDE).
+/// and the daemon's control.
 const NOT_IN_GUIDE: [&str; 8] = [
     "project init",
     "project convert",
@@ -175,6 +174,7 @@ fn a_project_gets_the_full_guide_wherever_it_is_found() {
     assert_eq!(run(&outside.root, &["--project", named, "prime"]), guide);
 }
 
+// @mara verifies REQ-AGENT-GUIDE
 #[test]
 fn the_guide_names_only_what_the_cli_declares_and_every_operation_in_a_project() {
     let guide = guide();

@@ -1,9 +1,8 @@
-// The browser row of VER-EVALUATION-TIME-LIMIT (docs/rules/verification.mara.md): at the time
-// limit the workspace's worker terminates Soufflé's worker, which holds nothing of the workspace
-// (DES-RULE-EXECUTION). The workspace keeps every unexported edit, and the next request works,
-// with a program too; so after a module that aborts, whose worker goes on. The time limit also
-// stops a load of Soufflé's module that does not end, and a Soufflé worker that cannot be
-// started is a fault of each run.
+// Browser evaluation deadlines: at the time limit the workspace's worker
+// terminates Soufflé's worker, which holds nothing of the workspace. The workspace keeps every
+// unexported edit, and the next request works, with a program too; so after a module that aborts,
+// whose worker goes on. The time limit also stops a load of Soufflé's module that does not end,
+// and a Soufflé worker that cannot be started is a fault of each run.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -16,8 +15,8 @@ import { PROGRAMS_LINE, admitted, bothSeverities, declare } from "../support/pro
 import { Compared } from "../support/workspace.mjs";
 
 /**
- * VER-EVALUATION-TIME-LIMIT's long program: a `count` over the four-fold product of a `range` of
- * 1,000 numbers, hours of work in little memory.
+ * Long program: a `count` over the four-fold product of a `range` of 1,000 numbers, hours of work
+ * in little memory.
  */
 const LONG =
   '.include "mara.dl"\n.decl n(x: number)\nn(x) :- x = range(0, 1000).\n.decl bad(m: Mid, c: number)\n' +

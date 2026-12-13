@@ -1,7 +1,6 @@
-//! The code-dependent cases of VER-TEMPLATE-CASES: `implemented` from `implements` markers in
-//! code files (DES-TEMPLATE-QUERIES), and `verified` and `release-ready` when code links are
-//! there, missing, or unknown because a code file cannot be read (DES-TEMPLATE-GATES,
-//! DES-CODE-READERS).
+//! The code-dependent cases of engineering rules: `implemented` from `implements` markers in code
+//! files, and `verified` and `release-ready` when code links are there, missing, or unknown
+//! because a code file cannot be read.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

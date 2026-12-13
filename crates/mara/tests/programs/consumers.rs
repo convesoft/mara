@@ -1,5 +1,4 @@
-//! The invariant cases of VER-PROGRAM-CONSUMERS, and the configuration of every kind of
-//! consumer (DES-RULE-CONSUMERS).
+//! The invariant cases of program consumers, and the configuration of every kind of consumer.
 
 use crate::{Sandbox, both_severities, config, invariant, mid};
 
@@ -21,6 +20,7 @@ fn anchor_line(sandbox: &Sandbox, n: u32) -> u64 {
         + 1
 }
 
+// @mara verifies REQ-PROJECT-AUTHORED-LOGIC
 #[test]
 fn an_error_invariant_reports_each_row_at_its_item() {
     let sandbox = Sandbox::new();

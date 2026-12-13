@@ -1,5 +1,5 @@
-//! Project selection and loading through the read operations: VER-NESTED-PROJECTS, the codes of
-//! DES-PROJECT-CONFIGURATION, and the refusal of a project whose configuration or schema has an
+//! Project selection and loading through the read operations: project selection, the codes of
+//! "Project configuration", and the refusal of a project whose configuration or schema has an
 //! error.
 
 use std::fs;

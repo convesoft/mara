@@ -1,7 +1,6 @@
-//! The queries, gates and views of DES-TEMPLATE-QUERIES, DES-TEMPLATE-GATES and
-//! DES-TEMPLATE-VIEWS with the inputs of DES-TEMPLATE-INPUTS. An `implements` marker implements
-//! every requirement of the fixture but REQ-NONE, so the results decide `verified` and
-//! `release-ready`; the code cases are in `code.rs`.
+//! Exercise the engineering queries, gates and views. Markers implement every fixture requirement
+//! except REQ-NONE. The supplied results decide `verified` and `release-ready`. See `code.rs` for
+//! incomplete code indexes.
 
 use std::collections::BTreeMap;
 
@@ -217,6 +216,7 @@ pub fn set(rows: &[&str]) -> std::collections::BTreeSet<String> {
     rows.iter().map(|row| (*row).to_owned()).collect()
 }
 
+// @mara verifies REQ-TEMPLATE-GATES-PROVE-READINESS
 #[test]
 fn every_verification_must_pass() {
     let r = Readiness::new(&fixture());
@@ -311,6 +311,8 @@ fn verified_fails_without_an_accepted_verification_or_when_not_accepted() {
     );
 }
 
+// @mara verifies REQ-TEMPLATE-GATES-PROVE-READINESS
+// @mara verifies ADR-RESULTS-BOUND-TO-BOTH-REVISIONS
 #[test]
 fn a_result_for_another_candidate_or_revision_does_not_count() {
     let r = Readiness::new(&fixture());
@@ -399,6 +401,8 @@ fn the_worst_result_wins() {
     }
 }
 
+// @mara verifies REQ-TEMPLATE-GATES-PROVE-READINESS
+// @mara verifies ADR-RESULTS-BOUND-TO-BOTH-REVISIONS
 #[test]
 fn a_validation_result_for_another_context_or_revision_does_not_count() {
     let r = Readiness::new(&fixture());
@@ -608,6 +612,7 @@ fn a_high_risk_blocks_until_reassessed_or_accepted() {
     );
 }
 
+// @mara verifies REQ-TEMPLATE-GATES-PROVE-READINESS
 #[test]
 fn a_missing_level_is_unavailable_and_a_failure_beside_it_fails() {
     let r = Readiness::new(&fixture());
@@ -648,7 +653,7 @@ fn implementation_ready_fails_a_requirement_that_breaks_a_rule() {
 fn each_cell_of_the_risk_matrix() {
     let likelihoods = ["Rare", "Unlikely", "Possible", "Likely", "Almost-certain"];
     let consequences = ["Minimal", "Minor", "Moderate", "Major", "Severe"];
-    // DES-TEMPLATE-RISK-LEVEL's table, row by row.
+    // "Risk level and blocking risks"'s table, row by row.
     let matrix = [
         ["low", "low", "low", "medium", "medium"],
         ["low", "low", "medium", "medium", "high"],
@@ -887,8 +892,8 @@ fn risk_treatment_names_each_accepting_decision() {
     assert_eq!(rows, [row("ADR-A", "no"), row("ADR-B", "no")]);
 }
 
-/// Decided by the orchestrator on 2026-11-16: a counting result decides whatever the
-/// completeness of its source; completeness matters only without one (DES-TEMPLATE-INPUTS).
+/// Decided by the orchestrator on 2026-11-16: a counting result decides whatever the completeness
+/// of its source; completeness matters only without one.
 #[test]
 fn a_counting_result_decides_whatever_the_completeness() {
     let r = Readiness::new(&fixture());

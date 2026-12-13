@@ -351,7 +351,7 @@ fn the_key_covers_paths_document_keys_schema_and_configuration() {
     }
 }
 
-/// Item spans stay byte offsets into the file, whatever its line endings (DES-REGIONS).
+/// Item spans stay byte offsets into the file, whatever its line endings.
 #[test]
 fn item_spans_index_the_original_contents() {
     for ending in ["\n", "\r\n", "\r"] {

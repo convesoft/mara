@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-# The WebAssembly module of the browser package (DES-BROWSER-WORKSPACE, ADR-RAW-WASM-MODULE):
+# The WebAssembly module of the browser package ("Browser workspace", ADR-RAW-WASM-MODULE):
 # exported functions for `wasm32-unknown-unknown`; on any other target the crate is empty. The
 # `rlib` lets the workspace's doctest run take the crate, which it skips with a warning when it is
 # only a `cdylib`.

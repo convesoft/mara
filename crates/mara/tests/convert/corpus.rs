@@ -1,5 +1,4 @@
-//! The 0.3.0 project of this repository: converted whole, and stopped and rerun
-//! (VER-CONVERSION).
+//! The 0.3.0 project of this repository: converted whole, and stopped and rerun.
 
 use std::collections::HashMap;
 use std::fs;
@@ -103,6 +102,7 @@ fn legacy_items(project: &Project) -> Vec<Legacy> {
     items
 }
 
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
 #[test]
 fn converts_the_0_3_0_project_with_every_identity_value_and_relation() {
     let project = Project::corpus();
@@ -228,9 +228,11 @@ fn inline_code_relations(project: &Project, legacy: &[Legacy]) -> usize {
         .sum()
 }
 
-/// Stopped while it writes the report file, and after each document, then rerun: before the
-/// rerun the project is a 0.3.0 project, and after it its files are those of an uninterrupted
-/// conversion (VER-CONVERSION, VER-INTERRUPTED-EDITS, ADR-CONVERSION-RERUN).
+/// Stopped while it writes the report file, and after each document, then rerun: before the rerun
+/// the project is a 0.3.0 project, and after it its files are those of an uninterrupted conversion
+/// (conversion tests, interrupted edits, ADR-CONVERSION-RERUN).
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+// @mara verifies ADR-CONVERSION-RERUN
 #[test]
 fn a_conversion_of_the_corpus_stopped_anywhere_completes_when_rerun() {
     let base = Project::corpus();

@@ -1,7 +1,6 @@
-//! What a program reads: `mara.dl`, the fact relations of a document snapshot
-//! (DES-FACT-BRIDGE in `docs/rules/index.mara.md`) and the inputs a request supplies
-//! (DES-REQUEST-INPUTS in `docs/rules/index.mara.md`). The host writes each relation's JSON form to
-//! the file [`file_name`] names and generates the directives that read it (DES-RULE-EXECUTION).
+//! What a program reads: `mara.dl`, the fact relations of a document snapshot and the inputs a
+//! request supplies. The host writes each relation's JSON form to the file [`file_name`] names and
+//! generates the directives that read it.
 
 mod inputs;
 #[cfg(test)]
@@ -24,7 +23,7 @@ pub const MARA_DL_VERSION: u32 = 1;
 
 /// The declarations file that programs include with `.include "mara.dl"`.
 pub const MARA_DL: &str = r#".once
-// mara.dl format version 1 (DES-FACT-BRIDGE). Mara supplies these relations' facts.
+// mara.dl format version 1 (docs/rules/index.mara.md#fact-bridge). Mara supplies these relations' facts.
 
 .type Mid <: symbol
 .type Id <: symbol
@@ -49,10 +48,10 @@ pub const SNAPSHOT_RELATIONS: [&str; 6] = ["item", "title", "revision", "field",
 /// The relation of the sources whose records are all present; its rows come with a request.
 pub const SOURCE_COMPLETE: &str = "source_complete";
 
-/// The relation of code links (DES-FACT-BRIDGE); its rows come with a request that reads code.
+/// The relation of code links; its rows come with a request that reads code.
 pub const CODE_LINK: &str = "code_link";
 
-/// The source that `source_complete` names when a request read all code (DES-CODE-READERS).
+/// The source that `source_complete` names when a request read all code.
 pub const CODE_SOURCE: &str = "code";
 
 /// The file that holds the facts of `relation`, in the evaluation's private directory.
@@ -210,7 +209,7 @@ pub(crate) fn derive(snapshot: &Snapshot) -> Facts {
 }
 
 /// What a request that reads code gives a program: a `code_link` row per code link and target
-/// item, and whether all code was read (DES-CODE-READERS).
+/// item, and whether all code was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeFacts {
     pub links: Relation,

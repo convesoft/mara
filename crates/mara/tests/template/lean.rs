@@ -1,9 +1,11 @@
-//! VER-LEAN-RULES through the real CLI with Rust comment indexing enabled.
+//! Lean rules through the real CLI with Rust comment indexing enabled.
 
 use std::collections::BTreeSet;
 
 use crate::{Project, accepted, rows};
 
+// @mara verifies REQ-LEAN-GROUNDING
+// @mara verifies REQ-LEAN-ENFORCEMENT
 #[test]
 fn grounding_follows_code_links_but_implements_alone_is_no_check() {
     let mut project = Project::from_template("lean");
@@ -85,6 +87,7 @@ fn grounding_follows_code_links_but_implements_alone_is_no_check() {
     }
 }
 
+// @mara verifies REQ-LEAN-ENFORCEMENT
 #[test]
 fn behavioral_checks_allow_verifies_but_structural_checks_require_enforces() {
     let mut project = Project::from_template("lean");
@@ -127,6 +130,7 @@ fn behavioral_checks_allow_verifies_but_structural_checks_require_enforces() {
     }
 }
 
+// @mara verifies REQ-LEAN-ENFORCEMENT
 #[test]
 fn only_an_accepted_gap_and_a_distinct_accepting_decision_waive_the_exact_subject() {
     let mut project = Project::from_template("lean");

@@ -1,4 +1,4 @@
-//! Problems reported with their location (DES-DIAGNOSTICS in `docs/validation.mara.md`).
+//! Problems reported with their location.
 
 use std::borrow::Cow;
 use std::fmt;

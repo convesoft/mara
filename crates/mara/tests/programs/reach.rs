@@ -1,6 +1,6 @@
-//! VER-PROGRAM-REACH-CASES: every way a program reached outside its evaluation in
-//! EVD-SOUFFLE-PROGRAM-REACH, as a declared program consumed by invariants and a query, run by
-//! `project validate` and `query execute`.
+//! Every way a program reached outside its evaluation in the program isolation probes, as a
+//! declared program consumed by invariants and a query, run by `project validate` and `query
+//! execute`.
 //!
 //! The sandbox also holds `secret`, a file with a marker line, and a `libfunctors.so` built
 //! with `cc` whose constructor creates a marker file and prints a marker. After every case no
@@ -130,6 +130,7 @@ fn admitted(condition: &str) -> String {
     )
 }
 
+// @mara verifies REQ-PROGRAMS-ONLY-COMPUTE
 #[test]
 fn input_and_output_directives_are_refused() {
     let reach = Reach::new();
@@ -146,6 +147,7 @@ fn input_and_output_directives_are_refused() {
     ));
 }
 
+// @mara verifies REQ-PROGRAMS-ONLY-COMPUTE
 #[test]
 fn functors_and_pragmas_are_refused() {
     let reach = Reach::new();
@@ -168,6 +170,7 @@ fn functors_and_pragmas_are_refused() {
 
 /// The library in the program's directory, in `mara`'s working directory and on
 /// `LD_LIBRARY_PATH` is never loaded, and the program's rows are returned.
+// @mara verifies REQ-PROGRAMS-ONLY-COMPUTE
 #[test]
 fn a_library_beside_the_program_is_not_loaded() {
     let reach = Reach::new();

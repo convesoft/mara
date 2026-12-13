@@ -1,7 +1,6 @@
-//! The sandbox of the `souffle` child process on Linux (DES-SOUFFLE-SANDBOX in
-//! `docs/rules/evaluation.mara.md`): the parent builds a Landlock ruleset and a seccomp filter
-//! for one evaluation, and the child enters both between fork and exec, after setting
-//! no-new-privileges.
+//! The sandbox of the `souffle` child process on Linux: the parent builds a Landlock ruleset and a
+//! seccomp filter for one evaluation, and the child enters both between fork and exec, after
+//! setting no-new-privileges.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom};

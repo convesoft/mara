@@ -1,5 +1,5 @@
-// What the packaging script and the install verification share (DES-PACKAGES): the workspace's
-// version, repository and artifact directory, the platforms, and the exact file list of each package.
+// What the packaging script and the install verification share: the workspace's version,
+// repository and artifact directory, the platforms, and the exact file list of each package.
 
 import { execFileSync } from "node:child_process";
 import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -16,17 +16,17 @@ export const { minimumNode, minimumGlibc, platforms } = createRequire(import.met
 );
 export const dispatcherName = "@convesoft/mara";
 
-// The Node library in the dispatcher (DES-NODE-LIBRARY), which loads the native package's addon,
-// `bin/mara.node`. The host tests install these files (`crates/mara/tests/hosts/node/support/library.mjs`).
+// The Node library in the dispatcher, which loads the native package's addon, `bin/mara.node`. The
+// host tests install these files (`crates/mara/tests/hosts/node/support/library.mjs`).
 export const libraryFiles = {
   "lib/index.js": 0o644,
   "lib/index.d.ts": 0o644,
   "lib/operations.d.ts": 0o644,
 };
-// The browser workspace and the daemon's client in the dispatcher (DES-BROWSER-WORKSPACE), by
-// packed path: the source files of `packages/mara-browser`, the engine's WebAssembly module of
-// `mara-wasm:build`, Soufflé's module of `cargo-workspace:souffle-wasm`, and the library's
-// `operations.d.ts`, which `index.d.ts` beside them imports. The host tests serve the same files from
+// The browser workspace and the daemon's client in the dispatcher, by packed path: the source
+// files of `packages/mara-browser`, the engine's WebAssembly module of `mara-wasm:build`,
+// Soufflé's module of `cargo-workspace:souffle-wasm`, and the library's `operations.d.ts`, which
+// `index.d.ts` beside them imports. The host tests serve the same files from
 // `packages/mara-browser`, where `mara-browser:build` copies the built ones.
 export const browserFiles = {
   "browser/index.js": 0o644,
@@ -75,9 +75,8 @@ export const nativeFiles = {
 };
 
 // The workspace's `mara` as Cargo reads it: `cargo metadata --no-deps`. Its version is every
-// package's version and must carry no build metadata, which npm drops (DES-PACKAGES); the
-// artifact directory is where Cargo writes the builds, `CARGO_TARGET_DIR` and Cargo's
-// configuration included.
+// package's version and must carry no build metadata, which npm drops; the artifact directory is
+// where Cargo writes the builds, `CARGO_TARGET_DIR` and Cargo's configuration included.
 export function workspace() {
   const metadata = JSON.parse(
     execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1", "--offline"], {
@@ -315,8 +314,8 @@ export function tarballName(name, version) {
 // dependencies name the native packages.
 export const anyPlatformPackages = [dispatcherName];
 
-// Every package of a version, in the release workflow's order (DES-RELEASE-WORKFLOW): the native
-// packages of `platforms`, which a Build job each packs, then `anyPlatformPackages`.
+// Every package of a version, in the release workflow's order: the native packages of `platforms`,
+// which a Build job each packs, then `anyPlatformPackages`.
 export function releasePackages(version) {
   return [
     ...platforms.map((platform) => ({ name: platform.name, native: true })),

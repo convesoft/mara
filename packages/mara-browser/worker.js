@@ -1,17 +1,17 @@
-// The dedicated worker of a browser workspace (DES-BROWSER-WORKSPACE): it loads Mara's
-// WebAssembly module, which runs every operation and hashes every file, and passes it the calls
-// of the page's `Workspace` one at a time. The page posts `{ id, call, ... }`; the worker answers
-// `{ id, answer }`, or `{ id, error }` when the module cannot be loaded or has stopped.
+// The dedicated worker of a browser workspace: it loads Mara's WebAssembly module, which runs
+// every operation and hashes every file, and passes it the calls of the page's `Workspace` one at
+// a time. The page posts `{ id, call, ... }`; the worker answers `{ id, answer }`, or `{ id, error
+// }` when the module cannot be loaded or has stopped.
 //
 // A call and its answer are frames in the module's memory (ADR-RAW-WASM-MODULE): a JSON header's
 // length as a 32-bit little-endian number, the header, then the bytes of the files it carries,
 // which the header names by `at` and `length`.
 //
-// A request that evaluates programs is answered by passes (DES-RULE-EXECUTION): the module
-// answers the runs of Soufflé it waits for, this worker makes each in Soufflé's worker, one at a
-// time, and supplies what they left with the call `ran`, until the module answers the result.
-// Soufflé's worker holds nothing of the workspace: at a run's time limit this worker terminates
-// it and starts another for the next run.
+// A request that evaluates programs is answered by passes: the module answers the runs of Soufflé
+// it waits for, this worker makes each in Soufflé's worker, one at a time, and supplies what they
+// left with the call `ran`, until the module answers the result. Soufflé's worker holds nothing of
+// the workspace: at a run's time limit this worker terminates it and starts another for the next
+// run.
 
 const moduleUrl = new URL("./mara.wasm", import.meta.url);
 const encoder = new TextEncoder();

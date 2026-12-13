@@ -1,5 +1,5 @@
-// The types of the Node library (DES-NODE-LIBRARY): a client of one project, whose operations
-// are typed in `operations.d.ts`.
+// The types of the Node library: a client of one project, whose operations are typed in
+// `operations.d.ts`.
 
 import type { Client as ClientInterface, Diagnostic, FailureReply, Stats } from "./operations.js";
 

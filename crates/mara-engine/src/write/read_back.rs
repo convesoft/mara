@@ -1,10 +1,10 @@
-//! The read-back of an edit (DES-ITEM-WRITER, ADR-READ-BACK-EVERY-EDIT): the parse of the new
-//! contents against the parse the edit was computed from. Only the bytes that the splices
-//! replace or insert may read differently. Every item, metadata row, top-level block and
-//! reference (link, image, footnote reference) whose own bytes the edit leaves alone must read as
-//! before apart from offsets, and nothing new may read as one outside the changed bytes. Link
-//! reference and footnote definitions are document-wide, so this compares the whole document,
-//! with no exemption for an item or narrative that a splice merely touches.
+//! The read-back of an edit ("Writing item text", ADR-READ-BACK-EVERY-EDIT): the parse of the new
+//! contents against the parse the edit was computed from. Only the bytes that the splices replace
+//! or insert may read differently. Every item, metadata row, top-level block and reference (link,
+//! image, footnote reference) whose own bytes the edit leaves alone must read as before apart from
+//! offsets, and nothing new may read as one outside the changed bytes. Link reference and footnote
+//! definitions are document-wide, so this compares the whole document, with no exemption for an
+//! item or narrative that a splice merely touches.
 
 use std::borrow::Cow;
 use std::collections::HashMap;

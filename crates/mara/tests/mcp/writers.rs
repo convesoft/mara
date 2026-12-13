@@ -1,4 +1,4 @@
-//! The MCP case of VER-CONCURRENT-WRITERS: an MCP write takes the same write lock as a CLI write.
+//! The MCP case of concurrent writes: an MCP write takes the same write lock as a CLI write.
 
 use std::process::{Command, Stdio};
 use std::thread;
@@ -19,6 +19,7 @@ fn create(title: &str) -> Value {
 /// A CLI write and an MCP `item_create` call at once, as for two CLI writes: every item reported
 /// as created is in the document, every other write reports a refusal, and the project gains
 /// no diagnostic.
+// @mara verifies REQ-WRITERS-SERIALIZED
 #[test]
 fn a_cli_write_and_an_mcp_create_at_once() {
     let dir = engineering_project();

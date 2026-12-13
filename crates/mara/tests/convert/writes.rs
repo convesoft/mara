@@ -1,5 +1,5 @@
-//! The `project convert` cases of VER-PRESERVED-BYTES and VER-REFUSED-EDITS: the bytes a
-//! conversion keeps, and the refusals at the pause points of the write procedure.
+//! The `project convert` cases of byte preservation and refused edits: the bytes a conversion
+//! keeps, and the refusals at the pause points of the write procedure.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -109,9 +109,9 @@ fn refuses_a_conversion_whose_files_change_before_it_writes() {
     }
 }
 
-/// A document already in the item format that holds each problem `project fix` repairs
-/// (DES-FIX-REPAIRS), beside the 0.3.0 documents of the fixture: the conversion leaves those
-/// problems as they were, byte for byte (the last row of VER-FIX-CASES).
+/// A document already in the item format that holds each problem `project fix` repairs, beside the
+/// 0.3.0 documents of the fixture: the conversion leaves those problems as they were, byte for
+/// byte.
 #[test]
 fn leaves_the_problems_that_fix_repairs_as_they_were() {
     let project = fixture();

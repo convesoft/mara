@@ -1,5 +1,5 @@
 //! The input inventory and the snapshot reused between requests, on disposable projects in the
-//! temporary directory (DES-INPUTS-AND-KEYS and DES-SNAPSHOT in `docs/engine.mara.md`,
+//! temporary directory ("Project inputs" and `docs/engine.mara.md` (Snapshot freshness),
 //! REQ-WORK-FOLLOWS-CHANGE in `docs/performance.mara.md`). Each request is a call with its own
 //! `now`; later requests pass a later `now`, as time passing would.
 
@@ -236,10 +236,10 @@ fn undeclared_ignored_and_git_files_cause_no_work() {
     assert!(Arc::ptr_eq(&first.snapshot, &second.snapshot));
 }
 
-/// The review's reproduction of the 2 s rule (DES-INPUTS-AND-KEYS, the warm rows of
-/// VER-WORK-COUNTERS), with the clock injected instead of waited for: a request right after
-/// the files were written hashes them within 2 s of their change, so the next one, 2.1 s
-/// later, hashes each once more but parses and builds nothing; a third hashes nothing.
+/// The review's reproduction of the 2 s rule ("Project inputs", the warm work counts),
+/// with the clock injected instead of waited for: a request right after the files were written
+/// hashes them within 2 s of their change, so the next one, 2.1 s later, hashes each once more but
+/// parses and builds nothing; a third hashes nothing.
 #[test]
 fn an_input_hashed_within_2_s_of_its_change_is_hashed_once_more() {
     let project = mixed();
@@ -267,7 +267,7 @@ fn a_check_that_began_before_a_change_is_repeated_once() {
     assert_eq!(work, WorkCounts::default());
 }
 
-/// The cold row of VER-WORK-COUNTERS counts parses per distinct document content: byte-identical
+/// Cold requests count parses per distinct document content. byte-identical
 /// documents are read and hashed once each, parsed once, and stay two documents with their own
 /// paths, diagnostics and items.
 #[test]
@@ -376,8 +376,7 @@ fn an_added_document_is_parsed_and_a_removed_one_dropped() {
     assert_eq!(generation.snapshot.items().len(), 4);
 }
 
-/// The schema is applied after parsing, so a schema edit re-parses no document
-/// (DES-INPUTS-AND-KEYS).
+/// The schema is applied after parsing, so a schema edit re-parses no document.
 #[test]
 fn a_schema_edit_rebuilds_the_snapshot_without_parsing() {
     let project = Project::new();
@@ -440,7 +439,7 @@ fn only_directories_that_can_hold_a_match_are_listed() {
     assert_eq!(work, counts(3, 3, 1, 1));
 }
 
-/// VER-NESTED-PROJECTS below the CLI: the outer project's pattern matches the inner projects'
+/// Project selection below the CLI: the outer project's pattern matches the inner projects'
 /// documents, and none of their files is read.
 #[test]
 fn another_project_below_the_root_is_never_an_input() {
@@ -598,8 +597,8 @@ fn a_document_name_that_is_not_utf8_is_reported() {
     );
 }
 
-/// Validation reports on a project whose configuration or schema has errors, so the snapshot
-/// is built; the other operations refuse such a project (DES-PROJECT-CONFIGURATION).
+/// Validation reports on a project whose configuration or schema has errors, so the snapshot is
+/// built; the other operations refuse such a project.
 #[test]
 fn a_project_with_configuration_errors_still_gets_a_snapshot() {
     let project = Project::new();
@@ -788,8 +787,8 @@ fn mara_and_git(line: &[u8], files: &[&str]) -> (Vec<String>, Vec<String>) {
     (mara, git_documents(&project))
 }
 
-/// Known limitation of the `ignore` crate (DES-INPUTS-AND-KEYS): it reads `{a,b}` as
-/// alternatives, where Git reads the braces literally. A crate that changes this fails here.
+/// Known limitation of the `ignore` crate: it reads `{a,b}` as alternatives, where Git reads the
+/// braces literally. A crate that changes this fails here.
 #[test]
 fn known_limitation_braces_alternate_unlike_git() {
     let (mara, git) = mara_and_git(b"{a,b}.mara.md", &["a.mara.md", "{a,b}.mara.md"]);
@@ -913,8 +912,8 @@ fn a_gitignore_line_that_is_not_utf8_keeps_its_directory_out() {
     assert_eq!(git_documents(&project), ["\u{fffd}.mara.md"]);
 }
 
-/// A `.gitignore` that cannot be applied might ignore any entry of its directory, so nothing
-/// there or below is an input, and the inventory says so (DES-INPUTS-AND-KEYS).
+/// A `.gitignore` that cannot be applied might ignore any entry of its directory, so nothing there
+/// or below is an input, and the inventory says so.
 #[cfg(unix)]
 #[test]
 fn a_gitignore_that_cannot_be_applied_keeps_its_directory_out() {

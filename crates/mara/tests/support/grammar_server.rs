@@ -1,5 +1,5 @@
-//! A grammar repository of a test (VER-CODE-ADD): HTTP/1.1 on a loopback port, serving the
-//! files the test gives it and counting the connections it accepts.
+//! A grammar repository of a test: HTTP/1.1 on a loopback port, serving the files the test gives
+//! it and counting the connections it accepts.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// The version of the fixture grammars (VER-GRAMMAR-MARKERS) by language.
+/// The version of the fixture grammars by language.
 pub const FIXTURE_VERSIONS: [(&str, &str); 2] = [("rust", "0.24.2"), ("python", "0.25.0")];
 
 /// The `.wasm` and `tags.scm` of the fixture grammar of `language`, and its version.
@@ -81,7 +81,7 @@ impl GrammarServer {
         self.files.lock().unwrap().insert(path.to_owned(), contents);
     }
 
-    /// Serves `wasm` and `tags` in the layout of a given repository (DES-GRAMMAR-ASSETS).
+    /// Serves `wasm` and `tags` in the layout of a given repository.
     pub fn serve_grammar(&self, language: &str, version: &str, wasm: Vec<u8>, tags: Vec<u8>) {
         self.serve(&format!("/{language}/{version}/grammar.wasm"), wasm);
         self.serve(&format!("/{language}/{version}/tags.scm"), tags);

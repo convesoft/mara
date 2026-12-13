@@ -1,8 +1,4 @@
-//! The warm rows of VER-CODE-WORK-COUNTERS (`docs/code/verification.mara.md`) but those of `get`
-//! (`code_get.rs`), and the code row of VER-WORK-COUNTERS (`docs/verification.mara.md`), at 1×
-//! through the real CLI against a daemon the test starts, as `warm.rs` runs the other warm rows.
-//! The corpus declares Rust at the basic level; a code directory holds a `.gitignore`, so that a
-//! row would count the listing of that directory (VER-CODE-WORK-COUNTERS).
+//! Check warm code scans at 1×. The `get` cases run in `code_get.rs`.
 
 #![cfg(debug_assertions)]
 
@@ -48,8 +44,8 @@ fn gitignore_in_code(warm: &Warm) {
     fs::write(directory.join(".gitignore"), "/never.rs\n").unwrap();
 }
 
-/// VER-WORK-COUNTERS: one code file edited, then a request that reads code: that file read,
-/// hashed and scanned, and no document parsed. The watcher's derivation, if any, reads no code.
+/// One code file edited, then a request that reads code: that file read, hashed and scanned, and
+/// no document parsed. The watcher's derivation, if any, reads no code.
 #[test]
 fn an_edited_code_file_is_scanned_again_and_no_document_is_parsed() {
     let warm = start();
@@ -66,7 +62,7 @@ fn an_edited_code_file_is_scanned_again_and_no_document_is_parsed() {
 }
 
 /// A code file edited to the contents of another: its contents are read and hashed, and its
-/// markers are those of the other's scan, by key (DES-INPUTS-AND-KEYS).
+/// markers are those of the other's scan, by key.
 #[test]
 fn a_code_file_edited_to_the_contents_of_another_is_not_scanned() {
     let warm = start();
@@ -189,10 +185,9 @@ fn changed_comment_prefixes_scan_only_that_languages_files() {
     }
 }
 
-/// A language's grammar added by `code add`, from a loopback repository (VER-CODE-ADD): each
-/// distinct content of that language's files scanned once, at the grammar level, none of the
-/// other language's, and no document parsed. The daemon finds the grammar in the cache of the
-/// `HOME` it started with (DES-GRAMMAR-ASSETS).
+/// A language's grammar added by `code add`, from a loopback repository: each distinct content of
+/// that language's files scanned once, at the grammar level, none of the other language's, and no
+/// document parsed. The daemon finds the grammar in the cache of the `HOME` it started with.
 #[test]
 fn a_grammar_added_by_code_add_scans_only_that_languages_files() {
     let home = tempfile::Builder::new()
@@ -249,9 +244,9 @@ fn marker(warm: &Warm) -> (String, String) {
     (format!("{path}:{}", at + 1), id)
 }
 
-/// `item rename` that rewrites markers: the write scans no code, since it reads back no code file
-/// (DES-CODE-READERS), and the next request that reads code scans each distinct content it
-/// wrote into code once, and no other code file.
+/// `item rename` that rewrites markers: the write scans no code, since it reads back no code file,
+/// and the next request that reads code scans each distinct content it wrote into code once, and
+/// no other code file.
 #[test]
 fn a_rename_that_rewrites_markers_scans_only_the_code_it_wrote() {
     let warm = start();

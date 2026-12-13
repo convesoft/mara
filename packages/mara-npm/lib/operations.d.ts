@@ -1,8 +1,6 @@
-// The document operations of every Mara client (DES-NODE-LIBRARY in `docs/hosts.mara.md`):
-// each operation's MCP tool name, its arguments as the tool takes them (DES-MCP-SERVER) and its
-// result as `--format json` prints it (DES-OPERATIONS, DES-READ-RESULTS, DES-AUTHORING-REQUESTS,
-// DES-QUERY-RESULTS, DES-DIAGNOSTICS, DES-FIX-REPAIRS). No type holds `any`. The Node library
-// and the browser package share this file.
+// The document operations of every Mara client: each operation's MCP tool name, its arguments as
+// the tool takes them and its result as `--format json` prints it. No type holds `any`. The Node
+// library and the browser package share this file.
 
 /** A JSON value, such as a field's value or a value of a supplied input's row. */
 export type Json = string | number | boolean | null | Json[] | { [member: string]: Json };
@@ -40,10 +38,10 @@ export interface CodeNode {
   declaration: string | null;
 }
 
-/** A node that a read names (DES-READ-RESULTS). */
+/** A node that a read names. */
 export type Node = ItemNode | NarrativeNode | DocumentNode | CodeNode;
 
-/** A problem in the project's files (DES-DIAGNOSTICS); `id` and `mid` are null outside an item. */
+/** A problem in the project's files; `id` and `mid` are null outside an item. */
 export interface Diagnostic {
   code: string;
   severity: "error" | "warning";
@@ -60,7 +58,7 @@ export interface Location {
   line: number;
 }
 
-/** The members of every page of a read (DES-READ-RESULTS). */
+/** The members of every page of a read. */
 export interface Page {
   format_version: 1;
   diagnostics: Diagnostic[];
@@ -69,7 +67,7 @@ export interface Page {
   next_cursor: string | null;
 }
 
-/** The result of `project validate`, `item validate` and `schema validate` (DES-DIAGNOSTICS). */
+/** The result of `project validate`, `item validate` and `schema validate`. */
 export interface ValidationResult {
   format_version: 1;
   valid: boolean;
@@ -91,7 +89,7 @@ export interface Row {
   partial: boolean;
 }
 
-/** A relation or mention of a node (DES-READ-RESULTS). */
+/** A relation or mention of a node. */
 export interface Connection {
   kind: "relation" | "mention";
   /** The relation's name as shown; null for a mention. */
@@ -144,7 +142,7 @@ export interface RelationDeclaration extends RelationSummary {
 /** A row's values: symbols as strings, numbers as numbers. */
 export type Values = (string | number)[];
 
-/** A step of a proof (DES-QUERY-RESULTS). */
+/** A step of a proof. */
 export type ProofStep =
   | { relation: string; atom: string; rule: string; children: ProofStep[] }
   | { relation: string; values: Values; path: string; line: number }
@@ -181,7 +179,7 @@ export interface QueryResult extends Page {
   rows: { item: ItemNode | null; values: Values }[];
 }
 
-/** The result of an edit of an item (DES-AUTHORING-REQUESTS). */
+/** The result of an edit of an item. */
 export interface ItemWritten {
   format_version: 1;
   item: ItemNode;
@@ -195,7 +193,7 @@ export interface RelationWritten extends ItemWritten {
   line: number;
 }
 
-/** The inputs of a `query` request: a value as a string, or rows (DES-REQUEST-INPUTS). */
+/** The inputs of a `query` request: a value as a string, or rows. */
 export type Inputs = { [input: string]: string | Json[][] };
 
 /** The options of a paged read. */
@@ -204,7 +202,7 @@ interface Paged {
   cursor?: string;
 }
 
-/** The filters of `search` and `item list` (DES-SEARCH-REQUESTS). */
+/** The filters of `search` and `item list`. */
 interface Filters extends Paged {
   type?: string[];
   field?: string[];
@@ -371,7 +369,7 @@ export interface Operations {
 /** The MCP tool name of each document operation. */
 export type OperationName = keyof Operations;
 
-/** `T` whose optional members may also be `null`, which counts as left out (DES-MCP-SERVER). */
+/** `T` whose optional members may also be `null`, which counts as left out. */
 export type LeftOut<T> = { [K in keyof T]: undefined extends T[K] ? T[K] | null : T[K] };
 
 /** The arguments of the operation `N`; a member set to `null` counts as left out. */
@@ -386,7 +384,7 @@ export interface FailureReply {
   error: { code: string; message: string; diagnostics: Diagnostic[] };
 }
 
-/** The work of one call, as the stats line of `--debug-stats` holds it (DES-PERFORMANCE-HARNESS). */
+/** The work of one call, as the stats line of `--debug-stats` holds it. */
 export interface Stats {
   format_version: 1;
   file_reads: number;

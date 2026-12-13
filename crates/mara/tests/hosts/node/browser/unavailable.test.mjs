@@ -1,6 +1,6 @@
-// The browser workspace's part of VER-UNAVAILABLE-NOT-PARTIAL (docs/verification.mara.md): what
-// the browser cannot do is reported as unavailable, never as a partial result. The daemon's part
-// of the first row comes with the browser's daemon client (mara-vfkgbs).
+// The browser workspace's part of unavailable capabilities: what the browser cannot do is reported
+// as unavailable, never as a partial result. The daemon's part of the first row comes with the
+// browser's daemon client (mara-vfkgbs).
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

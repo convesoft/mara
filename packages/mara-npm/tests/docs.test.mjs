@@ -1,6 +1,6 @@
-// The dispatcher's `docs/` (ADR-BUNDLED-DOCS, DES-PACKAGES): what packaging reads from Git, and the
-// checks of a tarball and of an installed package against the packed commit, which the packaging
-// script and the install verification run before anything is published.
+// The dispatcher's `docs/` (ADR-BUNDLED-DOCS): what packaging reads from Git, and the checks of a
+// tarball and of an installed package against the packed commit, which the packaging script and
+// the install verification run before anything is published.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

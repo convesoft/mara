@@ -1,20 +1,15 @@
-//! The daemon's tests (`docs/daemon/verification.mara.md`): here the cases of VER-DAEMON-START
-//! for `mara daemon status | start | stop`, the runtime directory, the lock and the build, each
-//! through `mara daemon start`, and the daemon's idle exit (DES-DAEMON-LIFECYCLE,
-//! ADR-TEST-IDLE-PERIOD in `docs/daemon.mara.md`); the CLI and MCP clients in [`client`]
-//! and [`mcp`]; VER-NEVER-STALE in [`fresh`]; VER-DAEMON-WRITES in [`writes`]; the client's deadlines in
-//! [`deadlines`]; VER-BROWSER-ACCESS in [`browser`].
+//! Check daemon startup, shutdown, build isolation, locks and the runtime directory.
 //!
 //! Every test has a runtime directory of its own, set as `XDG_RUNTIME_DIR`. A daemon of the
 //! test is a process of a binary under test whose environment holds that directory; a test
 //! stops only those, and kills any left when it ends, also when it fails. Only Linux runs
 //! these tests: they find processes in `/proc`.
 //!
-//! A test's project files last changed at least 2 s before its first call ([`Test::project`]),
-//! so that a daemon's session reports a cold request for its opening and nothing for a request
-//! repeated on unchanged files (VER-DAEMON-START). Where the counts cannot tell who served a
-//! call, a test stops the daemon with SIGSTOP: a call served by it waits until it goes on
-//! ([`Test::served_by`]), and a call served in-process ends meanwhile ([`Test::in_process`]).
+//! A test's project files last changed at least 2 s before its first call ([`Test::project`]), so
+//! that a daemon's session reports a cold request for its opening and nothing for a request
+//! repeated on unchanged files. Where the counts cannot tell who served a call, a test stops the
+//! daemon with SIGSTOP: a call served by it waits until it goes on ([`Test::served_by`]), and a
+//! call served in-process ends meanwhile ([`Test::in_process`]).
 
 #![cfg(target_os = "linux")]
 
@@ -347,8 +342,8 @@ impl Test {
     }
 }
 
-/// Waits until files changed now count as settled: a check 2 s after their last change reads
-/// them for good (DES-INPUTS-AND-KEYS).
+/// Waits until files changed now count as settled: a check 2 s after their last change reads them
+/// for good.
 fn settle() {
     thread::sleep(Duration::from_millis(2100));
 }

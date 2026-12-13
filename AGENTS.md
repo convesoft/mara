@@ -8,34 +8,28 @@
 
 ## Writing rules
 
-For every document in this repository, this file included:
-
-- Keep a sentence only if it changes what someone builds, tests or decides.
-- State each fact once; link to it everywhere else.
-- No introductions, summaries, "this document describes…", or restated headings.
-- Requirement: one testable obligation in 1–3 sentences. Design: bullets and tables. Rationale only in Decision items: the choice and rejected alternatives, one line each.
-- Size limits: README ≤ 60 lines, AGENTS.md ≤ 120 lines without the managed Nx block.
+- Keep only sentences that change what someone builds, tests, or decides. State each fact once and link to it elsewhere.
+- Skip introductions, summaries, and restated headings. Use examples and tables for reader guidance. Keep each requirement to one testable obligation in one to three sentences. Record the choice and rejected alternatives in a decision.
+- Keep README within 60 lines and AGENTS.md within 120 lines outside the managed Nx block.
 
 ## Mara documents
 
-- Engineering knowledge lives in `docs/**/*.mara.md`, listed in [docs/index.mara.md](docs/index.mara.md). README, this file and zban issues link to it and never restate it.
-- Syntax: [item format](docs/format.mara.md) and [identity and links](docs/identity.mara.md). Types and relations: [engineering vocabulary](docs/template/vocabulary.mara.md).
-- [.mara/config.toml](.mara/config.toml) makes `docs/` a Mara project. Its schema, [.mara/schema.toml](.mara/schema.toml), is the engineering vocabulary and changes only with that page. The [local checks](#local-checks) validate the project with the worktree's binary.
-- Layout follows the `mara-docs-layout` skill.
-- Make an item only for knowledge that needs its own identity, relations or verification. Everything else is narrative.
-- An undecided matter is a plain bullet under `## Open questions` on its topic page, never an item. Settling it adds or changes an item and removes the bullet.
-- `Accepted` means decided, not built. `Draft` marks a proposal or a provisional number.
-- Add only relations that carry meaning. Never add an item or a link just to complete a chain.
-- Update the affected items in the same change as the code.
-- Code that implements an Accepted requirement carries `@mara implements <ID>` ([DES-CODE-MARKERS](docs/code.mara.md#01M7BF6GQ1G370S0G7HPN4HGY1)) on each function or type that carries out a distinct obligation of it, for the hosts that exist; a requirement that no single place or only `.mara/rules/*.dl` implements carries none. Markers change with the code. Every `.rs` file under `crates/` is scanned at the grammar level, so only comments hold markers.
-- Read and change `docs/` with the binary built in your worktree, in direct mode, as `cargo run --quiet --bin mara -- --no-daemon <operation>`. When your context lacks its guide, headed `# Mara workflow`, run `cargo run --quiet --bin mara -- prime` first.
-- A requirement is Accepted together with its Verification item. The rewrite is the exception: until 0.4.0 ships, a slice's Verification items are written before its work starts, by the issue that blocks the slice's epic.
-- Ask before deciding anything that changes user-visible behaviour, a persisted format, data safety or scope. Small reversible choices need no question. Until 0.4.0 is published, [Deciding during the rewrite](#deciding-during-the-rewrite) replaces this rule.
+- Use the worktree binary for every operation. If your context lacks `# Mara workflow`, run `cargo run --quiet --bin mara -- prime` first. Run the operations below as `cargo run --quiet --bin mara -- --no-daemon <operation>`. Use it to read and change `docs/`.
+- Start at [the docs index](docs/index.mara.md). Follow [item syntax](docs/format.mara.md), [identity and links](docs/identity.mara.md), and the `mara-docs-layout` skill. Keep durable knowledge in `docs/**/*.mara.md` and list the pages in the index. README, AGENTS.md, and issues link to it.
+- This repository uses [lean](docs/project.mara.md#ground-a-change-in-a-lean-project). Keep the [schema](.mara/schema.toml), rules, and [configuration](.mara/config.toml) aligned with the shipped lean template except for the configured code languages. Use `schema list` and `schema get <name>` for the legal rows.
+- Before editing indexed code, run `query view file-grounding --input path=<repo-relative-path>`. Follow `query view grounding --id <ID>` and `get <ID>` for each affected requirement or decision. If a file has no links, search by topic. Follow every cursor with `--cursor`.
+- Keep durable goals, observable requirements, non-obvious decisions, and active risks. Use narrative for instructions. Keep unresolved matters as bullets under `## Open questions` on the topic page. Remove the bullet when you settle it.
+- `Accepted` means decided. `Draft` marks a proposal or provisional number. Link only genuine relationships. Change the affected items, code, and checks together. Use `item move` to preserve MIDs and repair links.
+- Mark implementation boundaries with `@mara implements <ID>`. Put `@mara verifies <ID>` on a behavioral test or `@mara enforces <ID>` on a structural check. Use one marker per comment line in an [indexed file](docs/code.mara.md#index-code-comments). The pinned grammar scans `crates/**/*.rs` and recognizes markers only in comments. The install verifier uses basic JavaScript indexing.
+- Require proof for each accepted requirement and each accepted decision with `Enforcement`. Structural enforcement needs `enforces`. An implementation marker alone proves nothing. Leave the field off pure trade-off decisions.
+- Report missing proof to the orchestrator. Never lower acceptance or invent a waiver. Only an approved, accepted risk with `Kind` set to `verification-gap` that `Threatens` the exact item and a separate accepted decision that `Accepts` the risk can waive a check.
+- Run `project fix`, `schema validate`, and `project validate`. Inspect `query view enforcement-map` for missing or unavailable checks and `query execute enforcement-links --id <ID>` for the locations. Resolve errors and repeat the checks.
+- Ask before changing user-visible behavior, persisted formats, data safety, or scope. Small reversible choices need no question. Until 0.4.0 ships, [Deciding during the rewrite](#deciding-during-the-rewrite) replaces this rule.
 
 ## Work tracking
 
 - Work lives in zban issues under `.zban/`. `zban prime` prints the workflow; change issues only with `zban`.
-- One epic per release slice; [DES-PACKAGES](docs/distribution.mara.md#01M7BF6GWZ72PGJNA3VQNZMDC8) names the slices up to `0.4.0`. Each issue has one outcome and names the Mara IDs it implements.
+- Use one epic per [release slice](docs/distribution.mara.md#packages). Each issue has one outcome and names the Mara IDs it implements.
 - A decision made while working goes into a Mara document, not only into an issue.
 
 ## Deciding during the rewrite
@@ -53,7 +47,7 @@ One orchestrator starts a worker for each ready issue and integrates its branch.
 
 - Rust. Commit `Cargo.lock`, pin the toolchain, keep one workspace version.
 - The engine crate does no I/O and builds for `wasm32` ([engine](docs/engine.mara.md)).
-- Every new operation ships with its work-counter and scaling tests ([verification](docs/verification.mara.md)).
+- Every new operation ships with its work-counter and scaling tests ([performance](docs/performance.mara.md#measure-work-and-scaling)).
 - Take the shortest path to a working end-to-end slice. Add no abstraction, dependency or framework for a hypothetical need.
 - Build no test framework, runner, generator, linter or build system that `docs/` does not specify, unless the maintainer approves it.
 - A feature is done when the real workflow runs end to end. Mocks and isolated tests do not show that.
@@ -64,17 +58,17 @@ One orchestrator starts a worker for each ready issue and integrates its branch.
 
 ## Local checks
 
-The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` leaves out `mara:test:performance`, `mara-engine:build:wasm32` and `mara-wasm:lint:wasm32`. Each check is an Nx target, and [ADR-NX-RUST-TASKS](docs/decisions.mara.md#01M8094G2DV9JZ35C8VRMFPWYV) names the command each runs. Run them from the repository root; each must exit 0.
+The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` leaves out `mara:test:performance`, `mara-engine:build:wasm32` and `mara-wasm:lint:wasm32`. Each check is an Nx target, and [ADR-NX-RUST-TASKS](docs/decisions.mara.md#01M8094G2DV9JZ35C8VRMFPWYV) records the task and cache policy. Run them from the repository root; each must exit 0.
 
 - Once in a fresh worktree: `pnpm install --frozen-lockfile`. The checks build Soufflé and its WebAssembly module when they are missing.
-- Once on each machine: the Emscripten SDK of the version that `scripts/build-souffle-wasm.sh` pins, installed with emsdk outside the checkout (on this machine under `$TMPDIR`), with its `upstream/emscripten` on `PATH` while the module is built ([DES-SOUFFLE-BUILD](docs/distribution.mara.md#01M7BF6GX9WNFK70C6H1RBQJ5R)).
-- Once on each machine: `cargo run --quiet --bin mara -- --no-daemon code add rust`, because `mara:validate` needs this repository's pinned grammar in the per-user cache ([DES-GRAMMAR-ASSETS](docs/code.mara.md#01M7BF6GQC7MW6ZSA9NMEQRQHM)).
+- Once on each machine: the Emscripten SDK of the version that `scripts/build-souffle-wasm.sh` pins, installed with emsdk outside the checkout (on this machine under `$TMPDIR`), with its `upstream/emscripten` on `PATH` while the module is built ([Soufflé builds](docs/distribution.mara.md#build-soufflé)).
+- Once on each machine: `cargo run --quiet --bin mara -- --no-daemon code add rust`, because `mara:validate` needs this repository's pinned grammar in the per-user cache ([grammar assets](docs/code.mara.md#grammar-assets)).
 - `rustup` installs the toolchain, components and target that `rust-toolchain.toml` pins.
-- Once on each machine: `pnpm exec playwright install chromium`, the browser that the host tests drive ([VER-HOST-COMPARISON](docs/verification.mara.md#01M7D3NAQHP8HX0X0GCZMXD1Q9)), at the revision that the pinned Playwright names, into Playwright's per-user cache. They need Node 26.1.0 or later.
-- Install cargo-nextest, at the version that [DES-CI-WORKFLOW](docs/distribution.mara.md#01M82C8WTKYXH8S92ZJQ4FX73R) pins, before running the local checks.
-- `mara-engine:build:wasm32` is an architecture check of [VER-HOST-COMPARISON](docs/verification.mara.md#01M7D3NAQHP8HX0X0GCZMXD1Q9); `mara:test:performance` times a release build for [VER-SCALING](docs/verification.mara.md#01M7BF6HGRNQ5SJVNP89G1CCBW).
+- Once on each machine: `pnpm exec playwright install chromium`, the browser that the host tests drive ([host parity](docs/engine.mara.md#01M7BF6GXHZNABX9R7NKPNGJNM)), at the revision that the pinned Playwright names, into Playwright's per-user cache. They need Node 26.1.0 or later.
+- Install cargo-nextest, at the version that [CI](docs/distribution.mara.md#continuous-integration) pins, before running the local checks.
+- `mara-engine:build:wasm32` is an architecture check for [host parity](docs/engine.mara.md#01M7BF6GXHZNABX9R7NKPNGJNM); `mara:test:performance` times a release build for [scaling](docs/performance.mara.md#01M7BF6H3K1M4HMG6CW2B85VQK).
 - Run Nx with `NX_DAEMON=false NX_USE_LOCAL=true` to use the worktree's Nx without a daemon. Berth hooks apply [the checkout rules](.berth.toml) automatically. Without hooks, use `berth --exclusive pnpm run checks` on shared machines so the performance test runs alone.
-- CI runs the local checks on the pushes and pull requests named by [DES-CI-WORKFLOW](docs/distribution.mara.md#01M82C8WTKYXH8S92ZJQ4FX73R). CI replaces no local run.
+- CI runs the local checks on the pushes and pull requests named by [CI](docs/distribution.mara.md#continuous-integration). CI replaces no local run.
 
 ## Review
 
@@ -86,7 +80,7 @@ The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` le
 - Conventional Commits without scopes: `<type>: <description>`, with `!` for a breaking change. Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`.
 - Commit a completed, verified change as one logical commit unless told otherwise. Stage only intended files, and include the zban issue files the change touches.
 - Never amend, rewrite history or push without authorization.
-- Semantic Versioning. The alpha slices carry annotated `v0.4.0-alpha.N` tags. From `0.4.0-rc.1` on, only the release workflow tags a version, when it publishes it ([DES-RELEASE-WORKFLOW](docs/distribution.mara.md#01M82C8WTK3M2A69XWRGNNQ0SF)); nobody tags by hand, and an agent starts that workflow only as a dry run.
+- Semantic Versioning. The alpha slices carry annotated `v0.4.0-alpha.N` tags. From `0.4.0-rc.1` on, only the release workflow tags a version, when it publishes it ([release workflow](docs/distribution.mara.md#release-workflow)); nobody tags by hand, and an agent starts that workflow only as a dry run.
 
 ### Pull requests
 
