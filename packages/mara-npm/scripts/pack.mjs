@@ -195,7 +195,6 @@ function packDispatcher(souffleWasm, outDir) {
     ),
     ...libraryManifest,
     bin: { mara: "bin/mara.cjs" },
-    engines: { node: ">=24" },
     optionalDependencies: Object.fromEntries(platforms.map((platform) => [platform.name, version])),
     // Each file, and the folder `docs`, not each page, which npm would read as a pattern
     // (ADR-BUNDLED-DOCS).

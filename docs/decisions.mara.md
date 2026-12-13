@@ -128,7 +128,7 @@
 
 <a id="01M7CMW6YNXSQAS7H0ATKG4GH0"></a>
 
-### Keep the 0.3.0 platforms and Node version
+### Keep the 0.3.0 platforms and require Node 26.1.0 for direct execution
 
 | Type | Decision |
 | --- | --- |
@@ -136,7 +136,9 @@
 | Status | Accepted |
 | Justifies | [DES-PACKAGES](distribution.mara.md#01M7BF6GWZ72PGJNA3VQNZMDC8) |
 
-- Chosen: Linux x64 and arm64 (glibc), macOS arm64 and Node 24, as in 0.3.0.
+- Chosen: Linux x64 and arm64 (glibc) and macOS arm64, as in 0.3.0.
+- Chosen by the maintainer (mara-wsqebk): after 0.4.0-rc.2, require Node 26.1.0 or later for the shared npm package. Its [execve failure handling](https://nodejs.org/en/blog/release/v26.1.0) lets the dispatcher report a launch error.
+- Rejected: keeping Node 24 with a spawn fallback. It leaves Node resident for the lifetime of each MCP server and requires signal forwarding.
 - Rejected until requested: Windows. It needs a Soufflé MSVC build, a patch for explanations (the explain console throws `No explain/explore provenance on Windows`) and named-pipe IPC for the daemon.
 - Rejected until requested: Intel macOS and musl Linux.
 - Rejected: Node 22. It reaches end of life in April 2027.

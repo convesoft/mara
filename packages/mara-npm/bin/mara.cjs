@@ -5,10 +5,9 @@
 "use strict";
 
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
 
+const minimumNode = "26.1.0";
 const minimumGlibc = "2.35";
 
 // One row per platform that has a native package. The packaging script reads this table for the
@@ -29,9 +28,6 @@ const platforms = [
     label: `Linux arm64 with glibc ${minimumGlibc} or later`,
   },
 ];
-
-// The signals that the dispatcher passes on to `mara` while it runs.
-const forwardedSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 function supported() {
   return `Supported platforms: ${platforms.map((platform) => platform.label).join("; ")}.`;
@@ -107,17 +103,6 @@ function nativePackage() {
   return directory;
 }
 
-// The `bin/mara` of the native package for this platform, or undefined after reporting why none
-// can run.
-function nativeBinary() {
-  try {
-    return path.join(nativePackage(), "bin", "mara");
-  } catch (error) {
-    fail(error.message);
-    return undefined;
-  }
-}
-
 // The folder of the package `name` installed for this dispatcher, links resolved: the first
 // `node_modules` folder on the dispatcher's own ancestor path that holds it, in the order of
 // Node's resolution, as npm, pnpm and npx install it. Node's global folders and `NODE_PATH` are
@@ -138,47 +123,20 @@ function installedPackage(name) {
   return undefined;
 }
 
-function run(binary) {
-  // No shell: the arguments reach `mara` as they are, and the standard streams are this
-  // process's own.
-  const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
-  const handlers = forwardedSignals.map((signal) => {
-    const handler = () => child.kill(signal);
-    process.on(signal, handler);
-    return [signal, handler];
-  });
-  const stopForwarding = () => {
-    for (const [signal, handler] of handlers) {
-      process.off(signal, handler);
-    }
-  };
-
-  child.once("error", (error) => {
-    stopForwarding();
-    fail(`could not start ${binary}: ${error.message}`);
-  });
-
-  child.once("exit", (code, signal) => {
-    stopForwarding();
-    if (signal === null) {
-      process.exitCode = code;
-      return;
-    }
-    // End by the same signal. Node ignores some signals, such as SIGPIPE, and starts its
-    // inspector on SIGUSR1; for those the shell's convention, 128 plus the signal's number, is
-    // the exit status.
-    if (signal !== "SIGUSR1") {
-      process.kill(process.pid, signal);
-    }
-    process.exitCode = 128 + (os.constants.signals[signal] ?? 0);
-  });
-}
-
 if (require.main === module) {
-  const binary = nativeBinary();
-  if (binary !== undefined) {
-    run(binary);
+  let binary;
+  try {
+    // Older Node versions can abort on a failed execve even when npm only warned about engines.
+    if (compareVersions(process.versions.node, minimumNode) < 0) {
+      throw new Error(
+        `Mara requires Node ${minimumNode} or later; found ${process.versions.node}.`,
+      );
+    }
+    binary = path.join(nativePackage(), "bin", "mara");
+    process.execve(binary, [binary, ...process.argv.slice(2)], process.env);
+  } catch (error) {
+    fail(binary === undefined ? error.message : `could not start ${binary}: ${error.message}`);
   }
 } else {
-  module.exports = { minimumGlibc, platforms, nativePackage };
+  module.exports = { minimumNode, minimumGlibc, platforms, nativePackage };
 }

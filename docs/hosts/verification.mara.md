@@ -13,7 +13,7 @@
 | Methods | Test |
 | Verifies | [REQ-NODE-LIBRARY](index.mara.md#01M7BF6H09NQCQTEZA4WEZAXEZ) |
 
-In the setup of [VER-HOST-COMPARISON](../verification.mara.md#01M7D3NAQHP8HX0X0GCZMXD1Q9), which holds the Node parity cases, Node 24 runs ES modules of the test that import the package by its name; its daemon cases are in [VER-DAEMON-START](../daemon/verification.mara.md#01M7JKW7JWB2RANYKNE6BHYM26). `tsc` is TypeScript's compiler.
+In the setup of [VER-HOST-COMPARISON](../verification.mara.md#01M7D3NAQHP8HX0X0GCZMXD1Q9), which holds the Node parity cases, Node runs ES modules of the test that import the package by its name; its daemon cases are in [VER-DAEMON-START](../daemon/verification.mara.md#01M7JKW7JWB2RANYKNE6BHYM26). `tsc` is TypeScript's compiler.
 
 | Case | Expectation |
 | --- | --- |
