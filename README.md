@@ -4,7 +4,7 @@ Keep goals, requirements, decisions, and risks in Markdown. Mara checks their li
 
 ## Install Mara 0.4.0
 
-Check the [platform requirements](docs/distribution.mara.md#packages) and the npm tags before installing. If you have a 0.3.0 project, [back it up before upgrading](docs/migration.mara.md#steps).
+Stable 0.4.0 supports the CLI and Node library only on [Linux x64 and arm64 with glibc 2.35 or later](docs/distribution.mara.md#packages). Use Node 26.1.0 or later. If you have a 0.3.0 project, [back it up before upgrading](docs/migration.mara.md#steps).
 
 ```sh
 npm view @convesoft/mara dist-tags
