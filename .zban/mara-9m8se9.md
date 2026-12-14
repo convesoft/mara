@@ -1,6 +1,6 @@
 ---
 title: Keep the grammar tests on their daemon under parallel load
-status: todo
+status: in-progress
 type: bug
 discovered_from: mara-332wqc
 created_at: 2026-12-14T09:57:12Z
