@@ -16,7 +16,7 @@ work="$out/work"
 
 die() { echo "build-souffle: $*" >&2; exit 1; }
 
-for tool in curl tar sha256sum cmake c++ flex bison readelf; do
+for tool in curl tar sha256sum cmake c++ bison readelf; do
     command -v "$tool" >/dev/null || die "missing tool: $tool"
 done
 
@@ -59,6 +59,10 @@ if [[ -x $bin ]]; then
     exit 0
 fi
 
+flex_version=$(flex --version 2>/dev/null) || flex_version=unavailable
+[[ $flex_version == "flex 2.6.4" ]] \
+    || die "Soufflé $VERSION needs Flex 2.6.4 (found: $flex_version). Put its bin directory first on PATH. See docs/distribution.mara.md#build-soufflé."
+
 rm -rf "$work"
 mkdir -p "$work"
 curl -fsSL --retry 3 -o "$work/souffle.tar.gz" "$URL"
@@ -69,6 +73,7 @@ tar -xzf "$work/souffle.tar.gz" -C "$work"
 generator=()
 command -v ninja >/dev/null && generator=(-G Ninja)
 cmake -S "$work/souffle-$VERSION" -B "$work/build" "${generator[@]}" \
+    -DFLEX_EXECUTABLE="$(command -v flex)" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc -s" \
     -DPACKAGE_VERSION="$VERSION" \
