@@ -125,12 +125,17 @@ impl Runtime {
     /// path must fit `sun_path`.
     pub fn find(build: &Build) -> Result<Runtime, Unavailable> {
         let base = base()?;
-        private_directory(&base).map_err(|reason| {
+        let unavailable = |reason: &str| {
             Unavailable(format!(
                 "the runtime directory's base `{}` {reason}",
                 base.display()
             ))
-        })?;
+        };
+        match private_directory(&base) {
+            Ok(true) => {}
+            Ok(false) => return Err(unavailable("does not exist")),
+            Err(reason) => return Err(unavailable(&reason)),
+        }
         let directory = base.join("mara");
         let name = &build.key()[..NAME_DIGITS];
         let socket = directory.join(format!("{name}.sock"));
@@ -166,19 +171,14 @@ impl Runtime {
 
     /// Whether the directory exists, and an error unless it is a directory, no symbolic link,
     /// owned by this user with mode exactly 0700: then its socket can only be ours.
+    // @mara implements ADR-ON-DEMAND-DAEMON
     pub fn check(&self) -> io::Result<bool> {
-        match private_directory(&self.directory) {
-            Ok(()) => Ok(true),
-            Err(_)
-                if fs::symlink_metadata(&self.directory).is_err_and(|error| not_found(&error)) =>
-            {
-                Ok(false)
-            }
-            Err(reason) => Err(io::Error::other(format!(
+        private_directory(&self.directory).map_err(|reason| {
+            io::Error::other(format!(
                 "the runtime directory `{}` {reason}; remove it, and Mara creates it again",
                 self.directory.display()
-            ))),
-        }
+            ))
+        })
     }
 
     /// Opens the lock file without following a symbolic link. A missing lock is created under
@@ -543,12 +543,13 @@ fn base() -> Result<PathBuf, Unavailable> {
     Ok(base.components().collect())
 }
 
-/// Why `path` is no private directory of this user: a directory, no symbolic link, owned by
-/// this user, mode exactly 0700, special bits included. Symbolic links above it are followed.
-fn private_directory(path: &Path) -> Result<(), String> {
+/// Returns false only if `path` is missing. Startup can create it between two lookups.
+/// An existing directory must belong to this user with mode exactly 0700, special bits
+/// included. Only symbolic links above it are followed.
+fn private_directory(path: &Path) -> Result<bool, String> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if not_found(&error) => return Err("does not exist".to_owned()),
+        Err(error) if not_found(&error) => return Ok(false),
         Err(error) => return Err(format!("cannot be examined: {error}")),
     };
     if metadata.file_type().is_symlink() {
@@ -566,7 +567,7 @@ fn private_directory(path: &Path) -> Result<(), String> {
             metadata.mode() & 0o7777
         ))
     } else {
-        Ok(())
+        Ok(true)
     }
 }
 

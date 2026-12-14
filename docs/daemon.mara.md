@@ -176,6 +176,7 @@ The daemon serves browsers over loopback HTTP only, and only requests that carry
 | Justifies | [REQ-FIRST-CALL-IN-PROCESS](#01M7BF6GQK5GM340Z7CP4C83B8) |
 
 - **Decision** Clients start the daemon in the background; it watches declared inputs, so the next request is already warm, and exits when idle.
+- If a lookup finds no `mara/`, the client treats the daemon as absent for that call. A second lookup could see a directory that startup just created and turn the earlier miss into an error.
 - **Rejected** Explicit start only, as in 0.4.0-alpha.1. The CLI never started a daemon, so most calls ran cold.
 
 ---
