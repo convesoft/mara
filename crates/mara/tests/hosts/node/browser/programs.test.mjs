@@ -367,12 +367,40 @@ deep(a, b) :- above(a, b), item(a, _, "C0", _, _, _), item(b, _, "C8", _, _, _).
     assert.equal(leaves.length, 8, JSON.stringify(reported));
   });
 
-  test("each runtime fault makes the outcome unavailable", async () => {
+  test("a failed conversion reports the executing rule and makes every outcome unavailable", async () => {
+    const workspace = await Compared.create(page, "programs");
+    const program = `.include "mara.dl"
+.decl bad(m: Mid)
+bad(m) :- item(m, _, _, "draft", _, _), to_number("7") > 0.
+bad(m) :- field(m, "owner", v), to_number(v) > 0.
+`;
+    await declare(workspace, program, bothSeverities("p.dl", "bad"));
+    const validated = await workspace.request("project_validate");
+    assert.equal(validated.valid, false);
+    const [fault] = validated.diagnostics;
+    assert.equal(validated.diagnostics.length, 1);
+    assert.deepEqual([fault.code, fault.path, fault.line], ["program-fault", ".mara/rules/p.dl", 4]);
+    assert.match(fault.message, /to_number\("abc"\)/);
+    for (const [operation, name] of [["query_execute", "as-query"], ["query_view", "as-view"]]) {
+      const { error } = await workspace.request(operation, { name });
+      assert.equal(error.code, "program-failed");
+      assert.deepEqual(error.diagnostics, [fault]);
+    }
+    const gate = await workspace.request("query_gate", { name: "as-gate", id: ["REQ-A", "NEED-ONE"] });
+    assert.equal(gate.gate.outcome, "unavailable");
+    assert.deepEqual(gate.items.map((item) => item.outcome), ["unavailable", "unavailable"]);
+    assert.deepEqual(gate.diagnostics, [fault]);
+    const result = await workspace.request("query_report", { name: "as-error", id: "REQ-A" });
+    assert.equal(result.report.outcome, "unavailable");
+    assert.deepEqual(result.rows, []);
+    assert.deepEqual(result.diagnostics, [fault]);
+  });
+
+  test("each runtime fault without a rule location makes the outcome unavailable", async () => {
     const workspace = await Compared.create(page, "programs");
     const copies = Array(128).fill("t").join(", ");
     for (const [what, program, reason] of [
-      ["to_number of text", '.include "mara.dl"\n.decl bad(m: Mid)\nbad(m) :- field(m, "owner", v), to_number(v) > 0.\n', /evaluation failed/],
-      ["substr past the end", '.include "mara.dl"\n.decl bad(m: Mid)\nbad(m) :- title(m, t), substr(t, 100, 1) = "x".\n', /evaluation failed/],
+      ["substr past the end", '.include "mara.dl"\n.decl bad(m: Mid)\nbad(m) :- title(m, t), substr(t, 100, 1) = "x".\n', /substr/],
       ["substr splitting a character", '.include "mara.dl"\n.decl bad(m: Mid, s: symbol)\nbad(m, substr(t, 0, 2)) :- title(m, t).\n', /UTF-8/],
       [
         "an output past the size limit",

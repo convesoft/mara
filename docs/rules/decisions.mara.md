@@ -53,6 +53,7 @@
 - When Soufflé 2.5 reports an unsupported arity, replace the host-specific assertion with the relation limit and advise splitting wide relations. Ordinary evaluation allows 22 columns. Checking declarations up front would reject relations that Soufflé removes and hide compile errors.
 - In provenance mode, two extra columns leave 20 for a program relation. Rule metadata takes three columns, leaving 19 for atoms, negations and binary constraints. Counting source literals would miss changes during translation.
 - An abort before the first reply leaves the report unavailable. After Mara reads the rows, an abort leaves the outcome and completed proofs intact. Retrying without provenance would evaluate the program twice.
+- Compile only Soufflé's `interpreter/Engine.cpp` with `-fexceptions` so Soufflé can catch a failed `to_number` conversion and report the active rule. By default the module aborts before it prints the fault. Enabling catches throughout the compiler can push wide provenance queries past the time limit. With `-fwasm-exceptions`, the output limit triggers an abort instead of propagating the worker's `Stopped` exception.
 
 ---
 
