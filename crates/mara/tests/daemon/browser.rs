@@ -721,6 +721,86 @@ fn every_unauthorized_request_is_refused_alike() {
     assert_eq!(browser.served(), served);
 }
 
+// @mara verifies REQ-BROWSER-ACCESS-AUTHORIZED
+#[test]
+fn malformed_operation_arguments_run_nothing() {
+    let browser = Browser::new();
+    let files = browser.files();
+    let served = browser.served();
+    let query = browser.request(&["query", "execute"], &["echo"], &[]);
+    let input = |value: Value| query.clone().field("supplied", json!([["x", value]]));
+    let options = |pairs: Value| browser.read().field("options", pairs);
+    let requests = [
+        options(json!([["format", "human"]])),
+        options(json!([["project", browser.b()]])),
+        options(json!([["limit", "1", "extra"]])),
+        browser
+            .read()
+            .field("supplied", json!([["x", {"inline": "a"}]])),
+        input(json!({"rows": "a"})),
+        input(json!({"rows": {}})),
+        input(json!({"inline": "a", "rows": []})),
+        input(json!({"rows": [], "extra": true})),
+        query
+            .clone()
+            .field("supplied", json!([["x", {"rows": []}, "extra"]])),
+        query.field("options", json!([["input", "x=@file"]])),
+    ];
+    for request in requests {
+        let response = browser.send(&request);
+        response.allows(ORIGIN);
+        assert_eq!(response.status, 400, "{}: {response:?}", request.body);
+        assert_eq!(
+            response.json()["error"],
+            "malformed-request",
+            "{response:?}"
+        );
+    }
+    assert_eq!(browser.served(), served);
+    assert!(browser.test.sessions().is_empty());
+    assert!(browser.files() == files);
+}
+
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+#[test]
+fn the_listener_accepts_inline_values_and_rows_for_query_inputs() {
+    let browser = Browser::new();
+    let root = browser.a();
+    fs::write(
+        root.join(".mara/config.toml"),
+        format!(
+            r#"{CONFIG}
+[rules]
+programs = [".mara/echo.dl"]
+[queries.echo]
+program = ".mara/echo.dl"
+relation = "echo"
+description = "The supplied values"
+inputs = ["given"]
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join(".mara/echo.dl"),
+        r#".include "mara.dl"
+.decl given(x: symbol)
+.decl echo(x: symbol)
+echo(x) :- given(x).
+"#,
+    )
+    .unwrap();
+    let expected = browser.direct(root, &["query", "execute", "echo", "--input", "given=a"]);
+    assert_eq!(expected["rows"][0]["values"], json!(["a"]), "{expected}");
+    for value in [json!({"inline": "a"}), json!({"rows": [["a"]]})] {
+        let request = browser
+            .request(&["query", "execute"], &["echo"], &[])
+            .field("supplied", json!([["given", value]]));
+        assert_eq!(browser.served_by_daemon(&request).result(), expected);
+    }
+}
+
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
 #[test]
 fn operations_a_browser_cannot_run_are_unavailable() {
     let browser = Browser::new();
@@ -733,16 +813,26 @@ fn operations_a_browser_cannot_run_are_unavailable() {
         files
     };
     let (files, cache) = (tree(browser.a()), tree(&home));
+    let served = browser.served();
     for (words, arguments) in [
         (&["project", "init"][..], &[][..]),
         (&["project", "convert"], &[]),
         (&["daemon", "stop"], &[]),
         (&["code", "add"], &["rust"]),
     ] {
-        let response = browser.send(&browser.request(words, arguments, &[]));
+        let request = browser.request(words, arguments, &[]);
+        let response = browser.send(&request);
+        assert_eq!(
+            response,
+            browser.send(&request.field("supplied", json!(false)))
+        );
         response.allows(ORIGIN);
-        assert_eq!(response.json()["status"], 1, "{response:?}");
-        assert_eq!(response.json()["failed"], true, "{response:?}");
+        let answer = response.json();
+        assert_eq!(answer["status"], 1, "{response:?}");
+        assert_eq!(answer["failed"], true, "{response:?}");
+        for (name, count) in mara_engine::work::WorkCounts::default().fields() {
+            assert_eq!(answer["work"][name], count, "{response:?}");
+        }
         let error = &response.result()["error"];
         assert_eq!(error["code"], "unavailable-operation", "{words:?}: {error}");
         assert!(
@@ -753,6 +843,8 @@ fn operations_a_browser_cannot_run_are_unavailable() {
             "{error}"
         );
     }
+    assert_eq!(browser.served(), served);
+    assert!(browser.test.sessions().is_empty());
     assert!(tree(browser.a()) == files, "A changed");
     assert!(tree(&home) == cache, "something was written under HOME");
     assert_eq!(browser.test.daemons(), [browser.pid]);

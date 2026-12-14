@@ -118,7 +118,7 @@ impl ServerHandler for Server {
     ) -> Result<ListToolsResult, ErrorData> {
         let tools = OPERATIONS
             .iter()
-            .filter(|operation| matches!(operation.run, Run::Document(_)))
+            .filter(|operation| operation.document().is_some())
             .map(|operation| tool(operation, self.bound.is_none()))
             .collect();
         Ok(ListToolsResult::with_all_items(tools))

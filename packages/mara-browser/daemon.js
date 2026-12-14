@@ -24,9 +24,9 @@ const FILTERS = {
 const EVALUATED = { ...PAGED, input: "inputs", complete: "strings" };
 const TOOLS = {
   project_validate: { arguments: [], options: { ...PAGED, path: "strings" } },
-  project_init: { arguments: [], options: { template: "string" } },
+  project_init: { arguments: [], options: { template: "string" }, inProcess: true },
   project_fix: { arguments: [], options: {} },
-  project_convert: { arguments: [], options: { status: "string" } },
+  project_convert: { arguments: [], options: { status: "string" }, inProcess: true },
   item_validate: { arguments: ["id-or-mid"], options: PAGED },
   schema_validate: { arguments: [], options: PAGED },
   search: { arguments: ["query"], options: FILTERS },
@@ -55,9 +55,6 @@ const TOOLS = {
   query_gate: { arguments: ["name"], options: { ...EVALUATED, id: "strings" }, required: ["id"] },
   query_report: { arguments: ["name"], options: { ...EVALUATED, id: "string" }, required: ["id"] },
 };
-
-/** The operations that a browser cannot run, which the listener answers before their arguments. */
-const UNAVAILABLE = ["project_init", "project_convert"];
 
 /** The work of a call that ran nothing, as its stats line would hold it. */
 const NO_WORK = {
@@ -111,14 +108,13 @@ function scalar(name, kind, value) {
 export function request(name, args, project) {
   const words = name === "search" || name === "get" ? [name] : String(name).split("_");
   const base = { version: PROTOCOL_VERSION, request: "operation", project, words, json: true };
-  // The listener answers these as unavailable before it reads their arguments, as a workspace
-  // does.
-  if (UNAVAILABLE.includes(name)) {
-    return { ...base, arguments: [], options: [], supplied: [] };
-  }
   const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
   if (tool === undefined) {
     throw rejected(`unknown operation \`${name}\``);
+  }
+  // The listener answers these as unavailable before it reads their arguments.
+  if (tool.inProcess) {
+    return { ...base, arguments: [], options: [], supplied: [] };
   }
   if (args === null || args === undefined) {
     args = {};
