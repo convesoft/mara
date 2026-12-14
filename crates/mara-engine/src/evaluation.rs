@@ -11,6 +11,7 @@ mod souffle;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use crate::diagnostic::{Diagnostic, Severity};
@@ -25,7 +26,7 @@ pub use plan::{Plan, Planned, PlannedEntry, Roots, plan};
 pub use souffle::{Exit, interpret, read_output};
 
 /// The version of what an evaluation derives, part of its key.
-pub const EVALUATION_VERSION: u32 = 1;
+pub const EVALUATION_VERSION: u32 = 2;
 
 /// The wrapper program that the host runs, in the private directory.
 pub const WRAPPER: &str = "wrapper.dl";
@@ -276,13 +277,22 @@ fn copy_index(program: &Program, name: &str) -> Option<usize> {
 /// `.include` path replaced by the name of the copy that the parser resolved it to. Only those
 /// paths change, so every other line keeps its text and number, and Soufflé reads exactly the
 /// files the parser read.
-pub fn copies(program: &Program) -> Vec<(String, String)> {
+pub fn copies(program: &Program) -> Vec<(String, Cow<'_, [u8]>)> {
     (0..program.files.len())
         .map(|file| {
             let text = program.text(file);
+            let name = copy_name(program, file);
+            let mut includes = program
+                .includes
+                .iter()
+                .filter(|site| site.file == file)
+                .peekable();
+            if includes.peek().is_none() {
+                return (name, Cow::Borrowed(text.as_bytes()));
+            }
             let mut copy = String::with_capacity(text.len());
             let mut from = 0;
-            for include in program.includes.iter().filter(|site| site.file == file) {
+            for include in includes {
                 let end = include.at + 1 + text[include.at + 1..].find('"').expect("quoted") + 1;
                 copy.push_str(&text[from..include.at]);
                 copy.push('"');
@@ -291,7 +301,7 @@ pub fn copies(program: &Program) -> Vec<(String, String)> {
                 from = end;
             }
             copy.push_str(&text[from..]);
-            (copy_name(program, file), copy)
+            (name, Cow::Owned(copy.into_bytes()))
         })
         .collect()
 }
@@ -331,6 +341,7 @@ pub fn read_relations<'r>(program: &Program, relations: &[&'r Relation]) -> Vec<
         .collect()
 }
 
+// @mara implements REQ-WORK-FOLLOWS-CHANGE
 /// The key of an evaluation: the snapshot whose facts it reads (`None` for empty facts), the
 /// program with every file it includes, the supplied inputs with their completeness, the
 /// outputs and the limits.
@@ -346,12 +357,27 @@ pub fn key(
     key.u32(program.files.len() as u32);
     for (file, path) in program.files.iter().enumerate() {
         key.bytes(path.as_bytes());
-        key.bytes(program.text(file).as_bytes());
+        key.hash(&program.file_hash(file));
     }
     key.u32(inputs.len() as u32);
     for input in inputs {
         key.bytes(input.name.as_bytes());
-        key.bytes(input.json.as_bytes());
+        key.u32(input.rows.len() as u32);
+        for row in &input.rows {
+            key.u32(row.len() as u32);
+            for value in row {
+                match value {
+                    Value::Symbol(text) => {
+                        key.u32(0);
+                        key.bytes(text.as_bytes());
+                    }
+                    Value::Number(number) => {
+                        key.u32(1);
+                        key.u32(number.cast_unsigned());
+                    }
+                }
+            }
+        }
     }
     key.u32(outputs.len() as u32);
     for output in outputs {
