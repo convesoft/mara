@@ -144,7 +144,9 @@ A Node application imports Mara as a typed, asynchronous ESM library and runs op
 
 In all three [JavaScript clients](#node-library-and-typed-clients), `run` treats `null` options and `undefined` object properties as omitted. It rejects non-string names with `invalid-argument`.
 
-For available operations, `run` rejects non-finite numbers, arguments the workspace cannot clone and JSON serialization errors with `invalid-argument` before any work runs. A function or symbol in an argument or query row prevents cloning. This includes an object's own enumerable `toJSON` method, which the clients never call.
+For available operations, `run` rejects boxed or non-finite numbers and unpaired UTF-16 surrogates in argument keys or values with `invalid-argument` before any work runs. The same applies if the workspace cannot clone the arguments or JSON serialization fails.
+
+A function or symbol in an argument or query row prevents cloning. This includes an object's own enumerable `toJSON` method, which the clients never call.
 
 ---
 
