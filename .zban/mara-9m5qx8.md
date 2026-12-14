@@ -1,6 +1,6 @@
 ---
 title: Program bytes are shared and hashed once, and a relation's JSON is built when it is needed
-status: todo
+status: in-progress
 type: task
 parent: mara-qzp1gd
 created_at: 2026-11-20T20:22:51Z
