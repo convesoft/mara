@@ -134,6 +134,7 @@ async function clientCalls({ library, project, files, connection }) {
         maraError: error instanceof api.MaraError,
         code: error.code,
         reply: error.reply,
+        hasStats: Object.hasOwn(error, "stats"),
         stats: error.stats,
       };
     }
@@ -141,9 +142,10 @@ async function clientCalls({ library, project, files, connection }) {
   const cycle = [];
   cycle.push(cycle);
   const query = (candidate) => ({
+    __proto__: null,
     name: "verification-status",
     limit: 1,
-    input: { candidate, verification_result: [] },
+    input: { __proto__: null, candidate, verification_result: [] },
   });
   try {
     const refusals = [];
@@ -170,19 +172,34 @@ async function clientCalls({ library, project, files, connection }) {
         boxedFilter: await run("item_list", { type: [new String("Goal")] }, options),
         boxedInline: await run("query_execute", query(new String("abc")), options),
         boxedCell: await run("query_execute", query([[new String("abc😀")]]), options),
-        boxedArgs: await run("item_list", new String(""), options),
-        boxedInputs: await run("query_execute", { name: "requirement-basis", input: new String("") }, options),
         loneHigh: await run("query_execute", query([["\ud800"]]), options),
         loneLow: await run("query_execute", query([["\udfff"]]), options),
         boxedText: await run("query_execute", query([[new String("\ud800")]]), options),
         loneKey: await run("query_execute", query([[{ "\ud800": 1 }]]), options),
         custom: await run("query_execute", query([[custom]]), options),
       };
+      for (const [kind, value] of Object.entries({
+        boxedString: new String(""),
+        boxedNumber: new Number(1),
+        boxedBoolean: new Boolean(false),
+        date: new Date(0),
+        invalidDate: new Date(NaN),
+      })) {
+        rejected[`${kind}Args`] = await run("project_fix", value, options);
+        rejected[`${kind}Inputs`] = await run(
+          "query_execute",
+          { name: "requirement-basis", input: value },
+          options,
+        );
+      }
       refusals.push({ debugStats: options?.debugStats, rejected });
     }
     return {
       refusals,
       conversions,
+      changes: await client.export?.(),
+      nullArgs: await run("schema_list", null, null),
+      nullInput: await run("query_execute", { name: "requirement-basis", limit: 1, input: null }, null),
       nullOptions: await run("item_list", { limit: 1, cursor: null }, null),
       omitted: await run(
         "query_execute",
@@ -193,6 +210,7 @@ async function clientCalls({ library, project, files, connection }) {
       inline: await run("query_execute", query("abc😀"), null),
       rows: await run("query_execute", query([["abc\ud83d\ude00\\ud800"]]), null),
       convert: files || connection ? await run("project_convert", { status: new String("Accepted") }) : undefined,
+      unavailable: files || connection ? await run("project_convert", new Date(0)) : undefined,
       init: files || connection
         ? await run("project_init", { template: () => 1, limit: new Number(1), text: "\ud800" })
         : undefined,
@@ -352,6 +370,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
 
   for (const host of ["Node", "Workspace", "DaemonClient"]) {
     test(`${host} handles JavaScript arguments and options`, async () => {
+      const original = filesOf(roots.http);
       let calls;
       if (host === "Node") {
         const { embedded } = await node();
@@ -368,19 +387,25 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
           const connection = { url: url(), token: listener.token, project: roots.http };
           calls = await browserPage.page.evaluate(clientCalls, { library, connection });
           const sent = browserPage.requests.slice(start).filter((request) => request === url() + "/operation");
-          assert.equal(sent.length, 7, "only valid calls and unavailable operations reached the listener");
-          assert.equal(status(maraBin).served - before, 5, "only valid calls ran");
+          assert.equal(sent.length, 10, "only valid calls and unavailable operations reached the listener");
+          assert.equal(status(maraBin).served - before, 7, "only valid calls ran");
         }
-        for (const error of [calls.init, calls.convert]) {
+        for (const error of [calls.init, calls.convert, calls.unavailable]) {
           assert.equal(error.maraError, true);
           assert.equal(error.code, "unavailable-operation");
           assert.deepEqual(error.stats, NO_WORK);
         }
       }
+      unchanged(roots.http, original);
+      if (host === "Workspace") {
+        assert.deepEqual(calls.changes, []);
+      }
+      assert.deepEqual(calls.nullArgs, cli(roots.http, "schema_list", {}).json);
       assert.deepEqual(calls.nullOptions, cli(roots.http, "item_list", { limit: 1 }).json);
       const withoutInput = cli(roots.http, "query_execute", { name: "requirement-basis", limit: 1 });
       assert.equal(withoutInput.status, 0);
       assert.deepEqual(calls.omitted, withoutInput.json);
+      assert.deepEqual(calls.nullInput, withoutInput.json);
       const search = cli(roots.http, "search", { query: "Goal", type: ["Goal"], limit: 1 });
       assert.equal(search.status, 0);
       assert.deepEqual(calls.search, search.json);
@@ -404,6 +429,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
           assert.equal(error.maraError, true, key);
           assert.equal(error.code, "invalid-argument", key);
           assert.equal(error.reply.error.code, error.code);
+          assert.equal(error.hasStats, debugStats === true, key);
           assert.deepEqual(error.stats, debugStats ? NO_WORK : undefined, key);
         }
       }
