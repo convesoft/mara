@@ -138,7 +138,7 @@ async function everyOperation(): Promise<unknown[]> {
     read.push(revision, got.node.mid);
   }
   // A parameter set to `null` counts as left out.
-  const unpaged = await client.run("item_list", { cursor: null, limit: null, type: null });
+  const unpaged = await client.run("item_list", { cursor: null, limit: null, type: null }, null);
   read.push(unpaged.items);
   // `debugStats` known only when the call runs.
   const flag: boolean = read.length > 1;
@@ -216,7 +216,7 @@ async function everyOperation(): Promise<unknown[]> {
     const executed = await client.run(name, {
       name: "listed",
       id: ["REQ-B"],
-      input: { candidate: "abc", verification_result: [["m", "pass", 1]] },
+      input: { candidate: "abc", omitted: undefined, verification_result: [["m", "pass", 1]] },
       complete: ["verification_result"],
       limit: 10,
     });
