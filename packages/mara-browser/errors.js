@@ -41,13 +41,35 @@ export function checkName(name, stats) {
   }
 }
 
+function scalarObject(value) {
+  return (
+    value instanceof String ||
+    value instanceof Number ||
+    value instanceof Boolean ||
+    value instanceof Date
+  );
+}
+
+/** Check the cloned maps before enumeration loses the value or JSON turns an invalid date into null. */
+export function checkMaps(args, stats) {
+  if (scalarObject(args)) {
+    throw invalidArgument("the arguments must be an object of named parameters", stats);
+  }
+  if (scalarObject(args?.input)) {
+    throw invalidArgument("`input` must be an object of named inputs", stats);
+  }
+}
+
 /** Match the workspace's postMessage before JSON can call a caller's toJSON method. */
 export function cloneArgs(args, stats) {
+  let cloned;
   try {
-    return structuredClone(args);
+    cloned = structuredClone(args);
   } catch (error) {
     throw invalidArgument(`the call cannot be sent: ${error?.message ?? error}`, stats);
   }
+  checkMaps(cloned, stats);
+  return cloned;
 }
 
 export function stringify(value, stats) {

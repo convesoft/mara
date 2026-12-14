@@ -146,6 +146,8 @@ In all three [JavaScript clients](#node-library-and-typed-clients), `run` treats
 
 For available operations, `run` rejects boxed strings, boxed or non-finite numbers, and unpaired UTF-16 surrogates in argument keys or values with `invalid-argument` before any work runs. This includes values in arrays and query rows. The same applies if the workspace cannot clone the arguments or JSON serialization fails.
 
+The same refusal applies to a boxed string, boxed number, boxed boolean, or `Date` in place of the argument map or the query `input` map. No request reaches the daemon. A `null` map counts as omitted.
+
 A function or symbol in an argument or query row prevents cloning. This includes an object's own enumerable `toJSON` method, which the clients never call.
 
 ---
