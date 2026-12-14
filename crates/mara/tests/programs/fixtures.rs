@@ -66,7 +66,7 @@ fn run(dir: &Path, root: &str, boundary: &[String], inputs: &Json) -> Option<Res
             Relation {
                 name: name.clone(),
                 rows: Vec::new(),
-                json: rows.map_or("[]".to_owned(), Json::to_string),
+                json: rows.map_or("[]".to_owned(), Json::to_string).into(),
             }
         })
         .collect();

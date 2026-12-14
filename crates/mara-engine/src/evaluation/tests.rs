@@ -34,7 +34,7 @@ fn copies_name_each_file_distinctly_and_rewrite_only_include_paths() {
     let copies = copies(&program);
     let names: Vec<&str> = copies.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["p0.dl", "mara.dl", "p2.dl", "p3.dl"]);
-    let main = &copies[0].1;
+    let main = std::str::from_utf8(&copies[0].1).unwrap();
     assert_eq!(
         main.lines().take(3).collect::<Vec<_>>(),
         [
@@ -47,7 +47,10 @@ fn copies_name_each_file_distinctly_and_rewrite_only_include_paths() {
         main.lines().skip(3).collect::<Vec<_>>(),
         MAIN.lines().skip(3).collect::<Vec<_>>()
     );
-    assert_eq!(copies[1].1, facts::MARA_DL);
+    for (file, (_, text)) in copies.iter().enumerate().skip(1) {
+        assert!(std::ptr::eq(text.as_ref(), program.text(file).as_bytes()));
+    }
+    assert_eq!(copies[1].1, facts::MARA_DL.as_bytes());
     assert_eq!(
         wrapper(&program, &["item"], &["r"]),
         ".include \"p0.dl\"\n.input item(IO=jsonfile, format=list, filename=\"item.json\")\n\
@@ -201,6 +204,23 @@ fn outputs_are_read_only_when_they_fit_the_relation() {
         read_output(&program, "r", b"[[\"a\",1]]", small),
         Err(Fault::Limit(Limit::Output, small))
     );
+}
+
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+#[test]
+fn the_key_distinguishes_rows_and_types_without_rendering_json() {
+    let program = program();
+    let input_key = |rows| {
+        let input = Relation::new("candidate", rows);
+        let hash = key(None, &program, &[&input], &[], limits());
+        assert!(input.json.get().is_none());
+        hash
+    };
+    let a = Value::Symbol("a".into());
+    let b = Value::Number(-1);
+    let pair = input_key(vec![vec![a.clone(), b.clone()]]);
+    assert_ne!(pair, input_key(vec![vec![a.clone()], vec![b]]));
+    assert_ne!(pair, input_key(vec![vec![a, Value::Symbol("-1".into())]]));
 }
 
 #[test]
