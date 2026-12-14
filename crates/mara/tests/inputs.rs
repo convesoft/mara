@@ -13,6 +13,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use mara::inputs::{Generation, Inputs};
+use mara_engine::evaluation::{self, Limits};
+use mara_engine::hash::Hash;
+use mara_engine::program::{Files, admit};
 use mara_engine::work::WorkCounts;
 use stat::visibly;
 
@@ -180,6 +183,54 @@ fn a_cold_request_reads_and_hashes_each_input_once() {
     let snapshot = &generation.snapshot;
     assert_eq!(snapshot.items().len(), 4);
     assert_eq!(snapshot.items_with_id("REQ-ITEM-2").len(), 1);
+}
+
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+// @mara verifies REQ-NEVER-STALE
+#[test]
+fn generations_share_programs_until_their_contents_change() {
+    let project = Project::new();
+    project.write(
+        ".mara/config.toml",
+        &format!("{CONFIG}\n[rules]\nprograms = [\"*.dl\"]\n"),
+    );
+    project.write("main.dl", ".include \"lib.dl\"\n");
+    project.write("lib.dl", ".decl r(n: number)\nr(1).\n");
+    let mut clock = Clock::new();
+    let mut inputs = Inputs::new(project.root.clone());
+    let program = |generation: &Generation| {
+        let files = Files {
+            declarations: &[],
+            programs: &generation.programs,
+        };
+        admit("main.dl", &files).unwrap()
+    };
+    let key = |program| evaluation::key(None, program, &[], &[], Limits::with_time(1));
+
+    let (cold, work) = request(&mut inputs, clock.next());
+    assert_eq!(work, counts(4, 4, 0, 1));
+    let first = program(&cold);
+    let (warm, work) = request(&mut inputs, clock.next());
+    assert_eq!(work, WorkCounts::default());
+    let second = program(&warm);
+    for file in 0..2 {
+        assert!(std::ptr::eq(first.text(file), second.text(file)));
+    }
+    assert_eq!(key(&first), key(&second));
+
+    let edited = ".decl r(n: number)\nr(22).\n";
+    project.write("lib.dl", edited);
+    let (changed, work) = request(&mut inputs, clock.next());
+    assert_eq!(work, counts(1, 1, 0, 0));
+    let third = program(&changed);
+    assert!(std::ptr::eq(first.text(0), third.text(0)));
+    assert_eq!(first.text(1), ".decl r(n: number)\nr(1).\n");
+    assert_eq!(third.text(1), edited);
+    assert_eq!(
+        changed.programs["lib.dl"].hash,
+        Hash::of_bytes(edited.as_bytes())
+    );
+    assert_ne!(key(&first), key(&third));
 }
 
 #[test]

@@ -36,14 +36,13 @@ use crate::hooks::{self, Hook};
 
 /// Writes `mara.dl`, every fact relation of `facts`, every relation of `inputs` and an empty
 /// `code_link` into `dir`, the evaluation's private directory, each relation to the file
-/// [`file_name`] names. The JSON text was rendered once with the snapshot's facts and is written
-/// as is.
+/// [`file_name`] names. Each relation renders its JSON only on first use.
 pub fn write_facts(dir: &Path, facts: &Facts, inputs: &Inputs) -> io::Result<()> {
     caller::write(&dir.join("mara.dl"), MARA_DL)?;
     let relations = facts.relations.iter().chain(&inputs.relations);
     let no_code = CodeFacts::unread().links;
     for relation in relations.chain([&inputs.source_complete, &no_code]) {
-        caller::write(&dir.join(file_name(&relation.name)), &relation.json)?;
+        caller::write(&dir.join(file_name(&relation.name)), relation.json())?;
     }
     Ok(())
 }
@@ -296,14 +295,11 @@ fn read_rows(left: &dyn Left, run: &Run) -> Result<Rows, Fault> {
 fn private_files<'r>(run: &Run<'r>) -> Vec<(String, Cow<'r, [u8]>)> {
     let read = evaluation::read_relations(run.program, run.relations);
     let inputs: Vec<&str> = read.iter().map(|relation| relation.name.as_str()).collect();
-    let mut files: Vec<(String, Cow<[u8]>)> = evaluation::copies(run.program)
-        .into_iter()
-        .map(|(name, text)| (name, Cow::Owned(text.into_bytes())))
-        .collect();
+    let mut files = evaluation::copies(run.program);
     for relation in &read {
         files.push((
             file_name(&relation.name),
-            Cow::Borrowed(relation.json.as_bytes()),
+            Cow::Borrowed(relation.json().as_bytes()),
         ));
     }
     let wrapper = evaluation::wrapper(run.program, &inputs, run.outputs);

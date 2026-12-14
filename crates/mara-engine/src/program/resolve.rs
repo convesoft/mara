@@ -11,8 +11,8 @@ use super::syntax::{
     self, Aggregator, Clause, Component, Expr, Functor, Item, QualifiedName, Term,
 };
 use super::{
-    Column, ColumnKind, DECLARATIONS, Fact, Files, Include, Place, Program, Refusal, Relation,
-    line_starts, locate, parser,
+    Column, ColumnKind, DECLARATIONS, Fact, Files, Include, Place, Program, ProgramInput, Refusal,
+    Relation, Text, line_starts, locate, parser,
 };
 
 /// How many declarations, clauses, instances and inherited bodies a program may expand to.
@@ -22,44 +22,55 @@ const MAX_EXPANSION: usize = 100_000;
 /// together.
 const MAX_COMPONENT_DEPTH: usize = 100;
 
-struct Source<'a> {
+struct Source {
     path: String,
-    text: &'a str,
-    lines: Vec<usize>,
+    contents: Text,
     file: syntax::File,
 }
 
 fn refusal(source: &Source, at: u32, message: impl Into<String>) -> Refusal {
     Refusal {
         message: message.into(),
-        location: locate(&source.path, source.text, &source.lines, at as usize),
+        location: locate(
+            &source.path,
+            &source.contents.text,
+            &source.contents.lines,
+            at as usize,
+        ),
     }
 }
 
-fn parse_source<'a>(path: &str, bytes: &'a [u8]) -> Result<Source<'a>, Refusal> {
-    let text = std::str::from_utf8(bytes).map_err(|error| {
-        let valid = std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap_or_default();
+fn parse_source(path: &str, input: ProgramInput) -> Result<Source, Refusal> {
+    let text = input.text.map_err(|error| {
+        let bytes = &error.as_bytes()[..error.utf8_error().valid_up_to()];
+        let valid = std::str::from_utf8(bytes).unwrap_or_default();
         Refusal {
             message: "the file is not valid UTF-8".to_owned(),
             location: locate(path, valid, &line_starts(valid), valid.len()),
         }
     })?;
-    let lines = line_starts(text);
-    let file = parser::parse(text).map_err(|fault| Refusal {
+    let lines = line_starts(&text);
+    let file = parser::parse(&text).map_err(|fault| Refusal {
         message: fault.message,
-        location: locate(path, text, &lines, fault.at),
+        location: locate(path, &text, &lines, fault.at),
     })?;
     Ok(Source {
         path: path.to_owned(),
-        text,
-        lines,
+        contents: Text {
+            text,
+            hash: input.hash,
+            lines,
+        },
         file,
     })
 }
 
 /// The declared program at `root` and every file it includes, each once, with every
 /// `.include` that loads them.
-fn load<'a>(root: &str, files: &Files<'a>) -> Result<(Vec<Source<'a>>, Vec<Include>), Refusal> {
+fn load(
+    root: &str,
+    files: &Files<impl Clone + Into<ProgramInput>>,
+) -> Result<(Vec<Source>, Vec<Include>), Refusal> {
     let refuse_root = |message: &str| Refusal {
         message: message.to_owned(),
         location: locate(root, "", &[0], 0),
@@ -69,10 +80,10 @@ fn load<'a>(root: &str, files: &Files<'a>) -> Result<(Vec<Source<'a>>, Vec<Inclu
             "the project path `mara.dl` is reserved for Mara's declarations",
         ));
     }
-    let Some(bytes) = files.programs.get(root) else {
+    let Some(input) = files.programs.get(root) else {
         return Err(refuse_root("no program pattern declares this file"));
     };
-    let mut sources = vec![parse_source(root, bytes)?];
+    let mut sources = vec![parse_source(root, input.clone().into())?];
     let mut sites = Vec::new();
     let mut loaded = HashMap::from([(root.to_owned(), 0)]);
     let mut next = 0;
@@ -122,10 +133,10 @@ fn load<'a>(root: &str, files: &Files<'a>) -> Result<(Vec<Source<'a>>, Vec<Inclu
                 }
                 continue;
             }
-            let bytes = if target == DECLARATIONS {
-                files.declarations
+            let input = if target == DECLARATIONS {
+                files.declarations()
             } else {
-                &files.programs[&target]
+                files.programs[&target].clone().into()
             };
             loaded.insert(target.clone(), sources.len());
             sites.push(Include {
@@ -133,7 +144,7 @@ fn load<'a>(root: &str, files: &Files<'a>) -> Result<(Vec<Source<'a>>, Vec<Inclu
                 at: at as usize,
                 target: sources.len(),
             });
-            sources.push(parse_source(&target, bytes)?);
+            sources.push(parse_source(&target, input)?);
         }
         next += 1;
     }
@@ -195,7 +206,7 @@ struct FlatRelation {
 }
 
 struct Resolver<'a> {
-    sources: &'a [Source<'a>],
+    sources: &'a [Source],
     namespaces: Vec<Namespace<'a>>,
     frames: Vec<Frame<'a>>,
     bodies: Vec<Body<'a>>,
@@ -208,7 +219,10 @@ struct Resolver<'a> {
     clauses: Vec<(&'a Clause, usize, usize)>,
 }
 
-pub(super) fn resolve(root: &str, files: &Files) -> Result<Program, Refusal> {
+pub(super) fn resolve(
+    root: &str,
+    files: &Files<impl Clone + Into<ProgramInput>>,
+) -> Result<Program, Refusal> {
     let (sources, includes) = load(root, files)?;
     let mut resolver = Resolver {
         sources: &sources,
@@ -262,10 +276,7 @@ pub(super) fn resolve(root: &str, files: &Files) -> Result<Program, Refusal> {
         atoms,
         includes,
         facts,
-        texts: sources
-            .iter()
-            .map(|source| (source.text.to_owned(), source.lines.clone()))
-            .collect(),
+        texts: sources.into_iter().map(|source| source.contents).collect(),
     })
 }
 

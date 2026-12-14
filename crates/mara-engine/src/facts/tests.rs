@@ -43,6 +43,8 @@ fn rows<'f>(facts: &'f Facts, name: &str) -> &'f [Vec<Value>] {
     &relation.rows
 }
 
+// @mara verifies ADR-GENERIC-FACT-BRIDGE
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn derives_each_relation_with_schema_names() {
     let text = format!(
@@ -107,7 +109,13 @@ fn derives_each_relation_with_schema_names() {
         std::ptr::eq(snapshot.facts(), facts),
         "derived once per snapshot"
     );
-    let item = &facts.relations[0].json;
+    assert!(facts.relations.iter().all(|r| r.json.get().is_none()));
+    let first = &facts.relations[0];
+    let unrendered = first.clone();
+    let item = first.json();
+    assert_eq!(first, &unrendered);
+    assert!(std::ptr::eq(item, snapshot.facts().relations[0].json()));
+    assert!(facts.relations[1..].iter().all(|r| r.json.get().is_none()));
     assert!(item.starts_with(&format!("[[\"{A}\",\"requirement\",\"REQ-A\",")));
 }
 
@@ -126,7 +134,7 @@ fn writes_symbols_escaped_and_numbers_as_numbers() {
             vec![s(""), Value::Number(7)],
         ],
     );
-    assert_eq!(relation.json, r#"[["a\tb\n\"\\é",-2147483648],["",7]]"#);
+    assert_eq!(relation.json(), r#"[["a\tb\n\"\\é",-2147483648],["",7]]"#);
 }
 
 fn listed() -> Vec<InputDecl> {
@@ -166,7 +174,7 @@ fn keeps_supplied_rows_as_given() {
         ]
     );
     assert_eq!(inputs.source_complete.rows, Vec::<Vec<Value>>::new());
-    assert_eq!(inputs.source_complete.json, "[]");
+    assert_eq!(inputs.source_complete.json(), "[]");
 }
 
 #[test]

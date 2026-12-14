@@ -572,18 +572,32 @@ fn the_request_after_a_write_reads_the_written_file_again() {
     }
 }
 
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn an_edited_program_runs_again_and_nothing_is_parsed() {
     let warm = Warm::start();
     // No other program includes it.
     let program = warm.root().join(".mara/rules/readiness.dl");
-    warm.settled(SystemTime::now());
-    let mut text = fs::read_to_string(&program).unwrap();
-    text.push_str("// Edited.\n");
-    fs::write(&program, text).unwrap();
-    let work = warm.run(VALIDATE);
-    let expected = [("program_runs", 1), ("parses", 0), ("snapshot_builds", 0)];
-    assert_counts(&work, &expected, "validate after the edit");
+    let text = fs::read_to_string(&program).unwrap();
+    let mut changed = SystemTime::now();
+    decided("an edited program", |run| {
+        let seen = warm.settled(changed);
+        fs::write(&program, format!("{text}// Edit {run}.\n")).unwrap();
+        changed = derived::changed(&[&program]);
+        let (work, before) = warm.reports.around(seen, || warm.run(VALIDATE))?;
+        let reads = reads_in(Case::of(&before, changed), "an edited program");
+        let expected = [
+            ("file_reads", reads),
+            ("hashes", reads),
+            ("program_runs", 1),
+            ("parses", 0),
+            ("snapshot_builds", 0),
+        ];
+        assert_counts(&work, &expected, "validate after the edit");
+        Ok(())
+    });
+    warm.settled(changed);
+    assert_eq!(warm.run(VALIDATE), WorkCounts::default());
 }
 
 /// After a document edit, a program run with the snapshot's facts runs again, and one run
