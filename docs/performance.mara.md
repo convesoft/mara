@@ -38,6 +38,30 @@ NX_DAEMON=false NX_USE_LOCAL=true berth --exclusive taskset -c "$cpus" pnpm nx r
 
 While the tests run, use `pgrep -af '[/]performance-.*growth_per_doubling'` in another terminal. Run `taskset -apc PID` with a test PID from the output. Each thread should list only the CPUs you chose.
 
+### Verify the reference machine
+
+Before a reference run, check the [host and CPU placement](#01M9V2XVATJDT64VQ511PBGQA6). Other local runs and CI keep their usual settings.
+
+```sh
+hostname
+uname -s
+lscpu
+taskset -pc $$
+lscpu -e=CPU,CORE,CACHE
+grep . /sys/devices/system/cpu/cpu[0-7]/cache/index3/size
+```
+
+Stop if the host or topology differs or the shell cannot use all of CPUs 0-7. Check that they occupy eight distinct cores and share the 96 MiB L3 cache (`98304K`). CPUs 16-23 are their respective SMT siblings.
+
+Run each benchmark with `berth --exclusive taskset -c 0-7`. After building the [test dependencies](../AGENTS.md#local-checks), run the 64× work counters and the full checks in turn.
+
+```sh
+berth --exclusive taskset -c 0-7 cargo test --release --package mara --test performance -- --ignored
+NX_DAEMON=false NX_USE_LOCAL=true berth --exclusive taskset -c 0-7 pnpm run checks
+```
+
+[Check the scaling test threads](#keep-a-local-run-on-one-cpu-class) for affinity `0-7`. Neither the work counts nor the scaling ratios measure the [absolute time budgets](#01M7BF6H47MJ8H16R3B4S7750T).
+
 ## Profiling
 
 - Profile a release build with line tables: `[profile.profiling]` inheriting `release`, with `debug = "line-tables-only"`.
@@ -101,3 +125,21 @@ A read issued during a long validation of the same project completes within its 
 | Contributes to | [GOAL-FAST-AT-SCALE](product.mara.md#01M7BF6H5JHS6GZ8CMB98MBTMM) |
 
 On the reference machine at 16× corpus size, a cold CLI read takes at most 200 ms, a warm daemon read at most 20 ms and validation at most 1 s. These are starting targets, to adjust after the first measurements.
+
+---
+
+## Decisions
+
+---
+
+<a id="01M9V2XVATJDT64VQ511PBGQA6"></a>
+
+### Pin reference runs to eight cores on omahawk
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-REFERENCE-MACHINE |
+| Status | Accepted |
+| Justifies | [REQ-TIME-BUDGETS](#01M7BF6H47MJ8H16R3B4S7750T) |
+
+Use CPUs 0-7 on the Linux host `omahawk` (AMD Ryzen 9 9950X3D) for [reference measurements](#verify-the-reference-machine). Unrestricted placement can spread work across L3 caches of different sizes or put two threads on the same core. This placement applies only to reference runs.
