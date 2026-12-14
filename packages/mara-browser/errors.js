@@ -46,17 +46,30 @@ function scalarObject(value) {
     value instanceof String ||
     value instanceof Number ||
     value instanceof Boolean ||
+    value instanceof BigInt ||
     value instanceof Date
   );
 }
 
-/** Check the cloned maps before enumeration loses the value or JSON turns an invalid date into null. */
-export function checkMaps(args, stats) {
+/** Check cloned arguments before enumeration drops a boxed value or JSON turns a Date into text or null. */
+export function checkArgs(args, stats) {
   if (scalarObject(args)) {
     throw invalidArgument("the arguments must be an object of named parameters", stats);
   }
   if (scalarObject(args?.input)) {
     throw invalidArgument("`input` must be an object of named inputs", stats);
+  }
+  for (const [name, value] of Object.entries(args ?? {})) {
+    const repeated =
+      Array.isArray(value) && Array.prototype.some.call(value, (entry) => entry instanceof Date);
+    if (value instanceof Date || repeated) {
+      throw invalidArgument(`\`${name}\` cannot contain a Date`, stats);
+    }
+  }
+  for (const [name, value] of Object.entries(args?.input ?? {})) {
+    if (value instanceof Date) {
+      throw invalidArgument(`input \`${name}\` must be a string or a list of rows`, stats);
+    }
   }
 }
 
@@ -68,7 +81,7 @@ export function cloneArgs(args, stats) {
   } catch (error) {
     throw invalidArgument(`the call cannot be sent: ${error?.message ?? error}`, stats);
   }
-  checkMaps(cloned, stats);
+  checkArgs(cloned, stats);
   return cloned;
 }
 
