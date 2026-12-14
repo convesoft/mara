@@ -4,7 +4,7 @@
 // `mara mcp` checks a tool call, the required ones included; the daemon checks their values, and
 // its refusal of a value is the call's `invalid-argument`.
 
-import { MaraError, checkName, failure, invalidArgument, stringify } from "./errors.js";
+import { MaraError, checkName, cloneArgs, failure, invalidArgument, stringify } from "./errors.js";
 
 /** The version of the listener's requests. */
 const PROTOCOL_VERSION = 1;
@@ -105,7 +105,7 @@ export function request(name, args, project, stats) {
   const positional = Array.from({ length: tool.arguments.length }, () => undefined);
   const options = [];
   const supplied = [];
-  for (const [parameter, value] of Object.entries(args)) {
+  for (const [parameter, value] of Object.entries(cloneArgs(args, stats))) {
     if (value === null || value === undefined) {
       continue;
     }

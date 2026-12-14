@@ -41,12 +41,23 @@ export function checkName(name, stats) {
   }
 }
 
-/** JSON drops functions and symbols in objects, but the workspace cannot send them. */
+/** Match the workspace's postMessage before JSON can call a caller's toJSON method. */
+export function cloneArgs(args, stats) {
+  try {
+    return structuredClone(args);
+  } catch (error) {
+    throw invalidArgument(`the call cannot be sent: ${error?.message ?? error}`, stats);
+  }
+}
+
 export function stringify(value, stats) {
   try {
-    return JSON.stringify(value, (_, member) => {
+    return JSON.stringify(value, (key, member) => {
       if (typeof member === "function" || typeof member === "symbol") {
         throw new TypeError(`cannot serialize a ${typeof member}`);
+      }
+      if (typeof member === "number" && !Number.isFinite(member)) {
+        throw new TypeError(`\`${key}\` must be a finite number`);
       }
       return member;
     });
