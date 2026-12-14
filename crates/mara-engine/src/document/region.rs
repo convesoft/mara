@@ -1,5 +1,6 @@
 //! The event pass: top-level blocks grouped into regions, each read as an item or as narrative.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -23,7 +24,7 @@ pub(super) struct Reader<'t> {
     /// A thematic break inside the open top-level block ends the region after that block.
     break_pending: bool,
     /// The search words of the nodes read so far, with their postings.
-    words: BTreeMap<String, Vec<Posting>>,
+    words: BTreeMap<Cow<'t, str>, Vec<Posting>>,
     document: Document,
 }
 
@@ -269,10 +270,10 @@ impl OpenBlock {
 
     /// `rendered`, the text the Markdown parser read, in the runs `runs` with their source
     /// ranges ([`align`]). The runs together are the whole rendered text.
-    fn text(&mut self, rendered: &str, runs: &[Run]) {
+    fn text(&mut self, rendered: &str, runs: Runs) {
         self.not_html();
-        for run in runs {
-            let piece = &rendered[run.rendered.clone()];
+        for run in std::iter::once(runs.first).chain(runs.rest) {
+            let piece = &rendered[run.rendered];
             self.prose().push(piece, run.source.clone(), run.exact);
             if let OpenKind::Table {
                 cell: Some(_),
@@ -280,7 +281,7 @@ impl OpenBlock {
                 ..
             } = &mut self.kind
             {
-                cell_plain.push(piece, run.source.clone(), run.exact);
+                cell_plain.push(piece, run.source, run.exact);
             }
         }
         if let OpenKind::Heading(title) = &mut self.kind {
@@ -442,7 +443,7 @@ impl<'t> Reader<'t> {
             Event::Text(text) => {
                 let runs = align(self.text, &text, span, false);
                 if let Some(block) = &mut self.block {
-                    block.text(&text, &runs);
+                    block.text(&text, runs);
                 }
             }
             Event::Code(text) => {
@@ -457,16 +458,16 @@ impl<'t> Reader<'t> {
                 let content = span.start + opening..span.end - closing;
                 // A code span over several lines is one run at its start.
                 let runs = match source.contains(['\n', '\r']) {
-                    true => vec![inexact(0..text.len(), span.start..span.start + 1)],
+                    true => Runs::one(text.len(), span.start..span.start + 1, false),
                     false => align(self.text, &text, content, true),
                 };
                 if let Some(block) = &mut self.block {
-                    block.text(&text, &runs);
+                    block.text(&text, runs);
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
                 if let Some(block) = &mut self.block {
-                    block.text(" ", &[inexact(0..1, span)]);
+                    block.text(" ", Runs::one(1, span, false));
                 }
             }
             Event::InlineHtml(html) => {
@@ -523,7 +524,10 @@ impl<'t> Reader<'t> {
         self.document.problems.sort_by_key(|problem| problem.line);
         self.document.words = std::mem::take(&mut self.words)
             .into_iter()
-            .map(|(text, postings)| Word { text, postings })
+            .map(|(text, postings)| Word {
+                text: text.into_owned(),
+                postings,
+            })
             .collect();
         self.document
     }
@@ -1088,6 +1092,7 @@ impl<'t> Reader<'t> {
         );
     }
 
+    // @mara implements REQ-SEARCH-ITEMS-AND-NARRATIVE
     /// Adds the words of `node`'s texts, zone by zone in zone order, so that each word's
     /// postings stay in node order, then zone order. A posting keeps the source offset of the
     /// word's first occurrence in its zone.
@@ -1096,15 +1101,23 @@ impl<'t> Reader<'t> {
             for text in texts {
                 let part = &text.text[text.start..];
                 for (at, word) in word_spans(part).map(|(at, word)| (text.start + at, word)) {
-                    let word = word.to_lowercase();
-                    let postings = match self.words.get_mut(&word) {
-                        Some(postings) => postings,
-                        None => self.words.entry(word).or_default(),
+                    let offset = text.source(at);
+                    // The rendered block is temporary. Borrow from the document when the word
+                    // is already lowercase and Markdown did not split or decode it.
+                    let key = if word.chars().any(|c| c.to_lowercase().ne([c])) {
+                        Cow::Owned(word.to_lowercase())
+                    } else if let Some(source) = self.text.get(offset..offset + word.len())
+                        && source == word
+                    {
+                        Cow::Borrowed(source)
+                    } else {
+                        Cow::Owned(word.to_owned())
                     };
+                    let postings = self.words.entry(key).or_default();
                     let seen = postings.last();
                     if seen.is_none_or(|last| (last.node, last.zone) != (node, zone)) {
                         // A parsed document holds at most `MAX_DOCUMENT_BYTES` bytes.
-                        let at = u32::try_from(text.source(at))
+                        let at = u32::try_from(offset)
                             .expect("an offset in a parsed document fits 32 bits");
                         postings.push(Posting { node, zone, at });
                     }
@@ -1143,12 +1156,21 @@ struct Run {
     exact: bool,
 }
 
-/// The run of the rendered text `rendered`, read from `source` in some way not followed here.
-fn inexact(rendered: Range<usize>, source: Range<usize>) -> Run {
-    Run {
-        rendered,
-        source,
-        exact: false,
+struct Runs {
+    first: Run,
+    rest: Vec<Run>,
+}
+
+impl Runs {
+    fn one(len: usize, source: Range<usize>, exact: bool) -> Self {
+        Self {
+            first: Run {
+                rendered: 0..len,
+                source,
+                exact,
+            },
+            rest: Vec::new(),
+        }
     }
 }
 
@@ -1159,58 +1181,45 @@ fn inexact(rendered: Range<usize>, source: Range<usize>) -> Run {
 /// character is one. The runs it returns are the whole rendered text, each run that equals its
 /// source exact. Rendered text that does not follow from its source by these rules, such as a
 /// decoded entity, is one run at the start of its source.
-fn align(text: &str, rendered: &str, source: Range<usize>, code: bool) -> Vec<Run> {
-    let whole = || vec![inexact(0..rendered.len(), source.clone())];
-    let Some(slice) = text.get(source.clone()) else {
+fn align(text: &str, rendered: &str, source: Range<usize>, code: bool) -> Runs {
+    let whole = || Runs::one(rendered.len(), source.clone(), false);
+    let Some(mut slice) = text.get(source.clone()) else {
         return whole();
     };
-    // Each character of the source, with its range.
-    let units: Vec<(Range<usize>, char)> = slice
-        .char_indices()
-        .map(|(at, c)| (source.start + at..source.start + at + c.len_utf8(), c))
-        .collect();
-    let mut units = &units[..];
-    let space = |unit: &(Range<usize>, char)| unit.1 == ' ';
-    if code
-        && units.len() >= 2
-        && space(&units[0])
-        && space(&units[units.len() - 1])
-        && !units.iter().all(space)
-    {
-        units = &units[1..units.len() - 1];
+    let mut start = source.start;
+    if code && slice.starts_with(' ') && slice.ends_with(' ') && !slice.bytes().all(|b| b == b' ') {
+        slice = &slice[1..slice.len() - 1];
+        start += 1;
     }
-    let mut runs: Vec<Run> = Vec::new();
-    let mut next = 0;
+    if slice == rendered {
+        return Runs::one(rendered.len(), start..start + slice.len(), true);
+    }
+
+    let mut runs = Runs::one(0, start..start, true);
     for (at, c) in rendered.char_indices() {
-        let end = at + c.len_utf8();
-        let Some((range, char)) = units.get(next) else {
-            return whole();
-        };
-        if *char == c {
-            match runs.last_mut() {
-                Some(run) if run.rendered.end == at && run.source.end == range.start => {
-                    run.rendered.end = end;
-                    run.source.end = range.end;
-                }
-                _ => runs.push(Run {
-                    rendered: at..end,
-                    source: range.clone(),
+        if !slice.starts_with(c) {
+            let Some(escaped) = slice.strip_prefix('\\').filter(|rest| rest.starts_with(c)) else {
+                return whole();
+            };
+            slice = escaped;
+            start += 1;
+            if at == 0 {
+                runs.first.source.start = start;
+            } else {
+                runs.rest.push(Run {
+                    rendered: at..at,
+                    source: start..start,
                     exact: true,
-                }),
+                });
             }
-            next += 1;
-        } else if *char == '\\' && units.get(next + 1).is_some_and(|escaped| escaped.1 == c) {
-            runs.push(Run {
-                rendered: at..end,
-                source: units[next + 1].0.clone(),
-                exact: true,
-            });
-            next += 2;
-        } else {
-            return whole();
         }
+        let run = runs.rest.last_mut().unwrap_or(&mut runs.first);
+        start += c.len_utf8();
+        slice = &slice[c.len_utf8()..];
+        run.rendered.end = at + c.len_utf8();
+        run.source.end = start;
     }
-    if next != units.len() {
+    if !slice.is_empty() {
         return whole();
     }
     runs

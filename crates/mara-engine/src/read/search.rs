@@ -228,34 +228,41 @@ pub struct Excerpt {
 pub const EXCERPT_CHARS: usize = 240;
 pub const EXCERPT_LEAD: usize = 60;
 
-/// How one query word matches one node.
-#[derive(Clone, Copy, Debug, Default)]
-struct WordMatch {
+/// How the query words processed so far match one node. Each word counts at most once,
+/// even if several zones or spellings match it.
+#[derive(Clone, Copy, Default)]
+struct Matches {
     exact: bool,
-    /// An exact match in the ID, the title or a heading.
-    exact_high: bool,
-    /// Any match there, typo-tolerant ones included.
-    high: bool,
-    /// Where the node's first exact occurrence of the word starts in the source.
+    /// Words matched in the ID, title or a heading, exactly and with typo tolerance.
+    exact_high: usize,
+    high: usize,
     exact_at: Option<usize>,
-    /// Where its first occurrence of a word within the allowed edits starts.
     near_at: Option<usize>,
 }
 
-/// The earlier of two source offsets.
-fn earlier(a: Option<usize>, b: usize) -> Option<usize> {
-    Some(a.map_or(b, |a| a.min(b)))
+impl Matches {
+    fn include(&mut self, word: Matches) {
+        self.exact &= word.exact;
+        self.exact_high += word.exact_high;
+        self.high += word.high;
+        self.exact_at = earlier(self.exact_at, word.exact_at);
+        self.near_at = earlier(self.near_at, word.near_at);
+    }
+}
+
+fn earlier(a: Option<usize>, b: Option<usize>) -> Option<usize> {
+    a.into_iter().chain(b).min()
 }
 
 /// A query word, normalized, with its characters.
-struct QueryWord {
-    text: String,
+struct QueryWord<'a> {
+    text: &'a str,
     chars: Vec<char>,
     edits: usize,
 }
 
-impl QueryWord {
-    fn new(text: String) -> QueryWord {
+impl<'a> QueryWord<'a> {
+    fn new(text: &'a str) -> Self {
         let chars: Vec<char> = text.chars().collect();
         let edits = edits_allowed(chars.len());
         QueryWord { text, chars, edits }
@@ -264,15 +271,15 @@ impl QueryWord {
     // @mara implements REQ-TYPO-TOLERANT-SEARCH
     /// The nodes whose text holds this word exactly, from the token index, or within its edits,
     /// outside the ID and MID, from the candidates of the vocabulary index.
-    fn nodes(&self, snapshot: &Snapshot) -> HashMap<Node, WordMatch> {
-        let mut nodes: HashMap<Node, WordMatch> = HashMap::new();
-        for posting in snapshot.postings(&self.text) {
+    fn nodes(&self, snapshot: &Snapshot) -> HashMap<Node, Matches> {
+        let mut nodes: HashMap<Node, Matches> = HashMap::new();
+        for posting in snapshot.postings(self.text) {
             let found = nodes.entry(posting.node).or_default();
             found.exact = true;
-            found.exact_at = earlier(found.exact_at, posting.at as usize);
+            found.exact_at = earlier(found.exact_at, Some(posting.at as usize));
             if posting.zone.ranks_high() {
-                found.exact_high = true;
-                found.high = true;
+                found.exact_high = 1;
+                found.high = 1;
             }
         }
         if self.edits > 0 {
@@ -286,8 +293,8 @@ impl QueryWord {
                         continue;
                     }
                     let found = nodes.entry(posting.node).or_default();
-                    found.high |= posting.zone.ranks_high();
-                    found.near_at = earlier(found.near_at, posting.at as usize);
+                    found.high |= usize::from(posting.zone.ranks_high());
+                    found.near_at = earlier(found.near_at, Some(posting.at as usize));
                 }
             }
         }
@@ -321,58 +328,53 @@ pub fn search(
     let mut texts: Vec<String> = words(query).collect();
     texts.sort_unstable();
     texts.dedup();
-    let query: Vec<QueryWord> = texts.iter().cloned().map(QueryWord::new).collect();
+    // Keep the cursor key in lexical order, but intersect the shortest posting list first.
+    let mut query: Vec<_> = texts.iter().map(|text| QueryWord::new(text)).collect();
+    query.sort_unstable_by_key(|word| snapshot.postings(word.text).len());
     let matcher = Matcher::new(snapshot, filters);
-
-    // Each node with the match of each query word so far.
-    let mut found: HashMap<Node, Vec<WordMatch>> = HashMap::new();
-    match query.split_first() {
-        None => {
-            let items = (0..snapshot.items().len()).map(Node::Item);
-            let units = (0..snapshot.units().len()).map(Node::Unit);
-            let exact = WordMatch {
-                exact: true,
-                ..WordMatch::default()
-            };
-            found.extend(items.chain(units).map(|node| (node, vec![exact])));
-        }
-        Some((first, rest)) => {
-            let nodes = first.nodes(snapshot).into_iter();
-            found.extend(nodes.map(|(node, m)| (node, vec![m])));
-            for word in rest {
-                if found.is_empty() {
-                    break;
-                }
-                let nodes = word.nodes(snapshot);
-                found.retain(|node, matches| match nodes.get(node) {
-                    Some(m) => {
-                        matches.push(*m);
-                        true
-                    }
-                    None => false,
-                });
+    let mut hits: Vec<Hit> = if let Some((first, rest)) = query.split_first() {
+        let mut found = first.nodes(snapshot);
+        for word in rest {
+            if found.is_empty() {
+                break;
             }
+            let nodes = word.nodes(snapshot);
+            found.retain(|node, matches| {
+                let Some(&next) = nodes.get(node) else {
+                    return false;
+                };
+                matches.include(next);
+                true
+            });
         }
-    }
-    let mut hits: Vec<Hit> = found
-        .into_iter()
-        .filter(|(node, _)| matcher.matches(*node))
-        .map(|(node, matches)| {
-            let exact = matches.iter().all(|m| m.exact);
-            let high = matches
-                .iter()
-                .filter(|m| if exact { m.exact_high } else { m.high })
-                .count();
-            let first = |at: fn(&WordMatch) -> Option<usize>| matches.iter().filter_map(at).min();
-            let at = first(|m| m.exact_at).or_else(|| first(|m| m.near_at));
-            Hit {
+        found
+            .into_iter()
+            .filter(|(node, _)| matcher.matches(*node))
+            .map(|(node, matches)| Hit {
                 node,
-                exact,
-                high,
-                at,
-            }
-        })
-        .collect();
+                exact: matches.exact,
+                high: if matches.exact {
+                    matches.exact_high
+                } else {
+                    matches.high
+                },
+                at: matches.exact_at.or(matches.near_at),
+            })
+            .collect()
+    } else {
+        let items = (0..snapshot.items().len()).map(Node::Item);
+        let units = (0..snapshot.units().len()).map(Node::Unit);
+        items
+            .chain(units)
+            .filter(|&node| matcher.matches(node))
+            .map(|node| Hit {
+                node,
+                exact: true,
+                high: 0,
+                at: None,
+            })
+            .collect()
+    };
     hits.sort_unstable_by_key(|hit| (!hit.exact, Reverse(hit.high), snapshot.position(hit.node)));
 
     let mut parts = vec![query.len().to_string()];

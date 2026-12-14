@@ -181,6 +181,11 @@ fn filters_match_exactly() {
     let project = filter_project();
     for (option, value, near, expected) in FILTER_CASES {
         assert_eq!(
+            found(&project, &["", option, value]),
+            *expected,
+            "empty query with {option} {value}"
+        );
+        assert_eq!(
             found(&project, &["common", option, value]),
             *expected,
             "{option} {value}"
@@ -193,6 +198,9 @@ fn filters_match_exactly() {
     }
     // A path filter keeps narrative; a directory names the documents below it.
     let notes = line_of(&project, "docs/a.mara.md", "## Notes");
+    let empty = search(&project, &["", "--path", "docs/a.mara.md"]);
+    assert_eq!(empty["results"][0]["excerpt"]["text"], "### Need one");
+    assert_eq!(empty["results"][2]["excerpt"]["text"], "## Notes");
     assert_eq!(
         found(&project, &["common", "--path", "docs/a.mara.md"]),
         [
@@ -302,6 +310,40 @@ fn exact_matches_first_then_ids_titles_and_headings() {
             "REQ-B-FIVE",
         ]
     );
+}
+
+// @mara verifies REQ-SEARCH-RANKING
+// @mara verifies REQ-TYPO-TOLERANT-SEARCH
+#[test]
+fn each_distinct_word_counts_once_and_excerpts_prefer_the_first_exact_word() {
+    let project = Project::new();
+    let entry = |n, id, title, body| item(&mid(n), "Requirement", id, title, &[], body);
+    project.write(
+        "docs/a.mara.md",
+        &document(&[
+            entry(1, "REQ-BODY", "Falcno", "A falcon.\nA zebra."),
+            entry(2, "REQ-TITLE", "Zebra", "A falcon."),
+            entry(3, "REQ-NEAR", "Falcno", "A zebar."),
+            entry(4, "REQ-MIXED", "Falcno zebar", "A falcon."),
+            entry(5, "REQ-BOTH", "Falcon zebra", "## Falcon"),
+        ]),
+    );
+    let page = search(&project, &["falcon zebra"]);
+    let hits = &page["results"];
+    assert_eq!(
+        names(hits),
+        ["REQ-BOTH", "REQ-TITLE", "REQ-BODY", "REQ-MIXED", "REQ-NEAR"]
+    );
+    assert_eq!(hits[2]["excerpt"]["text"], "A falcon.");
+    assert_eq!(hits[3]["excerpt"]["text"], "A falcon.");
+    assert_eq!(hits[4]["excerpt"]["text"], "### Falcno");
+    assert_eq!(page, search(&project, &["zebra falcon falcon"]));
+    assert_eq!(
+        search(&project, &["falcon zebra", "--limit", "2"]),
+        search(&project, &["zebra falcon falcon", "--limit", "2"])
+    );
+    // No exact posting for the shortest list.
+    assert_eq!(found(&project, &["falcon zebxa"]).len(), 3);
 }
 
 // @mara verifies REQ-TYPO-TOLERANT-SEARCH

@@ -1340,6 +1340,35 @@ fn refuses_a_document_longer_than_its_offsets_can_reach() {
     assert_eq!(MAX_DOCUMENT_BYTES as u64, u64::from(u32::MAX));
 }
 
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+#[test]
+fn lowercase_words_keep_the_first_source_byte_across_markdown_and_case_changes() {
+    let text = item_with(
+        "T",
+        "| Owner | ` a\\|βeta ` |\n",
+        "café CAFÉ ΟΣ ος ǅ İ ` padded ` &#233;lan inter**nation**al.\n",
+    );
+    let document = parse_text(&text);
+    for (word, source) in [
+        ("βeta", "βeta"),
+        ("café", "café"),
+        ("ος", "ΟΣ"),
+        ("ǆ", "ǅ"),
+        ("i\u{307}", "İ"),
+        ("padded", "padded"),
+        ("élan", "&#233;"),
+        ("international", "inter**"),
+    ] {
+        let found = document.words.iter().find(|w| w.text == word).expect(word);
+        assert_eq!(found.postings.len(), 1, "{word}");
+        assert_eq!(
+            found.postings[0].at as usize,
+            text.find(source).unwrap(),
+            "{word}"
+        );
+    }
+}
+
 #[test]
 fn nested_headings_are_headings_and_each_word_keeps_its_source_offset() {
     let text = item_with(

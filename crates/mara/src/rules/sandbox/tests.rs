@@ -27,6 +27,21 @@ const SECRET: &str = "SECRET-MARKER-5d1e";
 /// The ABIs each case runs on: the kernel's, and the first, as on an old kernel.
 const ABIS: [Option<i32>; 2] = [None, Some(1)];
 
+// @mara verifies ADR-SOUFFLE-SANDBOX
+#[test]
+fn rejects_maximal_program_headers_before_reading_the_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("souffle");
+    let mut header = [0u8; 64];
+    header[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    header[0x36..0x38].copy_from_slice(&u16::MAX.to_le_bytes());
+    header[0x38..0x3a].copy_from_slice(&u16::MAX.to_le_bytes());
+    fs::write(&binary, header).unwrap();
+    let error = super::interpreter(&binary).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains("64 KiB"), "{error}");
+}
+
 /// What lies outside the evaluation: a secret, a file that must stay unchanged, and a TCP, a
 /// UDP, a UNIX stream, a UNIX datagram and an abstract UNIX datagram socket that must receive
 /// nothing.
