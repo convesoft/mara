@@ -1,5 +1,17 @@
-Soufflé 2.5 does not build with Emscripten's Clang without this line
-(docs/distribution.mara.md); upstream master no longer has it.
+Soufflé 2.5 needs an explicit atomic load with Emscripten's Clang.
+Enable C++ catches only in the interpreter that calls symbol2numeric.
+Instrumenting the compiler too slows down wide provenance queries.
+
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -192,6 +192,7 @@ if (MSVC)
+   set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/parser/parser.cc PROPERTIES
+              COMPILE_FLAGS "/wd4005 /wd26819")
+ elseif (EMSCRIPTEN)
++  set_source_files_properties(interpreter/Engine.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
+   set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/parser/parser.cc PROPERTIES
+              COMPILE_FLAGS "-Wno-error=unused-but-set-variable")
+ else ()
 
 --- a/src/interpreter/Index.h
 +++ b/src/interpreter/Index.h

@@ -1,7 +1,7 @@
 // Browser evaluation deadlines: at the time limit the workspace's worker
 // terminates Soufflé's worker, which holds nothing of the workspace. The workspace keeps every
-// unexported edit, and the next request works, with a program too; so after a module that aborts,
-// whose worker goes on. The time limit also stops a load of Soufflé's module that does not end,
+// unexported edit, and the next request works. After a conversion fault the same worker runs
+// the corrected input. The time limit also stops a load of Soufflé's module that does not end,
 // and a Soufflé worker that cannot be started is a fault of each run.
 
 import assert from "node:assert/strict";
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { after, before, describe, test } from "node:test";
 
-import { launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
+import { cliStats, launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
 import { PROGRAMS_LINE, admitted, bothSeverities, declare } from "../support/programs.mjs";
 import { Compared } from "../support/workspace.mjs";
 
@@ -93,20 +93,25 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     await workspace.sameFiles();
   });
 
-  test("a module that aborts is a fault; its worker goes on, the edits are kept and the next requests work", async () => {
+  test("a conversion fault keeps edits and the same worker evaluates the corrected field", async () => {
     const workspace = await Compared.create(page, "programs");
     await edit(workspace);
     const program = '.include "mara.dl"\n.decl bad(m: Mid)\nbad(m) :- field(m, "owner", v), to_number(v) > 0.\n';
     await declare(workspace, program, bothSeverities("p.dl", "bad"));
     const before = await workspace.export();
     const workers = page.souffleWorkers().length;
-    const fault = onlyFault(await workspace.browser("project_validate"));
-    assert.deepEqual([fault.path, fault.line], [".mara/config.toml", PROGRAMS_LINE]);
-    assert.match(fault.message, /Aborted/);
+    const validated = await workspace.browser("project_validate", {}, { debugStats: true });
+    const fault = onlyFault(validated);
+    assert.deepEqual([fault.path, fault.line], [".mara/rules/p.dl", 3]);
+    assert.match(fault.message, /to_number\("abc"\)/);
+    assert.deepEqual([validated.stats.program_runs, validated.stats.subprocess_spawns], [1, 0]);
+    const native = cliStats(workspace.root, "project_validate");
+    assert.deepEqual([native.program_runs, native.subprocess_spawns], [1, 1]);
     assert.deepEqual(await workspace.export(), before);
     await workspace.request("item_list");
-    await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
-    await workspace.request("project_validate");
+    await workspace.request("item_update", { item: "REQ-A", field: ["owner=0"] });
+    const corrected = await workspace.request("project_validate");
+    assert.equal(corrected.valid, true, JSON.stringify(corrected));
     const started = page.souffleWorkers().slice(workers);
     assert.deepEqual(
       started.map((state) => state.closed),

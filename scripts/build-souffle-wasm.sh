@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds the pinned Soufflé with Emscripten for the browser workspace, with the one-line patch
+# Builds the pinned Soufflé with Emscripten for the browser workspace, with the patch
 # scripts/souffle-emscripten.patch, as docs/distribution.mara.md (Build Soufflé) specifies. Output:
-# target/souffle-<version>-wasm/ with souffle.js, souffle.wasm and Soufflé's LICENSE. A rerun only
-# checks an existing module with the smoke run of scripts/souffle-wasm-smoke.mjs, which needs only
+# target/souffle-<version>-wasm/ with souffle.js, souffle.wasm and Soufflé's LICENSE. A rerun reuses
+# a module that passes the smoke run of scripts/souffle-wasm-smoke.mjs, which needs only
 # node. A build also needs curl, tar, sha256sum, patch, cmake, flex, bison, and emcc and emcmake of
 # the Emscripten SDK of EMSDK_VERSION on PATH; ninja if present.
 set -euo pipefail
@@ -24,14 +24,15 @@ command -v node >/dev/null || die "missing tool: node"
 # Mara's invocation of the module in a fresh instance on an in-memory
 # filesystem, as the browser workspace's Soufflé worker runs it.
 smoke() {
-    node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$root/scripts/souffle-wasm-smoke.mjs" "$1" </dev/null \
-        || die "smoke run of $1/souffle.js failed"
+    node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$root/scripts/souffle-wasm-smoke.mjs" "$1" </dev/null
 }
 
 if [[ -f $out/souffle.js && -f $out/souffle.wasm ]]; then
-    smoke "$out"
-    echo "$out/souffle.wasm is built and passes the smoke run"
-    exit 0
+    if smoke "$out"; then
+        echo "$out/souffle.wasm is built and passes the smoke run"
+        exit 0
+    fi
+    echo "Rebuilding $out/souffle.wasm after a failed smoke run" >&2
 fi
 
 for tool in curl tar sha256sum patch cmake flex bison; do
@@ -59,8 +60,10 @@ patch -d "$work/souffle-$VERSION" -p1 --quiet <"$patch_file" \
 # instance per call, which runs main on its arguments and reports its exit
 # status (EXIT_RUNTIME); its memory grows up to the memory limit of an
 # evaluation, 1 GiB, past which it aborts with "OOM" (ABORTING_MALLOC), with a
-# stack of 8 MiB, as Linux gives a process.
+# stack of 8 MiB, as Linux gives a process. Link the exception runtime for the interpreter's
+# conversion errors (scripts/souffle-emscripten.patch).
 flags=(
+    -fexceptions
     -sEXPORT_ES6=1
     -sENVIRONMENT=worker,node
     -sEXIT_RUNTIME=1
@@ -89,7 +92,7 @@ emcmake cmake -S "$work/souffle-$VERSION" -B "$work/build" "${generator[@]}" \
 cmake --build "$work/build" --target souffle --parallel "${JOBS:-$(nproc)}"
 
 built="$work/build/src"
-smoke "$built"
+smoke "$built" || die "smoke run of $built/souffle.js failed"
 cp "$work/souffle-$VERSION/LICENSE" "$out/LICENSE"
 cp "$built/souffle.wasm" "$out/souffle.wasm.tmp"
 cp "$built/souffle.js" "$out/souffle.js.tmp"

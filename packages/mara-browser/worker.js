@@ -13,7 +13,7 @@
 // the workspace: at a run's time limit this worker terminates it and starts another for the next
 // run.
 
-import { checkMaps, stringify } from "./errors.js";
+import { checkArgs, stringify } from "./errors.js";
 
 const moduleUrl = new URL("./mara.wasm", import.meta.url);
 const encoder = new TextEncoder();
@@ -253,7 +253,7 @@ self.onmessage = ({ data }) => {
       // module, which goes on.
       let text;
       try {
-        checkMaps(header.arguments);
+        checkArgs(header.arguments);
         text = stringify(header);
       } catch (error) {
         self.postMessage({ id, answer: { failed: true, status: 2, reply: error.reply } });
