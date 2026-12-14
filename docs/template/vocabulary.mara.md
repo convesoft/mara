@@ -1,5 +1,7 @@
 # Engineering vocabulary
 
+Choose the type that describes your statement, then run `mara schema get <type>` for its fields. Before adding a relation, use `mara schema get <relation>` to check its direction and allowed targets. Check the [acceptance rules](index.mara.md#acceptance-rules) before changing the status.
+
 ## Types and relations
 
 Every type has `Status`: `Draft`, `Accepted` or `Retired`.

@@ -2,21 +2,26 @@
 
 ## Steps
 
-Run these at the root of a 0.3.0 project, the directory whose `.mara/` holds `project.toml`, with `mara` standing for the prerelease's launcher ([README](../README.md#install-the-prerelease)). Step 1 and step 7 each end in a commit, and step 8 is a commit of its own, so every state can be restored from Git.
+Start in the directory that holds `.mara/project.toml`. Conversion rewrites documents in place. Stop 0.3.0 clients and keep them disconnected until you finish or roll back.
 
-1. Commit the 0.3.0 state. `git status --ignored .mara` lists the files under `.mara/` that Git does not hold: commit them (`git add -f` for ignored ones) or copy them out of the repository.
-2. `mara project convert`. If it refuses with `invalid-argument` for items without a status or a schema without status values, rerun it as `mara project convert --status <status>` with the status those items get.
-3. Review `git diff`, open the new `.mara/config.toml` and `.mara/schema.toml`, and read the entries of `.mara/conversion-report.json`: each names a 0.3.0 file and line and what was left out or changed there. [Conversion mapping](#conversion-mapping) lists every case.
-4. Carry over by hand what the report names and no tool converts:
-   - Code links, such as `[[implemented_by:code:<path>]]`, stay as text. Declare each code language under `[code]` in `.mara/config.toml` and add a marker in the code ([Index code comments](code.mara.md#index-code-comments)); a marker in an undeclared language links nothing. Delete the old text only once `mara relation list <ID>` shows the link.
-   - YAML rules become Soufflé programs that you write over the fact bridge ([Fact bridge](rules/index.mara.md#fact-bridge)) and register, with a consumer entry each, in `.mara/config.toml` ([Programs and their consumers](rules/index.mara.md#programs-and-their-consumers)); the conversion configures none. `mara query list` shows the entries; `mara project validate` runs the invariants, and `mara query execute`, `view` and `gate` the others.
-   - Items reported with an empty body need their text.
-5. `mara project validate` must report 0 errors.
-6. Move the project's agent setup to the prerelease ([Agent guidance](agents.mara.md#both-versions-on-one-machine)).
-7. Commit steps 2 to 6 together. A rerun of `project convert` now fails with `not-a-legacy-project`.
-8. Delete what the conversion left for 0.3.0, in a commit of its own: `.mara/project.toml`, `.mara/schema.yaml`, the YAML rule files, `.mara/code/` and the files of step 1. No operation of this version reads them, and without `.mara/project.toml` 0.3.0 no longer recognizes this directory as a project root.
+1. Commit the 0.3.0 project. Check `git status --ignored --untracked-files=all` for documents, configuration, and rules outside Git. Back up those files outside the checkout.
+2. [Install and check Mara 0.4.0](../README.md#install-mara-040). In the commands below, use `./node_modules/.bin/mara` for `mara`. Skip `project init`. Conversion uses your schema.
+3. Run `mara project convert`. If Mara reports a missing status, choose a default and rerun with `mara project convert --status draft` or another [status](#conversion-mapping). If the write stops partway through, keep the report and rerun the same command.
+4. Review `git diff` and the new files under `.mara/`. Check the document patterns in `config.toml`, the types and relations in `schema.toml`, and each entry in `conversion-report.json`. The report points to lines in the original files. Keep it with the conversion.
+5. [Restore omitted checks and links](#restore-omitted-checks-and-links). Complete any empty bodies. Run `mara schema validate` and `mara project validate`. Resolve every error and check a known item's MID and links with `mara get <ID>` and `mara relation list <ID>`.
+6. [Update the agent instructions and MCP configuration](agents.mara.md#set-up-an-agent). Commit the upgrade, converted files, and manual changes together.
+7. In a separate commit, remove `.mara/project.toml` and only the obsolete 0.3.0 schema, YAML rules, and code index files. Run `mara project validate` again. Once `.mara/config.toml` exists, another conversion returns `not-a-legacy-project`.
 
-To go back after step 8, revert the commits of steps 8 and 7, newest first; after step 7 and before step 8, revert only the commit of step 7; before step 7, `git restore` the changed files and delete the untracked new ones. Then put back what step 1 copied out.
+## Restore omitted checks and links
+
+Validation can pass before you restore the checks that conversion left out.
+
+- For code links such as `[[implemented_by:code:<path>]]`, [configure the language and add a marker](code.mara.md#index-code-comments). Remove the old text only after `mara relation list <ID>` shows the code link.
+- Rewrite YAML rules as [Soufflé programs](rules/index.mara.md#fact-bridge). [Register each consumer](rules/index.mara.md#programs-and-their-consumers) in `.mara/config.toml`. Check `mara query list` and run each query, view, or gate with its inputs. Project validation runs the invariants.
+
+## Roll back
+
+Revert the cleanup commit first, then the conversion commit. If you have not committed the conversion, restore only the tracked files it changed and remove only the files it created. Restore your backups and the 0.3.0 dependency and agent configuration before reopening old clients.
 
 ## Conversion mapping
 

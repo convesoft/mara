@@ -2,6 +2,8 @@
 
 ## Packages
 
+[Install the main package](../README.md#install-mara-040) with optional dependencies enabled. If the CLI cannot start, compare your Node version and platform with the table and requirements below. [CLI startup](#cli-startup) lists the errors for missing or mismatched native packages.
+
 The alpha tags through `0.4.0-alpha.5` are Git only. The npm tag `next` selects prereleases. `0.4.0-rc.1` ships the CLI, MCP server, daemon, and rules on Linux. `0.4.0-rc.2` adds Node, the browser, and the installed docs. `latest` stays on 0.3.0 until the stable release.
 
 | Package | Platform | From |

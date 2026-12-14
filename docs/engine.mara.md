@@ -1,5 +1,7 @@
 # Engine
 
+If a file is missing from results, check the [project root and include patterns](project.mara.md#project-configuration) first. Then check [ignored files, symbolic links, and nested projects](#project-inputs). For a browser workspace, check which files you [supplied to the worker](hosts.mara.md#browser-workspace).
+
 ## Host responsibilities
 
 - The engine is a library over file contents, the `mara-engine` crate: no filesystem, processes, threads, clocks or network. It compiles to WASM for `wasm32-unknown-unknown`.

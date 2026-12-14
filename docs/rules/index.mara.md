@@ -1,5 +1,19 @@
 # Rules
 
+Run `mara query list` to find the project's checks and their inputs. In a lean project, try `mara query execute requirement-basis --id REQ-APPROVAL` after [linking a requirement](../authoring/index.mara.md#link-a-requirement-to-a-goal). The row identifies the goal, the relation, and the goal's status.
+
+## Edit Soufflé rules
+
+Editor support for `.dl` files comes from the community. The VS Code extensions can lag behind Soufflé. Run `mara project validate` to check your programs against [Mara's restrictions](#admitted-program-profile).
+
+| Editor | Tool | Last Marketplace update |
+| --- | --- | --- |
+| VS Code | [`W4RH4WK.souffle-syntax`](https://marketplace.visualstudio.com/items?itemName=W4RH4WK.souffle-syntax) for syntax highlighting | 2018 |
+| VS Code | [`i-daridis.souffle-lang-server`](https://marketplace.visualstudio.com/items?itemName=i-daridis.souffle-lang-server) for a language server | 2023 |
+| Editors with Tree-sitter | [`tree-sitter-souffle` grammar](https://github.com/langston-barrett/tree-sitter-souffle) | Not applicable |
+
+## Rule reference
+
 | Page | Holds |
 | --- | --- |
 | [Rule evaluation](evaluation.mara.md) | Running Soufflé, limits, faults, explanations |

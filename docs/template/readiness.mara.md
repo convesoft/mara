@@ -1,5 +1,7 @@
 # Engineering template: readiness
 
+In an [engineering project](index.mara.md), run `mara query gate implementation-ready --id <ID>` with a requirement ID. A draft requirement fails with `not_accepted`. Use [`query report`](../rules/evaluation.mara.md) to trace a condition. For `verified` and `release-ready`, [supply results](#results-a-request-supplies) for the candidate you want to check.
+
 ## Queries
 
 | Query | Rows, for the item in the first column |

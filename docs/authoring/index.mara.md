@@ -1,5 +1,20 @@
 # Authoring
 
+## Link a requirement to a goal
+
+After the [first steps](../../README.md#first-steps), add a draft requirement to the same file. In these examples, `mara` means the project executable.
+
+```sh
+mara item create requirement docs/reviews.mara.md --id REQ-APPROVAL \
+	--title 'Require approval' --field status=draft \
+	--body 'Block a merge until another person approves the change.'
+mara relation add REQ-APPROVAL contributes_to GOAL-REVIEW-EVERY-CHANGE
+mara relation list REQ-APPROVAL
+mara project validate
+```
+
+Look for `Contributes to` in the requirement's table. Before accepting the requirement, [link its basis and automated check](../project.mara.md#ground-a-change-in-a-lean-project).
+
 | Page | Holds |
 | --- | --- |
 | [Write safety](writes.mara.md) | What a write preserves, write order |

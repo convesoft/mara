@@ -1,5 +1,7 @@
 # Product
 
+Use [ordinary Markdown](format.mara.md) for a project's explanations and examples. Give a statement its own item when you need to [link to it](identity.mara.md#relations-and-mentions) or [check it against code](project.mara.md#ground-a-change-in-a-lean-project).
+
 ## Goals
 
 ---

@@ -1,5 +1,14 @@
 # Retrieval
 
+| What you know | What to run |
+| --- | --- |
+| A word in the title or text | `mara search approval` |
+| The type and status | `mara item list --type requirement --field status=draft` |
+| An ID or a search result's location | `mara get REQ-APPROVAL` or `mara get docs/reviews.mara.md:14` |
+| An item whose links you want to follow | `mara relation list REQ-APPROVAL` |
+
+These examples use the [review requirement](authoring/index.mara.md#link-a-requirement-to-a-goal). If a result has a cursor, repeat the command with `--cursor <cursor>` for the next page.
+
 ## Narrative units
 
 - A narrative unit is a heading and the blocks up to the next heading in the same region. Blocks before a region's first heading form one unit.
