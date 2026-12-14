@@ -18,9 +18,13 @@ On 2b45f75, ordinary CLI and Chromium Workspace queries agreed at 400 hops. At 8
 
 With a fresh module, browser_limits compares the CLI and Chromium rows at 400 and 800 hops, including both outcomes at 800. Each request runs the program once, with one native spawn and zero browser spawns. Exports retain the edits and the same worker answers the next query. A two-tuple scan reaches a bad conversion only if the first tuple misses. After correcting that tuple both hosts stop before the bad conversion and return both rows.
 
-The fast checks passed, including conversion faults, deadlines and work counters. A separate 1,000-hop numeric case still overflows during scan cloning (mara-4znxp1).
+ARM CI job 151782474664 on 244b0248 still reported a stack overflow for the disconnected match. On x86-64 the 800-hop cases passed, but Chromium reported a program fault for the 1,000-hop numeric join in mara-4znxp1. Moving the child operations alone left a recursive walk in duplicate elimination. Soufflé’s pass log stopped after the preceding filter collapse.
+
+With both changes and a clean WebAssembly build, all ten browser_limits cases and pnpm run checks:fast passed on x86-64. The numeric join now returns the same error and warning as the CLI in one program run per request. The edit survives and the next validation agrees with the CLI.
 
 ## Decisions made
 
 - Walk nested filters and tuple references iteratively in the browser build. Preserve condition order and leave memory, output, nesting and time limits unchanged (ADR-SOUFFLE-AS-PROCESS).
 - Dispatch the child of a false Break in the current frame. A true Break still returns to its enclosing scan. Without this change the disconnected 800-hop query still overflowed.
+- Walk operations from the outermost scan inward when indexing scans and removing duplicate conditions. Move the child only when replacing its parent. Copying it at each scan recursively traversed the remaining joins (ADR-SOUFFLE-AS-PROCESS).
+- Use the same iterative walk when converting scans to existence checks. With two accepted items the 1,000-hop disconnected query still failed in IfExistsConversion after indexing and duplicate removal were fixed. After this change the browser matched both CLI rows and the same worker handled the next request.

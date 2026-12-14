@@ -100,7 +100,11 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
       const workers = page.souffleWorkers().length;
       const args = { name: "as-query" };
       const rule = shape === "connected" ? "bad(x0) :- " : 'bad(m) :- item(m, _, _, "accepted", _, _), ';
-      for (const [count, operator] of [[400, "="], [800, "="], [800, "!="]]) {
+      const cases = [[400, "="], [800, "="], [800, "!="]];
+      if (shape === "disconnected") {
+        cases.push([1000, "="]);
+      }
+      for (const [count, operator] of cases) {
         const hops = Array.from({ length: count }, (_, i) => `hop(x${i}, x${i + 1})`);
         const program =
           '.include "mara.dl"\n.decl hop(a: Mid, b: Mid)\nhop(m, m) :- item(m, _, _, "accepted", _, _).\n' +
@@ -124,6 +128,27 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
       await workspace.sameFiles();
     });
   }
+
+  test("a thousand numeric joins produce both validation diagnostics and keep the edit", async () => {
+    const workspace = await Compared.create(page, "programs");
+    await workspace.request("item_update", { item: "NEED-ONE", field: ["status=draft"] });
+    const hops = Array.from({ length: 1000 }, (_, i) => `hop(x${i}, x${i + 1})`);
+    const program =
+      admitted(`, ${hops.join(", ")}, x0 = 0, x1000 = 0`) + ".decl hop(a: number, b: number)\nhop(0, 0).\n";
+    await declare(workspace, program, bothSeverities("p.dl", "bad"));
+    const before = await workspace.export();
+    const validated = await workspace.browser("project_validate", {}, { debugStats: true });
+    const expected = cli(workspace.root, "project_validate");
+    assert.deepEqual(expected.json.diagnostics.map((d) => d.code).sort(), ["as-error", "as-warning"]);
+    assert.deepEqual(validated.result, expected.json);
+    assert.deepEqual([validated.stats.program_runs, validated.stats.subprocess_spawns], [1, 0]);
+    const native = cliStats(workspace.root, "project_validate");
+    assert.deepEqual([native.program_runs, native.subprocess_spawns], [1, 1]);
+    assert.deepEqual(await workspace.export(), before);
+    await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
+    await workspace.request("project_validate");
+    await workspace.sameFiles();
+  });
 
   test("a successful disconnected join stops its scan before the next conversion", async () => {
     const workspace = await Compared.create(page, "programs");
