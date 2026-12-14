@@ -1,6 +1,6 @@
 ---
 title: Investigate the ARM scaling failure for repeated Status rows
-status: todo
+status: in-progress
 type: bug
 discovered_from: mara-z7f0e4
 created_at: 2026-12-14T14:49:56Z
