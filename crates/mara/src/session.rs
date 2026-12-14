@@ -477,7 +477,7 @@ fn size(outcome: &Outcome) -> Option<usize> {
                 let explanations = (explained.explanations.iter()).map(|explanation| {
                     size_of::<Explanation>()
                         + match explanation {
-                            Ok(node) => node_bytes(node),
+                            Ok(proof) => node_bytes(proof.root()) + proof.json().len(),
                             Err(reason) => reason.len(),
                         }
                 });
@@ -684,9 +684,10 @@ mod tests {
             .push(vec![Value::Symbol("b".to_owned())]);
         let explanations = (targets.iter())
             .map(|text| {
-                Ok(Node::Absent {
+                Node::Absent {
                     atom: format!("r(\"{text}\")"),
-                })
+                }
+                .into_proof()
             })
             .collect();
         Arc::new(Ok(Explained {
