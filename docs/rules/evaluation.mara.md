@@ -1,5 +1,9 @@
 # Rule evaluation
 
+To explain a failed invariant or gate, run `mara query report <name> --id <ID>` with the same [request inputs](index.mara.md#inputs-a-request-supplies). Follow the proof to the source lines or supplied records. An unavailable explanation leaves the outcome unchanged.
+
+If validation reports `program-error`, check the indicated source line. For `program-refused`, check the [admitted program profile](index.mara.md#admitted-program-profile). For `program-fault`, read the diagnostic at the program declaration for the cause.
+
 ## Evaluation limits and errors
 
 - A declared program is a file that a `[rules] programs` pattern matches ([Programs and their consumers](index.mara.md#programs-and-their-consumers)). `project validate` runs each one that an entry names or that no other declared file includes, then, in path order, each that no run so far reads, such as a file of an include cycle; each once, with the snapshot's facts when an invariant uses it, else against empty facts (2–6 ms), which compiles it. So every declared file is read by a run or refused. `item validate` runs only the programs that invariants use, every entry of such a program shaping the run, and reports their faults with the item's diagnostics. There is no compile-only operation.

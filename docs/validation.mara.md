@@ -1,5 +1,9 @@
 # Validation
 
+Run `mara project validate` before committing. For one item, run `mara item validate <ID>`. Use the reported path, line, and diagnostic code to find the problem. After hand edits, review the changes from [`mara project fix`](authoring/index.mara.md#fix-repairs) and validate again.
+
+A path filter narrows the diagnostics you see. An error elsewhere still makes the project invalid.
+
 ## Built-in checks
 
 Implemented in Rust, always on, linear in items plus edges.

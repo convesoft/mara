@@ -1,5 +1,7 @@
 # Decisions
 
+To find the reason for a requirement, run `mara relation list <ID>` and follow `Justified by` to a decision. For example, `mara relation list REQ-AGENT-GUIDE` in this repository leads to the [choice of a built-in guide](#01M7BGRHX3NVNZS0NGQ0BKPSH1).
+
 ---
 
 <a id="01M7BF6GTYJB4MCBXQSHWFXMYZ"></a>

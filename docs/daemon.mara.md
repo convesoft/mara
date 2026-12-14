@@ -1,5 +1,7 @@
 # Daemon
 
+Run `mara daemon status` to see which projects this build has open. For a single check without starting or contacting a daemon, run `mara --no-daemon project validate`. If an edit fails with `daemon-lost`, [inspect the files before retrying](authoring/writes.mara.md#write-procedure).
+
 ## Lifecycle
 
 - Each Mara build has its own lock and socket in the runtime directory (`mara/`, mode 0700, in `XDG_RUNTIME_DIR`, or `/run/user/<uid>` when it is unset, on Linux; in `TMPDIR` on macOS). A build is its version with the path, size and modification time of its executable ([ADR-DAEMON-PER-VERSION](#01M7CMW6Z9MMB1705N02S9CCYG)). The lock ensures one instance per build when several clients start it at once; the socket path, with its terminating NUL, fits `sun_path`: 108 bytes on Linux, 104 on macOS.

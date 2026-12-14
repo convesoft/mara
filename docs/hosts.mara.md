@@ -1,5 +1,12 @@
 # Hosts
 
+Run `mara` for CLI arguments. Use `mara --format json project validate` in a script, [configure MCP](agents.mara.md#set-up-an-agent) for an agent, or import a client from the [npm package](distribution.mara.md#packages).
+
+```js
+import { createClient } from "@convesoft/mara";
+import { createWorkspace } from "@convesoft/mara/browser";
+```
+
 ## Execution modes
 
 | Mode | Host | Input access |
