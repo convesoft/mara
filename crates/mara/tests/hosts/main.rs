@@ -83,6 +83,7 @@ fn browser_corpus_programs() {
 }
 
 // @mara verifies REQ-NODE-LIBRARY
+// @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
 // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
 #[test]
 fn library_parity() {

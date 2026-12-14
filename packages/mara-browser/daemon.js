@@ -4,7 +4,7 @@
 // `mara mcp` checks a tool call, the required ones included; the daemon checks their values, and
 // its refusal of a value is the call's `invalid-argument`.
 
-import { MaraError } from "./errors.js";
+import { MaraError, checkName, failure, invalidArgument, stringify } from "./errors.js";
 
 /** The version of the listener's requests. */
 const PROTOCOL_VERSION = 1;
@@ -56,46 +56,25 @@ const TOOLS = {
   query_report: { arguments: ["name"], options: { ...EVALUATED, id: "string" }, required: ["id"] },
 };
 
-/** The work of a call that ran nothing, as its stats line would hold it. */
-const NO_WORK = {
-  format_version: 1,
-  file_reads: 0,
-  hashes: 0,
-  parses: 0,
-  snapshot_builds: 0,
-  code_scans: 0,
-  subprocess_spawns: 0,
-  check_steps: 0,
-  program_runs: 0,
-};
-
 /** The parameters of each tool, for the test that compares them with `mara mcp`'s tool list. */
 export const tools = TOOLS;
-
-/** A failure with the code `code`, as `--format json` prints one; nothing ran. */
-function failure(code, message) {
-  return new MaraError({ format_version: 1, error: { code, message, diagnostics: [] } });
-}
-
-/** Rejected arguments, in the words of `mara mcp`. */
-const rejected = (message) => failure("invalid-argument", message);
 
 /** The range of a whole number that `mara mcp` takes: a JSON integer that fits 64 bits. */
 const SMALLEST = -(2n ** 63n);
 const LARGEST = 2n ** 64n - 1n;
 
 /** One value of an option of `kind`, as the CLI reads it. */
-function scalar(name, kind, value) {
+function scalar(name, kind, value, stats) {
   if (kind === "integer" || kind === "integers") {
     // As the JSON text that `mara mcp` would read: digits only, within 64 bits.
     const text = typeof value === "number" ? JSON.stringify(value) : "";
     if (!/^-?\d+$/.test(text) || BigInt(text) < SMALLEST || BigInt(text) > LARGEST) {
-      throw rejected(`\`${name}\` is a whole number`);
+      throw invalidArgument(`\`${name}\` is a whole number`, stats);
     }
     return text;
   }
   if (typeof value !== "string") {
-    throw rejected(`\`${name}\` is a string`);
+    throw invalidArgument(`\`${name}\` is a string`, stats);
   }
   return value;
 }
@@ -105,8 +84,10 @@ function scalar(name, kind, value) {
  * positional arguments, options and inputs. Throws the refusal of arguments that `mara mcp` would
  * reject before the operation runs.
  */
-export function request(name, args, project) {
-  const words = name === "search" || name === "get" ? [name] : String(name).split("_");
+export function request(name, args, project, stats) {
+  checkName(name, stats);
+  const rejected = (message) => invalidArgument(message, stats);
+  const words = name === "search" || name === "get" ? [name] : name.split("_");
   const base = { version: PROTOCOL_VERSION, request: "operation", project, words, json: true };
   const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
   if (tool === undefined) {
@@ -144,6 +125,9 @@ export function request(name, args, project) {
         throw refuse();
       }
       for (const [input, given] of Object.entries(value)) {
+        if (given === undefined) {
+          continue;
+        }
         if (typeof given === "string") {
           supplied.push([input, { inline: given }]);
         } else if (Array.isArray(given)) {
@@ -159,10 +143,10 @@ export function request(name, args, project) {
         );
       }
       for (const one of value) {
-        options.push([parameter, scalar(parameter, kind, one)]);
+        options.push([parameter, scalar(parameter, kind, one, stats)]);
       }
     } else if (kind !== undefined) {
-      options.push([parameter, scalar(parameter, kind, value)]);
+      options.push([parameter, scalar(parameter, kind, value, stats)]);
     } else if (parameter === "project") {
       throw rejected(
         "`project` is no parameter of a client, which holds the project it was created with",
@@ -202,19 +186,7 @@ export class DaemonClient {
    */
   async run(name, args = {}, options = {}) {
     const stats = options?.debugStats === true;
-    // A failure that ran nothing has no work, which a call with debug stats reports.
-    const nothing = (error) => {
-      if (stats && error instanceof MaraError) {
-        error.stats = { ...NO_WORK };
-      }
-      return error;
-    };
-    let body;
-    try {
-      body = JSON.stringify(request(name, args, this.#project));
-    } catch (error) {
-      throw nothing(error);
-    }
+    const body = stringify(request(name, args, this.#project, stats), stats);
     const response = await fetch(new URL("/operation", this.#url), {
       method: "POST",
       headers: { Authorization: `Bearer ${this.#token}`, "Content-Type": "application/json" },
@@ -224,7 +196,7 @@ export class DaemonClient {
     });
     const answer = await response.json();
     if (response.status !== 200) {
-      throw nothing(failure(refusalCode(answer), answer.message));
+      throw failure(refusalCode(answer), answer.message, stats);
     }
     const reply = JSON.parse(answer.text);
     const work = { format_version: 1, ...answer.work };

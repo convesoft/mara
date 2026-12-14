@@ -194,6 +194,20 @@ test("the dispatcher holds the Node library, the browser workspace with both mod
   same("browser/worker.js", "packages/mara-browser/worker.js");
   same("browser/operations.d.ts", "packages/mara-npm/lib/operations.d.ts");
   same("lib/index.js", "packages/mara-npm/lib/index.js");
+  const installed = path.join(fixture.directory, "node_modules", "@convesoft", "mara");
+  fs.mkdirSync(installed, { recursive: true });
+  execFileSync("tar", ["-xzf", result.tarball, "--strip-components=1"], { cwd: installed });
+  const script = `
+    import assert from "node:assert/strict";
+    import { MaraError } from "@convesoft/mara";
+    import { MaraError as BrowserError } from "@convesoft/mara/browser";
+    assert.equal(typeof MaraError, "function");
+    assert.equal(MaraError, BrowserError);
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: fixture.directory,
+    env: fixture.env,
+  });
   assert.match(
     extract(result.tarball, "THIRD-PARTY-LICENSES", fixture),
     new RegExp(`^Third-party licences of mara-wasm ${version} for wasm32-unknown-unknown\n`),

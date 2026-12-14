@@ -3,18 +3,11 @@
 // what they and the caller changed; and a client of the daemon's listener (`daemon.js`). Every
 // method is asynchronous and throws nothing: a failure rejects its promise.
 
-import { MaraError } from "./errors.js";
+import { tools } from "./daemon.js";
+import { MaraError, NO_WORK, checkName, invalidArgument } from "./errors.js";
 
 export { MaraError };
 export { DaemonClient, connectDaemon } from "./daemon.js";
-
-/** A refusal of the caller's arguments, as the module refuses them: `invalid-argument`. */
-function invalidArgument(message) {
-  return new MaraError({
-    format_version: 1,
-    error: { code: "invalid-argument", message, diagnostics: [] },
-  });
-}
 
 /**
  * A copy of `contents`, which the caller keeps as it was. A `Uint8Array` or `ArrayBuffer` is
@@ -74,11 +67,11 @@ export class Workspace {
       } catch (error) {
         // An argument that cannot be sent, such as a function.
         this.#pending.delete(id);
-        reject(invalidArgument(`the call cannot be sent: ${error.message}`));
+        reject(invalidArgument(`the call cannot be sent: ${error.message}`, stats));
       }
     });
     if (answer.failed) {
-      throw new MaraError(answer.reply, stats ? answer.stats : undefined);
+      throw new MaraError(answer.reply, stats ? (answer.stats ?? { ...NO_WORK }) : undefined);
     }
     return answer;
   }
@@ -88,7 +81,12 @@ export class Workspace {
    * its result, or with `{ result, stats }` when `options.debugStats` is true.
    */
   async run(name, args = {}, options = {}) {
-    const stats = options.debugStats === true;
+    const stats = options?.debugStats === true;
+    checkName(name, stats);
+    // Let the module report unavailable operations even when their arguments cannot be cloned.
+    if (tools[name]?.inProcess) {
+      args = {};
+    }
     const answer = await this.#call({ call: "run", name, arguments: args }, stats);
     return stats ? { result: answer.reply, stats: answer.stats } : answer.reply;
   }
