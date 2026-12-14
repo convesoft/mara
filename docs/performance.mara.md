@@ -18,6 +18,26 @@ Use the seeded engineering corpus in `crates/mara/tests/performance`. Each clust
 - Check counters in disposable projects. Reset writes to identical inputs for every run. Include cold and warm reads, shared targets, and code scans. Conversion uses a fixed 0.3.0 input.
 - Run `pnpm nx run mara:test:performance --skip-nx-cache` alone for release CPU measurements. Compare adjacent sizes against [REQ-NEAR-LINEAR-SCALING](#01M7BF6H3K1M4HMG6CW2B85VQK). Never use a cached timing.
 
+### Keep a local run on one CPU class
+
+On Linux, cores of different classes can take different amounts of CPU time for the same work. Choose one class before measuring. Report the result even if the check fails ([ADR-SCALING-CPU-TIME](decisions.mara.md#01M7DTPFQMCA1VN75741RKEDR6)).
+
+Check which CPUs your shell can use and which share a capacity.
+
+```sh
+taskset -pc $$
+grep . /sys/devices/system/cpu/cpu[0-9]*/cpu_capacity
+```
+
+Set `cpus` to allowed CPU IDs with the same capacity. If Linux omits capacities, check the core models with `lscpu -e=CPU,MODELNAME`. If you cannot distinguish classes, use the ordinary command above.
+
+```sh
+cpus=4-7  # Example only. Use your own list.
+NX_DAEMON=false NX_USE_LOCAL=true berth --exclusive taskset -c "$cpus" pnpm nx run mara:test:performance --skip-nx-cache
+```
+
+While the tests run, use `pgrep -af '[/]performance-.*growth_per_doubling'` in another terminal. Run `taskset -apc PID` with a test PID from the output. Each thread should list only the CPUs you chose.
+
 ## Profiling
 
 - Profile a release build with line tables: `[profile.profiling]` inheriting `release`, with `debug = "line-tables-only"`.
