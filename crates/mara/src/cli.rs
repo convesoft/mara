@@ -55,7 +55,6 @@ use mara::write::WriteError;
 
 // @mara implements REQ-CLI-MCP-PARITY
 /// Every operation, in the order the usage lists them.
-#[cfg(not(target_arch = "wasm32"))]
 const OPERATIONS: &[Operation] = &[
     validate::PROJECT,
     init::PROJECT,
@@ -81,42 +80,18 @@ const OPERATIONS: &[Operation] = &[
     query::VIEW,
     query::GATE,
     query::REPORT,
+    #[cfg(not(target_arch = "wasm32"))]
     code::ADD,
+    #[cfg(not(target_arch = "wasm32"))]
     daemon::STATUS,
+    #[cfg(not(target_arch = "wasm32"))]
     daemon::START,
+    #[cfg(not(target_arch = "wasm32"))]
     daemon::STOP,
+    #[cfg(not(target_arch = "wasm32"))]
     mcp::MCP,
+    #[cfg(not(target_arch = "wasm32"))]
     guide::PRIME,
-];
-
-/// The operations of a browser workspace: the document operations, of which it refuses `project
-/// init` and `project convert` ([`workspace`]).
-#[cfg(target_arch = "wasm32")]
-const OPERATIONS: &[Operation] = &[
-    validate::PROJECT,
-    init::PROJECT,
-    fix::PROJECT,
-    convert::PROJECT_CONVERT,
-    validate::ITEM,
-    validate::SCHEMA,
-    read::SEARCH,
-    read::GET,
-    read::RELATION_LIST,
-    read::ITEM_LIST,
-    read::SCHEMA_LIST,
-    read::SCHEMA_GET,
-    relink::ITEM_MOVE,
-    relink::ITEM_RENAME,
-    author::ITEM_CREATE,
-    author::ITEM_UPDATE,
-    author::ITEM_DELETE,
-    author::RELATION_ADD,
-    author::RELATION_REMOVE,
-    query::LIST,
-    query::EXECUTE,
-    query::VIEW,
-    query::GATE,
-    query::REPORT,
 ];
 
 /// The exit status of a valid result, or of a successful operation.
@@ -141,11 +116,28 @@ pub struct Operation {
     pub run: Run,
 }
 
+impl Operation {
+    // @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
+    /// Only document operations on an existing project run in the daemon or a browser.
+    pub fn served(&self) -> bool {
+        matches!(self.run, Run::Document(_))
+    }
+
+    fn document(&self) -> Option<tool::Document> {
+        match self.run {
+            Run::Document(run) | Run::InProcess(run) => Some(run),
+            Run::Command(_) | Run::Serve(_) => None,
+        }
+    }
+}
+
 /// What an operation runs.
 pub enum Run {
     /// Answers one request with a result or a failure: a document operation, which `mara mcp`
     /// also serves as a tool.
-    Document(fn(&mut Context, &Args) -> Result<Response, Failure>),
+    Document(tool::Document),
+    /// A document operation that creates or converts the project in the native client.
+    InProcess(tool::Document),
     /// Answers one request as a document operation does, but is no MCP tool: `prime`.
     Command(fn(&mut Context, &Args) -> Result<Response, Failure>),
     /// Serves requests until its input ends, and returns the exit status.
@@ -599,7 +591,9 @@ pub fn run(arguments: &[OsString], work: &mut WorkCounts) -> u8 {
                 session: None,
             };
             match operation.run {
-                Run::Document(run) => client::request(operation, run, &mut context, &args, json),
+                Run::Document(run) | Run::InProcess(run) => {
+                    client::request(operation, run, &mut context, &args, json)
+                }
                 Run::Command(run) => Reply::new(run(&mut context, &args), json),
                 Run::Serve(serve) => return serve(&mut context),
             }

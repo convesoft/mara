@@ -26,7 +26,7 @@ use mara_engine::work::WorkCounts;
 use serde_json::{Map, Value, json};
 
 use super::Daemon;
-use crate::cli::{Failure, Reply, client};
+use crate::cli::{Failure, OPERATIONS, Reply, client};
 
 /// Version of the requests and answers that browsers exchange with the listener.
 pub const HTTP_VERSION: u64 = 1;
@@ -414,6 +414,7 @@ fn parse(body: &[u8]) -> Result<Map<String, Value>, String> {
     Ok(body)
 }
 
+// @mara implements REQ-BROWSER-ACCESS-AUTHORIZED
 /// The native operation request that runs the browser's request in `root`, or the answer of an
 /// operation that a browser cannot run, or why the request is malformed.
 fn operation(
@@ -431,10 +432,12 @@ fn operation(
         None => true,
         Some(json) => json.as_bool().ok_or("`json` is no boolean")?,
     };
-    match client::served_to_browsers(&words) {
-        None => return Err(format!("Mara has no operation `{}`", words.join(" "))),
-        Some(false) => return Ok(Err(unavailable(daemon, &words, json))),
-        Some(true) => {}
+    let operation = OPERATIONS
+        .iter()
+        .find(|operation| operation.words == words)
+        .ok_or_else(|| format!("Mara has no operation `{}`", words.join(" ")))?;
+    if !operation.served() {
+        return Ok(Err(unavailable(daemon, &words, json)));
     }
     let list = |name: &str| -> Result<Value, String> {
         match body.get(name) {

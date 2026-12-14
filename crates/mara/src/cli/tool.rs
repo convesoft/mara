@@ -8,7 +8,7 @@ use mara_engine::facts::Supplied;
 use serde_json::{Map, Value};
 
 use super::{
-    Args, Context, Failure, Kind, OPERATIONS, Operation, Opt, PROJECT, REJECTED, Response, Run,
+    Args, Context, Failure, Kind, OPERATIONS, Operation, Opt, PROJECT, REJECTED, Response,
 };
 
 /// A document operation's function.
@@ -21,10 +21,49 @@ pub fn name(operation: &Operation) -> String {
 
 /// The document operation whose tool is named `name`.
 pub fn find(name: &str) -> Option<(&'static Operation, Document)> {
-    OPERATIONS.iter().find_map(|operation| match operation.run {
-        Run::Document(run) if self::name(operation) == name => Some((operation, run)),
-        _ => None,
-    })
+    let operation = OPERATIONS
+        .iter()
+        .find(|operation| self::name(operation) == name)?;
+    Some((operation, operation.document()?))
+}
+
+/// Node and browser clients hold one project. Check availability before reading arguments.
+pub(super) fn bound(
+    name: &str,
+    given: &Value,
+) -> Result<(&'static Operation, Document, Args), Failure> {
+    let (operation, run) =
+        find(name).ok_or_else(|| rejected(format!("unknown operation `{name}`")))?;
+    #[cfg(target_arch = "wasm32")]
+    if !operation.served() {
+        let words = operation.words.join(" ");
+        return Err(Failure::new(
+            "unavailable-operation",
+            format!(
+                "`{words}` cannot run in a browser workspace, which works on the files of an \
+                 existing project: run it with the `mara` command line"
+            ),
+        ));
+    }
+    let none = Map::new();
+    let given = match given {
+        Value::Null => &none,
+        Value::Object(given) => given,
+        _ => return Err(rejected("the arguments are no object".to_owned())),
+    };
+    if given
+        .get(PROJECT.name)
+        .is_some_and(|value| !value.is_null())
+    {
+        let host = if cfg!(target_arch = "wasm32") {
+            "a browser workspace, which holds one project"
+        } else {
+            "a client, which holds the project it was created with"
+        };
+        return Err(rejected(format!("`project` is no parameter of {host}")));
+    }
+    let (args, _) = args(operation, given, None)?;
+    Ok((operation, run, args))
 }
 
 // @mara implements REQ-CLI-MCP-PARITY
@@ -115,31 +154,8 @@ pub fn call(
     direct: bool,
     work: &mut mara_engine::work::WorkCounts,
 ) -> super::Reply {
-    let Some((operation, run)) = find(name) else {
-        let failure = rejected(format!("unknown operation `{name}`"));
-        return super::Reply::new(Err(failure), true);
-    };
-    let none = Map::new();
-    let given = match given {
-        Value::Null => &none,
-        Value::Object(given) => given,
-        _ => {
-            let failure = rejected("the arguments are no object".to_owned());
-            return super::Reply::new(Err(failure), true);
-        }
-    };
-    if given
-        .get(PROJECT.name)
-        .is_some_and(|value| !value.is_null())
-    {
-        let failure = rejected(
-            "`project` is no parameter of a client, which holds the project it was created with"
-                .to_owned(),
-        );
-        return super::Reply::new(Err(failure), true);
-    }
-    let args = match args(operation, given, None) {
-        Ok((args, _)) => args,
+    let (operation, run, args) = match bound(name, given) {
+        Ok(call) => call,
         Err(failure) => return super::Reply::new(Err(failure), true),
     };
     let caller = match super::client::direct_mode(direct) {

@@ -22,7 +22,7 @@ pub const PROJECT: Operation = Operation {
               the programs of a template, and overwrites no file.",
     arguments: &[],
     options: &[TEMPLATE],
-    run: Run::Document(project_init),
+    run: Run::InProcess(project_init),
 };
 
 const TEMPLATE: Opt = Opt {

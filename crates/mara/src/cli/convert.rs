@@ -17,7 +17,7 @@ pub const PROJECT_CONVERT: Operation = Operation {
               reports what it leaves out.",
     arguments: &[],
     options: &[STATUS],
-    run: Run::Document(project_convert),
+    run: Run::InProcess(project_convert),
 };
 
 /// `--status <status>`: the status of each item that has none.

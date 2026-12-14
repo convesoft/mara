@@ -15,10 +15,6 @@ use requests::{Files, Usage, files, mcp_request, pair_mids, usage};
 use crate::mcp::Server;
 use crate::{Run, Test, settle};
 
-/// The document operations that run in the client's process, never in the daemon, so the daemon
-/// case leaves them out.
-const IN_PROCESS: &[&str] = &["project_init", "project_convert"];
-
 /// A project, a daemon of the test that holds its session, and a `mara mcp` that sends its
 /// calls to that daemon.
 struct Comparison<'a> {
@@ -184,14 +180,13 @@ impl<'a> Comparison<'a> {
         fs::write(path, contents).unwrap();
     }
 
-    /// Requires that every document operation of the tool list but those of [`IN_PROCESS`] was
-    /// sent, so that an operation added later is not left out, and that the daemon which opened
+    /// Checks that every tool the daemon serves was sent and that the daemon which opened
     /// the session is still the only daemon of the test.
     fn finish(self) {
         self.direct_server.finish();
         let operations: BTreeSet<String> = (self.tools.iter())
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
-            .filter(|name| !IN_PROCESS.contains(&name.as_str()))
+            .filter(|name| mara::cli::tool::find(name).unwrap().0.served())
             .collect();
         assert_eq!(self.sent, operations, "the operations sent");
         assert_eq!(
