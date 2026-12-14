@@ -1,6 +1,6 @@
 ---
 title: souffle-worker.js leaves WebAssembly.instantiate rejections unhandled, hanging until timeout
-status: todo
+status: in-progress
 type: bug
 tags:
   - audit
