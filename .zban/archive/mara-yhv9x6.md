@@ -22,7 +22,7 @@ ARM CI job 151782474664 on 244b0248 still reported a stack overflow for the disc
 
 With both changes and a clean WebAssembly build, all ten browser_limits cases and pnpm run checks:fast passed on x86-64. The numeric join now returns the same error and warning as the CLI in one program run per request. The edit survives and the next validation agrees with the CLI.
 
-After a fresh `pnpm nx run mara-browser:build --skip-nx-cache`, all ten cases passed in three consecutive runs of `cargo test --locked -p mara --test hosts browser_limits -- --nocapture` in Chromium on x86-64. The CLI and browser agreed on connected and disconnected joins at 400 and 800 hops. At 1,000 hops the disconnected query returned both rows and numeric validation reported both diagnostics. Each host ran the program once, with one native spawn and no browser spawns. The edits survived, the worker answered the next query, and a successful lookup stopped before the bad conversion.
+After a fresh `pnpm nx run mara-browser:build --skip-nx-cache`, all ten cases passed in three consecutive runs of `cargo test --locked -p mara --test hosts browser_limits -- --nocapture` in Chromium on omair (aarch64). The CLI and browser agreed on connected and disconnected joins at 400 and 800 hops. At 1,000 hops the disconnected query returned both rows and numeric validation reported both diagnostics. Each host ran the program once, with one native spawn and no browser spawns. The edits survived, the worker answered the next query, and a successful lookup stopped before the bad conversion.
 
 ## Decisions made
 
