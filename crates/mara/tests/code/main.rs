@@ -393,6 +393,7 @@ struct Daemon {
     /// Kills the daemon when dropped, if `daemon stop` did not end it, before `runtime` goes.
     daemons: daemons::Daemons,
     runtime: TempDir,
+    pid: u64,
     /// The operation requests that the daemon has answered, as `mara daemon status` last
     /// reported them.
     served: u64,
@@ -408,23 +409,27 @@ impl Daemon {
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .tempdir()
             .expect("create a temporary directory");
-        let daemon = Daemon {
-            daemons: daemons::Daemons::new(runtime.path(), None),
-            runtime,
-            served: 0,
-        };
-        let started = daemon.run(root, home, &["--format", "json", "daemon", "start"]);
+        let daemons = daemons::Daemons::new(runtime.path(), None);
+        let args = ["--format", "json", "daemon", "start"];
+        let started = Self::run(runtime.path(), root, home, &args);
         assert!(started.status.success(), "daemon start: {started:?}");
-        daemon
+        let start: Value = serde_json::from_slice(&started.stdout).expect("a JSON start result");
+        Daemon {
+            daemons,
+            runtime,
+            pid: start["pid"].as_u64().expect("a daemon process ID"),
+            served: 0,
+        }
     }
 
     /// Runs `mara <args>` in `root` as a client of the daemon.
-    fn run(&self, root: &Path, home: &Path, args: &[&str]) -> Output {
+    fn run(runtime: &Path, root: &Path, home: &Path, args: &[&str]) -> Output {
         let mut command = client(root, home, args);
-        command.env("XDG_RUNTIME_DIR", self.runtime.path());
+        command.env("XDG_RUNTIME_DIR", runtime);
         command.stdin(Stdio::null()).output().expect("run mara")
     }
 
+    // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
     /// Runs `all` through the daemon on the files `before`, as `project` held them before
     /// direct mode answered `direct`, then leaves the files as direct mode left them. The daemon
     /// must leave the names, bytes and modes that direct mode left, and every file that direct
@@ -435,9 +440,12 @@ impl Daemon {
         let expected = project.files();
         restore(&root, &expected, before);
         let start = project.tree();
-        let daemon = self.run(&root, home, all);
-        let status = self.run(&root, home, &["--format", "json", "daemon", "status"]);
+        let runtime = self.runtime.path();
+        let daemon = Self::run(runtime, &root, home, all);
+        let args = ["--format", "json", "daemon", "status"];
+        let status = Self::run(runtime, &root, home, &args);
         let status: Value = serde_json::from_slice(&status.stdout).expect("a JSON status");
+        assert_eq!(status["pid"], self.pid, "{all:?}: daemon changed: {status}");
         let served = status["served"].as_u64();
         let served = served.unwrap_or_else(|| panic!("{all:?}: no daemon runs: {status}"));
         assert_eq!(
@@ -482,7 +490,7 @@ impl Daemon {
 
     /// Stops the daemon, which then removes its socket, and waits once until none runs.
     fn stop(self, root: &Path, home: &Path) {
-        let _ = self.run(root, home, &["daemon", "stop"]);
+        let _ = Self::run(self.runtime.path(), root, home, &["daemon", "stop"]);
         self.daemons.kill_once();
     }
 }

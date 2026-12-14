@@ -62,8 +62,10 @@ export function stringify(value, stats) {
       if (typeof member === "number" && !Number.isFinite(member)) {
         throw new TypeError(`\`${key}\` must be a finite number`);
       }
-      const string = typeof member === "string" || member instanceof String;
-      if (!key.isWellFormed() || (string && !member.isWellFormed())) {
+      if (member instanceof String) {
+        throw new TypeError(`\`${key}\` must be a primitive string`);
+      }
+      if (!key.isWellFormed() || (typeof member === "string" && !member.isWellFormed())) {
         throw new TypeError("an argument contains an unpaired UTF-16 surrogate");
       }
       return member;

@@ -102,7 +102,7 @@ dependsOn = [
 # The dependencies' outputs, the `mara` executable and the Soufflé folder, are in the key, and
 # Nx hashes it after they have run.
 [package.metadata.nx.targets.validate]
-command = "cargo run --package mara --locked --quiet -- --no-daemon project validate"
+command = "cargo run --locked --quiet --bin mara -- --no-daemon project validate"
 cache = true
 dependsOn = ["build", { projects = ["cargo-workspace"], target = "souffle" }]
 inputs = [
