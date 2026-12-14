@@ -1,5 +1,7 @@
 # Identity and links
 
+For a typed link, [add a relation](authoring/index.mara.md#link-a-requirement-to-a-goal). For a mention in prose, run `mara get <ID>` and use the MID it prints as the link fragment. Run `mara project fix` to fill in the path. To change the ID, use `mara item rename <old-ID> <new-ID>` and leave the anchor intact.
+
 ## MID anchors
 
 - A MID is a canonical uppercase 26-character ULID, unique in the project and stored only in an HTML anchor: `<a id="<MID>"></a>`.

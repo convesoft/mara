@@ -1,5 +1,7 @@
 # Mara documentation
 
+Start with the [first workflow](../README.md#first-steps) or [convert a 0.3.0 project](migration.mara.md#steps). In these pages, `mara` means the [project executable](../README.md#install-mara-040). Run commands from the project root.
+
 | Page | Holds |
 | --- | --- |
 | [Product](product.mara.md) | Product goals |

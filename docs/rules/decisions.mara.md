@@ -1,5 +1,7 @@
 # Rules decisions
 
+If Mara refuses a program that runs in Soufflé, check the [allowed constructs](index.mara.md#admitted-program-profile) and [why Mara restricts them](#01M7CMW6ZGC0PY8DVYNQDSBPRH). For a gate, [let Mara compute the outcome](#01M7CT60PP6JY095YYYJMT9TVV) from the rows your program returns.
+
 ---
 
 <a id="01M7BF6GSZ16MZQAGBY5M9TDKZ"></a>

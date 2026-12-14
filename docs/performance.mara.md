@@ -2,7 +2,7 @@
 
 ## Measure work and scaling
 
-Run the operation with `--debug-stats` to inspect its work.
+Run `mara --debug-stats project validate` to see the work behind validation. Compare `file_reads`, `parses`, and `program_runs` on a first run and a repeat in the same [daemon session](daemon.mara.md#sessions-watching-and-concurrency).
 
 - A file read is one read of a file's contents by the host. A stat or a failed read is none, and a browser workspace reads no files: the contents that the caller supplies or writes are hashed by the engine and are no file reads.
 - `hashes` counts file contents hashed during input checks. Each declared program file counts once on a cold request, zero on a settled warm request, and once per [required reread](engine.mara.md#project-inputs) after an edit.

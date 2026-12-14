@@ -1,45 +1,49 @@
 # Mara
 
-Mara keeps project knowledge (goals, requirements, risks, decisions and the links between them) as typed, validated items inside ordinary Markdown. One file is both the editable source and the documentation GitHub renders. A CLI, an MCP server, a Node library and a browser build read, edit, validate and query it.
+Keep goals, requirements, decisions, and risks in Markdown. Mara checks their links to each other, to code, and to tests. GitHub renders the same files you edit.
 
-## Install the prerelease
+## Install Mara 0.4.0
 
-The npm dist-tag `next` installs the 0.4.0 prerelease for Linux x64 and arm64 with glibc 2.35 or later. Rule evaluation requires Landlock. Releases after `0.4.0-rc.2` require Node 26.1.0 or later for the CLI and Node library. See [Packages and platforms](docs/distribution.mara.md#packages).
-
-`latest` is still 0.3.0 (source at tag `v0.3.0`), which reads the `:::mara` format that v0.4.0 replaces and converts ([migration](docs/migration.mara.md)). For one-off runs, name the version or tag:
+Check the [platform requirements](docs/distribution.mara.md#packages) and the npm tags before installing. If you have a 0.3.0 project, [back it up before upgrading](docs/migration.mara.md#steps).
 
 ```sh
-npx -y @convesoft/mara@next --version
-npm install --save-dev --save-exact @convesoft/mara@next    # in a project; then npx mara …
+npm view @convesoft/mara dist-tags
 ```
 
-From `0.4.0-rc.2`, the package carries the documentation of its own version: `node_modules/@convesoft/mara/docs/`, starting at `docs/index.mara.md`. It is also the [Node library](docs/hosts.mara.md#node-library-and-typed-clients), `import { createClient } from "@convesoft/mara"`, and the [browser workspace](docs/hosts.mara.md#browser-workspace), `import { createWorkspace } from "@convesoft/mara/browser"`.
+Once `latest` shows `0.4.0`, run these commands in your npm project.
+
+```sh
+npm install --save-dev --save-exact @convesoft/mara@latest
+./node_modules/.bin/mara --version
+```
+
+Expect `mara 0.4.0`. While `latest` still shows `0.3.0`, use `@convesoft/mara@next` in the install command only if you want the prerelease. Check that the printed version matches the release candidate under `next` before continuing.
+
+Read the installed version's guide in `node_modules/@convesoft/mara/docs/index.mara.md`.
 
 ## First steps
 
-`mara` below is either launcher above; a `mara` on `PATH` may still be 0.3.0.
+In a project without Mara, create a draft goal with the default [lean template](docs/project.mara.md#initialize-a-project). Use the project executable so an older global installation cannot edit your files.
 
-| To                                 | Run or read                                                                                                                                                                                                                                  |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Start a project                    | `mara project init` uses [lean](docs/project.mara.md#initialize-a-project) by default. Choose `--template engineering` for [readiness gates](docs/template/readiness.mara.md) or `--template empty` for a schema without types or relations. |
-| Convert a 0.3.0 project            | [Migration steps](docs/migration.mara.md#steps)                                                                                                                                                                                              |
-| See the types and relations        | `mara schema list`                                                                                                                                                                                                                           |
-| Add an item                        | `mara item create goal docs/first.mara.md --title 'Review example' --body 'Record the review result.' --field status=draft`, or by hand ([item format](docs/format.mara.md))                                                                 |
-| Link implementation and checks     | [Index code files](docs/code.mara.md#index-code-comments) and [mark the implementation and proof](docs/project.mara.md#ground-a-change-in-a-lean-project).                                                                                   |
-| Find the requirements for a change | `mara query view file-grounding --input path=src/` or `mara query view grounding --id REQ-LOGIN` in a lean project                                                                                                                           |
-| Inspect checks and waivers         | `mara query view enforcement-map` in a lean project                                                                                                                                                                                          |
-| Check the project                  | `mara project validate`                                                                                                                                                                                                                      |
-| Find and read items                | `mara search <query>`, `mara get <ID>`                                                                                                                                                                                                       |
-| Give an agent the workflow         | `mara prime`, or the MCP server `mara mcp --project <root>` ([agent guidance](docs/agents.mara.md))                                                                                                                                          |
-| See every operation                | `mara`                                                                                                                                                                                                                                       |
+```sh
+./node_modules/.bin/mara project init
+./node_modules/.bin/mara schema list
+./node_modules/.bin/mara item create goal docs/reviews.mara.md \
+	--title 'Review every change' --field status=draft \
+	--body 'A second person checks each change before merge.'
+./node_modules/.bin/mara get GOAL-REVIEW-EVERY-CHANGE
+./node_modules/.bin/mara project validate
+```
+
+Open `docs/reviews.mara.md`. The table shows the ID and draft status. Validation should print `valid: 0 errors, 0 warnings`.
+
+[Link a requirement to the goal](docs/authoring/index.mara.md#link-a-requirement-to-a-goal), [write items by hand](docs/format.mara.md), or [set up your agent](docs/agents.mara.md).
 
 ## Develop
 
-| To                                  | Go to                                                                               |
-| ----------------------------------- | ----------------------------------------------------------------------------------- |
-| Read the specification              | [docs/index.mara.md](docs/index.mara.md)                                            |
-| Find work                           | `zban list --ready`, or the Markdown issues in `.zban/`: one epic per release slice |
-| Contribute, as a person or an agent | [AGENTS.md](https://github.com/convesoft/mara/blob/main/AGENTS.md)                  |
+See the [documentation index](docs/index.mara.md), [Node library](docs/hosts.mara.md#node-library-and-typed-clients), and [browser workspace](docs/hosts.mara.md#browser-workspace). Contributors can find work with `zban list --ready` and follow [AGENTS.md](https://github.com/convesoft/mara/blob/main/AGENTS.md).
+
+[Report a security vulnerability](https://github.com/convesoft/mara/security/policy).
 
 ## Licence
 

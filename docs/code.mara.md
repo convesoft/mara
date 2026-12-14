@@ -2,6 +2,8 @@
 
 ## Index code comments
 
+For a first link, use basic indexing. Configure the file's language below and add a comment such as `// @mara verifies REQ-APPROVAL` to the test for the [review requirement](authoring/index.mara.md#link-a-requirement-to-a-goal). Run `mara relation list REQ-APPROVAL` and look for the test file and line.
+
 | Level | Needs | Endpoint |
 | --- | --- | --- |
 | Basic, every language | Comment prefixes and include patterns configured per language | File and line |
