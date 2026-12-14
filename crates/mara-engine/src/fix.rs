@@ -12,6 +12,7 @@ use std::ops::Range;
 use crate::document::{Anchorless, Document, Item, ReferenceKind, Row, is_mid, label_name, lines};
 use crate::json::Object;
 use crate::read::DIAGNOSTIC_BYTES;
+use crate::relink::links::{definition_destination, inline_destination};
 use crate::snapshot::{Edge, EdgeSource, Snapshot};
 use crate::validation::{is_id, resolve};
 use crate::write::{Expect, Splice, anchor, heading, line_ending, link, relative, set_value};
@@ -623,84 +624,6 @@ fn merge(contents: &str, mut edits: Vec<Edit>) -> (Vec<Splice>, Vec<Repair>) {
         repairs.extend(edit.repairs);
     }
     (splices, repairs)
-}
-
-/// Where the destination of the inline link `source` is written, when it is written exactly as
-/// `destination`, without escapes or character references, and only one place in `source` can
-/// be it. `None` otherwise.
-pub(crate) fn inline_destination(source: &str, destination: &str) -> Option<Range<usize>> {
-    if !source.ends_with(')') || destination.is_empty() {
-        return None;
-    }
-    let mut found = None;
-    for (at, _) in source.match_indices("](") {
-        let Some((written, end)) = destination_at(source, at + 2, destination) else {
-            continue;
-        };
-        let after = &source[end..];
-        // A title or the closing parenthesis follows the destination.
-        if after == ")" || after.starts_with([' ', '\t', '\n', '\r']) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(written);
-        }
-    }
-    found
-}
-
-/// Where the destination of the link reference definition `source` is written, when it is
-/// written exactly as `destination`. `None` otherwise.
-pub(crate) fn definition_destination(source: &str, destination: &str) -> Option<Range<usize>> {
-    let bytes = source.as_bytes();
-    let mut at = source.find('[')? + 1;
-    // A label holds no unescaped bracket.
-    while at < bytes.len() {
-        match bytes[at] {
-            b'\\' => at += 2,
-            b']' => break,
-            b'[' => return None,
-            _ => at += 1,
-        }
-    }
-    if source.get(at..at + 2) != Some("]:") || destination.is_empty() {
-        return None;
-    }
-    let (written, end) = destination_at(source, at + 2, destination)?;
-    let after = &source[end..];
-    (after.is_empty() || after.starts_with([' ', '\t', '\n', '\r'])).then_some(written)
-}
-
-/// The bytes of `destination` written from `at` after spaces and tabs and at most one line
-/// ending, bare or in angle brackets, and where what follows it starts. `None` when the text
-/// there is not `destination`.
-fn destination_at(source: &str, at: usize, destination: &str) -> Option<(Range<usize>, usize)> {
-    let mut start = at + spaces(&source[at..]);
-    let rest = &source[start..];
-    let ending = match rest {
-        _ if rest.starts_with("\r\n") => 2,
-        _ if rest.starts_with(['\n', '\r']) => 1,
-        _ => 0,
-    };
-    if ending > 0 {
-        start += ending;
-        start += spaces(&source[start..]);
-    }
-    let rest = &source[start..];
-    if let Some(inner) = rest.strip_prefix('<') {
-        let closed = inner
-            .strip_prefix(destination)
-            .is_some_and(|after| after.starts_with('>'));
-        let end = start + 1 + destination.len();
-        return closed.then_some((start + 1..end, end + 1));
-    }
-    rest.starts_with(destination)
-        .then_some((start..start + destination.len(), start + destination.len()))
-}
-
-/// The length of the spaces and tabs that `text` starts with.
-fn spaces(text: &str) -> usize {
-    text.len() - text.trim_start_matches([' ', '\t']).len()
 }
 
 /// Whether `line`, with its line ending, holds only spaces and tabs.

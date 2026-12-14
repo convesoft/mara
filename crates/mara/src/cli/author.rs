@@ -1,19 +1,21 @@
 //! `item create`, `item update`, `item delete`, `relation add` and `relation remove`
 //! (`docs/authoring/index.mara.md`), each put on disk by the write procedure.
 
+pub(super) mod session;
+
 use mara::inputs::{CodeReads, Inputs};
-use mara::write::{self, Basis, FileWrite, WriteLock};
+use mara::write;
 use mara_engine::authoring::{self, Create, EditError, Update, Written};
 use mara_engine::code::{CodeLayer, CodeLinks};
 use mara_engine::document::label_name;
-use mara_engine::snapshot::{ParsedFile, Snapshot};
+use mara_engine::snapshot::Snapshot;
 use mara_engine::work::WorkCounts;
 use mara_engine::write::{cell, heading, label};
 
-use super::read::open;
 use super::{
     Args, Argument, Context, Failure, Kind, Operation, Opt, Response, Run, SUCCESS, project_path,
 };
+use session::{Edit, Session};
 
 pub const ITEM_CREATE: Operation = Operation {
     words: &["item", "create"],
@@ -348,44 +350,27 @@ fn edit(
         &mut WorkCounts,
     ) -> Result<Written, EditError>,
 ) -> Result<Written, Failure> {
-    let root = context.root()?;
-    let lock = WriteLock::take(&root)?;
-    let (mut inputs, _) = open(context)?;
-    let generation = inputs.generation(context.now, context.work, code);
+    let session = Session::open(context, Edit::Single(code))?;
+    let generation = &session.generation;
     let snapshot = &generation.snapshot;
     let links = (generation.code.clone()).map(|layer| CodeLinks::new(snapshot, layer));
     let written =
-        compute(&inputs, snapshot, links.as_ref(), context.work).map_err(|error| Failure {
-            diagnostics: error.diagnostics,
-            ..Failure::new(error.code, error.message)
+        compute(&session.inputs, snapshot, links.as_ref(), context.work).map_err(|error| {
+            Failure {
+                diagnostics: error.diagnostics,
+                ..Failure::new(error.code, error.message)
+            }
         })?;
     // A marker in code that could not be read may name the item.
     if let Some(layer) = &generation.code {
         let name = written.item.id.as_deref().unwrap_or(&written.item.mid);
         incomplete_code(layer, name)?;
     }
-    let files: Vec<FileWrite> = written
-        .files
-        .iter()
-        .map(|file| FileWrite {
-            path: file.path.clone(),
-            basis: match file.created {
-                true => Basis::Absent,
-                false => inputs
-                    .basis(&file.path)
-                    .expect("a document of the snapshot has a basis"),
-            },
-            contents: file.contents.to_vec(),
-        })
-        .collect();
-    if !files.is_empty() {
-        let parsed = written.files.iter().map(|file| {
-            let contents = file.contents.clone();
-            let document = file.document.clone();
-            (file.path.clone(), ParsedFile { contents, document })
-        });
-        inputs.apply(&lock, &files, parsed, context.now, context.work)?;
+    let mut batch = session.batch();
+    for file in &written.files {
+        batch.written(file);
     }
+    batch.apply(context.work)?;
     Ok(written)
 }
 
