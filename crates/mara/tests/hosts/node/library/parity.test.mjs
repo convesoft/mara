@@ -166,6 +166,12 @@ async function clientCalls({ library, project, files, connection }) {
         negative: await run("item_list", { limit: -Infinity }, options),
         boxedNan: await run("item_list", { limit: new Number(NaN) }, options),
         boxedOne: await run("item_list", { limit: new Number(1) }, options),
+        boxedQuery: await run("search", { query: new String("Goal") }, options),
+        boxedFilter: await run("item_list", { type: [new String("Goal")] }, options),
+        boxedInline: await run("query_execute", query(new String("abc")), options),
+        boxedCell: await run("query_execute", query([[new String("abc😀")]]), options),
+        boxedArgs: await run("item_list", new String(""), options),
+        boxedInputs: await run("query_execute", { name: "requirement-basis", input: new String("") }, options),
         loneHigh: await run("query_execute", query([["\ud800"]]), options),
         loneLow: await run("query_execute", query([["\udfff"]]), options),
         boxedText: await run("query_execute", query([[new String("\ud800")]]), options),
@@ -183,8 +189,11 @@ async function clientCalls({ library, project, files, connection }) {
         { name: "requirement-basis", limit: 1, input: { a: undefined } },
         null,
       ),
+      search: await run("search", { query: "Goal", type: ["Goal"], limit: 1 }, null),
+      inline: await run("query_execute", query("abc😀"), null),
       rows: await run("query_execute", query([["abc\ud83d\ude00\\ud800"]]), null),
-      unavailable: files || connection
+      convert: files || connection ? await run("project_convert", { status: new String("Accepted") }) : undefined,
+      init: files || connection
         ? await run("project_init", { template: () => 1, limit: new Number(1), text: "\ud800" })
         : undefined,
     };
@@ -359,16 +368,29 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
           const connection = { url: url(), token: listener.token, project: roots.http };
           calls = await browserPage.page.evaluate(clientCalls, { library, connection });
           const sent = browserPage.requests.slice(start).filter((request) => request === url() + "/operation");
-          assert.equal(sent.length, 4, "only valid calls and project_init reached the listener");
-          assert.equal(status(maraBin).served - before, 3, "only item_list and the two valid queries ran");
+          assert.equal(sent.length, 7, "only valid calls and unavailable operations reached the listener");
+          assert.equal(status(maraBin).served - before, 5, "only valid calls ran");
         }
-        assert.equal(calls.unavailable.code, "unavailable-operation");
-        assert.deepEqual(calls.unavailable.stats, NO_WORK);
+        for (const error of [calls.init, calls.convert]) {
+          assert.equal(error.maraError, true);
+          assert.equal(error.code, "unavailable-operation");
+          assert.deepEqual(error.stats, NO_WORK);
+        }
       }
       assert.deepEqual(calls.nullOptions, cli(roots.http, "item_list", { limit: 1 }).json);
       const withoutInput = cli(roots.http, "query_execute", { name: "requirement-basis", limit: 1 });
       assert.equal(withoutInput.status, 0);
       assert.deepEqual(calls.omitted, withoutInput.json);
+      const search = cli(roots.http, "search", { query: "Goal", type: ["Goal"], limit: 1 });
+      assert.equal(search.status, 0);
+      assert.deepEqual(calls.search, search.json);
+      const inline = cli(roots.http, "query_execute", {
+        name: "verification-status",
+        limit: 1,
+        input: { candidate: "abc😀", verification_result: [] },
+      });
+      assert.equal(inline.status, 0);
+      assert.deepEqual(calls.inline, inline.json);
       const rows = cli(roots.http, "query_execute", {
         name: "verification-status",
         limit: 1,
