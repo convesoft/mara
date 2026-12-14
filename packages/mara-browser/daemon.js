@@ -103,9 +103,6 @@ export function request(name, args, project, stats) {
     throw rejected("the arguments are no object");
   }
   const parameters = cloneArgs(args, stats);
-  if (parameters instanceof String) {
-    throw rejected("the arguments are a boxed string");
-  }
   const positional = Array.from({ length: tool.arguments.length }, () => undefined);
   const options = [];
   const supplied = [];
@@ -125,7 +122,7 @@ export function request(name, args, project, stats) {
         rejected(
           `\`${parameter}\` is an object from each input's name to a string or to a list of rows`,
         );
-      if (typeof value !== "object" || Array.isArray(value) || value instanceof String) {
+      if (typeof value !== "object" || Array.isArray(value)) {
         throw refuse();
       }
       for (const [input, given] of Object.entries(value)) {
