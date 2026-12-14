@@ -254,8 +254,29 @@ fn outcome(run: &Run, exit: Exit, left: &dyn Left) -> Result<Rows, Fault> {
         &left.printed(evaluation::STDOUT),
         &stderr,
         run.limits,
-    )?;
+    )
+    .map_err(|fault| arity_fault(fault, false))?;
     read_rows(left, run)
+}
+
+// @mara implements REQ-PROGRAM-FAULTS-REPORTED
+/// Soufflé 2.5 aborts while creating an index, before it names the relation. In provenance
+/// mode its 22 columns include three for rule metadata or two for a program relation.
+fn arity_fault(mut fault: Fault, provenance: bool) -> Fault {
+    if let Fault::Runtime { message, .. } = &mut fault
+        && message.lines().next() == Some("Requested arity not yet supported. Feel free to add it.")
+    {
+        *message = if provenance {
+            "Soufflé 2.5 exceeded its provenance arity limit. Split wide rules into helper \
+             relations so each translated rule body has at most 19 literals (atoms, negations \
+             and binary constraints). Keep relations to at most 20 columns."
+        } else {
+            "Soufflé 2.5 supports at most 22 columns per relation. Split wide relations \
+             into smaller ones with a shared key."
+        }
+        .to_owned();
+    }
+    fault
 }
 
 /// A fault of the host, from `error` while doing `what`.
