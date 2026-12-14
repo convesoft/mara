@@ -38,12 +38,35 @@ Use glibc 2.35 or later on Linux and Landlock for rule evaluation. Releases afte
 
 Build the pinned Soufflé 2.5 release under UPL-1.0. Use the repository root for both commands.
 
+Both source builds need Flex 2.6.4. If `flex --version` reports another version or Flex is missing, build a private copy with a C compiler, Make and M4. Set `TMPDIR` to a writable directory on disk. The last two commands select and check Flex in the current shell.
+
+```sh
+tools=$(mktemp -d "$TMPDIR/agent.XXXXXXXX")
+(
+	set -e
+	cd "$tools"
+	curl -fsSLO https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz
+	echo 'e87aae032bf07c26f85ac0ed3250998c37621d95f8bd748b31f15b33c45ee995  flex-2.6.4.tar.gz' | sha256sum -c -
+	tar -xzf flex-2.6.4.tar.gz
+	cd flex-2.6.4
+	./configure --prefix="$tools/flex"
+	make
+	make install
+)
+export PATH="$tools/flex/bin:$PATH"
+flex --version
+```
+
 | Command | Output |
 | --- | --- |
 | `pnpm nx run cargo-workspace:souffle` | `target/souffle-2.5/souffle` and its licence |
 | `pnpm nx run cargo-workspace:souffle-wasm` | `target/souffle-2.5-wasm/` with `souffle.js`, `souffle.wasm`, and the licence |
 
-Install the Emscripten SDK pinned in `scripts/build-souffle-wasm.sh` outside the checkout. Put `upstream/emscripten` on `PATH` for the build. The scripts check existing outputs before reuse. Native execution looks for `souffle` beside the executable or addon. The browser package ships the module and loader.
+For a WebAssembly build, install the Emscripten SDK pinned in `scripts/build-souffle-wasm.sh` outside the checkout. Put `upstream/emscripten` on `PATH` for the build.
+
+Both scripts smoke test existing outputs before reuse. The WebAssembly script rebuilds if `souffle-emscripten.patch.sha256` beside the module is missing or differs from the SHA-256 of `scripts/souffle-emscripten.patch`. A cache hit needs only Node and `sha256sum`.
+
+Native execution looks for `souffle` beside the executable or addon. The browser package ships the module and loader. The checksum stays in the build directory.
 
 ## Continuous integration
 

@@ -54,6 +54,8 @@
 - In provenance mode, two extra columns leave 20 for a program relation. Rule metadata takes three columns, leaving 19 for atoms, negations and binary constraints. Counting source literals would miss changes during translation.
 - An abort before the first reply leaves the report unavailable. After Mara reads the rows, an abort leaves the outcome and completed proofs intact. Retrying without provenance would evaluate the program twice.
 - Compile only Soufflé's `interpreter/Engine.cpp` with `-fexceptions` so Soufflé can catch a failed `to_number` conversion and report the active rule. By default the module aborts before it prints the fault. Enabling catches throughout the compiler can push wide provenance queries past the time limit. With `-fwasm-exceptions`, the output limit triggers an abort instead of propagating the worker's `Stopped` exception.
+- Use Flex 2.6.4 for both [source builds](../distribution.mara.md#build-soufflé). Flex 2.7.9 generates a `yy_c_buffer_state*` where Soufflé 2.5 expects `yy_buffer_state*`. Check Flex only when compiling so a working binary or module needs no Flex installation.
+- Record the patch SHA-256 after the WebAssembly module passes its smoke test and both files are in place. An older interpreter can pass the Node smoke test and still fail in Chromium.
 
 ---
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds the pinned Soufflé with Emscripten for the browser workspace, with the patch
 # scripts/souffle-emscripten.patch, as docs/distribution.mara.md (Build Soufflé) specifies. Output:
-# target/souffle-<version>-wasm/ with souffle.js, souffle.wasm and Soufflé's LICENSE. A rerun reuses
-# a module that passes the smoke run of scripts/souffle-wasm-smoke.mjs, which needs only
-# node. A build also needs curl, tar, sha256sum, patch, cmake, flex, bison, and emcc and emcmake of
+# target/souffle-<version>-wasm/ with souffle.js, souffle.wasm and Soufflé's LICENSE. A rerun needs
+# sha256sum to check the patch and node to smoke test the module before reuse.
+# A build also needs curl, tar, patch, cmake, flex, bison, and emcc and emcmake of
 # the Emscripten SDK of EMSDK_VERSION on PATH; ninja if present.
 set -euo pipefail
 
@@ -19,7 +19,12 @@ work="$out/work"
 
 die() { echo "build-souffle-wasm: $*" >&2; exit 1; }
 
-command -v node >/dev/null || die "missing tool: node"
+for tool in node sha256sum; do
+    command -v "$tool" >/dev/null || die "missing tool: $tool"
+done
+patch_sha=$(sha256sum <"$patch_file")
+patch_sha=${patch_sha%% *}
+stamp="$out/souffle-emscripten.patch.sha256"
 
 # Mara's invocation of the module in a fresh instance on an in-memory
 # filesystem, as the browser workspace's Soufflé worker runs it.
@@ -28,16 +33,23 @@ smoke() {
 }
 
 if [[ -f $out/souffle.js && -f $out/souffle.wasm ]]; then
-    if smoke "$out"; then
+    if [[ ! -f $stamp || $(<"$stamp") != "$patch_sha" ]]; then
+        echo "Rebuilding $out/souffle.wasm after a missing or mismatched patch checksum" >&2
+    elif smoke "$out"; then
         echo "$out/souffle.wasm is built and passes the smoke run"
         exit 0
+    else
+        echo "Rebuilding $out/souffle.wasm after a failed smoke run" >&2
     fi
-    echo "Rebuilding $out/souffle.wasm after a failed smoke run" >&2
 fi
 
-for tool in curl tar sha256sum patch cmake flex bison; do
+for tool in curl tar patch cmake bison; do
     command -v "$tool" >/dev/null || die "missing tool: $tool"
 done
+flex_version=$(flex --version 2>/dev/null) || flex_version=unavailable
+[[ $flex_version == "flex 2.6.4" ]] \
+    || die "Soufflé $VERSION needs Flex 2.6.4 (found: $flex_version). Put its bin directory first on PATH. See docs/distribution.mara.md#build-soufflé."
+
 for tool in emcc emcmake; do
     command -v "$tool" >/dev/null || die "missing tool: $tool of the Emscripten SDK $EMSDK_VERSION: \
 install it with emsdk (https://github.com/emscripten-core/emsdk: ./emsdk install $EMSDK_VERSION \
@@ -77,6 +89,7 @@ flags=(
 generator=()
 command -v ninja >/dev/null && generator=(-G Ninja)
 emcmake cmake -S "$work/souffle-$VERSION" -B "$work/build" "${generator[@]}" \
+    -DFLEX_EXECUTABLE="$(command -v flex)" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_EXE_LINKER_FLAGS="${flags[*]}" \
     -DCMAKE_CROSSCOMPILING_EMULATOR="$(command -v node)" \
@@ -96,7 +109,9 @@ smoke "$built" || die "smoke run of $built/souffle.js failed"
 cp "$work/souffle-$VERSION/LICENSE" "$out/LICENSE"
 cp "$built/souffle.wasm" "$out/souffle.wasm.tmp"
 cp "$built/souffle.js" "$out/souffle.js.tmp"
+printf '%s\n' "$patch_sha" >"$stamp.tmp"
 mv "$out/souffle.wasm.tmp" "$out/souffle.wasm"
 mv "$out/souffle.js.tmp" "$out/souffle.js"
+mv "$stamp.tmp" "$stamp"
 rm -rf "$work"
 echo "built $out/souffle.wasm"
