@@ -140,17 +140,44 @@ async function clientCalls({ library, project, files, connection }) {
   };
   const cycle = [];
   cycle.push(cycle);
-  const query = (a) => ({ name: "requirement-basis", limit: 1, input: { a } });
+  const query = (candidate) => ({
+    name: "verification-status",
+    limit: 1,
+    input: { candidate, verification_result: [] },
+  });
   try {
+    const refusals = [];
+    let conversions = 0;
+    const custom = {
+      toJSON() {
+        conversions++;
+        return "abc";
+      },
+    };
+    for (const options of [null, { debugStats: false }, { debugStats: true }]) {
+      const rejected = {
+        nonString: await run(["item_list"], { limit: 1 }, options),
+        nonCloneable: await run("item_list", { limit: () => 1 }, options),
+        symbol: await run("query_execute", query([[Symbol()]]), options),
+        bigInt: await run("query_execute", query([[1n]]), options),
+        cycle: await run("query_execute", query(cycle), options),
+        nan: await run("item_list", { limit: NaN }, options),
+        positive: await run("item_list", { limit: Infinity }, options),
+        negative: await run("item_list", { limit: -Infinity }, options),
+        custom: await run("query_execute", query([[custom]]), options),
+      };
+      refusals.push({ debugStats: options?.debugStats, rejected });
+    }
     return {
-      nullOptions: await run("item_list", { limit: 1 }, null),
-      omitted: await run("query_execute", query(undefined), null),
-      nonString: await run(["item_list"], { limit: 1 }),
-      nonCloneable: await run("item_list", { limit: () => 1 }),
-      symbol: await run("query_execute", query([[Symbol()]])),
-      bigInt: await run("query_execute", query([[1n]])),
-      cycle: await run("query_execute", query(cycle)),
-      plain: await run("query_execute", query([[1n]]), null),
+      refusals,
+      conversions,
+      nullOptions: await run("item_list", { limit: 1, cursor: null }, null),
+      omitted: await run(
+        "query_execute",
+        { name: "requirement-basis", limit: 1, input: { a: undefined } },
+        null,
+      ),
+      rows: await run("query_execute", query([["abc"]]), null),
       unavailable: files || connection ? await run("project_init", { template: () => 1 }) : undefined,
     };
   } finally {
@@ -322,7 +349,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
           const before = status(maraBin).served;
           const connection = { url: url(), token: listener.token, project: roots.http };
           calls = await browserPage.page.evaluate(clientCalls, { library, connection });
-          assert.equal(status(maraBin).served - before, 2, "only item_list and the omitted input ran");
+          assert.equal(status(maraBin).served - before, 3, "only item_list and the two valid queries ran");
         }
         assert.equal(calls.unavailable.code, "unavailable-operation");
         assert.deepEqual(calls.unavailable.stats, NO_WORK);
@@ -331,12 +358,21 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
       const withoutInput = cli(roots.http, "query_execute", { name: "requirement-basis", limit: 1 });
       assert.equal(withoutInput.status, 0);
       assert.deepEqual(calls.omitted, withoutInput.json);
-      for (const key of ["nonString", "nonCloneable", "symbol", "bigInt", "cycle", "plain"]) {
-        const error = calls[key];
-        assert.equal(error.maraError, true, key);
-        assert.equal(error.code, "invalid-argument", key);
-        assert.equal(error.reply.error.code, error.code);
-        assert.deepEqual(error.stats, key === "plain" ? undefined : NO_WORK, key);
+      const rows = cli(roots.http, "query_execute", {
+        name: "verification-status",
+        limit: 1,
+        input: { candidate: [["abc"]], verification_result: [] },
+      });
+      assert.equal(rows.status, 0);
+      assert.deepEqual(calls.rows, rows.json);
+      assert.equal(calls.conversions, 0);
+      for (const { debugStats, rejected } of calls.refusals) {
+        for (const [key, error] of Object.entries(rejected)) {
+          assert.equal(error.maraError, true, key);
+          assert.equal(error.code, "invalid-argument", key);
+          assert.equal(error.reply.error.code, error.code);
+          assert.deepEqual(error.stats, debugStats ? NO_WORK : undefined, key);
+        }
       }
     });
   }

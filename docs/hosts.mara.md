@@ -142,7 +142,9 @@ Every document operation is available from the CLI and from the MCP server with 
 
 A Node application imports Mara as a typed, asynchronous ESM library and runs operations without spawning the CLI, embedded or through the daemon.
 
-In all three [JavaScript clients](#node-library-and-typed-clients), `run` treats `null` options and `undefined` object properties as omitted. It rejects non-string names with `invalid-argument`. For available operations, passing a function or symbol as an argument value or row element causes the same rejection before any work runs. So does a JSON serialization error.
+In all three [JavaScript clients](#node-library-and-typed-clients), `run` treats `null` options and `undefined` object properties as omitted. It rejects non-string names with `invalid-argument`.
+
+For available operations, `run` rejects non-finite numbers, arguments the workspace cannot clone and JSON serialization errors with `invalid-argument` before any work runs. A function or symbol in an argument or query row prevents cloning. This includes an object's own enumerable `toJSON` method, which the clients never call.
 
 ---
 
