@@ -1,6 +1,8 @@
 //! The outcome of a gate for the items a request names.
 
-use crate::config::{Consumer, Entry};
+use std::collections::{HashMap, HashSet};
+
+use crate::config::{Consumer, Entry, Named};
 use crate::facts::Value;
 use crate::snapshot::Snapshot;
 
@@ -74,6 +76,8 @@ pub struct GateOutcome {
     pub items: Vec<ItemOutcome>,
 }
 
+// @mara implements ADR-MARA-COMPUTES-GATE-OUTCOME
+// @mara implements REQ-NEAR-LINEAR-SCALING
 // @mara implements REQ-PROGRAM-FAULTS-REPORTED
 // @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
 /// Judges each of `items` by the rows of the gate `entry`'s relations whose first column is the
@@ -89,63 +93,74 @@ pub fn judge(
     items: &[usize],
     snapshot: &Snapshot,
 ) -> GateOutcome {
-    let judged = items.iter().map(|&item| {
-        let unavailable = ItemOutcome {
+    let mut judged: Vec<_> = items
+        .iter()
+        .map(|&item| ItemOutcome {
             item,
             outcome: Outcome::Unavailable,
             rows: Vec::new(),
-        };
-        let (
-            Some(rows),
-            Consumer::Gate {
-                subjects,
-                conditions,
-                unavailable: missing,
-            },
-        ) = (rows, &entry.consumer)
-        else {
-            return unavailable;
-        };
-        let mid = &snapshot.item(item).mid;
-        let about = |relations: &[crate::config::Named], role: Role| -> Vec<GateRow> {
-            let mut found = Vec::new();
-            for relation in relations {
-                let all = rows
-                    .relations
-                    .get(&relation.name)
-                    .map_or(&[][..], Vec::as_slice);
-                let mut own: Vec<&Vec<Value>> = all
-                    .iter()
-                    .filter(|row| matches!(row.first(), Some(Value::Symbol(first)) if first == mid))
-                    .collect();
-                own.sort_by(|a, b| super::compare_rows(a, b));
-                found.extend(own.into_iter().map(|values| GateRow {
-                    relation: relation.name.clone(),
-                    role,
-                    values: values.clone(),
-                }));
+        })
+        .collect();
+    if let (
+        Some(rows),
+        Consumer::Gate {
+            subjects,
+            conditions,
+            unavailable,
+        },
+    ) = (rows, &entry.consumer)
+    {
+        let mids: HashSet<_> = items
+            .iter()
+            .map(|&item| snapshot.item(item).mid.as_str())
+            .collect();
+        let about = |relations: &[Named]| {
+            let mut found: HashMap<&str, Vec<(usize, &Vec<Value>)>> = HashMap::new();
+            for (index, relation) in relations.iter().enumerate() {
+                let Some(all) = rows.relations.get(&relation.name) else {
+                    continue;
+                };
+                for row in all {
+                    if let Some(Value::Symbol(mid)) = row.first()
+                        && mids.contains(mid.as_str())
+                    {
+                        found.entry(mid).or_default().push((index, row));
+                    }
+                }
+            }
+            for own in found.values_mut() {
+                own.sort_by(|(i, a), (j, b)| i.cmp(j).then_with(|| super::compare_rows(a, b)));
             }
             found
         };
-        let subject = about(subjects, Role::Subject);
-        let condition = about(conditions, Role::Condition);
-        let missing = about(missing, Role::Unavailable);
-        let (outcome, rows) = if subject.is_empty() {
-            (Outcome::NotApplicable, Vec::new())
-        } else if !condition.is_empty() {
-            (Outcome::Failed, condition)
-        } else if !missing.is_empty() {
-            (Outcome::Unavailable, missing)
-        } else {
-            (Outcome::Passed, subject)
-        };
-        ItemOutcome {
-            item,
-            outcome,
-            rows,
+        let subject = about(subjects);
+        let condition = about(conditions);
+        let missing = about(unavailable);
+        for item in &mut judged {
+            let mid = snapshot.item(item.item).mid.as_str();
+            let Some(subject) = subject.get(mid) else {
+                item.outcome = Outcome::NotApplicable;
+                continue;
+            };
+            let (outcome, role, relations, own) = if let Some(rows) = condition.get(mid) {
+                (Outcome::Failed, Role::Condition, conditions, rows)
+            } else if let Some(rows) = missing.get(mid) {
+                (Outcome::Unavailable, Role::Unavailable, unavailable, rows)
+            } else {
+                (Outcome::Passed, Role::Subject, subjects, subject)
+            };
+            item.outcome = outcome;
+            item.rows = own
+                .iter()
+                .map(|&(index, values)| GateRow {
+                    relation: relations[index].name.clone(),
+                    role,
+                    values: values.clone(),
+                })
+                .collect();
         }
-    });
-    let items: Vec<ItemOutcome> = judged.collect();
+    }
+    let items = judged;
     let outcome = if items.iter().all(|item| item.outcome == Outcome::Passed) {
         Outcome::Passed
     } else if items

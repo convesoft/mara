@@ -2,6 +2,8 @@
 //! `query execute` and `query view`, the items a gate judges, and the rows `query report`
 //! explains.
 
+use std::collections::BTreeSet;
+
 use crate::config::{CONFIG_PATH, Consumer, Entry, Rules};
 use crate::diagnostic::Diagnostic;
 use crate::evaluation::explain::Explanation;
@@ -86,17 +88,16 @@ pub struct RowsRequest<'a> {
 
 /// The rows of the entry's relation, or of those whose first column is the MID of an item the
 /// request names, in the order of their values, each with that item.
+// @mara implements REQ-NEAR-LINEAR-SCALING
 pub fn query_rows(
     documents: &Documents<'_>,
     request: &RowsRequest<'_>,
     paging: &Paging<'_>,
 ) -> Result<Page<QueryRow>, ReadError> {
     let snapshot = documents.snapshot;
-    let mut mids: Vec<&str> = (request.items.iter())
+    let mids: BTreeSet<&str> = (request.items.iter())
         .map(|&item| snapshot.item(item).mid.as_str())
         .collect();
-    mids.sort_unstable();
-    mids.dedup();
     fn about(row: &[Value]) -> Option<&str> {
         match row.first() {
             Some(Value::Symbol(mid)) => Some(mid.as_str()),
@@ -104,7 +105,7 @@ pub fn query_rows(
         }
     }
     let mut rows: Vec<&Vec<Value>> = (request.rows.iter())
-        .filter(|row| mids.is_empty() || about(row).is_some_and(|mid| mids.contains(&mid)))
+        .filter(|row| mids.is_empty() || about(row).is_some_and(|mid| mids.contains(mid)))
         .collect();
     rows.sort_by(|a, b| compare_rows(a, b));
     let relation = match &request.entry.consumer {
@@ -350,7 +351,7 @@ pub fn report_page(
             }
             write_row(object.key("values"), &row.values);
             match &row.explanation {
-                Ok(proof) => object.key("proof").push_str(&proof.json()),
+                Ok(proof) => object.key("proof").push_str(proof.json()),
                 Err(reason) => object.string("unexplained", reason),
             }
             object.end();

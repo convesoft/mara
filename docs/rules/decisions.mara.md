@@ -48,6 +48,8 @@
 - **Decision** Soufflé's command-line contract: a bundled child process natively, the Emscripten build in the browser worker.
 - **Rejected** The C++ interface ([`souffle/SouffleInterface.h`](https://souffle-lang.github.io/interface)) and [SWIG](https://souffle-lang.github.io/swig). They run only programs translated with `souffle -g` and compiled; the interpreter's `ProgInterface` leaves `run()` and `loadAll()` empty (`src/interpreter/ProgInterface.h:258`). Every rule change would need a C++ compiler on the user's machine, and none of it works in a browser.
 - **Rejected** In-process evaluation. Even with `SOUFFLE_ALLOW_SIGNALS` (`src/include/souffle/SignalHandler.h:96`), integer division by zero raises SIGFPE, and any C++ exception reaches `SignalHandler::error()`, which calls `exit(1)` (`SignalHandler.h:148–154`). A child process contains both.
+- Track object boundaries across reads so a closing brace inside a proof never triggers another parse of the prefix. Resolve leaves from their rows and index folded text on first use.
+- Keep the proof bytes checked against the size limit with the tree used for human output. Count both against the session budget. Rendering again for the report would repeat the work for every page.
 
 ---
 
@@ -97,6 +99,7 @@
 - **Decision** A gate names subject, condition and unavailable relations, and Mara derives the outcome of each named item.
 - **Rejected** An outcome relation that each program fills. Every program would repeat the precedence of failed over unavailable and the handling of a wrong or empty scope.
 - **Rejected** A separate `required_validation` gate, as in the previous template. A validation is a named item of `release-ready`.
+- Group rows by the requested MIDs once. Keep request order for gate results and sorted, distinct MIDs for query cursors. Scanning every relation for each item makes a gate quadratic.
 
 ---
 

@@ -6,6 +6,7 @@
 //! request is refused before any program runs when it names no entry of its kind, an unknown or
 //! ambiguous item, or inputs that do not fit the entry's.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use mara::inputs::{CodeReads, Generation, Inputs};
@@ -239,9 +240,10 @@ fn prepare(context: &mut Context, args: &Args, kinds: &[EntryKind]) -> Result<Re
     }
     let generation = inputs.generation(context.now, context.work, CodeReads::List);
     let mut items = Vec::new();
+    let mut seen = HashSet::new();
     for reference in args.values(ID.name) {
         let item = resolve_item(&generation.snapshot, reference)?;
-        if !items.contains(&item) {
+        if seen.insert(item) {
             items.push(item);
         }
     }
@@ -544,7 +546,7 @@ fn report(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                 values(&row.values, ", ")
             );
             match &row.explanation {
-                Ok(proof) => proof_lines(out, proof, 1),
+                Ok(proof) => proof_lines(out, proof.root(), 1),
                 Err(reason) => {
                     let _ = writeln!(out, "  cannot explain: {reason}");
                 }
