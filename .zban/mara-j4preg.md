@@ -1,6 +1,6 @@
 ---
 title: Gates, queries and explanations do no quadratic work and serialize a proof once
-status: todo
+status: in-progress
 type: task
 parent: mara-qzp1gd
 created_at: 2026-11-20T20:22:51Z
