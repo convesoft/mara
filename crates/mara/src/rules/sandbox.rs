@@ -268,6 +268,7 @@ fn handled(abi: i32) -> RulesetAttr {
     }
 }
 
+// @mara implements ADR-SOUFFLE-SANDBOX
 /// The ELF interpreter that `binary` names (`PT_INTERP`), the dynamic loader the kernel starts
 /// with it; none for a static binary. Reads 64-bit little-endian ELF, the platforms Mara ships
 /// for.
@@ -300,7 +301,19 @@ fn interpreter(binary: &Path) -> io::Result<Option<PathBuf>> {
     if size < 56 {
         return Err(bad());
     }
-    let mut headers = vec![0u8; size * count];
+    let Some(bytes) = size.checked_mul(count).filter(|&bytes| bytes <= 64 * 1024) else {
+        return Err(refused(
+            "cannot read its ELF headers",
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{} has more than 64 KiB of program headers",
+                    binary.display()
+                ),
+            ),
+        ));
+    };
+    let mut headers = vec![0u8; bytes];
     file.seek(SeekFrom::Start(offset))?;
     file.read_exact(&mut headers).map_err(|_| bad())?;
     let Some(interp) = headers
