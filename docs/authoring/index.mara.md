@@ -220,4 +220,22 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 | Justifies | [REQ-MINIMAL-REWRITE](writes.mara.md#01M7BF6HHH01T5XJNAF7DM433R) |
 
 - Parse the proposed bytes before writing. Reject edits that change the meaning of surrounding Markdown.
+- Use one locked session for authoring and repair. Check every document against the original snapshot before replacing any file. Reuse the engine's checked parse for single-file edits and check code markers during rename planning.
+- Checking each file just before replacing it could leave earlier files changed when a later edit fails to read back.
 - Enumerating special cases for open fences, HTML, and references missed interactions between blocks.
+
+---
+
+<a id="01M9T422663KPJ3DZM8CKXDSNN"></a>
+
+### Locate link paths once for fix and move
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-LINK-DESTINATION-SPELLING |
+| Status | Accepted |
+| Justifies | [REQ-ONE-FIX-OPERATION](#01M7BF6GNPRRHNP2TRX7MKZRRH) |
+| Justifies | [REQ-MOVE-ITEM](#01M7BF6GMB197M9NE49NZN0A29) |
+
+- Share the parser for inline paths and reference definitions. Fix requires a unique literal destination. Move also recognizes backslash escapes of ASCII punctuation and refuses a required path change if it cannot locate the path.
+- Using the move rule for fix would rewrite escaped paths during repair. Requiring literal paths for moves would reject moves that work today.

@@ -3,7 +3,7 @@
 //! order of `docs/authoring/writes.mara.md` (Write procedure). The host reads them back
 //! ([`crate::write::ReadBack`]) and writes them.
 
-mod links;
+pub(crate) mod links;
 #[cfg(test)]
 mod tests;
 

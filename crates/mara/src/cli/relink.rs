@@ -2,21 +2,17 @@
 //! the edit that `mara_engine::relink` computes, read back and put on disk by the write procedure.
 
 use std::fmt::Write as _;
-use std::time::SystemTime;
 
-use mara::inputs::{CodeReads, Generation, Inputs};
-use mara::write::{Basis, FileWrite, WriteLock};
 use mara_engine::code::{self, CodeEdit};
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::document::{Document, Item, label_name};
 use mara_engine::json::{self, Object};
 use mara_engine::read;
 use mara_engine::relink::{self, DocumentEdit, RelinkError};
-use mara_engine::snapshot::ParsedFile;
 use mara_engine::validation::is_id;
-use mara_engine::work::WorkCounts;
-use mara_engine::write::{ReadBack, UNREADABLE_EDIT};
+use mara_engine::write::UNREADABLE_EDIT;
 
+use super::author::session::{Edit, Session};
 use super::{
     Args, Argument, Context, FAILURE, FORMAT_VERSION, Failure, Kind, Operation, Opt, REJECTED,
     Response, Run, SUCCESS, project_path,
@@ -96,114 +92,6 @@ fn refused(error: RelinkError) -> Failure {
     }
 }
 
-/// The project locked for an edit and read once.
-struct Session {
-    lock: WriteLock,
-    inputs: Inputs,
-    generation: Generation,
-    /// When the request began.
-    now: SystemTime,
-}
-
-impl Session {
-    /// Selects the project, takes its write lock, then reads it, doing with code files what
-    /// `code` says; refuses a project whose configuration or schema has an error, with those
-    /// diagnostics.
-    fn open(context: &mut Context, code: CodeReads) -> Result<Session, Failure> {
-        let root = context.root()?;
-        let lock = WriteLock::take(&root)?;
-        let mut inputs = context.inputs(root);
-        let project = inputs.project(context.now, context.work);
-        if project.has_errors() {
-            let message = "the project's configuration or schema has errors, so Mara edits none \
-                           of its documents until they are fixed"
-                .to_owned();
-            return Err(Failure {
-                diagnostics: project.diagnostics.clone(),
-                ..Failure::new("invalid-project", message)
-            });
-        }
-        let generation = inputs.generation(context.now, context.work, code);
-        Ok(Session {
-            lock,
-            inputs,
-            generation,
-            now: context.now,
-        })
-    }
-
-    /// Reads each document of `edits` back and writes them in their order. Returns each written
-    /// document's path and new parse.
-    fn write(
-        &self,
-        edits: Vec<DocumentEdit>,
-        work: &mut WorkCounts,
-    ) -> Result<Vec<(String, Document)>, Failure> {
-        let steps = edits.into_iter().map(Step::Document).collect();
-        self.write_steps(steps, work)
-    }
-
-    /// [`Session::write`] of document and code edits in their order. A code edit is checked
-    /// when it is computed ([`code::rename`]) and written as it is.
-    fn write_steps(
-        &self,
-        steps: Vec<Step>,
-        work: &mut WorkCounts,
-    ) -> Result<Vec<(String, Document)>, Failure> {
-        let edits = steps;
-        let snapshot = &self.generation.snapshot;
-        let empty = ParsedFile::default();
-        let mut read_back = ReadBack::knowing(snapshot);
-        let mut files = Vec::with_capacity(edits.len());
-        let mut parsed: Vec<(String, ParsedFile)> = Vec::with_capacity(edits.len());
-        for step in edits {
-            let edit = match step {
-                Step::Document(edit) => edit,
-                Step::Code(edit) => {
-                    files.push(FileWrite {
-                        basis: self.inputs.basis(&edit.path).unwrap_or(Basis::Absent),
-                        path: edit.path,
-                        contents: edit.contents,
-                    });
-                    continue;
-                }
-            };
-            let old = match snapshot.document(&edit.path) {
-                Some(index) => &*snapshot.documents()[index].file,
-                None => &empty,
-            };
-            let new = read_back
-                .edit(old, &edit.splices, work)
-                .map_err(|misread| Failure {
-                    diagnostics: vec![misread.diagnostic(&edit.path)],
-                    ..Failure::new(
-                        UNREADABLE_EDIT,
-                        format!(
-                            "the edit of {} would not read back as written, so nothing was \
-                             written: {}",
-                            edit.path, misread.message
-                        ),
-                    )
-                })?;
-            files.push(FileWrite {
-                basis: self.inputs.basis(&edit.path).unwrap_or(Basis::Absent),
-                path: edit.path.clone(),
-                contents: new.contents.to_vec(),
-            });
-            parsed.push((edit.path, new));
-        }
-        let written = (parsed.iter())
-            .map(|(path, file)| (path.clone(), file.document.clone()))
-            .collect();
-        if !files.is_empty() {
-            // A session keeps what the edit read back after the write.
-            self.inputs
-                .apply(&self.lock, &files, parsed, self.now, work)?;
-        }
-        Ok(written)
-    }
-}
-
 /// One file of an edit, in write order.
 enum Step {
     Document(DocumentEdit),
@@ -226,7 +114,7 @@ fn item_move(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let line = args
         .value(LINE.name)
         .map(|value| value.parse().expect("checked before the operation ran"));
-    let session = Session::open(context, CodeReads::None)?;
+    let session = Session::open(context, Edit::Move)?;
     let snapshot = &session.generation.snapshot;
     if snapshot.document(&destination).is_none() {
         session
@@ -243,15 +131,20 @@ fn item_move(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         item.line,
     );
     let files: Vec<String> = moved.edits.iter().map(|edit| edit.path.clone()).collect();
-    let written = session.write(moved.edits, context.work)?;
     let in_destination = |document: &Document| {
         let found = document.items.iter().find(|other| other.mid == item.mid);
         found.map(|other| other.line)
     };
-    let line = written
-        .iter()
-        .find(|(path, _)| *path == destination)
-        .and_then(|(_, document)| in_destination(document))
+    let mut batch = session.batch();
+    let mut moved_line = None;
+    for edit in moved.edits {
+        let document = batch.document(&edit.path, &edit.splices, context.work)?;
+        if edit.path == destination {
+            moved_line = in_destination(document);
+        }
+    }
+    batch.apply(context.work)?;
+    let line = moved_line
         .or_else(|| {
             let index = snapshot.document(&destination)?;
             in_destination(&snapshot.documents()[index].file.document)
@@ -290,7 +183,7 @@ fn item_rename(context: &mut Context, args: &Args) -> Result<Response, Failure> 
              by `-`, the first starting with a letter, such as `REQ-SIGN-IN`"
         )));
     }
-    let session = Session::open(context, CodeReads::Scan)?;
+    let session = Session::open(context, Edit::Rename)?;
     let snapshot = &session.generation.snapshot;
     let renamed = relink::rename(snapshot, reference, new_id).map_err(refused)?;
     let layer = session
@@ -321,7 +214,16 @@ fn item_rename(context: &mut Context, args: &Args) -> Result<Response, Failure> 
     steps.sort_by(|a, b| a.path().cmp(b.path()));
     steps.extend(edits.map(Step::Document));
     let files: Vec<String> = steps.iter().map(|step| step.path().to_owned()).collect();
-    session.write_steps(steps, context.work)?;
+    let mut batch = session.batch();
+    for step in steps {
+        match step {
+            Step::Document(edit) => {
+                batch.document(&edit.path, &edit.splices, context.work)?;
+            }
+            Step::Code(edit) => batch.code(edit),
+        }
+    }
+    batch.apply(context.work)?;
     let members = |object: &mut Object<'_>| {
         summary(object.key("item"), path, item.line, item, Some(new_id));
         object.string("old_id", &renamed.old_id);

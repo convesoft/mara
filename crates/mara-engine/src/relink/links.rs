@@ -1,37 +1,92 @@
-//! Where a link writes the parts that a move or a rename rewrites: the path of its destination, in
-//! the link itself or in the link reference definition it uses, and its text. Each place is
-//! checked against what the parser read, so a link written in a way these functions do not follow
-//! is refused instead of rewritten wrongly.
+//! Locate the bytes of a parsed Markdown link that an edit may replace.
 
 use std::ops::Range;
 
-/// The bytes of the path of the destination that the link at `span` of `contents` writes
-/// itself, `[text](<path>#<fragment>)` or `[text](<<path>#<fragment>>)`, where `path` is the path
-/// the parser read. `None` when no such bytes read as `path`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operation {
+    Fix,
+    Relink,
+}
+
+// @mara implements ADR-LINK-DESTINATION-SPELLING
+/// Fix needs a unique literal destination. A move accepts escaped punctuation and uses the
+/// last matching path, even when a title repeats it (mara-j30pfj).
+fn inline(source: &str, path: &str, fragment: &str, operation: Operation) -> Option<Range<usize>> {
+    if operation == Operation::Fix && !source.ends_with(')') {
+        return None;
+    }
+    let needle = format!("#{fragment}");
+    let mut found = None;
+    for (at, _) in source.rmatch_indices(&needle) {
+        let end = at + needle.len();
+        let pointy = match source.as_bytes().get(end) {
+            Some(b'>') => true,
+            Some(b')' | b' ' | b'\t' | b'\n' | b'\r') => false,
+            _ => continue,
+        };
+        let before = &source[..at];
+        let start = match operation {
+            Operation::Relink => destination_start(before.as_bytes(), pointy),
+            Operation::Fix => literal_start(before, path, pointy),
+        };
+        let Some(start) = start else { continue };
+        if operation == Operation::Relink {
+            if unescape(&before[start..]) == path {
+                return Some(start..end);
+            }
+            continue;
+        }
+        let after = &source[end + usize::from(pointy)..];
+        if after == ")" || after.starts_with([' ', '\t', '\n', '\r']) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(start..end);
+        }
+    }
+    found
+}
+
+/// A bare destination starts after the opening whitespace. Only angle brackets can
+/// enclose a path whose first byte is itself whitespace or `<`.
+fn literal_start(before: &str, path: &str, pointy: bool) -> Option<usize> {
+    let prefix = before.strip_suffix(path)?;
+    let space = if pointy {
+        prefix.strip_suffix('<')?
+    } else {
+        prefix
+    };
+    let opener = space.trim_end_matches([' ', '\t', '\n', '\r']);
+    if !opener.ends_with("](") {
+        return None;
+    }
+    let rest = skip_space(&before[opener.len()..]);
+    (rest.starts_with('<') == pointy && rest.len() == path.len() + usize::from(pointy))
+        .then_some(prefix.len())
+}
+
+/// Skip horizontal space and at most one line ending before a literal destination.
+fn skip_space(text: &str) -> &str {
+    let text = text.trim_start_matches([' ', '\t']);
+    text.strip_prefix("\r\n")
+        .or_else(|| text.strip_prefix(['\n', '\r']))
+        .unwrap_or(text)
+        .trim_start_matches([' ', '\t'])
+}
+
+pub(crate) fn inline_destination(source: &str, destination: &str) -> Option<Range<usize>> {
+    let (path, fragment) = destination.split_once('#')?;
+    inline(source, path, fragment, Operation::Fix)
+}
+
 pub(super) fn inline_path(
     contents: &str,
     span: &Range<usize>,
     path: &str,
     fragment: &str,
 ) -> Option<Range<usize>> {
-    let source = &contents[span.clone()];
-    let needle = format!("#{fragment}");
-    // The destination comes last, before an optional title that might hold the same text.
-    for (at, _) in source.rmatch_indices(&needle) {
-        let after = source[at + needle.len()..].bytes().next();
-        let pointy = match after {
-            Some(b'>') => true,
-            Some(b')' | b' ' | b'\t' | b'\n' | b'\r') => false,
-            _ => continue,
-        };
-        let Some(start) = destination_start(&source.as_bytes()[..at], pointy) else {
-            continue;
-        };
-        if unescape(&source[start..at]) == path {
-            return Some(span.start + start..span.start + at);
-        }
-    }
-    None
+    let range = inline(&contents[span.clone()], path, fragment, Operation::Relink)?;
+    Some(span.start + range.start..span.start + range.end - fragment.len() - 1)
 }
 
 /// Where a destination ending at the end of `before` starts: after the `<` of a pointy one, and
@@ -69,36 +124,56 @@ fn escaped(bytes: &[u8], at: usize) -> bool {
         == 1
 }
 
-/// The bytes of the path of the destination of the link reference definition at `definition`
-/// of `contents`, `[label]: <path>#<fragment>`, where `path` is the path the parser read.
+/// The definition may include indentation in a raw Markdown slice. A move uses the parser's
+/// span, starting at the opening bracket, and the same label rules as a rename.
+fn definition(
+    source: &str,
+    path: &str,
+    fragment: &str,
+    operation: Operation,
+) -> Option<Range<usize>> {
+    let open = match operation {
+        Operation::Fix => source.find('[')?,
+        Operation::Relink => 0,
+    };
+    let close = open + label_end(&source.as_bytes()[open..], operation)?;
+    let rest = source[close + 1..].strip_prefix(':')?;
+    let rest = match operation {
+        Operation::Relink => rest.trim_start(),
+        Operation::Fix => skip_space(rest),
+    };
+    let (destination, after) = if let Some(inner) = rest.strip_prefix('<') {
+        inner.split_once('>')?
+    } else {
+        rest.split_at(
+            rest.find(|c: char| c.is_ascii_whitespace())
+                .unwrap_or(rest.len()),
+        )
+    };
+    let written = destination.strip_suffix(fragment)?.strip_suffix('#')?;
+    let matches = match operation {
+        Operation::Fix => {
+            written == path && (after.is_empty() || after.starts_with([' ', '\t', '\n', '\r']))
+        }
+        Operation::Relink => unescape(written) == path,
+    };
+    let start = source.len() - rest.len() + usize::from(rest.starts_with('<'));
+    matches.then_some(start..start + destination.len())
+}
+
+pub(crate) fn definition_destination(source: &str, destination: &str) -> Option<Range<usize>> {
+    let (path, fragment) = destination.split_once('#')?;
+    definition(source, path, fragment, Operation::Fix)
+}
+
 pub(super) fn definition_path(
     contents: &str,
-    definition: &Range<usize>,
+    span: &Range<usize>,
     path: &str,
     fragment: &str,
 ) -> Option<Range<usize>> {
-    let source = &contents[definition.clone()];
-    let bytes = source.as_bytes();
-    let close = label_end(bytes)?;
-    let rest = source[close + 1..].strip_prefix(':')?;
-    let start = source.len() - rest.trim_start().len();
-    let (start, end) = match bytes.get(start) {
-        Some(b'<') => {
-            let length = source[start + 1..].find('>')?;
-            (start + 1, start + 1 + length)
-        }
-        _ => {
-            let length = source[start..]
-                .find(|c: char| c.is_ascii_whitespace())
-                .unwrap_or(source.len() - start);
-            (start, start + length)
-        }
-    };
-    let written = source[start..end]
-        .strip_suffix(fragment)?
-        .strip_suffix('#')?;
-    let path_end = start + written.len();
-    (unescape(written) == path).then_some(definition.start + start..definition.start + path_end)
+    let range = definition(&contents[span.clone()], path, fragment, Operation::Relink)?;
+    Some(span.start + range.start..span.start + range.end - fragment.len() - 1)
 }
 
 /// `text` with each backslash escape of ASCII punctuation read as the character, as CommonMark
@@ -118,9 +193,9 @@ fn unescape(text: &str) -> String {
     out
 }
 
-/// The index of the `]` that closes the bracket opening `bytes`, past backslash escapes, code
-/// spans and nested brackets.
-fn label_end(bytes: &[u8]) -> Option<usize> {
+/// Fix expects a reference label with no unescaped brackets. Relink also skips nested
+/// brackets and code spans when locating the end of link text.
+fn label_end(bytes: &[u8], operation: Operation) -> Option<usize> {
     if bytes.first() != Some(&b'[') {
         return None;
     }
@@ -132,7 +207,7 @@ fn label_end(bytes: &[u8]) -> Option<usize> {
                 at += 2;
                 continue;
             }
-            b'`' => {
+            b'`' if operation == Operation::Relink => {
                 let run = bytes[at..].iter().take_while(|&&byte| byte == b'`').count();
                 at += run;
                 // A code span ends at the next run of as many backticks; without one, the
@@ -155,6 +230,7 @@ fn label_end(bytes: &[u8]) -> Option<usize> {
                 }
                 continue;
             }
+            b'[' if operation == Operation::Fix => return None,
             b'[' => depth += 1,
             b']' => match depth.checked_sub(1) {
                 Some(outer) => depth = outer,
@@ -180,7 +256,7 @@ pub(super) fn relabel(
     new: &str,
 ) -> Option<(Range<usize>, String)> {
     let source = &contents[span.clone()];
-    let close = label_end(source.as_bytes())?;
+    let close = label_end(source.as_bytes(), Operation::Relink)?;
     let label = &source[1..close];
     let rest = &source[close + 1..];
     if rest.starts_with('(') || (rest.starts_with('[') && !rest.starts_with("[]")) {
@@ -282,6 +358,43 @@ mod tests {
             definition_path(&definition, &(0..definition.len()), "b", M),
             None
         );
+    }
+
+    // @mara verifies ADR-LINK-DESTINATION-SPELLING
+    #[test]
+    fn only_a_move_matches_escaped_punctuation() {
+        let destination = format!("a.md#{M}");
+        let link = format!("[x](a\\.md#{M})");
+        assert_eq!(inline_destination(&link, &destination), None);
+        assert_eq!(inline(&link, "a.md").as_deref(), Some("a\\.md"));
+
+        let definition = format!("[r]: a\\.md#{M}");
+        assert_eq!(definition_destination(&definition, &destination), None);
+        assert_eq!(
+            definition_path(&definition, &(0..definition.len()), "a.md", M),
+            Some(5..10)
+        );
+    }
+
+    #[test]
+    fn opening_space_in_a_title_is_not_part_of_a_bare_path() {
+        let link = format!("[x](< a#{M}> \" ]( a#{M} )\")");
+        let destination = format!(" a#{M}");
+        let range = inline_destination(&link, &destination).unwrap();
+        assert_eq!(range, 5..5 + destination.len());
+    }
+
+    #[test]
+    fn a_definition_can_be_literal_but_unlocatable_for_a_move() {
+        for (source, path) in [
+            (format!("[r]:\u{a0}a#{M}"), "\u{a0}a"),
+            (format!("[r`]: a#{M} '`'"), "a"),
+        ] {
+            let destination = format!("{path}#{M}");
+            let range = definition_destination(&source, &destination).unwrap();
+            assert_eq!(&source[range], destination);
+            assert_eq!(definition_path(&source, &(0..source.len()), path, M), None);
+        }
     }
 
     #[test]
