@@ -56,8 +56,15 @@ export function stringify(value, stats) {
       if (typeof member === "function" || typeof member === "symbol") {
         throw new TypeError(`cannot serialize a ${typeof member}`);
       }
+      if (member instanceof Number) {
+        throw new TypeError(`\`${key}\` must be a primitive number`);
+      }
       if (typeof member === "number" && !Number.isFinite(member)) {
         throw new TypeError(`\`${key}\` must be a finite number`);
+      }
+      const string = typeof member === "string" || member instanceof String;
+      if (!key.isWellFormed() || (string && !member.isWellFormed())) {
+        throw new TypeError("an argument contains an unpaired UTF-16 surrogate");
       }
       return member;
     });
