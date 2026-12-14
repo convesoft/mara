@@ -112,6 +112,52 @@ function servedBy(mara, pid, { nonExecutable = false } = {}) {
   };
 }
 
+// Build these arguments in the caller's realm. JSON IPC would drop the function and undefined.
+async function clientCalls({ library, project, files, connection }) {
+  const api = await import(library);
+  let client;
+  if (files) {
+    client = await api.createWorkspace(
+      files.map(({ path, contents }) => ({ path, contents: Uint8Array.fromBase64(contents) })),
+    );
+  } else if (connection) {
+    client = api.connectDaemon(connection);
+  } else {
+    client = api.createClient({ project, noDaemon: true });
+  }
+  const run = async (name, args, options = { debugStats: true }) => {
+    const promise = client.run(name, args, options);
+    try {
+      return await promise;
+    } catch (error) {
+      return {
+        maraError: error instanceof api.MaraError,
+        code: error.code,
+        reply: error.reply,
+        stats: error.stats,
+      };
+    }
+  };
+  const cycle = [];
+  cycle.push(cycle);
+  const query = (a) => ({ name: "requirement-basis", limit: 1, input: { a } });
+  try {
+    return {
+      nullOptions: await run("item_list", { limit: 1 }, null),
+      omitted: await run("query_execute", query(undefined), null),
+      nonString: await run(["item_list"], { limit: 1 }),
+      nonCloneable: await run("item_list", { limit: () => 1 }),
+      symbol: await run("query_execute", query([[Symbol()]])),
+      bigInt: await run("query_execute", query([[1n]])),
+      cycle: await run("query_execute", query(cycle)),
+      plain: await run("query_execute", query([[1n]]), null),
+      unavailable: files || connection ? await run("project_init", { template: () => 1 }) : undefined,
+    };
+  } finally {
+    client.close?.();
+  }
+}
+
 describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_800_000 }, () => {
   const corpus = fixture("corpus");
   const legacy = fixture("legacy");
@@ -259,6 +305,41 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     assert.equal(status(through.mara).pid, pid, "the package's daemon is the one that served");
     assert.ok(daemonsOfTest().includes(pid));
   });
+
+  for (const host of ["Node", "Workspace", "DaemonClient"]) {
+    test(`${host} handles JavaScript arguments and options`, async () => {
+      let calls;
+      if (host === "Node") {
+        const { embedded } = await node();
+        calls = await clientCalls({ library: join(embedded.dir, "library.mjs"), project: roots.http });
+      } else {
+        const browserPage = await page();
+        const library = "/package/index.js";
+        if (host === "Workspace") {
+          calls = await browserPage.page.evaluate(clientCalls, { library, files: encode(filesOf(roots.http)) });
+        } else {
+          await listening();
+          const before = status(maraBin).served;
+          const connection = { url: url(), token: listener.token, project: roots.http };
+          calls = await browserPage.page.evaluate(clientCalls, { library, connection });
+          assert.equal(status(maraBin).served - before, 2, "only item_list and the omitted input ran");
+        }
+        assert.equal(calls.unavailable.code, "unavailable-operation");
+        assert.deepEqual(calls.unavailable.stats, NO_WORK);
+      }
+      assert.deepEqual(calls.nullOptions, cli(roots.http, "item_list", { limit: 1 }).json);
+      const withoutInput = cli(roots.http, "query_execute", { name: "requirement-basis", limit: 1 });
+      assert.equal(withoutInput.status, 0);
+      assert.deepEqual(calls.omitted, withoutInput.json);
+      for (const key of ["nonString", "nonCloneable", "symbol", "bigInt", "cycle", "plain"]) {
+        const error = calls[key];
+        assert.equal(error.maraError, true, key);
+        assert.equal(error.code, "invalid-argument", key);
+        assert.equal(error.reply.error.code, error.code);
+        assert.deepEqual(error.stats, key === "plain" ? undefined : NO_WORK, key);
+      }
+    });
+  }
 
   test("the daemon case's requests give Chromium through the daemon direct mode's results", async () => {
     await listening();

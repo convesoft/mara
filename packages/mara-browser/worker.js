@@ -13,6 +13,8 @@
 // the workspace: at a run's time limit this worker terminates it and starts another for the next
 // run.
 
+import { stringify } from "./errors.js";
+
 const moduleUrl = new URL("./mara.wasm", import.meta.url);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -169,15 +171,6 @@ function ran(made) {
   return { text: encoder.encode(JSON.stringify({ call: "ran", runs })), files };
 }
 
-// A refused call that the module never saw, in the form of the module's own refusals.
-function refused(message) {
-  return {
-    failed: true,
-    status: 2,
-    reply: { format_version: 1, error: { code: "invalid-argument", message, diagnostics: [] } },
-  };
-}
-
 // Runs one call of the header's JSON text `text` and `files`. The module's pointers and lengths
 // are unsigned 32-bit numbers, which JavaScript receives as signed ones.
 function call(exports, text, files) {
@@ -260,9 +253,9 @@ self.onmessage = ({ data }) => {
       // module, which goes on.
       let text;
       try {
-        text = encoder.encode(JSON.stringify(header));
+        text = stringify(header);
       } catch (error) {
-        self.postMessage({ id, answer: refused(`the call cannot be sent: ${error.message}`) });
+        self.postMessage({ id, answer: { failed: true, status: 2, reply: error.reply } });
         return;
       }
       const guarded = (text, files) => {
@@ -273,7 +266,7 @@ self.onmessage = ({ data }) => {
           throw stopped;
         }
       };
-      let answer = guarded(text, files);
+      let answer = guarded(encoder.encode(text), files);
       while (answer.header.pending) {
         const made = [];
         for (const run of answer.header.pending) {

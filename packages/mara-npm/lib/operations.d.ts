@@ -193,8 +193,8 @@ export interface RelationWritten extends ItemWritten {
   line: number;
 }
 
-/** The inputs of a `query` request: a value as a string, or rows. */
-export type Inputs = { [input: string]: string | Json[][] };
+/** The inputs of a `query` request: a string or rows. An undefined input is omitted. */
+export type Inputs = { [input: string]: string | Json[][] | undefined };
 
 /** The options of a paged read. */
 interface Paged {
@@ -408,7 +408,9 @@ export interface CallOptions {
  * operation needs none, then the options `O`.
  */
 export type RunParameters<N extends OperationName, O> =
-  {} extends Arguments<N> ? [args?: Arguments<N>, options?: O] : [args: Arguments<N>, options?: O];
+  {} extends Arguments<N>
+    ? [args?: Arguments<N>, options?: O | null]
+    : [args: Arguments<N>, options?: O | null];
 
 /** The parameters of `run` after the name for a call with debug stats. */
 export type RunParametersWithStats<N extends OperationName> =

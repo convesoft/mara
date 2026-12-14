@@ -104,6 +104,8 @@ export function install(dir, { binary = true, addon: withAddon = true } = {}) {
     mkdirSync(dirname(join(dispatcher, file)), { recursive: true });
     copyFileSync(join(dispatcherDir, file), join(dispatcher, file));
   }
+  mkdirSync(join(dispatcher, "browser"));
+  copyFileSync(join(env("MARA_BROWSER_PACKAGE"), "errors.js"), join(dispatcher, "browser", "errors.js"));
   writeFileSync(join(native, "package.json"), JSON.stringify({ name: nativeName, version }));
   if (withAddon) {
     linkOrCopy(addon, join(native, "bin", "mara.node"));

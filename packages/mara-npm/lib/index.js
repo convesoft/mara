@@ -6,46 +6,11 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import { MaraError, checkName, invalidArgument, stringify } from "../browser/errors.js";
+
+export { MaraError };
+
 const require = createRequire(import.meta.url);
-
-/** A failed request, with the failure object that `--format json` prints. */
-export class MaraError extends Error {
-  constructor(reply, stats) {
-    super(reply.error.message);
-    this.name = "MaraError";
-    this.code = reply.error.code;
-    this.diagnostics = reply.error.diagnostics;
-    this.reply = reply;
-    if (stats !== undefined) {
-      this.stats = stats;
-    }
-  }
-}
-
-/** The work of a call that ran nothing, as its stats line would hold it. */
-const NO_WORK = {
-  format_version: 1,
-  file_reads: 0,
-  hashes: 0,
-  parses: 0,
-  snapshot_builds: 0,
-  code_scans: 0,
-  subprocess_spawns: 0,
-  check_steps: 0,
-  program_runs: 0,
-};
-
-/**
- * A refusal of the caller's arguments: `invalid-argument`, nothing run, with no work when the
- * call asked for debug stats.
- */
-function invalidArgument(message, stats) {
-  const reply = {
-    format_version: 1,
-    error: { code: "invalid-argument", message, diagnostics: [] },
-  };
-  return new MaraError(reply, stats ? { ...NO_WORK } : undefined);
-}
 
 /**
  * Whether this thread's environment asks for direct mode, as the CLI reads its own: `CI` set to
@@ -109,15 +74,9 @@ export class Client {
     if (this.#refused !== undefined) {
       throw invalidArgument(this.#refused, stats);
     }
-    let text;
-    try {
-      text = JSON.stringify(args ?? null);
-    } catch (error) {
-      throw invalidArgument(`the arguments are no JSON: ${error.message}`, stats);
-    }
-    const answer = JSON.parse(
-      await addon().call(String(name), text ?? "null", this.#project, cwd, noDaemon),
-    );
+    checkName(name, stats);
+    const text = stringify(args, stats) ?? "null";
+    const answer = JSON.parse(await addon().call(name, text, this.#project, cwd, noDaemon));
     const reply = JSON.parse(answer.text);
     if (answer.failed) {
       throw new MaraError(reply, stats ? answer.stats : undefined);
