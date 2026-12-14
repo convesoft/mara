@@ -1164,8 +1164,8 @@ fn no_destination_or_html_is_indexed() {
     }
 }
 
-/// Every word boundary of DES-SNAPSHOT in every place that search text is collected from: the
-/// title, a metadata value and the body. `None` marks a place where Markdown cannot put that
+/// Every search word boundary in every place that search text is collected from:
+/// the title, a metadata value and the body. `None` marks a place where Markdown cannot put that
 /// boundary: a table cell and an ATX heading hold one line of inline content.
 #[test]
 fn every_boundary_separates_words_in_every_place() {

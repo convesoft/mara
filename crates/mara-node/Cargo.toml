@@ -6,9 +6,9 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-# The Node addon (REQ-NODE-LIBRARY, ADR-NODE-NATIVE-ADDON and DES-NODE-LIBRARY in
-# `docs/hosts/index.mara.md`): the `mara` library's document operations as one asynchronous
-# N-API function. The library `libmara_node.so` is the native package's `bin/mara.node`.
+# The Node addon (REQ-NODE-LIBRARY, ADR-NODE-NATIVE-ADDON in `docs/hosts.mara.md`): the `mara`
+# library's document operations as one asynchronous N-API function. The library `libmara_node.so`
+# is the native package's `bin/mara.node`.
 [lib]
 crate-type = ["cdylib"]
 
@@ -30,6 +30,6 @@ libc = "0.2.191"
 artifacts = []
 
 # The addon that the native npm package ships as `bin/mara.node`: `nx run mara-node:build:release`,
-# on which the target `pack-native` of `packages/mara-npm` depends (DES-RELEASE-WORKFLOW).
+# on which the target `pack-native` of `packages/mara-npm` depends.
 [package.metadata.nx.targets.build.configurations.release]
 profile = "release"

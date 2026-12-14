@@ -1,6 +1,6 @@
-//! VER-ADMITTED-LANGUAGE in `docs/rules/verification.mara.md`, on the fixtures in
-//! `tests/programs/`: the review probes (`review4/`, `review5/`), the trial programs rewritten in
-//! the admitted language (`trial/`) and the trial's compile errors (`trial-errors/`).
+//! Program grammar checks, on the fixtures in `tests/programs/`: the review probes (`review4/`,
+//! `review5/`), the trial programs rewritten in the admitted language (`trial/`) and the trial's
+//! compile errors (`trial-errors/`).
 //!
 //! Each probe's `case.json` holds the relations its wrapper read and wrote, which are the
 //! boundary, what the probe recorded natively, and `parser`: `"admitted"`, or the line and
@@ -139,7 +139,7 @@ fn rewritten_trial_programs_are_admitted() {
     }
 }
 
-/// The compile errors of EVD-SOUFFLE-TRIAL are Soufflé's to report; the division is refused.
+/// The compile errors of the Soufflé trial are Soufflé's to report; the division is refused.
 #[test]
 fn trial_compile_errors_reach_soufflé_and_division_is_refused() {
     let programs = programs(&fixtures().join("trial-errors"));

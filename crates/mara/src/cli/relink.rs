@@ -1,6 +1,5 @@
-//! `item move` and `item rename` (REQ-MOVE-ITEM, REQ-RENAME-ID and DES-MOVE-AND-RENAME in
-//! `docs/authoring/index.mara.md`): the edit that `mara_engine::relink` computes, read back and put on
-//! disk by the write procedure (DES-WRITE-PROCEDURE in `docs/authoring/writes.mara.md`).
+//! `item move` and `item rename` (REQ-MOVE-ITEM, REQ-RENAME-ID in `docs/authoring/index.mara.md`):
+//! the edit that `mara_engine::relink` computes, read back and put on disk by the write procedure.
 
 use std::fmt::Write as _;
 use std::time::SystemTime;
@@ -197,7 +196,7 @@ impl Session {
             .map(|(path, file)| (path.clone(), file.document.clone()))
             .collect();
         if !files.is_empty() {
-            // A session keeps what the edit read back (DES-WRITE-PROCEDURE step 4).
+            // A session keeps what the edit read back after the write.
             self.inputs
                 .apply(&self.lock, &files, parsed, self.now, work)?;
         }
@@ -299,7 +298,7 @@ fn item_rename(context: &mut Context, args: &Args) -> Result<Response, Failure> 
         .code
         .as_deref()
         .expect("code was scanned");
-    // A marker in a code file that cannot be read would keep the old ID (DES-CODE-READERS).
+    // A marker in a code file that cannot be read would keep the old ID.
     super::author::incomplete_code(layer, &renamed.old_id)?;
     let markers = code::rename(layer, &renamed.old_id, new_id).map_err(|path| {
         let message = format!(
@@ -310,8 +309,8 @@ fn item_rename(context: &mut Context, args: &Args) -> Result<Response, Failure> 
     })?;
     let item = snapshot.item(renamed.item);
     let path = &snapshot.documents()[snapshot.items()[renamed.item].document].path;
-    // Code markers and mention text first, in path order, then the `ID` row, then relation
-    // link text (DES-WRITE-PROCEDURE).
+    // Code markers and mention text first, in path order, then the `ID` row, then relation link
+    // text.
     let mut edits = renamed.edits.into_iter();
     let mut steps: Vec<Step> = edits
         .by_ref()

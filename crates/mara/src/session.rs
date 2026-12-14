@@ -1,13 +1,13 @@
-//! A daemon's sessions (DES-DAEMON-SESSIONS and DES-IDLE-SESSIONS in `docs/daemon/index.mara.md`):
-//! one per canonical project root, holding that project's inputs between requests.
+//! A daemon's sessions: one per canonical project root, holding that project's inputs between
+//! requests.
 //!
 //! A request runs against a view of its session's inputs ([`Inputs::shared`]): every request
 //! checks the inputs on disk, so its answer reflects the files as they are when it is served,
-//! whatever the watcher has delivered (REQ-NEVER-STALE). The watcher ([`crate::watch`]) only
-//! makes that check cheap, by re-deriving in the background after a change ([`Session::derive`]).
-//! The work a session does, in requests and in the background, is reported by its next
-//! response ([`Session::take_work`], DES-PERFORMANCE-HARNESS). A session also keeps the outcomes
-//! of its evaluations by key ([`Evaluated`]), so a request finds what an earlier one ran.
+//! whatever the watcher has delivered (REQ-NEVER-STALE). The watcher ([`crate::watch`]) only makes
+//! that check cheap, by re-deriving in the background after a change ([`Session::derive`]). The
+//! work a session does, in requests and in the background, is reported by its next response
+//! ([`Session::take_work`]). A session also keeps the outcomes of its evaluations by key
+//! ([`Evaluated`]), so a request finds what an earlier one ran.
 
 use std::collections::{HashMap, VecDeque};
 #[cfg(not(target_arch = "wasm32"))]
@@ -260,13 +260,12 @@ const EVALUATED_BYTES: usize = 64 << 20;
 /// store and its allocation, so that outcomes without rows count too.
 const ENTRY_BYTES: usize = 256;
 
-/// The outcomes of a session's evaluations by key (DES-RULE-EXECUTION, DES-DAEMON-SESSIONS): a
-/// request whose evaluation an earlier request of the session ran with the same key reads that
-/// run. Only outcomes that the same key always gives are kept: rows and compile errors, never a
-/// stop at a limit, a runtime fault or a fault of the host, which may depend on the machine at
-/// the time. At most [`EVALUATED_BYTES`] of them, by an estimate, the oldest dropped first. An
-/// outcome is kept for the Soufflé executable that gave it ([`Build`]), so a replaced one
-/// evaluates again.
+/// The outcomes of a session's evaluations by key: a request whose evaluation an earlier request
+/// of the session ran with the same key reads that run. Only outcomes that the same key always
+/// gives are kept: rows and compile errors, never a stop at a limit, a runtime fault or a fault of
+/// the host, which may depend on the machine at the time. At most [`EVALUATED_BYTES`] of them, by
+/// an estimate, the oldest dropped first. An outcome is kept for the Soufflé executable that gave
+/// it ([`Build`]), so a replaced one evaluates again.
 ///
 /// The outcomes of runs in provenance mode ([`rules::explain`]) are kept under the same rules,
 /// apart from evaluations, by key and by the rows explained: a report reads one whose rows
@@ -303,8 +302,8 @@ enum Outcome {
 /// the Soufflé that ran it.
 type Key = (Hash, Build);
 
-/// The identity of a Soufflé executable, as a daemon's build is identified
-/// (DES-DAEMON-LIFECYCLE): its path, size and modification time.
+/// The identity of a Soufflé executable, as a daemon's build is identified: its path, size and
+/// modification time.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Build {
     path: PathBuf,

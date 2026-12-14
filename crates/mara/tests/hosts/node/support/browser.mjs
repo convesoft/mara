@@ -1,10 +1,10 @@
-// The browser of the host tests (VER-HOST-COMPARISON): Playwright's Chromium, at the path that
+// The browser of the host tests: Playwright's Chromium, at the path that
 // `chromium.executablePath()` gives for the pinned Playwright, launched by that path. Run as a
 // script, the module prints what identifies it, for the key of `mara:test`: Playwright's version,
 // the path, and the executable's size and modification time, or that it is missing. Playwright
 // replaces a revision's executable only by unpacking a new download, which gives it a new
-// modification time, so the three tell a removed or replaced browser without hashing its
-// hundreds of megabytes on every key.
+// modification time, so the three tell a removed or replaced browser without hashing its hundreds
+// of megabytes on every key.
 
 import { statSync } from "node:fs";
 import { createRequire } from "node:module";

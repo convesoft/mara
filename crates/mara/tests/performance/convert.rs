@@ -1,4 +1,4 @@
-//! The `project convert` row of VER-WORK-COUNTERS: exact counts through the real CLI on a small
+//! The `project convert` row of work counters: exact counts through the real CLI on a small
 //! hand-written 0.3.0 project, not generator output. The conversion has no scaling case
 //! (ADR-NO-CONVERTER-SCALING).
 
@@ -23,9 +23,8 @@ const LEFT: [(&str, &str); 2] = [
     ),
 ];
 
-/// Writes the project into `root`, with the first `left` files of [`LEFT`], and waits until
-/// every file is settled, so that the checks of the write procedure read nothing again
-/// (DES-INPUTS-AND-KEYS).
+/// Writes the project into `root`, with the first `left` files of [`LEFT`], and waits until every
+/// file is settled, so that the checks of the write procedure read nothing again.
 fn project(root: &Path, left: usize) {
     for (path, contents) in FILES.iter().chain(&LEFT[..left]) {
         let path = root.join(path);

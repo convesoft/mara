@@ -1,6 +1,6 @@
-// What the tests of the release workflow's scripts (.github/scripts) share: loopback stubs of npm's
-// registry and of GitHub's API, packed tarballs, temporary directories and an environment that
-// reaches nothing but the stubs (DES-RELEASE-WORKFLOW).
+// What the tests of the release workflow's scripts (.github/scripts) share: loopback stubs of
+// npm's registry and of GitHub's API, packed tarballs, temporary directories and an environment
+// that reaches nothing but the stubs.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";

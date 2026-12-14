@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The assets of the GitHub release in release.yml's Tag job (DES-RELEASE-WORKFLOW in
-# docs/distribution.mara.md):
+# The assets of the GitHub release in release.yml's Tag job:
 #
 #   release-attach.sh <directory>
 #

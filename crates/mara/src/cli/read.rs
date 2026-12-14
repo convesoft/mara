@@ -1,9 +1,8 @@
 //! `search`, `get`, `relation list`, `item list`, `schema list` and `schema get`
-//! (`docs/retrieval/index.mara.md`, `docs/retrieval/index.mara.md` and REQ-SCHEMA-INSPECTION in
+//! (`docs/retrieval.mara.md`, `docs/retrieval.mara.md` and REQ-SCHEMA-INSPECTION in
 //! `docs/project.mara.md`).
 //!
-//! Each refuses a project whose configuration or schema has an error, with those diagnostics
-//! (DES-PROJECT-CONFIGURATION).
+//! Each refuses a project whose configuration or schema has an error, with those diagnostics.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -91,7 +90,7 @@ const NODE: Argument = Argument {
            or the `<path>` of a document or code file.",
 };
 
-/// `--type <name>`: items of this type. Repeatable (DES-SEARCH-REQUESTS).
+/// `--type <name>`: items of this type. Repeatable.
 const TYPE: Opt = Opt {
     name: "type",
     value: "name",
@@ -317,13 +316,13 @@ fn get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let cursor = args.cursor();
     let address = args.argument(0);
     let (mut inputs, _) = open(context)?;
-    // A code file is read without the documents, and anything else as `get` of an item is,
-    // reading no code (DES-CODE-READERS).
+    // A code file is read without the documents, and anything else as `get` of an item is, reading
+    // no code.
     let code =
         code_path(address).map(|path| (path, inputs.code_file(path, context.now, context.work)));
     let Some((path, (Some(language), listed))) = code else {
         // What the check of a path that a code include pattern matches found on the way to it,
-        // which may be why it is no code file: a failure carries it (DES-CODE-READERS).
+        // which may be why it is no code file: a failure carries it.
         let listed = code.map(|(_, (_, listed))| listed).unwrap_or_default();
         let generation = inputs.snapshot(context.now, context.work);
         let documents = Documents {
@@ -395,9 +394,9 @@ fn schema_get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     })
 }
 
-/// A successful read: its JSON form, and its human form of the records that `human` writes,
-/// then the inventory's diagnostics that a page shows and how many others there are, then the
-/// next cursor (DES-READ-RESULTS).
+/// A successful read: its JSON form, and its human form of the records that `human` writes, then
+/// the inventory's diagnostics that a page shows and how many others there are, then the next
+/// cursor.
 pub(super) fn respond(
     json: String,
     human: impl FnOnce(&mut String),

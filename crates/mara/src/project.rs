@@ -1,5 +1,5 @@
 //! Finding the project an operation runs against and loading its configuration and schema
-//! (REQ-ONE-PROJECT-PER-OPERATION and DES-PROJECT-CONFIGURATION in `docs/project.mara.md`).
+//! (REQ-ONE-PROJECT-PER-OPERATION in `docs/project.mara.md`).
 
 use std::fmt;
 use std::io;
@@ -53,10 +53,9 @@ impl SelectError {
         }
     }
 
-    /// A problem with a directory's `.mara` as a diagnostic of that directory's project: at
-    /// line 1 of its configuration, as loading reports it, or of the file in `.mara` that
-    /// cannot be examined (DES-PROJECT-CONFIGURATION). Every other selection problem lies
-    /// outside any project and has no location.
+    /// A problem with a directory's `.mara` as a diagnostic of that directory's project: at line 1
+    /// of its configuration, as loading reports it, or of the file in `.mara` that cannot be
+    /// examined. Every other selection problem lies outside any project and has no location.
     pub fn diagnostic(&self) -> Option<Diagnostic> {
         let (Self::SymbolicLink { path } | Self::Io { path, .. }) = self else {
             return None;
@@ -194,9 +193,8 @@ pub struct Project {
 }
 
 impl Project {
-    /// Whether the configuration or the schema has an error. Every operation that reads
-    /// documents or the schema, except validation, then refuses the project
-    /// (DES-PROJECT-CONFIGURATION).
+    /// Whether the configuration or the schema has an error. Every operation that reads documents
+    /// or the schema, except validation, then refuses the project.
     pub fn has_errors(&self) -> bool {
         self.diagnostics
             .iter()

@@ -1,8 +1,7 @@
-//! VER-SOUFFLE-SANDBOX: a child that reaches outside its evaluation by a way past the
-//! admission check is stopped by the sandbox, and the evaluation is a fault; on the kernel's
-//! Landlock ABI and on ABI 1. The way is planted below the check: directives appended to the
-//! generated wrapper for Soufflé, and a helper that the test builds with `cc` run in Soufflé's
-//! place for arbitrary code in the child.
+//! A child that reaches outside its evaluation by a way past the admission check is stopped by the
+//! sandbox, and the evaluation is a fault; on the kernel's Landlock ABI and on ABI 1. The way is
+//! planted below the check: directives appended to the generated wrapper for Soufflé, and a helper
+//! that the test builds with `cc` run in Soufflé's place for arbitrary code in the child.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -179,6 +178,8 @@ fn a_normal_evaluation_returns_its_rows() {
 /// Soufflé's own input and output directives, as a program past the check could write them.
 /// A read it cannot make fails the evaluation. An output file it cannot open Soufflé 2.5
 /// skips without a message, so the write is stopped and the outcome is the program's rows.
+// @mara verifies REQ-PROGRAMS-ONLY-COMPUTE
+// @mara verifies ADR-SOUFFLE-SANDBOX
 #[test]
 fn planted_directives_cannot_read_or_write_outside() {
     let outside = Outside::new();
@@ -466,6 +467,7 @@ fn the_child_cannot_write_outside() {
     reach("WRITE");
 }
 
+// @mara verifies ADR-SOUFFLE-SANDBOX
 #[test]
 fn the_child_cannot_execute_another_program() {
     reach("EXECUTE");
@@ -533,6 +535,7 @@ fn the_helper_without_an_attempt_passes() {
 }
 
 /// Without Landlock the evaluation is refused before Soufflé starts.
+// @mara verifies ADR-SANDBOX-REQUIRED
 #[test]
 fn without_landlock_nothing_runs() {
     let program = program();

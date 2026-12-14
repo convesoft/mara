@@ -1,11 +1,11 @@
-// The daemon case's requests of VER-HOST-COMPARISON (`crates/mara/tests/daemon/parity.rs`) as
-// MCP tool calls, for the Node and browser hosts, on the 1× corpus of DES-PERFORMANCE-HARNESS: an
+// The requests in the daemon parity tests (`crates/mara/tests/daemon/parity.rs`) as MCP
+// tool calls, for the Node and browser hosts, on the 1× corpus of "Measure work and scaling": an
 // agent creates, relates, updates, reads, moves and renames items, writes code that implements
 // them, repairs hand edits with fix, runs the queries, and meets failures, up to a schema broken
 // by hand. The corpus declares Rust at the basic level, so the operations that read code read the
 // markers of `src/`.
 
-/** An invariant over code links, so that an item validation reads code (DES-CODE-READERS). */
+/** An invariant over code links, so that an item validation reads code. */
 const IMPLEMENTED =
   '\n[invariants.requirement-implemented]\nprogram = ".mara/rules/readiness.dl"\n' +
   'relation = "not_implemented"\nseverity = "warning"\n' +
@@ -189,7 +189,7 @@ export async function agentWork(s) {
     { "id-or-mid": "REQ-WARM-READ", path: "docs/agent/reqs.mara.md", line: 0 },
     { rejected: true },
   );
-  // Required options left out: refused before anything is sent (DES-MCP-SERVER).
+  // Required options left out: refused before anything is sent.
   await s.run(
     "item_create",
     { type: "requirement", path: "docs/agent/reqs.mara.md", body: "Text." },

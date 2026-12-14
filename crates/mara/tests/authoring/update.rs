@@ -1,4 +1,4 @@
-//! VER-UPDATE-ITEM: `item update` replaces one part of an item at a time.
+//! `item update` replaces one part of an item at a time.
 
 use crate::{Project, document, item, link, mid};
 
@@ -125,6 +125,7 @@ fn replaces_only_the_body() {
     );
 }
 
+// @mara verifies REQ-UPDATE-ITEM
 #[test]
 fn replaces_title_field_and_body_in_one_request() {
     updates(

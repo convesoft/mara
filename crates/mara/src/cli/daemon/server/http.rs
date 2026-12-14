@@ -1,6 +1,5 @@
-//! The daemon's listener for browsers (DES-BROWSER-LISTENER and DES-BROWSER-PROTOCOL in
-//! `docs/daemon/index.mara.md`): HTTP/1.1 on a port of `127.0.0.1` that the system assigns, one
-//! request per connection, its head read by `httparse` (ADR-HTTPARSE-LISTENER).
+//! The daemon's listener for browsers: HTTP/1.1 on a port of `127.0.0.1` that the system assigns,
+//! one request per connection, its head read by `httparse` (ADR-HTTPARSE-LISTENER).
 //!
 //! `daemon start --http` binds the socket and draws the token before it forks the daemon
 //! ([`bind`]), which accepts each connection on a thread of its own ([`accept`]). A request is

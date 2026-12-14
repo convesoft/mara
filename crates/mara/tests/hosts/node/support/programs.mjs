@@ -1,6 +1,6 @@
-// The programs of the rules Verification items in the setup of their tests (`tests/programs`,
-// VER-PROGRAM-CONSUMERS), for the browser cases: the configuration of the fixture `programs`
-// with entries, the consumers of one relation, and the caller's writes that declare a program.
+// The rule fixtures (`tests/programs`), for the browser
+// cases: the configuration of the fixture `programs` with entries, the consumers of one relation,
+// and the caller's writes that declare a program.
 
 /** The configuration line of `[rules] programs`, where a fault without a line is reported. */
 export const PROGRAMS_LINE = 9;

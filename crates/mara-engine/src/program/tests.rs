@@ -1,5 +1,5 @@
-//! The cases of VER-ADMITTED-LANGUAGE in `docs/rules/verification.mara.md` that are not
-//! review probes on disk, and the parser's share of VER-PROGRAM-REACH-CASES: what it refuses.
+//! Check grammar acceptance and refusal in the parser. The integration suite runs the probes
+//! stored on disk.
 
 use std::collections::BTreeMap;
 
@@ -822,8 +822,8 @@ fn facts_and_string_constants_are_read_as_written() {
     }
 }
 
-/// A program uses code links when a clause of a file of its own names `code_link` unqualified
-/// (DES-CODE-READERS); Mara's declarations, which declare it, do not count.
+/// A program uses code links when a clause of a file of its own names `code_link` unqualified;
+/// Mara's declarations, which declare it, do not count.
 #[test]
 fn names_finds_code_link_wherever_a_clause_of_the_program_names_it() {
     let admit_with_mara = |files: &[(&str, &str)]| {

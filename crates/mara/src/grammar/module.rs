@@ -1,6 +1,6 @@
-//! The exports of a grammar's WebAssembly module, checked before tree-sitter's store sees it:
-//! the store asserts, and so ends the process, when the function that returns the language, or
-//! an initializer it calls, has another signature (DES-GRAMMAR-ASSETS).
+//! The exports of a grammar's WebAssembly module, checked before tree-sitter's store sees it: the
+//! store asserts, and so ends the process, when the function that returns the language, or an
+//! initializer it calls, has another signature.
 
 /// The initializers that tree-sitter's store calls without arguments or results.
 const INITIALIZERS: &[&str] = &[

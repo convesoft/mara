@@ -1,7 +1,7 @@
-//! The pause-point cases of VER-REFUSED-EDITS for the single-file operations, through the debug
-//! binary (DES-WRITE-PROCEDURE, ADR-DEBUG-PAUSE-POINT): the only file of each edit changed at the
-//! pause before step 2, and at its pause before its second check; for `item create` into a new
-//! document, that document created.
+//! The pause-point cases of refused edits for the single-file operations, through the debug binary
+//! ("Write procedure", ADR-DEBUG-PAUSE-POINT): the only file of each edit changed at the pause
+//! before step 2, and at its pause before its second check; for `item create` into a new document,
+//! that document created.
 
 #![cfg(debug_assertions)]
 
@@ -123,6 +123,7 @@ fn change(root: &Path, path: &str, created: bool) -> String {
     contents
 }
 
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
 #[test]
 fn refuses_an_edit_whose_file_changed_at_either_pause() {
     for (args, path, created) in operations() {

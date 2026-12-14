@@ -1,6 +1,6 @@
-//! An evaluation never outlives the `mara` process that started it (DES-RULE-EXECUTION): a
-//! signal that ends `mara`, through the CLI or `mara mcp`, also ends Soufflé, and SIGINT,
-//! SIGTERM and SIGHUP remove the private directory before `mara` ends by that signal.
+//! An evaluation never outlives the `mara` process that started it: a signal that ends `mara`,
+//! through the CLI or `mara mcp`, also ends Soufflé, and SIGINT, SIGTERM and SIGHUP remove the
+//! private directory before `mara` ends by that signal.
 
 use std::fs;
 use std::io::Write;

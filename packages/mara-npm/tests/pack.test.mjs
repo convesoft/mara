@@ -1,8 +1,8 @@
-// The real packaging script and install verification on the packages' files (DES-PACKAGES,
-// ADR-BUNDLED-DOCS, VER-INSTALL-WITHOUT-TOOLCHAIN): run in a disposable workspace, a Git repository
-// with a copy of packages/mara-npm and the browser workspace's sources, a Cargo workspace whose
-// `cargo metadata` gives the version, and stand-ins of the builds in its `target/`. Every child
-// starts in the test's temporary directory, so that no project `.npmrc` of the caller applies.
+// The real packaging script and install verification on the packages' files (ADR-BUNDLED-DOCS).
+// Run in a disposable workspace, a Git repository with a copy of
+// packages/mara-npm and the browser workspace's sources, a Cargo workspace whose `cargo metadata`
+// gives the version, and stand-ins of the builds in its `target/`. Every child starts in the
+// test's temporary directory, so that no project `.npmrc` of the caller applies.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reads npm's public registry for release.yml (DES-RELEASE-WORKFLOW in docs/distribution.mara.md):
+# Reads npm's public registry for release.yml:
 #
 #   npm-registry.sh shasum <package> <version>   the version's `dist.shasum`, or nothing when npm
 #                                                has no such version or no such package

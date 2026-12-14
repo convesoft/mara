@@ -1,10 +1,9 @@
-// The parity cases of VER-HOST-COMPARISON for several hosts at once: each request runs in CLI
-// direct mode on a baseline copy of the project, then on each host's own copy, which held the same
-// files before it; each host must return what direct mode printed and leave the files it left,
-// once the MIDs it generated are paired with direct mode's by path and line
-// (VER-CLI-MCP-PARITY). Then each host's copy is made equal to the baseline again, so that the
-// next request starts from the same files everywhere. A test's own file edits change the
-// baseline and reach every host the same way.
+// The parity cases of host comparisons for several hosts at once: each request runs in CLI direct
+// mode on a baseline copy of the project, then on each host's own copy, which held the same files
+// before it; each host must return what direct mode printed and leave the files it left, once the
+// MIDs it generated are paired with direct mode's by path and line. Then each host's copy is made
+// equal to the baseline again, so that the next request starts from the same files everywhere. A
+// test's own file edits change the baseline and reach every host the same way.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -24,9 +23,9 @@ import {
 const maraBin = process.env.MARA_BIN;
 
 /**
- * The MCP tool call `name` with `args` to `mara mcp --no-daemon` bound to `root`: what it
- * returns, as `{ status, json }` with the status that the CLI would exit with. The baseline of an
- * argument that a client rejects, whose message names the parameter as MCP does (DES-MCP-SERVER).
+ * The MCP tool call `name` with `args` to `mara mcp --no-daemon` bound to `root`: what it returns,
+ * as `{ status, json }` with the status that the CLI would exit with. The baseline of an argument
+ * that a client rejects, whose message names the parameter as MCP does.
  */
 export function mcpDirect(root, name, args) {
   const lines = [
@@ -220,8 +219,8 @@ export class Lockstep {
 
 /**
  * A TypeScript module that declares each object of `printed`, `{ name, json }`, as the result of
- * its operation, or as a failure, with the library's types (VER-NODE-LIBRARY): it compiles only
- * when the types hold every member that the operations printed, and no other.
+ * its operation, or as a failure, with the library's types: it compiles only when the types hold
+ * every member that the operations printed, and no other.
  */
 export function printedModule(printed) {
   const lines = ['import type { FailureReply, Result } from "@convesoft/mara";', ""];

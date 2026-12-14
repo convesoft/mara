@@ -1,6 +1,5 @@
-//! Soufflé in a browser workspace (DES-RULE-EXECUTION in `docs/rules/evaluation.mara.md`): the
-//! package's worker runs each evaluation in Soufflé's worker, where the module cannot wait for
-//! it, so a request is answered by passes.
+//! Soufflé in a browser workspace: the package's worker runs each evaluation in Soufflé's worker,
+//! where the module cannot wait for it, so a request is answered by passes.
 //!
 //! A pass runs the request as the native host does, up to each evaluation. An evaluation whose
 //! run the worker has not made yet records that run, the files of its private directory with

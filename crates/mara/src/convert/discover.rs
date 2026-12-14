@@ -1,7 +1,7 @@
 //! The documents of a 0.3.0 project: the `*.mara.md` files that its include patterns match, read
 //! with 0.3.0's pattern syntax, brace alternatives and character classes included, and that no
-//! `.gitignore` file ignores. As in the input inventory (DES-INPUTS-AND-KEYS in
-//! `docs/engine.mara.md`), `.git`, symbolic links and other projects' roots are skipped.
+//! `.gitignore` file ignores. As in the input inventory, `.git`, symbolic links and other
+//! projects' roots are skipped.
 
 use std::fs;
 use std::sync::Arc;

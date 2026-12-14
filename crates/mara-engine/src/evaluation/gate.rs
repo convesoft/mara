@@ -1,5 +1,4 @@
-//! The outcome of a gate for the items a request names (DES-GATE-OUTCOME in
-//! `docs/rules/index.mara.md`).
+//! The outcome of a gate for the items a request names.
 
 use crate::config::{Consumer, Entry};
 use crate::facts::Value;

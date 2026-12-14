@@ -14,5 +14,7 @@ Likely causes to investigate and fix:
 - `library_timing` also runs inside `mara:test` concurrently with 629 other nextest tests on a 4-core runner.
 
 - [ ] Measure which gap (first callback vs middle vs settle) caused the >200 ms delay on `ubuntu-22.04-arm`
-- [ ] Fix the test or addon loading without loosening `VER-NODE-LIBRARY`'s 200 ms non-blocking guarantee
+- [ ] Fix the test or addon loading without loosening the 200 ms event-loop limit in `library_timing`
 - [ ] Local checks pass
+
+See REQ-NODE-LIBRARY.

@@ -1,4 +1,4 @@
-//! The report file: refused when it cannot be kept, and kept by a rerun (VER-CONVERSION,
+//! The report file: refused when it cannot be kept, and kept by a rerun (conversion tests,
 //! ADR-CONVERSION-REPORT-FILE).
 
 use std::os::unix::fs::symlink;

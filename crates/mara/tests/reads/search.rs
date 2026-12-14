@@ -1,4 +1,4 @@
-//! VER-SEARCH-CASES: `search` on a project whose items and narrative hold planted words.
+//! `search` on a project whose items and narrative hold planted words.
 
 use serde_json::Value;
 
@@ -15,6 +15,7 @@ fn found(project: &Project, args: &[&str]) -> Vec<String> {
     names(&search(project, args)["results"])
 }
 
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
 #[test]
 fn every_query_word_in_the_node_s_own_text() {
     let project = Project::new();
@@ -174,6 +175,7 @@ pub const FILTER_CASES: &[(&str, &str, &str, &[&str])] = &[
     ("--id", "REQ-TWO", "REQ-TWP", &["REQ-TWO"]),
 ];
 
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
 #[test]
 fn filters_match_exactly() {
     let project = filter_project();
@@ -235,6 +237,7 @@ fn filters_match_exactly() {
     );
 }
 
+// @mara verifies REQ-SEARCH-RANKING
 #[test]
 fn exact_matches_first_then_ids_titles_and_headings() {
     let project = Project::new();
@@ -301,6 +304,7 @@ fn exact_matches_first_then_ids_titles_and_headings() {
     );
 }
 
+// @mara verifies REQ-TYPO-TOLERANT-SEARCH
 #[test]
 fn tolerates_one_edit_from_four_characters_and_two_from_eight() {
     let project = Project::new();

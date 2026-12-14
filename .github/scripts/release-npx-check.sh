@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The first step of release.yml's Registry check (DES-RELEASE-WORKFLOW in
-# docs/distribution.mara.md):
+# The first step of release.yml's Registry check:
 #
 #   release-npx-check.sh
 #

@@ -1,6 +1,4 @@
-//! Work-counter and scaling tests (VER-WORK-COUNTERS and VER-SCALING in
-//! `docs/verification.mara.md`) of the real `mara` binary on generated corpora
-//! (DES-PERFORMANCE-HARNESS in `docs/performance.mara.md`).
+//! Work-counter and scaling tests of the real `mara` binary on generated corpora.
 
 mod cli;
 mod code_add;

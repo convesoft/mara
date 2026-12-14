@@ -1,6 +1,5 @@
-//! The CLI as a client of the daemon: the cases of VER-DAEMON-START (REQ-FIRST-CALL-IN-PROCESS,
-//! DES-DAEMON-LIFECYCLE) through reads, and the result of a request the daemon serves, which is
-//! that of direct mode, paths resolved from the client's directory included.
+//! Check CLI startup and compare daemon reads with direct mode, including paths relative to the
+//! client's directory.
 
 use std::fs::{self, File, TryLockError};
 use std::path::Path;
@@ -38,6 +37,7 @@ pub(crate) fn assert_direct_but_counts(run: &Run, direct: &Run) {
     assert_eq!(without_stats(run), without_stats(direct), "{run:?}");
 }
 
+// @mara verifies REQ-FIRST-CALL-IN-PROCESS
 #[test]
 fn the_first_read_runs_in_process_and_starts_a_daemon_that_serves_the_next() {
     let test = Test::new();
@@ -134,10 +134,10 @@ fn direct_mode_reaches_and_starts_no_daemon() {
     assert_eq!(test.daemons(), [pid]);
 }
 
-/// DES-OPERATIONS: a command line means what it means in direct mode when the daemon serves it.
-/// The direct-mode flag's text as an option's value is that value, and an option that does not
-/// repeat, given twice, is rejected by the CLI before it sends a request, and the daemon refuses
-/// a request that repeats it.
+/// "Operations": a command line means what it means in direct mode when the daemon serves it. The
+/// direct-mode flag's text as an option's value is that value, and an option that does not repeat,
+/// given twice, is rejected by the CLI before it sends a request, and the daemon refuses a request
+/// that repeats it.
 #[test]
 fn arguments_mean_the_same_through_the_daemon_as_in_direct_mode() {
     use mara::daemon::{PROTOCOL_VERSION, read_frame, write_frame};
@@ -146,9 +146,8 @@ fn arguments_mean_the_same_through_the_daemon_as_in_direct_mode() {
     let pid = test.start_in(&project, &[]);
     test.wait_for_session(&project);
 
-    // Served by the daemon (VER-DAEMON-START): the first call reports the opening of the
-    // session; the same request again on unchanged files reports no work, which direct mode
-    // never does.
+    // Served by the daemon: the first call reports the opening of the session; the same request
+    // again on unchanged files reports no work, which direct mode never does.
     let value: &[&str] = &[
         "--debug-stats",
         "--format",
@@ -468,10 +467,9 @@ fn the_daemon_resolves_paths_from_the_clients_directory() {
     );
 }
 
-/// A query whose program uses code links gives, through the daemon, the rows of direct mode,
-/// and after a marker moves to another item the rows of the code as it is then
-/// (DES-CODE-READERS); so does `query report` of an invariant over code links, whose proof
-/// places the code link at its marker.
+/// A query whose program uses code links gives, through the daemon, the rows of direct mode, and
+/// after a marker moves to another item the rows of the code as it is then; so does `query report`
+/// of an invariant over code links, whose proof places the code link at its marker.
 #[test]
 fn a_query_over_code_links_gives_the_rows_of_direct_mode_after_a_marker_changes() {
     let test = Test::new();
@@ -595,8 +593,8 @@ fn a_read_whose_daemon_is_killed_fails_with_daemon_lost() {
 }
 
 /// The operations that read code give through the daemon what they give in direct mode, at the
-/// grammar level too (DES-CODE-READERS): the daemon finds the grammar cache from its own
-/// environment, which here has the client's `HOME`.
+/// grammar level too: the daemon finds the grammar cache from its own environment, which here has
+/// the client's `HOME`.
 #[test]
 fn code_operations_through_the_daemon_match_direct_mode() {
     let test = Test::new();
@@ -608,7 +606,7 @@ fn code_operations_through_the_daemon_match_direct_mode() {
         crate::SCHEMA
     );
     fs::write(project.join(".mara/schema.toml"), schema).unwrap();
-    // The Rust grammar of VER-GRAMMAR-MARKERS in the per-user cache of `home/`, and pinned.
+    // The Rust fixture grammar in the per-user cache of `home/`, and pinned.
     let home = test.path().join("home");
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars/rust");
     let wasm = fs::read(fixtures.join("tree-sitter-rust.wasm")).unwrap();
@@ -679,9 +677,9 @@ fn code_operations_through_the_daemon_match_direct_mode() {
 /// How long the grammar may take on the file that stalls it: the length of the scan.
 const STALLED_SCAN: Duration = Duration::from_secs(10);
 
-/// While a request over code links scans a file that keeps the grammar busy, a read of the
-/// same project that needs no code is answered: the scan holds none of the session's inputs
-/// (DES-DAEMON-SESSIONS, REQ-READS-DURING-VALIDATION). By order: the read returns while the
+/// While a request over code links scans a file that keeps the grammar busy, a read of the same
+/// project that needs no code is answered: the scan holds none of the session's inputs ("Sessions,
+/// watching and concurrency", REQ-READS-DURING-VALIDATION). By order: the read returns while the
 /// scanning request still runs, long before the grammar's time is up.
 fn a_read_is_answered_while_a_code_scan_runs(scanning: &[&str]) {
     let test = Test::new();

@@ -1,6 +1,4 @@
-//! VER-CODE-FACTS at the basic level: a program copies the code-link relation of DES-FACT-BRIDGE
-//! and `source_complete` into relations headed by an item's MID, read through `query execute`
-//! and compared with what `relation list` gives. The grammar-level run waits for mara-s9gak4.
+//! Read code links through a program and compare them with the edges returned by `relation list`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -56,8 +54,8 @@ const MARKERS: [(&str, &str); 2] = [
     ),
 ];
 
-/// The project of VER-CODE-MARKERS with [`LINKS`] and [`PLAIN`] declared, a query on each of
-/// their relations, and [`MARKERS`].
+/// A marker fixture with [`LINKS`] and [`PLAIN`] declared, a query on each of their
+/// relations, and [`MARKERS`].
 fn project() -> Project {
     let project = Project::new();
     project.write(".mara/rules/links.dl", LINKS);
@@ -232,8 +230,7 @@ fn a_program_without_code_links_reads_no_code() {
     );
 }
 
-/// A proof leaf that is a code link is placed at its code file and the marker's line
-/// (DES-RULE-EXECUTION).
+/// A proof leaf that is a code link is placed at its code file and the marker's line.
 #[test]
 fn query_report_places_a_code_link_leaf_at_its_marker() {
     let project = project();
@@ -375,8 +372,8 @@ fn a_grammar_that_falls_back_gives_basic_rows_and_code_stays_complete() {
     }
 }
 
-/// At the grammar level too, a `code_link` proof leaf shows the code file and the marker's
-/// line, not the declaration's (DES-RULE-EXECUTION).
+/// At the grammar level too, a `code_link` proof leaf shows the code file and the marker's line,
+/// not the declaration's.
 #[test]
 fn at_the_grammar_level_a_code_link_leaf_is_at_the_marker() {
     let (project, ..) = grammar_project();

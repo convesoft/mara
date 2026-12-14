@@ -1,5 +1,5 @@
 //! What a case that writes changed, so that the next run starts from the same files: restored
-//! outside the timed span (DES-PERFORMANCE-HARNESS).
+//! outside the timed span.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -114,9 +114,8 @@ fn files(root: &Path) -> (BTreeMap<PathBuf, Vec<u8>>, BTreeSet<PathBuf>) {
     (files, directories)
 }
 
-/// Waits until a write started now finds every file changed at or before `last` settled: at
-/// least 2 s after its last change, so its checks read it again only when DES-INPUTS-AND-KEYS
-/// would (VER-WORK-COUNTERS).
+/// Waits until a write started now finds every file changed at or before `last` settled: at least
+/// 2 s after its last change, so its checks read it again only when "Project inputs" would.
 pub fn settle(last: SystemTime) {
     let settled = last + Duration::from_millis(2_100);
     if let Ok(wait) = settled.duration_since(SystemTime::now()) {

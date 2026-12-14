@@ -13,10 +13,10 @@ use crate::work::WorkCounts;
 use crate::write::{self, ReadBack, Splice, label};
 
 // @mara implements REQ-EDIT-RELATIONS
-/// Adds the row of relation `relation` from the item `source` to the item `target`: the
-/// relation's label and a canonical link (DES-RELATION-LINKS), after the last row of the
-/// source's table. Refused for an inverse name, a relation that the schema does not lead from
-/// the source's type to the target's, and a row that is already there.
+/// Adds the row of relation `relation` from the item `source` to the item `target`: the relation's
+/// label and a canonical link, after the last row of the source's table. Refused for an inverse
+/// name, a relation that the schema does not lead from the source's type to the target's, and a
+/// row that is already there.
 pub fn relation_add(
     snapshot: &Snapshot,
     source: &str,
@@ -120,7 +120,7 @@ pub fn relation_remove(
     );
     let (source_item, target_item) = (snapshot.item(from), snapshot.item(to));
     // A row of a type that is no source of the relation is a field or an undeclared key, never
-    // this relation (DES-SNAPSHOT).
+    // this relation.
     let source_kind = kind(source_item);
     if schema.relation_from(&source_kind, &name).is_none() {
         return Err(EditError::invalid(format!(

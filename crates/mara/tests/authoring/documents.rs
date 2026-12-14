@@ -1,6 +1,5 @@
-//! The alpha.2 rows of docs/verification.mara.md for the single-file operations: the
-//! writer row of VER-GITHUB-RENDERING, the `item update` row of VER-MID-RESOLUTION and the write
-//! row of VER-NESTED-PROJECTS.
+//! Check the written Markdown as a reader follows its links. Edits preserve identity and respect
+//! nested project boundaries.
 
 use std::collections::HashMap;
 
@@ -41,6 +40,7 @@ fn links_resolve(files: &[(String, String)]) -> usize {
     links
 }
 
+// @mara verifies REQ-SOURCE-IS-PUBLISHED-FORM
 #[test]
 fn written_items_and_links_resolve_as_github_resolves_them() {
     let project = Project::new();
@@ -90,6 +90,7 @@ fn written_items_and_links_resolve_as_github_resolves_them() {
     project.valid();
 }
 
+// @mara verifies REQ-STABLE-IDENTITY
 #[test]
 fn an_updated_item_resolves_by_its_mid() {
     let project = Project::new();

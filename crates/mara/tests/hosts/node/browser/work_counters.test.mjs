@@ -1,8 +1,7 @@
-// The browser workspace's warm rows of VER-WORK-COUNTERS (docs/verification.mara.md) on the 1×
-// corpus of the performance harness, read through the workspace's debug stats option
-// (DES-PERFORMANCE-HARNESS). Contents the caller supplies or writes are hashed by the engine and
-// are no file reads; Soufflé's worker starts no process, so a program run counts no subprocess
-// spawn.
+// The browser workspace's warm counters on the 1× corpus of the performance harness,
+// read through the workspace's debug stats option. Contents the caller supplies or writes are
+// hashed by the engine and are no file reads; Soufflé's worker starts no process, so a program run
+// counts no subprocess spawn.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -83,7 +82,7 @@ describe("a browser workspace does only the work that a change calls for", { tim
     const validated = await stats("project_validate");
     assert.ok(validated.program_runs > 0, JSON.stringify(validated));
     // Validation ran `knowledge.dl` with the snapshot's facts, since invariants use it, and
-    // compiled `readiness.dl`, which no invariant uses, against empty facts (DES-RULE-EXECUTION).
+    // compiled `readiness.dl`, which no invariant uses, against empty facts.
     assert.deepEqual(await stats("query_execute", { name: "requirement-basis" }), NONE);
     assert.deepEqual(await stats("query_view", { name: "risk-treatment" }), { ...NONE, program_runs: 1 });
     assert.deepEqual(await stats("query_view", { name: "risk-treatment" }), NONE);

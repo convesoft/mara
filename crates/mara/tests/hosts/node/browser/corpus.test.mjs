@@ -1,8 +1,7 @@
-// The 1× corpus row of VER-HOST-COMPARISON (docs/verification.mara.md): a browser workspace
-// supplied with the corpus of the performance harness runs every query and view of the
-// `engineering` template, `query gate` with the corpus's gate inputs and `query report` of its
-// failing row, and gives the rows of CLI direct mode: Soufflé's WebAssembly and native builds
-// give the same outputs.
+// The 1× corpus row of host comparisons: a browser workspace supplied with the corpus of the
+// performance harness runs every query and view of the `engineering` template, `query gate` with
+// the corpus's gate inputs and `query report` of its failing row, and gives the rows of CLI direct
+// mode: Soufflé's WebAssembly and native builds give the same outputs.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

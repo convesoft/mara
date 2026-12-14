@@ -1,8 +1,8 @@
-//! The daemon's watches (DES-DAEMON-SESSIONS), as the kernel lists them in the `fdinfo` of the
-//! daemon's inotify descriptor: they exist once `daemon start` opened a session, before any
-//! request, and they follow a directory that is moved away and replaced, or deleted and created
-//! again, as a branch checkout does. A sync of a session's watches holds no lock across its
-//! system calls: the watcher reads events and derives meanwhile.
+//! The daemon's watches, as the kernel lists them in the `fdinfo` of the daemon's inotify
+//! descriptor: they exist once `daemon start` opened a session, before any request, and they
+//! follow a directory that is moved away and replaced, or deleted and created again, as a branch
+//! checkout does. A sync of a session's watches holds no lock across its system calls: the watcher
+//! reads events and derives meanwhile.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;

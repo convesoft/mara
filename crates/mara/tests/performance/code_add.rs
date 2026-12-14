@@ -1,6 +1,5 @@
-//! `code add`: its row of VER-CODE-WORK-COUNTERS and its VER-SCALING case, from the loopback
-//! repository of VER-CODE-ADD; and the case of VER-CODE-ADD that no other operation connects to
-//! another machine.
+//! Measure grammar installation against a loopback repository and check that other operations
+//! make no remote connections.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -55,11 +54,12 @@ fn pinned_by(root: &Path, args: &[String], original: &[u8]) -> WorkCounts {
 }
 
 /// The configuration read and hashed for the edit, then checked at step 2 and again before its
-/// rename (DES-WRITE-PROCEDURE), each check reading it again only when DES-INPUTS-AND-KEYS would.
-/// The test fixes the configuration's state for each count, whatever the runner's speed: last
-/// changed at least 2 s before the run, so neither check reads it; or with a modification time
-/// ahead of the run's clock, which keeps the record unsettled at each check, so both read it. No
-/// document or code file is read, parsed or scanned.
+/// rename, each check reading it again only when "Project inputs" would. The test fixes the
+/// configuration's state for each count, whatever the runner's speed: last changed at least 2 s
+/// before the run, so neither check reads it; or with a modification time ahead of the run's
+/// clock, which keeps the record unsettled at each check, so both read it. No document or code
+/// file is read, parsed or scanned.
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn code_add_counts() {
     let (server, args) = repository();
@@ -76,7 +76,7 @@ fn code_add_counts() {
         hashes: reads,
         ..WorkCounts::default()
     };
-    // Settled: the write row of VER-WORK-COUNTERS, a cold request's one read and nothing more.
+    // Settled: the write row of work counters, a cold request's one read and nothing more.
     restore::settle(SystemTime::now());
     for (size, corpus, original) in &corpora {
         let work = pinned_by(corpus.root(), &args, original);
@@ -99,6 +99,7 @@ fn code_add_counts() {
 
 /// Times `code add` alone: the configuration it pinned is restored before each run, outside the
 /// timed span. Each run trusts the repository anew, so it fetches and caches the files again.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -106,7 +107,7 @@ fn code_add_counts() {
 )]
 fn code_add_growth_per_doubling() {
     if cfg!(debug_assertions) {
-        panic!("VER-SCALING times a release build");
+        panic!("scaling tests require a release build");
     }
     let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
         .iter()
@@ -139,7 +140,8 @@ struct Probe {
 /// `mara mcp`, as the harness's cases run them, with the corpus's one grammar pin naming the
 /// counting loopback repository and the per-user cache, valid and empty, inside the test's `HOME`:
 /// no connection, the expected exit status, and `unavailable-grammar` in the result of each one
-/// that reads code and returns diagnostics (VER-CODE-ADD).
+/// that reads code and returns diagnostics.
+// @mara verifies REQ-ONLY-CODE-ADD-DOWNLOADS
 #[test]
 #[cfg(target_os = "linux")]
 fn no_other_operation_connects_to_another_machine() {
@@ -161,7 +163,7 @@ fn no_other_operation_connects_to_another_machine() {
         config.replacen(header, &format!("{header}{pin}"), 1),
     )
     .unwrap();
-    // The cache the binary reads on Linux without `XDG_CACHE_HOME` (DES-GRAMMAR-ASSETS).
+    // The cache the binary reads on Linux without `XDG_CACHE_HOME`.
     let home = temporary("mara-home-");
     let cache = home.path().join(".cache/mara/grammars");
     fs::create_dir_all(&cache).unwrap();

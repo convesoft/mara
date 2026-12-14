@@ -845,7 +845,7 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
         let documents = documents(&snapshot);
         let line_of = |at: usize| 1 + crate::read::tests::breaks(&text[..at]);
         // The start of each code span over several lines, with the words the parser rendered of
-        // it: a word in one has that position (DES-SEARCH-REQUESTS).
+        // it: a word in one has that position.
         let code_starts = multi_line_code_spans(&parsed);
         for (n, zone, construct, range, fixed) in cases {
             let case = format!("{zone}, {construct:?}, {nl:?}");

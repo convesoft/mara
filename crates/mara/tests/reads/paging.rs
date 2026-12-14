@@ -1,5 +1,4 @@
-//! VER-CURSOR-WALK and VER-PAGE-LIMITS: every read operation on a project with more results than
-//! a page holds.
+//! Every read operation on a project with more results than a page holds.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -88,6 +87,7 @@ fn walk(
     }
 }
 
+// @mara verifies REQ-BOUNDED-PAGES
 #[test]
 fn following_every_cursor_yields_each_record_once() {
     let project = many(10);
@@ -132,6 +132,7 @@ fn with_cursor(project: &Project, args: &[&str], cursor: &str) -> crate::Run {
     project.run(&all)
 }
 
+// @mara verifies REQ-BOUNDED-PAGES
 #[test]
 fn a_cursor_goes_stale_only_when_what_its_result_reads_changes() {
     for (args, _, _) in READS {
@@ -300,6 +301,7 @@ fn a_record_larger_than_a_page_fails_with_a_diagnostic_naming_it() {
     );
 }
 
+// @mara verifies REQ-PAGE-LIMITS
 #[test]
 fn a_page_holds_twenty_records_or_the_number_asked_for() {
     let project = many(10);
@@ -326,6 +328,7 @@ fn a_page_holds_twenty_records_or_the_number_asked_for() {
     }
 }
 
+// @mara verifies REQ-PAGE-LIMITS
 #[test]
 fn no_page_exceeds_the_byte_limit() {
     let project = many(2000);

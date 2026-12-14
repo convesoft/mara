@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The dispatcher of `@convesoft/mara` (DES-PACKAGES): it runs the `mara` of the native package of
+// The dispatcher of `@convesoft/mara`: it runs the `mara` of the native package of
 // this platform, installed at exactly this package's version.
 
 "use strict";
@@ -53,7 +53,7 @@ function compareVersions(left, right) {
 
 // The folder of the native package for this platform, installed for this dispatcher at its
 // version; throws an error whose message says why none can run. The Node library loads its addon
-// from the same folder (DES-NODE-LIBRARY).
+// from the same folder.
 function nativePackage() {
   const platform = platforms.find(
     (candidate) => candidate.os === process.platform && candidate.cpu === process.arch,

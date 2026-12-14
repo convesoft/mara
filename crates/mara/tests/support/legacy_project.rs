@@ -1,5 +1,5 @@
-//! The 0.3.0 input of the performance harness (DES-PERFORMANCE-HARNESS in
-//! `docs/performance.mara.md`): a small hand-written 0.3.0 project, by path, `.git` included.
+//! The 0.3.0 input of the performance harness: a small hand-written 0.3.0 project, by path, `.git`
+//! included.
 
 pub const FILES: [(&str, &str); 14] = [
     (

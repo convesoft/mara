@@ -1,4 +1,4 @@
-//! VER-DELETE-ITEM: `item delete` removes only an item that nothing else targets.
+//! `item delete` removes only an item that nothing else targets.
 
 use serde_json::Value;
 
@@ -41,6 +41,7 @@ fn removes_an_item_that_only_it_targets() {
     project.valid();
 }
 
+// @mara verifies REQ-DELETE-ITEM
 #[test]
 fn refuses_an_item_that_other_text_targets_and_lists_each_place() {
     let project = Project::new();

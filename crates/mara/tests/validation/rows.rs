@@ -1,6 +1,5 @@
-//! How a row is read: as a field or a relation by the item's type (DES-SNAPSHOT,
-//! DES-SCHEMA-CHECKS), and every row's value checked on its own, repeated ones included
-//! (REQ-REPORT-EVERY-PROBLEM).
+//! How a row is read: as a field or a relation by the item's type, and every row's value checked
+//! on its own, repeated ones included (REQ-REPORT-EVERY-PROBLEM).
 
 use crate::{Dir, SCHEMA, at, document, item, json, line_of};
 
@@ -235,9 +234,9 @@ fn a_repeated_row_repeats_its_own_problems_and_not_the_shared_ones() {
     );
 }
 
-/// Every message that lists names lists at most 10 of them, then `and <N> more`
-/// (DES-SCHEMA-CHECKS): statuses, enum values, allowed target types, the items of a cycle and
-/// the holders of an ambiguous handle, each here with more than ten.
+/// Every message that lists names lists at most 10 of them, then `and <N> more`: statuses, enum
+/// values, allowed target types, the items of a cycle and the holders of an ambiguous handle, each
+/// here with more than ten.
 #[test]
 fn every_list_in_a_message_shows_ten_names_and_counts_the_rest() {
     let quoted = |prefix: &str, count: usize| -> Vec<String> {

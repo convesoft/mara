@@ -1,7 +1,7 @@
-//! VER-NEVER-STALE (REQ-NEVER-STALE, DES-DAEMON-SESSIONS): a request that the daemon serves in
-//! its project's session returns what CLI direct mode returns on the files as they are. Each
-//! change is made by the test's own file operations; the requests are sent at once, without
-//! waiting for the watcher, and again 2 s later, after the watcher re-derived.
+//! REQ-NEVER-STALE: a request that the daemon serves in its project's session returns what CLI
+//! direct mode returns on the files as they are. Each change is made by the test's own file
+//! operations; the requests are sent at once, without waiting for the watcher, and again 2 s
+//! later, after the watcher re-derived.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -95,7 +95,7 @@ const READS: &[&[&str]] = &[
 
 /// Sends `args` to the daemon `pid` in `directory`, then runs it in direct mode: both print the
 /// same and exit the same. That daemon answered it: `served` of `mara daemon status` rose by one
-/// across it (VER-DAEMON-START), so a request that fell back to direct mode fails.
+/// across it, so a request that fell back to direct mode fails.
 #[track_caller]
 fn same(test: &Test, pid: u32, directory: &Path, args: &[&str]) -> Run {
     let before = served_count(test, pid);
@@ -149,6 +149,7 @@ pub(crate) fn daemon(test: &Test, root: &Path) -> u32 {
     pid
 }
 
+// @mara verifies REQ-NEVER-STALE
 #[test]
 fn every_change_of_a_document_is_seen_by_the_next_request() {
     let test = Test::new();
@@ -185,6 +186,7 @@ fn every_change_of_a_document_is_seen_by_the_next_request() {
     });
 }
 
+// @mara verifies REQ-NEVER-STALE
 #[test]
 fn a_changed_schema_configuration_or_gitignore_is_seen_by_the_next_request() {
     let test = Test::new();
@@ -230,6 +232,7 @@ fn a_replaced_documents_directory_is_seen_by_the_next_request() {
 }
 
 /// A program file, a file a request supplies as an input, and a code file, each edited.
+// @mara verifies REQ-NEVER-STALE
 #[test]
 fn an_edited_program_input_or_code_file_is_seen_by_the_next_request() {
     let test = Test::new();
@@ -259,7 +262,7 @@ fn an_edited_program_input_or_code_file_is_seen_by_the_next_request() {
     });
 }
 
-/// The long program of VER-EVALUATION-TIME-LIMIT behind the invariant's relation.
+/// The long program of evaluation deadline tests behind the invariant's relation.
 pub(crate) const LONG: &str = ".include \"mara.dl\"\n.decl n(x: number)\nn(x) :- x = range(0, 1000).\n\
                     .decl bad(m: Mid, c: number)\n\
                     bad(m, c) :- item(m, _, _, _, _, _), \
@@ -326,7 +329,7 @@ fn a_validation_answers_for_the_files_it_read_and_the_next_for_the_files_after()
     assert_eq!(test.daemons(), [pid]);
 }
 
-/// The idle case of VER-NEVER-STALE, with `MARA_TEST_IDLE_SECONDS` (ADR-TEST-IDLE-PERIOD).
+/// Session expiry, with `MARA_TEST_IDLE_SECONDS` (ADR-TEST-IDLE-PERIOD).
 #[test]
 fn idle_sessions_are_dropped_and_the_daemon_exits_with_the_last() {
     let test = Test::new();
@@ -397,16 +400,15 @@ fn two_copies_of_a_project_are_answered_each_from_its_own_files() {
     assert_eq!(test.sessions(), [one, two]);
 }
 
-/// A program over code links (DES-CODE-READERS): the code files it reads are inputs of the
-/// session like any other.
+/// A program over code links: the code files it reads are inputs of the session like any other.
 const LINKED: &str = ".include \"mara.dl\"\n.decl linked(dst: Mid, id: Id, path: Path, line: number)\n\
                       linked(d, i, p, l) :- code_link(_, d, p, l, _, _), item(d, _, i, _, _, _).\n";
 
-/// A changed marker, an added and a removed code file, a changed `[code]` table, and a code
-/// file edited twice within one second are each seen by the next query, report and item
-/// validation over code links. An edit that keeps the file's whole stat, within the timestamp
-/// tick of the check that read it, is found by the 2 s rule of DES-INPUTS-AND-KEYS, which
-/// `tracked::tests` checks with an injected clock: code files go through the same check.
+/// A changed marker, an added and a removed code file, a changed `[code]` table, and a code file
+/// edited twice within one second are each seen by the next query, report and item validation over
+/// code links. An edit that keeps the file's whole stat, within the timestamp tick of the check
+/// that read it, is found by the 2 s rule of "Project inputs", which `tracked::tests` checks with
+/// an injected clock: code files go through the same check.
 #[test]
 fn every_change_of_code_is_seen_by_the_next_request_over_code_links() {
     let test = Test::new();
@@ -477,7 +479,7 @@ fn every_change_of_code_is_seen_by_the_next_request_over_code_links() {
     same(&test, pid, &root, &["--format", "json", "item", "list"]);
     same(&test, pid, &root, linked);
     // Nothing changed since a settled check: a warm request reads, hashes, parses, builds and
-    // scans nothing (DES-PERFORMANCE-HARNESS).
+    // scans nothing.
     settle();
     for args in reads {
         let counted: Vec<&str> = ["--debug-stats"].iter().chain(*args).copied().collect();

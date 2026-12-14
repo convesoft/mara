@@ -1,7 +1,7 @@
-//! The host side of the `mara` command line: everything that touches the filesystem
-//! (DES-ENGINE-BOUNDARY in `docs/engine.mara.md`). Its WebAssembly build runs the document
-//! operations in a browser workspace, on files in memory ([`system`], DES-BROWSER-WORKSPACE in
-//! `docs/hosts/index.mara.md`), without the daemon, MCP, grammars and downloads.
+//! The host side of the `mara` command line: everything that touches the filesystem. Its
+//! WebAssembly build runs the document operations in a browser workspace, on files in memory
+//! ([`system`], `docs/hosts.mara.md` (Browser workspace)), without the daemon, MCP, grammars and
+//! downloads.
 
 // The operations name the library's modules as `mara::…`, as a crate that depends on it does.
 extern crate self as mara;

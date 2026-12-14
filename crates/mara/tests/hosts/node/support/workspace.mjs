@@ -1,6 +1,6 @@
 // A browser workspace of a test's page beside a copy of the same fixture in CLI direct mode, so
-// that each request compares the two (VER-HOST-COMPARISON): the copy receives the same requests
-// and the same writes of the caller, and its files are the expected bytes.
+// that each request compares the two: the copy receives the same requests and the same writes of
+// the caller, and its files are the expected bytes.
 
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
@@ -94,7 +94,7 @@ export class Compared {
 
   /**
    * Removes the file at `path` in the workspace and in the copy, with each directory above it in
-   * the copy that it leaves empty, as the workspace's memory does (DES-BROWSER-WORKSPACE).
+   * the copy that it leaves empty, as the workspace's memory does.
    */
   async remove(path) {
     assert.deepEqual(await this.page.harness("remove", path), {});

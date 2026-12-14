@@ -1,5 +1,5 @@
-//! The lines of one HTML block: MID anchor lines (DES-MID-ANCHOR), and the end tag of a
-//! `script`, `pre`, `style` or `textarea` block written other than in lowercase (DES-REGIONS).
+//! The lines of one HTML block: MID anchor lines, and the end tag of a `script`, `pre`, `style` or
+//! `textarea` block written other than in lowercase.
 
 use super::anchor_line;
 

@@ -1,8 +1,7 @@
-//! `project init`: REQ-PROJECT-INIT in `docs/project.mara.md` and DES-PROJECT-INIT in
-//! `docs/project.mara.md`.
+//! `project init`: REQ-PROJECT-INIT in `docs/project.mara.md`.
 //!
-//! The templates are embedded in the binary. Their files are written through the write
-//! procedure (DES-WRITE-PROCEDURE) as files that must not exist, the configuration last.
+//! The templates are embedded in the binary. Their files are written through the write procedure
+//! as files that must not exist, the configuration last.
 
 use std::fs::{self, File};
 use std::io;
@@ -26,25 +25,42 @@ pub const PROJECT: Operation = Operation {
     run: Run::Document(project_init),
 };
 
-/// `--template engineering|empty`: the template to write, `engineering` when left out.
 const TEMPLATE: Opt = Opt {
     name: "template",
-    value: "engineering|empty",
-    help: "`engineering`, the default, or `empty`, which declares no type and no relation.",
+    value: "lean|engineering|empty",
+    help: "`lean` (default) for goals, requirements, decisions and risks, \
+           `engineering` for readiness gates, or `empty` for a schema without types or relations.",
     repeatable: false,
     required: false,
     kind: Kind::Text,
     check: |value| match template(value) {
         Some(_) => Ok(()),
         None => Err(format!(
-            "the template is `engineering` or `empty`, not `{value}`"
+            "the template is `lean`, `engineering` or `empty`, not `{value}`"
         )),
     },
 };
 
-/// The files of the `engineering` template: the vocabulary of DES-ENGINEERING-VOCABULARY, the
-/// programs of the template's knowledge rules and readiness, and the example configuration of
-/// DES-PROJECT-CONFIGURATION with their entries.
+const LEAN: &[(&str, &str)] = &[
+    (
+        ".mara/schema.toml",
+        include_str!("../../templates/lean/schema.toml"),
+    ),
+    (
+        ".mara/rules/invariants.dl",
+        include_str!("../../templates/lean/rules/invariants.dl"),
+    ),
+    (
+        ".mara/rules/grounding.dl",
+        include_str!("../../templates/lean/rules/grounding.dl"),
+    ),
+    (
+        CONFIG_PATH,
+        include_str!("../../templates/lean/config.toml"),
+    ),
+];
+
+/// Engineering ships its own vocabulary, knowledge rules, risk matrix and readiness gates.
 const ENGINEERING: &[(&str, &str)] = &[
     (
         ".mara/schema.toml",
@@ -68,8 +84,7 @@ const ENGINEERING: &[(&str, &str)] = &[
     ),
 ];
 
-/// The files of the `empty` template: the statuses and no type or relation, and the example
-/// configuration of DES-PROJECT-CONFIGURATION.
+/// The empty template declares statuses but no types or relations.
 const EMPTY: &[(&str, &str)] = &[
     (
         ".mara/schema.toml",
@@ -86,6 +101,7 @@ const EMPTY: &[(&str, &str)] = &[
 /// written.
 fn template(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
     match name {
+        "lean" => Some(LEAN),
         "engineering" => Some(ENGINEERING),
         "empty" => Some(EMPTY),
         _ => None,
@@ -96,7 +112,7 @@ fn template(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
 /// Writes the template's files into the working directory or the one `--project` names,
 /// which is created when missing. Refuses to overwrite any file, and reports those it created.
 fn project_init(context: &mut Context, args: &Args) -> Result<Response, Failure> {
-    let name = args.value(TEMPLATE.name).unwrap_or("engineering");
+    let name = args.value(TEMPLATE.name).unwrap_or("lean");
     let files = template(name).expect("checked before the operation ran");
     let start = context.cwd()?.to_owned();
     let directory = match &context.project {

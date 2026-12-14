@@ -1,7 +1,7 @@
-//! The built-in checks of DES-SCHEMA-CHECKS: metadata, identity, links and relations. One pass
-//! collects what each item's checks read of it, one checks each item and its rows, one each
-//! edge, then one the edges of each acyclic relation. Every lookup across items, rows or schema
-//! lists is by hash, so the work is linear in items, rows and edges.
+//! Built-in validation: metadata, identity, links and relations. One pass
+//! collects what each item's checks read of it, one checks each item and its rows, one each edge,
+//! then one the edges of each acyclic relation. Every lookup across items, rows or schema lists is
+//! by hash, so the work is linear in items, rows and edges.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -60,8 +60,8 @@ struct Checker<'s, 'w> {
     acyclic: BTreeMap<&'s str, Vec<(usize, usize, usize)>>,
 }
 
-/// What the checks read of an item more than once: its first `Type` and `ID` rows, wherever
-/// they stand among its rows (DES-METADATA-TABLE).
+/// What the checks read of an item more than once: its first `Type` and `ID` rows, wherever they
+/// stand among its rows.
 struct Facts<'s> {
     /// The schema name that the first `Type` value matches.
     kind: String,
@@ -303,7 +303,7 @@ impl<'s, 'w> Checker<'s, 'w> {
                     self.relation_value(index, row);
                 } else if declared.is_some() {
                     // Neither a field of the type nor a relation that leads from it: the row is
-                    // kept, and is no edge (DES-SNAPSHOT).
+                    // kept, and is no edge.
                     let declared_elsewhere = self
                         .schema
                         .is_some_and(|schema| schema.relations.contains_key(name));
@@ -647,7 +647,7 @@ fn shared(holders: &[usize], index: usize) -> Option<(usize, bool)> {
     }
 }
 
-/// Whether `text` has the form of an ID: `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+` (DES-ITEM-IDS).
+/// Whether `text` has the form of an ID: `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+`.
 pub fn is_id(text: &str) -> bool {
     let part = |part: &str| {
         !part.is_empty()

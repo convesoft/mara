@@ -1,5 +1,5 @@
-//! The conversion report and its file, `.mara/conversion-report.json` (DES-CONVERSION-MAPPING
-//! and ADR-CONVERSION-REPORT-FILE in `docs/migration.mara.md`).
+//! The conversion report and its file, `.mara/conversion-report.json` ("Conversion mapping" and
+//! ADR-CONVERSION-REPORT-FILE in `docs/migration.mara.md`).
 
 use std::collections::BTreeSet;
 

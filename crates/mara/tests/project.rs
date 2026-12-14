@@ -1,5 +1,5 @@
 //! Project selection and loading on disposable projects in the temporary directory
-//! (REQ-ONE-PROJECT-PER-OPERATION and DES-PROJECT-CONFIGURATION in `docs/project.mara.md`).
+//! (REQ-ONE-PROJECT-PER-OPERATION in `docs/project.mara.md`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -98,6 +98,7 @@ fn load_counting(root: PathBuf) -> (Project, u64) {
     (project, reads)
 }
 
+// @mara verifies REQ-ONE-PROJECT-PER-OPERATION
 #[test]
 fn selects_the_nearest_project_above_the_start() {
     let (_dir, outer, inner) = nested();
@@ -224,8 +225,8 @@ fn own_schema(dir: &TempDir, relative: &str, name: &str) {
     );
 }
 
-/// VER-NESTED-PROJECTS below the CLI: selecting and loading either of two nested projects
-/// reads that project's configuration and the schema it names, and no other file.
+/// Project selection below the CLI: selecting and loading either of two nested projects reads that
+/// project's configuration and the schema it names, and no other file.
 #[test]
 fn a_nested_project_reads_only_its_own_configuration_and_schema() {
     let (dir, outer, inner) = nested();

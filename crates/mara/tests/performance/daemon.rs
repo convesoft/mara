@@ -1,6 +1,5 @@
-//! `daemon status | start | stop`: their row of VER-WORK-COUNTERS and their VER-SCALING case.
-//! They do no project work. Each run has a runtime directory of the test, so it reaches no
-//! daemon of the user's (VER-DAEMON-START); the test kills its daemons also when it fails.
+//! Measure daemon control operations in an isolated runtime directory. Stop only the daemons that
+//! the test started.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -50,6 +49,7 @@ const CYCLE: [&[&str]; 5] = [
     &["daemon", "stop"],
 ];
 
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn daemon_counts() {
     let runtime = Runtime::new();
@@ -67,6 +67,7 @@ fn daemon_counts() {
     }
 }
 
+// @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -74,7 +75,7 @@ fn daemon_counts() {
 )]
 fn daemon_growth_per_doubling() {
     if cfg!(debug_assertions) {
-        panic!("VER-SCALING times a release build");
+        panic!("scaling tests require a release build");
     }
     let runtime = Runtime::new();
     let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES

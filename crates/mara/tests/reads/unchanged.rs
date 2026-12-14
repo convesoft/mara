@@ -1,5 +1,5 @@
-//! VER-UNCHANGED-SOURCES for the read operations: on a broken project, no read, failing ones
-//! included, creates, deletes or modifies a file.
+//! Read-only checks for the read operations: on a broken project, no read, failing ones included,
+//! creates, deletes or modifies a file.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -36,6 +36,7 @@ fn tree(root: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
     found
 }
 
+// @mara verifies REQ-READS-NEVER-WRITE
 #[test]
 fn no_read_changes_a_file_of_a_broken_project() {
     let project = Project::new();

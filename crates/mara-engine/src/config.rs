@@ -1,5 +1,4 @@
-//! The project configuration and project roots (DES-PROJECT-CONFIGURATION in
-//! `docs/project.mara.md`).
+//! The project configuration and project roots.
 
 mod rules;
 
@@ -45,11 +44,10 @@ pub struct Config {
     pub schema: Option<PathSetting>,
     /// Document include patterns.
     pub include: Option<Vec<PathSetting>>,
-    /// The programs and their consumers (DES-RULE-CONSUMERS in `docs/rules/index.mara.md`); `None`
-    /// without `[rules]`.
+    /// The programs and their consumers; `None` without `[rules]`.
     pub rules: Option<Rules>,
-    /// The code languages that `[code]` declares, in the configuration's order, each valid
-    /// one (DES-CODE-MARKERS); none without `[code]`.
+    /// The code languages that `[code]` declares, in the configuration's order, each valid one;
+    /// none without `[code]`.
     pub code: Vec<Language>,
 }
 
@@ -61,13 +59,12 @@ pub struct Language {
     pub include: Vec<PathSetting>,
     /// Comment prefixes, as written.
     pub prefixes: Vec<String>,
-    /// The grammar of the grammar level (DES-GRAMMAR-ASSETS); `None` at the basic level, also
-    /// when the pin is invalid.
+    /// The grammar of the grammar level; `None` at the basic level, also when the pin is invalid.
     pub grammar: Option<GrammarPin>,
 }
 
 /// The version and checksum of a grammar that `code add` stored in the per-user cache, and the
-/// repository it came from (DES-GRAMMAR-ASSETS).
+/// repository it came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GrammarPin {
     /// Letters, digits, `.`, `-`, `_` and `+`, not starting with `.`.
@@ -112,12 +109,11 @@ pub struct Repository {
     pub port: u16,
 }
 
-/// Reads a grammar repository, or a file URL of the catalog (DES-GRAMMAR-ASSETS): an `https://`
-/// URL, or an `http://` URL whose host is a loopback address (`127.0.0.0/8` or `[::1]`). Its host
-/// is a name of letters, digits, `-` and `.`, or an IP address, a port is 1 to 65535 in at most 5
-/// digits, and it has no credentials, query, fragment, backslash, space or control character,
-/// since `code add` appends file paths to it and pins it. Anything else is refused, with a reason
-/// that names no option.
+/// Reads a grammar repository, or a file URL of the catalog: an `https://` URL, or an `http://`
+/// URL whose host is a loopback address (`127.0.0.0/8` or `[::1]`). Its host is a name of letters,
+/// digits, `-` and `.`, or an IP address, a port is 1 to 65535 in at most 5 digits, and it has no
+/// credentials, query, fragment, backslash, space or control character, since `code add` appends
+/// file paths to it and pins it. Anything else is refused, with a reason that names no option.
 pub fn repository(url: &str) -> Result<Repository, String> {
     let refuse = |why: &str| Err(format!("`{url}` is no grammar repository: {why}"));
     let (secure, rest) = if let Some(rest) = strip_prefix_ignore_case(url, "https://") {

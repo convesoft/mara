@@ -1,8 +1,7 @@
-//! What the host takes from the system it runs on: the filesystem, the clock, random bytes and
-//! its process ID (DES-ENGINE-BOUNDARY in `docs/engine.mara.md`). Natively they are the operating
-//! system's. In the WebAssembly build of the browser workspace (DES-BROWSER-WORKSPACE in
-//! `docs/hosts/index.mara.md`) the filesystem is the workspace's files in memory ([`memory`]),
-//! and the worker that runs the module supplies the time and the random bytes.
+//! What the host takes from the system it runs on: the filesystem, the clock, random bytes and its
+//! process ID. Natively they are the operating system's. In the WebAssembly build of the browser
+//! workspace the filesystem is the workspace's files in memory ([`memory`]), and the worker that
+//! runs the module supplies the time and the random bytes.
 //!
 //! The host's code that a browser workspace runs names the filesystem as `crate::system::fs`.
 
@@ -18,9 +17,8 @@ pub use memory as fs;
 #[cfg(not(target_arch = "wasm32"))]
 pub use std::fs;
 
-/// Whether reading a file's contents counts as a file read (DES-PERFORMANCE-HARNESS): not in a
-/// browser workspace, whose contents the caller supplied or wrote and the host holds in memory
-/// (VER-WORK-COUNTERS).
+/// Whether reading a file's contents counts as a file read: not in a browser workspace, whose
+/// contents the caller supplied or wrote and the host holds in memory.
 pub const COUNTS_FILE_READS: bool = cfg!(not(target_arch = "wasm32"));
 
 /// The current time.
@@ -79,11 +77,10 @@ pub fn create_new(path: &Path) -> io::Result<fs::File> {
 #[cfg(not(target_arch = "wasm32"))]
 static EMBEDDED: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-/// Makes this process a host embedded in another program, the Node addon (DES-NODE-LIBRARY in
-/// `docs/hosts/index.mara.md`), whose build is the `mara` executable `executable`: the daemon it
-/// reaches and starts, and the Soufflé beside it ([`executable`]). The host then leaves the
-/// process's signals to the program ([`embedded`]). The first call wins; a later one returns
-/// false and changes nothing.
+/// Makes this process a host embedded in another program, the Node addon, whose build is the
+/// `mara` executable `executable`: the daemon it reaches and starts, and the Soufflé beside it
+/// ([`executable`]). The host then leaves the process's signals to the program ([`embedded`]). The
+/// first call wins; a later one returns false and changes nothing.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn embed(executable: std::path::PathBuf) -> bool {
     EMBEDDED.set(executable).is_ok()

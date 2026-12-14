@@ -1,4 +1,4 @@
-//! `code add`: REQ-ONLY-CODE-ADD-DOWNLOADS and DES-GRAMMAR-ASSETS in `docs/code/index.mara.md`.
+//! `code add`: REQ-ONLY-CODE-ADD-DOWNLOADS in `docs/code.mara.md`.
 //!
 //! It fetches a grammar's `.wasm` and `tags.scm` from the built-in catalog or from a given
 //! repository, checks them against the checksum it knows, stores them in the per-user cache and

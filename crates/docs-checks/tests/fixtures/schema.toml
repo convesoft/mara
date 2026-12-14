@@ -1,0 +1,21 @@
+format_version = 1
+statuses = ["draft", "reviewed"]
+
+[types.task]
+id_prefix = "TASK-"
+description = "A unit of work."
+
+[types.task.fields.priority]
+kind = "enum"
+values = ["low", "high"]
+
+[types.task.fields.labels]
+kind = "text"
+repeatable = true
+
+[relations.supersedes]
+inverse = "superseded_by"
+description = "The source replaces the target."
+targets = { task = ["task"] }
+same_type = true
+acyclic = true

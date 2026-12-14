@@ -1,6 +1,6 @@
-//! VER-REQUEST-INPUTS through the CLI: a gate lists the inputs `candidate` (one symbol) and
-//! `result` (two symbols and a number), supplied with `--input` and `--complete`. A query on
-//! the same program shows what it read. The MCP rows are in the `mcp` test's parity case.
+//! Request inputs through the CLI: a gate lists the inputs `candidate` (one symbol) and `result`
+//! (two symbols and a number), supplied with `--input` and `--complete`. A query on the same
+//! program shows what it read. The MCP rows are in the `mcp` test's parity case.
 
 use serde_json::{Value, json};
 
@@ -83,6 +83,7 @@ fn outcomes(run: &Run) -> Vec<(String, String)> {
         .collect()
 }
 
+// @mara verifies REQ-EXTERNAL-RECORDS-AS-SUPPLIED
 #[test]
 fn the_program_reads_exactly_the_supplied_rows() {
     let sandbox = sandbox();
@@ -104,6 +105,7 @@ fn the_program_reads_exactly_the_supplied_rows() {
     assert_eq!((run.runs(), run.spawns()), (1, 1));
 }
 
+// @mara verifies REQ-EXTERNAL-RECORDS-AS-SUPPLIED
 #[test]
 fn a_fail_row_fails_its_item_and_a_missing_result_is_unavailable_until_complete() {
     let sandbox = sandbox();

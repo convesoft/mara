@@ -1,4 +1,4 @@
-//! VER-EVALUATION-TIME-LIMIT for validation, `query execute`, `query gate` and `query report`.
+//! Evaluation deadline tests for validation, `query execute`, `query gate` and `query report`.
 
 use std::fs;
 use std::time::Duration;
@@ -40,6 +40,7 @@ fn assert_no_souffle_left(sandbox: &Sandbox) {
     }
 }
 
+// @mara verifies REQ-EVALUATION-TIME-LIMIT
 #[test]
 fn a_configured_limit_stops_the_evaluation() {
     let sandbox = Sandbox::new();
@@ -86,7 +87,7 @@ fn the_default_limit_is_10_s() {
     assert_no_souffle_left(&sandbox);
 }
 
-/// The two programs of EVD-SOUFFLE-PROGRAM-REACH that never end.
+/// The two programs of the program isolation probes that never end.
 #[test]
 fn programs_that_never_end_are_stopped_by_a_limit() {
     let programs = [

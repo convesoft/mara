@@ -1,11 +1,11 @@
 //! The one-shot conversion of a 0.3.0 project, `project convert` (REQ-CONVERT-DIRECTIVE-CORPUS,
-//! DES-CONVERSION-MAPPING, ADR-CONVERSION-RERUN and ADR-CONVERSION-REPORT-FILE in
+//! "Conversion mapping", ADR-CONVERSION-RERUN and ADR-CONVERSION-REPORT-FILE in
 //! `docs/migration.mara.md`).
 //!
 //! It reads the 0.3.0 configuration, schema and documents, computes every file it writes, and
-//! writes them as DES-WRITE-PROCEDURE does: the report file first, then the documents, the
-//! schema, and the configuration last. Until the configuration is written the project stays a
-//! 0.3.0 project, which a rerun converts.
+//! writes them as "Write procedure" does: the report file first, then the documents, the schema,
+//! and the configuration last. Until the configuration is written the project stays a 0.3.0
+//! project, which a rerun converts.
 
 mod config;
 mod discover;

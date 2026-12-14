@@ -1,5 +1,4 @@
-//! VER-CODE-EDITS at the basic level, the code row of VER-DELETE-ITEM and the code rows of
-//! VER-INTERRUPTED-EDITS and VER-REFUSED-EDITS.
+//! Marker rewrites at both indexing levels, including refusals and interrupted edits.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -192,6 +191,8 @@ fn sources(project: &Project, id: &str) -> Vec<String> {
     sources
 }
 
+// @mara verifies REQ-RENAME-ID
+// @mara verifies REQ-MINIMAL-REWRITE
 #[test]
 fn renames_markers_and_nothing_else_with_grammars() {
     let installed = || {
@@ -301,6 +302,7 @@ fn refuses_a_rename_while_a_code_file_cannot_be_read() {
     );
 }
 
+// @mara verifies REQ-DELETE-ITEM
 #[test]
 fn refuses_to_delete_an_item_that_a_marker_names() {
     let project = Project::new();
@@ -386,8 +388,8 @@ enum Stop {
     RenameFails,
 }
 
-/// Stops the rename at each code file in each way (VER-INTERRUPTED-EDITS), then at the
-/// design's link text after the `ID` row.
+/// Stops the rename at each code file in each way, then at the design's link text after the `ID`
+/// row.
 #[test]
 fn stops_a_rename_at_each_code_file() {
     assert_ne!(
@@ -476,7 +478,7 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
                         return Err(std::io::Error::last_os_error());
                     }
                     // A soft core limit of 1 byte where the hard limit allows it: then a piped
-                    // `core_pattern` records no crash for SIGXFSZ (DES-RULE-EXECUTION).
+                    // `core_pattern` records no crash for SIGXFSZ.
                     let mut core = libc::rlimit {
                         rlim_cur: 0,
                         rlim_max: 0,
@@ -610,7 +612,7 @@ fn refuses_to_delete_an_item_that_any_marker_names() {
 }
 
 /// A delete that cannot read every code file writes nothing and names what it could not read,
-/// through the CLI and `mara mcp` (DES-CODE-READERS).
+/// through the CLI and `mara mcp`.
 #[test]
 fn refuses_to_delete_while_code_cannot_be_read() {
     type Hide = fn(&Project) -> &'static str;

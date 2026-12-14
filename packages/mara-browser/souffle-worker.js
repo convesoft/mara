@@ -1,9 +1,9 @@
-// Soufflé's worker of a browser workspace (DES-RULE-EXECUTION): the workspace's worker starts it
-// and terminates it at an evaluation's time limit, so that it holds nothing of the workspace. It
-// compiles Soufflé's WebAssembly module once, then posts `{ ready: true }`, or `{ failed }` with
-// the reason when the module cannot be loaded or compiled. For each run posted to it, it creates
-// a fresh instance on an in-memory filesystem, writes the run's files into its private directory
-// `/run`, runs `main` with the run's arguments and standard input, and posts what the run left.
+// Soufflé's worker of a browser workspace: the workspace's worker starts it and terminates it at
+// an evaluation's time limit, so that it holds nothing of the workspace. It compiles Soufflé's
+// WebAssembly module once, then posts `{ ready: true }`, or `{ failed }` with the reason when the
+// module cannot be loaded or compiled. For each run posted to it, it creates a fresh instance on
+// an in-memory filesystem, writes the run's files into its private directory `/run`, runs `main`
+// with the run's arguments and standard input, and posts what the run left.
 
 import { Stopped, limitWrites } from "./output-limit.js";
 

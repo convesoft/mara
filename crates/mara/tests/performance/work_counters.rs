@@ -1,5 +1,5 @@
-//! VER-WORK-COUNTERS: exact work counts of cold requests through the real CLI, and of input
-//! tracking and the snapshot build below it.
+//! Exact work counts of cold requests through the real CLI, and of input tracking and the snapshot
+//! build below it.
 //!
 //! Each operation adds its case to `cli::cases`, which `cold_counts_at` runs, as do the calls of
 //! `mcp::cases` through `mara mcp`. The warm rows run against the daemon (0.4.0-alpha.4).
@@ -15,6 +15,7 @@ use crate::corpus::{Corpus, Hub, PROGRAMS};
 use crate::restore::{self, Written};
 use crate::{NIGHTLY_SIZE, PULL_REQUEST_SIZES, SEED, cli, mcp};
 
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn cold_counts() {
     for size in PULL_REQUEST_SIZES {
@@ -53,8 +54,8 @@ fn cold_counts_at(size: usize) {
         "no diagnostic before the stats line: {stderr:?}"
     );
 
-    // Two documents with the same contents are parsed once (DES-INPUTS-AND-KEYS). Narrative
-    // without items keeps the corpus valid.
+    // Two documents with the same contents are parsed once. Narrative without items keeps the
+    // corpus valid.
     let shared = "# Shared notes\n\nThe same narrative in two documents.\n";
     for path in ["docs/a000/shared-1.mara.md", "docs/a000/shared-2.mara.md"] {
         fs::write(corpus.root().join(path), shared).unwrap();
@@ -103,7 +104,7 @@ fn cold_counts_at(size: usize) {
 }
 
 /// `get` of a code location with the corpus's Rust grammar pinned and cached: the counts of the
-/// same request at the basic level and 1 code scan, of that file (VER-CODE-WORK-COUNTERS).
+/// same request at the basic level and 1 code scan, of that file.
 #[test]
 fn grammar_get_counts() {
     let corpus = Corpus::generate(1, SEED);
@@ -126,10 +127,10 @@ fn grammar_get_counts() {
     assert!(result["node"]["declaration"].is_string(), "{result}");
 }
 
-/// The `query` operations with the corpus's Rust grammar pinned and cached: the counts of the
-/// same requests at the basic level, so each code file is read and hashed once and each
-/// distinct content scanned once by a program that uses code links, and no code is read by one
-/// that does not (VER-CODE-WORK-COUNTERS).
+/// The `query` operations with the corpus's Rust grammar pinned and cached: the counts of the same
+/// requests at the basic level, so each code file is read and hashed once and each distinct
+/// content scanned once by a program that uses code links, and no code is read by one that does
+/// not.
 #[test]
 fn grammar_query_counts() {
     let corpus = Corpus::generate(1, SEED);
@@ -172,9 +173,8 @@ fn grammar_query_counts() {
     }
 }
 
-/// Installs the fixture grammar of Rust (VER-GRAMMAR-MARKERS) in the per-user cache of a new
-/// `HOME`, which it returns, and pins it in the `[code.languages.rust]` of the project at
-/// `root`.
+/// Installs the fixture grammar of Rust in the per-user cache of a new `HOME`, which it returns,
+/// and pins it in the `[code.languages.rust]` of the project at `root`.
 pub fn install_rust_grammar(root: &std::path::Path) -> tempfile::TempDir {
     let home = tempfile::Builder::new()
         .prefix("mara-home-")
@@ -234,8 +234,8 @@ fn check_cold(
     };
     // The configuration and the schema; for a request that reads documents, also the root
     // `.gitignore`, every document and every program file. `.git`, ignored and undeclared files
-    // are never read. Code is read only by the operations that read it (DES-CODE-READERS).
-    // Validation runs the programs DES-RULE-EXECUTION selects, each once, as one subprocess.
+    // are never read. Code is read only by the operations that read it. Validation runs the
+    // programs "Evaluation limits and errors" selects, each once, as one subprocess.
     let read = documents + 3 + PROGRAMS;
     let mut expected = match reads {
         Reads::Schema => WorkCounts {
@@ -279,7 +279,7 @@ fn check_cold(
             ..WorkCounts::default()
         },
         // A cold request, then 1 parse per distinct content written, before the renames, and
-        // nothing after them (DES-WRITE-PROCEDURE, ADR-READ-BACK-EVERY-EDIT).
+        // nothing after them ("Write procedure", ADR-READ-BACK-EVERY-EDIT).
         Reads::Writes => WorkCounts {
             file_reads: read,
             hashes: read,
@@ -315,7 +315,7 @@ fn check_cold(
 }
 
 /// Late metadata and many incoming edges: each visit's work is bounded, so the check steps are
-/// exactly the visits (DES-PERFORMANCE-HARNESS).
+/// exactly the visits.
 #[test]
 fn hub_counts() {
     for size in PULL_REQUEST_SIZES {
@@ -344,8 +344,7 @@ fn hub_counts() {
             ..expected
         };
         assert_eq!(run.work, listed, "relation list of the hub at {size}×");
-        // A rename and a move of the hub rewrite every edge's link, and the rename every marker
-        // (DES-PERFORMANCE-HARNESS).
+        // A rename and a move of the hub rewrite every edge's link, and the rename every marker.
         let mut last_write = generated;
         for args in hub_writes() {
             restore::settle(last_write);
@@ -395,8 +394,8 @@ pub fn hub_writes() -> [[&'static str; 4]; 2] {
 }
 
 /// `project fix` after the hub item is moved by hand rewrites every edge's link: a cold request
-/// and 1 parse per distinct content written, and nothing more (DES-PERFORMANCE-HARNESS). A second
-/// fix finds nothing to write.
+/// and 1 parse per distinct content written, and nothing more. A second fix finds nothing to
+/// write.
 #[test]
 fn moved_hub_fix_counts() {
     let hubs: Vec<(usize, Hub)> = PULL_REQUEST_SIZES

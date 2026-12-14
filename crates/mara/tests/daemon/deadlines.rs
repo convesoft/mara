@@ -1,7 +1,7 @@
-//! A client never waits without bound on a daemon that does not answer (DES-DAEMON-LIFECYCLE):
-//! before its request is dispatched it serves it in-process, once its connection or its send
-//! takes too long; after, it waits as long as the daemon says that the request still runs, and
-//! fails with `daemon-lost` after 15 s of silence, never running the request again.
+//! A client never waits without bound on a daemon that does not answer: before its request is
+//! dispatched it serves it in-process, once its connection or its send takes too long; after, it
+//! waits as long as the daemon says that the request still runs, and fails with `daemon-lost`
+//! after 15 s of silence, never running the request again.
 
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;

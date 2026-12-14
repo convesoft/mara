@@ -1,7 +1,6 @@
-//! The write procedure below the CLI, on disposable projects in the temporary directory
-//! (DES-WRITE-PROCEDURE in `docs/authoring/writes.mara.md`): the lock, the checks before writing, the
-//! temporary files and renames, and the work the checks count. The pause points have their own
-//! test binary, `write_pauses`, since they act on the whole process.
+//! The write procedure below the CLI, on disposable projects in the temporary directory: the lock,
+//! the checks before writing, the temporary files and renames, and the work the checks count. The
+//! pause points have their own test binary, `write_pauses`, since they act on the whole process.
 
 #![cfg(unix)]
 
@@ -114,7 +113,7 @@ impl Project {
     }
 }
 
-/// A request late enough that it settles every file written so far (DES-INPUTS-AND-KEYS).
+/// A request late enough that it settles every file written so far.
 fn settled() -> SystemTime {
     SystemTime::now() + Duration::from_secs(3)
 }
@@ -497,9 +496,9 @@ fn writes_a_file_whose_name_is_as_long_as_names_go() {
     assert_eq!(project.read(&created), "created\n");
 }
 
-/// The cold write row of VER-WORK-COUNTERS below the CLI: a write whose files last changed at
-/// least 2 s before it counts what a cold request counts plus 1 parse per distinct content
-/// written, made by the read-back before the renames, and nothing after them.
+/// The cold write row of work counters below the CLI: a write whose files last changed at least 2
+/// s before it counts what a cold request counts plus 1 parse per distinct content written, made
+/// by the read-back before the renames, and nothing after them.
 #[test]
 fn a_cold_write_counts_one_more_parse_per_distinct_content_written() {
     let project = Project::new();

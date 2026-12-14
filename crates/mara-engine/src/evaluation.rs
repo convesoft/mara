@@ -1,8 +1,7 @@
-//! What one evaluation of a program by Soufflé needs and what it means, without running it
-//! (DES-RULE-EXECUTION in `docs/rules/evaluation.mara.md`): the files of the private directory,
-//! the generated wrapper, the evaluation key, the limits, and the reading of Soufflé's exit,
-//! diagnostics and output files into rows or a fault. The host writes the files, runs Soufflé
-//! and hands back what it printed and wrote.
+//! What one evaluation of a program by Soufflé needs and what it means, without running it: the
+//! files of the private directory, the generated wrapper, the evaluation key, the limits, and the
+//! reading of Soufflé's exit, diagnostics and output files into rows or a fault. The host writes
+//! the files, runs Soufflé and hands back what it printed and wrote.
 
 pub mod explain;
 mod gate;
@@ -44,7 +43,7 @@ pub const OUTPUT_LIMIT_BYTES: u64 = 64 << 20;
 /// The most of Soufflé's standard error that a fault quotes.
 pub const QUOTED_BYTES: usize = 4096;
 
-/// The limits of one evaluation (REQ-EVALUATION-TIME-LIMIT, DES-RULE-EXECUTION).
+/// The limits of one evaluation (REQ-EVALUATION-TIME-LIMIT).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub time_seconds: u32,
@@ -185,10 +184,10 @@ impl Fault {
 }
 
 impl Message {
-    /// The error diagnostic at the project path and line of its file, its message ending with
-    /// the project file's line and a caret under the column; at line `declared_at` of the
-    /// configuration when it is in the wrapper or in Mara's declarations. A warning of Soufflé
-    /// is an error too: only an invariant gives a warning (DES-DIAGNOSTICS).
+    /// The error diagnostic at the project path and line of its file, its message ending with the
+    /// project file's line and a caret under the column; at line `declared_at` of the
+    /// configuration when it is in the wrapper or in Mara's declarations. A warning of Soufflé is
+    /// an error too: only an invariant gives a warning.
     pub fn diagnostic(&self, program: &Program, declared_at: usize) -> Diagnostic {
         let code = "program-error";
         let text = match self.severity {

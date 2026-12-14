@@ -1,4 +1,4 @@
-//! VER-ONE-HOP.
+//! One-hop relations and their source locations.
 
 use serde_json::Value;
 
@@ -101,6 +101,7 @@ fn example() -> Project {
     project
 }
 
+// @mara verifies REQ-DIRECT-NEIGHBOURS
 #[test]
 fn lists_one_hop_with_source_locations() {
     let project = example();

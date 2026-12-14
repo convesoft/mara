@@ -1,6 +1,6 @@
-//! What an operation takes from the process of its client, rather than from the process that
-//! runs it (DES-DAEMON-LIFECYCLE in `docs/daemon/index.mara.md`): the umask, which sets the mode
-//! of every file and directory it creates, and the temporary directory.
+//! What an operation takes from the process of its client, rather than from the process that runs
+//! it: the umask, which sets the mode of every file and directory it creates, and the temporary
+//! directory.
 //!
 //! In direct mode the operation runs in the client's process, and both are that process's own.
 //! The daemon serves requests of many clients at once on threads that share one umask and one
@@ -39,10 +39,10 @@ impl Caller {
     }
 }
 
-/// The values of this process, read without changing anything of it, as a host embedded in
-/// another program reads them (DES-NODE-LIBRARY): never by setting the umask, which would change
-/// it for the program's other threads. `None` where only setting it would tell the umask: no
-/// `Umask:` in `/proc/self/status`, or macOS.
+/// The values of this process, read without changing anything of it, as a host embedded in another
+/// program reads them: never by setting the umask, which would change it for the program's other
+/// threads. `None` where only setting it would tell the umask: no `Umask:` in `/proc/self/status`,
+/// or macOS.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn unchanged_caller() -> Option<Caller> {
     #[cfg(target_os = "linux")]

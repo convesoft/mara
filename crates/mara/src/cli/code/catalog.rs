@@ -1,10 +1,9 @@
-//! The built-in grammar catalog of `code add` (DES-GRAMMAR-ASSETS): per language, the release it
-//! pins, where its two files are fetched from, their checksum, and what declares the language in a
-//! configuration that lacks it.
+//! The built-in grammar catalog of `code add`: per language, the release it pins, where its two
+//! files are fetched from, their checksum, and what declares the language in a configuration that
+//! lacks it.
 //!
-//! The shipped catalog is `catalog.toml` (DES-GRAMMAR-ASSETS). Debug builds read another catalog
-//! from the file that `MARA_TEST_GRAMMAR_CATALOG` names, so that tests fetch from a loopback server
-//! of their own.
+//! The shipped catalog is `catalog.toml`. Debug builds read another catalog from the file that
+//! `MARA_TEST_GRAMMAR_CATALOG` names, so that tests fetch from a loopback server of their own.
 
 use mara::hooks::{self, Hook};
 use mara_engine::config::{check_repository, is_grammar_version, is_language_name};
@@ -19,7 +18,7 @@ pub struct Entry {
     pub wasm: String,
     /// The URL of its `queries/tags.scm` at the same release.
     pub tags: String,
-    /// The checksum of the two files (DES-GRAMMAR-ASSETS).
+    /// The checksum of the two files.
     pub checksum: Hash,
     /// The extensions of its files, without the dot: each gives the include pattern `**/*.<ext>`.
     pub extensions: Vec<String>,

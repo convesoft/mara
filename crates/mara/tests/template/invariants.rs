@@ -1,6 +1,6 @@
-//! The invariants of DES-TEMPLATE-ACCEPTANCE and DES-TEMPLATE-RELATION-LIFECYCLE: for each, an
-//! accepted item that breaks it is an error of that invariant at that item and of no other,
-//! the same items as drafts are valid, and accepted items that keep it are valid.
+//! The invariants of "Acceptance rules" and "Relation lifecycle": for each, an accepted item that
+//! breaks it is an error of that invariant at that item and of no other, the same items as drafts
+//! are valid, and accepted items that keep it are valid.
 
 use std::collections::BTreeSet;
 
@@ -129,6 +129,7 @@ fn verified(requirement: &str) -> Item {
         .link("Verifies", requirement)
 }
 
+// @mara verifies REQ-TEMPLATE-ACCEPTANCE-RULES
 #[test]
 fn requirement_has_basis() {
     let verification = verified("REQ-X");
@@ -348,6 +349,7 @@ fn term_aliases() {
     );
 }
 
+// @mara verifies REQ-TEMPLATE-ACCEPTANCE-RULES
 #[test]
 fn links_to_accepted() {
     let validation = || {
@@ -381,6 +383,8 @@ fn links_to_accepted() {
     );
 }
 
+// @mara verifies REQ-TEMPLATE-ACCEPTANCE-RULES
+// @mara verifies ADR-HISTORICAL-SUPERSESSION
 #[test]
 fn supersedes_retired() {
     let keeps = [

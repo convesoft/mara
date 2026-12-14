@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The verified tarballs of release.yml (DES-RELEASE-WORKFLOW in docs/distribution.mara.md):
+# The verified tarballs of release.yml:
 #
 #   release-tarballs.sh record <directory> <out> <label>
 #       Build, after its install verification: <directory> must hold, as `*.tgz`, the tarball of

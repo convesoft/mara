@@ -1,5 +1,5 @@
-//! Seeded corpus generator (DES-PERFORMANCE-HARNESS in `docs/performance.mara.md`), shared by the
-//! performance tests, which check it (`performance/corpus.rs`), and the host tests.
+//! Seeded corpus generator, shared by the performance tests, which check it
+//! (`performance/corpus.rs`), and the host tests.
 //!
 //! A corpus of size `n` holds `8 * n` clusters. Each cluster is 25 items in three documents and
 //! 12 Rust files carrying markers, built from one template with seeded choices, so chains of
@@ -25,7 +25,7 @@ const TEST_FILES: usize = 3;
 /// Timestamp part of the first MID, in milliseconds.
 const MID_TIME: u64 = 1_794_000_000_000;
 
-/// The configuration example of DES-PROJECT-CONFIGURATION. It declares no code language and no
+/// The configuration example of "Project configuration". It declares no code language and no
 /// program.
 const CONFIG: &str = r#"format_version = 1
 schema = ".mara/schema.toml"
@@ -55,12 +55,12 @@ const TEMPLATE_PROGRAMS: [(&str, &str); 3] = [
 /// The program files the corpus declares.
 pub const PROGRAMS: u64 = 3;
 /// The programs `project validate` runs: `knowledge.dl`, with the snapshot's facts, and
-/// `readiness.dl`, which includes the risk matrix (DES-RULE-EXECUTION).
+/// `readiness.dl`, which includes the risk matrix.
 pub const VALIDATION_RUNS: u64 = 2;
 /// The programs `item validate` runs: `knowledge.dl`, which holds the invariants.
 pub const ITEM_VALIDATION_RUNS: u64 = 1;
 /// What the corpus's and the hub's configuration add to [`CONFIG`]: Rust at the basic level, so
-/// that their code files carry links (DES-PERFORMANCE-HARNESS).
+/// that their code files carry links.
 const CODE: &str = r#"
 [code]
 format_version = 1
@@ -69,7 +69,7 @@ format_version = 1
 include = ["src/**/*.rs", "tests/**/*.rs"]
 comment_prefixes = ["//"]
 "#;
-/// The engineering vocabulary (DES-ENGINEERING-VOCABULARY): the `engineering` template's schema.
+/// The engineering vocabulary: the `engineering` template's schema.
 const SCHEMA: &str = include_str!("../../templates/engineering/schema.toml");
 const GITIGNORE: &str = "/target/\n/docs/generated/\n";
 
@@ -135,9 +135,8 @@ pub struct Corpus {
     pub code_contents: usize,
 }
 
-/// The file in the corpus root that the `query gate` case supplies as `verification_result`:
-/// one `pass` row for the candidate [`CANDIDATE`] and the current revisions per `Verifies` edge
-/// (DES-PERFORMANCE-HARNESS, DES-TEMPLATE-INPUTS).
+/// The file in the corpus root that the `query gate` case supplies as `verification_result`: one
+/// `pass` row for the candidate [`CANDIDATE`] and the current revisions per `Verifies` edge.
 pub const RESULTS: &str = "results.json";
 /// The candidate the `query gate` case names.
 pub const CANDIDATE: &str = "abc";
@@ -191,7 +190,7 @@ impl Corpus {
         let mut rng = Rng::new(seed, u64::MAX);
         write_project_files(root, size, seed, &mut rng, items.len());
         write_git_directory(root, &mut rng, &written);
-        // The current revision of each item: the hash of its region (DES-FACT-BRIDGE).
+        // The current revision of each item: the hash of its region.
         let mut revisions = std::collections::HashMap::new();
         for document in &documents {
             let bytes = fs::read(root.join(&document.path)).expect("read a generated document");
@@ -643,8 +642,8 @@ fn code_files_of(
     let mut files = Vec::with_capacity(SOURCE_FILES + TEST_FILES);
     for file in 0..SOURCE_FILES {
         let mut code = format!("//! {}\n", sentence(&mut rng));
-        // The requirement that `query gate` judges is implemented in every cluster, whatever
-        // the seed picks below (DES-PERFORMANCE-HARNESS).
+        // The requirement that `query gate` judges is implemented in every cluster, whatever the
+        // seed picks below.
         if file == 0 {
             let _ = writeln!(code, "// @mara implements {}", implemented[0]);
         }
@@ -912,10 +911,10 @@ impl Stress {
     }
 }
 
-/// A project in which every item but one links to that one, whose `Type` and `ID` rows follow
-/// as many other rows: late metadata and many incoming edges at once. The other rows' keys
-/// alternate between the lengths of `Type` and `ID`, so a scan for either compares every other
-/// key in full instead of stopping at its length (DES-PERFORMANCE-HARNESS).
+/// A project in which every item but one links to that one, whose `Type` and `ID` rows follow as
+/// many other rows: late metadata and many incoming edges at once. The other rows' keys alternate
+/// between the lengths of `Type` and `ID`, so a scan for either compares every other key in full
+/// instead of stopping at its length.
 pub struct Hub {
     dir: TempDir,
     pub items: usize,

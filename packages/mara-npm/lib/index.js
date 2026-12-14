@@ -1,7 +1,7 @@
-// The Node library of `@convesoft/mara` (REQ-NODE-LIBRARY, DES-NODE-LIBRARY): the document
-// operations of one project, run by the native addon of the installed native package, embedded in
-// this process or through the daemon of that package's `mara`, without starting the CLI. Every
-// call is asynchronous and throws nothing: a failure rejects its promise.
+// The Node library of `@convesoft/mara` (REQ-NODE-LIBRARY): the document operations of one
+// project, run by the native addon of the installed native package, embedded in this process or
+// through the daemon of that package's `mara`, without starting the CLI. Every call is
+// asynchronous and throws nothing: a failure rejects its promise.
 
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -22,7 +22,7 @@ export class MaraError extends Error {
   }
 }
 
-/** The work of a call that ran nothing, as its stats line would hold it (DES-PERFORMANCE-HARNESS). */
+/** The work of a call that ran nothing, as its stats line would hold it. */
 const NO_WORK = {
   format_version: 1,
   file_reads: 0,

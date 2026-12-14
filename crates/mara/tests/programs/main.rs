@@ -1,9 +1,5 @@
-//! Programs evaluated by the real `mara` binary, on disposable projects (Verification items in
-//! `docs/rules/verification.mara.md` and `docs/rules/verification.mara.md`): the invariant
-//! side and the query, view and gate cases of VER-PROGRAM-CONSUMERS, VER-REQUEST-INPUTS through
-//! the CLI, VER-PROGRAM-FAULTS, VER-EVALUATION-TIME-LIMIT and VER-PROGRAM-REACH-CASES for
-//! validation, `query execute`, `query gate` and `query report`, VER-EXPLANATIONS, and
-//! VER-ADMITTED-LANGUAGE's compile check of the fixtures.
+//! Run user programs through the CLI in disposable projects. Check validation, query and gate
+//! results, explanation rows, faults and resource limits.
 //!
 //! The binary runs with an environment of only `HOME` and `TMPDIR`, both inside the test's
 //! temporary directory; it finds the pinned `souffle` beside its own `target/` directory.

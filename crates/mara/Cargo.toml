@@ -18,35 +18,33 @@ serde_json = "1.0.154"
 toml = { version = "1.1.8", default-features = false, features = ["std", "parse", "display", "serde"] }
 
 # What only the native hosts do, which the browser workspace's WebAssembly build of the library
-# leaves out (DES-BROWSER-WORKSPACE).
+# leaves out.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # `mara mcp` (ADR-RMCP-SERVER): the protocol, and the single-threaded runtime that only that
 # command starts.
 rmcp = { version = "3.10.0", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
-# Grammar-level code markers (DES-GRAMMAR-ASSETS): grammars run as WebAssembly in tree-sitter's
-# store, which its `wasm` feature builds on wasmtime.
+# Grammar-level code markers: grammars run as WebAssembly in tree-sitter's store, which its `wasm`
+# feature builds on wasmtime.
 tree-sitter = { version = "0.27.0", features = ["wasm"] }
 # `code add` (ADR-UREQ-RUSTLS-FETCH): HTTPS through rustls with the WebPKI roots, and nothing else
 # of `ureq`.
 ureq = { version = "3.5.0", default-features = false, features = ["rustls"] }
-# The private directory of an evaluation (DES-RULE-EXECUTION), removed when it ends.
+# The private directory of an evaluation, removed when it ends.
 tempfile = "3.27"
 # The head of a request to the daemon's listener for browsers (ADR-HTTPARSE-LISTENER), the
 # parser that `ureq` already builds.
 httparse = "1.10.1"
 
-# The host tests hash the files that a browser workspace is given, as its change set's `base` does
-# (VER-BROWSER-WORKSPACE).
+# The host tests hash the files that a browser workspace is given, as its change set's `base` does.
 [dev-dependencies]
 blake3 = "1.8"
 
-# The limits of the `souffle` child process (DES-RULE-EXECUTION); the daemon's user ID, peer
-# credentials, `fork`, `setsid` and signals (DES-DAEMON-LIFECYCLE); and the CPU time of the
-# scaling test (DES-PERFORMANCE-HARNESS).
+# The limits of the `souffle` child process; the daemon's user ID, peer credentials, `fork`,
+# `setsid` and signals; and the CPU time of the scaling test.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
-# An interrupted evaluation removes its private directory before Mara ends (DES-RULE-EXECUTION).
+# An interrupted evaluation removes its private directory before Mara ends.
 signal-hook = { version = "0.3.18", default-features = false }
 
 # Nx keys (nx-rust): what the tests read at run time: the variables that the client and its test
@@ -96,7 +94,8 @@ dependsOn = [
 
 # `project validate` of this repository's own project (ADR-NX-RUST-TASKS), with the command of the
 # local check. It reads `docs/`, `.mara/`, the crates' files (their Rust files, `.gitignore` files
-# and any nested project's `.mara/config.toml`), the root `.gitignore`, the pinned grammar in the
+# and any nested project's `.mara/config.toml`), the install verifier and its ancestor
+# ignore and nested project files, the root `.gitignore`, the pinned grammar in the
 # per-user cache on Linux or macOS, the variables that the debug build and its test hooks read,
 # `TMPDIR`, under which rule evaluations run, and the Soufflé they run. As a cargo command it also
 # reads the repository's Cargo configuration and the `CARGO_TARGET_*` variables, such as a runner.
@@ -110,6 +109,16 @@ inputs = [
   "{workspaceRoot}/docs/**/*",
   "{workspaceRoot}/.mara/**/*",
   "{workspaceRoot}/crates/**/*",
+  "{workspaceRoot}/packages/mara-npm/scripts/verify-install.mjs",
+  "{workspaceRoot}/packages/.gitignore",
+  "{workspaceRoot}/packages/.mara/config.toml",
+  "{workspaceRoot}/packages/.mara/project.toml",
+  "{workspaceRoot}/packages/mara-npm/.gitignore",
+  "{workspaceRoot}/packages/mara-npm/.mara/config.toml",
+  "{workspaceRoot}/packages/mara-npm/.mara/project.toml",
+  "{workspaceRoot}/packages/mara-npm/scripts/.gitignore",
+  "{workspaceRoot}/packages/mara-npm/scripts/.mara/config.toml",
+  "{workspaceRoot}/packages/mara-npm/scripts/.mara/project.toml",
   "{workspaceRoot}/.gitignore",
   "{workspaceRoot}/.cargo/config.toml",
   "{workspaceRoot}/.cargo/config",
@@ -140,6 +149,6 @@ test = "performance"
 profile = "release"
 
 # The `mara` that the native npm package ships: `nx run mara:build:release`, on which the target
-# `pack-native` of `packages/mara-npm` depends (DES-RELEASE-WORKFLOW).
+# `pack-native` of `packages/mara-npm` depends.
 [package.metadata.nx.targets.build.configurations.release]
 profile = "release"

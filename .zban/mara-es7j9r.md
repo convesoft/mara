@@ -1,18 +1,20 @@
 ---
-title: "Watcher bookkeeping: orders that remove or leak a session's watches"
+title: Maintain the correct directory watches across overlapping sessions
 status: todo
 type: bug
 priority: deferred
 tags:
   - deferred
   - backlog
+related:
+  - mara-enc837
 discovered_from: mara-ef6ybb
 created_at: 2026-11-21T13:24:16Z
 ---
 
 Goal: forgetting a dropped session never removes the watches of a newer session of the same project root.
 
-Context: `wait_until_stopping` in `crates/mara/src/cli/daemon/server.rs` calls `Sessions::drop_idle`, then `Watcher::forget` for each dropped session. `linux::Inner::forget` in `crates/mara/src/watch.rs` removes the entry by root only. A request that opens a new session for the same root between those two calls, and syncs its watches, has them removed by the forget of the old session; the new session then goes unwatched until a later sync. Requests stay correct (every request checks the inputs on disk, REQ-NEVER-STALE in docs/daemon/index.mara.md); only background derivation is lost. Found while making `sync` run its system calls outside the lock (mara-ef6ybb), which compares session identity in `sync` but leaves `forget` as it was. The window is a few instructions wide.
+Context: `wait_until_stopping` in `crates/mara/src/cli/daemon/server.rs` calls `Sessions::drop_idle`, then `Watcher::forget` for each dropped session. `linux::Inner::forget` in `crates/mara/src/watch.rs` removes the entry by root only. A request that opens a new session for the same root between those two calls, and syncs its watches, has them removed by the forget of the old session; the new session then goes unwatched until a later sync. Requests stay correct (every request checks the inputs on disk, REQ-NEVER-STALE in docs/daemon.mara.md); only background derivation is lost. Found while making `sync` run its system calls outside the lock (mara-ef6ybb), which compares session identity in `sync` but leaves `forget` as it was. The window is a few instructions wide.
 
 - [ ] `forget` removes the entry only when its `Weak` points to the dropped session (`Weak::ptr_eq`)
 - [ ] A test or an argument in the item shows a session reopened for the same root stays watched
@@ -26,3 +28,12 @@ Both concern the replacement of a watch in `linux::Inner::sync` (`crates/mara/sr
 
 - [ ] A sync's add step that finds a record for its path published by another sync releases or keeps that watch, and never overwrites it unreleased
 - [ ] A sync removes the watches of directories its inventory no longer lists also when they were recorded after it started (for example, the `gone` check made per step, or at the end under the lock)
+
+## mara-enc837
+
+Choose and test a stable policy for watching code-only directories between requests.
+
+- [ ] Decide: never watch a directory that only code can be in (watch the documents walk's directories), or watch every directory of the last listing of the code files (`State::ancestors` in crates/mara/src/inputs.rs holds them since mara-9fphtg), or keep the current rule
+- [ ] Update `docs/daemon.mara.md#sessions-watching-and-concurrency` and `tests/daemon/watches.rs` to the decision
+
+See ADR-ON-DEMAND-DAEMON, REQ-WORK-FOLLOWS-CHANGE.

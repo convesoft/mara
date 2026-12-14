@@ -1,6 +1,6 @@
-//! VER-FACT-ROWS: each fact relation copied into a relation that starts with an item's MID, the
-//! relation of a configured query, read through `query execute` and compared with what `get`
-//! and `relation list` give.
+//! Each fact relation copied into a relation that starts with an item's MID, the relation of a
+//! configured query, read through `query execute` and compared with what `get` and `relation list`
+//! give.
 
 use serde_json::{Value, json};
 

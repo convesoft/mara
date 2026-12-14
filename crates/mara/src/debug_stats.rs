@@ -1,4 +1,4 @@
-//! The `--debug-stats` option (DES-PERFORMANCE-HARNESS in `docs/performance.mara.md`).
+//! The `--debug-stats` option.
 
 use std::fmt::Write as _;
 

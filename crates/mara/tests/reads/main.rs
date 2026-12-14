@@ -1,6 +1,4 @@
-//! The read operations through the real `mara` binary, on disposable projects in the temporary
-//! directory, each with its own configuration (docs/retrieval/verification.mara.md and the read
-//! cases of docs/verification.mara.md).
+//! Read disposable projects through the CLI with each project's own configuration.
 
 mod items;
 mod nodes;

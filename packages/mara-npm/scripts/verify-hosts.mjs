@@ -1,6 +1,6 @@
-// What the install verification's cases of the Node library and the browser workspace use
-// (VER-INSTALL-WITHOUT-TOOLCHAIN): the module that runs an operation through the addon, the
-// project's files for a workspace, and the loopback server of the installed package's files.
+// What the install verification's cases of the Node library and the browser workspace use: the
+// module that runs an operation through the addon, the project's files for a workspace, and the
+// loopback server of the installed package's files.
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";

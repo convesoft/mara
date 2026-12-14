@@ -30,8 +30,8 @@ description = "The code realizes the target."
 targets = { code = ["requirement"] }
 "#;
 
-/// VER-BROWSER-WORKSPACE's project: `project init` of `empty`, [`SCHEMA`], items in two
-/// documents, no program, and a `.git` that the workspace is not given.
+/// Project: `project init` of `empty`, [`SCHEMA`], items in two documents, no program, and a
+/// `.git` that the workspace is not given.
 pub fn workspace(host: &Host) {
     let root = host.fixture("workspace");
     fs::create_dir_all(&root).unwrap();
@@ -80,15 +80,15 @@ pub fn workspace(host: &Host) {
     host.hash("workspace");
 }
 
-/// The fixture grammars, as VER-GRAMMAR-MARKERS pins them (`tests/fixtures/grammars`): the
-/// language, the version and the module's file.
+/// The fixture grammars, as pinned by the grammar tests (`tests/fixtures/grammars`): the language, the
+/// version and the module's file.
 const GRAMMARS: [(&str, &str, &str); 2] = [
     ("rust", "0.24.2", "tree-sitter-rust.wasm"),
     ("python", "0.25.0", "tree-sitter-python.wasm"),
 ];
 
-/// The Rust file of VER-GRAMMAR-MARKERS (`tests/code/grammar.rs`): markers before declarations,
-/// inside and after code, in each kind of comment, and marker-like lines in strings.
+/// The Rust file of grammar tests (`tests/code/grammar.rs`): markers before declarations, inside
+/// and after code, in each kind of comment, and marker-like lines in strings.
 const RUST: &str = r##"//! Signing in.
 // @mara implements REQ-AUDIT
 
@@ -125,17 +125,16 @@ impl Session {
 fn blocked() {}
 "##;
 
-/// The Python file of VER-GRAMMAR-MARKERS: markers before a function and a class, and inside a
-/// method.
+/// The Python file of grammar tests: markers before a function and a class, and inside a method.
 const PYTHON: &str = "#!/usr/bin/env python3\n# @mara implements REQ-LOGIN\ndef login():\n    \
                       pass\n\n\n# @mara implements REQ-AUDIT\nclass Audit:\n    \
                       def record(self):\n        # @mara implements REQ-LOGIN-AUDIT\n        \
                       return 1\n";
 
-/// The project of the fixtures of VER-GRAMMAR-MARKERS with both grammars pinned, and no
-/// program: `empty`, [`SCHEMA`], the requirements that the markers name, the Rust and Python
-/// files, and each language's pin of its fixture grammar, which the per-user cache of the CLI's
-/// runs, under the test's directory, does not hold.
+/// The project of the grammar fixtures with both grammars pinned, and no program:
+/// `empty`, [`SCHEMA`], the requirements that the markers name, the Rust and Python files, and
+/// each language's pin of its fixture grammar, which the per-user cache of the CLI's runs, under
+/// the test's directory, does not hold.
 pub fn grammars(host: &Host) {
     let root = host.fixture("grammars");
     fs::create_dir_all(&root).unwrap();
@@ -220,11 +219,10 @@ fn item(
     text
 }
 
-/// The project of the rules Verification items' tests (`tests/programs`, VER-PROGRAM-CONSUMERS):
-/// documents below `docs/`, programs below `.mara/rules/`, and in `docs/a.mara.md` `REQ-A`
-/// (MID 1, accepted, owner `abc`, satisfying `NEED-ONE`), `REQ-B` (MID 2, draft, titled
-/// `Héllo`) and `NEED-ONE` (MID 3, accepted). The browser cases write their programs and
-/// entries into it.
+/// The project of the rule tests (`tests/programs`): documents below `docs/`, programs
+/// below `.mara/rules/`, and in `docs/a.mara.md` `REQ-A` (MID 1, accepted, owner `abc`, satisfying
+/// `NEED-ONE`), `REQ-B` (MID 2, draft, titled `Héllo`) and `NEED-ONE` (MID 3, accepted). The
+/// browser cases write their programs and entries into it.
 pub fn programs(host: &Host) {
     let root = host.fixture("programs");
     write(&root, ".mara/schema.toml", PROGRAMS_SCHEMA);
@@ -279,10 +277,10 @@ fn programs_config(entries: &str) -> String {
     )
 }
 
-/// The project of VER-FACT-ROWS (`tests/facts`): two requirements with fields and relation rows
-/// in `docs/a.mara.md`, a title `ÉCOLE` with a combining accent and a title and a field value
-/// with a tab, a quote, a backslash and non-ASCII text; a need and a requirement without fields
-/// in `docs/b.mara.md`.
+/// The project of fact tests (`tests/facts`): two requirements with fields and relation rows in
+/// `docs/a.mara.md`, a title `ÉCOLE` with a combining accent and a title and a field value with a
+/// tab, a quote, a backslash and non-ASCII text; a need and a requirement without fields in
+/// `docs/b.mara.md`.
 pub fn facts(host: &Host) {
     let root = host.fixture("facts");
     let config = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\n\

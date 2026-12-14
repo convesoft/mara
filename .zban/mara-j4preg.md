@@ -8,7 +8,7 @@ created_at: 2026-11-20T20:22:51Z
 
 Goal: the engine's evaluation and read paths named below are linear in their input, and a proof is written once.
 
-Context: Found by the maintainer's code audit of 2026-11-20 (at `a5f8ec0`, then `a5f8ec0..c6a9706`), filed at the maintainer's request. Locations were checked at `c6a9706`. Items: DES-RULE-EXECUTION (docs/rules/evaluation.mara.md), DES-QUERY-RESULTS (docs/rules/index.mara.md), VER-SCALING (docs/verification.mara.md), DES-PERFORMANCE-HARNESS (docs/performance.mara.md).
+Context: Found by the maintainer's code audit of 2026-11-20 (at `a5f8ec0`, then `a5f8ec0..c6a9706`), filed at the maintainer's request. Locations were checked at `c6a9706`. Items: `docs/rules/evaluation.mara.md#evaluation-limits-and-errors`, `docs/rules/index.mara.md#query-requests-and-results`, the release scaling tests, `docs/performance.mara.md#measure-work-and-scaling`.
 
 - [ ] `crates/mara-engine/src/evaluation/gate.rs`, `judge`: remove the quadratic pass
 - [ ] `crates/mara-engine/src/read/query.rs:107`: `mids.contains(&mid)` on a `Vec` for every row; use a set
@@ -18,3 +18,5 @@ Context: Found by the maintainer's code audit of 2026-11-20 (at `a5f8ec0`, then 
 - [ ] `crates/mara/src/rules/explain.rs`: the reply buffer is parsed again from its first byte whenever a chunk ends with a closing brace; keep the position
 
 Done when the items are done, results and work counts are unchanged, and a scaling test covers `query gate` and `query report` on rows and proofs large enough to show quadratic growth.
+
+See REQ-NEAR-LINEAR-SCALING, REQ-EXPLAIN-OUTCOMES, ADR-MARA-COMPUTES-GATE-OUTCOME.

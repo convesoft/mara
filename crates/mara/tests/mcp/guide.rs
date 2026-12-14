@@ -1,5 +1,5 @@
-//! The MCP side of VER-AGENT-GUIDE: the instructions of the real stdio server, started inside
-//! and outside disposable projects, compared with its tool list and with `mara prime`.
+//! The MCP side of guide tests: the instructions of the real stdio server, started inside and
+//! outside disposable projects, compared with its tool list and with `mara prime`.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::{Dir, Server, cli};
 
-/// The heading that opens the full guide in both renderings (DES-AGENT-GUIDE).
+/// The heading that opens the full guide in both renderings.
 const HEADING: &str = "# Mara workflow\n";
 /// Its sections, in order.
 const SECTIONS: [&str; 5] = [
@@ -20,7 +20,7 @@ const SECTIONS: [&str; 5] = [
 ];
 /// The tools the full guide leaves to the notes.
 const NOTE_TOOLS: [&str; 2] = ["project_init", "project_convert"];
-/// The most characters of the instructions (DES-AGENT-GUIDE).
+/// The most characters of the instructions.
 const LIMIT: usize = 3_800;
 
 /// What a server started in `directory` with `options` tells a client.
@@ -117,6 +117,7 @@ fn full_guide(seen: &Seen) {
     }
 }
 
+// @mara verifies REQ-AGENT-GUIDE
 #[test]
 fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() {
     let dir = Dir::project("engineering");
@@ -168,6 +169,9 @@ fn outside_every_project_only_initialization_is_named() {
             seen.instructions
         );
         seen.check_names(&prime(&outside.root(), options), bound);
+        for text in ["default `lean`", "`engineering`", "`empty`"] {
+            assert!(seen.instructions.contains(text), "{}", seen.instructions);
+        }
         let expected = BTreeSet::from(["project_init".to_owned()]);
         assert_eq!(seen.tools_named(), expected, "{}", seen.instructions);
     }
@@ -191,6 +195,8 @@ fn a_legacy_project_gets_only_its_conversion() {
 #[test]
 fn the_instructions_depend_on_no_schema_and_no_valid_configuration() {
     let engineering = Seen::of(&Dir::project("engineering").root(), &[]);
+    let lean = Seen::of(&Dir::project("lean").root(), &[]);
+    assert_eq!(lean.instructions, engineering.instructions);
     let empty = Seen::of(&Dir::project("empty").root(), &[]);
     assert_eq!(empty.instructions, engineering.instructions);
     let broken = Dir::project("engineering");

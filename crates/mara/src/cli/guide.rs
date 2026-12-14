@@ -1,4 +1,4 @@
-//! `prime` and the agent guide: REQ-AGENT-GUIDE and DES-AGENT-GUIDE in `docs/agents.mara.md`.
+//! `prime` and the agent guide: REQ-AGENT-GUIDE in `docs/agents.mara.md`.
 //!
 //! One template, rendered by [`render`] for each surface: `prime` prints it, and the MCP server
 //! sends it as its instructions. In the template, `{{<words> <arguments>}}` names an operation
@@ -41,12 +41,16 @@ const GUIDE: &str = include_str!("guide.md");
 const NO_PROJECT: &str = "\
 No Mara project was found here.
 
-cli: To make one, run `{{project init}}` in the directory that becomes the project root, or `{{project init}} --project <dir>`. It writes the `engineering` template, the types and relations of engineering documentation; `{{--template}}` `empty` writes a schema without types. Then run this command again for the workflow.
-mcp: To make one, call `{{project init}}`. It writes the `engineering` template, the types and relations of engineering documentation; `{{--template}}` `empty` writes a schema without types. The workflow comes with these instructions once the server starts in a project.
-mcp-unbound: `{{--project}}` names the directory that becomes the project root; without it, it is the directory the server started in.
+cli: Run `{{project init}}` in the project root or `{{project init}} --project <dir>`.
+mcp: Call `{{project init}}`.
+mcp-unbound: `{{--project}}` names the project root. It defaults to the directory the server started in.
+The default `lean` template defines goals, requirements, decisions and risks. Set `{{--template}}` to `engineering` for readiness gates or `empty` for a schema without types or relations.
+To link checks in a lean project, configure `[code.languages.<name>]` in `.mara/config.toml`. Mara ignores markers outside the configured files.
+cli: Then run this command again for the workflow.
+mcp: Restart the server in the project to refresh these instructions.
 ";
 
-/// In a 0.3.0 project, which only the conversion reads (DES-PROJECT-CONFIGURATION).
+/// In a 0.3.0 project, which only the conversion reads.
 const LEGACY: &str = "\
 This is a Mara 0.3.0 project (`.mara/project.toml`), which this Mara only converts.
 

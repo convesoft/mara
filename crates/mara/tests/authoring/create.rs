@@ -1,4 +1,4 @@
-//! VER-CREATE-ITEM: `item create` at each position, with an ID given or proposed.
+//! `item create` at each position, with an ID given or proposed.
 
 use mara_engine::document::is_mid;
 
@@ -35,6 +35,7 @@ fn two_items() -> String {
     ) + "\n---\n\nClosing narrative.\n"
 }
 
+// @mara verifies REQ-CREATE-ITEM
 #[test]
 fn creates_a_complete_item_that_get_returns() {
     let project = Project::new();
@@ -136,7 +137,7 @@ fn starts_at_the_line_given_and_merges_with_no_neighbour() {
         let rest = &after[head.len()..];
         let anchor = format!("<a id=\"{mid}\"></a>");
         // The item starts at the line, after the separator that it needs there when none comes
-        // before the line (DES-ITEM-WRITER).
+        // before the line.
         let anchor_line = match rest.starts_with(&anchor) {
             true => line,
             false => {

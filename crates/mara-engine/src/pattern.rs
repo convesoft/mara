@@ -1,5 +1,4 @@
-//! Include patterns: which paths below the project root the configuration declares
-//! (DES-PROJECT-CONFIGURATION in `docs/project.mara.md`).
+//! Include patterns: which paths below the project root the configuration declares.
 //!
 //! A pattern is matched one path part at a time, so a walk knows, at each directory, whether a
 //! pattern can still match something below it.
@@ -24,8 +23,8 @@ enum Part {
 pub struct Positions(Vec<(usize, usize)>);
 
 impl Patterns {
-    /// Compiles patterns written as DES-PROJECT-CONFIGURATION requires: relative, with `/`
-    /// between non-empty parts. No pattern is invalid.
+    /// Compiles patterns written as "Project configuration" requires: relative, with `/` between
+    /// non-empty parts. No pattern is invalid.
     pub fn new<'a>(patterns: impl IntoIterator<Item = &'a str>) -> Patterns {
         let patterns = patterns
             .into_iter()

@@ -1,8 +1,8 @@
-// A Node process that holds one client of the Node library (VER-NODE-LIBRARY): it imports the
-// library by its name through the module of the test given as its first argument, creates a
-// client with the options given as JSON in its second, and runs each call its parent sends. A
-// call marked `timed` starts a 10 ms interval timer just before it and answers with the times of
-// the call, of each callback and of the settling, by Node's monotonic clock.
+// A Node process that holds one client of the Node library: it imports the library by its name
+// through the module of the test given as its first argument, creates a client with the options
+// given as JSON in its second, and runs each call its parent sends. A call marked `timed` starts a
+// 10 ms interval timer just before it and answers with the times of the call, of each callback and
+// of the settling, by Node's monotonic clock.
 
 const [library, options] = process.argv.slice(2);
 const { createClient, MaraError } = await import(library);

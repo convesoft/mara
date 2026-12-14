@@ -1,6 +1,5 @@
-//! A fixture for each row of DES-CONVERSION-MAPPING, include patterns with brace alternatives and
-//! character classes, items without a status, and values that would become one label
-//! (VER-CONVERSION).
+//! A fixture for each row of "Conversion mapping", include patterns with brace alternatives and
+//! character classes, items without a status, and values that would become one label.
 
 use crate::{Project, report};
 

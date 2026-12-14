@@ -1,14 +1,14 @@
-//! The filesystem of a browser workspace (DES-BROWSER-WORKSPACE in `docs/hosts/index.mara.md`):
-//! the workspace's files in memory, behind the part of `std::fs` that the host's code uses, so
-//! that the operations, the inventory and the write procedure run unchanged on supplied contents.
+//! The filesystem of a browser workspace: the workspace's files in memory, behind the part of
+//! `std::fs` that the host's code uses, so that the operations, the inventory and the write
+//! procedure run unchanged on supplied contents.
 //!
-//! The module's instance holds one filesystem, which the worker's one workspace fills
-//! ([`reset`]). It is rooted at `/`, holds files and directories and no symbolic link. Each
-//! change of a file's contents or of a directory's entries gives it a new modification time from a
-//! logical clock that starts at the Unix epoch, one nanosecond per change: a change is always seen
-//! by its stat, and every stat lies long before any check, so a check always settles what it read
-//! (DES-INPUTS-AND-KEYS). A rename keeps the file's inode, as POSIX's does. A directory goes
-//! with its last entry, as a Git checkout holds no empty directory.
+//! The module's instance holds one filesystem, which the worker's one workspace fills ([`reset`]).
+//! It is rooted at `/`, holds files and directories and no symbolic link. Each change of a file's
+//! contents or of a directory's entries gives it a new modification time from a logical clock that
+//! starts at the Unix epoch, one nanosecond per change: a change is always seen by its stat, and
+//! every stat lies long before any check, so a check always settles what it read. A rename keeps
+//! the file's inode, as POSIX's does. A directory goes with its last entry, as a Git checkout
+//! holds no empty directory.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};

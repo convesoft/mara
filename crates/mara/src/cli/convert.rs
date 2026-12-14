@@ -1,5 +1,4 @@
-//! `project convert`: REQ-CONVERT-DIRECTIVE-CORPUS and DES-CONVERSION-MAPPING in
-//! `docs/migration.mara.md`.
+//! `project convert`: REQ-CONVERT-DIRECTIVE-CORPUS in `docs/migration.mara.md`.
 
 use std::fmt::Write as _;
 

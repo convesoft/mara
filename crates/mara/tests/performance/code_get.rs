@@ -1,9 +1,8 @@
-//! The `get` rows of VER-CODE-WORK-COUNTERS (`docs/code/verification.mara.md`): `get` of a code
-//! location parses no document and builds no snapshot, and checks only the directories on the
-//! way to the file, at the basic and at the grammar level, cold in direct mode and warm through
-//! a daemon the test starts, whose session keeps its snapshot and what `get` listed, and reads a
-//! code file as it is on disk now (REQ-NEVER-STALE). `get` of a document reads no code, cold and
-//! warm (DES-CODE-READERS).
+//! The `get` rows of code counters: `get` of a code location parses no document and builds no
+//! snapshot, and checks only the directories on the way to the file, at the basic and at the
+//! grammar level, cold in direct mode and warm through a daemon the test starts, whose session
+//! keeps its snapshot and what `get` listed, and reads a code file as it is on disk now
+//! (REQ-NEVER-STALE). `get` of a document reads no code, cold and warm.
 
 use std::fs;
 use std::path::Path;
@@ -31,10 +30,10 @@ fn level(corpus: &Corpus, grammar: bool) -> Option<tempfile::TempDir> {
     grammar.then(|| install_rust_grammar(corpus.root()))
 }
 
-/// DES-CODE-READERS: `get` of a code location reads no document, and of the code tree only
-/// the `.gitignore` files on the way to the file and the file: neither the `.gitignore` of
-/// another code directory nor the problem below the file's directory, which a listing of the
-/// code files reads and reports ([`code_tree_with_a_problem`]).
+/// "Operations that read code": `get` of a code location reads no document, and of the code tree
+/// only the `.gitignore` files on the way to the file and the file: neither the `.gitignore` of
+/// another code directory nor the problem below the file's directory, which a listing of the code
+/// files reads and reports ([`code_tree_with_a_problem`]).
 #[test]
 fn cold_get_of_code_reads_no_document() {
     for grammar in [false, true] {
@@ -69,9 +68,9 @@ fn cold_get_of_code_reads_no_document() {
     }
 }
 
-/// DES-CODE-READERS: `get` of a path that a code include pattern matches and that names a
-/// directory lists only the directories above it, not that directory, whose `.gitignore` it
-/// does not read: it does what `get` of a path that is not there does, and fails alike.
+/// "Operations that read code": `get` of a path that a code include pattern matches and that names
+/// a directory lists only the directories above it, not that directory, whose `.gitignore` it does
+/// not read: it does what `get` of a path that is not there does, and fails alike.
 #[test]
 fn cold_get_of_a_directory_lists_only_above_it() {
     let corpus = Corpus::generate(1, SEED);
@@ -133,11 +132,11 @@ fn diagnostics(result: &Value) -> &Value {
     }
 }
 
-/// DES-CODE-READERS: `get` of a document path, of a line in a document or of a path that no
-/// code include pattern matches reads the documents only, in a project with a code language
-/// whose code tree holds a `.gitignore` and a problem, at the basic and at the grammar level.
-/// It reads and hashes what `get` by ID does and reports no diagnostic of the code tree, which
-/// a listing of the code files would report.
+/// "Operations that read code": `get` of a document path, of a line in a document or of a path
+/// that no code include pattern matches reads the documents only, in a project with a code
+/// language whose code tree holds a `.gitignore` and a problem, at the basic and at the grammar
+/// level. It reads and hashes what `get` by ID does and reports no diagnostic of the code tree,
+/// which a listing of the code files would report.
 #[test]
 fn cold_get_of_a_document_reads_no_code() {
     for grammar in [false, true] {

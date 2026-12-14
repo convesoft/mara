@@ -1,5 +1,4 @@
-//! VER-PRESERVED-BYTES, VER-REFUSED-EDITS, the lock case of VER-CONCURRENT-WRITERS and the last
-//! row of VER-FIX-CASES, for move and rename.
+//! Check preserved bytes, refusals, locking and recovery for moves and renames.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -143,6 +142,7 @@ fn a_rename_changes_only_the_bytes_it_must() {
 const MOVE: &[&str] = &["item", "move", "REQ-MOVED", "two/b.mara.md"];
 const RENAME: &[&str] = &["item", "rename", "REQ-MOVED", "REQ-RENAMED"];
 
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
 #[test]
 fn refuses_requests_that_cannot_run_and_writes_nothing() {
     let project = Project::three_directories();

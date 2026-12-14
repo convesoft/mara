@@ -1,4 +1,4 @@
-//! VER-EDIT-RELATIONS: `relation add` and `relation remove` write and delete one row.
+//! `relation add` and `relation remove` write and delete one row.
 
 use serde_json::Value;
 
@@ -46,6 +46,7 @@ fn incoming(project: &Project, node: &str, relation: &str) -> Vec<Value> {
         .collect()
 }
 
+// @mara verifies REQ-EDIT-RELATIONS
 #[test]
 fn adds_one_canonical_row_to_an_item_in_the_same_file_and_in_another_directory() {
     let (project, reqs, needs) = project();
@@ -84,6 +85,7 @@ fn adds_one_canonical_row_to_an_item_in_the_same_file_and_in_another_directory()
     project.valid();
 }
 
+// @mara verifies REQ-EDIT-RELATIONS
 #[test]
 fn refuses_a_relation_the_schema_does_not_allow() {
     let (project, ..) = project();
@@ -136,6 +138,7 @@ fn refuses_an_inverse_name_and_names_the_forward_request() {
     }
 }
 
+// @mara verifies REQ-EDIT-RELATIONS
 #[test]
 fn removes_that_row_and_nothing_else() {
     let (project, reqs, needs) = project();

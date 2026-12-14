@@ -1,5 +1,4 @@
-//! Which programs run, and which consumers read them (DES-RULE-CONSUMERS in
-//! `docs/rules/index.mara.md`).
+//! Which programs run, and which consumers read them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -55,8 +54,8 @@ pub struct PlannedEntry {
 }
 
 impl Planned {
-    /// Whether its run reads code links: a clause of the program names `code_link`, or one of
-    /// its entries consumes it (DES-CODE-READERS).
+    /// Whether its run reads code links: a clause of the program names `code_link`, or one of its
+    /// entries consumes it.
     pub fn uses_code(&self) -> bool {
         self.program.names(CODE_LINK) || self.outputs.iter().any(|output| output == CODE_LINK)
     }

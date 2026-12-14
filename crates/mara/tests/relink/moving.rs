@@ -1,5 +1,4 @@
-//! VER-MOVE-ITEM, and the `item move` rows of VER-MID-RESOLUTION, VER-GITHUB-RENDERING and
-//! VER-NESTED-PROJECTS.
+//! Move items across directories and check identities, relative links and project boundaries.
 
 use serde_json::{Value, json};
 
@@ -25,6 +24,8 @@ fn connections(project: &Project, node: &str) -> Vec<Value> {
     connections
 }
 
+// @mara verifies REQ-MOVE-ITEM
+// @mara verifies REQ-STABLE-IDENTITY
 #[test]
 fn moves_an_item_to_a_document_in_another_directory_with_every_link() {
     let project = Project::three_directories();
@@ -36,7 +37,7 @@ fn moves_an_item_to_a_document_in_another_directory_with_every_link() {
     assert_eq!(result["item"]["path"], "two/b.mara.md");
     assert_eq!(result["item"]["mid"], X);
     assert_eq!(result["from"], json!({"path": "one/a.mara.md", "line": 5}));
-    // Destination, source, then the other document whose links change (DES-WRITE-PROCEDURE).
+    // Destination, source, then the other document whose links change.
     assert_eq!(
         result["files"],
         json!(["two/b.mara.md", "one/a.mara.md", "three/c.mara.md"])
@@ -81,7 +82,7 @@ fn moves_an_item_to_a_document_in_another_directory_with_every_link() {
         rows.as_array().unwrap().len()
     );
     assert_eq!(connections(&project, X), before);
-    // No document that the move wrote starts with `---` (VER-GITHUB-RENDERING).
+    // No document that the move wrote starts with `---`.
     for path in ["one/a.mara.md", "two/b.mara.md", "three/c.mara.md"] {
         assert!(!project.read(path).starts_with("---"), "{path}");
     }
@@ -142,7 +143,7 @@ fn refuses_a_destination_that_would_be_no_input_and_writes_nothing() {
     for (path, line, code, status) in [
         ("notes.md", None, "not-an-input", 1),
         ("ignored/x.mara.md", None, "not-an-input", 1),
-        // VER-NESTED-PROJECTS: a path below the inner project's root.
+        // A path below the inner project's root.
         ("inner/x.mara.md", None, "not-an-input", 1),
         ("inner/doc.mara.md", None, "not-an-input", 1),
         ("linked/x.mara.md", None, "symbolic-link", 1),

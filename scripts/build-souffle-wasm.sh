@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# Builds the pinned Soufflé with Emscripten for the browser workspace, with the
-# one-line patch scripts/souffle-emscripten.patch, as DES-SOUFFLE-BUILD in
-# docs/distribution.mara.md specifies. Output: target/souffle-<version>-wasm/
-# with souffle.js, souffle.wasm and Soufflé's LICENSE. A rerun only checks an
-# existing module with the smoke run of scripts/souffle-wasm-smoke.mjs, which
-# needs only node. A build also needs curl, tar, sha256sum, patch, cmake, flex,
-# bison, and emcc and emcmake of the Emscripten SDK of EMSDK_VERSION on PATH;
-# ninja if present.
+# Builds the pinned Soufflé with Emscripten for the browser workspace, with the one-line patch
+# scripts/souffle-emscripten.patch, as docs/distribution.mara.md (Build Soufflé) specifies. Output:
+# target/souffle-<version>-wasm/ with souffle.js, souffle.wasm and Soufflé's LICENSE. A rerun only
+# checks an existing module with the smoke run of scripts/souffle-wasm-smoke.mjs, which needs only
+# node. A build also needs curl, tar, sha256sum, patch, cmake, flex, bison, and emcc and emcmake of
+# the Emscripten SDK of EMSDK_VERSION on PATH; ninja if present.
 set -euo pipefail
 
 VERSION=2.5

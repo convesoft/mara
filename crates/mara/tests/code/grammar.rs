@@ -1,6 +1,6 @@
-//! VER-GRAMMAR-MARKERS: markers owned by declarations with the fixture grammars of Rust and
-//! Python installed in a per-user cache under the test's own `HOME`, and the fallback to the
-//! basic level of a grammar that cannot be used.
+//! Markers owned by declarations with the fixture grammars of Rust and Python installed in a
+//! per-user cache under the test's own `HOME`, and the fallback to the basic level of a grammar
+//! that cannot be used.
 
 use std::fs;
 use std::path::Path;
@@ -100,6 +100,7 @@ fn at(path: &str, line: u64, declaration: Option<&str>, source: u64) -> (String,
     (path.to_owned(), line, json!(declaration), source)
 }
 
+// @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn owns_markers_by_declaration() {
     let project = with_grammars();
@@ -136,6 +137,7 @@ fn owns_markers_by_declaration() {
     unchanged(&before, &documents(&project.tree()), "reading code");
 }
 
+// @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn strings_hold_markers_only_at_the_basic_level() {
     let project = with_grammars();
@@ -144,7 +146,7 @@ fn strings_hold_markers_only_at_the_basic_level() {
     assert!(raw.iter().all(|(.., source)| *source != 13), "{raw:?}");
 
     // Without the Rust grammar: the raw string's line links, and the string literal is
-    // `invalid-marker`, as VER-CODE-MARKERS has it.
+    // `invalid-marker`, as in the marker tests.
     let config = project.read(".mara/config.toml");
     let pin = config.lines().find(|line| line.contains("0.24.2")).unwrap();
     project.write(".mara/config.toml", config.replace(&format!("{pin}\n"), ""));
@@ -295,6 +297,7 @@ fn falls_back(project: &Project, line: u64, reason: &str) {
     assert_eq!(got["node"]["declaration"], Value::Null);
 }
 
+// @mara verifies REQ-ONLY-CODE-ADD-DOWNLOADS
 #[test]
 fn a_grammar_missing_from_the_cache_falls_back_to_the_basic_level() {
     let mut project = Project::new();

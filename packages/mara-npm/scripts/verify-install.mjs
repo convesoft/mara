@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The install verification VER-INSTALL-WITHOUT-TOOLCHAIN, on the host's platform:
+// Verify the installation on the host's platform.
 //
 //   verify-install.mjs [--tarballs <dir>]   the packed dispatcher and native package in <dir>,
 //                                           by default dist/npm of the workspace
@@ -327,6 +327,7 @@ function mcpInitialize(mara, binary, cwd, env) {
   });
 }
 
+// @mara verifies REQ-RUN-WITHOUT-TOOLCHAIN
 async function main() {
   if (options.registry === undefined) {
     for (const tarball of Object.values(tarballs)) {
@@ -724,6 +725,7 @@ import(${JSON.stringify(`${dispatcherName}/browser`)}).then(
   // The dispatcher's `docs/` against the files that Git tracks under `docs/` at the checkout's HEAD,
   // which in the release workflow's Build and Registry check jobs is the recorded commit.
   let dispatcher;
+  // @mara verifies ADR-BUNDLED-DOCS
   await verifyCase("the installed dispatcher's docs/ equals the checkout's", () => {
     dispatcher = dispatcherContents();
     const docs = path.join(installed, "node_modules", ...dispatcherName.split("/"));

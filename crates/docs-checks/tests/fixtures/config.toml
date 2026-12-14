@@ -1,0 +1,39 @@
+format_version = 1
+schema = ".mara/schema.toml"
+
+[documents]
+format_version = 1
+include = ["spec/**/*.mara.md"]
+
+[code]
+format_version = 1
+[code.languages.rust]
+include = ["src/**/*.rs"]
+comment_prefixes = ["//", "///", "*"]
+
+[rules]
+programs = ["rules/*.dl"]
+
+[queries.pending]
+program = "rules/review.dl"
+relation = "pending"
+description = "Items awaiting review"
+
+[views.coverage]
+program = "rules/review.dl"
+relation = "coverage"
+description = "Coverage by type"
+
+[invariants.reviewed]
+program = "rules/review.dl"
+relation = "missing_review"
+severity = "error"
+message = "Missing review"
+
+[gates.ready]
+program = "rules/review.dl"
+description = "Check that the candidate passed review"
+subjects = ["item"]
+conditions = ["missing_review"]
+unavailable = ["missing_result"]
+inputs = ["candidate", "result"]

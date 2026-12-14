@@ -1,5 +1,4 @@
-//! The inputs a request supplies, checked before any run (DES-REQUEST-INPUTS in
-//! `docs/rules/index.mara.md`).
+//! The inputs a request supplies, checked before any run.
 
 use std::fmt;
 
@@ -52,7 +51,7 @@ pub enum InputError {
 }
 
 impl InputError {
-    /// The stable code of the refusal (DES-OPERATIONS).
+    /// The stable code of the refusal.
     pub fn code(&self) -> &'static str {
         match self {
             InputError::Missing(_) => "missing-input",

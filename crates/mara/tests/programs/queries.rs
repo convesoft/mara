@@ -1,5 +1,4 @@
-//! The query, view, gate and `query list` cases of VER-PROGRAM-CONSUMERS (DES-RULE-CONSUMERS,
-//! DES-GATE-OUTCOME, DES-QUERY-RESULTS).
+//! The query, view, gate and `query list` cases of program consumers.
 
 use serde_json::{Value, json};
 
@@ -75,6 +74,7 @@ fn query_list_shows_every_entry_and_nothing_else() {
     assert_eq!(run.stats["parses"], 0, "no document is read");
 }
 
+// @mara verifies REQ-PROJECT-AUTHORED-LOGIC
 #[test]
 fn a_query_and_a_view_of_the_same_relation_give_the_same_rows() {
     let sandbox = sandbox();
@@ -208,6 +208,7 @@ fn gate(sandbox: &Sandbox, ids: &[&str]) -> Run {
     sandbox.mara(&args)
 }
 
+// @mara verifies REQ-PROJECT-AUTHORED-LOGIC
 #[test]
 fn a_gate_judges_each_named_item_by_its_rows() {
     let sandbox = gate_sandbox();
@@ -291,9 +292,9 @@ fn a_failed_gate_does_not_change_validation() {
     assert!(sandbox.files() == files, "a file changed");
 }
 
-/// An entry that names a relation its program does not declare fails the request that
-/// evaluates it, as a compile error does; a gate and its items are then unavailable. Other
-/// operations do not refuse the project (DES-RULE-CONSUMERS).
+/// An entry that names a relation its program does not declare fails the request that evaluates
+/// it, as a compile error does; a gate and its items are then unavailable. Other operations do not
+/// refuse the project.
 #[test]
 fn an_entry_that_does_not_fit_its_program_fails_the_request_that_evaluates_it() {
     let sandbox = sandbox();
@@ -366,7 +367,7 @@ fn a_configuration_error_refuses_the_query_operations() {
 }
 
 /// A fault diagnostic larger than a page's budget for the inventory's diagnostics stays in the
-/// gate's result, as in the failure of a query (DES-QUERY-RESULTS).
+/// gate's result, as in the failure of a query.
 #[test]
 fn a_gate_keeps_a_fault_diagnostic_of_any_size() {
     let sandbox = sandbox();

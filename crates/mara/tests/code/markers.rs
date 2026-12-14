@@ -1,4 +1,4 @@
-//! VER-CODE-MARKERS at the basic level, through the CLI and `mara mcp`.
+//! Marker tests at the basic level, through the CLI and `mara mcp`.
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -72,6 +72,7 @@ fn described(result: &Value) -> Vec<String> {
         .collect()
 }
 
+// @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn links_markers_as_developers_write_them() {
     let project = written();
@@ -253,7 +254,7 @@ fn ignores_what_is_no_marker_or_no_input() {
     assert_eq!(refused["error"]["code"], "unknown-item");
 }
 
-/// DES-CODE-READERS: `get` of a path that a code include pattern matches, hidden by a
+/// "Operations that read code": `get` of a path that a code include pattern matches, hidden by a
 /// `.gitignore` on the way to it that Mara cannot apply, fails as not found and says why.
 #[test]
 fn get_of_code_hidden_by_a_problem_reports_it() {

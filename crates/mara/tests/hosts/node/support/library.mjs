@@ -1,7 +1,7 @@
-// The Node library's setup (VER-NODE-LIBRARY, VER-HOST-COMPARISON): `@convesoft/mara` and the
-// native package of this platform installed into a folder of the test, as npm installs them, with
-// the build's `mara`, Soufflé and the addon; a client of that installation in a Node process of
-// its own; and the daemons of the test, which run in its runtime directory (VER-DAEMON-START).
+// The Node library's setup: `@convesoft/mara` and the native package of this platform installed
+// into a folder of the test, as npm installs them, with the build's `mara`, Soufflé and the addon;
+// a client of that installation in a Node process of its own; and the daemons of the test, which
+// run in its runtime directory.
 
 import assert from "node:assert/strict";
 import { execFileSync, fork, spawnSync } from "node:child_process";
@@ -213,8 +213,8 @@ export function daemon(mara, args, extra = {}) {
 export const status = (mara) => daemon(mara, ["status"]);
 
 /**
- * The daemons of the test that run: processes whose environment holds its runtime directory
- * and whose executable is a `mara` (VER-DAEMON-START). Linux only: it reads `/proc`.
+ * The daemons of the test that run: processes whose environment holds its runtime directory and
+ * whose executable is a `mara`. Linux only: it reads `/proc`.
  */
 export function daemonsOfTest() {
   const entry = `XDG_RUNTIME_DIR=${runtime}`;

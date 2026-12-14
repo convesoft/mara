@@ -1,7 +1,7 @@
-//! What a request served by the daemon takes from its client's process (DES-DAEMON-LIFECYCLE):
-//! files and directories get the modes the client's umask gives them in direct mode, existing
-//! files keep theirs, and rule evaluations use the client's temporary directory. Each daemon is
-//! started with another umask and `TMPDIR` than its clients have.
+//! What a request served by the daemon takes from its client's process: files and directories get
+//! the modes the client's umask gives them in direct mode, existing files keep theirs, and rule
+//! evaluations use the client's temporary directory. Each daemon is started with another umask and
+//! `TMPDIR` than its clients have.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -204,10 +204,9 @@ fn an_evaluation_through_the_daemon_uses_the_clients_temporary_directory_and_uma
     assert_eq!(fs::read_dir(&client_tmp).unwrap().count(), 0, "left behind");
 }
 
-/// `mara daemon stop` while the daemon runs an evaluation for a read, `args`: the evaluation
-/// ends through its own cancellation, its sandboxed Soufflé killed and its directory removed,
-/// and the daemon exits long before the time limit; the client reports `daemon-lost`
-/// (DES-DAEMON-LIFECYCLE).
+/// `mara daemon stop` while the daemon runs an evaluation for a read, `args`: the evaluation ends
+/// through its own cancellation, its sandboxed Soufflé killed and its directory removed, and the
+/// daemon exits long before the time limit; the client reports `daemon-lost`.
 fn stop_ends_a_running_evaluation(args: &[&str]) {
     let test = Test::new();
     let project = slow_project(&test);
@@ -256,7 +255,7 @@ fn slow_project(test: &Test) -> PathBuf {
 
 /// `mara daemon stop` while an evaluation for a read, `args`, has begun and has no private
 /// directory yet, held there by `MARA_TEST_PAUSE_EVALUATION` (ADR-DEBUG-PAUSE-POINT): the
-/// evaluation creates none, and the daemon exits once it ended (DES-DAEMON-LIFECYCLE).
+/// evaluation creates none, and the daemon exits once it ended.
 #[cfg(debug_assertions)]
 fn stop_before_an_evaluation_creates_its_directory(args: &[&str]) {
     let test = Test::new();
