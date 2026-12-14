@@ -1,6 +1,6 @@
 ---
 title: Make clean Soufflé builds work with the documented Flex prerequisite
-status: todo
+status: in-progress
 type: bug
 discovered_from: mara-zeecxe
 created_at: 2026-12-14T14:16:42Z
