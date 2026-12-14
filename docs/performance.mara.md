@@ -53,7 +53,7 @@ grep . /sys/devices/system/cpu/cpu[0-7]/cache/index3/size
 
 Stop if the host or topology differs or the shell cannot use all of CPUs 0-7. Check that they occupy eight distinct cores and share the 96 MiB L3 cache (`98304K`). CPUs 16-23 are their respective SMT siblings.
 
-Run each benchmark with `berth --exclusive taskset -c 0-7`. After building the [test dependencies](../AGENTS.md#local-checks), run the 64× work counters and the full checks in turn.
+Run each benchmark with `berth --exclusive taskset -c 0-7`. After preparing the [test dependencies](distribution.mara.md#continuous-integration), run the 64× work counters and the full checks in turn.
 
 ```sh
 berth --exclusive taskset -c 0-7 cargo test --release --package mara --test performance -- --ignored
