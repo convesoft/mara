@@ -1,6 +1,6 @@
 ---
 title: The sandbox bounds what it reads from an ELF header; search and word indexing allocate less
-status: todo
+status: in-progress
 type: task
 parent: mara-qzp1gd
 created_at: 2026-11-20T20:22:51Z
