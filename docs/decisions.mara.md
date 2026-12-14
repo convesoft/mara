@@ -354,3 +354,4 @@
 
 - Use Nx and `@convesoft/nx-rust` to order and cache Cargo, JS, and WASM tasks per worktree. Run full crate suites with nextest and doctests with Cargo. Always measure release performance uncached.
 - Cargo alone cannot order the JS and native packaging steps. Sharing caches across worktrees risks stale outputs. Selecting affected tests saves no work for binary integration suites.
+- Run `mara:validate` with `--bin mara` so Cargo resolves the same workspace features as nextest. Selecting `--package mara` can replace the executable during a test and change which daemon serves it.
