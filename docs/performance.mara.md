@@ -5,6 +5,8 @@
 Run the operation with `--debug-stats` to inspect its work.
 
 - A file read is one read of a file's contents by the host. A stat or a failed read is none, and a browser workspace reads no files: the contents that the caller supplies or writes are hashed by the engine and are no file reads.
+- `hashes` counts file contents hashed during input checks. Each declared program file counts once on a cold request, zero on a settled warm request, and once per [required reread](engine.mara.md#project-inputs) after an edit.
+- Requests share program contents with the inventory. Validation and evaluation keys reuse the tracked hashes of program files and their includes. Combining hashes adds no file hashes.
 - A built-in check step is one item or edge that a built-in check visits.
 - A request that the daemon serves reports the daemon's counts for its project's session: the work done since the session's previous response, the opening of the session and background re-derivation after a watched change included. The client adds none, and starting a daemon is not counted.
 - `--debug-stats` makes the stats line the last line on stderr, after any diagnostic: also when the request fails or its arguments are rejected. Stdout stays the operation's.

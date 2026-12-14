@@ -80,6 +80,7 @@
 - **Decision** `mara.dl` declares only what every vocabulary has. A template declares its own inputs, such as results, and a request supplies them.
 - **Rejected** `verification_result` and `validation_result` in `mara.dl`. Other vocabularies would carry them, and changing a column would need a Mara release.
 - **Rejected** Stored result files. Run results are not documentation.
+- Render JSON when a run needs the relation file and reuse it for later runs. Build evaluation keys from typed rows so a cache hit needs no JSON.
 
 ---
 

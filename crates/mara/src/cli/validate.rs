@@ -65,13 +65,14 @@ pub(super) const PATH: Opt = Opt {
     check: |path| project_path(path).map(drop),
 };
 
+// @mara implements REQ-WORK-FOLLOWS-CHANGE
 /// The keys of what a validation read: the snapshot, every declared program file, and each
 /// evaluation.
 fn input_keys(generation: &mara::inputs::Generation, evaluations: &[Hash]) -> Vec<Option<Hash>> {
     let mut programs = Vec::new();
-    for (path, contents) in &generation.programs {
+    for (path, input) in &generation.programs {
         programs.extend_from_slice(Hash::of_bytes(path.as_bytes()).as_bytes());
-        programs.extend_from_slice(Hash::of_bytes(contents).as_bytes());
+        programs.extend_from_slice(input.hash.as_bytes());
     }
     let mut keys = vec![
         Some(generation.snapshot.key().0),

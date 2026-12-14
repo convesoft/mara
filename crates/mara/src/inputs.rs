@@ -31,6 +31,7 @@ use mara_engine::diagnostic::Diagnostic;
 use mara_engine::document::DocumentKey;
 use mara_engine::hash::Hash;
 use mara_engine::pattern::{Patterns, Positions};
+use mara_engine::program::ProgramInput;
 use mara_engine::snapshot::{DocumentInput, ParsedFile, Snapshot, SnapshotInputs};
 use mara_engine::validation::{self, Finding};
 use mara_engine::work::WorkCounts;
@@ -100,7 +101,7 @@ struct Inventory {
     /// By the path of the directory that holds the file.
     gitignores: HashMap<String, Tracked<Compiled>>,
     documents: HashMap<String, Tracked<Arc<ParsedFile>>>,
-    programs: HashMap<String, Tracked<Arc<Vec<u8>>>>,
+    programs: HashMap<String, Tracked<ProgramInput>>,
 }
 
 /// Code files, each with its markers as last read, by path.
@@ -142,7 +143,7 @@ pub struct Generation {
     pub diagnostics: Vec<Diagnostic>,
     pub snapshot: Arc<Snapshot>,
     /// The contents of every file that a pattern of `[rules] programs` declares, by path.
-    pub programs: BTreeMap<String, Vec<u8>>,
+    pub programs: BTreeMap<String, ProgramInput>,
     /// Every code file read and scanned, with [`CodeReads::Scan`].
     pub code: Option<Arc<CodeLayer>>,
     /// The paths of the code files listed, in path order, each with the index of its language
@@ -1101,7 +1102,7 @@ struct Walk<'w> {
     /// copied document is not parsed again.
     parsed: HashMap<DocumentKey, Arc<ParsedFile>>,
     documents: Vec<DocumentInput>,
-    programs: BTreeMap<String, Vec<u8>>,
+    programs: BTreeMap<String, ProgramInput>,
     diagnostics: Vec<Diagnostic>,
     code: Code,
     /// The one path to walk to: only the directories above it are listed, and only it and
@@ -1549,6 +1550,7 @@ impl<'w> Walk<'w> {
         self.next.documents.insert(path, tracked);
     }
 
+    // @mara implements REQ-WORK-FOLLOWS-CHANGE
     /// Adds the program file at `path`, read when its stat changed.
     fn program(&mut self, path: String) {
         let absolute = self.root.join(&path);
@@ -1557,16 +1559,15 @@ impl<'w> Walk<'w> {
         let tracked = match checked {
             Ok(Check::Kept(tracked)) => tracked,
             Ok(Check::Read(mut read)) => {
-                let contents = Arc::new(std::mem::take(&mut read.contents));
-                read.with(contents)
+                let input = ProgramInput::new(std::mem::take(&mut read.contents), read.hash);
+                read.with(input)
             }
             Err(error) => {
                 let message = format!("cannot read {path}: {error}");
                 return self.problem("io-error", path, message);
             }
         };
-        let contents = tracked.value.to_vec();
-        self.programs.insert(path.clone(), contents);
+        self.programs.insert(path.clone(), tracked.value.clone());
         self.next.programs.insert(path, tracked);
     }
 

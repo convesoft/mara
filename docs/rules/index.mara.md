@@ -121,7 +121,7 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 .decl source_complete(source: symbol)
 ```
 
-- `mara.dl` only declares the relations. For each run Mara writes their facts, one JSON file per relation and once per document snapshot, and generates the directives that read them ([Evaluation limits and errors](evaluation.mara.md#evaluation-limits-and-errors)).
+- `mara.dl` only declares the relations. Mara generates the directives that read the facts ([Evaluation limits and errors](evaluation.mara.md#evaluation-limits-and-errors)).
 - Types, statuses, field keys, enum values and relation names are schema names (`requirement`, `derives_from`), never labels.
 - The distinct subtypes `Mid`, `Id` and `Path` make Soufflé reject rules that mix identities.
 - `revision` is the hash of the item's region. `get` returns the same value, so whoever records a result can record the definition it belongs to.
@@ -130,7 +130,7 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 - `field` holds each row whose key the schema declares as a field of the item's type: an enum value as its schema name, a text value as written.
 - `edge` holds the relation rows whose value links to a MID, at the line of that metadata row. Mentions are no edges.
 - `folded` lowercases as search does, then applies NFC.
-- The engine derives the rows and their JSON text once per snapshot and keeps them with it; the host writes that text into each run's private directory, one `<relation>.json` per relation.
+- The engine derives rows once per snapshot and [renders JSON on demand](decisions.mara.md#01M7CT60PG5Q68ZNJ9125TZKXH). The host writes one `<relation>.json` per declared input in each run's private directory.
 - `source_complete` names a source whose records are all present ([Inputs a request supplies](#inputs-a-request-supplies)).
 - `code_link` holds a row for each code link ([Index code comments](../code.mara.md#index-code-comments)) and each item whose ID its marker names: the marker's relation, the item's MID, the code location's path and line, the marker's line, and the owning declaration's name. At the basic level the location's line is the marker's and the name is empty, so the grammar level changes values, never columns.
 - A marker that is invalid or names no item gives no row; one whose relation does not lead from `code` to the item's type gives one. `code_link` is empty in a run of a request that reads no code ([Operations that read code](../code.mara.md#operations-that-read-code)).

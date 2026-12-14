@@ -7,8 +7,11 @@
 //! compile error.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::string::FromUtf8Error;
+use std::sync::{Arc, LazyLock};
 
 use crate::diagnostic::Diagnostic;
+use crate::hash::Hash;
 
 mod lexer;
 mod parser;
@@ -21,13 +24,49 @@ mod tests;
 /// The path of Mara's declarations file as programs include it, and as refusals in it name it.
 pub const DECLARATIONS: &str = "mara.dl";
 
+/// A program file and the hash computed when the host read it. Keep invalid bytes too:
+/// admission reports their location only when the program is selected.
+#[derive(Clone, Debug)]
+pub struct ProgramInput {
+    pub hash: Hash,
+    text: Result<Arc<String>, Arc<FromUtf8Error>>,
+}
+
+impl ProgramInput {
+    pub fn new(contents: Vec<u8>, hash: Hash) -> Self {
+        Self {
+            hash,
+            text: String::from_utf8(contents).map(Arc::new).map_err(Arc::new),
+        }
+    }
+}
+
+impl From<Vec<u8>> for ProgramInput {
+    fn from(contents: Vec<u8>) -> Self {
+        let hash = Hash::of_bytes(&contents);
+        Self::new(contents, hash)
+    }
+}
+
 /// The text a program may read: Mara's declarations and every declared program file.
 #[derive(Clone, Copy, Debug)]
-pub struct Files<'a> {
+pub struct Files<'a, B = ProgramInput> {
     /// The contents of `mara.dl`.
     pub declarations: &'a [u8],
     /// Every file that a program pattern declares, by project path.
-    pub programs: &'a BTreeMap<String, Vec<u8>>,
+    pub programs: &'a BTreeMap<String, B>,
+}
+
+impl<B> Files<'_, B> {
+    fn declarations(&self) -> ProgramInput {
+        static BUILTIN: LazyLock<ProgramInput> =
+            LazyLock::new(|| crate::facts::MARA_DL.as_bytes().to_vec().into());
+        if self.declarations == crate::facts::MARA_DL.as_bytes() {
+            BUILTIN.clone()
+        } else {
+            self.declarations.to_vec().into()
+        }
+    }
 }
 
 /// A program that Mara admits.
@@ -48,7 +87,14 @@ pub struct Program {
     /// relations its clauses name.
     atoms: BTreeSet<String>,
     /// The text of each file and the offsets where its lines start.
-    texts: Vec<(String, Vec<usize>)>,
+    texts: Vec<Text>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Text {
+    text: Arc<String>,
+    hash: Hash,
+    lines: Vec<usize>,
 }
 
 /// One `.include` directive of a program.
@@ -171,7 +217,11 @@ impl Program {
 
     /// The text of the file at `file`, an index into `files`.
     pub fn text(&self, file: usize) -> &str {
-        &self.texts[file].0
+        &self.texts[file].text
+    }
+
+    pub(crate) fn file_hash(&self, file: usize) -> Hash {
+        self.texts[file].hash
     }
 
     /// The values of `fact` as its text writes them, when each argument is a literal: a
@@ -222,7 +272,7 @@ impl Program {
     /// escapes. Soufflé decodes them the same way and prints them so, without escapes.
     pub fn string_constants(&self) -> BTreeSet<String> {
         let mut constants = BTreeSet::new();
-        for (text, _) in &self.texts {
+        for Text { text, .. } in &self.texts {
             for token in lexer::tokens(text) {
                 if let lexer::Kind::Str(value) = token.kind {
                     constants.insert(value);
@@ -234,19 +284,18 @@ impl Program {
 
     /// The location of byte `offset` of the file at index `file`.
     pub fn locate(&self, file: usize, offset: usize) -> Location {
-        let (text, lines) = &self.texts[file];
+        let Text { text, lines, .. } = &self.texts[file];
         locate(&self.files[file], text, lines, offset)
     }
 
     /// The start of line `line`, 1-based, of the file at index `file`; `None` past its end.
     pub fn line_start(&self, file: usize, line: usize) -> Option<usize> {
-        self.texts[file].1.get(line.checked_sub(1)?).copied()
+        self.texts[file].lines.get(line.checked_sub(1)?).copied()
     }
 
     /// The location of `place`.
     pub fn location(&self, place: Place) -> Location {
-        let (text, lines) = &self.texts[place.file];
-        locate(&self.files[place.file], text, lines, place.offset)
+        self.locate(place.file, place.offset)
     }
 
     /// The relation `name` as one that crosses the boundary: a fact relation, a supplied input or
@@ -282,7 +331,10 @@ impl Program {
 /// Parses the declared program at `path` with every file it includes, resolves its types and
 /// admits it, or refuses it at the place the reading stopped. Every relation that `mara.dl`
 /// declares is checked as one that crosses the boundary.
-pub fn admit(path: &str, files: &Files) -> Result<Program, Refusal> {
+pub fn admit(
+    path: &str,
+    files: &Files<impl Clone + Into<ProgramInput>>,
+) -> Result<Program, Refusal> {
     let program = resolve::resolve(path, files)?;
     for (name, relation) in &program.relations {
         if program.files[relation.place.file] == DECLARATIONS

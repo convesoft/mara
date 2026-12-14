@@ -8,6 +8,7 @@ mod tests;
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::sync::OnceLock;
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -66,30 +67,44 @@ pub enum Value {
     Number(i32),
 }
 
-/// One relation's rows, with their JSON form: a list of rows, each a list of values in column
-/// order (`IO=jsonfile`, `format=list`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One relation's rows and their JSON representation, rendered on first use.
+#[derive(Clone, Debug, Eq)]
 pub struct Relation {
     pub name: String,
     pub rows: Vec<Vec<Value>>,
-    pub json: String,
+    pub json: OnceLock<String>,
+}
+
+impl PartialEq for Relation {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.rows == other.rows
+    }
 }
 
 impl Relation {
     pub fn new(name: &str, rows: Vec<Vec<Value>>) -> Relation {
-        let mut json = String::from("[");
-        for (index, row) in rows.iter().enumerate() {
-            if index > 0 {
-                json.push(',');
-            }
-            write_row(&mut json, row);
-        }
-        json.push(']');
         Relation {
             name: name.to_owned(),
             rows,
-            json,
+            json: OnceLock::new(),
         }
+    }
+
+    // @mara implements ADR-GENERIC-FACT-BRIDGE
+    // @mara implements REQ-WORK-FOLLOWS-CHANGE
+    /// A list of rows, each a list of values in column order (`IO=jsonfile`, `format=list`).
+    pub fn json(&self) -> &str {
+        self.json.get_or_init(|| {
+            let mut json = String::from("[");
+            for (index, row) in self.rows.iter().enumerate() {
+                if index > 0 {
+                    json.push(',');
+                }
+                write_row(&mut json, row);
+            }
+            json.push(']');
+            json
+        })
     }
 }
 
