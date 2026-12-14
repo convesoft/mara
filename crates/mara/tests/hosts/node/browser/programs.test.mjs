@@ -236,6 +236,63 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     }
   });
 
+  test("a gate supports 22 columns and its provenance supports 20", async () => {
+    const workspace = await Compared.create(page, "programs");
+    const entries = `
+[gates.width]
+program = ".mara/rules/p.dl"
+description = "Check a wide condition."
+subjects = ["subject"]
+conditions = ["wide"]
+`;
+    const gate = { name: "width", id: ["REQ-A"] };
+    const reportArgs = { name: "width", id: "REQ-A" };
+    const program = (numbers) => `.include "mara.dl"
+.decl subject(m: Mid)
+subject(m) :- item(m, _, _, _, _, _).
+.decl wide(m: Mid, ${numbers.map((n) => `c${n}: number`).join(", ")})
+wide(m, ${numbers.join(", ")}) :- subject(m).
+`;
+    const numbers = Array.from({ length: 22 }, (_, n) => n);
+    await declare(workspace, program(numbers.slice(0, 19)), entries);
+    const result = await workspace.request("query_report", reportArgs);
+    assert.equal(result.report.outcome, "failed");
+    explained(result);
+
+    await declare(workspace, program(numbers.slice(0, 20)), entries);
+    const aborted = await workspace.request("query_report", reportArgs);
+    assert.equal(aborted.report.outcome, "unavailable");
+    assert.deepEqual(aborted.rows, []);
+    assert.equal(aborted.diagnostics[0].code, "program-fault");
+    assert.match(aborted.diagnostics[0].message, /provenance.*19 literals.*20 columns/);
+
+    await declare(workspace, program(numbers.slice(0, 21)), entries);
+    const evaluated = await workspace.request("query_gate", gate);
+    assert.equal(evaluated.gate.outcome, "failed");
+    assert.deepEqual(evaluated.items[0].rows[0].values, [mid(1), ...numbers.slice(0, 21)]);
+
+    await declare(workspace, program(numbers), entries);
+    const failed = await workspace.request("query_gate", gate);
+    assert.equal(failed.gate.outcome, "unavailable");
+    assert.equal(failed.items[0].outcome, "unavailable");
+    assert.deepEqual(failed.items[0].rows, []);
+    assert.equal(failed.diagnostics[0].code, "program-fault");
+    assert.match(failed.diagnostics[0].message, /22 columns per relation.*Split.*shared key\.$/);
+    const stats = cliStats(workspace.root, "query_gate", gate);
+    assert.deepEqual([stats.program_runs, stats.subprocess_spawns], [1, 1]);
+    const browser = await workspace.browser("query_gate", gate, { debugStats: true });
+    assert.equal(browser.stats.program_runs, 1);
+
+    const unused = program(numbers).replaceAll("wide(", "unused(");
+    await declare(workspace, `${unused}.decl wide(m: Mid)\nwide(m) :- subject(m).\n`, entries);
+    assert.equal((await workspace.request("query_gate", gate)).gate.outcome, "failed");
+
+    await declare(workspace, program(numbers).replace("21) :-", '"bad") :-'), entries);
+    const invalid = await workspace.request("query_gate", gate);
+    assert.equal(invalid.diagnostics[0].code, "program-error");
+    assert.match(invalid.diagnostics[0].message, /type mismatch/);
+  });
+
   test("provenance explains 19 body literals and faults before producing rows at 20", async () => {
     const workspace = await Compared.create(page, "programs");
     const schema = workspace.supplied.files.get(".mara/schema.toml").toString("utf8");
