@@ -1,6 +1,6 @@
 ---
 title: Avoid browser stack overflow when Soufflé clones a deeper scan plan
-status: todo
+status: in-progress
 type: bug
 discovered_from: mara-yhv9x6
 created_at: 2026-12-14T15:43:31Z
