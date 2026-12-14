@@ -62,6 +62,8 @@ fn browser_programs() {
 // @mara verifies REQ-EVALUATION-TIME-LIMIT
 // @mara verifies REQ-PROGRAM-FAULTS-REPORTED
 // @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
 #[test]
 fn browser_limits() {
     let host = Host::new();

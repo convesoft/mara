@@ -4,7 +4,8 @@
 // and outputs, and the exit status of `main`. It fails unless the program's rows are those that
 // the native smoke run expects, and unless the worker's output-size guard
 // (packages/mara-browser/output-limit.js) stops the same run at a bound of 16 bytes: a module
-// whose writes bypass the guard fails here.
+// whose writes bypass the guard fails here. Reject older builds that abort before reporting
+// a conversion fault at its rule.
 
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -23,7 +24,7 @@ path(x, z) :- path(x, y), edge(y, z).
 `;
 
 /** Runs the wrapper in a fresh instance, each file under `/run/` bounded to `bound` bytes if set. */
-async function run(bound) {
+async function run(wrapper, bound) {
   let status = null;
   let stopped = false;
   let printed = "";
@@ -47,7 +48,7 @@ async function run(bound) {
         m.FS.mkdir("/run");
         m.FS.mkdir("/run/out");
         m.FS.chdir("/run");
-        m.FS.writeFile("wrapper.dl", WRAPPER);
+        m.FS.writeFile("wrapper.dl", wrapper);
         m.FS.writeFile("edge.json", '[["a","b\\tc"],["b\\tc","d"]]');
         if (bound !== undefined) {
           limitWrites(m.FS, "/run/", bound, () => {
@@ -61,13 +62,13 @@ async function run(bound) {
     await SOUFFLE(module);
   } catch (error) {
     if (error?.name !== "ExitStatus" && !(error instanceof Stopped)) {
-      throw error;
+      throw new Error(`Soufflé stopped while running wrapper.dl: ${printed}`, { cause: error });
     }
   }
   return { module, status, stopped, printed };
 }
 
-const unbounded = await run();
+const unbounded = await run(WRAPPER);
 if (unbounded.status !== 0) {
   throw new Error(`exit status ${unbounded.status}: ${unbounded.printed}`);
 }
@@ -77,12 +78,27 @@ const rows = new TextDecoder()
 if (rows !== '[["a","b\\tc"],["a","d"],["b\\tc","d"]]') {
   throw new Error(`unexpected output: ${rows}`);
 }
-const bounded = await run(16);
+const bounded = await run(WRAPPER, 16);
 if (!bounded.stopped || bounded.status === 0) {
   throw new Error(
     `a write past 16 bytes was not stopped (exit status ${bounded.status}): the module's ` +
       "writes bypass FS.write, so the output-size guard of Soufflé's worker does not apply",
   );
 }
-// Emscripten's runtime under Node sets `process.exitCode` to the stopped run's status.
+const fault = await run(`.decl value(x: symbol)
+value("abc").
+.decl bad(x: symbol)
+bad(x) :- value(x), to_number(x) > 0.
+.output bad
+`);
+if (
+  fault.status !== 1 ||
+  !fault.printed.includes('to_number("abc")') ||
+  !fault.printed.includes("in file wrapper.dl [4:")
+) {
+  throw new Error(
+    `expected a conversion fault at wrapper.dl:4, got exit status ${fault.status}: ${fault.printed}`,
+  );
+}
+// Emscripten's runtime under Node sets `process.exitCode` to the last run's status.
 process.exitCode = 0;
