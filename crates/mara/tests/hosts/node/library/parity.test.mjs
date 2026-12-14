@@ -149,6 +149,8 @@ async function clientCalls({ library, project, files, connection }) {
   });
   try {
     const refusals = [];
+    const dates = { date: new Date(0), invalidDate: new Date(NaN) };
+    const iso = dates.date.toISOString();
     let conversions = 0;
     const custom = {
       toJSON() {
@@ -182,8 +184,8 @@ async function clientCalls({ library, project, files, connection }) {
         boxedString: new String(""),
         boxedNumber: new Number(1),
         boxedBoolean: new Boolean(false),
-        date: new Date(0),
-        invalidDate: new Date(NaN),
+        boxedBigInt: Object(1n),
+        ...dates,
       })) {
         rejected[`${kind}Args`] = await run("project_fix", value, options);
         rejected[`${kind}Inputs`] = await run(
@@ -191,6 +193,13 @@ async function clientCalls({ library, project, files, connection }) {
           { name: "requirement-basis", input: value },
           options,
         );
+      }
+      for (const [kind, date] of Object.entries(dates)) {
+        rejected[`${kind}Query`] = await run("search", { query: date }, options);
+        rejected[`${kind}Node`] = await run("get", { node: date }, options);
+        rejected[`${kind}Cursor`] = await run("item_list", { cursor: date }, options);
+        rejected[`${kind}Filter`] = await run("item_list", { type: [date] }, options);
+        rejected[`${kind}Inline`] = await run("query_execute", query(date), options);
       }
       refusals.push({ debugStats: options?.debugStats, rejected });
     }
@@ -207,10 +216,13 @@ async function clientCalls({ library, project, files, connection }) {
         null,
       ),
       search: await run("search", { query: "Goal", type: ["Goal"], limit: 1 }, null),
+      isoSearch: await run("search", { query: iso }, null),
+      isoInline: await run("query_execute", query(iso), null),
       inline: await run("query_execute", query("abc😀"), null),
       rows: await run("query_execute", query([["abc\ud83d\ude00\\ud800"]]), null),
       convert: files || connection ? await run("project_convert", { status: new String("Accepted") }) : undefined,
-      unavailable: files || connection ? await run("project_convert", new Date(0)) : undefined,
+      boxedArgs: files || connection ? await run("project_init", Object(1n)) : undefined,
+      unavailable: files || connection ? await run("project_convert", dates.date) : undefined,
       init: files || connection
         ? await run("project_init", { template: () => 1, limit: new Number(1), text: "\ud800" })
         : undefined,
@@ -262,6 +274,8 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
       roots.http,
       "--allow-project",
       roots.legacy,
+      "--allow-project",
+      roots.args,
     ]);
     assert.equal(typeof listener.token, "string", JSON.stringify(listener));
     return listener;
@@ -275,6 +289,15 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     roots.workspace = copy(corpus.root);
     roots.http = copy(corpus.root);
     roots.legacy = copy(legacy.root);
+    roots.args = copy(corpus.root);
+    const path = "docs/unfixed.mara.md";
+    writeFileSync(
+      join(roots.args, path),
+      "## Unfixed\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-UNFIXED |\n| Status | Draft |\n\nNeeds an anchor.\n",
+    );
+    const control = copy(roots.args);
+    assert.equal(cli(control, "project_fix").status, 0);
+    assert.notDeepEqual(filesOf(control).get(path), filesOf(roots.args).get(path));
     server = await startServer();
     other = await startServer();
   });
@@ -370,53 +393,59 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
 
   for (const host of ["Node", "Workspace", "DaemonClient"]) {
     test(`${host} handles JavaScript arguments and options`, async () => {
-      const original = filesOf(roots.http);
+      const original = filesOf(roots.args);
       let calls;
       if (host === "Node") {
         const { embedded } = await node();
-        calls = await clientCalls({ library: join(embedded.dir, "library.mjs"), project: roots.http });
+        calls = await clientCalls({ library: join(embedded.dir, "library.mjs"), project: roots.args });
       } else {
         const browserPage = await page();
         const library = "/package/index.js";
         if (host === "Workspace") {
-          calls = await browserPage.page.evaluate(clientCalls, { library, files: encode(filesOf(roots.http)) });
+          calls = await browserPage.page.evaluate(clientCalls, { library, files: encode(original) });
         } else {
           await listening();
           const before = status(maraBin).served;
           const start = browserPage.requests.length;
-          const connection = { url: url(), token: listener.token, project: roots.http };
+          const connection = { url: url(), token: listener.token, project: roots.args };
           calls = await browserPage.page.evaluate(clientCalls, { library, connection });
           const sent = browserPage.requests.slice(start).filter((request) => request === url() + "/operation");
-          assert.equal(sent.length, 10, "only valid calls and unavailable operations reached the listener");
-          assert.equal(status(maraBin).served - before, 7, "only valid calls ran");
+          assert.equal(sent.length, 13, "only valid calls and unavailable operations reached the listener");
+          assert.equal(status(maraBin).served - before, 9, "only valid calls ran");
         }
-        for (const error of [calls.init, calls.convert, calls.unavailable]) {
+        for (const error of [calls.init, calls.convert, calls.boxedArgs, calls.unavailable]) {
           assert.equal(error.maraError, true);
           assert.equal(error.code, "unavailable-operation");
           assert.deepEqual(error.stats, NO_WORK);
         }
       }
-      unchanged(roots.http, original);
+      unchanged(roots.args, original);
       if (host === "Workspace") {
         assert.deepEqual(calls.changes, []);
       }
-      assert.deepEqual(calls.nullArgs, cli(roots.http, "schema_list", {}).json);
-      assert.deepEqual(calls.nullOptions, cli(roots.http, "item_list", { limit: 1 }).json);
-      const withoutInput = cli(roots.http, "query_execute", { name: "requirement-basis", limit: 1 });
+      assert.deepEqual(calls.nullArgs, cli(roots.args, "schema_list", {}).json);
+      assert.deepEqual(calls.nullOptions, cli(roots.args, "item_list", { limit: 1 }).json);
+      const withoutInput = cli(roots.args, "query_execute", { name: "requirement-basis", limit: 1 });
       assert.equal(withoutInput.status, 0);
       assert.deepEqual(calls.omitted, withoutInput.json);
       assert.deepEqual(calls.nullInput, withoutInput.json);
-      const search = cli(roots.http, "search", { query: "Goal", type: ["Goal"], limit: 1 });
+      const search = cli(roots.args, "search", { query: "Goal", type: ["Goal"], limit: 1 });
       assert.equal(search.status, 0);
       assert.deepEqual(calls.search, search.json);
-      const inline = cli(roots.http, "query_execute", {
-        name: "verification-status",
-        limit: 1,
-        input: { candidate: "abc😀", verification_result: [] },
-      });
-      assert.equal(inline.status, 0);
-      assert.deepEqual(calls.inline, inline.json);
-      const rows = cli(roots.http, "query_execute", {
+      const iso = new Date(0).toISOString();
+      const isoSearch = cli(roots.args, "search", { query: iso });
+      assert.equal(isoSearch.status, 0);
+      assert.deepEqual(calls.isoSearch, isoSearch.json);
+      for (const [candidate, result] of [["abc😀", calls.inline], [iso, calls.isoInline]]) {
+        const inline = cli(roots.args, "query_execute", {
+          name: "verification-status",
+          limit: 1,
+          input: { candidate, verification_result: [] },
+        });
+        assert.equal(inline.status, 0);
+        assert.deepEqual(result, inline.json);
+      }
+      const rows = cli(roots.args, "query_execute", {
         name: "verification-status",
         limit: 1,
         input: { candidate: [["abc\ud83d\ude00\\ud800"]], verification_result: [] },
