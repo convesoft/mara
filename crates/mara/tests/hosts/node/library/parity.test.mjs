@@ -50,8 +50,7 @@ import { tools as browserTools } from "../../../../../../packages/mara-browser/d
 /** The build's `mara`, whose daemon listens for the test's pages: no case of it needs the addon. */
 const maraBin = process.env.MARA_BIN;
 
-/** The document operations that run in the client's process, never in the daemon. */
-const IN_PROCESS = ["project_init", "project_convert"];
+const served = (name) => !browserTools[name].inProcess;
 
 /** The work of a call that ran nothing. */
 const NO_WORK = {
@@ -236,7 +235,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
       printed ??= lockstep.printed;
 
       const tools = toolList(roots.node).map((tool) => tool.name);
-      const documentOperations = tools.filter((name) => !IN_PROCESS.includes(name));
+      const documentOperations = tools.filter(served);
       assert.deepEqual([...lockstep.sent].sort(), documentOperations.sort(), "the operations sent");
 
       // Every operation with an undeclared option: rejected before it runs.
@@ -275,7 +274,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     printed ??= lockstep.printed;
     const documentOperations = toolList(roots.browser)
       .map((tool) => tool.name)
-      .filter((name) => !IN_PROCESS.includes(name));
+      .filter(served);
     assert.deepEqual([...lockstep.sent].sort(), documentOperations.sort(), "the operations sent");
   });
 
@@ -285,6 +284,12 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     const browserPage = await page();
     const supplied = filesOf(roots.workspace);
     assert.deepEqual(await browserPage.harness("create", encode(supplied)), {});
+    // The Rust operation table rejects unavailable operations before checking arguments.
+    for (const name of Object.keys(browserTools)) {
+      const { error } = await browserPage.harness("run", name, [1], { debugStats: true });
+      assert.equal(error?.code, served(name) ? "invalid-argument" : "unavailable-operation", name);
+      assert.deepEqual(error.stats, NO_WORK, name);
+    }
     const lockstep = new Lockstep(roots.workspace, [
       workspaceHost("a browser workspace", browserPage, supplied),
     ]);
@@ -386,8 +391,9 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     ]) {
       assert.deepEqual(await browserPage.harness("connect", url(), listener.token, root), {});
       const before = status(maraBin).served;
-      const { error } = await browserPage.harness("daemonRun", name, args);
+      const { error } = await browserPage.harness("daemonRun", name, args, { debugStats: true });
       assert.equal(error?.code, "unavailable-operation", JSON.stringify(error));
+      assert.deepEqual(error.stats, NO_WORK);
       assert.match(error.message, new RegExp(`\`${name.replace("_", " ")}\``));
       assert.equal(status(maraBin).served, before);
     }

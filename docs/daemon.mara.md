@@ -48,7 +48,7 @@
 - The operating system assigns the port. The token holds at least 128 bits from the operating system's random generator.
 - A request carries the token as `Authorization: Bearer <token>` and names its project root. It is refused unless the token matches, compared in constant time, its one `Origin` header equals an allowed origin byte for byte, and the project's canonical root is that of an `--allow-project` path. Token and origin are checked before the path is used, and the project before anything in it is read. A refusal opens no session, and has the same status and body whatever the path names.
 - A response to an allowed origin carries `Access-Control-Allow-Origin` with that origin and `Vary: Origin`; a preflight from an allowed origin is answered without a token. A response to any other origin carries no `Access-Control-*` header.
-- The listener serves the document operations that native clients send to the daemon. `project init` and `project convert` fail with `unavailable-operation`; nothing else is served.
+- The listener and the browser workspace use the same operation table as native clients. Both reject [document operations that run only in the native client](#lifecycle) with `unavailable-operation` before checking their arguments.
 - `mara daemon start --http …` while a daemon of the build runs prints that daemon's port and token and exits 0 when it listens with the same origins and projects, and otherwise fails with `daemon-running` and changes nothing.
 
 ## Browser protocol
@@ -65,8 +65,8 @@
 | `project` | The project root, an absolute path |
 | `words` | The operation's words, such as `["item", "list"]` |
 | `arguments` | Its positional arguments as strings; `[]` when left out |
-| `options` | `[name, value]` pairs of strings, as the CLI reads them; `[]` when left out. `project` and `input` are malformed |
-| `supplied` | The inputs as `[name, {"inline": text}]` or `[name, {"rows": [...]}]`, as MCP passes them ([Inputs a request supplies](rules/index.mara.md#inputs-a-request-supplies)); `[]` when left out |
+| `options` | `[name, value]` pairs of strings for options the operation declares. Omission means `[]`. Use the `project`, `json` and `supplied` fields instead of the CLI options `project`, `format` and `input` |
+| `supplied` | Only operations that declare [inputs](rules/index.mara.md#inputs-a-request-supplies) accept a nonempty list. Each pair holds a name and exactly one value, `[name, {"inline": text}]` or `[name, {"rows": [...]}]`. Omission means `[]` |
 | `json` | Whether `text` is the JSON form; `true` when left out |
 
 - The daemon runs the request as a native operation request whose working directory and project are the project's canonical root, with the umask and temporary directory of the `daemon start --http` that started it. A browser therefore names no file of the daemon's: no `--input <name>=@<file>`, and every path an option names is resolved from the root.

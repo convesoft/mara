@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use mara_engine::hash::Hash;
 use mara_engine::work::WorkCounts;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use mara::caller::Caller;
 use mara::inputs::Inputs;
@@ -25,9 +25,6 @@ use super::{Context, Failure, Reply, project_path};
 
 /// The project root in the memory.
 const ROOT: &str = "/";
-
-/// The operations a browser cannot run: they create a project rather than work on one.
-const UNAVAILABLE: &[&str] = &["project_init", "project_convert"];
 
 /// What the workspace keeps between requests: its inputs, as a daemon's session keeps them,
 /// with the outcomes of its evaluations.
@@ -136,37 +133,11 @@ impl Workspace {
         arguments: &Value,
         work: &mut WorkCounts,
     ) -> Result<super::Response, Failure> {
-        if UNAVAILABLE.contains(&name) {
-            let operation = name.replace('_', " ");
-            let message = format!(
-                "`{operation}` cannot run in a browser workspace, which works on the files of an \
-                 existing project: run it with the `mara` command line"
-            );
-            return Err(Failure::new("unavailable-operation", message));
-        }
-        let Some((operation, run)) = tool::find(name) else {
-            return Err(rejected(format!("unknown operation `{name}`")));
-        };
-        let none = Map::new();
-        let arguments = match arguments {
-            Value::Null => &none,
-            Value::Object(arguments) => arguments,
-            _ => return Err(rejected("the arguments are no object".to_owned())),
-        };
-        if arguments
-            .get("project")
-            .is_some_and(|value| !value.is_null())
-        {
-            return Err(rejected(
-                "`project` is no parameter of a browser workspace, which holds one project"
-                    .to_owned(),
-            ));
-        }
-        let (args, project) = tool::args(operation, arguments, None)?;
+        let (_, run, args) = tool::bound(name, arguments)?;
         let mut context = Context {
             work,
             now: system::now(),
-            project,
+            project: None,
             cwd: Ok(PathBuf::from(ROOT)),
             direct: true,
             caller: Caller {

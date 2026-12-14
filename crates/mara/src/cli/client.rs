@@ -35,11 +35,9 @@ use mara_engine::facts::Supplied;
 use mara_engine::work::WorkCounts;
 use serde_json::{Value, json};
 
-use super::{Args, Context, FORMAT, Failure, OPERATIONS, Operation, PROJECT, Reply, Run};
-
-/// The document operations that always run in the calling process: they create or convert a
-/// project, as `prime` reads one.
-const IN_PROCESS: &[&[&str]] = &[&["project", "init"], &["project", "convert"]];
+use super::{
+    Args, Context, FORMAT, Failure, Kind, OPERATIONS, Operation, PROJECT, Reply, tool::Document,
+};
 
 /// The document operations that write: a daemon that stops lets them finish.
 const WRITES: &[&[&str]] = &[
@@ -62,9 +60,6 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// or hangs stays silent this long; the request then fails with `daemon-lost`.
 pub const SILENCE: Duration = Duration::from_secs(15);
 
-/// A document operation's function.
-type Document = fn(&mut Context, &Args) -> Result<super::Response, Failure>;
-
 /// Whether a client runs in direct mode, neither reaching a daemon nor starting one: `CI` set to
 /// any non-empty value, `MARA_NO_DAEMON=1` or the direct-mode flag `--no-daemon`.
 pub fn direct_mode(flag: bool) -> bool {
@@ -85,7 +80,7 @@ pub fn request(
     args: &Args,
     json: bool,
 ) -> Reply {
-    if context.direct || IN_PROCESS.contains(&operation.words) {
+    if context.direct || !operation.served() {
         return Reply::new(run(context, args), json);
     }
     match dispatch(operation, context, args, json) {
@@ -209,7 +204,9 @@ fn message(
         Some(project) => Value::from(project.to_str()?),
         None => Value::Null,
     };
+    // The frame already carries the project and output format separately.
     let options: Vec<Value> = (args.options.iter())
+        .filter(|(name, _)| *name != PROJECT.name && *name != FORMAT.name)
         .map(|(name, value)| json!([name, value]))
         .collect();
     let supplied: Vec<Value> = (args.supplied.iter())
@@ -425,16 +422,6 @@ pub fn writes(request: &Value) -> bool {
     WRITES.contains(&words.as_slice())
 }
 
-/// Whether the daemon serves the operation `words` to browsers: `Some(true)` for a document
-/// operation that native clients send to the daemon, `Some(false)` for another operation, which
-/// fails with `unavailable-operation`, and `None` when no operation has them.
-pub fn served_to_browsers(words: &[&str]) -> Option<bool> {
-    let operation = OPERATIONS
-        .iter()
-        .find(|operation| operation.words == words)?;
-    Some(matches!(operation.run, Run::Document(_)) && !IN_PROCESS.contains(&operation.words))
-}
-
 /// The operation a request names, if the daemon serves it.
 fn served(request: &Value) -> Result<(&'static Operation, Document), String> {
     let words: Vec<&str> = (request["words"].as_array().into_iter().flatten())
@@ -442,14 +429,8 @@ fn served(request: &Value) -> Result<(&'static Operation, Document), String> {
         .collect::<Result<_, _>>()?;
     OPERATIONS
         .iter()
-        .find_map(|operation| match operation.run {
-            Run::Document(run)
-                if operation.words == words && !IN_PROCESS.contains(&operation.words) =>
-            {
-                Some((operation, run))
-            }
-            _ => None,
-        })
+        .find(|operation| operation.words == words && operation.served())
+        .and_then(|operation| operation.document().map(|run| (operation, run)))
         .ok_or_else(|| format!("the daemon serves no operation `{}`", words.join(" ")))
 }
 
@@ -474,28 +455,42 @@ fn args(operation: &Operation, request: &Value) -> Result<Args, String> {
         .as_array()
         .ok_or("`options` is no array")?
     {
-        let (Some(name), Some(value)) = (pair[0].as_str(), pair[1].as_str()) else {
+        let Some([Value::String(name), Value::String(value)]) = pair.as_array().map(Vec::as_slice)
+        else {
             return Err("an option is no pair of strings".to_owned());
         };
-        let option = [PROJECT, FORMAT]
+        let option = operation
+            .options
             .iter()
-            .chain(operation.options)
             .find(|option| option.name == name)
             .ok_or_else(|| format!("unknown option `{name}`"))?;
         args.push(option, value)
             .map_err(|reason| format!("`{name}`: {reason}"))?;
     }
-    for pair in request["supplied"]
+    let supplied = request["supplied"]
         .as_array()
-        .ok_or("`supplied` is no array")?
-    {
-        let name = pair[0].as_str().ok_or("an input has no name")?;
-        let value = match (pair[1]["inline"].as_str(), &pair[1]["rows"]) {
-            (Some(text), Value::Null) => Supplied::Inline(text.to_owned()),
-            (None, rows) if !rows.is_null() => Supplied::Rows(rows.clone()),
-            _ => return Err(format!("input `{name}` holds no value")),
+        .ok_or("`supplied` is no array")?;
+    if !supplied.is_empty() && !operation.options.iter().any(|o| o.kind == Kind::Inputs) {
+        return Err(format!(
+            "`{}` takes no supplied inputs",
+            operation.words.join(" ")
+        ));
+    }
+    for pair in supplied {
+        let Some([Value::String(name), Value::Object(input)]) = pair.as_array().map(Vec::as_slice)
+        else {
+            return Err("an input must pair its name with a value".to_owned());
         };
-        args.supplied.push((name.to_owned(), value));
+        let value = match (input.len(), input.get("inline"), input.get("rows")) {
+            (1, Some(Value::String(text)), None) => Supplied::Inline(text.clone()),
+            (1, None, Some(rows @ Value::Array(_))) => Supplied::Rows(rows.clone()),
+            _ => {
+                return Err(format!(
+                    "input `{name}` needs one `inline` string or `rows` array"
+                ));
+            }
+        };
+        args.supplied.push((name.clone(), value));
     }
     Ok(args)
 }
