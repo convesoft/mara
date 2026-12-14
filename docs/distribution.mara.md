@@ -2,7 +2,9 @@
 
 ## Packages
 
-[Install the main package](../README.md#install-mara-040) with optional dependencies enabled. If the CLI cannot start, compare your Node version and platform with the table and requirements below. [CLI startup](#cli-startup) lists the errors for missing or mismatched native packages.
+Stable 0.4.0 ships native packages only for Linux x64 and arm64 with glibc 2.35 or later. Rule evaluation requires Landlock. [macOS arm64 support](decisions.mara.md#01M7CMW6YNXSQAS7H0ATKG4GH0) is deferred to a later release.
+
+[Install the main package](../README.md#install-mara-040) with optional dependencies enabled. Releases after `0.4.0-rc.2` require Node 26.1.0 or later. See [CLI startup](#cli-startup) for platform and package errors.
 
 The alpha tags through `0.4.0-alpha.5` are Git only. The npm tag `next` selects prereleases. `0.4.0-rc.1` ships the CLI, MCP server, daemon, and rules on Linux. `0.4.0-rc.2` adds Node, the browser, and the installed docs. `latest` stays on 0.3.0 until the stable release.
 
@@ -11,9 +13,6 @@ The alpha tags through `0.4.0-alpha.5` are Git only. The npm tag `next` selects 
 | `@convesoft/mara`, the dispatcher, with the Node library and the browser workspace from 0.4.0-rc.2 | Any | 0.4.0-rc.1 |
 | `@convesoft/mara-linux-x64-gnu` | Linux x64, glibc | 0.4.0-rc.1 |
 | `@convesoft/mara-linux-arm64-gnu` | Linux arm64, glibc | 0.4.0-rc.1 |
-| `@convesoft/mara-darwin-arm64` | macOS arm64 | Before 0.4.0 (mara-ag4ees) |
-
-Use glibc 2.35 or later on Linux and Landlock for rule evaluation. Releases after `0.4.0-rc.2` require Node 26.1.0 or later. macOS arm64 is planned.
 
 - The dispatcher depends on optional native packages at its own version. No install script compiles or downloads binaries.
 - The native package holds `bin/mara`, `bin/souffle`, and, from rc.2, `bin/mara.node`. Both packages carry licences and `THIRD-PARTY-LICENSES`.
@@ -115,4 +114,4 @@ On each native platform that [Packages](#packages) lists for a published version
 ## Open questions
 
 - Whether the notes of `0.4.0`, which start at `v0.3.0` ([Release workflow](#release-workflow)), leave out the 29 features, fixes and performance changes of the previous implementation between `v0.3.0` and `d7f0e73`, which 0.4.0 does not ship. The notes of `0.4.0-rc.1` list them.
-- The Soufflé build for macOS arm64 was never tried.
+- Can we build the pinned Soufflé for macOS arm64 in a later release (mara-ag4ees)?

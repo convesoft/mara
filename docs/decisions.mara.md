@@ -115,7 +115,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 
 <a id="01M7CMW6YNXSQAS7H0ATKG4GH0"></a>
 
-## Keep the 0.3.0 platforms and require Node 26.1.0 for direct execution
+## Ship Linux native packages first and require Node 26.1.0 for direct execution
 
 | Type | Decision |
 | --- | --- |
@@ -123,8 +123,9 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 | Justifies | [REQ-RUN-WITHOUT-TOOLCHAIN](distribution.mara.md#01M7BF6GWPMWDV4VT1BA7NEZYN) |
 
-- Target Linux x64 and arm64 with glibc. Keep macOS arm64 in scope. Require Node 26.1.0 after rc.2 for `execve` error reporting.
-- A spawn fallback keeps Node resident and needs signal forwarding. Windows needs different process and daemon support. Intel macOS and musl are outside the current platform set.
+- Ship native packages for 0.4.0 only on Linux x64 and arm64 with glibc. Defer macOS arm64 to a later release. Waiting for macOS would delay 0.4.0 until we can build Soufflé and test the packages on a Mac.
+- Require Node 26.1.0 after rc.2 for `execve` error reporting. A spawn fallback keeps Node resident and needs signal forwarding.
+- Windows needs different process and daemon support. Intel macOS and musl are outside the current platform set.
 
 ---
 
