@@ -6,7 +6,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 
-import { MaraError, checkName, invalidArgument, stringify } from "../browser/errors.js";
+import { MaraError, checkName, cloneArgs, invalidArgument, stringify } from "../browser/errors.js";
 
 export { MaraError };
 
@@ -75,7 +75,7 @@ export class Client {
       throw invalidArgument(this.#refused, stats);
     }
     checkName(name, stats);
-    const text = stringify(args, stats) ?? "null";
+    const text = stringify(cloneArgs(args, stats), stats) ?? "null";
     const answer = JSON.parse(await addon().call(name, text, this.#project, cwd, noDaemon));
     const reply = JSON.parse(answer.text);
     if (answer.failed) {
