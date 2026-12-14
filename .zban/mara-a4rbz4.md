@@ -1,6 +1,6 @@
 ---
 title: User guidance for 0.4.0
-status: todo
+status: in-progress
 type: task
 parent: mara-qzp1gd
 created_at: 2026-11-13T22:10:06Z
