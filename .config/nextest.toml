@@ -1,0 +1,6 @@
+# Run last so reserving every thread for the timer does not interrupt the parallel tests.
+[[profile.default.overrides]]
+filter = 'binary_id(=mara::hosts) & test(=library_timing)'
+priority = -1
+threads-required = "num-test-threads"
+success-output = "immediate"

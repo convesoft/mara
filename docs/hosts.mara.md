@@ -235,3 +235,18 @@ In a browser the engine runs as WASM in a worker over supplied file contents. Ed
 
 - Use napi-rs in a Cargo `cdylib` and ship it as `mara.node`.
 - Handwritten C bindings duplicate napi-rs. A generated loader would duplicate platform selection.
+
+---
+
+<a id="01M9SYZKN50YK7DRZPNBHNFGW9"></a>
+
+### Time the first Node validation in isolation
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-NODE-VALIDATION-TIMING |
+| Status | Accepted |
+| Justifies | [REQ-NODE-LIBRARY](#01M7BF6H09NQCQTEZA4WEZAXEZ) |
+
+- Run `library_timing` last and reserve all nextest threads for it. Other tests can run in parallel until they finish, then leave the 10 ms timer undisturbed.
+- Keep the 200 ms limit on every gap from the first call through settlement. A warm-up call would hide the time the first call spends loading the addon.
