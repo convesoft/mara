@@ -534,6 +534,23 @@ fn status_start_and_stop_with_and_without_a_daemon() {
     assert_eq!(stopped.stdout, "No daemon of this build runs.\n");
 }
 
+// @mara verifies ADR-ON-DEMAND-DAEMON
+#[test]
+fn status_during_startup_reports_no_daemon_or_the_one_starting() {
+    let test = Test::new();
+    let starting = test.spawn(&mara(), &["--format", "json", "daemon", "start"], &[]);
+    let status = test.status();
+    let started = finish(starting).succeeded().json();
+    assert_eq!(status["unavailable"], Value::Null, "{status}");
+    if status["running"] == false {
+        assert_eq!(status["pid"], Value::Null, "{status}");
+    } else {
+        assert_eq!(status["running"], true, "{status}");
+        assert_eq!(status["pid"], started["pid"], "{status}");
+    }
+    assert_eq!(test.status()["pid"], started["pid"]);
+}
+
 #[test]
 fn ten_starts_at_once_leave_one_daemon() {
     let test = Test::new();
@@ -787,13 +804,15 @@ fn a_runtime_directory_that_others_could_reach_is_refused() {
     for test in [&sticky_base, &setgid_base] {
         assert!(test.status()["unavailable"].is_string(), "direct mode");
     }
-    let run = sticky_mara.run(&["daemon", "status"]);
-    assert_eq!(run.status.code(), Some(1));
-    assert!(
-        run.stderr.contains("has mode 1700, not 0700"),
-        "{}",
-        run.stderr
-    );
+    for (test, reason) in [
+        (&linked_mara, "is a symbolic link"),
+        (&open_mara, "has mode 0755, not 0700"),
+        (&sticky_mara, "has mode 1700, not 0700"),
+    ] {
+        let run = test.run(&["daemon", "status"]);
+        assert_eq!(run.status.code(), Some(1));
+        assert!(run.stderr.contains(reason), "{}", run.stderr);
+    }
     for (test, directory) in [
         (&open_base, open_base.base.clone()),
         (&linked_base, linked_base.path().join("target")),
