@@ -1,6 +1,6 @@
 ---
 title: JavaScript clients diverge on MaraError, debugStats, null options, and non-JSON/undefined inputs
-status: todo
+status: in-progress
 type: bug
 tags:
   - audit
