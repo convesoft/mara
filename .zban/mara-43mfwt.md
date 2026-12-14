@@ -1,6 +1,6 @@
 ---
 title: Align non-finite limits and custom JSON conversion across JavaScript clients
-status: todo
+status: in-progress
 type: bug
 discovered_from: mara-w7amcb
 created_at: 2026-12-14T10:46:09Z
