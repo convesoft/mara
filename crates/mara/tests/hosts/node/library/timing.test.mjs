@@ -25,11 +25,18 @@ const LONG =
   '.include "mara.dl"\n.decl n(x: number)\nn(x) :- x = range(0, 1000).\n.decl bad(m: Mid, c: number)\n' +
   "bad(m, c) :- item(m, _, _, _, _, _), c = count : { n(w), n(x), n(y), n(z), w + x + y + z < 0 }.\n";
 
-/** The largest wait of the event loop that `times` shows, and how long the call took, in ms. */
-function waits({ called, callbacks, settled }) {
+/** The synchronous part of the call overlaps the first gap. All times are in ms. */
+function waits({ called, returned, callbacks, settled }) {
   const points = [called, ...callbacks.filter((time) => time <= settled), settled];
   const gaps = points.slice(1).map((time, index) => time - points[index]);
-  return { longest: Math.max(...gaps), took: settled - called };
+  return {
+    sync: returned - called,
+    first: gaps.length > 1 ? gaps[0] : null,
+    middle: gaps.length > 2 ? Math.max(...gaps.slice(1, -1)) : null,
+    settle: gaps.length > 1 ? gaps.at(-1) : null,
+    longest: Math.max(...gaps),
+    took: settled - called,
+  };
 }
 
 let installation;
@@ -40,7 +47,7 @@ after(async () => {
   }
 });
 
-test("a validation that runs to the time limit keeps the event loop free", { timeout: 120_000 }, async () => {
+test("a validation that runs to the time limit keeps the event loop free", { timeout: 120_000 }, async (t) => {
   installation = install(mkdtempSync(join(testDir, "timing-")));
   const root = copy(fixture("programs").root);
   mkdirSync(join(root, ".mara/rules"), { recursive: true });
@@ -58,7 +65,9 @@ test("a validation that runs to the time limit keeps the event loop free", { tim
       const faults = answer.result.diagnostics.filter((diagnostic) => diagnostic.code === "program-fault");
       assert.equal(faults.length, 1, JSON.stringify(answer.result));
       assert.equal(status(installation.mara).served - before, noDaemon ? 0 : 1, "the daemon served it");
-      const { longest, took } = waits(answer.times);
+      const timing = waits(answer.times);
+      t.diagnostic(`project_validate (noDaemon ${noDaemon}) ms ${JSON.stringify(timing)}`);
+      const { longest, took } = timing;
       assert.ok(took >= 2000, `the call settled after ${took} ms`);
       assert.ok(longest <= 200, `the event loop waited ${longest} ms (noDaemon ${noDaemon})`);
     } finally {
