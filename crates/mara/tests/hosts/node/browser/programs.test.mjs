@@ -231,7 +231,51 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     await declare(workspace, AGGREGATE, aggregates);
     for (const name of ["counted", "crowded"]) {
       const counted = await report(workspace, { name, id: "NEED-ONE" });
+      assert.equal(counted.report.outcome, "failed");
       assert.ok(counted.rows.length > 0 && counted.rows.every((row) => row.unexplained), JSON.stringify(counted));
+    }
+  });
+
+  test("provenance explains 19 body literals and faults before producing rows at 20", async () => {
+    const workspace = await Compared.create(page, "programs");
+    const schema = workspace.supplied.files.get(".mara/schema.toml").toString("utf8");
+    await workspace.write(".mara/schema.toml", `${schema}\n[types.need.fields.tags]\nkind = "text"\nrepeatable = true\n`);
+    const tags = Array.from({ length: 64 }, (_, n) => `tag-${n}`);
+    const document = workspace.supplied.files.get("docs/a.mara.md").toString("utf8");
+    const fields = tags.map((tag) => `| Tags | ${tag} |`).join("\n");
+    await workspace.write("docs/a.mara.md", document.replace("| ID | NEED-ONE |", `| ID | NEED-ONE |\n${fields}`));
+    const entries = `
+[gates.links]
+program = ".mara/rules/p.dl"
+description = "Items with incoming links fail."
+subjects = ["subject"]
+conditions = ["incoming"]
+`;
+    const args = { name: "links", id: "NEED-ONE" };
+    for (const count of [15, 16, 64]) {
+      const atoms = tags.slice(0, count).map((tag) => `folded("${tag}", _)`);
+      await declare(workspace, `.include "mara.dl"
+.decl subject(m: Mid)
+subject(m) :- item(m, _, _, _, _, _).
+.decl incoming(m: Mid, s: Mid)
+incoming(m, s) :- edge(_, s, m, _, _), item(s, _, _, _, _, 5), title(s, t), folded(t, _), ${atoms.join(", ")}.
+`, entries);
+      const gate = await workspace.request("query_gate", { name: "links", id: ["NEED-ONE", "REQ-A"] });
+      assert.deepEqual(gate.items.map((item) => item.outcome), ["failed", "passed"]);
+      const result = await workspace.request("query_report", args);
+      if (count === 15) {
+        assert.equal(result.report.outcome, "failed");
+        assert.equal(result.rows[0].proof.children.length, 19);
+        continue;
+      }
+      assert.equal(result.report.outcome, "unavailable");
+      assert.deepEqual(result.rows, []);
+      assert.equal(result.diagnostics[0].code, "program-fault");
+      assert.match(result.diagnostics[0].message, /provenance.*helper relations.*19 literals.*20 columns/);
+      const stats = cliStats(workspace.root, "query_report", args);
+      assert.deepEqual([stats.program_runs, stats.subprocess_spawns], [1, 1]);
+      const browser = await workspace.browser("query_report", args, { debugStats: true });
+      assert.equal(browser.stats.program_runs, 1);
     }
   });
 

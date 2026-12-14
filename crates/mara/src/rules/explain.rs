@@ -457,7 +457,8 @@ impl Provenance<'_, '_> {
                 {
                     return Err(Fault::Host(problem));
                 }
-                evaluation::interpret(self.run.program, exit, &self.printed, &stderr, limits)?;
+                evaluation::interpret(self.run.program, exit, &self.printed, &stderr, limits)
+                    .map_err(provenance_fault)?;
                 Err(Fault::Runtime {
                     message: "Soufflé ended in provenance mode without answering".to_owned(),
                     at: None,
@@ -509,6 +510,21 @@ impl Provenance<'_, '_> {
             }
         }
     }
+}
+
+// @mara implements REQ-PROGRAM-FAULTS-REPORTED
+/// Soufflé 2.5 aborts while creating an index, before it names the relation. Its 22 columns
+/// include three for rule metadata or two for provenance on a program relation.
+fn provenance_fault(mut fault: Fault) -> Fault {
+    if let Fault::Runtime { message, .. } = &mut fault
+        && message.lines().next() == Some("Requested arity not yet supported. Feel free to add it.")
+    {
+        *message = "Soufflé 2.5 exceeded its provenance arity limit. Split wide rules into helper \
+                    relations so each translated rule body has at most 19 literals (atoms, negations \
+                    and binary constraints). Keep relations to at most 20 columns."
+            .to_owned();
+    }
+    fault
 }
 
 /// Whether a run that answered then failed: it exited unsuccessfully, or printed `after` on its

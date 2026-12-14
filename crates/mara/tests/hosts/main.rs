@@ -48,6 +48,8 @@ fn browser_work_counters() {
     host.run("browser/work_counters.test.mjs");
 }
 
+// @mara verifies REQ-EXPLAIN-OUTCOMES
+// @mara verifies REQ-PROGRAM-FAULTS-REPORTED
 #[test]
 fn browser_programs() {
     let host = Host::new();

@@ -50,6 +50,8 @@
 - **Rejected** In-process evaluation. Even with `SOUFFLE_ALLOW_SIGNALS` (`src/include/souffle/SignalHandler.h:96`), integer division by zero raises SIGFPE, and any C++ exception reaches `SignalHandler::error()`, which calls `exit(1)` (`SignalHandler.h:148–154`). A child process contains both.
 - Track object boundaries across reads so a closing brace inside a proof never triggers another parse of the prefix. Resolve leaves from their rows and index folded text on first use.
 - Keep the proof bytes checked against the size limit with the tree used for human output. Count both against the session budget. Rendering again for the report would repeat the work for every page.
+- Diagnose the arity abort from Soufflé's message. Counting source literals would miss changes during translation. Soufflé 2.5 reserves three of 22 columns for rule metadata, leaving 19 for atoms, negations and binary constraints. A program relation has 20 columns available because provenance adds two.
+- An abort before the first reply leaves the report unavailable. After Mara reads the rows, an abort leaves the outcome and completed proofs intact. Retrying without provenance would evaluate the program twice.
 
 ---
 
