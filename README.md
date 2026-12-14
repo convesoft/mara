@@ -17,9 +17,9 @@ npm install --save-dev --save-exact @convesoft/mara@latest
 ./node_modules/.bin/mara --version
 ```
 
-Expect `mara 0.4.0`. While `latest` still shows `0.3.0`, use `@convesoft/mara@next` in the install command only if you want the prerelease. Check that the printed version matches the release candidate under `next` before continuing.
+The first steps below and their linked examples require stable 0.4.0. Check that the command prints `mara 0.4.0`.
 
-Read the installed version's guide in `node_modules/@convesoft/mara/docs/index.mara.md`.
+For a prerelease, use `@convesoft/mara@next` in the install command, check the version against `next`, and follow the installed guide at `node_modules/@convesoft/mara/docs/index.mara.md` instead. For example, `0.4.0-rc.2` creates an engineering project by default and has no lean template.
 
 ## First steps
 
