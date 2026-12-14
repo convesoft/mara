@@ -164,6 +164,12 @@ async function clientCalls({ library, project, files, connection }) {
         nan: await run("item_list", { limit: NaN }, options),
         positive: await run("item_list", { limit: Infinity }, options),
         negative: await run("item_list", { limit: -Infinity }, options),
+        boxedNan: await run("item_list", { limit: new Number(NaN) }, options),
+        boxedOne: await run("item_list", { limit: new Number(1) }, options),
+        loneHigh: await run("query_execute", query([["\ud800"]]), options),
+        loneLow: await run("query_execute", query([["\udfff"]]), options),
+        boxedText: await run("query_execute", query([[new String("\ud800")]]), options),
+        loneKey: await run("query_execute", query([[{ "\ud800": 1 }]]), options),
         custom: await run("query_execute", query([[custom]]), options),
       };
       refusals.push({ debugStats: options?.debugStats, rejected });
@@ -177,8 +183,10 @@ async function clientCalls({ library, project, files, connection }) {
         { name: "requirement-basis", limit: 1, input: { a: undefined } },
         null,
       ),
-      rows: await run("query_execute", query([["abc"]]), null),
-      unavailable: files || connection ? await run("project_init", { template: () => 1 }) : undefined,
+      rows: await run("query_execute", query([["abc\ud83d\ude00\\ud800"]]), null),
+      unavailable: files || connection
+        ? await run("project_init", { template: () => 1, limit: new Number(1), text: "\ud800" })
+        : undefined,
     };
   } finally {
     client.close?.();
@@ -347,8 +355,11 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
         } else {
           await listening();
           const before = status(maraBin).served;
+          const start = browserPage.requests.length;
           const connection = { url: url(), token: listener.token, project: roots.http };
           calls = await browserPage.page.evaluate(clientCalls, { library, connection });
+          const sent = browserPage.requests.slice(start).filter((request) => request === url() + "/operation");
+          assert.equal(sent.length, 4, "only valid calls and project_init reached the listener");
           assert.equal(status(maraBin).served - before, 3, "only item_list and the two valid queries ran");
         }
         assert.equal(calls.unavailable.code, "unavailable-operation");
@@ -361,7 +372,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
       const rows = cli(roots.http, "query_execute", {
         name: "verification-status",
         limit: 1,
-        input: { candidate: [["abc"]], verification_result: [] },
+        input: { candidate: [["abc\ud83d\ude00\\ud800"]], verification_result: [] },
       });
       assert.equal(rows.status, 0);
       assert.deepEqual(calls.rows, rows.json);
