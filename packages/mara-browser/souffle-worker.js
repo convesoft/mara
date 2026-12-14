@@ -9,6 +9,8 @@ import { Stopped, limitWrites } from "./output-limit.js";
 
 const glueUrl = new URL("./souffle.js", import.meta.url);
 const moduleUrl = new URL("./souffle.wasm", import.meta.url);
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 const loaded = (async () => {
   let factory;
@@ -66,7 +68,7 @@ class Printed {
   }
 
   text(text) {
-    for (const byte of new TextEncoder().encode(text)) {
+    for (const byte of encoder.encode(text)) {
       this.push(byte);
     }
   }
@@ -94,6 +96,8 @@ async function evaluate({ factory, compiled }, run) {
       throw new Stopped();
     }
   };
+  // Emscripten waits for `done` and ignores the hook's return value on failure.
+  const failed = Promise.withResolvers();
   const instance = {
     // A copy: the runtime puts the program's name before them.
     arguments: [...run.arguments],
@@ -119,7 +123,9 @@ async function evaluate({ factory, compiled }, run) {
       status = code;
     },
     instantiateWasm: (imports, done) => {
-      WebAssembly.instantiate(compiled, imports).then((created) => done(created, compiled));
+      WebAssembly.instantiate(compiled, imports)
+        .then((created) => done(created, compiled))
+        .catch(failed.reject);
       return {};
     },
     preRun: [
@@ -139,9 +145,7 @@ async function evaluate({ factory, compiled }, run) {
       },
     ],
   };
-  try {
-    await factory(instance);
-  } catch (error) {
+  const finished = factory(instance).catch((error) => {
     // `main` returned or `exit` was called: `onExit` has the status. Anything else stopped the
     // module: an abort, whose message the runtime printed, or a trap.
     if (error?.name !== "ExitStatus") {
@@ -151,6 +155,14 @@ async function evaluate({ factory, compiled }, run) {
         stderr.text(`Soufflé's module trapped: ${message}\n`);
       }
     }
+  });
+  try {
+    await Promise.race([finished, failed.promise]);
+  } catch (error) {
+    if (!/\b(out of memory|OOM)\b/i.test(error?.message ?? error)) {
+      throw error;
+    }
+    limit = "memory";
   }
   const outputs = [];
   try {
@@ -171,7 +183,7 @@ async function evaluate({ factory, compiled }, run) {
     // An instance that stopped before its filesystem existed wrote no output.
   }
   // A module that could not grow its memory past the memory limit aborts with "OOM".
-  if (status === null && new TextDecoder().decode(stderr.bytes()).includes("Aborted(OOM)")) {
+  if (status === null && decoder.decode(stderr.bytes()).includes("Aborted(OOM)")) {
     limit = "memory";
   }
   return {

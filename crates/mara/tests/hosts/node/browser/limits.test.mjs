@@ -116,6 +116,42 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     await workspace.sameFiles();
   });
 
+  for (const [failure, rejection, expected] of [
+    ["out of memory", 'Promise.reject(new RangeError("Out of memory: wasm memory"))', /memory limit of 1024 MiB/],
+    ["missing imports", "instantiate(module, {})", /Soufflé's worker failed: .*Import/],
+  ]) {
+    test(`Soufflé instantiation fails with ${failure} and the next evaluation works`, async () => {
+      // Fail only the first instantiation in the real worker. The next run uses the same compiled module.
+      server.answer("/package/souffle-worker.js", (response) => {
+        response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+        response.write(`
+          const instantiate = WebAssembly.instantiate;
+          WebAssembly.instantiate = (module) => {
+            WebAssembly.instantiate = instantiate;
+            return ${rejection};
+          };
+        `);
+        response.end(readFileSync(join(process.env.MARA_BROWSER_PACKAGE, "souffle-worker.js")));
+      });
+      const fresh = await openPage(browser, server);
+      try {
+        const workspace = await Compared.create(fresh, "programs");
+        await edit(workspace);
+        await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
+        const before = await workspace.export();
+        const fault = onlyFault(await workspace.browser("project_validate"));
+        assert.deepEqual([fault.path, fault.line], [".mara/config.toml", PROGRAMS_LINE]);
+        assert.match(fault.message, expected);
+        assert.deepEqual(await workspace.export(), before);
+        await workspace.request("project_validate");
+        await workspace.sameFiles();
+      } finally {
+        server.answer("/package/souffle-worker.js", null);
+        await fresh.close();
+      }
+    });
+  }
+
   test("a load of Soufflé's module that does not end stops at the time limit; the workspace goes on", async () => {
     // The server never answers the module: its worker waits for it.
     server.answer("/package/souffle.wasm", () => {});

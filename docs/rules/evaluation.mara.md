@@ -66,7 +66,7 @@ For a row of an invariant or gate outcome, Mara returns an explanation whose lea
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-A program that fails to compile is reported with file, line and caret. A compile error or a runtime fault makes the outcome unavailable, never passed.
+A program that fails to compile is reported with file, line and caret. A compile error or a runtime fault makes the outcome unavailable, never passed. If the browser cannot instantiate Soufflé, it immediately reports the memory limit for an out-of-memory error or a host fault for any other failure.
 
 ---
 
