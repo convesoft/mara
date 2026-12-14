@@ -142,6 +142,7 @@
 
 - Confine the Linux child with Landlock and seccomp even after checking the program grammar.
 - A parser cannot contain faults in the evaluator. Landlock alone leaves operations outside the file policy.
+- Before allocating space for the ELF program headers, check the entry size times the count and reject tables larger than 64 KiB. Trusting those two fields could let a damaged binary request nearly 4 GiB.
 
 ---
 

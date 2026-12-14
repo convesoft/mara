@@ -80,6 +80,8 @@ Search returns the items and narrative whose own text contains every query word,
 
 Results that match every word exactly precede results that need typo tolerance. Within each group a match in the ID, title or a heading outranks a match in the body or a field, and ties follow path and source order.
 
+Start with the shortest exact posting list, even when only spelling variants can match. Keep the earliest exact and approximate offsets separately for the excerpt. Use the distinct query words in lexical order for the cursor key.
+
 ---
 
 <a id="01M7BF6HAS8Y6FSG3BXXPTZNGP"></a>
