@@ -1,6 +1,6 @@
 ---
 title: Investigate the cost of explaining many rows of one relation
-status: todo
+status: in-progress
 type: task
 discovered_from: mara-j4preg
 created_at: 2026-12-14T12:01:14Z
