@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { after, before, describe, test } from "node:test";
 
-import { cliStats, launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
+import { cli, cliStats, launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
 import { PROGRAMS_LINE, admitted, bothSeverities, declare } from "../support/programs.mjs";
 import { Compared } from "../support/workspace.mjs";
 
@@ -91,6 +91,82 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     assert.equal(validated.diagnostics.filter((d) => d.code === "as-error").length, 2, JSON.stringify(validated));
     assert.equal(page.souffleWorkers().length, 2);
     await workspace.sameFiles();
+  });
+
+  for (const shape of ["connected", "disconnected"]) {
+    test(`a ${shape} chain of joins returns the CLI rows in one run and keeps the edits`, async () => {
+      const workspace = await Compared.create(page, "programs");
+      await edit(workspace);
+      const workers = page.souffleWorkers().length;
+      const args = { name: "as-query" };
+      const rule = shape === "connected" ? "bad(x0) :- " : 'bad(m) :- item(m, _, _, "accepted", _, _), ';
+      const cases = [[400, "="], [800, "="], [800, "!="]];
+      if (shape === "disconnected") {
+        cases.push([1000, "="]);
+      }
+      for (const [count, operator] of cases) {
+        const hops = Array.from({ length: count }, (_, i) => `hop(x${i}, x${i + 1})`);
+        const program =
+          '.include "mara.dl"\n.decl hop(a: Mid, b: Mid)\nhop(m, m) :- item(m, _, _, "accepted", _, _).\n' +
+          `.decl bad(m: Mid)\n${rule}${hops.join(", ")}, x0 ${operator} x${count}.\n`;
+        await declare(workspace, program, bothSeverities("p.dl", "bad"));
+        const before = await workspace.export();
+        const evaluated = await workspace.browser("query_execute", args, { debugStats: true });
+        const expected = cli(workspace.root, "query_execute", args);
+        assert.equal(expected.status, 0, JSON.stringify(expected));
+        assert.equal(expected.json.rows.length, operator === "=" ? 2 : 0);
+        assert.deepEqual(
+          evaluated.result,
+          expected.json,
+          `${shape}, ${count} joins, x0 ${operator} x${count}: ${JSON.stringify(evaluated.error)}`,
+        );
+        assert.deepEqual([evaluated.stats.program_runs, evaluated.stats.subprocess_spawns], [1, 0]);
+        const native = cliStats(workspace.root, "query_execute", args);
+        assert.deepEqual([native.program_runs, native.subprocess_spawns], [1, 1]);
+        assert.deepEqual(await workspace.export(), before);
+      }
+      await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
+      const next = await workspace.request("query_execute", args);
+      assert.equal(next.rows.length, 2);
+      assert.deepEqual(page.souffleWorkers().slice(workers).map((worker) => worker.closed), [false]);
+      await workspace.sameFiles();
+    });
+  }
+
+  test("a thousand numeric joins produce both validation diagnostics and keep the edit", async () => {
+    const workspace = await Compared.create(page, "programs");
+    await workspace.request("item_update", { item: "NEED-ONE", field: ["status=draft"] });
+    const hops = Array.from({ length: 1000 }, (_, i) => `hop(x${i}, x${i + 1})`);
+    const program =
+      admitted(`, ${hops.join(", ")}, x0 = 0, x1000 = 0`) + ".decl hop(a: number, b: number)\nhop(0, 0).\n";
+    await declare(workspace, program, bothSeverities("p.dl", "bad"));
+    const before = await workspace.export();
+    const validated = await workspace.browser("project_validate", {}, { debugStats: true });
+    const expected = cli(workspace.root, "project_validate");
+    assert.deepEqual(expected.json.diagnostics.map((d) => d.code).sort(), ["as-error", "as-warning"]);
+    assert.deepEqual(validated.result, expected.json);
+    assert.deepEqual([validated.stats.program_runs, validated.stats.subprocess_spawns], [1, 0]);
+    const native = cliStats(workspace.root, "project_validate");
+    assert.deepEqual([native.program_runs, native.subprocess_spawns], [1, 1]);
+    assert.deepEqual(await workspace.export(), before);
+    await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
+    await workspace.request("project_validate");
+    await workspace.sameFiles();
+  });
+
+  test("a successful disconnected join stops its scan before the next conversion", async () => {
+    const workspace = await Compared.create(page, "programs");
+    // The second tuple faults if the first lookup did not end the scan.
+    const program = (first) =>
+      admitted(", pick(i, v), lookup(i, x), to_number(v) = x") +
+      `.decl pick(i: number, v: symbol)\npick(0, "${first}").\npick(1, "bad").\n` +
+      ".decl lookup(i: number, x: number)\nlookup(0, 0).\nlookup(1, 1).\n";
+    await declare(workspace, program("2"), bothSeverities("p.dl", "bad"));
+    const fault = onlyFault({ result: await workspace.request("project_validate") });
+    assert.match(fault.message, /to_number\("bad"\)/);
+    await declare(workspace, program("0"), bothSeverities("p.dl", "bad"));
+    const next = await workspace.request("query_execute", { name: "as-query" });
+    assert.equal(next.rows.length, 2);
   });
 
   test("a conversion fault keeps edits and the same worker evaluates the corrected field", async () => {
