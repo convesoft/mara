@@ -1,6 +1,6 @@
 ---
 title: library_timing can exceed its 200 ms event-loop gap under parallel CI load
-status: todo
+status: in-progress
 type: bug
 parent: mara-qzp1gd
 discovered_from: mara-vfkgbs
