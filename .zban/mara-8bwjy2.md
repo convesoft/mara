@@ -1,6 +1,6 @@
 ---
 title: Diagnose Soufflé provenance failures on wide rule bodies
-status: todo
+status: in-progress
 type: bug
 discovered_from: mara-j4preg
 created_at: 2026-12-14T12:01:14Z
