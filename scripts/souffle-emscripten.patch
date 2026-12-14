@@ -24,3 +24,302 @@ Instrumenting the compiler too slows down wide provenance queries.
      }
  
      bool contains(const Tuple& /* t */) const {
+
+--- a/src/ram/Query.h
++++ b/src/ram/Query.h
+@@ -50,4 +50,6 @@
+     }
+
++    Own<Operation>& operationRef() { return operation; }
++
+     /** @brief Get RAM operation */
+     const Operation& getOperation() const {
+
+--- a/src/ram/NestedOperation.h
++++ b/src/ram/NestedOperation.h
+@@ -49,4 +49,6 @@
+     NestedOperation* cloning() const override = 0;
+
++    Own<Operation>& operationRef() { return nestedOperation; }
++
+     /** @brief Get nested operation */
+     Operation& getOperation() const {
+
+--- a/src/ram/transform/ExpandFilter.cpp
++++ b/src/ram/transform/ExpandFilter.cpp
+@@ -34,24 +34,19 @@
+ bool ExpandFilterTransformer::expandFilters(Program& program) {
+     bool changed = false;
+-    forEachQueryMap(program, [&](auto&& go, Own<Node> node) -> Own<Node> {
+-        if (const Filter* filter = as<Filter>(node)) {
+-            const Condition* condition = &filter->getCondition();
+-            VecOwn<Condition> conditionList = toConjunctionList(condition);
+-            if (conditionList.size() > 1) {
+-                changed = true;
+-                VecOwn<Filter> filters;
+-                for (auto& cond : conditionList) {
+-                    if (filters.empty()) {
+-                        filters.emplace_back(mk<Filter>(clone(cond), clone(filter->getOperation())));
+-                    } else {
+-                        filters.emplace_back(mk<Filter>(clone(cond), std::move(filters.back())));
+-                    }
++    forEachQuery(program, [&](Query& query) {
++        auto* slot = &query.operationRef();
++        while (auto* nested = as<NestedOperation>(*slot)) {
++            if (auto* filter = as<Filter>(nested); filter && isA<Conjunction>(filter->getCondition())) {
++                auto conditions = toConjunctionList(&filter->getCondition());
++                auto chain = std::move(filter->operationRef());
++                for (auto& condition : conditions) {
++                    chain = mk<Filter>(std::move(condition), std::move(chain));
+                 }
+-                node = std::move(filters.back());
++                *slot = std::move(chain);
++                changed = true;
++                continue;
+             }
++            slot = &nested->operationRef();
+         }
+-
+-        node->apply(go);
+-        return node;
+     });
+     return changed;
+
+--- a/src/ram/transform/HoistConditions.cpp
++++ b/src/ram/transform/HoistConditions.cpp
+@@ -24,4 +24,5 @@
+ #include <functional>
+ #include <memory>
++#include <optional>
+ #include <utility>
+ #include <vector>
+@@ -41,58 +42,31 @@
+     };
+
+-    // hoist conditions to the most outer scope if they
+-    // don't depend on TupleOperations
+-    forEachQuery(program, [&](Query& query) {
+-        Own<Condition> newCondition;
+-        query.apply(nodeMapper<Node>([&](auto&& go, Own<Node> node) -> Own<Node> {
+-            if (auto* filter = as<Filter>(node)) {
+-                const Condition& condition = filter->getCondition();
+-                // if filter condition is independent of any TupleOperation,
+-                // delete the filter operation and collect condition
+-                if (!rla->hasLevel(&condition)) {
+-                    changed = true;
+-                    newCondition = addCondition(std::move(newCondition), clone(condition));
+-                    node->apply(go);
+-                    return clone(filter->getOperation());
+-                }
++    auto hoist = [&](Own<Operation>& root, std::optional<std::size_t> level) {
++        Own<Condition> conditions;
++        auto* slot = &root;
++        // Each nested operation owns one successor. Splice matching filters out in encounter order.
++        while (auto* nested = as<NestedOperation>(*slot)) {
++            auto* filter = as<Filter>(nested);
++            if (filter && rla->getLevel(&filter->getCondition()) == level) {
++                conditions = addCondition(std::move(conditions), clone(filter->getCondition()));
++                auto child = std::move(filter->operationRef());
++                *slot = std::move(child);
++            } else {
++                slot = &nested->operationRef();
+             }
+-
+-            node->apply(go);
+-            return node;
+-        }));
+-
+-        if (newCondition != nullptr) {
+-            // insert new filter operation at outer-most level of the query
++        }
++        if (conditions) {
+             changed = true;
+-            auto* nestedOp = &query.getOperation();
+-            query.rewrite(nestedOp, mk<Filter>(std::move(newCondition), clone(nestedOp)));
++            root = mk<Filter>(std::move(conditions), std::move(root));
+         }
+-    });
+-
+-    // hoist conditions for each TupleOperation operation
+-    visit(program, [&](TupleOperation& search) {
+-        Own<Condition> newCondition;
+-        search.apply(nodeMapper<Node>([&](auto&& go, Own<Node> node) -> Own<Node> {
+-            if (auto* filter = as<Filter>(node)) {
+-                const Condition& condition = filter->getCondition();
+-                // if filter condition matches level of TupleOperation,
+-                // delete the filter operation and collect condition
+-                if (rla->getLevel(&condition) == search.getTupleId()) {
+-                    changed = true;
+-                    newCondition = addCondition(std::move(newCondition), clone(condition));
+-                    node->apply(go);
+-                    return clone(filter->getOperation());
+-                }
++    };
++    forEachQuery(program, [&](Query& query) {
++        hoist(query.operationRef(), std::nullopt);
++        auto* slot = &query.operationRef();
++        while (auto* nested = as<NestedOperation>(*slot)) {
++            if (auto* tuple = as<TupleOperation>(nested)) {
++                hoist(tuple->operationRef(), tuple->getTupleId());
+             }
+-
+-            node->apply(go);
+-            return node;
+-        }));
+-
+-        if (newCondition != nullptr) {
+-            // insert new filter operation after the search operation
+-            changed = true;
+-            search.rewrite(&search.getOperation(),
+-                    mk<Filter>(std::move(newCondition), clone(search.getOperation())));
++            slot = &nested->operationRef();
+         }
+     });
+
+--- a/src/ram/utility/Utils.h
++++ b/src/ram/utility/Utils.h
+@@ -21,4 +21,5 @@
+ #include "ram/Expression.h"
+ #include "ram/True.h"
++#include "ram/TupleElement.h"
+ #include "ram/UndefValue.h"
+ #include "souffle/utility/MiscUtil.h"
+@@ -31,4 +32,19 @@
+ namespace souffle::ram {
+
++inline bool usesTuple(const Node& root, std::size_t id) {
++    std::vector<const Node*> pending{&root};
++    while (!pending.empty()) {
++        auto* node = pending.back();
++        pending.pop_back();
++        if (auto* element = as<TupleElement>(node); element && element->getTupleId() == id) {
++            return true;
++        }
++        for (auto& child : node->getChildNodes()) {
++            pending.push_back(&child);
++        }
++    }
++    return false;
++}
++
+ /** @brief Determines if an expression represents an undefined value */
+ inline bool isUndefValue(const Expression* expr) {
+
+--- a/src/ram/transform/IfConversion.cpp
++++ b/src/ram/transform/IfConversion.cpp
+@@ -22,4 +22,5 @@
+ #include "ram/Statement.h"
+ #include "ram/utility/NodeMapper.h"
++#include "ram/utility/Utils.h"
+ #include "ram/utility/Visitor.h"
+ #include "souffle/utility/MiscUtil.h"
+@@ -34,6 +35,5 @@
+ Own<Operation> IfConversionTransformer::rewriteIndexScan(const IndexScan* indexScan) {
+     // check whether tuple is used in subsequent operations
+-    bool tupleUsed = visitExists(*indexScan,
+-            [&](const TupleElement& element) { return element.getTupleId() == indexScan->getTupleId(); });
++    const bool tupleUsed = usesTuple(*indexScan, indexScan->getTupleId());
+
+     // if not used, transform the IndexScan operation to an existence check
+
+--- a/src/ram/transform/IfExistsConversion.cpp
++++ b/src/ram/transform/IfExistsConversion.cpp
+@@ -22,4 +22,5 @@
+ #include "ram/Statement.h"
+ #include "ram/utility/NodeMapper.h"
++#include "ram/utility/Utils.h"
+ #include "ram/utility/Visitor.h"
+ #include "souffle/utility/MiscUtil.h"
+@@ -38,13 +39,5 @@
+         // Check that the Filter uses the identifier in the Scan
+         if (rla->getLevel(&filter->getCondition()) == scan->getTupleId()) {
+-            transformTuple = true;
+-
+-            const Node& nextNode = filter->getOperation();
+-
+-            visit(nextNode, [&](const TupleElement& element) {
+-                if (element.getTupleId() == scan->getTupleId()) {
+-                    transformTuple = false;
+-                }
+-            });
++            transformTuple = !usesTuple(filter->getOperation(), scan->getTupleId());
+         }
+     }
+@@ -60,10 +53,5 @@
+
+     // Check that Relation is not referenced further down in the loop nest
+-    bool referencedBelow = false;
+-    visit(*scan, [&](const TupleElement& element) {
+-        if (element.getTupleId() == scan->getTupleId()) {
+-            referencedBelow = true;
+-        }
+-    });
++    const bool referencedBelow = usesTuple(*scan, scan->getTupleId());
+
+     // Convert the Scan into a IfExists where True
+@@ -83,14 +71,5 @@
+         // Check that the Filter uses the identifier in the IndexScan
+         if (rla->getLevel(&filter->getCondition()) == indexScan->getTupleId()) {
+-            transformTuple = true;
+-
+-            // Check that the filter is not referred to after
+-            const Node& nextNode = filter->getOperation();
+-
+-            visit(nextNode, [&](const TupleElement& element) {
+-                if (element.getTupleId() == indexScan->getTupleId()) {
+-                    transformTuple = false;
+-                }
+-            });
++            transformTuple = !usesTuple(filter->getOperation(), indexScan->getTupleId());
+         }
+     }
+@@ -108,10 +87,5 @@
+
+     // Check that Relation is not referenced further down in the loop nest
+-    bool referencedBelow = false;
+-    visit(*indexScan, [&](const TupleElement& element) {
+-        if (element.getTupleId() == indexScan->getTupleId()) {
+-            referencedBelow = true;
+-        }
+-    });
++    const bool referencedBelow = usesTuple(*indexScan, indexScan->getTupleId());
+
+     // Convert the Scan into a IfExists where True
+
+--- a/src/interpreter/Engine.cpp
++++ b/src/interpreter/Engine.cpp
+@@ -576,5 +576,5 @@
+     }
+
+-    switch (node->getType()) {
++    for (;;) switch (node->getType()) {
+         CASE(NumericConstant)
+             return cur.getConstant();
+@@ -1266,11 +1266,13 @@
+ #undef INDEX_AGGREGATE
+
+-        CASE(Break)
+-            // check condition
++        case I_Break: {
++            const auto& shadow = *static_cast<const interpreter::Break*>(node);
+             if (execute(shadow.getCondition(), ctxt)) {
+                 return false;
+             }
+-            return execute(shadow.getNestedOperation(), ctxt);
+-        ESAC(Break)
++            // Keep the enclosing scan's frame and dispatch the nested operation in this one.
++            node = shadow.getNestedOperation();
++            continue;
++        }
+
+         CASE(Filter)
+@@ -1494,8 +1496,7 @@
+             return true;
+         ESAC(Assign)
++        default: UNREACHABLE_BAD_CASE_ANALYSIS
+     }
+
+-    UNREACHABLE_BAD_CASE_ANALYSIS
+-
+ #undef EVAL_CHILD
+ #undef DEBUG
