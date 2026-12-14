@@ -9,6 +9,7 @@
 //! proof that passes an aggregate are explanations Mara cannot give.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::facts::{CODE_LINK, Relation, SNAPSHOT_RELATIONS, Value, write_row};
 use crate::json::Object;
@@ -63,9 +64,42 @@ pub enum Node {
 }
 
 /// The explanation of one row, or why Mara cannot give it.
-pub type Explanation = Result<Node, String>;
+pub type Explanation = Result<Arc<Proof>, String>;
+
+/// A proof and the exact bytes that passed the page's size check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proof {
+    root: Node,
+    json: Box<str>,
+}
+
+impl Proof {
+    pub fn root(&self) -> &Node {
+        &self.root
+    }
+
+    pub fn json(&self) -> &str {
+        &self.json
+    }
+}
 
 impl Node {
+    // @mara implements REQ-EXPLAIN-OUTCOMES
+    pub fn into_proof(self) -> Explanation {
+        let json = self.json();
+        let bytes = json.len();
+        if bytes > MAX_PROOF_BYTES {
+            return Err(format!(
+                "the proof takes {bytes} bytes, more than the {MAX_PROOF_BYTES} a result \
+                 gives one"
+            ));
+        }
+        Ok(Arc::new(Proof {
+            root: self,
+            json: json.into_boxed_str(),
+        }))
+    }
+
     /// Its JSON form: `{"relation", "atom", "rule", "children"}` for a derived row,
     /// `{"relation", "values", "path", "line"}` for a fact, `{"input", "values"}` for a supplied
     /// row and `{"absent"}` for a negated atom.
@@ -87,8 +121,15 @@ impl Node {
                 object.string("relation", relation);
                 object.string("atom", atom);
                 object.string("rule", rule);
-                let children: Vec<String> = children.iter().map(Node::json).collect();
-                object.array("children", children.iter().map(String::as_str));
+                let out = object.key("children");
+                out.push('[');
+                for (index, child) in children.iter().enumerate() {
+                    if index != 0 {
+                        out.push(',');
+                    }
+                    child.write_json(out);
+                }
+                out.push(']');
             }
             Node::Fact {
                 relation,
@@ -541,7 +582,9 @@ struct Leaves<'a> {
     printed: HashMap<&'a str, HashMap<String, Vec<usize>>>,
     /// The snapshot index, path and line of each item by its MID, built when a leaf needs
     /// them.
-    items: Option<HashMap<&'a str, Vec<Place<'a>>>>,
+    items: Option<HashMap<&'a str, Option<Place<'a>>>>,
+    /// Original text to the MID that places it, or the first MID that prevents placement.
+    folded: Option<HashMap<&'a str, &'a str>>,
 }
 
 impl<'a> Leaves<'a> {
@@ -550,6 +593,7 @@ impl<'a> Leaves<'a> {
             relations: relations.iter().map(|r| (r.name.as_str(), *r)).collect(),
             printed: HashMap::new(),
             items: None,
+            folded: None,
         }
     }
 
@@ -605,7 +649,7 @@ impl<'a> Leaves<'a> {
     fn location(
         &mut self,
         name: &str,
-        values: &[Value],
+        values: &'a [Value],
         text: &str,
     ) -> Result<(&'a str, usize), String> {
         let unplaced = || format!("a leaf of Soufflé's proof, `{text}`, is about no item");
@@ -617,66 +661,68 @@ impl<'a> Leaves<'a> {
         };
         match name {
             "item" | "edge" | CODE_LINK => {
-                let relation = self.relations[name];
-                let row = (relation.rows.iter())
-                    .find(|row| row.as_slice() == values)
-                    .ok_or_else(unplaced)?;
                 let (path, line) = match name {
                     "item" => (4, 5),
                     "edge" => (3, 4),
                     _ => (2, 4),
                 };
-                at(row.get(path), row.get(line)).ok_or_else(unplaced)
-            }
-            "folded" => {
-                let Some(Value::Symbol(folded)) = values.first() else {
-                    return Err(unplaced());
-                };
-                let relations = &self.relations;
-                let rows =
-                    |relation: &str| relations.get(relation).map_or(&[][..], |r| &r.rows[..]);
-                // Each item that holds the text, as a title (rank 0) or a field value (rank 1).
-                let mut holders: Vec<(&'a str, usize)> = Vec::new();
-                for row in rows("title") {
-                    if let [Value::Symbol(mid), Value::Symbol(title)] = row.as_slice()
-                        && title == folded
-                    {
-                        holders.push((mid.as_str(), 0));
-                    }
-                }
-                for row in rows("field") {
-                    if let [Value::Symbol(mid), _, Value::Symbol(value)] = row.as_slice()
-                        && value == folded
-                    {
-                        holders.push((mid.as_str(), 1));
-                    }
-                }
-                let mut first: Option<((usize, usize), Place<'a>)> = None;
-                for (mid, rank) in holders {
-                    let (index, path, line) = self.only_item(mid, text)?;
-                    if first.is_none_or(|(order, _)| (index, rank) < order) {
-                        first = Some(((index, rank), (index, path, line)));
-                    }
-                }
-                first
-                    .map(|(_, (_, path, line))| (path, line))
-                    .ok_or_else(unplaced)
+                at(values.get(path), values.get(line)).ok_or_else(unplaced)
             }
             _ => {
-                let Some(Value::Symbol(mid)) = values.first() else {
+                let Some(Value::Symbol(first)) = values.first() else {
                     return Err(unplaced());
                 };
-                let (_, path, line) = self.only_item(mid, text)?;
-                Ok((path, line))
+                let mid = if name == "folded" {
+                    self.folded_mid(first).ok_or_else(unplaced)?
+                } else {
+                    first
+                };
+                match self.items().get(mid) {
+                    Some(Some((_, path, line))) => Ok((path, *line)),
+                    None => Err(unplaced()),
+                    Some(None) => Err(format!(
+                        "a leaf of Soufflé's proof, `{text}`, has no one place: several items have the \
+                         MID `{mid}`"
+                    )),
+                }
             }
         }
     }
 
-    /// The snapshot index, path and line of the one item whose MID is `mid`.
-    fn only_item(&mut self, mid: &str, text: &str) -> Result<Place<'a>, String> {
+    // @mara implements REQ-NEAR-LINEAR-SCALING
+    fn folded_mid(&mut self, text: &str) -> Option<&'a str> {
+        if self.folded.is_none() {
+            let titles = self.relations.get("title").copied();
+            let fields = self.relations.get("field").copied();
+            let items = self.items();
+            // A missing or ambiguous holder invalidates the leaf even when another holder
+            // has a place. Keep the first such error, visiting titles before fields.
+            let order = |mid: &str| items.get(mid).copied().flatten().map(|place| place.0);
+            let mut holders: HashMap<&str, &str> = HashMap::new();
+            for relation in [titles, fields].into_iter().flatten() {
+                let name = relation.name.as_str();
+                for row in &relation.rows {
+                    let (mid, value) = match (name, row.as_slice()) {
+                        ("title", [Value::Symbol(mid), Value::Symbol(value)])
+                        | ("field", [Value::Symbol(mid), _, Value::Symbol(value)]) => (mid, value),
+                        _ => continue,
+                    };
+                    let first = holders.entry(value).or_insert(mid);
+                    if order(mid) < order(first) {
+                        *first = mid;
+                    }
+                }
+            }
+            self.folded = Some(holders);
+        }
+        self.folded.as_ref()?.get(text).copied()
+    }
+
+    /// A duplicate MID has no unique place.
+    fn items(&mut self) -> &HashMap<&'a str, Option<Place<'a>>> {
         let relations = &self.relations;
-        let items = self.items.get_or_insert_with(|| {
-            let mut items: HashMap<&'a str, Vec<Place<'a>>> = HashMap::new();
+        self.items.get_or_insert_with(|| {
+            let mut items = HashMap::new();
             let rows = relations.get("item").map_or(&[][..], |r| &r.rows[..]);
             for (index, row) in rows.iter().enumerate() {
                 if let [
@@ -688,25 +734,14 @@ impl<'a> Leaves<'a> {
                     Value::Number(line),
                 ] = row.as_slice()
                 {
-                    items.entry(mid.as_str()).or_default().push((
-                        index,
-                        path.as_str(),
-                        *line as usize,
-                    ));
+                    items
+                        .entry(mid.as_str())
+                        .and_modify(|place| *place = None)
+                        .or_insert(Some((index, path.as_str(), *line as usize)));
                 }
             }
             items
-        });
-        match items.get(mid).map_or(&[][..], Vec::as_slice) {
-            [item] => Ok(*item),
-            [] => Err(format!(
-                "a leaf of Soufflé's proof, `{text}`, is about no item"
-            )),
-            _ => Err(format!(
-                "a leaf of Soufflé's proof, `{text}`, has no one place: several items have the \
-                 MID `{mid}`"
-            )),
-        }
+        })
     }
 }
 
@@ -869,17 +904,7 @@ impl<'a> Explainer<'a> {
             &self.vocabulary,
             &mut self.leaves,
         );
-        let explanation = explanation.and_then(|node| {
-            let bytes = node.json().len();
-            if bytes > MAX_PROOF_BYTES {
-                return Err(format!(
-                    "the proof takes {bytes} bytes, more than the {MAX_PROOF_BYTES} a result \
-                     gives one"
-                ));
-            }
-            Ok(node)
-        });
-        self.explanations[target] = Some(explanation);
+        self.explanations[target] = Some(explanation.and_then(Node::into_proof));
     }
 
     /// Whether every row has the explanation that its exchange gave, so that
@@ -1087,12 +1112,15 @@ mod tests {
         wanted: Target,
         proof: serde_json::Value,
         rules: serde_json::Value,
-    ) -> Explanation {
+    ) -> Result<Node, String> {
         let mut explainer = Explainer::new(vocabulary, relations, vec![wanted]);
         explainer.command().expect("a command");
         explainer.reply(&json!({"proof": proof, "rules": rules}));
         assert_eq!(explainer.command(), None);
-        explainer.finish("unfinished").remove(0)
+        explainer
+            .finish("unfinished")
+            .remove(0)
+            .map(|proof| Arc::unwrap_or_clone(proof).root)
     }
 
     fn leaf(text: &str) -> serde_json::Value {
@@ -1101,6 +1129,89 @@ mod tests {
 
     fn step(atom: &str, rule: &str, children: Vec<serde_json::Value>) -> serde_json::Value {
         json!({"premises": atom, "rule-number": rule, "children": children})
+    }
+
+    // @mara verifies REQ-EXPLAIN-OUTCOMES
+    #[test]
+    fn the_proof_limit_counts_the_escaped_bytes_in_the_result() {
+        let node = |padding| Node::Derived {
+            relation: "r".to_owned(),
+            atom: "r()".to_owned(),
+            rule: "r() :- s().".to_owned(),
+            children: vec![
+                Node::Absent {
+                    atom: "é\"\n".to_owned(),
+                },
+                Node::Input {
+                    name: "s".to_owned(),
+                    values: vec![symbol(&"x".repeat(padding))],
+                },
+            ],
+        };
+        let padding = MAX_PROOF_BYTES - node(0).json().len();
+        let proof = node(padding).into_proof().unwrap();
+        assert_eq!(proof.json().len(), MAX_PROOF_BYTES);
+        let value: serde_json::Value = serde_json::from_str(proof.json()).unwrap();
+        assert_eq!(value["children"][0]["absent"], "é\"\n");
+        assert_eq!(value["children"][1]["values"][0], "x".repeat(padding));
+        assert_eq!(
+            node(padding + 1).into_proof().unwrap_err(),
+            format!(
+                "the proof takes {} bytes, more than the {MAX_PROOF_BYTES} a result gives one",
+                MAX_PROOF_BYTES + 1
+            )
+        );
+    }
+
+    // @mara verifies REQ-EXPLAIN-OUTCOMES
+    #[test]
+    fn folded_uses_snapshot_order_but_reports_the_first_invalid_holder() {
+        let mut item = item_relation();
+        for mid in ["c", "d"] {
+            let mut row = item.rows[0].clone();
+            row[0] = symbol(mid);
+            item.rows.extend([row.clone(), row]);
+        }
+        let title = Relation::new(
+            "title",
+            vec![
+                vec![symbol("b"), symbol("shared")],
+                vec![symbol("a"), symbol("bad")],
+                vec![symbol("d"), symbol("bad")],
+            ],
+        );
+        let field = Relation::new(
+            "field",
+            vec![
+                vec![symbol("a"), symbol("owner"), symbol("shared")],
+                vec![symbol("c"), symbol("owner"), symbol("bad")],
+                vec![symbol("missing"), symbol("owner"), symbol("unknown")],
+            ],
+        );
+        let folded = Relation::new(
+            "folded",
+            ["shared", "bad", "unknown", "other"]
+                .map(|v| vec![symbol(v), symbol(v)])
+                .into(),
+        );
+        let relations = [&item, &title, &field, &folded];
+        let mut leaves = Leaves::new(&relations);
+        let mut locate =
+            |value: &str| leaves.leaf("folded", &atom("folded", &[symbol(value), symbol(value)]));
+        assert!(matches!(locate("shared"), Ok(Node::Fact { line: 3, .. })));
+        assert!(
+            locate("bad")
+                .unwrap_err()
+                .contains("several items have the MID `d`")
+        );
+        for text in ["unknown", "other"] {
+            assert!(locate(text).unwrap_err().ends_with("is about no item"));
+        }
+        assert!(
+            relations
+                .iter()
+                .all(|relation| relation.json.get().is_none())
+        );
     }
 
     #[test]
@@ -1130,7 +1241,8 @@ mod tests {
         let sub = step("s(\"b\")", "(R1)", vec![leaf(item_atom), leaf("3 < 4")]);
         explainer.reply(&json!({"proof": sub, "rules": rules()}));
         assert_eq!(explainer.command(), None);
-        let [Ok(Node::Derived { children, .. })] = &explainer.finish("unused")[..] else {
+        let proof = explainer.finish("unused").remove(0).unwrap();
+        let Node::Derived { children, .. } = proof.root() else {
             panic!("not explained");
         };
         let [Node::Derived { children, rule, .. }] = &children[..] else {

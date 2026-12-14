@@ -424,3 +424,118 @@ impl Vocabulary {
         }
     }
 }
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+// @mara verifies REQ-EXPLAIN-OUTCOMES
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "times a release build: cargo test --release --package mara --test performance"
+)]
+fn gate_and_proof_growth_per_doubling() {
+    if cfg!(debug_assertions) {
+        panic!("scaling tests require a release build");
+    }
+    let hubs: Vec<_> = PULL_REQUEST_SIZES
+        .iter()
+        .map(|&size| {
+            let hub = Hub::generate(size);
+            let config = hub.root().join(".mara/config.toml");
+            let mut text = std::fs::read_to_string(&config).unwrap();
+            text.push_str(
+                r#"
+[rules]
+programs = [".mara/links.dl"]
+
+[gates.links]
+program = ".mara/links.dl"
+description = "Items with incoming links fail."
+subjects = ["subject"]
+conditions = ["incoming"]
+
+[queries.sources]
+program = ".mara/links.dl"
+description = "Every item."
+relation = "subject"
+"#,
+            );
+            std::fs::write(config, text).unwrap();
+            // Soufflé 2.5 scans the output for each explain command. Explain one source
+            // per document, each with a wide proof over the hub's fields.
+            let mut program = r#".include "mara.dl"
+.decl subject(m: Mid)
+subject(m) :- item(m,_,_,_,_,_).
+.decl incoming(m: Mid, s: Mid)
+incoming(m,s) :- edge(_,s,m,_,_), item(s,_,_,_,_,5), title(s,t), folded(t,_)"#
+                .to_owned();
+            for group in 0..8 {
+                program.push_str(&format!(", tags{group}()"));
+            }
+            program.push_str(".\n");
+            for group in 0..8 {
+                program.push_str(&format!(".decl tags{group}()\ntags{group}() :- "));
+                for offset in 0..8 {
+                    if offset > 0 {
+                        program.push_str(", ");
+                    }
+                    program.push_str(&format!(
+                        "folded(\"tag-{0}\",\"tag-{0}\")",
+                        group * 8 + offset
+                    ));
+                }
+                program.push_str(".\n");
+            }
+            std::fs::write(hub.root().join(".mara/links.dl"), program).unwrap();
+            (size, hub)
+        })
+        .collect();
+    for (operation, name) in [
+        ("gate", "links"),
+        ("execute", "sources"),
+        ("report", "links"),
+    ] {
+        let args: Vec<_> = hubs
+            .iter()
+            .map(|(_, hub)| {
+                let mut args = ["query", operation, name, "--format", "json", "--limit", "1"]
+                    .map(str::to_owned)
+                    .to_vec();
+                if operation == "report" {
+                    args.extend(["--id".to_owned(), "REQ-HUB".to_owned()]);
+                } else {
+                    for n in 1..=hub.edges {
+                        args.extend(["--id".to_owned(), format!("REQ-S{n}")]);
+                    }
+                }
+                args
+            })
+            .collect();
+        check_growth(
+            &hubs,
+            &format!("mara query {operation} {name}"),
+            |at, hub| {
+                let run = cli::run(hub.root(), &args[at], 0);
+                assert_eq!((run.work.program_runs, run.work.subprocess_spawns), (1, 1));
+                let page: serde_json::Value = serde_json::from_slice(&run.output.stdout).unwrap();
+                assert_eq!(page["diagnostics"], serde_json::json!([]));
+                assert!(page["next_cursor"].is_string());
+                match operation {
+                    "gate" => assert_eq!(page["gate"]["outcome"], "passed"),
+                    "execute" => assert_eq!(page["rows"][0]["item"]["id"], "REQ-S1"),
+                    _ => {
+                        assert_eq!(page["report"]["outcome"], "failed");
+                        let leaves = &page["rows"][0]["proof"]["children"];
+                        assert_eq!(leaves.as_array().unwrap().len(), 12);
+                        assert_eq!(leaves[3]["relation"], "folded");
+                        assert_eq!(leaves[3]["line"], leaves[1]["line"]);
+                        for group in &leaves.as_array().unwrap()[4..] {
+                            let fields = group["children"].as_array().unwrap();
+                            assert_eq!(fields.len(), 8);
+                            assert!(fields.iter().all(|leaf| leaf["path"] == "docs/hub.mara.md"));
+                        }
+                    }
+                }
+            },
+        );
+    }
+}

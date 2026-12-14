@@ -109,41 +109,86 @@ pub(super) trait Console {
 #[derive(Default)]
 pub(super) struct Replies {
     buffer: Vec<u8>,
+    start: usize,
+    scanned: usize,
+    depth: usize,
+    quoted: bool,
+    escaped: bool,
 }
 
 impl Replies {
-    /// Takes `bytes` that came; whether the replies may be read now. Each reply ends with `}`:
-    /// a buffer that does not is read again only once more came.
+    /// Keep a partial reply. Compact once per chunk, never once per reply in a chunk.
     pub(super) fn take(&mut self, bytes: &[u8]) -> bool {
+        if self.start != 0 {
+            self.buffer.drain(..self.start);
+            self.scanned -= self.start;
+            self.start = 0;
+        }
         self.buffer.extend_from_slice(bytes);
-        self.buffer.trim_ascii_end().ends_with(b"}")
+        bytes.contains(&b'}')
     }
 
-    /// The next complete reply in what came, `ended` when nothing more comes; `None` for only
-    /// whitespace or a reply not yet complete.
+    /// Soufflé replies with objects. Find the outer closing brace across reads and leave
+    /// JSON validation, including UTF-8 and escapes, to serde_json.
+    fn complete(&mut self) -> bool {
+        while let Some(&byte) = self.buffer.get(self.scanned) {
+            self.scanned += 1;
+            match byte {
+                _ if self.escaped => self.escaped = false,
+                b'\\' if self.quoted => self.escaped = true,
+                b'"' => self.quoted = !self.quoted,
+                _ if self.quoted => {}
+                b'{' | b'[' => self.depth += 1,
+                b'}' | b']' => {
+                    self.depth = self.depth.saturating_sub(1);
+                    if self.depth == 0 {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Read one reply. At EOF let the decoder diagnose any unfinished reply.
     pub(super) fn next(&mut self, ended: bool) -> Option<Reply> {
-        let mut values =
-            serde_json::Deserializer::from_slice(&self.buffer).into_iter::<serde_json::Value>();
-        match values.next() {
-            Some(Ok(value)) => {
-                let used = values.byte_offset();
-                self.buffer.drain(..used);
+        if !ended && !self.complete() {
+            return None;
+        }
+        let mut values = serde_json::Deserializer::from_slice(&self.buffer[self.start..])
+            .into_iter::<serde_json::Value>();
+        match values.next()? {
+            Ok(value) => {
+                self.start += values.byte_offset();
+                self.scanned = self.start;
                 Some(Reply::Json(value))
             }
-            Some(Err(error)) if ended || !error.is_eof() => {
-                let text = std::mem::take(&mut self.buffer);
+            Err(error) if ended || !error.is_eof() => {
                 let reason = format!("Soufflé's reply is not valid JSON: {error}");
-                Some(Reply::Broken { text, reason })
+                Some(self.broken(reason))
             }
-            _ => None,
+            Err(_) => None,
         }
     }
 
-    /// What came when Soufflé printed more than [`REPLY_BYTES`].
+    fn broken(&mut self, reason: String) -> Reply {
+        let Self {
+            mut buffer, start, ..
+        } = std::mem::take(self);
+        buffer.drain(..start);
+        Reply::Broken {
+            text: buffer,
+            reason,
+        }
+    }
+
+    /// What came when Soufflé printed more than [REPLY_BYTES].
     pub(super) fn overflow(&mut self) -> Reply {
-        let reason = format!("Soufflé's replies exceed {} MiB", REPLY_BYTES >> 20);
-        let text = std::mem::take(&mut self.buffer);
-        Reply::Broken { text, reason }
+        self.broken(format!(
+            "Soufflé's replies exceed {} MiB",
+            REPLY_BYTES >> 20
+        ))
     }
 }
 
@@ -494,6 +539,63 @@ fn quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // @mara verifies REQ-EXPLAIN-OUTCOMES
+    #[test]
+    fn replies_survive_every_chunk_boundary() {
+        let objects = [
+            serde_json::json!({"proof":{"children":[{"axiom":"} \"{\\é\\"}, {}]}}),
+            serde_json::json!({"rules":[{}, {"rule":"\\\"}"}]}),
+            serde_json::json!({}),
+        ];
+        let bytes = format!(" {}\n{}{}  ", objects[0], objects[1], objects[2]);
+        for width in 1..=bytes.len() {
+            let mut replies = Replies::default();
+            let mut got = Vec::new();
+            for chunk in bytes.as_bytes().chunks(width) {
+                if replies.take(chunk) {
+                    while let Some(reply) = replies.next(false) {
+                        let Reply::Json(value) = reply else {
+                            panic!("chunk size {width}")
+                        };
+                        got.push(value);
+                    }
+                }
+            }
+            assert_eq!(got, objects, "chunk size {width}");
+            assert!(replies.next(true).is_none());
+        }
+    }
+
+    // @mara verifies REQ-EXPLAIN-OUTCOMES
+    #[test]
+    fn a_broken_reply_keeps_only_the_unconsumed_bytes() {
+        for tail in [br#" {"bad":}"#.as_slice(), br#" {"cut":[{}"#] {
+            let mut replies = Replies::default();
+            replies.take(b"{}");
+            replies.take(tail);
+            assert!(matches!(replies.next(false), Some(Reply::Json(_))));
+            let Some(Reply::Broken { text, reason }) =
+                replies.next(false).or_else(|| replies.next(true))
+            else {
+                panic!("expected invalid JSON");
+            };
+            let error = serde_json::from_slice::<serde_json::Value>(tail).unwrap_err();
+            assert_eq!(text, tail);
+            assert_eq!(
+                reason,
+                format!("Soufflé's reply is not valid JSON: {error}")
+            );
+        }
+        let mut replies = Replies::default();
+        replies.take(b"{} {");
+        assert!(matches!(replies.next(false), Some(Reply::Json(_))));
+        let Reply::Broken { text, reason } = replies.overflow() else {
+            unreachable!()
+        };
+        assert_eq!(text, b" {");
+        assert_eq!(reason, "Soufflé's replies exceed 16 MiB");
+    }
 
     /// A run whose every row was explained is settled only when it then ended as a successful
     /// run does: not when the host stopped it at the deadline, nor when it exited unsuccessfully
