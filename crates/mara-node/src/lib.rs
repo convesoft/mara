@@ -1,7 +1,7 @@
-//! The Node addon (REQ-NODE-LIBRARY and DES-NODE-LIBRARY in `docs/hosts/index.mara.md`): one
-//! asynchronous function, `call`, that runs a document operation by its MCP tool name, as `mara
-//! mcp` runs a tool call ([`mara::cli::tool::call`]), on a thread of libuv's pool, so that Node's
-//! event loop never waits for it.
+//! The Node addon (REQ-NODE-LIBRARY in `docs/hosts.mara.md`): one asynchronous function, `call`,
+//! that runs a document operation by its MCP tool name, as `mara mcp` runs a tool call
+//! ([`mara::cli::tool::call`]), on a thread of libuv's pool, so that Node's event loop never waits
+//! for it.
 //!
 //! The addon is a host embedded in Node ([`mara::system::embed`]): its build is the `mara`
 //! executable beside its own file, which it reaches as its daemon and starts, and whose Soufflé it
@@ -50,10 +50,9 @@ impl Task for Call {
 /// Runs the document operation whose MCP tool is `name` with the arguments of the JSON text
 /// `arguments` in the project `project`, or the one found upward from `cwd`, Node's working
 /// directory when the call was made, through the daemon of the addon's build or in-process, or
-/// always in-process when `direct`. Resolves
-/// with JSON text: `text`, the JSON object that `--format json` prints, `failed`, `status`, the
-/// CLI's exit status, and `stats`, the object of the request's stats line
-/// (DES-PERFORMANCE-HARNESS).
+/// always in-process when `direct`. Resolves with JSON text: `text`, the JSON object that
+/// `--format json` prints, `failed`, `status`, the CLI's exit status, and `stats`, the object of
+/// the request's stats line.
 #[napi]
 pub fn call(
     name: String,

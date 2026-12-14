@@ -1,8 +1,6 @@
-// The time-limit case of VER-NODE-LIBRARY (docs/hosts/verification.mara.md): `project validate`
-// of the long program of VER-EVALUATION-TIME-LIMIT with a time limit of 2 s, embedded and through
-// the daemon, keeps the client's event loop free: a 10 ms interval timer started just before the
-// call never waits more than 200 ms, and the promise settles after at least 2 s. And an embedded
-// evaluation leaves Node's signals to Node (DES-RULE-EXECUTION).
+// With a 2 s evaluation limit, embedded and daemon validation keep the client's event loop
+// free: a 10 ms interval timer started just before the call never waits more than 200 ms, and the
+// promise settles after at least 2 s. And an embedded evaluation leaves Node's signals to Node.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -22,7 +20,7 @@ import {
 } from "../support/library.mjs";
 import { config, invariant } from "../support/programs.mjs";
 
-/** VER-EVALUATION-TIME-LIMIT's long program, as `browser/limits.test.mjs` runs it. */
+/** long program, as `browser/limits.test.mjs` runs it. */
 const LONG =
   '.include "mara.dl"\n.decl n(x: number)\nn(x) :- x = range(0, 1000).\n.decl bad(m: Mid, c: number)\n' +
   "bad(m, c) :- item(m, _, _, _, _, _), c = count : { n(w), n(x), n(y), n(z), w + x + y + z < 0 }.\n";

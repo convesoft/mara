@@ -1,14 +1,14 @@
-//! VER-PROGRAM-FAULTS: each faulty program is consumed by an invariant of each severity, a
-//! query and a gate that names two items. `project validate` reports the fault and is invalid,
-//! `query execute` fails with it, the gate and both items are unavailable, and so is `query
-//! report` of the invariant, with no row and no explanation.
+//! Each faulty program is consumed by an invariant of each severity, a query and a gate that names
+//! two items. `project validate` reports the fault and is invalid, `query execute` fails with it,
+//! the gate and both items are unavailable, and so is `query report` of the invariant, with no row
+//! and no explanation.
 
 use crate::{
     GATE, PROGRAMS_LINE, QUERY, Sandbox, assert_fault, assert_unavailable, both_severities,
 };
 
-/// The compile errors of EVD-SOUFFLE-TRIAL: each program declares `bad(m: Mid)` and has the
-/// error at the given line.
+/// The compile errors of the Soufflé trial: each program declares `bad(m: Mid)` and has the error
+/// at the given line.
 const COMPILE_ERRORS: [(&str, &str, u64); 5] = [
     (
         "undefined relation",
@@ -70,6 +70,7 @@ fn assert_excerpt(run: &crate::Run, path: &str, source: &str, line: u64) {
     );
 }
 
+// @mara verifies REQ-PROGRAM-FAULTS-REPORTED
 #[test]
 fn compile_errors_are_reported_at_their_line_with_a_caret() {
     for (case, body, line) in COMPILE_ERRORS {
@@ -131,6 +132,7 @@ fn a_refused_program_is_reported_where_the_parser_stopped_and_never_runs() {
     }
 }
 
+// @mara verifies REQ-PROGRAM-FAULTS-REPORTED
 #[test]
 fn to_number_of_text_is_a_runtime_fault_at_its_rule() {
     let sandbox = Sandbox::new();
@@ -300,7 +302,7 @@ fn the_caret_is_placed_after_an_include_on_the_same_line() {
 }
 
 /// An inherited hard core limit of 0, as under a service with `LimitCORE=0`, changes no result:
-/// the host never raises it to give Soufflé its core limit (DES-RULE-EXECUTION).
+/// the host never raises it to give Soufflé its core limit.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_hard_core_limit_of_0_changes_no_result() {

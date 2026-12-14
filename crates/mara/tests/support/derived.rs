@@ -1,8 +1,8 @@
-//! The reports of a debug daemon's background derivations (`MARA_TEST_DERIVED`, ADR-DEBUG-PAUSE-POINT
-//! in `docs/authoring/writes.mara.md`): each derivation's counts and the time its check took as
-//! now. A test of the warm rows of VER-WORK-COUNTERS waits for the watcher through them instead
-//! of a deadline, and learns from them which case a request is in ([`Case`]); its expected
-//! counts are the row's for that case, never taken from a report.
+//! The reports of a debug daemon's background derivations (`MARA_TEST_DERIVED`,
+//! ADR-DEBUG-PAUSE-POINT in `docs/authoring/writes.mara.md`): each derivation's counts and the
+//! time its check took as now. A test of the warm work counts waits for the watcher
+//! through them instead of a deadline, and learns from them which case a request is in ([`Case`]);
+//! its expected counts are the row's for that case, never taken from a report.
 //!
 //! A derivation's work goes to the next response of its session. The derivations whose work a
 //! response holds are those reported before its request was sent ([`Reports::around`]). One
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// How long a test waits for the watcher's derivation after a change.
 const WAIT: Duration = Duration::from_secs(10);
-/// How long after a file's last change a check settles it (DES-INPUTS-AND-KEYS).
+/// How long after a file's last change a check settles it.
 const SETTLE: Duration = Duration::from_secs(2);
 /// Runs of a case at most, while a run cannot be judged.
 const ATTEMPTS: usize = 3;

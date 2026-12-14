@@ -1,7 +1,4 @@
-//! `item move` and `item rename` through the real `mara` binary, on disposable projects in the
-//! temporary directory: docs/authoring/verification.mara.md (VER-MOVE-ITEM, VER-RENAME-ID), the
-//! cases of docs/authoring/verification.mara.md for these operations, and their alpha.2 rows of
-//! docs/verification.mara.md.
+//! Exercise `item move` and `item rename` through the CLI in disposable projects.
 
 mod interrupted;
 mod moving;
@@ -263,10 +260,9 @@ pub fn unchanged(before: &Tree, after: &Tree, case: &str) {
     }
 }
 
-/// Runs `mara <args>` with the pause points of the debug binary on (DES-WRITE-PROCEDURE): at
-/// each pause, calls `at` with what `paused` holds, empty before step 2 and otherwise a file's
-/// path, and the number of earlier pauses, then removes `paused`. Returns the output and what
-/// each pause held.
+/// Runs `mara <args>` with the pause points of the debug binary on: at each pause, calls `at` with
+/// what `paused` holds, empty before step 2 and otherwise a file's path, and the number of earlier
+/// pauses, then removes `paused`. Returns the output and what each pause held.
 pub fn paused(
     project: &Project,
     args: &[&str],

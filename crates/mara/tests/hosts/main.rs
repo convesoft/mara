@@ -1,20 +1,5 @@
-//! The Node and browser cases of the host verifications (VER-HOST-COMPARISON in
-//! `docs/verification.mara.md`): ES modules in `node/`, run by `node --test`, Node's own runner,
-//! which drive Playwright's Chromium through Playwright's library and compare each host with CLI
-//! direct mode. Each test here prepares the fixtures of one module and runs it ([`node`]).
-//!
-//! | Module | Cases |
-//! | --- | --- |
-//! | `node/browser/workspace.test.mjs` | VER-BROWSER-WORKSPACE |
-//! | `node/browser/unavailable.test.mjs` | The browser workspace's part of VER-UNAVAILABLE-NOT-PARTIAL |
-//! | `node/browser/work_counters.test.mjs` | The browser workspace's warm rows of VER-WORK-COUNTERS |
-//! | `node/browser/corpus.test.mjs` | The 1× corpus row of VER-HOST-COMPARISON: the `engineering` template's queries, views, gate and report |
-//! | `node/browser/programs.test.mjs` | The browser rows of VER-FACT-ROWS, VER-EXPLANATIONS, VER-PROGRAM-FAULTS and VER-PROGRAM-REACH-CASES |
-//! | `node/browser/limits.test.mjs` | The browser row of VER-EVALUATION-TIME-LIMIT, and a module that aborts |
-//! | `node/library/parity.test.mjs` | The first three rows of the Node and browser table of VER-HOST-COMPARISON, the parity cases of VER-NODE-LIBRARY, the Chromium case of VER-BROWSER-ACCESS and the daemon part of the first row of VER-UNAVAILABLE-NOT-PARTIAL |
-//! | `node/library/types.test.mjs` | The `tsc` case of VER-NODE-LIBRARY |
-//! | `node/library/timing.test.mjs` | The time-limit case of VER-NODE-LIBRARY |
-//! | `node/library/daemon.test.mjs` | The Node rows of VER-DAEMON-START, VER-DAEMON-WRITES and VER-CONCURRENT-WRITERS |
+//! Run each Node test module against a disposable workspace. Browser cases drive Playwright's
+//! Chromium. Compare host results with CLI direct mode.
 
 // The setup ends leftover processes by signal.
 #![cfg(unix)]
@@ -29,9 +14,10 @@ mod node;
 
 use node::Host;
 
-/// The seed of the performance harness's corpora (DES-PERFORMANCE-HARNESS).
+/// The seed of the performance harness's corpora.
 const SEED: u64 = 0x4D41_5241;
 
+// @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
 #[test]
 fn browser_workspace() {
     let host = Host::new();
@@ -39,6 +25,7 @@ fn browser_workspace() {
     host.run("browser/workspace.test.mjs");
 }
 
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
 #[test]
 fn browser_unavailable() {
     let host = Host::new();
@@ -49,6 +36,7 @@ fn browser_unavailable() {
     host.run("browser/unavailable.test.mjs");
 }
 
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn browser_work_counters() {
     let host = Host::new();
@@ -68,6 +56,7 @@ fn browser_programs() {
     host.run("browser/programs.test.mjs");
 }
 
+// @mara verifies REQ-EVALUATION-TIME-LIMIT
 #[test]
 fn browser_limits() {
     let host = Host::new();
@@ -75,6 +64,7 @@ fn browser_limits() {
     host.run("browser/limits.test.mjs");
 }
 
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
 #[test]
 fn browser_corpus_programs() {
     let host = Host::new();
@@ -90,6 +80,8 @@ fn browser_corpus_programs() {
     host.run("browser/corpus.test.mjs");
 }
 
+// @mara verifies REQ-NODE-LIBRARY
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
 #[test]
 fn library_parity() {
     let host = Host::new();
@@ -99,12 +91,14 @@ fn library_parity() {
     host.run("library/parity.test.mjs");
 }
 
+// @mara verifies REQ-NODE-LIBRARY
 #[test]
 fn library_types() {
     let host = Host::new();
     host.run("library/types.test.mjs");
 }
 
+// @mara verifies REQ-NODE-LIBRARY
 #[test]
 fn library_timing() {
     let host = Host::new();
@@ -112,6 +106,7 @@ fn library_timing() {
     host.run("library/timing.test.mjs");
 }
 
+// @mara verifies REQ-NODE-LIBRARY
 #[test]
 fn library_daemon() {
     let host = Host::new();

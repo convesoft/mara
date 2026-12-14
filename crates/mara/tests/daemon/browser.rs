@@ -1,6 +1,4 @@
-//! VER-BROWSER-ACCESS (`docs/daemon/verification.mara.md`) but its Chromium case: the daemon's
-//! listener for browsers (DES-BROWSER-LISTENER and DES-BROWSER-PROTOCOL in
-//! `docs/daemon/index.mara.md`), reached by an HTTP/1.1 client of the test at `127.0.0.1`.
+//! Exercise the loopback HTTP listener directly. The Chromium client runs in the host suite.
 //!
 //! Each listening daemon is started from the test's directory, outside every project, allowing
 //! the origins [`ORIGIN`] and [`SECOND`] and the projects A and C; B is a third project. The
@@ -502,6 +500,7 @@ fn daemons_started_without_the_listener_never_listen() {
     test.run(&["daemon", "stop"]).succeeded();
 }
 
+// @mara verifies REQ-BROWSER-ACCESS-AUTHORIZED
 #[test]
 fn the_listener_serves_the_allowed_origins_on_the_allowed_projects() {
     let browser = Browser::new();
@@ -603,6 +602,7 @@ fn the_listener_serves_the_allowed_origins_on_the_allowed_projects() {
     assert!(after == b_files, "B changed");
 }
 
+// @mara verifies REQ-BROWSER-ACCESS-AUTHORIZED
 #[test]
 fn every_unauthorized_request_is_refused_alike() {
     let browser = Browser::new();
@@ -928,10 +928,10 @@ fn a_body_shorter_than_its_length_is_malformed() {
     assert_eq!(browser.test.sessions(), Vec::<PathBuf>::new());
 }
 
-/// A write whose answer is not yet sent when `mara daemon stop` arrives: the daemon sends it
-/// whole before it exits (DES-DAEMON-LIFECYCLE). The listener holds the answer at the pause point
-/// `MARA_TEST_PAUSE_ANSWER` until the daemon has removed its socket, which it does only once it
-/// stops; then a daemon that no longer counted the write would exit at once.
+/// A write whose answer is not yet sent when `mara daemon stop` arrives: the daemon sends it whole
+/// before it exits. The listener holds the answer at the pause point `MARA_TEST_PAUSE_ANSWER`
+/// until the daemon has removed its socket, which it does only once it stops; then a daemon that
+/// no longer counted the write would exit at once.
 #[cfg(debug_assertions)]
 #[test]
 fn a_write_whose_answer_is_unsent_at_stop_gets_it_before_the_daemon_exits() {

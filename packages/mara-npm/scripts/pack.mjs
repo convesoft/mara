@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Packs the npm packages of DES-PACKAGES into tarballs, and fails unless each holds exactly its
+// Packs the npm packages into tarballs, and fails unless each holds exactly its
 // files:
 //
 //   pack.mjs dispatcher <souffle-wasm-dir> <out-dir>

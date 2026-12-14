@@ -86,7 +86,7 @@ mod tests {
                 let diagnostics: Vec<String> =
                     parsed.diagnostics(&name).map(|d| d.to_string()).collect();
                 assert!(diagnostics.is_empty(), "{}", diagnostics.join("\n"));
-                // With lone-CR line endings the document reads alike (DES-REGIONS).
+                // With lone-CR line endings the document reads alike.
                 let lone_cr: Vec<u8> = contents
                     .iter()
                     .map(|&byte| if byte == b'\n' { b'\r' } else { byte })

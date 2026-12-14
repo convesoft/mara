@@ -1,8 +1,7 @@
-//! How a daemon's session keeps the work of the warm rows of VER-WORK-COUNTERS small after a
-//! change (DES-DAEMON-SESSIONS): the hand-over after a write reads no other input again, no
-//! background derivation runs in a write's window, and the background derivation reads no
-//! unsettled schema again. The rows themselves run at 1× in the `performance` test
-//! (`tests/performance/warm.rs`).
+//! How a daemon's session keeps the work of the warm work counts small after a change:
+//! the hand-over after a write reads no other input again, no background derivation runs in a
+//! write's window, and the background derivation reads no unsettled schema again. The rows
+//! themselves run at 1× in the `performance` test (`tests/performance/warm.rs`).
 //!
 //! The test waits for the watcher through the daemon's reports of its derivations
 //! (`MARA_TEST_DERIVED`, debug builds only), never for a deadline, and learns from them which
@@ -63,8 +62,8 @@ fn settled(test: &Test, root: &Path, reports: &Reports, changed: SystemTime) -> 
     reports.seen()
 }
 
-/// DES-WRITE-PROCEDURE step 4: the hand-over after a write re-derives only the files written,
-/// and reads no other input again, not even one that the write's own check found unsettled.
+/// "Write procedure" step 4: the hand-over after a write re-derives only the files written, and
+/// reads no other input again, not even one that the write's own check found unsettled.
 #[test]
 fn a_write_reads_no_other_input_again_after_its_renames() {
     let test = Test::new();

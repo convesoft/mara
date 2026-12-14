@@ -1,5 +1,5 @@
-//! VER-UNCHANGED-SOURCES for the validation operations: every run, failing ones included,
-//! leaves the project tree as it was.
+//! Read-only checks for the validation operations: every run, failing ones included, leaves the
+//! project tree as it was.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -37,6 +37,7 @@ fn tree(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, SystemTime)> {
     entries
 }
 
+// @mara verifies REQ-READS-NEVER-WRITE
 #[test]
 fn no_validation_run_changes_the_project() {
     let dir = Dir::project(SCHEMA);

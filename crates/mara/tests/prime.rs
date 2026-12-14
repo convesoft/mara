@@ -1,7 +1,6 @@
 #![cfg(unix)]
 
-//! `mara prime` through the real binary in disposable directories: the CLI side of
-//! VER-AGENT-GUIDE in `docs/verification.mara.md`.
+//! `mara prime` through the real binary in disposable directories: the CLI side of guide tests.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -10,7 +9,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-/// The heading that opens the full guide (DES-AGENT-GUIDE).
+/// The heading that opens the full guide.
 const HEADING: &str = "# Mara workflow\n";
 /// Its sections, in order.
 const SECTIONS: [&str; 5] = [
@@ -21,7 +20,7 @@ const SECTIONS: [&str; 5] = [
     "## Validate",
 ];
 /// The operations the full guide leaves to the notes, `prime` itself, the MCP server, `code add`
-/// and the daemon's control (DES-AGENT-GUIDE).
+/// and the daemon's control.
 const NOT_IN_GUIDE: [&str; 8] = [
     "project init",
     "project convert",
@@ -139,6 +138,7 @@ fn names(text: &str) -> (BTreeSet<String>, BTreeSet<String>) {
 /// The operations and options that the CLI declares, from its usage.
 fn declared() -> (BTreeSet<String>, BTreeSet<String>) {
     let usage = run(&Dir::new().root, &[]);
+    assert!(usage.contains("mara project init [--template <lean|engineering|empty>]"));
     let (_, options) = names(&usage);
     let operations = (usage.lines())
         .filter_map(|line| line.strip_prefix("  mara "))
@@ -174,6 +174,7 @@ fn a_project_gets_the_full_guide_wherever_it_is_found() {
     assert_eq!(run(&outside.root, &["--project", named, "prime"]), guide);
 }
 
+// @mara verifies REQ-AGENT-GUIDE
 #[test]
 fn the_guide_names_only_what_the_cli_declares_and_every_operation_in_a_project() {
     let guide = guide();
@@ -212,6 +213,9 @@ fn outside_every_project_only_initialization_is_named() {
         note
     );
     assert!(!note.contains(HEADING.trim_end()), "{note}");
+    for text in ["default `lean`", "`engineering`", "`empty`"] {
+        assert!(note.contains(text), "{note}");
+    }
     let (operations, options) = names(&note);
     assert_eq!(
         operations,
@@ -243,6 +247,7 @@ fn a_legacy_project_gets_only_its_conversion() {
 #[test]
 fn the_guide_depends_on_no_schema_and_no_valid_configuration() {
     let guide = guide();
+    assert_eq!(run(&Dir::project("lean").root, &["prime"]), guide);
     assert_eq!(run(&Dir::project("empty").root, &["prime"]), guide);
     let broken = Dir::project("engineering");
     broken.write(".mara/config.toml", "format_version = 2\nunknown = [\n");
@@ -269,54 +274,56 @@ fn json_holds_the_same_text_in_one_object() {
 /// both items that `item list` lists.
 #[test]
 fn an_item_written_by_hand_after_a_title_and_introduction_is_listed_after_one_fix() {
-    let dir = Dir::project("engineering");
-    let guide = run(&dir.root, &["prime"]);
-    let start = guide
-        .find("```markdown\n")
-        .expect("the hand-written example")
-        + 12;
-    let example = &guide[start..start + guide[start..].find("```\n").unwrap()];
-    assert!(example.starts_with("---\n"), "{example}");
-    let need = [
-        "item",
-        "create",
-        "need",
-        "docs/needs.mara.md",
-        "--title",
-        "Sign in",
-        "--id",
-        "NEED-SIGN-IN",
-        "--field",
-        "status=draft",
-        "--body",
-        "Users sign in.",
-    ];
-    run(&dir.root, &need);
-    // The document written by hand: no item before the example, only narrative.
-    dir.write(
-        "docs/auth.mara.md",
-        &format!("# Authentication\n\nHow users sign in.\n\n{example}"),
-    );
-    // The one exception the guide allows: an item that starts the document has no `---`.
-    assert!(
-        guide.contains("before each item except at the document's start"),
-        "{guide}"
-    );
-    let first = example
-        .strip_prefix("---\n\n")
-        .unwrap()
-        .replace("REQ-PASSKEYS", "REQ-FIRST");
-    dir.write("docs/first.mara.md", &first);
-    run(&dir.root, &["project", "fix"]);
-    let list = run(&dir.root, &["--format", "json", "item", "list"]);
-    let list: Value = serde_json::from_str(&list).unwrap();
-    let ids: Vec<&str> = (list["items"].as_array().unwrap().iter())
-        .map(|item| item["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, ["REQ-PASSKEYS", "REQ-FIRST", "NEED-SIGN-IN"], "{list}");
-    let relations = run(&dir.root, &["relation", "list", "REQ-PASSKEYS"]);
-    assert!(relations.contains("NEED-SIGN-IN"), "{relations}");
-    run(&dir.root, &["project", "validate"]);
+    for template in ["lean", "engineering"] {
+        let dir = Dir::project(template);
+        let guide = run(&dir.root, &["prime"]);
+        let start = guide
+            .find("```markdown\n")
+            .expect("the hand-written example")
+            + 12;
+        let example = &guide[start..start + guide[start..].find("```\n").unwrap()];
+        assert!(example.starts_with("---\n"), "{example}");
+        let target = [
+            "item",
+            "create",
+            "requirement",
+            "docs/signin.mara.md",
+            "--title",
+            "Sign in",
+            "--id",
+            "REQ-SIGN-IN",
+            "--field",
+            "status=draft",
+            "--body",
+            "Users sign in.",
+        ];
+        run(&dir.root, &target);
+        // The document written by hand: no item before the example, only narrative.
+        dir.write(
+            "docs/auth.mara.md",
+            &format!("# Authentication\n\nHow users sign in.\n\n{example}"),
+        );
+        // The one exception the guide allows: an item that starts the document has no `---`.
+        assert!(
+            guide.contains("before each item except at the document's start"),
+            "{guide}"
+        );
+        let first = example
+            .strip_prefix("---\n\n")
+            .unwrap()
+            .replace("REQ-PASSKEYS", "REQ-FIRST");
+        dir.write("docs/first.mara.md", &first);
+        run(&dir.root, &["project", "fix"]);
+        let list = run(&dir.root, &["--format", "json", "item", "list"]);
+        let list: Value = serde_json::from_str(&list).unwrap();
+        let ids: Vec<&str> = (list["items"].as_array().unwrap().iter())
+            .map(|item| item["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["REQ-PASSKEYS", "REQ-FIRST", "REQ-SIGN-IN"], "{list}");
+        let relations = run(&dir.root, &["relation", "list", "REQ-PASSKEYS"]);
+        assert!(relations.contains("REQ-SIGN-IN"), "{relations}");
+        run(&dir.root, &["project", "validate"]);
+    }
 }
 
 /// The review's configuration error: the command the guide names after `invalid-project`

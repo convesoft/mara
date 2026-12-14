@@ -1,4 +1,4 @@
-//! Content hashes and the keys built from them (DES-INPUTS-AND-KEYS in `docs/engine.mara.md`).
+//! Content hashes and the keys built from them.
 //!
 //! The engine hashes, so every host derives the same keys from the same contents.
 

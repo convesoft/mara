@@ -1,8 +1,7 @@
-// Mara in the browser: a workspace (REQ-BROWSER-LOCAL-WORKSPACE, DES-BROWSER-WORKSPACE), the
-// document operations on supplied files, run by Mara's WebAssembly module in a dedicated worker,
-// with the change set of what they and the caller changed; and a client of the daemon's listener
-// (`daemon.js`, DES-NODE-LIBRARY). Every method is asynchronous and throws nothing: a failure
-// rejects its promise.
+// Mara in the browser: a workspace (REQ-BROWSER-LOCAL-WORKSPACE), the document operations on
+// supplied files, run by Mara's WebAssembly module in a dedicated worker, with the change set of
+// what they and the caller changed; and a client of the daemon's listener (`daemon.js`). Every
+// method is asynchronous and throws nothing: a failure rejects its promise.
 
 import { MaraError } from "./errors.js";
 

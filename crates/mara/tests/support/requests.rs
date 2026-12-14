@@ -1,6 +1,5 @@
 //! A request as a CLI call and as its MCP tool call, the files of a project, and the pairing of
-//! the MIDs that two runs of a request generate (VER-CLI-MCP-PARITY in
-//! `docs/hosts/verification.mara.md`).
+//! the MIDs that two runs of a request generate.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -125,8 +124,8 @@ pub fn mcp_request(
             ),
         };
         let schema = &properties[&key];
-        // `--input <name>=<value>` or `<name>=@<file>`: MCP passes the value, or the file's
-        // rows, under the input's name (DES-REQUEST-INPUTS).
+        // `--input <name>=<value>` or `<name>=@<file>`: MCP passes the value, or the file's rows,
+        // under the input's name.
         if schema["type"] == "object" {
             let (input, given) = value.split_once('=').expect("`<name>=<value>`");
             let given = match given.strip_prefix('@') {
@@ -243,9 +242,9 @@ pub fn pair_mids(
     (replace(text), files)
 }
 
-/// The text of a `tools/call` response and whether it is an error. DES-MCP-SERVER gives a
-/// result one text content block and a boolean `isError`, and no structured content: a response
-/// with anything else fails.
+/// The text of a `tools/call` response and whether it is an error. "MCP server" gives a result one
+/// text content block and a boolean `isError`, and no structured content: a response with anything
+/// else fails.
 #[track_caller]
 pub fn tool_result(response: &Value) -> (String, bool) {
     assert_eq!(response["jsonrpc"], "2.0", "{response}");

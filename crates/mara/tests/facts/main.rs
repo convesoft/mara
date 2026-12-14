@@ -1,9 +1,5 @@
-//! The facts and supplied inputs that a program reads (VER-FACT-ROWS and VER-REQUEST-INPUTS in
-//! docs/rules/verification.mara.md). VER-FACT-ROWS runs through a configured query and
-//! `query execute` (`rows.rs`). The checks of supplied inputs run below the CLI (`inputs.rs`):
-//! the snapshot comes from the host's inputs, the files from `mara::rules`, and the wrapper and
-//! the `souffle` invocation are this test's, as DES-RULE-EXECUTION describes them; their CLI,
-//! gate and MCP cases are in the `programs` and `mcp` tests.
+//! Read the generated facts through `query execute`. The supplied-input tests invoke Soufflé
+//! directly with the host's snapshot and inputs.
 
 mod inputs;
 mod rows;
@@ -186,7 +182,7 @@ impl Project {
     }
 }
 
-/// The pinned Soufflé that `scripts/build-souffle.sh` builds (DES-SOUFFLE-BUILD).
+/// The pinned Soufflé that `scripts/build-souffle.sh` builds.
 fn souffle() -> PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/souffle-2.5/souffle");
     assert!(

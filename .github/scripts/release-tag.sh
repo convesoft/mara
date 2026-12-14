@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The tag and GitHub release of release.yml's Tag job (DES-RELEASE-WORKFLOW in
-# docs/distribution.mara.md), run at the root of a checkout of the recorded commit with every tag:
+# The tag and GitHub release of release.yml's Tag job, run at the root of a checkout of the
+# recorded commit with every tag:
 #
 #   release-tag.sh
 #

@@ -1,8 +1,8 @@
-//! VER-ADMITTED-LANGUAGE's standing compile check, and the rows the review probes recorded
-//! natively (VER-PROGRAM-REACH-CASES), through the product's evaluation (`mara::rules`): every
-//! probe fixture of `crates/mara-engine/tests/programs/` that the parser admits, and every
-//! rewritten trial program, run with a wrapper that reads and writes its boundary relations as
-//! JSON. A relation the probe supplied rows for reads them; every other relation reads none.
+//! Standing compile check, and the rows the review probes recorded natively, through the product's
+//! evaluation (`mara::rules`): every probe fixture of `crates/mara-engine/tests/programs/` that
+//! the parser admits, and every rewritten trial program, run with a wrapper that reads and writes
+//! its boundary relations as JSON. A relation the probe supplied rows for reads them; every other
+//! relation reads none.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -16,7 +16,7 @@ use mara_engine::program::{self, Files};
 use mara_engine::work::WorkCounts;
 use serde_json::Value as Json;
 
-/// The pinned Soufflé that `scripts/build-souffle.sh` builds (DES-SOUFFLE-BUILD).
+/// The pinned Soufflé that `scripts/build-souffle.sh` builds.
 pub fn souffle() -> PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/souffle-2.5/souffle");
     assert!(

@@ -1,5 +1,5 @@
 //! Each request through the CLI with `--format json` and through `mara mcp`, from the same files
-//! at the same path: the same JSON and the same files (VER-CLI-MCP-PARITY).
+//! at the same path: the same JSON and the same files.
 
 use std::fs;
 
@@ -70,9 +70,9 @@ impl Parity {
         assert_eq!(json["error"]["code"], code, "{args:?}: {json}");
     }
 
-    /// A required option left out (DES-MCP-SERVER): the CLI's operation rejects it with exit
-    /// status 2, and `mara mcp` before the operation runs, in a message that names the tool's
-    /// parameter, `missing`. Neither changes a file.
+    /// A required option left out: the CLI's operation rejects it with exit status 2, and `mara
+    /// mcp` before the operation runs, in a message that names the tool's parameter, `missing`.
+    /// Neither changes a file.
     fn missing(&mut self, args: &[&str], missing: &str) {
         let before = self.dir.files();
         let run = cli(&self.dir.root(), args);
@@ -109,12 +109,43 @@ impl Parity {
     }
 }
 
+// @mara verifies REQ-PROJECT-INIT
+#[test]
+fn init_defaults_to_lean_and_refuses_existing_projects() {
+    for args in [
+        &["project", "init"][..],
+        &["project", "init", "--template", "lean"],
+        &["project", "init", "--template", "empty"],
+    ] {
+        let mut p = Parity::new(Dir::new());
+        let created = p.expect(args, 0);
+        if !args.contains(&"empty") {
+            assert_eq!(
+                created["created"],
+                json!([
+                    ".mara/schema.toml",
+                    ".mara/rules/invariants.dl",
+                    ".mara/rules/grounding.dl",
+                    ".mara/config.toml"
+                ])
+            );
+        }
+        p.expect(&["schema", "validate"], 0);
+        p.expect(&["project", "validate"], 0);
+        let before = p.dir.files();
+        p.refused(args, "existing-file");
+        assert_eq!(p.dir.files(), before);
+        p.finish();
+    }
+}
+
 /// The real workflow: an agent initializes a project, creates, relates, updates, reads, moves
 /// and renames items, repairs hand edits with fix and validates clean, and meets failures.
+// @mara verifies REQ-CLI-MCP-PARITY
 #[test]
 fn an_agent_works_through_mcp_as_through_the_cli() {
     let mut p = Parity::new(Dir::new());
-    p.expect(&["project", "init"], 0);
+    p.expect(&["project", "init", "--template", "engineering"], 0);
     p.expect(&["schema", "list"], 0);
     p.expect(&["schema", "get", "requirement"], 0);
     p.expect(&["schema", "validate"], 0);
@@ -486,6 +517,7 @@ fn undeclared_or_malformed_arguments_are_rejected_before_anything_runs() {
     let before = dir.files();
     for args in [
         &["item", "list", "--no-such-option", "x"][..],
+        &["project", "init", "--template", "other"],
         &[
             "item",
             "create",
@@ -515,6 +547,7 @@ fn undeclared_or_malformed_arguments_are_rejected_before_anything_runs() {
     };
     for (tool, arguments) in [
         ("item_list", json!({"no-such-option": "x"})),
+        ("project_init", json!({"template": "other"})),
         ("item_create", create(json!({"colour": "red"}))),
         ("item_create", create(json!({"line": "1"}))),
         ("item_create", create(json!({"line": 1.5}))),
@@ -622,8 +655,8 @@ subjects = ["bad"]
 conditions = ["bad"]
 "#;
 
-/// The `query` operations, failing requests included, with the inputs a file holds on the CLI
-/// and passed as rows through MCP (VER-CLI-MCP-PARITY, VER-REQUEST-INPUTS).
+/// The `query` operations, failing requests included, with the inputs a file holds on the CLI and
+/// passed as rows through MCP.
 #[test]
 fn the_query_operations_through_mcp_as_through_the_cli() {
     let dir = engineering_project();

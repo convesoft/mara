@@ -1,5 +1,5 @@
 // The pathname that the install verification's Node-library case reads from each line of
-// `/proc/self/maps` (VER-INSTALL-WITHOUT-TOOLCHAIN), and the module that it runs with it.
+// `/proc/self/maps`, and the module that it runs with it.
 
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync } from "node:fs";

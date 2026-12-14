@@ -1,6 +1,6 @@
-//! The results of the `query` operations, in pages (DES-QUERY-RESULTS in `docs/rules/index.mara.md`):
-//! the entries `query list` shows, the rows of `query execute` and `query view`, the items a
-//! gate judges, and the rows `query report` explains.
+//! The results of the `query` operations, in pages: the entries `query list` shows, the rows of
+//! `query execute` and `query view`, the items a gate judges, and the rows `query report`
+//! explains.
 
 use crate::config::{CONFIG_PATH, Consumer, Entry, Rules};
 use crate::diagnostic::Diagnostic;

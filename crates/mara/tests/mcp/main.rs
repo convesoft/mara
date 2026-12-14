@@ -1,7 +1,5 @@
-//! The real stdio MCP server, `mara mcp`, spoken to over its stdin and stdout on disposable
-//! projects: VER-CLI-MCP-PARITY in `docs/hosts/verification.mara.md`, the MCP side of
-//! VER-AGENT-GUIDE in `docs/verification.mara.md`, and the MCP case of
-//! VER-CONCURRENT-WRITERS in `docs/authoring/verification.mara.md`.
+//! Drive the stdio MCP server in disposable projects. Compare results with CLI direct mode and
+//! exercise concurrent writes.
 
 #![cfg(unix)]
 
@@ -262,8 +260,8 @@ impl Server {
 /// A project of the engineering template with one need and one requirement that satisfies it.
 pub fn engineering_project() -> Dir {
     let dir = Dir::new();
-    assert_eq!(cli(&dir.root(), &["project", "init"]).status, 0);
     for args in [
+        &["project", "init", "--template", "engineering"][..],
         &[
             "item",
             "create",
@@ -275,7 +273,7 @@ pub fn engineering_project() -> Dir {
             "status=draft",
             "--body",
             "Agents get answers quickly.",
-        ][..],
+        ],
         &[
             "item",
             "create",

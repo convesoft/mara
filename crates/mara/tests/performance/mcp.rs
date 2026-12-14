@@ -1,6 +1,6 @@
-//! The cases of `mara mcp`: a session of the real server, the handshake, `tools/list` and one
-//! tool call, so that the session's stats line is that call's (DES-PERFORMANCE-HARNESS). The
-//! server keeps nothing between calls, so a call's counts are those of a cold request.
+//! The cases of `mara mcp`: a session of the real server, the handshake, `tools/list` and one tool
+//! call, so that the session's stats line is that call's. The server keeps nothing between calls,
+//! so a call's counts are those of a cold request.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;

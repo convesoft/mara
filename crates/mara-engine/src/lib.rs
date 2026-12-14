@@ -1,5 +1,4 @@
-//! Mara's engine: a library over supplied file contents that does no I/O (DES-ENGINE-BOUNDARY in
-//! `docs/engine.mara.md`).
+//! Mara's engine: a library over supplied file contents that does no I/O.
 
 pub mod authoring;
 pub mod code;

@@ -1,9 +1,8 @@
-// A browser's client of the daemon's listener (DES-NODE-LIBRARY, DES-BROWSER-PROTOCOL): the
-// document operations of one project of the daemon, sent as MCP tool calls are written and
-// answered as `--format json` prints them. Like every client it checks the arguments before it
-// sends them (DES-OPERATIONS): their names, presence and types as `mara mcp` checks a tool call,
-// the required ones included; the daemon checks their values, and its refusal of a value is the
-// call's `invalid-argument`.
+// A browser's client of the daemon's listener: the document operations of one project of the
+// daemon, sent as MCP tool calls are written and answered as `--format json` prints them. Like
+// every client it checks the arguments before it sends them: their names, presence and types as
+// `mara mcp` checks a tool call, the required ones included; the daemon checks their values, and
+// its refusal of a value is the call's `invalid-argument`.
 
 import { MaraError } from "./errors.js";
 
@@ -60,7 +59,7 @@ const TOOLS = {
 /** The operations that a browser cannot run, which the listener answers before their arguments. */
 const UNAVAILABLE = ["project_init", "project_convert"];
 
-/** The work of a call that ran nothing, as its stats line would hold it (DES-PERFORMANCE-HARNESS). */
+/** The work of a call that ran nothing, as its stats line would hold it. */
 const NO_WORK = {
   format_version: 1,
   file_reads: 0,
@@ -105,15 +104,15 @@ function scalar(name, kind, value) {
 }
 
 /**
- * The listener's request for the tool call `name` with `args` in `project`: the operation's
- * words, positional arguments, options and inputs (DES-BROWSER-PROTOCOL). Throws the refusal of
- * arguments that `mara mcp` would reject before the operation runs.
+ * The listener's request for the tool call `name` with `args` in `project`: the operation's words,
+ * positional arguments, options and inputs. Throws the refusal of arguments that `mara mcp` would
+ * reject before the operation runs.
  */
 export function request(name, args, project) {
   const words = name === "search" || name === "get" ? [name] : String(name).split("_");
   const base = { version: PROTOCOL_VERSION, request: "operation", project, words, json: true };
   // The listener answers these as unavailable before it reads their arguments, as a workspace
-  // does (DES-BROWSER-WORKSPACE).
+  // does.
   if (UNAVAILABLE.includes(name)) {
     return { ...base, arguments: [], options: [], supplied: [] };
   }

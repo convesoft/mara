@@ -1,18 +1,10 @@
-// The first three rows of the Node and browser table of VER-HOST-COMPARISON
-// (docs/verification.mara.md): the daemon case's requests on the 1× corpus through the Node client
-// embedded and through the daemon, then from Chromium through the daemon's listener and in a
-// browser workspace, each against CLI direct mode, in lockstep. With them, the parity cases of
-// VER-NODE-LIBRARY (docs/hosts/verification.mara.md): the embedded client with the package's
-// `mara` removed and none on PATH, the client through the daemon with that `mara` made
-// non-executable, every call a promise, an undeclared option rejected, and a read after an edit;
-// the Chromium case of VER-BROWSER-ACCESS (docs/daemon/verification.mara.md); and the part of the
-// first row of VER-UNAVAILABLE-NOT-PARTIAL through the daemon from Chromium.
+// Compare embedded and daemon clients with direct CLI calls on independent project copies. Drive
+// the HTTP listener from Chromium.
 //
-// A case needs only what its host uses (VER-HOST-COMPARISON): the Node cases the addon, which
-// `node()` installs; the browser cases Chromium and the browser package, which `page()` opens,
-// those through the daemon also the listening daemon, which `listening()` starts, and the
-// workspace's case Soufflé's module. Each is made on the first case that needs it, so a missing
-// one fails only those cases.
+// A case needs only what its host uses: the Node cases the addon, which `node()` installs; the
+// browser cases Chromium and the browser package, which `page()` opens, those through the daemon
+// also the listening daemon, which `listening()` starts, and the workspace's case Soufflé's
+// module. Each is made on the first case that needs it, so a missing one fails only those cases.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -61,7 +53,7 @@ const maraBin = process.env.MARA_BIN;
 /** The document operations that run in the client's process, never in the daemon. */
 const IN_PROCESS = ["project_init", "project_convert"];
 
-/** The work of a call that ran nothing (DES-PERFORMANCE-HARNESS). */
+/** The work of a call that ran nothing. */
 const NO_WORK = {
   format_version: 1,
   file_reads: 0,
@@ -97,8 +89,8 @@ function unchanged(root, before) {
 }
 
 /**
- * The daemon's `served` rose by `count` across each call, under the same process
- * (VER-DAEMON-START). With `nonExecutable`, `mara` cannot be executed while the call runs.
+ * The daemon's `served` rose by `count` across each call, under the same process. With
+ * `nonExecutable`, `mara` cannot be executed while the call runs.
  */
 function servedBy(mara, pid, { nonExecutable = false } = {}) {
   return {
@@ -200,7 +192,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
 
   test("a page of another origin is refused, and one of the allowed origin is served", async () => {
     await listening();
-    // VER-BROWSER-ACCESS's Chromium case: the second page first, then the first.
+    // Chromium case: the second page first, then the first.
     const second = await open(other);
     assert.deepEqual(await second.harness("connect", url(), listener.token, roots.http), {});
     const refused = await second.harness("daemonRun", "item_list", { limit: 3 });
@@ -385,6 +377,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     const httpBefore = filesOf(roots.http);
     for (const [root, name, args] of [
       [roots.http, "project_init", {}],
+      [roots.http, "project_init", { template: "lean" }],
       [roots.http, "project_init", { template: "engineering" }],
       [roots.http, "project_init", { template: "empty" }],
       // Arguments of no shape: the operation is unavailable before they are read.

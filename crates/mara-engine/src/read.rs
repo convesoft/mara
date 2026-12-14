@@ -1,10 +1,9 @@
 //! Read operations, each answered in bounded pages: search, `get`, `relation list` and
-//! `item list` over a snapshot (`docs/retrieval/index.mara.md`), `schema list` and `schema get` over
+//! `item list` over a snapshot (`docs/retrieval.mara.md`), `schema list` and `schema get` over
 //! a schema (REQ-SCHEMA-INSPECTION in `docs/project.mara.md`).
 //!
-//! An operation computes its whole result, then writes the page that its cursor names
-//! (DES-PAGING). The page's JSON form, which bounds its bytes, is written here, so that every
-//! host returns the same pages.
+//! An operation computes its whole result, then writes the page that its cursor names. The page's
+//! JSON form, which bounds its bytes, is written here, so that every host returns the same pages.
 
 mod distance;
 mod node;
@@ -97,7 +96,7 @@ pub enum ReadError {
 }
 
 impl ReadError {
-    /// The stable code of the failure (DES-OPERATIONS).
+    /// The stable code of the failure.
     pub fn code(&self) -> &'static str {
         match self {
             ReadError::UnknownItem(_) => "unknown-item",
@@ -135,7 +134,7 @@ const TOO_LARGE: &str = "record-too-large";
 /// [`schema_layer`]), the operation, every input but the page size and the cursor, and the
 /// diagnostics it carries that no layer key covers, the inventory's: their code, path, line and
 /// message. Each part is distinct from any other split of the same bytes. A cursor carries the
-/// key (DES-PAGING).
+/// key.
 pub(crate) fn result_key<'p>(
     layer: Hash,
     operation: &str,

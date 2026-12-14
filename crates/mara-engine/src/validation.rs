@@ -1,5 +1,5 @@
-//! Validation: the built-in checks (DES-SCHEMA-CHECKS) and the result of a validation
-//! operation (DES-DIAGNOSTICS), in `docs/validation.mara.md`.
+//! Validation: the built-in checks and the result of a validation operation, in
+//! `docs/validation.mara.md`.
 
 mod checks;
 #[cfg(test)]
@@ -37,7 +37,7 @@ pub fn check(snapshot: &Snapshot, work: &mut WorkCounts) -> Vec<Finding> {
     checks::run(snapshot, work)
 }
 
-/// The most names that a message lists (DES-SCHEMA-CHECKS).
+/// The most names that a message lists.
 pub const NAMED: usize = 10;
 
 /// The first [`NAMED`] of `count` names, each already as the message shows it, joined by

@@ -1,7 +1,5 @@
-//! The daemons of a test, as VER-DAEMON-START (`docs/daemon/verification.mara.md`) identifies
-//! them: processes of a binary under test whose environment holds the test's runtime directory
-//! as `XDG_RUNTIME_DIR`. Dropping [`Daemons`] kills those that still run, and only those, also
-//! when the test panics. Linux only: it reads `/proc`.
+//! On Linux, identify a test's daemons by their executable and private `XDG_RUNTIME_DIR` in
+//! `/proc`. Dropping [`Daemons`] kills only those processes, even on panic.
 
 use std::cell::Cell;
 use std::fs;

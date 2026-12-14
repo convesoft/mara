@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
-//! `mara --version` through the real binary (DES-OPERATIONS in `docs/hosts/index.mara.md`):
-//! alone it prints the version that `mara mcp` reports, beside another argument it is rejected,
-//! and the `--version` option of `code add` (DES-GRAMMAR-ASSETS) keeps its meaning.
+//! `mara --version` through the real binary: alone it prints the version that `mara mcp` reports,
+//! beside another argument it is rejected, and the `--version` option of `code add` keeps its
+//! meaning.
 
 #[allow(dead_code, reason = "the tests here use part of the shared server")]
 #[path = "support/grammar_server.rs"]

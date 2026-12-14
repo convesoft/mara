@@ -1,6 +1,6 @@
-//! Markers at the grammar level (DES-CODE-MARKERS in `docs/code/index.mara.md`): from the
-//! comments, attributes and declarations that a grammar found in a file, the markers of its
-//! comments and the declaration that owns each marker and each line.
+//! Markers at the grammar level: from the comments, attributes and declarations that a grammar
+//! found in a file, the markers of its comments and the declaration that owns each marker and each
+//! line.
 
 use std::ops::Range;
 
@@ -26,7 +26,7 @@ pub struct SyntaxDeclaration {
     pub parent_start: Option<usize>,
 }
 
-/// What owns a marker or a line (DES-CODE-MARKERS).
+/// What owns a marker or a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Owner {
     /// At the basic level: the marker's line, or the line named.

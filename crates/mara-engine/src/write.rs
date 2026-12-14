@@ -1,8 +1,8 @@
 //! The item writer: every MID anchor, heading, metadata table, relation link and item separator
-//! that Mara writes (DES-ITEM-WRITER in `docs/authoring/index.mara.md`). It returns text, or splices at
-//! the parser's offsets, so that a write changes only the bytes it must (REQ-MINIMAL-REWRITE in
-//! `docs/authoring/writes.mara.md`). [`ReadBack::edit`] applies the splices of one document and reads the
-//! result back before the host puts it on disk.
+//! that Mara writes. It returns text, or splices at the parser's offsets, so that a write changes
+//! only the bytes it must (REQ-MINIMAL-REWRITE in `docs/authoring/writes.mara.md`).
+//! [`ReadBack::edit`] applies the splices of one document and reads the result back before the
+//! host puts it on disk.
 
 mod read_back;
 #[cfg(test)]
@@ -65,9 +65,8 @@ impl Misread {
 }
 
 /// The read-back of the documents of one edit, before anything is written
-/// (ADR-READ-BACK-EVERY-EDIT): each distinct new content is parsed once, as VER-WORK-COUNTERS
-/// counts it, and not at all when a document of the snapshot the edit was computed against
-/// ([`ReadBack::knowing`]) has those contents (DES-INPUTS-AND-KEYS).
+/// (ADR-READ-BACK-EVERY-EDIT): parse each new content once. Reuse an existing parse if the
+/// original snapshot already has those contents ([`ReadBack::knowing`]).
 #[derive(Debug, Default)]
 pub struct ReadBack<'s> {
     parsed: HashMap<Box<[u8]>, Document>,
@@ -87,11 +86,11 @@ impl<'s> ReadBack<'s> {
     // @mara implements REQ-MINIMAL-REWRITE
     /// Applies `splices`, in byte order and not overlapping, to the document `old` and reads the
     /// result back, parsing contents that no document of this edit had before and counting the
-    /// parse in `work` (DES-ITEM-WRITER). Refuses it unless the front matter is the same, every
-    /// item reads as before or as its splices write it, each inserted item reads back with
-    /// exactly its bytes, no other item appears, no removal takes more than its item, every
-    /// narrative unit no splice touches reads as before, and no parse problem appears outside an
-    /// inserted item. A new document's `old` is [`ParsedFile::default`].
+    /// parse in `work`. Refuses it unless the front matter is the same, every item reads as before
+    /// or as its splices write it, each inserted item reads back with exactly its bytes, no other
+    /// item appears, no removal takes more than its item, every narrative unit no splice touches
+    /// reads as before, and no parse problem appears outside an inserted item. A new document's
+    /// `old` is [`ParsedFile::default`].
     pub fn edit(
         &mut self,
         old: &ParsedFile,
@@ -168,8 +167,8 @@ pub fn line_ending(contents: &str) -> &'static str {
     }
 }
 
-/// A new MID: the ULID of `millis` since the Unix epoch, of which it keeps the low 48 bits, and
-/// 80 random bits. The host supplies both (DES-ENGINE-BOUNDARY).
+/// A new MID: the ULID of `millis` since the Unix epoch, of which it keeps the low 48 bits, and 80
+/// random bits. The host supplies both.
 pub fn mid(millis: u64, random: [u8; 10]) -> String {
     const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let mut value = u128::from(millis & ((1 << 48) - 1)) << 80;
@@ -182,13 +181,13 @@ pub fn mid(millis: u64, random: [u8; 10]) -> String {
         .collect()
 }
 
-/// The anchor of the item with MID `mid` (DES-MID-ANCHOR).
+/// The anchor of the item with MID `mid`.
 pub fn anchor(mid: &str) -> String {
     format!("<a id=\"{mid}\"></a>")
 }
 
-/// The label of a schema name: `_` as a space, the first letter capitalized
-/// (DES-METADATA-TABLE). Keys, types and enum values are written as labels.
+/// The label of a schema name: `_` as a space, the first letter capitalized. Keys, types and enum
+/// values are written as labels.
 pub fn label(name: &str) -> String {
     let mut label = name.replace('_', " ");
     if let Some(first) = label.get_mut(..1) {
@@ -197,7 +196,7 @@ pub fn label(name: &str) -> String {
     label
 }
 
-/// `value` as a table cell that reads back as `value`: `|` written `\|` (DES-METADATA-TABLE).
+/// `value` as a table cell that reads back as `value`: `|` written `\|`.
 pub fn cell(value: &str) -> Result<String, Unwritable> {
     check_line(value)?;
     Ok(value.replace('|', "\\|"))
@@ -241,13 +240,13 @@ fn key(name: &str) -> String {
     }
 }
 
-/// A cell's value as the parser reads it: `\|` as `|` (DES-METADATA-TABLE).
+/// A cell's value as the parser reads it: `\|` as `|`.
 fn read_value(cell: &str) -> String {
     cell.replace("\\|", "|")
 }
 
 /// The metadata table of `rows`, each from [`row`], joined by `eol`. The `Type` row, if any, is
-/// the header row (DES-METADATA-TABLE).
+/// the header row.
 pub fn table(rows: &[String], eol: &str) -> String {
     assert!(!rows.is_empty(), "a metadata table has a row");
     let is_type = |row: &&String| row.starts_with("| Type |");
@@ -267,7 +266,7 @@ pub fn table(rows: &[String], eol: &str) -> String {
 
 // @mara implements REQ-SOURCE-IS-PUBLISHED-FORM
 /// The relation link from the document at `from` to the item with ID `id` and MID `mid` in the
-/// document at `to`, both relative to the project root (DES-RELATION-LINKS).
+/// document at `to`, both relative to the project root.
 pub fn link(id: &str, mid: &str, from: &str, to: &str) -> String {
     let mut text = String::with_capacity(id.len());
     for c in id.chars() {
@@ -340,10 +339,9 @@ pub fn item(
 
 /// Puts the item text `item` at byte `at` of `contents`, a line start outside every item or the
 /// end of the file, as a region of its own, with `contents`' line ending ([`line_ending`]). A
-/// `---` line with a blank line on each side separates it from what comes before and after,
-/// unless an existing one does. It never starts a file with `---`: before the first Markdown
-/// line, after any byte order mark and front matter, nothing goes before the item
-/// (DES-REGIONS).
+/// `---` line with a blank line on each side separates it from what comes before and after, unless
+/// an existing one does. It never starts a file with `---`: before the first Markdown line, after
+/// any byte order mark and front matter, nothing goes before the item.
 pub fn insert(contents: &str, at: usize, item: &str) -> Splice {
     let eol = line_ending(contents);
     let floor = front_matter(contents).0;
@@ -392,11 +390,11 @@ pub fn insert(contents: &str, at: usize, item: &str) -> Splice {
     }
 }
 
-/// Removes the item of `contents` whose bytes are `span` ([`Item::span`]) with one separator
-/// next to it, so that the regions around it stay apart. When nothing but blank lines comes
-/// before it, the separator after it goes, so the file never starts with `---` (DES-REGIONS).
-/// Text before a merged anchor on its line stays, as narrative, and so does a blank line before
-/// a line that follows the item directly.
+/// Removes the item of `contents` whose bytes are `span` ([`Item::span`]) with one separator next
+/// to it, so that the regions around it stay apart. When nothing but blank lines comes before it,
+/// the separator after it goes, so the file never starts with `---`. Text before a merged anchor
+/// on its line stays, as narrative, and so does a blank line before a line that follows the item
+/// directly.
 pub fn remove(contents: &str, span: Range<usize>) -> Splice {
     let removal = |range: Range<usize>, text: &str| Splice {
         range,
@@ -550,7 +548,7 @@ fn is_blank(line: &str) -> bool {
 }
 
 /// Whether `line` is a thematic break: three or more `-`, `*` or `_` of one kind, with spaces or
-/// tabs between, indented by at most three spaces (DES-REGIONS).
+/// tabs between, indented by at most three spaces.
 fn is_break(line: &str) -> bool {
     let line = line.trim_end_matches(['\n', '\r', ' ', '\t']);
     let unindented = line.trim_start_matches(' ');
@@ -631,7 +629,7 @@ impl Around<'_> {
     }
 
     /// Whether `line` is a thematic break that separates regions: after a blank line or none.
-    /// After text, `---` is a setext underline instead (DES-REGIONS).
+    /// After text, `---` is a setext underline instead.
     fn separates(&self, line: &Range<usize>) -> bool {
         is_break(&self.contents[line.clone()])
             && self

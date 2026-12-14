@@ -1,7 +1,7 @@
-//! Explanations from Soufflé's provenance mode (REQ-EXPLAIN-OUTCOMES and DES-RULE-EXECUTION in
-//! `docs/rules/evaluation.mara.md`), without running it: the commands the host sends on
-//! Soufflé's standard input, and the reading of its JSON replies into proofs whose leaves are
-//! the facts and supplied inputs of the run, at their document locations.
+//! Explanations from Soufflé's provenance mode (REQ-EXPLAIN-OUTCOMES in
+//! `docs/rules/evaluation.mara.md`), without running it: the commands the host sends on Soufflé's
+//! standard input, and the reading of its JSON replies into proofs whose leaves are the facts and
+//! supplied inputs of the run, at their document locations.
 //!
 //! A proof is checked against the row it was asked for; its `subproof` references are expanded
 //! with further commands; constraint leaves are left out. A row whose values the `explain`

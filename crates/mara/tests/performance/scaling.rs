@@ -1,4 +1,4 @@
-//! VER-SCALING: growth per doubling of each operation's CPU time on a release build.
+//! Growth per doubling of each operation's CPU time on a release build.
 //!
 //! Each operation adds its case to `cli::cases`, which `growth_per_doubling` times, as it times
 //! the calls of `mcp::cases` through `mara mcp`.
@@ -24,6 +24,7 @@ const MARGIN: f64 = 4.0;
 /// Timed runs of each size of a pair that does not pass after the rounds.
 const RUNS: usize = 60;
 
+// @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -31,7 +32,7 @@ const RUNS: usize = 60;
 )]
 fn growth_per_doubling() {
     if cfg!(debug_assertions) {
-        panic!("VER-SCALING times a release build");
+        panic!("scaling tests require a release build");
     }
     let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
         .iter()
@@ -155,7 +156,8 @@ fn growth_per_doubling() {
 }
 
 /// At the grammar level: a marker before a long run of comments, whose owner, the declaration
-/// after the run, is found with work linear in the run (VER-CODE-WORK-COUNTERS).
+/// after the run, is found with work linear in the run.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -163,7 +165,7 @@ fn growth_per_doubling() {
 )]
 fn grammar_growth_per_doubling() {
     if cfg!(debug_assertions) {
-        panic!("VER-SCALING times a release build");
+        panic!("scaling tests require a release build");
     }
     let documented: Vec<(usize, Documented)> = PULL_REQUEST_SIZES
         .iter()
@@ -214,8 +216,9 @@ impl Documented {
     }
 }
 
-/// Work per row, holder or finding, which the item-and-edge check steps do not measure, so
-/// that no change makes it grow faster than the project (DES-PERFORMANCE-HARNESS).
+/// Work per row, holder or finding, which the item-and-edge check steps do not measure, so that no
+/// change makes it grow faster than the project.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -223,7 +226,7 @@ impl Documented {
 )]
 fn per_row_growth_per_doubling() {
     if cfg!(debug_assertions) {
-        panic!("VER-SCALING times a release build");
+        panic!("scaling tests require a release build");
     }
     for shape in Shape::ALL {
         let projects: Vec<(usize, Stress)> = PULL_REQUEST_SIZES

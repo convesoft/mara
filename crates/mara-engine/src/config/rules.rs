@@ -1,6 +1,5 @@
 //! The programs a configuration declares and their consumers: `[rules]`, `[queries.<name>]`,
-//! `[views.<name>]`, `[invariants.<name>]` and `[gates.<name>]` (DES-RULE-CONSUMERS in
-//! `docs/rules/index.mara.md`).
+//! `[views.<name>]`, `[invariants.<name>]` and `[gates.<name>]`.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -110,8 +109,7 @@ pub struct Entry {
     pub program: PathSetting,
     /// Required for queries, views and gates; an invariant's defaults to its message.
     pub description: String,
-    /// The inputs a request supplies (DES-REQUEST-INPUTS). An invariant has none: validation
-    /// supplies no input.
+    /// The inputs a request supplies. An invariant has none: validation supplies no input.
     pub inputs: Vec<Named>,
     pub consumer: Consumer,
 }
@@ -127,7 +125,7 @@ pub enum Consumer {
         severity: Severity,
         message: String,
     },
-    /// DES-GATE-OUTCOME.
+    /// "Gate scope and outcome".
     Gate {
         subjects: Vec<Named>,
         conditions: Vec<Named>,

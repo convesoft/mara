@@ -1,7 +1,7 @@
-//! Moving an item and renaming its ID, with the links that follow (REQ-MOVE-ITEM, REQ-RENAME-ID
-//! and DES-MOVE-AND-RENAME in `docs/authoring/index.mara.md`). Each computes the splices of every
-//! document it writes, in the order of DES-WRITE-PROCEDURE in `docs/authoring/writes.mara.md`. The host
-//! reads them back ([`crate::write::ReadBack`]) and writes them.
+//! Moving an item and renaming its ID, with the links that follow (REQ-MOVE-ITEM, REQ-RENAME-ID in
+//! `docs/authoring/index.mara.md`). Each computes the splices of every document it writes, in the
+//! order of `docs/authoring/writes.mara.md` (Write procedure). The host reads them back
+//! ([`crate::write::ReadBack`]) and writes them.
 
 mod links;
 #[cfg(test)]
@@ -16,8 +16,8 @@ use crate::snapshot::{Edge, EdgeSource, Snapshot};
 use crate::validation::{is_id, list, resolve};
 use crate::write::{self, Expect, Splice, UNREADABLE_EDIT, cell, relative, set_value};
 
-/// The failure code of a line, given for an item, that lies inside an item or past the end of
-/// the document (DES-OPERATIONS).
+/// The failure code of a line, given for an item, that lies inside an item or past the end of the
+/// document.
 pub const INVALID_POSITION: &str = "invalid-position";
 
 /// The splices of one document of an edit, in byte order and apart.
@@ -31,7 +31,7 @@ pub struct DocumentEdit {
 /// Why a move or rename is refused before anything is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelinkError {
-    /// A failure code of DES-OPERATIONS.
+    /// The failure code returned to the caller.
     pub code: &'static str,
     pub message: String,
     /// The problems in project files that caused it.
@@ -49,7 +49,7 @@ impl RelinkError {
 }
 
 /// A move of an item: the edits in write order, destination first, then the source, then the
-/// documents whose links to the item change (DES-WRITE-PROCEDURE).
+/// documents whose links to the item change.
 #[derive(Debug)]
 pub struct Move {
     pub edits: Vec<DocumentEdit>,
@@ -166,8 +166,8 @@ pub fn move_item(
 }
 
 /// A rename of an item's ID: the edits in write order, first the documents with mention text to
-/// rewrite, then the item's document with its `ID` row, then the documents with only relation
-/// link text to rewrite (DES-WRITE-PROCEDURE, ADR-MENTIONS-BEFORE-ID-ROW).
+/// rewrite, then the item's document with its `ID` row, then the documents with only relation link
+/// text to rewrite (ADR-MENTIONS-BEFORE-ID-ROW).
 #[derive(Debug)]
 pub struct Rename {
     pub edits: Vec<DocumentEdit>,
@@ -470,10 +470,9 @@ fn definition(reference: &Reference) -> Option<Range<usize>> {
     reference.definition.clone()
 }
 
-/// The splices that give each link of `links`, all in the document at `document`, its new path.
-/// A link that a definition decides gets it through the definition, which the edit writes
-/// together with every link and image that uses it (DES-ITEM-WRITER). Nothing is written inside
-/// `removal`.
+/// The splices that give each link of `links`, all in the document at `document`, its new path. A
+/// link that a definition decides gets it through the definition, which the edit writes together
+/// with every link and image that uses it. Nothing is written inside `removal`.
 fn retarget(
     snapshot: &Snapshot,
     document: usize,

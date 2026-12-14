@@ -1,7 +1,6 @@
 //! The cases of ADR-DEBUG-PAUSE-POINT (`docs/authoring/writes.mara.md`) that find no trace of the
 //! test hooks in a release build: the binary holds no `MARA_TEST_`, the prefix of every hook's
-//! variable, and a write of DES-WRITE-PROCEDURE with `MARA_TEST_PAUSE` set completes without
-//! pausing.
+//! variable. A write with `MARA_TEST_PAUSE` set must also complete without pausing.
 
 use std::process::{Command, Stdio};
 
@@ -49,6 +48,8 @@ fn a_release_build_has_no_pause_points() {
 
 /// The one check of the hooks' absence: a release binary that held the prefix could read a
 /// hook's variable, present or future.
+// @mara enforces ADR-DEBUG-PAUSE-POINT
+// @mara enforces ADR-TEST-IDLE-PERIOD
 #[test]
 #[cfg_attr(
     debug_assertions,

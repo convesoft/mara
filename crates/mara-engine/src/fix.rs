@@ -1,7 +1,6 @@
-//! The repairs of `project fix` (REQ-ONE-FIX-OPERATION in `docs/authoring/index.mara.md`,
-//! DES-FIX-REPAIRS in `docs/authoring/index.mara.md`): from a snapshot, the splices that repair each document and the
-//! problems they repair. The host supplies new MIDs, reads the splices back and writes them, so
-//! this module does no I/O (DES-ENGINE-BOUNDARY).
+//! The repairs of `project fix` (REQ-ONE-FIX-OPERATION in `docs/authoring/index.mara.md`): from a
+//! snapshot, the splices that repair each document and the problems they repair. The host supplies
+//! new MIDs, reads the splices back and writes them, so this module does no I/O.
 
 #[cfg(test)]
 mod tests;
@@ -23,7 +22,7 @@ pub const FORMAT_VERSION: u64 = 1;
 /// One problem that a fix repairs, where it was before the fix.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repair {
-    /// The code of the problem (DES-SCHEMA-CHECKS, DES-REGIONS, DES-ITEM-STRUCTURE).
+    /// The code of the problem.
     pub code: &'static str,
     /// The document, relative to the project root.
     pub path: String,
@@ -280,10 +279,10 @@ impl<'s> Planner<'s> {
         })
     }
 
-    /// The anchor of `mid`, and a blank line, before the heading of `region`, which lacks only
-    /// its anchor, in a splice that holds the whole region, which becomes an item
-    /// (DES-ITEM-WRITER). Also the `---` line before them when the parser read the heading as
-    /// lacking it, and an ATX heading for a setext heading of one line.
+    /// The anchor of `mid`, and a blank line, before the heading of `region`, which lacks only its
+    /// anchor, in a splice that holds the whole region, which becomes an item. Also the `---` line
+    /// before them when the parser read the heading as lacking it, and an ATX heading for a setext
+    /// heading of one line.
     fn anchor(
         &self,
         page: &mut Page<'_>,
@@ -322,9 +321,8 @@ impl<'s> Planner<'s> {
     }
 
     /// The separator before an anchor that lacks it, the blank line after an anchor that lacks
-    /// only that, and an ATX heading for a setext heading of one line in the heading's place
-    /// (DES-REGIONS, DES-MID-ANCHOR). `flagged` tells whether the parser reported a code at a
-    /// line.
+    /// only that, and an ATX heading for a setext heading of one line in the heading's place.
+    /// `flagged` tells whether the parser reported a code at a line.
     fn formatting(&self, page: &mut Page<'_>, item: &Item, flagged: &dyn Fn(&str, usize) -> bool) {
         let (contents, eol) = (page.contents, page.eol);
         let start = item.span.start;
@@ -500,7 +498,7 @@ impl<'s> Planner<'s> {
             return;
         };
         // A reference link: the path in its definition, in one splice with every link and image
-        // that uses the definition, so that they read as the edit means (DES-ITEM-WRITER).
+        // that uses the definition, so that they read as the edit means.
         if let Some(&edit) = page.definitions.get(&definition.start) {
             page.edits[edit].repairs.push(repair);
             return;

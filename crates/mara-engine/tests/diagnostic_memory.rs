@@ -1,7 +1,6 @@
-//! Diagnostics keep no string alive once they are dropped (DES-DIAGNOSTICS in
-//! `docs/validation.mara.md`): the memory a process holds does not grow with the number of
-//! distinct invariant names it has reported. A binary of its own without the test harness, so
-//! that nothing else allocates while it counts.
+//! Diagnostics keep no string alive once they are dropped: the memory a process holds does not
+//! grow with the number of distinct invariant names it has reported. A binary of its own without
+//! the test harness, so that nothing else allocates while it counts.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};

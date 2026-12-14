@@ -1,6 +1,4 @@
-//! The cases of docs/authoring/verification.mara.md for the single-file operations:
-//! VER-PRESERVED-BYTES, the refusals of VER-REFUSED-EDITS that need no pause point, and the CLI
-//! cases of VER-CONCURRENT-WRITERS.
+//! Byte preservation, refused requests and concurrent CLI writes without pause points.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -75,9 +73,9 @@ fn document(eol: &str, crlf: bool) -> String {
     text
 }
 
-/// Problems that `project fix` repairs, and some it never repairs (VER-FIX-CASES): a missing
-/// anchor, a bare-ID value, a stale link path and stale link text, a missing separator, an
-/// anchor without its blank line, a setext heading, a broken link.
+/// Problems that `project fix` repairs, and some it never repairs: a missing anchor, a bare-ID
+/// value, a stale link path and stale link text, a missing separator, an anchor without its blank
+/// line, a setext heading, a broken link.
 fn broken() -> String {
     format!(
         "# Broken\n\n## No anchor\n\n| Type | Need |\n| --- | --- |\n| ID | NEED-NO-ANCHOR |\n\
@@ -93,8 +91,8 @@ fn broken() -> String {
     )
 }
 
-/// The project of VER-PRESERVED-BYTES: the CRLF document at mode 0600, the LF one at 0644, and
-/// a document with the problems of [`broken`].
+/// The project of byte preservation: the CRLF document at mode 0600, the LF one at 0644, and a
+/// document with the problems of [`broken`].
 fn preserved_project() -> Project {
     let project = Project::new();
     project.write("docs/crlf.mara.md", &document("\r\n", true));
@@ -106,6 +104,7 @@ fn preserved_project() -> Project {
     project
 }
 
+// @mara verifies REQ-MINIMAL-REWRITE
 #[test]
 fn each_operation_changes_only_the_spans_it_requires() {
     for (path, eol, crlf) in [
@@ -217,7 +216,7 @@ fn each_operation_changes_only_the_spans_it_requires() {
             );
             let after = project.tree();
             assert_eq!(after[path].mode, before[path].mode, "{args:?} on {path}");
-            // The problems of the broken document stay as they were (VER-FIX-CASES).
+            // The problems of the broken document stay as they were.
             assert_eq!(after["docs/broken.mara.md"].bytes, broken().into_bytes());
             for (other, file) in &before {
                 if other != path {
@@ -325,6 +324,7 @@ fn refuses_a_broken_project_an_unknown_or_ambiguous_item_and_an_undeclared_optio
     }
 }
 
+// @mara verifies REQ-WRITERS-SERIALIZED
 #[test]
 fn ten_creates_at_once_all_land_in_the_document() {
     let project = Project::new();

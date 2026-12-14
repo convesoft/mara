@@ -1,6 +1,5 @@
 //! `item create`, `item update`, `item delete`, `relation add` and `relation remove`
-//! (`docs/authoring/index.mara.md` and DES-AUTHORING-REQUESTS in `docs/authoring/index.mara.md`),
-//! each put on disk by the write procedure (DES-WRITE-PROCEDURE in `docs/authoring/writes.mara.md`).
+//! (`docs/authoring/index.mara.md`), each put on disk by the write procedure.
 
 use mara::inputs::{CodeReads, Inputs};
 use mara::write::{self, Basis, FileWrite, WriteLock};
@@ -334,11 +333,11 @@ fn relation_remove(context: &mut Context, args: &Args) -> Result<Response, Failu
     Ok(relation_response(&written, "removed", "from"))
 }
 
-/// Runs the write procedure (DES-WRITE-PROCEDURE) for the edit that `compute` makes: takes the
-/// write lock, loads the project, refusing one whose configuration or schema has an error, and
-/// builds the snapshot; then puts the files of the edit on disk. In direct mode nothing is read,
-/// hashed, parsed or built after that (ADR-NO-REDERIVATION-IN-CLI); a daemon's session keeps the
-/// read-back parses of the files written (DES-WRITE-PROCEDURE step 4).
+/// Runs the write procedure for the edit that `compute` makes: takes the write lock, loads the
+/// project, refusing one whose configuration or schema has an error, and builds the snapshot; then
+/// puts the files of the edit on disk. In direct mode nothing is read, hashed, parsed or built
+/// after that (ADR-NO-REDERIVATION-IN-CLI); a daemon's session keeps the read-back parses of the
+/// files it wrote.
 fn edit(
     context: &mut Context,
     code: CodeReads,
@@ -360,7 +359,7 @@ fn edit(
             diagnostics: error.diagnostics,
             ..Failure::new(error.code, error.message)
         })?;
-    // A marker in code that could not be read may name the item (DES-CODE-READERS).
+    // A marker in code that could not be read may name the item.
     if let Some(layer) = &generation.code {
         let name = written.item.id.as_deref().unwrap_or(&written.item.mid);
         incomplete_code(layer, name)?;
@@ -391,7 +390,7 @@ fn edit(
 }
 
 /// The `io-error` of an edit that depends on every code marker naming the item `name`, when
-/// `layer` read less than all the code: nothing is written (DES-CODE-READERS).
+/// `layer` read less than all the code: nothing is written.
 pub(super) fn incomplete_code(layer: &CodeLayer, name: &str) -> Result<(), Failure> {
     if layer.unread.is_empty() {
         return Ok(());

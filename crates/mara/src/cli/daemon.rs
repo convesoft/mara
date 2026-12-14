@@ -1,13 +1,12 @@
-//! `mara daemon status | start | stop` and the client's side of the daemon's requests
-//! (DES-DAEMON-LIFECYCLE in `docs/daemon/index.mara.md`).
+//! `mara daemon status | start | stop` and the client's side of the daemon's requests.
 //!
 //! A client finds the daemon of its own build ([`Runtime::find`]), connects to its socket and
 //! sends one request per frame: a JSON object with `version`, the client's `build` key and
 //! `request`, the request's name. The daemon answers each with one frame: a JSON object with
 //! its `pid`, and `error` with `message` when it refuses the request ([`server`]).
 //!
-//! `daemon start --http` also starts the daemon's listener for browsers (DES-BROWSER-LISTENER),
-//! whose port and token `start` and `status` print.
+//! `daemon start --http` also starts the daemon's listener for browsers, whose port and token
+//! `start` and `status` print.
 
 mod server;
 
@@ -43,7 +42,7 @@ pub const START: Operation = Operation {
     run: Run::Command(start),
 };
 
-/// `--http`: the daemon listens for browsers (DES-BROWSER-LISTENER).
+/// `--http`: the daemon listens for browsers.
 const HTTP: Opt = Opt {
     name: "http",
     value: "",
@@ -79,12 +78,12 @@ const ALLOW_PROJECT: Opt = Opt {
 };
 
 // @mara implements REQ-BROWSER-ACCESS-AUTHORIZED
-/// Checks that `value` has a form a browser sends in `Origin` (DES-BROWSER-LISTENER): `http://` or
-/// `https://`, then a non-empty host and an optional `:port`, with no `/`, `?`, `#`, `@`, `*`,
-/// whitespace, control character or ASCII uppercase letter after the scheme; a port of 1 to 5
-/// digits naming 1 to 65535, without a leading zero and not the scheme's default; a host in
-/// brackets an IPv6 address. Nothing else of the host is checked: a request's `Origin` is
-/// compared byte for byte, so an origin no browser sends only never matches.
+/// Checks that `value` has a form a browser sends in `Origin`: `http://` or `https://`, then a
+/// non-empty host and an optional `:port`, with no `/`, `?`, `#`, `@`, `*`, whitespace, control
+/// character or ASCII uppercase letter after the scheme; a port of 1 to 5 digits naming 1 to
+/// 65535, without a leading zero and not the scheme's default; a host in brackets an IPv6 address.
+/// Nothing else of the host is checked: a request's `Origin` is compared byte for byte, so an
+/// origin no browser sends only never matches.
 fn origin(value: &str) -> Result<(), String> {
     let refuse = || {
         Err(format!(

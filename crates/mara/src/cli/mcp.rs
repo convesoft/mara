@@ -1,5 +1,5 @@
-//! `mara mcp`: the document operations as MCP tools over stdio (REQ-CLI-MCP-PARITY,
-//! DES-OPERATIONS and DES-MCP-SERVER in `docs/hosts/index.mara.md`).
+//! `mara mcp`: the document operations as MCP tools over stdio (REQ-CLI-MCP-PARITY, "Operations"
+//! and `docs/hosts.mara.md` (MCP server)).
 //!
 //! `rmcp` speaks the protocol (ADR-RMCP-SERVER). A tool call builds its operation's [`Args`]
 //! from the call's arguments and runs the operation's function, as the CLI does; the tool's text
@@ -43,9 +43,9 @@ const PROJECT_HELP: &str = "The project root, absolute or relative to the server
                             directory. Without it, the project is found from the server's \
                             working directory upward.";
 
-/// The server's `instructions`: the agent guide rendered for MCP, for the project of
-/// `--project` or the one found from where the server starts (DES-AGENT-GUIDE). A selection
-/// error other than finding no project sends none; each tool call reports it.
+/// The server's `instructions`: the agent guide rendered for MCP, for the project of `--project`
+/// or the one found from where the server starts. A selection error other than finding no project
+/// sends none; each tool call reports it.
 fn instructions(bound: Option<&Path>) -> Option<String> {
     let start = std::env::current_dir().ok()?;
     let surface = Surface::Mcp {

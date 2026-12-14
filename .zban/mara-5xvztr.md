@@ -16,5 +16,7 @@ Goal: confirm whether `crates/mara-node` should keep nx-rust's plain `build` tar
 Context: `mara-vfkgbs` built the Node addon (`crates/mara-node`) with napi-rs using nx-rust's plain `build` target (`artifacts = []`) instead of nx-rust's `napi-build` target. `napi-build` would pull in `@napi-rs/cli` and generate a JS loader and `.d.ts` declarations that `@convesoft/mara` does not use (it has its own dispatcher lookup and hand-written `operations.d.ts`).
 
 Options:
-- [ ] Keep nx-rust's plain `build` with `artifacts = []` (recommended; provisional until answered). Switching later changes only `crates/mara-node/Cargo.toml` and one target dependency in `mara:test`.
+- [ ] Keep nx-rust's plain `build` with `artifacts = []` (recommended; provisional until answered). A switch would affect `crates/mara-node/Cargo.toml`, `mara:test` and `pack-native` in `packages/mara-npm/project.json`. Check the release addon path used by `pack.mjs`.
 - [ ] Switch to nx-rust's `napi-build` target, matching nx-rust's own N-API workflow.
+
+See REQ-NODE-LIBRARY.

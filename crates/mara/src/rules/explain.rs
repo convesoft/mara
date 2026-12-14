@@ -1,6 +1,6 @@
-//! Explanations: one run of a program in Soufflé's provenance mode, whose outputs give the
-//! outcome and whose console explains the rows that caused it (REQ-EXPLAIN-OUTCOMES and
-//! DES-RULE-EXECUTION in `docs/rules/evaluation.mara.md`).
+//! Explanations: one run of a program in Soufflé's provenance mode, whose outputs give the outcome
+//! and whose console explains the rows that caused it (REQ-EXPLAIN-OUTCOMES in
+//! `docs/rules/evaluation.mara.md`).
 //!
 //! The run starts as every evaluation does, in [`super::spawn_and_wait`], within the same
 //! limits. Its standard input carries the commands of [`mara_engine::evaluation::explain`];

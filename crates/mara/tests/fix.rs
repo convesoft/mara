@@ -1,6 +1,4 @@
-//! `project fix` through the real `mara` binary, on disposable projects in the temporary
-//! directory: VER-FIX-CASES and, for `project fix`, VER-PRESERVED-BYTES, VER-REFUSED-EDITS,
-//! VER-INTERRUPTED-EDITS and VER-CONCURRENT-WRITERS (`docs/authoring/verification.mara.md`).
+//! Exercise `project fix` through the CLI on disposable projects, including interrupted writes.
 
 #![cfg(unix)]
 
@@ -252,6 +250,7 @@ fn adds_the_anchor_an_item_lacks() {
 
 /// The hand-authoring flow: items written without anchors, their relations named by ID. One
 /// fix repairs everything fix can, also what only the new anchors make repairable.
+// @mara verifies REQ-ONE-FIX-OPERATION
 #[test]
 fn repairs_items_that_get_their_anchor_in_one_run() {
     let rows = "| Type | Requirement |\n| --- | --- |\n";
@@ -325,6 +324,7 @@ fn repairs_items_that_get_their_anchor_in_one_run() {
 /// Items written by hand without the `---` before them: the first after a title and an
 /// introduction, another right after an item. Tables with a `Type` row that make no item stay
 /// body text. One fix leaves a valid project.
+// @mara verifies REQ-ONE-FIX-OPERATION
 #[test]
 fn repairs_items_written_without_their_separator() {
     let table = |id: &str| {
@@ -566,6 +566,7 @@ fn a_refused_body_names_the_item_it_holds() {
     }
 }
 
+// @mara verifies REQ-ONE-FIX-OPERATION
 #[test]
 fn writes_the_link_for_a_bare_id_of_one_item() {
     let source = page(
@@ -592,6 +593,7 @@ fn writes_the_link_for_a_bare_id_of_one_item() {
     assert_eq!(project.diagnostics(), []);
 }
 
+// @mara verifies REQ-ONE-FIX-OPERATION
 #[test]
 fn rewrites_stale_link_paths_and_relation_text() {
     let source = page(
@@ -713,8 +715,8 @@ fn supplies_no_heading_type_or_id_and_keeps_both_copies() {
 
 #[test]
 fn rewrites_what_an_interrupted_move_or_rename_leaves_in_several_files() {
-    // REQ-OLD moved from `one/` to `two/` and renamed REQ-NEW; the move stopped before the
-    // inbound link paths and the rename after its `ID` row (DES-WRITE-PROCEDURE).
+    // REQ-OLD moved from `one/` to `two/` and renamed REQ-NEW; the move stopped before the inbound
+    // link paths and the rename after its `ID` row.
     let project = Project::with(&[
         (
             "docs/two/t.mara.md",
@@ -806,9 +808,8 @@ fn changes_nothing_in_a_valid_project() {
     assert_eq!(project.tree(), tree);
 }
 
-/// VER-PRESERVED-BYTES: CRLF in one file and LF in another, a byte order mark, front matter,
-/// irregular padding in the edited tables, emphasis, trailing spaces, no final newline, and
-/// modes 0600 and 0644.
+/// CRLF in one file and LF in another, a byte order mark, front matter, irregular padding in the
+/// edited tables, emphasis, trailing spaces, no final newline, and modes 0600 and 0644.
 #[test]
 fn keeps_every_byte_and_mode_it_does_not_repair() {
     let crlf = format!(
@@ -915,8 +916,7 @@ fn rejects_undeclared_arguments() {
     }
 }
 
-/// A `project fix` that stops at its pause points (DES-WRITE-PROCEDURE) until the test lets it
-/// go on.
+/// A `project fix` that stops at its pause points until the test lets it go on.
 struct Paused {
     child: Option<Child>,
     dir: tempfile::TempDir,
@@ -1111,7 +1111,7 @@ fn refuses_when_the_first_file_changes_at_its_pause_before_its_rename() {
     assert_eq!(others(&project.tree(), &[first]), others(&before, &[first]));
 }
 
-/// The ways VER-INTERRUPTED-EDITS stops an edit at a file.
+/// The ways interrupted edits stops an edit at a file.
 #[derive(Clone, Copy, Debug)]
 enum Stop {
     Killed,
@@ -1156,7 +1156,7 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
             Stop::RenameFails,
         ] {
             if matches!(stop, Stop::Changed) && position == 0 {
-                // VER-REFUSED-EDITS covers the first file.
+                // Refused edits covers the first file.
                 continue;
             }
             let name = format!("{stop:?} at {target_path}");
@@ -1178,9 +1178,8 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
                             if libc::setrlimit(libc::RLIMIT_FSIZE, &rlimit) != 0 {
                                 return Err(std::io::Error::last_os_error());
                             }
-                            // A soft core limit of 1 byte where the hard limit allows it: then
-                            // a piped `core_pattern` records no crash for SIGXFSZ
-                            // (DES-RULE-EXECUTION).
+                            // A soft core limit of 1 byte where the hard limit allows it: then a
+                            // piped `core_pattern` records no crash for SIGXFSZ.
                             let mut core = libc::rlimit {
                                 rlim_cur: 0,
                                 rlim_max: 0,
@@ -1269,8 +1268,7 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
     }
 }
 
-/// VER-CONCURRENT-WRITERS: a fix started while another writer holds the lock waits, then
-/// applies to what that writer left.
+/// A fix started while another writer holds the lock waits, then applies to what that writer left.
 #[test]
 fn waits_for_the_write_lock_and_fixes_what_it_finds_then() {
     let project = Project::with(&[
@@ -1303,8 +1301,8 @@ fn waits_for_the_write_lock_and_fixes_what_it_finds_then() {
     );
 }
 
-/// A real `item rename` stopped after its `ID` row leaves stale relation link text
-/// (VER-INTERRUPTED-EDITS), which one fix rewrites.
+/// A real `item rename` stopped after its `ID` row leaves stale relation link text, which one fix
+/// rewrites.
 #[test]
 fn fixes_what_a_rename_stopped_after_its_id_row_leaves() {
     let refines = |path: &str| format!("| Refines | [REQ-OLD]({path}#{D}) |\n");

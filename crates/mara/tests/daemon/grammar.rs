@@ -1,5 +1,4 @@
-//! Grammar loads in the daemon, which every request and project it serves shares
-//! (DES-GRAMMAR-ASSETS, VER-GRAMMAR-MARKERS).
+//! Grammar loads in the daemon, which every request and project it serves shares.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +11,7 @@ use serde_json::Value;
 use crate::{Test, finish};
 
 /// A project in `name/` of the test's directory with an invariant over code links and the grammar
-/// of VER-GRAMMAR-MARKERS for `language`, `rust` or `python`, pinned and in the per-user cache of
+/// of grammar tests for `language`, `rust` or `python`, pinned and in the per-user cache of
 /// `home/` in the test's directory: its root and `HOME`.
 pub(crate) fn grammar_project(test: &Test, name: &str, language: &str) -> (PathBuf, String) {
     grammar_project_with(test, name, language, None)
@@ -176,9 +175,9 @@ fn served(test: &Test) -> u64 {
         .unwrap_or_else(|| panic!("no daemon: {status}"))
 }
 
-/// A daemon loads a pinned grammar once for every request that needs it, and again only when
-/// the cached files' stats change (DES-GRAMMAR-ASSETS): the events `MARA_TEST_GRAMMAR_EVENTS`
-/// records count the loads, and each request is one that daemon served.
+/// A daemon loads a pinned grammar once for every request that needs it, and again only when the
+/// cached files' stats change: the events `MARA_TEST_GRAMMAR_EVENTS` records count the loads, and
+/// each request is one that daemon served.
 #[test]
 fn the_daemon_loads_a_grammar_again_only_when_its_files_change() {
     let test = Test::new();

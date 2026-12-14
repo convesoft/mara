@@ -1,5 +1,4 @@
-//! Pages and cursors: REQ-BOUNDED-PAGES, REQ-PAGE-LIMITS and DES-PAGING in
-//! `docs/retrieval/index.mara.md`.
+//! Pages and cursors: REQ-BOUNDED-PAGES, REQ-PAGE-LIMITS in `docs/retrieval.mara.md`.
 
 use std::fmt;
 
@@ -63,8 +62,8 @@ pub struct Filled {
 }
 
 /// Takes records from `records` until `limit` are taken or the next would take the page past
-/// [`PAGE_BYTES`]. Each record is serialized once (DES-PAGING). A first record that alone
-/// cannot fit fails the page with its index in `records`.
+/// [`PAGE_BYTES`]. Each record is serialized once. A first record that alone cannot fit fails the
+/// page with its index in `records`.
 pub fn fill(records: impl Iterator<Item = String>, limit: usize) -> Result<Filled, usize> {
     fill_within(records, limit, ENVELOPE_BYTES)
 }

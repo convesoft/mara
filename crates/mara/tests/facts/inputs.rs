@@ -1,6 +1,6 @@
-//! VER-REQUEST-INPUTS, below the CLI: a gate program with the inputs `candidate` and `result`,
-//! supplied as `--input` arguments give them and read back through Soufflé. The gate outcome
-//! per item, MCP, `--debug-stats` and a later request are mara-bx82k0's.
+//! Request inputs, below the CLI: a gate program with the inputs `candidate` and `result`,
+//! supplied as `--input` arguments give them and read back through Soufflé. The gate outcome per
+//! item, MCP, `--debug-stats` and a later request are mara-bx82k0's.
 
 use std::fs;
 use std::path::Path;

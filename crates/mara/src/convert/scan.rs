@@ -1,5 +1,5 @@
 //! Reading a 0.3.0 document: its `:::mara` blocks, and the Markdown around and inside them that
-//! the conversion rewrites (DES-CONVERSION-MAPPING in `docs/migration.mara.md`).
+//! the conversion rewrites.
 //!
 //! A block opens with `:::mara <flavour> <id>` at the start of a line outside fenced code, holds
 //! `:key: value` metadata lines, then its body, and closes at a line `:::` outside fenced code in
@@ -323,7 +323,7 @@ fn is_relation_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
-/// Whether `text` has the form of an ID: `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+` (DES-ITEM-IDS).
+/// Whether `text` has the form of an ID: `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+`.
 pub fn is_id(text: &str) -> bool {
     let mut parts = text.split('-');
     let first = parts.next().unwrap_or_default();

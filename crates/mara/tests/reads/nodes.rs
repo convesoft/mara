@@ -1,4 +1,4 @@
-//! VER-NODE-READS, the `get` case of VER-INVALID-ROWS and of VER-MID-RESOLUTION.
+//! Address nodes by ID, MID, path and line. Keep invalid rows in the result.
 
 use std::fs;
 
@@ -45,6 +45,7 @@ fn example() -> Project {
     project
 }
 
+// @mara verifies REQ-READ-NODE
 #[test]
 fn by_id_and_by_mid_alike_without_neighbours() {
     let project = example();
@@ -91,6 +92,7 @@ fn by_id_and_by_mid_alike_without_neighbours() {
     );
 }
 
+// @mara verifies REQ-READ-NODE
 #[test]
 fn a_line_names_the_item_or_unit_that_holds_it_and_a_path_the_document() {
     let project = example();
@@ -153,6 +155,7 @@ fn the_revision_changes_only_with_the_item() {
     assert_ne!(revision(&project), before, "an edit inside the item");
 }
 
+// @mara verifies REQ-INVALID-ROWS-REPORTED
 #[test]
 fn an_item_with_invalid_rows_reads_with_all_of_them() {
     let project = Project::new();

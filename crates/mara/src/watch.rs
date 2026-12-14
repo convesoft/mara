@@ -1,13 +1,12 @@
-//! Watching the sessions' inputs (DES-DAEMON-SESSIONS in `docs/daemon/index.mara.md`): one
-//! inotify instance per daemon watches the directories that may hold an input of an open
-//! session ([`Session::directories`]). A burst of changes in a session's directories is
-//! debounced ([`DEBOUNCE`], at most [`LONGEST_DELAY`] after its first change), then the session
-//! re-derives in the background ([`Session::derive_in_background`]) and its watches follow the
-//! directories its inputs now lie in. A watch is on a directory's inode: one whose directory was
-//! deleted or moved away (the kernel ends it, or reports it moved), or whose path now names
-//! another directory, as after a branch checkout, is replaced by a watch of what the path names
-//! now. A lost event (queue overflow) or an error of the instance
-//! re-derives every session: a full rescan, since a derivation checks every input on disk.
+//! Watching the sessions' inputs: one inotify instance per daemon watches the directories that may
+//! hold an input of an open session ([`Session::directories`]). A burst of changes in a session's
+//! directories is debounced ([`DEBOUNCE`], at most [`LONGEST_DELAY`] after its first change), then
+//! the session re-derives in the background ([`Session::derive_in_background`]) and its watches
+//! follow the directories its inputs now lie in. A watch is on a directory's inode: one whose
+//! directory was deleted or moved away (the kernel ends it, or reports it moved), or whose path
+//! now names another directory, as after a branch checkout, is replaced by a watch of what the
+//! path names now. A lost event (queue overflow) or an error of the instance re-derives every
+//! session: a full rescan, since a derivation checks every input on disk.
 //!
 //! Watching only makes requests cheap: every request checks the inputs on disk whatever the
 //! watcher saw (REQ-NEVER-STALE). Where no watch can be added (no inotify, a per-user limit

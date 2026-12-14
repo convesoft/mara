@@ -1,11 +1,9 @@
-// The Node rows of VER-DAEMON-START and VER-DAEMON-WRITES (docs/daemon/verification.mara.md) and
-// the embedded Node row of VER-CONCURRENT-WRITERS (docs/authoring/verification.mara.md): the
-// Node client is a client of the daemon of its package's `mara`, as that package's CLI is.
+// The Node client and CLI share the daemon of the installed package.
 //
-// A call is served in-process when its debug stats hold the counts of a cold request, those of
-// the same read in CLI direct mode, and no daemon of the test can have answered it: none ran. A
-// call is served by the daemon when `served` of `mara daemon status` rose by exactly one across
-// it, under the same process (VER-DAEMON-START).
+// A call is served in-process when its debug stats hold the counts of a cold request, those of the
+// same read in CLI direct mode, and no daemon of the test can have answered it: none ran. A call
+// is served by the daemon when `served` of `mara daemon status` rose by exactly one across it,
+// under the same process.
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -45,7 +43,7 @@ const dirOf = (name) => mkdtempSync(join(testDir, `${name}-`));
 
 /**
  * A copy of the fixture `workspace` with `REQ-TWO` in `docs/reqs.mara.md`, as the CLI writes it,
- * whose files last changed at least 2 s before this returns (VER-DAEMON-START).
+ * whose files last changed at least 2 s before this returns.
  */
 async function project() {
   const root = copy(fixture("workspace").root);

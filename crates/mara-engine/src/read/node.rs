@@ -1,5 +1,5 @@
-//! Nodes: how a request names one, what a result says of one, and `get` (REQ-READ-NODE,
-//! DES-NARRATIVE-UNITS and DES-PAGING in `docs/retrieval/index.mara.md`).
+//! Nodes: how a request names one, what a result says of one, and `get` (REQ-READ-NODE, "Narrative
+//! units" and `docs/retrieval.mara.md` (Paging)).
 
 use std::ops::Range;
 
@@ -48,8 +48,8 @@ pub enum NodeSummary {
     Document {
         path: String,
     },
-    /// A code location, `<path>:<line>` with its declaration's name at the grammar level, or
-    /// a whole code file (DES-CODE-MARKERS).
+    /// A code location, `<path>:<line>` with its declaration's name at the grammar level, or a
+    /// whole code file.
     Code {
         path: String,
         line: Option<usize>,
@@ -248,8 +248,8 @@ fn one_item(
     }
 }
 
-/// Bytes of line `line`, 1-based, of `contents`, its line ending included. A line ends at LF,
-/// CRLF or a lone CR (DES-REGIONS).
+/// Bytes of line `line`, 1-based, of `contents`, its line ending included. A line ends at LF, CRLF
+/// or a lone CR.
 fn line_range(contents: &[u8], line: usize) -> Option<Range<usize>> {
     if line == 0 {
         return None;
@@ -280,7 +280,7 @@ fn line_end(bytes: &[u8]) -> Option<usize> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Portion {
     pub node: NodeSummary,
-    /// The hash of an item's region (DES-FACT-BRIDGE): lowercase hexadecimal BLAKE3.
+    /// The hash of an item's region: lowercase hexadecimal BLAKE3.
     pub revision: Option<String>,
     /// The metadata rows of this page, in source order.
     pub rows: Vec<RowPart>,
@@ -342,7 +342,7 @@ pub fn get(
                 .map(|row| (row.key.as_str(), row.value.as_str(), row.line))
                 .collect();
             let revision = snapshot.revision(item);
-            // The text after a merged anchor starts the item's content (DES-NARRATIVE-UNITS).
+            // The text after a merged anchor starts the item's content.
             let content = match parsed.lead.is_empty() {
                 true => parsed.body.clone(),
                 false => parsed.lead.start..parsed.span.end,
@@ -375,12 +375,12 @@ pub fn get(
     )
 }
 
-/// `get` of a code location or file (DES-CODE-MARKERS): `line` in the code file at `path`, or
-/// the whole file, whose contents are `contents`. At the basic level (`scanned` is `None` or has
-/// no outline) the content is the file from that line to its end; at the grammar level, the
-/// declaration that owns the line, from its first line to its last, or the file. `key` is the
-/// key of what the result depends on: the file's hash, and its grammar at the grammar level. The
-/// content comes in pages as [`get`] gives them.
+/// `get` of a code location or file: `line` in the code file at `path`, or the whole file, whose
+/// contents are `contents`. At the basic level (`scanned` is `None` or has no outline) the content
+/// is the file from that line to its end; at the grammar level, the declaration that owns the
+/// line, from its first line to its last, or the file. `key` is the key of what the result depends
+/// on: the file's hash, and its grammar at the grammar level. The content comes in pages as
+/// [`get`] gives them.
 #[allow(clippy::too_many_arguments)]
 pub fn get_code(
     path: &str,

@@ -1,5 +1,5 @@
-//! The vocabulary index of typo-tolerant search (DES-SNAPSHOT): symmetric deletion, after Bocek,
-//! Hunt and Stiller, "Fast Similarity Search in Large Dictionaries" (2007).
+//! The vocabulary index of typo-tolerant search: symmetric deletion, after Bocek, Hunt and
+//! Stiller, "Fast Similarity Search in Large Dictionaries" (2007).
 //!
 //! Two words within `k` edits share a string that at most `k` deletions make of each: a
 //! substitution or a swap of two adjacent characters takes one deletion from each word, an

@@ -1,10 +1,9 @@
-//! The single-file authoring operations over a snapshot: `item create`, `item update`,
-//! `item delete`, `relation add` and `relation remove` (`docs/authoring/index.mara.md`,
-//! DES-AUTHORING-REQUESTS in `docs/authoring/index.mara.md`).
+//! The single-file authoring operations over a snapshot: `item create`, `item update`, `item
+//! delete`, `relation add` and `relation remove` (`docs/authoring/index.mara.md`).
 //!
-//! Each computes its edit with the item writer ([`crate::write`]), reads every document it
-//! writes back through one [`ReadBack`] (ADR-READ-BACK-EVERY-EDIT), and returns the new contents
-//! for the host to put on disk (DES-WRITE-PROCEDURE). It reads and writes nothing itself.
+//! Each computes its edit with the item writer ([`crate::write`]), reads every document it writes
+//! back through one [`ReadBack`] (ADR-READ-BACK-EVERY-EDIT), and returns the new contents for the
+//! host to put on disk. It reads and writes nothing itself.
 
 mod create;
 mod delete;
@@ -44,7 +43,7 @@ pub const TARGETED_ITEM: &str = "targeted-item";
 /// A relation that `relation remove` names and the source item does not have.
 pub const MISSING_RELATION: &str = "missing-relation";
 
-/// Why an authoring operation writes nothing: a failure of DES-OPERATIONS.
+/// Why an authoring operation refused to write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditError {
     pub code: &'static str,
@@ -102,7 +101,7 @@ pub struct WrittenFile {
     pub path: String,
     pub contents: Box<[u8]>,
     /// The parse of `contents` by the read-back, which a host that keeps state between requests
-    /// keeps (DES-WRITE-PROCEDURE step 4).
+    /// keeps after the write.
     pub document: Document,
     /// No document was there: the edit creates it.
     pub created: bool,
@@ -157,8 +156,7 @@ impl Written {
     }
 }
 
-/// The schema of `snapshot`. A host refuses a project without one before it computes an edit
-/// (DES-PROJECT-CONFIGURATION).
+/// The schema of `snapshot`. A host refuses a project without one before it computes an edit.
 fn schema(snapshot: &Snapshot) -> Result<&Schema, EditError> {
     snapshot.schema().map(|schema| &**schema).ok_or_else(|| {
         EditError::new(
@@ -191,11 +189,10 @@ fn describe(snapshot: &Snapshot, index: usize) -> String {
     format!("{name} at {}:{}", summary.path, summary.line)
 }
 
-/// The values of a request's `--field` options for an item of type `kind`, declared as
-/// `declared`: grouped by schema name in the order first given, each as its cell is written
-/// (labels for `Status` and enum values). Refuses a key that is no field of the type, a value
-/// outside the allowed set, several values of a key that takes one, and a value given twice
-/// (DES-SCHEMA-CHECKS).
+/// The values of a request's `--field` options for an item of type `kind`, declared as `declared`:
+/// grouped by schema name in the order first given, each as its cell is written (labels for
+/// `Status` and enum values). Refuses a key that is no field of the type, a value outside the
+/// allowed set, several values of a key that takes one, and a value given twice.
 fn field_values(
     schema: &Schema,
     kind: &str,
@@ -319,7 +316,7 @@ fn fields_of(declared: &TypeDecl) -> String {
     }
 }
 
-/// The body of a request, refused when it holds no text (`empty-body`, DES-ITEM-STRUCTURE).
+/// The body of a request, refused when it holds no text (`empty-body`).
 fn body(body: &str) -> Result<&str, EditError> {
     match body.trim().is_empty() {
         true => Err(EditError::invalid(
@@ -345,8 +342,8 @@ struct Heading {
     text: Range<usize>,
 }
 
-/// The heading of `item` in `file`: the top-level block right before its metadata table
-/// (DES-ITEM-STRUCTURE), an ATX or a setext heading.
+/// The heading of `item` in `file`: the top-level block right before its metadata table, an ATX or
+/// a setext heading.
 fn heading(file: &ParsedFile, item: &Item) -> Option<Heading> {
     let blocks = &file.document.blocks;
     let index = blocks.partition_point(|block| block.end <= item.table.start);
@@ -422,8 +419,8 @@ fn read_back(
 
 /// Checks that the text written at `written` in `new` reads as part of the item that starts at
 /// `start`: no other item or narrative unit starts there, as a thematic break or an anchor in a
-/// body would make one (DES-REGIONS), and the item reads no parse problem that `old_problems`
-/// does not count. Returns the item's index in `new`.
+/// body would make one, and the item reads no parse problem that `old_problems` does not count.
+/// Returns the item's index in `new`.
 fn own_item(
     path: &str,
     new: &ParsedFile,

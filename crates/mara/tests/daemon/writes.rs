@@ -1,9 +1,5 @@
-//! Writes through the daemon: VER-DAEMON-WRITES (REQ-WRITERS-SERIALIZED,
-//! REQ-REFUSED-EDIT-CHANGES-NOTHING, REQ-INTERRUPTED-EDIT-LOSES-NOTHING, DES-DAEMON-LIFECYCLE),
-//! a write that the daemon runs to its end, and the case of VER-NEVER-STALE that reads while a
-//! write waits. Where a case needs it, the daemon is started by `mara daemon start` with
-//! `MARA_TEST_PAUSE`, so that its writer waits at the pause points of DES-WRITE-PROCEDURE
-//! (`docs/authoring/writes.mara.md`); the clients run without it.
+//! Check concurrent, refused and interrupted daemon edits and reads during a paused move. Only
+//! the daemon receives `MARA_TEST_PAUSE`.
 
 #![cfg(debug_assertions)]
 
@@ -350,7 +346,7 @@ fn a_running_write_finishes_on_sigterm() {
     a_running_write_finishes_when_the_daemon_stops(true);
 }
 
-/// The last case of VER-NEVER-STALE: a read while a move waits in step 3 of its second file
+/// A read while a move waits in step 3 of its second file
 /// returns what direct mode returns then, the destination already written.
 #[test]
 fn a_read_while_a_move_waits_answers_from_the_files_as_they_are() {

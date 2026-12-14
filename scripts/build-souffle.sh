@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds the pinned Soufflé natively, with a static C++ runtime and without
-# OpenMP, as DES-SOUFFLE-BUILD in docs/distribution.mara.md specifies.
-# Output: target/souffle-<version>/souffle in the repository. Needs curl, tar,
-# sha256sum, cmake, a C++17 compiler, flex, bison and readelf; ninja if present.
+# Builds the pinned Soufflé natively, with a static C++ runtime and without OpenMP, as
+# docs/distribution.mara.md (Build Soufflé) specifies. Output: target/souffle-<version>/souffle in
+# the repository. Needs curl, tar, sha256sum, cmake, a C++17 compiler, flex, bison and readelf;
+# ninja if present.
 set -euo pipefail
 
 VERSION=2.5
@@ -29,8 +29,7 @@ check_linkage() {
     fi
 }
 
-# Mara's invocation, with no compiler, mcpp or libfunctors reachable, on JSON
-# facts and outputs (DES-RULE-EXECUTION in docs/rules/evaluation.mara.md).
+# Mara's invocation, with no compiler, mcpp or libfunctors reachable, on JSON facts and outputs.
 smoke() {
     local dir
     mkdir -p "$out"

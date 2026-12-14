@@ -1,6 +1,6 @@
-# The Toolchains and Dependencies steps of DES-CI-WORKFLOW (docs/distribution.mara.md), shared by
-# ci.yml and release.yml so that both set up the same tools. Runs after the checkout. Restores no
-# cache: CI restores its own entries after it, and the release restores none.
+# The Toolchains and Dependencies steps of "Continuous integration" (docs/distribution.mara.md),
+# shared by ci.yml and release.yml so that both set up the same tools. Runs after the checkout.
+# Restores no cache: CI restores its own entries after it, and the release restores none.
 name: Set up the toolchains and dependencies
 description: >-
   Installs the Rust toolchain that rust-toolchain.toml pins, the pnpm of packageManager, Node 26
@@ -13,7 +13,7 @@ runs:
       run: rustup toolchain install
     # Installs the pnpm version that `packageManager` in package.json names.
     - uses: pnpm/action-setup@v6
-    # Node 26, the oldest major that DES-PACKAGES supports. Both images have every tool that
+    # Node 26, the oldest major that "Packages" supports. Both images have every tool that
     # scripts/build-souffle.sh names, so no build tool is installed.
     - uses: actions/setup-node@v7
       with:

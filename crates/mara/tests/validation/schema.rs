@@ -1,5 +1,5 @@
-//! VER-CUSTOM-SCHEMA: validation against a schema of the project's own, with none of the
-//! `engineering` template's vocabulary.
+//! Validation against a schema of the project's own, with none of the `engineering` template's
+//! vocabulary.
 
 use crate::{Dir, at, document, item, json, line_of};
 
@@ -32,6 +32,7 @@ const B: &str = "01M7DM8335BK6ZZXCAHJ3P0GBF";
 const C: &str = "01M7DM833D9C3R9A8C6NW99RC5";
 const D: &str = "01M7DM833RK33MPM2MCA91EW6Q";
 
+// @mara verifies REQ-SCHEMA-DEFINES-VOCABULARY
 #[test]
 fn items_of_the_declared_vocabulary_are_valid() {
     let dir = Dir::project(SCHEMA);
@@ -131,6 +132,7 @@ fn the_engineering_vocabulary_and_values_outside_the_lists_are_errors() {
     );
 }
 
+// @mara verifies REQ-SCHEMA-DEFINES-VOCABULARY
 #[test]
 fn adding_a_rejected_value_to_the_schema_makes_the_document_valid() {
     let dir = Dir::project(SCHEMA);

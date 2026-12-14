@@ -1,9 +1,7 @@
 #![cfg(unix)]
 
-//! The `engineering` template's programs through the real `mara` binary, on disposable projects
-//! that `project init` creates: VER-TEMPLATE-CASES in `docs/template/index.mara.md`. Each
-//! failing row of an invariant, and each row that makes a gate's item failed or unavailable, is
-//! also given to `query report`, which must explain it.
+//! Run both templates through the CLI in disposable projects. For engineering, require `query
+//! report` to explain each failed invariant and every failed or unavailable gate row.
 //!
 //! The binary runs in direct mode (`MARA_NO_DAEMON=1`) with an environment of only `HOME` and
 //! `TMPDIR`, both inside the test's temporary directory; it finds the pinned `souffle` beside its
@@ -11,6 +9,7 @@
 
 mod code;
 mod invariants;
+mod lean;
 mod readiness;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +20,7 @@ use std::process::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
-/// Rust at the basic level (DES-CODE-MARKERS).
+/// Rust at the basic level.
 const RUST: &str = "\n[code]\nformat_version = 1\n\n[code.languages.rust]\n\
                     include = [\"src/**/*.rs\"]\ncomment_prefixes = [\"//\"]\n";
 
@@ -140,6 +139,10 @@ pub struct Run {
 
 impl Project {
     pub fn new() -> Project {
+        Self::from_template("engineering")
+    }
+
+    fn from_template(template: &str) -> Project {
         let dir = tempfile::Builder::new()
             .prefix("mara-template-")
             .tempdir()
@@ -151,7 +154,7 @@ impl Project {
         for directory in ["home", "tmp", "project"] {
             fs::create_dir_all(project.root().join(directory)).unwrap();
         }
-        let init = project.mara(&["project", "init"]);
+        let init = project.mara(&["project", "init", "--template", template]);
         assert_eq!(init.status, 0, "{init:#?}");
         project
     }
@@ -189,7 +192,7 @@ impl Project {
     pub fn code(&self, files: &[(&str, String)]) {
         let path = self.path().join(".mara/config.toml");
         let config = fs::read_to_string(&path).unwrap();
-        if !config.contains("[code]") {
+        if !config.lines().any(|line| line == "[code]") {
             fs::write(&path, format!("{config}{RUST}")).unwrap();
         }
         for (relative, contents) in files {

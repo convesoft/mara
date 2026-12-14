@@ -1,8 +1,7 @@
-//! `project fix`: REQ-ONE-FIX-OPERATION in `docs/authoring/index.mara.md` and DES-FIX-REPAIRS in
-//! `docs/authoring/index.mara.md`.
+//! `project fix`: REQ-ONE-FIX-OPERATION in `docs/authoring/index.mara.md`.
 //!
 //! It refuses a project whose configuration or schema has an error, as every operation but
-//! validation does (DES-PROJECT-CONFIGURATION); the problems of documents are what it repairs.
+//! validation does; the problems of documents are what it repairs.
 
 use std::fmt::Write as _;
 
@@ -23,8 +22,7 @@ pub const PROJECT: Operation = Operation {
 };
 
 // @mara implements REQ-ONE-FIX-OPERATION
-/// Repairs every problem that fix may repair, in one edit of the documents that have any
-/// (DES-WRITE-PROCEDURE).
+/// Repairs every problem that fix may repair, in one edit of the documents that have any.
 fn project_fix(context: &mut Context, _: &super::Args) -> Result<Response, Failure> {
     let root = context.root()?;
     let lock = WriteLock::take(&root)?;
@@ -76,7 +74,7 @@ fn project_fix(context: &mut Context, _: &super::Args) -> Result<Response, Failu
         repairs.extend(document_fix.repairs);
     }
     if !files.is_empty() {
-        // A session keeps what the edit read back (DES-WRITE-PROCEDURE step 4).
+        // A session keeps what the edit read back after the write.
         inputs.apply(&lock, &files, parsed, context.now, context.work)?;
     }
     Ok(respond(&repairs, files.len()))

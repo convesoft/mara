@@ -1,13 +1,11 @@
-//! A project's inputs, tracked between requests (DES-INPUTS-AND-KEYS and DES-SNAPSHOT in
-//! `docs/engine.mara.md`): the inventory of the inputs the configuration declares, each read and
-//! hashed only when its stat changed, each document parsed only when its contents changed, and
-//! the snapshot rebuilt only when its key changed.
+//! A project's inputs, tracked between requests: the inventory of the inputs the configuration
+//! declares, each read and hashed only when its stat changed, each document parsed only when its
+//! contents changed, and the snapshot rebuilt only when its key changed.
 //!
-//! Code files are inputs too, read only by a request that reads code (DES-CODE-READERS in
-//! `docs/code/index.mara.md`): each is read and hashed only when its stat changed, and scanned for
-//! markers only when its contents, its language's comment prefixes or its grammar changed. A
-//! language's pinned grammar is loaded once per process, again only when its files' stats change
-//! ([`crate::grammar`]).
+//! Code files are inputs too, read only by a request that reads code: each is read and hashed only
+//! when its stat changed, and scanned for markers only when its contents, its language's comment
+//! prefixes or its grammar changed. A language's pinned grammar is loaded once per process, again
+//! only when its files' stats change ([`crate::grammar`]).
 //!
 //! The CLI starts each request with a new [`Inputs`], so it reads everything once. A host that
 //! keeps one between requests does work only for what changed. The daemon keeps one per session
@@ -115,8 +113,7 @@ struct Scan {
     file: Arc<ScannedFile>,
 }
 
-/// What a request does with the code files that the configuration declares
-/// (DES-CODE-READERS).
+/// What a request does with the code files that the configuration declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodeReads {
     /// Nothing: no directory is listed for code and no code file is read.
@@ -144,8 +141,7 @@ pub struct Generation {
     /// path order. The configuration's and the schema's problems are the project's.
     pub diagnostics: Vec<Diagnostic>,
     pub snapshot: Arc<Snapshot>,
-    /// The contents of every file that a pattern of `[rules] programs` declares, by path
-    /// (DES-PROGRAM-PROFILE).
+    /// The contents of every file that a pattern of `[rules] programs` declares, by path.
     pub programs: BTreeMap<String, Vec<u8>>,
     /// Every code file read and scanned, with [`CodeReads::Scan`].
     pub code: Option<Arc<CodeLayer>>,
@@ -155,8 +151,8 @@ pub struct Generation {
     /// With [`CodeReads::List`], the listing's problems that may hide code, for
     /// [`Inputs::scan_listed`].
     listed_unread: Vec<Diagnostic>,
-    /// For a request in a daemon's session, the outcomes of the session's evaluations, which
-    /// an evaluation reads before it runs Soufflé (DES-DAEMON-SESSIONS).
+    /// For a request in a daemon's session, the outcomes of the session's evaluations, which an
+    /// evaluation reads before it runs Soufflé.
     pub(crate) evaluated: Option<Arc<Evaluated>>,
     /// Kept with the snapshot, so that a session checks each snapshot once.
     checks: Arc<Checks>,
@@ -165,7 +161,7 @@ pub struct Generation {
 impl Generation {
     /// The findings of the built-in checks of the snapshot ([`validation::check`]): run, and
     /// counted in `work`, only by the first request of the snapshot that needs them; a session
-    /// keeps them with its snapshot (DES-DAEMON-SESSIONS).
+    /// keeps them with its snapshot.
     pub fn check(&self, work: &mut WorkCounts) -> &[Finding] {
         self.checks
             .get_or_init(|| validation::check(&self.snapshot, work))
@@ -224,7 +220,7 @@ impl Inputs {
     }
 
     /// The directories that the last request listed, relative to the root (`""` for the root):
-    /// those that may hold inputs, which a daemon watches (DES-DAEMON-SESSIONS).
+    /// those that may hold inputs, which a daemon watches.
     pub fn directories(&self) -> Vec<String> {
         self.state.inventory.directories.keys().cloned().collect()
     }
@@ -292,12 +288,11 @@ impl Inputs {
         Some(Basis::Contents(version))
     }
 
-    /// Checks the code file at `path`, which the last request listed ([`CodeReads::List`]), in
-    /// the request that began at `now`, reading and hashing it unless the contents an earlier
-    /// call or scan kept still hold (DES-INPUTS-AND-KEYS): its hash and contents, or the
-    /// `io-error` of a file that cannot be read. A view keeps them in the session's inputs. It
-    /// is called after [`Inputs::code_file`] found the file in the same request, which admitted
-    /// the directories on the way to it.
+    /// Checks the code file at `path`, which the last request listed ([`CodeReads::List`]), in the
+    /// request that began at `now`, reading and hashing it unless the contents an earlier call or
+    /// scan kept still hold: its hash and contents, or the `io-error` of a file that cannot be
+    /// read. A view keeps them in the session's inputs. It is called after [`Inputs::code_file`]
+    /// found the file in the same request, which admitted the directories on the way to it.
     pub fn read_code(
         &mut self,
         path: &str,
@@ -421,18 +416,18 @@ impl Inputs {
         (Some((key, scanned)), diagnostics)
     }
 
-    /// The index of the language of the code file at `path`, in the configuration, as the
-    /// request that began at `now` finds it, with the diagnostics of the directories on the way
-    /// to it and of the path itself: what `get` of a code location reads instead of a
-    /// [`Generation`] (DES-CODE-READERS). `None` when the configuration declares no code file at
-    /// `path`: no language's include pattern matches it, or it is a document, a program or a
-    /// temporary file, which lists nothing; or the path is not found as one. Lists only the
-    /// project root and the directories on the way to `path`, and reads only their `.gitignore`
-    /// files, as a listing of the code files would, and reads no document or program and builds
-    /// no snapshot. Each directory is listed and each `.gitignore` read again only when no record
-    /// of it, the inventory's or the session's [`State::ancestors`], holds, judged where the
-    /// walk reaches it ([`Walk::kept`]); what it listed or read is kept in the session's
-    /// inputs. When `path` is no code file, they forget what `get` kept of it.
+    /// The index of the language of the code file at `path`, in the configuration, as the request
+    /// that began at `now` finds it, with the diagnostics of the directories on the way to it and
+    /// of the path itself: what `get` of a code location reads instead of a [`Generation`]. `None`
+    /// when the configuration declares no code file at `path`: no language's include pattern
+    /// matches it, or it is a document, a program or a temporary file, which lists nothing; or the
+    /// path is not found as one. Lists only the project root and the directories on the way to
+    /// `path`, and reads only their `.gitignore` files, as a listing of the code files would, and
+    /// reads no document or program and builds no snapshot. Each directory is listed and each
+    /// `.gitignore` read again only when no record of it, the inventory's or the session's
+    /// [`State::ancestors`], holds, judged where the walk reaches it ([`Walk::kept`]); what it
+    /// listed or read is kept in the session's inputs. When `path` is no code file, they forget
+    /// what `get` kept of it.
     pub fn code_file(
         &mut self,
         path: &str,
@@ -621,14 +616,13 @@ impl Inputs {
         generation
     }
 
-    /// [`Inputs::snapshot`] as the daemon's background derivation after a watched change does it
-    /// (DES-DAEMON-SESSIONS), on a session's view: a file whose stat is that of its last check
-    /// and that a check at `now` would still leave unsettled is not read again. Such a read
-    /// could not settle it, so the next request's own check reads it all the same; that check,
-    /// never this one, finds an edit made in the timestamp tick of the last (REQ-NEVER-STALE).
-    /// The configuration and the schema are kept alike. `publish` gets the work done while the
-    /// session's inputs are still held, so that it reaches the response of the next request
-    /// that uses what this derived.
+    /// [`Inputs::snapshot`] as the daemon's background derivation after a watched change does it,
+    /// on a session's view: a file whose stat is that of its last check and that a check at `now`
+    /// would still leave unsettled is not read again. Such a read could not settle it, so the next
+    /// request's own check reads it all the same; that check, never this one, finds an edit made
+    /// in the timestamp tick of the last (REQ-NEVER-STALE). The configuration and the schema are
+    /// kept alike. `publish` gets the work done while the session's inputs are still held, so that
+    /// it reaches the response of the next request that uses what this derived.
     pub fn rederive(&mut self, now: SystemTime, publish: impl FnOnce(&WorkCounts)) {
         let derivation = Derivation::Background;
         let mut work = WorkCounts::default();
@@ -668,15 +662,15 @@ impl Inputs {
 
     /// After the renames of a write that the request which began at `now` made, on a session's
     /// view: gives the session `files`, each document the write put on disk with its read-back
-    /// parse (ADR-READ-BACK-EVERY-EDIT), and derives the session's snapshot from them
-    /// (DES-WRITE-PROCEDURE step 4). Hashes each file's contents, counting one hash and no file
-    /// read, and parses nothing; every other input whose stat is that of its last check is kept
-    /// without reading it, since the write changed none ([`Keep::Unchanged`]). Each file's stat is taken now but recorded as checked at
-    /// `now`, before the renames, so the next check reads and hashes it again until a check
-    /// settles it (DES-INPUTS-AND-KEYS): a change made by another program after the rename is
-    /// never taken for the written contents. A file that is no longer a regular file is left
-    /// to the next check. Outside a session it does nothing: a direct CLI call derives nothing
-    /// after the renames (ADR-NO-REDERIVATION-IN-CLI).
+    /// parse (ADR-READ-BACK-EVERY-EDIT), and derives the session's snapshot from them ("Write
+    /// procedure" step 4). Hashes each file's contents, counting one hash and no file read, and
+    /// parses nothing; every other input whose stat is that of its last check is kept without
+    /// reading it, since the write changed none ([`Keep::Unchanged`]). Each file's stat is taken
+    /// now but recorded as checked at `now`, before the renames, so the next check reads and
+    /// hashes it again until a check settles it: a change made by another program after the rename
+    /// is never taken for the written contents. A file that is no longer a regular file is left to
+    /// the next check. Outside a session it does nothing: a direct CLI call derives nothing after
+    /// the renames (ADR-NO-REDERIVATION-IN-CLI).
     fn written(
         &self,
         files: impl IntoIterator<Item = (String, ParsedFile)>,
@@ -913,9 +907,9 @@ fn give_back(shared: &Mutex<Inputs>, root: &Path, scanned: &Scanned) {
     code.extend(current);
 }
 
-/// Of `records`, records of one file or directory, the one that `holds` says a check keeps,
-/// else the first: a check then reads it again whichever it gets. No record is chosen by its
-/// check time (DES-DAEMON-SESSIONS).
+/// Of `records`, records of one file or directory, the one that `holds` says a check keeps, else
+/// the first: a check then reads it again whichever it gets. No record is chosen by its check
+/// time.
 fn held<R>(records: [Option<R>; 2], holds: impl Fn(&R) -> bool) -> Option<R> {
     match records {
         [Some(first), _] if holds(&first) => Some(first),
@@ -937,13 +931,12 @@ fn keep_ancestors(ancestors: &mut Inventory, mut next: Inventory) {
 }
 
 /// Brings `ancestors` up to date with a walk of the inventory that found `next`: each of its
-/// directories that the walk listed takes the walk's listing and `.gitignore` record, none when
-/// it found none. With `all`, the walk listed the code files, which reaches every directory
-/// that may hold one: `ancestors` takes the records of every directory it listed, and a
-/// directory it did not list leaves, so that a walk that lists no code, which drops the code
-/// directories from the inventory, leaves the next listing of the code files reading no
-/// `.gitignore` again (DES-INPUTS-AND-KEYS). Costs one lookup per directory of `ancestors`, and
-/// with `all` one per directory the walk listed.
+/// directories that the walk listed takes the walk's listing and `.gitignore` record, none when it
+/// found none. With `all`, the walk listed the code files, which reaches every directory that may
+/// hold one: `ancestors` takes the records of every directory it listed, and a directory it did
+/// not list leaves, so that a walk that lists no code, which drops the code directories from the
+/// inventory, leaves the next listing of the code files reading no `.gitignore` again. Costs one
+/// lookup per directory of `ancestors`, and with `all` one per directory the walk listed.
 fn refresh_ancestors(ancestors: &mut Inventory, next: &Inventory, all: bool) {
     let Inventory {
         directories,
@@ -1650,7 +1643,7 @@ pub(crate) fn ignored(ignores: &[(String, Arc<Gitignore>)], path: &str, is_dir: 
         .unwrap_or(false)
 }
 
-/// A `.gitignore` that Mara's matcher, the `ignore` crate, cannot apply (DES-INPUTS-AND-KEYS).
+/// A `.gitignore` that Mara's matcher, the `ignore` crate, cannot apply.
 const UNSUPPORTED_GITIGNORE: &str = "unsupported-gitignore";
 
 /// Compiles the contents of a `.gitignore` file to match paths relative to its directory, with
@@ -1760,12 +1753,11 @@ mod tests {
         Inputs::shared(Arc::clone(session), Arc::default(), Arc::default())
     }
 
-    /// Runs `change`, which changes the file or directory `path`, then sets the mtime of `path`
-    /// a second past the one it had before. A test whose checks come an hour late settles every
-    /// stat it reads, so without this a change in the timestamp tick of the stat that a check
-    /// saw would leave that stat as it was where timestamps are coarse, as with Linux 6.8 on
-    /// GitHub's `ubuntu-22.04` images (1 ms). A request's real check finds such a change by
-    /// the 2 s rule (DES-INPUTS-AND-KEYS).
+    /// Runs `change`, which changes the file or directory `path`, then sets the mtime of `path` a
+    /// second past the one it had before. A test whose checks come an hour late settles every stat
+    /// it reads, so without this a change in the timestamp tick of the stat that a check saw would
+    /// leave that stat as it was where timestamps are coarse, as with Linux 6.8 on GitHub's
+    /// `ubuntu-22.04` images (1 ms). A request's real check finds such a change by the 2 s rule.
     fn visibly(path: &Path, change: impl FnOnce()) {
         let before = fs::symlink_metadata(path).unwrap().modified().unwrap();
         change();
@@ -1773,9 +1765,9 @@ mod tests {
         fs::File::open(path).unwrap().set_modified(after).unwrap();
     }
 
-    /// `get` of a code location answers from the record of the file that a check keeps, never
-    /// from the one checked last by the clock: here the clock stepped back between an earlier
-    /// `get`, which kept the old contents, and a scan of the new ones (DES-DAEMON-SESSIONS).
+    /// `get` of a code location answers from the record of the file that a check keeps, never from
+    /// the one checked last by the clock: here the clock stepped back between an earlier `get`,
+    /// which kept the old contents, and a scan of the new ones.
     #[test]
     fn kept_contents_are_chosen_by_stat_not_by_time() {
         let dir = tempfile::tempdir().unwrap();

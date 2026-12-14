@@ -1,4 +1,4 @@
-//! `mara mcp` as a client of the daemon: the MCP cases of VER-DAEMON-START (DES-MCP-SERVER).
+//! MCP requests during startup and after the daemon starts serving.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -108,7 +108,7 @@ impl Server {
     }
 
     /// The text of a call of `tool` with `arguments`, and whether it is an error, from a response
-    /// that has exactly the form DES-MCP-SERVER gives it ([`tool_result`]).
+    /// that has exactly the form "MCP server" gives it ([`tool_result`]).
     pub(crate) fn call_tool(&mut self, tool: &str, arguments: Value) -> (String, bool) {
         self.send("tools/call", json!({"name": tool, "arguments": arguments}));
         let response = self.receive(crate::RUN_WAIT).expect("an answer");
@@ -182,9 +182,10 @@ fn a_server_sends_calls_to_the_daemon_that_the_cli_started() {
     assert_eq!(server.finish(), stats);
 }
 
-/// The four calls of VER-DAEMON-START: a call served in-process reports a cold request, and so
+/// Four calls during daemon startup: a call served in-process reports a cold request, and so
 /// does the first response of the daemon it started, for the opening of its session. Had a call
 /// served in-process been answered by a daemon, the call after it would report nothing.
+// @mara verifies REQ-FIRST-CALL-IN-PROCESS
 #[test]
 fn a_server_serves_in_process_until_a_daemon_runs_and_then_through_it() {
     let test = Test::new();
@@ -242,7 +243,7 @@ fn a_server_in_direct_mode_reaches_and_starts_no_daemon() {
     assert_eq!(test.daemons(), [pid]);
 }
 
-/// DES-OPERATIONS: a parameter of an option that does not repeat takes one value, so two are
+/// "Operations": a parameter of an option that does not repeat takes one value, so two are
 /// rejected, by a server in direct mode and by one with a daemon to send its calls to alike.
 #[test]
 fn a_repeated_option_is_rejected_in_direct_mode_and_with_a_daemon_alike() {

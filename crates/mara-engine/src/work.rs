@@ -1,4 +1,4 @@
-//! Work counters (DES-PERFORMANCE-HARNESS in `docs/performance.mara.md`).
+//! Work counters.
 
 use std::ops::AddAssign;
 

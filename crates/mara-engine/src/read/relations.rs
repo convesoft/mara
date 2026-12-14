@@ -1,5 +1,5 @@
 //! `relation list`: the connections one hop from a node (REQ-DIRECT-NEIGHBOURS in
-//! `docs/retrieval/index.mara.md`).
+//! `docs/retrieval.mara.md`).
 
 use std::collections::HashMap;
 
@@ -87,8 +87,8 @@ pub struct RelationPage {
 /// them. With `names`, only the relations of those forward or inverse names.
 ///
 /// With `code`, an item's code links follow its incoming links, in path and line order, and
-/// `<path>` or `<path>:<line>` of a code file names its code links, or that line's
-/// (DES-CODE-MARKERS). A marker that names an ID several items have connects to each of them.
+/// `<path>` or `<path>:<line>` of a code file names its code links, or that line's. A marker that
+/// names an ID several items have connects to each of them.
 pub fn relation_list(
     documents: &Documents<'_>,
     code: Option<&CodeLinks>,
@@ -152,9 +152,8 @@ pub fn relation_list(
     page_of(summary, connections, key, documents, paging)
 }
 
-/// The code file, by its index in the layer, and the line that `address` names, as
-/// `<path>` or `<path>:<line>`; `None` when it names no code file. The line names the location
-/// that holds it (DES-CODE-MARKERS).
+/// The code file, by its index in the layer, and the line that `address` names, as `<path>` or
+/// `<path>:<line>`; `None` when it names no code file. The line names the location that holds it.
 fn code_node(code: &CodeLinks, address: &str) -> Result<Option<(usize, Option<usize>)>, ReadError> {
     let layer = &code.layer;
     if let Some(file) = layer.file(address) {
@@ -299,7 +298,7 @@ impl Connection {
 }
 
 /// The summaries of the items that one request names, each made once: an item's `Type` and `ID`
-/// rows may follow many others, and many links may name one item (DES-PERFORMANCE-HARNESS).
+/// rows may follow many others, and many links may name one item.
 #[derive(Default)]
 struct Summaries(HashMap<usize, NodeSummary>);
 

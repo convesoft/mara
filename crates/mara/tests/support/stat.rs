@@ -10,7 +10,7 @@ use std::time::Duration;
 /// change settles its stat, so without this a change in the timestamp tick of the stat that
 /// request saw would leave that stat as it was where timestamps are coarse, as with Linux 6.8 on
 /// GitHub's `ubuntu-22.04` images (1 ms). A request's real check finds such a change by the 2 s
-/// rule (DES-INPUTS-AND-KEYS).
+/// rule.
 pub fn visibly(path: &Path, change: impl FnOnce()) {
     let before = fs::symlink_metadata(path).unwrap().modified().unwrap();
     change();

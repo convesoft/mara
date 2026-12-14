@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Prepare of release.yml (DES-RELEASE-WORKFLOW in docs/distribution.mara.md), run at the root of
-# the checked-out commit:
+# Prepare of release.yml, run at the root of the checked-out commit:
 #
 #   release-prepare.sh
 #

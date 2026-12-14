@@ -1,5 +1,5 @@
-//! Tests of the fact relations and the checks of supplied inputs. VER-FACT-ROWS and
-//! VER-REQUEST-INPUTS run through Soufflé in `crates/mara/tests/facts`.
+//! Check fact rows and input validation. The integration tests in `crates/mara/tests/facts` pass
+//! them through Soufflé.
 
 use std::sync::Arc;
 

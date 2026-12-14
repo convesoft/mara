@@ -1,10 +1,7 @@
-//! One Mara document parsed into items, metadata rows, links and problems: DES-REGIONS,
-//! DES-ITEM-STRUCTURE and DES-METADATA-TABLE in `docs/format.mara.md`, DES-MID-ANCHOR and
-//! DES-RELATION-LINKS in `docs/identity.mara.md`.
+//! Parse a Markdown document into items, metadata rows, links and problems.
 //!
-//! One `pulldown-cmark` pass per document (DES-SNAPSHOT). The result depends only on the bytes:
-//! the schema and the path are applied later (DES-INPUTS-AND-KEYS), so it is keyed by
-//! [`DocumentKey`].
+//! One `pulldown-cmark` pass per document. The result depends only on the bytes: the schema and
+//! the path are applied later, so it is keyed by [`DocumentKey`].
 
 mod html;
 mod region;
@@ -25,7 +22,7 @@ use crate::work::WorkCounts;
 /// A change to any of it takes a new version, which changes every [`DocumentKey`].
 pub const PARSER_VERSION: u32 = 12;
 
-/// The key of a parsed document: parser version and file hash (DES-INPUTS-AND-KEYS).
+/// The key of a parsed document: parser version and file hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DocumentKey {
     pub parser_version: u32,
@@ -47,12 +44,11 @@ impl DocumentKey {
 pub struct Document {
     /// Items in source order.
     pub items: Vec<Item>,
-    /// Narrative units in source order (DES-NARRATIVE-UNITS).
+    /// Narrative units in source order.
     pub units: Vec<Unit>,
     /// Mentions outside every item, in source order.
     pub mentions: Vec<Link>,
-    /// The search words of the items and narrative units, each once, in byte order
-    /// (DES-SNAPSHOT).
+    /// The search words of the items and narrative units, each once, in byte order.
     pub words: Vec<Word>,
     /// Bytes of each top-level block, in source order.
     pub blocks: Vec<Range<usize>>,
@@ -61,12 +57,12 @@ pub struct Document {
     pub definitions: Vec<Range<usize>>,
     /// Every link, image and footnote reference, in source order, as resolved.
     pub references: Vec<Reference>,
-    /// Each region that starts with a heading followed by a metadata table with a `Type` row
-    /// and lacks only its MID anchor, in source order (DES-ITEM-STRUCTURE). Fix adds the anchor.
+    /// Each region that starts with a heading followed by a metadata table with a `Type` row and
+    /// lacks only its MID anchor, in source order. Fix adds the anchor.
     pub anchorless: Vec<Anchorless>,
     /// Where reading started a region without a `---` before it, at a heading followed by an
-    /// item's table or at the paragraph of inline HTML right before that heading, in source
-    /// order (DES-REGIONS). Fix inserts the `---` there.
+    /// item's table or at the paragraph of inline HTML right before that heading, in source order.
+    /// Fix inserts the `---` there.
     pub unseparated: Vec<usize>,
     /// In line order.
     problems: Vec<Problem>,
@@ -88,8 +84,8 @@ pub struct Posting {
     pub zone: Zone,
     /// The byte of the document where the word's first occurrence in the zone starts, from the
     /// parser's source ranges; for a word that starts in a decoded entity, or in a code span over
-    /// several lines, where that entity or code span starts (DES-SEARCH-REQUESTS). A parsed
-    /// document holds at most [`MAX_DOCUMENT_BYTES`], so every offset fits.
+    /// several lines, where that entity or code span starts. A parsed document holds at most
+    /// [`MAX_DOCUMENT_BYTES`], so every offset fits.
     pub at: u32,
 }
 
@@ -155,7 +151,7 @@ pub struct Item {
     /// The metadata rows that have a key and a value, in source order, the header row first. A
     /// row with more than two cells holds its first two.
     pub rows: Vec<Row>,
-    /// The mentions in the heading and the body (DES-RELATION-LINKS).
+    /// The mentions in the heading and the body.
     pub mentions: Vec<Link>,
     /// Bytes from the anchor to the end of the item's last block.
     pub span: Range<usize>,
@@ -164,7 +160,7 @@ pub struct Item {
     /// The line of the item's last byte.
     pub end_line: usize,
     /// Bytes of the text after the anchor in its paragraph, when the anchor is merged into one;
-    /// empty, at the item's start, otherwise. It starts the item's body (DES-NARRATIVE-UNITS).
+    /// empty, at the item's start, otherwise. It starts the item's body.
     pub lead: Range<usize>,
     /// Bytes of the metadata table, from its first `|` to the end of its last row's text.
     pub table: Range<usize>,
@@ -196,8 +192,8 @@ pub struct Anchorless {
     pub line: usize,
 }
 
-/// A narrative unit: in a region that is no item, a heading and the blocks up to the next
-/// heading, or the blocks before the region's first heading (DES-NARRATIVE-UNITS).
+/// A narrative unit: in a region that is no item, a heading and the blocks up to the next heading,
+/// or the blocks before the region's first heading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unit {
     /// The text of the heading that starts the unit, without its Markdown syntax.
@@ -285,8 +281,7 @@ impl Link {
         }
     }
 
-    /// A body or narrative link that is not an absolute URL and whose fragment is a MID
-    /// (DES-RELATION-LINKS).
+    /// A body or narrative link that is not an absolute URL and whose fragment is a MID.
     fn is_mention(&self) -> bool {
         self.fragment.as_deref().is_some_and(is_mid) && !has_scheme(&self.path)
     }
@@ -309,8 +304,8 @@ impl Document {
     }
 }
 
-/// The most bytes of a document: every byte offset of it fits the `u32` of a [`Posting`]. A
-/// longer document is refused before it is read (DES-REGIONS).
+/// The most bytes of a document: every byte offset of it fits the `u32` of a [`Posting`]. A longer
+/// document is refused before it is read.
 pub const MAX_DOCUMENT_BYTES: usize = u32::MAX as usize;
 
 // @mara implements REQ-SOURCE-IS-PUBLISHED-FORM
@@ -356,7 +351,7 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
     let text = lone_cr_as_lf(text);
     let text = text.as_ref();
     let (start, anchors) = front_matter(text);
-    // Front matter is not Markdown, so an item in it would be lost without a word (DES-REGIONS).
+    // Front matter is not Markdown, so an item in it would be lost without a word.
     let skipped: Vec<Problem> = anchors
         .into_iter()
         .map(|(mid, offset)| Problem {
@@ -458,8 +453,8 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
     document
 }
 
-/// The schema name that a key or value label matches: labels match case-insensitively, and a
-/// space in a label stands for `_` in the name (DES-METADATA-TABLE). Schema names are ASCII.
+/// The schema name that a key or value label matches: labels match case-insensitively, and a space
+/// in a label stands for `_` in the name. Schema names are ASCII.
 pub fn label_name(label: &str) -> String {
     label
         .chars()
@@ -473,7 +468,7 @@ pub fn label_name(label: &str) -> String {
         .collect()
 }
 
-/// Whether `text` is a MID: a canonical uppercase ULID (DES-MID-ANCHOR).
+/// Whether `text` is a MID: a canonical uppercase ULID.
 pub fn is_mid(text: &str) -> bool {
     const CROCKFORD: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let bytes = text.as_bytes();
@@ -491,7 +486,7 @@ pub(crate) fn has_scheme(destination: &str) -> bool {
 }
 
 /// Where the Markdown starts: after a UTF-8 byte order mark and a YAML front matter block. Also
-/// the MID anchor lines of that block, with their offsets (DES-REGIONS).
+/// the MID anchor lines of that block, with their offsets.
 pub(crate) fn front_matter(text: &str) -> (usize, Vec<(&str, usize)>) {
     let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
     let is_fence = |line: &str| line.trim_end() == "---";
@@ -515,8 +510,8 @@ pub(crate) fn front_matter(text: &str) -> (usize, Vec<(&str, usize)>) {
 }
 
 /// `text` with each lone CR read as LF. CommonMark ends a line at either, but `pulldown-cmark`
-/// does not end fenced code, indented code or an HTML block at a lone CR (DES-REGIONS). One byte
-/// replaces one byte, so every offset stays that of the file.
+/// does not end fenced code, indented code or an HTML block at a lone CR. One byte replaces one
+/// byte, so every offset stays that of the file.
 fn lone_cr_as_lf(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
     let is_lone = |at: usize| bytes[at] == b'\r' && bytes.get(at + 1) != Some(&b'\n');
@@ -531,7 +526,7 @@ fn lone_cr_as_lf(text: &str) -> Cow<'_, str> {
 }
 
 /// The MID of `line` when it is a MID anchor on a line of its own: exactly `<a id="<MID>"></a>`
-/// once the spaces, tabs and line ending around it are removed (DES-MID-ANCHOR).
+/// once the spaces, tabs and line ending around it are removed.
 fn anchor_line(line: &str) -> Option<&str> {
     line.trim_matches([' ', '\t', '\r', '\n'])
         .strip_prefix("<a id=\"")

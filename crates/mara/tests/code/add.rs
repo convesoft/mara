@@ -1,6 +1,6 @@
-//! VER-CODE-ADD: `code add` through the real CLI, with `HOME` and the per-user cache inside the
-//! test's temporary directory and the fixture grammars served by the test on a loopback port.
-//! Only the ignored test reaches another machine.
+//! `code add` through the real CLI, with `HOME` and the per-user cache inside the test's temporary
+//! directory and the fixture grammars served by the test on a loopback port. Only the ignored test
+//! reaches another machine.
 
 use std::fs;
 use std::path::{Path, PathBuf};

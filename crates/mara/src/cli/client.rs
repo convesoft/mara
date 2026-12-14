@@ -1,5 +1,5 @@
-//! The CLI and the MCP server as clients of the daemon (REQ-FIRST-CALL-IN-PROCESS and
-//! DES-DAEMON-LIFECYCLE in `docs/daemon/index.mara.md`).
+//! The CLI and the MCP server as clients of the daemon (REQ-FIRST-CALL-IN-PROCESS in
+//! `docs/daemon.mara.md`).
 //!
 //! A document operation goes to the daemon of this build when one runs ([`request`]). When none
 //! runs, the client starts one in the background with `mara daemon start` and runs the operation
@@ -38,11 +38,10 @@ use serde_json::{Value, json};
 use super::{Args, Context, FORMAT, Failure, OPERATIONS, Operation, PROJECT, Reply, Run};
 
 /// The document operations that always run in the calling process: they create or convert a
-/// project, as `prime` reads one (DES-DAEMON-LIFECYCLE).
+/// project, as `prime` reads one.
 const IN_PROCESS: &[&[&str]] = &[&["project", "init"], &["project", "convert"]];
 
-/// The document operations that write: a daemon that stops lets them finish
-/// (DES-DAEMON-LIFECYCLE).
+/// The document operations that write: a daemon that stops lets them finish.
 const WRITES: &[&[&str]] = &[
     &["item", "create"],
     &["item", "update"],
@@ -351,9 +350,9 @@ fn start_daemon(cwd: PathBuf, project: Option<PathBuf>) {
 /// session since its previous response, or a refusal, which runs nothing, when the request
 /// names no operation the daemon serves or carries arguments that the operation does not take.
 ///
-/// The request runs in the session of its project, opened unless it is open
-/// (DES-DAEMON-SESSIONS); a request that selects no project runs without one and reports its own
-/// counts. Every request checks the project's inputs on disk (REQ-NEVER-STALE).
+/// The request runs in the session of its project, opened unless it is open; a request that
+/// selects no project runs without one and reports its own counts. Every request checks the
+/// project's inputs on disk (REQ-NEVER-STALE).
 pub fn answer(
     request: &Value,
     sessions: &Sessions,
@@ -426,9 +425,9 @@ pub fn writes(request: &Value) -> bool {
     WRITES.contains(&words.as_slice())
 }
 
-/// Whether the daemon serves the operation `words` to browsers (DES-BROWSER-LISTENER): `Some(true)`
-/// for a document operation that native clients send to the daemon, `Some(false)` for another
-/// operation, which fails with `unavailable-operation`, and `None` when no operation has them.
+/// Whether the daemon serves the operation `words` to browsers: `Some(true)` for a document
+/// operation that native clients send to the daemon, `Some(false)` for another operation, which
+/// fails with `unavailable-operation`, and `None` when no operation has them.
 pub fn served_to_browsers(words: &[&str]) -> Option<bool> {
     let operation = OPERATIONS
         .iter()

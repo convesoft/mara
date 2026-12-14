@@ -1,6 +1,6 @@
 //! Invariants in validation: every program evaluated once, and the rows of its invariants as
-//! diagnostics (DES-RULE-CONSUMERS in `docs/rules/index.mara.md`, DES-RULE-EXECUTION in
-//! `docs/rules/evaluation.mara.md`).
+//! diagnostics (`docs/rules/index.mara.md` (Programs and their consumers),
+//! `docs/rules/evaluation.mara.md` (Evaluation limits and errors)).
 
 use mara_engine::config::EntryKind;
 use mara_engine::diagnostic::Diagnostic;
@@ -35,11 +35,10 @@ pub struct Invariants {
 }
 
 /// Evaluates the programs of `scope` in `generation`, each once with the facts of its snapshot
-/// when an invariant consumes it, else against empty facts, which compiles it. Validation
-/// supplies no input: each input that an entry lists is empty, and no source is complete but
-/// code. A program that an invariant consumes and that uses code links reads those that `code`
-/// gives, called at most once, and `source_complete("code")` when all code was read
-/// (DES-CODE-READERS).
+/// when an invariant consumes it, else against empty facts, which compiles it. Validation supplies
+/// no input: each input that an entry lists is empty, and no source is complete but code. A
+/// program that an invariant consumes and that uses code links reads those that `code` gives,
+/// called at most once, and `source_complete("code")` when all code was read.
 pub fn invariants(
     generation: &Generation,
     scope: Scope,
@@ -121,8 +120,7 @@ pub fn invariants(
             limits,
         );
         outcome.keys.push(key);
-        // A session's request reads what an earlier request of the session ran
-        // (DES-DAEMON-SESSIONS).
+        // A session's request reads what an earlier request of the session ran.
         let kept;
         let evaluated = match &generation.evaluated {
             Some(evaluated) => {

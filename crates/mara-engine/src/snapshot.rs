@@ -1,6 +1,5 @@
-//! The document snapshot of one input generation: items, narrative units, ID and MID maps,
-//! forward and inverse edges, item spans and the token index (DES-SNAPSHOT and DES-INPUTS-AND-KEYS in
-//! `docs/engine.mara.md`).
+//! The document snapshot of one input generation: items, narrative units, ID and MID maps, forward
+//! and inverse edges, item spans and the token index.
 //!
 //! A snapshot is assembled from per-file results ([`ParsedFile`]) that the host keeps by their
 //! [`DocumentKey`], so a one-file change re-parses that file and then rebuilds the indexes in one
@@ -57,7 +56,7 @@ pub struct DocumentInput {
 }
 
 /// The key of a snapshot: its documents' paths and keys, the schema hash and the configuration
-/// hash (DES-INPUTS-AND-KEYS).
+/// hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SnapshotKey(pub Hash);
 
@@ -348,8 +347,7 @@ impl Snapshot {
     /// The vocabulary index of matches within `edits` edits, 1 or 2 (REQ-TYPO-TOLERANT-SEARCH):
     /// the words with a posting outside the ID and MID zone whose length a query word allowed
     /// `edits` can reach ([`spelling::reachable`]), 3 to 8 characters for one edit and 6 to 20 for
-    /// two. Built from the token index on its first use, then kept with the snapshot
-    /// (DES-SNAPSHOT).
+    /// two. Built from the token index on its first use, then kept with the snapshot.
     pub fn spellings(&self, edits: usize) -> &Spellings {
         let edits = edits.clamp(1, 2);
         self.spellings[edits - 1].get_or_init(|| {
@@ -362,14 +360,14 @@ impl Snapshot {
         })
     }
 
-    /// The fact relations of the snapshot (DES-FACT-BRIDGE): derived on their first use, then
-    /// kept with the snapshot, so that every run on it reads the same rows.
+    /// The fact relations of the snapshot: derived on their first use, then kept with the
+    /// snapshot, so that every run on it reads the same rows.
     pub fn facts(&self) -> &Facts {
         self.facts.get_or_init(|| facts::derive(self))
     }
 
     /// The revision of the item at `index`: the hash of its region, as `get` returns it and the
-    /// `revision` facts hold it (DES-FACT-BRIDGE).
+    /// `revision` facts hold it.
     pub fn revision(&self, index: usize) -> String {
         let contents = &self.documents[self.items[index].document].file.contents;
         Hash::of_bytes(&contents[self.item(index).span.clone()]).to_string()

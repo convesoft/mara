@@ -1,6 +1,6 @@
-//! The setup of the Node and browser cases (VER-HOST-COMPARISON in `docs/verification.mara.md`):
-//! a temporary directory for the test, the fixtures that a module compares against, and one run
-//! of a module by `node --test`, after which no process that names the directory may run.
+//! The setup of the Node and browser cases: a temporary directory for the test, the fixtures that
+//! a module compares against, and one run of a module by `node --test`, after which no process
+//! that names the directory may run.
 //!
 //! The module gets, in its environment:
 //!
@@ -24,7 +24,7 @@ use std::process::{Command, Stdio};
 
 use tempfile::TempDir;
 
-/// The oldest Node that the packages support (DES-PACKAGES).
+/// The oldest Node that the packages support.
 const NODE_MINIMUM: (u32, u32) = (26, 1);
 
 /// The temporary directory of one test.

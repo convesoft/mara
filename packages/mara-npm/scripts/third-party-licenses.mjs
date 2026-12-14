@@ -1,6 +1,6 @@
-// `THIRD-PARTY-LICENSES` of a package (DES-PACKAGES): the licence files of every crate that Cargo
-// builds for some workspace members on a target, from `cargo metadata`: `mara` and `mara-node` on
-// the host for a native package, `mara-wasm` on `wasm32-unknown-unknown` for the dispatcher.
+// `THIRD-PARTY-LICENSES` of a package: the licence files of every crate that Cargo builds for some
+// workspace members on a target, from `cargo metadata`: `mara` and `mara-node` on the host for a
+// native package, `mara-wasm` on `wasm32-unknown-unknown` for the dispatcher.
 
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
