@@ -309,6 +309,25 @@
 
 ---
 
+<a id="01M9TBM7XSQTGE942HB1CE2DQH"></a>
+
+## Keep Soufflé's proof for each row despite repeated scans
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-SOUFFLE-ROOT-PROOFS |
+| Status | Accepted |
+| Justifies | [REQ-EXPLAIN-OUTCOMES](rules/evaluation.mara.md#01M7BF6HCQX66B3MYRH5BZM6BE) |
+| Justifies | [REQ-NEAR-LINEAR-SCALING](performance.mara.md#01M7BF6H3K1M4HMG6CW2B85VQK) |
+
+- Keep one Soufflé `explain` command per selected row. Explaining only the requested page would hide failures on later pages and change the exit status. Reordering commands can change which proofs survive a timeout.
+- In Soufflé 2.5, `ExplainProvenanceImpl.h` starts `findTuple` at the first tuple for each root proof. Explaining all *n* distinct rows visits *n(n + 1)/2* tuples in any order. An index on Mara's proof leaves cannot shorten that scan.
+- The console has no indexed or bulk command for root proofs. `subproof` needs a label from a truncated tree. `query` returns matches and `measure` prints statistics. Neither returns proofs.
+- At 16,000 sources, `gate_and_proof_growth_per_doubling` explains 160 rows with 64 folded tag leaves each. To measure root lookups separately, replace the rule and its tag helpers with `incoming(m,s) :- edge(_,s,m,_,_), item(s,_,_,_,_,_), title(s,t), folded(t,_).`
+- With that rule, `query report links --id REQ-HUB --limit 1` targets 16,000 rows. The 128,008,000 tuple visits can exceed the default 10 seconds. The gate outcome and completed proofs stand. Unfinished rows report the time limit.
+
+---
+
 <a id="01M7F9N0JK7BSWE98V9VTCGBV0"></a>
 
 ## Exempt the converter from the scaling test
