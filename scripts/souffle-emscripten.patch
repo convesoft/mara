@@ -221,6 +221,20 @@ Instrumenting the compiler too slows down wide provenance queries.
 +    const bool tupleUsed = usesTuple(*indexScan, indexScan->getTupleId());
 
      // if not used, transform the IndexScan operation to an existence check
+@@ -66,5 +66,5 @@
+ bool IfConversionTransformer::convertIndexScans(Program& program) {
+     bool changed = false;
+-    forEachQueryMap(program, [&](auto&& go, Own<Node> node) -> Own<Node> {
++    forEachOperation(program, [&](Own<Operation>& node) {
+         if (const IndexScan* scan = as<IndexScan>(node)) {
+             if (Own<Operation> op = rewriteIndexScan(scan)) {
+@@ -73,6 +73,4 @@
+             }
+         }
+-        node->apply(go);
+-        return node;
+     });
+     return changed;
 
 --- a/src/ram/transform/IfExistsConversion.cpp
 +++ b/src/ram/transform/IfExistsConversion.cpp
@@ -346,22 +360,25 @@ Instrumenting the compiler too slows down wide provenance queries.
 +#include "ram/NestedOperation.h"
  #include "ram/Node.h"
  #include "ram/Query.h"
-@@ -40,3 +41,18 @@
+@@ -40,3 +41,21 @@
  }
 
 +// Rewrites that only inspect operations can follow the single child of each
 +// operation after replacement without recursing through the rest of the plan.
 +template <typename F>
++void forEachOperation(Query& query, F&& rewrite) {
++    auto* slot = &query.operationRef();
++    for (;;) {
++        rewrite(*slot);
++        auto* nested = as<NestedOperation>(*slot);
++        if (!nested) break;
++        slot = &nested->operationRef();
++    }
++}
++
++template <typename F>
 +void forEachOperation(Program& program, F&& rewrite) {
-+    forEachQuery(program, [&](Query& query) {
-+        auto* slot = &query.operationRef();
-+        for (;;) {
-+            rewrite(*slot);
-+            auto* nested = as<NestedOperation>(*slot);
-+            if (!nested) break;
-+            slot = &nested->operationRef();
-+        }
-+    });
++    forEachQuery(program, [&](Query& query) { forEachOperation(query, rewrite); });
 +}
 +
  }  // namespace souffle::ram
@@ -465,3 +482,116 @@ Instrumenting the compiler too slows down wide provenance queries.
 -        return node;
      });
      return changed;
+
+--- a/src/ram/transform/CollapseFilters.cpp
++++ b/src/ram/transform/CollapseFilters.cpp
+@@ -32,5 +32,5 @@
+ bool CollapseFiltersTransformer::collapseFilters(Program& program) {
+     bool changed = false;
+-    forEachQueryMap(program, [&](auto&& go, Own<Node> node) -> Own<Node> {
++    forEachOperation(program, [&](Own<Operation>& node) {
+         if (const Filter* filter = as<Filter>(node)) {
+             // true if two consecutive filters in loop nest found
+@@ -54,7 +54,4 @@
+             }
+         }
+-
+-        node->apply(go);
+-        return node;
+     });
+     return changed;
+
+--- a/src/ram/transform/TupleId.cpp
++++ b/src/ram/transform/TupleId.cpp
+@@ -35,14 +35,17 @@
+         std::size_t ctr = 0;
+
+-        visit(query, [&](TupleOperation& search) {
+-            if (ctr != search.getTupleId()) {
++        forEachOperation(query, [&](Own<Operation>& op) {
++            auto* search = as<TupleOperation>(op);
++            if (!search) return;
++            if (ctr != search->getTupleId()) {
+                 changed = true;
+             }
+-            reorder[search.getTupleId()] = ctr;
+-            search.setTupleId(ctr);
++            reorder[search->getTupleId()] = ctr;
++            search->setTupleId(ctr);
+             ctr++;
+         });
+
+-        query.apply(nodeMapper<Node>([&](auto&& go, Own<Node> node) -> Own<Node> {
++        auto renumber = nodeMapper<Node>([&](auto&& go, Own<Node> node) -> Own<Node> {
++            if (isA<Operation>(node)) return node;
+             if (auto* element = as<TupleElement>(node)) {
+                 if (reorder[element->getTupleId()] != element->getTupleId()) {
+@@ -54,5 +57,6 @@
+             node->apply(go);
+             return node;
+-        }));
++        });
++        forEachOperation(query, [&](Own<Operation>& op) { op->apply(renumber); });
+     });
+
+
+--- a/src/ram/transform/ReorderConditions.cpp
++++ b/src/ram/transform/ReorderConditions.cpp
+@@ -35,5 +35,7 @@
+
+     bool changed = false;
+-    forEachQueryMap(tu.getProgram(), [&](auto&& go, Own<Node> node) -> Own<Node> {
++    auto reorder = nodeMapper<Node>([&](auto&& go, Own<Node> node) -> Own<Node> {
++        // The outer loop visits each operation. Only descend into its local expressions.
++        if (isA<Operation>(node)) return node;
+         if (const Condition* condition = as<Condition>(node)) {
+             VecOwn<Condition> sortedConds;
+@@ -57,4 +59,5 @@
+         return node;
+     });
++    forEachOperation(tu.getProgram(), [&](Own<Operation>& op) { op->apply(reorder); });
+     return changed;
+ }
+
+--- a/src/interpreter/Generator.cpp
++++ b/src/interpreter/Generator.cpp
+@@ -315,8 +315,34 @@
+
+ NodePtr NodeGenerator::visit_(type_identity<ram::IndexScan>, const ram::IndexScan& iScan) {
+-    orderingContext.addTupleWithIndexOrder(iScan.getTupleId(), iScan);
+-    SuperInstruction indexOperation = getIndexSuperInstInfo(iScan);
+-    NodeType type = constructNodeType(global, "IndexScan", lookup(iScan.getRelation()));
+-    return mk<IndexScan>(type, &iScan, nullptr, visit_(type_identity<ram::TupleOperation>(), iScan),
+-            encodeView(&iScan), std::move(indexOperation));
++    // Encode tuple references in scan order, then wrap the child from the inside out.
++    struct PendingScan {
++        const ram::IndexScan* scan;
++        SuperInstruction bounds;
++        const ram::Break* stop;
++        NodePtr condition;
++    };
++    std::vector<PendingScan> pending;
++    const ram::Operation* next = &iScan;
++    while (next->getKind() == ram::Node::NK_IndexScan) {
++        const auto* scan = as<ram::IndexScan>(next);
++        orderingContext.addTupleWithIndexOrder(scan->getTupleId(), *scan);
++        auto bounds = getIndexSuperInstInfo(*scan);
++        next = &scan->getOperation();
++        const auto* stop = as<ram::Break>(next);
++        pending.push_back({scan, std::move(bounds), stop, stop ? dispatch(stop->getCondition()) : nullptr});
++        if (stop) next = &stop->getOperation();
++    }
++    auto child = dispatch(*next);
++    for (auto it = pending.rbegin(); it != pending.rend(); ++it) {
++        auto& [scan, bounds, stop, condition] = *it;
++        if (stop) {
++            child = mk<Break>(I_Break, stop, std::move(condition), std::move(child));
++        }
++        if (engine.profileEnabled && engine.frequencyCounterEnabled && !scan->getProfileText().empty()) {
++            child = mk<TupleOperation>(I_TupleOperation, scan, std::move(child));
++        }
++        auto type = constructNodeType(global, "IndexScan", lookup(scan->getRelation()));
++        child = mk<IndexScan>(type, scan, nullptr, std::move(child), encodeView(scan), std::move(bounds));
++    }
++    return child;
+ }

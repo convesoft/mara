@@ -115,7 +115,11 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
         const expected = cli(workspace.root, "query_execute", args);
         assert.equal(expected.status, 0, JSON.stringify(expected));
         assert.equal(expected.json.rows.length, operator === "=" ? 2 : 0);
-        assert.deepEqual(evaluated.result, expected.json, JSON.stringify(evaluated.error));
+        assert.deepEqual(
+          evaluated.result,
+          expected.json,
+          `${shape}, ${count} joins, x0 ${operator} x${count}: ${JSON.stringify(evaluated.error)}`,
+        );
         assert.deepEqual([evaluated.stats.program_runs, evaluated.stats.subprocess_spawns], [1, 0]);
         const native = cliStats(workspace.root, "query_execute", args);
         assert.deepEqual([native.program_runs, native.subprocess_spawns], [1, 1]);

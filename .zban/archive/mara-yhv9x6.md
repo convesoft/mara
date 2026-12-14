@@ -22,9 +22,13 @@ ARM CI job 151782474664 on 244b0248 still reported a stack overflow for the disc
 
 With both changes and a clean WebAssembly build, all ten browser_limits cases and pnpm run checks:fast passed on x86-64. The numeric join now returns the same error and warning as the CLI in one program run per request. The edit survives and the next validation agrees with the CLI.
 
+After a fresh `pnpm nx run mara-browser:build --skip-nx-cache`, all ten cases passed in three consecutive runs of `cargo test --locked -p mara --test hosts browser_limits -- --nocapture` in Chromium on x86-64. The CLI and browser agreed on connected and disconnected joins at 400 and 800 hops. At 1,000 hops the disconnected query returned both rows and numeric validation reported both diagnostics. Each host ran the program once, with one native spawn and no browser spawns. The edits survived, the worker answered the next query, and a successful lookup stopped before the bad conversion.
+
 ## Decisions made
 
 - Walk nested filters and tuple references iteratively in the browser build. Preserve condition order and leave memory, output, nesting and time limits unchanged (ADR-SOUFFLE-AS-PROCESS).
 - Dispatch the child of a false Break in the current frame. A true Break still returns to its enclosing scan. Without this change the disconnected 800-hop query still overflowed.
 - Walk operations from the outermost scan inward when indexing scans and removing duplicate conditions. Move the child only when replacing its parent. Copying it at each scan recursively traversed the remaining joins (ADR-SOUFFLE-AS-PROCESS).
 - Use the same iterative walk when converting scans to existence checks. With two accepted items the 1,000-hop disconnected query still failed in IfExistsConversion after indexing and duplicate removal were fixed. After this change the browser matched both CLI rows and the same worker handled the next request.
+- Use the iterative walk for index scan conversion, filter collapse, condition reordering, and tuple renumbering. Recurse only within local expressions so a long join list does not deepen the walk (ADR-SOUFFLE-AS-PROCESS).
+- Collect index bounds and `Break` conditions in scan order, then build the interpreter nodes from the inside out. This preserves tuple order and early exit without a recursive call per join (ADR-SOUFFLE-AS-PROCESS).
