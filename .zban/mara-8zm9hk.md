@@ -1,6 +1,6 @@
 ---
 title: Browser HTTP listener validates via CLI client::args (leaking format and unvalidated supplied) and duplicates browser-unavailable lists
-status: todo
+status: in-progress
 type: bug
 tags:
   - audit
