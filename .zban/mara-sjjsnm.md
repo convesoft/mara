@@ -1,6 +1,6 @@
 ---
 title: Check the writer’s read-back guarantees for inserted and untouched text
-status: todo
+status: in-progress
 type: bug
 priority: deferred
 tags:
