@@ -6,6 +6,9 @@ on:
       os:
         required: true
         type: string
+      sample:
+        type: string
+        default: ""
       suite:
         required: true
         type: string
@@ -36,11 +39,33 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Apply a representative edit only in this runner checkout
+        if: inputs.sample != ''
+        env:
+          SAMPLE: ${{ inputs.sample }}
+        run: |
+          case "$SAMPLE" in
+            control|reads)
+              sed -i 's/Holds axolotl only here\./Holds axolotl only here!/' crates/mara/tests/reads/search.rs ;;
+            project)
+              sed -i 's|inner.join(".mara"), None|inner.join(".mara/."), None|' crates/mara-in-process/tests/library/project.rs ;;
+            *) exit 1 ;;
+          esac
+          git -c user.name=CI -c user.email=ci@example.invalid commit -am "test: exercise $SAMPLE"
+
       - name: Choose functional checks from the complete PR diff
         id: scope
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: .github/scripts/integration-scope.sh
+          BASE: ${{ inputs.sample && github.sha || github.event.pull_request.base.sha }}
+          SAMPLE: ${{ inputs.sample }}
+        run: |
+          if [[ "$SAMPLE" == control ]]; then
+            echo "Functional checks: affected (previous policy for the reads edit)"
+            echo "scope=affected" >> "$GITHUB_OUTPUT"
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+          else
+            .github/scripts/integration-scope.sh
+          fi
 
       # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
       - uses: ./.github/actions/setup
@@ -101,7 +126,7 @@ jobs:
             target/affected/bin/cargo-affected
             target/affected/coverage.db
             target/affected/nx-rust-context.json
-          key: affected-v1-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}
+          key: affected-v1-${{ runner.arch }}-${{ inputs.sample && github.sha || github.event.pull_request.base.sha }}
           restore-keys: affected-v1-${{ runner.arch }}-
 
       - name: Install host prerequisites
@@ -122,7 +147,7 @@ jobs:
         if: inputs.suite == 'hosts'
         env:
           SCOPE: ${{ steps.scope.outputs.scope }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ inputs.sample && github.sha || github.event.pull_request.base.sha }}
           SUITES: ${{ steps.scope.outputs.suites }}
           BROWSER: ${{ steps.scope.outputs.browser }}
           NX_RUST_TEST_MODE: full
