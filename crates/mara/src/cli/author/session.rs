@@ -57,6 +57,19 @@ impl Session {
             Edit::Rename => CodeReads::Scan,
         };
         let generation = inputs.generation(context.now, context.work, code);
+        // @mara implements REQ-RENAME-ID
+        // @mara implements REQ-DELETE-ITEM
+        // A basic scan can mistake a string for a target or miss a real marker.
+        if let Some(layer) = &generation.code
+            && !layer.fallbacks.is_empty()
+        {
+            let message = "Mara cannot verify all code markers, so nothing was written. \
+                           Retry with `mara --no-daemon` where the pinned grammars can parse every code file.";
+            return Err(Failure {
+                diagnostics: layer.fallbacks.clone(),
+                ..Failure::new(mara::grammar::UNAVAILABLE_GRAMMAR, message.to_owned())
+            });
+        }
         Ok(Session {
             lock,
             inputs,
