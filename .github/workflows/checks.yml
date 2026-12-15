@@ -40,27 +40,11 @@ jobs:
         id: scope
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          scope=full
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/changes"
-            scope=validate
-            while IFS= read -r -d '' path; do
-              case "$path" in
-                docs/*|.zban/*) ;;
-                packages/mara-npm/*|packages/mara-browser/*)
-                  if [[ "$scope" == validate ]]; then scope=packages; fi ;;
-                crates/*/Cargo.toml) scope=full; break ;;
-                crates/*) scope=affected ;;
-                *) scope=full; break ;;
-              esac
-            done < "$RUNNER_TEMP/changes"
-          fi
-          echo "Functional checks: $scope"
-          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+        run: .github/scripts/integration-scope.sh
 
       # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
       - uses: ./.github/actions/setup
+        if: &needs-setup inputs.suite != 'native' || steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected'
 
       # Cargo's entry holds the profile and target-triple directories that the checks build into and
       # Cargo's registry, by name, so that it cannot hold `target/souffle-2.5`. Not in it: the
@@ -68,6 +52,7 @@ jobs:
       # rustc's version cache (`target/.rustc_info.json`).
       - name: Restore Cargo's build directories and registry
         id: cargo
+        if: *needs-setup
         uses: actions/cache/restore@v6
         with:
           path: &cargo-paths |
@@ -85,6 +70,7 @@ jobs:
       # passes its checks, so a binary of an older script must not be restored.
       - name: Restore Soufflé
         id: souffle
+        if: *needs-setup
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5
@@ -94,7 +80,7 @@ jobs:
       # keeps an existing module that passes its smoke run. The script pins the Emscripten SDK, and
       # the patch, the smoke run and the output-size guard that the smoke run checks are its inputs.
       - name: Restore Soufflé's WebAssembly module
-        if: inputs.suite == 'hosts' && steps.scope.outputs.scope != 'validate'
+        if: inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true'
         id: souffle-wasm
         uses: actions/cache/restore@v6
         with:
@@ -104,11 +90,11 @@ jobs:
       # The Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, only to build
       # the module.
       - name: Install the Emscripten SDK
-        if: inputs.suite == 'hosts' && steps.scope.outputs.scope != 'validate' && steps.souffle-wasm.outputs.cache-hit != 'true'
+        if: inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true' && steps.souffle-wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/emscripten
 
       - name: Restore the latest nightly baseline for this architecture
-        if: inputs.suite == 'hosts' && (steps.scope.outputs.scope == 'affected' || steps.scope.outputs.scope == 'packages')
+        if: inputs.suite == 'hosts' && contains(fromJSON('["affected","packages","node","in-process"]'), steps.scope.outputs.scope)
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -121,9 +107,9 @@ jobs:
       - name: Install host prerequisites
         if: inputs.suite == 'hosts'
         env:
-          SCOPE: ${{ steps.scope.outputs.scope }}
+          BROWSER: ${{ steps.scope.outputs.browser }}
         run: |
-          if [[ "$SCOPE" != validate ]]; then
+          if [[ "$BROWSER" == true ]]; then
             pnpm exec playwright install --no-shell chromium &
             browser=$!
           fi
@@ -137,6 +123,8 @@ jobs:
         env:
           SCOPE: ${{ steps.scope.outputs.scope }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          SUITES: ${{ steps.scope.outputs.suites }}
+          BROWSER: ${{ steps.scope.outputs.browser }}
           NX_RUST_TEST_MODE: full
         run: |
           if [[ "$SCOPE" == full ]]; then
@@ -145,16 +133,34 @@ jobs:
           fi
           pnpm nx run mara:validate --skip-nx-cache --output-style=static
           if [[ "$SCOPE" == validate ]]; then exit 0; fi
+          if [[ "$SCOPE" == suites ]]; then
+            if [[ "$BROWSER" == true ]]; then
+              pnpm nx run-many -t build -p mara-browser mara-node --output-style=static
+            fi
+            read -ra names <<< "$SUITES"
+            targets=()
+            for name in "${names[@]}"; do targets+=(--test "$name"); done
+            cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter "${targets[@]}" -E 'package(=mara)'
+            exit 0
+          fi
 
           if [[ -x target/affected/bin/cargo-affected && -s target/affected/coverage.db && -s target/affected/nx-rust-context.json ]]; then
             export PATH="$PWD/target/affected/bin:$PATH"
             export NX_RUST_TEST_MODE=affected
           fi
-          NEXTEST_PROFILE=ci-affected pnpm nx affected -t test --base="$BASE" --head=HEAD --skip-nx-cache --output-style=static
+          export NEXTEST_PROFILE=ci-affected
+          if [[ "$SCOPE" == in-process ]]; then
+            pnpm nx run mara-in-process:test --skip-nx-cache --output-style=static
+            exit 0
+          fi
+          pnpm nx affected -t test --base="$BASE" --head=HEAD --skip-nx-cache --output-style=static
 
-          # The CLI runs outside the test process. Keep all integrations for Rust edits.
+          # The CLI runs outside the test process. Keep all integrations for shared edits.
           integrations='package(=mara) & kind(test)'
-          if [[ "$SCOPE" == packages ]]; then integrations='binary_id(=mara::hosts)'; fi
+          case "$SCOPE" in
+            packages) integrations='binary_id(=mara::hosts)' ;;
+            node) integrations='binary_id(=mara::hosts) & test(/^library_/)' ;;
+          esac
           cargo nextest run --locked --workspace --profile ci-functional -E "$integrations"
 
       # Use the same workspace features as the Nx test run. The native

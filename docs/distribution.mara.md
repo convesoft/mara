@@ -75,15 +75,26 @@ Each pull request and push to `main` runs [three jobs](../.github/workflows/chec
 
 | Job | Checks |
 | --- | --- |
-| Hosts | Always validate the project. Run the selected Nx tests, doctests and host integrations. |
-| Native | Run the complement of the `ci-functional` filter for Rust and shared changes. |
+| Hosts | Always validate the project. Run the selected Nx tests, doctests and integration suites. |
+| Native | Run the complement of the `ci-functional` filter when both functional shards run. |
 | Release | Always check formatting, lint, zban and the WebAssembly targets. Use the `ci` profile for release correctness and work counts. |
 
-Pushes to `main` run all functional tests. PRs compare the base commit with the checkout of the proposed merge. Changes confined to `docs/` and `.zban/` need only validation and the release job. Edits to the npm or browser packages add affected Nx tests and the browser and Node integrations. Crate changes add all CLI integrations on both shards. Cargo manifests and changes outside these paths run the full suites.
+Pushes to `main` run all functional tests. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only validation and release checks. For the other files, use this table.
+
+| Changed files | Functional tests |
+| --- | --- |
+| One or more CLI suites under `crates/mara/tests/` | Run those binaries on Hosts. Include every consumer of a changed shared helper. Only the `hosts` binary needs Chromium. |
+| `crates/mara-in-process/tests/` | Select individual tests with nightly coverage. Keep the write pause test in a separate process because it changes the environment. |
+| `crates/mara-node/` | Affected Nx projects and the `library_` host tests, including browser parity |
+| npm or browser packages | Affected Nx projects and all host tests |
+| Other crate changes, shared fixtures, unknown helpers or mixed categories | Affected Nx projects and all CLI integrations on both shards |
+| Any crate manifest or other path outside these categories | Full suites on both shards |
 
 For affected projects, `ci-affected` selects individual Rust tests using [nightly coverage](../.github/workflows/coverage.yml). At 02:23 UTC each architecture builds cargo-affected 0.4.1 and collects a fresh baseline with `llvm-tools`. PRs restore the tool, coverage database and Nx context together. An older baseline includes intervening changes. Missing or incompatible coverage runs the selected projects' full suites for that profile.
 
-Keep new Mara integration binaries on the hosts runner unless they can run with only native Soufflé and the Rust workspace. To rebalance the jobs, compare elapsed times including setup on both architectures and edit the `ci-functional` filter in [nextest.toml](../.config/nextest.toml).
+Put tests that call the library directly in modules under `crates/mara-in-process/tests/library/`. An edit to a test binary's root selects the whole binary. A change to an input of the CLI also widens selection to all tests of crates that depend on it.
+
+Keep new Mara CLI integration binaries on the hosts runner unless they can run with only native Soufflé and the Rust workspace. To rebalance the jobs, compare elapsed times including setup on both architectures and edit the `ci-functional` filter in [nextest.toml](../.config/nextest.toml).
 
 At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.yml) checks CPU growth and 64× work counts on both architectures on `main`. Its results are advisory. Each job summary shows the failing operations and measured growth for scaling regressions and links the changes since the last nightly run that passed on both architectures.
 

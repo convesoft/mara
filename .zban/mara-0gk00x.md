@@ -94,5 +94,10 @@ Hosts job seconds on x64 and ARM respectively, one warm-cache run each, were 203
 
 ## Integration test selection
 
-- [ ] Select integration suites on narrowly scoped PRs and include the 51 in-process tests in nightly coverage. Preserve isolated write pause checks and the required release checks (ADR-CI-CHECKS and ADR-NX-RUST-TASKS).
+- [x] Select integration suites on narrowly scoped PRs and include the 51 in-process tests in nightly coverage. Preserve isolated write pause checks and the required release checks (ADR-CI-CHECKS and ADR-NX-RUST-TASKS).
 - [ ] Compare hosted jobs for representative changes against the previous selection and verify the full suite on both architectures.
+
+## Decisions made
+
+- Run private CLI suites and the consumers of shared helpers as complete Cargo test targets. Keep the full set of CLI integrations for engine edits, shared fixtures and unrecognized helpers. Select the four library host cases for Node changes. A disposable checkout verified 38 path combinations, including every suite, every helper against its imports and mixed diffs.
+- Collect coverage for the 51 library checks in mara-in-process. Keep the pause hook isolated. The baseline grew from 284 to 335 tests. A project assertion edit selected one case, a newly added failing test failed the check and removing cargo-affected ran all 51. The local test names matched all 618 original Mara tests after translating module paths. nx-rust still widens selection for changed inputs of the CLI.

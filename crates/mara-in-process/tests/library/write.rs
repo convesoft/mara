@@ -4,9 +4,6 @@
 
 #![cfg(unix)]
 
-#[path = "support/stat.rs"]
-mod stat;
-
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -16,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use super::stat::visibly;
 use mara::inputs::Inputs;
 use mara::write::{self, Basis, FileWrite, WriteError, WriteLock};
 use mara_engine::document::is_mid;
@@ -25,7 +23,6 @@ use mara_engine::work::WorkCounts;
 use mara_engine::write::{
     ReadBack, cell, insert, item, label, line_ending, link, remove, row, set_value,
 };
-use stat::visibly;
 
 const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
 

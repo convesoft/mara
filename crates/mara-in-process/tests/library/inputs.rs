@@ -3,21 +3,18 @@
 //! REQ-WORK-FOLLOWS-CHANGE in `docs/performance.mara.md`). Each request is a call with its own
 //! `now`; later requests pass a later `now`, as time passing would.
 
-#[path = "support/stat.rs"]
-mod stat;
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use super::stat::visibly;
 use mara::inputs::{Generation, Inputs};
 use mara_engine::evaluation::{self, Limits};
 use mara_engine::hash::Hash;
 use mara_engine::program::{Files, admit};
 use mara_engine::work::WorkCounts;
-use stat::visibly;
 
 const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\ninclude = [\"**/*.mara.md\"]\n";
 
