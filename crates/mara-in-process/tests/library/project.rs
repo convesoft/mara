@@ -194,24 +194,6 @@ fn a_directory_that_cannot_be_searched_stops_the_search() {
     assert_eq!(error.code(), "io-error");
 }
 
-#[test]
-fn loads_the_configuration_and_the_schema() {
-    let dir = TempDir::new();
-    let root = project(&dir, "p");
-    let (project, reads) = load_counting(root.clone());
-    assert_eq!(reads, 2);
-    assert_eq!(project.root, root);
-    assert_eq!(project.diagnostics, []);
-    let include = project.config.include.unwrap();
-    assert_eq!(
-        (include[0].path.as_str(), include[0].line),
-        ("**/*.mara.md", 6)
-    );
-    let schema = project.schema.unwrap();
-    assert_eq!(schema.statuses, ["open", "closed"]);
-    assert_eq!(schema.types["finding"].id_prefix.as_deref(), Some("FND-"));
-}
-
 /// Gives the project at `relative` a configuration that names a schema file of its own,
 /// `.mara/{name}.toml`, whose only status is `name`. The schema at `.mara/schema.toml` stays.
 fn own_schema(dir: &TempDir, relative: &str, name: &str) {
@@ -248,7 +230,14 @@ fn a_nested_project_reads_only_its_own_configuration_and_schema() {
             format!(".mara/{name}.toml"),
             "{case}"
         );
-        assert_eq!(project.schema.unwrap().statuses, [name], "{case}");
+        let include = project.config.include.unwrap();
+        assert_eq!(
+            (include[0].path.as_str(), include[0].line),
+            ("**/*.mara.md", 6)
+        );
+        let schema = project.schema.unwrap();
+        assert_eq!(schema.statuses, [name], "{case}");
+        assert_eq!(schema.types["finding"].id_prefix.as_deref(), Some("FND-"));
         assert_eq!(reads, 2, "{case}");
     }
 }

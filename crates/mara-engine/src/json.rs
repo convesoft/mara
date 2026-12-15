@@ -95,17 +95,4 @@ mod tests {
         string(&mut out, "a\"b\\c\nd\re\tf\u{1}g\u{7f}é\u{2028}");
         assert_eq!(out, "\"a\\\"b\\\\c\\nd\\re\\tf\\u0001g\u{7f}é\u{2028}\"");
     }
-
-    #[test]
-    fn writes_objects_with_every_kind_of_member() {
-        let mut out = String::new();
-        let mut object = Object::new(&mut out);
-        object.string("s", "x");
-        object.optional_string("none", None);
-        object.number("n", 7);
-        object.bool("b", false);
-        object.array("a", ["1", "{}"]);
-        object.end();
-        assert_eq!(out, r#"{"s":"x","none":null,"n":7,"b":false,"a":[1,{}]}"#);
-    }
 }

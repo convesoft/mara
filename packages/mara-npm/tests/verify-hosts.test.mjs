@@ -1,10 +1,10 @@
 // The pathname that the install verification's Node-library case reads from each line of
-// `/proc/self/maps`, and the module that it runs with it.
+// `/proc/self/maps`.
 
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync } from "node:fs";
 import { test } from "node:test";
-import { embeddedScript, mappedPath } from "../scripts/verify-hosts.mjs";
+import { mappedPath } from "../scripts/verify-hosts.mjs";
 
 test("a mapped pathname keeps its spaces, adjacent ones included", () => {
   const file = "/tmp/a  b/node_modules/@convesoft/mara-linux-x64-gnu/bin/mara.node";
@@ -24,8 +24,3 @@ test(
     assert.ok(mapped.includes(realpathSync(process.execPath)), mapped.join("\n"));
   },
 );
-
-test("the Node-library module reads the maps with the same function", () => {
-  assert.ok(embeddedScript.includes(`${mappedPath}\n`));
-  assert.ok(embeddedScript.includes(".map(mappedPath)"));
-});

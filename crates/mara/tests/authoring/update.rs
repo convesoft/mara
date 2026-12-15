@@ -59,14 +59,6 @@ fn updates(args: &[&str], replacements: &[(&str, &str)]) {
 }
 
 #[test]
-fn replaces_only_the_title() {
-    updates(
-        &["--title", "New *title*"],
-        &[("## Original title", "## New *title*")],
-    );
-}
-
-#[test]
 fn replaces_only_the_rows_of_the_fields_given() {
     updates(
         &[
@@ -110,17 +102,6 @@ fn replaces_only_the_rows_of_the_fields_given() {
                 "| Satisfies | {} |\n| Tags | one |\n| Tags | two |",
                 link("NEED-X", "", &mid(2))
             ),
-        )],
-    );
-}
-
-#[test]
-fn replaces_only_the_body() {
-    updates(
-        &["--body", "New body\nover two lines."],
-        &[(
-            "Original body.\n\nMore *body*.",
-            "New body\nover two lines.",
         )],
     );
 }

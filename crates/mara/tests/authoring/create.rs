@@ -40,6 +40,7 @@ fn two_items() -> String {
 fn creates_a_complete_item_that_get_returns() {
     let project = Project::new();
     project.write("docs/reqs.mara.md", &two_items());
+    let mut mids = vec![mid(1), mid(2)];
     for id in [Some("REQ-GIVEN"), None] {
         let mut extra = vec![];
         if let Some(id) = id {
@@ -57,6 +58,10 @@ fn creates_a_complete_item_that_get_returns() {
         assert_eq!(created["id"], expected, "{run:#?}");
         assert_eq!(created["type"], "requirement");
         assert_eq!(created["title"], title);
+        let assigned = created["mid"].as_str().unwrap();
+        assert!(is_mid(assigned), "{assigned}");
+        assert!(!mids.iter().any(|mid| mid == assigned), "{assigned}");
+        mids.push(assigned.to_owned());
         let got = project.run(&["get", expected]).ok().json();
         assert_eq!(got["node"]["mid"], created["mid"]);
         assert_eq!(got["node"]["line"], created["line"]);
@@ -207,15 +212,11 @@ fn refuses_a_new_document_that_would_be_no_input() {
     let project = Project::new();
     project.write("docs/reqs.mara.md", &two_items());
     project.write(".gitignore", "docs/ignored/\ndocs/skipped.mara.md\n");
-    project.write("docs/inner/.mara/config.toml", crate::CONFIG);
-    project.write("docs/inner/.mara/schema.toml", crate::SCHEMA);
     for path in [
         "notes/outside.mara.md",
         "docs/plain.md",
         "docs/ignored/new.mara.md",
         "docs/skipped.mara.md",
-        "docs/inner/docs/new.mara.md",
-        "docs/inner/new.mara.md",
     ] {
         let tree = project.tree();
         project
@@ -223,31 +224,6 @@ fn refuses_a_new_document_that_would_be_no_input() {
             .refused("not-an-input");
         project.unchanged(&tree, path);
     }
-}
-
-#[test]
-fn gives_each_item_a_new_mid() {
-    let project = Project::new();
-    project.write("docs/reqs.mara.md", &two_items());
-    let first = project
-        .run(&create("docs/reqs.mara.md", "First new", &[]))
-        .ok();
-    let second = project
-        .run(&create("docs/reqs.mara.md", "Second new", &[]))
-        .ok();
-    let mids: Vec<String> = [first, second]
-        .iter()
-        .map(|run| run.json()["item"]["mid"].as_str().unwrap().to_owned())
-        .collect();
-    let text = project.read("docs/reqs.mara.md");
-    for mid in &mids {
-        assert!(is_mid(mid), "{mid}");
-        assert!(text.contains(&format!("<a id=\"{mid}\"></a>")));
-        assert_eq!(project.run(&["get", mid]).ok().json()["node"]["mid"], *mid);
-    }
-    assert_ne!(mids[0], mids[1]);
-    assert!(!mids.contains(&mid(1)) && !mids.contains(&mid(2)));
-    project.valid();
 }
 
 #[test]

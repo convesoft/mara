@@ -16,6 +16,7 @@ debug = "line-tables-only"
 # one test target runs only that target (ADR-NX-RUST-TASKS).
 [workspace.metadata.nx]
 testRunner = "nextest"
+affectedTests = true
 
 # Nx targets of the workspace project `cargo-workspace` (ADR-NX-RUST-TASKS). `souffle` builds or
 # checks the pinned Soufflé that the tests and `project validate` run; it is not cached, because

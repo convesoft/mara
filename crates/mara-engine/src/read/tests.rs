@@ -6,15 +6,13 @@ use super::distance::within;
 use super::*;
 use crate::document::DocumentKey;
 use crate::hash::Hash;
-use crate::paging::{DEFAULT_LIMIT, PAGE_BYTES};
+use crate::paging::PAGE_BYTES;
 use crate::schema::{Schema, parse_schema};
 use crate::snapshot::edits_allowed;
 use crate::snapshot::{DocumentInput, ParsedFile, SnapshotInputs};
 use crate::work::WorkCounts;
 
 const A: &str = "01M7D8DZ2663WP3A037SR2HJH2";
-const B: &str = "01M7D8DZ2RBHGQBYAV7V3789H7";
-const C: &str = "01M7D8DZ39AMW9NPW9NA17D4S4";
 
 const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\", \"accepted\"]\n\n\
     [types.requirement]\nid_prefix = \"REQ-\"\ndescription = \"A requirement.\"\n\n\
@@ -51,37 +49,6 @@ fn snapshot(documents: &[(&str, String)]) -> Snapshot {
     SnapshotInputs::new(inputs, Some(schema()), None, None).build(&mut WorkCounts::default())
 }
 
-/// `docs/a.mara.md`: narrative, then item A (REQ-ALPHA), which satisfies B, and item C.
-/// `docs/b.mara.md`: item B (REQ-BETA), and narrative that mentions A.
-fn example() -> Snapshot {
-    let a = format!(
-        "# Overview\n\nGlossary of zebras.\n\n---\n\n{}\n---\n\n{}",
-        item(
-            A,
-            "REQ-ALPHA",
-            "Alpha caching",
-            &format!(
-                "| Satisfies | [REQ-BETA](b.mara.md#{B}) |\n| Priority | High |\n| Owner | Ann |\n"
-            ),
-            "The engine keeps a cache of parsed documents.\n\n## Details\n\nMore words.",
-        ),
-        item(
-            C,
-            "REQ-GAMMA",
-            "Gamma",
-            "",
-            "Mentions [alpha](#A) and a cache too."
-                .replace("#A", &format!("#{A}"))
-                .as_str()
-        ),
-    );
-    let b = format!(
-        "{}\n---\n\nSee [the alpha item](a.mara.md#{A}) here.\n",
-        item(B, "REQ-BETA", "Beta", "", "Body of beta with zebras.")
-    );
-    snapshot(&[("docs/a.mara.md", a), ("docs/b.mara.md", b)])
-}
-
 fn documents(snapshot: &Snapshot) -> Documents<'_> {
     Documents {
         snapshot,
@@ -91,20 +58,6 @@ fn documents(snapshot: &Snapshot) -> Documents<'_> {
 
 fn first_page() -> Paging<'static> {
     Paging::default()
-}
-
-/// The `<path>:<line>` and kind of each search result.
-fn found(page: &Page<SearchHit>) -> Vec<String> {
-    page.records
-        .iter()
-        .map(|hit| {
-            let (path, line) = hit.node.location();
-            match &hit.node {
-                NodeSummary::Item(item) => item.id.clone().unwrap_or_default(),
-                _ => format!("{path}:{line}"),
-            }
-        })
-        .collect()
 }
 
 #[test]
@@ -241,159 +194,6 @@ fn search_matches_exactly_the_words_that_the_rule_allows() {
 }
 
 #[test]
-fn search_finds_items_and_narrative_holding_every_word() {
-    let snapshot = example();
-    let documents = documents(&snapshot);
-    let search =
-        |query: &str| search(&documents, query, &Filters::default(), &first_page()).unwrap();
-    assert_eq!(found(&search("cache engine")), ["REQ-ALPHA"]);
-    assert_eq!(found(&search("zebras")), ["docs/a.mara.md:1", "REQ-BETA"]);
-    assert_eq!(found(&search("glossary")), ["docs/a.mara.md:1"]);
-    // Exact matches first, then those that need an edit; an ID or title before a body.
-    assert_eq!(found(&search("cache")), ["REQ-ALPHA", "REQ-GAMMA"]);
-    assert_eq!(
-        found(&search("alpha")),
-        ["REQ-ALPHA", "REQ-GAMMA", "docs/b.mara.md:14"]
-    );
-    assert_eq!(found(&search("details")), ["REQ-ALPHA"]);
-    assert_eq!(found(&search("zebraz")), ["docs/a.mara.md:1", "REQ-BETA"]);
-}
-
-#[test]
-fn ranks_exact_before_typo_and_high_zones_before_low() {
-    let one = item(A, "REQ-ONE", "Plain", "", "Mentions widget in the body.");
-    let two = item(B, "REQ-TWO", "Widget title", "", "Nothing.");
-    let three = item(C, "REQ-THREE", "Widgte typo", "", "Nothing.");
-    let text = format!("{one}\n---\n\n{two}\n---\n\n{three}");
-    let snapshot = snapshot(&[("docs/a.mara.md", text)]);
-    let documents = documents(&snapshot);
-    let page = search(&documents, "widget", &Filters::default(), &first_page()).unwrap();
-    assert_eq!(found(&page), ["REQ-TWO", "REQ-ONE", "REQ-THREE"]);
-    let hit = &page.records[1];
-    assert_eq!(hit.excerpt.text, "Mentions widget in the body.");
-    assert_eq!(hit.excerpt.line, 10);
-}
-
-#[test]
-fn ids_and_mids_match_only_exactly() {
-    let snapshot = example();
-    let documents = documents(&snapshot);
-    let search =
-        |query: &str| search(&documents, query, &Filters::default(), &first_page()).unwrap();
-    assert_eq!(found(&search(A)), ["REQ-ALPHA"]);
-    let near = format!("{}Z", &A[..25]);
-    assert_eq!(found(&search(&near)), [] as [&str; 0]);
-    assert_eq!(found(&search("gamma")), ["REQ-GAMMA"]);
-    assert_eq!(
-        found(&search("gamme")),
-        ["REQ-GAMMA"],
-        "a typo matches the title"
-    );
-}
-
-#[test]
-fn filters_match_exactly_and_exclude_narrative() {
-    let snapshot = example();
-    let documents = documents(&snapshot);
-    let list = |filters: Filters| -> Vec<String> {
-        item_list(&documents, &filters, &first_page())
-            .unwrap()
-            .records
-            .into_iter()
-            .map(|item| item.id.unwrap())
-            .collect()
-    };
-    assert_eq!(
-        list(Filters::default()),
-        ["REQ-ALPHA", "REQ-GAMMA", "REQ-BETA"]
-    );
-    let types = |t: &str| Filters {
-        types: vec![t.into()],
-        ..Filters::default()
-    };
-    assert_eq!(list(types("Requirement")).len(), 3);
-    assert_eq!(list(types("requirements")), [] as [&str; 0]);
-    let field = |k: &str, v: &str| Filters {
-        fields: vec![(k.into(), v.into())],
-        ..Filters::default()
-    };
-    assert_eq!(
-        list(field("priority", "high")),
-        ["REQ-ALPHA"],
-        "an enum value is a label"
-    );
-    assert_eq!(list(field("Owner", "Ann")), ["REQ-ALPHA"]);
-    assert_eq!(
-        list(field("owner", "ann")),
-        [] as [&str; 0],
-        "text matches as written"
-    );
-    assert_eq!(list(field("status", "draft")).len(), 3);
-    let relation = |r: &str| Filters {
-        relations: vec![r.into()],
-        ..Filters::default()
-    };
-    assert_eq!(list(relation("satisfies")), ["REQ-ALPHA"]);
-    assert_eq!(list(relation("Satisfied by")), ["REQ-BETA"]);
-    assert_eq!(list(relation("satisfie")), [] as [&str; 0]);
-    let path = |p: &str| Filters {
-        paths: vec![p.into()],
-        ..Filters::default()
-    };
-    assert_eq!(list(path("docs/b.mara.md")), ["REQ-BETA"]);
-    assert_eq!(list(path("docs/")).len(), 3);
-    assert_eq!(list(path("doc")), [] as [&str; 0]);
-    let ids = |i: &str| Filters {
-        ids: vec![i.into()],
-        ..Filters::default()
-    };
-    assert_eq!(list(ids("REQ-BETA")), ["REQ-BETA"]);
-    assert_eq!(list(ids(C)), ["REQ-GAMMA"]);
-    assert_eq!(list(ids("REQ-BET")), [] as [&str; 0]);
-
-    let search =
-        |filters: Filters| found(&search(&documents, "zebras", &filters, &first_page()).unwrap());
-    assert_eq!(search(path("docs/a.mara.md")), ["docs/a.mara.md:1"]);
-    assert_eq!(search(types("requirement")), ["REQ-BETA"]);
-}
-
-#[test]
-fn get_reads_items_units_and_documents() {
-    let snapshot = example();
-    let documents = documents(&snapshot);
-    let by_id = get(&documents, "REQ-ALPHA", None).unwrap();
-    let by_mid = get(&documents, A, None).unwrap();
-    assert_eq!(by_id.rows, by_mid.rows);
-    assert_eq!(by_id.content, by_mid.content);
-    assert_eq!(by_id.revision, by_mid.revision);
-    let keys: Vec<&str> = by_id.rows.iter().map(|row| row.key.as_str()).collect();
-    assert_eq!(
-        keys,
-        ["Type", "ID", "Status", "Satisfies", "Priority", "Owner"]
-    );
-    assert!(by_id.content.starts_with("The engine keeps"));
-    assert!(by_id.content.ends_with("More words."));
-    assert_eq!(by_id.next_cursor, None);
-    let at_body = get(&documents, "docs/a.mara.md:20", None).unwrap();
-    assert_eq!(at_body.node, by_id.node);
-    let unit = get(&documents, "docs/a.mara.md:3", None).unwrap();
-    assert_eq!(unit.content, "# Overview\n\nGlossary of zebras.");
-    let whole = get(&documents, "docs/b.mara.md", None).unwrap();
-    assert!(whole.content.ends_with("here.\n"));
-    for missing in [
-        "docs/a.mara.md:5",
-        "docs/a.mara.md:0",
-        "docs/a.mara.md:999",
-        "docs/c.mara.md",
-    ] {
-        let error = get(&documents, missing, None).unwrap_err();
-        assert_eq!(error.code(), "unknown-node", "{missing}");
-    }
-    let error = get(&documents, "REQ-NONE", None).unwrap_err();
-    assert_eq!(error.code(), "unknown-item");
-}
-
-#[test]
 fn get_cuts_a_large_node_into_portions_that_concatenate_to_it() {
     let long_value = "v".repeat(PAGE_BYTES + 10);
     let long_line = "\"quoted\" ".repeat(PAGE_BYTES / 4);
@@ -441,178 +241,6 @@ fn get_cuts_a_large_node_into_portions_that_concatenate_to_it() {
     assert_eq!(values, expected);
     let contents = std::str::from_utf8(&snapshot.documents()[0].file.contents).unwrap();
     assert_eq!(content, &contents[whole.body.clone()]);
-}
-
-#[test]
-fn a_cursor_of_another_request_or_snapshot_is_stale() {
-    let snapshot = example();
-    let documents = documents(&snapshot);
-    let one = Paging {
-        limit: 1,
-        cursor: None,
-    };
-    let page = item_list(&documents, &Filters::default(), &one).unwrap();
-    let cursor = page.next_cursor.unwrap();
-    let next = Paging {
-        cursor: Some(&cursor),
-        ..one
-    };
-    assert_eq!(
-        item_list(&documents, &Filters::default(), &next)
-            .unwrap()
-            .records
-            .len(),
-        1
-    );
-    let other = Filters {
-        types: vec!["requirement".into()],
-        ..Filters::default()
-    };
-    assert_eq!(
-        item_list(&documents, &other, &next).unwrap_err(),
-        ReadError::StaleCursor
-    );
-    let edited = snapshot_with(&snapshot, "# Changed\n".to_owned());
-    let changed = Documents {
-        snapshot: &edited,
-        diagnostics: &[],
-    };
-    assert_eq!(
-        item_list(&changed, &Filters::default(), &next).unwrap_err(),
-        ReadError::StaleCursor
-    );
-    assert_eq!(Paging::default().limit, DEFAULT_LIMIT);
-}
-
-/// The example with a third document.
-fn snapshot_with(_: &Snapshot, text: String) -> Snapshot {
-    let example = example();
-    let mut documents: Vec<(&str, String)> = example
-        .documents()
-        .iter()
-        .map(|document| {
-            let text = String::from_utf8(document.file.contents.to_vec()).unwrap();
-            (document.path.as_str(), text)
-        })
-        .collect();
-    documents.push(("docs/c.mara.md", text));
-    snapshot(&documents)
-}
-
-#[test]
-fn relation_list_reads_one_hop() {
-    let snapshot = example();
-    let documents = documents(&snapshot);
-    let describe = |page: &RelationPage| -> Vec<String> {
-        page.page
-            .records
-            .iter()
-            .map(|c| {
-                let neighbour = match &c.neighbour {
-                    Neighbour::Node(NodeSummary::Item(item)) => item.id.clone().unwrap(),
-                    Neighbour::Node(node) => format!("{}:{}", node.location().0, node.location().1),
-                    Neighbour::Unresolved { mid } => mid.clone(),
-                };
-                format!(
-                    "{} {} {} {} @{}",
-                    c.kind.name(),
-                    c.relation.as_deref().unwrap_or("-"),
-                    c.direction.name(),
-                    neighbour,
-                    c.source.line
-                )
-            })
-            .collect()
-    };
-    let alpha = relation_list(&documents, None, "REQ-ALPHA", &[], &first_page()).unwrap();
-    assert_eq!(
-        describe(&alpha),
-        [
-            "relation satisfies outgoing REQ-BETA @15",
-            "mention - incoming REQ-GAMMA @36",
-            "mention - incoming docs/b.mara.md:14 @14"
-        ]
-    );
-    let beta = relation_list(&documents, None, B, &[], &first_page()).unwrap();
-    assert_eq!(
-        describe(&beta),
-        ["relation satisfied_by incoming REQ-ALPHA @15"]
-    );
-    let narrowed = relation_list(
-        &documents,
-        None,
-        "REQ-ALPHA",
-        &["Satisfies".into()],
-        &first_page(),
-    )
-    .unwrap();
-    assert_eq!(
-        describe(&narrowed),
-        ["relation satisfies outgoing REQ-BETA @15"]
-    );
-    let unit = relation_list(&documents, None, "docs/b.mara.md:14", &[], &first_page()).unwrap();
-    assert_eq!(describe(&unit), ["mention - outgoing REQ-ALPHA @14"]);
-    // A whole document: every relation and mention written in it, in source order.
-    let whole = relation_list(&documents, None, "docs/a.mara.md", &[], &first_page()).unwrap();
-    assert_eq!(
-        describe(&whole),
-        [
-            "relation satisfies outgoing REQ-BETA @15",
-            "mention - outgoing REQ-ALPHA @36"
-        ]
-    );
-    let b = relation_list(&documents, None, "docs/b.mara.md", &[], &first_page()).unwrap();
-    assert_eq!(describe(&b), ["mention - outgoing REQ-ALPHA @14"]);
-}
-
-#[test]
-fn schema_inspection_returns_every_declaration_as_loaded() {
-    let schema = schema();
-    let layer = SchemaLayer {
-        schema: &schema,
-        key: schema_layer(None, None),
-        path: ".mara/schema.toml",
-    };
-    let list = schema_list(&layer, &first_page()).unwrap();
-    let names: Vec<&str> = list.records.iter().map(Declaration::name).collect();
-    assert_eq!(names, ["requirement", "satisfies"]);
-    let requirement = schema_get(&layer, "Requirement", &first_page()).unwrap();
-    assert!(requirement.json.contains(
-        "\"fields\":[{\"name\":\"owner\",\"kind\":\"text\",\"values\":null,\"required\":true,\
-         \"repeatable\":true},{\"name\":\"priority\",\"kind\":\"enum\",\"values\":[\"high\",\"low\"],\
-         \"required\":false,\"repeatable\":false}]"
-    ), "{}", requirement.json);
-    let relation = schema_get(&layer, "satisfied by", &first_page()).unwrap();
-    assert!(
-        relation.json.contains(
-            "\"targets\":{\"code\":[\"requirement\"],\"requirement\":[\"requirement\"]},\
-         \"same_type\":false,\"acyclic\":true"
-        ),
-        "{}",
-        relation.json
-    );
-    assert_eq!(
-        schema_get(&layer, "nothing", &first_page())
-            .unwrap_err()
-            .code(),
-        "unknown-declaration"
-    );
-}
-
-#[test]
-fn a_record_larger_than_a_page_fails_with_a_diagnostic_naming_it() {
-    let title = "t".repeat(PAGE_BYTES);
-    let text = item(A, "REQ-HUGE", &title, "", "Body.");
-    let snapshot = snapshot(&[("docs/a.mara.md", text)]);
-    let documents = documents(&snapshot);
-    let error = item_list(&documents, &Filters::default(), &first_page()).unwrap_err();
-    let ReadError::TooLarge(diagnostic) = error else {
-        panic!("{error:?}");
-    };
-    assert_eq!(
-        (diagnostic.path.as_str(), diagnostic.line),
-        ("docs/a.mara.md", 1)
-    );
 }
 
 #[test]

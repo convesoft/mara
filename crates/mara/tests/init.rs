@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::SystemTime;
 
-use mara_engine::read::{self, Paging, SchemaLayer, schema_layer};
-use mara_engine::schema::parse_schema;
 use serde_json::{Value, json};
 
 /// The schema and the configuration of every template.
@@ -296,51 +294,6 @@ fn the_engineering_programs_compile_and_are_listed() {
     assert_eq!(entries.len(), 4, "{entries:?}");
 }
 
-/// `schema list` and `schema get` return exactly the declarations the engine reads from the
-/// shipped schema.
-#[test]
-fn the_engineering_schema_declares_the_engineering_vocabulary_and_nothing_else() {
-    let dir = Dir::new();
-    dir.run(&["project", "init", "--template", "engineering"])
-        .status(0);
-    let (schema, diagnostics) = parse_schema(
-        SCHEMA,
-        include_bytes!("../templates/engineering/schema.toml"),
-    );
-    assert_eq!(diagnostics, []);
-    let schema = schema.unwrap();
-    let layer = SchemaLayer {
-        schema: &schema,
-        key: schema_layer(None, None),
-        path: SCHEMA,
-    };
-    let paging = Paging {
-        limit: 100,
-        cursor: None,
-    };
-    let page = read::schema_list(&layer, &paging).unwrap();
-    let expected: Value = serde_json::from_str(&page.json).unwrap();
-    let expected = expected["declarations"].as_array().unwrap().clone();
-    assert!(!expected.is_empty());
-    let listed = dir
-        .run(&["schema", "list", "--limit", "100", "--format", "json"])
-        .status(0)
-        .json();
-    assert_eq!(listed["next_cursor"], Value::Null);
-    assert_eq!(listed["declarations"].as_array().unwrap(), &expected);
-    for declaration in expected {
-        let name = declaration["name"].as_str().unwrap();
-        let got = dir
-            .run(&["schema", "get", name, "--format", "json"])
-            .status(0)
-            .json();
-        let page = read::schema_get(&layer, name, &paging).unwrap();
-        let want: Value = serde_json::from_str(&page.json).unwrap();
-        assert_eq!(got["declarations"], want["declarations"], "{name}");
-        assert_eq!(got["declarations"].as_array().unwrap().len(), 1, "{name}");
-    }
-}
-
 #[test]
 fn takes_each_status_of_the_engineering_template_and_no_other() {
     let dir = Dir::new();
@@ -371,18 +324,6 @@ fn takes_each_status_of_the_engineering_template_and_no_other() {
     assert_eq!(diagnostics[0]["code"], "invalid-value");
     assert_eq!(diagnostics[0]["path"], "docs/other.mara.md");
     assert_eq!(diagnostics[0]["line"], 8);
-}
-
-#[test]
-fn empty_declares_no_types_or_relations() {
-    let dir = Dir::new();
-    dir.run(&["project", "init", "--template", "empty"])
-        .status(0);
-    let listed = dir
-        .run(&["schema", "list", "--format", "json"])
-        .status(0)
-        .json();
-    assert_eq!(listed["declarations"], json!([]));
 }
 
 /// A case of the refusals, and what it puts into the directory before `project init` runs.

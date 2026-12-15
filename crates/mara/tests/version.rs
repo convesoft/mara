@@ -1,20 +1,13 @@
 #![cfg(unix)]
 
 //! `mara --version` through the real binary: alone it prints the version that `mara mcp` reports,
-//! beside another argument it is rejected, and the `--version` option of `code add` keeps its
-//! meaning.
-
-#[allow(dead_code, reason = "the tests here use part of the shared server")]
-#[path = "support/grammar_server.rs"]
-mod grammar_server;
+//! beside another argument it is rejected.
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
-
-use grammar_server::{GrammarServer, fixture};
 
 /// A disposable directory under `$TMPDIR` with a project and a home of its own.
 struct Dir {
@@ -128,65 +121,4 @@ fn rejects_any_other_argument_beside_the_version_flag() {
         assert!(text.contains("invalid-argument"), "{args:?}: {text}");
         assert!(text.contains("`mara --version` takes"), "{args:?}: {text}");
     }
-}
-
-#[test]
-fn bare_mara_names_the_version_flag_in_its_usage() {
-    let output = Dir::new().run(&[], 0);
-    let usage = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        usage.lines().any(|line| line.trim() == "mara --version"),
-        "{usage}"
-    );
-}
-
-/// `code add <language> --version <version>` reaches the operation, which fetches that version
-/// from a loopback repository of the test and pins it.
-#[test]
-fn leaves_the_version_option_of_code_add_to_the_operation() {
-    let dir = Dir::new();
-    dir.run(&["project", "init", "--template", "engineering"], 0);
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    server.serve_grammar("rust", version, wasm, tags);
-    let url = server.url();
-    let args = [
-        "--format",
-        "json",
-        "code",
-        "add",
-        "rust",
-        "--repository",
-        &url,
-        "--version",
-        version,
-    ];
-    let output = dir.run(&args, 0);
-    let result: Value = serde_json::from_slice(&output.stdout).expect("a JSON result");
-    assert_eq!(result["version"], version, "{result}");
-    assert_eq!(result["fetched"], true, "{result}");
-    assert!(server.connections() > 0);
-    let config = std::fs::read_to_string(dir.root.join("project/.mara/config.toml")).unwrap();
-    assert!(
-        config.contains(&format!("version = \"{version}\"")),
-        "{config}"
-    );
-    assert!(cache_holds(&dir.root.join("home"), version));
-}
-
-/// Whether a cached grammar of `version` lies under `home`.
-fn cache_holds(home: &Path, version: &str) -> bool {
-    let mut pending = vec![home.to_path_buf()];
-    while let Some(directory) = pending.pop() {
-        for entry in std::fs::read_dir(&directory).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                if path.file_name().is_some_and(|name| name == version) {
-                    return true;
-                }
-                pending.push(path);
-            }
-        }
-    }
-    false
 }

@@ -71,7 +71,34 @@ Native execution looks for `souffle` beside the executable or addon. The browser
 
 ## Continuous integration
 
-Each pull request and push to `main` runs `pnpm run checks` on `ubuntu-22.04` and `ubuntu-22.04-arm`. Both jobs must pass. A newer run cancels a previous run of the same pull request. CI publishes nothing.
+Each pull request and push to `main` runs [three jobs](../.github/workflows/checks.yml) in parallel on each of `ubuntu-22.04` and `ubuntu-22.04-arm`. Each architecture's required check passes only when all three jobs succeed. A newer run cancels a previous run of the same pull request. CI publishes nothing.
+
+| Job | Checks |
+| --- | --- |
+| Hosts | Always validate the project and check zban. Run the selected Nx tests, doctests and integration suites. |
+| Native | Run the complement of the `ci-functional` filter when both functional shards run. |
+| Release | Check formatting and lint for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
+
+Pushes to `main` run every check in the table for the entire workspace. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. For the other files, use this table.
+
+| Changed files | Functional tests |
+| --- | --- |
+| One or more CLI suites under `crates/mara/tests/` | Run those binaries on Hosts. Include every consumer of a changed shared helper. Only the `hosts` binary needs Chromium. |
+| `crates/mara-in-process/tests/` | Select individual tests with nightly coverage. Keep the write pause test in a separate process because it changes the environment. |
+| `crates/mara-node/` | Affected Nx projects and the `library_` host tests, including browser parity |
+| npm or browser packages | Affected Nx projects and all host tests |
+| Other crate changes, shared fixtures, unknown helpers or mixed categories | Affected Nx projects and all CLI integrations on both shards |
+| Any crate manifest or other path outside these categories | Full suites on both shards |
+
+For private test edits, check formatting and lint only in the owning crate. Changes to `mara` or `mara-engine` production code require both WebAssembly checks and the `ci` profile of the optimized performance binary. Changes to `mara-wasm` require the WebAssembly checks. Changes to performance tests, their helpers or shared fixtures require the optimized tests. Combine these checks for mixed changes. Run all checks for manifest changes and unrecognized paths.
+
+For affected projects, `ci-affected` selects individual Rust tests using [nightly coverage](../.github/workflows/coverage.yml). At 02:23 UTC each architecture builds cargo-affected 0.4.1 and collects a fresh baseline with `llvm-tools`. PRs restore the tool, coverage database and Nx context together. An older baseline includes intervening changes. Missing or incompatible coverage runs the selected projects' full suites for that profile.
+
+Put tests that call the library directly in modules under `crates/mara-in-process/tests/library/`. An edit to a test binary's root selects the whole binary. A change to an input of the CLI also widens selection to all tests of crates that depend on it.
+
+Keep new Mara CLI integration binaries on the hosts runner unless they can run with only native Soufflé and the Rust workspace. To rebalance the jobs, compare elapsed times including setup on both architectures and edit the `ci-functional` filter in [nextest.toml](../.config/nextest.toml).
+
+At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.yml) checks CPU growth and 64× work counts on both architectures on `main`. Its results are advisory. Each job summary shows the failing operations and measured growth for scaling regressions and links the changes since the last nightly run that passed on both architectures.
 
 Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, and cargo-nextest 0.9.152. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned Rust grammar with `mara code add rust` before validation.
 
@@ -88,7 +115,7 @@ pnpm nx run mara-npm:verify-install
 Use the default `target/` for the browser build. Leave `CARGO_BUILD_TARGET` and Cargo's `build.target` unset for native builds. The verifier installs the tarballs in `dist/npm` and runs with Chromium and no compiler on the runtime path. For a published version, use `--registry=<version>` at that commit.
 
 1. Dispatch `.github/workflows/release.yml` with `dry_run` enabled and `dist_tag` set to `next` by default. The version comes from Cargo. Use a SemVer version and a tag matching `^[a-z][a-z0-9._-]*$`. A prerelease cannot use `latest`. Existing versions or Git tags stop preparation.
-2. Verify both Linux builds, package contents, SHA-256 checksums, installation, the npm dry run, and the proposed notes. The workflow does not run CI. Require passing checks and a successful dry run on the same `main` commit before publication.
+2. Verify both Linux builds, package contents, SHA-256 checksums, installation, the npm dry run, and the proposed notes. The workflow does not run CI. Require passing CI and a successful dry run on the same `main` commit before publication.
 3. Only a live dispatch on `main` publishes. It uses npm Trusted Publishing with provenance, records existing dist-tags, publishes native packages first, checks their SHA-1 hashes in the registry, then publishes the dispatcher.
 4. Registry checks on both platforms run `npx --yes --ignore-scripts @convesoft/mara@<version> --version`, verify installation, and check that only the requested dist-tag moved. After they pass, the workflow creates the annotated `v<version>` tag on the recorded commit, publishes GitHub release notes, and attaches tarballs and `SHA256SUMS`.
 

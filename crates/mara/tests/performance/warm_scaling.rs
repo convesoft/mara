@@ -179,13 +179,13 @@ fn warm_daemon_growth_per_doubling() {
         for (_, corpus) in &corpora {
             daemon.run(corpus.root(), args);
         }
+        // The priming reads need one idle check. Each timed read then waits for
+        // the daemon to be idle before the next sample.
+        daemon.idle();
         scaling::check_growth_after(
             &corpora,
             &name,
-            |_| {
-                daemon.idle();
-                daemon.served_one();
-            },
+            |_| daemon.served_one(),
             |_, corpus| {
                 daemon.timed(|| {
                     // The same read request again, inputs unchanged.

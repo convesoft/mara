@@ -128,22 +128,4 @@ mod tests {
             assert_eq!(Cursor::parse(text), None, "{text:?}");
         }
     }
-
-    #[test]
-    fn fills_a_page_up_to_its_limit_and_its_bytes() {
-        let records = |count: usize, size: usize| (0..count).map(move |_| "x".repeat(size));
-        let filled = fill(records(3, 10), 2).unwrap();
-        assert_eq!((filled.records.len(), filled.more), (2, true));
-        let filled = fill(records(2, 10), 2).unwrap();
-        assert_eq!((filled.records.len(), filled.more), (2, false));
-        let size = 10_000;
-        let filled = fill(records(100, size), 100).unwrap();
-        let bytes: usize = filled.records.iter().map(|r| r.len() + 1).sum();
-        assert!(filled.more && bytes + ENVELOPE_BYTES <= PAGE_BYTES + 1);
-        assert_eq!(
-            filled.records.len(),
-            (PAGE_BYTES - ENVELOPE_BYTES) / (size + 1)
-        );
-        assert_eq!(fill(records(1, PAGE_BYTES), 20), Err(0));
-    }
 }

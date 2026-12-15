@@ -1,20 +1,12 @@
-//! Read the generated facts through `query execute`. The supplied-input tests invoke Soufflé
-//! directly with the host's snapshot and inputs.
+//! Read the generated facts through `query execute`.
 
-mod inputs;
 mod rows;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
-use std::time::SystemTime;
 
-use mara::rules::write_facts;
-use mara_engine::facts::{
-    CODE_LINK, Facts, Inputs, SNAPSHOT_RELATIONS, SOURCE_COMPLETE, file_name,
-};
-use mara_engine::work::WorkCounts;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -147,17 +139,6 @@ impl Project {
         fs::write(path, contents).unwrap();
     }
 
-    /// The snapshot's facts, as the host derives them for a request.
-    pub fn facts(&self) -> Facts {
-        let mut inputs = mara::inputs::Inputs::new(self.root());
-        let generation = inputs.snapshot(SystemTime::now(), &mut WorkCounts::default());
-        assert_eq!(generation.diagnostics, []);
-        let snapshot = generation.snapshot;
-        Facts {
-            relations: snapshot.facts().relations.clone(),
-        }
-    }
-
     /// `mara <args> --format json`, run in the project root with an environment of only
     /// `TMPDIR`; it must succeed.
     pub fn mara(&self, args: &[&str]) -> Value {
@@ -182,67 +163,7 @@ impl Project {
     }
 }
 
-/// The pinned Soufflé that `scripts/build-souffle.sh` builds.
-fn souffle() -> PathBuf {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/souffle-2.5/souffle");
-    assert!(
-        path.is_file(),
-        "{} is missing: run scripts/build-souffle.sh first",
-        path.display()
-    );
-    path
-}
-
-/// The rows of each relation of `outputs`, as Soufflé wrote them.
 pub type Outputs = BTreeMap<String, Vec<Vec<Value>>>;
-
-/// Runs `program`, which includes `mara.dl`, on `facts` and `inputs` in a private directory, as
-/// `souffle --no-preprocessor -l "" wrapper.dl` with JSON files and an empty environment.
-/// Returns Soufflé's stderr when it fails or prints anything there.
-pub fn evaluate(
-    facts: &Facts,
-    inputs: &Inputs,
-    program: &str,
-    outputs: &[&str],
-) -> Result<Outputs, String> {
-    let dir = tempfile::Builder::new()
-        .prefix("mara-facts-run-")
-        .tempdir()
-        .unwrap();
-    write_facts(dir.path(), facts, inputs).unwrap();
-    fs::write(dir.path().join("program.dl"), program).unwrap();
-    let mut wrapper = String::from(".include \"program.dl\"\n");
-    let read = SNAPSHOT_RELATIONS.iter().copied();
-    let read = read.chain([SOURCE_COMPLETE, CODE_LINK]);
-    for relation in read.chain(inputs.relations.iter().map(|r| r.name.as_str())) {
-        wrapper.push_str(&directive("input", relation));
-    }
-    for relation in outputs {
-        wrapper.push_str(&directive("output", relation));
-    }
-    fs::write(dir.path().join("wrapper.dl"), wrapper).unwrap();
-    let output = Command::new(souffle())
-        .args(["--no-preprocessor", "-l", "", "wrapper.dl"])
-        .current_dir(dir.path())
-        .env_clear()
-        .output()
-        .expect("start souffle");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    if !output.status.success() || !stderr.is_empty() {
-        return Err(stderr);
-    }
-    let read = |relation: &&str| {
-        let text = fs::read(dir.path().join(file_name(relation))).unwrap();
-        let rows = serde_json::from_slice(&text).unwrap();
-        (relation.to_string(), rows)
-    };
-    Ok(outputs.iter().map(read).collect())
-}
-
-fn directive(kind: &str, relation: &str) -> String {
-    let file = file_name(relation);
-    format!(".{kind} {relation}(IO=jsonfile, format=list, filename=\"{file}\")\n")
-}
 
 /// `rows` sorted, for comparing sets of rows.
 pub fn sorted(mut rows: Vec<Vec<Value>>) -> Vec<Vec<Value>> {

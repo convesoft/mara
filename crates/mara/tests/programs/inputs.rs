@@ -155,6 +155,10 @@ fn an_omitted_unlisted_or_repeated_input_is_refused_before_any_run() {
         "missing-input",
         &["`result`"],
     );
+    let malformed = gate(&sandbox, &["--input", "candidate"]);
+    assert_eq!(malformed.status, 2, "{malformed:#?}");
+    assert_eq!(malformed.json["error"]["code"], "invalid-argument");
+    assert_eq!(malformed.runs(), 0);
     let mut extra = SUPPLIED.to_vec();
     extra.extend(["--input", "other=1"]);
     refused(&sandbox, &extra, "unlisted-input", &["`other`"]);
@@ -172,7 +176,11 @@ fn a_wrong_row_is_refused_naming_its_row_and_column() {
     let a = mid(1);
     let cases = [
         (json!([[a, "fail"]]), "row 1: 2 columns"),
-        (json!([[a, "fail", 1, 2]]), "row 1: 4 columns"),
+        (
+            json!([[a, "fail", 1], [a, "fail", 1, 2]]),
+            "row 2: 4 columns",
+        ),
+        (json!([[a, "fail", null]]), "row 1, column 3"),
         (json!([[1, "fail", 1]]), "row 1, column 1"),
         (json!([[a, "fail", "1"]]), "row 1, column 3"),
         (json!([[a, "fail", 1.5]]), "row 1, column 3"),

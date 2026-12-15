@@ -65,7 +65,8 @@ inputs = [
   { dependentTasksOutputFiles = "**/*.{wasm,js,so}" },
   { runtime = "node node_modules/typescript/bin/tsc --version 2>&1; true" },
   { env = "PLAYWRIGHT_BROWSERS_PATH" },
-  { runtime = "node --version 2>&1; node crates/mara/tests/hosts/node/support/browser.mjs 2>&1; true" },
+  # ci-affected excludes the browser tests. A fresh Chromium install has a new mtime on every runner.
+  { runtime = "node --version 2>&1; [ \"$NEXTEST_PROFILE\" = ci-affected ] || node crates/mara/tests/hosts/node/support/browser.mjs 2>&1; true" },
   "...",
   { env = "CI" },
   { env = "MARA_NO_DAEMON" },

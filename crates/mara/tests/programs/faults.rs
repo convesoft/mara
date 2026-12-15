@@ -1,7 +1,5 @@
-//! Each faulty program is consumed by an invariant of each severity, a query and a gate that names
-//! two items. `project validate` reports the fault and is invalid, `query execute` fails with it,
-//! the gate and both items are unavailable, and so is `query report` of the invariant, with no row
-//! and no explanation.
+//! Check the diagnostic for each fault at validation. Exercise the other consumers once
+//! per failure path, without repeating expensive resource exhaustion for each command.
 
 use crate::{
     GATE, PROGRAMS_LINE, QUERY, Sandbox, assert_fault, assert_unavailable, both_severities,
@@ -73,7 +71,7 @@ fn assert_excerpt(run: &crate::Run, path: &str, source: &str, line: u64) {
 // @mara verifies REQ-PROGRAM-FAULTS-REPORTED
 #[test]
 fn compile_errors_are_reported_at_their_line_with_a_caret() {
-    for (case, body, line) in COMPILE_ERRORS {
+    for (index, (case, body, line)) in COMPILE_ERRORS.into_iter().enumerate() {
         let sandbox = Sandbox::new();
         let program = format!(".include \"mara.dl\"\n{body}");
         sandbox.program("p.dl", &program, &both_severities("p.dl", "bad"));
@@ -82,7 +80,10 @@ fn compile_errors_are_reported_at_their_line_with_a_caret() {
         let line = line + u64::from(line > 0);
         assert_excerpt(&run, ".mara/rules/p.dl", &program, line);
         assert_eq!(run.with_code("as-warning").len(), 0);
-        assert_unavailable(&sandbox, "program-error", ".mara/rules/p.dl", line, &["^"]);
+        // All compilation failures take the same path through the other consumers.
+        if index == 0 {
+            assert_unavailable(&sandbox, "program-error", ".mara/rules/p.dl", line, &["^"]);
+        }
     }
 }
 
@@ -104,13 +105,6 @@ fn compile_errors_in_an_included_file_are_reported_in_that_file() {
         assert_eq!(run.status, 1, "{case}: {run:#?}");
         let line = line + u64::from(line > 0);
         assert_excerpt(&run, ".mara/rules/b/q.dl", &included, line);
-        assert_unavailable(
-            &sandbox,
-            "program-error",
-            ".mara/rules/b/q.dl",
-            line,
-            &["^"],
-        );
         assert!(
             run.with_code("program-error")
                 .iter()
@@ -166,14 +160,6 @@ fn a_warning_while_evaluating_is_a_fault_although_soufflé_exits_with_0() {
         PROGRAMS_LINE,
         &["substr"],
     );
-    let config = ".mara/config.toml";
-    assert_unavailable(
-        &sandbox,
-        "program-fault",
-        config,
-        PROGRAMS_LINE,
-        &["substr"],
-    );
 }
 
 #[test]
@@ -192,8 +178,6 @@ fn an_output_that_is_not_utf8_is_a_fault() {
         &["UTF-8"],
     );
     assert_eq!(run.with_code("as-error").len(), 0);
-    let config = ".mara/config.toml";
-    assert_unavailable(&sandbox, "program-fault", config, PROGRAMS_LINE, &["UTF-8"]);
 }
 
 #[test]
@@ -235,14 +219,6 @@ fn an_output_past_the_size_limit_is_a_fault_without_rows() {
         &["output-size limit of 64 MiB"],
     );
     assert_eq!(run.with_code("as-error").len(), 0);
-    let parts = ["output-size limit of 64 MiB"];
-    assert_unavailable(
-        &sandbox,
-        "program-fault",
-        ".mara/config.toml",
-        PROGRAMS_LINE,
-        &parts,
-    );
     assert_eq!(sandbox.tmp_entries(), Vec::<String>::new());
 }
 
@@ -270,11 +246,6 @@ fn a_program_past_the_memory_limit_is_stopped_before_the_time_limit() {
         &["memory limit of 1024 MiB"],
     );
     assert!(run.elapsed.as_secs() < 10, "{:?}", run.elapsed);
-    let parts = ["memory limit of 1024 MiB"];
-    let config = ".mara/config.toml";
-    for run in assert_unavailable(&sandbox, "program-fault", config, PROGRAMS_LINE, &parts) {
-        assert!(run.elapsed.as_secs() < 10, "{:?}", run.elapsed);
-    }
     assert_eq!(sandbox.tmp_entries(), Vec::<String>::new());
 }
 

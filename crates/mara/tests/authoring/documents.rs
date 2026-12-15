@@ -171,6 +171,7 @@ fn a_write_from_the_outer_project_into_the_inner_one_is_refused() {
     for path in [
         "docs/inner/docs/inner.mara.md",
         "docs/inner/docs/new.mara.md",
+        "docs/inner/new.mara.md",
     ] {
         let args = [
             "item",
