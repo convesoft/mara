@@ -8,15 +8,12 @@ related:
 created_at: 2026-11-14T11:05:37Z
 ---
 
-Run nightly checks for REQ-WORK-FOLLOWS-CHANGE and measure REQ-TIME-BUDGETS. The latter remains Draft until measurements support it. Follow `docs/performance.mara.md#measure-work-and-scaling`.
+Verify REQ-NEAR-LINEAR-SCALING and REQ-WORK-FOLLOWS-CHANGE on the hosted runners. Check REQ-TIME-BUDGETS and REQ-READS-DURING-VALIDATION on `omahawk` before releases. Follow [Measure work and scaling](../docs/performance.mara.md#measure-work-and-scaling).
 
-Use the Linux reference host `omahawk` (AMD Ryzen 9 9950X3D). Run benchmarks with `berth --exclusive taskset -c 0-7` after checking the topology in `docs/performance.mara.md`. Continue running required counter cases locally before handoff and integration. CI covers ordinary checks and the native and WebAssembly builds (mara-1avrq4 and mara-xsm8w6). Publishing belongs to mara-a3aq0n and mara-chjvk9.
-
-- [ ] Schedule both ignored 64× work-counter tests nightly. Keep the existing scaling and counter checks in CI.
-- [ ] Run `hyperfine` nightly on the reference host. Include a read during a long validation (mara-p27z9t) and a warm daemon read after a one-document edit at 16× and 64×. If the read exceeds its budget, profile the snapshot rebuild. Reopen mara-hh81bw if the rebuild is responsible.
+- [x] Schedule advisory CPU growth measurements and both ignored 64× work-counter tests on Linux x64 and arm64 in [Nightly performance](../.github/workflows/performance.yml). Keep the required checks in ADR-CI-CHECKS.
+- [x] Document the [manual Hyperfine run](../docs/performance.mara.md#measure-wall-time-on-omahawk) and record the reference baseline below.
 - [x] Set budgets from the first measurements, add direct checks and move REQ-TIME-BUDGETS to Accepted once the proof is in place.
-
-See REQ-NEAR-LINEAR-SCALING, REQ-READS-DURING-VALIDATION.
+- [ ] Verify the first successful scheduled Nightly performance run on `main`. Record its URL and commit here. Confirm that CPU growth and both 64× work-counter tests passed on each architecture before closing this issue and unblocking package verification in mara-a4m588.
 
 ## Reference baseline
 
@@ -41,4 +38,4 @@ A separate five-round profile timed daemon CPU for a post-edit read and then reb
 
 - Keep the starting limits in REQ-TIME-BUDGETS for ADR-REFERENCE-MACHINE. Check each sample, including the first after an edit. A median alone could hide a miss.
 - Use `get` of the first item so the returned title proves freshness. Cold calls bypass the daemon and leave the filesystem cache intact. The 64× edit is diagnostic.
-- Select the reference timing test separately from the two 64× counter tests. Shared PR runners keep the counter and scaling checks in ADR-COUNTERS-GATE-PULL-REQUESTS. The runner and schedule remain undecided.
+- The maintainer chose manual Hyperfine checks on the release commit under ADR-COUNTERS-GATE-PULL-REQUESTS. Hosted checks already cover scaling and work counts on both architectures. Only `omahawk` measures the absolute budgets, so it needs no nightly runner.
