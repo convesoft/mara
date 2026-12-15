@@ -17,23 +17,6 @@ concurrency:
 # Keep the two branch protection names. Check each outcome explicitly so
 # cancellation or a skipped shard cannot satisfy a required check.
 jobs:
-  collect:
-    uses: ./.github/workflows/coverage.yml
-
-  sample:
-    needs: collect
-    strategy:
-      fail-fast: false
-      matrix:
-        sample: [control, reads, project]
-        suite: [hosts, native, release]
-        os: [ubuntu-22.04, ubuntu-22.04-arm]
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ${{ matrix.os }}
-      suite: ${{ matrix.suite }}
-      sample: ${{ matrix.sample }}
-
   hosts-x64:
     uses: ./.github/workflows/checks.yml
     with:
@@ -54,14 +37,14 @@ jobs:
 
   checks-x64:
     name: Checks (ubuntu-22.04)
-    needs: [hosts-x64, native-x64, release-x64, sample]
+    needs: [hosts-x64, native-x64, release-x64]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require all three jobs and the temporary trial
+      - name: Require all three jobs
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success success'
+        run: test "$RESULTS" = 'success success success'
 
   hosts-arm:
     uses: ./.github/workflows/checks.yml
@@ -83,11 +66,11 @@ jobs:
 
   checks-arm:
     name: Checks (ubuntu-22.04-arm)
-    needs: [hosts-arm, native-arm, release-arm, sample]
+    needs: [hosts-arm, native-arm, release-arm]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require all three jobs and the temporary trial
+      - name: Require all three jobs
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success success'
+        run: test "$RESULTS" = 'success success success'

@@ -1,8 +1,9 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: in-progress
+status: done
 type: task
 created_at: 2026-12-15T06:26:55Z
+closed_at: 2026-12-15T11:06:58Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -95,9 +96,13 @@ Hosts job seconds on x64 and ARM respectively, one warm-cache run each, were 203
 ## Integration test selection
 
 - [x] Select integration suites on narrowly scoped PRs and include the 51 in-process tests in nightly coverage. Preserve isolated write pause checks and the required release checks (ADR-CI-CHECKS and ADR-NX-RUST-TASKS).
-- [ ] Compare hosted jobs for representative changes against the previous selection and verify the full suite on both architectures.
+- [x] Compare hosted jobs for representative changes against the previous selection and verify the full suite on both architectures.
 
 ## Decisions made
 
 - Run private CLI suites and the consumers of shared helpers as complete Cargo test targets. Keep the full set of CLI integrations for engine edits, shared fixtures and unrecognized helpers. Select the four library host cases for Node changes. A disposable checkout verified 38 path combinations, including every suite, every helper against its imports and mixed diffs.
 - Collect coverage for the 51 library checks in mara-in-process. Keep the pause hook isolated. The baseline grew from 284 to 335 tests. A project assertion edit selected one case, a newly added failing test failed the check and removing cargo-affected ran all 51. The local test names matched all 618 original Mara tests after translating module paths. nx-rust still widens selection for changed inputs of the CLI.
+
+The [hosted trial](https://github.com/convesoft/mara/actions/runs/49522758190) ran the same reads edit with the broad and narrow policies. Each architecture ran 629 and 43 functional Rust tests respectively. The longest of the six jobs fell from 193.0 to 127.7 seconds (34%) and summed job time from 923.2 to 378.2 seconds (59%). Including staggered starts within the trial, the first-to-last job spans were 412.6 and 302.1 seconds. These samples shared a runner queue and exclude baseline collection and branch protection aggregation.
+
+Both 335-test baselines selected just the changed project test. Release checks took the longest for both narrow samples. All 23 required release checks ran for each sample on both architectures. Both full jobs per architecture together passed 828 unique Rust tests and 110 npm tests. All 618 original Mara names matched after translating module paths. Removed the temporary jobs.

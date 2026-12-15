@@ -1,7 +1,6 @@
 name: Nightly test coverage
 
 on:
-  workflow_call:
   schedule:
     - cron: "23 2 * * *"
 
