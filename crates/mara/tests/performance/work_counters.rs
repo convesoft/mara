@@ -36,7 +36,7 @@ fn cold_corpus(size: usize) -> Corpus {
     let corpus = Corpus::generate(size, SEED);
     // Two documents with the same contents are parsed once. Narrative without items keeps the
     // corpus valid.
-    let shared = "# Shared notes\n\nThe same narrative in two documents.\n";
+    let shared = "# Shared notes\n\nThe same narrative[^SS] in two documents.\n\n[^ß]: Note.\n";
     for path in ["docs/a000/shared-1.mara.md", "docs/a000/shared-2.mara.md"] {
         fs::write(corpus.root().join(path), shared).unwrap();
     }
@@ -394,6 +394,8 @@ fn hub_counts_at<const N: usize>(sizes: [usize; N]) {
             };
             if args[1] == "move" {
                 let moved = fs::read_to_string(hub.root().join(args[3])).unwrap();
+                assert_eq!(moved.matches("[^SS").count(), hub.edges);
+                assert_eq!(moved.matches("[^ß").count(), hub.edges);
                 assert_eq!(moved.matches("](../overview.txt ").count(), hub.edges);
                 assert_eq!(
                     moved.matches(": ../example.svg?v=2#icon").count(),
