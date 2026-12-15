@@ -1,8 +1,9 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: in-progress
+status: done
 type: task
 created_at: 2026-12-15T06:26:55Z
+closed_at: 2026-12-15T09:44:50Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -81,9 +82,13 @@ On each architecture the 325 and 293 passing Mara tests matched all 618 baseline
 ## Affected tests on pull requests
 
 - [x] Select affected projects and individual Rust tests on PRs. Keep full main and local checks and both release gates (ADR-CI-CHECKS, ADR-NX-RUST-TASKS, ADR-COUNTERS-GATE-PULL-REQUESTS).
-- [ ] Collect coverage nightly on each architecture. Verify fallback and measure selection on representative changes.
+- [x] Collect coverage nightly on each architecture. Verify fallback and measure selection on representative changes.
 
 ## Decisions made
 
 - Use two levels of selection. In a disposable checkout, the nightly profile recorded 284 tests. Editing the hexadecimal length check picked five of six projects, 18 tests in that profile and all CLI integrations. Removing the selector restored all 284 tests. A package test edit selected two projects and ran 110 npm, 74 Mara and 10 host tests. A docs edit ran project validation. Both architectures always run release correctness and deterministic work counts.
 - Keep CI configuration and workspace changes on the full path. The full local checks passed with 938 regular and 34 release tests. Actionlint, zban and project validation passed. All 120 enforcement entries had proof or needed none.
+
+The [hosted trial](https://github.com/convesoft/mara/actions/runs/49509412652) collected 284 tests on each architecture. The engine sample restored that coverage, selected 18 of 284 Rust tests and passed all 251 integrations on the hosts shard. The package sample ran both selected projects and all 10 host integrations.
+
+Hosts job seconds on x64 and ARM respectively, one warm-cache run each, were 203.4 and 176.8 for full, 66.5 and 70.0 for docs, 180.1 and 174.9 for packaging, 194.3 and 179.9 for the engine. These are job times. The independent release checks took 126.7 and 82.2 seconds. Rust edits also retain the native checks, which took 200.5 and 165.0 seconds. The experiment demonstrated a large saving for docs and no clear elapsed-time gain for engine edits.
