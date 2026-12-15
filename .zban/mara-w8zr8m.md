@@ -1,6 +1,6 @@
 ---
 title: Review release scripts and the scope of dry runs
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
