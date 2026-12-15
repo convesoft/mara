@@ -425,3 +425,40 @@ fn refuses_retry_when_a_definition_shadows_the_moved_items_link() {
     assert_eq!(result["error"]["code"], "unreadable-edit");
     unchanged(&tree, &project.tree(), "retry with shadowing definition");
 }
+
+// @mara verifies REQ-MOVE-ITEM
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn retargets_mentions_but_leaves_the_same_text_in_plain_fields_alone() {
+    let project = Project::new();
+    project.write(
+        ".mara/schema.toml",
+        &format!(
+            "{}\n[types.requirement.fields.aliases]\nkind = \"text\"\n",
+            crate::SCHEMA
+        ),
+    );
+    let moved = item(X, "REQ-MOVED", "", "");
+    let neighbour = item(
+        Y,
+        "REQ-NEIGHBOUR",
+        &format!("| Aliases | [REQ-MOVED](#{X}) |\n"),
+        "",
+    );
+    project.write("a.mara.md", &format!("{moved}\n---\n\n{neighbour}"));
+    let third = |path: &str| {
+        item(
+            Z,
+            "REQ-THIRD",
+            &format!("| Aliases | [REQ-MOVED](a.mara.md#{X}) |\n"),
+            &format!("See [REQ-MOVED]({path}#{X}).\n\n"),
+        )
+    };
+    project.write("b.mara.md", &third("a.mara.md"));
+    assert_eq!(project.problems(), []);
+
+    project.json(&["item", "move", X, "sub/c.mara.md"], 0);
+    assert_eq!(project.read("a.mara.md"), neighbour);
+    assert_eq!(project.read("b.mara.md"), third("sub/c.mara.md"));
+    assert_eq!(project.problems(), []);
+}

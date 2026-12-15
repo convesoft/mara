@@ -37,3 +37,5 @@ Reproduced at 8c96c96 in two valid lean projects. Create GOAL-ONE in docs/a.mara
 - Passed project fix, schema and project validation, enforcement inspection, zban check, fast and full local checks on omair, and the 64× hub work counters. The growth test now moves many links and images to the same targets.
 
 - Kept an explicit filename for ordinary links into the destination document, including heading links on a second move. Added a pre-write comparison of surrounding references to catch a path-like string in an HTML label. Regression tests also cover a retry with a shadowing definition.
+
+Compared surrounding references against the exact links selected by the move. A text field can contain the same Markdown as a body mention without declaring an inbound link. A regression test covers both the source and another edited document.

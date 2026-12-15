@@ -58,6 +58,8 @@ pub struct Move {
     /// The snapshot index of the item that moves.
     pub item: usize,
     references: Vec<LinkReading>,
+    /// Original (document index, link start) pairs selected by the move.
+    inbound: BTreeSet<(usize, usize)>,
 }
 
 impl Move {
@@ -80,16 +82,12 @@ impl Move {
         };
         let before = &snapshot.documents()[index].file.document;
         let new_path = relative(path, destination);
-        let expected = surrounding(before, mid).map(|(kind, old, suffix, title)| {
-            let follows = kind == ReferenceKind::Link
-                && suffix.split_once('#').is_some_and(|(_, id)| id == mid)
-                && !has_scheme(old)
-                && !old.starts_with('/')
-                && resolve(path, old).as_deref() != Some(destination);
-            let target = if follows { new_path.as_str() } else { old };
-            (kind, target, suffix, title)
+        let expected = surrounding(before, mid).map(|reference| {
+            let follows = self.inbound.contains(&(index, reference.span.start));
+            reading(reference, follows.then_some(new_path.as_str()))
         });
-        if !expected.eq(surrounding(document, mid)) {
+        let actual = surrounding(document, mid).map(|reference| reading(reference, None));
+        if !expected.eq(actual) {
             return Err(RelinkError::new(
                 UNREADABLE_EDIT,
                 format!(
@@ -128,19 +126,26 @@ impl Move {
 }
 
 /// Removing or inserting the item leaves all other references in source order.
-fn surrounding<'a>(
-    document: &'a Document,
-    mid: &str,
-) -> impl Iterator<Item = (ReferenceKind, &'a str, &'a str, &'a str)> {
+fn surrounding<'a>(document: &'a Document, mid: &str) -> impl Iterator<Item = &'a Reference> {
     let moved = document.items.iter().find(|item| item.mid == mid);
-    document.references.iter().filter_map(move |reference| {
-        if moved.is_some_and(|item| item.span.contains(&reference.span.start)) {
-            return None;
-        }
-        let url = &reference.destination;
-        let (path, suffix) = url.split_at(url_path(url).len());
-        Some((reference.kind, path, suffix, reference.title.as_str()))
+    document.references.iter().filter(move |reference| {
+        !moved.is_some_and(|item| item.span.contains(&reference.span.start))
     })
+}
+
+/// A path edit must preserve the rest of the destination and the title.
+fn reading<'a>(
+    reference: &'a Reference,
+    replacement: Option<&'a str>,
+) -> (ReferenceKind, &'a str, &'a str, &'a str) {
+    let url = &reference.destination;
+    let (path, suffix) = url.split_at(url_path(url).len());
+    (
+        reference.kind,
+        replacement.unwrap_or(path),
+        suffix,
+        &reference.title,
+    )
 }
 
 // @mara implements REQ-MOVE-ITEM
@@ -206,6 +211,7 @@ pub fn move_item(
     }
 
     // Every link to the item outside the copy that goes names the destination.
+    let mut inbound = BTreeSet::new();
     let mut retargeted: BTreeMap<usize, Vec<(&Edge, String)>> = BTreeMap::new();
     for edge in snapshot.incoming(&mid) {
         let link = snapshot.link(edge);
@@ -218,6 +224,7 @@ pub fn move_item(
         }
         let from = snapshot.documents()[edge.document].path.as_str();
         if resolve(from, url_path(&link.path)).as_deref() != Some(destination) {
+            inbound.insert((edge.document, link.span.start));
             let path = relative(from, destination);
             retargeted
                 .entry(edge.document)
@@ -255,6 +262,7 @@ pub fn move_item(
         edits,
         item,
         references,
+        inbound,
     };
     if present.is_some() {
         plan.check_destination(destination_document, &mid)?;
