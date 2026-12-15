@@ -1,6 +1,6 @@
 ---
 title: Allow updates and repairs that preserve a shared footnote
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
