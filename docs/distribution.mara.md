@@ -85,6 +85,24 @@ Both scripts smoke test existing outputs before reuse. The WebAssembly script re
 
 Native execution looks for `souffle` beside the executable or addon. The browser package ships the module and loader. The checksum stays in the build directory.
 
+---
+
+<a id="01M9X8KK02SHJE8MXZNZWX16JG"></a>
+
+### Build both hosts with the same proof formatter
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-SHARED-SOUFFLE-PATCH |
+| Status | Accepted |
+| Justifies | [REQ-SAME-RESULT-ON-EVERY-HOST](engine.mara.md#01M7BF6GXHZNABX9R7NKPNGJNM) |
+
+Both builds need `patch` to apply `scripts/souffle-records.patch` to Soufflé 2.5. The WebAssembly build then applies `scripts/souffle-emscripten.patch`.
+
+Each script checks `build.sha256` in its output directory before reuse. A missing checksum or a change to the script or the shared patch triggers a rebuild. A smoke test alone can accept a binary that prints [different proof labels](rules/evaluation.mara.md#01M7BF6HCQX66B3MYRH5BZM6BE).
+
+---
+
 ## Continuous integration
 
 Each pull request and push to `main` runs [three jobs](../.github/workflows/checks.yml) in parallel on each of `ubuntu-22.04` and `ubuntu-22.04-arm`. Each architecture's required check passes only when all three jobs succeed. A newer run cancels a previous run of the same pull request. CI publishes nothing.

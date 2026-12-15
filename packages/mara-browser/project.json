@@ -17,6 +17,7 @@
       ],
       "inputs": [
         "{projectRoot}/copy-module.mjs",
+        "{workspaceRoot}/scripts/souffle-records.patch",
         "{workspaceRoot}/packages/mara-npm/lib/operations.d.ts",
         {
           "dependentTasksOutputFiles": "**/*.{wasm,js}"
