@@ -345,7 +345,12 @@ impl<'r> Reading<'r> {
                 return misread(item.line, message);
             }
             let end = item.span.end;
-            if !self.changed_at(&(end..end)) && new_item.span.end != self.map(end) {
+            let limit = if item.body.is_empty() {
+                super::padded_end(&self.old.contents, end)
+            } else {
+                end
+            };
+            if !self.changed_at(&(end..limit)) && new_item.span.end != self.map(end) {
                 let message = format!(
                     "{named} would end elsewhere: text after it would join it, or text in it would \
                      leave it"
@@ -355,14 +360,16 @@ impl<'r> Reading<'r> {
             let first = self
                 .splices
                 .partition_point(|splice| splice.range.end < item.span.start);
-            let inner: Vec<&Splice> = self.splices[first..]
+            let changes: Vec<_> = self.splices[first..]
                 .iter()
-                .take_while(|splice| splice.range.start <= item.span.end)
-                .filter(|splice| matches!(splice.expect, Expect::Row(_)))
+                .take_while(|splice| splice.range.start <= limit)
+                .flat_map(|splice| match &splice.expect {
+                    Expect::Row(change) => std::slice::from_ref(change),
+                    Expect::Rows(changes) => changes,
+                    _ => &[],
+                })
                 .collect();
-            if let Some(rows) = expected_rows(item, &inner)
-                && rows != sorted_rows(new_item)
-            {
+            if !changes.is_empty() && !self.expected_rows(item, new_item, &changes) {
                 let message = format!(
                     "the metadata rows of {named} would not read back as the edit writes them"
                 );
@@ -379,6 +386,69 @@ impl<'r> Reading<'r> {
             }
         }
         Ok(())
+    }
+
+    /// Check the sequence in source order. The splice that promotes a row also covers
+    /// its bytes, so check the copied Markdown and its references here.
+    fn expected_rows(&self, item: &Item, new: &Item, changes: &[&RowChange]) -> bool {
+        // A new row can be inserted before the splice that removes the old tail.
+        let mut edits = changes
+            .iter()
+            .copied()
+            .filter(|change| !matches!(change, RowChange::Add { .. }))
+            .peekable();
+        let mut actual = new.rows.iter();
+        for old in &item.rows {
+            let at = old.span.start;
+            if edits
+                .next_if(|change| matches!(change, RowChange::Remove { at: start } if *start == at))
+                .is_some()
+            {
+                continue;
+            }
+            let Some(row) = actual.next() else {
+                return false;
+            };
+            if row.key != old.key {
+                return false;
+            }
+            if let Some(RowChange::Set { at: start, value }) = edits.peek()
+                && *start == at
+            {
+                if row.value != *value {
+                    return false;
+                }
+                edits.next();
+            } else if row.value != old.value
+                || (self.changed(&old.span) && !self.copied_row(old, row))
+            {
+                return false;
+            }
+        }
+        let added = changes.iter().filter_map(|change| match change {
+            RowChange::Add { key, value } => Some((key, value)),
+            _ => None,
+        });
+        edits.next().is_none() && actual.map(|row| (&row.key, &row.value)).eq(added)
+    }
+
+    fn copied_row(&self, old: &Row, new: &Row) -> bool {
+        let references = |file: &'r ParsedFile, row: &Row| {
+            let refs = &file.document.references;
+            let first = refs.partition_point(|r| r.span.start < row.span.start);
+            let end = refs.partition_point(|r| r.span.start < row.span.end);
+            &refs[first..end]
+        };
+        let before = references(self.old, old);
+        let after = references(self.new, new);
+        let mut checked = HashSet::new();
+        self.old.contents[old.span.clone()] == self.new.contents[new.span.clone()]
+            && row_reading(old) == row_reading(new)
+            && before.len() == after.len()
+            && before
+                .iter()
+                .zip(after)
+                .all(|(a, b)| self.same_reading(a, b, &mut checked))
     }
 
     /// Every metadata row whose bytes the edit leaves alone reads as before, in the same item,
@@ -645,7 +715,13 @@ impl<'r> Reading<'r> {
             let mut starting_here = new_blocks[first..]
                 .iter()
                 .take_while(|new| new.start == start);
-            let kept = match self.changed_at(block) {
+            let mut extent = block.clone();
+            if holder(&self.old.document.items, block.start)
+                .is_some_and(|item| item.table == *block)
+            {
+                extent.end = super::padded_end(&self.old.contents, block.end);
+            }
+            let kept = match self.changed_at(&extent) {
                 true => starting_here.next().is_some(),
                 false => {
                     let end = self.map(block.end);
@@ -893,51 +969,6 @@ fn label(contents: &[u8], definition: &Range<usize>) -> String {
         .and_then(|rest| rest.split_once("]:"))
         .map_or(text.as_ref(), |(label, _)| label);
     label.to_owned()
-}
-
-/// The metadata rows, as (key, value) and sorted, that `item` reads with once the row changes
-/// among `splices` are made; `None` when they change no row.
-fn expected_rows(item: &Item, splices: &[&Splice]) -> Option<Vec<(String, String)>> {
-    if splices.is_empty() {
-        return None;
-    }
-    let mut rows: Vec<Option<(String, String)>> = item
-        .rows
-        .iter()
-        .map(|row| Some((row.key.clone(), row.value.clone())))
-        .collect();
-    let index = |at: usize| starting(&item.rows, at, |row| row.span.start);
-    for splice in splices {
-        let Expect::Row(change) = &splice.expect else {
-            continue;
-        };
-        match change {
-            RowChange::Set { at, value } => {
-                if let Some(Some((_, old))) = index(*at).map(|index| &mut rows[index]) {
-                    old.clone_from(value);
-                }
-            }
-            RowChange::Add { key, value } => rows.push(Some((key.clone(), value.clone()))),
-            RowChange::Remove { at } => {
-                if let Some(index) = index(*at) {
-                    rows[index] = None;
-                }
-            }
-        }
-    }
-    let mut rows: Vec<(String, String)> = rows.into_iter().flatten().collect();
-    rows.sort();
-    Some(rows)
-}
-
-fn sorted_rows(item: &Item) -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String)> = item
-        .rows
-        .iter()
-        .map(|row| (row.key.clone(), row.value.clone()))
-        .collect();
-    rows.sort();
-    rows
 }
 
 /// The bytes before the first Markdown line, a byte order mark and front matter, without the

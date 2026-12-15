@@ -209,6 +209,29 @@ fn shared_footnote_growth_per_doubling() {
     );
 }
 
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "times a release build: cargo test --release --package mara --test performance"
+)]
+fn repeated_row_update_growth_per_doubling() {
+    if cfg!(debug_assertions) {
+        panic!("scaling tests require a release build");
+    }
+    let projects = PULL_REQUEST_SIZES.map(|size| (size, crate::work_counters::repeated_rows(size)));
+    for args in crate::work_counters::ROW_UPDATES {
+        check_writes(
+            &projects,
+            &format!("mara {} on repeated rows", args.join(" ")),
+            |_, dir| {
+                cli::run(dir.path(), &args, 0);
+            },
+            |dir| dir.path(),
+        );
+    }
+}
+
 /// At the grammar level: a marker before a long run of comments, whose owner, the declaration
 /// after the run, is found with work linear in the run.
 // @mara verifies REQ-NEAR-LINEAR-SCALING

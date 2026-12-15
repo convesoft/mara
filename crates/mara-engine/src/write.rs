@@ -37,6 +37,8 @@ pub enum Expect {
     Removal,
     /// The item that holds the splice reads back with this change to its metadata rows.
     Row(RowChange),
+    /// A run of removals, possibly including a change to the promoted header.
+    Rows(Vec<RowChange>),
 }
 
 /// A change to the metadata rows of an item, a row named by where its text starts.
@@ -527,6 +529,10 @@ pub fn add_row(contents: &str, item: &Item, name: &str, value: &str) -> Splice {
         Some(line) if line.ends_with('\r') => "\r",
         _ => line_ending(contents),
     };
+    add_row_at(end, eol, name, value)
+}
+
+pub(crate) fn add_row_at(end: usize, eol: &str, name: &str, value: &str) -> Splice {
     Splice {
         range: end..end,
         text: format!("{eol}{}", row(name, value)),
@@ -535,6 +541,80 @@ pub fn add_row(contents: &str, item: &Item, name: &str, value: &str) -> Splice {
             value: read_value(value),
         }),
     }
+}
+
+/// The parser trims row spans. Padding belongs to the row before an insertion.
+pub(crate) fn padded_end(contents: &[u8], end: usize) -> usize {
+    end + contents[end..]
+        .iter()
+        .take_while(|&&b| matches!(b, b' ' | b'\t'))
+        .count()
+}
+
+/// Removes consecutive physical rows. The header and its delimiter must stay together, so
+/// promote the next line, including any value change, in the same splice. Never skip over a
+/// malformed line to find a replacement header.
+pub(crate) fn remove_rows(
+    contents: &str,
+    rows: &[Row],
+    promoted: Option<(&Row, Option<&str>)>,
+) -> Option<Splice> {
+    let around = Around { contents, floor: 0 };
+    let first = rows.first()?;
+    let last = rows.last()?;
+    if rows
+        .iter()
+        .any(|row| cells(&contents[row.span.clone()]) != 2)
+    {
+        return None;
+    }
+    let start = around.line_start(first.span.start);
+    let mut changes: Vec<_> = rows
+        .iter()
+        .map(|row| RowChange::Remove { at: row.span.start })
+        .collect();
+    let (range, text) = if let Some((next, value)) = promoted {
+        let header_end = around.line_end(first.span.end);
+        let delimiter_end = around.line_end(header_end);
+        if next.line != first.line + rows.len() + 1 {
+            return None;
+        }
+        let delimiter = contents[header_end..delimiter_end].trim_end_matches(['\r', '\n']);
+        let from = around.line_start(next.span.start);
+        let end = padded_end(contents.as_bytes(), next.span.end);
+        let mut header = contents[from..end].to_owned();
+        if cells(&header) != 2 || cells(delimiter) != 2 {
+            return None;
+        }
+        if let Some(value) = value {
+            header.replace_range(
+                next.value_span.start - from..next.value_span.end - from,
+                value,
+            );
+            changes.push(RowChange::Set {
+                at: next.span.start,
+                value: read_value(value),
+            });
+        }
+        // Stop before the line ending. A trailing removal can start there at EOF.
+        header.push_str(&contents[padded_end(contents.as_bytes(), first.span.end)..header_end]);
+        header.push_str(delimiter);
+        (start..end, header)
+    } else {
+        let end = around.line_end(last.span.end);
+        let start = if contents[..end].ends_with(['\r', '\n']) {
+            start
+        } else {
+            // One run at EOF takes just the preceding line ending.
+            contents[..start].trim_end_matches(['\r', '\n']).len()
+        };
+        (start..end, String::new())
+    };
+    Some(Splice {
+        range,
+        text,
+        expect: Expect::Rows(changes),
+    })
 }
 
 /// Removes the row `row` of the metadata table of `item`, its line ending included. The header

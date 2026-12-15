@@ -12,7 +12,7 @@ mod relations;
 mod tests;
 mod update;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
 
@@ -201,6 +201,7 @@ fn field_values(
 ) -> Result<Vec<(String, Vec<String>)>, EditError> {
     let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
+    let mut seen = HashSet::new();
     for (key, value) in fields {
         let name = label_name(key);
         let (cell, repeatable) = match name.as_str() {
@@ -232,20 +233,7 @@ fn field_values(
                     };
                     (cell, field.repeatable)
                 }
-                None if is_relation(schema, name) => {
-                    return Err(EditError::invalid(format!(
-                        "`{}` is a relation, which `item create` and `item update` do not write: \
-                         add it with `mara relation add`",
-                        label(name)
-                    )));
-                }
-                None => {
-                    return Err(EditError::invalid(format!(
-                        "type `{kind}` declares no field `{}`{}",
-                        key.trim(),
-                        fields_of(declared)
-                    )));
-                }
+                None => return Err(unknown_field(schema, kind, declared, key, "add")),
             },
         };
         let at = *index.entry(name.clone()).or_insert_with(|| {
@@ -253,7 +241,7 @@ fn field_values(
             grouped.len() - 1
         });
         let values = &mut grouped[at].1;
-        if values.contains(&cell) {
+        if !seen.insert((at, cell.clone())) {
             return Err(EditError::invalid(format!(
                 "`{}` is given the value `{cell}` twice, and a row that repeats another is an error",
                 label(&name)
@@ -294,13 +282,37 @@ fn text_cell(value: &str) -> Result<String, EditError> {
     write::cell(value).map_err(|why| EditError::invalid(format!("the value `{value}` {why}")))
 }
 
-/// Whether `name` is a relation's forward or inverse name.
-fn is_relation(schema: &Schema, name: &str) -> bool {
-    schema.relations.contains_key(name)
-        || schema
-            .relations
-            .values()
-            .any(|relation| relation.inverse.as_deref() == Some(name))
+/// Only forward relations on this source type can be edited with a relation command.
+fn unknown_field(
+    schema: &Schema,
+    kind: &str,
+    declared: &TypeDecl,
+    given: &str,
+    verb: &str,
+) -> EditError {
+    let name = label_name(given.trim());
+    let shown = label(&name);
+    if schema.relation_from(kind, &name).is_some() {
+        return EditError::invalid(format!(
+            "`{shown}` is a relation: use `mara relation {verb}` on the source item"
+        ));
+    }
+    let why = if schema.relations.contains_key(&name) {
+        format!("type `{kind}` cannot be the source of `{shown}`")
+    } else if let Some((forward, _)) = schema
+        .relations
+        .iter()
+        .find(|(_, relation)| relation.inverse.as_deref() == Some(&name))
+    {
+        format!("`{shown}` is the inverse of `{}`", label(forward))
+    } else {
+        format!(
+            "type `{kind}` declares no field `{}`{}",
+            given.trim(),
+            fields_of(declared)
+        )
+    };
+    EditError::invalid(format!("{why}; edit undeclared rows by hand"))
 }
 
 /// `: it declares <labels>` for a message, or nothing when the type declares no field.

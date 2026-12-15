@@ -1,10 +1,12 @@
 //! `item update` (REQ-UPDATE-ITEM).
 
+use std::collections::HashMap;
+
 use super::{
-    EditError, Written, WrittenFile, body, body_text, document_text, field_values, heading,
-    is_relation, kind, own_item, problems_of, read_back, resolve_item, schema, summary,
+    EditError, Written, WrittenFile, body, body_text, document_text, field_values, heading, kind,
+    own_item, problems_of, read_back, resolve_item, schema, summary, unknown_field,
 };
-use crate::document::label_name;
+use crate::document::{Item, label_name};
 use crate::schema::{Schema, TypeDecl};
 use crate::snapshot::Snapshot;
 use crate::work::WorkCounts;
@@ -50,7 +52,7 @@ pub fn update(
     let item = snapshot.item(index);
     let text = document_text(snapshot, snapshot.items()[index].document)?;
     let mut splices: Vec<Splice> = Vec::new();
-    let mut table_end = item.table.end;
+    let mut table_end = write::padded_end(text.as_bytes(), item.table.end);
 
     if let Some(title) = request.title {
         let heading = heading(file, item).ok_or_else(|| {
@@ -79,57 +81,15 @@ pub fn update(
         })?;
         let groups = field_values(schema, &kind, declared, request.fields)?;
         let cleared = cleared(schema, &kind, declared, request.clear, &groups)?;
-        let mut removed: Vec<usize> = item
-            .rows
-            .iter()
-            .filter(|row| cleared.contains(&row.name))
-            .map(|row| row.span.start)
-            .collect();
-        let mut added = Vec::new();
-        for (name, values) in &groups {
-            let rows: Vec<_> = item.rows.iter().filter(|row| row.name == *name).collect();
-            for (row, value) in rows.iter().zip(values) {
-                splices.push(write::set_value(row, value));
-            }
-            added.extend(values.iter().skip(rows.len()).map(|value| (name, value)));
-            removed.extend(rows.iter().skip(values.len()).map(|row| row.span.start));
-        }
-        // New rows and a new body go after the last row that stays, which is the table's end
-        // unless the update removes the last rows.
-        let kept = item
-            .rows
-            .iter()
-            .rev()
-            .find(|row| !removed.contains(&row.span.start))
-            .expect("an item keeps its `Type` row");
-        table_end = kept.span.end;
-        for (name, value) in added {
-            let mut splice = write::add_row(text, item, name, value);
-            if table_end != item.table.end {
-                let rest = &text[table_end..];
-                let eol = &rest[rest.find(['\n', '\r']).unwrap_or(0)..];
-                let eol = match eol.as_bytes() {
-                    [b'\r', b'\n', ..] => "\r\n",
-                    [b'\r', ..] => "\r",
-                    _ => "\n",
-                };
-                splice.range = table_end..table_end;
-                splice.text = format!("{eol}{}", write::row(name, value));
-            }
-            splices.push(splice);
-        }
-        for row in item
-            .rows
-            .iter()
-            .filter(|row| removed.contains(&row.span.start))
-        {
-            // Only a header row without a row after it has no removal, and the `Type` row stays.
-            let removal = write::remove_row(text, item, row)
-                .expect("a row that goes is never the only row of the table");
-            splices.push(removal);
-        }
+        table_end = edit_rows(text, item, &groups, &cleared, &mut splices)?;
     }
 
+    let table_shift: isize = splices
+        .iter()
+        .filter(|splice| splice.range.end <= table_end)
+        .map(|splice| splice.text.len() as isize - splice.range.len() as isize)
+        .sum();
+    let expected_end = table_end.saturating_add_signed(table_shift);
     let mut body_at = None;
     if let Some(given) = request.body {
         let new_body = body_text(body(given)?, write::line_ending(text));
@@ -148,6 +108,20 @@ pub fn update(
         };
         body_at = Some(splices.len());
         splices.push(splice);
+    }
+
+    // A block immediately below the table is also reported as a malformed row.
+    // Replacing it could discard the row without changing the diagnostic count.
+    if body_at.is_some() && !item.body.is_empty() {
+        let gap = text[item.table.end..item.body.start].trim_matches([' ', '\t']);
+        if matches!(gap, "\n" | "\r" | "\r\n") {
+            return Err(EditError::new(
+                write::UNREADABLE_EDIT,
+                format!(
+                    "{path}: put a blank line between the metadata table and the body before replacing it"
+                ),
+            ));
+        }
     }
 
     // Stable, so rows added at the table's end come before a body inserted there.
@@ -179,12 +153,26 @@ pub fn update(
     let found = own_item(path, &new, item.span.start, written, old_problems)?;
     let files = match *new.contents == *file.contents {
         true => Vec::new(),
-        false => vec![WrittenFile {
-            path: path.to_owned(),
-            contents: new.contents.clone(),
-            document: new.document.clone(),
-            created: false,
-        }],
+        false => {
+            let updated = &new.document.items[found];
+            if write::padded_end(&new.contents, updated.table.end) != expected_end
+                || (body_at.is_none()
+                    && new.contents[updated.body.clone()] != file.contents[item.body.clone()])
+            {
+                return Err(EditError::new(
+                    write::UNREADABLE_EDIT,
+                    format!(
+                        "{path}: the update would move text between the table and body. Repair the table by hand"
+                    ),
+                ));
+            }
+            vec![WrittenFile {
+                path: path.to_owned(),
+                contents: new.contents.clone(),
+                document: new.document.clone(),
+                created: false,
+            }]
+        }
     };
     Ok(Written {
         item: summary(path, &new.document.items[found]),
@@ -232,20 +220,102 @@ fn cleared(
                 )));
             }
             Some(_) => names.push(name),
-            None if is_relation(schema, &name) => {
-                return Err(EditError::invalid(format!(
-                    "`{shown}` is a relation, which `item update` does not write: remove it with \
-                     `mara relation remove`"
-                )));
-            }
-            None => {
-                return Err(EditError::invalid(format!(
-                    "type `{kind}` declares no field `{}`{}",
-                    given.trim(),
-                    super::fields_of(declared)
-                )));
-            }
+            None => return Err(unknown_field(schema, kind, declared, given, "remove")),
         }
     }
     Ok(names)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action<'a> {
+    Keep,
+    Set(&'a str),
+    Remove,
+}
+
+/// Match each old row once. A missing physical line between readable rows breaks a run of
+/// removals, even if both rows have the same key.
+fn edit_rows(
+    text: &str,
+    item: &Item,
+    groups: &[(String, Vec<String>)],
+    cleared: &[String],
+    splices: &mut Vec<Splice>,
+) -> Result<usize, EditError> {
+    let mut end = write::padded_end(text.as_bytes(), item.table.end);
+    let mut values: HashMap<_, _> = groups
+        .iter()
+        .map(|(key, group)| (key.as_str(), group.iter()))
+        .collect();
+    for key in cleared {
+        values.insert(key, [].iter());
+    }
+    let actions: Vec<_> = item
+        .rows
+        .iter()
+        .map(|row| match values.get_mut(row.name.as_str()) {
+            None => Action::Keep,
+            Some(group) => group
+                .next()
+                .map_or(Action::Remove, |value| Action::Set(value)),
+        })
+        .collect();
+    let mut at = 0;
+    while at < actions.len() {
+        let row = &item.rows[at];
+        let first = at;
+        at += 1;
+        match actions[first] {
+            Action::Keep => continue,
+            Action::Set(value) => splices.push(write::set_value(row, value)),
+            Action::Remove => {
+                let header = row.span.start == item.table.start;
+                while actions.get(at) == Some(&Action::Remove)
+                    && item.rows[at].line
+                        == item.rows[at - 1].line + 1 + usize::from(header && at == 1)
+                {
+                    at += 1;
+                }
+                let removed = &item.rows[first..at];
+                let ambiguous = || {
+                    EditError::invalid(format!(
+                        "cannot remove the row at line {} without changing a malformed table row. Repair the table by hand",
+                        row.line
+                    ))
+                };
+                let promoted = if header {
+                    let value = match actions.get(at) {
+                        Some(Action::Keep) => None,
+                        Some(Action::Set(value)) => Some(*value),
+                        _ => return Err(ambiguous()),
+                    };
+                    let next = &item.rows[at];
+                    at += 1;
+                    Some((next, value))
+                } else {
+                    None
+                };
+                let splice = write::remove_rows(text, removed, promoted).ok_or_else(ambiguous)?;
+                // A terminated suffix takes its own line endings. Append before the last
+                // surviving one. At unterminated EOF append after the deletion instead.
+                if splice.range.end > end {
+                    end = text[..splice.range.start]
+                        .trim_end_matches(['\r', '\n'])
+                        .len();
+                }
+                splices.push(splice);
+            }
+        }
+    }
+    let eol = if end == text.len() {
+        write::line_ending(text)
+    } else {
+        write::line_ending(&text[end..])
+    };
+    for (name, _) in groups {
+        for value in values.remove(name.as_str()).unwrap() {
+            splices.push(write::add_row_at(end, eol, name, value));
+        }
+    }
+    Ok(end)
 }
