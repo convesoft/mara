@@ -1,6 +1,6 @@
 ---
 title: Preserve the first footnote target across Unicode case differences
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
