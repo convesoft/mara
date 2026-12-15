@@ -34,7 +34,7 @@ Before writing, Mara parses the result again. It refuses an edit that would chan
 
 ## Move and rename edits
 
-- `item move <id-or-mid> <path> [--line <n>]`, as in 0.3.0: the path is relative to the project root; the item goes before line `n` of the destination as it is now, a line outside every item, or at its end. A line inside an item or past the end is refused with `invalid-position`.
+- `item move <id-or-mid> <path> [--line <n>]` takes a path relative to the project root. Use the destination's line numbers before the move. To move an item to the top of a file that starts with an anchor, pass `--line 1`. The [same positions](#single-file-write-requests-and-results) work for create and move.
 - A destination that is no document yet is created when it would be an input ([Project inputs](../engine.mara.md#project-inputs)); otherwise the move is refused with `not-an-input`, or `symbolic-link` for a link on its path.
 - Only paths that need to change are rewritten. The item keeps its line endings, link labels, titles, queries and fragments. Absolute paths and external URLs stay as written.
 - Moving from `docs/a.mara.md` to `docs/sub/c.mara.md` changes `[Read](overview.txt)` to `[Read](../overview.txt)` and `![Example](example.svg)` to `![Example](../example.svg)`. A shared definition inside the item changes once.
@@ -66,7 +66,7 @@ Create:
 - An ID given must have the form of [Human-readable IDs](../identity.mara.md#human-readable-ids), the type's prefix, and belong to no item. Without one, the proposal is the prefix, then the title's ASCII letters and digits in uppercase, each run of other characters one `-`: "Phishing-resistant auth" gives `REQ-PHISHING-RESISTANT-AUTH`. A proposal that is no valid ID or that an item has is refused, asking for `--id`.
 - The rows are `Type`, `ID`, `Status`, then the fields in the order given. `Status` and every required field must be given, and the body must hold text.
 - The heading level is that of the nearest item before the position, else after it, else 2.
-- `--line` takes 1 to the line after the last; without it the item ends the document. A line inside an item or further on is refused with `invalid-position`. The item goes at the start of that line, after a separator when the line before needs one ([Writing item text](#writing-item-text)).
+- `--line <n>` inserts before line `n`, counting from 1. You can name an item's anchor line or the separator before it. To append, omit `--line` or give the line after the last. Mara returns `invalid-position` for later lines or positions strictly inside an item. It keeps front matter first and adds [separators](#writing-item-text) as needed.
 - A path that no document has is created when it would be an input, as for a move ([Move and rename edits](#move-and-rename-edits)); otherwise the create is refused with `not-an-input`, or `symbolic-link` for a link on its path.
 
 Update:
@@ -133,7 +133,7 @@ Failure codes, besides those of [Operations](../hosts.mara.md#operations):
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-Creating an item writes a complete item with a newly generated MID into a named document, at its end or at a given line outside every existing item. It creates the document when none exists and the path would be an input ([Project inputs](../engine.mara.md#project-inputs)). The caller supplies an ID or accepts one proposed from the type prefix and a title slug, and never supplies a MID.
+Mara creates a complete item with a new MID at the end of a document or before a given line, including an anchor line, without splitting an existing item. It creates the document when none exists and the path would be an input ([Project inputs](../engine.mara.md#project-inputs)). The caller supplies an ID or accepts one proposed from the type prefix and a title slug, and never supplies a MID.
 
 ---
 
@@ -161,7 +161,7 @@ Updating an item replaces only the title, field values or body named in the requ
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-A move keeps the item's MID and content. Inbound links and self-links follow the item. Each other link or image in the item keeps its target, or Mara refuses the move before writing any file.
+A move uses the [same insertion positions as create](#01M7BF6GKV9FQZBDWDZQJVE164) and keeps the item's MID and content. Inbound links and self-links follow the item. Each other link or image in the item keeps its target, or Mara refuses the move before writing any file.
 
 ---
 
