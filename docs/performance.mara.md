@@ -13,7 +13,7 @@ Run `mara --debug-stats project validate` to see the work behind validation. Com
 - The stats line is a JSON object of exactly `format_version` (1) and `file_reads`, `hashes`, `parses`, `snapshot_builds`, `code_scans`, `subprocess_spawns`, `check_steps` and `program_runs`. Key order carries no meaning.
 - The Node client's and the browser workspace's debug stats option reports, beside each call's result and never inside it, the object that the call's stats line would hold.
 
-Use the seeded engineering corpus in `crates/mara/tests/performance`. Each cluster contributes 25 items. The 1× case has eight clusters. The 4× and 16× cases add clusters at bounded depth. The ignored 64× case checks counts only.
+Use the seeded engineering corpus in `crates/mara/tests/performance`. Each cluster contributes 25 items. The 1× case has eight clusters. Larger cases add clusters at bounded depth. At 64×, check work counts and report post-edit latency for diagnosis.
 
 - Check counters in disposable projects. Reset writes to identical inputs for every run. Include cold and warm reads, shared targets, and code scans. Conversion uses a fixed 0.3.0 input.
 - Run `pnpm nx run mara:test:performance --skip-nx-cache` alone for release CPU measurements. Compare adjacent sizes against [REQ-NEAR-LINEAR-SCALING](#01M7BF6H3K1M4HMG6CW2B85VQK). Never use a cached timing.
@@ -56,11 +56,27 @@ Stop if the host or topology differs or the shell cannot use all of CPUs 0-7. Ch
 Run each benchmark with `berth --exclusive taskset -c 0-7`. After preparing the [test dependencies](distribution.mara.md#continuous-integration), run the 64× work counters and the full checks in turn.
 
 ```sh
-berth --exclusive taskset -c 0-7 cargo test --release --package mara --test performance -- --ignored
+berth --exclusive taskset -c 0-7 cargo test --release --package mara --test performance -- --ignored 64x
 NX_DAEMON=false NX_USE_LOCAL=true berth --exclusive taskset -c 0-7 pnpm run checks
 ```
 
 [Check the scaling test threads](#keep-a-local-run-on-one-cpu-class) for affinity `0-7`. Neither the work counts nor the scaling ratios measure the [absolute time budgets](#01M7BF6H47MJ8H16R3B4S7750T).
+
+### Measure wall time on omahawk
+
+Put Hyperfine 2.0.0 on `PATH` for this run only. [Pull request checks](decisions.mara.md#01M7BF6GTKYKE4FRPM8A80VXFJ) keep their work counts and CPU scaling limits.
+
+```sh
+berth --exclusive taskset -c 0-7 cargo test --release --package mara --test performance -- --ignored reference_budgets --nocapture
+```
+
+In each of five rounds, time the release CLI from launch through exit without a shell. Use `get` of the first item with JSON output and work counts. Leave the filesystem cache intact.
+
+1. At 16×, time a cold read, a settled daemon read and a cold `project validate`. Cold calls bypass the daemon.
+2. At 16× and 64×, change the first item's title and immediately time the daemon read. Check the new title.
+3. During validation of the edited 16× project, time another daemon read. Verify that the daemon's Soufflé process spans the read.
+
+Record each sample, the median and the range. Fail on any incorrect response or any 16× sample over its limit, including the first read after an edit.
 
 ## Profiling
 
@@ -121,10 +137,10 @@ A read issued during a long validation of the same project completes within its 
 | Type | Requirement |
 | --- | --- |
 | ID | REQ-TIME-BUDGETS |
-| Status | Draft |
+| Status | Accepted |
 | Contributes to | [GOAL-FAST-AT-SCALE](product.mara.md#01M7BF6H5JHS6GZ8CMB98MBTMM) |
 
-On the reference machine at 16× corpus size, a cold CLI read takes at most 200 ms, a warm daemon read at most 20 ms and validation at most 1 s. These are starting targets, to adjust after the first measurements.
+On the [reference host](#01M9V2XVATJDT64VQ511PBGQA6) at 16×, each cold CLI read takes at most 200 ms and each warm daemon read takes at most 20 ms. A cold `project validate` takes at most 1 s. Apply each limit to every sample in the [reference run](#measure-wall-time-on-omahawk).
 
 ---
 

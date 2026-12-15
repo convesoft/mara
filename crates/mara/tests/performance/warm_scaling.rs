@@ -21,6 +21,8 @@ use crate::corpus::Corpus;
 use crate::daemons::Daemons;
 use crate::{PULL_REQUEST_SIZES, SEED, cli, cpu_time, scaling};
 
+mod budgets;
+
 /// How long the daemon's CPU time stays the same before it counts as idle.
 const QUIET: Duration = mara::watch::DEBOUNCE.saturating_add(Duration::from_millis(100));
 /// How long the daemon may take to fall idle.
@@ -83,6 +85,7 @@ impl Daemon {
             .expect("run mara daemon status");
         assert!(output.status.success(), "{output:?}");
         let status: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(status["pid"], self.pid, "the test daemon changed");
         status["served"]
             .as_u64()
             .expect("a count of served requests")
@@ -132,6 +135,20 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         self.daemons.kill();
     }
+}
+
+fn check_edit(work: WorkCounts, name: &str) {
+    // The watcher may have checked the edit first, before the request rechecked it.
+    let reads = work.file_reads;
+    assert!((1..=2).contains(&reads), "{name}: {work:?}");
+    let expected = WorkCounts {
+        file_reads: reads,
+        hashes: reads,
+        parses: 1,
+        snapshot_builds: 1,
+        ..WorkCounts::default()
+    };
+    assert_eq!(work, expected, "{name}");
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
@@ -210,19 +227,7 @@ fn warm_daemon_growth_per_doubling() {
                     let edited = format!("{contents}\nEdited in run {}.\n", edits.get());
                     fs::write(path, edited).unwrap();
                     let work = daemon.run(corpus.root(), args);
-                    // One document edited: read and hashed by the request, and once more by the
-                    // watcher's derivation when it checked the edit first; the release build
-                    // reports no derivation that would tell which.
-                    let reads = work.file_reads;
-                    assert!((1..=2).contains(&reads), "{name}: {work:?}");
-                    let expected = WorkCounts {
-                        file_reads: reads,
-                        hashes: reads,
-                        parses: 1,
-                        snapshot_builds: 1,
-                        ..WorkCounts::default()
-                    };
-                    assert_eq!(work, expected, "{name}");
+                    check_edit(work, &name);
                 });
             },
         );
