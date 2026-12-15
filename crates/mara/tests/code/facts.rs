@@ -301,6 +301,96 @@ fn grammar_project() -> (Project, std::path::PathBuf, u64) {
     (project, cache, line)
 }
 
+const INLINE: &str = "// REQ-ONE stays in prose.\n\n\
+                      #[test] fn inline_attr() {} // @mara verifies REQ-ONE\n\n\
+                      /* note */ // @mara implements REQ-ONE\nfn after_block() {}\n";
+
+fn inline_project() -> Project {
+    let mut project = Project::bare();
+    project.run(&["project", "init", "--template", "lean"], 0);
+    let config = project
+        .read(".mara/config.toml")
+        .replace("[documents]", &format!("{CODE}\n[documents]"));
+    project.write(
+        ".mara/config.toml",
+        format!(
+            "{config}\n[queries.r_link]\nprogram = \".mara/rules/links.dl\"\n\
+             relation = \"r_link\"\ndescription = \"Code links\"\n"
+        ),
+    );
+    project.write(".mara/rules/links.dl", LINKS);
+    project.write(
+        "docs/req.mara.md",
+        crate::item(1, "Requirement", "REQ-ONE", "", "One."),
+    );
+    project.write("src/lib.rs", INLINE);
+    project.install_grammar("rust");
+    project
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn inline_links_in_both_directions_use_the_declaration_shown_by_get() {
+    let project = inline_project();
+    let incoming = project.json(&["relation", "list", "REQ-ONE"], 0);
+    assert_eq!(incoming["connections"].as_array().unwrap().len(), 2);
+    for (index, marker, line, name, forward, inverse) in [
+        (0, 3, 3, "inline_attr", "verifies", "verified_by"),
+        (1, 5, 6, "after_block", "implements", "implemented_by"),
+    ] {
+        let address = format!("src/lib.rs:{marker}");
+        let got = project.json(&["get", &address], 0);
+        assert_eq!(got["node"]["declaration"], name);
+        assert_eq!(got["node"]["line"], line);
+        let source = json!({"path": "src/lib.rs", "line": marker});
+        let edge = &incoming["connections"][index];
+        assert_eq!(edge["direction"], "incoming");
+        assert_eq!(edge["relation"], inverse);
+        assert_eq!(edge["source"], source);
+        assert_eq!(edge["neighbour"], got["node"]);
+
+        let outgoing = project.json(&["relation", "list", &address], 0);
+        assert_eq!(outgoing["node"], got["node"]);
+        assert_eq!(outgoing["connections"].as_array().unwrap().len(), 1);
+        let edge = &outgoing["connections"][0];
+        assert_eq!(edge["direction"], "outgoing");
+        assert_eq!(edge["relation"], forward);
+        assert_eq!(edge["source"], source);
+        assert_eq!(edge["neighbour"]["id"], "REQ-ONE");
+    }
+
+    project.run(&["item", "rename", "REQ-ONE", "REQ-RENAMED"], 0);
+    assert_eq!(
+        project.read("src/lib.rs"),
+        INLINE.replace(" REQ-ONE\n", " REQ-RENAMED\n")
+    );
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn inline_code_facts_keep_the_marker_and_declaration_lines() {
+    let project = inline_project();
+    let (links, stats) = rows(&project, "r_link");
+    let expected = |relation, line, marker, name| {
+        row(&[
+            json!(mid(1)),
+            json!(relation),
+            json!("src/lib.rs"),
+            json!(line),
+            json!(marker),
+            json!(name),
+        ])
+    };
+    assert_eq!(
+        links,
+        Rows::from([
+            expected("verifies", 3, 3, "inline_attr"),
+            expected("implements", 6, 5, "after_block"),
+        ])
+    );
+    assert_eq!(stats["code_scans"], 1);
+}
+
 /// A `code_link` row of `src/login.rs`, as [`Rows`] holds it.
 fn grammar_row(item: u32, line: u64, marker: u64, declaration: &str) -> Vec<String> {
     let values = [

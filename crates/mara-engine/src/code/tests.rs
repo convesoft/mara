@@ -172,9 +172,10 @@ fn owned(scanned: &ScannedFile) -> Vec<(usize, String, usize, Option<String>)> {
 #[test]
 fn owns_markers_by_the_declaration_they_precede_or_stand_in() {
     let text: &[u8] =
-        b"// @mara implements REQ-A\nexport function f() {\n  g(); // @mara implements REQ-B\n}\n\
-                        mod m {\n    struct S; // @mara implements REQ-C\n}\n\
-                        /*\n * @mara implements REQ-D\n */\n#[a]\n\nfn h() {}\n\
+        b"// @mara implements REQ-A\n\
+                        export function f() { // @mara implements REQ-WRAP\n  g(); // @mara implements REQ-B\n}\n\
+                        mod m {\n    #[b] struct S; // @mara implements REQ-C\n}\n\
+                        /*\n * @mara implements REQ-D\n */ // @mara implements REQ-RUN\n#[a]\n\nfn h() {}\n\
                         // @mara implements REQ-E\nlet x = 1;\n// @mara implements REQ-F";
     let export = span(text, "export", "}\n");
     let function = span(text, "function f", "}\n");
@@ -184,13 +185,15 @@ fn owns_markers_by_the_declaration_they_precede_or_stand_in() {
     let syntax = Syntax {
         comments: vec![
             span(text, "// @mara implements REQ-A", "A"),
+            span(text, "// @mara implements REQ-WRAP", "WRAP"),
             span(text, "// @mara implements REQ-B", "B"),
             span(text, "// @mara implements REQ-C", "C"),
             span(text, "/*", "*/"),
+            span(text, "// @mara implements REQ-RUN", "RUN"),
             span(text, "// @mara implements REQ-E", "E"),
             span(text, "// @mara implements REQ-F", "F"),
         ],
-        attributes: vec![span(text, "#[a]", "]")],
+        attributes: vec![span(text, "#[a]", "]"), span(text, "#[b]", "]")],
         declarations: vec![
             declaration("f", function, Some(export.start)),
             declaration("m", module.clone(), Some(0)),
@@ -211,11 +214,13 @@ fn owns_markers_by_the_declaration_they_precede_or_stand_in() {
         [
             // The function of the `export` statement on the next line.
             at(1, "REQ-A", 2, Some("f")),
+            at(2, "REQ-WRAP", 2, Some("f")),
             at(3, "REQ-B", 2, Some("f")),
-            // After code on an indented line: that code's declaration.
+            // The attributed struct owns the line inside the module.
             at(6, "REQ-C", 6, Some("S")),
             // A block comment's later line, then an attribute and a blank line before `h`.
             at(9, "REQ-D", 13, Some("h")),
+            at(10, "REQ-RUN", 13, Some("h")),
             // Before a statement that is no declaration, and at the end of the file.
             at(14, "REQ-E", 1, None),
             at(16, "REQ-F", 1, None),
