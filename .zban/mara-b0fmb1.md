@@ -1,6 +1,6 @@
 ---
 title: Limit stable 0.4.0 notes to the rewrite and explain upgrades
-status: todo
+status: in-progress
 type: task
 parent: mara-qzp1gd
 blocked_by:
