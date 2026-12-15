@@ -1,6 +1,6 @@
 ---
 title: Choose the licence generator for native and browser packages
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
