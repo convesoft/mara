@@ -1,6 +1,6 @@
 ---
 title: Prevent project fix from rewriting titles, labels and unrelated image URLs
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
