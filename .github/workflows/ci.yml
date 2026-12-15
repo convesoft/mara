@@ -28,6 +28,11 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 60
+    env:
+      # Keep debug assertions and test hooks. Omit symbols and incremental state
+      # from the binaries and build cache on disposable runners.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       # Full history and tags: the conversion tests and the key of `mara:test` read `v0.3.0`.
       - uses: actions/checkout@v7
@@ -52,8 +57,8 @@ jobs:
             target/debug
             target/release
             target/wasm32-unknown-unknown
-          key: cargo-dirs-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: cargo-dirs-${{ matrix.os }}-${{ runner.arch }}-
+          key: cargo-no-debug-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-no-debug-${{ matrix.os }}-${{ runner.arch }}-
       # Soufflé comes only from its own entry: scripts/build-souffle.sh keeps an existing binary that
       # passes its checks, so a binary of an older script must not be restored.
       - name: Restore Soufflé
@@ -79,18 +84,21 @@ jobs:
         if: steps.souffle-wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/emscripten
 
-      # The grammar that .mara/config.toml pins, which `mara:validate` needs.
-      - run: cargo run --locked --quiet --bin mara -- --no-daemon code add rust
-
-      # The browser of the host tests: the Chromium revision that the pinned Playwright names,
-      # which they launch by its path, from Playwright's download, with the system libraries it
-      # needs, into Playwright's per-user cache. Its headless shell is left out. Fetched on each
-      # run, never cached.
-      - run: pnpm exec playwright install --with-deps --no-shell chromium
+      # Both images provide Chromium's runtime libraries. Download the pinned
+      # browser while Cargo builds the CLI that installs the pinned grammar.
+      - name: Install Chromium and the Rust grammar
+        run: |
+          pnpm exec playwright install --no-shell chromium &
+          browser=$!
+          grammar=0
+          cargo run --locked --quiet --bin mara -- --no-daemon code add rust || grammar=$?
+          wait "$browser"
+          exit "$grammar"
 
       - run: pnpm run checks
         env:
           NX_DAEMON: "false"
+          NEXTEST_PROFILE: ci
 
       # Saved also when a check failed, so that the next run does not build it again.
       - name: Save Soufflé

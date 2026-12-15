@@ -4,3 +4,23 @@ filter = 'binary_id(=mara::hosts) & test(=library_timing)'
 priority = -1
 threads-required = "num-test-threads"
 success-output = "immediate"
+
+# Six slots per core on the four-core runners. A release measurement takes a
+# full core. Start the long daemon and timestamp waits early, leaving at least
+# two cores' worth of slots for ordinary tests even at the group limit.
+[profile.ci]
+test-threads = 24
+threads-required = 6
+
+[test-groups.waiting]
+max-threads = 12
+
+[[profile.ci.overrides]]
+filter = '''
+    binary_id(=mara::daemon)
+    | (binary_id(=mara::performance) & test(/^(warm|warm_code)::/))
+    | (binary_id(=mara::programs) & test(/^time_limit::/))
+'''
+priority = 1
+test-group = "waiting"
+threads-required = 1
