@@ -341,6 +341,51 @@ pub fn item(
     Ok(text)
 }
 
+/// The start of the requested line or, by default, the end of the document.
+/// Create and move must leave both items and drafts that lack only an anchor intact.
+pub(crate) fn insertion_position(
+    contents: &str,
+    document: &Document,
+    path: &str,
+    line: Option<usize>,
+) -> Result<usize, String> {
+    let Some(line) = line else {
+        return Ok(contents.len());
+    };
+    let mut at = 0;
+    let mut number = 1;
+    for text in lines(contents) {
+        if number == line {
+            break;
+        }
+        at += text.len();
+        number += 1;
+    }
+    if number != line {
+        return Err(format!(
+            "{path} has {} lines, so line {line} is past its end: give a line from 1 to {number}, \
+             or none for the end",
+            number - 1
+        ));
+    }
+    let splits = |span: &Range<usize>| span.start < at && at < span.end;
+    if let Some(item) = document.items.iter().find(|item| splits(&item.span)) {
+        return Err(format!(
+            "line {line} of {path} is inside the item `{}` with MID {}, lines {} to {}: give a \
+             line outside every item, or none for the end",
+            item.title, item.mid, item.line, item.end_line
+        ));
+    }
+    if let Some(draft) = document.anchorless.iter().find(|draft| splits(&draft.span)) {
+        return Err(format!(
+            "line {line} of {path} is inside a draft without a MID anchor. Give its heading line \
+             {} to insert before it, or a line after its last block",
+            draft.line
+        ));
+    }
+    Ok(at)
+}
+
 /// Puts the item text `item` at byte `at` of `contents`, a line start outside every item or the
 /// end of the file, as a region of its own, with `contents`' line ending ([`line_ending`]). A
 /// `---` line with a blank line on each side separates it from what comes before and after, unless
