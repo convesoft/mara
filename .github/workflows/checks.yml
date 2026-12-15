@@ -6,6 +6,9 @@ on:
       os:
         required: true
         type: string
+      sample:
+        type: string
+        default: ""
       suite:
         required: true
         type: string
@@ -36,11 +39,24 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Apply the same one-line reads edit in each temporary checkout
+        if: inputs.sample != ''
+        run: |
+          sed -i 's/Holds axolotl only here\./Holds axolotl only here!/' crates/mara/tests/reads/search.rs
+          git -c user.name=CI -c user.email=ci@example.invalid commit -am "test: exercise reads"
+
       - name: Choose checks from the complete PR diff
         id: scope
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: .github/scripts/integration-scope.sh
+          BASE: ${{ inputs.sample && github.sha || github.event.pull_request.base.sha }}
+          SAMPLE: ${{ inputs.sample }}
+        run: |
+          if [[ "$SAMPLE" == control ]]; then
+            echo "Previous release policy for the reads edit"
+            printf '%s\n' scope=full release=true wasm=true >> "$GITHUB_OUTPUT"
+          else
+            .github/scripts/integration-scope.sh
+          fi
 
       # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
       - uses: ./.github/actions/setup
@@ -72,7 +88,9 @@ jobs:
             target/release
             target/wasm32-unknown-unknown
           key: ${{ steps.cache.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: ${{ steps.cache.outputs.prefix }}
+          restore-keys: |
+            ${{ steps.cache.outputs.prefix }}
+            cargo-no-debug-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}${{ inputs.suite == 'release' && steps.scope.outputs.release == 'true' && '-release' || '' }}
       # Soufflé comes only from its own entry: scripts/build-souffle.sh keeps an existing binary that
       # passes its checks, so a binary of an older script must not be restored.
       - name: Restore Soufflé
@@ -110,7 +128,7 @@ jobs:
             target/affected/bin/cargo-affected
             target/affected/coverage.db
             target/affected/nx-rust-context.json
-          key: affected-v1-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}
+          key: affected-v1-${{ runner.arch }}-${{ inputs.sample && github.sha || github.event.pull_request.base.sha }}
           restore-keys: affected-v1-${{ runner.arch }}-
 
       - name: Install host prerequisites
@@ -131,7 +149,7 @@ jobs:
         if: inputs.suite == 'hosts'
         env:
           SCOPE: ${{ steps.scope.outputs.scope }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ inputs.sample && github.sha || github.event.pull_request.base.sha }}
           SUITES: ${{ steps.scope.outputs.suites }}
           BROWSER: ${{ steps.scope.outputs.browser }}
           NX_RUST_TEST_MODE: full
@@ -184,7 +202,7 @@ jobs:
         if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate'
         env:
           SCOPE: ${{ steps.scope.outputs.scope }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ inputs.sample && github.sha || github.event.pull_request.base.sha }}
         run: |
           # Nx treats changes to a crate's own tests as affecting its
           # dependents. For private tests only their owner needs linting.
