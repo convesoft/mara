@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{Finding, list};
 use crate::diagnostic::Diagnostic;
-use crate::document::{Link, Row, is_mid, label_name};
+use crate::document::{Link, Row, is_mid, label_name, url_path_and_suffix};
 use crate::schema::{FieldKind, RelationDecl, Schema, TypeDecl};
 use crate::snapshot::{Edge, Snapshot};
 use crate::work::WorkCounts;
@@ -418,13 +418,14 @@ impl<'s, 'w> Checker<'s, 'w> {
             _ => return,
         };
         let to = self.path(target);
-        if resolve(from, &link.path).as_deref() != Some(to) {
-            let written = match link.path.as_str() {
+        let (path, query) = url_path_and_suffix(&link.path);
+        if resolve(from, path).as_deref() != Some(to) {
+            let written = match path {
                 "" => "this file".to_owned(),
                 path => format!("`{}`", quote(path)),
             };
             let message = format!(
-                "the link names {written}, but MID {mid} is in {to}: write `{}#{mid}`",
+                "the link names {written}, but MID {mid} is in {to}: write `{}{query}#{mid}`",
                 relative(from, to)
             );
             self.at(edge.item, from, link.line, "stale-link-path", message);

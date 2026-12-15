@@ -578,7 +578,7 @@ fn rewrites_stale_link_paths_and_relation_text() {
             item(
                 A,
                 "REQ-A",
-                &format!("| Refines | [REQ-OLD](../b.mara.md#{B}) |\n"),
+                &format!("| Refines | [REQ-OLD](../b.mara.md?raw=1#{B} \"Detail\") |\n"),
                 &format!("See [the *second* item](../b.mara.md#{B} \"Title\")."),
             ),
             format!("Narrative about [REQ-OLD][r].\n\n[r]: <../b.mara.md#{B}>\n"),
@@ -601,7 +601,7 @@ fn rewrites_stale_link_paths_and_relation_text() {
     // The relation link is written as the writer writes it; mention text stays.
     let fixed = source
         .replace(
-            &format!("[REQ-OLD](../b.mara.md#{B})"),
+            &format!("[REQ-OLD](../b.mara.md?raw=1#{B} \"Detail\")"),
             &format!("[REQ-B](../two/b.mara.md#{B})"),
         )
         .replace("(../b.mara.md#", "(../two/b.mara.md#")
@@ -610,6 +610,65 @@ fn rewrites_stale_link_paths_and_relation_text() {
     assert!(fixed.contains("[the *second* item](../two/b.mara.md#"));
     assert!(fixed.contains("Narrative about [REQ-OLD][r]."));
     assert_eq!(project.diagnostics(), []);
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+// @mara verifies REQ-ONE-FIX-OPERATION
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn repairs_only_stale_paths_before_queries() {
+    let path = "docs/a.mara.md";
+    let source = item(
+        A,
+        "REQ-A",
+        &format!("| Refines | [REQ-B](q%3fmark.mara.md?raw=1#{B} \"Detail\") |\n"),
+        &format!(
+            "[Self](?q#{A}) and [valid](q%3Fmark.mara.md#{B}).\n\
+             [A *label*](q?mark.mara.md#{B} \"Detail\")\n\
+             [Here](old?raw=1#{A} 'Here') and [one][r] and [two][r].\n\n\
+             [r]: <old.md?x=%3f?é#{B}> \"Shared\""
+        ),
+    );
+    let project = Project::with(&[
+        (path, source.clone()),
+        ("docs/q?mark.mara.md", item(B, "REQ-B", "", "Target.")),
+    ]);
+    let expected = [12, 13, 13, 13].map(|line| at("stale-link-path", path, line));
+    assert_eq!(project.diagnostics(), expected);
+    let result = project.run(&["project", "validate"]).json();
+    let message = result["diagnostics"][0]["message"].as_str().unwrap();
+    assert!(message.contains("names `q`,"), "{message}");
+    assert!(
+        message.contains(&format!("`q%3Fmark.mara.md?mark.mara.md#{B}`")),
+        "{message}"
+    );
+    assert_eq!(project.fix().repairs(), expected);
+    let fixed = source
+        .replace("(q?", "(q%3Fmark.mara.md?")
+        .replace("(old?", "(?")
+        .replace("<old.md?", "<q%3Fmark.mara.md?");
+    assert_eq!(project.read(path), fixed);
+    assert_eq!(project.diagnostics(), []);
+    let tree = project.tree();
+    assert_eq!(project.fix().repairs(), []);
+    assert_eq!(project.tree(), tree);
+}
+
+// @mara verifies ADR-LINK-DESTINATION-SPELLING
+#[test]
+fn skips_ambiguous_and_escaped_destinations_with_queries() {
+    let path = "docs/a.mara.md";
+    let source =
+        format!("[a](old?q#{B} \"](old?q#{B} )\")\n[b](old\\?q#{B})\n[c](old&#63;q#{B})\n");
+    let project = Project::with(&[
+        (path, source.clone()),
+        ("docs/b.mara.md", item(B, "REQ-B", "", "Target.")),
+    ]);
+    let expected = [1, 2, 3].map(|line| at("stale-link-path", path, line));
+    assert_eq!(project.diagnostics(), expected);
+    assert_eq!(project.fix().repairs(), []);
+    assert_eq!(project.read(path), source);
+    assert_eq!(project.diagnostics(), expected);
 }
 
 #[test]

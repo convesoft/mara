@@ -88,6 +88,56 @@ fn moves_an_item_to_a_document_in_another_directory_with_every_link() {
     }
 }
 
+// @mara verifies REQ-MOVE-ITEM
+// @mara verifies REQ-STABLE-IDENTITY
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn moves_only_paths_before_queries() {
+    let project = Project::new();
+    let source = "q?mark.mara.md";
+    let destination = "sub/other.mara.md";
+    let moved = item(
+        X,
+        "REQ-MOVED",
+        &format!("| Refines | [REQ-Y](?raw=1#{Y} \"Detail\") |\n"),
+        &format!(
+            "[Self](?q#{X}) and [one][out] and [two][out].\n\n\
+             [out]: <?v=%3F#{Y}> 'Shared'\n\n"
+        ),
+    );
+    let neighbour = item(Y, "REQ-Y", "", &format!("[Here](?q#{X})\n\n"));
+    let inbound = format!(
+        "[Inline](q%3fmark.mara.md?raw=1#{X} \"Detail\") and [one][r] and [two][r].\n\n\
+         [r]: q%3fmark.mara.md?raw=1#{X} \"Shared\"\n"
+    );
+    project.write(source, &format!("{moved}\n---\n\n{neighbour}"));
+    project.write("b.mara.md", &inbound);
+    assert_eq!(project.problems(), []);
+    let before = connections(&project, X);
+    project.json(&["item", "move", X, source], 0);
+    assert_eq!(project.read(source), format!("{neighbour}\n---\n\n{moved}"));
+    assert_eq!(project.read("b.mara.md"), inbound);
+    assert_eq!(project.problems(), []);
+    project.json(&["item", "move", X, destination], 0);
+    assert_eq!(
+        project.read(source),
+        neighbour.replace("(?", "(sub/other.mara.md?")
+    );
+    assert_eq!(
+        project.read("b.mara.md"),
+        inbound.replace("q%3fmark.mara.md", destination)
+    );
+    assert_eq!(
+        project.read(destination),
+        moved
+            .replace("(?raw", "(../q%3Fmark.mara.md?raw")
+            .replace("<?v", "<../q%3Fmark.mara.md?v")
+    );
+    assert_eq!(project.problems(), []);
+    assert_eq!(connections(&project, X), before);
+    assert_eq!(project.json(&["project", "fix"], 0)["repairs_total"], 0);
+}
+
 #[test]
 fn moves_an_item_into_a_new_document_and_within_its_own() {
     let project = Project::three_directories();
