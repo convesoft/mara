@@ -1,19 +1,20 @@
 ---
 title: Review the decisions made in the Nx workspace epic
-status: todo
+status: done
 type: task
 tags:
   - maintainer
 blocked_by:
   - mara-1fab1q
 created_at: 2026-11-21T23:23:39Z
+closed_at: 2026-12-15T13:13:16Z
 ---
 
 Goal: the maintainer reviews what the orchestrator and the workers decided on their own in the Nx workspace epic (mara-1fab1q).
 
 Context: AGENTS.md (Deciding during the rewrite). When the epic closes, the orchestrator appends the `## Decisions made` list of each of its issues below. This issue blocks the release workflow, not the next slice. No worker starts it.
 
-- [ ] Every listed decision accepted, or overturned by a follow-up issue
+- [x] Every listed decision accepted, or overturned by a follow-up issue
 
 ## Decided by the maintainer
 
@@ -85,3 +86,61 @@ One line per decision made on the maintainer's behalf: what was decided, what it
 - `mara:validate` keeps naming the Cargo configuration, the toolchain file and the `CARGO_TARGET_*` variables, because rc.2 gives extra targets none of the inferred inputs (ADR-NX-RUST-TASKS).
 - `checks` runs `mara:test:performance` as its last command; run by hand without `--skip-nx-cache`, Nx caches it like any configuration of `test` (ADR-NX-RUST-TASKS).
 - No root `rustfmt.toml` in this change; filed as mara-c9kja2 for the maintainer.
+
+## Decisions made
+
+The orchestrator accepted the current Nx setup under delegated maintainer authority for 0.4.0. This technical review covers all 48 bullets above, numbered from 1 within each section. No reversal is needed. The current ADR-NX-RUST-TASKS states the policy. The detailed commands and keys below come from the manifests and resolved Nx targets.
+
+### Maintainer list
+
+- 1, 3–5 — Accepted. The Nx epic closed in d279481 before the alpha.6 browser work in 55ef005. mara-a4ga3m records generating the TypeScript preset outside the checkout. Commit 7b758dd imported the configs, selected skills and managed `AGENTS.md` block excluded from the line limit, and added oxlint and oxfmt. The Cargo manifests add checks such as `zban-check` to the inferred projects, and `package.json` combines them.
+- 2, 6–8, 10 — Accepted the published package. Loading TypeScript by path broke tests and build restoration because `test-runner.js` and `print-artifact-folders.js` were absent (mara-tt31bp). Waiting for npm folded mara-mrmg89 into 7b758dd at rc.1. Commit 1cd250c superseded that pin with 1.0.0-rc.2. The frozen install supplied both helpers and the plugin docs.
+- 9 — Accepted. Commit 02a5610 removed the duplicate Cargo checklist. `AGENTS.md` names the two Nx scripts.
+
+### Orchestrator list
+
+- 1, 10 — Accepted Nx alone after parity. The 855 passes, 16 ignored and one validation warning belong to the historical comparison in mara-1fab1q and mara-cdwtfm.
+- 2, 5 — Confirmed the provisional isolation choice. `nx.json` puts results under each checkout's ignored `.nx/cache`, allowing independent runs and reuse within one checkout.
+- 3–4, 12 — Superseded the encoded Rust flags and rc.1 release-age exception. Accepted the rc.2 replacements below.
+- 6–7, 13 (Rustfmt) — Accepted the remaining limits. rc.2 closed the Clippy gap. Changing a threshold from 4 to 5 in a temporary `CLIPPY_CONF_DIR/clippy.toml` changed the resolved lint input at the same path and size. External Cargo and Rustfmt files remain outside the keys. The conversion and sandbox tests invoke git, tar and cc, and `mara-in-process` uses `mkfifo`. Test keys omit those tool identities and local Git archive attributes.
+- 8 — Accepted the exclusions. The grammar stall hook checks an external `hold` file only when enabled. The keys cover the hook variables alone. The checkout has `.zban/config.toml` and no `.nxignore`, so parent lookup and hidden inputs do not arise here.
+- 9, 13 (Soufflé) — Accepted the default `target/` layout. See mara-6z7bjs below for redirected paths and sibling executables, including cached manual performance runs.
+- 11 — Accepted isolation in the full script. The configuration itself allows caching and parallel tasks, as the resolved `mara:test` target shows.
+
+### mara-a4ga3m
+
+- 1–2 — Accepted target-specific inputs. The resolved test key adds hooks, browser artifacts, Soufflé and the v0.3.0 tree. The build, check and lint keys omit the test hooks. Commit 5287fe6 removed the old `fileInputs` for pages read by `include_str!`. Commit 61a51d4 left `docs-checks` testing templates. Adding `mara:validate` superseded the grammar omission.
+- 3–6, 11 — Retained locked mode and checkout-local caching in `nx.json` and the Soufflé key described below. The source loader, `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS` workarounds are obsolete. A workspace `build.warnings` setting would also affect other commands.
+- 7–10 — Accepted. `.oxfmtrc.json` excludes docs, .mara, `.zban`, crates, .agents and .claude. The private unversioned `@convesoft/mara-source` pins nx, `@nx/js` and `@nx/oxlint` at 24.0.6. `pnpm-workspace.yaml` allows the build script for nx and disables it for `@swc/core`. See mara-mrmg89 for the superseded rc.1 exemption. `.claude/skills` links to `.agents/skills`.
+
+### mara-mrmg89
+
+- 1 — Superseded. The only nx-rust `minimumReleaseAgeExclude` entry matches the exact rc.2 lockfile pin. Separate zban exemptions remain.
+
+### mara-jmt2hr
+
+- 1–2 — Accepted Cargo metadata without a root `project.json`. Nx resolves `cargo-workspace:zban-check` against `.zban` and the selected zban version and launcher hash. Both Soufflé targets run uncached to build or smoke-test host-dependent artifacts. Validation belongs to mara.
+- 3–4, 6–7 — Replaced af4b4c1's uncached serial `test-performance` target with the configuration below. Both scripts select the full functional suites with `NX_RUST_TEST_MODE=full` and keep logs visible with `--output-style=static`. Fast omits only the separate `mara-engine:build:wasm32`, `mara-wasm:lint:wasm32` and release performance invocations. Separate wasm32 commands keep the inferred inputs and apply each configuration to one project.
+- 5, 8–9 — Accepted. The resolved `mara:validate` runs `cargo run --locked --quiet --bin mara -- --no-daemon project validate` after `mara:build` and `cargo-workspace:souffle`. Its explicit inputs include all dependency outputs, docs, .mara, crates, the install verifier and ancestor controls, Cargo config, toolchain, `CARGO_TARGET_` variables, hooks and grammar hashes. Nx omits ignored files. The walk in `inputs.rs` skips ignored directories before checking nested projects.
+
+### mara-788vbe
+
+- 1–2 — Accepted. Only `.env.lint` sets `CARGO_BUILD_WARNINGS=deny`. The installed plugin’s `deniedWarnings` returned a denial with that file’s variables and none with the ordinary environment. Its `graph/inputs.js` keys the setting. The custom `nx:run-commands` validation target still needs its own inputs.
+- 3 — Accepted. `mara:test:performance` selects the performance binary in the release profile and inherits test inputs and dependencies. The checks script runs it separately, last, with `--skip-nx-cache`. A direct invocation without that flag can replay a result.
+- 4 — Retained the absence of a root `rustfmt.toml` pending mara-dt2aez.
+
+### Existing deferred work
+
+- mara-dt2aez absorbed cancelled mara-5c83v4, mara-c9kja2 and mara-s6dn0x. It covers PATH tools and Git attributes, Rustfmt isolation, whether to check JS formatting, and ignored or per-user nextest configuration. Its statement that `.config/nextest.toml` is absent predates b6b0cb2. Nx now keys that path, nextest's version and `NEXTEST_*` values. A user-config path alone does not hash its contents.
+- mara-6z7bjs retains the output-directory mismatch. `build-souffle.sh` writes `target/souffle-2.5`, while test and validate hash mode and bytes under `CARGO_TARGET_DIR` or target, missing config-only redirection. `rules.rs` prefers an unkeyed sibling `souffle` before the executable-relative fallback. Browser copying and dispatcher packaging reject redirected output. Cancelled mara-qwj7c1 moved native packaging lookup, shared hook and Soufflé inputs and a narrower validation output glob here.
+
+## Summary of Changes
+
+Closed the delegated Nx review only. No conflict with ADR-NX-RUST-TASKS or release blocker surfaced in this review.
+
+- Historical baseline on omahawk at 059822a passed the frozen install and both scripts.
+- Independent run on omair from 059822a with only the tracker status changed, CPUs 4–7, nextest 0.9.152, NEXTEST_PROFILE unset, NX_DAEMON=false and NX_USE_LOCAL=true. The frozen install passed. Nx smoke-tested the reused native Soufflé and the WebAssembly module built with Emscripten 6.0.12 and Flex 2.6.4.
+- The worktree CLI found nothing to fix. Schema and project validation each had zero errors and warnings. All 120 enforcement-map entries were accounted for, with no missing or unavailable checks. The accepted ADR has no enforcement obligation or enforcement links.
+- `berth pnpm run checks:fast` passed with 0/30 cache hits, 828 nextest passes, 18 skipped and 110 npm passes.
+- `berth --exclusive pnpm run checks` passed. The functional stage reused 26 of 30 tasks, both wasm32 commands passed and Nx reported the final performance cache skipped. All 34 selected tests passed, with 3 skipped.
+- `zban check` passed. The release workflow still tracks separate release decisions and blockers.
