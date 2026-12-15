@@ -1,6 +1,6 @@
 ---
 title: Review the decisions workers made in alpha.3
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
