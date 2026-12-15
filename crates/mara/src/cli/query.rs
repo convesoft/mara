@@ -336,8 +336,8 @@ fn add_unread(generation: &mut Generation, unread: Vec<mara_engine::diagnostic::
     diagnostics.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
 }
 
-/// `query execute` and `query view`: the rows of the entry's relation. A program that cannot
-/// give them fails the request with its problems.
+/// `query execute` and `query view` return the entry's rows, even when the relation is empty.
+// @mara implements REQ-PROGRAM-FAULTS-REPORTED
 fn rows(context: &mut Context, args: &Args, kind: EntryKind) -> Result<Response, Failure> {
     let mut request = prepare(context, args, &[kind])?;
     let consumed = evaluate(context, args, &mut request)?;
@@ -348,10 +348,7 @@ fn rows(context: &mut Context, args: &Args, kind: EntryKind) -> Result<Response,
     let rows = match consumed.outcome {
         Ok(rows) => rows,
         Err(problems) => {
-            let message = format!(
-                "the program of `{}` gives no rows: the diagnostics say why",
-                entry.name
-            );
+            let message = format!("failed to evaluate `{}`", entry.name);
             return Err(Failure {
                 diagnostics: problems,
                 ..Failure::new("program-failed", message)

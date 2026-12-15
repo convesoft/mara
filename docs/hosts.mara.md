@@ -64,7 +64,7 @@ Every operation is `<group> <verb>`, except `search` and `get`. An MCP tool is n
 | `stale-cursor` | The cursor belongs to another result |
 | `unknown-entry` | No entry of the operation's kind has the name given ([Query requests and results](rules/index.mara.md#query-requests-and-results)) |
 | `missing-input`, `unlisted-input`, `repeated-input`, `invalid-input` | The request's inputs do not fit its entry's ([Inputs a request supplies](rules/index.mara.md#inputs-a-request-supplies)) |
-| `program-failed` | The program of a query or view gives no rows: refused, not fitting its entry, not compiling or faulting; `diagnostics` holds why |
+| `program-failed` | [Query or view evaluation](rules/index.mara.md#query-requests-and-results) failed. See `error.diagnostics` for the cause. |
 | `record-too-large` | A record exceeds a page ([Paging](retrieval.mara.md#paging)) |
 
 ## MCP server
