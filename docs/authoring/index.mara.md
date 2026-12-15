@@ -175,7 +175,7 @@ A move keeps the item's MID and content. Inbound links and self-links follow the
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-Renaming an ID keeps the MID and rewrites the text of every inbound relation link, every mention whose text is exactly the old ID, and every code marker that names the old ID ([Index code comments](../code.mara.md#index-code-comments)). It leaves no alias: the old ID no longer resolves.
+Renaming an ID keeps the MID and rewrites the text of every inbound relation link, every mention whose text is exactly the old ID, and every code marker that names the old ID. The old ID no longer resolves. A rename requires a [scan at the configured level](../code.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) for every code file.
 
 ---
 
@@ -189,7 +189,7 @@ Renaming an ID keeps the MID and rewrites the text of every inbound relation lin
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-Deleting an item is refused while a relation or mention in another item or in narrative targets its MID, or a code marker names its ID. The refusal lists each such location.
+Before checking targets, `item delete` requires a [scan at the configured level](../code.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) for every code file. Deleting an item is refused while a relation or mention in another item or in narrative targets its MID, or a code marker names its ID. The refusal lists each such location.
 
 ---
 

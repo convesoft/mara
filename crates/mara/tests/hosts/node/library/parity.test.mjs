@@ -526,6 +526,33 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     assert.equal(Object.keys(browserTools).length, tools.length);
   });
 
+  test("the Node library refuses edits when pinned grammars are missing", async () => {
+    const { embedded, through } = await node();
+    const supplied = fixture("grammars");
+    const control = copy(supplied.root);
+    for (const [installation, noDaemon] of [
+      [embedded, true],
+      [through, false],
+    ]) {
+      const root = copy(supplied.root);
+      const client = startClient(installation, { options: { project: root, noDaemon } });
+      try {
+        for (const [name, args] of [
+          ["item_rename", { "id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN" }],
+          ["item_delete", { item: "REQ-INLINE" }],
+        ]) {
+          const expected = cli(control, name, args);
+          assert.equal(expected.json.error?.code, "unavailable-grammar");
+          const answer = await client.run(name, args);
+          assert.deepEqual(answer.error?.reply, expected.json);
+          unchanged(root, supplied.files);
+        }
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
   test("project init and convert run in the Node client's process as in direct mode", async () => {
     const { embedded, through } = await node();
     for (const [installation, noDaemon] of [

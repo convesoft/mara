@@ -34,7 +34,7 @@ function grammarMessages(value, browser) {
     return value.map((element) => grammarMessages(element, browser));
   }
   if (value && typeof value === "object") {
-    const unavailable = value.code === "unavailable-grammar";
+    const unavailable = value.code === "unavailable-grammar" && value.path !== undefined;
     if (unavailable && browser) {
       assert.match(value.message, /the browser cannot load grammars/);
     }
@@ -101,8 +101,8 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
       ["get", { node: "src/login.rs:12" }],
       ["get", { node: "scripts/tool.py" }],
       ["project_validate", {}],
-      ["item_rename", { "id-or-mid": "REQ-AUDIT", "new-id": "REQ-AUDITED" }],
-      ["item_delete", { item: "REQ-LOGIN-AUDIT" }],
+      ["item_rename", { "id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN" }],
+      ["item_delete", { item: "REQ-INLINE" }],
       ["project_validate", {}],
     ];
     let reported = 0;
@@ -111,6 +111,10 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
       reported += unavailableGrammars(expected).length;
       if (name === "project_validate") {
         assert.equal(expected.valid, false, JSON.stringify(expected));
+      }
+      if (name === "item_rename" || name === "item_delete") {
+        assert.equal(expected.error?.code, "unavailable-grammar");
+        assert.deepEqual(await workspace.export(), []);
       }
     }
     assert.ok(reported > 0, "the requests reported no unavailable grammar");

@@ -770,7 +770,11 @@ impl Inputs {
         }
         let (layer, listed_unread) = match found.reads {
             Some(CodeReads::Scan) => (
-                Some(Arc::new(CodeLayer::new(found.files, found.unread))),
+                Some(Arc::new(CodeLayer::new(
+                    found.files,
+                    found.unread,
+                    found.fallbacks,
+                ))),
                 Vec::new(),
             ),
             _ => (None, found.unread),
@@ -858,7 +862,7 @@ fn scan(
     let mut unread = generation.listed_unread.clone();
     unread.extend(found.unread);
     diagnostics.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
-    let layer = Arc::new(CodeLayer::new(found.files, unread));
+    let layer = Arc::new(CodeLayer::new(found.files, unread, found.fallbacks));
     let read = (found.next.iter())
         .filter(|(path, tracked)| {
             (found.previous.get(*path)).is_none_or(|previous| !same_scan(previous, tracked))
@@ -1008,6 +1012,10 @@ struct Code {
     /// at the grammar level.
     configured: Vec<Language>,
     grammars: Vec<Option<Arc<Grammar>>>,
+    /// A failed load is reported even for an unused pin. Only the first file of its language
+    /// moves the diagnostic into `fallbacks`, also when its basic scan came from the cache.
+    unavailable: HashMap<usize, Diagnostic>,
+    fallbacks: Vec<Diagnostic>,
     /// With [`CodeReads::Scan`], the code files as last read, and as this walk read them.
     previous: Arc<CodeScans>,
     next: CodeScans,
@@ -1037,11 +1045,14 @@ impl Code {
         if reads == CodeReads::None {
             return Code::default();
         }
+        let mut unavailable = HashMap::new();
         let loaded: Vec<Option<Arc<Grammar>>> = match reads {
             CodeReads::Scan => (config.code.iter())
-                .map(|language| match grammar::get(language)? {
+                .enumerate()
+                .map(|(index, language)| match grammar::get(language)? {
                     Ok(grammar) => Some(grammar),
                     Err(diagnostic) => {
+                        unavailable.insert(index, diagnostic.clone());
                         problems.push(diagnostic);
                         None
                     }
@@ -1074,6 +1085,7 @@ impl Code {
             previous,
             configured: config.code.clone(),
             grammars: loaded,
+            unavailable,
             ..Code::default()
         }
     }
@@ -1375,8 +1387,12 @@ impl<'w> Walk<'w> {
                 return self.hiding(true, "io-error", path, 1, message);
             }
         };
+        if let Some(diagnostic) = self.code.unavailable.remove(&language) {
+            self.code.fallbacks.push(diagnostic);
+        }
         if let Some(reason) = &tracked.value.file.fallback {
             let diagnostic = grammar::fallback(&self.code.configured[language], &path, reason);
+            self.code.fallbacks.push(diagnostic.clone());
             self.diagnostics.push(diagnostic);
         }
         self.code.files.push(CodeFile {
@@ -1457,8 +1473,9 @@ impl<'w> Walk<'w> {
                     Err(ParseFailure::Abandoned) => {
                         let reason = grammar.abandoned().unwrap_or_default();
                         let configured = &self.code.configured[language];
-                        self.diagnostics
-                            .push(grammar::unavailable(configured, &reason));
+                        let diagnostic = grammar::unavailable(configured, &reason);
+                        self.code.fallbacks.push(diagnostic.clone());
+                        self.diagnostics.push(diagnostic);
                         self.code.grammars[language] = None;
                         self.code.keys[language] = key_of(configured, false);
                         self.rescan(language);

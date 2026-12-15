@@ -115,6 +115,7 @@ fn renames_only_the_bytes_of_the_old_id_in_markers() {
             scanned: Arc::new(scanned),
         }],
         Vec::new(),
+        Vec::new(),
     );
     let edits = rename(&layer, "REQ-A", "REQ-SIGN-IN").unwrap();
     assert_eq!(edits.len(), 1);
