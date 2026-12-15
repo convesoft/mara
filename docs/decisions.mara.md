@@ -278,8 +278,9 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 | Justifies | [REQ-WORK-FOLLOWS-CHANGE](performance.mara.md#01M7BF6H3A6YQ43351V9YSV3SQ) |
 
-- Require deterministic work counts and release-only correctness on every push to `main` and on pull requests that change the CLI, engine, optimized tests or their inputs. Rebuilding the optimized CLI for unrelated test or documentation edits delays feedback without exercising changed code. Run CPU growth measurements and 64× stress checks nightly as advisory checks. Keep absolute time targets provisional.
-- Shared runner load can change how many samples a measurement needs. Repeating the measurements on each push delays feedback and can block unrelated changes.
+- Require deterministic work counts and release-only correctness on every push to `main` and on pull requests that change the CLI, engine, optimized tests or their inputs. Rebuilding the optimized CLI for unrelated test or documentation edits delays feedback without exercising changed code.
+- Run CPU growth measurements and both 64× work-counter tests as [advisory nightly checks](distribution.mara.md#continuous-integration) on hosted runners. Shared runner load can change how many samples a measurement needs. Repeating the measurements on each push delays feedback and can block unrelated changes.
+- [REQ-TIME-BUDGETS](performance.mara.md#01M7BF6H47MJ8H16R3B4S7750T) applies only to `omahawk`. Run Hyperfine manually before each release. A nightly runner on `omahawk` would require keeping the reference host available even when no release is planned.
 
 ---
 
