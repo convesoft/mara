@@ -192,6 +192,29 @@ fn refuses_a_line_inside_an_item_or_past_the_end() {
     assert_eq!(error.code, "unknown-item");
 }
 
+thread_local! {
+    pub(super) static VALIDATED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+#[test]
+fn rename_validates_the_mentions_document_once() {
+    let paragraph = format!("[REQ-X](a.mara.md#{X} \"Detail\") [untouched](a.mara.md#{X})\n\n");
+    let counts = [500, 2_000, 8_000];
+    let validated = counts.map(|count| {
+        let files = Files::from([
+            ("a.mara.md".into(), item(X, "REQ-X", "", "Body.\n")),
+            ("b.mara.md".into(), paragraph.repeat(count)),
+        ]);
+        let snapshot = snapshot(&files);
+        VALIDATED_BYTES.set(0);
+        let renamed = rename(&snapshot, "REQ-X", "REQ-NEW").unwrap();
+        assert_eq!(renamed.edits[0].splices.len(), count);
+        VALIDATED_BYTES.get()
+    });
+    assert_eq!(validated, counts.map(|count| count * paragraph.len()));
+}
+
 #[test]
 fn renames_a_shortcut_reference_through_its_label() {
     let mut files = project();

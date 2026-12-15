@@ -289,6 +289,7 @@ pub struct Rename {
 
 // @mara implements REQ-RENAME-ID
 // @mara implements REQ-STABLE-IDENTITY
+// @mara implements REQ-WORK-FOLLOWS-CHANGE
 /// Renames the ID of the item that `reference`, an ID or a MID, names to `new_id`: its `ID` rows
 /// that hold the old ID, the text of every mention of it whose text is the old ID, and the text
 /// of every relation link to it. Refused when `new_id` lacks the form of an ID or the prefix of
@@ -341,6 +342,8 @@ pub fn rename(snapshot: &Snapshot, reference: &str, new_id: &str) -> Result<Rena
 
     // By document: whether it holds mention text to rewrite, and its splices.
     let mut documents: BTreeMap<usize, (bool, Vec<Splice>)> = BTreeMap::new();
+    // Incoming edges are in path order, so one borrowed string covers each document.
+    let mut current = None;
     for edge in snapshot.incoming(&mid) {
         let link = snapshot.link(edge);
         let relation = snapshot.relation(edge).is_some();
@@ -351,7 +354,14 @@ pub fn rename(snapshot: &Snapshot, reference: &str, new_id: &str) -> Result<Rena
         if !rewritten {
             continue;
         }
-        let contents = text(snapshot, edge.document)?;
+        let contents = match current {
+            Some((document, contents)) if document == edge.document => contents,
+            _ => {
+                let contents = text(snapshot, edge.document)?;
+                current = Some((edge.document, contents));
+                contents
+            }
+        };
         let path = &snapshot.documents()[edge.document].path;
         let (range, label) = links::relabel(contents, &link.span, &link.text, new_id)
             .ok_or_else(|| unlocatable(path, link.line, "its text"))?;
@@ -437,6 +447,8 @@ fn place(snapshot: &Snapshot, item: usize) -> String {
 /// The contents of the document at `document` as text.
 fn text(snapshot: &Snapshot, document: usize) -> Result<&str, RelinkError> {
     let document = &snapshot.documents()[document];
+    #[cfg(test)]
+    tests::VALIDATED_BYTES.set(tests::VALIDATED_BYTES.get() + document.file.contents.len());
     std::str::from_utf8(&document.file.contents).map_err(|_| {
         let message = format!(
             "{} is not UTF-8 text, so Mara cannot edit it",
