@@ -142,5 +142,4 @@ On each native platform that [Packages](#packages) lists for a published version
 
 ## Open questions
 
-- Whether the notes of `0.4.0`, which start at `v0.3.0` ([Release workflow](#release-workflow)), leave out the 29 features, fixes and performance changes of the previous implementation between `v0.3.0` and `d7f0e73`, which 0.4.0 does not ship. The notes of `0.4.0-rc.1` list them.
 - Can we build the pinned Soufflé for macOS arm64 in a later release (mara-ag4ees)?

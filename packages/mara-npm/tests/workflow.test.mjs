@@ -46,12 +46,7 @@ function steps(job) {
 }
 
 test("Dry run and Tag use the workspace changelog, including recovery", () => {
-  const dryRun = steps("dry-run").replace(/\\\n\s*/g, "");
-  assert.equal(
-    dryRun.match(/^ +pnpm nx release changelog .*$/m)?.[0].trim(),
-    'pnpm nx release changelog "$VERSION" --dry-run --verbose --git-push-args="--no-follow-tags refs/tags/$TAG" </dev/null',
-  );
-  // tag.test.mjs checks the exact Nx arguments for both creation and recovery.
+  assert.match(steps("dry-run"), /^ +run: \.github\/scripts\/release-tag\.sh --dry-run$/m);
   assert.match(steps("tag"), /^ +run: \.github\/scripts\/release-tag\.sh$/m);
 });
 

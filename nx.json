@@ -55,6 +55,7 @@
       "workspaceChangelog": {
         "createRelease": "github",
         "file": false,
+        "renderer": "{workspaceRoot}/.github/scripts/release-notes.cjs",
         "renderOptions": {
           "applyUsernameToAuthors": false
         }

@@ -173,9 +173,7 @@ jobs:
           NX_DAEMON: "false"
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          pnpm nx release changelog "$VERSION" --dry-run --verbose \
-            --git-push-args="--no-follow-tags refs/tags/$TAG" </dev/null
+        run: .github/scripts/release-tag.sh --dry-run
 
   publish:
     name: Publish
