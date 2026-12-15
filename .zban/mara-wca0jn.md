@@ -1,6 +1,6 @@
 ---
 title: Disable Nx author email lookups before any release rehearsal
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
