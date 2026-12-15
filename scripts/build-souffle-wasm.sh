@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds the pinned Soufflé with Emscripten for the browser workspace, with the patch
-# scripts/souffle-emscripten.patch, as docs/distribution.mara.md (Build Soufflé) specifies. Output:
+# Builds the pinned Soufflé with Emscripten for the browser workspace, with the shared record patch
+# and scripts/souffle-emscripten.patch, as docs/distribution.mara.md (Build Soufflé) specifies. Output:
 # target/souffle-<version>-wasm/ with souffle.js, souffle.wasm and Soufflé's LICENSE. A rerun needs
-# sha256sum to check the patch and node to smoke test the module before reuse.
+# sha256sum to check both patches and node to smoke test the module before reuse.
 # A build also needs curl, tar, patch, cmake, flex, bison, and emcc and emcmake of
 # the Emscripten SDK of EMSDK_VERSION on PATH; ninja if present.
 set -euo pipefail
@@ -14,6 +14,7 @@ EMSDK_VERSION=6.0.12
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 patch_file="$root/scripts/souffle-emscripten.patch"
+records="$root/scripts/souffle-records.patch"
 out="$root/target/souffle-$VERSION-wasm"
 work="$out/work"
 
@@ -24,7 +25,10 @@ for tool in node sha256sum; do
 done
 patch_sha=$(sha256sum <"$patch_file")
 patch_sha=${patch_sha%% *}
-stamp="$out/souffle-emscripten.patch.sha256"
+patch_stamp="$out/souffle-emscripten.patch.sha256"
+build_sha=$(cat "$0" "$records" | sha256sum)
+build_sha=${build_sha%% *}
+stamp="$out/build.sha256"
 
 # Mara's invocation of the module in a fresh instance on an in-memory
 # filesystem, as the browser workspace's Soufflé worker runs it.
@@ -33,8 +37,9 @@ smoke() {
 }
 
 if [[ -f $out/souffle.js && -f $out/souffle.wasm ]]; then
-    if [[ ! -f $stamp || $(<"$stamp") != "$patch_sha" ]]; then
-        echo "Rebuilding $out/souffle.wasm after a missing or mismatched patch checksum" >&2
+    if [[ ! -f $stamp || $(<"$stamp") != "$build_sha" ||
+          ! -f $patch_stamp || $(<"$patch_stamp") != "$patch_sha" ]]; then
+        echo "Rebuilding $out/souffle.wasm after a missing or mismatched build checksum" >&2
     elif smoke "$out"; then
         echo "$out/souffle.wasm is built and passes the smoke run"
         exit 0
@@ -65,6 +70,8 @@ curl -fsSL --retry 3 -o "$work/souffle.tar.gz" "$URL"
 echo "$SHA256  $work/souffle.tar.gz" | sha256sum -c --quiet - \
     || die "checksum mismatch for $URL"
 tar -xzf "$work/souffle.tar.gz" -C "$work"
+patch -d "$work/souffle-$VERSION" -p1 --quiet <"$records" \
+    || die "cannot apply $records"
 patch -d "$work/souffle-$VERSION" -p1 --quiet <"$patch_file" \
     || die "cannot apply $patch_file"
 
@@ -109,9 +116,11 @@ smoke "$built" || die "smoke run of $built/souffle.js failed"
 cp "$work/souffle-$VERSION/LICENSE" "$out/LICENSE"
 cp "$built/souffle.wasm" "$out/souffle.wasm.tmp"
 cp "$built/souffle.js" "$out/souffle.js.tmp"
-printf '%s\n' "$patch_sha" >"$stamp.tmp"
+printf '%s\n' "$build_sha" >"$stamp.tmp"
 mv "$out/souffle.wasm.tmp" "$out/souffle.wasm"
 mv "$out/souffle.js.tmp" "$out/souffle.js"
+printf '%s\n' "$patch_sha" >"$patch_stamp.tmp"
+mv "$patch_stamp.tmp" "$patch_stamp"
 mv "$stamp.tmp" "$stamp"
 rm -rf "$work"
 echo "built $out/souffle.wasm"

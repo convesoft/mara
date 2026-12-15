@@ -83,18 +83,18 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5
-          key: souffle-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh') }}
+          key: souffle-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh', 'scripts/souffle-records.patch') }}
 
       # Soufflé's WebAssembly module, likewise from its own entry: scripts/build-souffle-wasm.sh
       # keeps an existing module that passes its smoke run. The script pins the Emscripten SDK, and
-      # the patch, the smoke run and the output-size guard that the smoke run checks are its inputs.
+      # the patches, the smoke run and the output-size guard that the smoke run checks are its inputs.
       - name: Restore Soufflé's WebAssembly module
         if: inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true'
         id: souffle-wasm
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5-wasm
-          key: souffle-wasm-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle-wasm.sh', 'scripts/souffle-emscripten.patch', 'scripts/souffle-wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
+          key: souffle-wasm-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle-wasm.sh', 'scripts/souffle-records.patch', 'scripts/souffle-emscripten.patch', 'scripts/souffle-wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
 
       # The Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, only to build
       # the module.

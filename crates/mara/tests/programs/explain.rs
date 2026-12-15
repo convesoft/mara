@@ -179,6 +179,7 @@ fn a_gate_condition_row_names_the_supplied_input() {
     assert_eq!(run.runs(), 0);
 }
 
+// @mara verifies REQ-EXPLAIN-OUTCOMES
 #[test]
 fn negation_records_components_and_eqrel_are_explained() {
     let program = r#".include "mara.dl"
@@ -227,6 +228,13 @@ connected(m) :- linked(m, x), x != m, item(x, "requirement", _, _, _, _).
             );
         }
     }
+    let placed = sandbox
+        .command(&["query", "report", "placed", "--id", "NEED-ONE"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(placed.stdout).unwrap();
+    assert!(text.contains("at(record #1) by at("), "{text}");
+
     // A negated literal without a wildcard as Soufflé prints it, one with wildcards as the rule
     // writes it: Soufflé prints arbitrary values for wildcards.
     let run = report(&sandbox, "lonely", "REQ-A", &[]);

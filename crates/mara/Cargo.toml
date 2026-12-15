@@ -60,6 +60,7 @@ signal-hook = { version = "0.3.18", default-features = false }
 # TypeScript's compiler of the workspace's `node_modules`, keyed by its version.
 [package.metadata.nx.targets.test]
 inputs = [
+  "{workspaceRoot}/scripts/souffle-records.patch",
   "{workspaceRoot}/packages/mara-browser/**/*",
   "{workspaceRoot}/packages/mara-npm/**/*",
   { dependentTasksOutputFiles = "**/*.{wasm,js,so}" },
@@ -107,6 +108,7 @@ command = "cargo run --locked --quiet --bin mara -- --no-daemon project validate
 cache = true
 dependsOn = ["build", { projects = ["cargo-workspace"], target = "souffle" }]
 inputs = [
+  "{workspaceRoot}/scripts/souffle-records.patch",
   "{workspaceRoot}/docs/**/*",
   "{workspaceRoot}/.mara/**/*",
   "{workspaceRoot}/crates/**/*",

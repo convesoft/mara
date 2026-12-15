@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the pinned Soufflé natively, with a static C++ runtime and without OpenMP, as
 # docs/distribution.mara.md (Build Soufflé) specifies. Output: target/souffle-<version>/souffle in
-# the repository. Needs curl, tar, sha256sum, cmake, a C++17 compiler, flex, bison and readelf;
+# the repository. Needs curl, tar, patch, sha256sum, cmake, a C++17 compiler, flex, bison and readelf;
 # ninja if present.
 set -euo pipefail
 
@@ -10,13 +10,14 @@ URL="https://github.com/souffle-lang/souffle/archive/refs/tags/${VERSION}.tar.gz
 SHA256=5d009ad6c74ccec10207d865c059716afac625759bff7c8070e529bd80385067
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+records="$root/scripts/souffle-records.patch"
 out="$root/target/souffle-$VERSION"
 bin="$out/souffle"
 work="$out/work"
 
 die() { echo "build-souffle: $*" >&2; exit 1; }
 
-for tool in curl tar sha256sum cmake c++ bison readelf; do
+for tool in curl tar patch sha256sum cmake c++ bison readelf; do
     command -v "$tool" >/dev/null || die "missing tool: $tool"
 done
 
@@ -52,7 +53,10 @@ EOF
         || die "smoke run of $1 wrote unexpected output: $got"
 }
 
-if [[ -x $bin ]]; then
+build_sha=$(cat "$0" "$records" | sha256sum)
+build_sha=${build_sha%% *}
+stamp="$out/build.sha256"
+if [[ -x $bin && -f $stamp && $(<"$stamp") == "$build_sha" ]]; then
     check_linkage "$bin"
     smoke "$bin"
     echo "$bin is built and passes the smoke run"
@@ -69,6 +73,8 @@ curl -fsSL --retry 3 -o "$work/souffle.tar.gz" "$URL"
 echo "$SHA256  $work/souffle.tar.gz" | sha256sum -c --quiet - \
     || die "checksum mismatch for $URL"
 tar -xzf "$work/souffle.tar.gz" -C "$work"
+patch -d "$work/souffle-$VERSION" -p1 --quiet <"$records" \
+    || die "cannot apply $records"
 
 generator=()
 command -v ninja >/dev/null && generator=(-G Ninja)
@@ -92,5 +98,7 @@ smoke "$work/build/src/souffle"
 cp "$work/souffle-$VERSION/LICENSE" "$out/LICENSE"
 mv "$work/build/src/souffle" "$bin.tmp"
 mv "$bin.tmp" "$bin"
+printf '%s\n' "$build_sha" >"$stamp.tmp"
+mv "$stamp.tmp" "$stamp"
 rm -rf "$work"
 echo "built $bin"
