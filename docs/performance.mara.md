@@ -65,7 +65,7 @@ NX_DAEMON=false NX_USE_LOCAL=true berth --exclusive taskset -c 0-7 pnpm run chec
 
 ### Measure wall time on omahawk
 
-Put Hyperfine 2.0.0 on `PATH` for this run only. The [nightly measurements](decisions.mara.md#01M7BF6GTKYKE4FRPM8A80VXFJ) exclude this reference run.
+[Verify the reference machine](#verify-the-reference-machine) first. Put Hyperfine 2.0.0 on `PATH` for this run only.
 
 ```sh
 berth --exclusive taskset -c 0-7 cargo test --release --package mara --test performance -- --ignored reference_budgets --nocapture
@@ -77,7 +77,7 @@ In each of five rounds, time the release CLI from launch through exit without a 
 2. At 16× and 64×, change the first item's title and immediately time the daemon read. Check the new title.
 3. During validation of the edited 16× project, time another daemon read. Verify that the daemon's Soufflé process spans the read.
 
-Record each sample, the median and the range. Fail on any incorrect response or any 16× sample over its limit, including the first read after an edit.
+Record each sample, the median, the range and any failures. Fail on any incorrect response or any 16× sample over its [limit](#01M7BF6H47MJ8H16R3B4S7750T), including the first read after an edit.
 
 ## Profiling
 
