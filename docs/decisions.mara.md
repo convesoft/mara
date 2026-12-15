@@ -110,6 +110,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 
 - Publish the CLI, Node library, and browser workspace through one versioned dispatcher with optional platform dependencies.
 - Separate packages require callers to keep multiple versions aligned.
+- Keep `LICENSE-SOUFFLE` and the manifest licence expression unchanged. Append [bundled notices](distribution.mara.md#packages) after the Rust inventory in `THIRD-PARTY-LICENSES`. Cargo misses Soufflé's sources and runtimes. Merging their texts into the crate list would attribute them to crates.
 
 ---
 
@@ -156,6 +157,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 
 - Build Linux packages on Ubuntu 22.04 for each architecture and check the glibc symbol floor.
 - A newer build image can introduce symbols missing from glibc 2.35.
+- Select and check GCC 11 on both release runners. GCC 11.2 through 11.5 ship identical `COPYING3` and `COPYING.RUNTIME` files for the [Linux notices](distribution.mara.md#packages). Static linker flags alone do not identify the compiler.
 
 ---
 
