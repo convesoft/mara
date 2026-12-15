@@ -62,9 +62,48 @@ pub struct Move {
 
 impl Move {
     // @mara implements ADR-READ-BACK-EVERY-EDIT
+    /// Outside the item, only paths of links to its MID may change. Check
+    /// the parsed result even for references whose bytes the edit touched.
+    pub fn check_document(
+        &self,
+        snapshot: &Snapshot,
+        path: &str,
+        destination: &str,
+        document: &Document,
+    ) -> Result<(), RelinkError> {
+        let mid = &snapshot.item(self.item).mid;
+        if path == destination {
+            self.check_destination(document, mid)?;
+        }
+        let Some(index) = snapshot.document(path) else {
+            return Ok(());
+        };
+        let before = &snapshot.documents()[index].file.document;
+        let new_path = relative(path, destination);
+        let expected = surrounding(before, mid).map(|(kind, old, suffix, title)| {
+            let follows = kind == ReferenceKind::Link
+                && suffix.split_once('#').is_some_and(|(_, id)| id == mid)
+                && !has_scheme(old)
+                && !old.starts_with('/')
+                && resolve(path, old).as_deref() != Some(destination);
+            let target = if follows { new_path.as_str() } else { old };
+            (kind, target, suffix, title)
+        });
+        if !expected.eq(surrounding(document, mid)) {
+            return Err(RelinkError::new(
+                UNREADABLE_EDIT,
+                format!(
+                    "a link in {path} would read differently after moving {mid}; check its label, destination and reference definition"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    // @mara implements ADR-READ-BACK-EVERY-EDIT
     /// The inserted bytes may parse differently in another document. Check every
     /// destination and title against the plan before the host replaces any file.
-    pub fn check_destination(&self, document: &Document, mid: &str) -> Result<(), RelinkError> {
+    fn check_destination(&self, document: &Document, mid: &str) -> Result<(), RelinkError> {
         if let Some(item) = document.items.iter().find(|item| item.mid == mid) {
             let actual = document
                 .references
@@ -86,6 +125,22 @@ impl Move {
             ),
         ))
     }
+}
+
+/// Removing or inserting the item leaves all other references in source order.
+fn surrounding<'a>(
+    document: &'a Document,
+    mid: &str,
+) -> impl Iterator<Item = (ReferenceKind, &'a str, &'a str, &'a str)> {
+    let moved = document.items.iter().find(|item| item.mid == mid);
+    document.references.iter().filter_map(move |reference| {
+        if moved.is_some_and(|item| item.span.contains(&reference.span.start)) {
+            return None;
+        }
+        let url = &reference.destination;
+        let (path, suffix) = url.split_at(url_path(url).len());
+        Some((reference.kind, path, suffix, reference.title.as_str()))
+    })
 }
 
 // @mara implements REQ-MOVE-ITEM
@@ -546,8 +601,14 @@ fn moved_path(
         file
     };
     let mut new_path = relative(destination, &target);
-    if directory && new_path.is_empty() {
-        new_path.push_str("./");
+    if new_path.is_empty() {
+        if directory {
+            new_path.push_str("./");
+        } else if !fragment.is_some_and(is_mid) {
+            // An empty path loses a definition or title. Keep heading links
+            // explicit so the next move can still identify their target.
+            new_path = write::encode_path(destination.rsplit('/').next().unwrap());
+        }
     }
     Ok(Some(new_path))
 }

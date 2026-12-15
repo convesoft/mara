@@ -35,3 +35,5 @@ Reproduced at 8c96c96 in two valid lean projects. Create GOAL-ONE in docs/a.mara
 - Rebased relative links and images through path-only edits, including shared definitions. Located inbound and outbound destinations after the label so a repeated title stays intact.
 - Exercised real files, whole-document comparisons, validation, interrupted moves and byte-identical refusals through the CLI. Verified that a conflicting destination definition also blocks a retry.
 - Passed project fix, schema and project validation, enforcement inspection, zban check, fast and full local checks on omair, and the 64× hub work counters. The growth test now moves many links and images to the same targets.
+
+- Kept an explicit filename for ordinary links into the destination document, including heading links on a second move. Added a pre-write comparison of surrounding references to catch a path-like string in an HTML label. Regression tests also cover a retry with a shadowing definition.

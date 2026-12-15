@@ -362,3 +362,66 @@ fn an_unlocatable_inbound_link_cancels_the_whole_move() {
     unchanged(&tree, &project.tree(), "ambiguous inbound spelling");
     assert!(!project.path("docs/new").exists());
 }
+
+// @mara verifies REQ-MOVE-ITEM
+#[test]
+fn keeps_explicit_file_links_when_moving_into_the_linked_document() {
+    let project = Project::new();
+    let body = r#"[Guide](sub/c%28one%29.mara.md "Guide") [Details](sub/c%28one%29.mara.md#details)
+
+[Again][g]
+
+[g]: <sub/c%28one%29.mara.md> "Guide"
+
+"#;
+    let original = item(X, "REQ-MOVED", "", body);
+    let guide = "## Details\n\nSome text.\n";
+    let target = "docs/sub/c(one).mara.md";
+    project.write("docs/a.mara.md", &original);
+    project.write(target, guide);
+    project.json(&["item", "move", X, target], 0);
+    assert!(
+        project
+            .read(target)
+            .ends_with(&original.replace("sub/", ""))
+    );
+    assert_eq!(project.problems(), []);
+
+    // The explicit heading target must still be identifiable on the next move.
+    project.json(&["item", "move", X, "docs/b.mara.md"], 0);
+    assert_eq!(project.read("docs/b.mara.md"), original);
+    assert_eq!(project.problems(), []);
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn refuses_a_path_edit_that_would_rewrite_html_inside_the_label() {
+    let project = Project::new();
+    project.write("docs/a.mara.md", &item(X, "REQ-MOVED", "", ""));
+    let inbound =
+        format!("[<span data=\"](a.mara.md#{X} (\">REQ-MOVED</span>](a.mara.md#{X} (t))\n");
+    project.write("docs/other.mara.md", &inbound);
+    assert_eq!(project.problems(), []);
+    let tree = project.tree();
+    let result = project.json(&["item", "move", X, "docs/sub/c.mara.md"], 1);
+    assert_eq!(result["error"]["code"], "unreadable-edit");
+    unchanged(&tree, &project.tree(), "path in label");
+}
+
+// @mara verifies REQ-INTERRUPTED-EDIT-LOSES-NOTHING
+#[test]
+fn refuses_retry_when_a_definition_shadows_the_moved_items_link() {
+    let project = Project::new();
+    let source = item(X, "REQ-MOVED", "", "[read][g]\n\n[g]: file.txt\n\n");
+    project.write("docs/a.mara.md", &source);
+    let target = "docs/sub/c.mara.md";
+    project.json(&["item", "move", X, target], 0);
+    let moved = project.read(target);
+    project.write("docs/a.mara.md", &source);
+    project.write(target, &format!("[g]: wrong.txt\n\n{moved}"));
+    let tree = project.tree();
+    let result = project.json(&["item", "move", X, target], 1);
+    assert_eq!(result["error"]["code"], "unreadable-edit");
+    unchanged(&tree, &project.tree(), "retry with shadowing definition");
+}
