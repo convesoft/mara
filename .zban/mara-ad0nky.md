@@ -1,6 +1,6 @@
 ---
 title: Resolve inline marker links to the declaration shown by get
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
