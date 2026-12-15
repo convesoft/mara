@@ -118,7 +118,7 @@ fn hub_and_search_growth_per_doubling() {
     // Late metadata and many incoming edges: every check reads an item's `Type` and `ID` once.
     let hubs: Vec<(usize, Hub)> = PULL_REQUEST_SIZES
         .iter()
-        .map(|&size| (size, Hub::generate(size)))
+        .map(|&size| (size, Hub::with_mentions(size)))
         .collect();
     check_growth(&hubs, "mara project validate on a hub", |_, hub| {
         cli::run(hub.root(), &["project", "validate"], 0);
@@ -156,7 +156,7 @@ fn hub_and_search_growth_per_doubling() {
     let moved: Vec<(usize, Hub)> = PULL_REQUEST_SIZES
         .iter()
         .map(|&size| {
-            let hub = Hub::generate(size);
+            let hub = Hub::with_mentions(size);
             hub.move_hub();
             (size, hub)
         })

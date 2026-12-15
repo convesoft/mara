@@ -342,10 +342,10 @@ fn hub_counts_64x() {
 }
 
 fn hub_counts_at<const N: usize>(sizes: [usize; N]) {
-    let hubs = sizes.map(|size| (size, Hub::generate(size)));
+    let hubs = sizes.map(|size| (size, Hub::with_mentions(size)));
     for (size, hub) in &hubs {
         let run = cli::run(hub.root(), &["project", "validate"], 0);
-        let documents = hub.edges.div_ceil(100) as u64 + 1;
+        let documents = hub.edges.div_ceil(100) as u64 + 2;
         let (items, edges) = (hub.items as u64, hub.edges as u64);
         // Every code file is read, hashed and scanned once.
         let code = hub.code_files as u64;
@@ -355,9 +355,8 @@ fn hub_counts_at<const N: usize>(sizes: [usize; N]) {
             parses: documents,
             snapshot_builds: 1,
             code_scans: code,
-            // The facts and item passes, the edge pass, and the cycle pass over every edge and
-            // item of the acyclic `refines`.
-            check_steps: 2 * items + edges + (items + edges),
+            // Each relation and its three mentions are checked. Only relations enter the cycle pass.
+            check_steps: 2 * items + 4 * edges + (items + edges),
             ..WorkCounts::default()
         };
         assert_eq!(run.work, expected, "hub at {size}×");
@@ -375,7 +374,7 @@ fn hub_counts_at<const N: usize>(sizes: [usize; N]) {
     for args in hub_writes() {
         restore::settle(last_write);
         for (size, hub) in &hubs {
-            let documents = hub.edges.div_ceil(100) as u64 + 1;
+            let documents = hub.edges.div_ceil(100) as u64 + 2;
             let mut run = None;
             let written = Written::learn(hub.root(), || run = Some(cli::run(hub.root(), &args, 0)));
             // The rename reads and rewrites code; the move reads none. No code is scanned after
@@ -393,6 +392,7 @@ fn hub_counts_at<const N: usize>(sizes: [usize; N]) {
                 ..WorkCounts::default()
             };
             if args[1] == "move" {
+                check_moved_mentions(hub);
                 let moved = fs::read_to_string(hub.root().join(args[3])).unwrap();
                 assert_eq!(moved.matches("[^SS").count(), hub.edges);
                 assert_eq!(moved.matches("[^ß").count(), hub.edges);
@@ -403,10 +403,13 @@ fn hub_counts_at<const N: usize>(sizes: [usize; N]) {
                 );
             }
             assert_eq!(written.code_files(), code, "{args:?} at {size}×");
-            assert_eq!(
-                written.contents.len() as u64,
-                documents + u64::from(args[1] == "move") + code
-            );
+            // Move adds a destination. Rename leaves the free-text labels in mentions alone.
+            let changed = if args[1] == "move" {
+                documents + 1
+            } else {
+                documents - 1
+            };
+            assert_eq!(written.contents.len() as u64, changed + code);
             assert_eq!(
                 run.expect("the case ran").work,
                 expected,
@@ -416,6 +419,18 @@ fn hub_counts_at<const N: usize>(sizes: [usize; N]) {
         }
         last_write = SystemTime::now();
     }
+}
+
+fn check_moved_mentions(hub: &Hub) {
+    let mentions = fs::read_to_string(hub.root().join("docs/mentions.mara.md")).unwrap();
+    assert_eq!(
+        mentions.matches("](moved/hub.mara.md?v=1#").count(),
+        hub.edges
+    );
+    assert_eq!(
+        mentions.matches(": moved/hub.mara.md?v=2#").count(),
+        hub.edges
+    );
 }
 
 /// `relation list` of the hub item: every source's relation and every marker.
@@ -438,7 +453,7 @@ pub fn hub_writes() -> [[&'static str; 4]; 2] {
 fn moved_hub_fix_counts() {
     let hubs: Vec<(usize, Hub)> = PULL_REQUEST_SIZES
         .iter()
-        .map(|&size| (size, Hub::generate(size)))
+        .map(|&size| (size, Hub::with_mentions(size)))
         .collect();
     for (_, hub) in &hubs {
         hub.move_hub();
@@ -446,7 +461,7 @@ fn moved_hub_fix_counts() {
     // Every file the fix writes last changed at least 2 s before.
     restore::settle(SystemTime::now());
     for (size, hub) in &hubs {
-        let documents = hub.edges.div_ceil(100) as u64 + 1;
+        let documents = hub.edges.div_ceil(100) as u64 + 2;
         let cold = WorkCounts {
             file_reads: documents + 2,
             hashes: documents + 2,
@@ -464,6 +479,7 @@ fn moved_hub_fix_counts() {
         };
         let run = run.expect("the case ran");
         assert_eq!(run.work, expected, "fix of the moved hub at {size}×");
+        check_moved_mentions(hub);
         let run = cli::run(hub.root(), &fix, 0);
         assert_eq!(run.work, cold, "fix with nothing to write at {size}×");
         let run = cli::run(hub.root(), &["project", "validate"], 0);
