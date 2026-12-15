@@ -1,6 +1,6 @@
 ---
 title: Require complete results before the engineering gates report a pass
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
