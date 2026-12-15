@@ -1,9 +1,8 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: done
+status: in-progress
 type: task
 created_at: 2026-12-15T06:26:55Z
-closed_at: 2026-12-15T07:24:34Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -41,3 +40,7 @@ Five alternating pairs of eight timestamp tests after warm-up gave medians of 6.
 - Start long waits early and reserve all slots for the final Node timer (ADR-NODE-VALIDATION-TIMING).
 - Give CLI and MCP separate generated projects. Keep every operation, size, sampling rule and growth limit (REQ-NEAR-LINEAR-SCALING, ADR-SCALING-CPU-TIME).
 - Leave both full checks and uncached release timing in place (ADR-CI-CHECKS, ADR-NX-RUST-TASKS). Overlap Chromium and grammar installation, use runner libraries and omit debug symbols and incremental state on CI.
+
+## CI follow-up
+
+- [ ] Reproduce the x64 daemon shutdown failure in [job 152346630052](https://github.com/convesoft/mara/actions/runs/49487775584/job/152346630052). Check daemon exit independently of client scheduling and retain the cleanup assertions.
