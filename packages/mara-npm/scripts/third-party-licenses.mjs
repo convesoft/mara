@@ -1,5 +1,5 @@
 // THIRD-PARTY-LICENSES covers the dependencies Cargo resolves for mara and mara-node on the
-// native host or for mara-wasm on wasm32-unknown-unknown.
+// native host or for mara-wasm on wasm32-unknown-unknown, then the bundled Soufflé build.
 
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -120,14 +120,12 @@ function keptLicence(crate) {
 // The crates that Cargo builds for the workspace members `packageNames` on `triple`: their normal
 // and build dependencies, transitively, without workspace members. `cargo metadata` resolves the
 // features of the whole workspace, so the set holds every crate of the builds and may hold more.
-// It reads every crate that the workspace resolves for `triple`, so it fetches, at the versions and
-// checksums of `Cargo.lock`, those that no build of the job fetched, such as `mara-node`'s where only
-// `mara-wasm` was built.
+// Fetch the workspace dependencies for the target during build setup so packing works offline.
 function buildCrates(root, packageNames, triple) {
   const metadata = JSON.parse(
     execFileSync(
       "cargo",
-      ["metadata", "--format-version", "1", "--locked", "--filter-platform", triple],
+      ["metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", triple],
       { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
     ),
   );
@@ -235,5 +233,72 @@ export function thirdPartyLicenses(root, packageNames, version, triple) {
   for (const [text, users] of texts) {
     lines.push("", rule, `Used by: ${[...new Set(users)].join(", ")}`, rule, "", text);
   }
-  return `${lines.join("\n")}\n`;
+  return `${lines.join("\n")}\n` + souffleLicenses(triple);
+}
+
+// Keep upstream line endings and whitespace, even when two components share a text.
+function notice(file, component) {
+  const location = path.join(keptLicenceFolder, file);
+  let text;
+  try {
+    text = readFileSync(location, "utf8");
+  } catch (error) {
+    throw new Error(`cannot read notice for ${component}: ${error.message}`);
+  }
+  if (!text.trim()) {
+    throw new Error(`empty notice for ${component}: ${location}`);
+  }
+  return `\n${component}\n\n${text}\n`;
+}
+
+export function souffleLicenses(triple) {
+  const common = [
+    "\nBundled Soufflé 2.5 and third-party sources\n",
+    "https://github.com/souffle-lang/souffle/tree/2.5\n",
+    notice("souffle/SOUFFLE-UPL.txt", "licenses/SOUFFLE-UPL.txt"),
+    notice("souffle/JSON11.txt", "licenses/JSON11.txt"),
+    notice("souffle/TINYFORMAT.txt", "licenses/TINYFORMAT.txt"),
+    notice("souffle/TCBRINDLE SPAN.txt", "licenses/TCBRINDLE SPAN.txt"),
+    notice(
+      "souffle/NOTICES",
+      "Soufflé span and profiler headers (Chartist, tooltip plugin, Tablesort)",
+    ),
+    notice(
+      "souffle/Chartist-LICENSE-MIT",
+      "Chartist.js 0.10.0 https://github.com/gionkunz/chartist-js/blob/v0.10.0/LICENSE-MIT",
+    ),
+    notice(
+      "souffle/Tablesort-LICENCE",
+      "Tablesort 4.1.0 https://github.com/tristen/tablesort/blob/72481c2bed958bf7728f092445a0e4dfb4f45936/LICENCE",
+    ),
+  ];
+  if (triple === "wasm32-unknown-unknown") {
+    return [
+      ...common,
+      "\nEmscripten 6.0.12 runtime for browser/souffle.js and browser/souffle.wasm\n",
+      "https://github.com/emscripten-core/emscripten/tree/6.0.12\n",
+      notice("emscripten/LICENSE", "Emscripten LICENSE"),
+      notice("emscripten/system/lib/libc/musl/COPYRIGHT", "system/lib/libc/musl/COPYRIGHT"),
+      notice("emscripten/musl-NOTICES", "musl source notices"),
+      ...["libcxx", "libcxxabi", "compiler-rt", "llvm-libc", "libunwind"].map((name) => {
+        const file = `system/lib/${name}/LICENSE.TXT`;
+        return notice(`emscripten/${file}`, name === "libunwind" ? `${file} (headers)` : file);
+      }),
+      notice(
+        "emscripten/NOTICES",
+        "Emscripten JavaScript, dlmalloc (CC0) and libc++ source notices",
+      ),
+    ].join("");
+  }
+  if (triple !== "x86_64-unknown-linux-gnu" && triple !== "aarch64-unknown-linux-gnu") {
+    throw new Error(`review Soufflé runtime notices for ${triple}`);
+  }
+  return [
+    ...common,
+    "\nStatic libstdc++ and libgcc for bin/souffle (Linux GCC builds)\n",
+    "Reference texts from https://github.com/gcc-mirror/gcc/tree/releases/gcc-11.4.0\n",
+    notice("gcc/NOTICES", "GCC runtime source notices"),
+    notice("gcc/COPYING3", "GCC COPYING3"),
+    notice("gcc/COPYING.RUNTIME", "GCC COPYING.RUNTIME"),
+  ].join("");
 }

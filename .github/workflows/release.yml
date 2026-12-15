@@ -79,6 +79,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/emscripten
+      # Match the offline inventory. A target-only fetch omits some workspace crates on wasm32.
+      - run: cargo metadata --format-version 1 --locked --filter-platform wasm32-unknown-unknown > /dev/null
       # Builds the engine's WebAssembly module (`mara-wasm:build`, release, for
       # wasm32-unknown-unknown) and, through `cargo-workspace:souffle-wasm`, Soufflé's from source,
       # since no cache is restored, then packs the dispatcher with both.
@@ -112,10 +114,21 @@ jobs:
         with:
           name: npm-dispatcher
           path: dist/npm
+      - run: cargo metadata --format-version 1 --locked --filter-platform "$(rustc --print host-tuple)" > /dev/null
       # Builds `mara`, the Node addon `mara-node` and, through `cargo-workspace:souffle`, Soufflé
       # from source, since no cache is restored, then packs the native package.
-      - run: pnpm nx run mara-npm:pack-native:release --output-style=static
+      - name: Check GCC and pack the native package
+        run: |
+          for compiler in "$CC" "$CXX"; do
+            "$compiler" -v 2>&1 | grep '^gcc version 11\.' || {
+              echo "Expected GCC 11 for $compiler. Review the bundled runtime notices." >&2
+              exit 1
+            }
+          done
+          pnpm nx run mara-npm:pack-native:release --output-style=static
         env:
+          CC: gcc-11
+          CXX: g++-11
           NX_DAEMON: "false"
       # The browser of the install verification's browser case, as CI installs it.
       - run: pnpm exec playwright install --with-deps --no-shell chromium

@@ -18,7 +18,8 @@ import {
   root,
   tarballName,
 } from "../scripts/packages.mjs";
-import { environment, run, startRegistry, temporaryDirectory } from "./support.mjs";
+import { souffleLicenses } from "../scripts/third-party-licenses.mjs";
+import { environment, run, sha256, startRegistry, temporaryDirectory } from "./support.mjs";
 
 const version = "0.0.1";
 const dispatcher = tarballName("@convesoft/mara", version);
@@ -208,8 +209,10 @@ test("the dispatcher holds the Node library, the browser workspace with both mod
     cwd: fixture.directory,
     env: fixture.env,
   });
+  const notices = extract(result.tarball, "THIRD-PARTY-LICENSES", fixture);
+  assert.ok(notices.endsWith(souffleLicenses("wasm32-unknown-unknown")));
   assert.match(
-    extract(result.tarball, "THIRD-PARTY-LICENSES", fixture),
+    notices,
     new RegExp(`^Third-party licences of mara-wasm ${version} for wasm32-unknown-unknown\n`),
   );
 });
@@ -267,6 +270,63 @@ async function packNative(fixture, { addon = true } = {}) {
   return { ...result, tarball: path.join(out, tarballName(hostPlatform().name, version)) };
 }
 
+test("review bundled notices when the Soufflé archive or SDK changes", () => {
+  for (const script of ["build-souffle.sh", "build-souffle-wasm.sh"]) {
+    const source = fs.readFileSync(path.join(root, "scripts", script), "utf8");
+    const pins = [
+      "VERSION=2.5",
+      "SHA256=5d009ad6c74ccec10207d865c059716afac625759bff7c8070e529bd80385067",
+    ];
+    if (script === "build-souffle-wasm.sh") {
+      pins.push("EMSDK_VERSION=6.0.12");
+      assert.match(source, /^ +-fexceptions$/m);
+    } else {
+      assert.match(source, /-static-libstdc\+\+ -static-libgcc/);
+    }
+    assert.deepEqual(source.match(/^(?:VERSION|SHA256|EMSDK_VERSION)=.*$/gm), pins, script);
+  }
+});
+
+test("Soufflé notices include each reviewed text verbatim for its target", () => {
+  const wasm = souffleLicenses("wasm32-unknown-unknown");
+  const linux = souffleLicenses("x86_64-unknown-linux-gnu");
+  assert.equal(souffleLicenses("aarch64-unknown-linux-gnu"), linux);
+  for (const group of ["souffle", "emscripten", "gcc"]) {
+    const folder = path.join(root, "packages/mara-npm/licenses", group);
+    for (const entry of fs.readdirSync(folder, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const file = path.join(entry.parentPath, entry.name);
+      const text = fs.readFileSync(file, "utf8");
+      assert.equal(wasm.includes(text), group !== "gcc", file);
+      assert.equal(linux.includes(text), group !== "emscripten", file);
+    }
+  }
+  // Pin the reviewed credits, source paths and revisions as well as the complete texts.
+  assert.equal(sha256(wasm), "4480a3151524fdfee450ccedc8127d1277f15b315a0d6b2479ca705f756ed4fd");
+  assert.equal(sha256(linux), "7bc0c152819817f28d69ce36fddd60966a6041cf5c0be898bd31e786fff47e68");
+});
+
+for (const [file, component, packTarget] of [
+  ["souffle/NOTICES", "Soufflé span", pack],
+  ["emscripten/system/lib/libcxx/LICENSE.TXT", "libcxx", pack],
+  ["gcc/COPYING.RUNTIME", "GCC", packNative],
+]) {
+  test(`packing fails for missing and empty ${file}`, async (t) => {
+    const fixture = workspace(t);
+    const location = path.join(fixture.repo, "packages/mara-npm/licenses", file);
+    fs.unlinkSync(location);
+    for (const problem of ["cannot read", "empty"]) {
+      const result = await packTarget(fixture);
+      assert.equal(result.status, 1, result.stdout);
+      assert.ok(result.stderr.includes(`${problem} notice`), result.stderr);
+      assert.ok(result.stderr.includes(component), result.stderr);
+      assert.ok(result.stderr.includes(location), result.stderr);
+      assert.equal(fs.existsSync(result.tarball), false);
+      fs.writeFileSync(location, " \n");
+    }
+  });
+}
+
 test("a native package holds the addon as bin/mara.node beside bin/mara", async (t) => {
   const fixture = workspace(t);
   const result = await packNative(fixture);
@@ -275,10 +335,13 @@ test("a native package holds the addon as bin/mara.node beside bin/mara", async 
   assert.equal(extract(result.tarball, "bin/mara.node", fixture), "the addon\n");
   const modes = execFileSync("tar", ["-tvzf", result.tarball], { encoding: "utf8" });
   assert.match(modes, /^-rw-r--r-- .* package\/bin\/mara\.node$/m);
-  assert.match(
-    extract(result.tarball, "THIRD-PARTY-LICENSES", fixture),
-    new RegExp(`^Third-party licences of mara and mara-node ${version} for `),
-  );
+  const manifest = JSON.parse(extract(result.tarball, "package.json", fixture));
+  assert.equal(manifest.license, "(MIT OR Apache-2.0) AND UPL-1.0");
+  assert.equal(manifest.scripts, undefined);
+  assert.equal(extract(result.tarball, "LICENSE-SOUFFLE", fixture), "The licence of Soufflé\n");
+  const notices = extract(result.tarball, "THIRD-PARTY-LICENSES", fixture);
+  assert.ok(notices.endsWith(souffleLicenses("x86_64-unknown-linux-gnu")));
+  assert.match(notices, new RegExp(`^Third-party licences of mara and mara-node ${version} for `));
 });
 
 function noticeWorkspace(t) {
