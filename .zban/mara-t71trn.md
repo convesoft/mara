@@ -1,6 +1,6 @@
 ---
 title: Review the decisions made in 0.4.0-rc.1
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
