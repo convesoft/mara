@@ -285,6 +285,10 @@ function noticeWorkspace(t) {
   const files = {
     "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nexclude = ["vendor"]\nresolver = "3"\n',
     "crates/mara-node/Cargo.toml": `[package]\nname = "mara-node"\nversion = "${version}"\n[dependencies]\n`,
+    "vendor/granit-parser/.licenses/ChenYuheng-Apache": "ChenYuheng-Apache\n",
+    "vendor/granit-parser/.licenses/ChenYuheng-MIT": "ChenYuheng-MIT\n",
+    "vendor/granit-parser/.licenses/Ethiraric-Apache": "Ethiraric-Apache\n",
+    "vendor/granit-parser/.licenses/Ethiraric-MIT": "Ethiraric-MIT\n",
     "vendor/regex-syntax/src/unicode_tables/LICENSE-UNICODE": "Unicode data\n",
     "vendor/ring/src/polyfill/once_cell/LICENSE-APACHE": "Shared text\r\n",
     "vendor/ring/src/polyfill/once_cell/LICENSE-MIT": "once_cell MIT\n",
@@ -294,6 +298,7 @@ function noticeWorkspace(t) {
     "vendor/tree-sitter/src/copying.rs": "Unrelated Rust source\n",
   };
   for (const [name, release] of [
+    ["granit-parser", "1.3.0"],
     ["regex-syntax", "0.8.11"],
     ["ring", "0.17.14"],
     ["tree-sitter", "0.27.2"],
@@ -314,6 +319,11 @@ test("the package credits each crate for its nested notices and prints shared te
   const notices = extract(result.tarball, "THIRD-PARTY-LICENSES", fixture);
   const rule = "=".repeat(80);
   for (const [users, text] of [
+    ["granit-parser 1.3.0", "granit-parser licence"],
+    ["granit-parser 1.3.0", "ChenYuheng-Apache"],
+    ["granit-parser 1.3.0", "ChenYuheng-MIT"],
+    ["granit-parser 1.3.0", "Ethiraric-Apache"],
+    ["granit-parser 1.3.0", "Ethiraric-MIT"],
     ["regex-syntax 0.8.11", "Unicode data"],
     ["regex-syntax 0.8.11, ring 0.17.14", "Shared text"],
     ["ring 0.17.14", "once_cell MIT"],
@@ -327,13 +337,14 @@ test("the package credits each crate for its nested notices and prints shared te
   assert.doesNotMatch(notices, /Unrelated Rust source/);
 });
 
-for (const [file, problem] of [
-  ["src/wasm-stdlib/libc/LICENSE", /tree-sitter 0\.27\.2.*src\/wasm-stdlib\/libc\/LICENSE/],
-  ["LICENSE", /these crates ship no licence file: tree-sitter 0\.27\.2/],
+for (const [crate, file, problem] of [
+  ["granit-parser", ".licenses/Ethiraric-MIT", /granit-parser 1\.3\.0.*\.licenses\/Ethiraric-MIT/],
+  ["tree-sitter", "src/wasm-stdlib/libc/LICENSE", /tree-sitter 0\.27\.2.*src\/wasm-stdlib\/libc\/LICENSE/],
+  ["tree-sitter", "LICENSE", /these crates ship no licence file: tree-sitter 0\.27\.2/],
 ]) {
-  test(`packing fails without tree-sitter's ${file}`, async (t) => {
+  test(`packing fails without ${crate}'s ${file}`, async (t) => {
     const fixture = noticeWorkspace(t);
-    fs.unlinkSync(path.join(fixture.repo, "vendor/tree-sitter", file));
+    fs.unlinkSync(path.join(fixture.repo, "vendor", crate, file));
     const result = await packNative(fixture);
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, problem);

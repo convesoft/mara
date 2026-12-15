@@ -43,6 +43,15 @@ function licenceFiles(crate) {
 // Review these paths when updating the crates. A recursive search also matches Rust source
 // such as copying.rs. On Linux, tree-sitter's wasm feature includes the scanner stdlib header.
 const nestedLicences = new Map([
+  [
+    "granit-parser",
+    [
+      ".licenses/ChenYuheng-Apache",
+      ".licenses/ChenYuheng-MIT",
+      ".licenses/Ethiraric-Apache",
+      ".licenses/Ethiraric-MIT",
+    ],
+  ],
   ["regex-syntax", ["src/unicode_tables/LICENSE-UNICODE"]],
   [
     "ring",
