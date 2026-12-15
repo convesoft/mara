@@ -67,6 +67,9 @@ async function renderNotes(release) {
   assert.equal(error, null);
   const { workspaceChangelog, projectChangelogs } = nxReleaseConfig.changelog;
   assert.equal(projectChangelogs, false);
+  for (const [name, group] of Object.entries(nxReleaseConfig.groups)) {
+    assert.equal(group.changelog, false, `Release group ${name} must use only the workspace changelog`);
+  }
   assert.equal(workspaceChangelog.createRelease.provider, "github");
   const Renderer = resolveChangelogRenderer(workspaceChangelog.renderer);
   const lookups = [];
