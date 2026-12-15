@@ -54,7 +54,10 @@
       "automaticFromRef": true,
       "workspaceChangelog": {
         "createRelease": "github",
-        "file": false
+        "file": false,
+        "renderOptions": {
+          "applyUsernameToAuthors": false
+        }
       },
       "projectChangelogs": false,
       "git": {
