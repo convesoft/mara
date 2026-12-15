@@ -441,6 +441,107 @@ fn stalling(text: &str) -> [(&'static str, &Path); 2] {
 const RAW: &str = "// @mara implements REQ-LOGIN\npub fn example() -> &'static str {\n    \
                    r#\"\n// @mara implements REQ-LOGIN\n\"#\n}\n";
 
+const INLINE: &str = "fn example() {}// @mara implements REQ-LOGIN\n";
+const RENAME: &[&str] = &["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"];
+const DELETE: &[&str] = &["item", "delete", "REQ-LOGIN"];
+
+fn refused(result: &Value, reason: &str) {
+    let error = &result["error"];
+    assert_eq!(error["code"], "unavailable-grammar", "{result}");
+    assert!(error["message"].as_str().unwrap().contains("--no-daemon"));
+    let found = unavailable(error);
+    assert_eq!(found.len(), 1, "{result}");
+    let message = &found[0].2;
+    assert!(
+        message.contains("rust") && message.contains(reason),
+        "{message}"
+    );
+}
+
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies REQ-RENAME-ID
+// @mara verifies REQ-DELETE-ITEM
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn edits_require_the_pinned_grammar_even_when_the_basic_scan_finds_nothing() {
+    for source in [RAW, INLINE] {
+        let mut project = Project::new();
+        project.write("src/a.rs", source);
+        let (cache, _) = project.install_grammar("rust");
+        let wasm = cache.join(mara::grammar::WASM_FILE);
+        let healthy = fs::read(&wasm).unwrap();
+        let before = project.tree();
+        let mut mcp = project.mcp();
+        for (contents, reason) in [
+            (None, "is not in the grammar cache"),
+            (Some(b"damaged"), "does not match its pin"),
+        ] {
+            match contents {
+                None => fs::remove_file(&wasm).unwrap(),
+                Some(bytes) => fs::write(&wasm, bytes).unwrap(),
+            }
+            for (args, tool, input) in [
+                (
+                    RENAME,
+                    "item_rename",
+                    json!({"id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN"}),
+                ),
+                (DELETE, "item_delete", json!({"item": "REQ-LOGIN"})),
+            ] {
+                let result = project.json(args, 1);
+                refused(&result, reason);
+                unchanged(&before, &project.tree(), reason);
+                assert_eq!(mcp.call(tool, input), result);
+                unchanged(&before, &project.tree(), tool);
+            }
+        }
+        fs::write(wasm, healthy).unwrap();
+        let budget = [("MARA_TEST_GRAMMAR_BUDGET_MS", Path::new("0"))];
+        for args in [RENAME, DELETE] {
+            let output = project
+                .mara(&[&["--format", "json"][..], args].concat(), &budget)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+            refused(&result, "did not finish");
+            unchanged(&before, &project.tree(), "parse timeout");
+        }
+        let targeted = project.json(DELETE, 1);
+        assert_eq!(targeted["error"]["code"], "targeted-item");
+        unchanged(&before, &project.tree(), "targeted deletion");
+        project.json(RENAME, 0);
+        assert_eq!(
+            project.read("src/a.rs"),
+            source.replacen("REQ-LOGIN", "REQ-SIGN-IN", 1)
+        );
+    }
+}
+
+#[test]
+fn an_unused_pin_does_not_block_edits_of_deliberately_basic_code() {
+    let mut project = Project::new();
+    project.write("src/a.rs", "// @mara implements REQ-LOGIN\n");
+    let (python, _) = project.install_grammar("python");
+    fs::remove_dir_all(python).unwrap();
+    let basic = project.read(".mara/config.toml");
+    assert_eq!(project.code_links("REQ-LOGIN"), ["src/a.rs:1"]);
+
+    // The daemon can reuse the same basic scan across both changes of the Rust pin.
+    let (rust, _) = project.install_grammar("rust");
+    fs::remove_dir_all(rust).unwrap();
+    let before = project.tree();
+    refused(&project.json(RENAME, 1), "is not in the grammar cache");
+    unchanged(&before, &project.tree(), "new pin");
+    project.write(".mara/config.toml", basic);
+    project.json(RENAME, 0);
+    assert_eq!(
+        project.read("src/a.rs"),
+        "// @mara implements REQ-SIGN-IN\n"
+    );
+    project.json(&["item", "delete", "REQ-AUDIT"], 0);
+}
+
 /// A project with the Rust grammar, [`RAW`] in `src/a.rs` and a file that stalls the grammar in
 /// `src/z.rs`, which the inventory reaches after `src/a.rs`.
 fn stalled() -> Project {
@@ -485,25 +586,18 @@ fn a_grammar_dropped_during_a_request_leaves_its_language_at_the_basic_level() {
         .collect();
     assert_eq!(sources, [(Value::Null, json!(1)), (Value::Null, json!(4))]);
 
-    // A rename in such a request rewrites the markers of the basic level, as its diagnostic says.
+    let before = project.tree();
     let output = project
-        .mara(
-            &[
-                "--format",
-                "json",
-                "item",
-                "rename",
-                "REQ-LOGIN",
-                "REQ-SIGN-IN",
-            ],
-            &stall,
-        )
+        .mara(&[&["--format", "json"][..], RENAME].concat(), &stall)
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    refused(&serde_json::from_slice(&output.stdout).unwrap(), "src/z.rs");
+    unchanged(&before, &project.tree(), "stalled rename");
+    project.json(RENAME, 0);
     assert_eq!(
         project.read("src/a.rs"),
-        RAW.replace("REQ-LOGIN", "REQ-SIGN-IN")
+        RAW.replacen("REQ-LOGIN", "REQ-SIGN-IN", 1)
     );
 }
 
@@ -529,6 +623,13 @@ fn a_dropped_grammar_stays_dropped_in_its_process() {
         }
         threads.push(grammar_threads(mcp.pid()));
     }
+    project.write("src/a.rs", INLINE);
+    let before = project.tree();
+    let answer = mcp.call("item_delete", json!({"item": "REQ-LOGIN"}));
+    refused(&answer, "no longer used in this process");
+    unchanged(&before, &project.tree(), "dropped grammar");
+    assert_eq!(project.json(DELETE, 1)["error"]["code"], "targeted-item");
+    unchanged(&before, &project.tree(), "fresh process");
     // The grammar's one thread, left running by the first call, and no other: a later call
     // neither loads the grammar again nor starts a thread that would stall on `src/z.rs`.
     assert_eq!(threads[0].len(), 1, "{threads:?}");

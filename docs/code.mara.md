@@ -97,6 +97,8 @@ An operation reads code only when its result holds something from code.
 
 A comment `@mara <relation> <ID>` in a code file creates an edge from that code location to the item, and `relation list` shows it from both ends. Code endpoints are recomputed on every scan and never written into documents.
 
+If any code file falls back from its pinned grammar to [basic indexing](#index-code-comments), `item rename` and `item delete` refuse with `unavailable-grammar` before using any markers, even when the scan finds none.
+
 ---
 
 <a id="01M7BF6GPR0B36WAK7ESQH41WM"></a>
