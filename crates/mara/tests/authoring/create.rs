@@ -113,6 +113,7 @@ fn ends_the_document_without_a_position() {
     project.valid();
 }
 
+// @mara verifies REQ-CREATE-ITEM
 #[test]
 fn starts_at_the_line_given_and_merges_with_no_neighbour() {
     let before = two_items();
@@ -124,7 +125,8 @@ fn starts_at_the_line_given_and_merges_with_no_neighbour() {
         .map(|(index, _)| index + 1)
         .unwrap();
     let narrative = line_of(&before, "Closing narrative.");
-    for line in [1, narrative, separator] {
+    let anchor = line_of(&before, &format!("<a id=\"{}\"", mid(2)));
+    for line in [1, narrative, separator, anchor] {
         let project = Project::new();
         project.write("docs/reqs.mara.md", &before);
         let at = line.to_string();
@@ -177,9 +179,11 @@ fn refuses_a_line_inside_an_item_or_past_the_end() {
     let project = Project::new();
     let before = two_items();
     project.write("docs/reqs.mara.md", &before);
-    let inside = line_of(&before, "| ID | REQ-ONE |").to_string();
-    let past = (before.lines().count() + 2).to_string();
-    for line in [inside, past] {
+    let anchor = line_of(&before, "<a id=");
+    let body = line_of(&before, "First.");
+    let past = before.lines().count() + 2;
+    for line in (anchor + 1..=body).chain([past]) {
+        let line = line.to_string();
         let tree = project.tree();
         project
             .run(&create("docs/reqs.mara.md", "Nowhere", &["--line", &line]))

@@ -255,7 +255,7 @@ fn position(
         .document
         .items
         .iter()
-        .find(|item| (item.line..=item.end_line).contains(&line))
+        .find(|item| item.span.start < start && start < item.span.end)
     {
         let name = item.value("id").unwrap_or(&item.mid);
         return Err(EditError::new(

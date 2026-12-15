@@ -130,6 +130,30 @@ fn moves_an_item_into_a_new_document_and_within_its_own() {
     unchanged(&tree, &project.tree(), "a move to where the item is");
 }
 
+// @mara verifies REQ-MOVE-ITEM
+#[test]
+fn moves_before_an_existing_anchor() {
+    let moved = item(X, "REQ-MOVED", "", "");
+    let moved = moved.trim_end();
+    let existing = item(Y, "REQ-EXISTING", "", "").replace('\n', "\r\n");
+    for (prefix, line) in [("", "1"), ("# Page\r\n\r\n---\r\n\r\n", "5")] {
+        let project = Project::new();
+        project.write("a.mara.md", moved);
+        project.write("b.mara.md", &format!("{prefix}{existing}"));
+        let args = ["item", "move", X, "b.mara.md", "--line", line];
+        let result = project.json(&args, 0);
+        assert_eq!(result["item"]["mid"], X);
+        assert_eq!(
+            project.read("b.mara.md"),
+            format!("{prefix}{moved}\r\n\r\n---\r\n\r\n{existing}")
+        );
+        assert_eq!(project.problems(), []);
+        let tree = project.tree();
+        assert_eq!(project.json(&args, 0)["files"], json!([]));
+        unchanged(&tree, &project.tree(), "a repeated move");
+    }
+}
+
 #[test]
 fn refuses_a_destination_that_would_be_no_input_and_writes_nothing() {
     let project = Project::three_directories();
