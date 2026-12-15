@@ -209,6 +209,29 @@ impl Test {
         }
     }
 
+    /// Kill the daemon and leave its socket for the next command to discover.
+    fn leave_stale_socket(&self) -> u32 {
+        let (_, pid) = self.start();
+        let (socket, _) = self.paths_of(&mara());
+        signal(pid, libc::SIGKILL);
+        self.wait_for_no_daemon(&[]);
+        // /proc can lose the executable before the kernel closes the listening socket.
+        let deadline = Instant::now() + WAIT;
+        loop {
+            match std::os::unix::net::UnixStream::connect(&socket) {
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => return pid,
+                Err(error) => panic!("expected a stale socket at {socket:?}: {error}"),
+                Ok(_) => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "{socket:?} still accepts connections"
+                    );
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
     /// The runtime directory of the build of `binary`: its socket and lock.
     fn paths_of(&self, binary: &Path) -> (PathBuf, PathBuf) {
         let status = self.status_of(binary);
@@ -615,11 +638,7 @@ fn start_gives_up_on_a_lock_that_stays_held() {
 #[test]
 fn a_killed_daemon_leaves_a_socket_that_the_next_start_replaces() {
     let test = Test::new();
-    let (_, killed) = test.start();
-    let (socket, _) = test.paths_of(&mara());
-    signal(killed, libc::SIGKILL);
-    test.wait_for_no_daemon(&[]);
-    assert!(socket.exists(), "SIGKILL left no socket");
+    let killed = test.leave_stale_socket();
     assert_eq!(test.status()["running"], false);
     let (started, pid) = test.start();
     assert!(started && pid != killed);

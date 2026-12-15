@@ -272,11 +272,7 @@ fn after_a_daemon_is_killed_the_next_read_runs_in_process_and_starts_another() {
     let project = test.project();
     crate::settle();
     let direct = test.direct(&project, READ);
-    let (_, killed) = test.start();
-    let (socket, _) = test.paths_of(&mara());
-    signal(killed, libc::SIGKILL);
-    test.wait_for_no_daemon(&[]);
-    assert!(socket.exists(), "SIGKILL left no socket");
+    let killed = test.leave_stale_socket();
     assert_direct(&test.run_in(&project, READ, &[]), &direct);
     let pid = test.wait_for_daemon();
     assert_ne!(pid, killed);

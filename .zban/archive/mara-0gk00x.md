@@ -1,8 +1,9 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: in-progress
+status: done
 type: task
 created_at: 2026-12-15T06:26:55Z
+closed_at: 2026-12-15T07:51:55Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -47,4 +48,8 @@ Five alternating pairs of eight timestamp tests after warm-up gave medians of 6.
 
 Pausing each query client before stopping the daemon reproduced all four shutdown failures. Only the client PID remained each time. Exclude that PID alone from the immediate check, then require the client's original exit status and diagnostic. All four passed with the client paused, then passed ten iterations without the pause. The full local checks passed, including 618 main tests and 34 release checks.
 
-- [ ] Fix the stale socket and browser recovery races in [ARM job 152353225283](https://github.com/convesoft/mara/actions/runs/49489748701/job/152353225283) without losing REQ-FIRST-CALL-IN-PROCESS or REQ-EVALUATION-TIME-LIMIT coverage.
+- [x] Fix the stale socket and browser recovery races in [ARM job 152353225283](https://github.com/convesoft/mara/actions/runs/49489748701/job/152353225283) without losing REQ-FIRST-CALL-IN-PROCESS or REQ-EVALUATION-TIME-LIMIT coverage.
+
+The daemon tests now wait for the leftover socket to refuse connections before testing the next read or start. Both passed five repetitions each on x64. The ARM socket race did not reproduce locally.
+
+A 1.2 s delay on the successful module download reproduced the browser failure. Keep the 1 s deadline for the stalled evaluation and module load. Restore the default deadline for the successful evaluation after each failure. The delayed recovery passed, as did all local checks, including 618 main tests and 34 release checks.
