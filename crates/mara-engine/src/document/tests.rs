@@ -854,6 +854,7 @@ fn without_spans(mut document: Document) -> Document {
     document.definitions.clear();
     document.references.clear();
     for item in &mut document.items {
+        item.region_end = 0;
         (item.span, item.lead, item.table, item.body) = (0..0, 0..0, 0..0, 0..0);
         for row in &mut item.rows {
             (row.span, row.value_span) = (0..0, 0..0);

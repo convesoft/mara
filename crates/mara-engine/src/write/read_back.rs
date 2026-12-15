@@ -271,13 +271,12 @@ impl<'r> Reading<'r> {
                 );
             };
             let item = &items[found];
-            if item.span.end > end {
-                return misread(
-                    line,
-                    "the item written here would run on past its own text and take in what \
-                     follows it, for example through an unclosed code block in its body"
-                        .to_owned(),
-                );
+            inserted.push((found, item.line, item.end_line));
+            if let Err(message) = super::check_item_end(item, end) {
+                // A missing separator can end the region early. Name the offending heading
+                // and table when the parser can explain the split.
+                self.problems(&inserted)?;
+                return misread(line, message.to_owned());
             }
             let first = references.partition_point(|reference| reference.span.start < start);
             let own = references[first..]
@@ -300,7 +299,6 @@ impl<'r> Reading<'r> {
                 );
                 return misread(line, message);
             }
-            inserted.push((found, item.line, item.end_line));
         }
         Ok(inserted)
     }
