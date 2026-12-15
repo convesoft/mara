@@ -1,6 +1,6 @@
 ---
 title: Should release builds strip mara and mara.node to reduce native package size?
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
