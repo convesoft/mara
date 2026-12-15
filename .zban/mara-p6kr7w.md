@@ -1,6 +1,6 @@
 ---
 title: Preserve URL queries when validating, moving and repairing MID links
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
