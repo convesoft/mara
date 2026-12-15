@@ -6,7 +6,7 @@ use super::{
     EditError, Written, WrittenFile, body, describe, document_text, field_values, heading,
     own_item, read_back, schema, summary,
 };
-use crate::document::{label_name, lines};
+use crate::document::label_name;
 use crate::relink::INVALID_POSITION;
 use crate::snapshot::{ParsedFile, Snapshot};
 use crate::validation::{self, is_id};
@@ -109,7 +109,8 @@ pub fn create(
         Some(index) => document_text(snapshot, index)?,
         None => "",
     };
-    let at = position(text, &old, request.line, path)?;
+    let at = write::insertion_position(text, &old.document, path, request.line)
+        .map_err(|message| EditError::new(INVALID_POSITION, message))?;
     let level = level(&old, at);
     let mut rows = vec![write::row("type", &label(&kind)), write::row("id", &id)];
     let mut expected = vec![
@@ -216,58 +217,6 @@ fn check_id(
         )));
     }
     Ok(())
-}
-
-/// The byte where an item at `line` of `text` goes: the start of that line, or the end of the
-/// document for `None` or the line after the last. Refuses a line inside an item or further on.
-fn position(
-    text: &str,
-    old: &ParsedFile,
-    line: Option<usize>,
-    path: &str,
-) -> Result<usize, EditError> {
-    let Some(line) = line else {
-        return Ok(text.len());
-    };
-    let mut start = 0;
-    let mut count = 0;
-    for content in lines(text) {
-        count += 1;
-        if count == line {
-            break;
-        }
-        start += content.len();
-    }
-    if line > count + 1 || (line == count + 1 && start != text.len()) {
-        let last = count + 1;
-        return Err(EditError::new(
-            INVALID_POSITION,
-            format!(
-                "{path} has {count} lines, so a new item goes at line 1 to {last}, the end; line \
-                 {line} is past it"
-            ),
-        ));
-    }
-    if line == count + 1 {
-        start = text.len();
-    }
-    if let Some(item) = old
-        .document
-        .items
-        .iter()
-        .find(|item| item.span.start < start && start < item.span.end)
-    {
-        let name = item.value("id").unwrap_or(&item.mid);
-        return Err(EditError::new(
-            INVALID_POSITION,
-            format!(
-                "line {line} of {path} is inside {name}, at lines {} to {}: a new item goes \
-                 before or after every item",
-                item.line, item.end_line
-            ),
-        ));
-    }
-    Ok(start)
 }
 
 /// The heading level of a new item at byte `at` of `old`: that of the item before it, else of

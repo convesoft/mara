@@ -169,6 +169,92 @@ fn create_and_move_before_the_first_anchor() {
     p.finish();
 }
 
+const DRAFT: &str = "## One\n\n| Type | Goal |\n| --- | --- |\n| ID | GOAL-ONE |\n\
+                     | Status | Draft |\n\nFirst.\n\nLast.\n";
+
+fn recover_draft(p: &mut Parity) {
+    let fixed = p.expect(&["project", "fix"], 0);
+    assert_eq!(fixed["repairs_total"], 1);
+    assert_eq!(fixed["repairs"][0]["code"], "incomplete-item");
+    let draft = p.expect(&["get", "GOAL-ONE"], 0);
+    assert_eq!(draft["node"]["title"], "One");
+    assert_eq!(draft["content"], "First.\n\nLast.");
+    p.expect(&["project", "validate"], 0);
+}
+
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies REQ-CREATE-ITEM
+// @mara verifies REQ-MOVE-ITEM
+// @mara verifies REQ-ONE-FIX-OPERATION
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn create_and_move_leave_a_draft_repairable() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let a = "docs/a.mara.md";
+    let b = "docs/b.mara.md";
+    let create = |path, title| {
+        [
+            "item",
+            "create",
+            "goal",
+            path,
+            "--title",
+            title,
+            "--field",
+            "status=draft",
+            "--body",
+            "Details.",
+        ]
+    };
+    let created = p.expect(&create(b, "Two"), 0);
+    p.dir
+        .write(a, &format!("{DRAFT}\n---\n\n## Notes\n\nOrdinary text.\n"));
+    let before = p.dir.files();
+    let create_three = create(a, "Three");
+    let move_two = ["item", "move", "GOAL-TWO", a];
+    let operations = [(&create_three[..], "GOAL-THREE"), (&move_two, "GOAL-TWO")];
+    for (operation, _) in operations {
+        for line in ["2", "3", "8", "10"] {
+            let args = [operation, &["--line", line]].concat();
+            p.refused(&args, "invalid-position");
+            assert_eq!(p.dir.files(), before, "{args:?}");
+        }
+    }
+    recover_draft(&mut p);
+
+    for (operation, id) in operations {
+        for line in ["1", "11"] {
+            p.dir.restore(&before);
+            let inserted = p.expect(&[operation, &["--line", line]].concat(), 0);
+            let page = p.dir.read(a);
+            assert!(page.contains(DRAFT));
+            assert_eq!(page.starts_with(DRAFT), line == "11");
+            recover_draft(&mut p);
+            let read = p.expect(&["get", id], 0);
+            assert_eq!(read["node"]["mid"], inserted["item"]["mid"]);
+            assert_eq!(read["content"], "Details.");
+            if id == "GOAL-TWO" {
+                assert_eq!(read["node"]["mid"], created["item"]["mid"]);
+            }
+        }
+    }
+
+    // Move into ordinary narrative, then try to move within the same file.
+    p.dir.restore(&before);
+    p.expect(&["item", "move", "GOAL-TWO", a, "--line", "16"], 0);
+    let same_file = p.dir.files();
+    p.refused(
+        &["item", "move", "GOAL-TWO", a, "--line", "3"],
+        "invalid-position",
+    );
+    assert_eq!(p.dir.files(), same_file);
+    let moved = p.expect(&["item", "move", "GOAL-TWO", a, "--line", "1"], 0);
+    assert_eq!(moved["item"]["mid"], created["item"]["mid"]);
+    recover_draft(&mut p);
+    p.finish();
+}
+
 /// The real workflow: an agent initializes a project, creates, relates, updates, reads, moves
 /// and renames items, repairs hand edits with fix and validates clean, and meets failures.
 // @mara verifies REQ-CLI-MCP-PARITY
