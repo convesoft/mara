@@ -1,8 +1,9 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: in-progress
+status: done
 type: task
 created_at: 2026-12-15T06:26:55Z
+closed_at: 2026-12-15T11:33:26Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -108,5 +109,13 @@ Both 335-test baselines selected just the changed project test. Release checks t
 
 ## Release checks on pull requests
 
-- [ ] Select lint, WebAssembly and optimized tests by their inputs. Keep all checks on main and advisory measurements nightly (ADR-CI-CHECKS, ADR-COUNTERS-GATE-PULL-REQUESTS and ADR-NX-RUST-TASKS).
-- [ ] Reduce Cargo cache transfers and repeated waits in cold_counts without weakening REQ-WORK-FOLLOWS-CHANGE. Compare hosted jobs for narrow edits and check both architectures.
+- [x] Select lint, WebAssembly and optimized tests by their inputs. Keep all checks on main and advisory measurements nightly (ADR-CI-CHECKS, ADR-COUNTERS-GATE-PULL-REQUESTS and ADR-NX-RUST-TASKS).
+- [x] Reduce Cargo cache transfers and repeated waits in cold_counts without weakening REQ-WORK-FOLLOWS-CHANGE. Compare hosted jobs for narrow edits and check both architectures.
+
+## Decisions made
+
+- Run optimized tests on pull requests that touch their inputs, including the CLI and engine. Always run them on main. Keep WebAssembly checks for changes to either Rust library or the module. Validate the project and tracker on every push. The selector passed 44 local cases.
+- Prepare an independent seeded project for each cold write so all eight waits overlap. An isolated optimized run took 4.15 seconds after the change and 17.62 seconds before it. The debug and 64× cases passed too.
+- Save dependencies without workspace binaries. The compressed debug and optimized caches shrank from 720 and 697 MiB to 511 MiB each on x64, and from 708 and 686 MiB to 506 MiB each on ARM.
+
+The [hosted trial](https://github.com/convesoft/mara/actions/runs/49529108404) compared both release policies for the same reads edit. Both policies shared the four functional jobs and ran 43 reads tests per architecture. The release job fell from 116.3 to 47.4 seconds on x64 and 99.5 to 34.9 seconds on ARM. The six jobs spanned 116.3 and 72.9 seconds respectively, excluding setup of the trial and aggregation. Summed runner time fell from 343.5 to 210.0 seconds. These are single samples. The full PR still ran 23 optimized tests on each architecture. Removed the temporary jobs.
