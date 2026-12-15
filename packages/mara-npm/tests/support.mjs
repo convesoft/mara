@@ -307,6 +307,7 @@ export async function startGitHub(t) {
     id: release.id,
     tag_name: release.tag,
     name: release.tag,
+    body: release.body,
     prerelease: release.prerelease,
     upload_url: `http://uploads.github.localhost/repos/o/r/releases/${release.id}/assets{?name,label}`,
     assets: release.assets.map((asset) => ({
@@ -349,8 +350,8 @@ export async function startGitHub(t) {
         : json(response, 200, releaseJson(release));
     }
     if (request.method === "POST" && url.pathname === "/repos/o/r/releases") {
-      const { tag_name: tag, prerelease } = JSON.parse(body.toString("utf8"));
-      github.release(tag, { prerelease });
+      const { tag_name: tag, prerelease, body: notes } = JSON.parse(body.toString("utf8"));
+      github.release(tag, { prerelease, body: notes });
       return json(response, 201, releaseJson(releases.get(tag)));
     }
     if ((match = url.pathname.match(/^\/repos\/o\/r\/releases\/(\d+)\/assets$/))) {
@@ -403,13 +404,20 @@ export async function startGitHub(t) {
     },
     // Adds a release of the tag, with assets of {name, content, state, digest}; a digest of null
     // leaves it out, as GitHub did for assets uploaded before it computed them.
-    release(tag, { prerelease = false, assets = [] } = {}) {
+    release(tag, { prerelease = false, assets = [], body } = {}) {
       releases.set(tag, {
         id: nextId++,
         tag,
+        body,
         prerelease,
         assets: assets.map((asset) => ({ id: nextId++, state: "uploaded", ...asset })),
       });
+    },
+    removeRelease(tag) {
+      releases.delete(tag);
+    },
+    notes(tag) {
+      return releases.get(tag)?.body;
     },
     assets(tag) {
       return releases.get(tag)?.assets ?? [];
