@@ -1,7 +1,7 @@
 //! Growth per doubling of each operation's CPU time on a release build.
 //!
-//! Each operation adds its case to `cli::cases`, which `growth_per_doubling` times, as it times
-//! the calls of `mcp::cases` through `mara mcp`.
+//! Each operation adds its cases to `cli::cases` and `mcp::cases`. Time the CLI and MCP on
+//! separate corpora so writes in one process cannot affect the other.
 
 use std::f64::consts::FRAC_PI_2;
 use std::time::{Duration, SystemTime};
@@ -24,20 +24,24 @@ const MARGIN: f64 = 4.0;
 /// Timed runs of each size of a pair that does not pass after the rounds.
 const RUNS: usize = 60;
 
+fn corpora() -> Vec<(usize, Corpus)> {
+    PULL_REQUEST_SIZES
+        .iter()
+        .map(|&size| (size, Corpus::generate(size, SEED)))
+        .collect()
+}
+
 // @mara verifies REQ-NEAR-LINEAR-SCALING
 #[test]
 #[cfg_attr(
     debug_assertions,
     ignore = "times a release build: cargo test --release --package mara --test performance"
 )]
-fn growth_per_doubling() {
+fn cli_growth_per_doubling() {
     if cfg!(debug_assertions) {
         panic!("scaling tests require a release build");
     }
-    let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| (size, Corpus::generate(size, SEED)))
-        .collect();
+    let corpora = corpora();
     // Without an operation: the CLI's start-up does not grow with the corpus.
     check_growth(&corpora, "mara", |_, corpus| {
         cli::run(corpus.root(), &[] as &[&str], 0);
@@ -60,6 +64,25 @@ fn growth_per_doubling() {
             check_growth(&corpora, &name, run);
         }
     }
+    // Below the CLI, the part of every operation that grows with the project: the inventory, a
+    // cold read, hash and parse of every input, and the snapshot build.
+    check_growth(&corpora, "a cold snapshot build", |_, corpus| {
+        let mut inputs = Inputs::new(corpus.root().to_owned());
+        inputs.snapshot(SystemTime::now(), &mut WorkCounts::default());
+    });
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "times a release build: cargo test --release --package mara --test performance"
+)]
+fn mcp_growth_per_doubling() {
+    if cfg!(debug_assertions) {
+        panic!("scaling tests require a release build");
+    }
+    let corpora = corpora();
     // `mara mcp`: a session's start-up, and each call through the server.
     check_growth(&corpora, "mara mcp", |_, corpus| {
         mcp::run(corpus.root(), &[]);
@@ -79,6 +102,18 @@ fn growth_per_doubling() {
         } else {
             check_growth(&corpora, &name, run);
         }
+    }
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "times a release build: cargo test --release --package mara --test performance"
+)]
+fn hub_and_search_growth_per_doubling() {
+    if cfg!(debug_assertions) {
+        panic!("scaling tests require a release build");
     }
     // Late metadata and many incoming edges: every check reads an item's `Type` and `ID` once.
     let hubs: Vec<(usize, Hub)> = PULL_REQUEST_SIZES
@@ -147,12 +182,6 @@ fn growth_per_doubling() {
             cli::run(vocabulary.dir.path(), &args, 0);
         });
     }
-    // Below the CLI, the part of every operation that grows with the project: the inventory, a
-    // cold read, hash and parse of every input, and the snapshot build.
-    check_growth(&corpora, "a cold snapshot build", |_, corpus| {
-        let mut inputs = Inputs::new(corpus.root().to_owned());
-        inputs.snapshot(SystemTime::now(), &mut WorkCounts::default());
-    });
 }
 
 /// At the grammar level: a marker before a long run of comments, whose owner, the declaration

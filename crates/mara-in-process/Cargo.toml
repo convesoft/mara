@@ -1,0 +1,24 @@
+[package]
+name = "mara-in-process"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# These tests call the library directly. Keep write_pauses in its own process
+# because it sets a process-wide hook.
+[dev-dependencies]
+mara = { path = "../mara" }
+mara-engine = { path = "../mara-engine" }
+tempfile = "3.27"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
+
+[package.metadata.nx.targets.test]
+inputs = [
+  "...",
+  { env = "TMPDIR" },
+  { env = "MARA_TEST_PAUSE" },
+]

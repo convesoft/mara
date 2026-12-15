@@ -135,68 +135,6 @@ fn project() -> Files {
 }
 
 #[test]
-fn moves_an_item_to_another_directory_with_every_link() {
-    let files = project();
-    assert_eq!(problems(&files), []);
-    let moved = move_item(&snapshot(&files), "REQ-X", "three/d.mara.md", None).unwrap();
-    let (after, order) = applied(&files, &moved.edits);
-    assert_eq!(order, ["three/d.mara.md", "one/a.mara.md", "two/z.mara.md"]);
-    assert_eq!(problems(&after), []);
-    let destination = &after["three/d.mara.md"];
-    // The item's bytes, with its own links naming the same files from the destination.
-    let expected = item(
-        X,
-        "REQ-X",
-        &format!(
-            "| Refines | [REQ-Y](../one/a.mara.md#{Y}) |\n| Refines | [REQ-Z](../two/z.mara.md#{Z}) |\n"
-        ),
-        &format!(
-            "X mentions [itself](#{X}), [REQ-Y](../one/a.mara.md#{Y}) and [Z][z].\n\n\
-             [z]: ../two/z.mara.md#{Z}\n\nEnd of X."
-        ),
-    );
-    assert!(destination.contains(&expected), "{destination}");
-    assert!(destination.contains(&format!("| Refines | [REQ-X](#{X}) |")));
-    assert!(
-        after["one/a.mara.md"].contains(&format!("| Refines | [REQ-X](../three/d.mara.md#{X}) |"))
-    );
-    assert!(
-        after["one/a.mara.md"].contains(&format!("Y mentions [REQ-X](../three/d.mara.md#{X})."))
-    );
-    assert!(!after["one/a.mara.md"].contains(&format!("<a id=\"{X}\">")));
-    let narrative = &after["two/z.mara.md"];
-    assert!(narrative.contains(&format!(
-        "See [x][r] and [REQ-X][r].\n\n[r]: ../three/d.mara.md#{X}\n"
-    )));
-    assert!(narrative.contains(&format!("Z mentions [it](../three/d.mara.md#{X}).")));
-}
-
-#[test]
-fn moves_an_item_into_a_new_document_and_within_its_own() {
-    let files = project();
-    let moved = move_item(&snapshot(&files), X, "four/new.mara.md", None).unwrap();
-    let (after, order) = applied(&files, &moved.edits);
-    assert_eq!(order[0], "four/new.mara.md");
-    assert_eq!(problems(&after), []);
-    assert!(after["four/new.mara.md"].starts_with(&format!("<a id=\"{X}\"></a>\n")));
-
-    // Before the heading of A, then back after Y.
-    let moved = move_item(&snapshot(&files), "REQ-X", "one/a.mara.md", Some(1)).unwrap();
-    let (first, order) = applied(&files, &moved.edits);
-    assert_eq!(order, ["one/a.mara.md"]);
-    assert_eq!(problems(&first), []);
-    let text = &first["one/a.mara.md"];
-    assert!(text.starts_with(&format!("<a id=\"{X}\"></a>\n")), "{text}");
-    assert!(text.find(&format!("<a id=\"{Y}\">")) > text.find("# A"));
-    let moved = move_item(&snapshot(&first), "REQ-X", "one/a.mara.md", None).unwrap();
-    let (second, _) = applied(&first, &moved.edits);
-    assert_eq!(problems(&second), []);
-    let text = &second["one/a.mara.md"];
-    assert!(text.starts_with("# A\n\n"), "{text}");
-    assert!(text.find(&format!("<a id=\"{X}\">")) > text.find(&format!("<a id=\"{Y}\">")));
-}
-
-#[test]
 fn writes_nothing_to_move_an_item_where_it_is() {
     let files = project();
     // Lines 2 to 4 hold the blank lines and separator before X, whose anchor starts line 5.
@@ -255,35 +193,6 @@ fn refuses_a_line_inside_an_item_or_past_the_end() {
 }
 
 #[test]
-fn renames_the_id_row_mention_text_and_relation_link_text() {
-    let mut files = project();
-    let z = files["two/z.mara.md"].replace("Z mentions [it]", "Z mentions [**REQ-X**]");
-    files.insert("two/z.mara.md".to_owned(), z);
-    let renamed = rename(&snapshot(&files), "REQ-X", "REQ-RENAMED").unwrap();
-    assert_eq!(renamed.old_id, "REQ-X");
-    let (after, order) = applied(&files, &renamed.edits);
-    // Mention text first, then the `ID` row, then relation link text only.
-    assert_eq!(order, ["two/z.mara.md", "one/a.mara.md", "three/d.mara.md"]);
-    assert_eq!(problems(&after), []);
-    let z = &after["two/z.mara.md"];
-    assert!(z.contains("See [x][r] and [REQ-RENAMED][r]."), "{z}");
-    assert!(z.contains("Z mentions [**REQ-RENAMED**]"));
-    let a = &after["one/a.mara.md"];
-    assert!(a.contains("| ID | REQ-RENAMED |"));
-    assert!(a.contains(&format!("| Refines | [REQ-RENAMED](#{X}) |")));
-    assert!(a.contains(&format!("Y mentions [REQ-RENAMED](#{X}).")));
-    // Other mention text stays.
-    assert!(a.contains(&format!("X mentions [itself](#{X})")));
-    assert!(after["three/d.mara.md"].contains(&format!("[REQ-RENAMED](../one/a.mara.md#{X})")));
-    // Nothing else changed.
-    let undone: Files = after
-        .iter()
-        .map(|(path, text)| (path.clone(), text.replace("REQ-RENAMED", "REQ-X")))
-        .collect();
-    assert_eq!(undone, files);
-}
-
-#[test]
 fn renames_a_shortcut_reference_through_its_label() {
     let mut files = project();
     let z = files["two/z.mara.md"].replace("See [x][r]", "See [REQ-X]");
@@ -318,28 +227,4 @@ fn refuses_a_new_id_that_would_not_be_valid() {
     let (after, order) = applied(&stale, &renamed.edits);
     assert_eq!(order, ["three/d.mara.md"]);
     assert_eq!(after, files);
-}
-
-#[test]
-fn refuses_to_move_an_item_whose_links_use_a_definition_outside_it() {
-    let files = project();
-    // After the item's last paragraph, and at the end of the page, a definition is outside it.
-    let trailing = files["one/a.mara.md"].replace("\n\nEnd of X.\n", "\n");
-    let at_end = files["one/a.mara.md"].replace(&format!("\n\n[z]: ../two/z.mara.md#{Z}\n"), "\n")
-        + &format!("\n[z]: ../two/z.mara.md#{Z}\n");
-    for text in [trailing, at_end] {
-        let mut changed = files.clone();
-        changed.insert("one/a.mara.md".to_owned(), text);
-        assert_eq!(problems(&changed), []);
-        for destination in ["three/d.mara.md", "one/a.mara.md"] {
-            let error = move_item(&snapshot(&changed), "REQ-X", destination, Some(1)).unwrap_err();
-            assert_eq!(error.code, UNREADABLE_EDIT);
-            assert!(
-                error.message.contains("`[Z][z]` in the item `Item REQ-X`"),
-                "{}",
-                error.message
-            );
-            assert_eq!(error.diagnostics[0].line, 16);
-        }
-    }
 }

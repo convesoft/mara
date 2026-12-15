@@ -1,10 +1,5 @@
 // Compare embedded and daemon clients with direct CLI calls on independent project copies. Drive
 // the HTTP listener from Chromium.
-//
-// A case needs only what its host uses: the Node cases the addon, which `node()` installs; the
-// browser cases Chromium and the browser package, which `page()` opens, those through the daemon
-// also the listening daemon, which `listening()` starts, and the workspace's case Soufflé's
-// module. Each is made on the first case that needs it, so a missing one fails only those cases.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -158,51 +153,55 @@ async function clientCalls({ library, project, files, connection }) {
         return "abc";
       },
     };
-    for (const options of [null, { debugStats: false }, { debugStats: true }]) {
-      const rejected = {
-        nonString: await run(["item_list"], { limit: 1 }, options),
-        nonCloneable: await run("item_list", { limit: () => 1 }, options),
-        symbol: await run("query_execute", query([[Symbol()]]), options),
-        bigInt: await run("query_execute", query([[1n]]), options),
-        cycle: await run("query_execute", query(cycle), options),
-        nan: await run("item_list", { limit: NaN }, options),
-        positive: await run("item_list", { limit: Infinity }, options),
-        negative: await run("item_list", { limit: -Infinity }, options),
-        boxedNan: await run("item_list", { limit: new Number(NaN) }, options),
-        boxedOne: await run("item_list", { limit: new Number(1) }, options),
-        boxedQuery: await run("search", { query: new String("Goal") }, options),
-        boxedFilter: await run("item_list", { type: [new String("Goal")] }, options),
-        boxedInline: await run("query_execute", query(new String("abc")), options),
-        boxedCell: await run("query_execute", query([[new String("abc😀")]]), options),
-        loneHigh: await run("query_execute", query([["\ud800"]]), options),
-        loneLow: await run("query_execute", query([["\udfff"]]), options),
-        boxedText: await run("query_execute", query([[new String("\ud800")]]), options),
-        loneKey: await run("query_execute", query([[{ "\ud800": 1 }]]), options),
-        custom: await run("query_execute", query([[custom]]), options),
-      };
-      for (const [kind, value] of Object.entries({
-        boxedString: new String(""),
-        boxedNumber: new Number(1),
-        boxedBoolean: new Boolean(false),
-        boxedBigInt: Object(1n),
-        ...dates,
-      })) {
-        rejected[`${kind}Args`] = await run("project_fix", value, options);
-        rejected[`${kind}Inputs`] = await run(
-          "query_execute",
-          { name: "requirement-basis", input: value },
-          options,
-        );
-      }
-      for (const [kind, date] of Object.entries(dates)) {
-        rejected[`${kind}Query`] = await run("search", { query: date }, options);
-        rejected[`${kind}Node`] = await run("get", { node: date }, options);
-        rejected[`${kind}Cursor`] = await run("item_list", { cursor: date }, options);
-        rejected[`${kind}Filter`] = await run("item_list", { type: [date] }, options);
-        rejected[`${kind}Inline`] = await run("query_execute", query(date), options);
-      }
-      refusals.push({ debugStats: options?.debugStats, rejected });
+    // Exercise stats omission once per client. Check every refusal with counters enabled.
+    for (const options of [null, { debugStats: false }]) {
+      const error = await run("item_list", { limit: NaN }, options);
+      refusals.push({ debugStats: options?.debugStats, rejected: { nan: error } });
     }
+    const options = { debugStats: true };
+    const rejected = {
+      nonString: await run(["item_list"], { limit: 1 }, options),
+      nonCloneable: await run("item_list", { limit: () => 1 }, options),
+      symbol: await run("query_execute", query([[Symbol()]]), options),
+      bigInt: await run("query_execute", query([[1n]]), options),
+      cycle: await run("query_execute", query(cycle), options),
+      nan: await run("item_list", { limit: NaN }, options),
+      positive: await run("item_list", { limit: Infinity }, options),
+      negative: await run("item_list", { limit: -Infinity }, options),
+      boxedNan: await run("item_list", { limit: new Number(NaN) }, options),
+      boxedOne: await run("item_list", { limit: new Number(1) }, options),
+      boxedQuery: await run("search", { query: new String("Goal") }, options),
+      boxedFilter: await run("item_list", { type: [new String("Goal")] }, options),
+      boxedInline: await run("query_execute", query(new String("abc")), options),
+      boxedCell: await run("query_execute", query([[new String("abc😀")]]), options),
+      loneHigh: await run("query_execute", query([["\ud800"]]), options),
+      loneLow: await run("query_execute", query([["\udfff"]]), options),
+      boxedText: await run("query_execute", query([[new String("\ud800")]]), options),
+      loneKey: await run("query_execute", query([[{ "\ud800": 1 }]]), options),
+      custom: await run("query_execute", query([[custom]]), options),
+    };
+    for (const [kind, value] of Object.entries({
+      boxedString: new String(""),
+      boxedNumber: new Number(1),
+      boxedBoolean: new Boolean(false),
+      boxedBigInt: Object(1n),
+      ...dates,
+    })) {
+      rejected[`${kind}Args`] = await run("project_fix", value, options);
+      rejected[`${kind}Inputs`] = await run(
+        "query_execute",
+        { name: "requirement-basis", input: value },
+        options,
+      );
+    }
+    for (const [kind, date] of Object.entries(dates)) {
+      rejected[`${kind}Query`] = await run("search", { query: date }, options);
+      rejected[`${kind}Node`] = await run("get", { node: date }, options);
+      rejected[`${kind}Cursor`] = await run("item_list", { cursor: date }, options);
+      rejected[`${kind}Filter`] = await run("item_list", { type: [date] }, options);
+      rejected[`${kind}Inline`] = await run("query_execute", query(date), options);
+    }
+    refusals.push({ debugStats: true, rejected });
     return {
       refusals,
       conversions,
@@ -241,9 +240,6 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
   let listener;
   let browser;
   const pages = [];
-  /** What each request of the first lockstep that ran printed in direct mode. */
-  let printed;
-
   /** The Node library installed twice: without `mara`, and with a copy of its own. */
   const node = once(async () => ({
     embedded: install(emptyDir("embedded"), { binary: false }),
@@ -282,11 +278,9 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
   });
 
   before(async () => {
-    roots.node = copy(corpus.root);
+    roots.direct = copy(corpus.root);
     roots.embedded = copy(corpus.root);
     roots.daemon = copy(corpus.root);
-    roots.browser = copy(corpus.root);
-    roots.workspace = copy(corpus.root);
     roots.http = copy(corpus.root);
     roots.legacy = copy(legacy.root);
     roots.args = copy(corpus.root);
@@ -335,7 +329,21 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     assert.deepEqual(served, { result: cli(roots.http, "item_list", { limit: 3 }).json });
   });
 
-  test("the daemon case's requests give the Node client direct mode's results", async () => {
+  test("each document operation gives the CLI result and files on all four hosts", async () => {
+    requireSouffle();
+    await listening();
+    const browserPage = await page();
+    const httpPid = status(maraBin).pid;
+    assert.deepEqual(await browserPage.harness("connect", url(), listener.token, roots.http), {});
+    const supplied = filesOf(roots.direct);
+    assert.deepEqual(await browserPage.harness("create", encode(supplied)), {});
+    // The Rust operation table rejects unavailable operations before checking arguments.
+    for (const name of Object.keys(browserTools)) {
+      const { error } = await browserPage.harness("run", name, [1], { debugStats: true });
+      assert.equal(error?.code, served(name) ? "invalid-argument" : "unavailable-operation", name);
+      assert.deepEqual(error.stats, NO_WORK, name);
+    }
+
     const { embedded, through } = await node();
     daemon(through.mara, ["start"]);
     // The session of the daemon client's copy, opened by a CLI read of the package.
@@ -356,16 +364,20 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     const daemonClient = startClient(through, { options: { project: roots.daemon } });
     try {
       const { mtimeMs, size } = statSync(through.mara);
-      const lockstep = new Lockstep(roots.node, [
+      const lockstep = new Lockstep(roots.direct, [
         diskHost("embedded", roots.embedded, (name, args) => embeddedClient.run(name, args)),
         diskHost("through the daemon", roots.daemon, (name, args) => daemonClient.run(name, args), {
           served: servedBy(through.mara, pid, { nonExecutable: true }),
         }),
+        diskHost("Chromium through the daemon", roots.http, (name, args) => browserPage.harness("daemonRun", name, args), {
+          served: servedBy(maraBin, httpPid),
+        }),
+        workspaceHost("browser workspace", browserPage, supplied),
       ]);
       await agentWork(lockstep);
-      printed ??= lockstep.printed;
+      checkPrintedTypes(lockstep.printed);
 
-      const tools = toolList(roots.node).map((tool) => tool.name);
+      const tools = toolList(roots.direct).map((tool) => tool.name);
       const documentOperations = tools.filter(served);
       assert.deepEqual([...lockstep.sent].sort(), documentOperations.sort(), "the operations sent");
 
@@ -465,45 +477,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     });
   }
 
-  test("the daemon case's requests give Chromium through the daemon direct mode's results", async () => {
-    await listening();
-    const browserPage = await page();
-    const pid = status(maraBin).pid;
-    assert.deepEqual(await browserPage.harness("connect", url(), listener.token, roots.http), {});
-    const lockstep = new Lockstep(roots.browser, [
-      diskHost("Chromium through the daemon", roots.http, (name, args) => browserPage.harness("daemonRun", name, args), {
-        served: servedBy(maraBin, pid),
-      }),
-    ]);
-    await agentWork(lockstep);
-    printed ??= lockstep.printed;
-    const documentOperations = toolList(roots.browser)
-      .map((tool) => tool.name)
-      .filter(served);
-    assert.deepEqual([...lockstep.sent].sort(), documentOperations.sort(), "the operations sent");
-  });
-
-  test("the daemon case's requests give a browser workspace direct mode's results", async () => {
-    // The workspace runs the programs with Soufflé's module.
-    requireSouffle();
-    const browserPage = await page();
-    const supplied = filesOf(roots.workspace);
-    assert.deepEqual(await browserPage.harness("create", encode(supplied)), {});
-    // The Rust operation table rejects unavailable operations before checking arguments.
-    for (const name of Object.keys(browserTools)) {
-      const { error } = await browserPage.harness("run", name, [1], { debugStats: true });
-      assert.equal(error?.code, served(name) ? "invalid-argument" : "unavailable-operation", name);
-      assert.deepEqual(error.stats, NO_WORK, name);
-    }
-    const lockstep = new Lockstep(roots.workspace, [
-      workspaceHost("a browser workspace", browserPage, supplied),
-    ]);
-    await agentWork(lockstep);
-    printed ??= lockstep.printed;
-  });
-
-  test("the library's types hold what each request of the parity cases printed", async () => {
-    assert.ok(printed?.length > 0, "no parity case ran a request");
+  function checkPrintedTypes(printed) {
     // Only the declarations: an installation without the native package's files would do.
     const dir = emptyDir("printed");
     const { dispatcher } = install(dir, { binary: false, addon: false });
@@ -517,7 +491,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     );
     assert.equal(`${checked.stdout}${checked.stderr}`, "");
     assert.equal(checked.status, 0);
-  });
+  }
 
   test("the browser's daemon client declares the parameters of mara mcp's tools", () => {
     const kinds = { string: "string", integer: "integer" };

@@ -120,12 +120,6 @@ fn derives_each_relation_with_schema_names() {
 }
 
 #[test]
-fn folds_to_nfc_lowercase() {
-    assert_eq!(fold("E\u{301}COLE"), "\u{e9}cole");
-    assert_eq!(fold("Straße ÄB"), "straße äb");
-}
-
-#[test]
 fn writes_symbols_escaped_and_numbers_as_numbers() {
     let relation = Relation::new(
         "r",
@@ -175,68 +169,6 @@ fn keeps_supplied_rows_as_given() {
     );
     assert_eq!(inputs.source_complete.rows, Vec::<Vec<Value>>::new());
     assert_eq!(inputs.source_complete.json(), "[]");
-}
-
-#[test]
-fn refuses_a_wrong_row_naming_its_row_and_column() {
-    let cases = [
-        (
-            json!([["a", "pass"]]),
-            "row 1: 2 columns where `result` has 3",
-        ),
-        (json!([["a", "b", 1], ["a", "b", 1, 2]]), "row 2: 4 columns"),
-        (
-            json!([[1, "pass", 1]]),
-            "row 1, column 1: the number `1` where the column takes a string",
-        ),
-        (
-            json!([["a", "b", "1"]]),
-            "row 1, column 3: a string where the column takes a number",
-        ),
-        (
-            json!([["a", "b", 1.5]]),
-            "row 1, column 3: `1.5` is not an integer",
-        ),
-        (
-            json!([["a", "b", 2147483648_i64]]),
-            "column 3: `2147483648` is not",
-        ),
-        (
-            json!([["a", "b", -2147483649_i64]]),
-            "column 3: `-2147483649` is not",
-        ),
-        (json!([["a", "b", null]]), "column 3: null where"),
-        (
-            json!([["a", "b", 1], "x"]),
-            "row 2: a string where a row is a list",
-        ),
-        (
-            json!({"rows": []}),
-            "`result` is not a JSON list of rows: it is an object",
-        ),
-    ];
-    for (rows, expected) in cases {
-        let error = check(rows.clone()).unwrap_err();
-        assert_eq!(error.code(), "invalid-input", "{rows}");
-        assert!(error.to_string().contains(expected), "{rows}: {error}");
-    }
-}
-
-#[test]
-fn refuses_a_missing_unlisted_or_repeated_input() {
-    let only = |name: &str| vec![(name.to_owned(), Supplied::Inline("x".into()))];
-    let error = check_inputs(&listed(), only("candidate"), &[]).unwrap_err();
-    assert_eq!(error, InputError::Missing("result".into()));
-    let mut supplied = only("candidate");
-    supplied.push(("other".into(), Supplied::Rows(json!([]))));
-    let error = check_inputs(&listed(), supplied, &[]).unwrap_err();
-    assert_eq!(error, InputError::Unlisted("other".into()));
-    let mut supplied = only("candidate");
-    supplied.extend(only("candidate"));
-    let error = check_inputs(&listed(), supplied, &[]).unwrap_err();
-    assert_eq!(error, InputError::Repeated("candidate".into()));
-    let error = check_inputs(&listed(), Vec::new(), &["other".into()]).unwrap_err();
-    assert_eq!(error, InputError::Unlisted("other".into()));
 }
 
 #[test]

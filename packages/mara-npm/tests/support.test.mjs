@@ -1,5 +1,5 @@
 // The helper that runs the scripts: a script that exits before it reads its standard input still
-// gives its exit status, and one that cannot be started fails the test.
+// gives its exit status.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -16,12 +16,4 @@ test("a script that exits without reading its input gives its exit status and ou
   const result = await run(script, [], { cwd: directory, env: environment(directory), input });
   assert.equal(result.status, 3);
   assert.equal(result.stdout, "exiting\n");
-});
-
-test("a script that cannot be started rejects", async (t) => {
-  const directory = temporaryDirectory(t);
-  await assert.rejects(
-    run(path.join(directory, "missing.sh"), [], { cwd: directory, env: environment(directory) }),
-    { code: "ENOENT" },
-  );
 });

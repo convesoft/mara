@@ -13,22 +13,17 @@ fn listed(project: &Project, args: &[&str]) -> Vec<String> {
 #[test]
 fn lists_every_item_once_in_path_and_source_order() {
     let project = filter_project();
-    assert_eq!(
-        listed(&project, &[]),
-        ["NEED-ONE", "REQ-ONE", "REQ-TWO", "DES-ONE"]
-    );
     let page = project
         .run(&["item", "list", "--format", "json"])
         .ok()
         .json();
+    assert_eq!(
+        names(&page["items"]),
+        ["NEED-ONE", "REQ-ONE", "REQ-TWO", "DES-ONE"]
+    );
     let first = &page["items"][0];
-    let keys: Vec<&str> = first
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(keys.len(), 7, "{first}");
+    assert!(first["path"].is_string(), "{first}");
+    assert!(first["line"].is_u64(), "{first}");
     assert_eq!(
         (
             first["kind"].as_str(),

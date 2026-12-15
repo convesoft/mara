@@ -1,0 +1,250 @@
+name: Run checks
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+      suite:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    env:
+      # Keep debug assertions and test hooks. Omit symbols and incremental state
+      # from the binaries and build cache on disposable runners.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      NX_DAEMON: "false"
+      NX_USE_LOCAL: "true"
+    steps:
+      - name: Reject an unknown suite before any check can be skipped
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: '[[ "$SUITE" =~ ^(hosts|native|release)$ ]]'
+
+      # Full history and tags: the conversion tests and the key of `mara:test` read `v0.3.0`.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Choose checks from the complete PR diff
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: .github/scripts/integration-scope.sh
+
+      # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
+      - uses: ./.github/actions/setup
+        if: &needs-setup >-
+          inputs.suite == 'hosts' ||
+          (inputs.suite == 'release' && steps.scope.outputs.scope != 'validate') ||
+          steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected'
+
+      # Separate optimized dependencies from the debug cache. Lint-only
+      # jobs can reuse the debug cache without downloading release builds.
+      - name: Choose Cargo cache
+        if: *needs-setup
+        id: cache
+        env:
+          PROFILE: ${{ inputs.suite == 'release' && steps.scope.outputs.release == 'true' && 'release' || 'debug' }}
+          OS: ${{ inputs.os }}
+        run: echo "prefix=cargo-deps-v1-$OS-$RUNNER_ARCH-$PROFILE-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Cargo's build directories and registry
+        id: cargo
+        if: *needs-setup
+        uses: actions/cache/restore@v6
+        with:
+          path: &cargo-paths |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+            target/release
+            target/wasm32-unknown-unknown
+          key: ${{ steps.cache.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ steps.cache.outputs.prefix }}
+      # Soufflé comes only from its own entry: scripts/build-souffle.sh keeps an existing binary that
+      # passes its checks, so a binary of an older script must not be restored.
+      - name: Restore Soufflé
+        id: souffle
+        if: >-
+          inputs.suite == 'hosts' || (inputs.suite == 'release' && steps.scope.outputs.release == 'true') ||
+          (inputs.suite == 'native' && (steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected'))
+        uses: actions/cache/restore@v6
+        with:
+          path: target/souffle-2.5
+          key: souffle-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh') }}
+
+      # Soufflé's WebAssembly module, likewise from its own entry: scripts/build-souffle-wasm.sh
+      # keeps an existing module that passes its smoke run. The script pins the Emscripten SDK, and
+      # the patch, the smoke run and the output-size guard that the smoke run checks are its inputs.
+      - name: Restore Soufflé's WebAssembly module
+        if: inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true'
+        id: souffle-wasm
+        uses: actions/cache/restore@v6
+        with:
+          path: target/souffle-2.5-wasm
+          key: souffle-wasm-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle-wasm.sh', 'scripts/souffle-emscripten.patch', 'scripts/souffle-wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
+
+      # The Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, only to build
+      # the module.
+      - name: Install the Emscripten SDK
+        if: inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true' && steps.souffle-wasm.outputs.cache-hit != 'true'
+        uses: ./.github/actions/emscripten
+
+      - name: Restore the latest nightly baseline for this architecture
+        if: inputs.suite == 'hosts' && contains(fromJSON('["affected","packages","node","in-process"]'), steps.scope.outputs.scope)
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            target/affected/bin/cargo-affected
+            target/affected/coverage.db
+            target/affected/nx-rust-context.json
+          key: affected-v1-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: affected-v1-${{ runner.arch }}-
+
+      - name: Install host prerequisites
+        if: inputs.suite == 'hosts'
+        env:
+          BROWSER: ${{ steps.scope.outputs.browser }}
+        run: |
+          if [[ "$BROWSER" == true ]]; then
+            pnpm exec playwright install --no-shell chromium &
+            browser=$!
+          fi
+          grammar=0
+          cargo run --locked --quiet --bin mara -- --no-daemon code add rust || grammar=$?
+          if [[ -n "${browser:-}" ]]; then wait "$browser"; fi
+          exit "$grammar"
+
+      - name: Hosts, other crates and project validation
+        if: inputs.suite == 'hosts'
+        env:
+          SCOPE: ${{ steps.scope.outputs.scope }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SUITES: ${{ steps.scope.outputs.suites }}
+          BROWSER: ${{ steps.scope.outputs.browser }}
+          NX_RUST_TEST_MODE: full
+        run: |
+          if [[ "$SCOPE" == full ]]; then
+            NEXTEST_PROFILE=ci-functional pnpm nx run-many -t test validate zban-check --skip-nx-cache --output-style=static
+            exit 0
+          fi
+          pnpm nx run-many -t validate zban-check --skip-nx-cache --output-style=static
+          if [[ "$SCOPE" == validate ]]; then exit 0; fi
+          if [[ "$SCOPE" == suites ]]; then
+            if [[ "$BROWSER" == true ]]; then
+              pnpm nx run-many -t build -p mara-browser mara-node --output-style=static
+            fi
+            read -ra names <<< "$SUITES"
+            targets=()
+            for name in "${names[@]}"; do targets+=(--test "$name"); done
+            cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter "${targets[@]}" -E 'package(=mara)'
+            exit 0
+          fi
+
+          if [[ -x target/affected/bin/cargo-affected && -s target/affected/coverage.db && -s target/affected/nx-rust-context.json ]]; then
+            export PATH="$PWD/target/affected/bin:$PATH"
+            export NX_RUST_TEST_MODE=affected
+          fi
+          export NEXTEST_PROFILE=ci-affected
+          if [[ "$SCOPE" == in-process ]]; then
+            pnpm nx run mara-in-process:test --skip-nx-cache --output-style=static
+            exit 0
+          fi
+          pnpm nx affected -t test --base="$BASE" --head=HEAD --skip-nx-cache --output-style=static
+
+          # The CLI runs outside the test process. Keep all integrations for shared edits.
+          integrations='package(=mara) & kind(test)'
+          case "$SCOPE" in
+            packages) integrations='binary_id(=mara::hosts)' ;;
+            node) integrations='binary_id(=mara::hosts) & test(/^library_/)' ;;
+          esac
+          cargo nextest run --locked --workspace --profile ci-functional -E "$integrations"
+
+      # Use the same workspace features as the Nx test run. The native
+      # selection needs neither Chromium nor the host build outputs.
+      - name: Native integration tests
+        if: inputs.suite == 'native' && (steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected')
+        run: |
+          pnpm nx run cargo-workspace:souffle --output-style=static
+          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()'
+
+      - name: Check formatting and lint
+        if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate'
+        env:
+          SCOPE: ${{ steps.scope.outputs.scope }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Nx treats changes to a crate's own tests as affecting its
+          # dependents. For private tests only their owner needs linting.
+          case "$SCOPE" in
+            full) tasks=(run-many) ;;
+            suites) tasks=(run-many -p mara) ;;
+            in-process) tasks=(run-many -p mara-in-process) ;;
+            node) tasks=(run-many -p mara-node) ;;
+            *) tasks=(affected --base="$BASE" --head=HEAD) ;;
+          esac
+          pnpm nx "${tasks[@]}" -t fmt-check lint --output-style=static
+
+      - name: Check WebAssembly targets
+        if: inputs.suite == 'release' && steps.scope.outputs.wasm == 'true'
+        run: |
+          pnpm nx run mara-engine:build:wasm32 --output-style=static
+          pnpm nx run mara-wasm:lint:wasm32 --output-style=static
+
+      - name: Check optimized behavior and deterministic work counts
+        if: inputs.suite == 'release' && steps.scope.outputs.release == 'true'
+        run: |
+          pnpm nx run cargo-workspace:souffle --output-style=static
+          cargo nextest run --locked --release --package mara --test performance --profile ci
+
+      # A fresh checkout rebuilds the workspace crates. Keep third-party
+      # dependencies and omit the workspace binaries and their test executables.
+      - name: Remove workspace artifacts before saving dependencies
+        if: &save-cargo >-
+          steps.cargo.outputs.cache-hit != 'true' &&
+          ((inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true') ||
+          (inputs.suite == 'release' && steps.scope.outputs.release == 'true'))
+        run: |
+          cargo clean --locked --workspace
+          cargo clean --locked --workspace --release
+          cargo clean --locked --workspace --target wasm32-unknown-unknown
+          cargo clean --locked --workspace --release --target wasm32-unknown-unknown
+
+      - name: Save Cargo dependencies and registry
+        if: *save-cargo
+        uses: actions/cache/save@v6
+        with:
+          path: *cargo-paths
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+
+      # Saved also when a check failed, so that the next run does not build it again.
+      - name: Save Soufflé
+        if: always() && inputs.suite == 'hosts' && steps.souffle.outputs.cache-hit != 'true' && hashFiles('target/souffle-2.5/souffle') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: target/souffle-2.5
+          key: ${{ steps.souffle.outputs.cache-primary-key }}
+
+      - name: Save Soufflé's WebAssembly module
+        if: always() && inputs.suite == 'hosts' && steps.souffle-wasm.outputs.cache-hit != 'true' && hashFiles('target/souffle-2.5-wasm/souffle.wasm') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: target/souffle-2.5-wasm
+          key: ${{ steps.souffle-wasm.outputs.cache-primary-key }}
+
+      - name: Check that no check changed the tree
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"

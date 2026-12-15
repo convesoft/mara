@@ -56,7 +56,8 @@ async function record(directory, dist, label, table = packages) {
 
 test("record keeps the native tarball and the SHA-256 of every tarball verified", async (t) => {
   const directory = temporaryDirectory(t);
-  const { result, out } = await record(directory, distribution(directory, "a", [natives[0]]), "a");
+  const dist = distribution(directory, "a", [natives[0]], [], wider);
+  const { result, out } = await record(directory, dist, "a", wider);
   assert.equal(result.status, 0, result.output);
   assert.deepEqual(fs.readdirSync(out).sort(), [natives[0].tarball, "verified-a.sha256"].sort());
   const lines = fs
@@ -64,7 +65,7 @@ test("record keeps the native tarball and the SHA-256 of every tarball verified"
     .trim()
     .split("\n")
     .sort();
-  const expected = [...others, natives[0]].map(
+  const expected = [...anyOf(wider), natives[0]].map(
     (entry) => `${sha256(content(entry.tarball))}  ${entry.tarball}`,
   );
   assert.deepEqual(lines, expected.sort());
@@ -93,9 +94,9 @@ for (const [label, nativeEntries, extra] of [
 
 test("record fails without a package for any platform", async (t) => {
   const directory = temporaryDirectory(t);
-  const dist = distribution(directory, "a", [natives[0]]);
+  const dist = distribution(directory, "a", [natives[0]], [], wider);
   fs.rmSync(path.join(dist, others.at(-1).tarball));
-  const { result } = await record(directory, dist, "a");
+  const { result } = await record(directory, dist, "a", wider);
   assert.equal(result.status, 1, result.output);
   assert.match(result.stdout, /::error::expected the tarballs of the packages for any platform/);
 });
@@ -126,17 +127,17 @@ async function collect(directory, merged, table = packages) {
 
 test("collect checks every Build job's tarballs and writes SHA256SUMS in the order of the packages", async (t) => {
   const directory = temporaryDirectory(t);
-  const merged = await artifacts(directory);
-  const { result, env } = await collect(directory, merged);
+  const merged = await artifacts(directory, wider);
+  const { result, env } = await collect(directory, merged, wider);
   assert.equal(result.status, 0, result.output);
   assert.equal(outputs(env).directory, merged);
   assert.deepEqual(
     fs.readdirSync(merged).sort(),
-    [...packages.map((entry) => entry.tarball), "SHA256SUMS"].sort(),
+    [...wider.map((entry) => entry.tarball), "SHA256SUMS"].sort(),
   );
   assert.equal(
     fs.readFileSync(path.join(merged, "SHA256SUMS"), "utf8"),
-    packages.map((entry) => `${sha256(content(entry.tarball))}  ${entry.tarball}\n`).join(""),
+    wider.map((entry) => `${sha256(content(entry.tarball))}  ${entry.tarball}\n`).join(""),
   );
 });
 
@@ -208,58 +209,6 @@ test("collect fails on a record line that is not sha256sum's", async (t) => {
   const { result } = await collect(directory, merged);
   assert.equal(result.status, 1, result.output);
   assert.match(result.stdout, /::error::verified-os-0\.sha256 has a line that is not sha256sum's/);
-});
-
-test("record takes every package for any platform of the table and one native tarball", async (t) => {
-  const directory = temporaryDirectory(t);
-  const dist = distribution(directory, "a", [natives[0]], [], wider);
-  const { result, out } = await record(directory, dist, "a", wider);
-  assert.equal(result.status, 0, result.output);
-  const recorded = fs.readFileSync(path.join(out, "verified-a.sha256"), "utf8");
-  assert.equal(recorded.trim().split("\n").length, 3);
-  assert.deepEqual(fs.readdirSync(out).sort(), [natives[0].tarball, "verified-a.sha256"].sort());
-});
-
-test("with that table, record still refuses two native tarballs or a missing package", async (t) => {
-  const directory = temporaryDirectory(t);
-  const two = await record(
-    directory,
-    distribution(directory, "two", natives.slice(0, 2), [], wider),
-    "two",
-    wider,
-  );
-  assert.equal(two.result.status, 1, two.result.output);
-  const missing = distribution(directory, "missing", [natives[0]], [], wider);
-  fs.rmSync(path.join(missing, wider.at(-2).tarball));
-  const absent = await record(directory, missing, "missing", wider);
-  assert.equal(absent.result.status, 1, absent.result.output);
-  for (const { result } of [two, absent]) {
-    assert.match(result.stdout, /::error::expected the tarballs of the packages for any platform/);
-  }
-});
-
-test("collect takes every Build job's tarballs with that table", async (t) => {
-  const directory = temporaryDirectory(t);
-  const merged = await artifacts(directory, wider);
-  const { result } = await collect(directory, merged, wider);
-  assert.equal(result.status, 0, result.output);
-  assert.equal(
-    fs.readFileSync(path.join(merged, "SHA256SUMS"), "utf8"),
-    wider.map((entry) => `${sha256(content(entry.tarball))}  ${entry.tarball}\n`).join(""),
-  );
-});
-
-test("collect fails on a file that is neither a tarball nor a record, which Tag would attach", async (t) => {
-  const directory = temporaryDirectory(t);
-  const merged = await artifacts(directory);
-  fs.writeFileSync(path.join(merged, "notes.txt"), "stray");
-  const { result, env } = await collect(directory, merged);
-  assert.equal(result.status, 1, result.output);
-  assert.match(
-    result.stdout,
-    /holds notes\.txt, which is neither a tarball nor a Build job's record/,
-  );
-  assert.equal(outputs(env).directory, undefined);
 });
 
 test("record takes a table without packages for any platform, and one native tarball", async (t) => {

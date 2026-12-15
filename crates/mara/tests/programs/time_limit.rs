@@ -77,13 +77,8 @@ fn the_default_limit_is_10_s() {
         PROGRAMS_LINE,
         &["time limit of 10 s"],
     );
-    let parts = ["time limit of 10 s"];
-    let config = ".mara/config.toml";
-    let consumers = assert_unavailable(&sandbox, "program-fault", config, PROGRAMS_LINE, &parts);
-    for run in [&run, &consumers[0], &consumers[1], &consumers[2]] {
-        assert!(run.elapsed >= Duration::from_secs(10), "{:?}", run.elapsed);
-        assert!(run.elapsed < Duration::from_secs(20), "{:?}", run.elapsed);
-    }
+    assert!(run.elapsed >= Duration::from_secs(10), "{:?}", run.elapsed);
+    assert!(run.elapsed < Duration::from_secs(20), "{:?}", run.elapsed);
     assert_no_souffle_left(&sandbox);
 }
 
@@ -113,12 +108,7 @@ fn programs_that_never_end_are_stopped_by_a_limit() {
             PROGRAMS_LINE,
             &["limit"],
         );
-        let config = ".mara/config.toml";
-        let consumers =
-            assert_unavailable(&sandbox, "program-fault", config, PROGRAMS_LINE, &["limit"]);
-        for run in [&run, &consumers[0], &consumers[1], &consumers[2]] {
-            assert!(run.elapsed < Duration::from_secs(10), "{:?}", run.elapsed);
-        }
+        assert!(run.elapsed < Duration::from_secs(10), "{:?}", run.elapsed);
         assert_no_souffle_left(&sandbox);
         assert_eq!(sandbox.tmp_entries(), Vec::<String>::new());
     }

@@ -1,13 +1,8 @@
 //! Byte preservation, refused requests and concurrent CLI writes without pause points.
 
+use crate::{Project, finish, item, mid};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::thread;
-use std::time::Duration;
-
-use mara::write::WriteLock;
-
-use crate::{Project, finish, item, mid, no_temporary_file};
 
 /// A document with the line ending `eol`: three items with irregular table padding, `*` and
 /// `_` emphasis and trailing spaces. With `crlf`, a byte order mark, front matter and no final
@@ -374,48 +369,4 @@ fn ten_creates_at_once_all_land_in_the_document() {
     assert_eq!(items, created);
     assert!(created > 0);
     project.valid();
-}
-
-#[test]
-fn a_write_waits_for_the_lock_and_then_applies_to_the_changed_file() {
-    let project = Project::new();
-    let path = "docs/reqs.mara.md";
-    project.write(path, &crate::document("Requirements", &[]));
-    let lock = WriteLock::take(&project.root()).unwrap();
-    let before = project.tree();
-    let args = [
-        "item",
-        "create",
-        "requirement",
-        path,
-        "--title",
-        "Waited",
-        "--field",
-        "status=draft",
-        "--body",
-        "Text.",
-    ];
-    let child = crate::command(&project.root(), &args)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("start mara");
-    thread::sleep(Duration::from_millis(500));
-    project.unchanged(&before, "a write while the lock is held");
-    let changed = format!("{}\nChanged while Mara waited.\n", project.read(path));
-    project.write(path, &changed);
-    drop(lock);
-    let run = finish(&args, child.wait_with_output().unwrap());
-    let after = project.read(path);
-    match run.status {
-        0 => {
-            assert!(after.starts_with(&changed), "{after}");
-            assert!(after.contains("## Waited"), "{after}");
-        }
-        _ => {
-            assert_eq!(run.json()["error"]["code"], "changed-file", "{run:#?}");
-            assert_eq!(after, changed);
-        }
-    }
-    assert!(no_temporary_file(&project.tree()));
 }

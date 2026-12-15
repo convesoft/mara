@@ -49,8 +49,7 @@ pub enum Reads {
     /// The same inputs into a snapshot, then one run of a program of the corpus, and the files
     /// its `--input` arguments name.
     Evaluates { input_files: u64 },
-    /// The same inputs, then a write: the files it writes are restored after each run
-    /// (`restore`).
+    /// The same inputs, then a write to a fresh or restored project.
     Writes,
 }
 

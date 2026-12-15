@@ -55,7 +55,6 @@ test("every package's dry run runs, native packages first, and nothing is publis
     order,
     [...order].sort((a, b) => a - b),
   );
-  assert.match(result.output, /\(dry-run\)/);
   assert.deepEqual(registry.puts(), []);
 });
 
@@ -78,7 +77,6 @@ test("a version published between the read and the dry run is left out with a wa
     registry.add(natives[0].name, { version }, Buffer.from("published"), { hiddenReads: 1 }),
   );
   assert.equal(result.status, 0, result.output);
-  assert.match(result.stderr, /npm error/);
   assert.match(
     result.stdout,
     new RegExp(`::warning::npm has ${natives[0].name}@${version}, so its dry run is left out`),

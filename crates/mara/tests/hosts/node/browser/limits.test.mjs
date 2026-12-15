@@ -11,7 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { after, before, describe, test } from "node:test";
 
 import { cli, cliStats, launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
-import { PROGRAMS_LINE, admitted, bothSeverities, declare } from "../support/programs.mjs";
+import { PROGRAMS_LINE, admitted, bothSeverities, config, declare } from "../support/programs.mjs";
 import { Compared } from "../support/workspace.mjs";
 
 /**
@@ -86,7 +86,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     assert.deepEqual(await workspace.export(), before);
     await workspace.request("item_list");
     // A program that ends: another Soufflé worker evaluates it.
-    await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"), { timeLimit: 1 });
+    await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
     const validated = await workspace.request("project_validate");
     assert.equal(validated.diagnostics.filter((d) => d.code === "as-error").length, 2, JSON.stringify(validated));
     assert.equal(page.souffleWorkers().length, 2);
@@ -100,11 +100,8 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
       const workers = page.souffleWorkers().length;
       const args = { name: "as-query" };
       const rule = shape === "connected" ? "bad(x0) :- " : 'bad(m) :- item(m, _, _, "accepted", _, _), ';
-      const cases = [[400, "="], [800, "="], [800, "!="]];
-      if (shape === "disconnected") {
-        cases.push([1000, "="]);
-      }
-      for (const [count, operator] of cases) {
+      const count = shape === "connected" ? 800 : 1000;
+      for (const operator of ["=", "!="]) {
         const hops = Array.from({ length: count }, (_, i) => `hop(x${i}, x${i + 1})`);
         const program =
           '.include "mara.dl"\n.decl hop(a: Mid, b: Mid)\nhop(m, m) :- item(m, _, _, "accepted", _, _).\n' +
@@ -240,7 +237,8 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     try {
       const workspace = await Compared.create(fresh, "programs");
       await edit(workspace);
-      await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"), { timeLimit: 1 });
+      const entries = bothSeverities("p.dl", "bad");
+      await declare(workspace, admitted(""), entries, { timeLimit: 1 });
       const before = await workspace.export();
       const started = Date.now();
       const fault = onlyFault(await workspace.browser("project_validate"));
@@ -250,6 +248,8 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
       assert.match(fault.message, /time limit of 1 s/);
       assert.deepEqual(await workspace.export(), before);
       server.answer("/package/souffle.wasm", null);
+      // The recovery request must download and compile the module on a cold worker.
+      await workspace.write(".mara/config.toml", config(entries));
       const validated = await workspace.request("project_validate");
       assert.equal(validated.diagnostics.filter((d) => d.code === "as-error").length, 2, JSON.stringify(validated));
       await workspace.sameFiles();

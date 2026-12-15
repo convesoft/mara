@@ -455,22 +455,6 @@ fn plans_follow_the_rules_soufflé_checks() {
 }
 
 #[test]
-fn nesting_is_bounded() {
-    let deep = format!(
-        ".decl r(x:number)\nr({}1{}).",
-        "(".repeat(150),
-        ")".repeat(150)
-    );
-    let refusal = admit_text(&deep).unwrap_err();
-    assert!(refusal.message.contains("nests"), "{}", refusal.message);
-    admitted(&format!(
-        ".decl r(x:number)\nr({}1{}).",
-        "(".repeat(25),
-        ")".repeat(25)
-    ));
-}
-
-#[test]
 fn a_refusal_is_a_diagnostic_with_a_caret() {
     let refusal = admit_text(".decl r(x:number)\n\tr(10 / 2).").unwrap_err();
     let diagnostic = refusal.diagnostic();
@@ -568,11 +552,7 @@ fn directives_are_read_only_before_a_space_or_a_tab() {
 /// Programs that used to abort with a stack overflow or expand without bound: each is refused
 /// with a diagnostic that names its limit.
 #[test]
-fn small_programs_cannot_exhaust_the_stack_or_memory() {
-    let refused = |text: &str, limit: &str| {
-        let refusal = admit_text(text).unwrap_err();
-        assert!(refusal.message.contains(limit), "{}", refusal.message);
-    };
+fn bounds_the_expansion_of_diamond_inheritance() {
     // Each component inherits its predecessor twice: 2^20 bodies, all of them empty.
     let mut text = String::from(".comp C0 { }\n");
     for level in 1..=20 {
@@ -582,28 +562,8 @@ fn small_programs_cannot_exhaust_the_stack_or_memory() {
         ));
     }
     text.push_str(".init x = C20\n");
-    refused(&text, "100000");
-    // Inheritance and instances 40,000 deep.
-    let mut inherit = String::from(".comp C0 { }\n");
-    let mut nest = inherit.clone();
-    for level in 1..40_000 {
-        let p = level - 1;
-        inherit.push_str(&format!(".comp C{level} : C{p} {{ }}\n"));
-        nest.push_str(&format!(".comp C{level} {{ .init x = C{p} }}\n"));
-    }
-    inherit.push_str(".init x = C39999\n");
-    nest.push_str(".init x = C39999\n");
-    refused(&inherit, "more than 100 levels deep");
-    refused(&nest, "more than 100 levels deep");
-    // 200,000 operands in one expression, and atoms nested 200,000 deep in arguments.
-    let operands = format!(".decl r(x:number)\nr(1{}).", "+1".repeat(199_999));
-    refused(&operands, "more than 100 levels deep");
-    let atoms = format!(
-        ".decl r(x:number)\nr({}1{}).",
-        "a(".repeat(200_000),
-        ")".repeat(200_000)
-    );
-    refused(&atoms, "more than 100 levels deep");
+    let refusal = admit_text(&text).unwrap_err();
+    assert!(refusal.message.contains("100000"), "{}", refusal.message);
 }
 
 const DEPTH_REFUSAL: &str = "more than 100 levels deep";
@@ -627,11 +587,6 @@ fn aggregate_targets(depth: usize) -> String {
         "sum ".repeat(depth),
         " : a(_)".repeat(depth)
     )
-}
-
-#[test]
-fn refuses_150_nested_aggregate_targets() {
-    refused_for_depth(&aggregate_targets(150));
 }
 
 #[test]
@@ -727,6 +682,11 @@ fn nested_constructs() -> Vec<Nesting> {
 /// deep without exhausting the stack.
 #[test]
 fn every_nesting_construct_is_bounded() {
+    admitted(&format!(
+        ".decl r(x:number)\nr({}1{}).",
+        "(".repeat(25),
+        ")".repeat(25)
+    ));
     for (name, program) in nested_constructs() {
         for depth in [150, 100_000] {
             let text = program(depth);

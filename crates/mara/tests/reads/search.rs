@@ -737,10 +737,8 @@ fn an_empty_query_reads_a_document_of_unicode_spaces() {
     project.write("docs/a.mara.md", "\u{a0}");
     let page = search(&project, &[""]);
     let results = page["results"].as_array().unwrap();
-    assert!(
-        results.iter().all(|hit| hit["excerpt"]["text"] == ""),
-        "{page}"
-    );
+    assert_eq!(results.len(), 1, "{page}");
+    assert_eq!(results[0]["excerpt"]["text"], "", "{page}");
 }
 
 #[test]

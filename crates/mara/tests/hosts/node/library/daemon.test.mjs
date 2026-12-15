@@ -42,10 +42,9 @@ const READ = ["item_list", { limit: 5 }];
 const dirOf = (name) => mkdtempSync(join(testDir, `${name}-`));
 
 /**
- * A copy of the fixture `workspace` with `REQ-TWO` in `docs/reqs.mara.md`, as the CLI writes it,
- * whose files last changed at least 2 s before this returns.
+ * A copy of the fixture `workspace` with `REQ-TWO` in `docs/reqs.mara.md`, as the CLI writes it.
  */
-async function project() {
+function project() {
   const root = copy(fixture("workspace").root);
   const created = spawnSync(
     maraBin,
@@ -54,14 +53,12 @@ async function project() {
     { cwd: root, env: clientEnv({ MARA_NO_DAEMON: "1" }), encoding: "utf8" },
   );
   assert.equal(created.status, 0, created.stderr);
-  await sleep(2000);
   return root;
 }
 
 /** The debug stats of `READ` in CLI direct mode in `root`: the counts of a cold request. */
 function cold(root) {
-  const { format_version, ...counts } = cliStats(root, ...READ);
-  return { format_version, ...counts };
+  return cliStats(root, ...READ);
 }
 
 /** No daemon of the test starts within `ms`. */
@@ -89,7 +86,9 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
   });
 
   test("a read with no daemon running is served in-process and starts the package's daemon", async () => {
-    const root = await project();
+    const root = project();
+    // Only this test compares the daemon's exact work. A recent file is hashed again.
+    await sleep(2100);
     assert.deepEqual(daemonsOfTest(), []);
     const child = node(
       installation,
@@ -110,13 +109,11 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
     assert.ok(exited - settled < 5000, `Node exited ${exited - settled} ms after the call settled`);
     await waitFor("the daemon's session", () => (status(installation.mara).sessions.includes(root) ? true : undefined));
 
-    // The reads of the second case: 2 s apart, once that session is open.
+    // Only the first answer includes the work of opening the session.
     const client = startClient(installation, { cwd: root });
     try {
-      await sleep(2000);
       const first = await client.run(...READ, { debugStats: true });
       assert.deepEqual(first.result.stats, cold(root), "the daemon's first answer: a cold request");
-      await sleep(2000);
       const before = status(installation.mara);
       const second = await client.run(...READ, { debugStats: true });
       const now = status(installation.mara);
@@ -130,7 +127,7 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
   });
 
   test("CI, MARA_NO_DAEMON=1 and the direct-mode option serve every call in-process", async () => {
-    const root = await project();
+    const root = project();
     const ways = [
       [{}, { CI: "true" }],
       [{}, { MARA_NO_DAEMON: "1" }],
@@ -142,11 +139,11 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
       try {
         const answer = await client.run(...READ, { debugStats: true });
         assert.deepEqual(answer.result.stats, cold(root), JSON.stringify(extra));
-        await noneStarts();
       } finally {
         await client.close();
       }
     }
+    await noneStarts();
     daemon(installation.mara, ["start", "--project", root]);
     const running = status(installation.mara);
     for (const [options, extra] of ways) {
@@ -164,7 +161,7 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
   });
 
   test("MARA_NO_DAEMON=1 and CI in a worker thread's environment serve its calls in-process", async () => {
-    const root = await project();
+    const root = project();
     // A worker thread's `env` is its own: the native process never sees it.
     const read = (variables) => {
       const script = join(installation.dir, `worker-${Date.now()}-${Math.random()}.mjs`);
@@ -188,8 +185,8 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
     await stopDaemons([installation.mara]);
     for (const variables of ways) {
       assert.deepEqual(read(variables), cold(root), JSON.stringify(variables));
-      await noneStarts();
     }
+    await noneStarts();
     daemon(installation.mara, ["start", "--project", root]);
     const running = status(installation.mara);
     for (const variables of ways) {
@@ -199,7 +196,8 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
   });
 
   test("a loaded addon keeps its build when its mara is replaced at its path", async () => {
-    const root = await project();
+    const root = project();
+    daemon(installation.mara, ["start"]);
     const running = status(installation.mara);
     assert.equal(running.running, true);
     const client = startClient(installation, { cwd: root });
@@ -230,7 +228,8 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
   });
 
   test("the client of a package whose binary is a copy at another path starts that copy's daemon", async () => {
-    const root = await project();
+    const root = project();
+    daemon(installation.mara, ["start"]);
     const running = status(installation.mara);
     assert.equal(running.running, true);
     assert.equal(status(copied.mara).running, false);
@@ -250,7 +249,7 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
   });
 
   test("a loaded addon starts no daemon of a mara that replaced its own", async () => {
-    const root = await project();
+    const root = project();
     if (!status(installation.mara).running) {
       daemon(installation.mara, ["start"]);
     }
@@ -307,7 +306,7 @@ describe("a Node write whose daemon is killed fails with daemon-lost and is not 
   });
 
   test("a create killed before step 2 changes nothing", async () => {
-    const root = await project();
+    const root = project();
     const before = filesOf(root);
     const { pid, paused } = pausedDaemon(installation);
     const client = startClient(installation, { cwd: root });
@@ -337,7 +336,7 @@ describe("a Node write whose daemon is killed fails with daemon-lost and is not 
   });
 
   test("a move killed at its second file is left interrupted and reported", async () => {
-    const root = await project();
+    const root = project();
     const { pid, paused } = pausedDaemon(installation);
     const client = startClient(installation, { cwd: root });
     try {
@@ -378,7 +377,7 @@ describe("a Node write whose daemon is killed fails with daemon-lost and is not 
 
 test("an embedded Node write and a CLI write at once land as two CLI writes do", { timeout: 300_000 }, async () => {
   const installation = install(dirOf("writers"), { binary: false });
-  const root = await project();
+  const root = project();
   const client = startClient(installation, { cwd: root, options: { noDaemon: true } });
   const create = (title) => ({
     type: "requirement",

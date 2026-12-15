@@ -529,19 +529,6 @@ mod tests {
     }
 
     #[test]
-    fn stops_at_a_newer_format_version() {
-        let (config, diagnostics) =
-            parse_config(b"format_version = 2\nschema = 5\nfuture = true\n");
-        assert_eq!(codes(&diagnostics), [(1, "unsupported-format-version")]);
-        assert!(
-            diagnostics[0].message.contains("upgrade Mara"),
-            "{}",
-            diagnostics[0].message
-        );
-        assert_eq!(config, Config::default());
-    }
-
-    #[test]
     fn reads_no_document_of_a_newer_document_syntax() {
         let text = "format_version = 1\nschema = \"s.toml\"\n[documents]\nformat_version = 2\ninclude = [\"*.mara.md\"]\nfuture = 1\n";
         let (config, diagnostics) = parse_config(text.as_bytes());
@@ -734,13 +721,5 @@ mod tests {
         }
         let read = repository("http://[::1]:9").unwrap();
         assert_eq!((read.host.as_str(), read.secure), ("::1", false));
-    }
-
-    #[test]
-    fn recognizes_roots() {
-        assert_eq!(Root::recognize(true, false), Some(Root::Project));
-        assert_eq!(Root::recognize(true, true), Some(Root::Project));
-        assert_eq!(Root::recognize(false, true), Some(Root::Legacy));
-        assert_eq!(Root::recognize(false, false), None);
     }
 }

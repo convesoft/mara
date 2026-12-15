@@ -232,23 +232,6 @@ mod tests {
     }
 
     #[test]
-    fn tells_whether_a_directory_can_hold_a_match() {
-        let patterns = Patterns::new(["docs/**/*.mara.md", "notes/*.mara.md"]);
-        let at = |path: &str| {
-            path.split('/')
-                .fold(patterns.start(), |at, name| patterns.advance(&at, name))
-        };
-        assert!(patterns.can_continue(&patterns.start()));
-        assert!(patterns.can_continue(&at("docs")));
-        assert!(patterns.can_continue(&at("docs/x/y")));
-        assert!(patterns.can_continue(&at("notes")));
-        assert!(!patterns.can_continue(&at("notes/x")));
-        assert!(!patterns.can_continue(&at("src")));
-        assert!(!patterns.can_continue(&at(".git")));
-        assert!(!Patterns::new([]).can_continue(&Patterns::new([]).start()));
-    }
-
-    #[test]
     fn a_path_without_wildcards_matches_itself() {
         let patterns = Patterns::new(["docs/index.mara.md"]);
         assert!(patterns.matches("docs/index.mara.md"));

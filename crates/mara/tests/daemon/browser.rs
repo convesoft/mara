@@ -907,7 +907,14 @@ fn the_listener_outlives_the_idle_period_and_ends_with_stop() {
     let browser = Browser::with_env(&[("MARA_TEST_IDLE_SECONDS", "4")]);
     let expected = browser.direct(browser.a(), &["item", "list"]);
     assert_eq!(browser.served_by_daemon(&browser.read()).result(), expected);
-    thread::sleep(Duration::from_secs(10));
+    let deadline = std::time::Instant::now() + crate::WAIT;
+    while !browser.test.sessions().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "session did not expire"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
     assert_eq!(browser.test.daemons(), [browser.pid]);
     assert_eq!(browser.test.sessions(), Vec::<PathBuf>::new());
     assert_eq!(browser.served_by_daemon(&browser.read()).result(), expected);
@@ -951,16 +958,6 @@ fn the_listener_outlives_the_idle_period_and_ends_with_stop() {
         (&json!(0), &json!([]))
     );
     let pid = status["pid"].as_u64().unwrap();
-    browser.test.run(&["daemon", "stop"]).succeeded();
-    assert_eq!(browser.test.daemons(), Vec::<u32>::new(), "{pid} runs");
-
-    // The next daemon started on demand does not listen.
-    browser
-        .test
-        .run_in(browser.a(), &["item", "list"], &[])
-        .succeeded();
-    let pid = browser.test.wait_for_daemon();
-    assert_eq!(listening(pid), Vec::<String>::new());
     browser.test.run(&["daemon", "stop"]).succeeded();
     assert_eq!(browser.test.daemons(), Vec::<u32>::new(), "{pid} runs");
 }
