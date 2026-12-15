@@ -1,6 +1,6 @@
 ---
 title: Reject early item boundaries and prevent duplicate text on update retries
-status: todo
+status: in-progress
 type: bug
 parent: mara-qzp1gd
 discovered_from: mara-sjjsnm
