@@ -122,7 +122,7 @@ impl Session {
 /*
  * @mara implements REQ-AUDIT
  */
-fn blocked() {}
+fn blocked() {}// @mara implements REQ-INLINE
 "##;
 
 /// The Python file of grammar tests: markers before a function and a class, and inside a method.
@@ -161,6 +161,7 @@ pub fn grammars(host: &Host) {
         ("Login", "Users log in."),
         ("Audit", "Log-ins are audited."),
         ("Login audit", "Audits log in."),
+        ("Inline", "Only a trailing comment names this requirement."),
     ] {
         let id = format!("REQ-{}", title.to_uppercase().replace(' ', "-"));
         let args = [

@@ -351,12 +351,19 @@ pub struct CodeLayer {
     /// The inventory's problems that may hide code: a code file that cannot be read, or a place
     /// that may hold one. Code is completely read when there is none.
     pub unread: Vec<Diagnostic>,
+    /// Pinned grammars that fell back for at least one file, including individual parse failures.
+    pub fallbacks: Vec<Diagnostic>,
 }
 
 impl CodeLayer {
     /// The layer of `files`, which have distinct paths, sorted by path.
-    pub fn new(mut files: Vec<CodeFile>, unread: Vec<Diagnostic>) -> CodeLayer {
+    pub fn new(
+        mut files: Vec<CodeFile>,
+        unread: Vec<Diagnostic>,
+        mut fallbacks: Vec<Diagnostic>,
+    ) -> CodeLayer {
         files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        fallbacks.sort_by_key(|d| d.line);
         let mut key = KeyHasher::new("mara code layer", LAYER_VERSION);
         for file in &files {
             key.bytes(file.path.as_bytes());
@@ -366,6 +373,7 @@ impl CodeLayer {
             files,
             key: key.finish(),
             unread,
+            fallbacks,
         }
     }
 
