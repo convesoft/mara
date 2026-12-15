@@ -1,6 +1,6 @@
 ---
 title: Preserve file and image targets and rewrite the actual destination on item move
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
