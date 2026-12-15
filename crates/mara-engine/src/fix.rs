@@ -6,7 +6,7 @@
 mod tests;
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use crate::document::{
@@ -17,7 +17,7 @@ use crate::read::DIAGNOSTIC_BYTES;
 use crate::relink::links::{definition_destination, inline_destination};
 use crate::snapshot::{Edge, EdgeSource, Snapshot};
 use crate::validation::{is_id, resolve};
-use crate::write::{Expect, Splice, anchor, heading, line_ending, link, relative, set_value};
+use crate::write::{Expect, Splice, anchor, heading, line_ending, link_to, relative, set_value};
 
 /// The version of the JSON form of a fix result.
 pub const FORMAT_VERSION: u64 = 1;
@@ -39,10 +39,26 @@ pub struct Repair {
 pub struct DocumentFix {
     /// Its index among the snapshot's documents.
     pub document: usize,
-    /// In byte order and apart, for [`crate::write::ReadBack::edit`].
+    /// In byte order and apart, for [`crate::write::ReadBack::repair`].
     pub splices: Vec<Splice>,
     /// In line order.
     pub repairs: Vec<Repair>,
+    pub(crate) links: Vec<LinkChange>,
+}
+
+/// The reading required at an original byte offset, even inside a merged splice.
+#[derive(Debug)]
+pub(crate) struct LinkChange {
+    pub at: usize,
+    pub destination: String,
+    pub kind: ChangeKind,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ChangeKind {
+    BareId,
+    Relation,
+    Mention,
 }
 
 // @mara implements REQ-ONE-FIX-OPERATION
@@ -121,6 +137,7 @@ struct Edit {
     range: Range<usize>,
     replacements: Vec<(Range<usize>, String)>,
     expect: Expect,
+    links: Vec<LinkChange>,
     repairs: Vec<Repair>,
 }
 
@@ -131,16 +148,26 @@ impl Edit {
             replacements: vec![(range.clone(), text)],
             range,
             expect: Expect::Bytes,
+            links: Vec::new(),
             repairs: vec![repair],
         }
     }
 
-    /// The edit of a splice from the item writer.
-    fn splice(splice: Splice, repairs: Vec<Repair>) -> Edit {
+    fn relation(row: &Row, value: &str, destination: String, repairs: Vec<Repair>) -> Edit {
+        let splice = set_value(row, value);
+        let (at, kind) = match &row.link {
+            Some(link) => (link.span.start, ChangeKind::Relation),
+            None => (row.value_span.start, ChangeKind::BareId),
+        };
         Edit {
             replacements: vec![(splice.range.clone(), splice.text)],
             range: splice.range,
             expect: splice.expect,
+            links: vec![LinkChange {
+                at,
+                destination,
+                kind,
+            }],
             repairs,
         }
     }
@@ -153,8 +180,8 @@ struct Page<'s> {
     parsed: &'s Document,
     eol: &'static str,
     edits: Vec<Edit>,
-    /// The edit of each reference definition that fix rewrites, by where it starts.
-    definitions: HashMap<usize, usize>,
+    /// The edit of each definition, or None if its spelling ruled out a repair.
+    definitions: HashMap<usize, Option<usize>>,
     /// The extent of each reference definition and the links and images that use it, by where
     /// it starts, made on first use.
     users: Option<HashMap<usize, Range<usize>>>,
@@ -273,11 +300,12 @@ impl<'s> Planner<'s> {
         if page.edits.is_empty() {
             return None;
         }
-        let (splices, mut repairs) = merge(contents, page.edits);
+        let (splices, mut repairs, links) = merge(contents, page.edits);
         repairs.sort_by_key(|repair| repair.line);
         Some(DocumentFix {
             document: index,
             splices,
+            links,
             repairs,
         })
     }
@@ -317,6 +345,7 @@ impl<'s> Planner<'s> {
             range: line_start..region.span.end,
             replacements,
             expect: Expect::Bytes,
+            links: Vec::new(),
             repairs,
         });
         let base = (region.heading.start, region.line);
@@ -421,11 +450,12 @@ impl<'s> Planner<'s> {
                 let Some((to, mid)) = self.by_id(&row.value) else {
                     continue;
                 };
-                let value = link(&row.value, mid, from, to);
+                let destination = format!("{}#{mid}", relative(from, to));
+                let value = link_to(&row.value, &destination);
                 let message = format!("wrote the `{}` value as the link `{value}`", row.key);
                 let repair = page.repair("bare-id-value", row.line, message);
                 page.edits
-                    .push(Edit::splice(set_value(row, &value), vec![repair]));
+                    .push(Edit::relation(row, &value, destination, vec![repair]));
                 continue;
             };
             let Some(mid) = old.fragment.as_deref().filter(|fragment| is_mid(fragment)) else {
@@ -450,9 +480,10 @@ impl<'s> Planner<'s> {
                 continue;
             }
             // The canonical relation link: the target's ID, or the text when it has none.
-            let value = link(id.unwrap_or(&old.text), mid, from, to);
+            let destination = format!("{}#{mid}", relative(from, to));
+            let value = link_to(id.unwrap_or(&old.text), &destination);
             page.edits
-                .push(Edit::splice(set_value(row, &value), repairs));
+                .push(Edit::relation(row, &value, destination, repairs));
         }
     }
 
@@ -495,24 +526,42 @@ impl<'s> Planner<'s> {
             old.line,
             path_message(mid, &path, query, to),
         );
+        let change = LinkChange {
+            at: old.span.start,
+            destination: format!("{path}{query}#{mid}"),
+            kind: ChangeKind::Mention,
+        };
         let contents = page.contents;
         let Some(definition) = reference.definition.clone() else {
-            let Some(written) = inline_destination(&contents[old.span.clone()], destination) else {
+            let Some(close) = reference.inline_close else {
+                return;
+            };
+            let Some(written) = inline_destination(
+                &contents[old.span.clone()],
+                close - old.span.start,
+                destination,
+            ) else {
                 return;
             };
             let start = old.span.start + written.start;
             let range = start..start + old_path.len();
-            page.edits.push(Edit::replace(range, path, repair));
+            let mut edit = Edit::replace(range, path, repair);
+            edit.links.push(change);
+            page.edits.push(edit);
             return;
         };
         // A reference link: the path in its definition, in one splice with every link and image
         // that uses the definition, so that they read as the edit means.
         if let Some(&edit) = page.definitions.get(&definition.start) {
-            page.edits[edit].repairs.push(repair);
+            if let Some(index) = edit {
+                page.edits[index].repairs.push(repair);
+                page.edits[index].links.push(change);
+            }
             return;
         }
         let Some(written) = definition_destination(&contents[definition.clone()], destination)
         else {
+            page.definitions.insert(definition.start, None);
             return;
         };
         let start = definition.start + written.start;
@@ -521,11 +570,13 @@ impl<'s> Planner<'s> {
             .get(&definition.start)
             .cloned()
             .unwrap_or(definition.clone());
-        page.definitions.insert(definition.start, page.edits.len());
+        page.definitions
+            .insert(definition.start, Some(page.edits.len()));
         page.edits.push(Edit {
             range,
             replacements: vec![(start..start + old_path.len(), path)],
             expect: Expect::Bytes,
+            links: vec![change],
             repairs: vec![repair],
         });
     }
@@ -586,10 +637,32 @@ fn users(document: &Document) -> HashMap<usize, Range<usize>> {
 /// The splices of `edits` on `contents`, in byte order: edits that overlap or touch become one
 /// splice of their bytes. Also the repairs they make. An edit whose replacements would overlap
 /// those of an earlier one is left out with its repairs.
-fn merge(contents: &str, mut edits: Vec<Edit>) -> (Vec<Splice>, Vec<Repair>) {
+fn merge(contents: &str, mut edits: Vec<Edit>) -> (Vec<Splice>, Vec<Repair>, Vec<LinkChange>) {
     edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
     let mut merged: Vec<Edit> = Vec::with_capacity(edits.len());
+    // Definitions at EOF can put every edit in one splice. Only the two neighbours
+    // of a replacement can conflict with it. Admit all of an edit or none of it.
+    let mut occupied = BTreeSet::new();
     for mut edit in edits {
+        let overlaps = edit.replacements.iter().any(|(range, _)| {
+            let key = (range.start, range.end);
+            occupied
+                .range(..key)
+                .next_back()
+                .is_some_and(|&(_, end)| end > range.start)
+                || occupied
+                    .range(key..)
+                    .next()
+                    .is_some_and(|&(start, end)| start < range.end || (start, end) == key)
+        });
+        if overlaps {
+            continue;
+        }
+        occupied.extend(
+            edit.replacements
+                .iter()
+                .map(|(range, _)| (range.start, range.end)),
+        );
         let Some(last) = merged
             .last_mut()
             .filter(|last| edit.range.start <= last.range.end)
@@ -597,24 +670,19 @@ fn merge(contents: &str, mut edits: Vec<Edit>) -> (Vec<Splice>, Vec<Repair>) {
             merged.push(edit);
             continue;
         };
-        let mut replacements = last.replacements.clone();
-        replacements.append(&mut edit.replacements);
-        replacements.sort_by_key(|(range, _)| (range.start, range.end));
-        let apart = replacements.windows(2).all(|pair| {
-            let (a, b) = (&pair[0].0, &pair[1].0);
-            a.end <= b.start && !(a.is_empty() && b.is_empty() && a.start == b.start)
-        });
-        if !apart {
-            continue;
-        }
-        last.range = last.range.start..last.range.end.max(edit.range.end);
-        last.replacements = replacements;
+        last.range.end = last.range.end.max(edit.range.end);
+        last.replacements.append(&mut edit.replacements);
+        last.links.append(&mut edit.links);
         last.expect = Expect::Bytes;
         last.repairs.append(&mut edit.repairs);
     }
     let mut splices = Vec::with_capacity(merged.len());
     let mut repairs = Vec::new();
-    for edit in merged {
+    let mut links = Vec::new();
+    for mut edit in merged {
+        links.append(&mut edit.links);
+        edit.replacements
+            .sort_unstable_by_key(|(range, _)| (range.start, range.end));
         let mut text = String::new();
         let mut at = edit.range.start;
         for (range, replacement) in &edit.replacements {
@@ -630,7 +698,8 @@ fn merge(contents: &str, mut edits: Vec<Edit>) -> (Vec<Splice>, Vec<Repair>) {
         });
         repairs.extend(edit.repairs);
     }
-    (splices, repairs)
+    links.sort_unstable_by_key(|link| link.at);
+    (splices, repairs, links)
 }
 
 /// Whether `line`, with its line ending, holds only spaces and tabs.

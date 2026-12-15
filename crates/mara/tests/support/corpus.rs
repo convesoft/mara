@@ -1051,6 +1051,23 @@ impl Hub {
         write(self.root(), path, markers.as_bytes());
     }
 
+    /// All users precede all definitions, so the repair ranges overlap in one splice.
+    pub fn add_trailing_definitions(&self) {
+        let mut page = String::new();
+        for n in 0..self.edges {
+            let _ = writeln!(
+                page,
+                "[Read the requirement][r{n}] ![Project logo](keep.png) [Return to the requirement][r{n}]"
+            );
+        }
+        page.push('\n');
+        let mid = Self::mid(0);
+        for n in 0..self.edges {
+            let _ = writeln!(page, "[r{n}]: hub.mara.md?q={n}#{mid} 'Shared'");
+        }
+        write(self.root(), "docs/trailing.mara.md", page.as_bytes());
+    }
+
     /// Moves the hub item's document to another directory by hand, which leaves every source's
     /// link to it stale.
     pub fn move_hub(&self) {

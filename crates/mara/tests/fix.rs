@@ -671,6 +671,126 @@ fn skips_ambiguous_and_escaped_destinations_with_queries() {
     assert_eq!(project.diagnostics(), expected);
 }
 
+// @mara verifies ADR-LINK-DESTINATION-SPELLING
+// @mara verifies REQ-ONE-FIX-OPERATION
+#[test]
+fn skips_lookalikes_in_titles_and_labels() {
+    let path = "docs/a.mara.md";
+    let url = format!("old.mara.md?q#{B}");
+    let entity = url.replace('.', "&#46;");
+    let escaped = url.replace('.', "\\.");
+    let lines = [
+        format!("[link]({entity} \"]({url} )\")"),
+        format!("[link]({escaped} '](<{url}> )')"),
+        format!("[link]({url} \"]({url} )\")"),
+        format!("[link](<{url}> '{url}')"),
+        format!("[` ]({url} )`]({entity})"),
+        format!("[![alt]({url} \"img\")]({escaped})"),
+        format!("[<span title=\"]({url} )\">x</span>]({entity})"),
+        format!("[<!-- ](<{url}> ) -->x]({escaped})"),
+        "[one][r] and [two][s]".to_owned(),
+    ];
+    let source = format!(
+        "{}\n\n[r]: {entity} \"{url}\"\n[s]: <{url}> '{url}'\n",
+        lines.join("\n")
+    );
+    let project = Project::with(&[
+        (path, source),
+        ("docs/b.mara.md", item(B, "REQ-B", "", "Target.")),
+    ]);
+    let problems = (1..=9)
+        .chain([9])
+        .map(|line| at("stale-link-path", path, line))
+        .collect::<Vec<_>>();
+    assert_eq!(project.diagnostics(), problems);
+    let before = project.tree();
+    assert_eq!(project.fix().repairs(), []);
+    assert_eq!(project.tree(), before);
+    assert_eq!(project.diagnostics(), problems);
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies REQ-ONE-FIX-OPERATION
+#[test]
+fn fixes_shared_users_and_only_the_outer_inline_destination() {
+    let path = "docs/a.mara.md";
+    let source = item(
+        A,
+        "REQ-A",
+        "| Refines | [REQ-B][r] |\n",
+        &format!(
+            "[one][r] and [^SS].\n\n\
+             [![alt](picture.png 'img') <i title=\"](\">x</i>](<old?inline#{B}> 'Inline')\n\n\
+             [other][x] ![logo][x] and [two][r]. [![x][]](<old?logo#{B}>).\n\n\
+             [^ß]: **See [other][x]**.  \n    More.\n\n\
+             [x]: /keep \"Original\"\n[r]: <old?raw=%3F#{B}> \"Shared\""
+        ),
+    );
+    let project = Project::with(&[
+        (path, source.clone()),
+        ("docs/q?mark.mara.md", item(B, "REQ-B", "", "Target.")),
+    ]);
+    let problems = [9, 11, 13, 15, 15].map(|line| at("stale-link-path", path, line));
+    assert_eq!(project.diagnostics(), problems);
+    assert_eq!(project.fix().repairs(), problems);
+    let expected = source
+        .replace("[REQ-B][r]", &format!("[REQ-B](q%3Fmark.mara.md#{B})"))
+        .replace("<old?", "<q%3Fmark.mara.md?");
+    assert_eq!(project.read(path), expected);
+    assert_eq!(project.diagnostics(), []);
+    let tree = project.tree();
+    assert_eq!(project.fix().repairs(), []);
+    assert_eq!(project.tree(), tree);
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn refuses_a_definition_repair_that_redirects_an_image_before_writing_any_file() {
+    let path = "docs/z.mara.md";
+    let project = Project::with(&[
+        ("docs/a.mara.md", format!("[first](old#{B})\n")),
+        ("docs/b.mara.md", item(B, "REQ-B", "", "Target.")),
+        (
+            path,
+            format!("[one][r] ![keep][r] [two][r]\n\n[r]: old?raw#{B} 'title'\n"),
+        ),
+    ]);
+    assert_eq!(
+        project.diagnostics(),
+        [
+            at("stale-link-path", "docs/a.mara.md", 1),
+            at("stale-link-path", path, 1),
+            at("stale-link-path", path, 1),
+        ]
+    );
+    let before = project.tree();
+    let failure = project.fix();
+    assert_eq!(failure.code(), Some(1), "{failure:?}");
+    assert_eq!(failure.error(), "unreadable-edit");
+    assert_eq!(failure.json()["error"]["diagnostics"][0]["path"], path);
+    assert_eq!(project.tree(), before);
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn refuses_if_the_longer_destination_would_leave_users_unresolved() {
+    // The longer URL exhausts pulldown-cmark's reference expansion limit.
+    let users = "[user][r] ".repeat(1_000);
+    let target = format!("docs/{}.mara.md", "long".repeat(30));
+    let project = Project::with(&[
+        ("docs/a.mara.md", format!("{users}\n\n[r]: old#{B}\n")),
+        (&target, item(B, "REQ-B", "", "Target.")),
+    ]);
+    let before = project.tree();
+    let failure = project.fix();
+    assert_eq!(failure.code(), Some(1), "{failure:?}");
+    assert_eq!(failure.error(), "unreadable-edit");
+    assert_eq!(project.tree(), before);
+}
+
 #[test]
 fn repairs_malformed_item_formatting() {
     let a = item(A, "REQ-A", "", "Body of A.");

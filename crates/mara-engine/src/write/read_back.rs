@@ -12,12 +12,18 @@ use std::ops::Range;
 
 use super::{Expect, Misread, RowChange, Splice};
 use crate::document::{Item, Reference, ReferenceKind, Row, front_matter};
+use crate::fix::{ChangeKind, LinkChange};
 use crate::snapshot::ParsedFile;
 
 /// Checks that `new`, the parse of `old` with `splices` applied, reads as
 /// [`super::ReadBack::edit`] requires.
-pub(super) fn check(old: &ParsedFile, new: &ParsedFile, splices: &[Splice]) -> Result<(), Misread> {
-    Reading::new(old, new, splices).check()
+pub(super) fn check(
+    old: &ParsedFile,
+    new: &ParsedFile,
+    splices: &[Splice],
+    links: Option<&[LinkChange]>,
+) -> Result<(), Misread> {
+    Reading::new(old, new, splices).check(links)
 }
 
 /// An edit's old and new parse, with where each splice's text lands.
@@ -70,7 +76,7 @@ impl<'r> Reading<'r> {
         }
     }
 
-    fn check(mut self) -> Checked {
+    fn check(mut self, links: Option<&[LinkChange]>) -> Checked {
         if markdown_start(&self.old.contents) != markdown_start(&self.new.contents) {
             return misread(
                 1,
@@ -84,7 +90,11 @@ impl<'r> Reading<'r> {
         let inserted = self.inserted()?;
         self.items(&inserted)?;
         self.rows()?;
-        self.references()?;
+        let mut checked = HashSet::new();
+        if let Some(links) = links {
+            self.repaired_references(links, &mut checked)?;
+        }
+        self.references(&mut checked)?;
         self.blocks()?;
         self.problems(&inserted)
     }
@@ -431,13 +441,72 @@ impl<'r> Reading<'r> {
         Ok(())
     }
 
+    // @mara implements ADR-READ-BACK-EVERY-EDIT
+    /// Fix preserves reference order. Only a bare ID adds a link. A definition and all
+    /// its users may share one splice with unrelated links, images and footnotes.
+    fn repaired_references(&self, links: &[LinkChange], checked: &mut HashSet<usize>) -> Checked {
+        let mut before = self.old.document.references.iter().peekable();
+        let mut after = self.new.document.references.iter();
+        let mut changes = links.iter().peekable();
+        let mismatch = |at| Misread {
+            line: self.line(at),
+            message: "a repair would change a reference unexpectedly. Check the link, its title \
+                      and any shared definition or write the link inline"
+                .to_owned(),
+        };
+        while before.peek().is_some() || changes.peek().is_some() {
+            if let Some(change) = changes.next_if(|change| {
+                before
+                    .peek()
+                    .is_none_or(|reference| change.at <= reference.span.start)
+            }) {
+                let title = match change.kind {
+                    ChangeKind::BareId => "",
+                    ChangeKind::Relation | ChangeKind::Mention => {
+                        let old = before
+                            .next()
+                            .filter(|reference| {
+                                reference.span.start == change.at
+                                    && reference.kind == ReferenceKind::Link
+                            })
+                            .ok_or_else(|| mismatch(change.at))?;
+                        if change.kind == ChangeKind::Relation {
+                            ""
+                        } else {
+                            &old.title
+                        }
+                    }
+                };
+                if !after.next().is_some_and(|new| {
+                    new.kind == ReferenceKind::Link
+                        && new.destination == change.destination
+                        && new.title == title
+                }) {
+                    return Err(mismatch(change.at));
+                }
+            } else if let Some(old) = before.next()
+                && !after
+                    .next()
+                    .is_some_and(|new| self.same_reading(old, new, checked))
+            {
+                return Err(mismatch(old.span.start));
+            }
+        }
+        if let Some(extra) = after.next() {
+            return misread(
+                self.old_line(extra.span.start),
+                "the repair would add an unexpected reference".to_owned(),
+            );
+        }
+        Ok(())
+    }
+
     /// Every link, image and footnote reference whose bytes the edit leaves alone reads as
     /// before, in the same item or narrative, and no other appears outside the text the edit
     /// writes.
-    fn references(&self) -> Checked {
+    fn references(&self, checked: &mut HashSet<usize>) -> Checked {
         let old_references = &self.old.document.references;
         let new_references = &self.new.document.references;
-        let mut checked = HashSet::new();
         for reference in old_references {
             if self.changed(&reference.span) {
                 continue;
@@ -448,7 +517,7 @@ impl<'r> Reading<'r> {
             let old_owner = holder(&self.old.document.items, reference.span.start);
             let new_owner = holder(&self.new.document.items, at);
             let same_owner = old_owner.map(|item| &item.mid) == new_owner.map(|item| &item.mid);
-            let same = found.is_some_and(|after| self.same_reading(reference, after, &mut checked));
+            let same = found.is_some_and(|after| self.same_reading(reference, after, checked));
             if same && same_owner {
                 continue;
             }

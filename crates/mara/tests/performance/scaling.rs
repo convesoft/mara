@@ -157,6 +157,7 @@ fn hub_and_search_growth_per_doubling() {
         .iter()
         .map(|&size| {
             let hub = Hub::with_mentions(size);
+            hub.add_trailing_definitions();
             hub.move_hub();
             (size, hub)
         })
@@ -166,7 +167,7 @@ fn hub_and_search_growth_per_doubling() {
     };
     check_writes(
         &moved,
-        "mara project fix on a hub moved by hand",
+        "mara project fix on a moved hub with interleaved and trailing definitions",
         run,
         |hub| hub.root(),
     );

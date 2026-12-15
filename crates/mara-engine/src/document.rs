@@ -21,7 +21,7 @@ use crate::work::WorkCounts;
 
 /// The version of everything [`parse`] derives from a document's bytes, search words included.
 /// A change to any of it takes a new version, which changes every [`DocumentKey`].
-pub const PARSER_VERSION: u32 = 14;
+pub const PARSER_VERSION: u32 = 15;
 
 /// The key of a parsed document: parser version and file hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -271,6 +271,8 @@ pub struct Reference {
     pub kind: ReferenceKind,
     /// Bytes of the whole link, image or footnote reference.
     pub span: Range<usize>,
+    /// The closing bracket of an inline link's text, after its last parsed child.
+    pub inline_close: Option<usize>,
     /// Where a link or an image leads, as resolved; a footnote reference's label.
     pub destination: String,
     /// A link's or an image's title, as resolved.
@@ -393,6 +395,8 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
     let mut reader = region::Reader::new(text, lines);
     let at = |span: Range<usize>| span.start + start..span.end + start;
     let mut references = Vec::new();
+    let mut links = Vec::new();
+    let mut previous_end = 0;
     // Match pulldown-cmark's UniCase keys on its whitespace-normalized labels.
     let mut footnote_spans = HashMap::new();
     let mut footnotes = Footnotes::default();
@@ -432,7 +436,11 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
                 if *link_type == LinkType::Collapsed && text[span.end..].starts_with("[]") {
                     span.end += 2;
                 }
+                if kind == ReferenceKind::Link {
+                    links.push((*link_type == LinkType::Inline).then_some(references.len()));
+                }
                 references.push(Reference {
+                    inline_close: None,
                     kind,
                     span,
                     destination: dest_url.to_string(),
@@ -440,7 +448,13 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
                     definition,
                 });
             }
+            Event::End(TagEnd::Link) => {
+                if let Some(index) = links.pop().flatten() {
+                    references[index].inline_close = Some(previous_end);
+                }
+            }
             Event::FootnoteReference(label) => references.push(Reference {
+                inline_close: None,
                 kind: ReferenceKind::Footnote,
                 span: span.clone(),
                 destination: label.to_string(),
@@ -476,6 +490,13 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
         if footnote_depth > 0 {
             footnotes.events.push(event.clone().into_static());
         }
+        previous_end = match &event {
+            // An empty label has no child event. A collapsed image omits its final
+            // `[]` from the parser span, including when it ends a link's label.
+            Event::Start(Tag::Link { .. }) => span.start + 1,
+            Event::End(TagEnd::Image) if text[span.end..].starts_with("[]") => span.end + 2,
+            _ => span.end,
+        };
         reader.event(event, span);
     }
     for reference in &mut references {

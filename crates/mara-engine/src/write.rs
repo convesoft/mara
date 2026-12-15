@@ -14,6 +14,7 @@ use std::ops::Range;
 
 use crate::diagnostic::Diagnostic;
 use crate::document::{self, Document, Item, Row, front_matter, lines};
+use crate::fix::{DocumentFix, LinkChange};
 use crate::snapshot::{ParsedFile, Snapshot};
 use crate::work::WorkCounts;
 
@@ -97,6 +98,26 @@ impl<'s> ReadBack<'s> {
         splices: &[Splice],
         work: &mut WorkCounts,
     ) -> Result<ParsedFile, Misread> {
+        self.checked(old, splices, None, work)
+    }
+
+    /// Check the references of a fix against its plan, including those inside its splices.
+    pub fn repair(
+        &mut self,
+        old: &ParsedFile,
+        fix: &DocumentFix,
+        work: &mut WorkCounts,
+    ) -> Result<ParsedFile, Misread> {
+        self.checked(old, &fix.splices, Some(&fix.links), work)
+    }
+
+    fn checked(
+        &mut self,
+        old: &ParsedFile,
+        splices: &[Splice],
+        links: Option<&[LinkChange]>,
+        work: &mut WorkCounts,
+    ) -> Result<ParsedFile, Misread> {
         let contents = apply(&old.contents, splices).into_boxed_slice();
         let document = match self.parsed.get(&contents) {
             Some(document) => document.clone(),
@@ -112,7 +133,7 @@ impl<'s> ReadBack<'s> {
             }
         };
         let new = ParsedFile { contents, document };
-        read_back::check(old, &new, splices)?;
+        read_back::check(old, &new, splices, links)?;
         Ok(new)
     }
 }
@@ -268,6 +289,10 @@ pub fn table(rows: &[String], eol: &str) -> String {
 /// The relation link from the document at `from` to the item with ID `id` and MID `mid` in the
 /// document at `to`, both relative to the project root.
 pub fn link(id: &str, mid: &str, from: &str, to: &str) -> String {
+    link_to(id, &format!("{}#{mid}", relative(from, to)))
+}
+
+pub(crate) fn link_to(id: &str, destination: &str) -> String {
     let mut text = String::with_capacity(id.len());
     for c in id.chars() {
         if c.is_ascii_punctuation() && c != '-' {
@@ -275,7 +300,7 @@ pub fn link(id: &str, mid: &str, from: &str, to: &str) -> String {
         }
         text.push(c);
     }
-    format!("[{text}]({}#{mid})", relative(from, to))
+    format!("[{text}]({destination})")
 }
 
 /// The path of `to` relative to the document at `from`, empty when they are the same file. The
