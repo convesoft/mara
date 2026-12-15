@@ -118,15 +118,15 @@ function nodes(proof) {
 /**
  * `query report` with `args` in `workspace` and in CLI direct mode, between `project validate`,
  * and `query gate` with `gate` where given, before and after it, which it must leave as they were.
- * Returns the report of CLI direct mode, which `normalize` made alike.
+ * Returns the report of CLI direct mode.
  */
-async function report(workspace, args, { normalize, gate } = {}) {
+async function report(workspace, args, { gate } = {}) {
   const outcomes = async () => [
     await workspace.request("project_validate"),
     gate ? await workspace.request("query_gate", gate) : null,
   ];
   const before = await outcomes();
-  const reported = await workspace.request("query_report", args, normalize);
+  const reported = await workspace.request("query_report", args);
   assert.deepEqual(await outcomes(), before, `the report of ${JSON.stringify(args)} changed them`);
   return reported;
 }
@@ -195,10 +195,9 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     ]) {
       explained(await report(workspace, { name, id }));
     }
-    // The same proofs but for the internal number of a record in a step's atom, which Soufflé's
-    // two builds give differently (explanation tests, the program isolation probes; mara-ecnpg6).
-    const records = (value) => JSON.parse(JSON.stringify(value).replace(/record #\d+/g, "record #…"));
-    explained(await report(workspace, { name: "placed", id: "NEED-ONE" }, { normalize: records }));
+    const placed = await report(workspace, { name: "placed", id: "NEED-ONE" });
+    explained(placed);
+    assert.equal(placed.rows[0].proof.children[0].atom, "at(record #1)");
 
     await declare(workspace, `.include "mara.dl"\n.decl early(m: Mid)\nearly(m) :- item(m, _, i, _, _, _), i < "Z".\n`, invariant("early", "p.dl", "early", "warning"));
     const early = await report(workspace, { name: "early", id: "REQ-A" });
@@ -233,6 +232,121 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
       const counted = await report(workspace, { name, id: "NEED-ONE" });
       assert.equal(counted.report.outcome, "failed");
       assert.ok(counted.rows.length > 0 && counted.rows.every((row) => row.unexplained), JSON.stringify(counted));
+    }
+  });
+
+  test("record identity follows types and visible encounters within each root proof", async () => {
+    const workspace = await Compared.create(page, "programs");
+    const text = 'quoted ", record #99, " here, record #1 (é)';
+    const document = workspace.supplied.files.get("docs/a.mara.md").toString("utf8");
+    await workspace.write("docs/a.mara.md", document.replace("### Héllo", `### ${text}`));
+    const program = `.include "mara.dl"
+.type A = [x: number]
+.type Alias = A
+.type B = [x: number]
+.type C = [x: number, y: number]
+.decl choice(n: number)
+choice(1).
+choice(2).
+.decl mixed(m: Mid, n: number, empty: A, a: A, b: B, t: symbol, c: C, again: A, alias: Alias)
+mixed(m,n,nil,[n],[n],t,[n,n],[n],[n]) :- title(m,t), choice(n).
+.decl records(m: Mid, n: number)
+records(m,n) :- mixed(m,n,_,_,_,_,_,_,_).
+`;
+    await declare(workspace, program, invariant("records", "p.dl", "records", "warning"));
+    const args = { name: "records", id: "REQ-B" };
+    const browser = await workspace.browser("query_report", args, { debugStats: true });
+    // One readiness round, then one per selected row.
+    assert.deepEqual([browser.stats.program_runs, browser.stats.subprocess_spawns], [3, 0]);
+    const result = await report(workspace, args);
+    explained(result);
+    assert.deepEqual(result.rows.map((row) => row.values), [[mid(2), 1], [mid(2), 2]]);
+    for (const { values: [m, n], proof } of result.rows) {
+      assert.equal(
+        proof.children[0].atom,
+        `mixed("${m}", ${n}, record #0, record #1, record #2, "${text}", record #3, record #1, record #1)`,
+      );
+    }
+    const stats = cliStats(workspace.root, "query_report", args);
+    assert.deepEqual([stats.program_runs, stats.subprocess_spawns], [1, 1]);
+  });
+
+  test("hidden negation tuples and subproof references consume no record labels", async () => {
+    const workspace = await Compared.create(page, "programs");
+    const program = `.include "mara.dl"
+.type R = [x: number]
+.decl seen(r: R, m: Mid)
+seen([l],m) :- item(m,_,_,_,_,l).
+.decl deep(m: Mid, a: R, b: R)
+deep(m,[101],[102]) :- title(m,_).
+.decl bridge(m: Mid)
+bridge(m) :- deep(m,_,_).
+.decl branch(m: Mid)
+branch(m) :- bridge(m), title(m,_).
+.decl visible(m: Mid, r: R)
+visible(m,[102]) :- title(m,_).
+.decl result(m: Mid)
+result(m) :- !seen([99],_), branch(m), !seen([100],m), visible(m,_), !seen([102],m).
+`;
+    await declare(workspace, program, invariant("result", "p.dl", "result", "warning"));
+    const result = await report(workspace, { name: "result", id: "REQ-A" });
+    explained(result);
+    // Soufflé sends the depth-four step in a later reply, after the root's other children.
+    const [wildcard, branch, first, visible, repeated] = result.rows[0].proof.children;
+    assert.equal(wildcard.absent, "seen([99],_)");
+    assert.equal(first.absent, `seen(record #1, "${mid(1)}")`);
+    assert.equal(visible.atom, `visible("${mid(1)}", record #2)`);
+    assert.equal(repeated.absent, `seen(record #2, "${mid(1)}")`);
+    assert.equal(branch.children[0].children[0].atom, `deep("${mid(1)}", record #3, record #2)`);
+  });
+
+  test("the escaped proof includes its final record labels at the 32 KiB boundary", async () => {
+    const workspace = await Compared.create(page, "programs");
+    // Pack twenty records before the first visible one so the raw handle takes more digits.
+    await declare(workspace, `.include "mara.dl"
+.type R = [x: number]
+.decl seen(r: R)
+seen([n]) :- n = range(0,20).
+.decl result(m: Mid)
+result(m) :- item(m,_, "REQ-A",_,_,_), item(b,_, "REQ-B",_,_,_), title(b,_), !seen([101]).
+`, invariant("result", "p.dl", "result", "warning"));
+    const document = workspace.supplied.files.get("docs/a.mara.md").toString("utf8");
+    const row = async (padding) => {
+      const title = 'é "record #99"' + "x".repeat(padding);
+      await workspace.write("docs/a.mara.md", document.replace("### Héllo", `### ${title}`));
+      const result = await workspace.request("query_report", { name: "result", id: "REQ-A" });
+      assert.equal(result.error, undefined, JSON.stringify(result.error));
+      return result.rows[0];
+    };
+    const size = (proof) => Buffer.byteLength(JSON.stringify(proof));
+    const sample = await row(0);
+    assert.deepEqual(nodes(sample.proof).flatMap((node) => node.absent ?? []), ["seen(record #1)"]);
+    const padding = 32768 - size(sample.proof);
+    assert.equal(size((await row(padding)).proof), 32768);
+    assert.match((await row(padding + 1)).unexplained, /32769 bytes, more than the 32768/);
+  });
+
+  test("record proofs stop above 1,000 steps before checking byte size", async () => {
+    const workspace = await Compared.create(page, "programs");
+    // 1 root + 9 groups of (1 + 10 branches of (1 + 10 leaves)) = 1,000.
+    const ten = Array.from({ length: 10 }, (_, n) => n);
+    const nine = ten.slice(1);
+    const facts = nine.map((i) => `d${i}(${i})`).join(", ");
+    const branches = ten.map((i) => `b${i}(m,_)`).join(", ");
+    const program = `.include "mara.dl"
+.type R = [x: number]
+${nine.map((i) => `.decl d${i}(n: number)
+d${i}(${i}).`).join("\n")}
+${ten.map((i) => `.decl b${i}(m: Mid, r: R)
+b${i}(m,[${i}]) :- title(m,_), ${facts}.`).join("\n")}
+${nine.map((i) => `.decl g${i}(m: Mid, r: R)
+g${i}(m,[${i}]) :- ${branches}.`).join("\n")}
+.decl result(m: Mid)
+result(m) :- ${nine.map((i) => `g${i}(m,_)`).join(", ")}`;
+    for (const extra of ["", ", title(m,_)"]) {
+      await declare(workspace, `${program}${extra}.\n`, invariant("result", "p.dl", "result", "warning"));
+      const result = await workspace.request("query_report", { name: "result", id: "REQ-A" });
+      assert.match(result.rows[0].unexplained, extra ? /more than 1000 steps/ : /more than the 32768/);
     }
   });
 
