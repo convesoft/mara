@@ -1,11 +1,7 @@
 ---
 title: Define insertion at the first anchor consistently for create and move
-status: todo
+status: in-progress
 type: bug
-priority: deferred
-tags:
-  - deferred
-  - backlog
 discovered_from: mara-8vqk4a
 created_at: 2026-11-16T11:09:50Z
 ---
