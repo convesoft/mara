@@ -168,13 +168,16 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | ID | ADR-DISPATCHED-RELEASE |
 | Status | Accepted |
 
-- **Decision** Dispatch releases manually from a tested commit on `main`. Default to a dry run. Publish verified tarballs before tagging the commit.
+- **Decision** Dispatch the [release workflow](distribution.mara.md#release-workflow) manually and default to a dry run. Require CI and the dry run to pass on the same version commit on `main`. The dry run covers package builds, packing, installation and the GLIBC floor that CI skips. Publish verified tarballs before tagging the commit.
+- **Decision** Keep the release scripts and test them against loopback npm and GitHub servers and a disposable Git remote. Dry runs skip the Publish, Registry check and Tag jobs, including recovery of interrupted uploads.
 - **Decision** Credit authors by name in release notes. Disable GitHub username lookup because Nx sends commit email addresses to external services even during dry runs.
 - **Decision** For stable 0.4.0 alone, start the notes after `d7f0e73` and include [upgrade steps](migration.mara.md#steps). Omit the date so a retry on another day reproduces the preview.
 - **Rejected** Starting at `v0.3.0` includes changes to the discarded implementation. Starting at a release candidate omits part of the rewrite.
 - **Rejected** Publishing on every merge that changes `CHANGELOG.md` would turn a changelog edit into a release.
 - **Rejected** Publishing from the integration branch would conflict with the release environment’s branch policy and existing provenance.
-- **Rejected** Automatic dry runs on every push would queue ahead of manual releases.
+- **Rejected** Moving the shell back inline and dropping its tests would leave failures and retries untested until publication.
+- **Rejected** Automatic dry runs on every push to `main` could delay a manual release on the same ref.
+- **Rejected** Dry runs on pull requests that change release inputs cannot verify the final commit on `main`. Between releases, Prepare rejects versions already tagged or published.
 
 ---
 
