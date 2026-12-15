@@ -1,19 +1,23 @@
 ---
 title: Review the decisions workers made in alpha.6
-status: todo
+status: done
 type: task
 tags:
   - maintainer
 blocked_by:
   - mara-xzfeyj
+related:
+  - mara-ecnpg6
+  - mara-6qcfn5
 created_at: 2026-11-14T11:14:21Z
+closed_at: 2026-12-15T13:21:08Z
 ---
 
 Goal: the maintainer reviews what workers decided on their own in the alpha.6 slice.
 
 Context: AGENTS.md (Deciding during the rewrite). When the alpha.6 epic (mara-xzfeyj) closes, the orchestrator appends the `## Decisions made` list of each of its issues below. This issue blocks the release workflow, not the next slice. No worker starts it.
 
-- [ ] Every listed decision accepted, or overturned by a follow-up issue
+- [x] Every listed decision accepted, or overturned by a follow-up issue
 
 - 2026-11-16: mara-274e1m (the Verification items for alpha.6) was started before the alpha.5 epic closed, since it writes documents only. Undo: not needed.
 
@@ -60,3 +64,37 @@ Context: AGENTS.md (Deciding during the rewrite). When the alpha.6 epic (mara-xz
 - **mara-865a2e:** `ADR-ONE-MAIN-PACKAGE` (single main package `@convesoft/mara` per `mara-2c6hfk`); `bin/mara.node` mode 0644; Pack dispatcher on `ubuntu-22.04` sharing `.github/actions/emscripten`; vendored `napi-rs-LICENSE`; `pack-dispatcher` reads built artifacts from `target/` and refuses redirected `CARGO_TARGET_DIR`; `cargo metadata --locked` without `--offline`; `packages/mara-browser` private source folder with `browserFiles` in `packages.mjs`.
 - **mara-6s982p:** `code_add_counts` tests deterministic settled (1) and unsettled (3) states; speed-dependent 2-read middle case removed and noted in `VER-CODE-WORK-COUNTERS`.
 - **mara-mv8x83:** `GH_TELEMETRY=false` in `packages/mara-npm/tests/support.mjs` (takes precedence over `DO_NOT_TRACK`).
+
+## Decisions made
+
+The orchestrator accepted these choices for alpha.6 under delegated authority. This technical review covers the implementation at `059822a` and leaves publication approval open. The lean migration in `61a51d4` replaced the original DES and VER references.
+
+- **mara-274e1m, mara-gn76br** — Accept the completed sequence. Documentation work in `fa88e93` could start before alpha.5 closed. The docs packer (`c3e6268`) followed both the rc.2 bump (`ec7ac67`) and the release scripts (`361f00b`) because they shared file checks. The Rust host suite runs Node tests, Playwright Chromium and strict TypeScript checks.
+- **mara-fkkcad** — Keep the opt-in loopback listener on `std::net` and `httparse` (ADR-HTTPARSE-LISTENER, REQ-BROWSER-ACCESS-AUTHORIZED). `cli/daemon.rs` resolves allowed roots from the startup working directory and checks the scheme, rejects uppercase and forbidden characters, parses bracketed IPv6 and requires canonical nondefault ports when present. These checks and byte-for-byte origin comparison supersede the earlier attempt to reproduce browser URL parsing. `server/http.rs` serves v1 `POST /operation`, takes inputs through `supplied`, refuses `project` and `input` options, and returns 204 for allowed preflight, 400/401/403/404 for malformed, token, access and route failures, and 503 for new work during shutdown. Keep 10 s per read/write and 100 ms stop polling. Admitted writes still send their reply. Reads overtaken by shutdown do not. `tests/daemon/browser.rs` checks refusal bodies, pending writes and `../` rejection with `invalid-argument` and no change in the other project. This replaces `not-an-input`. macOS `lsof` stays in mara-ag4ees.
+- **mara-jptfbq** — Keep the shared host library with a separate memory filesystem per WASM instance, the logical clock and pruning on last removal (ADR-MEMORY-FILESYSTEM). `workspace.test.mjs` covers writes, removal, export with base hashes and unsendable arguments (`invalid-argument`, workspace still usable). `work_counters.test.mjs` confirms zero file reads for caller bytes, superseding the withdrawn count. Keep the four raw function exports, the JSON and file byte frame (ADR-RAW-WASM-MODULE), the release WASM build and wasm32 lint (mara-apb968). CI now installs full Chromium without the shell in `checks.yml`. `support/browser.mjs` includes Playwright version, executable path, size and mtime in the cache key.
+- **mara-xsm8w6** — Accept moving the cached Soufflé WASM build from mara-4dr2p2 into alpha.6 (mara-xzfeyj). Keep replay by passes, previous-round fallback on explanation timeout and zero subprocesses (ADR-BROWSER-EVALUATION-PASSES, `rules/browser.rs`). After validation the invariant query reuses its result. No invariant uses `readiness.dl`, so its view runs once and then reuses its result (REQ-WORK-FOLLOWS-CHANGE). Install SDK 6.0.12 on a CI cache miss and check the patch checksum and Node smoke test on reuse. Keep `EXIT_RUNTIME`, a 1 GiB memory ceiling with abort on allocation failure and an 8 MiB stack with overflow checks. `output-limit.js` intercepts each instance's writes, `souffle-worker.js` rechecks size and the smoke run forces a 16-byte bound. The 10 s default evaluation deadline remains provisional. The 1 s override in `limits.test.mjs` stops the worker and preserves edits (REQ-EVALUATION-TIME-LIMIT). Interpreter-only C++ catches for conversion faults supersede “no C++ exceptions” (mara-zeecxe, ADR-SOUFFLE-AS-PROCESS, `limits.test.mjs`).
+- **mara-vfkgbs** — Keep napi-rs on plain Cargo build with `artifacts = []` and forwarded test parameters (ADR-NAPI-RS-ADDON). `dladdr` finds the sibling executable and the addon fixes the build identity on first use. Embedded calls leave signals and umask alone. Direct mode skips lookup and daemon mode falls back in-process without a readable procfs umask. Keep `createClient` and `connectDaemon` with shared `operations.d.ts`, required-option checks and value-only mapping of `malformed-request` to `invalid-argument`. `library/{types,daemon,timing,parity}.test.mjs` cover typing, replacement, signals and four-host parity. `programs.test.mjs` checks identical validation before and after the eight-link ancestry report.
+- **mara-xh6mp6, mara-6s982p** — Keep the consuming `kill_once` and its flag in code tests so drop frees the owned paths. Daemon and warm scaling tests retain the second kill pass. `performance/code_add.rs` fixes settled and unsettled configurations at 1 and 3 reads and hashes respectively. Two reads remain possible but depend on timing.
+- **mara-23j2h9, mara-mv8x83** — Keep tested Bash steps, standalone checked assignments, explicit `--provenance`, one native-first package table and uncached npm tests (ADR-DISPATCHED-RELEASE). `workflow.test.mjs` excludes test overrides. `support.mjs` proxies `gh` locally with `GH_TELEMETRY=false`. npm 12.2.1 filters prereleases and deprecated versions from its duplicate check. Keep explicit registry reads and the stable-version race in `dry-run.test.mjs`.
+- **mara-n918j4** — Keep `mara` as the sole release project in `nx.json`, default tag message, release title and strict prerelease matching. The default stable range from `v0.3.0` includes unshipped changes. Before rehearsal, disable author email lookups (mara-wca0jn). Exclude `d7f0e73` and its ancestors and add upgrade guidance (mara-b0fmb1). Dry run and Tag use the same single-tag push arguments. `tag.test.mjs` checks creation of missing parts, preservation of notes and refusal of orphaned releases or mismatched commits.
+- **mara-gn76br** — Keep `docs` as one manifest entry, without a plugin guide (ADR-BUNDLED-DOCS). `docs.test.mjs` and `pack.test.mjs` cover HEAD blobs at 0644, dirty trees, nonregular entries, invalid UTF-8 or LF in names, strict C-locale tar decoding, installed contents in both modes and the registry version hint.
+- **mara-2c6hfk, mara-865a2e** — The single `@convesoft/mara` dispatcher supersedes the provisional separate browser package (ADR-ONE-MAIN-PACKAGE). `packages.mjs` exposes Node at `.` and the workspace, daemon client and both WASM modules at `./browser`. The browser source package stays private. The dispatcher uses `process.execve` and requires Node 26.1.0 or later after rc.2 (ADR-KEEP-PLATFORMS-AND-NODE). Native packages carry `bin/mara.node` at 0644. Keep Ubuntu 22.04 dispatcher packing and the shared SDK action. Both `copy-module.mjs` and dispatcher packing refuse a redirected target directory, superseding the option to copy from another target (mara-6z7bjs). Keep target-specific locked Cargo metadata with fetching allowed and vendored napi-rs notices.
+
+## Audit at 4cbcf26
+
+- Confirmed four fixes. mara-w7amcb aligned client errors, null options and unsupported inputs (`parity.test.mjs`). mara-8zm9hk moved availability to the operation table and rejects CLI-only options and malformed input pairs (`daemon/browser.rs`). mara-332wqc reports instantiation faults immediately (`limits.test.mjs`). mara-zfn4jg isolates `library_timing` in nextest and keeps the 200 ms bound.
+- Accept the recorded cancellations. The nine proposals covered fixtures and test layout (mara-dp5tn5, mara-yyvqz7, mara-0np0gc), copying and module size (mara-mmr6mp, mara-rdx1w9, mara-5nnswe), framing and loading (mara-yqvt83, mara-rm6gye) and HTTP layout (mara-2ctbmx). The three issues with audit notes also closed as cancelled (mara-fwy8zs, mara-dwytrs, mara-5d6pcs). Revisit them if measurements or a concrete defect justify the changes.
+
+## Stable questions and release checks
+
+- Leave raw exports versus wasm-bindgen (mara-aedd1d), Cargo versus napi-build (mara-5xvztr), and release scripts and selective dry runs (mara-w8zr8m) open. Accept the Rust and Soufflé notices and unstripped Mara binaries for rc.2 only. Keep the generator (mara-6qcfn5), runtime notices (mara-h5fde2) and symbol stripping (mara-jv0311) separate.
+- Keep Option A provisional in mara-ecnpg6. The unmodified JSON matched for the `placed` report on `NEED-ONE` except for one atom, `at(record #3)` natively and `at(record #2)` in Chromium. `programs.test.mjs` masks record numbers only for this case. The same leaves satisfy REQ-EXPLAIN-OUTCOMES, but the differing atom conflicts with literal equality under REQ-SAME-RESULT-ON-EVERY-HOST. The test mask grants no waiver.
+- The orchestrator reported both local suites passing on omahawk at `059822a`. In the reported local x64 install on a newer host, the binaries passed functional checks but failed the glibc 2.35 symbol checks for `mara`, `souffle` and `mara.node`. Require builds and symbol checks on both Ubuntu 22.04 release images (ADR-LINUX-BUILD-IMAGE) and staged, toolchain-free x64 and arm64 checks with `npx --yes --ignore-scripts @convesoft/mara@0.4.0` in mara-a4m588. The existing npx version check alone cannot verify CLI, MCP, daemon and bundled evaluation.
+- Require passing CI, a successful dry run and omahawk timings on the exact release commit on `main`, publication approval in mara-chjvk9 and published registry checks in mara-qzp1gd. The rc.2 run in mara-avhzdn covers only `4cbcf26`.
+
+## Summary of Changes
+
+Closed the delegated alpha.6 technical review. Retained all original entries and linked the separate proof and licence generator questions. No decision requires a new issue.
+
+- The worktree CLI found nothing to fix. Schema and project validation returned zero errors and warnings. Checked grounding and enforcement links for 28 current items. Neither page of the 120-row enforcement map listed a missing or unavailable check.
+- On omagion, `zban check`, `berth pnpm run checks:fast` and `berth --exclusive pnpm run checks` passed. The functional run passed 828 Rust tests including all ten host tests, plus 110 npm tests. The full run passed the wasm32 build and lint and all 34 selected performance tests on CPUs 0–3. These local runs leave the release measurements on omahawk outstanding.
