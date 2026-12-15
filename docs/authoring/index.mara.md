@@ -163,7 +163,7 @@ Updating an item replaces only the title, field values or body named in the requ
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-A move uses the [same insertion positions as create](#01M7BF6GKV9FQZBDWDZQJVE164) and keeps the item's MID and content. Inbound links and self-links follow the item. Each other link or image in the item keeps its target, or Mara refuses the move before writing any file.
+A move uses the [same insertion positions as create](#01M7BF6GKV9FQZBDWDZQJVE164) and keeps the item's MID and content. Inbound links and self-links follow the item. Each other link, image or footnote reference in the item keeps its target, or Mara refuses the move before writing any file.
 
 ---
 
@@ -238,6 +238,8 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 | Justifies | [REQ-MINIMAL-REWRITE](writes.mara.md#01M7BF6HHH01T5XJNAF7DM433R) |
 
 - Parse the proposed bytes before writing. Reject edits that change the meaning of surrounding Markdown.
+- Resolve each footnote to the first definition in document order using the Markdown parser’s whitespace rules and Unicode case folding. Preserve the label spelling. Lowercasing alone can miss that `[^SS]` uses an earlier `[^ß]` definition.
+- Refuse a new item that uses a footnote definition outside it. Refuse an edit that deletes or shadows the target of an untouched reference, even if another definition matches.
 - Use one locked session for authoring and repair. Check every document against the original snapshot before replacing any file. Reuse the engine's checked parse for single-file edits and check code markers during rename planning.
 - Checking each file just before replacing it could leave earlier files changed when a later edit fails to read back.
 - Enumerating special cases for open fences, HTML, and references missed interactions between blocks.
