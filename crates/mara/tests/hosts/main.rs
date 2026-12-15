@@ -95,6 +95,7 @@ fn library_parity() {
     let host = Host::new();
     let corpus = corpus::Corpus::generate(1, SEED);
     fixtures::copy(corpus.root(), &host.fixture("corpus"));
+    fixtures::grammars(&host);
     fixtures::legacy(&host);
     host.run("library/parity.test.mjs");
 }

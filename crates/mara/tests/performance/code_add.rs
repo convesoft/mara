@@ -365,8 +365,9 @@ fn probes(corpus: &Corpus, outside: &Path) -> Vec<(String, Probe)> {
     let mut probes = Vec::new();
     for case in cli::cases(corpus) {
         let (words, args) = split(&case.args);
-        // The corpus is valid but for the grammar, which `project validate` reports as an error.
-        let status = if words == "project validate" {
+        // Validation reports the missing grammar. Edits that need its markers refuse.
+        let fails = matches!(words.as_str(), "item rename" | "item delete");
+        let status = if fails || words == "project validate" {
             1
         } else {
             case.status
@@ -375,7 +376,7 @@ fn probes(corpus: &Corpus, outside: &Path) -> Vec<(String, Probe)> {
         let probe = Probe {
             args,
             status,
-            fails: false,
+            fails,
             code,
         };
         probes.push((words, probe));
