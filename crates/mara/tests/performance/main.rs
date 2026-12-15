@@ -37,7 +37,7 @@ mod work_counters;
 
 /// The seed of every generated corpus.
 const SEED: u64 = 0x4D41_5241;
-/// Corpus sizes run on every pull request.
+/// Corpus sizes for the required work counts and local scaling measurements.
 const PULL_REQUEST_SIZES: [usize; 3] = [1, 4, 16];
 /// Corpus size run nightly.
 const NIGHTLY_SIZE: usize = 64;

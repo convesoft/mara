@@ -75,11 +75,11 @@ Each pull request and push to `main` runs [three jobs](../.github/workflows/chec
 
 | Job | Checks |
 | --- | --- |
-| Hosts | Always validate the project. Run the selected Nx tests, doctests and integration suites. |
+| Hosts | Always validate the project and check zban. Run the selected Nx tests, doctests and integration suites. |
 | Native | Run the complement of the `ci-functional` filter when both functional shards run. |
-| Release | Always check formatting, lint, zban and the WebAssembly targets. Use the `ci` profile for release correctness and work counts. |
+| Release | Check formatting and lint for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
 
-Pushes to `main` run all functional tests. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only validation and release checks. For the other files, use this table.
+Pushes to `main` run every check in the table for the entire workspace. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. For the other files, use this table.
 
 | Changed files | Functional tests |
 | --- | --- |
@@ -89,6 +89,8 @@ Pushes to `main` run all functional tests. On PRs, [suite selection](../.github/
 | npm or browser packages | Affected Nx projects and all host tests |
 | Other crate changes, shared fixtures, unknown helpers or mixed categories | Affected Nx projects and all CLI integrations on both shards |
 | Any crate manifest or other path outside these categories | Full suites on both shards |
+
+For private test edits, check formatting and lint only in the owning crate. Changes to `mara` or `mara-engine` production code require both WebAssembly checks and the `ci` profile of the optimized performance binary. Changes to `mara-wasm` require the WebAssembly checks. Changes to performance tests, their helpers or shared fixtures require the optimized tests. Combine these checks for mixed changes. Run all checks for manifest changes and unrecognized paths.
 
 For affected projects, `ci-affected` selects individual Rust tests using [nightly coverage](../.github/workflows/coverage.yml). At 02:23 UTC each architecture builds cargo-affected 0.4.1 and collects a fresh baseline with `llvm-tools`. PRs restore the tool, coverage database and Nx context together. An older baseline includes intervening changes. Missing or incompatible coverage runs the selected projects' full suites for that profile.
 

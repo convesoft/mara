@@ -184,7 +184,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | ID | ADR-CI-CHECKS |
 | Status | Accepted |
 
-- Require affected functional tests on pull requests and full suites on pushes to `main` and locally before submission. Always require project validation, deterministic work counts and release-only correctness on both Linux architectures in CI.
+- Validate the project and zban on both Linux architectures for every pull request and push to `main`. Require affected functional tests, lint, formatting, WebAssembly and optimized checks on pull requests. Run the full set on `main` and locally before submission.
 - Run two functional shards and the release checks concurrently on each architecture. Require all three results explicitly so that a skipped or cancelled job cannot satisfy branch protection.
 - For broad changes, balance whole test binaries using measured CI durations and the runner time each test reserves. Put lengthy native waits on the runner that needs no browser setup. A partition by test count can put the slowest tests on one runner.
 
@@ -278,7 +278,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 | Justifies | [REQ-WORK-FOLLOWS-CHANGE](performance.mara.md#01M7BF6H3A6YQ43351V9YSV3SQ) |
 
-- Require deterministic work counts on pull requests and pushes to `main`. Run CPU growth measurements and 64× stress checks nightly as advisory checks. Keep absolute time targets provisional.
+- Require deterministic work counts and release-only correctness on every push to `main` and on pull requests that change the CLI, engine, optimized tests or their inputs. Rebuilding the optimized CLI for unrelated test or documentation edits delays feedback without exercising changed code. Run CPU growth measurements and 64× stress checks nightly as advisory checks. Keep absolute time targets provisional.
 - Shared runner load can change how many samples a measurement needs. Repeating the measurements on each push delays feedback and can block unrelated changes.
 
 ---
@@ -356,7 +356,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | ID | ADR-NX-RUST-TASKS |
 | Status | Accepted |
 
-- Use Nx and `@convesoft/nx-rust` to order and cache Cargo, JS and WASM tasks per worktree. Run crate tests with nextest and doctests with Cargo. Always run release checks uncached.
+- Use Nx and `@convesoft/nx-rust` to order and cache Cargo, JS and WASM tasks per worktree. Run crate tests with nextest and doctests with Cargo. Cache Cargo dependencies separately for debug and optimized builds. Omit workspace binaries that a fresh checkout rebuilds. Run selected optimized tests uncached.
 - On pull requests, select projects with Nx and Rust tests with nx-rust. Collect coverage nightly per architecture to keep instrumentation off the push path. Run full suites on shared changes and on `main` because coverage can miss compile-time dependencies.
 - Select tests that call the Mara library directly by coverage in `mara-in-process`. Keep tests that start the CLI in `mara` and select whole suites by path because their coverage misses work in child processes. Run all CLI suites on shared code changes.
 - Run `mara:validate` with `--bin mara` so Cargo resolves the same workspace features as nextest. Selecting `--package mara` can replace the executable during a test and change which daemon serves it.

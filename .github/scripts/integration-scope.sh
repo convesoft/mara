@@ -4,6 +4,8 @@
 set -euo pipefail
 
 scope=full
+release=false
+wasm=false
 declare -A suites=()
 
 select_scope() {
@@ -36,7 +38,7 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
       crates/mara/tests/support/grammar_server.rs) select_suites code performance ;;
       crates/mara/tests/support/corpus.rs|crates/mara/tests/support/legacy_project.rs)
         select_suites hosts performance ;;
-      crates/mara/tests/support/*|crates/mara/tests/fixtures/*) scope=affected ;;
+      crates/mara/tests/support/*|crates/mara/tests/fixtures/*) scope=affected; release=true ;;
       crates/mara/tests/*)
         test_path=${path#crates/mara/tests/}
         suite=${test_path%%/*}
@@ -45,12 +47,22 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
           select_suites "$suite"
         else
           scope=affected
+          release=true
         fi ;;
-      crates/*) scope=affected ;;
+      crates/mara/*) scope=affected; release=true; wasm=true ;;
+      crates/mara-engine/tests/*|crates/docs-checks/*) scope=affected ;;
+      crates/mara-engine/*) scope=affected; release=true; wasm=true ;;
+      crates/mara-wasm/*) scope=affected; wasm=true ;;
+      crates/*) scope=full; break ;;
       *) scope=full; break ;;
     esac
   done < "$RUNNER_TEMP/changes"
 fi
+
+# Keep these flags independent of the functional shard choice. A mixed diff
+# can include a performance helper as well as a browser or Node change.
+if [[ $scope == full || -v suites[performance] ]]; then release=true; fi
+if [[ $scope == full ]]; then wasm=true; fi
 
 browser=true
 case "$scope" in
@@ -58,8 +70,11 @@ case "$scope" in
   suites) if [[ ! -v suites[hosts] ]]; then browser=false; fi ;;
 esac
 echo "Functional checks: $scope ${!suites[*]}"
+echo "Optimized tests: $release. WebAssembly checks: $wasm."
 {
   echo "scope=$scope"
   echo "suites=${!suites[*]}"
   echo "browser=$browser"
+  echo "release=$release"
+  echo "wasm=$wasm"
 } >> "$GITHUB_OUTPUT"

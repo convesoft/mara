@@ -32,8 +32,46 @@ fn cold_counts_64x() {
     cold_counts_at(NIGHTLY_SIZE);
 }
 
-fn cold_counts_at(size: usize) {
+fn cold_corpus(size: usize) -> Corpus {
     let corpus = Corpus::generate(size, SEED);
+    // Two documents with the same contents are parsed once. Narrative without items keeps the
+    // corpus valid.
+    let shared = "# Shared notes\n\nThe same narrative in two documents.\n";
+    for path in ["docs/a000/shared-1.mara.md", "docs/a000/shared-2.mara.md"] {
+        fs::write(corpus.root().join(path), shared).unwrap();
+    }
+    // Two code files with the same contents are scanned once.
+    let copied = "fn shared() {}\n// @mara implements REQ-NONE-SUCH\n";
+    let copied = copied.replace("REQ-NONE-SUCH", &corpus.ids[5].0);
+    for path in ["src/a000/shared-1.rs", "src/a000/shared-2.rs"] {
+        fs::write(corpus.root().join(path), &copied).unwrap();
+    }
+    corpus
+}
+
+fn cold_counts_at(size: usize) {
+    let corpus = cold_corpus(size);
+    let commands = cli::cases(&corpus);
+    let calls = mcp::cases(&corpus);
+    // Each write needs files older than the two-second freshness window.
+    // Prepare independent projects together so reads can run while they settle.
+    let writes: Vec<_> = commands
+        .iter()
+        .map(|case| case.reads)
+        .chain(calls.iter().map(|case| case.reads))
+        .filter(|reads| *reads == Reads::Writes)
+        .map(|_| cold_corpus(size))
+        .collect();
+    let generated = SystemTime::now();
+    let mut writes = writes.iter();
+    let mut project = |reads| {
+        if reads == Reads::Writes {
+            restore::settle(generated);
+            writes.next().unwrap()
+        } else {
+            &corpus
+        }
+    };
 
     // Without an operation the CLI prints its usage and reads nothing, `.git` and undeclared
     // files included.
@@ -57,52 +95,29 @@ fn cold_counts_at(size: usize) {
         "no diagnostic before the stats line: {stderr:?}"
     );
 
-    // Two documents with the same contents are parsed once. Narrative without items keeps the
-    // corpus valid.
-    let shared = "# Shared notes\n\nThe same narrative in two documents.\n";
-    for path in ["docs/a000/shared-1.mara.md", "docs/a000/shared-2.mara.md"] {
-        fs::write(corpus.root().join(path), shared).unwrap();
-    }
     let documents = corpus.documents as u64 + 2;
-    // Two code files with the same contents are scanned once.
-    let copied = "fn shared() {}\n// @mara implements REQ-NONE-SUCH\n";
-    let copied = copied.replace("REQ-NONE-SUCH", &corpus.ids[5].0);
-    for path in ["src/a000/shared-1.rs", "src/a000/shared-2.rs"] {
-        fs::write(corpus.root().join(path), &copied).unwrap();
-    }
     let code = (
         corpus.code_files.len() as u64 + 2,
         corpus.code_contents as u64 + 1,
     );
     let totals = Totals { documents, code };
-    let mut last_write = SystemTime::now();
-    for case in cli::cases(&corpus) {
+    for case in commands {
+        let corpus = project(case.reads);
         let name = format!("mara {} at {size}×", case.args.join(" "));
-        let run = || cli::run(corpus.root(), &case.args, case.status);
-        check_cold(
-            &corpus,
-            &name,
-            (case.reads, case.code),
-            totals,
-            &mut last_write,
-            run,
-        );
+        check_cold(corpus, &name, (case.reads, case.code), totals, || {
+            cli::run(corpus.root(), &case.args, case.status)
+        });
     }
     // `mara mcp`: a session without a call does no work, and a call's counts are those of the
     // same request through the CLI.
     let run = mcp::run(corpus.root(), &[]);
     assert_eq!(run.work, WorkCounts::default(), "mara mcp at {size}×");
-    for case in mcp::cases(&corpus) {
+    for case in calls {
+        let corpus = project(case.reads);
         let name = format!("mara mcp {} {} at {size}×", case.tool, case.arguments);
-        let run = || mcp::run(corpus.root(), &[(case.tool, &case.arguments)]);
-        check_cold(
-            &corpus,
-            &name,
-            (case.reads, case.code),
-            totals,
-            &mut last_write,
-            run,
-        );
+        check_cold(corpus, &name, (case.reads, case.code), totals, || {
+            mcp::run(corpus.root(), &[(case.tool, &case.arguments)])
+        });
     }
 }
 
@@ -214,21 +229,18 @@ struct Totals {
 }
 
 /// Runs a case once and requires the counts of a cold request that reads `reads` and `code`,
-/// with `totals` in the corpus. A case that writes starts when every file it writes last
-/// changed at least 2 s before, and its files are restored after it.
+/// with `totals` in the corpus.
 fn check_cold(
     corpus: &Corpus,
     name: &str,
     (reads, code): (Reads, Code),
     totals: Totals,
-    last_write: &mut SystemTime,
     run: impl FnOnce() -> cli::Run,
 ) {
     let documents = totals.documents;
     let mut written = None;
     let run = match reads {
         Reads::Writes => {
-            restore::settle(*last_write);
             let mut ran = None;
             written = Some(Written::learn(corpus.root(), || ran = Some(run())));
             ran.expect("the case ran")
@@ -302,8 +314,6 @@ fn check_cold(
     assert_eq!(run.work, expected, "{name}");
     if let Some(written) = written {
         assert!(!written.contents.is_empty(), "{name} wrote nothing");
-        written.restore();
-        *last_write = SystemTime::now();
     }
     // Built-in checks visit each item twice and each edge once, and the items and edges of
     // acyclic relations once more (REQ-NEAR-LINEAR-SCALING).

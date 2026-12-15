@@ -36,7 +36,7 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Choose functional checks from the complete PR diff
+      - name: Choose checks from the complete PR diff
         id: scope
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -44,12 +44,21 @@ jobs:
 
       # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
       - uses: ./.github/actions/setup
-        if: &needs-setup inputs.suite != 'native' || steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected'
+        if: &needs-setup >-
+          inputs.suite == 'hosts' ||
+          (inputs.suite == 'release' && steps.scope.outputs.scope != 'validate') ||
+          steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected'
 
-      # Cargo's entry holds the profile and target-triple directories that the checks build into and
-      # Cargo's registry, by name, so that it cannot hold `target/souffle-2.5`. Not in it: the
-      # stages of nx-rust (`target/.nx-rust-stage`), the tests' scratch directory (`target/tmp`) and
-      # rustc's version cache (`target/.rustc_info.json`).
+      # Separate optimized dependencies from the debug cache. Lint-only
+      # jobs can reuse the debug cache without downloading release builds.
+      - name: Choose Cargo cache
+        if: *needs-setup
+        id: cache
+        env:
+          PROFILE: ${{ inputs.suite == 'release' && steps.scope.outputs.release == 'true' && 'release' || 'debug' }}
+          OS: ${{ inputs.os }}
+        run: echo "prefix=cargo-deps-v1-$OS-$RUNNER_ARCH-$PROFILE-" >> "$GITHUB_OUTPUT"
+
       - name: Restore Cargo's build directories and registry
         id: cargo
         if: *needs-setup
@@ -62,15 +71,15 @@ jobs:
             target/debug
             target/release
             target/wasm32-unknown-unknown
-          key: cargo-no-debug-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}${{ inputs.suite == 'release' && '-release' || '' }}
-          restore-keys: |
-            cargo-no-debug-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-            cargo-no-debug-${{ inputs.os }}-${{ runner.arch }}-
+          key: ${{ steps.cache.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ steps.cache.outputs.prefix }}
       # Soufflé comes only from its own entry: scripts/build-souffle.sh keeps an existing binary that
       # passes its checks, so a binary of an older script must not be restored.
       - name: Restore Soufflé
         id: souffle
-        if: *needs-setup
+        if: >-
+          inputs.suite == 'hosts' || (inputs.suite == 'release' && steps.scope.outputs.release == 'true') ||
+          (inputs.suite == 'native' && (steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected'))
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5
@@ -128,10 +137,10 @@ jobs:
           NX_RUST_TEST_MODE: full
         run: |
           if [[ "$SCOPE" == full ]]; then
-            NEXTEST_PROFILE=ci-functional pnpm nx run-many -t test validate --skip-nx-cache --output-style=static
+            NEXTEST_PROFILE=ci-functional pnpm nx run-many -t test validate zban-check --skip-nx-cache --output-style=static
             exit 0
           fi
-          pnpm nx run mara:validate --skip-nx-cache --output-style=static
+          pnpm nx run-many -t validate zban-check --skip-nx-cache --output-style=static
           if [[ "$SCOPE" == validate ]]; then exit 0; fi
           if [[ "$SCOPE" == suites ]]; then
             if [[ "$BROWSER" == true ]]; then
@@ -171,18 +180,50 @@ jobs:
           pnpm nx run cargo-workspace:souffle --output-style=static
           cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()'
 
-      - name: Static checks, WebAssembly and required release tests
-        if: inputs.suite == 'release'
+      - name: Check formatting and lint
+        if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate'
+        env:
+          SCOPE: ${{ steps.scope.outputs.scope }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          pnpm nx run-many -t fmt-check lint zban-check souffle --output-style=static
+          # Nx treats changes to a crate's own tests as affecting its
+          # dependents. For private tests only their owner needs linting.
+          case "$SCOPE" in
+            full) tasks=(run-many) ;;
+            suites) tasks=(run-many -p mara) ;;
+            in-process) tasks=(run-many -p mara-in-process) ;;
+            node) tasks=(run-many -p mara-node) ;;
+            *) tasks=(affected --base="$BASE" --head=HEAD) ;;
+          esac
+          pnpm nx "${tasks[@]}" -t fmt-check lint --output-style=static
+
+      - name: Check WebAssembly targets
+        if: inputs.suite == 'release' && steps.scope.outputs.wasm == 'true'
+        run: |
           pnpm nx run mara-engine:build:wasm32 --output-style=static
           pnpm nx run mara-wasm:lint:wasm32 --output-style=static
+
+      - name: Check optimized behavior and deterministic work counts
+        if: inputs.suite == 'release' && steps.scope.outputs.release == 'true'
+        run: |
+          pnpm nx run cargo-workspace:souffle --output-style=static
           cargo nextest run --locked --release --package mara --test performance --profile ci
 
-      # Hosts populates the debug cache for both functional shards. Release
-      # writes its own key so a cold debug build cannot displace it.
-      - name: Save Cargo's build directories and registry
-        if: inputs.suite != 'native' && steps.cargo.outputs.cache-hit != 'true'
+      # A fresh checkout rebuilds the workspace crates. Keep third-party
+      # dependencies and omit the workspace binaries and their test executables.
+      - name: Remove workspace artifacts before saving dependencies
+        if: &save-cargo >-
+          steps.cargo.outputs.cache-hit != 'true' &&
+          ((inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true') ||
+          (inputs.suite == 'release' && steps.scope.outputs.release == 'true'))
+        run: |
+          cargo clean --locked --workspace
+          cargo clean --locked --workspace --release
+          cargo clean --locked --workspace --target wasm32-unknown-unknown
+          cargo clean --locked --workspace --release --target wasm32-unknown-unknown
+
+      - name: Save Cargo dependencies and registry
+        if: *save-cargo
         uses: actions/cache/save@v6
         with:
           path: *cargo-paths
