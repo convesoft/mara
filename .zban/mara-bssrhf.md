@@ -1,6 +1,6 @@
 ---
 title: Refuse item rename and delete when a pinned grammar falls back on relevant code
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
