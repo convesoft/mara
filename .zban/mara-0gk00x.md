@@ -1,9 +1,8 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: done
+status: in-progress
 type: task
 created_at: 2026-12-15T06:26:55Z
-closed_at: 2026-12-15T11:06:58Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -106,3 +105,8 @@ Hosts job seconds on x64 and ARM respectively, one warm-cache run each, were 203
 The [hosted trial](https://github.com/convesoft/mara/actions/runs/49522758190) ran the same reads edit with the broad and narrow policies. Each architecture ran 629 and 43 functional Rust tests respectively. The longest of the six jobs fell from 193.0 to 127.7 seconds (34%) and summed job time from 923.2 to 378.2 seconds (59%). Including staggered starts within the trial, the first-to-last job spans were 412.6 and 302.1 seconds. These samples shared a runner queue and exclude baseline collection and branch protection aggregation.
 
 Both 335-test baselines selected just the changed project test. Release checks took the longest for both narrow samples. All 23 required release checks ran for each sample on both architectures. Both full jobs per architecture together passed 828 unique Rust tests and 110 npm tests. All 618 original Mara names matched after translating module paths. Removed the temporary jobs.
+
+## Release checks on pull requests
+
+- [ ] Select lint, WebAssembly and optimized tests by their inputs. Keep all checks on main and advisory measurements nightly (ADR-CI-CHECKS, ADR-COUNTERS-GATE-PULL-REQUESTS and ADR-NX-RUST-TASKS).
+- [ ] Reduce Cargo cache transfers and repeated waits in cold_counts without weakening REQ-WORK-FOLLOWS-CHANGE. Compare hosted jobs for narrow edits and check both architectures.
