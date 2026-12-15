@@ -1,8 +1,9 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: in-progress
+status: done
 type: task
 created_at: 2026-12-15T06:26:55Z
+closed_at: 2026-12-15T09:06:16Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -67,9 +68,13 @@ A 1.2 s delay on the successful module download reproduced the browser failure. 
 
 - [x] Balance two functional test shards from CI timings and run release checks in parallel on each Linux architecture. Preserve the required checks (ADR-CI-CHECKS and ADR-COUNTERS-GATE-PULL-REQUESTS).
 - [x] Evaluate affected test selection for libraries and verify full functional coverage (ADR-NX-RUST-TASKS).
-- [ ] Measure the GitHub run against a2c73df and account for runner time.
+- [x] Measure the GitHub run against a2c73df and account for runner time.
 
 ## Decisions made
 
 - Use the times from [the last unsharded CI run](https://github.com/convesoft/mara/actions/runs/49498463484) and each test's share of the nextest slots to group complete binaries. Put the long native waits on the runner without browser setup. The two pass logs on four local cores contain exactly the 618 original Mara tests, 325 on hosts and 293 on native. The release command ran all 23 required tests.
 - Run full library tests. On this branch Nx selected all six test projects and for an engine edit it selected five. The four supporting crates took 5.2 s together on x64. The plugin needs a coverage baseline to narrow tests within a crate and still runs integration tests of a changed binary.
+
+[CI on 51ba5dc](https://github.com/convesoft/mara/actions/runs/49503187452) took 195.2 s from the first job log through the final required check, down from 380.6 s on a2c73df. Summed job durations rose from 711.2 s to 945.9 s. Both runs restored the Cargo caches. These are single observations and exclude any queue before the first runner started.
+
+On each architecture the 325 and 293 passing Mara tests matched all 618 baseline names exactly once. The 210 other Rust tests and 23 release checks matched by name too. Both npm runs passed all 110 tests. Full local checks, workflow lint, schema and project validation passed. The enforcement map had no missing or unavailable checks.
