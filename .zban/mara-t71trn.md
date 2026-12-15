@@ -1,6 +1,6 @@
 ---
 title: Review the decisions made in 0.4.0-rc.1
-status: in-progress
+status: todo
 type: task
 tags:
   - maintainer
@@ -211,3 +211,28 @@ Follow-ups: mara-s6dn0x (JS formatting is not a local check), mara-6y6hnn (the d
 - 2026-11-23, for the maintainer to decide: `nx release changelog` sends each commit author's email address to ungh.cc, and then to GitHub's user search, to print GitHub names; the worker's local dry runs sent the maintainer's commit email there. `release.changelog.workspaceChangelog.renderOptions.applyUsernameToAuthors: false` turns it off; it stays at Nx's default, as in zban and nx-rust (`DES-RELEASE-WORKFLOW`). Since then no agent runs `nx release` locally.
 
 - [ ] The maintainer has read the list
+
+## Delegated technical review against 059822a
+
+Only the maintainer's personal reading attestation remains open here. The lean migration in 61a51d4 replaced the DES and VER references with topic guidance and checks.
+
+### Release scope and integration
+
+- Confirm the provisional release split and Linux baseline in mara-a57pzn. Keep the three npm names, `release.yml` provenance path and `release` environment. Keep prereleases on `next` and `latest` on 0.3.0 until stable. The rc.1 native packages held the CLI and Soufflé. rc.2 added the addon, browser and docs through the same dispatcher. Keep Ubuntu 22.04 on x64 and arm64, glibc 2.35 and the startup checks. macOS stays deferred in mara-ag4ees. See ADR-LINUX-BUILD-IMAGE and ADR-KEEP-PLATFORMS-AND-NODE.
+- Keep the PR and squash rules, one-line paragraphs and `Refs:` footer from mara-ezzbnc. The integration branch, fast-forward, temporary probes and pushes, tool installs, ruleset edits, trust inspection, review exceptions and approvals were one-time actions. The version bump in mara-jbkcxe and publication at a118ba8 establish rc.1 history only. They authorize no future release.
+
+### Checks and migration
+
+- Keep mara-8mxw9c's CLI initialization test separate from `docs-checks`, which now keys shipped templates and `TMPDIR`. Project validation covers repository pages. Keep the nextest runner, `diagnostic_memory` discovery and Cargo doctests from mara-rw6rhp. Treat suite totals and the mara-7wysb0 coverage and memory measurements as historical.
+- ADR-NX-RUST-TASKS supersedes both local selection and disabling affected tests everywhere. Run full suites locally and on `main`. PRs use tracked profiles, nightly coverage with fallback and path selection for CLI tests. The proposed worktree baseline copy is obsolete.
+- For mara-1avrq4 and mara-mknkec, retain pinned nextest checksums, the zban version and executable hash, separate Cargo and Soufflé caches, major action pins, 60-minute timeout, independent pushes and PR cancellation. ADR-CI-CHECKS replaces the 24.04 jobs with three required results per 22.04 architecture. Gate merges on deterministic checks. Keep nightly CPU scaling advisory. Discard old timing estimates.
+- Keep explicit mtimes and the directory case from mara-efyg6p, and the memory-copy test from mara-4xsamc. Track clock skew that defeats the two-second safeguard in mara-8sdrab, gradual exhaustion in mara-8dtsks, grammar fetch failures in mara-abzwwq and nonstandard cache inputs and JS formatting in mara-dt2aez. The local ignore and MCP test deadline findings show no release failure.
+- Keep mara-e8921x's standalone `--version` outside document operations and counters. It is global until the operation name is complete. The parser marker suffices. Keep exact project installs and separate MCP and skill setups from mara-397g3g. Back up untracked inputs, commit conversion with agent changes and remove obsolete files separately for rollback.
+
+### Packaging and publication
+
+- Keep mara-svq540's separate Nx project, shared platform table, exact versions in ancestor `node_modules` and offline atomic packaging. Node 26.1.0 and `execve` supersede signal forwarding. Keep Cargo metadata, default target paths and explicit `pack-native:release`. Track custom paths in mara-6z7bjs. Dispatcher packing now builds WebAssembly. Keep the in-repo licence generator provisional under mara-6qcfn5. Check locked target metadata, explicit exceptions and vendored coverage there.
+- Keep uncached pack and install targets outside local checks, including isolated offline installs, daemon, failure, process cleanup and glibc tests. The rc.1 dry and live runs covered arm64, glibc and the registry for that version. The supplied base install on this host passed 15 cases but all three binaries referenced symbols above glibc 2.35. Verify both staged Linux builds under mara-a4m588.
+- For mara-a3aq0n and mara-mknkec, ADR-DISPATCHED-RELEASE replaces automatic rehearsals, path filters and duplicate checks with manual dispatch. Keep manual Cargo versions without build metadata, selectable dist-tags and the prerelease ban on `latest`. Prepare rejects existing versions and tags. Dry run skips a package only if it appeared after Prepare. Require CI, dry run and omahawk measurements on the same `main` commit before live dispatch. Prepare does not check CI.
+- Keep shared setup, queued runs, uncached builds and SHA-256 checks. Only Publish and Tag get write access, with approval. Keep provenance, native-first publishing and registry checks against saved dist-tags. Retry failed jobs with the original artifacts and reject mismatches. Under mara-23j2h9, failed registry reads stop publication after bounded retries. Only a missing version warrants waiting for propagation. Keep the eight audit tasks and three related refactors closed as cancelled or consolidated.
+- Keep mara-n918j4's Nx notes for project mara, the `v<version>` title and tag, matching dry and live push arguments and recovery that preserves existing releases. Reject a release missing its remote tag. This overrides GitHub-generated notes. Confirm the provisional rc.1 exclusion of pre-rewrite claims. Leave past releases unchanged. Disable author email lookups before rehearsal in mara-wca0jn. Apply the ancestry boundary and upgrade guidance to stable notes in mara-b0fmb1.
