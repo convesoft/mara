@@ -1,6 +1,5 @@
-# The local checks on the release's build images, one per supported Linux platform
-# (docs/distribution.mara.md (Continuous integration), ADR-CI-CHECKS in docs/decisions.mara.md). A
-# failure here reproduces with `pnpm run checks`.
+# Required checks on each Linux release architecture. Reproduce with
+# `NEXTEST_PROFILE=ci pnpm run checks`. The nightly workflow covers CPU growth and 64× stress.
 name: CI
 
 on:

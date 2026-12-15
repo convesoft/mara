@@ -18,9 +18,12 @@ use crate::{NIGHTLY_SIZE, PULL_REQUEST_SIZES, SEED, cli, mcp};
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn cold_counts() {
-    // Scaling measures each operation at 1×, 4× and 16×. Check its exact work here
-    // and at 64× in the nightly run.
-    cold_counts_at(1);
+    // Each corpus has its own files. Overlap the timestamp waits between writes.
+    std::thread::scope(|scope| {
+        for size in PULL_REQUEST_SIZES {
+            scope.spawn(move || cold_counts_at(size));
+        }
+    });
 }
 
 #[test]

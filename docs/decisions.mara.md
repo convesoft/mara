@@ -177,15 +177,15 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 
 <a id="01M82C8WTKTJW5PRD24K1XRBES"></a>
 
-## Run the local checks' own command in CI
+## Require correctness on both Linux architectures
 
 | Type | Decision |
 | --- | --- |
 | ID | ADR-CI-CHECKS |
 | Status | Accepted |
 
-- Run the same full Nx checks on both release architectures and in development.
-- A smaller CI suite can miss platform failures or restore a cached timing.
+- Require functional tests, deterministic counters and release-only correctness checks on both release architectures for pull requests and pushes to `main`. Run the full local checks before submission.
+- Running only debug tests misses release-only behavior. Running statistical benchmarks on each push repeats the local measurements on shared runners.
 
 ---
 
@@ -269,7 +269,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 
 <a id="01M7BF6GTKYKE4FRPM8A80VXFJ"></a>
 
-## Gate pull requests on work counters and growth ratios
+## Require work counts and report scaling nightly
 
 | Type | Decision |
 | --- | --- |
@@ -277,8 +277,8 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 | Justifies | [REQ-WORK-FOLLOWS-CHANGE](performance.mara.md#01M7BF6H3A6YQ43351V9YSV3SQ) |
 
-- Check work counts and growth ratios on each pull request. Keep absolute time targets provisional.
-- Absolute timings on shared runners vary with machine load.
+- Require deterministic work counts on pull requests and pushes to `main`. Run CPU growth measurements and 64× stress checks nightly as advisory checks. Keep absolute time targets provisional.
+- Shared runner load can change how many samples a measurement needs. Repeating the measurements on each push delays feedback and can block unrelated changes.
 
 ---
 
@@ -355,6 +355,6 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | ID | ADR-NX-RUST-TASKS |
 | Status | Accepted |
 
-- Use Nx and `@convesoft/nx-rust` to order and cache Cargo, JS, and WASM tasks per worktree. Run full crate suites with nextest and doctests with Cargo. Always measure release performance uncached.
+- Use Nx and `@convesoft/nx-rust` to order and cache Cargo, JS, and WASM tasks per worktree. Use nextest for crate tests and Cargo for doctests. Keep the release target uncached. The CI profile excludes only statistical scaling tests, which nightly runs separately. The default profile keeps them in the full local checks.
 - Cargo alone cannot order the JS and native packaging steps. Sharing caches across worktrees risks stale outputs. Selecting affected tests saves no work for binary integration suites.
 - Run `mara:validate` with `--bin mara` so Cargo resolves the same workspace features as nextest. Selecting `--package mara` can replace the executable during a test and change which daemon serves it.

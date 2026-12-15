@@ -9,6 +9,9 @@ success-output = "immediate"
 # full core. Start the long daemon and timestamp waits early, leaving at least
 # two cores' worth of slots for ordinary tests even at the group limit.
 [profile.ci]
+# Nightly runs the complement with `not default()`. All release correctness
+# and work-count tests stay on the required path.
+default-filter = 'not (binary_id(=mara::performance) & test(/_growth_per_doubling$/))'
 test-threads = 24
 threads-required = 6
 

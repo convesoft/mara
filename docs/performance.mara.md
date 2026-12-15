@@ -17,6 +17,7 @@ Use the seeded engineering corpus in `crates/mara/tests/performance`. Each clust
 
 - Check counters in disposable projects. Reset writes to identical inputs for every run. Include cold and warm reads, shared targets, and code scans. Conversion uses a fixed 0.3.0 input.
 - Run `pnpm nx run mara:test:performance --skip-nx-cache` alone for release CPU measurements. Compare adjacent sizes against [REQ-NEAR-LINEAR-SCALING](#01M7BF6H3K1M4HMG6CW2B85VQK). Never use a cached timing.
+- Leave `NEXTEST_PROFILE` unset for the full local checks. The [CI profile](distribution.mara.md#continuous-integration) leaves out only release tests ending in `_growth_per_doubling`. The nightly job runs that set with the same samples and limits, then runs the ignored `_64x` tests.
 
 ### Keep a local run on one CPU class
 
@@ -64,7 +65,7 @@ NX_DAEMON=false NX_USE_LOCAL=true berth --exclusive taskset -c 0-7 pnpm run chec
 
 ### Measure wall time on omahawk
 
-Put Hyperfine 2.0.0 on `PATH` for this run only. [Pull request checks](decisions.mara.md#01M7BF6GTKYKE4FRPM8A80VXFJ) keep their work counts and CPU scaling limits.
+Put Hyperfine 2.0.0 on `PATH` for this run only. The [nightly measurements](decisions.mara.md#01M7BF6GTKYKE4FRPM8A80VXFJ) exclude this reference run.
 
 ```sh
 berth --exclusive taskset -c 0-7 cargo test --release --package mara --test performance -- --ignored reference_budgets --nocapture

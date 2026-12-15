@@ -68,7 +68,7 @@ The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` le
 - Install cargo-nextest, at the version that [CI](docs/distribution.mara.md#continuous-integration) pins, before running the local checks.
 - `mara-engine:build:wasm32` is an architecture check for [host parity](docs/engine.mara.md#01M7BF6GXHZNABX9R7NKPNGJNM); `mara:test:performance` times a release build for [scaling](docs/performance.mara.md#01M7BF6H3K1M4HMG6CW2B85VQK).
 - Run Nx with `NX_DAEMON=false NX_USE_LOCAL=true` to use the worktree's Nx without a daemon. Berth hooks apply [the checkout rules](.berth.toml) automatically. Without hooks, use `berth --exclusive pnpm run checks` on shared machines so the performance test runs alone.
-- CI runs the local checks on the pushes and pull requests named by [CI](docs/distribution.mara.md#continuous-integration). CI replaces no local run.
+- Before submission, run the full `pnpm run checks` with `NEXTEST_PROFILE` unset. [CI](docs/distribution.mara.md#continuous-integration) sets it to `ci` to keep release correctness and work counts required on both architectures. Name CPU scaling tests with the suffix `_growth_per_doubling` so they run locally and in the advisory nightly workflow. Nightly also runs the ignored `_64x` stress tests.
 
 ## Review
 

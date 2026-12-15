@@ -1,8 +1,9 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: in-progress
+status: done
 type: task
 created_at: 2026-12-15T06:26:55Z
+closed_at: 2026-12-15T08:32:49Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -15,7 +16,7 @@ The uncached six-project test run took 43.6 s after the purge and 91 s before it
 ## Decisions made
 
 - Keep distinct failure modes and remove repeated executions even when this leaves more than half of the named tests.
-- Check exact cold work for each operation at 1× and in the nightly 64× run. Keep the 1×, 4× and 16× release scaling checks.
+- Check exact cold work at 1×, 4× and 16× in independent projects concurrently. Keep the 64× sweep in the nightly run.
 - Share the direct CLI result across hosts and compare each host's response and files independently.
 
 ## CI timing
@@ -39,7 +40,7 @@ Five alternating pairs of eight timestamp tests after warm-up gave medians of 6.
 
 - Start long waits early and reserve all slots for the final Node timer (ADR-NODE-VALIDATION-TIMING).
 - Give CLI and MCP separate generated projects. Keep every operation, size, sampling rule and growth limit (REQ-NEAR-LINEAR-SCALING, ADR-SCALING-CPU-TIME).
-- Leave both full checks and uncached release timing in place (ADR-CI-CHECKS, ADR-NX-RUST-TASKS). Overlap Chromium and grammar installation, use runner libraries and omit debug symbols and incremental state on CI.
+- Keep both Linux architectures and uncached release tests (ADR-CI-CHECKS, ADR-NX-RUST-TASKS). Overlap Chromium and grammar installation, use runner libraries and omit debug symbols and incremental state on CI.
 
 ## CI follow-up
 
@@ -55,5 +56,10 @@ A 1.2 s delay on the successful module download reproduced the browser failure. 
 
 ## Advisory performance measurements
 
-- [ ] Keep correctness, release checks and deterministic work counters required on both architectures. Move statistical growth and 64× stress runs to nightly reports with operation, growth and last good commit range.
-- [ ] Align ADR-COUNTERS-GATE-PULL-REQUESTS, ADR-CI-CHECKS and ADR-NX-RUST-TASKS with the maintainer's direction. Verify both profiles and full local checks.
+- [x] Keep correctness, release checks and deterministic work counters required on both architectures. Move statistical growth and 64× stress runs to nightly reports with operation, growth and last good commit range.
+- [x] Align ADR-COUNTERS-GATE-PULL-REQUESTS, ADR-CI-CHECKS and ADR-NX-RUST-TASKS with the maintainer's direction. Verify both profiles and full local checks.
+
+## Decisions made
+
+- Keep 23 release checks required on both architectures. Run the other 11 tests with the original sampling and thresholds both locally and nightly. Run the two ignored 64× cases nightly. A failed scheduled run reports the operation, measured growth and changes since both architectures last passed.
+- The release lists matched exactly. Full local checks passed with the default and CI profiles. All 11 scaling tests and both 64× cases passed separately. Actionlint, project validation and all 120 enforcement entries passed. Exercised the report with a sample regression, missing baseline and failed lookup.

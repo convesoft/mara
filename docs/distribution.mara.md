@@ -71,7 +71,9 @@ Native execution looks for `souffle` beside the executable or addon. The browser
 
 ## Continuous integration
 
-Each pull request and push to `main` runs `pnpm run checks` on `ubuntu-22.04` and `ubuntu-22.04-arm`. Both jobs must pass. A newer run cancels a previous run of the same pull request. CI publishes nothing.
+Each pull request and push to `main` runs `NEXTEST_PROFILE=ci pnpm run checks` on `ubuntu-22.04` and `ubuntu-22.04-arm`. Both jobs must pass, including functional tests, deterministic work counts and release-only correctness checks. A newer run cancels a previous run of the same pull request. CI publishes nothing.
+
+At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.yml) checks CPU growth and 64× work counts on both architectures on `main`. Its results are advisory. Each job summary shows the failing operations and measured growth for scaling regressions and links the changes since the last nightly run that passed on both architectures.
 
 Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, and cargo-nextest 0.9.152. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned Rust grammar with `mara code add rust` before validation.
 
@@ -88,7 +90,7 @@ pnpm nx run mara-npm:verify-install
 Use the default `target/` for the browser build. Leave `CARGO_BUILD_TARGET` and Cargo's `build.target` unset for native builds. The verifier installs the tarballs in `dist/npm` and runs with Chromium and no compiler on the runtime path. For a published version, use `--registry=<version>` at that commit.
 
 1. Dispatch `.github/workflows/release.yml` with `dry_run` enabled and `dist_tag` set to `next` by default. The version comes from Cargo. Use a SemVer version and a tag matching `^[a-z][a-z0-9._-]*$`. A prerelease cannot use `latest`. Existing versions or Git tags stop preparation.
-2. Verify both Linux builds, package contents, SHA-256 checksums, installation, the npm dry run, and the proposed notes. The workflow does not run CI. Require passing checks and a successful dry run on the same `main` commit before publication.
+2. Verify both Linux builds, package contents, SHA-256 checksums, installation, the npm dry run, and the proposed notes. The workflow does not run CI. Require passing CI and a successful dry run on the same `main` commit before publication.
 3. Only a live dispatch on `main` publishes. It uses npm Trusted Publishing with provenance, records existing dist-tags, publishes native packages first, checks their SHA-1 hashes in the registry, then publishes the dispatcher.
 4. Registry checks on both platforms run `npx --yes --ignore-scripts @convesoft/mara@<version> --version`, verify installation, and check that only the requested dist-tag moved. After they pass, the workflow creates the annotated `v<version>` tag on the recorded commit, publishes GitHub release notes, and attaches tarballs and `SHA256SUMS`.
 
