@@ -4,8 +4,8 @@
 //!
 //! Code files are inputs too, read only by a request that reads code: each is read and hashed only
 //! when its stat changed, and scanned for markers only when its contents, its language's comment
-//! prefixes or its grammar changed. A language's pinned grammar is loaded once per process, again
-//! only when its files' stats change ([`crate::grammar`]).
+//! prefixes or its grammar changed, or when retrying a failed parse. A pinned grammar loads once
+//! per process and again only when its files' stats change ([`crate::grammar`]).
 //!
 //! The CLI starts each request with a new [`Inputs`], so it reads everything once. A host that
 //! keeps one between requests does work only for what changed. The daemon keeps one per session
@@ -371,7 +371,11 @@ impl Inputs {
         // A scan of these contents at this level, by the last scan of the code files or by an
         // earlier call: the key holds the contents' hash and the grammar.
         let found = |state: &State| {
-            let listed = state.code.get(path).map(|tracked| &tracked.value);
+            let listed = state
+                .code
+                .get(path)
+                .map(|tracked| &tracked.value)
+                .filter(|scan| scan.file.fallback.is_none());
             let scan = (listed.filter(|scan| scan.key == key))
                 .or_else(|| state.code_scans.get(path).filter(|scan| scan.key == key))?;
             Some(Arc::clone(&scan.file))
@@ -1068,8 +1072,11 @@ impl Code {
                 languages.push(index);
             }
         }
+        // A per-file failure is valid only for this walk. Never reuse it by content on a
+        // later request, even at a different path.
         let scanned = previous
             .values()
+            .filter(|tracked| tracked.value.file.fallback.is_none())
             .map(|tracked| (tracked.value.key, Arc::clone(&tracked.value.file)))
             .collect();
         let keys = (config.code.iter().zip(&loaded))
@@ -1362,9 +1369,10 @@ impl<'w> Walk<'w> {
         }
     }
 
+    // @mara implements REQ-WORK-FOLLOWS-CHANGE
     /// Adds the code file at `path`, of the language at index `language`: listed, or read when
     /// its stat changed and scanned when its contents, its language's prefixes or its grammar
-    /// changed.
+    /// changed or its last parse failed.
     fn code_file(&mut self, path: String, language: usize) {
         if self.code.reads == Some(CodeReads::List) {
             self.code.paths.push((path, language));
@@ -1377,6 +1385,16 @@ impl<'w> Walk<'w> {
         let previous = previous.cloned();
         let checked = self.check(&absolute, previous);
         let tracked = match checked {
+            Ok(Check::Kept(tracked)) if tracked.value.file.fallback.is_some() => {
+                let contents = tracked
+                    .value
+                    .file
+                    .contents
+                    .as_deref()
+                    .expect("fallback keeps its contents");
+                let (key, file) = self.scan(&path, language, tracked.hash, contents);
+                tracked.with_value(Scan { key, file })
+            }
             Ok(Check::Kept(tracked)) => tracked,
             Ok(Check::Read(read)) => {
                 let (key, file) = self.scan(&path, language, read.hash, &read.contents);
@@ -1400,6 +1418,7 @@ impl<'w> Walk<'w> {
             key: tracked.value.key,
             hash: tracked.hash,
             scanned: Arc::clone(&tracked.value.file),
+            pinned: self.code.configured[language].grammar.is_some(),
         });
         self.code.file_languages.push(language);
         self.code.next.insert(path, tracked);
@@ -1430,6 +1449,7 @@ impl<'w> Walk<'w> {
                         key,
                         hash: read.hash,
                         scanned: Arc::clone(&file),
+                        pinned: true,
                     };
                     self.code.next.insert(path, read.with(Scan { key, file }));
                     index += 1;
@@ -1468,6 +1488,15 @@ impl<'w> Walk<'w> {
                 Some(grammar) => match grammar.parse(contents, path) {
                     Ok(syntax) => ScannedFile::scan_syntax(contents, prefixes, &syntax, self.work),
                     Err(ParseFailure::File(reason)) => {
+                        // A retry that fails the same way needs no second basic scan.
+                        if let Some(previous) = self.code.previous.get(path)
+                            && previous.value.key == key
+                            && previous.value.file.fallback.as_ref() == Some(&reason)
+                        {
+                            let file = Arc::clone(&previous.value.file);
+                            self.code.scanned.insert(key, Arc::clone(&file));
+                            return (key, file);
+                        }
                         ScannedFile::fallback(contents, prefixes, reason, self.work)
                     }
                     Err(ParseFailure::Abandoned) => {

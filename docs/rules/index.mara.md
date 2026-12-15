@@ -87,7 +87,7 @@ A gate request names the items to judge; an empty scope is refused. Mara judges 
 - An inline value is one row of one column, written as a decimal integer for a number column. A file path is relative to the directory the command runs in.
 - A request that omits a listed input, supplies one its consumer does not list or supplies one twice, or marks one complete that its consumer does not list, is refused and names it.
 - Mara checks every supplied row before the run: the number of columns, a string for a symbol column, and an integer from −2,147,483,648 to 2,147,483,647 for a number column. A wrong row refuses the request and names its row and column, because Soufflé would read it as 0 or an empty string.
-- `--complete <input>` states that the input holds every record of its source; Mara then adds `source_complete("<input>")`. Mara itself adds `source_complete("code")` when it has read all code ([Operations that read code](../code.mara.md#operations-that-read-code)).
+- `--complete <input>` states that the input holds every record of its source; Mara then adds `source_complete("<input>")`. Mara itself adds `source_complete("code")` when the code scan is complete ([Operations that read code](../code.mara.md#operations-that-read-code)).
 - Inputs are never stored. They are part of the evaluation key ([Evaluation limits and errors](evaluation.mara.md#evaluation-limits-and-errors)).
 
 ## Query requests and results
@@ -146,8 +146,8 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 - `folded` lowercases as search does, then applies NFC.
 - The engine derives rows once per snapshot and [renders JSON on demand](decisions.mara.md#01M7CT60PG5Q68ZNJ9125TZKXH). The host writes one `<relation>.json` per declared input in each run's private directory.
 - `source_complete` names a source whose records are all present ([Inputs a request supplies](#inputs-a-request-supplies)).
-- `code_link` holds a row for each code link ([Index code comments](../code.mara.md#index-code-comments)) and each item whose ID its marker names: the marker's relation, the item's MID, the code location's path and line, the marker's line, and the owning declaration's name. At the basic level the location's line is the marker's and the name is empty, so the grammar level changes values, never columns.
-- A marker that is invalid or names no item gives no row; one whose relation does not lead from `code` to the item's type gives one. `code_link` is empty in a run of a request that reads no code ([Operations that read code](../code.mara.md#operations-that-read-code)).
+- `code_link` holds a row for each link from a [file scanned at its configured level](../code.mara.md#operations-that-read-code) and each item whose ID its marker names: the marker's relation, the item's MID, the code location's path and line, the marker's line, and the owning declaration's name. At the basic level the location's line is the marker's and the name is empty, so the grammar level changes values, never columns.
+- A fallback scan supplies no rows, even for markers visible in `relation list`. In a successful scan, an invalid or unresolved marker gives no row. A disallowed target still gives one. `code_link` is empty in a run of a request that reads no code ([Operations that read code](../code.mara.md#operations-that-read-code)).
 - The file's format version starts at 1 and changes only with a released contract change, never for internal iterations.
 
 ## Admitted program profile

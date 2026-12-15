@@ -223,18 +223,20 @@ pub(crate) fn derive(snapshot: &Snapshot) -> Facts {
     Facts { relations }
 }
 
-/// What a request that reads code gives a program: a `code_link` row per code link and target
+/// What a request that reads code gives a program: a `code_link` row per reliable link and target
 /// item, and whether all code was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeFacts {
     pub links: Relation,
-    /// Every configured code file was read and scanned, and nothing that may hide one failed:
-    /// the request adds `source_complete("code")`.
+    /// Every file was scanned at its configured level and nothing could hide another.
+    /// The request adds `source_complete("code")`.
     pub complete: bool,
 }
 
 impl CodeFacts {
-    /// The facts of `links`, resolved against `snapshot`: one row per marker and item whose ID it
+    // @mara implements REQ-CODE-MARKER-LINKS
+    // @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
+    /// The facts of `links`, excluding fallback scans: one row per marker and item whose ID it
     /// names, in path and line order, its relation as the marker names it, with its code
     /// location as `relation list` gives it: at the basic level the marker's line and no
     /// declaration name, at the grammar level the owning declaration's first line and name, or
@@ -242,6 +244,9 @@ impl CodeFacts {
     pub fn new(links: &CodeLinks, snapshot: &Snapshot) -> CodeFacts {
         let mut rows = Vec::new();
         for link in &links.links {
+            if links.layer.files()[link.file].fell_back() {
+                continue;
+            }
             let path = links.path(link);
             let location = links.location(link);
             let declaration = location.declaration.unwrap_or_default();
@@ -258,7 +263,7 @@ impl CodeFacts {
         }
         CodeFacts {
             links: Relation::new(CODE_LINK, rows),
-            complete: links.layer.unread.is_empty(),
+            complete: links.layer.unread.is_empty() && links.layer.fallbacks.is_empty(),
         }
     }
 

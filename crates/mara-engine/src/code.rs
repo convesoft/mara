@@ -23,7 +23,7 @@ use crate::work::WorkCounts;
 /// The version of the scan, part of every [`MarkerKey`].
 pub const SCANNER_VERSION: u32 = 3;
 /// The version of the code layer's key.
-const LAYER_VERSION: u32 = 1;
+const LAYER_VERSION: u32 = 2;
 
 /// The diagnostic codes of markers.
 pub const INVALID_MARKER: &str = "invalid-marker";
@@ -150,6 +150,8 @@ impl ScannedFile {
         work: &mut WorkCounts,
     ) -> ScannedFile {
         let mut scanned = ScannedFile::scan(contents, prefixes, work);
+        // Retry the grammar from these bytes even when the basic scan missed every marker.
+        scanned.contents.get_or_insert_with(|| Arc::from(contents));
         scanned.fallback = Some(fallback);
         scanned
     }
@@ -340,10 +342,18 @@ pub struct CodeFile {
     /// The hash of its contents.
     pub hash: Hash,
     pub scanned: Arc<ScannedFile>,
+    /// A basic scan can be shared by files with and without a grammar pin.
+    pub pinned: bool,
+}
+
+impl CodeFile {
+    pub fn fell_back(&self) -> bool {
+        self.pinned && self.scanned.outline.is_none()
+    }
 }
 
 /// Every code file that the configuration declares and the request read, by path, with the key of
-/// their sorted (path, marker key) pairs.
+/// their sorted paths, marker keys and scan reliability.
 #[derive(Clone, Debug)]
 pub struct CodeLayer {
     files: Vec<CodeFile>,
@@ -368,6 +378,7 @@ impl CodeLayer {
         for file in &files {
             key.bytes(file.path.as_bytes());
             key.hash(&file.key.0);
+            key.u32(u32::from(file.fell_back()));
         }
         CodeLayer {
             files,
