@@ -241,6 +241,8 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 - Parse the proposed bytes before writing. Reject edits that change the meaning of surrounding Markdown.
 - Resolve each footnote to the first definition in document order using the Markdown parser’s whitespace rules and Unicode case folding. Preserve the label spelling. Lowercasing alone can miss that `[^SS]` uses an earlier `[^ß]` definition.
 - Refuse a new item that uses a footnote definition outside it. Refuse an edit that deletes or shadows the target of an untouched reference, even if another definition matches.
+- When an update or repair replaces a shared definition, keep it in the same replacement with the same Markdown structure, text and resolved links. Spaces after `[^n]:` can change. Comparing trimmed lines would miss a hard break or a change to indented code.
+- Compare each shared definition once in the checked parse. If the number of matching definitions changes in a replacement, refuse it because another copy could have taken the first one’s place.
 - Use one locked session for authoring and repair. Check every document against the original snapshot before replacing any file. Reuse the engine's checked parse for single-file edits and check code markers during rename planning.
 - Checking each file just before replacing it could leave earlier files changed when a later edit fails to read back.
 - Enumerating special cases for open fences, HTML, and references missed interactions between blocks.
