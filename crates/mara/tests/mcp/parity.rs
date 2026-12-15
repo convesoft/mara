@@ -139,6 +139,36 @@ fn init_defaults_to_lean_and_refuses_existing_projects() {
     }
 }
 
+// @mara verifies REQ-CLI-MCP-PARITY
+#[test]
+fn create_and_move_before_the_first_anchor() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init", "--template", "lean"], 0);
+    let a = "docs/a.mara.md";
+    let b = "docs/b.mara.md";
+    for (path, title) in [(a, "One"), (b, "Two"), (a, "Three")] {
+        let args = [
+            "item",
+            "create",
+            "goal",
+            path,
+            "--title",
+            title,
+            "--field",
+            "status=draft",
+            "--body",
+            "Details.",
+            "--line",
+            "1",
+        ];
+        assert_eq!(p.expect(&args, 0)["item"]["line"], 1);
+    }
+    let moved = p.expect(&["item", "move", "GOAL-TWO", a, "--line", "1"], 0);
+    assert_eq!(moved["item"]["line"], 1);
+    p.expect(&["project", "validate"], 0);
+    p.finish();
+}
+
 /// The real workflow: an agent initializes a project, creates, relates, updates, reads, moves
 /// and renames items, repairs hand edits with fix and validates clean, and meets failures.
 // @mara verifies REQ-CLI-MCP-PARITY
