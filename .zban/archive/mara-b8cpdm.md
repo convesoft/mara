@@ -1,19 +1,20 @@
 ---
 title: Review the decisions workers made in alpha.4
-status: todo
+status: done
 type: task
 tags:
   - maintainer
 blocked_by:
   - mara-0mxw21
 created_at: 2026-11-14T11:14:21Z
+closed_at: 2026-12-15T13:46:00Z
 ---
 
 Goal: the maintainer reviews what workers decided on their own in the alpha.4 slice.
 
 Context: AGENTS.md (Deciding during the rewrite). When the alpha.4 epic (mara-0mxw21) closes, the orchestrator appends the `## Decisions made` list of each of its issues below. This issue blocks the release workflow, not the next slice. No worker starts it.
 
-- [ ] Every listed decision accepted, or overturned by a follow-up issue
+- [x] Every listed decision accepted, or overturned by a follow-up issue
 
 ## Decided by the orchestrator
 
@@ -184,3 +185,38 @@ Filed: mara-es7j9r (deferred backlog): `forget` is keyed by root and can remove 
 *Decisions made (review fixes)*
 
 - By the orchestrator for the maintainer: a run in provenance mode stopped at a limit, or that exited unsuccessfully or printed on its standard error after its first reply, is not kept, even when every chosen row has its proof. DES-DAEMON-SESSIONS.
+
+## Decisions made
+
+Delegated technical review for stable 0.4.0. The dispositions group the original entries by issue. Evidence uses the current lean items and repository tests.
+
+### Process and routing
+
+- **mara-bx63yb, mara-17gykj, mara-jkabqy, mara-xqcnqw** — The early starts, sequencing of the two request-handler changes and separate recheck after integrating mara-hk2arx are complete. The alpha.3 and alpha.4 epics closed in order (mara-17tdb3, mara-0mxw21).
+- **mara-bx63yb** — Keep build isolation by version, executable path, size and mtime (ADR-DAEMON-PER-VERSION). Keep the idle override, evaluation and watch pauses and derivation reports debug-only (ADR-TEST-IDLE-PERIOD, ADR-DEBUG-PAUSE-POINT). Keep daemon CPU measurements for settled reads and single edits (ADR-SCALING-CPU-TIME, REQ-NEAR-LINEAR-SCALING). See `daemon.rs`, `hooks.rs` and the release tests in `performance/{idle_period,pause_points,warm_scaling}.rs`.
+- **mara-17gykj** — Keep the lifecycle and status rules in `docs/daemon.mara.md`. Require private 0700 directories, a 0600 lock and socket, build-key names, path limits, lock-holder cleanup, peer and build checks, and length-prefixed v1 JSON capped at 64 MiB. Keep detached startup, the 10 s lock wait and explicit controls even in direct mode. Without a runtime, start fails and status and stop report no daemon. See `daemon.rs`, `cli/daemon/server.rs` and `tests/daemon/main.rs`. Readiness, admission and thread exhaustion remain open in mara-n1y6we.
+- **mara-jkabqy, mara-xqcnqw** — Keep ADR-ON-DEMAND-DAEMON and REQ-FIRST-CALL-IN-PROCESS. On a miss, run the request locally while starting and reaping the launcher asynchronously. A failed start leaves that result intact. Resolve inputs from the caller’s directory. Keep direct mode for nonempty `CI`, `MARA_NO_DAEMON=1` or `--no-daemon`, including local checks. Keep the 2 s connect and 10 s send bounds. Fall back before a full frame or after explicit refusal without execution. After dispatch, loss means `daemon-lost`, exit 1, no replay and no inferred work. Keep 1 s heartbeats and a 15 s deadline for the next frame. See `cli/client.rs` and `tests/daemon/{client,mcp,deadlines,writes}.rs`. Reset timing and cleanup remain in mara-g663ez. Resource exhaustion can suppress heartbeats (mara-wrtqnd in mara-n1y6we).
+- **mara-17gykj, mara-xqcnqw** — Two timing gaps remain. `dispatch` sets a socket read timeout. `daemon::read_frame` can make several reads for the length and payload. Partial progress can therefore extend the wait beyond 15 s without a complete frame. Likewise, `cli/daemon.rs` checks the startup deadline between status probes, each with its own timeout. A late probe can exceed the remaining lock wait. Retain both bounds. The silence, heartbeat and held-lock tests leave these cases open.
+- **mara-v9tfhw** — Keep the option rules in `docs/hosts.mara.md`. Reject repeated nonrepeatable options and arrays for scalar MCP parameters with `invalid-argument`. Return `malformed-request` for duplicates sent directly to the daemon. Treat `--` as unknown and a flag in value position as data. See `cli.rs` and the client and MCP argument tests. Raw stats and format detection remain in mara-dxc5wm, malformed JSON and duplicate keys in mara-rkvgg1 (mara-qdmsnd).
+- **mara-wz40n6** — Keep the daemon-wide `served` count in human and JSON status (null in JSON when absent). Count each operation answered before sending, excluding controls and refusals. Keep the CLI and MCP comparisons against direct mode, including MCP-local errors, per-call count checks, startup outside the project, in-place restoration and separate temporary files. `tests/daemon/parity.rs` filters the tool list by service eligibility, excluding init and convert (REQ-SAME-RESULT-ON-EVERY-HOST, REQ-CLI-MCP-PARITY).
+
+### Sessions and safety
+
+- **mara-xqcnqw** — Keep canonical-root sessions, independent request views and per-project write locking. Keep active sessions and drop idle sessions and their watches. Retain 30 minutes as tuning. The native daemon exits when idle unless serving browsers. Keep same-grammar serialization under ADR-GRAMMAR-WATCHDOG-THREAD (mara-vts1tz cancelled). `session.rs`, `grammar.rs` and `tests/daemon/{fresh,reads,writes,grammar}.rs` cover isolation and concurrent progress. The warm deadline in REQ-READS-DURING-VALIDATION needs the separate reference run in `warm_scaling/budgets.rs`.
+- **mara-xqcnqw, mara-ef6ybb** — Confirm Linux glibc x64 and arm64 for native 0.4.0 (ADR-KEEP-PLATFORMS-AND-NODE). Defer macOS watching, concurrency, limits and scaling to mara-sqgta5 (mara-txbf8x, mara-9mq6t5). Keep one inotify instance, watches on listed directories, `.mara` and the schema directory, 50 ms debounce capped at 500 ms, rechecks of all sessions on overflow or error and one background document derivation per session. Keep metadata lookup outside the lock and each watch change with its ownership check and record under it. See `watch.rs` and `tests/daemon/watches.rs`. Installation gaps, replacement, overlapping syncs, root-only forget and code-only directory coverage remain in mara-es7j9r.
+- **mara-xqcnqw, mara-8hw038** — Keep disk checks on every request, even without watches. Wait for changed inputs to rebuild. Reject any exemption from REQ-NEVER-STALE for unchanged metadata. Keep the two-second mtime and ctime rule in `docs/engine.mara.md` and `tracked.rs`. Unflushed shared mappings, clock skew and concurrent save or schema hand-over remain open in mara-8sdrab (mara-v0qcvb, mara-1qkww2).
+- **mara-jkabqy, mara-ef6ybb** — Keep thread-local caller settings, client modes at creation, preservation of existing modes and failure on a dangling or vanished target. Keep the unique lock staging name, single request parse, shutdown after a failed frame write and addition of all work counters. See `caller.rs`, `daemon.rs`, `cli/daemon/server.rs`, engine `work.rs` and the caller tests. Without a readable Linux umask the CLI's set-and-restore fallback still races other threads. Embedded clients avoid it.
+- **mara-zmp8yz** — On stop, SIGTERM, SIGINT or SIGHUP, cancel evaluations before socket removal, wait for writes and evaluation cleanup and end interrupted reads with `daemon-lost`. Keep allocation-free ESRCH on parent loss. `rules.rs` and `tests/daemon/caller.rs` use the evaluation pause and inotify to detect even transient temporary directories. Failed exchange cleanup remains in mara-g663ez (mara-q5zvee).
+- **mara-mg711b** — Keep `Cow` for borrowed built-in codes and owned invariant codes. Retain the converter's defensive `invalid-project` fallback. Conversion runs no invariant. See engine `diagnostic.rs`, `tests/diagnostic_memory.rs` and `convert.rs`.
+
+### Work and reuse
+
+- **mara-8hw038, mara-p27z9t** — Keep session counts since the previous response, including opening and watcher work. Without a project, count only the request. For a touch or edit count one read and hash, two if an early watcher read needs rechecking. A previously unsettled input needs one settling read. Keep background skips for unchanged, still-unsettled inputs including schema and configuration. A session write excludes background derivation through hand-over, hashes each written file once without reading it and retains other inputs with unchanged metadata. The next check rereads the written files. Keep snapshot parse reuse for identical bytes in both modes. See `inputs.rs`, engine `write.rs` and both `daemon/warm.rs` and `performance/warm.rs`.
+- **mara-p27z9t** — Read each `--input` file on every request that names it. Reuse snapshot findings, retained code and evaluation results, including runs on empty facts. Keep fixed counts by watcher timing, up to three attempts for ambiguous runs, and one or two matched reads and hashes with one parse and snapshot build in release edit samples. See `support/derived.rs` and `performance/{warm,warm_scaling,warm_code,code_get}.rs`. Reject narrowing REQ-WORK-FOLLOWS-CHANGE. Engine `code.rs` retains only marked files' contents after a scan, so the first `get` of an unmarked file can read it again. This and overlapping reads, retention, late watcher charges and timing coverage remain in mara-456kj9 (mara-2ndg14, mara-k9hywy).
+- **mara-8hw038, mara-6za81b** — Keep rows and compile errors keyed by evaluation and Soufflé path, size and mtime. Run outside the store lock. Identity collisions, permission changes and replacement before launch remain in mara-je202a. Cache settled `query report` outcomes separately. Match the rows each entry selects, independent of pagination. Each entry judges its own result. Require a proof or reason for each selected row, successful exit, no limit hit and no subsequent stderr diagnostic. A stray reply after completion alone is harmless. Discard incomplete explanations, runtime and host faults, and runs that hit limits. Keep oldest-first eviction across both stores with 64 MiB per session and 256 bytes plus payload per entry as provisional estimates. See `session.rs`, `rules/explain.rs` and the report cases in `performance/warm.rs`.
+
+## Summary of Changes
+
+Closed the delegated alpha.4 review with all 92 original entries preserved. The listed gaps remain open. No requirement, counter, scaling threshold or runtime behavior changed.
+
+On omair, project fix found nothing to change. Schema and project validation reported no errors or warnings. All six enforcement-map pages (120 items) had no missing or unavailable checks. The 67 enforcement links matched the 14 cited items. Fast checks passed 828 nextest tests, including 85 daemon cases in disposable projects.
