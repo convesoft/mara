@@ -1,6 +1,6 @@
 ---
 title: Prevent create and move from splitting a draft that lacks only its MID anchor
-status: todo
+status: in-progress
 type: bug
 priority: high
 discovered_from: mara-1tx322
