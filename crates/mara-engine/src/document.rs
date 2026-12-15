@@ -21,7 +21,7 @@ use crate::work::WorkCounts;
 
 /// The version of everything [`parse`] derives from a document's bytes, search words included.
 /// A change to any of it takes a new version, which changes every [`DocumentKey`].
-pub const PARSER_VERSION: u32 = 14;
+pub const PARSER_VERSION: u32 = 15;
 
 /// The key of a parsed document: parser version and file hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -158,6 +158,9 @@ pub struct Item {
     pub mentions: Vec<Link>,
     /// Bytes from the anchor to the end of the item's last block.
     pub span: Range<usize>,
+    /// Where the region ends, after any trailing whitespace and link definitions but before
+    /// the separator or the first block of the next region.
+    pub(crate) region_end: usize,
     /// The anchor's line.
     pub line: usize,
     /// The line of the item's last byte.
@@ -317,6 +320,41 @@ struct Problem {
 }
 
 impl Document {
+    /// Can the gap between blocks be split here without cutting a link definition in two?
+    /// Only definitions and whitespace in this gap produce no Markdown blocks.
+    pub(crate) fn definition_boundary(&self, text: &str, gap: Range<usize>, at: usize) -> bool {
+        let blank = [' ', '\t', '\r', '\n'];
+        let right = text[at..gap.end].trim_start_matches(blank);
+        if right.is_empty() || text[gap.start..at].trim_end_matches(blank).is_empty() {
+            return true;
+        }
+        // A destination or title on its own line can continue the preceding definition.
+        // At a boundary the next nonblank line must start a new label.
+        if !right.starts_with('[') {
+            return false;
+        }
+        let next = self.definitions.partition_point(|span| span.start < at);
+        if self
+            .definitions
+            .get(next)
+            .is_some_and(|span| span.start == gap.end - right.len())
+        {
+            return true;
+        }
+        // The parser reports only the first definition per label. For a shadowed label,
+        // check just the unaccounted prefix: a partial definition produces a block.
+        let mut start = gap.start;
+        if let Some(previous) = self.definitions[..next].last() {
+            if previous.end > at {
+                return false;
+            }
+            start = start.max(previous.end);
+        }
+        let prefix = &text[start..at];
+        prefix.trim_matches(blank).is_empty()
+            || Parser::new(&lone_cr_as_lf(prefix)).next().is_none()
+    }
+
     /// The problems found, as diagnostics of the document at `path`, in line order. Every one is
     /// an error.
     pub fn diagnostics<'a>(&'a self, path: &'a str) -> impl Iterator<Item = Diagnostic> + 'a {
