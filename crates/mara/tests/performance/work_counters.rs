@@ -327,6 +327,47 @@ fn check_cold(
     }
 }
 
+/// The number of references and the size of their shared definition grow together.
+pub fn shared_note(size: usize) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    cli::run(root, &["project", "init", "--template", "lean"], 0);
+    fs::create_dir(root.join("docs")).unwrap();
+    let references = "See[^SS]. ".repeat(512 * size);
+    let note = "**Read** [this](guide). ".repeat(512 * size);
+    let page = format!(
+        "{references}\n\n---\n\n## Guide\n\n| Type | Goal |\n| --- | --- |\n\
+        | ID | GOAL-GUIDE |\n| Status | Draft |\n\n[^ß]: {note}\n"
+    );
+    fs::write(root.join("docs/guide.mara.md"), page).unwrap();
+    dir
+}
+
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+#[test]
+fn shared_footnote_counts() {
+    let projects = PULL_REQUEST_SIZES.map(shared_note);
+    restore::settle(SystemTime::now());
+    for project in projects {
+        let fix = || cli::run(project.path(), &["project", "fix"], 0).work;
+        let expected = WorkCounts {
+            file_reads: 5,
+            hashes: 5,
+            parses: 2,
+            snapshot_builds: 1,
+            ..WorkCounts::default()
+        };
+        assert_eq!(fix(), expected);
+        assert_eq!(
+            fix(),
+            WorkCounts {
+                parses: 1,
+                ..expected
+            }
+        );
+    }
+}
+
 /// Late metadata and many incoming edges: each visit's work is bounded, so the check steps are
 /// exactly the visits.
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE

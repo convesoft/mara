@@ -7,7 +7,7 @@
 //! item or narrative that a splice merely touches.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::{Expect, Misread, RowChange, Splice};
@@ -437,6 +437,7 @@ impl<'r> Reading<'r> {
     fn references(&self) -> Checked {
         let old_references = &self.old.document.references;
         let new_references = &self.new.document.references;
+        let mut checked = HashSet::new();
         for reference in old_references {
             if self.changed(&reference.span) {
                 continue;
@@ -447,18 +448,16 @@ impl<'r> Reading<'r> {
             let old_owner = holder(&self.old.document.items, reference.span.start);
             let new_owner = holder(&self.new.document.items, at);
             let same_owner = old_owner.map(|item| &item.mid) == new_owner.map(|item| &item.mid);
-            if let Some(after) = found
-                && same_owner
-                && self.same_reading(reference, after)
-            {
+            let same = found.is_some_and(|after| self.same_reading(reference, after, &mut checked));
+            if same && same_owner {
                 continue;
             }
-            let what = match found {
-                Some(after) if self.same_reading(reference, after) => match new_owner {
+            let what = match same {
+                true => match new_owner {
                     Some(item) => format!("would become part of {}", named(item)),
                     None => "would leave the item and become narrative".to_owned(),
                 },
-                _ => change(Some(reference), found),
+                false => change(Some(reference), found),
             };
             let message = format!(
                 "{} would read differently: `{}` in it {what}{}",
@@ -491,19 +490,72 @@ impl<'r> Reading<'r> {
 
     /// Whether two references read alike: of one kind, leading to the same destination with the
     /// same title, and, for a footnote reference, to the same footnote definition.
-    fn same_reading(&self, before: &Reference, after: &Reference) -> bool {
-        let same_footnote = match (&before.definition, &after.definition) {
-            _ if before.kind != ReferenceKind::Footnote => true,
-            (None, None) => true,
-            (Some(old), Some(new)) => {
-                !self.inside_written(new.start) && self.unmap(new.start) == old.start
+    fn same_reading(
+        &self,
+        before: &Reference,
+        after: &Reference,
+        checked: &mut HashSet<usize>,
+    ) -> bool {
+        if before.kind != after.kind
+            || before.destination != after.destination
+            || before.title != after.title
+        {
+            return false;
+        }
+        if before.kind != ReferenceKind::Footnote {
+            return true;
+        }
+
+        // Follow references between rewritten notes once, including cycles. An unchanged
+        // definition start still permits a targeted edit such as renaming a link in the note.
+        if let Some(old) = &before.definition
+            && checked.contains(&old.start)
+        {
+            return true;
+        }
+        let mut pending = vec![(before, after)];
+        while let Some((before, after)) = pending.pop() {
+            let (Some(old), Some(new)) = (&before.definition, &after.definition) else {
+                if before.definition != after.definition {
+                    return false;
+                }
+                continue;
+            };
+            if !checked.insert(old.start) {
+                continue;
             }
-            _ => false,
-        };
-        before.kind == after.kind
-            && before.destination == after.destination
-            && before.title == after.title
-            && same_footnote
+            if !self.inside_written(new.start) {
+                if self.unmap(new.start) != old.start {
+                    return false;
+                }
+                continue;
+            }
+            // A copy inserted elsewhere is a different target, even with identical Markdown.
+            let index = self.starts.partition_point(|&start| start <= new.start) - 1;
+            let splice = &self.splices[index];
+            if !splice.range.contains(&old.start)
+                || old.end > splice.range.end
+                || new.end > self.ends[index]
+            {
+                return false;
+            }
+            let (left, right) = (&self.old.document, &self.new.document);
+            let original = &left.footnotes.first[&old.start];
+            let written = &right.footnotes.first[&new.start];
+            if original.matches != written.matches
+                || left.footnotes.events[original.events.clone()]
+                    != right.footnotes.events[written.events.clone()]
+            {
+                return false;
+            }
+            pending.extend(
+                left.references[original.references.clone()]
+                    .iter()
+                    .zip(&right.references[written.references.clone()])
+                    .filter(|(reference, _)| reference.kind == ReferenceKind::Footnote),
+            );
+        }
+        true
     }
 
     /// Every top-level block whose bytes the edit leaves alone still starts one where it moved, in the same item or narrative, and keeps its extent
@@ -613,7 +665,7 @@ impl<'r> Reading<'r> {
                 .filter(|definition| self.written(definition))
         };
         if let Some(definition) = before.and_then(|reference| reference.definition.clone()) {
-            let label = label(&self.old.contents, &definition);
+            let original = label(&self.old.contents, &definition);
             let line = self.line(definition.start);
             let removed = self
                 .removed
@@ -621,19 +673,20 @@ impl<'r> Reading<'r> {
                 .any(|span| span.start <= definition.start && definition.end <= span.end);
             if removed {
                 return format!(
-                    ", since the definition `[{label}]` it uses, at line {line}, is in the item \
+                    ", since the definition `[{original}]` it uses, at line {line}, is in the item \
                      being removed"
                 );
             }
             if self.changed(&definition) {
                 return format!(
-                    ", since the edit changes the definition `[{label}]` at line {line} that it uses"
+                    ", since the edit changes the definition `[{original}]` at line {line} that it uses"
                 );
             }
-            if written(after).is_some() {
+            if let Some(new) = written(after) {
+                let added = label(&self.new.contents, &new);
                 return format!(
-                    ", since a definition `[{label}]` that the edit writes would come first and \
-                     shadow the one at line {line}"
+                    ", since a definition `[{added}]` that the edit writes would come first and \
+                     shadow the one at line {line} (`[{original}]`)"
                 );
             }
             return String::new();
