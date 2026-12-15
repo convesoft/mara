@@ -1523,3 +1523,40 @@ fn accepts_the_edits_that_operations_make() {
         assert!(result.is_ok(), "{name}: {result:?}");
     }
 }
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+#[test]
+fn promotion_checks_every_removal_and_the_survivors_in_order() {
+    let source = format!(
+        "<a id=\"{A}\"></a>\n\n## A\n\n| Tags | a |\n| --- | --- |\n| Tags | b |\n\
+         | Status | Draft |\n| Type | Requirement |\n| ID | REQ-A |\n\nBody."
+    );
+    let doc = parsed(&source);
+    let rows = &doc.items[0].rows;
+    let splice = remove_rows(&source, &rows[..2], Some((&rows[2], Some("Accepted")))).unwrap();
+    let result = spliced(&source, &splice);
+    assert_eq!(
+        result,
+        source.replace(
+            "| Tags | a |\n| --- | --- |\n| Tags | b |\n| Status | Draft |",
+            "| Status | Accepted |\n| --- | --- |"
+        )
+    );
+    for wrong in [
+        "| Status | Draft |\n| --- | --- |",
+        "| Status | Accepted |\n| --- | --- |\n| Tags | b |",
+        "| Type | Requirement |\n| --- | --- |\n| Status | Accepted |",
+    ] {
+        let mut bad = splice.clone();
+        bad.text = wrong.to_owned();
+        if wrong.starts_with("| Type") {
+            bad.range.end = rows[3].span.end;
+        }
+        assert!(
+            try_edit(&source, &[bad])
+                .unwrap_err()
+                .message
+                .contains("metadata rows")
+        );
+    }
+}
