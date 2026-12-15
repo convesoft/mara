@@ -1,6 +1,6 @@
 ---
 title: Include bundled Soufflé dependencies and runtime notices in npm packages
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
