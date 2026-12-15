@@ -44,7 +44,7 @@ The worst matching result wins, in order from `fail` through `error` and `inconc
 | Only passes | `pass` | `unavailable` |
 | None | `pending` | `unavailable` |
 
-Collect all CI shards before adding `--complete verification_result` or `--complete validation_result` to a request. Use both flags when both sets are complete. Each [completeness claim](../rules/index.mara.md#inputs-a-request-supplies) covers only that result source. Mara tracks whether it read all code separately.
+Collect all CI shards before adding `--complete verification_result` or `--complete validation_result` to a request. Use both flags when both sets are complete. Each [completeness claim](../rules/index.mara.md#inputs-a-request-supplies) covers only that result source. Mara tracks [code completeness](../code.mara.md#operations-that-read-code) separately.
 
 The `validation-status` summary takes the worst status of the target's accepted Validations. It ranks `pending`, then `unavailable`, between `inconclusive` and `pass`. Its Validation, status, and context fields are empty. Without an accepted Validation the summary is `not-validated`.
 
@@ -61,9 +61,10 @@ The 0.4.0 release candidate rules can pass a single CI shard even when another s
 | Gate | Subjects | An item fails when | An item is unavailable when |
 | --- | --- | --- | --- |
 | `implementation-ready` | Requirements | It is not accepted, it breaks an acceptance or lifecycle rule, or a blocking risk is relevant to it ([Risk level and blocking risks](index.mara.md#risk-level-and-blocking-risks)) | A relevant accepted risk has no level |
-| `verified` | Requirements | It lacks acceptance or an accepted Verification. All code was read and no implementation was found. An accepted Verification has an adverse or `pending` result for it. | The code scan is incomplete and no implementation was found, or an accepted Verification has an `unavailable` result for it. |
+| `verified` | Requirements | It lacks acceptance or an accepted Verification. A complete code scan found no implementation. An accepted Verification has an adverse or `pending` result for it. | The code scan is incomplete and no implementation was found, or an accepted Verification has an `unavailable` result for it. |
 | `release-ready` | Requirements and Validations | A Requirement fails either gate above. A Validation lacks acceptance, an accepted target, or a unique context, or has an adverse or `pending` result for any target. | A Requirement is unavailable in either gate above, or a Validation has an `unavailable` result for any target. |
 
+- If a pinned grammar fails, `verified` and `release-ready` still count implementations in other files scanned at their configured level. Without such evidence, `query report` shows `code_unavailable` unless another condition fails.
 - A failure stands beside an unavailable fact: the item is failed ([Gate scope and outcome](../rules/index.mara.md#gate-scope-and-outcome)).
 - A Validation must pass for every Need or Goal it validates.
 - Every accepted Verification of a requirement must pass; one pass does not cover another.

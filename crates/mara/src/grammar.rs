@@ -460,7 +460,7 @@ impl Grammar {
         if self.state.load(Ordering::Acquire) == GAVE_UP {
             return Err(ParseFailure::Abandoned);
         }
-        let budget = budget(contents.len());
+        let budget = budget(contents.len(), path);
         let (reply, answer) = mpsc::channel();
         let job = Job {
             contents: Arc::from(contents),
@@ -504,7 +504,13 @@ fn load_limit() -> Duration {
 }
 
 /// The time a grammar may take on a file of `length` bytes.
-fn budget(length: usize) -> Duration {
+fn budget(length: usize, path: &str) -> Duration {
+    // A test can release one file's timeout between requests in the same process.
+    if let Some(events) = hooks::path(Hook::GrammarEvents)
+        && fs::read_to_string(events.join("timeout")).is_ok_and(|file| file == path)
+    {
+        return Duration::ZERO;
+    }
     hooks::number(Hook::GrammarBudgetMs).map_or_else(
         || BASE_BUDGET + Duration::from_secs((length / BYTES_PER_SECOND) as u64),
         Duration::from_millis,

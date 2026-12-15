@@ -231,3 +231,92 @@ fn the_daemon_loads_a_grammar_again_only_when_its_files_change() {
     send(requests[0]);
     assert_eq!(count(&events, "load rust"), 2, "loads after the change");
 }
+
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+// @mara verifies REQ-NEVER-STALE
+#[test]
+fn the_daemon_retries_only_the_timed_out_file_and_replaces_its_facts() {
+    let test = Test::new();
+    let (project, home) = grammar_project(&test, "project", "rust");
+    let config = project.join(".mara/config.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str("\n[queries.linked]\nprogram = \".mara/rules/code.dl\"\nrelation = \"linked\"\ndescription = \"Linked items\"\n");
+    fs::write(config, text).unwrap();
+    let source = project.join("src/lib.rs");
+    fs::write(&source, "fn sample() {}// @mara implements REQ-ONE\n").unwrap();
+    fs::write(
+        project.join("src/other.rs"),
+        "// @mara implements REQ-TWO\n// @mara implements REQ-THREE\n",
+    )
+    .unwrap();
+    let events = test.path().join("events");
+    fs::create_dir(&events).unwrap();
+    let timeout = events.join("timeout");
+    fs::write(&timeout, "src/lib.rs").unwrap();
+    crate::settle();
+    let env = [
+        ("HOME", home.as_str()),
+        ("MARA_TEST_GRAMMAR_EVENTS", events.to_str().unwrap()),
+    ];
+    test.start_in(&project, &env);
+    let query = [
+        "--debug-stats",
+        "--format",
+        "json",
+        "query",
+        "execute",
+        "linked",
+    ];
+    let send = |args: &[&str]| {
+        let before = served(&test);
+        let run = test.run_in(&project, args, &[]);
+        assert_eq!(served(&test), before + 1);
+        run
+    };
+    let failed = send(&query).succeeded();
+    assert_eq!(unavailable(&failed.json()).len(), 1);
+    assert_eq!(failed.json()["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(crate::stats(&failed)["code_scans"], 2);
+    let again = send(&[&query[..], &["--limit", "1"]].concat()).succeeded();
+    assert!(crate::nothing(&crate::stats(&again)), "{again:?}");
+    let page = again.json();
+    let cursor = page["next_cursor"].as_str().unwrap();
+
+    fs::remove_file(&timeout).unwrap();
+    let retry = send(&query).succeeded();
+    let cold = test
+        .run_in(
+            &project,
+            &query,
+            &[("HOME", &home), ("MARA_NO_DAEMON", "1")],
+        )
+        .succeeded();
+    assert_eq!(retry.json(), cold.json());
+    assert_eq!(retry.json()["rows"].as_array().unwrap().len(), 3);
+    let work = crate::stats(&retry);
+    assert_eq!(work["file_reads"], 0, "{work}");
+    assert_eq!(work["hashes"], 0, "{work}");
+    assert_eq!(work["code_scans"], 1, "{work}");
+    assert_eq!(work["program_runs"], 1, "{work}");
+    let warm = send(&query).succeeded();
+    assert_eq!(warm.json(), cold.json());
+    assert!(crate::nothing(&crate::stats(&warm)), "{warm:?}");
+    let stale = send(&[&query[..], &["--limit", "1", "--cursor", cursor]].concat());
+    assert_eq!(stale.json()["error"]["code"], "stale-cursor");
+
+    // A changed file times out, then moves. Neither get nor the new path may take the
+    // basic scan for a successful parse of those bytes.
+    fs::write(&timeout, "src/lib.rs").unwrap();
+    fs::write(&source, "// @mara implements REQ-ONE\nfn changed() {}\n").unwrap();
+    let changed = send(&query).succeeded();
+    assert_eq!(unavailable(&changed.json()).len(), 1);
+    assert_eq!(changed.json()["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(crate::stats(&changed)["code_scans"], 1);
+    fs::remove_file(&timeout).unwrap();
+    let get = send(&["--format", "json", "get", "src/lib.rs:1"]).succeeded();
+    assert_eq!(get.json()["node"]["declaration"], "changed");
+    fs::rename(source, project.join("src/moved.rs")).unwrap();
+    let moved = send(&query).succeeded();
+    assert_eq!(moved.json(), cold.json());
+    assert_eq!(crate::stats(&moved)["code_scans"], 1);
+}

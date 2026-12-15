@@ -8,22 +8,8 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
 import { launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
-import { PROGRAMS_LINE, admitted, bothSeverities, declare } from "../support/programs.mjs";
+import { CODE_ENTRIES, CODE_PROGRAM, PROGRAMS_LINE, admitted, bothSeverities, declare } from "../support/programs.mjs";
 import { Compared } from "../support/workspace.mjs";
-
-/** A program that reads code links, through which an operation reads code only for it. */
-const CODE_PROGRAM = `.include "mara.dl"
-.decl implemented(m: Mid, path: Path, line: number)
-implemented(m, p, l) :- code_link("implements", m, p, l, _, _).
-`;
-
-const CODE_ENTRIES =
-  '\n[rules]\nprograms = [".mara/rules/*.dl"]\n\n[queries.implemented]\nprogram = ".mara/rules/code.dl"\n' +
-  'relation = "implemented"\ndescription = "d"\n\n[views.implemented-view]\nprogram = ".mara/rules/code.dl"\n' +
-  'relation = "implemented"\ndescription = "d"\n\n[gates.implemented-gate]\nprogram = ".mara/rules/code.dl"\n' +
-  'description = "d"\nsubjects = ["implemented"]\nconditions = ["implemented"]\n\n' +
-  '[invariants.unimplemented]\nprogram = ".mara/rules/code.dl"\n' +
-  'relation = "implemented"\nseverity = "warning"\nmessage = "implemented"\n';
 
 /**
  * `value` with the message of each `unavailable-grammar` diagnostic left out: the workspace's
@@ -128,10 +114,10 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
     await workspace.write(".mara/rules/code.dl", CODE_PROGRAM);
     await workspace.write(".mara/config.toml", config + CODE_ENTRIES);
     let reported = 0;
-    let rows = 0;
     for (const [name, args] of [
       ["project_validate", {}],
       ["query_execute", { name: "implemented" }],
+      ["query_execute", { name: "complete" }],
       ["query_view", { name: "implemented-view" }],
       ["query_gate", { name: "implemented-gate", id: ["REQ-LOGIN", "REQ-AUDIT"] }],
       ["item_validate", { "id-or-mid": "REQ-LOGIN" }],
@@ -139,10 +125,11 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
     ]) {
       const expected = await workspace.request(name, args, grammarMessages);
       reported += unavailableGrammars(expected).length;
-      rows += (expected.rows ?? []).length;
+      if (["query_execute", "query_view", "query_report"].includes(name)) {
+        assert.deepEqual(expected.rows, [], JSON.stringify(expected));
+      }
     }
     assert.ok(reported > 0, "the requests reported no unavailable grammar");
-    assert.ok(rows > 0, "the program found no code link");
   });
 
   for (const [what, answer] of [

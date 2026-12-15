@@ -7,6 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } fr
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
+import { CODE_ENTRIES, CODE_PROGRAM } from "../support/programs.mjs";
 import { agentWork } from "../support/agent-work.mjs";
 import {
   cli,
@@ -524,6 +525,33 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
       }
     }
     assert.equal(Object.keys(browserTools).length, tools.length);
+  });
+
+  test("the Node library withholds fallback links and code completeness", async () => {
+    requireSouffle();
+    const { embedded, through } = await node();
+    const supplied = fixture("grammars");
+    const control = copy(supplied.root);
+    mkdirSync(join(control, ".mara/rules"), { recursive: true });
+    writeFileSync(join(control, ".mara/rules/code.dl"), CODE_PROGRAM);
+    writeFileSync(join(control, ".mara/config.toml"), supplied.files.get(".mara/config.toml") + CODE_ENTRIES);
+    for (const [installation, noDaemon] of [
+      [embedded, true],
+      [through, false],
+    ]) {
+      const client = startClient(installation, { options: { project: copy(control), noDaemon } });
+      try {
+        for (const name of ["implemented", "complete"]) {
+          const expected = cli(control, "query_execute", { name }).json;
+          assert.deepEqual(expected.rows, []);
+          assert.ok(expected.diagnostics.some((d) => d.code === "unavailable-grammar"));
+          const answer = await client.run("query_execute", { name });
+          assert.deepEqual(answer.result, expected);
+        }
+      } finally {
+        await client.close();
+      }
+    }
   });
 
   test("the Node library refuses edits when pinned grammars are missing", async () => {
