@@ -53,4 +53,4 @@ The CLI and MCP server select the guide at startup. Use `mara schema list` for t
 | Status | Accepted |
 | Contributes to | [GOAL-BOUNDED-CONTEXT](product.mara.md#01M7BF6H5B5Q7V0GB9CFXF1KJ8) |
 
-`mara prime` and the MCP server's instructions deliver the same agent workflow guide when a project is found. Without a project, both deliver only a note on how to initialize one. The guide names only operations, options and tools that the binary has.
+`mara prime` and the MCP server's instructions deliver the same agent workflow guide when a project is found. Without a project, both deliver only a note on how to initialize one. The guide matches the binary's operations, options, tools, accepted item references and JSON responses.
