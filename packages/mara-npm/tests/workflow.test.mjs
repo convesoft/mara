@@ -45,6 +45,19 @@ function steps(job) {
   return workflow.match(new RegExp(`^  ${job}:\\n((?:    .*\\n|\\n)*)`, "m"))?.[1] ?? "";
 }
 
+test("release builds resolve the full notice inventory before offline packing", () => {
+  for (const [job, triple, target] of [
+    ["pack-dispatcher", "wasm32-unknown-unknown", "pack-dispatcher"],
+    ["build", '"$(rustc --print host-tuple)"', "pack-native:release"],
+  ]) {
+    const script = steps(job);
+    const resolve = script.indexOf(
+      `- run: cargo metadata --format-version 1 --locked --filter-platform ${triple} > /dev/null`,
+    );
+    assert.ok(resolve >= 0 && resolve < script.indexOf(`pnpm nx run mara-npm:${target}`), job);
+  }
+});
+
 test("both native builds check the release compilers before packing", () => {
   assert.deepEqual(matrix("build"), ["ubuntu-22.04", "ubuntu-22.04-arm"]);
   const step = steps("build")

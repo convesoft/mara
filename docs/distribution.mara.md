@@ -30,7 +30,7 @@ Stable 0.4.0 adds two sections after the Rust inventory for shared sources and t
 | Dispatcher | Emscripten JavaScript and WebAssembly runtimes, including musl, dlmalloc, and LLVM libraries and headers |
 | Both Linux packages | Static libstdc++ and libgcc, with GPLv3 and the GCC Runtime Library Exception 3.1 |
 
-Before packing offline, cache the locked workspace dependencies with `cargo fetch --locked --target <triple>`. Use `wasm32-unknown-unknown` for the dispatcher and the output of `rustc --print host-tuple` for Linux. GCC 11.4.0 identifies the reference texts. Release runners can use another GCC 11 minor. Review the runtime notices separately for other local toolchains.
+Before packing offline, run `cargo metadata --format-version 1 --locked --filter-platform <triple> > /dev/null`. A target-only fetch can omit workspace dependencies that Cargo needs to resolve the inventory. Use `wasm32-unknown-unknown` for the dispatcher and the output of `rustc --print host-tuple` for Linux. GCC 11.4.0 identifies the reference texts. Release runners can use another GCC 11 minor. Review the runtime notices separately for other local toolchains.
 
 When you change the Soufflé archive, Emscripten SDK, compiler, or build flags, compare the pinned sources with `packages/mara-npm/licenses/`. Check the profiler headers, Emscripten's `tools/system_libs.py`, file-specific credits, and both GCC texts. Copy the original notices verbatim. Update the source paths and revisions in `third-party-licenses.mjs` and the reviewed pins and hashes in `pack.test.mjs`. Inspect the tarballs for each target.
 
