@@ -198,3 +198,267 @@ fn refuses_a_move_that_would_leave_a_definition_behind() {
     assert_eq!(project.problems(), []);
     let _ = W;
 }
+
+// @mara verifies REQ-MOVE-ITEM
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies ADR-LINK-DESTINATION-SPELLING
+#[test]
+fn rewrites_only_destinations_even_when_labels_and_titles_repeat_them() {
+    let project = Project::new();
+    let outbound = |prefix: &str| {
+        format!(
+            "[Read]({prefix}overview.txt) ![example]({prefix}example.svg)\n\n\
+         [`x](overview.txt)`]({prefix}overview.txt \"(overview.txt)\")\n\n\
+         [other]({prefix}other.mara.md#details 'other.mara.md#details')\n\n\
+         [REQ-OTHER]({prefix}other.mara.md#{Y} \"(other.mara.md#{Y})\")\n\n\
+         [up]({prefix}../top.txt?raw=1&x=2#here)\n\n\
+         [read][file] and [again][file]. ![one][icon] ![two][icon]\n\n\
+         [file]: <{prefix}overview.txt> \"overview.txt\"\n\
+         [icon]: {prefix}example.svg?v=2#icon 'example.svg'\n\n\
+         [external](https://example.org/a#details) ![remote](//cdn.example.org/x)\n\n\
+         [absolute](/overview.txt) [mail](mailto:a@example.org) [self](#{X})\n\n"
+        )
+    };
+    let inbound = |path: &str| {
+        format!(
+            "[REQ-MOVED]({path}#{X} \"(a.mara.md#{X})\")\n\n\
+         [`x](a.mara.md#{X})`]({path}#{X} '](a.mara.md#{X})')\n\n"
+        )
+    };
+    let source = item(X, "REQ-MOVED", "", &outbound(""));
+    project.write("docs/a.mara.md", &source);
+    let other = item(Y, "REQ-OTHER", "", "#### Details\n\n");
+    let before = format!(
+        "{}[escaped](a\\.mara.md#{X})\n\n---\n\n{other}",
+        inbound("a.mara.md")
+    );
+    project.write("docs/other.mara.md", &before);
+    for path in ["docs/overview.txt", "docs/example.svg", "top.txt"] {
+        project.write(path, path);
+    }
+    assert_eq!(project.problems(), []);
+    let destination = "docs/sub/c.mara.md";
+    let args = ["item", "move", X, destination];
+    let result = project.json(&args, 0);
+    assert_eq!(
+        result["files"],
+        json!([destination, "docs/a.mara.md", "docs/other.mara.md"])
+    );
+    assert_eq!(
+        project.read(destination),
+        item(X, "REQ-MOVED", "", &outbound("../"))
+    );
+    assert_eq!(project.read("docs/a.mara.md"), "");
+    assert_eq!(
+        project.read("docs/other.mara.md"),
+        format!(
+            "{}[escaped](sub/c.mara.md#{X})\n\n---\n\n{other}",
+            inbound("sub/c.mara.md")
+        )
+    );
+    for path in ["overview.txt", "example.svg", "../top.txt"] {
+        assert_eq!(
+            project
+                .path(&format!("docs/sub/../{path}"))
+                .canonicalize()
+                .unwrap(),
+            project
+                .path(&format!("docs/{path}"))
+                .canonicalize()
+                .unwrap()
+        );
+    }
+    assert_eq!(project.problems(), []);
+
+    // Retry from the state after only the destination reached disk.
+    project.write("docs/a.mara.md", &source);
+    project.write("docs/other.mara.md", &before);
+    let retry = project.json(&args, 0);
+    assert_eq!(
+        retry["files"],
+        json!(["docs/a.mara.md", "docs/other.mara.md"])
+    );
+    assert_eq!(
+        project.read(destination),
+        item(X, "REQ-MOVED", "", &outbound("../"))
+    );
+    assert_eq!(project.problems(), []);
+}
+
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+#[test]
+fn refuses_uncertain_targets_before_writing_any_file() {
+    for body in [
+        "[section](#heading)",
+        "![image](a&amp;b.svg)",
+        "[file][outside]",
+        "[file][shared]\n\n[shared]: overview.txt",
+    ] {
+        let project = Project::new();
+        let source = item(X, "REQ-MOVED", "", &format!("{body}\n\n"));
+        project.write(
+            "docs/a.mara.md",
+            &format!("{source}\n[outside]: overview.txt\n"),
+        );
+        project.write(
+            "docs/sub/c.mara.md",
+            "# Destination\n\n[shared]: other.txt\n",
+        );
+        project.write("docs/inbound.mara.md", &format!("[item](a.mara.md#{X})\n"));
+        assert_eq!(project.problems(), []);
+        let tree = project.tree();
+        let result = project.json(&["item", "move", X, "docs/sub/c.mara.md"], 1);
+        assert_eq!(
+            result["error"]["code"], "unreadable-edit",
+            "{body}: {result}"
+        );
+        unchanged(&tree, &project.tree(), body);
+    }
+}
+
+// @mara verifies REQ-MOVE-ITEM
+#[test]
+fn moves_up_a_directory_and_keeps_escaped_query_and_fragment_bytes() {
+    let project = Project::new();
+    project.write("docs/a(b).svg", "image");
+    let source = item(
+        X,
+        "REQ-MOVED",
+        "",
+        r#"![icon](../a\(b\).svg\?raw=1\#part "(../a(b).svg)")
+
+[again](../a%28b%29.svg?raw=1#part)
+
+"#,
+    );
+    project.write("docs/sub/a.mara.md", &source);
+    project.json(&["item", "move", X, "docs/b.mara.md"], 0);
+    assert_eq!(
+        project.read("docs/b.mara.md"),
+        source
+            .replace(r"../a\(b\).svg", "a%28b%29.svg")
+            .replace("../a%", "a%")
+    );
+    assert_eq!(project.problems(), []);
+}
+
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn an_unlocatable_inbound_link_cancels_the_whole_move() {
+    let project = Project::new();
+    project.write(
+        "docs/a.mara.md",
+        &item(X, "REQ-MOVED", "", "[read](overview.txt)\n\n"),
+    );
+    project.write(
+        "docs/other.mara.md",
+        &format!("[item](a&#46;mara.md#{X} \"(a.mara.md#{X})\")\n"),
+    );
+    assert_eq!(project.problems(), []);
+    let tree = project.tree();
+    let result = project.json(&["item", "move", X, "docs/new/c.mara.md"], 1);
+    assert_eq!(result["error"]["code"], "unreadable-edit");
+    unchanged(&tree, &project.tree(), "ambiguous inbound spelling");
+    assert!(!project.path("docs/new").exists());
+}
+
+// @mara verifies REQ-MOVE-ITEM
+#[test]
+fn keeps_explicit_file_links_when_moving_into_the_linked_document() {
+    let project = Project::new();
+    let body = r#"[Guide](sub/c%28one%29.mara.md "Guide") [Details](sub/c%28one%29.mara.md#details)
+
+[Again][g]
+
+[g]: <sub/c%28one%29.mara.md> "Guide"
+
+"#;
+    let original = item(X, "REQ-MOVED", "", body);
+    let guide = "## Details\n\nSome text.\n";
+    let target = "docs/sub/c(one).mara.md";
+    project.write("docs/a.mara.md", &original);
+    project.write(target, guide);
+    project.json(&["item", "move", X, target], 0);
+    assert!(
+        project
+            .read(target)
+            .ends_with(&original.replace("sub/", ""))
+    );
+    assert_eq!(project.problems(), []);
+
+    // The explicit heading target must still be identifiable on the next move.
+    project.json(&["item", "move", X, "docs/b.mara.md"], 0);
+    assert_eq!(project.read("docs/b.mara.md"), original);
+    assert_eq!(project.problems(), []);
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn refuses_a_path_edit_that_would_rewrite_html_inside_the_label() {
+    let project = Project::new();
+    project.write("docs/a.mara.md", &item(X, "REQ-MOVED", "", ""));
+    let inbound =
+        format!("[<span data=\"](a.mara.md#{X} (\">REQ-MOVED</span>](a.mara.md#{X} (t))\n");
+    project.write("docs/other.mara.md", &inbound);
+    assert_eq!(project.problems(), []);
+    let tree = project.tree();
+    let result = project.json(&["item", "move", X, "docs/sub/c.mara.md"], 1);
+    assert_eq!(result["error"]["code"], "unreadable-edit");
+    unchanged(&tree, &project.tree(), "path in label");
+}
+
+// @mara verifies REQ-INTERRUPTED-EDIT-LOSES-NOTHING
+#[test]
+fn refuses_retry_when_a_definition_shadows_the_moved_items_link() {
+    let project = Project::new();
+    let source = item(X, "REQ-MOVED", "", "[read][g]\n\n[g]: file.txt\n\n");
+    project.write("docs/a.mara.md", &source);
+    let target = "docs/sub/c.mara.md";
+    project.json(&["item", "move", X, target], 0);
+    let moved = project.read(target);
+    project.write("docs/a.mara.md", &source);
+    project.write(target, &format!("[g]: wrong.txt\n\n{moved}"));
+    let tree = project.tree();
+    let result = project.json(&["item", "move", X, target], 1);
+    assert_eq!(result["error"]["code"], "unreadable-edit");
+    unchanged(&tree, &project.tree(), "retry with shadowing definition");
+}
+
+// @mara verifies REQ-MOVE-ITEM
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn retargets_mentions_but_leaves_the_same_text_in_plain_fields_alone() {
+    let project = Project::new();
+    project.write(
+        ".mara/schema.toml",
+        &format!(
+            "{}\n[types.requirement.fields.aliases]\nkind = \"text\"\n",
+            crate::SCHEMA
+        ),
+    );
+    let moved = item(X, "REQ-MOVED", "", "");
+    let neighbour = item(
+        Y,
+        "REQ-NEIGHBOUR",
+        &format!("| Aliases | [REQ-MOVED](#{X}) |\n"),
+        "",
+    );
+    project.write("a.mara.md", &format!("{moved}\n---\n\n{neighbour}"));
+    let third = |path: &str| {
+        item(
+            Z,
+            "REQ-THIRD",
+            &format!("| Aliases | [REQ-MOVED](a.mara.md#{X}) |\n"),
+            &format!("See [REQ-MOVED]({path}#{X}).\n\n"),
+        )
+    };
+    project.write("b.mara.md", &third("a.mara.md"));
+    assert_eq!(project.problems(), []);
+
+    project.json(&["item", "move", X, "sub/c.mara.md"], 0);
+    assert_eq!(project.read("a.mara.md"), neighbour);
+    assert_eq!(project.read("b.mara.md"), third("sub/c.mara.md"));
+    assert_eq!(project.problems(), []);
+}

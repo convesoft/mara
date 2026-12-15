@@ -126,6 +126,9 @@ fn hub_and_search_growth_per_doubling() {
     check_growth(&hubs, "mara relation list on a hub", |_, hub| {
         cli::run(hub.root(), &hub_relations(), 0);
     });
+    for (_, hub) in &hubs {
+        hub.add_move_links();
+    }
     for args in hub_writes() {
         let name = format!("mara {} on a hub", args.join(" "));
         let run = |_: usize, hub: &Hub| {

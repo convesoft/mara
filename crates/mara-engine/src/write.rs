@@ -297,8 +297,12 @@ pub fn relative(from: &str, to: &str) -> String {
     let mut parts: Vec<&str> = vec![".."; directory.len() - common];
     parts.extend(&target_directory[common..]);
     parts.extend(file);
+    encode_path(&parts.join("/"))
+}
+
+pub(crate) fn encode_path(name: &str) -> String {
     let mut path = String::new();
-    for c in parts.join("/").chars() {
+    for c in name.chars() {
         if c.is_ascii_control() || " \"%&#?()<>\\|:".contains(c) {
             path.push_str(&format!("%{:02X}", c as u8));
         } else {

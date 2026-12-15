@@ -329,10 +329,20 @@ fn check_cold(
 
 /// Late metadata and many incoming edges: each visit's work is bounded, so the check steps are
 /// exactly the visits.
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn hub_counts() {
-    let hubs = PULL_REQUEST_SIZES.map(|size| (size, Hub::generate(size)));
-    let generated = SystemTime::now();
+    hub_counts_at(PULL_REQUEST_SIZES);
+}
+
+#[test]
+#[ignore = "nightly: cargo test --release --package mara --test performance -- --ignored 64x"]
+fn hub_counts_64x() {
+    hub_counts_at([NIGHTLY_SIZE]);
+}
+
+fn hub_counts_at<const N: usize>(sizes: [usize; N]) {
+    let hubs = sizes.map(|size| (size, Hub::generate(size)));
     for (size, hub) in &hubs {
         let run = cli::run(hub.root(), &["project", "validate"], 0);
         let documents = hub.edges.div_ceil(100) as u64 + 1;
@@ -358,8 +368,10 @@ fn hub_counts() {
         };
         assert_eq!(run.work, listed, "relation list of the hub at {size}×");
     }
-    // Let all three projects settle together between writes.
-    let mut last_write = generated;
+    for (_, hub) in &hubs {
+        hub.add_move_links();
+    }
+    let mut last_write = SystemTime::now();
     for args in hub_writes() {
         restore::settle(last_write);
         for (size, hub) in &hubs {
@@ -380,6 +392,14 @@ fn hub_counts() {
                 code_scans: code,
                 ..WorkCounts::default()
             };
+            if args[1] == "move" {
+                let moved = fs::read_to_string(hub.root().join(args[3])).unwrap();
+                assert_eq!(moved.matches("](../overview.txt ").count(), hub.edges);
+                assert_eq!(
+                    moved.matches(": ../example.svg?v=2#icon").count(),
+                    hub.edges
+                );
+            }
             assert_eq!(written.code_files(), code, "{args:?} at {size}×");
             assert_eq!(
                 written.contents.len() as u64,

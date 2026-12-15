@@ -9,10 +9,10 @@ enum Operation {
 }
 
 // @mara implements ADR-LINK-DESTINATION-SPELLING
-/// Fix needs a unique literal destination. A move accepts escaped punctuation and uses the
-/// last matching path, even when a title repeats it (mara-j30pfj).
-fn inline(source: &str, path: &str, fragment: &str, operation: Operation) -> Option<Range<usize>> {
-    if operation == Operation::Fix && !source.ends_with(')') {
+/// Fix needs a unique literal destination.
+pub(crate) fn inline_destination(source: &str, destination: &str) -> Option<Range<usize>> {
+    let (path, fragment) = destination.split_once('#')?;
+    if !source.ends_with(')') {
         return None;
     }
     let needle = format!("#{fragment}");
@@ -25,17 +25,9 @@ fn inline(source: &str, path: &str, fragment: &str, operation: Operation) -> Opt
             _ => continue,
         };
         let before = &source[..at];
-        let start = match operation {
-            Operation::Relink => destination_start(before.as_bytes(), pointy),
-            Operation::Fix => literal_start(before, path, pointy),
-        };
-        let Some(start) = start else { continue };
-        if operation == Operation::Relink {
-            if unescape(&before[start..]) == path {
-                return Some(start..end);
-            }
+        let Some(start) = literal_start(before, path, pointy) else {
             continue;
-        }
+        };
         let after = &source[end + usize::from(pointy)..];
         if after == ")" || after.starts_with([' ', '\t', '\n', '\r']) {
             if found.is_some() {
@@ -74,64 +66,9 @@ fn skip_space(text: &str) -> &str {
         .trim_start_matches([' ', '\t'])
 }
 
-pub(crate) fn inline_destination(source: &str, destination: &str) -> Option<Range<usize>> {
-    let (path, fragment) = destination.split_once('#')?;
-    inline(source, path, fragment, Operation::Fix)
-}
-
-pub(super) fn inline_path(
-    contents: &str,
-    span: &Range<usize>,
-    path: &str,
-    fragment: &str,
-) -> Option<Range<usize>> {
-    let range = inline(&contents[span.clone()], path, fragment, Operation::Relink)?;
-    Some(span.start + range.start..span.start + range.end - fragment.len() - 1)
-}
-
-/// Where a destination ending at the end of `before` starts: after the `<` of a pointy one, and
-/// otherwise after the space, line break or unbalanced `(` before it.
-fn destination_start(before: &[u8], pointy: bool) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut at = before.len();
-    while at > 0 {
-        let byte = before[at - 1];
-        let escaped = escaped(before, at - 1);
-        match byte {
-            b'<' if pointy && !escaped => return Some(at),
-            b'\n' | b'\r' if pointy => return None,
-            b' ' | b'\t' | b'\n' | b'\r' if !pointy => return Some(at),
-            b'(' if !pointy && !escaped => match depth.checked_sub(1) {
-                Some(outer) => depth = outer,
-                None => return Some(at),
-            },
-            b')' if !pointy && !escaped => depth += 1,
-            _ => {}
-        }
-        at -= 1;
-    }
-    None
-}
-
-/// Whether the byte at `at` follows an odd number of backslashes.
-fn escaped(bytes: &[u8], at: usize) -> bool {
-    bytes[..at]
-        .iter()
-        .rev()
-        .take_while(|&&byte| byte == b'\\')
-        .count()
-        % 2
-        == 1
-}
-
 /// The definition may include indentation in a raw Markdown slice. A move uses the parser's
 /// span, starting at the opening bracket, and the same label rules as a rename.
-fn definition(
-    source: &str,
-    path: &str,
-    fragment: &str,
-    operation: Operation,
-) -> Option<Range<usize>> {
+fn definition_start(source: &str, operation: Operation) -> Option<&str> {
     let open = match operation {
         Operation::Fix => source.find('[')?,
         Operation::Relink => 0,
@@ -142,6 +79,12 @@ fn definition(
         Operation::Relink => rest.trim_start(),
         Operation::Fix => skip_space(rest),
     };
+    Some(rest)
+}
+
+pub(crate) fn definition_destination(source: &str, destination: &str) -> Option<Range<usize>> {
+    let (path, fragment) = destination.split_once('#')?;
+    let rest = definition_start(source, Operation::Fix)?;
     let (destination, after) = if let Some(inner) = rest.strip_prefix('<') {
         inner.split_once('>')?
     } else {
@@ -151,46 +94,86 @@ fn definition(
         )
     };
     let written = destination.strip_suffix(fragment)?.strip_suffix('#')?;
-    let matches = match operation {
-        Operation::Fix => {
-            written == path && (after.is_empty() || after.starts_with([' ', '\t', '\n', '\r']))
-        }
-        Operation::Relink => unescape(written) == path,
-    };
+    let matches =
+        written == path && (after.is_empty() || after.starts_with([' ', '\t', '\n', '\r']));
     let start = source.len() - rest.len() + usize::from(rest.starts_with('<'));
     matches.then_some(start..start + destination.len())
 }
 
-pub(crate) fn definition_destination(source: &str, destination: &str) -> Option<Range<usize>> {
-    let (path, fragment) = destination.split_once('#')?;
-    definition(source, path, fragment, Operation::Fix)
+// @mara implements ADR-LINK-DESTINATION-SPELLING
+/// Start at the end of the label. Neither a copy of the destination in the label nor one
+/// in the title identifies the bytes to change.
+pub(super) fn inline_path(
+    contents: &str,
+    span: &Range<usize>,
+    destination: &str,
+) -> Option<Range<usize>> {
+    let source = &contents[span.clone()];
+    let label = source.strip_prefix('!').unwrap_or(source);
+    let close = label_end(label.as_bytes(), Operation::Relink)?;
+    let rest = skip_space(label[close + 1..].strip_prefix('(')?);
+    let (path, after) = spelled_path(rest, span.end, destination)?;
+    let tail = after
+        .strip_suffix(')')?
+        .trim_matches([' ', '\t', '\n', '\r']);
+    if !tail.is_empty() {
+        let quote = match tail.as_bytes()[0] {
+            b'(' => ')',
+            b @ (b'\'' | b'"') => char::from(b),
+            _ => return None,
+        };
+        let mut title = tail[1..].chars();
+        loop {
+            match title.next()? {
+                '\\' => {
+                    title.next()?;
+                }
+                c if c == quote => break,
+                _ => {}
+            }
+        }
+        if !title.as_str().is_empty() {
+            return None;
+        }
+    }
+    Some(path)
 }
 
 pub(super) fn definition_path(
     contents: &str,
     span: &Range<usize>,
-    path: &str,
-    fragment: &str,
+    destination: &str,
 ) -> Option<Range<usize>> {
-    let range = definition(&contents[span.clone()], path, fragment, Operation::Relink)?;
-    Some(span.start + range.start..span.start + range.end - fragment.len() - 1)
+    let rest = definition_start(&contents[span.clone()], Operation::Relink)?;
+    let (path, after) = spelled_path(rest, span.end, destination)?;
+    (after.is_empty() || after.starts_with([' ', '\t', '\n', '\r'])).then_some(path)
 }
 
-/// `text` with each backslash escape of ASCII punctuation read as the character, as CommonMark
-/// reads a link destination.
-fn unescape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match chars.peek() {
-            Some(&next) if c == '\\' && next.is_ascii_punctuation() => {
-                out.push(next);
-                chars.next();
-            }
-            _ => out.push(c),
+/// Match the parsed destination, allowing Markdown escapes. Keep the query and fragment
+/// exactly as written, including any escape on their delimiter.
+fn spelled_path<'a>(
+    rest: &'a str,
+    end: usize,
+    destination: &str,
+) -> Option<(Range<usize>, &'a str)> {
+    let pointy = rest.starts_with('<');
+    let mut written = rest.strip_prefix('<').unwrap_or(rest);
+    let start = end - written.len();
+    let mut path_end = None;
+    for c in destination.chars() {
+        if matches!(c, '?' | '#') {
+            path_end.get_or_insert(end - written.len());
         }
+        if c.is_ascii_punctuation() && written.starts_with('\\') && written[1..].starts_with(c) {
+            written = &written[1..];
+        }
+        written = written.strip_prefix(c)?;
     }
-    out
+    let path = start..path_end.unwrap_or(end - written.len());
+    if pointy {
+        written = written.strip_prefix('>')?;
+    }
+    Some((path, written))
 }
 
 /// Fix expects a reference label with no unescaped brackets. Relink also skips nested
@@ -282,7 +265,7 @@ mod tests {
     fn inline(link: &str, path: &str) -> Option<String> {
         let text = format!("See {link}.");
         let span = 4..4 + link.len();
-        inline_path(&text, &span, path, M).map(|range| text[range].to_owned())
+        inline_path(&text, &span, &format!("{path}#{M}")).map(|range| text[range].to_owned())
     }
 
     #[test]
@@ -346,7 +329,7 @@ mod tests {
             ),
         ] {
             let span = 0..definition.len();
-            let found = definition_path(&definition, &span, path, M);
+            let found = definition_path(&definition, &span, &format!("{path}#{M}"));
             assert_eq!(
                 found.map(|range| &definition[range]),
                 Some(written),
@@ -355,7 +338,7 @@ mod tests {
         }
         let definition = format!("[r]: other#{M}");
         assert_eq!(
-            definition_path(&definition, &(0..definition.len()), "b", M),
+            definition_path(&definition, &(0..definition.len()), &format!("b#{M}")),
             None
         );
     }
@@ -371,7 +354,7 @@ mod tests {
         let definition = format!("[r]: a\\.md#{M}");
         assert_eq!(definition_destination(&definition, &destination), None);
         assert_eq!(
-            definition_path(&definition, &(0..definition.len()), "a.md", M),
+            definition_path(&definition, &(0..definition.len()), &destination),
             Some(5..10)
         );
     }
@@ -393,7 +376,10 @@ mod tests {
             let destination = format!("{path}#{M}");
             let range = definition_destination(&source, &destination).unwrap();
             assert_eq!(&source[range], destination);
-            assert_eq!(definition_path(&source, &(0..source.len()), path, M), None);
+            assert_eq!(
+                definition_path(&source, &(0..source.len()), &destination),
+                None
+            );
         }
     }
 

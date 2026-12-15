@@ -36,8 +36,9 @@ Before writing, Mara parses the result again. It refuses an edit that would chan
 
 - `item move <id-or-mid> <path> [--line <n>]`, as in 0.3.0: the path is relative to the project root; the item goes before line `n` of the destination as it is now, a line outside every item, or at its end. A line inside an item or past the end is refused with `invalid-position`.
 - A destination that is no document yet is created when it would be an input ([Project inputs](../engine.mara.md#project-inputs)); otherwise the move is refused with `not-an-input`, or `symbolic-link` for a link on its path.
-- The moved item keeps its bytes, line endings included. Its own relation links and mentions name the same files from the destination, those to itself the destination; every relation link and mention to it elsewhere names the destination. Only path bytes change, and a link whose path already resolves to the right file keeps them. A link that a definition decides gets its path through the definition, written with every link and image that uses it ([Writing item text](#writing-item-text)).
-- Other relative links of the moved item, to files that are no documents or to images, keep their bytes, so a move to another directory breaks them.
+- Only paths that need to change are rewritten. The item keeps its line endings, link labels, titles, queries and fragments. Absolute paths and external URLs stay as written.
+- Moving from `docs/a.mara.md` to `docs/sub/c.mara.md` changes `[Read](overview.txt)` to `[Read](../overview.txt)` and `![Example](example.svg)` to `![Example](../example.svg)`. A shared definition inside the item changes once.
+- If Mara cannot locate the destination or identify the target, the move fails with `unreadable-edit`. Before moving a link such as `[Details](#details)` to another file, name the document or use the item's MID ([ADR-LINK-DESTINATION-SPELLING](#01M9T422663KPJ3DZM8CKXDSNN)).
 - A link, image or footnote reference of the moved item that uses a definition outside the item, after its last block or at the end of the page, refuses the move with `unreadable-edit` at that reference: the definition would stay behind.
 - A move to where the item is, a line among the blank lines and separators around it, writes no item.
 - An ID or MID that several items have is refused with `ambiguous-item`, except for the two copies that an interrupted move leaves ([Write procedure](writes.mara.md#write-procedure)).
@@ -160,7 +161,7 @@ Updating an item replaces only the title, field values or body named in the requ
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-Moving an item to another document or position keeps its MID and content. It rewrites the path of every inbound link and of the item's own outbound links.
+A move keeps the item's MID and content. Inbound links and self-links follow the item. Each other link or image in the item keeps its target, or Mara refuses the move before writing any file.
 
 ---
 
@@ -251,6 +252,10 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 | Status | Accepted |
 | Justifies | [REQ-ONE-FIX-OPERATION](#01M7BF6GNPRRHNP2TRX7MKZRRH) |
 | Justifies | [REQ-MOVE-ITEM](#01M7BF6GMB197M9NE49NZN0A29) |
+| Enforcement | Behavioral |
 
-- Share the parser for inline paths and reference definitions. Fix requires a unique literal destination. Move also recognizes backslash escapes of ASCII punctuation and refuses a required path change if it cannot locate the path.
-- Using the move rule for fix would rewrite escaped paths during repair. Requiring literal paths for moves would reject moves that work today.
+Use the Markdown parser’s link, image and definition spans. Fix requires a unique literal destination. Move matches the destination after the label and accepts backslash escapes of ASCII punctuation. A repeated path in the label or title cannot identify the destination.
+
+For a move between files, refuse a fragment such as `#details` without a path or MID. The heading could move with the item or stay in the source. Guessing can silently change the target.
+
+Using the move rule for fix would rewrite escaped paths during repair. Requiring literal paths for moves would reject escaped punctuation.
