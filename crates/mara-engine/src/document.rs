@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicase::UniCase;
 
 use crate::diagnostic::Diagnostic;
@@ -21,7 +21,7 @@ use crate::work::WorkCounts;
 
 /// The version of everything [`parse`] derives from a document's bytes, search words included.
 /// A change to any of it takes a new version, which changes every [`DocumentKey`].
-pub const PARSER_VERSION: u32 = 13;
+pub const PARSER_VERSION: u32 = 14;
 
 /// The key of a parsed document: parser version and file hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -58,6 +58,8 @@ pub struct Document {
     pub definitions: Vec<Range<usize>>,
     /// Every link, image and footnote reference, in source order, as resolved.
     pub references: Vec<Reference>,
+    /// The Markdown of shared notes, for read-back when an edit replaces their source.
+    pub(crate) footnotes: Footnotes,
     /// Each region that starts with a heading followed by a metadata table with a `Type` row and
     /// lacks only its MID anchor, in source order. Fix adds the anchor.
     pub anchorless: Vec<Anchorless>,
@@ -242,6 +244,25 @@ pub struct Link {
     pub line: usize,
 }
 
+/// Each event inside a definition once, even when definitions nest.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Footnotes {
+    /// The first definition of each label, keyed by its starting byte.
+    pub first: HashMap<usize, Footnote>,
+    pub events: Vec<Event<'static>>,
+}
+
+// All pulldown-cmark event fields have reflexive equality.
+impl Eq for Footnotes {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Footnote {
+    /// Number of definitions of this label, including the first.
+    pub matches: usize,
+    pub events: Range<usize>,
+    pub references: Range<usize>,
+}
+
 /// A link, an image or a footnote reference, as the parser resolves it. Link reference
 /// definitions and footnote definitions are document-wide, so what it reads as can depend on
 /// text elsewhere in the document.
@@ -373,7 +394,9 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
     let at = |span: Range<usize>| span.start + start..span.end + start;
     let mut references = Vec::new();
     // Match pulldown-cmark's UniCase keys on its whitespace-normalized labels.
-    let mut footnotes = HashMap::new();
+    let mut footnote_spans = HashMap::new();
+    let mut footnotes = Footnotes::default();
+    let mut footnote_depth = 0;
     let mut events = Parser::new_ext(&text[start..], options).into_offset_iter();
     while let Some((event, span)) = events.next() {
         let span = at(span);
@@ -427,18 +450,38 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
             Event::Start(Tag::FootnoteDefinition(label)) => {
                 // Without the blank lines after it, as the reader keeps a block.
                 let end = span.start + text[span.clone()].trim_end().len();
-                footnotes
+                let first = footnote_spans
                     .entry(UniCase::new(label.clone()))
                     .or_insert(span.start..end);
+                footnotes
+                    .first
+                    .entry(first.start)
+                    .and_modify(|note| note.matches += 1)
+                    .or_insert(Footnote {
+                        matches: 1,
+                        events: footnotes.events.len()..footnotes.events.len(),
+                        references: references.len()..references.len(),
+                    });
+                footnote_depth += 1;
+            }
+            Event::End(TagEnd::FootnoteDefinition) => {
+                if let Some(note) = footnotes.first.get_mut(&span.start) {
+                    note.events.end = footnotes.events.len();
+                    note.references.end = references.len();
+                }
+                footnote_depth -= 1;
             }
             _ => {}
+        }
+        if footnote_depth > 0 {
+            footnotes.events.push(event.clone().into_static());
         }
         reader.event(event, span);
     }
     for reference in &mut references {
         if reference.kind == ReferenceKind::Footnote {
             let label = UniCase::new(reference.destination.as_str().into());
-            reference.definition = footnotes.get(&label).cloned();
+            reference.definition = footnote_spans.get(&label).cloned();
         }
     }
     let mut definitions: Vec<Range<usize>> = events
@@ -450,6 +493,7 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
     let mut document = reader.finish();
     document.definitions = definitions;
     document.references = references;
+    document.footnotes = footnotes;
     // The front matter precedes every other line, so its problems come first.
     document.problems.splice(0..0, skipped);
     document
