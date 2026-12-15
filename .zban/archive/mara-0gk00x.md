@@ -1,0 +1,43 @@
+---
+title: Purge redundant tests and repeated test workloads
+status: done
+type: task
+created_at: 2026-12-15T06:26:55Z
+closed_at: 2026-12-15T07:24:34Z
+---
+
+Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
+
+- [x] Audit duplicate coverage and remove low-signal tests.
+- [x] Compare test work and verify the remaining suite and enforcement map.
+
+The uncached six-project test run took 43.6 s after the purge and 91 s before it. The active top-level test count fell from 1,001 to 938. `pnpm run checks` passed, including 32 release tests. The enforcement map has no missing or unavailable checks.
+
+## Decisions made
+
+- Keep distinct failure modes and remove repeated executions even when this leaves more than half of the named tests.
+- Check exact cold work for each operation at 1× and in the nightly 64× run. Keep the 1×, 4× and 16× release scaling checks.
+- Share the direct CLI result across hosts and compare each host's response and files independently.
+
+## CI timing
+
+Target a tenfold reduction in elapsed CI time on both Linux jobs. Keep the checks required by ADR-CI-CHECKS and ADR-COUNTERS-GATE-PULL-REQUESTS.
+
+- [x] Profile CI and reduce the longest steps.
+- [x] Check the full workload and record how far the change gets.
+
+## Summary of Changes
+
+[CI run 49482451276](https://github.com/convesoft/mara/actions/runs/49482451276) took 732 s on x64 and 620 s on ARM after the purge. The 10× targets are 73 s and 62 s. Setup alone took about 120 s on both runners with cache hits.
+
+On four local cores, `berth --exclusive taskset -c 0-3 env CI=true pnpm nx run-many -t test --skip-nx-cache --output-style=static` took 208 s with the default profile and 92 s with `NEXTEST_PROFILE=ci` (one run each, 938 active tests). An intermediate profile that gave every wait equal priority took 112 s.
+
+Five alternating pairs of eight timestamp tests after warm-up gave medians of 6.375 s (6.367–6.381) and 3.461 s (3.448–3.466). Five alternating pairs of the release CLI, MCP, hub and search workload gave 38.080 s (37.802–51.415) and 20.105 s (19.966–32.975). Each pair ran the same operations on four cores.
+
+`berth --exclusive pnpm run checks` with the CI settings passed in 207 s locally. The 34 release checks took 86.9 s, including 72.8 s for warm daemon scaling. The local measurements do not demonstrate a tenfold CI improvement. All 120 enforcement entries have the expected status.
+
+## Decisions made
+
+- Start long waits early and reserve all slots for the final Node timer (ADR-NODE-VALIDATION-TIMING).
+- Give CLI and MCP separate generated projects. Keep every operation, size, sampling rule and growth limit (REQ-NEAR-LINEAR-SCALING, ADR-SCALING-CPU-TIME).
+- Leave both full checks and uncached release timing in place (ADR-CI-CHECKS, ADR-NX-RUST-TASKS). Overlap Chromium and grammar installation, use runner libraries and omit debug symbols and incremental state on CI.
