@@ -1,6 +1,6 @@
 ---
 title: Distinguish empty queries from failed evaluations in CLI and rules guidance
-status: todo
+status: in-progress
 type: task
 discovered_from: mara-46j65e
 created_at: 2026-12-15T14:24:29Z
