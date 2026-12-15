@@ -31,7 +31,7 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5
-          key: souffle-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh') }}
+          key: souffle-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh', 'scripts/souffle-records.patch') }}
       - run: pnpm nx run cargo-workspace:souffle --output-style=static
 
       - name: Collect coverage from a clean checkout

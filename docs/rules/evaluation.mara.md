@@ -56,7 +56,9 @@ On Linux, permit `close_range`, no-new-privileges, Landlock, and seccomp in the 
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-For a row of an invariant or gate outcome, Mara returns an explanation whose leaves are input facts with document path and line, or, for a fact that a supplied input brought, the name of that input, or reports that Soufflé cannot explain that program. The outcome stands either way.
+Without changing an invariant or gate outcome, Mara explains each row down to each fact's document path and line or supplied input name, or reports why Soufflé cannot explain it.
+
+Each root proof reserves `record #0` for `nil` and numbers distinct pairs of record type (after resolving aliases) and handle from 1 in order of first appearance in visible atoms. Count negations without wildcards and later `subproof` replies, skip wildcard negations and references, and apply the 32 KiB limit to the escaped JSON with those labels.
 
 ---
 
