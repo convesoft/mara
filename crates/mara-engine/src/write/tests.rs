@@ -1105,6 +1105,74 @@ fn reads_back_each_distinct_content_of_an_edit_once() {
     assert_eq!(work, expected);
 }
 
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+#[test]
+fn shared_footnotes_keep_their_markdown_and_resolved_references() {
+    let edit = |old: &str, new: &str| {
+        let prefix = "See[^SS].\n\n";
+        let text = format!("{prefix}{old}\n");
+        let splice = Splice {
+            range: prefix.len()..prefix.len() + old.len(),
+            text: new.to_owned(),
+            expect: Expect::Bytes,
+        };
+        try_edit(&text, &[splice])
+    };
+    let note = "[^ß]: **See [link][r]**.  \n    More.\n\n    > Quoted.\n\n        code";
+    let body = format!("Details.\n\n{note}\n\n[r]: /one \"title\"");
+    let changed = body
+        .replace("Details.", "Longer text.")
+        .replace("]: **", "]:  **");
+    assert_eq!(
+        edit(&body, &changed).unwrap(),
+        format!("See[^SS].\n\n{changed}\n")
+    );
+    for other in [
+        body.replace("  \n", "\n"),
+        body.replace("    >", "    "),
+        body.replace("\n\n        code", "\n        code"),
+        body.replace("        code", "         code"),
+        body.replace("**", "*"),
+        body.replace("/one", "/two"),
+        body.replace("title", "new title"),
+        body.replace("[link][r]", "[link](elsewhere)"),
+        format!("[^SS]: First.\n\n{body}"),
+        format!("{note}\n\n{body}"),
+    ] {
+        let failure = edit(&body, &other).unwrap_err();
+        assert_eq!(failure.line, 1, "{other}");
+        assert!(failure.message.contains("definition `[^ß]`"), "{failure:?}");
+    }
+    let nested = "[^ß]: See[^b].\n\n[^b]: Also[^SS].";
+    edit(nested, &format!("New.\n\n{nested}")).unwrap();
+    edit(nested, &nested.replace("Also", "Changed")).unwrap_err();
+    edit("[^ß]: Same.\n\n[^ß]: Same.", "[^ß]: Same.").unwrap_err();
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+#[test]
+fn an_identical_footnote_in_another_splice_is_a_different_target() {
+    let text = "See[^SS].\n\nBefore.\n\n[^ß]: Note.\n";
+    let first = text.find("Before").unwrap();
+    let last = text.find("[^ß]").unwrap();
+    let splices = [
+        Splice {
+            range: first..first,
+            text: "[^ß]: Note.\n\n".to_owned(),
+            expect: Expect::Bytes,
+        },
+        Splice {
+            range: last..text.len(),
+            text: String::new(),
+            expect: Expect::Bytes,
+        },
+    ];
+    let failure = try_edit(text, &splices).unwrap_err();
+    assert!(failure.message.contains("another footnote"), "{failure:?}");
+}
+
 /// Review round 3: only the bytes that the splices replace or insert may read differently. Each
 /// case changes something that unchanged bytes read as, through an item, a narrative unit or a
 /// table that a splice merely touches, and is refused, naming what would change.
