@@ -648,6 +648,11 @@ program = ".mara/rules/broken.dl"
 relation = "bad"
 description = "A program that does not compile"
 
+[views.broken-view]
+program = ".mara/rules/broken.dl"
+relation = "bad"
+description = "The same rows as a table"
+
 [gates.broken-gate]
 program = ".mara/rules/broken.dl"
 description = "A gate over it"
@@ -657,6 +662,8 @@ conditions = ["bad"]
 
 /// The `query` operations, failing requests included, with the inputs a file holds on the CLI and
 /// passed as rows through MCP.
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies REQ-PROGRAM-FAULTS-REPORTED
 #[test]
 fn the_query_operations_through_mcp_as_through_the_cli() {
     let dir = engineering_project();
@@ -699,7 +706,14 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
     // By table, then by name.
     assert_eq!(
         names,
-        ["broken", "listed", "listed-view", "broken-gate", "passed"]
+        [
+            "broken",
+            "listed",
+            "broken-view",
+            "listed-view",
+            "broken-gate",
+            "passed"
+        ]
     );
     let rows = p.expect(&["query", "execute", "listed"], 0)["rows"].clone();
     assert_eq!(rows.as_array().unwrap().len(), 2);
@@ -752,7 +766,15 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
     let mut wrong = gate(&[]);
     *wrong.last_mut().unwrap() = "result=@wrong.json";
     p.refused(&wrong, "invalid-input");
-    p.refused(&["query", "execute", "broken"], "program-failed");
+    let requests = [("execute", "broken"), ("view", "broken-view")];
+    for (command, name) in requests {
+        let failure = p.expect(&["query", command, name], 1);
+        let error = &failure["error"];
+        assert_eq!(error["code"], "program-failed");
+        assert_eq!(error["message"], format!("failed to evaluate `{name}`"));
+        assert_eq!(error["diagnostics"][0]["code"], "program-error");
+        assert!(failure.get("rows").is_none());
+    }
     let broken = p.expect(
         &["query", "gate", "broken-gate", "--id", "NEED-FAST-ANSWERS"],
         1,
@@ -807,5 +829,16 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
         "unknown-entry",
     );
     p.missing(&["query", "report", "passed"], "id");
+
+    p.dir.write(
+        ".mara/rules/broken.dl",
+        ".include \"mara.dl\"\n.decl bad(m: Mid)\nbad(m) :- item(m, _, \"REQ-NONE\", _, _, _).\n",
+    );
+    for (command, name) in requests {
+        let result = p.expect(&["query", command, name], 0);
+        assert_eq!(result["query"]["relation"], "bad");
+        assert_eq!(result["rows"], json!([]));
+        assert!(result.get("error").is_none());
+    }
     p.finish();
 }
