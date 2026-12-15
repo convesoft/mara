@@ -1,6 +1,6 @@
 ---
 title: "The browser module's boundary: plain WebAssembly exports, or wasm-bindgen through nx-rust's wasm-build"
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
