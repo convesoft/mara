@@ -11,7 +11,7 @@ use mara_engine::work::WorkCounts;
 
 use crate::corpus::{Corpus, Hub, Shape, Stress};
 use crate::restore::Written;
-use crate::work_counters::{hub_relations, hub_writes};
+use crate::work_counters::{RENAME, hub_relations, hub_writes, matching_mentions};
 use crate::{PULL_REQUEST_SIZES, SEED, cli, cpu_time, mcp};
 
 /// Most growth of time per doubling of corpus size (REQ-NEAR-LINEAR-SCALING).
@@ -136,6 +136,15 @@ fn hub_and_search_growth_per_doubling() {
         };
         check_writes(&hubs, &name, run, |hub| hub.root());
     }
+    let mentions = PULL_REQUEST_SIZES.map(|size| (size, matching_mentions(size)));
+    check_writes(
+        &mentions,
+        "mara item rename with matching mentions in one document",
+        |_, dir| {
+            cli::run(dir.path(), &RENAME, 0);
+        },
+        |dir| dir.path(),
+    );
     // A code file of as many markers naming the hub as it has sources, listed by the file: the
     // hub's summary is made once, not once per marker.
     for (_, hub) in &hubs {
