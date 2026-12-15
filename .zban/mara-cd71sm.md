@@ -1,6 +1,6 @@
 ---
 title: Make proof record labels deterministic across native and browser hosts
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
