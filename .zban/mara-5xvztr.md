@@ -1,6 +1,6 @@
 ---
 title: "The Node addon build: nx-rust's plain build or napi-build"
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
