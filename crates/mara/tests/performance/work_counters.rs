@@ -413,6 +413,72 @@ fn shared_footnote_counts() {
     }
 }
 
+pub const RENAME: [&str; 4] = ["item", "rename", "GOAL-ONE", "GOAL-SECOND"];
+
+/// Only the document that mentions the goal grows. All full references share one definition.
+pub fn matching_mentions(size: usize) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    cli::run(root, &["project", "init", "--template", "lean"], 0);
+    let docs = root.join("docs");
+    fs::create_dir(&docs).unwrap();
+    let mid = "01M7D8DZ2663WP3A037SR2HJH2";
+    let goal = format!(
+        "<a id=\"{mid}\"></a>\n\n## Café\n\n| Type | Goal |\n| --- | --- |\n\
+         | ID | GOAL-ONE |\n| Status | Draft |\n\nGOAL-ONE stays here.\n"
+    );
+    fs::write(docs.join("a.mara.md"), goal).unwrap();
+    let mut mentions = format!(
+        "Łódź [GOAL-ONE](a.mara.md?v=1#{mid} \"Detail\") [libre](a.mara.md#{mid}) \
+         [GOAL-ONE][goal] [détail][goal]\n\n"
+    )
+    .repeat(500 * size);
+    mentions.push_str(&format!("[goal]: a.mara.md?v=2#{mid} \"GOAL-ONE\"\n"));
+    fs::write(docs.join("b.mara.md"), mentions).unwrap();
+    dir
+}
+
+// @mara verifies REQ-RENAME-ID
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+#[test]
+fn rename_matching_mentions_round_trip() {
+    let projects = PULL_REQUEST_SIZES.map(matching_mentions);
+    restore::settle(SystemTime::now());
+    for project in projects {
+        let root = project.path();
+        let goal = root.join("docs/a.mara.md");
+        let mentions = root.join("docs/b.mara.md");
+        let before = fs::read_to_string(&goal).unwrap();
+        let links = fs::read_to_string(&mentions).unwrap();
+        assert_eq!(
+            cli::run(root, &RENAME, 0).work,
+            WorkCounts {
+                file_reads: 6,
+                hashes: 6,
+                parses: 4,
+                snapshot_builds: 1,
+                ..WorkCounts::default()
+            }
+        );
+        assert_eq!(
+            fs::read_to_string(&goal).unwrap(),
+            before.replace("| ID | GOAL-ONE |", "| ID | GOAL-SECOND |")
+        );
+        assert!(
+            fs::read_to_string(&mentions).unwrap() == links.replace("[GOAL-ONE]", "[GOAL-SECOND]"),
+            "only the two matching labels in each paragraph should change"
+        );
+
+        cli::run(root, &["item", "rename", "GOAL-SECOND", "GOAL-ONE"], 0);
+        assert_eq!(fs::read_to_string(goal).unwrap(), before);
+        assert!(
+            fs::read_to_string(mentions).unwrap() == links,
+            "renaming back should restore every byte of the mentions"
+        );
+    }
+}
+
 /// Late metadata and many incoming edges: each visit's work is bounded, so the check steps are
 /// exactly the visits.
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE

@@ -99,7 +99,7 @@ Record each sample, the median, the range and any failures. Fail on any incorrec
 | Status | Accepted |
 | Contributes to | [GOAL-FAST-AT-SCALE](product.mara.md#01M7BF6H5JHS6GZ8CMB98MBTMM) |
 
-A request performs derivation work only for inputs it reads; undeclared files and `.git` cause none. A host that keeps state between requests also limits that work to inputs that changed since the previous request: unchanged inputs, failed requests and idle time cause none.
+A request performs derivation work only for inputs it reads; undeclared files and `.git` cause none. A host that keeps state between requests also limits that work to inputs that changed since the previous request: unchanged inputs, failed requests and idle time cause none. When planning link text edits, `item rename` validates UTF-8 at most once per affected document.
 
 ---
 
