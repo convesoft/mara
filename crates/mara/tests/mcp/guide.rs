@@ -136,6 +136,7 @@ fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() 
         for rule in [
             "Update and delete also accept `<path>:<line>`, as do the source and target",
             "`format_version` 1",
+            "clears a declared optional field if present. Edit undeclared rows by hand.",
             "`error` holds `code`, `message` and `diagnostics`",
         ] {
             assert!(prime.contains(rule), "missing {rule:?} in {prime}");

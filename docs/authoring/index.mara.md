@@ -71,8 +71,10 @@ Create:
 
 Update:
 
-- The values of one key replace all its rows in order: a row's value is set in place, surplus rows go from the last, and extra values become rows after the last row that stays. A key that is a relation, undeclared for the type, or given an undeclared value is refused.
-- `--clear-field` removes every row of an optional field, as 0.3.0 did; a field the item lacks changes nothing. `Type`, `ID` and `Status`, a name that `--field` also sets, and an empty `--field` value are rejected arguments; a required field, a relation and a key the type does not declare are refused with `invalid-item`.
+- `--field` replaces values in row order and removes surplus rows. Mara appends extra values after the last remaining row, even when that row is malformed. Mara refuses relation keys, undeclared fields and values outside the allowed set.
+- `--clear-field` removes every row of an optional field declared for the item's type. If the field is absent, nothing changes. If you clear the header, the first surviving row becomes the header.
+- Edit undeclared rows by hand. For example, clearing `aliases` leaves a misspelled `Alias` row in place. If a malformed row prevents header promotion, repair it before retrying.
+- Mara rejects attempts to clear `Type`, `ID`, `Status` or a field the request also sets. An empty `--field` value is also a rejected argument. Clearing a required field, a relation or an undeclared key fails with `invalid-item`.
 - The title replaces the heading's text and keeps its level and markers; the body replaces the blocks after the table.
 
 Create and update:
@@ -150,7 +152,7 @@ To insert before an item, use its anchor line. If only the anchor is missing, us
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-Updating an item replaces only the title, field values or body named in the request. Its MID, type and relations stay as they are.
+An update replaces only the requested title, field values or body. It preserves the item's MID, type and relations. Every untargeted row stays in the table byte for byte, including malformed rows.
 
 ---
 

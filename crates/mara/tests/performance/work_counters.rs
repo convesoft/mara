@@ -327,6 +327,51 @@ fn check_cold(
     }
 }
 
+pub const ROW_UPDATES: [[&str; 5]; 2] = [
+    ["item", "update", "TERM-GUIDE", "--clear-field", "aliases"],
+    ["item", "update", "TERM-GUIDE", "--field", "aliases=New"],
+];
+
+pub fn repeated_rows(size: usize) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    cli::run(root, &["project", "init", "--template", "engineering"], 0);
+    fs::create_dir(root.join("docs")).unwrap();
+    let mut page = String::from(
+        "<a id=\"01M7D8DZ2663WP3A037SR2HJH2\"></a>\n\n## Guide\n\n| Type | Term |\n\
+         | --- | --- |\n| ID | TERM-GUIDE |\n| Status | Draft |",
+    );
+    for index in 0..1024 * size {
+        page.push_str(&format!("\n| Aliases | Name {index} |"));
+    }
+    fs::write(root.join("docs/guide.mara.md"), page).unwrap();
+    dir
+}
+
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+#[test]
+fn repeated_row_update_counts() {
+    let projects = ROW_UPDATES.map(|args| (args, PULL_REQUEST_SIZES.map(repeated_rows)));
+    restore::settle(SystemTime::now());
+    for (args, sizes) in projects {
+        for project in sizes {
+            for parses in [2, 1] {
+                assert_eq!(
+                    cli::run(project.path(), &args, 0).work,
+                    WorkCounts {
+                        file_reads: 6,
+                        hashes: 6,
+                        parses,
+                        snapshot_builds: 1,
+                        ..WorkCounts::default()
+                    },
+                    "{args:?}",
+                );
+            }
+        }
+    }
+}
+
 /// The number of references and the size of their shared definition grow together.
 pub fn shared_note(size: usize) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

@@ -4,24 +4,24 @@ cli: Run `mara` for arguments. `--project <dir>` sets the project root. Otherwis
 mcp: Tool text holds one JSON object. Operation failures set `isError` to true. An unknown tool causes a JSON-RPC error.
 Mara results and operation errors carry `format_version` 1. On failure, `error` holds `code`, `message` and `diagnostics`.
 mcp-bound: This server uses one project. Its tools take no `{{--project}}`.
-mcp-unbound: Pass `{{--project}}` to override the root found from the server's working directory.
+mcp-unbound: `{{--project}}` overrides the root found from the server's working directory.
 
 ## Find and read
 
-- Documents are the files that `include` in `.mara/config.toml` matches.
+- `include` in `.mara/config.toml` selects documents.
 - Start with `{{schema list}}`: types, ID prefixes and relations. `{{schema get <name>}}` gives a type's fields and allowed values, or a relation's targets per source type.
 - `{{search <query>}}` finds items and narrative by their words; `{{item list}}` lists items. Narrow both with `{{--type}}`, `{{--field}}` `key=value`, `{{--relation}}`, `{{--path}}` and `{{--id}}`.
 - `{{get <node>}}` reads an item with its path, line and MID, a whole document, or narrative. A node is an ID, a MID, a path from the project root, or `<path>:<line>`.
 - `{{relation list <node>}}` lists relations both ways.
 - `{{query list}}` names queries, views, invariants and gates; `{{query execute <name>}}`, `{{query view <name>}}` and `{{query gate <name>}}` run one, and `{{query report <name>}}` explains an outcome.
-- Pass the cursor as `{{--cursor}}` for the next page. `{{--limit}}` sets its size.
+- Use `{{--cursor}}` for the next page and `{{--limit}}` for its size.
 
 ## Author
 
 Use schema names, as in `{{--field}}` `status=draft`. Name items by ID or MID. Update and delete also accept `<path>:<line>`, as do the source and target of relation edits.
 
 - `{{item create <type> <path>}}` needs `{{--title}}`, `{{--body}}` and `{{--field}}` for `status` and each required field. `{{--id}}` overrides the type prefix plus uppercase title. Mara appends the item or inserts it before `{{--line}}`. It creates missing documents matched by `include`.
-- `{{item update <item>}}` sets `{{--title}}` or `{{--body}}`, replaces all values of a field with `{{--field}}`, or clears an optional field with `{{--clear-field}}`.
+- `{{item update <item>}}` sets `{{--title}}` or `{{--body}}`. `{{--field}}` replaces all values of one field. `{{--clear-field}}` clears a declared optional field if present. Edit undeclared rows by hand.
 - `{{relation add <source> <relation> <target>}}` and `{{relation remove <source> <relation> <target>}}` use the forward name to edit the source's table.
 - `{{item move <id-or-mid> <path>}}` (`{{--line}}` as for create) and `{{item rename <id-or-mid> <new-id>}}` require an ID or MID and rewrite links to the item.
 - `{{item delete <item>}}` is refused while relations, mentions or code markers outside the item name it; its diagnostics give each.

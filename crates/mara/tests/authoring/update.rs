@@ -223,6 +223,54 @@ fn clears_every_row_of_an_optional_field_and_nothing_else() {
         .ok();
     assert_eq!(run.json()["files"], serde_json::json!([]));
     project.unchanged(&tree, "clearing a field the item does not have");
+
+    let project = Project::empty();
+    project
+        .run(&["project", "init", "--template", "engineering"])
+        .ok();
+    let anchor = mid(3);
+    let prefix = format!("<a id=\"{anchor}\"></a>\n\n## Guide\n\n");
+    let delimiter = "  | :--- | ---: |  ";
+    let first = format!(" | Aliases | Ann |   \n{delimiter}\n | Aliases | Bob |\n");
+    let status = "   | Status  |  Draft  | \t";
+    let rest = "| Type | Term |\n  | ID | TERM-GUIDE |\n\nDetails.\n";
+    for (before, after, set) in [
+        (
+            format!("{first}{status}\n{rest}"),
+            format!("{status}\n{delimiter}\n{rest}"),
+            false,
+        ),
+        (
+            format!("{first}{status}\n | Aliases | Cat |\n{rest}"),
+            format!(
+                "{}\n{delimiter}\n{rest}",
+                status.replace("Draft", "Accepted")
+            ),
+            true,
+        ),
+        (
+            format!("{first}  | Type | Term |  "),
+            format!("  | Type | Term |  \n{delimiter}"),
+            false,
+        ),
+    ] {
+        project.write(PATH, &format!("{prefix}{before}").replace('\n', "\r\n"));
+        let mut args = vec!["item", "update", &anchor, "--clear-field", "aliases"];
+        if set {
+            args.extend(["--field", "status=accepted"]);
+        }
+        project.run(&args).ok();
+        assert_eq!(
+            project.read(PATH),
+            format!("{prefix}{after}").replace('\n', "\r\n")
+        );
+        let tree = project.tree();
+        assert_eq!(
+            project.run(&args).ok().json()["files"],
+            serde_json::json!([])
+        );
+        project.unchanged(&tree, "retry after promotion");
+    }
 }
 
 #[test]
@@ -265,5 +313,110 @@ fn refuses_to_clear_what_every_item_or_its_type_needs() {
         command.extend(&args);
         project.run(&command).refused("invalid-item");
         project.unchanged(&tree, &format!("{args:?}"));
+    }
+}
+
+// @mara verifies REQ-UPDATE-ITEM
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn trims_or_clears_a_run_at_eof_before_adding_rows_or_body() {
+    let project = Project::new();
+    let prefix = format!(
+        "<a id=\"{}\"></a>\n\n## Guide\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-GUIDE |\n| Status | Draft | \t",
+        mid(1)
+    );
+    let owners = "\n  | Owner | Ann |  \n| Owner | Bob |\n| Owner | Cat |  ";
+    for eol in ["\n", "\r\n"] {
+        for (fields, rows) in [
+            (&["--clear-field", "owner"][..], ""),
+            (&["--field", "owner=Dan"][..], "\n  | Owner | Dan |  "),
+            (
+                &["--clear-field", "owner", "--field", "tags=one"][..],
+                "\n| Tags | one |",
+            ),
+        ] {
+            for body in ["", "\n\nAdded."] {
+                project.write(PATH, &format!("{prefix}{owners}").replace('\n', eol));
+                let mut args = vec!["item", "update", "REQ-GUIDE"];
+                args.extend(fields);
+                if !body.is_empty() {
+                    args.extend(["--body", "Added."]);
+                }
+                project.run(&args).ok();
+                assert_eq!(
+                    project.read(PATH),
+                    format!("{prefix}{rows}{body}").replace('\n', eol)
+                );
+                let tree = project.tree();
+                assert_eq!(
+                    project.run(&args).ok().json()["files"],
+                    serde_json::json!([])
+                );
+                project.unchanged(&tree, "retry at EOF");
+            }
+        }
+    }
+}
+
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn refuses_to_promote_past_an_unreadable_row_or_change_a_promoted_reference() {
+    let project = Project::new();
+    let prefix = format!(
+        "<a id=\"{}\"></a>\n\n## Guide\n\n| Owner | Ann |\n| --- | --- |\n",
+        mid(1)
+    );
+    for (row, code) in [
+        ("| Broken |", "invalid-item"),
+        ("| Tags | read [more][page] |", "unreadable-edit"),
+    ] {
+        let source = format!(
+            "{prefix}{row}\n| Type | Requirement |\n| ID | REQ-GUIDE |\n\
+             | Status | Draft |\n\nBody.\n\n[page]: old\n\nEnd.\n"
+        );
+        project.write(PATH, &source);
+        let tree = project.tree();
+        project
+            .run(&[
+                "item",
+                "update",
+                "REQ-GUIDE",
+                "--clear-field",
+                "owner",
+                "--body",
+                "Body.\n\n[page]: new\n\nEnd.",
+            ])
+            .refused(code);
+        project.unchanged(&tree, "unsafe promotion");
+    }
+}
+
+#[test]
+fn suggests_relation_commands_only_for_forward_keys_on_this_source() {
+    let project = Project::new();
+    project.write(PATH, &before());
+    let tree = project.tree();
+    for (id, key, hint) in [
+        ("REQ-UPDATED", "satisfies", "mara relation"),
+        ("REQ-UPDATED", "satisfied by", "inverse"),
+        ("NEED-X", "satisfies", "cannot be the source"),
+        ("REQ-UPDATED", "colour", "by hand"),
+    ] {
+        for (flag, value, verb) in [
+            ("--field", format!("{key}=text"), "add"),
+            ("--clear-field", key.to_owned(), "remove"),
+        ] {
+            let message = project
+                .run(&["item", "update", id, flag, &value])
+                .refused("invalid-item")
+                .message();
+            assert!(message.contains(hint), "{message}");
+            assert_eq!(
+                message.contains(&format!("mara relation {verb}")),
+                hint == "mara relation",
+                "{message}"
+            );
+            project.unchanged(&tree, "refused key");
+        }
     }
 }

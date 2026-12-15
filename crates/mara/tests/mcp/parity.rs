@@ -1203,3 +1203,103 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
     }
     p.finish();
 }
+
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies REQ-INVALID-ROWS-REPORTED
+// @mara verifies REQ-UPDATE-ITEM
+#[test]
+fn updates_keep_the_physical_table_and_its_diagnostics_on_retry() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init", "--template", "engineering"], 0);
+    let path = "docs/term.mara.md";
+    let mid = "01M7D8DZ2663WP3A037SR2HJH2";
+    let prefix = format!(
+        "<a id=\"{mid}\"></a>\n\n## Guide\n\n| Type | Term |\n| :--- | ---: |\n| ID | TERM-GUIDE |\n| Status | Draft |  \t"
+    );
+    for (eol, ending) in [("\n", "\n"), ("\r\n", ""), ("\r", "\r")] {
+        for (extra, tail, kept) in [
+            (&[][..], "", ""),
+            (&["--clear-field", "aliases"][..], "", ""),
+            (&["--field", "status=accepted"][..], "", ""),
+            (&["--field", "aliases=New"][..], "", "\n| Aliases | New |"),
+            (
+                &["--clear-field", "aliases"][..],
+                "\n| Aliases | Ann |\n | Aliases | Bob |",
+                "",
+            ),
+            (
+                &["--field", "aliases=New"][..],
+                "\n| Aliases | Ann |\n | Aliases | Bob |",
+                "\n| Aliases | New |",
+            ),
+        ] {
+            let table = format!("{prefix}\n  | Broken |   ");
+            p.dir
+                .write(path, &format!("{table}{tail}{ending}").replace('\n', eol));
+            let mut args = vec!["item", "update", "TERM-GUIDE", "--body", "Added."];
+            args.extend(extra);
+            let accepted = extra.contains(&"status=accepted");
+            let status = if accepted { "Accepted" } else { "Draft" };
+            let expected = format!("{table}{kept}\n\nAdded.{ending}")
+                .replace("Draft", status)
+                .replace('\n', eol);
+            assert_eq!(p.expect(&args, 0)["files"], json!([path]));
+            assert_eq!(p.dir.read(path), expected);
+            let got = p.expect(&["get", "TERM-GUIDE"], 0);
+            assert_eq!(got["content"], "Added.");
+            assert_eq!(got["rows"][2]["value"], status);
+            assert_eq!(
+                got["rows"].as_array().unwrap().len(),
+                if kept.is_empty() { 3 } else { 4 }
+            );
+            let report = p.expect(&["project", "validate"], 1);
+            let diagnostics = report["diagnostics"].as_array().unwrap();
+            assert_eq!(diagnostics.len(), 1, "{report}");
+            assert_eq!(diagnostics[0]["code"], "malformed-row");
+            assert_eq!(diagnostics[0]["line"], 9);
+            let before = p.dir.files();
+            assert_eq!(p.expect(&args, 0)["files"], json!([]));
+            assert_eq!(p.dir.files(), before);
+            assert_eq!(p.expect(&["get", "TERM-GUIDE"], 0), got);
+            assert_eq!(p.expect(&["project", "validate"], 1), report);
+        }
+    }
+    let add = ["item", "update", "TERM-GUIDE", "--field", "aliases=New"];
+    p.dir.write(path, &format!("{prefix}\r\n\r\nDetails."));
+    assert_eq!(p.expect(&add, 0)["files"], json!([path]));
+    assert_eq!(
+        p.dir.read(path),
+        format!("{prefix}\r\n| Aliases | New |\r\n\r\nDetails.")
+    );
+    p.expect(&["project", "validate"], 0);
+    assert_eq!(p.expect(&add, 0)["files"], json!([]));
+
+    p.dir.write(path, &format!("{prefix}\n# Ambiguous\n"));
+    p.refused(
+        &[
+            "item",
+            "update",
+            "TERM-GUIDE",
+            "--field",
+            "status=accepted",
+            "--body",
+            "# Replacement",
+        ],
+        "unreadable-edit",
+    );
+    p.dir.write(
+        path,
+        &format!("{prefix}\n| Aliases | old | extra |\n\nDetails."),
+    );
+    p.refused(
+        &["item", "update", "TERM-GUIDE", "--clear-field", "aliases"],
+        "invalid-item",
+    );
+    p.dir
+        .write(path, &format!("{prefix}\n| Alias | stale |\n\nDetails.\n"));
+    p.refused(
+        &["item", "update", "TERM-GUIDE", "--clear-field", "alias"],
+        "invalid-item",
+    );
+    p.finish();
+}
