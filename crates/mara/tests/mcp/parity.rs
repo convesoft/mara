@@ -66,8 +66,10 @@ impl Parity {
 
     /// A failure with `code`.
     fn refused(&mut self, args: &[&str], code: &str) {
+        let before = self.dir.files();
         let json = self.expect(args, 1);
         assert_eq!(json["error"]["code"], code, "{args:?}: {json}");
+        assert_eq!(self.dir.files(), before, "{args:?}");
     }
 
     /// A required option left out: the CLI's operation rejects it with exit status 2, and `mara
@@ -132,9 +134,7 @@ fn init_defaults_to_lean_and_refuses_existing_projects() {
         }
         p.expect(&["schema", "validate"], 0);
         p.expect(&["project", "validate"], 0);
-        let before = p.dir.files();
         p.refused(args, "existing-file");
-        assert_eq!(p.dir.files(), before);
         p.finish();
     }
 }
@@ -165,6 +165,107 @@ fn create_and_move_before_the_first_anchor() {
     }
     let moved = p.expect(&["item", "move", "GOAL-TWO", a, "--line", "1"], 0);
     assert_eq!(moved["item"]["line"], 1);
+    p.expect(&["project", "validate"], 0);
+    p.finish();
+}
+
+fn create_guide<'a>(path: &'a str, body: &'a str) -> [&'a str; 10] {
+    [
+        "item",
+        "create",
+        "goal",
+        path,
+        "--title",
+        "Guide",
+        "--field",
+        "status=draft",
+        "--body",
+        body,
+    ]
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies REQ-MOVE-ITEM
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn a_move_must_take_the_first_matching_footnote_with_it() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let a = "docs/a.mara.md";
+    let b = "docs/b.mara.md";
+    p.expect(&create_guide(a, "Details."), 0);
+    let item = p.dir.read(a);
+    let move_item = ["item", "move", "GOAL-GUIDE", b];
+    for (definition, label) in [("strasse", "STRASSE"), ("straße", "STRASSE"), ("σ", "ς")] {
+        let body = format!("Notes[^{label}].");
+        let first = format!("[^{definition}]: First.");
+        let second = format!("[^{definition}]: Second.\n");
+        let guide = item.replace("Details.", &body);
+        p.dir.write(a, &format!("{first}\n\n---\n\n{guide}"));
+        p.dir.write(b, &second);
+        p.expect(&["project", "validate"], 0);
+        p.refused(&move_item, "unreadable-edit");
+
+        // The same reference would still resolve in a valid project after a hand move.
+        p.dir.write(a, &first);
+        p.dir.write(b, &format!("{second}\n---\n\n{guide}"));
+        p.expect(&["project", "validate"], 0);
+
+        let internal = item.replace("Details.", &format!("{body}\n\n{first}"));
+        p.dir.write(a, &internal);
+        p.dir.write(b, &second);
+        p.refused(&move_item, "unreadable-edit");
+        p.dir.write(b, "");
+        p.expect(&move_item, 0);
+        assert_eq!(p.dir.read(b), internal);
+        assert_eq!(p.dir.read(a), "");
+    }
+    p.finish();
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn edits_preserve_the_first_footnote_of_untouched_text() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let path = "docs/a.mara.md";
+    p.dir.write(path, "[^ß]: Outside.\n");
+    p.refused(&create_guide(path, "See[^SS]."), "unreadable-edit");
+
+    p.dir.write(path, "");
+    p.expect(&create_guide(path, "Details."), 0);
+    let item = p.dir.read(path);
+    let reference = "See[^SS].";
+    let first = "[^ß]: First.";
+    let later = "[^ss]: Later.";
+    let inside = item.replace("Details.", &format!("Details.\n\n{first}"));
+    let update = |body| ["item", "update", "GOAL-GUIDE", "--body", body];
+    let delete = ["item", "delete", "GOAL-GUIDE"];
+    p.dir
+        .write(path, &format!("{reference}\n\n---\n\n{inside}"));
+    p.refused(&delete, "unreadable-edit");
+    p.dir.write(
+        path,
+        &format!("{reference}\n\n---\n\n{inside}\n---\n\n{later}\n"),
+    );
+    p.refused(&delete, "unreadable-edit");
+    p.refused(&update("Details."), "unreadable-edit");
+
+    p.dir.write(
+        path,
+        &format!("{reference}\n\n---\n\n{item}\n---\n\n{first}\n"),
+    );
+    p.refused(&update("Details.\n\n[^ß]: Shadow."), "unreadable-edit");
+
+    let page = format!("{reference}\n\n{first}\n\n---\n\n{item}");
+    p.dir.write(path, &page);
+    let body = format!("Details.\n\n{later}");
+    p.expect(&update(&body), 0);
+    assert_eq!(p.dir.read(path), page.replace("Details.", &body));
     p.expect(&["project", "validate"], 0);
     p.finish();
 }
@@ -218,7 +319,6 @@ fn create_and_move_leave_a_draft_repairable() {
         for line in ["2", "3", "8", "10"] {
             let args = [operation, &["--line", line]].concat();
             p.refused(&args, "invalid-position");
-            assert_eq!(p.dir.files(), before, "{args:?}");
         }
     }
     recover_draft(&mut p);
@@ -243,12 +343,10 @@ fn create_and_move_leave_a_draft_repairable() {
     // Move into ordinary narrative, then try to move within the same file.
     p.dir.restore(&before);
     p.expect(&["item", "move", "GOAL-TWO", a, "--line", "16"], 0);
-    let same_file = p.dir.files();
     p.refused(
         &["item", "move", "GOAL-TWO", a, "--line", "3"],
         "invalid-position",
     );
-    assert_eq!(p.dir.files(), same_file);
     let moved = p.expect(&["item", "move", "GOAL-TWO", a, "--line", "1"], 0);
     assert_eq!(moved["item"]["mid"], created["item"]["mid"]);
     recover_draft(&mut p);

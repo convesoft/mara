@@ -901,6 +901,7 @@ dependencies = [
  "pulldown-cmark",
  "serde_json",
  "toml",
+ "unicase",
  "unicode-normalization",
 ]
 

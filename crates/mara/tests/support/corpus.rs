@@ -1004,15 +1004,15 @@ impl Hub {
         self.dir.path()
     }
 
-    /// One inline link and one shared image definition per inbound edge.
+    /// One inline link, shared image definition and footnote per inbound edge.
     pub fn add_move_links(&self) {
         let path = self.root().join("docs/hub.mara.md");
         let mut hub = fs::read_to_string(&path).unwrap();
         for n in 0..self.edges {
             let _ = writeln!(
                 hub,
-                "\n[file](overview.txt \"(overview.txt)\") ![icon][i{n}] [image][i{n}]\n\n\
-                [i{n}]: example.svg?v=2#icon"
+                "\n[file](overview.txt \"(overview.txt)\") ![icon][i{n}] [image][i{n}][^SS{n}]\n\n\
+                [i{n}]: example.svg?v=2#icon\n\n[^ß{n}]: Note."
             );
         }
         hub.push_str("\nEnd of the hub.\n");

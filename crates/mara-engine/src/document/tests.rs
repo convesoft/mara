@@ -1432,3 +1432,28 @@ fn records_every_reference_with_what_resolves_it_and_the_blocks() {
     // A later definition of a label resolves nothing.
     assert_eq!(document.definitions, [first]);
 }
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+#[test]
+fn footnotes_keep_the_parser_label_and_the_first_matching_definition() {
+    for (first, source, label) in [
+        ("note", "NOTE", "NOTE"),
+        ("straße", "STRASSE", "STRASSE"),
+        ("SS", "ß", "ß"),
+        ("ß", "SS", "SS"),
+        ("σ", "ς", "ς"),
+        ("die  straße", " die\t STRASSE ", "die STRASSE"),
+    ] {
+        let definition = format!("[^{first}]: First.");
+        let text = format!("See [^{source}].\n\n{definition}\n\n[^{label}]: Later.\n");
+        let document = parse_text(&text);
+        let [reference] = document.references.as_slice() else {
+            panic!("expected one footnote reference in {text}");
+        };
+        assert_eq!(reference.kind, ReferenceKind::Footnote);
+        assert_eq!(&text[reference.span.clone()], format!("[^{source}]"));
+        assert_eq!(reference.destination, label);
+        let span = reference.definition.clone().unwrap();
+        assert_eq!(&text[span], definition);
+    }
+}

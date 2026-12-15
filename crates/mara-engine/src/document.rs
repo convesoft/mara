@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
+use unicase::UniCase;
 
 use crate::diagnostic::Diagnostic;
 use crate::hash::Hash;
@@ -20,7 +21,7 @@ use crate::work::WorkCounts;
 
 /// The version of everything [`parse`] derives from a document's bytes, search words included.
 /// A change to any of it takes a new version, which changes every [`DocumentKey`].
-pub const PARSER_VERSION: u32 = 12;
+pub const PARSER_VERSION: u32 = 13;
 
 /// The key of a parsed document: parser version and file hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -309,6 +310,7 @@ impl Document {
 pub const MAX_DOCUMENT_BYTES: usize = u32::MAX as usize;
 
 // @mara implements REQ-SOURCE-IS-PUBLISHED-FORM
+// @mara implements ADR-READ-BACK-EVERY-EDIT
 /// Parses the contents of one document and counts one parse in `work`.
 pub fn parse(bytes: &[u8], work: &mut WorkCounts) -> Document {
     parse_within(bytes, MAX_DOCUMENT_BYTES, work)
@@ -370,8 +372,8 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
     let mut reader = region::Reader::new(text, lines);
     let at = |span: Range<usize>| span.start + start..span.end + start;
     let mut references = Vec::new();
-    // The first footnote definition of each label, which its references lead to.
-    let mut footnotes: HashMap<String, Range<usize>> = HashMap::new();
+    // Match pulldown-cmark's UniCase keys on its whitespace-normalized labels.
+    let mut footnotes = HashMap::new();
     let mut events = Parser::new_ext(&text[start..], options).into_offset_iter();
     while let Some((event, span)) = events.next() {
         let span = at(span);
@@ -426,7 +428,7 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
                 // Without the blank lines after it, as the reader keeps a block.
                 let end = span.start + text[span.clone()].trim_end().len();
                 footnotes
-                    .entry(label.to_lowercase())
+                    .entry(UniCase::new(label.clone()))
                     .or_insert(span.start..end);
             }
             _ => {}
@@ -435,7 +437,7 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
     }
     for reference in &mut references {
         if reference.kind == ReferenceKind::Footnote {
-            let label = reference.destination.to_lowercase();
+            let label = UniCase::new(reference.destination.as_str().into());
             reference.definition = footnotes.get(&label).cloned();
         }
     }
