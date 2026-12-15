@@ -918,6 +918,7 @@ impl Stress {
 pub struct Hub {
     dir: TempDir,
     pub items: usize,
+    /// One relation edge per source item, excluding mentions.
     pub edges: usize,
     /// Rust files of distinct contents, each with [`Hub::MARKERS`] markers naming the hub.
     pub code_files: usize,
@@ -933,6 +934,10 @@ impl Hub {
     /// Markers per Rust file.
     pub const MARKERS: usize = 100;
 
+    fn mid(number: usize) -> String {
+        format!("01M70000{number:018}")
+    }
+
     /// The hub of `size` × 1000 sources and `size` × 10 Rust files of [`Hub::MARKERS`] markers
     /// each, all naming the hub item, under `$TMPDIR`. Its schema declares `refines` acyclic, so
     /// the cycle pass visits every edge too. The project is valid.
@@ -943,7 +948,6 @@ impl Hub {
             .expect("create a temporary directory for the hub");
         let root = dir.path();
         let sources = size * Self::PER_SIZE;
-        let mid = |number: usize| format!("01M70000{number:018}");
         write(
             root,
             ".mara/config.toml",
@@ -969,7 +973,10 @@ impl Hub {
             [relations.implements]\ninverse = \"implemented_by\"\ndescription = \"Implements.\"\n\
             targets = { code = [\"requirement\"] }\n";
         write(root, ".mara/schema.toml", schema.as_bytes());
-        let mut hub = format!("# Hub\n\n---\n\n<a id=\"{}\"></a>\n\n### Hub\n\n", mid(0));
+        let mut hub = format!(
+            "# Hub\n\n---\n\n<a id=\"{}\"></a>\n\n### Hub\n\n",
+            Self::mid(0)
+        );
         hub.push_str("| Tags | tag-0 |\n| --- | --- |\n");
         for tag in 1..sources {
             let key = if tag % 2 == 0 { "Tags" } else { "No" };
@@ -984,9 +991,9 @@ impl Hub {
                     text,
                     "\n---\n\n<a id=\"{}\"></a>\n\n### Source {number}\n\n\
                      | Type | Requirement |\n| --- | --- |\n| ID | REQ-S{number} |\n\
-                     | Status | Draft |\n| Refines | [REQ-HUB](hub.mara.md#{}) |\n\nA source.\n",
-                    mid(number),
-                    mid(0)
+                     | Status | Draft |\n| Refines | [REQ-HUB](hub.mara.md?raw=1#{} \"Detail\") |\n\nA source.\n",
+                    Self::mid(number),
+                    Self::mid(0)
                 );
             }
             write(root, &format!("docs/s{first:06}.mara.md"), text.as_bytes());
@@ -997,6 +1004,23 @@ impl Hub {
             edges: sources,
             code_files,
         }
+    }
+
+    /// One growing document with an inline mention and two users of a shared definition
+    /// per source. Both destinations follow the hub during move and fix.
+    pub fn with_mentions(size: usize) -> Hub {
+        let hub = Self::generate(size);
+        let mut text = String::new();
+        let mid = Self::mid(0);
+        for n in 0..hub.edges {
+            let _ = writeln!(
+                text,
+                "[Inline](hub.mara.md?v=1#{mid} \"Detail\") [one][r{n}] [two][r{n}]\n\n\
+                 [r{n}]: hub.mara.md?v=2#{mid} \"Shared\"\n"
+            );
+        }
+        write(hub.root(), "docs/mentions.mara.md", text.as_bytes());
+        hub
     }
 
     /// The project root.

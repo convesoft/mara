@@ -235,7 +235,7 @@ pub struct Row {
 pub struct Link {
     /// The link text, without its Markdown syntax.
     pub text: String,
-    /// The destination before its first `#`: a path, or empty for a link within the document.
+    /// The destination before its first `#`, including any query.
     pub path: String,
     /// The destination after its first `#`.
     pub fragment: Option<String>,
@@ -519,6 +519,11 @@ pub fn is_mid(text: &str) -> bool {
     const CROCKFORD: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let bytes = text.as_bytes();
     bytes.len() == 26 && bytes[0] <= b'7' && bytes.iter().all(|byte| CROCKFORD.contains(byte))
+}
+
+/// Split before percent-decoding so that `%3F` and `%23` stay in the path.
+pub(crate) fn url_path_and_suffix(url: &str) -> (&str, &str) {
+    url.split_at(url.find(['?', '#']).unwrap_or(url.len()))
 }
 
 /// Whether a link destination starts with a URL scheme, as an absolute URL does.

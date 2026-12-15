@@ -46,7 +46,9 @@ Parsing reports the Document structure failures and the malformed metadata rows 
 - The first `Type` row gives the item's type. A row's key names a field of that type, a relation that the type is a source of ([Snapshot freshness](engine.mara.md#snapshot-freshness)), or neither, which is `undeclared-key`; only a relation row is an edge.
 - Every row's value is checked on its own, a repeated one included. The first row of a single-valued key gives the item's value for the other checks. A shared problem stays once per item when rows repeat: an exact repeat of an `ID` row has its own form and prefix checked, not the uniqueness of its value.
 - A check that needs a declaration the schema lacks does not run: without a schema, or for an item of an undeclared type. The problem that keeps the declaration out is reported instead.
-- A link path is percent-decoded and resolved like a relative URL. An absolute path, or one that leaves the project root, is stale. A link to a MID that several items have is not checked further.
+- For a MID link, split off the query and fragment before percent-decoding the path. Resolve the path relative to the linking file. An empty path in `?q#MID` names that file. In `q%3Fmark.mara.md#MID`, `%3F` names a literal question mark.
+- `stale-link-path` names the path as written and suggests an encoded relative path with the original query and fragment. For example, if the MID is in `q?mark.mara.md`, the suggestion for `q?mark.mara.md#MID` is `q%3Fmark.mara.md?mark.mara.md#MID`.
+- An absolute path, or one that leaves the project root, is stale. A link to a MID that several items have is not checked further.
 - A message quotes at most 100 characters of a value, and lists at most 10 names followed by `and <N> more` for the rest.
 
 Conditional obligations, such as "an accepted Verification verifies an accepted Requirement", are project logic ([Programs and their consumers](rules/index.mara.md#programs-and-their-consumers)).

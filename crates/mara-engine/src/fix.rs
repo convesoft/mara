@@ -9,7 +9,9 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use crate::document::{Anchorless, Document, Item, ReferenceKind, Row, is_mid, label_name, lines};
+use crate::document::{
+    Anchorless, Document, Item, ReferenceKind, Row, is_mid, label_name, lines, url_path_and_suffix,
+};
 use crate::json::Object;
 use crate::read::DIAGNOSTIC_BYTES;
 use crate::relink::links::{definition_destination, inline_destination};
@@ -435,8 +437,8 @@ impl<'s> Planner<'s> {
             let to = self.path(target);
             let id = self.ids[target];
             let mut repairs = Vec::new();
-            if resolve(from, &old.path).as_deref() != Some(to) {
-                let message = path_message(mid, &relative(from, to), to);
+            if resolve(from, url_path_and_suffix(&old.path).0).as_deref() != Some(to) {
+                let message = path_message(mid, &relative(from, to), "", to);
                 repairs.push(page.repair("stale-link-path", old.line, message));
             }
             if let Some(id) = id.filter(|id| old.text != *id) {
@@ -467,7 +469,8 @@ impl<'s> Planner<'s> {
             return;
         };
         let (from, to) = (page.path, self.path(target));
-        if resolve(from, &old.path).as_deref() == Some(to) {
+        let (old_path, query) = url_path_and_suffix(&old.path);
+        if resolve(from, old_path).as_deref() == Some(to) {
             return;
         }
         let path = relative(from, to);
@@ -487,14 +490,18 @@ impl<'s> Planner<'s> {
         {
             return;
         }
-        let repair = page.repair("stale-link-path", old.line, path_message(mid, &path, to));
+        let repair = page.repair(
+            "stale-link-path",
+            old.line,
+            path_message(mid, &path, query, to),
+        );
         let contents = page.contents;
         let Some(definition) = reference.definition.clone() else {
             let Some(written) = inline_destination(&contents[old.span.clone()], destination) else {
                 return;
             };
             let start = old.span.start + written.start;
-            let range = start..start + old.path.len();
+            let range = start..start + old_path.len();
             page.edits.push(Edit::replace(range, path, repair));
             return;
         };
@@ -517,7 +524,7 @@ impl<'s> Planner<'s> {
         page.definitions.insert(definition.start, page.edits.len());
         page.edits.push(Edit {
             range,
-            replacements: vec![(start..start + old.path.len(), path)],
+            replacements: vec![(start..start + old_path.len(), path)],
             expect: Expect::Bytes,
             repairs: vec![repair],
         });
@@ -553,9 +560,9 @@ fn kind(rows: &[Row]) -> String {
 }
 
 /// What fix says when it writes `path` for a link to MID `mid` in the document `to`.
-fn path_message(mid: &str, path: &str, to: &str) -> String {
+fn path_message(mid: &str, path: &str, query: &str, to: &str) -> String {
     match path {
-        "" => format!("wrote `#{mid}` without a path, since MID {mid} is in this file"),
+        "" => format!("wrote `{query}#{mid}` without a path, since MID {mid} is in this file"),
         path => format!("wrote the path `{path}`, since MID {mid} is in {to}"),
     }
 }

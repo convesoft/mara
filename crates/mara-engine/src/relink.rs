@@ -11,7 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::diagnostic::Diagnostic;
-use crate::document::{Document, Reference, ReferenceKind, has_scheme, is_mid, label_name, lines};
+use crate::document::{
+    Document, Reference, ReferenceKind, has_scheme, is_mid, label_name, lines, url_path_and_suffix,
+};
 use crate::snapshot::{Edge, EdgeSource, Snapshot};
 use crate::validation::{is_id, list, resolve};
 use crate::write::{self, Expect, Splice, UNREADABLE_EDIT, cell, relative, set_value};
@@ -138,7 +140,7 @@ fn reading<'a>(
     replacement: Option<&'a str>,
 ) -> (ReferenceKind, &'a str, &'a str, &'a str) {
     let url = &reference.destination;
-    let (path, suffix) = url.split_at(url_path(url).len());
+    let (path, suffix) = url_path_and_suffix(url);
     (
         reference.kind,
         replacement.unwrap_or(path),
@@ -224,7 +226,7 @@ pub fn move_item(
             continue;
         }
         let from = snapshot.documents()[edge.document].path.as_str();
-        if resolve(from, url_path(&link.path)).as_deref() != Some(destination) {
+        if resolve(from, url_path_and_suffix(&link.path).0).as_deref() != Some(destination) {
             inbound.insert((edge.document, link.span.start));
             let path = relative(from, destination);
             retargeted
@@ -521,8 +523,7 @@ fn moved_text(
     let mut definitions = BTreeSet::new();
     for reference in own {
         let url = &reference.destination;
-        let path = url_path(url);
-        let suffix = &url[path.len()..];
+        let (path, suffix) = url_path_and_suffix(url);
         let new_path = moved_path(from, destination, reference.kind, path, suffix, &parsed.mid)
             .map_err(|reason| {
                 let at = line(reference.span.start);
@@ -563,10 +564,6 @@ fn moved_text(
     }
     out.push_str(&contents[at..span.end]);
     Ok((out, expected))
-}
-
-fn url_path(url: &str) -> &str {
-    &url[..url.find(['?', '#']).unwrap_or(url.len())]
 }
 
 /// A MID follows its item. A local heading could belong to the item or to the

@@ -111,10 +111,11 @@ Failure codes, besides those of [Operations](../hosts.mara.md#operations):
 | `merged-anchor` of an anchor that lacks only the blank line after it | That blank line |
 | `setext-heading` of one line of text in an item's heading place | An ATX heading of the same level and text |
 | `bare-id-value` that names one item | The relation link to it ([Writing item text](#writing-item-text)) |
-| `stale-link-path` or `stale-link-text` of a relation | The relation link, as the writer writes it: the target's ID, or the link's text when the target has none |
-| `stale-link-path` of a mention | Only the path; for a reference link, the path in its definition, in one splice with every link that uses it |
+| `stale-link-path` or `stale-link-text` of a relation | The [canonical link](#writing-item-text) without a query or title. Use the target's ID or keep the link text if the target has no ID. |
+| `stale-link-path` of a mention | Replace only the path. Keep the query, fragment, title and label as written. For a reference link, edit the definition once in a splice with all its users. |
 
-- A link whose destination is written with backslash escapes or character references stays as it is, still reported.
+- Fix leaves valid mentions and relations unchanged, including their queries and titles.
+- A mention needs a [unique literal destination](#01M9T422663KPJ3DZM8CKXDSNN). Fix skips ambiguous destinations and those written with backslash escapes or character references. Validation still reports them.
 - An item that gets its anchor has its heading, relation values and mentions repaired in the same run, and a bare ID may name it, so one run leaves none of these problems.
 - It writes the changed documents in path order. Each document's repairs depend on no other document, so a rerun completes an interrupted fix. A document whose repairs would not read back refuses the whole fix with `unreadable-edit`.
 - The result is `format_version` (1), `repairs` and `repairs_total`. A repair is the problem's `code`, `path`, `line` before the fix and `message`; `repairs` holds the first in path and line order that fit in 8,192 bytes of JSON. The human form prints each as `<path>:<line>: fixed[<code>]: <message>`, then the counts. Exit status 0.
