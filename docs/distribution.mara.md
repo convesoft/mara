@@ -71,7 +71,15 @@ Native execution looks for `souffle` beside the executable or addon. The browser
 
 ## Continuous integration
 
-Each pull request and push to `main` runs `NEXTEST_PROFILE=ci pnpm run checks` on `ubuntu-22.04` and `ubuntu-22.04-arm`. Both jobs must pass, including functional tests, deterministic work counts and release-only correctness checks. A newer run cancels a previous run of the same pull request. CI publishes nothing.
+Each pull request and push to `main` runs [three jobs](../.github/workflows/checks.yml) in parallel on each of `ubuntu-22.04` and `ubuntu-22.04-arm`. Each architecture's required check passes only when all three jobs succeed. A newer run cancels a previous run of the same pull request. CI publishes nothing.
+
+| Job | Checks |
+| --- | --- |
+| Hosts | Nx runs the `ci-functional` selection, including the browser and Node tests, the other crates, doctests, npm tests and project validation. |
+| Native | Nextest runs the complement with `--profile ci-functional --ignore-default-filter -E 'not default()'`. |
+| Release | Check formatting, lint, zban and the WebAssembly targets. Use the `ci` profile for release correctness and work counts. |
+
+Keep new test binaries on the hosts runner unless they can run with only native Soufflé and the Rust workspace. To rebalance the jobs, compare elapsed times including setup on both architectures and edit the single `ci-functional` filter in [nextest.toml](../.config/nextest.toml).
 
 At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.yml) checks CPU growth and 64× work counts on both architectures on `main`. Its results are advisory. Each job summary shows the failing operations and measured growth for scaling regressions and links the changes since the last nightly run that passed on both architectures.
 

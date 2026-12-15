@@ -184,8 +184,9 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | ID | ADR-CI-CHECKS |
 | Status | Accepted |
 
-- Require functional tests, deterministic counters and release-only correctness checks on both release architectures for pull requests and pushes to `main`. Run the full local checks before submission.
-- Running only debug tests misses release-only behavior. Running statistical benchmarks on each push repeats the local measurements on shared runners.
+- Require functional tests, deterministic work counts and release-only correctness checks on both release architectures for pull requests and pushes to `main`. Run the full local checks before submission.
+- Run two functional shards and the release checks concurrently on each architecture. Require all three results explicitly so that a skipped or cancelled job cannot satisfy branch protection.
+- Balance whole test binaries using measured CI durations and the runner time each test reserves. Put lengthy native waits on the runner that needs no browser setup. A partition by test count can put the slowest tests on one runner.
 
 ---
 
@@ -355,6 +356,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | ID | ADR-NX-RUST-TASKS |
 | Status | Accepted |
 
-- Use Nx and `@convesoft/nx-rust` to order and cache Cargo, JS, and WASM tasks per worktree. Use nextest for crate tests and Cargo for doctests. Keep the release target uncached. The CI profile excludes only statistical scaling tests, which nightly runs separately. The default profile keeps them in the full local checks.
-- Cargo alone cannot order the JS and native packaging steps. Sharing caches across worktrees risks stale outputs. Selecting affected tests saves no work for binary integration suites.
+- Use Nx and `@convesoft/nx-rust` to order and cache Cargo, JS and WASM tasks per worktree. Run crate tests with nextest and doctests with Cargo. Always run release checks uncached.
+- Use one nextest filter for the two functional shards. Nx runs the selected tests and all doctests. Run the complement and the release checks directly with nextest to avoid building browser and Node hosts on runners that never use them.
+- Keep full library suites. Selecting affected tests needs a per-test coverage baseline and still runs binary integration tests when their executable changes. Sharing caches across worktrees risks stale outputs.
 - Run `mara:validate` with `--bin mara` so Cargo resolves the same workspace features as nextest. Selecting `--package mara` can replace the executable during a test and change which daemon serves it.

@@ -5,20 +5,24 @@ priority = -1
 threads-required = "num-test-threads"
 success-output = "immediate"
 
-# Six slots per core on the four-core runners. A release measurement takes a
-# full core. Start the long daemon and timestamp waits early, leaving at least
-# two cores' worth of slots for ordinary tests even at the group limit.
+# Release checks and the nightly run partition the same performance binary.
 [profile.ci]
-# Nightly runs the complement with `not default()`. All release correctness
-# and work-count tests stay on the required path.
 default-filter = 'not (binary_id(=mara::performance) & test(/_growth_per_doubling$/))'
+test-threads = 4
+
+# The hosts job runs this selection through Nx. The native job runs its
+# complement. Keep all other crates and new test binaries on the Nx side.
+# Group the long native waits together to offset browser setup on the other runner.
+[profile.ci-functional]
+default-filter = 'not binary_id(/^mara::(daemon|performance|code|programs|template)$/)'
+# Six slots per core. Even at the wait group limit, two cores remain available.
 test-threads = 24
 threads-required = 6
 
 [test-groups.waiting]
 max-threads = 12
 
-[[profile.ci.overrides]]
+[[profile.ci-functional.overrides]]
 filter = '''
     binary_id(=mara::daemon)
     | (binary_id(=mara::performance) & test(/^(warm|warm_code)::/))

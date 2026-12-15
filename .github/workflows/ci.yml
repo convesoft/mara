@@ -1,5 +1,3 @@
-# Required checks on each Linux release architecture. Reproduce with
-# `NEXTEST_PROFILE=ci pnpm run checks`. The nightly workflow covers CPU growth and 64× stress.
 name: CI
 
 on:
@@ -16,105 +14,63 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Keep the two branch protection names. Check each outcome explicitly so
+# cancellation or a skipped shard cannot satisfy a required check.
 jobs:
-  checks:
-    name: Checks (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm]
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    timeout-minutes: 60
-    env:
-      # Keep debug assertions and test hooks. Omit symbols and incremental state
-      # from the binaries and build cache on disposable runners.
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_INCREMENTAL: "0"
+  hosts-x64:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04
+      suite: hosts
+
+  native-x64:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04
+      suite: native
+
+  release-x64:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04
+      suite: release
+
+  checks-x64:
+    name: Checks (ubuntu-22.04)
+    needs: [hosts-x64, native-x64, release-x64]
+    if: always()
+    runs-on: ubuntu-latest
     steps:
-      # Full history and tags: the conversion tests and the key of `mara:test` read `v0.3.0`.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
-      - uses: ./.github/actions/setup
-
-      # Cargo's entry holds the profile and target-triple directories that the checks build into and
-      # Cargo's registry, by name, so that it cannot hold `target/souffle-2.5`. Not in it: the
-      # stages of nx-rust (`target/.nx-rust-stage`), the tests' scratch directory (`target/tmp`) and
-      # rustc's version cache (`target/.rustc_info.json`).
-      - name: Restore Cargo's build directories and registry
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target/debug
-            target/release
-            target/wasm32-unknown-unknown
-          key: cargo-no-debug-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: cargo-no-debug-${{ matrix.os }}-${{ runner.arch }}-
-      # Soufflé comes only from its own entry: scripts/build-souffle.sh keeps an existing binary that
-      # passes its checks, so a binary of an older script must not be restored.
-      - name: Restore Soufflé
-        id: souffle
-        uses: actions/cache/restore@v6
-        with:
-          path: target/souffle-2.5
-          key: souffle-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh') }}
-
-      # Soufflé's WebAssembly module, likewise from its own entry: scripts/build-souffle-wasm.sh
-      # keeps an existing module that passes its smoke run. The script pins the Emscripten SDK, and
-      # the patch, the smoke run and the output-size guard that the smoke run checks are its inputs.
-      - name: Restore Soufflé's WebAssembly module
-        id: souffle-wasm
-        uses: actions/cache/restore@v6
-        with:
-          path: target/souffle-2.5-wasm
-          key: souffle-wasm-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle-wasm.sh', 'scripts/souffle-emscripten.patch', 'scripts/souffle-wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
-
-      # The Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, only to build
-      # the module.
-      - name: Install the Emscripten SDK
-        if: steps.souffle-wasm.outputs.cache-hit != 'true'
-        uses: ./.github/actions/emscripten
-
-      # Both images provide Chromium's runtime libraries. Download the pinned
-      # browser while Cargo builds the CLI that installs the pinned grammar.
-      - name: Install Chromium and the Rust grammar
-        run: |
-          pnpm exec playwright install --no-shell chromium &
-          browser=$!
-          grammar=0
-          cargo run --locked --quiet --bin mara -- --no-daemon code add rust || grammar=$?
-          wait "$browser"
-          exit "$grammar"
-
-      - run: pnpm run checks
+      - name: Require all three jobs
         env:
-          NX_DAEMON: "false"
-          NEXTEST_PROFILE: ci
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: test "$RESULTS" = 'success success success'
 
-      # Saved also when a check failed, so that the next run does not build it again.
-      - name: Save Soufflé
-        if: always() && steps.souffle.outputs.cache-hit != 'true' && hashFiles('target/souffle-2.5/souffle') != ''
-        uses: actions/cache/save@v6
-        with:
-          path: target/souffle-2.5
-          key: ${{ steps.souffle.outputs.cache-primary-key }}
+  hosts-arm:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04-arm
+      suite: hosts
 
-      - name: Save Soufflé's WebAssembly module
-        if: always() && steps.souffle-wasm.outputs.cache-hit != 'true' && hashFiles('target/souffle-2.5-wasm/souffle.wasm') != ''
-        uses: actions/cache/save@v6
-        with:
-          path: target/souffle-2.5-wasm
-          key: ${{ steps.souffle-wasm.outputs.cache-primary-key }}
+  native-arm:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04-arm
+      suite: native
 
-      - name: Check that no check changed the tree
-        run: |
-          git status --porcelain
-          test -z "$(git status --porcelain)"
+  release-arm:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04-arm
+      suite: release
+
+  checks-arm:
+    name: Checks (ubuntu-22.04-arm)
+    needs: [hosts-arm, native-arm, release-arm]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all three jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: test "$RESULTS" = 'success success success'

@@ -1,0 +1,149 @@
+name: Run checks
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+      suite:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    env:
+      # Keep debug assertions and test hooks. Omit symbols and incremental state
+      # from the binaries and build cache on disposable runners.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      NX_DAEMON: "false"
+      NX_USE_LOCAL: "true"
+    steps:
+      - name: Reject an unknown suite before any check can be skipped
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: '[[ "$SUITE" =~ ^(hosts|native|release)$ ]]'
+
+      # Full history and tags: the conversion tests and the key of `mara:test` read `v0.3.0`.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
+      - uses: ./.github/actions/setup
+
+      # Cargo's entry holds the profile and target-triple directories that the checks build into and
+      # Cargo's registry, by name, so that it cannot hold `target/souffle-2.5`. Not in it: the
+      # stages of nx-rust (`target/.nx-rust-stage`), the tests' scratch directory (`target/tmp`) and
+      # rustc's version cache (`target/.rustc_info.json`).
+      - name: Restore Cargo's build directories and registry
+        id: cargo
+        uses: actions/cache/restore@v6
+        with:
+          path: &cargo-paths |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+            target/release
+            target/wasm32-unknown-unknown
+          key: cargo-no-debug-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}${{ inputs.suite == 'release' && '-release' || '' }}
+          restore-keys: |
+            cargo-no-debug-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+            cargo-no-debug-${{ inputs.os }}-${{ runner.arch }}-
+      # Soufflé comes only from its own entry: scripts/build-souffle.sh keeps an existing binary that
+      # passes its checks, so a binary of an older script must not be restored.
+      - name: Restore Soufflé
+        id: souffle
+        uses: actions/cache/restore@v6
+        with:
+          path: target/souffle-2.5
+          key: souffle-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh') }}
+
+      # Soufflé's WebAssembly module, likewise from its own entry: scripts/build-souffle-wasm.sh
+      # keeps an existing module that passes its smoke run. The script pins the Emscripten SDK, and
+      # the patch, the smoke run and the output-size guard that the smoke run checks are its inputs.
+      - name: Restore Soufflé's WebAssembly module
+        if: inputs.suite == 'hosts'
+        id: souffle-wasm
+        uses: actions/cache/restore@v6
+        with:
+          path: target/souffle-2.5-wasm
+          key: souffle-wasm-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle-wasm.sh', 'scripts/souffle-emscripten.patch', 'scripts/souffle-wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
+
+      # The Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, only to build
+      # the module.
+      - name: Install the Emscripten SDK
+        if: inputs.suite == 'hosts' && steps.souffle-wasm.outputs.cache-hit != 'true'
+        uses: ./.github/actions/emscripten
+
+      # Both images provide Chromium's runtime libraries. Download the pinned
+      # browser while Cargo builds the CLI that installs the pinned grammar.
+      - name: Install Chromium and the Rust grammar
+        if: inputs.suite == 'hosts'
+        run: |
+          pnpm exec playwright install --no-shell chromium &
+          browser=$!
+          grammar=0
+          cargo run --locked --quiet --bin mara -- --no-daemon code add rust || grammar=$?
+          wait "$browser"
+          exit "$grammar"
+
+      # Nx builds the addon and browser modules and runs all doctests here.
+      - name: Hosts, other crates and project validation
+        if: inputs.suite == 'hosts'
+        env:
+          NEXTEST_PROFILE: ci-functional
+        run: pnpm nx run-many -t test validate --skip-nx-cache --output-style=static
+
+      # Use the same workspace features as the Nx test run. The native
+      # selection needs neither Chromium nor the host build outputs.
+      - name: Native integration tests
+        if: inputs.suite == 'native'
+        run: |
+          pnpm nx run cargo-workspace:souffle --output-style=static
+          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()'
+
+      - name: Static checks, WebAssembly and required release tests
+        if: inputs.suite == 'release'
+        run: |
+          pnpm nx run-many -t fmt-check lint zban-check souffle --output-style=static
+          pnpm nx run mara-engine:build:wasm32 --output-style=static
+          pnpm nx run mara-wasm:lint:wasm32 --output-style=static
+          cargo nextest run --locked --release --package mara --test performance --profile ci
+
+      # Hosts populates the debug cache for both functional shards. Release
+      # writes its own key so a cold debug build cannot displace it.
+      - name: Save Cargo's build directories and registry
+        if: inputs.suite != 'native' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: *cargo-paths
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+
+      # Saved also when a check failed, so that the next run does not build it again.
+      - name: Save Soufflé
+        if: always() && inputs.suite == 'hosts' && steps.souffle.outputs.cache-hit != 'true' && hashFiles('target/souffle-2.5/souffle') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: target/souffle-2.5
+          key: ${{ steps.souffle.outputs.cache-primary-key }}
+
+      - name: Save Soufflé's WebAssembly module
+        if: always() && inputs.suite == 'hosts' && steps.souffle-wasm.outputs.cache-hit != 'true' && hashFiles('target/souffle-2.5-wasm/souffle.wasm') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: target/souffle-2.5-wasm
+          key: ${{ steps.souffle-wasm.outputs.cache-primary-key }}
+
+      - name: Check that no check changed the tree
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"

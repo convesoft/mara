@@ -65,6 +65,11 @@ A 1.2 s delay on the successful module download reproduced the browser failure. 
 
 ## Parallel checks
 
-- [ ] Balance two functional test shards from CI timings and run release checks in parallel on each Linux architecture. Preserve the required checks (ADR-CI-CHECKS and ADR-COUNTERS-GATE-PULL-REQUESTS).
-- [ ] Evaluate affected test selection for libraries and verify full functional coverage (ADR-NX-RUST-TASKS).
+- [x] Balance two functional test shards from CI timings and run release checks in parallel on each Linux architecture. Preserve the required checks (ADR-CI-CHECKS and ADR-COUNTERS-GATE-PULL-REQUESTS).
+- [x] Evaluate affected test selection for libraries and verify full functional coverage (ADR-NX-RUST-TASKS).
 - [ ] Measure the GitHub run against a2c73df and account for runner time.
+
+## Decisions made
+
+- Use the times from [the last unsharded CI run](https://github.com/convesoft/mara/actions/runs/49498463484) and each test's share of the nextest slots to group complete binaries. Put the long native waits on the runner without browser setup. The two pass logs on four local cores contain exactly the 618 original Mara tests, 325 on hosts and 293 on native. The release command ran all 23 required tests.
+- Run full library tests. On this branch Nx selected all six test projects and for an engine edit it selected five. The four supporting crates took 5.2 s together on x64. The plugin needs a coverage baseline to narrow tests within a crate and still runs integration tests of a changed binary.
