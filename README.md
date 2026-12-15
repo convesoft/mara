@@ -19,6 +19,8 @@ npm install --save-dev --save-exact @convesoft/mara@latest
 
 The first steps below and their linked examples require stable 0.4.0. Check that the command prints `mara 0.4.0`.
 
+If you started with a release candidate, [review the engineering gate changes](docs/template/readiness.mara.md#upgrade-an-rc-engineering-project). Installing Mara leaves your project rules unchanged.
+
 For a prerelease, use `@convesoft/mara@next` in the install command, check the version against `next`, and follow the installed guide at `node_modules/@convesoft/mara/docs/index.mara.md` instead. For example, `0.4.0-rc.2` creates an engineering project by default and has no lean template.
 
 ## First steps
