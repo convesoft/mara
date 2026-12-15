@@ -496,6 +496,29 @@ fn a_body_update_leaves_page_definitions_and_spacing_outside_the_item() {
     p.finish();
 }
 
+// @mara verifies REQ-UPDATE-ITEM
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn definitions_alone_cannot_fill_an_empty_body() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let path = "docs/goals.mara.md";
+    p.expect(&create_guide(path, "Details."), 0);
+    let empty = p.dir.read(path).replace("Details.", "[page]: /original");
+    p.dir.write(path, &empty);
+    for _ in 0..2 {
+        p.refused(&update_guide("[r]: /foo"), "unreadable-edit");
+    }
+    let repair = update_guide("See [x][r].\n\n[r]: /foo");
+    p.expect(&repair, 0);
+    let once = p.dir.files();
+    assert_eq!(p.expect(&repair, 0)["files"], json!([]));
+    assert_eq!(p.dir.files(), once);
+    assert!(p.dir.read(path).ends_with("[page]: /original\n"));
+    p.expect(&["project", "validate"], 0);
+    p.finish();
+}
+
 fn recover_draft(p: &mut Parity) {
     let fixed = p.expect(&["project", "fix"], 0);
     assert_eq!(fixed["repairs_total"], 1);

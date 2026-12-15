@@ -28,3 +28,5 @@ See ADR-READ-BACK-EVERY-EDIT, REQ-CREATE-ITEM, REQ-UPDATE-ITEM, REQ-MINIMAL-REWR
 
 - Record the region end separately from the last block so page definitions and spacing stay outside the replacement span. A top-level thematic break ends the region even when it produces no following block.
 - Compare complete supplied lines within that region on retry. A later body replacement preserves bytes beyond the last block. The policy on moving external definitions stays unchanged.
+
+- Require a replacement body to contain a Markdown block even when the original item already lacks one. Otherwise, each retry can add another link definition while leaving the body empty.

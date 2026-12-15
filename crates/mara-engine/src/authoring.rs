@@ -448,7 +448,9 @@ fn own_item(
         .diagnostics(path)
         .filter(|diagnostic| (item.line..=item.end_line).contains(&diagnostic.line))
         .collect();
-    if problems.len() > old_problems {
+    // A replacement body must add a block even if the old item already lacked one.
+    // Link definitions alone would leave the body empty and accumulate on every retry.
+    if problems.len() > old_problems || (body_end.is_some() && item.body.is_empty()) {
         let listed: Vec<String> = problems
             .iter()
             .map(|diagnostic| format!("{} ({})", diagnostic.message, diagnostic.code))
