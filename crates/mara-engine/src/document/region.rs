@@ -982,6 +982,7 @@ impl<'t> Reader<'t> {
             rows,
             mentions,
             span: start..end,
+            region_end: next.unwrap_or(self.text.len()),
             line: self.lines.line(start),
             end_line: self.lines.line(end.saturating_sub(1).max(start)),
             lead,

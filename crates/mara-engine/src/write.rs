@@ -30,7 +30,8 @@ pub struct Splice {
 pub enum Expect {
     /// Nothing beyond its bytes: an item that holds the splice reads back with it applied.
     Bytes,
-    /// `text[at..at + len]` is an item text that reads back as one item of exactly those bytes.
+    /// `text[at..at + len]` reads as one item. Only whitespace and link definitions may follow
+    /// its last block within those bytes.
     Item { at: usize, len: usize },
     /// The splice removes the one item it covers, and no narrative.
     Removal,
@@ -89,7 +90,7 @@ impl<'s> ReadBack<'s> {
     /// Applies `splices`, in byte order and not overlapping, to the document `old` and reads the
     /// result back, parsing contents that no document of this edit had before and counting the
     /// parse in `work`. Refuses it unless the front matter is the same, every item reads as before
-    /// or as its splices write it, each inserted item reads back with exactly its bytes, no other
+    /// or as its splices write it, each insertion reads as one [item](Expect::Item), no other
     /// item appears, no removal takes more than its item, every narrative unit no splice touches
     /// reads as before, and no parse problem appears outside an inserted item. A new document's
     /// `old` is [`ParsedFile::default`].
@@ -117,6 +118,23 @@ impl<'s> ReadBack<'s> {
         read_back::check(old, &new, splices)?;
         Ok(new)
     }
+}
+
+/// The last block must fit in the supplied text, and the text must fit in the item's region.
+pub(crate) fn check_item_end(item: &Item, end: usize) -> Result<(), &'static str> {
+    if item.span.end > end {
+        return Err(
+            "the item written here would run on past its own text and take in what \
+             follows it, for example through an unclosed code block in its body",
+        );
+    }
+    if item.region_end < end {
+        return Err(
+            "the item would end before the end of its body: remove the thematic break or \
+             extra item, or put the example in a fenced code block",
+        );
+    }
+    Ok(())
 }
 
 /// `contents` with each splice applied. The splices are in byte order and do not overlap.
