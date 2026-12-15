@@ -1,9 +1,8 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: done
+status: in-progress
 type: task
 created_at: 2026-12-15T06:26:55Z
-closed_at: 2026-12-15T07:51:55Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -53,3 +52,8 @@ Pausing each query client before stopping the daemon reproduced all four shutdow
 The daemon tests now wait for the leftover socket to refuse connections before testing the next read or start. Both passed five repetitions each on x64. The ARM socket race did not reproduce locally.
 
 A 1.2 s delay on the successful module download reproduced the browser failure. Keep the 1 s deadline for the stalled evaluation and module load. Restore the default deadline for the successful evaluation after each failure. The delayed recovery passed, as did all local checks, including 618 main tests and 34 release checks.
+
+## Advisory performance measurements
+
+- [ ] Keep correctness, release checks and deterministic work counters required on both architectures. Move statistical growth and 64× stress runs to nightly reports with operation, growth and last good commit range.
+- [ ] Align ADR-COUNTERS-GATE-PULL-REQUESTS, ADR-CI-CHECKS and ADR-NX-RUST-TASKS with the maintainer's direction. Verify both profiles and full local checks.
