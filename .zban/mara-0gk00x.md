@@ -80,5 +80,10 @@ On each architecture the 325 and 293 passing Mara tests matched all 618 baseline
 
 ## Affected tests on pull requests
 
-- [ ] Select affected projects and individual Rust tests on PRs. Keep full main and local checks and both release gates (ADR-CI-CHECKS, ADR-NX-RUST-TASKS, ADR-COUNTERS-GATE-PULL-REQUESTS).
+- [x] Select affected projects and individual Rust tests on PRs. Keep full main and local checks and both release gates (ADR-CI-CHECKS, ADR-NX-RUST-TASKS, ADR-COUNTERS-GATE-PULL-REQUESTS).
 - [ ] Collect coverage nightly on each architecture. Verify fallback and measure selection on representative changes.
+
+## Decisions made
+
+- Use two levels of selection. In a disposable checkout, the nightly profile recorded 284 tests. Editing the hexadecimal length check picked five of six projects, 18 tests in that profile and all CLI integrations. Removing the selector restored all 284 tests. A package test edit selected two projects and ran 110 npm, 74 Mara and 10 host tests. A docs edit ran project validation. Both architectures always run release correctness and deterministic work counts.
+- Keep CI configuration and workspace changes on the full path. The full local checks passed with 938 regular and 34 release tests. Actionlint, zban and project validation passed. All 120 enforcement entries had proof or needed none.

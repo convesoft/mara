@@ -184,7 +184,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | ID | ADR-CI-CHECKS |
 | Status | Accepted |
 
-- Require functional tests, deterministic work counts and release-only correctness checks on both release architectures for pull requests and pushes to `main`. Run the full local checks before submission.
+- Require affected functional tests on pull requests and full suites on pushes to `main` and locally before submission. Always require project validation, deterministic work counts and release-only correctness on both Linux architectures in CI.
 - Run two functional shards and the release checks concurrently on each architecture. Require all three results explicitly so that a skipped or cancelled job cannot satisfy branch protection.
 - Balance whole test binaries using measured CI durations and the runner time each test reserves. Put lengthy native waits on the runner that needs no browser setup. A partition by test count can put the slowest tests on one runner.
 
@@ -357,6 +357,6 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 
 - Use Nx and `@convesoft/nx-rust` to order and cache Cargo, JS and WASM tasks per worktree. Run crate tests with nextest and doctests with Cargo. Always run release checks uncached.
-- Use one nextest filter for the two functional shards. Nx runs the selected tests and all doctests. Run the complement and the release checks directly with nextest to avoid building browser and Node hosts on runners that never use them.
-- Keep full library suites. Selecting affected tests needs a per-test coverage baseline and still runs binary integration tests when their executable changes. Sharing caches across worktrees risks stale outputs.
+- On pull requests, select projects with Nx and Rust tests with nx-rust. Collect coverage nightly per architecture to keep instrumentation off the push path. Run full suites on shared changes and on `main` because coverage can miss compile-time dependencies.
+- Run Mara integration tests separately from coverage selection. Tests can launch a CLI whose code the test process never executes. Split these binaries with one nextest filter so the native runner needs no browser build.
 - Run `mara:validate` with `--bin mara` so Cargo resolves the same workspace features as nextest. Selecting `--package mara` can replace the executable during a test and change which daemon serves it.

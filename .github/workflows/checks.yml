@@ -36,6 +36,29 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Choose functional checks from the complete PR diff
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          scope=full
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/changes"
+            scope=validate
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                docs/*|.zban/*) ;;
+                packages/mara-npm/*|packages/mara-browser/*)
+                  if [[ "$scope" == validate ]]; then scope=packages; fi ;;
+                crates/*/Cargo.toml) scope=full; break ;;
+                crates/*) scope=affected ;;
+                *) scope=full; break ;;
+              esac
+            done < "$RUNNER_TEMP/changes"
+          fi
+          echo "Functional checks: $scope"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+
       # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
       - uses: ./.github/actions/setup
 
@@ -71,7 +94,7 @@ jobs:
       # keeps an existing module that passes its smoke run. The script pins the Emscripten SDK, and
       # the patch, the smoke run and the output-size guard that the smoke run checks are its inputs.
       - name: Restore Soufflé's WebAssembly module
-        if: inputs.suite == 'hosts'
+        if: inputs.suite == 'hosts' && steps.scope.outputs.scope != 'validate'
         id: souffle-wasm
         uses: actions/cache/restore@v6
         with:
@@ -81,32 +104,63 @@ jobs:
       # The Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, only to build
       # the module.
       - name: Install the Emscripten SDK
-        if: inputs.suite == 'hosts' && steps.souffle-wasm.outputs.cache-hit != 'true'
+        if: inputs.suite == 'hosts' && steps.scope.outputs.scope != 'validate' && steps.souffle-wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/emscripten
 
-      # Both images provide Chromium's runtime libraries. Download the pinned
-      # browser while Cargo builds the CLI that installs the pinned grammar.
-      - name: Install Chromium and the Rust grammar
+      - name: Restore the latest nightly baseline for this architecture
+        if: inputs.suite == 'hosts' && (steps.scope.outputs.scope == 'affected' || steps.scope.outputs.scope == 'packages')
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            target/affected/bin/cargo-affected
+            target/affected/coverage.db
+            target/affected/nx-rust-context.json
+          key: affected-v1-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: affected-v1-${{ runner.arch }}-
+
+      - name: Install host prerequisites
         if: inputs.suite == 'hosts'
+        env:
+          SCOPE: ${{ steps.scope.outputs.scope }}
         run: |
-          pnpm exec playwright install --no-shell chromium &
-          browser=$!
+          if [[ "$SCOPE" != validate ]]; then
+            pnpm exec playwright install --no-shell chromium &
+            browser=$!
+          fi
           grammar=0
           cargo run --locked --quiet --bin mara -- --no-daemon code add rust || grammar=$?
-          wait "$browser"
+          if [[ -n "${browser:-}" ]]; then wait "$browser"; fi
           exit "$grammar"
 
-      # Nx builds the addon and browser modules and runs all doctests here.
       - name: Hosts, other crates and project validation
         if: inputs.suite == 'hosts'
         env:
-          NEXTEST_PROFILE: ci-functional
-        run: pnpm nx run-many -t test validate --skip-nx-cache --output-style=static
+          SCOPE: ${{ steps.scope.outputs.scope }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          NX_RUST_TEST_MODE: full
+        run: |
+          if [[ "$SCOPE" == full ]]; then
+            NEXTEST_PROFILE=ci-functional pnpm nx run-many -t test validate --skip-nx-cache --output-style=static
+            exit 0
+          fi
+          pnpm nx run mara:validate --skip-nx-cache --output-style=static
+          if [[ "$SCOPE" == validate ]]; then exit 0; fi
+
+          if [[ -x target/affected/bin/cargo-affected && -s target/affected/coverage.db && -s target/affected/nx-rust-context.json ]]; then
+            export PATH="$PWD/target/affected/bin:$PATH"
+            export NX_RUST_TEST_MODE=affected
+          fi
+          NEXTEST_PROFILE=ci-affected pnpm nx affected -t test --base="$BASE" --head=HEAD --skip-nx-cache --output-style=static
+
+          # The CLI runs outside the test process. Keep all integrations for Rust edits.
+          integrations='package(=mara) & kind(test)'
+          if [[ "$SCOPE" == packages ]]; then integrations='binary_id(=mara::hosts)'; fi
+          cargo nextest run --locked --workspace --profile ci-functional -E "$integrations"
 
       # Use the same workspace features as the Nx test run. The native
       # selection needs neither Chromium nor the host build outputs.
       - name: Native integration tests
-        if: inputs.suite == 'native'
+        if: inputs.suite == 'native' && (steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected')
         run: |
           pnpm nx run cargo-workspace:souffle --output-style=static
           cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()'

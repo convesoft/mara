@@ -10,6 +10,12 @@ success-output = "immediate"
 default-filter = 'not (binary_id(=mara::performance) & test(/_growth_per_doubling$/))'
 test-threads = 4
 
+# Coverage inside a test process cannot see the CLI it launches.
+# Run Mara's integration binaries separately on affected PRs.
+[profile.ci-affected]
+default-filter = 'not (package(=mara) & kind(test))'
+test-threads = 4
+
 # The hosts job runs this selection through Nx. The native job runs its
 # complement. Keep all other crates and new test binaries on the Nx side.
 # Group the long native waits together to offset browser setup on the other runner.

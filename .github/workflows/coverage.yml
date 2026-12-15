@@ -1,0 +1,51 @@
+name: Nightly test coverage
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      NX_DAEMON: "false"
+      NX_USE_LOCAL: "true"
+      NEXTEST_PROFILE: ci-affected
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: ./.github/actions/setup
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: target/souffle-2.5
+          key: souffle-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh') }}
+      - run: pnpm nx run cargo-workspace:souffle --output-style=static
+
+      - name: Collect coverage from a clean checkout
+        run: |
+          rustup component add llvm-tools
+          cargo install --locked cargo-affected --version 0.4.1 --root "$PWD/target/affected"
+          export PATH="$PWD/target/affected/bin:$PATH"
+          pnpm nx run cargo-workspace:coverage-baseline --fullCollect --output-style=static
+
+      # Publish the matching tool with the database so a PR never builds it.
+      - uses: actions/cache/save@v6
+        with:
+          path: |
+            target/affected/bin/cargo-affected
+            target/affected/coverage.db
+            target/affected/nx-rust-context.json
+          key: affected-v1-${{ runner.arch }}-${{ github.sha }}
