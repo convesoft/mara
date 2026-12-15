@@ -21,7 +21,7 @@ use crate::work::WorkCounts;
 
 /// The version of everything [`parse`] derives from a document's bytes, search words included.
 /// A change to any of it takes a new version, which changes every [`DocumentKey`].
-pub const PARSER_VERSION: u32 = 15;
+pub const PARSER_VERSION: u32 = 16;
 
 /// The key of a parsed document: parser version and file hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
