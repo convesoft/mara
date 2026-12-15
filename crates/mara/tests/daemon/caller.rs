@@ -204,6 +204,13 @@ fn an_evaluation_through_the_daemon_uses_the_clients_temporary_directory_and_uma
     assert_eq!(fs::read_dir(&client_tmp).unwrap().count(), 0, "left behind");
 }
 
+/// The process scan includes the query client, which may still be reporting the lost daemon.
+fn assert_daemon_stopped(test: &Test, client: u32) {
+    for pid in test.daemons() {
+        assert_eq!(pid, client, "process {pid} outlived `daemon stop`");
+    }
+}
+
 /// `mara daemon stop` while the daemon runs an evaluation for a read, `args`: the evaluation ends
 /// through its own cancellation, its sandboxed Soufflé killed and its directory removed, and the
 /// daemon exits long before the time limit; the client reports `daemon-lost`.
@@ -228,7 +235,7 @@ fn stop_ends_a_running_evaluation(args: &[&str]) {
         stopped.stdout.starts_with("Stopped the daemon"),
         "{stopped:?}"
     );
-    assert!(test.daemons().is_empty(), "the daemon outlived `stop`");
+    assert_daemon_stopped(&test, child.id());
     assert!(
         !Path::new(&format!("/proc/{souffle}")).exists(),
         "Soufflé outlived the daemon"
@@ -293,7 +300,7 @@ fn stop_before_an_evaluation_creates_its_directory(args: &[&str]) {
         stopped.stdout.starts_with("Stopped the daemon"),
         "{stopped:?}"
     );
-    assert!(test.daemons().is_empty(), "the daemon outlived `stop`");
+    assert_daemon_stopped(&test, child.id());
     assert!(
         !created.any(),
         "a cancelled evaluation created its directory"
