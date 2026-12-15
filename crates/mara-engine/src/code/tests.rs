@@ -113,6 +113,7 @@ fn renames_only_the_bytes_of_the_old_id_in_markers() {
             key: MarkerKey(Hash::of_bytes(b"k")),
             hash: Hash::of_bytes(text),
             scanned: Arc::new(scanned),
+            pinned: false,
         }],
         Vec::new(),
         Vec::new(),

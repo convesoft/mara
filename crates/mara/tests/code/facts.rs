@@ -425,11 +425,12 @@ fn at_the_grammar_level_a_row_holds_the_owning_declaration() {
     assert_eq!(rows(&project, "r_complete").0, complete("code"));
 }
 
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+// @mara verifies ADR-GENERIC-FACT-BRIDGE
 #[test]
-fn a_grammar_that_falls_back_gives_basic_rows_and_code_stays_complete() {
+fn fallback_links_are_visible_only_to_readers() {
     let (project, cache, line) = grammar_project();
     fs::remove_dir_all(&cache).unwrap();
-    let (links, _) = rows(&project, "r_link");
     let expected: Rows = [
         grammar_row(2, 2, 2, ""),
         grammar_row(1, 6, 6, ""),
@@ -437,18 +438,20 @@ fn a_grammar_that_falls_back_gives_basic_rows_and_code_stays_complete() {
         grammar_row(1, 11, 11, ""),
     ]
     .into();
-    assert_eq!(links, expected);
     assert_eq!(
-        links,
-        listed(&project, &["REQ-LOGIN", "REQ-AUDIT", "NEED-ACCESS"])
+        listed(&project, &["REQ-LOGIN", "REQ-AUDIT", "NEED-ACCESS"]),
+        expected
     );
-    // Every code file was read and scanned, at the basic level.
-    assert_eq!(rows(&project, "r_complete").0, complete("code"));
+    assert!(rows(&project, "r_link").0.is_empty());
+    assert!(rows(&project, "r_complete").0.is_empty());
     // `query execute` and `query report` say why.
     need_invariant(&project);
     let executed = project.json(&["query", "execute", "r_link"], 0);
     let args = ["query", "report", "code-on-need", "--id", "NEED-ACCESS"];
     let reported = project.json(&args, 0);
+    assert_eq!(reported["report"]["outcome"], "passed", "{reported}");
+    assert_eq!(reported["rows"], json!([]));
+    assert_eq!(item_validate(&project, "NEED-ACCESS").0.len(), 1);
     for result in [executed, reported] {
         let unavailable: Vec<(&Value, &Value)> = (result["diagnostics"].as_array().unwrap())
             .iter()
@@ -510,11 +513,12 @@ fn a_process_loads_a_grammar_once_and_only_for_code_links() {
     assert_eq!(got["node"]["declaration"], Value::Null);
 }
 
-/// A grammar dropped during the request, at a file after `src/login.rs`, leaves every Rust
-/// file at the basic level for that request, and code is complete.
+// @mara verifies ADR-GRAMMAR-WATCHDOG-THREAD
 #[test]
-fn a_grammar_dropped_during_the_request_gives_basic_rows_for_every_file() {
-    let (project, ..) = grammar_project();
+fn dropping_a_grammar_withdraws_earlier_links_of_its_language_for_the_process() {
+    let (mut project, ..) = grammar_project();
+    project.install_grammar("python");
+    project.write(MARKERS[1].0, MARKERS[1].1);
     project.write("src/z.rs", "// stall here\nfn z() {}\n");
     // A grammar that never returns from `src/z.rs`, within a budget of 200 ms.
     let stall = [
@@ -524,35 +528,38 @@ fn a_grammar_dropped_during_the_request_gives_basic_rows_for_every_file() {
         ),
         ("MARA_TEST_GRAMMAR_BUDGET_MS", std::path::Path::new("200")),
     ];
-    let json = |args: &[&str]| -> Value {
-        let mut all = vec!["--format", "json"];
-        all.extend(args);
-        let output = project.mara(&all, &stall).output().unwrap();
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        serde_json::from_slice(&output.stdout).unwrap()
-    };
-    let result = json(&["query", "execute", "r_link", "--limit", "100"]);
-    let links: Rows = (result["rows"].as_array().unwrap().iter())
-        .map(|values| row(values["values"].as_array().unwrap()))
-        .collect();
-    let expected: Rows = [
-        grammar_row(2, 2, 2, ""),
-        grammar_row(1, 6, 6, ""),
-        grammar_row(4, 9, 9, ""),
-        grammar_row(1, 11, 11, ""),
-    ]
-    .into();
-    assert_eq!(links, expected, "{result}");
-    let dropped = (result["diagnostics"].as_array().unwrap().iter())
-        .filter(|d| d["code"] == "unavailable-grammar")
-        .count();
-    assert_eq!(dropped, 1, "{result}");
-    let complete_rows = json(&["query", "execute", "r_complete", "--limit", "100"]);
-    assert_eq!(
-        complete_rows["rows"].as_array().unwrap().len(),
-        4,
-        "{complete_rows}"
-    );
+    let mut mcp = project.mcp_with(&stall);
+    for _ in 0..2 {
+        let result = mcp.call("query_execute", json!({"name":"r_link"}));
+        assert_eq!(unavailable(&result).len(), 1, "{result}");
+        assert_eq!(result["rows"].as_array().unwrap().len(), 1, "{result}");
+        assert_eq!(result["rows"][0]["values"][2], "scripts/audit.py");
+        let complete = mcp.call("query_execute", json!({"name":"r_complete"}));
+        assert_eq!(complete["rows"], json!([]), "{complete}");
+    }
+    assert_eq!(rows(&project, "r_link").0.len(), 4);
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn basic_and_fallback_files_can_share_a_scan_but_only_basic_files_give_facts() {
+    let (project, cache, _) = grammar_project();
+    fs::remove_dir_all(cache).unwrap();
+    let config = project
+        .read(".mara/config.toml")
+        .replace(r#"["//", "*"]"#, r#"["//", "///", "*"]"#);
+    project.write(".mara/config.toml", config);
+    project.write("web/login.ts", GRAMMAR_RUST);
+    project.write("src/other.rs", GRAMMAR_RUST);
+    let (links, stats) = rows(&project, "r_link");
+    assert_eq!(stats["code_scans"], 1);
+    assert_eq!(links.len(), 4);
+    assert!(links.iter().all(|row| row[2] == r#""web/login.ts""#));
+    assert!(rows(&project, "r_complete").0.is_empty());
+    for name in ["src/login.rs", "src/other.rs"] {
+        fs::remove_file(project.path(name)).unwrap();
+    }
+    assert_eq!(rows(&project, "r_complete").0, complete("code"));
 }
 
 /// The (code, path, line) of each diagnostic of `item validate <id>`, with the result's
@@ -617,4 +624,160 @@ fn item_validate_reports_the_problems_of_the_code_it_read() {
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o644)).unwrap();
     let unreadable = ("io-error".to_owned(), "src/hidden.rs".to_owned(), 1);
     assert!(found.contains(&unreadable), "{found:?}");
+}
+
+const STRING: &str = "const SAMPLE: &str = r#\"\n// @mara implements REQ-ONE\n\"#;\n";
+const COMMENT: &str = "fn sample() {}// @mara implements REQ-ONE\n";
+
+/// A valid requirement with one verification and a complete result for the current revisions.
+fn readiness_project() -> Project {
+    let project = Project::new();
+    let items = [
+        crate::item(1, "Goal", "GOAL-ONE", "", "One."),
+        crate::item(
+            2,
+            "Need",
+            "NEED-ONE",
+            &format!("| Contributes to | [GOAL-ONE](#{}) |\n", mid(1)),
+            "One.",
+        ),
+        crate::item(
+            3,
+            "Requirement",
+            "REQ-ONE",
+            &format!("| Satisfies | [NEED-ONE](#{}) |\n", mid(2)),
+            "One.",
+        ),
+        crate::item(
+            4,
+            "Verification",
+            "VER-ONE",
+            &format!(
+                "| Methods | Test |\n| Verifies | [REQ-ONE](#{}) |\n",
+                mid(3)
+            ),
+            "One.",
+        ),
+    ];
+    project.write(
+        "docs/req.mara.md",
+        format!("# Readiness\n\n{}", items.concat()).replace("Draft", "Accepted"),
+    );
+    assert_eq!(project.problems(), []);
+    let stamps = project.json(&["query", "execute", "result-stamps"], 0);
+    let stamp = &stamps["rows"][0]["values"];
+    for result in ["pass", "fail"] {
+        let rows = json!([[stamp[1], stamp[2], "c1", stamp[3], stamp[4], result]]);
+        project.write(&format!("{result}.json"), rows.to_string());
+    }
+    project.write("empty.json", "[]");
+    project
+}
+
+fn check_readiness(project: &Project, result: &str, outcome: &str, relation: &str) {
+    for name in ["verified", "release-ready"] {
+        let verification = format!("verification_result=@{result}.json");
+        let mut args = vec![
+            "query",
+            "gate",
+            name,
+            "--id",
+            "REQ-ONE",
+            "--input",
+            "candidate=c1",
+            "--input",
+            &verification,
+            "--complete",
+            "verification_result",
+        ];
+        if name == "release-ready" {
+            args.extend([
+                "--input",
+                "validation_context=@empty.json",
+                "--input",
+                "validation_result=@empty.json",
+                "--complete",
+                "validation_result",
+            ]);
+        }
+        let gate = project.json(&args, i32::from(outcome != "passed"));
+        assert_eq!(gate["gate"]["outcome"], outcome, "{gate}");
+        let item = &gate["items"][0];
+        assert_eq!(item["outcome"], outcome, "{gate}");
+        assert_eq!(item["rows"].as_array().unwrap().len(), 1, "{gate}");
+        assert_eq!(item["rows"][0]["relation"], relation, "{gate}");
+        if outcome == "unavailable" {
+            args[1] = "report";
+            let report = project.json(&args, 0);
+            assert_eq!(report["report"]["outcome"], outcome, "{report}");
+            let row = &report["rows"][0];
+            assert_eq!(row["relation"], relation);
+            let children = row["proof"]["children"].as_array().unwrap();
+            assert!(
+                children.iter().any(|node| node["absent"]
+                    .as_str()
+                    .is_some_and(|atom| atom.contains("source_complete"))),
+                "{report}"
+            );
+        }
+    }
+}
+
+// @mara verifies REQ-TEMPLATE-GATES-PROVE-READINESS
+// @mara verifies REQ-EXPLAIN-OUTCOMES
+#[test]
+fn readiness_distinguishes_a_missing_implementation_from_an_incomplete_scan() {
+    let mut project = readiness_project();
+    let (cache, _) = project.install_grammar("rust");
+    let missing = cache.with_file_name("missing");
+    for (text, outcome, relation) in [
+        (STRING, "failed", "not_implemented"),
+        (COMMENT, "passed", "requirement_subject"),
+    ] {
+        project.write("src/lib.rs", text);
+        check_readiness(&project, "pass", outcome, relation);
+        fs::rename(&cache, &missing).unwrap();
+        check_readiness(&project, "pass", "unavailable", "code_unavailable");
+        check_readiness(&project, "fail", "failed", "verification_not_passed");
+        fs::rename(&missing, &cache).unwrap();
+        check_readiness(&project, "pass", outcome, relation);
+    }
+    fs::remove_dir_all(cache).unwrap();
+    project.write("web/other.ts", "// @mara implements REQ-ONE\n");
+    check_readiness(&project, "pass", "passed", "requirement_subject");
+}
+
+// @mara verifies REQ-TEMPLATE-GATES-PROVE-READINESS
+// @mara verifies REQ-CLI-MCP-PARITY
+#[test]
+fn a_file_timeout_makes_both_gates_unavailable_over_mcp() {
+    let mut project = readiness_project();
+    project.install_grammar("rust");
+    let results: Value = serde_json::from_str(&project.read("pass.json")).unwrap();
+    let mut mcp = project.mcp_with(&[("MARA_TEST_GRAMMAR_BUDGET_MS", std::path::Path::new("0"))]);
+    for text in [STRING, COMMENT] {
+        project.write("src/lib.rs", text);
+        let mut args = json!({
+            "name": "verified", "id": ["REQ-ONE"],
+            "input": {"candidate": "c1", "verification_result": results},
+            "complete": ["verification_result"]
+        });
+        for name in ["verified", "release-ready"] {
+            if name == "release-ready" {
+                args["name"] = json!(name);
+                args["input"]["validation_context"] = json!([]);
+                args["input"]["validation_result"] = json!([]);
+                args["complete"] = json!(["verification_result", "validation_result"]);
+            }
+            let gate = mcp.call("query_gate", args.clone());
+            assert_eq!(gate["gate"]["outcome"], "unavailable", "{gate}");
+            assert_eq!(gate["items"][0]["rows"][0]["relation"], "code_unavailable");
+            let problems = unavailable(&gate);
+            assert_eq!(problems.len(), 1);
+            assert!(
+                problems[0].2.contains("could not parse src/lib.rs"),
+                "{gate}"
+            );
+        }
+    }
 }

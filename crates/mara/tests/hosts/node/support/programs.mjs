@@ -5,6 +5,23 @@
 /** The configuration line of `[rules] programs`, where a fault without a line is reported. */
 export const PROGRAMS_LINE = 9;
 
+/** A program that reads code links, through which an operation reads code only for it. */
+export const CODE_PROGRAM = `.include "mara.dl"
+.decl implemented(m: Mid, path: Path, line: number)
+implemented(m, p, l) :- code_link("implements", m, p, l, _, _).
+.decl complete(m: Mid)
+complete(m) :- item(m, _, _, _, _, _), source_complete("code").
+`;
+
+export const CODE_ENTRIES =
+  '\n[rules]\nprograms = [".mara/rules/*.dl"]\n\n[queries.implemented]\nprogram = ".mara/rules/code.dl"\n' +
+  'relation = "implemented"\ndescription = "d"\n\n[queries.complete]\nprogram = ".mara/rules/code.dl"\n' +
+  'relation = "complete"\ndescription = "d"\n\n[views.implemented-view]\nprogram = ".mara/rules/code.dl"\n' +
+  'relation = "implemented"\ndescription = "d"\n\n[gates.implemented-gate]\nprogram = ".mara/rules/code.dl"\n' +
+  'description = "d"\nsubjects = ["implemented"]\nconditions = ["implemented"]\n\n' +
+  '[invariants.unimplemented]\nprogram = ".mara/rules/code.dl"\n' +
+  'relation = "implemented"\nseverity = "warning"\nmessage = "implemented"\n';
+
 /** The configuration of the fixture `programs` followed by `entries`. */
 export function config(entries = "", timeLimit = null) {
   const limit = timeLimit === null ? "" : `time_limit_seconds = ${timeLimit}\n`;
