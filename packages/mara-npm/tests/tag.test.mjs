@@ -1,8 +1,6 @@
 // .github/scripts/release-tag.sh and release-attach.sh, Tag's steps, with the real git, curl and gh
-// against a temporary bare Git remote and the GitHub stub. `nx release changelog` is never run: it
-// sends commit authors' email addresses to an outside service. A `pnpm` first on PATH stands in
-// for it, logs how it was called and makes what Nx would: the tag, pushed, unless `--git-tag=false`,
-// and the release.
+// against a temporary bare Git remote and the GitHub stub. A `pnpm` first on PATH logs the Nx
+// arguments, pushes the tag unless `--git-tag=false` and creates the release.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";

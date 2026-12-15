@@ -1,10 +1,9 @@
-// release.yml read as text: the Build and Registry check matrices cover every native package of the
-// table, and the workflow sets none of the variables that the scripts read for the tests alone.
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { createNxReleaseConfig } from "nx/src/command-line/release/config/config";
+import { resolveChangelogRenderer } from "nx/src/command-line/release/utils/resolve-changelog-renderer";
 import { platforms, root } from "../scripts/packages.mjs";
 
 const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "release.yml"), "utf8");
@@ -45,6 +44,62 @@ for (const job of ["build", "registry-check"]) {
 function steps(job) {
   return workflow.match(new RegExp(`^  ${job}:\\n((?:    .*\\n|\\n)*)`, "m"))?.[1] ?? "";
 }
+
+test("Dry run and Tag use the workspace changelog, including recovery", () => {
+  const dryRun = steps("dry-run").replace(/\\\n\s*/g, "");
+  assert.equal(
+    dryRun.match(/^ +pnpm nx release changelog .*$/m)?.[0].trim(),
+    'pnpm nx release changelog "$VERSION" --dry-run --verbose --git-push-args="--no-follow-tags refs/tags/$TAG" </dev/null',
+  );
+  // tag.test.mjs checks the exact Nx arguments for both creation and recovery.
+  assert.match(steps("tag"), /^ +run: \.github\/scripts\/release-tag\.sh$/m);
+});
+
+const author = { name: "Ada Example", email: "ada@example.invalid" };
+
+async function renderNotes(release) {
+  const mara = { name: "mara", type: "app", data: { root: "crates/mara" } };
+  const { error, nxReleaseConfig } = await createNxReleaseConfig(
+    { nodes: { mara }, dependencies: { mara: [] } },
+    { mara: [] },
+    release,
+  );
+  assert.equal(error, null);
+  const { workspaceChangelog, projectChangelogs } = nxReleaseConfig.changelog;
+  assert.equal(projectChangelogs, false);
+  for (const [name, group] of Object.entries(nxReleaseConfig.groups)) {
+    assert.equal(group.changelog, false, `Release group ${name} must use only the workspace changelog`);
+  }
+  assert.equal(workspaceChangelog.createRelease.provider, "github");
+  const Renderer = resolveChangelogRenderer(workspaceChangelog.renderer);
+  const lookups = [];
+  const notes = await new Renderer({
+    changes: [{ type: "fix", description: "correct a path", authors: [author] }],
+    project: null,
+    changelogEntryVersion: "0.4.0",
+    changelogRenderOptions: workspaceChangelog.renderOptions,
+    conventionalCommitsConfig: nxReleaseConfig.conventionalCommits,
+    remoteReleaseClient: {
+      remoteReleaseProviderName: "GitHub",
+      getRemoteRepoData: () => ({ repo: "fixture" }),
+      applyUsernameToAuthors: (authors) => lookups.push([...authors.get(author.name).email]),
+    },
+  }).render();
+  return { lookups, notes };
+}
+
+test("workspace notes credit authors without looking up or printing commit emails", async () => {
+  const { release } = JSON.parse(fs.readFileSync(path.join(root, "nx.json"), "utf8"));
+  const defaults = structuredClone(release);
+  delete defaults.changelog.workspaceChangelog.renderOptions?.applyUsernameToAuthors;
+  const control = await renderNotes(defaults);
+  assert.deepEqual(control.lookups, [[author.email]]);
+
+  const { lookups, notes } = await renderNotes(release);
+  assert.deepEqual(lookups, []);
+  assert.ok(notes.includes(author.name));
+  assert.ok(!notes.includes(author.email));
+});
 
 test("Pack dispatcher installs the Emscripten SDK before it packs", () => {
   const block = steps("pack-dispatcher");
