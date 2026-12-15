@@ -1,6 +1,6 @@
 ---
 title: Run nightly scaling checks and establish performance budgets
-status: todo
+status: in-progress
 type: task
 parent: mara-qzp1gd
 related:
