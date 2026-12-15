@@ -1,9 +1,8 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: done
+status: in-progress
 type: task
 created_at: 2026-12-15T06:26:55Z
-closed_at: 2026-12-15T09:44:50Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -92,3 +91,8 @@ On each architecture the 325 and 293 passing Mara tests matched all 618 baseline
 The [hosted trial](https://github.com/convesoft/mara/actions/runs/49509412652) collected 284 tests on each architecture. The engine sample restored that coverage, selected 18 of 284 Rust tests and passed all 251 integrations on the hosts shard. The package sample ran both selected projects and all 10 host integrations.
 
 Hosts job seconds on x64 and ARM respectively, one warm-cache run each, were 203.4 and 176.8 for full, 66.5 and 70.0 for docs, 180.1 and 174.9 for packaging, 194.3 and 179.9 for the engine. These are job times. The independent release checks took 126.7 and 82.2 seconds. Rust edits also retain the native checks, which took 200.5 and 165.0 seconds. The experiment demonstrated a large saving for docs and no clear elapsed-time gain for engine edits.
+
+## Integration test selection
+
+- [ ] Select integration suites on narrowly scoped PRs and include the 51 in-process tests in nightly coverage. Preserve isolated write pause checks and the required release checks (ADR-CI-CHECKS and ADR-NX-RUST-TASKS).
+- [ ] Compare hosted jobs for representative changes against the previous selection and verify the full suite on both architectures.
