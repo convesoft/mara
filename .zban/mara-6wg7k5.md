@@ -1,6 +1,6 @@
 ---
 title: Exclude unreliable grammar fallback evidence from code facts and readiness gates
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
