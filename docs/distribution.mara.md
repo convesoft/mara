@@ -15,7 +15,8 @@ The alpha tags through `0.4.0-alpha.5` are Git only. The npm tag `next` selects 
 | `@convesoft/mara-linux-arm64-gnu` | Linux arm64, glibc | 0.4.0-rc.1 |
 
 - The dispatcher depends on optional native packages at its own version. No install script compiles or downloads binaries.
-- The native package holds `bin/mara`, `bin/souffle`, and, from rc.2, `bin/mara.node`. Both packages carry licences and `THIRD-PARTY-LICENSES`.
+- The native package holds `bin/mara`, `bin/souffle`, and, from rc.2, `bin/mara.node`. Both packages carry licences.
+- `THIRD-PARTY-LICENSES` lists the external normal and build dependencies that Cargo resolves for each target with the workspace lockfile. Workspace features can add crates that a package build omits. The generator credits each crate once per distinct text, including reviewed notices from nested directories.
 - Import the [Node library](hosts.mara.md#node-library-and-typed-clients) or [browser workspace](hosts.mara.md#browser-workspace) from the dispatcher. Read the installed version's `docs/index.mara.md` under `node_modules/@convesoft/mara/`. The package omits the repository's `.mara/`.
 
 ### CLI startup
