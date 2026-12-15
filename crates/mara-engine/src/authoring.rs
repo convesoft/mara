@@ -417,15 +417,14 @@ fn read_back(
         .map_err(|misread| EditError::misread(path, &misread))
 }
 
-/// Checks that the text written at `written` in `new` reads as part of the item that starts at
-/// `start`: no other item or narrative unit starts there, as a thematic break or an anchor in a
-/// body would make one, and the item reads no parse problem that `old_problems` does not count.
-/// Returns the item's index in `new`.
+/// Finds the item at `start`, checking that a replacement body stays in its region and that
+/// the item reads no parse problem that `old_problems` does not count. Read-back already
+/// checked the extent of an inserted item.
 fn own_item(
     path: &str,
     new: &ParsedFile,
     start: usize,
-    written: Range<usize>,
+    body_end: Option<usize>,
     old_problems: usize,
 ) -> Result<usize, EditError> {
     let document = &new.document;
@@ -440,19 +439,10 @@ fn own_item(
     let Some(item) = items.get(index).filter(|item| item.span.start == start) else {
         return refuse("the item would not read back where it is written".to_owned());
     };
-    let starts_inside = |at: usize| written.start < at && at < written.end;
-    if items.iter().any(|other| starts_inside(other.span.start))
-        || document
-            .units
-            .iter()
-            .any(|unit| starts_inside(unit.span.start))
+    if let Some(end) = body_end
+        && let Err(message) = write::check_item_end(item, end)
     {
-        return refuse(
-            "the body would not read back as the item's body: a thematic break (`---`, `***` or \
-             `___`) or a MID anchor in it would end the item, and the rest would read as \
-             narrative or another item"
-                .to_owned(),
-        );
+        return refuse(message.to_owned());
     }
     let problems: Vec<Diagnostic> = document
         .diagnostics(path)

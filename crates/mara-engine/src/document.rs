@@ -21,7 +21,7 @@ use crate::work::WorkCounts;
 
 /// The version of everything [`parse`] derives from a document's bytes, search words included.
 /// A change to any of it takes a new version, which changes every [`DocumentKey`].
-pub const PARSER_VERSION: u32 = 14;
+pub const PARSER_VERSION: u32 = 15;
 
 /// The key of a parsed document: parser version and file hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -158,6 +158,9 @@ pub struct Item {
     pub mentions: Vec<Link>,
     /// Bytes from the anchor to the end of the item's last block.
     pub span: Range<usize>,
+    /// Where the region ends, after any trailing whitespace and link definitions but before
+    /// the separator or the first block of the next region.
+    pub(crate) region_end: usize,
     /// The anchor's line.
     pub line: usize,
     /// The line of the item's last byte.

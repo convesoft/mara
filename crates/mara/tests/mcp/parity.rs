@@ -383,6 +383,119 @@ fn fix_preserves_a_shared_footnote_inside_each_repair() {
 const DRAFT: &str = "## One\n\n| Type | Goal |\n| --- | --- |\n| ID | GOAL-ONE |\n\
                      | Status | Draft |\n\nFirst.\n\nLast.\n";
 
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies REQ-CREATE-ITEM
+// @mara verifies REQ-UPDATE-ITEM
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn body_boundaries_and_retries_preserve_the_page() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let path = "docs/goals.mara.md";
+    let following = format!("<a id=\"01M7D8DZ2663WP3A037SR2HJH2\"></a>\n\n{DRAFT}");
+    let extra = format!("A.\n\n---\n\n{following}");
+    let unsafe_bodies = [
+        "A.\n\n---",
+        "A.\n\n---\n\n[r]: /foo",
+        "A.\n\n***\n\nNarrative.",
+        "A.\n\n<a id=\"01M7D8DZ2RBHGQBYAV7V3789H7\"></a>",
+        &extra,
+    ];
+    for eol in ["\n", "\r\n"] {
+        for before in [false, true] {
+            let create = |body| {
+                let mut args = create_guide(path, body).to_vec();
+                if before {
+                    args.extend(["--line", "5"]);
+                }
+                args
+            };
+            let update = |body| ["item", "update", "GOAL-GUIDE", "--body", body];
+            let mut page = "# Page  \n".to_owned();
+            if before {
+                page.push_str(&format!("\n---\n\n{following}"));
+            }
+            p.dir.write(path, &page.replace('\n', eol));
+            let original = p.dir.files();
+            for body in unsafe_bodies {
+                p.refused(&create(body), "unreadable-edit");
+            }
+            p.expect(&create("A."), 0);
+            let created = p.dir.files();
+            for body in unsafe_bodies {
+                p.refused(&update(body), "unreadable-edit");
+            }
+
+            for body in [
+                "[x][r].\n\n[r]: /foo",
+                "[a]: /a\n\n[x][r].\n\n[r]: /foo",
+                "A.   ",
+                "  A. \t ",
+                "> Quote\n>\n> ***",
+                "```\n---\n```",
+            ] {
+                let args = update(body);
+                p.dir.restore(&original);
+                p.expect(&create(body), 0);
+                assert!(p.dir.read(path).contains(&body.replace('\n', eol)));
+                let once = p.dir.files();
+                assert_eq!(p.expect(&args, 0)["files"], json!([]));
+                assert_eq!(p.dir.files(), once);
+
+                p.dir.restore(&created);
+                let expected = p.dir.read(path).replacen("A.", &body.replace('\n', eol), 1);
+                let first = p.request(&args);
+                assert_eq!(first.status, 0, "{first:?}");
+                assert_eq!(first.stats["parses"], 2);
+                assert_eq!(p.dir.read(path), expected);
+                let once = p.dir.files();
+                let retry = p.request(&args);
+                assert_eq!(retry.json()["files"], json!([]));
+                assert_eq!(retry.stats["parses"], 1);
+                assert_eq!(p.dir.files(), once);
+            }
+        }
+    }
+    p.finish();
+}
+
+// @mara verifies REQ-UPDATE-ITEM
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn a_body_update_leaves_page_definitions_and_spacing_outside_the_item() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let path = "docs/goals.mara.md";
+    let item = format!("<a id=\"01M7D8DZ2663WP3A037SR2HJH2\"></a>\n\n{DRAFT}");
+    let tail = "  \t\n\n[page]: /original \"Title\"\n\n* * *\n";
+    p.dir.write(path, &format!("{}{tail}", item.trim_end()));
+    p.refused(
+        &["item", "update", "GOAL-ONE", "--body", "```"],
+        "unreadable-edit",
+    );
+    let body = "[x][r].\n\n[r]: /foo";
+    let args = ["item", "update", "GOAL-ONE", "--body", body];
+    for _ in 0..2 {
+        p.expect(&args, 0);
+        assert!(p.dir.read(path).ends_with(&format!("{body}{tail}")));
+    }
+    let shorter = "[x][r].\n\n[r]: /fo";
+    p.expect(&["item", "update", "GOAL-ONE", "--body", shorter], 0);
+    assert!(
+        p.dir
+            .read(path)
+            .ends_with(&format!("{shorter}\n\n[r]: /foo{tail}"))
+    );
+    p.expect(&["item", "update", "GOAL-ONE", "--body", "Other."], 0);
+    assert!(
+        p.dir
+            .read(path)
+            .ends_with(&format!("Other.\n\n[r]: /fo\n\n[r]: /foo{tail}"))
+    );
+    p.finish();
+}
+
 fn recover_draft(p: &mut Parity) {
     let fixed = p.expect(&["project", "fix"], 0);
     assert_eq!(fixed["repairs_total"], 1);

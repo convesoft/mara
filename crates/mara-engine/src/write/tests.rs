@@ -885,6 +885,36 @@ fn with(mid: &str, name: &str, rows: &[String], body: &str) -> String {
 
 const C: &str = "01M7D8DZ39AMW9NPW9NA17D4S4";
 
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn an_inserted_item_must_fit_one_region() {
+    let page = written(A, "First", "\r\n");
+    let old = ParsedFile::parse(page.as_bytes().to_vec(), &mut WorkCounts::default());
+    for at in [0, page.len()] {
+        for body in [
+            "A.\n\n---",
+            "A.\n\n * * *  \n\n[r]: /foo",
+            "A.\n\n___\n\nNarrative.",
+            "A.\n\n> ***\n\nNarrative.",
+            &format!("A.\n\n---\n\n{}", written(C, "Extra", "\n")),
+        ] {
+            let text = with(B, "New", &[], body).replace('\n', "\r\n");
+            let splices = [insert(&page, at, &text)];
+            let mut reader = ReadBack::default();
+            let mut work = WorkCounts::default();
+            for _ in 0..2 {
+                let error = reader.edit(&old, &splices, &mut work).unwrap_err();
+                assert!(
+                    error.message.contains("would end before"),
+                    "{body:?}: {error:?}"
+                );
+                assert_eq!(work.parses, 1);
+            }
+        }
+    }
+}
+
 /// Review round 2, defect 2, and the ordinary items like it: an item with any well-formed body
 /// is inserted into any document and then edited, and reads back as written, the bytes that
 /// its last block leaves out, such as definitions and trailing spaces, included.
@@ -894,6 +924,10 @@ fn inserts_and_edits_items_with_every_kind_of_body() {
         "Plain body.".to_owned(),
         "See [site][r].\n\n[r]: https://example.invalid".to_owned(),
         "Ends with two spaces.  ".to_owned(),
+        "Setext heading\n---".to_owned(),
+        "Example:\n\n```\n---\n```".to_owned(),
+        "> quote\n>\n> ***".to_owned(),
+        "- first\n\n  ***\n\n  still in the list".to_owned(),
         "A hard break  \nand a backslash one\\\nhere.".to_owned(),
         "<details>\n<summary>More</summary>\n\nHidden.\n\n</details>".to_owned(),
         "- one\n- two\n  - nested\n\n1. first\n2. second".to_owned(),

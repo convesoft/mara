@@ -127,7 +127,7 @@ pub fn create(
     let item = write::item(request.mid, level, request.title, &rows, body, eol)
         .map_err(|why| EditError::invalid(format!("the title {why}")))?;
     let splice = write::insert(text, at, &item);
-    let write::Expect::Item { at: offset, len } = splice.expect else {
+    let write::Expect::Item { at: offset, .. } = splice.expect else {
         unreachable!("an insertion expects an item");
     };
     let start = splice.range.start + offset;
@@ -138,7 +138,7 @@ pub fn create(
         &[splice],
         work,
     )?;
-    let written = own_item(path, &new, start, start..start + len, 0)?;
+    let written = own_item(path, &new, start, None, 0)?;
     let new_item = &new.document.items[written];
     let read: Vec<(String, String)> = new_item
         .rows

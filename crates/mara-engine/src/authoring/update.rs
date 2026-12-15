@@ -4,7 +4,7 @@ use super::{
     EditError, Written, WrittenFile, body, body_text, document_text, field_values, heading,
     is_relation, kind, own_item, problems_of, read_back, resolve_item, schema, summary,
 };
-use crate::document::label_name;
+use crate::document::{Item, label_name};
 use crate::schema::{Schema, TypeDecl};
 use crate::snapshot::Snapshot;
 use crate::work::WorkCounts;
@@ -132,8 +132,8 @@ pub fn update(
 
     let mut body_at = None;
     if let Some(given) = request.body {
-        let new_body = body_text(body(given)?, write::line_ending(text));
         let eol = write::line_ending(text);
+        let new_body = body_text(body(given)?, eol);
         let splice = match item.body.is_empty() {
             true => Splice {
                 range: table_end..table_end,
@@ -146,8 +146,10 @@ pub fn update(
                 expect: Expect::Bytes,
             },
         };
-        body_at = Some(splices.len());
-        splices.push(splice);
+        if !already_written(text, item, &splice.text) {
+            body_at = Some(splices.len());
+            splices.push(splice);
+        }
     }
 
     // Stable, so rows added at the table's end come before a body inserted there.
@@ -164,19 +166,18 @@ pub fn update(
              time"
         )));
     }
-    let mut written = item.span.start..item.span.start;
-    if let Some(at) = body_at {
+    let body_end = body_at.map(|at| {
         let shift: isize = splices[..at]
             .iter()
             .map(|splice| splice.text.len() as isize - splice.range.len() as isize)
             .sum();
         let start = splices[at].range.start.saturating_add_signed(shift);
-        written = start..start + splices[at].text.len();
-    }
+        start + splices[at].text.len()
+    });
     let old_problems = problems_of(path, file, item);
     let new = read_back(&mut ReadBack::knowing(snapshot), path, file, &splices, work)?;
     // Every change comes after the anchor, which stays where it is.
-    let found = own_item(path, &new, item.span.start, written, old_problems)?;
+    let found = own_item(path, &new, item.span.start, body_end, old_problems)?;
     let files = match *new.contents == *file.contents {
         true => Vec::new(),
         false => vec![WrittenFile {
@@ -190,6 +191,22 @@ pub fn update(
         item: summary(path, &new.document.items[found]),
         files,
         relation: None,
+    })
+}
+
+/// A retry must cover the existing blocks and match through the last supplied line. Compare
+/// beyond the blocks for trailing definitions and spaces, but never replace those page bytes.
+fn already_written(text: &str, item: &Item, body: &str) -> bool {
+    let region = &text[item.table.end..item.region_end];
+    region.match_indices(body).any(|(offset, _)| {
+        let start = item.table.end + offset;
+        let end = start + body.len();
+        if start > item.body.start || end < item.body.end {
+            return false;
+        }
+        let before = region[..offset].trim_end_matches([' ', '\t']);
+        let after = text[end..item.region_end].trim_start_matches([' ', '\t']);
+        before.ends_with(['\r', '\n']) && (after.is_empty() || after.starts_with(['\r', '\n']))
     })
 }
 
