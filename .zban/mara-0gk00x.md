@@ -1,9 +1,8 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: done
+status: in-progress
 type: task
 created_at: 2026-12-15T06:26:55Z
-closed_at: 2026-12-15T09:06:16Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -78,3 +77,8 @@ A 1.2 s delay on the successful module download reproduced the browser failure. 
 [CI on 51ba5dc](https://github.com/convesoft/mara/actions/runs/49503187452) took 195.2 s from the first job log through the final required check, down from 380.6 s on a2c73df. Summed job durations rose from 711.2 s to 945.9 s. Both runs restored the Cargo caches. These are single observations and exclude any queue before the first runner started.
 
 On each architecture the 325 and 293 passing Mara tests matched all 618 baseline names exactly once. The 210 other Rust tests and 23 release checks matched by name too. Both npm runs passed all 110 tests. Full local checks, workflow lint, schema and project validation passed. The enforcement map had no missing or unavailable checks.
+
+## Affected tests on pull requests
+
+- [ ] Select affected projects and individual Rust tests on PRs. Keep full main and local checks and both release gates (ADR-CI-CHECKS, ADR-NX-RUST-TASKS, ADR-COUNTERS-GATE-PULL-REQUESTS).
+- [ ] Collect coverage nightly on each architecture. Verify fallback and measure selection on representative changes.
