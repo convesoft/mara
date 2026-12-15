@@ -1,19 +1,20 @@
 ---
 title: Review the decisions workers made in alpha.2
-status: todo
+status: done
 type: task
 tags:
   - maintainer
 blocked_by:
   - mara-6k50w0
 created_at: 2026-11-14T11:14:21Z
+closed_at: 2026-12-15T14:00:56Z
 ---
 
 Goal: the maintainer reviews what workers decided on their own in the alpha.2 slice.
 
 Context: AGENTS.md (Deciding during the rewrite). When the alpha.2 epic (mara-6k50w0) closes, the orchestrator appends the `## Decisions made` list of each of its issues below. This issue blocks the release workflow, not the next slice. No worker starts it.
 
-- [ ] Every listed decision accepted, or overturned by a follow-up issue
+- [x] Every listed decision accepted, or overturned by a follow-up issue
 
 ## Decided by the orchestrator
 
@@ -230,3 +231,43 @@ Part 2 (MCP server instructions, after mara-8vqk4a), written into DES-AGENT-GUID
 - A server started without `--project` says that each tool takes `project` and to pass it for another checkout or worktree, and its init note names `project` as the directory to initialize. A server started with `--project` says its tools take no `project`. Otherwise both send the same instructions. The 0.3.0 note is the same for both.
 - A server whose project selection fails other than by finding no project (a `.mara` symbolic link, an unreadable directory) sends no instructions; each tool call reports the error.
 - `prime` is a CLI operation but no tool: a new `Run::Command` kind answers like a document operation without being served. `prime` and `mcp` are left out of the name comparison in both directions.
+
+## Decisions made
+
+The orchestrator reviewed alpha.2 under delegated technical authority at 8c96c96. It accepts all decisions above, including nested cases and review amendments, except for two deferrals. Final rulings supersede provisional choices. No verification waiver applies.
+
+### Overturned deferrals
+
+- Split mara-vtvpz3 from mara-j30pfj to block mara-chjvk9. Moving a valid lean item down one directory broke its ordinary file and image links without a diagnostic (mara-y9yz9c). A second move rewrote a repeated destination in the title and left the actual destination stale. REQ-MOVE-ITEM and ADR-LINK-DESTINATION-SPELLING require safe path edits or refusal before writing.
+
+### Verification and writes
+
+- Accept mara-4y2cp4, including the later query, engineering, daemon, code and Node cases. Keep the two test additions in mara-0z37ab and mara-s55h22 and the independent starts of mara-18193r and mara-wamxz3. Apply write safety to conversion and the refusal check to init.
+- Keep counters on files settled for two seconds. Restore fixtures outside timed runs and test move, rename and fix with many links to one item. Count one pre-write parse per distinct new content, reuse warm parses and refresh only stateful hosts. The direct CLI does no reads, hashes, parses or snapshot builds after replacement. `prime` and `project init` read no file contents.
+- REQ-TIME-BUDGETS is now Accepted. Keep mara-p27z9t's daemon tests and the reference run in mara-4dr2p2. Reopen cancelled mara-hh81bw only if a snapshot rebuild causes a 16× budget miss.
+- Keep mara-6ex559's directory lock, path and symlink checks, two hash or absence checks, same-directory temporary files, permissions, sync, cleanup and partial-write diagnostics. ADR-WRITE-PATHS-AS-USED still assumes stable parent directories.
+- Keep file-size and rename failure tests. Pause debug builds before checking all targets and again before each replacement check. A changed target at the first pause must refuse the whole edit. Keep the release check for absent hooks.
+- Keep time plus 80 random bits for MIDs, escaping, line-ending, separator, front matter and table splice rules. Preserve bytes outside the exact splices and check their Markdown meaning under ADR-READ-BACK-EVERY-EDIT. Keep the parser spans and checks on insertions, removals, block ownership and references. Defer the six remaining findings and the early end of an inserted item (mara-w8gafr) together in mara-sjjsnm.
+
+### Authoring and repair
+
+- Accept mara-w0xasr's arguments, results and diagnostics. Creation needs a title, body, status and all required fields. Keep ASCII ID proposals, explicit collision handling, nearby heading levels and the move errors `not-an-input` and `invalid-position`. At the first anchor on line 1, create refuses and move inserts before it. This loses no data and stays in mara-1tx322.
+- Update only named parts, including Status as a field. Replace each key's rows in order. Reject duplicate values and multiple values for a single-valued field. Keep repeatable `--clear-field` for optional fields, its conflict checks and no-op behavior. Preserve type, ID, MID and relations. Keep body and title guards and refusal to append after an unclosed fence. Leading rows and undeclared keys (mara-ytn283) stay in mara-560e3c.
+- Delete reports outside references and code markers, ignores self-links and keeps the file. Edit only forward relations on allowed sources. Reject duplicate additions and targets without IDs, leave cycles to validation and remove all matching rows by MID.
+- Accept the remaining choices in mara-esxqzv and mara-jnvzxr. Preserve item bytes except required paths, handle self-links and inbound links, and refuse outside definitions for every reference kind. Keep no-op moves, new inputs, destination-first writes and recovery only for two copies with the expected destination bytes. Keep rename checks and text rules. Write markers and exact mentions before the ID row, then inbound relation text (mara-8y9zsb). Write each file once, the item's file at the ID step.
+- Keep mara-pvqpse's one-pass repairs, including mara-msymag's missing separator. Add anchors only in vacant positions, leaving damaged anchors and custom HTML alone. Repair relations canonically and mentions by path, including shared definitions. Keep whole-edit read-back, path order, reruns, bounded results and zero check steps. Fix ambiguities (mara-rhaycg), duplicate rows (mara-m1r77q) and trailing definitions (mara-h8bc9x) stay deferred in mara-j30pfj.
+
+### Project setup and conversion
+
+- Keep mara-sj9jfq's directory selection, templates, input glob, statuses for `empty`, preflight, lock, cleanup, refusal codes, ordered paths and fresh-directory tests. Lean is now the default. Init writes configuration last and refuses to overwrite a partial run.
+- Accept mara-wjy3sh's legacy discovery, status and name rules, all relation and fallback mappings, row order, headings, bodies, narrative and omission reports. Keep the legacy files and `granit-parser`. Report unapplied YAML merge keys (mara-gsdycs). Conversion checks item counts, MIDs, rows and body presence. Its read-back does not compare narrative or references.
+- Write the full version 1 report first, then changed documents, schema and configuration last. Refuse an unreadable report. Until the final write, the project remains legacy. Reruns preserve generated MIDs and converted content, apply outstanding rows and union entries by path, line and message. Keep fixed CLI counts including applicable ignore files, leftover report and schema, initial parses and read-back. ADR-NO-CONVERTER-SCALING exempts conversion alone.
+
+### MCP and guide
+
+- Keep mara-8vqk4a's `rmcp` protocols, typed parameters, null handling, project binding, CLI JSON, errors, concurrent calls, serialized writes, cancellation behavior and aggregate stats. Malformed input and duplicate keys (mara-qdmsnd) stay in mara-rkvgg1.
+- Keep both parts of mara-18193r, including the built-in schema-independent template, workflow heading, JSON text, init and conversion notes, selection errors and bound or unbound instructions. Check names both ways. Render `item move` as `item_move`. Keep parameter hyphens in `clear-field` and `id-or-mid`. Neither `prime` nor `mcp` is a tool.
+
+## Summary of Changes
+
+Checked the current Mara items, grounding and enforcement links against the source and tests. The worktree CLI reproduced both wrong writes and the line 1 difference in disposable lean projects. Project fix found nothing to change. Schema and project validation, zban check and the fast checks passed.
