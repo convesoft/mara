@@ -158,6 +158,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - Build Linux packages on Ubuntu 22.04 for each architecture and check the glibc symbol floor.
 - A newer build image can introduce symbols missing from glibc 2.35.
 - Select and check GCC 11 on both release runners. GCC 11.2 through 11.5 ship identical `COPYING3` and `COPYING.RUNTIME` files for the [Linux notices](distribution.mara.md#packages). Static linker flags alone do not identify the compiler.
+- For 0.4.0, keep the Rust symbol tables in `bin/mara` and `bin/mara.node`. We have no separate symbol archive. Preserving function names in native backtraces from bug reports outweighs the download and disk savings from stripping both binaries.
 
 ---
 
