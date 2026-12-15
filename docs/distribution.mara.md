@@ -16,8 +16,23 @@ The alpha tags through `0.4.0-alpha.5` are Git only. The npm tag `next` selects 
 
 - The dispatcher depends on optional native packages at its own version. No install script compiles or downloads binaries.
 - The native package holds `bin/mara`, `bin/souffle`, and, from rc.2, `bin/mara.node`. Both packages carry licences.
-- `THIRD-PARTY-LICENSES` lists the external normal and build dependencies that Cargo resolves for each target with the workspace lockfile. Workspace features can add crates that a package build omits. The generator credits each crate once per distinct text, including reviewed notices from nested directories.
 - Import the [Node library](hosts.mara.md#node-library-and-typed-clients) or [browser workspace](hosts.mara.md#browser-workspace) from the dispatcher. Read the installed version's `docs/index.mara.md` under `node_modules/@convesoft/mara/`. The package omits the repository's `.mara/`.
+
+### Bundled notices
+
+`THIRD-PARTY-LICENSES` lists the external normal and build dependencies that Cargo resolves for each target with the workspace lockfile. Workspace features can add crates that a package build omits. The generator credits each crate once per distinct text, including reviewed notices from nested directories.
+
+Stable 0.4.0 adds two sections after the Rust inventory for shared sources and target runtimes. The inventory can include code the linker removes.
+
+| Package | Notices |
+| --- | --- |
+| All three | Soufflé's additional UPL credits, JSON11, tinyformat, span, Chartist, its tooltip plugin, and Tablesort |
+| Dispatcher | Emscripten JavaScript and WebAssembly runtimes, including musl, dlmalloc, and LLVM libraries and headers |
+| Both Linux packages | Static libstdc++ and libgcc, with GPLv3 and the GCC Runtime Library Exception 3.1 |
+
+Before packing offline, cache the locked workspace dependencies with `cargo fetch --locked --target <triple>`. Use `wasm32-unknown-unknown` for the dispatcher and the output of `rustc --print host-tuple` for Linux. GCC 11.4.0 identifies the reference texts. Release runners can use another GCC 11 minor. Review the runtime notices separately for other local toolchains.
+
+When you change the Soufflé archive, Emscripten SDK, compiler, or build flags, compare the pinned sources with `packages/mara-npm/licenses/`. Check the profiler headers, Emscripten's `tools/system_libs.py`, file-specific credits, and both GCC texts. Copy the original notices verbatim. Update the source paths and revisions in `third-party-licenses.mjs` and the reviewed pins and hashes in `pack.test.mjs`. Inspect the tarballs for each target.
 
 ### CLI startup
 

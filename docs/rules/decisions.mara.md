@@ -61,6 +61,8 @@ If Mara refuses a program that runs in Soufflé, check the [allowed constructs](
 - Compile only Soufflé's `interpreter/Engine.cpp` with `-fexceptions` so Soufflé can catch a failed `to_number` conversion and report the active rule. By default the module aborts before it prints the fault. Enabling catches throughout the compiler can push wide provenance queries past the time limit. With `-fwasm-exceptions`, the output limit triggers an abort instead of propagating the worker's `Stopped` exception.
 - Use Flex 2.6.4 for both [source builds](../distribution.mara.md#build-soufflé). Flex 2.7.9 generates a `yy_c_buffer_state*` where Soufflé 2.5 expects `yy_buffer_state*`. Check Flex only when compiling so a working binary or module needs no Flex installation.
 - Record the patch SHA-256 after the WebAssembly module passes its smoke test and both files are in place. An older interpreter can pass the Node smoke test and still fail in Chromium.
+- Keep the [source notices](../distribution.mara.md#packages) with the packer so a cached build needs no SDK to supply them. Runtime notices alone would omit the utility and profiler headers.
+- With `-fexceptions`, libc++abi uses libunwind headers and Emscripten handles exceptions in JavaScript. Only WebAssembly exception mode adds the native libunwind library.
 
 ---
 

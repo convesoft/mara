@@ -45,6 +45,19 @@ function steps(job) {
   return workflow.match(new RegExp(`^  ${job}:\\n((?:    .*\\n|\\n)*)`, "m"))?.[1] ?? "";
 }
 
+test("both native builds check the release compilers before packing", () => {
+  assert.deepEqual(matrix("build"), ["ubuntu-22.04", "ubuntu-22.04-arm"]);
+  const step = steps("build")
+    .split(/^      - /m)
+    .find((text) => text.includes("mara-npm:pack-native:release"));
+  assert.match(step, /^ +CC: gcc-11$/m);
+  assert.match(step, /^ +CXX: g\+\+-11$/m);
+  const check = step.slice(0, step.indexOf("pnpm nx run mara-npm:pack-native:release"));
+  assert.match(check, /for compiler in "\$CC" "\$CXX"/);
+  assert.match(check, /"\$compiler" -v .*grep '\^gcc version 11\\\.'/);
+  assert.match(check, /exit 1/);
+});
+
 test("Dry run and Tag use the workspace changelog, including recovery", () => {
   assert.match(steps("dry-run"), /^ +run: \.github\/scripts\/release-tag\.sh --dry-run$/m);
   assert.match(steps("tag"), /^ +run: \.github\/scripts\/release-tag\.sh$/m);
