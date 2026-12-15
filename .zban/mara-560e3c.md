@@ -1,11 +1,9 @@
 ---
 title: Clear metadata fields without corrupting the remaining table
-status: todo
+status: in-progress
 type: bug
-priority: deferred
-tags:
-  - deferred
-  - backlog
+priority: high
+parent: mara-qzp1gd
 related:
   - mara-ytn283
 discovered_from: mara-w0xasr
