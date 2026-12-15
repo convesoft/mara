@@ -1,6 +1,5 @@
-// `THIRD-PARTY-LICENSES` of a package: the licence files of every crate that Cargo builds for some
-// workspace members on a target, from `cargo metadata`: `mara` and `mara-node` on the host for a
-// native package, `mara-wasm` on `wasm32-unknown-unknown` for the dispatcher.
+// THIRD-PARTY-LICENSES covers the dependencies Cargo resolves for mara and mara-node on the
+// native host or for mara-wasm on wasm32-unknown-unknown.
 
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -40,6 +39,30 @@ function licenceFiles(crate) {
   }
   return [...new Set(files)].sort();
 }
+
+// Review these paths when updating the crates. A recursive search also matches Rust source
+// such as copying.rs. On Linux, tree-sitter's wasm feature includes the scanner stdlib header.
+const nestedLicences = new Map([
+  [
+    "granit-parser",
+    [
+      ".licenses/ChenYuheng-Apache",
+      ".licenses/ChenYuheng-MIT",
+      ".licenses/Ethiraric-Apache",
+      ".licenses/Ethiraric-MIT",
+    ],
+  ],
+  ["regex-syntax", ["src/unicode_tables/LICENSE-UNICODE"]],
+  [
+    "ring",
+    [
+      "src/polyfill/once_cell/LICENSE-APACHE",
+      "src/polyfill/once_cell/LICENSE-MIT",
+      "third_party/fiat/LICENSE",
+    ],
+  ],
+  ["tree-sitter", ["src/unicode/LICENSE", "src/wasm-stdlib/libc/LICENSE"]],
+]);
 
 // The crates that ship no licence file, each with the crate of the same upstream repository whose
 // licence files apply to it. Both must be in the build and declare the same licence. Wasmtime
@@ -139,9 +162,6 @@ function buildCrates(root, packageNames, triple) {
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
 
-// The text of `THIRD-PARTY-LICENSES` for the builds of `packageNames` on `triple`. Fails, naming
-// the crates, when a crate ships no licence file and `licenceFilesOf` names no crate whose files
-// apply to it.
 export function thirdPartyLicenses(root, packageNames, version, triple) {
   const crates = buildCrates(root, packageNames, triple).map((crate) => ({
     crate,
@@ -178,13 +198,24 @@ export function thirdPartyLicenses(root, packageNames, version, triple) {
     );
   }
 
-  // Each distinct text once, with the crates that ship it.
+  // Only add nested notices after checking each crate's own licence.
   const texts = new Map();
   for (const { crate, files } of crates) {
-    for (const file of files) {
-      const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n").trimEnd();
+    const directory = path.dirname(crate.manifest_path);
+    const nested = (nestedLicences.get(crate.name) ?? []).map((name) => path.join(directory, name));
+    const label = `${crate.name} ${crate.version}`;
+    for (const file of files.concat(nested)) {
+      let text;
+      try {
+        text = readFileSync(file, "utf8").replace(/\r\n/g, "\n").trimEnd();
+      } catch (error) {
+        throw new Error(`cannot read licence for ${label}: ${error.message}`);
+      }
+      if (!text && nested.includes(file)) {
+        throw new Error(`empty licence for ${label}: ${file}`);
+      }
       const users = texts.get(text) ?? [];
-      users.push(`${crate.name} ${crate.version}`);
+      users.push(label);
       texts.set(text, users);
     }
   }
