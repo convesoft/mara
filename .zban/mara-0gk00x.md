@@ -1,9 +1,8 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: done
+status: in-progress
 type: task
 created_at: 2026-12-15T06:26:55Z
-closed_at: 2026-12-15T08:32:49Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -63,3 +62,9 @@ A 1.2 s delay on the successful module download reproduced the browser failure. 
 
 - Keep 23 release checks required on both architectures. Run the other 11 tests with the original sampling and thresholds both locally and nightly. Run the two ignored 64× cases nightly. A failed scheduled run reports the operation, measured growth and changes since both architectures last passed.
 - The release lists matched exactly. Full local checks passed with the default and CI profiles. All 11 scaling tests and both 64× cases passed separately. Actionlint, project validation and all 120 enforcement entries passed. Exercised the report with a sample regression, missing baseline and failed lookup.
+
+## Parallel checks
+
+- [ ] Balance two functional test shards from CI timings and run release checks in parallel on each Linux architecture. Preserve the required checks (ADR-CI-CHECKS and ADR-COUNTERS-GATE-PULL-REQUESTS).
+- [ ] Evaluate affected test selection for libraries and verify full functional coverage (ADR-NX-RUST-TASKS).
+- [ ] Measure the GitHub run against a2c73df and account for runner time.
