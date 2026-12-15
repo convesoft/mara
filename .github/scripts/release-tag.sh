@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# The tag and GitHub release of release.yml's Tag job, run at the root of a checkout of the
-# recorded commit with every tag:
+# Preview or publish the GitHub release at the recorded commit with every tag:
 #
-#   release-tag.sh
+#   release-tag.sh [--dry-run]
 #
 # `nx release changelog` tags HEAD, the recorded commit, pushes that tag alone (Nx puts
 # `--follow-tags` before the given arguments, which `--no-follow-tags` overrides), and creates the
@@ -14,6 +13,17 @@
 # the release before, as they would have. Standard input is empty, so that a prompt of Nx after a
 # failed API call fails. Environment: GH_TOKEN, GH_REPO, GITHUB_API_URL, SHA, VERSION, TAG.
 set -euo pipefail
+
+changelog=(pnpm nx release changelog "$VERSION" --verbose)
+if [ "$VERSION" = 0.4.0 ]; then
+  # The last commit of the old implementation. Include the whole rewrite across both RCs.
+  changelog+=(--from=d7f0e738d7fba71b71ebe86c336e8c9ab5d07480)
+fi
+push="--git-push-args=--no-follow-tags refs/tags/$TAG"
+if [ "$#" -gt 0 ]; then
+  [[ $# == 1 && $1 == --dry-run ]] || exit 2
+  exec "${changelog[@]}" --dry-run "$push" </dev/null
+fi
 
 remote=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
 status=$(curl -sS --connect-timeout 10 --max-time 60 -o /dev/null -w '%{http_code}' \
@@ -31,9 +41,7 @@ if [ -z "$remote" ]; then
   fi
   git config user.name "github-actions[bot]"
   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-  pnpm nx release changelog "$VERSION" --verbose \
-    --git-push-args="--no-follow-tags refs/tags/$TAG" </dev/null
-  exit 0
+  exec "${changelog[@]}" "$push" </dev/null
 fi
 # The commit is the peeled line of an annotated tag, else the only line.
 commit=$(awk -v peeled="refs/tags/$TAG^{}" '$2 == peeled { print $1 }' <<<"$remote")
@@ -50,4 +58,4 @@ fi
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   git tag -d "$TAG"
 fi
-pnpm nx release changelog "$VERSION" --verbose --git-tag=false --git-push=false </dev/null
+exec "${changelog[@]}" --git-tag=false --git-push=false </dev/null
