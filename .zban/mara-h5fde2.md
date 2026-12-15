@@ -1,6 +1,6 @@
 ---
 title: Licence notices for C/C++ runtimes in bundled Soufflé (Emscripten musl/libc++ and static libstdc++)
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
