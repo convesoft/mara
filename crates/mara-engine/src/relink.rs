@@ -16,8 +16,7 @@ use crate::snapshot::{Edge, EdgeSource, Snapshot};
 use crate::validation::{is_id, list, resolve};
 use crate::write::{self, Expect, Splice, UNREADABLE_EDIT, cell, relative, set_value};
 
-/// The failure code of a line, given for an item, that lies inside an item or past the end of the
-/// document.
+/// An insertion would split an item or a repairable draft, or fall past the document end.
 pub const INVALID_POSITION: &str = "invalid-position";
 
 /// The splices of one document of an edit, in byte order and apart.
@@ -202,7 +201,9 @@ pub fn move_item(
     let mut insertion = None;
     let mut removed = true;
     if present.is_none() {
-        let at = position(destination_text, destination_document, destination, line)?;
+        let at =
+            write::insertion_position(destination_text, destination_document, destination, line)
+                .map_err(|message| RelinkError::new(INVALID_POSITION, message))?;
         if target == Some(source) && beside(source_text, &removal.range, at) {
             removed = false;
         } else {
@@ -731,47 +732,6 @@ fn finish(path: &str, mut splices: Vec<Splice>) -> Result<DocumentEdit, RelinkEr
         path: path.to_owned(),
         splices,
     })
-}
-
-/// The byte where an item goes in the document at `path` of `contents`: the start of line
-/// `line`, which lies outside every item, or the end without a line.
-fn position(
-    contents: &str,
-    document: &Document,
-    path: &str,
-    line: Option<usize>,
-) -> Result<usize, RelinkError> {
-    let Some(line) = line else {
-        return Ok(contents.len());
-    };
-    let mut at = 0;
-    let mut number = 1;
-    for text in lines(contents) {
-        if number == line {
-            break;
-        }
-        at += text.len();
-        number += 1;
-    }
-    if number != line {
-        let message = format!(
-            "{path} has {} lines, so line {line} is past its end: give a line from 1 to {number}, \
-             or none for the end",
-            number - 1
-        );
-        return Err(RelinkError::new(INVALID_POSITION, message));
-    }
-    if let Some(item) =
-        (document.items.iter()).find(|item| item.span.start < at && at < item.span.end)
-    {
-        let message = format!(
-            "line {line} of {path} is inside the item `{}` with MID {}, lines {} to {}: give a \
-             line outside every item, or none for the end",
-            item.title, item.mid, item.line, item.end_line
-        );
-        return Err(RelinkError::new(INVALID_POSITION, message));
-    }
-    Ok(at)
 }
 
 /// Whether an item placed at byte `at` would be where the item that `removal` takes is: nothing

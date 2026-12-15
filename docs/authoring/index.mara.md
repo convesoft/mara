@@ -133,7 +133,9 @@ Failure codes, besides those of [Operations](../hosts.mara.md#operations):
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-Mara creates a complete item with a new MID at the end of a document or before a given line, including an anchor line, without splitting an existing item. It creates the document when none exists and the path would be an input ([Project inputs](../engine.mara.md#project-inputs)). The caller supplies an ID or accepts one proposed from the type prefix and a title slug, and never supplies a MID.
+Mara creates a complete item with a new MID at the end of a document or before a given line. It creates a missing document if the path matches the [project inputs](../engine.mara.md#project-inputs). The caller supplies an ID or accepts one proposed from the type prefix and a title slug, and never supplies a MID.
+
+To insert before an item, use its anchor line. If only the anchor is missing, use the heading line. Create and move return `invalid-position` without writing any file if the insertion would split either region before the end of its last block.
 
 ---
 
