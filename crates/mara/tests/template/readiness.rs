@@ -222,7 +222,7 @@ fn every_verification_must_pass() {
     let r = Readiness::new(&fixture());
     let pass = r.result("VER-TWO-A", "REQ-TWO", "c1", "pass");
     let fail = r.result("VER-TWO-B", "REQ-TWO", "c1", "fail");
-    // One passing and one failing verification: failed.
+    // The failure takes precedence over the partial pass.
     let gate = r.gate(
         "verified",
         &["REQ-TWO"],
@@ -253,7 +253,10 @@ fn every_verification_must_pass() {
     assert_eq!(gate.outcome, "unavailable");
     assert_eq!(
         gate.only().rows,
-        set(&["unavailable result_unavailable(REQ-TWO, VER-TWO-B)"])
+        set(&[
+            "unavailable result_unavailable(REQ-TWO, VER-TWO-A)",
+            "unavailable result_unavailable(REQ-TWO, VER-TWO-B)",
+        ])
     );
 }
 
@@ -349,55 +352,49 @@ fn a_result_for_another_candidate_or_revision_does_not_count() {
     );
 }
 
+// @mara verifies REQ-EXTERNAL-RECORDS-AS-SUPPLIED
 #[test]
-fn the_worst_result_wins() {
+fn the_worst_result_wins_even_on_partial_input() {
     let r = Readiness::new(&fixture());
-    for (worse, expected) in [
-        ("fail", "fail"),
-        ("error", "error"),
-        ("inconclusive", "inconclusive"),
-        // A result that is not one of the four counts as an error.
-        ("passed", "error"),
+    for (results, expected) in [
+        (vec!["pass", "inconclusive"], "inconclusive"),
+        (vec!["pass", "inconclusive", "error"], "error"),
+        (vec!["pass", "error", "inconclusive", "fail"], "fail"),
+        (vec!["pass", "unknown"], "error"),
     ] {
-        let results = [
-            r.result("VER-PASS", "REQ-PASS", "c1", "pass"),
-            r.result("VER-PASS", "REQ-PASS", "c1", worse),
-        ];
-        let args = r.verification(&results, true);
-        assert_eq!(
-            r.rows("execute", "verification-status", &["REQ-PASS"], &args),
-            vec![vec!["REQ-PASS", "VER-PASS", "accepted", expected]]
-        );
-        let gate = r.gate("verified", &["REQ-PASS"], &args);
-        assert_eq!(gate.outcome, "failed", "{worse}");
-        let row = format!("condition verification_not_passed(REQ-PASS, VER-PASS, {expected})");
-        assert!(gate.only().rows.contains(&row), "{gate:#?}");
+        let verification: Vec<_> = results
+            .iter()
+            .map(|x| r.result("VER-PASS", "REQ-PASS", "c1", x))
+            .collect();
+        let validation: Vec<_> = results
+            .iter()
+            .map(|x| r.result("VAL-ONE", "NEED-V1", "ctx", x))
+            .collect();
+        for complete in [false, true] {
+            let args = r.verification(&verification, complete);
+            assert_eq!(
+                r.rows("execute", "verification-status", &["REQ-PASS"], &args),
+                vec![vec!["REQ-PASS", "VER-PASS", "accepted", expected]]
+            );
+            let gate = r.gate("verified", &["REQ-PASS"], &args);
+            assert_eq!(gate.outcome, "failed", "{results:?}");
+            let row = format!("condition verification_not_passed(REQ-PASS, VER-PASS, {expected})");
+            assert_eq!(gate.only().rows, set(&[&row]));
 
-        let results = [
-            r.result("VAL-ONE", "NEED-V1", "ctx", "pass"),
-            r.result("VAL-ONE", "NEED-V1", "ctx", worse),
-        ];
-        let status = r.rows(
-            "execute",
-            "validation-status",
-            &["NEED-V1"],
-            &r.validation(&[["VAL-ONE", "ctx"]], &results, true),
-        );
-        let args = r.release(&[], &[["VAL-ONE", "ctx"]], &results, true);
-        assert!(
-            status.contains(&vec![
-                "NEED-V1".to_owned(),
-                "VAL-ONE".to_owned(),
-                "accepted".to_owned(),
-                "ctx".to_owned(),
-                expected.to_owned()
-            ]),
-            "{status:?}"
-        );
-        let gate = r.gate("release-ready", &["VAL-ONE"], &args);
-        assert_eq!(gate.outcome, "failed", "{worse}");
-        let row = format!("condition validation_not_passed(VAL-ONE, NEED-V1, {expected})");
-        assert!(gate.only().rows.contains(&row), "{gate:#?}");
+            let contexts = [["VAL-ONE", "ctx"]];
+            let args = r.validation(&contexts, &validation, complete);
+            let status = r.rows("execute", "validation-status", &["NEED-V1"], &args);
+            assert_eq!(status[0], ["NEED-V1", "", "", "", expected]);
+            assert_eq!(
+                status[1],
+                ["NEED-V1", "VAL-ONE", "accepted", "ctx", expected]
+            );
+            let args = r.release(&[], &contexts, &validation, complete);
+            let gate = r.gate("release-ready", &["VAL-ONE"], &args);
+            assert_eq!(gate.outcome, "failed", "{results:?}");
+            let row = format!("condition validation_not_passed(VAL-ONE, NEED-V1, {expected})");
+            assert_eq!(gate.only().rows, set(&[&row]));
+        }
     }
 }
 
@@ -763,7 +760,14 @@ fn views_keep_missing_unavailable_and_failed_apart_and_agree_with_gates() {
                 "accepted",
                 "unavailable"
             ],
-            ["REQ-TWO", "direct", "1", "VER-TWO-A", "accepted", "pass"],
+            [
+                "REQ-TWO",
+                "direct",
+                "1",
+                "VER-TWO-A",
+                "accepted",
+                "unavailable"
+            ],
             ["REQ-TWO", "direct", "1", "VER-TWO-B", "accepted", "fail"],
         ])
         .into_iter()
@@ -892,23 +896,91 @@ fn risk_treatment_names_each_accepting_decision() {
     assert_eq!(rows, [row("ADR-A", "no"), row("ADR-B", "no")]);
 }
 
-/// Decided by the orchestrator on 2026-11-16: a counting result decides whatever the completeness
-/// of its source; completeness matters only without one.
+// @mara verifies REQ-TEMPLATE-GATES-PROVE-READINESS
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
 #[test]
-fn a_counting_result_decides_whatever_the_completeness() {
+fn verification_passes_require_complete_verification_results() {
     let r = Readiness::new(&fixture());
     let pass = r.result("VER-PASS", "REQ-PASS", "c1", "pass");
-    for complete in [false, true] {
-        // A counting pass: the verification passes, and so does the implemented requirement.
+    for (complete, status, outcome) in [
+        (false, "unavailable", "unavailable"),
+        (true, "pass", "passed"),
+    ] {
         let args = r.verification(std::slice::from_ref(&pass), complete);
         assert_eq!(
             r.rows("execute", "verification-status", &["REQ-PASS"], &args),
-            vec![vec!["REQ-PASS", "VER-PASS", "accepted", "pass"]],
-            "complete: {complete}"
+            vec![vec!["REQ-PASS", "VER-PASS", "accepted", status]]
         );
-        let gate = r.gate("verified", &["REQ-PASS"], &args);
-        assert_eq!(gate.outcome, "passed", "complete: {complete}: {gate:#?}");
-        // No counting result: unavailable when incomplete, failed when complete.
+        assert_eq!(
+            r.rows("view", "delivery-readiness", &["REQ-PASS"], &args),
+            vec![vec![
+                "REQ-PASS", "accepted", "valid", "direct", status, "clear"
+            ]]
+        );
+        assert_eq!(r.gate("verified", &["REQ-PASS"], &args).outcome, outcome);
+    }
+}
+
+// @mara verifies REQ-TEMPLATE-GATES-PROVE-READINESS
+// @mara verifies ADR-VALIDITY-NOT-READINESS
+#[test]
+fn release_checks_each_result_source_independently() {
+    let r = Readiness::new(&fixture());
+    let before = r.project.validate();
+    let verification = [r.result("VER-PASS", "REQ-PASS", "c1", "pass")];
+    let validation = [r.result("VAL-ONE", "NEED-V1", "ctx", "pass")];
+    for (ver_complete, val_complete, requirement, validation_outcome) in [
+        (false, false, "unavailable", "unavailable"),
+        (false, true, "unavailable", "passed"),
+        (true, false, "passed", "unavailable"),
+        (true, true, "passed", "passed"),
+    ] {
+        let mut args = r.verification(&verification, ver_complete);
+        args.extend(r.validation(&[["VAL-ONE", "ctx"]], &validation, val_complete));
+        let gate = r.gate("release-ready", &["REQ-PASS", "VAL-ONE"], &args);
+        assert_eq!(gate.items[0].outcome, requirement, "{gate:#?}");
+        assert_eq!(gate.items[1].outcome, validation_outcome, "{gate:#?}");
+        if !val_complete {
+            assert_eq!(
+                gate.items[1].rows,
+                set(&["unavailable validation_result_unavailable(VAL-ONE, NEED-V1)"])
+            );
+        }
+        let expected = if ver_complete && val_complete {
+            "passed"
+        } else {
+            "unavailable"
+        };
+        assert_eq!(gate.outcome, expected);
+    }
+    assert_eq!(r.project.validate(), before);
+}
+
+#[test]
+fn validation_status_and_summary_require_complete_validation_results() {
+    let r = Readiness::new(&fixture());
+    let contexts = [["VAL-ONE", "ctx"], ["VAL-TWO", "ctx"]];
+    let passes = [
+        r.result("VAL-ONE", "NEED-V1", "ctx", "pass"),
+        r.result("VAL-TWO", "NEED-V1", "ctx", "pass"),
+    ];
+    for (complete, status) in [(false, "unavailable"), (true, "pass")] {
+        let args = r.validation(&contexts, &passes, complete);
+        assert_eq!(
+            r.rows("execute", "validation-status", &["NEED-V1"], &args),
+            vec![
+                vec!["NEED-V1", "", "", "", status],
+                vec!["NEED-V1", "VAL-ONE", "accepted", "ctx", status],
+                vec!["NEED-V1", "VAL-TWO", "accepted", "ctx", status],
+            ]
+        );
+    }
+}
+
+#[test]
+fn missing_results_fail_only_with_complete_input() {
+    let r = Readiness::new(&fixture());
+    for complete in [false, true] {
         let gate = r.gate("verified", &["REQ-PASS"], &r.verification(&[], complete));
         let (outcome, row) = match complete {
             false => (
@@ -923,12 +995,6 @@ fn a_counting_result_decides_whatever_the_completeness() {
         assert_eq!(gate.outcome, outcome, "complete: {complete}");
         assert!(gate.only().rows.contains(row), "{gate:#?}");
 
-        // A counting pass of a Validation passes `release-ready`.
-        let result = r.result("VAL-ONE", "NEED-V1", "ctx", "pass");
-        let args = r.release(&[], &[["VAL-ONE", "ctx"]], &[result], complete);
-        let gate = r.gate("release-ready", &["VAL-ONE"], &args);
-        assert_eq!(gate.outcome, "passed", "complete: {complete}: {gate:#?}");
-        // No counting result: unavailable when incomplete, failed when complete.
         let args = r.release(&[], &[["VAL-ONE", "ctx"]], &[], complete);
         let gate = r.gate("release-ready", &["VAL-ONE"], &args);
         let (outcome, row) = match complete {

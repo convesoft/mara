@@ -34,19 +34,35 @@ In an [engineering project](index.mara.md), run `mara query gate implementation-
 | `validation_context` | Validation ID, context; one row for each Validation the request names |
 | `validation_result` | Validation ID, Need or Goal ID, context, revision of each, result |
 
-- A result is `pass`, `fail`, `inconclusive` or `error`; any other value counts as `error`. A context is opaque text, such as a deployment or an observation window.
-- A result counts only when its candidate or context is the requested one and both revisions are the items' current revisions ([Fact bridge](../rules/index.mara.md#fact-bridge)). With more than one `candidate` row, or more than one context for a Validation, no result for it counts.
-- When several results count, the worst wins: `fail`, `error`, `inconclusive`, `pass`.
-- Without a counting result the status is `pending` when the input is complete and `unavailable` when it is not ([Inputs a request supplies](../rules/index.mara.md#inputs-a-request-supplies)).
-- The summary row of `validation-status` is the worst status of the target's accepted Validations, with `pending`, then `unavailable`, ranked between `inconclusive` and `pass`; its Validation, status and context are empty. A target without an accepted Validation is not validated: its summary is `not-validated`.
+A result must match both IDs, both [current revisions](../rules/index.mara.md#fact-bridge), and the requested candidate or context. Supply one distinct candidate and one distinct context per Validation. A missing or ambiguous choice matches no results for that check. A context can name a deployment or an observation window.
+
+The worst matching result wins, in order from `fail` through `error` and `inconclusive` to `pass`. Any other value counts as `error`.
+
+| Matching results | Complete source | Incomplete source |
+| --- | --- | --- |
+| At least one adverse result | Worst result | Worst result |
+| Only passes | `pass` | `unavailable` |
+| None | `pending` | `unavailable` |
+
+Collect all CI shards before adding `--complete verification_result` or `--complete validation_result` to a request. Use both flags when both sets are complete. Each [completeness claim](../rules/index.mara.md#inputs-a-request-supplies) covers only that result source. Mara tracks whether it read all code separately.
+
+The `validation-status` summary takes the worst status of the target's accepted Validations. It ranks `pending`, then `unavailable`, between `inconclusive` and `pass`. Its Validation, status, and context fields are empty. Without an accepted Validation the summary is `not-validated`.
+
+### Upgrade an RC engineering project
+
+The 0.4.0 release candidate rules can pass a single CI shard even when another shard failed. Installing stable 0.4.0 leaves your project's rules unchanged.
+
+1. With the stable executable, run `mara --project <empty-directory> project init --template engineering` outside your checkout.
+2. Compare the new `.mara/rules/readiness.dl` with your project's copy. To adopt the fix, merge the changes to the Verification and Validation outcome rules and their helper relations. Preserve your custom rules.
+3. Run `mara project validate` in your project. Check `verified` and `release-ready` with current passing results. Omit the relevant completeness flag to confirm `unavailable`, then supply the complete set and its flag to confirm a pass.
 
 ## Gates
 
 | Gate | Subjects | An item fails when | An item is unavailable when |
 | --- | --- | --- | --- |
 | `implementation-ready` | Requirements | It is not accepted, it breaks an acceptance or lifecycle rule, or a blocking risk is relevant to it ([Risk level and blocking risks](index.mara.md#risk-level-and-blocking-risks)) | A relevant accepted risk has no level |
-| `verified` | Requirements | It is not accepted; it has no accepted Verification; all code was read and `implemented` has no row for it; or an accepted Verification has, for this requirement, a counting result other than `pass`, or none although the input is complete | `implemented` has no row for it and code was not read completely; or an accepted Verification has no counting result for it and the input is not complete |
-| `release-ready` | Requirements and Validations | A Requirement fails either gate above. A Validation is not accepted, validates no accepted Need or Goal, has no context, or has, for a Need or Goal it validates, a counting result other than `pass`, or none although the input is complete | A Requirement is unavailable in either gate above. A Validation has no counting result for a Need or Goal it validates and the input is not complete |
+| `verified` | Requirements | It lacks acceptance or an accepted Verification. All code was read and no implementation was found. An accepted Verification has an adverse or `pending` result for it. | The code scan is incomplete and no implementation was found, or an accepted Verification has an `unavailable` result for it. |
+| `release-ready` | Requirements and Validations | A Requirement fails either gate above. A Validation lacks acceptance, an accepted target, or a unique context, or has an adverse or `pending` result for any target. | A Requirement is unavailable in either gate above, or a Validation has an `unavailable` result for any target. |
 
 - A failure stands beside an unavailable fact: the item is failed ([Gate scope and outcome](../rules/index.mara.md#gate-scope-and-outcome)).
 - A Validation must pass for every Need or Goal it validates.
@@ -81,7 +97,7 @@ In an [engineering project](index.mara.md), run `mara query gate implementation-
 | ID | REQ-TEMPLATE-GATES-PROVE-READINESS |
 | Status | Accepted |
 
-A gate of the `engineering` template passes only when every named item is proven ready for the supplied candidate. A failed, missing, stale or unavailable fact never yields a pass. No gate result changes validity.
+A gate of the `engineering` template passes only when every named item is proven ready for the supplied candidate or context. A failed, missing, stale, or unavailable fact cannot prove readiness, and a passing result requires a complete result source. No gate result changes validity.
 
 ---
 
