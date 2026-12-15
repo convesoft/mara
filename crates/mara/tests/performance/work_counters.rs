@@ -24,7 +24,7 @@ fn cold_counts() {
 }
 
 #[test]
-#[ignore = "nightly: cargo test --release --package mara --test performance -- --ignored"]
+#[ignore = "nightly: cargo test --release --package mara --test performance -- --ignored 64x"]
 fn cold_counts_64x() {
     cold_counts_at(NIGHTLY_SIZE);
 }
@@ -447,7 +447,7 @@ fn snapshot_counts() {
 }
 
 #[test]
-#[ignore = "nightly: cargo test --release --package mara --test performance -- --ignored"]
+#[ignore = "nightly: cargo test --release --package mara --test performance -- --ignored 64x"]
 fn snapshot_counts_64x() {
     snapshot_counts_at(NIGHTLY_SIZE);
 }
