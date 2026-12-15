@@ -16,40 +16,41 @@ discovered_from: mara-esxqzv
 created_at: 2026-11-15T15:39:30Z
 ---
 
-Goal: `item move` rewrites the destination of a link to the moved item also when the link's title holds the same text.
+The review of mara-esxqzv at `c69ab14` found a move bug in `crates/mara-engine/src/relink/links.rs:20`. The reviewer rated it exotic under the maintainer’s backlog rules of 2026-11-15. Given `[REQ-X](a.mara.md#MID "(a.mara.md#MID)")`, moving REQ-X to `c.mara.md` changed the title instead of the destination. The move succeeded but validation reported `stale-link-path`.
 
-Context: found by the review of mara-esxqzv at `c69ab14` and rated exotic, so it went to the backlog under the maintainer's rules of 2026-11-15. Nothing here starts without the maintainer. Code: `crates/mara-engine/src/relink/links.rs:20`. Related: mara-rhaycg has the same shape in `project fix`.
+## Satisfied by mara-vtvpz3
 
-Reviewer's reproduction: given `[REQ-X](a.mara.md#MID "(a.mara.md#MID)")`, moving REQ-X to `c.mara.md` rewrites the parenthesized URL in the title instead of the destination. The command succeeds; subsequent validation reports `stale-link-path`. This requires the unusual duplicated destination inside the title.
+PR #140 (`8a63505`) fixed the original case and the three checks from mara-y9yz9c.
 
-- [ ] The move rewrites the destination, and a test covers a title that repeats it
+- [x] Rewrite the actual destination on move and test a title that repeats it.
+- [x] Rebase relative file and image paths, inline and in definitions inside the moved item, to preserve their targets.
+- [x] Test a cross-directory move with a plain file link and an image.
+- [x] Remove the file and image limitation from `docs/authoring/index.mara.md#move-and-rename-edits`.
 
-## mara-m1r77q
+## Decisions made
 
-Retain the explicit engineering example with two forms of the same target. Decide how fix handles duplicate rows without losing metadata.
+After the independent Neon High assessment at `20525c0` and CLI reproductions, the orchestrator split two release blockers from this backlog under delegated technical triage. The remaining backlog still requires the maintainer’s go-ahead before work starts.
 
-- [ ] In an engineering project, fix two `Refines` rows naming the same item by ID and by a stale link with the correct MID. Decide whether to skip the repair or remove the duplicate and document it in `docs/authoring/index.mara.md#fix-repairs`.
+- mara-p6kr7w owns false stale-path diagnostics and query loss in valid mentions and relations.
+- mara-4xwfwg takes over the unresolved mara-rhaycg check for escapes, character references and repeated destinations in titles. Keep the unique literal rule for fix. A lookalike must never receive the edit.
 
-## mara-h8bc9x
+## Deferred duplicate rows (mara-m1r77q)
 
-Move definitions immediately after the final block with the item and retain the refusal for definitions elsewhere.
+The original engineering example used `Refines`. With today’s `Derives from`, put these rows on REQ-A in `docs/a.mara.md`, using the actual MID of REQ-B in `docs/b.mara.md`.
 
-- [ ] Move the definitions between the item's last block and the next separator together with the item, and remove them from the source
-- [ ] Keep the refusal for definitions elsewhere, such as at the end of the page
-- [ ] A test of `item move` for an item that ends with its definitions, to another document and within its own
+```markdown
+| Derives from | REQ-B |
+| Derives from | [REQ-OLD](old/b.mara.md#MID) |
+```
 
-## mara-y9yz9c
+- [ ] Test and document in `docs/authoring/index.mara.md#fix-repairs` that fix canonicalizes both values to `[REQ-B](b.mara.md#MID)`, keeps both rows and leaves `duplicate-row` visible for the author. Never silently delete metadata.
 
-Retain the destination of relative links to ordinary files and images after moving to another directory.
+## Deferred move support (mara-h8bc9x)
 
-- [ ] Rewrite the path of every relative link and image destination in the moved item, inline or through a definition inside it, so it names the same file from the destination
-- [ ] A test of `item move` to another directory with a link to a plain file and an image
-- [ ] Remove the limit sentence from `docs/authoring/index.mara.md#move-and-rename-edits`
+Keep the `unreadable-edit` refusal from mara-jnvzxr for definitions outside the item, including immediately after its last block. Keep refusing moves that cannot safely locate a definition with backticks in its label or a nonbreaking space (NBSP) after the colon. Leave all files unchanged on refusal.
 
-## mara-rhaycg
+- [ ] Carry definitions between the final block and the next separator with the item only when the move can remove them from the source and preserve all users safely.
+- [ ] Retain refusal for definitions elsewhere, including at the end of the page, when testing any extension to trailing definitions.
+- [ ] Test within-document and cross-document moves with trailing definitions and the backtick and NBSP cases. Check targets on success and unchanged bytes on refusal.
 
-Test repair and move against ambiguous destinations. Preserve the separate decision on escaped references in project fix.
-
-- [ ] For backslash escapes, character references and repeated destinations in titles during `project fix`, locate the written destination from parser events or document the remaining ambiguity.
-
-See REQ-MOVE-ITEM, REQ-ONE-FIX-OPERATION, REQ-INVALID-ROWS-REPORTED, ADR-READ-BACK-EVERY-EDIT.
+See REQ-MOVE-ITEM, REQ-ONE-FIX-OPERATION, REQ-INVALID-ROWS-REPORTED and ADR-READ-BACK-EVERY-EDIT.
