@@ -76,13 +76,14 @@ impl Seen {
     }
 
     /// Requires every tool and parameter that the instructions name to be listed: each code
-    /// span that `prime`, given the same project, does not have is a name.
+    /// span absent from `prime` names a tool or parameter, except the MCP result flag.
     fn check_names(&self, prime: &str, bound: bool) {
         let listed: BTreeSet<String> = (self.tools.iter())
             .flat_map(|(name, parameters)| parameters.iter().chain([name]))
             .cloned()
             .collect();
         let mut names: BTreeSet<String> = &spans(&self.instructions) - &spans(prime);
+        names.remove("isError");
         if bound {
             // The bound server says that its tools take no `project`, and lists none.
             assert!(!listed.contains("project"), "{listed:?}");
@@ -132,6 +133,33 @@ fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() 
     ] {
         full_guide(seen);
         seen.check_names(&prime, bound);
+        for rule in [
+            "Update and delete also accept `<path>:<line>`, as do the source and target",
+            "`format_version` 1",
+            "`error` holds `code`, `message` and `diagnostics`",
+        ] {
+            assert!(prime.contains(rule), "missing {rule:?} in {prime}");
+            assert!(
+                seen.instructions.contains(rule),
+                "missing {rule:?} in {}",
+                seen.instructions
+            );
+        }
+        for command in ["move", "rename", "validate"] {
+            assert!(
+                prime.contains(&format!("mara item {command} <id-or-mid>")),
+                "{prime}"
+            );
+        }
+        let text = &seen.instructions;
+        assert!(
+            text.contains(
+                "`item_move` (`line` as for create) and `item_rename` require an ID or MID"
+            )
+        );
+        assert!(text.contains("`item_validate` requires an ID or MID"));
+        assert!(text.contains("Operation failures set `isError` to true"));
+        assert!(text.contains("An unknown tool causes a JSON-RPC error"));
         let expected: BTreeSet<String> = (seen.tools.iter())
             .map(|(name, _)| name.clone())
             .filter(|name| !NOTE_TOOLS.contains(&name.as_str()))

@@ -255,6 +255,43 @@ fn create_and_move_leave_a_draft_repairable() {
     p.finish();
 }
 
+// @mara verifies REQ-AGENT-GUIDE
+// @mara verifies REQ-CLI-MCP-PARITY
+#[test]
+fn item_references_follow_the_guide() {
+    let mut p = Parity::new(engineering_project());
+    let source = "docs/reqs.mara.md:1";
+    let target = "docs/needs.mara.md:1";
+    let destination = "docs/perf.mara.md";
+    let new_id = "REQ-COLD-READ";
+    for args in [
+        &["item", "move", source, destination][..],
+        &["item", "rename", source, new_id],
+        &["item", "validate", source],
+    ] {
+        let failure = p.expect(args, 1);
+        assert_eq!(failure["format_version"], 1);
+        assert_eq!(failure["error"]["code"], "unknown-item");
+        assert!(failure["error"]["message"].is_string());
+        assert_eq!(failure["error"]["diagnostics"], json!([]));
+    }
+
+    let updated = p.expect(&["item", "update", source, "--title", "Cold read"], 0);
+    assert_eq!(updated["format_version"], 1);
+    assert_eq!(updated["item"]["id"], "REQ-COLD-READ-TIME");
+    for verb in ["remove", "add"] {
+        let edit = p.expect(&["relation", verb, source, "satisfies", target], 0);
+        assert_eq!(edit["item"]["id"], updated["item"]["id"]);
+        assert_eq!(edit["target"]["id"], "NEED-FAST-ANSWERS");
+    }
+    let mid = updated["item"]["mid"].as_str().unwrap();
+    p.expect(&["item", "move", mid, destination], 0);
+    p.expect(&["item", "rename", "REQ-COLD-READ-TIME", new_id], 0);
+    p.expect(&["item", "validate", new_id], 0);
+    p.expect(&["item", "delete", "docs/perf.mara.md:1"], 0);
+    p.finish();
+}
+
 /// The real workflow: an agent initializes a project, creates, relates, updates, reads, moves
 /// and renames items, repairs hand edits with fix and validates clean, and meets failures.
 // @mara verifies REQ-CLI-MCP-PARITY
