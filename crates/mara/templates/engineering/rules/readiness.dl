@@ -60,16 +60,20 @@ counting_verification(R, V, K) :-
 .decl worse_verification(requirement: Mid, verification: Mid, rank: number)
 worse_verification(R, V, K) :- counting_verification(R, V, K), counting_verification(R, V, J), J < K.
 
-.decl has_counting_verification(requirement: Mid, verification: Mid)
-has_counting_verification(R, V) :- counting_verification(R, V, _).
+.decl worst_verification(requirement: Mid, verification: Mid, result: symbol)
+worst_verification(R, V, X) :-
+    counting_verification(R, V, K), !worse_verification(R, V, K), result_rank(X, K).
 
 .decl verification_outcome(requirement: Mid, verification: Mid, result: symbol)
-verification_outcome(R, V, X) :-
-    counting_verification(R, V, K), !worse_verification(R, V, K), result_rank(X, K).
-verification_outcome(R, V, "pending") :-
-    verification_of(R, V, _), !has_counting_verification(R, V), source_complete("verification_result").
+verification_outcome(R, V, X) :- worst_verification(R, V, X), X != "pass".
+verification_outcome(R, V, "pass") :-
+    worst_verification(R, V, "pass"), source_complete("verification_result").
 verification_outcome(R, V, "unavailable") :-
-    verification_of(R, V, _), !has_counting_verification(R, V), !source_complete("verification_result").
+    worst_verification(R, V, "pass"), !source_complete("verification_result").
+verification_outcome(R, V, "pending") :-
+    verification_of(R, V, _), !worst_verification(R, V, _), source_complete("verification_result").
+verification_outcome(R, V, "unavailable") :-
+    verification_of(R, V, _), !worst_verification(R, V, _), !source_complete("verification_result").
 
 .decl verification_status(requirement: Mid, verification: Mid, status: Status, result: symbol)
 verification_status(R, V, S, X) :- verification_of(R, V, S), verification_outcome(R, V, X).
@@ -106,16 +110,20 @@ counting_validation(T, V, K) :-
 .decl worse_validation(target: Mid, validation: Mid, rank: number)
 worse_validation(T, V, K) :- counting_validation(T, V, K), counting_validation(T, V, J), J < K.
 
-.decl has_counting_validation(target: Mid, validation: Mid)
-has_counting_validation(T, V) :- counting_validation(T, V, _).
+.decl worst_validation(target: Mid, validation: Mid, result: symbol)
+worst_validation(T, V, X) :-
+    counting_validation(T, V, K), !worse_validation(T, V, K), result_rank(X, K).
 
 .decl validation_outcome(target: Mid, validation: Mid, result: symbol)
-validation_outcome(T, V, X) :-
-    counting_validation(T, V, K), !worse_validation(T, V, K), result_rank(X, K).
-validation_outcome(T, V, "pending") :-
-    validation_of(T, V, _), !has_counting_validation(T, V), source_complete("validation_result").
+validation_outcome(T, V, X) :- worst_validation(T, V, X), X != "pass".
+validation_outcome(T, V, "pass") :-
+    worst_validation(T, V, "pass"), source_complete("validation_result").
 validation_outcome(T, V, "unavailable") :-
-    validation_of(T, V, _), !has_counting_validation(T, V), !source_complete("validation_result").
+    worst_validation(T, V, "pass"), !source_complete("validation_result").
+validation_outcome(T, V, "pending") :-
+    validation_of(T, V, _), !worst_validation(T, V, _), source_complete("validation_result").
+validation_outcome(T, V, "unavailable") :-
+    validation_of(T, V, _), !worst_validation(T, V, _), !source_complete("validation_result").
 
 .decl summary_rank(target: Mid, rank: number)
 summary_rank(T, K) :- validation_of(T, V, "accepted"), validation_outcome(T, V, X), result_rank(X, K).

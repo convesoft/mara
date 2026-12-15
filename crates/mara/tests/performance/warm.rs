@@ -884,9 +884,15 @@ fn a_report_of_other_rows_or_inputs_runs_its_program() {
     let gate = self::gate(&warm.corpus, crate::corpus::CANDIDATE);
     let mut gate: Vec<&str> = gate.iter().map(String::as_str).collect();
     gate[1] = "report";
-    warm.run_in(warm.root(), &gate, 0);
+    let (complete, _) = warm.json(&gate, 0);
+    let complete: serde_json::Value = serde_json::from_str(&complete).unwrap();
+    assert_eq!(complete["report"]["outcome"], "passed");
     let incomplete = &gate[..gate.len() - 2];
-    let work = warm.run_in(warm.root(), incomplete, 0);
+    let (partial, work) = warm.json(incomplete, 0);
+    let partial: serde_json::Value = serde_json::from_str(&partial).unwrap();
+    assert_eq!(partial["report"]["outcome"], "unavailable");
+    assert_eq!(partial["rows"][0]["relation"], "result_unavailable");
+    assert!(partial["rows"][0]["proof"].is_object());
     assert_counts(
         &work,
         &[("program_runs", 1)],

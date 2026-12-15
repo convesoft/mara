@@ -54,17 +54,44 @@ describe("a browser workspace evaluates the engineering template as CLI direct m
       }
     }
     assert.ok(rows > 0, "the queries and views gave no row");
-    const gate = await workspace.request("query_gate", {
+    const verified = {
       name: "verified",
       id: [described.gate_requirement],
       input: { candidate: described.candidate, verification_result: results },
-      complete: ["verification_result"],
-    });
+    };
+    const partial = await workspace.request("query_gate", verified);
+    assert.equal(partial.gate.outcome, "unavailable");
+    const gate = await workspace.request("query_gate", { ...verified, complete: ["verification_result"] });
     assert.equal(gate.gate.outcome, "passed", JSON.stringify(gate));
     const report = await workspace.request("query_report", {
       name: "implementation-ready",
       id: described.retired_requirement,
     });
     assert.equal(report.report.outcome, "failed", JSON.stringify(report));
+  });
+
+  test("a validation needs all shards to pass, but one failure settles it", async () => {
+    const workspace = await Compared.create(page, "corpus");
+    const listed = await workspace.request("item_list", { type: ["validation"], limit: 1 });
+    const id = listed.items[0].id;
+    const stamps = await workspace.request("query_execute", { name: "result-stamps", id: [id] });
+    const [, validation, target, checkRevision, targetRevision] = stamps.rows[0].values;
+    const stamp = [validation, target, "prod", checkRevision, targetRevision];
+    const input = {
+      candidate: described.candidate,
+      verification_result: [],
+      validation_context: [[id, "prod"]],
+      validation_result: [[...stamp, "pass"]],
+    };
+    const gate = { name: "release-ready", id: [id], input };
+    const partial = await workspace.request("query_report", { ...gate, id });
+    assert.equal(partial.report.outcome, "unavailable");
+    assert.equal(partial.rows[0].relation, "validation_result_unavailable");
+    assert.ok(partial.rows[0].proof);
+    const complete = await workspace.request("query_gate", { ...gate, complete: ["validation_result"] });
+    assert.equal(complete.gate.outcome, "passed");
+    input.validation_result.push([...stamp, "fail"]);
+    const mixed = await workspace.request("query_gate", gate);
+    assert.equal(mixed.gate.outcome, "failed");
   });
 });
