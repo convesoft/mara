@@ -1,6 +1,6 @@
 ---
 title: Include nested third-party notices from locked Rust dependencies in the packages
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
