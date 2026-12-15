@@ -7,7 +7,7 @@ pub(crate) mod links;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::diagnostic::Diagnostic;
@@ -48,6 +48,8 @@ impl RelinkError {
     }
 }
 
+type LinkReading = (ReferenceKind, String, String);
+
 /// A move of an item: the edits in write order, destination first, then the source, then the
 /// documents whose links to the item change.
 #[derive(Debug)]
@@ -55,6 +57,35 @@ pub struct Move {
     pub edits: Vec<DocumentEdit>,
     /// The snapshot index of the item that moves.
     pub item: usize,
+    references: Vec<LinkReading>,
+}
+
+impl Move {
+    // @mara implements ADR-READ-BACK-EVERY-EDIT
+    /// The inserted bytes may parse differently in another document. Check every
+    /// destination and title against the plan before the host replaces any file.
+    pub fn check_destination(&self, document: &Document, mid: &str) -> Result<(), RelinkError> {
+        if let Some(item) = document.items.iter().find(|item| item.mid == mid) {
+            let actual = document
+                .references
+                .iter()
+                .filter(|reference| item.span.contains(&reference.span.start))
+                .map(|r| (r.kind, &r.destination, &r.title));
+            if actual.eq(self
+                .references
+                .iter()
+                .map(|(kind, url, title)| (*kind, url, title)))
+            {
+                return Ok(());
+            }
+        }
+        Err(RelinkError::new(
+            UNREADABLE_EDIT,
+            format!(
+                "the links of {mid} would read differently in the destination; check its reference definitions or write the links inline"
+            ),
+        ))
+    }
 }
 
 // @mara implements REQ-MOVE-ITEM
@@ -85,7 +116,7 @@ pub fn move_item(
         },
         _ => return Err(ambiguous(snapshot, copies, "MID", &mid)),
     };
-    let moved = moved_text(snapshot, item, destination)?;
+    let (moved, references) = moved_text(snapshot, item, destination)?;
     if let Some(copy) = present
         && item_text(snapshot, copy)? != moved
     {
@@ -124,11 +155,14 @@ pub fn move_item(
     for edge in snapshot.incoming(&mid) {
         let link = snapshot.link(edge);
         let inside = span.start <= link.span.start && link.span.end <= span.end;
-        if (removed && edge.document == source && inside) || has_scheme(&link.path) {
+        if (removed && edge.document == source && inside)
+            || has_scheme(&link.path)
+            || link.path.starts_with('/')
+        {
             continue;
         }
         let from = snapshot.documents()[edge.document].path.as_str();
-        if resolve(from, &link.path).as_deref() != Some(destination) {
+        if resolve(from, url_path(&link.path)).as_deref() != Some(destination) {
             let path = relative(from, destination);
             retargeted
                 .entry(edge.document)
@@ -162,7 +196,15 @@ pub fn move_item(
         edits.push(finish(path, retarget(snapshot, document, &links, None)?)?);
     }
     edits.retain(|edit| !edit.splices.is_empty());
-    Ok(Move { edits, item })
+    let plan = Move {
+        edits,
+        item,
+        references,
+    };
+    if present.is_some() {
+        plan.check_destination(destination_document, &mid)?;
+    }
+    Ok(plan)
 }
 
 /// A rename of an item's ID: the edits in write order, first the documents with mention text to
@@ -346,8 +388,8 @@ fn item_text(snapshot: &Snapshot, item: usize) -> Result<&str, RelinkError> {
 /// The refusal of a link whose `part` Mara cannot locate in its bytes.
 fn unlocatable(path: &str, line: usize, part: &str) -> RelinkError {
     let message = format!(
-        "Mara cannot tell which bytes of the link at {path}:{line} write {part}, so it cannot \
-         rewrite them: write it as `[text](path#MID)`"
+        "Mara cannot tell which bytes of the link at {path}:{line} write {part}. \
+         Write the link literally as `[text](path)`"
     );
     RelinkError {
         diagnostics: vec![Diagnostic::error(
@@ -362,7 +404,11 @@ fn unlocatable(path: &str, line: usize, part: &str) -> RelinkError {
 
 /// The bytes of the item at `item` as they go into the document at `destination`: each of its
 /// links to itself names the destination, and each other link the file it named before.
-fn moved_text(snapshot: &Snapshot, item: usize, destination: &str) -> Result<String, RelinkError> {
+fn moved_text(
+    snapshot: &Snapshot,
+    item: usize,
+    destination: &str,
+) -> Result<(String, Vec<LinkReading>), RelinkError> {
     let document = &snapshot.documents()[snapshot.items()[item].document];
     let contents = text(snapshot, snapshot.items()[item].document)?;
     let parsed = snapshot.item(item);
@@ -372,22 +418,21 @@ fn moved_text(snapshot: &Snapshot, item: usize, destination: &str) -> Result<Str
     // another document: refused, never lost (mara-jnvzxr).
     let references = &document.file.document.references;
     let first = references.partition_point(|reference| reference.span.start < span.start);
-    for reference in references[first..]
-        .iter()
-        .take_while(|reference| reference.span.start < span.end)
-    {
+    let own =
+        &references[first..references.partition_point(|reference| reference.span.start < span.end)];
+    let line = |at: usize| {
+        lines(&contents[..at])
+            .filter(|line| line.ends_with(['\n', '\r']))
+            .count()
+            + 1
+    };
+    for reference in own {
         let Some(definition) = &reference.definition else {
             continue;
         };
         if span.start <= definition.start && definition.end <= span.end {
             continue;
         }
-        let line = |at: usize| {
-            lines(&contents[..at])
-                .filter(|line| line.ends_with(['\n', '\r']))
-                .count()
-                + 1
-        };
         let (at, defined) = (line(reference.span.start), line(definition.start));
         let message = format!(
             "`{}` in the item `{}` with MID {} uses the definition at line {defined} of {from}, \
@@ -407,53 +452,104 @@ fn moved_text(snapshot: &Snapshot, item: usize, destination: &str) -> Result<Str
             ..RelinkError::new(UNREADABLE_EDIT, message)
         });
     }
-    let mut replacements: Vec<(Range<usize>, String)> = Vec::new();
-    let mut definitions = Vec::new();
-    for edge in snapshot.outgoing(item) {
-        let link = snapshot.link(edge);
-        let mid = link.fragment.as_deref().expect("an edge links to a MID");
-        if has_scheme(&link.path) {
-            continue;
-        }
-        let file = match mid == parsed.mid {
-            true => destination.to_owned(),
-            false => match resolve(from, &link.path) {
-                Some(file) => file,
-                None => continue,
-            },
-        };
-        if resolve(destination, &link.path).as_deref() == Some(file.as_str()) {
-            continue;
-        }
-        let path = relative(destination, &file);
-        let unlocatable = || unlocatable(from, link.line, "its path");
-        match reference_at(&document.file.document, link.span.start).and_then(definition) {
-            Some(definition) if span.start <= definition.start && definition.end <= span.end => {
-                if !definitions.contains(&definition.start) {
-                    definitions.push(definition.start);
-                    let range = links::definition_path(contents, &definition, &link.path, mid)
-                        .ok_or_else(unlocatable)?;
-                    replacements.push((range, path));
+    let mut expected = Vec::with_capacity(own.len());
+    let mut replacements = Vec::new();
+    let mut definitions = BTreeSet::new();
+    for reference in own {
+        let url = &reference.destination;
+        let path = url_path(url);
+        let suffix = &url[path.len()..];
+        let new_path = moved_path(from, destination, reference.kind, path, suffix, &parsed.mid)
+            .map_err(|reason| {
+                let at = line(reference.span.start);
+                let message = format!("{from}:{at}: {reason} in `{url}`; write an explicit relative file path or a MID link");
+                RelinkError {
+                    diagnostics: vec![Diagnostic::error(UNREADABLE_EDIT, from, at, message.clone())],
+                    ..RelinkError::new(UNREADABLE_EDIT, message)
                 }
+            })?;
+        let target = match &new_path {
+            Some(path) => format!("{path}{suffix}"),
+            None => url.clone(),
+        };
+        expected.push((reference.kind, target, reference.title.clone()));
+        let Some(path) = new_path else { continue };
+        let range = match &reference.definition {
+            Some(definition) => {
+                if !definitions.insert(definition.start) {
+                    continue;
+                }
+                links::definition_path(contents, definition, url)
             }
-            Some(_) => unreachable!("refused above: a definition outside the item"),
-            None => {
-                let range = links::inline_path(contents, &link.span, &link.path, mid)
-                    .ok_or_else(unlocatable)?;
-                replacements.push((range, path));
-            }
+            None => links::inline_path(contents, &reference.span, url),
         }
+        .ok_or_else(|| unlocatable(from, line(reference.span.start), "its path"))?;
+        replacements.push((range, path));
     }
     replacements.sort_by_key(|(range, _)| range.start);
     let mut out = String::with_capacity(span.len());
     let mut at = span.start;
     for (range, path) in replacements {
+        if range.start < at || range.end > span.end {
+            return Err(unlocatable(from, line(range.start), "its path"));
+        }
         out.push_str(&contents[at..range.start]);
         out.push_str(&path);
         at = range.end;
     }
     out.push_str(&contents[at..span.end]);
-    Ok(out)
+    Ok((out, expected))
+}
+
+fn url_path(url: &str) -> &str {
+    &url[..url.find(['?', '#']).unwrap_or(url.len())]
+}
+
+/// A MID follows its item. A local heading could belong to the item or to the
+/// document left behind. Markdown gives us no stable identity to tell which.
+fn moved_path(
+    from: &str,
+    destination: &str,
+    kind: ReferenceKind,
+    path: &str,
+    suffix: &str,
+    mid: &str,
+) -> Result<Option<String>, &'static str> {
+    if kind == ReferenceKind::Footnote || has_scheme(path) || path.starts_with('/') {
+        return Ok(None);
+    }
+    let fragment = suffix.split_once('#').map(|(_, fragment)| fragment);
+    if kind == ReferenceKind::Link && fragment == Some(mid) {
+        return Ok((resolve(destination, path).as_deref() != Some(destination)).then(String::new));
+    }
+    if from == destination {
+        return Ok(None);
+    }
+    if path.is_empty() && fragment.is_some_and(|id| !is_mid(id)) {
+        return Err("cannot identify the target of the local fragment");
+    }
+    if !path.is_empty()
+        && from.rsplit_once('/').map(|(dir, _)| dir)
+            == destination.rsplit_once('/').map(|(dir, _)| dir)
+    {
+        return Ok(None);
+    }
+    let file = resolve(from, path).ok_or("cannot resolve the relative path")?;
+    if resolve(destination, path).as_ref() == Some(&file) {
+        return Ok(None);
+    }
+    // Keep a directory target distinct from a file of the same name.
+    let directory = matches!(path.rsplit('/').next(), Some("" | "." | "..")) && !path.is_empty();
+    let target = if directory && !file.is_empty() {
+        format!("{file}/")
+    } else {
+        file
+    };
+    let mut new_path = relative(destination, &target);
+    if directory && new_path.is_empty() {
+        new_path.push_str("./");
+    }
+    Ok(Some(new_path))
 }
 
 /// The link of `document` that starts at byte `at`.
@@ -464,10 +560,6 @@ fn reference_at(document: &Document, at: usize) -> Option<&Reference> {
         .iter()
         .take_while(|reference| reference.span.start == at)
         .find(|reference| reference.kind == ReferenceKind::Link)
-}
-
-fn definition(reference: &Reference) -> Option<Range<usize>> {
-    reference.definition.clone()
 }
 
 /// The splices that give each link of `links`, all in the document at `document`, its new path. A
@@ -486,26 +578,25 @@ fn retarget(
         removal.is_some_and(|removal| removal.start < span.end && span.start < removal.end)
     };
     let mut splices = Vec::new();
-    let mut definitions: Vec<Range<usize>> = Vec::new();
+    let mut definitions = BTreeSet::new();
     for (edge, path) in links {
         let link = snapshot.link(edge);
-        let mid = link.fragment.as_deref().expect("an edge links to a MID");
         let unlocatable = || unlocatable(&entry.path, link.line, "its path");
-        if let Some(definition) = reference_at(parsed, link.span.start).and_then(definition) {
-            if !removed(&definition) && !definitions.contains(&definition) {
-                let range = links::definition_path(contents, &definition, &link.path, mid)
+        let reference = reference_at(parsed, link.span.start).ok_or_else(unlocatable)?;
+        if let Some(definition) = &reference.definition {
+            if !removed(definition) && definitions.insert(definition.start) {
+                let range = links::definition_path(contents, definition, &reference.destination)
                     .ok_or_else(unlocatable)?;
                 splices.push(Splice {
                     range,
                     text: path.clone(),
                     expect: Expect::Bytes,
                 });
-                definitions.push(definition);
             }
             continue;
         }
-        let range =
-            links::inline_path(contents, &link.span, &link.path, mid).ok_or_else(unlocatable)?;
+        let range = links::inline_path(contents, &link.span, &reference.destination)
+            .ok_or_else(unlocatable)?;
         splices.push(match (edge.source, edge.item) {
             (EdgeSource::Row(row), Some(item)) => {
                 let row = &snapshot.item(item).rows[row];
@@ -525,7 +616,7 @@ fn retarget(
         let decided = reference
             .definition
             .as_ref()
-            .is_some_and(|definition| definitions.contains(definition));
+            .is_some_and(|definition| definitions.contains(&definition.start));
         if decided && !removed(&reference.span) {
             splices.push(Splice {
                 range: reference.span.clone(),

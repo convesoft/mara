@@ -1004,6 +1004,21 @@ impl Hub {
         self.dir.path()
     }
 
+    /// One inline link and one shared image definition per inbound edge.
+    pub fn add_move_links(&self) {
+        let path = self.root().join("docs/hub.mara.md");
+        let mut hub = fs::read_to_string(&path).unwrap();
+        for n in 0..self.edges {
+            let _ = writeln!(
+                hub,
+                "\n[file](overview.txt \"(overview.txt)\") ![icon][i{n}] [image][i{n}]\n\n\
+                [i{n}]: example.svg?v=2#icon"
+            );
+        }
+        hub.push_str("\nEnd of the hub.\n");
+        fs::write(path, hub).unwrap();
+    }
+
     /// Adds `src/markers.rs`, which holds one marker naming the hub per source: many markers of
     /// one item whose `Type` and `ID` rows follow many others.
     pub fn add_marker_file(&self) {

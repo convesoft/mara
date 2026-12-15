@@ -137,9 +137,12 @@ fn item_move(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     };
     let mut batch = session.batch();
     let mut moved_line = None;
-    for edit in moved.edits {
+    for edit in &moved.edits {
         let document = batch.document(&edit.path, &edit.splices, context.work)?;
         if edit.path == destination {
+            moved
+                .check_destination(document, &item.mid)
+                .map_err(refused)?;
             moved_line = in_destination(document);
         }
     }
