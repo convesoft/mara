@@ -1,6 +1,6 @@
 ---
 title: Avoid revalidating an entire document per renamed mention
-status: in-progress
+status: todo
 type: bug
 priority: high
 parent: mara-qzp1gd
