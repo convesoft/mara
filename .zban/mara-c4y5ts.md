@@ -1,6 +1,6 @@
 ---
 title: Review the decisions made in the Nx workspace epic
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
