@@ -49,4 +49,4 @@ See the [documentation index](docs/index.mara.md), [Node library](docs/hosts.mar
 
 ## Licence
 
-MIT or Apache-2.0, at your option. The packages also ship Soufflé, under UPL-1.0, and the licences of the crates compiled into them in `THIRD-PARTY-LICENSES`.
+MIT or Apache-2.0, at your option. The packages also ship Soufflé, under UPL-1.0, and [Rust dependency notices](docs/distribution.mara.md#packages) in `THIRD-PARTY-LICENSES`.

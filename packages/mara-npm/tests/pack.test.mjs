@@ -115,7 +115,7 @@ function workspace(t, extra = {}, cargoVersion = version, builds = {}) {
     fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
     fs.writeFileSync(path.join(repo, file), contents);
   }
-  // The licence inventory reads the workspace with `--locked`; the crates have no dependency.
+  // The licence inventory reads the workspace with `--locked`.
   execFileSync("cargo", ["generate-lockfile", "--offline"], { cwd: repo, env, stdio: "ignore" });
   const git = (...args) =>
     execFileSync("git", ["-C", repo, ...args], { cwd: directory, env, encoding: "utf8" });
@@ -279,6 +279,86 @@ test("a native package holds the addon as bin/mara.node beside bin/mara", async 
     extract(result.tarball, "THIRD-PARTY-LICENSES", fixture),
     new RegExp(`^Third-party licences of mara and mara-node ${version} for `),
   );
+});
+
+function noticeWorkspace(t) {
+  const files = {
+    "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nexclude = ["vendor"]\nresolver = "3"\n',
+    "crates/mara-node/Cargo.toml": `[package]\nname = "mara-node"\nversion = "${version}"\n[dependencies]\n`,
+    "vendor/granit-parser/.licenses/ChenYuheng-Apache": "ChenYuheng-Apache\n",
+    "vendor/granit-parser/.licenses/ChenYuheng-MIT": "ChenYuheng-MIT\n",
+    "vendor/granit-parser/.licenses/Ethiraric-Apache": "Ethiraric-Apache\n",
+    "vendor/granit-parser/.licenses/Ethiraric-MIT": "Ethiraric-MIT\n",
+    "vendor/regex-syntax/src/unicode_tables/LICENSE-UNICODE": "Unicode data\n",
+    "vendor/ring/src/polyfill/once_cell/LICENSE-APACHE": "Shared text\r\n",
+    "vendor/ring/src/polyfill/once_cell/LICENSE-MIT": "once_cell MIT\n",
+    "vendor/ring/third_party/fiat/LICENSE": "Fiat\n",
+    "vendor/tree-sitter/src/unicode/LICENSE": "ICU\n",
+    "vendor/tree-sitter/src/wasm-stdlib/libc/LICENSE": "Scanner libc\n",
+    "vendor/tree-sitter/src/copying.rs": "Unrelated Rust source\n",
+  };
+  for (const [name, release] of [
+    ["granit-parser", "1.3.0"],
+    ["regex-syntax", "0.8.11"],
+    ["ring", "0.17.14"],
+    ["tree-sitter", "0.27.2"],
+  ]) {
+    files["crates/mara-node/Cargo.toml"] += `${name} = { path = "../../vendor/${name}" }\n`;
+    files[`vendor/${name}/Cargo.toml`] = `[package]\nname = "${name}"\nversion = "${release}"\n`;
+    files[`vendor/${name}/src/lib.rs`] = "";
+    files[`vendor/${name}/LICENSE`] =
+      name === "regex-syntax" ? "Shared text\n" : `${name} licence\n`;
+  }
+  return workspace(t, files);
+}
+
+test("the package credits each crate for its nested notices and prints shared text once", async (t) => {
+  const fixture = noticeWorkspace(t);
+  const result = await packNative(fixture);
+  assert.equal(result.status, 0, result.stderr);
+  const notices = extract(result.tarball, "THIRD-PARTY-LICENSES", fixture);
+  const rule = "=".repeat(80);
+  for (const [users, text] of [
+    ["granit-parser 1.3.0", "granit-parser licence"],
+    ["granit-parser 1.3.0", "ChenYuheng-Apache"],
+    ["granit-parser 1.3.0", "ChenYuheng-MIT"],
+    ["granit-parser 1.3.0", "Ethiraric-Apache"],
+    ["granit-parser 1.3.0", "Ethiraric-MIT"],
+    ["regex-syntax 0.8.11", "Unicode data"],
+    ["regex-syntax 0.8.11, ring 0.17.14", "Shared text"],
+    ["ring 0.17.14", "once_cell MIT"],
+    ["ring 0.17.14", "Fiat"],
+    ["tree-sitter 0.27.2", "ICU"],
+    ["tree-sitter 0.27.2", "Scanner libc"],
+  ]) {
+    assert.ok(notices.includes(`Used by: ${users}\n${rule}\n\n${text}\n`), text);
+  }
+  assert.equal(notices.match(/Shared text/g).length, 1);
+  assert.doesNotMatch(notices, /Unrelated Rust source/);
+});
+
+for (const [crate, file, problem] of [
+  ["granit-parser", ".licenses/Ethiraric-MIT", /granit-parser 1\.3\.0.*\.licenses\/Ethiraric-MIT/],
+  ["tree-sitter", "src/wasm-stdlib/libc/LICENSE", /tree-sitter 0\.27\.2.*src\/wasm-stdlib\/libc\/LICENSE/],
+  ["tree-sitter", "LICENSE", /these crates ship no licence file: tree-sitter 0\.27\.2/],
+]) {
+  test(`packing fails without ${crate}'s ${file}`, async (t) => {
+    const fixture = noticeWorkspace(t);
+    fs.unlinkSync(path.join(fixture.repo, "vendor", crate, file));
+    const result = await packNative(fixture);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, problem);
+    assert.equal(fs.existsSync(result.tarball), false);
+  });
+}
+
+test("packing refuses an empty nested notice", async (t) => {
+  const fixture = noticeWorkspace(t);
+  fs.writeFileSync(path.join(fixture.repo, "vendor/ring/third_party/fiat/LICENSE"), "  \n");
+  const result = await packNative(fixture);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /empty licence for ring 0\.17\.14.*third_party\/fiat\/LICENSE/);
+  assert.equal(fs.existsSync(result.tarball), false);
 });
 
 test("packing a native package without the addon fails and writes no tarball", async (t) => {
