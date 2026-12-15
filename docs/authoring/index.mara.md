@@ -246,6 +246,7 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 - When an update or repair replaces a shared definition, keep it in the same replacement with the same Markdown structure, text and resolved links. Spaces after `[^n]:` can change. Comparing trimmed lines would miss a hard break or a change to indented code.
 - Compare each shared definition once in the checked parse. If the number of matching definitions changes in a replacement, refuse it because another copy could have taken the first one’s place.
 - Check the parsed region boundary. A top-level thematic break in an item body ends the region even if only whitespace or link definitions follow. Checking for a second item or paragraph misses that case.
+- Recognize a body retry only at complete link definition boundaries. A line break can separate a destination from its title, even when an earlier definition shadows that label.
 - Use one locked session for authoring and repair. Check every document against the original snapshot before replacing any file. Reuse the engine's checked parse for single-file edits and check code markers during rename planning.
 - Checking each file just before replacing it could leave earlier files changed when a later edit fails to read back.
 - Enumerating special cases for open fences, HTML, and references missed interactions between blocks.

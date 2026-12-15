@@ -430,6 +430,7 @@ fn body_boundaries_and_retries_preserve_the_page() {
             for body in [
                 "[x][r].\n\n[r]: /foo",
                 "[a]: /a\n\n[x][r].\n\n[r]: /foo",
+                "[a]:\n  /a\n\n[x][r].\n\n[r]: /foo\n  \"Title\"",
                 "A.   ",
                 "  A. \t ",
                 "> Quote\n>\n> ***",
@@ -493,6 +494,48 @@ fn a_body_update_leaves_page_definitions_and_spacing_outside_the_item() {
             .read(path)
             .ends_with(&format!("Other.\n\n[r]: /fo\n\n[r]: /foo{tail}"))
     );
+    p.finish();
+}
+
+// @mara verifies REQ-UPDATE-ITEM
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn a_partial_link_definition_is_not_a_body_retry() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let path = "docs/goals.mara.md";
+    p.expect(&create_guide(path, "Details."), 0);
+    let original = p.dir.read(path);
+    for (leading, block, trailing, replacement) in [
+        (
+            "",
+            "[x][r].",
+            "\n\n[r]: /foo\n  \"Title\"",
+            "[x][r].\n\n[r]: /foo",
+        ),
+        ("", "[x][r].", "\n\n[r]:\n  /foo", "[x][r].\n\n[r]:"),
+        ("[r]:\n  /foo\n\n", "A.", "", "/foo\n\nA."),
+        ("[r]:\n  [foo]\n\n", "A.", "", "[foo]\n\nA."),
+        ("[r]: /foo\n  \"Title\"\n\n", "A.", "", "\"Title\"\n\nA."),
+        ("[a\n  b]: /foo\n\n", "A.", "", "b]: /foo\n\nA."),
+    ] {
+        for prefix in ["", "[r]: /first\n[a b]: /second\n\n"] {
+            let eol = if prefix.is_empty() { "\n" } else { "\r\n" };
+            let page = |body: &str| {
+                let item = original.replace("Details.", &format!("{leading}{body}{trailing}"));
+                format!("{prefix}{item}").replace('\n', eol)
+            };
+            p.dir.write(path, &page(block));
+            let args = update_guide(replacement);
+            assert_eq!(p.expect(&args, 0)["files"], json!([path]));
+            assert_eq!(p.dir.read(path), page(replacement));
+            let once = p.dir.files();
+            let retry = p.request(&args);
+            assert_eq!(retry.json()["files"], json!([]));
+            assert_eq!(retry.stats["parses"], 1);
+            assert_eq!(p.dir.files(), once);
+        }
+    }
     p.finish();
 }
 

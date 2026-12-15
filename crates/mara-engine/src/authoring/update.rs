@@ -146,7 +146,7 @@ pub fn update(
                 expect: Expect::Bytes,
             },
         };
-        if !already_written(text, item, &splice.text) {
+        if !already_written(text, &file.document, item, &splice.text) {
             body_at = Some(splices.len());
             splices.push(splice);
         }
@@ -196,7 +196,12 @@ pub fn update(
 
 /// A retry must cover the existing blocks and match through the last supplied line. Compare
 /// beyond the blocks for trailing definitions and spaces, but never replace those page bytes.
-fn already_written(text: &str, item: &Item, body: &str) -> bool {
+fn already_written(
+    text: &str,
+    document: &crate::document::Document,
+    item: &Item,
+    body: &str,
+) -> bool {
     let region = &text[item.table.end..item.region_end];
     region.match_indices(body).any(|(offset, _)| {
         let start = item.table.end + offset;
@@ -206,7 +211,10 @@ fn already_written(text: &str, item: &Item, body: &str) -> bool {
         }
         let before = region[..offset].trim_end_matches([' ', '\t']);
         let after = text[end..item.region_end].trim_start_matches([' ', '\t']);
-        before.ends_with(['\r', '\n']) && (after.is_empty() || after.starts_with(['\r', '\n']))
+        before.ends_with(['\r', '\n'])
+            && (after.is_empty() || after.starts_with(['\r', '\n']))
+            && document.definition_boundary(text, item.table.end..item.body.start, start)
+            && document.definition_boundary(text, item.body.end..item.region_end, end)
     })
 }
 
