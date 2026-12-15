@@ -1,6 +1,6 @@
 ---
 title: Make move and fix preserve link targets, titles and relation rows
-status: todo
+status: in-progress
 type: bug
 priority: deferred
 tags:
