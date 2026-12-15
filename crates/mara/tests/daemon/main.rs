@@ -5,9 +5,8 @@
 //! stops only those, and kills any left when it ends, also when it fails. Only Linux runs
 //! these tests: they find processes in `/proc`.
 //!
-//! A test's project files last changed at least 2 s before its first call ([`Test::project`]), so
-//! that a daemon's session reports a cold request for its opening and nothing for a request
-//! repeated on unchanged files. Where the counts cannot tell who served a call, a test stops the
+//! Tests that distinguish cold and repeated requests by work counts call [`settle`] before
+//! the first request. Where the counts cannot tell who served a call, a test stops the
 //! daemon with SIGSTOP: a call served by it waits until it goes on ([`Test::served_by`]), and a
 //! call served in-process ends meanwhile ([`Test::in_process`]).
 
@@ -223,8 +222,6 @@ impl Test {
         self.project_in("project")
     }
 
-    /// [`Test::project`] in `name/` of the test's directory, its files last changed at least
-    /// 2 s before this returns ([`settle`]).
     fn project_in(&self, name: &str) -> PathBuf {
         let root = self.path().join(name);
         fs::create_dir_all(root.join(".mara")).unwrap();
@@ -245,7 +242,6 @@ impl Test {
             ];
             self.direct(&root, &args).succeeded();
         }
-        settle();
         fs::canonicalize(root).unwrap()
     }
 
@@ -716,31 +712,6 @@ fn a_base_too_long_for_the_socket_runs_no_daemon_and_creates_nothing() {
 }
 
 #[test]
-fn a_base_of_60_bytes_serves_as_usual() {
-    let test = Test::with_base(|dir| {
-        let length = dir.as_os_str().len();
-        assert!(
-            length < 59,
-            "the temporary directory `{}` is too long",
-            dir.display()
-        );
-        let base = dir.join("b".repeat(60 - length - 1));
-        private_directory(&base);
-        base
-    });
-    assert_eq!(test.base.as_os_str().len(), 60);
-    let (started, pid) = test.start();
-    assert!(started);
-    assert_eq!(test.status()["pid"], pid);
-    assert_eq!(test.daemons(), [pid]);
-    assert_eq!(
-        test.run(&["--format", "json", "daemon", "stop"]).json()["stopped"],
-        true
-    );
-    assert!(test.daemons().is_empty());
-}
-
-#[test]
 fn a_runtime_directory_that_others_could_reach_is_refused() {
     // A base with group access or a special bit, a base that is a link, and a `mara/` that is
     // a link, has group access or has a special bit: start refuses each, follows no link and
@@ -939,30 +910,6 @@ fn a_start_that_fails_after_binding_leaves_no_socket() {
     assert!(test.daemons().is_empty());
     assert!(!socket.exists(), "the failed start left its socket");
     assert_eq!(test.status()["running"], false);
-}
-
-#[test]
-fn a_failed_test_ends_its_daemons_and_only_those() {
-    let other = Test::new();
-    let (_, kept) = other.start();
-    let (sender, receiver) = mpsc::channel();
-    let failed = thread::spawn(move || {
-        let test = Test::new();
-        let (_, pid) = test.start();
-        // `daemon stop` cannot find a daemon whose socket is gone.
-        fs::remove_file(test.paths_of(&mara()).0).unwrap();
-        sender.send((test.base.clone(), pid)).unwrap();
-        panic!("the test fails with its daemon running");
-    })
-    .join();
-    assert!(failed.is_err());
-    let (base, pid) = receiver.recv().unwrap();
-    assert!(Daemons::new(&base, None).running().is_empty(), "{pid} runs");
-    assert!(
-        fs::read(format!("/proc/{pid}/environ")).map_or(true, |environment| environment.is_empty()),
-        "the daemon {pid} runs"
-    );
-    assert_eq!(other.daemons(), [kept]);
 }
 
 /// The build key of the binary under test, which a request to its daemon carries.

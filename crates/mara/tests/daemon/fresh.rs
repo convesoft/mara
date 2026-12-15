@@ -1,7 +1,6 @@
 //! REQ-NEVER-STALE: a request that the daemon serves in its project's session returns what CLI
 //! direct mode returns on the files as they are. Each change is made by the test's own file
-//! operations; the requests are sent at once, without waiting for the watcher, and again 2 s
-//! later, after the watcher re-derived.
+//! operations. Send requests immediately. The warm tests check watcher-driven updates.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -119,14 +118,10 @@ fn served_count(test: &Test, pid: u32) -> u64 {
     status["served"].as_u64().expect("a count of requests")
 }
 
-/// Makes `change`, then sends `reads` at once and again 2 s later.
+/// Makes `change`, then sends `reads` at once.
 #[track_caller]
 fn after(test: &Test, pid: u32, root: &Path, reads: &[&[&str]], change: impl FnOnce()) {
     change();
-    for args in reads {
-        same(test, pid, root, args);
-    }
-    thread::sleep(Duration::from_secs(2));
     for args in reads {
         same(test, pid, root, args);
     }
@@ -344,7 +339,9 @@ fn idle_sessions_are_dropped_and_the_daemon_exits_with_the_last() {
     let mut server = Server::start(&test, &a, &[], &[]);
     let server_process = server.child.id();
     let tool_result = server.call_and_wait();
-    for _ in 0..8 {
+    let deadline = Instant::now() + WAIT;
+    while test.sessions().contains(&b) {
+        assert!(Instant::now() < deadline, "B's session did not expire");
         crate::client::assert_direct_but_counts(
             &test.run_in(&a, read, &[]),
             &test.direct(&a, read),

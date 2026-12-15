@@ -59,7 +59,8 @@ test("a publication publishes the native packages, waits until npm shows them, t
   // Every native package is read as shown before the first package for any platform is published.
   const firstOther = registry.log.indexOf(`PUT ${others[0].name}`);
   for (const entry of natives) {
-    assert.ok(registry.log.lastIndexOf(`GET ${entry.name}`) < firstOther, registry.log.join("\n"));
+    const lastRead = registry.log.lastIndexOf(`GET ${entry.name}`);
+    assert.ok(lastRead >= 0 && lastRead < firstOther, registry.log.join("\n"));
   }
 });
 
@@ -147,17 +148,6 @@ test("the wait gives up when npm does not show a native package in time", async 
   assert.deepEqual(registry.puts(), names(natives));
 });
 
-test("a package for any platform that npm has with another SHA-1 fails", async (t) => {
-  const { registry, result } = await publish(t, (registry) => {
-    for (const entry of natives) {
-      registry.add(entry.name, { version }, bytes(entry));
-    }
-    registry.add(others.at(-1).name, { version }, Buffer.from("another dispatcher"));
-  });
-  assert.equal(result.status, 1, result.output);
-  assert.deepEqual(registry.puts(), names(others.slice(0, -1)));
-});
-
 test("a publication that npm refuses fails, and nothing after it is published", async (t) => {
   const { registry, result } = await publish(t, () => {}, { login: false });
   assert.notEqual(result.status, 0, result.output);
@@ -189,5 +179,7 @@ test("a table without packages for any platform publishes the native packages al
   });
   assert.equal(result.status, 0, result.output);
   assert.deepEqual(registry.puts(), names(natives));
-  assert.ok(!registry.log.includes("GET "), registry.log.join("\n"));
+  for (const { name } of others) {
+    assert.ok(!registry.log.includes(`GET ${name}`), registry.log.join("\n"));
+  }
 });

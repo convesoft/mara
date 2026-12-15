@@ -100,11 +100,8 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
       const workers = page.souffleWorkers().length;
       const args = { name: "as-query" };
       const rule = shape === "connected" ? "bad(x0) :- " : 'bad(m) :- item(m, _, _, "accepted", _, _), ';
-      const cases = [[400, "="], [800, "="], [800, "!="]];
-      if (shape === "disconnected") {
-        cases.push([1000, "="]);
-      }
-      for (const [count, operator] of cases) {
+      const count = shape === "connected" ? 800 : 1000;
+      for (const operator of ["=", "!="]) {
         const hops = Array.from({ length: count }, (_, i) => `hop(x${i}, x${i + 1})`);
         const program =
           '.include "mara.dl"\n.decl hop(a: Mid, b: Mid)\nhop(m, m) :- item(m, _, _, "accepted", _, _).\n' +

@@ -42,6 +42,7 @@ pub(crate) fn assert_direct_but_counts(run: &Run, direct: &Run) {
 fn the_first_read_runs_in_process_and_starts_a_daemon_that_serves_the_next() {
     let test = Test::new();
     let project = test.project();
+    crate::settle();
     let direct = test.direct(&project, READ);
     // Both pipes end when the call exits ([`finish`]): the daemon it starts holds neither.
     let started = Instant::now();
@@ -53,10 +54,8 @@ fn the_first_read_runs_in_process_and_starts_a_daemon_that_serves_the_next() {
     assert_eq!(test.sessions(), std::slice::from_ref(&project));
     // The daemon reports the opening of the session with its first response, a cold request:
     // it had answered nothing before, so the first call ran in-process.
-    thread::sleep(Duration::from_secs(2));
     assert_direct(&test.run_in(&project, READ, &[]), &direct);
     // The same request again on unchanged files: only the session could do no work for it.
-    thread::sleep(Duration::from_secs(2));
     let served = test.run_in(&project, READ, &[]);
     assert_direct_but_counts(&served, &direct);
     assert!(crate::nothing(&crate::stats(&served)), "{served:?}");
@@ -143,6 +142,7 @@ fn arguments_mean_the_same_through_the_daemon_as_in_direct_mode() {
     use mara::daemon::{PROTOCOL_VERSION, read_frame, write_frame};
     let test = Test::new();
     let project = test.project();
+    crate::settle();
     let pid = test.start_in(&project, &[]);
     test.wait_for_session(&project);
 
@@ -159,9 +159,7 @@ fn arguments_mean_the_same_through_the_daemon_as_in_direct_mode() {
     ];
     let direct = test.direct(&project, value);
     assert!(!crate::nothing(&crate::stats(&direct)), "{direct:?}");
-    thread::sleep(Duration::from_secs(2));
     assert_direct_but_counts(&test.run_in(&project, value, &[]), &direct);
-    thread::sleep(Duration::from_secs(2));
     let served = test.run_in(&project, value, &[]);
     assert_direct_but_counts(&served, &direct);
     assert!(crate::nothing(&crate::stats(&served)), "{served:?}");
@@ -255,16 +253,24 @@ fn a_base_of_60_bytes_serves_reads_as_usual() {
     });
     assert_eq!(test.base.as_os_str().len(), 60);
     let project = test.project();
+    crate::settle();
     let direct = test.direct(&project, READ);
     assert_direct(&test.run_in(&project, READ, &[]), &direct);
     let pid = test.wait_for_daemon();
     assert_direct(&test.served_by(pid, &project, READ), &direct);
+    assert_eq!(test.status()["pid"], pid);
+    assert_eq!(
+        test.run(&["--format", "json", "daemon", "stop"]).json()["stopped"],
+        true
+    );
+    assert!(test.daemons().is_empty());
 }
 
 #[test]
 fn after_a_daemon_is_killed_the_next_read_runs_in_process_and_starts_another() {
     let test = Test::new();
     let project = test.project();
+    crate::settle();
     let direct = test.direct(&project, READ);
     let (_, killed) = test.start();
     let (socket, _) = test.paths_of(&mara());
@@ -675,12 +681,12 @@ fn code_operations_through_the_daemon_match_direct_mode() {
 }
 
 /// How long the grammar may take on the file that stalls it: the length of the scan.
-const STALLED_SCAN: Duration = Duration::from_secs(10);
+const STALLED_SCAN: Duration = Duration::from_secs(3);
 
 /// While a request over code links scans a file that keeps the grammar busy, a read of the same
 /// project that needs no code is answered: the scan holds none of the session's inputs ("Sessions,
 /// watching and concurrency", REQ-READS-DURING-VALIDATION). By order: the read returns while the
-/// scanning request still runs, long before the grammar's time is up.
+/// scanning request is still running, before its timeout could release the read.
 fn a_read_is_answered_while_a_code_scan_runs(scanning: &[&str]) {
     let test = Test::new();
     let (project, home) = grammar_project(&test, "project", "rust");
@@ -696,6 +702,7 @@ fn a_read_is_answered_while_a_code_scan_runs(scanning: &[&str]) {
     let direct = test.direct(&project, &read);
     assert_direct(&test.run_in(&project, &read, &[]), &direct);
     fs::write(project.join("src/stall.rs"), "// stall here\nfn z() {}\n").unwrap();
+    let started = Instant::now();
     let mut scanning = test.spawn_in(&project, scanning);
     // The grammar's thread exists once the scan has begun to use it.
     let deadline = Instant::now() + crate::WAIT;
@@ -710,14 +717,13 @@ fn a_read_is_answered_while_a_code_scan_runs(scanning: &[&str]) {
         );
         thread::sleep(Duration::from_millis(10));
     }
-    let started = Instant::now();
     let answered = test.run_in(&project, &read, &[]);
     let waited = started.elapsed();
     assert!(
         scanning.try_wait().unwrap().is_none(),
         "the read was answered only after the scan ended ({waited:?})"
     );
-    assert!(waited < STALLED_SCAN / 2, "the read waited {waited:?}");
+    assert!(waited < STALLED_SCAN, "scan and read took {waited:?}");
     assert_direct_but_counts(&answered, &direct);
     let scanned = finish(scanning);
     assert!(

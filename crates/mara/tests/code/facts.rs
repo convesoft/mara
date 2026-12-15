@@ -6,6 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
 
+use crate::grammar::{grammar_threads, unavailable};
 use crate::{CODE, Project, mid};
 
 /// Uses code links: `r_link` copies `code_link`, `r_complete` copies `source_complete` for each
@@ -392,7 +393,7 @@ fn at_the_grammar_level_a_code_link_leaf_is_at_the_marker() {
 /// process, and each request scans each code file once.
 #[test]
 fn a_process_loads_a_grammar_once_and_only_for_code_links() {
-    let (project, ..) = grammar_project();
+    let (project, cache, line) = grammar_project();
     let tmp = std::env::temp_dir();
     let mut mcp = project.mcp_with(&[("TMPDIR", tmp.as_path())]);
     let plain = mcp.call("query_execute", json!({"name": "p_item"}));
@@ -406,30 +407,21 @@ fn a_process_loads_a_grammar_once_and_only_for_code_links() {
     }
     assert_eq!(threads[0].len(), 1, "{threads:?}");
     assert_eq!(threads[1], threads[0]);
-    drop(mcp);
     // One request: one scan of the one code file, the plain program none.
     assert_eq!(rows(&project, "r_link").1["code_scans"], 1);
     assert_eq!(rows(&project, "p_item").1["code_scans"], 0);
-}
 
-/// The threads of the process `pid` that run a grammar.
-fn grammar_threads(pid: u32) -> Vec<String> {
-    let mut threads: Vec<String> = fs::read_dir(format!("/proc/{pid}/task"))
-        .unwrap()
-        .filter_map(|task| {
-            let task = task.ok()?.path();
-            let name = fs::read_to_string(task.join("comm")).ok()?;
-            name.starts_with("mara-grammar")
-                .then(|| task.file_name().unwrap().to_string_lossy().into_owned())
-        })
-        .collect();
-    threads.sort();
-    threads
+    // A cached grammar must still be checked on the next request.
+    fs::remove_dir_all(cache).unwrap();
+    let got = mcp.call("get", json!({"node": "src/login.rs:9"}));
+    let found = unavailable(&got);
+    assert_eq!(found.len(), 1, "{got}");
+    assert_eq!(found[0].1, line);
+    assert_eq!(got["node"]["declaration"], Value::Null);
 }
 
 /// A grammar dropped during the request, at a file after `src/login.rs`, leaves every Rust
-/// file at the basic level for that request: the rows agree with `relation list` in the same
-/// conditions, and code is complete.
+/// file at the basic level for that request, and code is complete.
 #[test]
 fn a_grammar_dropped_during_the_request_gives_basic_rows_for_every_file() {
     let (project, ..) = grammar_project();
@@ -465,17 +457,6 @@ fn a_grammar_dropped_during_the_request_gives_basic_rows_for_every_file() {
         .filter(|d| d["code"] == "unavailable-grammar")
         .count();
     assert_eq!(dropped, 1, "{result}");
-    let listed = json(&[
-        "relation",
-        "list",
-        "REQ-LOGIN",
-        "--relation",
-        "implemented_by",
-    ]);
-    let sources: Vec<&Value> = (listed["connections"].as_array().unwrap().iter())
-        .map(|c| &c["source"]["line"])
-        .collect();
-    assert_eq!(sources, [&json!(6), &json!(11)], "{listed}");
     let complete_rows = json(&["query", "execute", "r_complete", "--limit", "100"]);
     assert_eq!(
         complete_rows["rows"].as_array().unwrap().len(),

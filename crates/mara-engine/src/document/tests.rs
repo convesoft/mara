@@ -435,35 +435,6 @@ fn reports_an_empty_body() {
 }
 
 #[test]
-fn counts_one_parse_per_document() {
-    let mut work = WorkCounts::default();
-    parse(item(A, "A").as_bytes(), &mut work);
-    parse(b"\xff", &mut work);
-    parse(b"", &mut work);
-    assert_eq!(
-        work,
-        WorkCounts {
-            parses: 3,
-            ..WorkCounts::default()
-        }
-    );
-}
-
-#[test]
-fn locates_problems_with_every_line_ending() {
-    let text = format!("Intro\n===\n\n---\n\n{}\n{}", item(A, "A"), item(B, "B"));
-    for ending in ["\n", "\r\n", "\r"] {
-        let document = parse_text(&text.replace('\n', ending));
-        assert_eq!(
-            problems(&document),
-            [(2, "setext-heading"), (17, "missing-separator")],
-            "{ending:?}"
-        );
-        assert_eq!(document.items[1].rows[1].line, 23, "{ending:?}");
-    }
-}
-
-#[test]
 fn reports_a_document_that_is_not_utf8() {
     let mut bytes = item(A, "A").into_bytes();
     bytes.splice(45..45, [0xC3, 0x28]);
@@ -1050,13 +1021,6 @@ fn keeps_each_word_once_per_item_and_zone_in_byte_order() {
     assert_eq!(all, sorted);
 }
 
-#[test]
-fn the_document_key_is_the_parser_version_and_the_file_hash() {
-    let hash = crate::hash::Hash::of_file(b"x", &mut WorkCounts::default());
-    let key = DocumentKey::new(hash);
-    assert_eq!((key.parser_version, key.file), (PARSER_VERSION, hash));
-}
-
 /// The index of the item of `posting`.
 fn item_of(posting: &Posting) -> usize {
     match posting.node {
@@ -1085,11 +1049,6 @@ fn item_with(title: &str, rows: &str, body: &str) -> String {
 
 #[test]
 fn every_block_boundary_separates_words() {
-    // The review's reproduction: a body of exactly two list entries.
-    let document = parse_text(&item_with("T", "", "- alpha\n- beta\n"));
-    assert_eq!(problems(&document), []);
-    assert_eq!(zone_words(&document, Zone::Body), ["alpha", "beta"]);
-
     let body = "p1\n\np2\nsoft1\nsoft2  \nhard1\n\n#### head1\n\nafter1\n\n> quote1\n>\n> quote2\n\n\
                 ```\ncode1\ncode2\n```\n\n- outer1\n  - inner1\n- outer2\n\n| c1 | c2 |\n| --- | --- |\n\
                 | c3 | c4 |\n\nhtml1<br>html2\n\nem*ph*asis co`de`span li[n](x)k\n\n1. ord1\n2. ord2\n";

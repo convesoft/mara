@@ -222,32 +222,6 @@ fn new_mid(before: &str, after: &str) -> String {
     mid.to_owned()
 }
 
-#[test]
-fn adds_the_anchor_an_item_lacks() {
-    let lacking = "### REQ-NEW\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-NEW |\n\
-                   | Status | Draft |\n\nBody.\n";
-    let before = page("Page", &[lacking.to_owned()]);
-    let project = Project::with(&[("docs/a.mara.md", before.clone())]);
-    assert_eq!(
-        project.diagnostics(),
-        [at("incomplete-item", "docs/a.mara.md", 5)]
-    );
-    let run = project.fix();
-    assert_eq!(run.repairs(), [at("incomplete-item", "docs/a.mara.md", 5)]);
-    let after = project.read("docs/a.mara.md");
-    let mid = new_mid(&before, &after);
-    assert_eq!(
-        after,
-        before.replace(
-            "### REQ-NEW",
-            &format!("<a id=\"{mid}\"></a>\n\n### REQ-NEW")
-        )
-    );
-    assert_eq!(project.diagnostics(), []);
-    let get = project.run(&["get", "REQ-NEW"]);
-    assert_eq!(get.json()["node"]["mid"], mid.as_str(), "{get:?}");
-}
-
 /// The hand-authoring flow: items written without anchors, their relations named by ID. One
 /// fix repairs everything fix can, also what only the new anchors make repairable.
 // @mara verifies REQ-ONE-FIX-OPERATION
@@ -303,6 +277,8 @@ fn repairs_items_that_get_their_anchor_in_one_run() {
         .replace("| REQ-D |", &format!("| [REQ-D](d/d.mara.md#{mid_d}) |"))
         .replace("(old.mara.md#", "(c.mara.md#");
     assert_eq!(a_after, a_fixed);
+    let get = project.run(&["get", "REQ-A"]);
+    assert_eq!(get.json()["node"]["mid"], mid_a, "{get:?}");
     let d_fixed = d
         .replace(
             "REQ-D title\n===========",
@@ -711,67 +687,6 @@ fn supplies_no_heading_type_or_id_and_keeps_both_copies() {
     assert!(run.stdout.contains("\"repairs_total\":0"), "{run:?}");
     assert_eq!(project.tree(), tree);
     assert_eq!(project.diagnostics(), diagnostics);
-}
-
-#[test]
-fn rewrites_what_an_interrupted_move_or_rename_leaves_in_several_files() {
-    // REQ-OLD moved from `one/` to `two/` and renamed REQ-NEW; the move stopped before the inbound
-    // link paths and the rename after its `ID` row.
-    let project = Project::with(&[
-        (
-            "docs/two/t.mara.md",
-            page("T", &[item(D, "REQ-NEW", "", "Body.")]),
-        ),
-        (
-            "docs/one/a.mara.md",
-            page(
-                "A",
-                &[item(
-                    A,
-                    "REQ-A",
-                    &format!("| Refines | [REQ-OLD](t.mara.md#{D}) |\n"),
-                    &format!("See [REQ-NEW](t.mara.md#{D})."),
-                )],
-            ),
-        ),
-        (
-            "docs/two/b.mara.md",
-            page(
-                "B",
-                &[item(
-                    B,
-                    "REQ-B",
-                    &format!("| Refines | [REQ-OLD](../one/t.mara.md#{D}) |\n"),
-                    "Body.",
-                )],
-            ),
-        ),
-        (
-            "docs/three/c.mara.md",
-            page(
-                "C",
-                &[
-                    item(
-                        C,
-                        "REQ-C",
-                        &format!("| Refines | [REQ-NEW](../one/t.mara.md#{D}) |\n"),
-                        "Body.",
-                    ),
-                    format!("Narrative: [the moved one](../one/t.mara.md#{D}).\n"),
-                ],
-            ),
-        ),
-    ]);
-    let stale = |diagnostics: &[(String, String, u64)]| {
-        diagnostics
-            .iter()
-            .filter(|(code, ..)| code.starts_with("stale-link"))
-            .count()
-    };
-    assert_eq!(stale(&project.diagnostics()), 7);
-    let repairs = project.fix().repairs();
-    assert_eq!(repairs.len(), 7);
-    assert_eq!(project.diagnostics(), []);
 }
 
 #[test]

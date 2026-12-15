@@ -173,6 +173,7 @@ fn times(stats: &Value, factor: u64) -> Value {
 fn a_server_sends_calls_to_the_daemon_that_the_cli_started() {
     let test = Test::new();
     let project = test.project();
+    crate::settle();
     let (text, stats) = direct(&test, &project);
     test.run_in(&project, CLI_READ, &[]).succeeded();
     let pid = test.wait_for_daemon();
@@ -190,13 +191,13 @@ fn a_server_sends_calls_to_the_daemon_that_the_cli_started() {
 fn a_server_serves_in_process_until_a_daemon_runs_and_then_through_it() {
     let test = Test::new();
     let project = test.project();
+    crate::settle();
     let (text, stats) = direct(&test, &project);
     let mut server = Server::start(&test, &project, &[], &[]);
     let process = server.child.id();
     assert_eq!(server.call_and_wait(), text);
     let first = test.wait_for_daemon_beside(&[process]);
     test.wait_for_session(&project);
-    thread::sleep(Duration::from_secs(2));
     assert_eq!(server.call_and_wait(), text);
     test.run(&["daemon", "stop"]).succeeded();
     assert_eq!(test.daemons(), [process]);
@@ -204,7 +205,6 @@ fn a_server_serves_in_process_until_a_daemon_runs_and_then_through_it() {
     let second = test.wait_for_daemon_beside(&[process]);
     assert_ne!(first, second);
     test.wait_for_session(&project);
-    thread::sleep(Duration::from_secs(2));
     assert_eq!(server.call_and_wait(), text);
     assert_eq!(server.finish(), times(&stats, 4));
 }

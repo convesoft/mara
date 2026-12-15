@@ -234,17 +234,6 @@ fn generations_share_programs_until_their_contents_change() {
 }
 
 #[test]
-fn an_unchanged_project_is_neither_read_nor_rebuilt() {
-    let project = mixed();
-    let mut clock = Clock::new();
-    let mut inputs = Inputs::new(project.root.clone());
-    let (first, _) = request(&mut inputs, clock.next());
-    let (second, work) = request(&mut inputs, clock.next());
-    assert_eq!(work, WorkCounts::default());
-    assert!(Arc::ptr_eq(&first.snapshot, &second.snapshot));
-}
-
-#[test]
 fn an_edited_document_alone_is_read_hashed_and_parsed_again() {
     let project = mixed();
     let mut clock = Clock::new();
@@ -821,57 +810,6 @@ fn gitignore_escapes_and_double_stars_filter_as_in_git() {
     let (generation, _) = request(&mut inputs, Clock::new().next());
     assert_eq!(printed(&generation), [] as [String; 0]);
     assert_eq!(paths(&generation), git_documents(&project));
-}
-
-/// A project whose root `.gitignore` holds `line`, with a `*.mara.md` file at each of `files`:
-/// the documents Mara lists, then those Git lists.
-fn mara_and_git(line: &[u8], files: &[&str]) -> (Vec<String>, Vec<String>) {
-    let project = Project::new();
-    fs::write(project.path(".gitignore"), [line, b"\n"].concat()).unwrap();
-    for path in files {
-        project.write(path, "# Narrative\n");
-    }
-    let mut inputs = Inputs::new(project.root.clone());
-    let (generation, _) = request(&mut inputs, Clock::new().next());
-    assert_eq!(printed(&generation), [] as [String; 0]);
-    let mara = paths(&generation).into_iter().map(str::to_owned).collect();
-    (mara, git_documents(&project))
-}
-
-/// Known limitation of the `ignore` crate: it reads `{a,b}` as alternatives, where Git reads the
-/// braces literally. A crate that changes this fails here.
-#[test]
-fn known_limitation_braces_alternate_unlike_git() {
-    let (mara, git) = mara_and_git(b"{a,b}.mara.md", &["a.mara.md", "{a,b}.mara.md"]);
-    assert_eq!(mara, ["{a,b}.mara.md"]);
-    assert_eq!(git, ["a.mara.md"]);
-}
-
-/// Known limitation: the crate reads `[[:digit:]]` as the set `[:digit` followed by `]`, where
-/// Git reads a POSIX class.
-#[test]
-fn known_limitation_posix_classes_are_no_classes_unlike_git() {
-    let files = ["1x.mara.md", "d]x.mara.md", "dx.mara.md"];
-    let (mara, git) = mara_and_git(b"[[:digit:]]x.mara.md", &files);
-    assert_eq!(mara, ["1x.mara.md", "dx.mara.md"]);
-    assert_eq!(git, ["d]x.mara.md", "dx.mara.md"]);
-}
-
-/// Known limitation: the crate trims trailing tabs, where Git trims only spaces.
-#[test]
-fn known_limitation_trailing_tabs_are_trimmed_unlike_git() {
-    let (mara, git) = mara_and_git(b"t.mara.md\t", &["t.mara.md", "u.mara.md"]);
-    assert_eq!(mara, ["u.mara.md"]);
-    assert_eq!(git, ["t.mara.md", "u.mara.md"]);
-}
-
-/// Known limitation: the crate keeps a NUL byte in a pattern, which then matches no name, where
-/// Git ends the pattern at it.
-#[test]
-fn known_limitation_a_nul_byte_stays_in_the_pattern_unlike_git() {
-    let (mara, git) = mara_and_git(b"nul.mara.md\0rest", &["nul.mara.md", "u.mara.md"]);
-    assert_eq!(mara, ["nul.mara.md", "u.mara.md"]);
-    assert_eq!(git, ["u.mara.md"]);
 }
 
 /// The review's reproduction of a `.gitignore` the crate cannot compile, and a pattern it

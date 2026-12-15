@@ -18,9 +18,9 @@ use crate::{NIGHTLY_SIZE, PULL_REQUEST_SIZES, SEED, cli, mcp};
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn cold_counts() {
-    for size in PULL_REQUEST_SIZES {
-        cold_counts_at(size);
-    }
+    // Scaling measures each operation at 1×, 4× and 16×. Check its exact work here
+    // and at 64× in the nightly run.
+    cold_counts_at(1);
 }
 
 #[test]
@@ -318,9 +318,9 @@ fn check_cold(
 /// exactly the visits.
 #[test]
 fn hub_counts() {
-    for size in PULL_REQUEST_SIZES {
-        let hub = Hub::generate(size);
-        let generated = SystemTime::now();
+    let hubs = PULL_REQUEST_SIZES.map(|size| (size, Hub::generate(size)));
+    let generated = SystemTime::now();
+    for (size, hub) in &hubs {
         let run = cli::run(hub.root(), &["project", "validate"], 0);
         let documents = hub.edges.div_ceil(100) as u64 + 1;
         let (items, edges) = (hub.items as u64, hub.edges as u64);
@@ -344,16 +344,19 @@ fn hub_counts() {
             ..expected
         };
         assert_eq!(run.work, listed, "relation list of the hub at {size}×");
-        // A rename and a move of the hub rewrite every edge's link, and the rename every marker.
-        let mut last_write = generated;
-        for args in hub_writes() {
-            restore::settle(last_write);
+    }
+    // Let all three projects settle together between writes.
+    let mut last_write = generated;
+    for args in hub_writes() {
+        restore::settle(last_write);
+        for (size, hub) in &hubs {
+            let documents = hub.edges.div_ceil(100) as u64 + 1;
             let mut run = None;
             let written = Written::learn(hub.root(), || run = Some(cli::run(hub.root(), &args, 0)));
             // The rename reads and rewrites code; the move reads none. No code is scanned after
             // the edit.
             let code = match args[1] {
-                "rename" => code,
+                "rename" => hub.code_files as u64,
                 _ => 0,
             };
             let expected = WorkCounts {
@@ -375,8 +378,8 @@ fn hub_counts() {
                 "{args:?} at {size}×"
             );
             written.restore();
-            last_write = SystemTime::now();
         }
+        last_write = SystemTime::now();
     }
 }
 
