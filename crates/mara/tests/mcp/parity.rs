@@ -184,6 +184,10 @@ fn create_guide<'a>(path: &'a str, body: &'a str) -> [&'a str; 10] {
     ]
 }
 
+fn update_guide(body: &str) -> [&str; 5] {
+    ["item", "update", "GOAL-GUIDE", "--body", body]
+}
+
 // @mara verifies ADR-READ-BACK-EVERY-EDIT
 // @mara verifies REQ-CLI-MCP-PARITY
 // @mara verifies REQ-MOVE-ITEM
@@ -243,29 +247,135 @@ fn edits_preserve_the_first_footnote_of_untouched_text() {
     let first = "[^ß]: First.";
     let later = "[^ss]: Later.";
     let inside = item.replace("Details.", &format!("Details.\n\n{first}"));
-    let update = |body| ["item", "update", "GOAL-GUIDE", "--body", body];
+
     let delete = ["item", "delete", "GOAL-GUIDE"];
     p.dir
         .write(path, &format!("{reference}\n\n---\n\n{inside}"));
     p.refused(&delete, "unreadable-edit");
+    // A move plans to write the destination before removing the source.
+    p.refused(
+        &["item", "move", "GOAL-GUIDE", "docs/new.mara.md"],
+        "unreadable-edit",
+    );
     p.dir.write(
         path,
         &format!("{reference}\n\n---\n\n{inside}\n---\n\n{later}\n"),
     );
     p.refused(&delete, "unreadable-edit");
-    p.refused(&update("Details."), "unreadable-edit");
+    p.refused(&update_guide("Details."), "unreadable-edit");
 
     p.dir.write(
         path,
         &format!("{reference}\n\n---\n\n{item}\n---\n\n{first}\n"),
     );
-    p.refused(&update("Details.\n\n[^ß]: Shadow."), "unreadable-edit");
+    let before = p.dir.files();
+    let failure = p.expect(&update_guide("Details.\n\n[^SS]: First."), 1);
+    assert_eq!(failure["error"]["code"], "unreadable-edit");
+    let message = failure["error"]["message"].as_str().unwrap();
+    assert!(message.contains("definition `[^SS]`"), "{message}");
+    assert!(message.contains("shadow the one at line"), "{message}");
+    assert_eq!(p.dir.files(), before);
 
     let page = format!("{reference}\n\n{first}\n\n---\n\n{item}");
     p.dir.write(path, &page);
     let body = format!("Details.\n\n{later}");
-    p.expect(&update(&body), 0);
+    p.expect(&update_guide(&body), 0);
     assert_eq!(p.dir.read(path), page.replace("Details.", &body));
+    p.expect(&["project", "validate"], 0);
+    p.finish();
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-UPDATE-ITEM
+// @mara verifies REQ-RENAME-ID
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+// @mara verifies REQ-CLI-MCP-PARITY
+#[test]
+fn a_shared_footnote_survives_updates_and_link_renames() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let path = "docs/guide.mara.md";
+    let created = p.expect(&create_guide(path, "Details."), 0);
+    let mid = created["item"]["mid"].as_str().unwrap();
+    let item = p.dir.read(path);
+
+    let note = format!("[^ß]: **Read [GOAL-GUIDE](#{mid})**.  \n    Next.\n\n        code");
+    let body = format!("Details.\n\n{note}");
+    for page in [
+        format!("Page[^SS].\n\n---\n\n{item}"),
+        item.replace("## Guide", "## Guide[^SS]"),
+    ] {
+        p.dir.write(path, &page.replace("Details.", &body));
+        p.expect(&["project", "validate"], 0);
+        assert_eq!(p.expect(&update_guide(&body), 0)["files"], json!([]));
+        for change in [
+            body.replace("Details.", "New prose."),
+            body.replace("]: ", "]:  "),
+        ] {
+            p.expect(&update_guide(&change), 0);
+            assert_eq!(p.dir.read(path), page.replace("Details.", &change));
+        }
+        for change in [
+            "No note.".to_owned(),
+            body.replace("Next.", "Changed."),
+            body.replace("  \n", "\n"),
+            body.replace("        code", "         code"),
+            format!("[^SS]: Shadow.\n\n{body}"),
+        ] {
+            p.refused(&update_guide(&change), "unreadable-edit");
+        }
+    }
+    let before = p.dir.read(path);
+    p.expect(&["item", "rename", "GOAL-GUIDE", "GOAL-BOOK"], 0);
+    assert_eq!(p.dir.read(path), before.replace("GOAL-GUIDE", "GOAL-BOOK"));
+    p.expect(&["project", "validate"], 0);
+    let linked = "Details.\n\n[^ß]: *[See][r]*.\n\n[r]: /old\n\nEnd.";
+    let page = format!("Page[^SS].\n\n---\n\n{item}");
+    p.dir.write(path, &page.replace("Details.", linked));
+    p.refused(
+        &update_guide(&linked.replace("/old", "/new")),
+        "unreadable-edit",
+    );
+    p.finish();
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-ONE-FIX-OPERATION
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies REQ-CLI-MCP-PARITY
+#[test]
+fn fix_preserves_a_shared_footnote_inside_each_repair() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let path = "docs/guide.mara.md";
+    let note = "[^n]: Shared page note.";
+    let draft = format!("Page[^n].\n\n---\n\n{DRAFT}\n{note}\n");
+    p.dir.write(path, &draft);
+    let fix = ["project", "fix"];
+    let result = p.expect(&fix, 0);
+    assert_eq!(result["repairs_total"], 1);
+    assert_eq!(result["repairs"][0]["code"], "incomplete-item");
+    let item = p.expect(&["get", "GOAL-ONE"], 0);
+    let mid = item["node"]["mid"].as_str().unwrap();
+    let fixed = draft.replace("## One", &format!("<a id=\"{mid}\"></a>\n\n## One"));
+    assert_eq!(p.dir.read(path), fixed);
+    let before = p.dir.files();
+    assert_eq!(p.expect(&fix, 0)["repairs_total"], 0);
+    assert_eq!(p.dir.files(), before);
+
+    let page = fixed.replace(&format!("\n{note}\n"), "").replace(
+        "Page[^n].",
+        &format!("Page[^n].\n\n[GOAL-ONE][r]\n\n{note}\n\n[r]: wrong.mara.md#{mid}"),
+    );
+    p.dir.write(path, &page);
+    let result = p.expect(&fix, 0);
+    assert_eq!(result["repairs_total"], 1);
+    assert_eq!(result["repairs"][0]["code"], "stale-link-path");
+    assert_eq!(p.dir.read(path), page.replace("wrong.mara.md", ""));
+    let before = p.dir.files();
+    assert_eq!(p.expect(&fix, 0)["repairs_total"], 0);
+    assert_eq!(p.dir.files(), before);
     p.expect(&["project", "validate"], 0);
     p.finish();
 }
