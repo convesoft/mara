@@ -166,8 +166,7 @@ jobs:
           DIRECTORY: ${{ steps.tarballs.outputs.directory }}
         run: .github/scripts/release-dry-run.sh "$DIRECTORY"
       # Prints the notes that Tag would publish, and the tag, push and release it would make, with the
-      # push arguments of Tag. The release lookup uses the read-only job token. Nx also looks up
-      # authors' GitHub usernames while rendering the notes.
+      # push arguments of Tag. The release lookup uses the read-only job token.
       - name: nx release changelog --dry-run
         env:
           GH_TOKEN: ${{ github.token }}

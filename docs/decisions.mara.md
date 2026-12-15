@@ -169,6 +169,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 
 - **Decision** Dispatch releases manually from a tested commit on `main`. Default to a dry run. Publish verified tarballs before tagging the commit.
+- **Decision** Credit authors by name in release notes. Disable GitHub username lookup because Nx sends commit email addresses to external services even during dry runs.
 - **Rejected** Publishing on every merge that changes `CHANGELOG.md` would turn a changelog edit into a release.
 - **Rejected** Publishing from the integration branch would conflict with the release environment’s branch policy and existing provenance.
 - **Rejected** Automatic dry runs on every push would queue ahead of manual releases.
