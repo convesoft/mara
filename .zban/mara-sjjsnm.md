@@ -45,8 +45,7 @@ Passed in re-check 3 and not to be re-opened: the D1/D2 cases of re-check 2; 144
 
 ## Tasks
 
-- [ ] D1, D2 and D6: no accepted edit changes what bytes it did not write read as (items, titles, rows, values, links and their targets, mentions, images, footnotes, headings, front matter, search words). Each with a test that fails without the fix
-- [ ] D3 and the inverse of D6: valid edits pass
+- [ ] D1 and D2: no accepted edit changes what bytes it did not write read as (items, titles, rows, values, links and their targets, mentions, images, footnotes, headings, front matter, search words). Each with a test that fails without the fix
 - [ ] D4: `insert`, `remove` and the guard are near-linear for many splices in one edit
 - [ ] D5: the wall-clock test is replaced by tests that fail on a planted quadratic path and cannot fail without a fault, as `docs/performance.mara.md#measure-work-and-scaling` specifies (work counters, or the release `performance` harness)
 - [ ] `docs/authoring/index.mara.md#writing-item-text` and ADR-READ-BACK-EVERY-EDIT state the rule as built
@@ -68,6 +67,20 @@ The orchestrator's triage of the six findings, all exotic:
 
 Add the early-ending inserted item as its own case. Decide whether the guard requires an exact span, align Expect::Item and the guidance, and preserve the create and update refusals.
 
-- [ ] Decide whether the guard itself should refuse an inserted item that ends before its text, and align `docs/authoring/index.mara.md#writing-item-text` and the `Expect::Item` comment
+The guard and documentation work moved to mara-954mmz.
 
 See REQ-MINIMAL-REWRITE, REQ-WORK-FOLLOWS-CHANGE.
+
+## Decisions made
+
+Under delegated technical triage for 0.4.0, the orchestrator promoted three cases reproduced through the CLI at `2ebb9b6`. These remain open and block mara-chjvk9. Only the exact bytes an edit changes may read differently.
+
+- D6 and its inverse moved to mara-7nfqsg. A move can silently switch footnotes between two valid pages with one definition each. A later equivalent label can also cause a false refusal.
+- D3 moved to mara-pj6sve. An unchanged page footnote can prevent a body update or a missing-anchor repair. This depends on D6 to identify the first matching definition.
+- The consolidated mara-w8gafr case moved to mara-954mmz. A final top-level break escapes the check that catches following narrative. Retrying an update can append separators, reference definitions or spaces. Reject early boundaries while allowing trailing definitions and whitespace.
+
+Keep D1, D2, D4, D5 and the corresponding authoring guidance and decision work deferred.
+
+- No public operation reproduced D1’s zero-byte no-op or D2’s partial-block edit that opens an unclosed HTML comment.
+- D4 needs many insertions or removals in one document. Only conversion takes that path and ADR-NO-CONVERTER-SCALING excludes it from the scaling contract.
+- D5’s debug wall-clock test missed a planted regression, but no false failure has been demonstrated. Release CPU growth tests cover the actual write operations under ADR-SCALING-CPU-TIME.
