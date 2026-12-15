@@ -1,6 +1,6 @@
 ---
 title: Clarify which item operations accept path and line references in the agent guide
-status: todo
+status: in-progress
 type: bug
 discovered_from: mara-1tx322
 created_at: 2026-12-15T17:36:04Z
