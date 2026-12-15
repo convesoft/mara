@@ -85,6 +85,7 @@ pub(super) fn line_starts(contents: &[u8]) -> Vec<usize> {
 }
 
 impl Outline {
+    // @mara implements REQ-CODE-MARKER-LINKS
     /// The outline of `contents`, whose lines start at `starts`, from what a grammar found in
     /// it. Ranges outside the contents are cut to them, and empty ones are dropped.
     pub(super) fn new(contents: &[u8], starts: &[usize], syntax: &Syntax) -> Outline {
@@ -169,8 +170,8 @@ impl Outline {
             let range = outline.runs[index].range.clone();
             let line = line_of(range.start);
             let owner = if outline.first_text[line - 1] != range.start {
-                // After code on its line: that code's owner.
-                outline.containing(outline.first_text[line - 1])
+                // Any run at the line's first text starts earlier, so its owner is known.
+                outline.owner(line)
             } else {
                 let next = next[index];
                 outline
