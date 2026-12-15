@@ -1,9 +1,8 @@
 ---
 title: Purge redundant tests and repeated test workloads
-status: done
+status: in-progress
 type: task
 created_at: 2026-12-15T06:26:55Z
-closed_at: 2026-12-15T07:38:08Z
 ---
 
 Remove duplicate and brittle tests while retaining distinct behavior and documented checks, including REQ-WORK-FOLLOWS-CHANGE, REQ-NEAR-LINEAR-SCALING and REQ-SAME-RESULT-ON-EVERY-HOST.
@@ -47,3 +46,5 @@ Five alternating pairs of eight timestamp tests after warm-up gave medians of 6.
 - [x] Reproduce the x64 daemon shutdown failure in [job 152346630052](https://github.com/convesoft/mara/actions/runs/49487775584/job/152346630052). Check daemon exit independently of client scheduling and retain the cleanup assertions.
 
 Pausing each query client before stopping the daemon reproduced all four shutdown failures. Only the client PID remained each time. Exclude that PID alone from the immediate check, then require the client's original exit status and diagnostic. All four passed with the client paused, then passed ten iterations without the pause. The full local checks passed, including 618 main tests and 34 release checks.
+
+- [ ] Fix the stale socket and browser recovery races in [ARM job 152353225283](https://github.com/convesoft/mara/actions/runs/49489748701/job/152353225283) without losing REQ-FIRST-CALL-IN-PROCESS or REQ-EVALUATION-TIME-LIMIT coverage.
