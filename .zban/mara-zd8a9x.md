@@ -1,6 +1,6 @@
 ---
 title: Keep external input completeness separate from code scan completeness
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
