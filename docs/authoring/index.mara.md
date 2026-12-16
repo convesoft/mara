@@ -243,6 +243,8 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 | Justifies | [REQ-MINIMAL-REWRITE](writes.mara.md#01M7BF6HHH01T5XJNAF7DM433R) |
 
 - Parse the proposed bytes before writing. Reject edits that change the meaning of surrounding Markdown.
+- Check every reference in the proposed fix, including those between a shared definition and its users. A repaired mention keeps its kind, query, fragment and title. A repaired relation must read as the canonical link.
+- Refuse the whole fix if another reference would change, including an image that uses the same definition. A check outside the replaced bytes would miss these changes.
 - Resolve each footnote to the first definition in document order using the Markdown parser’s whitespace rules and Unicode case folding. Preserve the label spelling. Lowercasing alone can miss that `[^SS]` uses an earlier `[^ß]` definition.
 - Refuse a new item that uses a footnote definition outside it. Refuse an edit that deletes or shadows the target of an untouched reference, even if another definition matches.
 - When an update or repair replaces a shared definition, keep it in the same replacement with the same Markdown structure, text and resolved links. Spaces after `[^n]:` can change. Comparing trimmed lines would miss a hard break or a change to indented code.
@@ -268,7 +270,11 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 | Justifies | [REQ-MOVE-ITEM](#01M7BF6GMB197M9NE49NZN0A29) |
 | Enforcement | Behavioral |
 
-Use the Markdown parser’s link, image and definition spans. Fix requires a unique literal destination. Move matches the destination after the label and accepts backslash escapes of ASCII punctuation. A repeated path in the label or title cannot identify the destination.
+Use the Markdown parser’s spans for links, images and definitions. Fix checks the destination after the last child of the link label or after the definition label. A bracket in code, an image, an HTML attribute or a comment can look like the end of the label.
+
+Fix skips a mention unless its full destination appears literally and only once in the link or definition. A copy in the title or label can make the match ambiguous. A skipped mention counts as zero repairs and keeps its diagnostic.
+
+Move matches the destination after the label and accepts backslash escapes of ASCII punctuation.
 
 For a move between files, refuse a fragment such as `#details` without a path or MID. The heading could move with the item or stay in the source. Guessing can silently change the target.
 
