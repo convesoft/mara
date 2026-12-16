@@ -1,6 +1,6 @@
 ---
 title: Prevent edits from erasing content after an ambiguous HTML block ending
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
