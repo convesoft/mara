@@ -625,3 +625,31 @@ incoming(m,s) :- edge(_,s,m,_,_), item(s,_,_,_,_,5), title(s,t), folded(t,_)"#
         );
     }
 }
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "times a release build: cargo test --release --package mara --test performance"
+)]
+fn repeated_relation_removal_growth_per_doubling() {
+    if cfg!(debug_assertions) {
+        panic!("scaling tests require a release build");
+    }
+    for (separated, layout) in [(false, "contiguous"), (true, "separated")] {
+        let projects = PULL_REQUEST_SIZES.map(|size| {
+            (
+                size,
+                crate::work_counters::repeated_relations(size, separated),
+            )
+        });
+        check_writes(
+            &projects,
+            &format!("mara relation remove on {layout} matches"),
+            |_, dir| {
+                cli::run(dir.path(), &crate::work_counters::REMOVE_RELATIONS, 0);
+            },
+            |dir| dir.path(),
+        );
+    }
+}

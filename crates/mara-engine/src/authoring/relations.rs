@@ -4,7 +4,7 @@ use super::{
     EditError, INVERSE_RELATION, MISSING_RELATION, RelationRow, Written, WrittenFile, describe,
     document_text, kind, read_back, resolve_item, schema, summary,
 };
-use crate::document::{Item, label_name};
+use crate::document::{Item, Row, label_name};
 use crate::read::ItemSummary;
 use crate::schema::Schema;
 use crate::snapshot::{ParsedFile, Snapshot};
@@ -58,7 +58,11 @@ pub fn relation_add(
         )));
     }
     let target_mid = &target_item.mid;
-    if let Some(row) = rows_to(source_item, &name, target_mid).next() {
+    if let Some(row) = source_item
+        .rows
+        .iter()
+        .find(|row| links_to(row, &name, target_mid))
+    {
         return Err(EditError::invalid(format!(
             "{} already has this relation, at line {}",
             describe(snapshot, from),
@@ -75,31 +79,14 @@ pub fn relation_add(
     let target_path = &snapshot.documents()[snapshot.items()[to].document].path;
     let text = document_text(snapshot, snapshot.items()[from].document)?;
     let link = write::link(id, target_mid, &document.path, target_path);
-    let splice = write::add_row(text, source_item, &name, &link);
-    let splices = [splice];
-    let new = read_back(
-        &mut ReadBack::knowing(snapshot),
-        &document.path,
-        &document.file,
-        &splices,
-        work,
-    )?;
-    let new_source = after(&new, source_item, &splices).expect("the read-back keeps the source");
-    let line = rows_to(new_source, &name, target_mid)
-        .last()
-        .expect("the read-back keeps the added row")
-        .line;
-    let target = summary_after(snapshot, to, &document.path, &new, &splices);
-    Ok(Written {
-        item: summary(&document.path, new_source),
-        relation: Some(RelationRow { name, target, line }),
-        files: vec![WrittenFile {
-            path: document.path.clone(),
-            contents: new.contents,
-            document: new.document,
-            created: false,
-        }],
-    })
+    let end = write::padded_end(text.as_bytes(), source_item.table.end);
+    let eol = write::line_ending(if end == text.len() {
+        text
+    } else {
+        &text[end..]
+    });
+    let splice = write::add_row_at(end, eol, &name, &link);
+    edit(snapshot, from, to, name, None, &[splice], work)
 }
 
 // @mara implements REQ-EDIT-RELATIONS
@@ -129,8 +116,9 @@ pub fn relation_remove(
             describe(snapshot, from)
         )));
     }
-    let rows: Vec<_> = rows_to(source_item, &name, &target_item.mid).collect();
-    let Some(first) = rows.first() else {
+    let rows = &source_item.rows;
+    let matches = |row: &Row| links_to(row, &name, &target_item.mid);
+    let Some(first) = rows.iter().position(matches) else {
         return Err(EditError::new(
             MISSING_RELATION,
             format!(
@@ -141,40 +129,116 @@ pub fn relation_remove(
             ),
         ));
     };
-    let line = first.line;
     let document = &snapshot.documents()[snapshot.items()[from].document];
     let text = document_text(snapshot, snapshot.items()[from].document)?;
-    let mut splices = Vec::with_capacity(rows.len());
-    for row in &rows {
-        // An item's table always holds its `Type` row besides a relation row.
-        let removal = write::remove_row(text, source_item, row).ok_or_else(|| {
+    let mut splices = Vec::new();
+    let mut end = first;
+    while end < rows.len() {
+        let start = end;
+        let row = &rows[start];
+        end += 1;
+        if !matches(row) {
+            continue;
+        }
+        let header = row.span.start == source_item.table.start;
+        // Only the delimiter can interrupt a run. A malformed line has no entry in rows.
+        while end < rows.len()
+            && matches(&rows[end])
+            && rows[end].line == rows[end - 1].line + 1 + usize::from(header && end == 1)
+        {
+            end += 1;
+        }
+        let unsafe_removal = || {
             EditError::invalid(format!(
-                "{}: the row at line {} is the table's only row",
-                document.path, row.line
+                "{}: cannot safely remove `{}` starting at line {}. Preserve any extra cells by \
+                 moving them out of the matching rows. If removing the header, make the next \
+                 surviving row fit the two-column delimiter",
+                document.path, row.key, row.line
             ))
-        })?;
-        splices.push(removal);
+        };
+        let promoted = if header {
+            Some((rows.get(end).ok_or_else(unsafe_removal)?, None))
+        } else {
+            None
+        };
+        let splice =
+            write::remove_rows(text, &rows[start..end], promoted).ok_or_else(unsafe_removal)?;
+        splices.push(splice);
     }
-    splices.sort_by_key(|splice| splice.range.start);
-    if splices
-        .windows(2)
-        .any(|pair| pair[0].range.end > pair[1].range.start)
+    edit(
+        snapshot,
+        from,
+        to,
+        name,
+        Some(rows[first].line),
+        &splices,
+        work,
+    )
+}
+
+// @mara implements ADR-READ-BACK-EVERY-EDIT
+fn edit(
+    snapshot: &Snapshot,
+    from: usize,
+    to: usize,
+    name: String,
+    removed_line: Option<usize>,
+    splices: &[Splice],
+    work: &mut WorkCounts,
+) -> Result<Written, EditError> {
+    let source_item = snapshot.item(from);
+    let document = &snapshot.documents()[snapshot.items()[from].document];
+    let old = &document.file.contents;
+    let mut end = write::padded_end(old, source_item.table.end);
+    // A terminated tail takes its own line ending. The last surviving row then ends
+    // just before the line break that precedes the deletion.
+    if let Some(last) = splices.last()
+        && last.range.end > end
     {
-        return Err(EditError::invalid(format!(
-            "{}: the item repeats this row next to its header row; remove the repeated rows by \
-             hand",
-            document.path
-        )));
+        end = last.range.start;
+        while end > 0 && matches!(old[end - 1], b'\r' | b'\n') {
+            end -= 1;
+        }
     }
     let new = read_back(
         &mut ReadBack::knowing(snapshot),
         &document.path,
         &document.file,
-        &splices,
+        splices,
         work,
     )?;
-    let new_source = after(&new, source_item, &splices).expect("the read-back keeps the source");
-    let target = summary_after(snapshot, to, &document.path, &new, &splices);
+    let new_source = after(&new, source_item, splices).expect("the read-back keeps the source");
+    if write::padded_end(&new.contents, new_source.table.end) != moved(end, splices)
+        || new.contents[new_source.body.clone()] != old[source_item.body.clone()]
+    {
+        return Err(EditError::new(
+            write::UNREADABLE_EDIT,
+            format!(
+                "{}: the edit would move text between the table and body. Repair the table by hand",
+                document.path
+            ),
+        ));
+    }
+    let line = match removed_line {
+        Some(line) => line,
+        None => {
+            let Some(added) = new_source
+                .rows
+                .last()
+                .filter(|row| links_to(row, &name, &snapshot.item(to).mid))
+            else {
+                return Err(EditError::new(
+                    write::UNREADABLE_EDIT,
+                    format!(
+                        "{}: the new row would not link to the target. Check the target ID and path",
+                        document.path
+                    ),
+                ));
+            };
+            added.line
+        }
+    };
+    let target = summary_after(snapshot, to, &document.path, &new, splices);
     Ok(Written {
         item: summary(&document.path, new_source),
         relation: Some(RelationRow { name, target, line }),
@@ -223,19 +287,12 @@ fn forward(schema: &Schema, relation: &str, request: [&str; 3]) -> Result<String
     ))
 }
 
-/// The rows of `item` of relation `name` whose link targets `mid`.
-fn rows_to<'i>(
-    item: &'i Item,
-    name: &'i str,
-    mid: &'i str,
-) -> impl Iterator<Item = &'i crate::document::Row> + 'i {
-    item.rows.iter().filter(move |row| {
-        row.name == name
-            && row
-                .link
-                .as_ref()
-                .is_some_and(|link| link.fragment.as_deref() == Some(mid))
-    })
+fn links_to(row: &Row, name: &str, mid: &str) -> bool {
+    row.name == name
+        && row
+            .link
+            .as_ref()
+            .is_some_and(|link| link.fragment.as_deref() == Some(mid))
 }
 
 /// Where the old offset `offset`, which no splice replaces, is after `splices`.
