@@ -1,10 +1,11 @@
 ---
 title: Review the decisions made in 0.4.0-rc.1
-status: in-progress
+status: done
 type: task
 tags:
   - maintainer
 created_at: 2026-11-22T18:44:35Z
+closed_at: 2026-12-16T10:57:53Z
 ---
 
 Review the decisions the orchestrator and workers made during the rc.1 epic under the maintainer’s delegation.
@@ -210,7 +211,7 @@ Follow-ups: mara-s6dn0x (JS formatting is not a local check), mara-6y6hnn (the d
 - 2026-11-23, provisional: on the maintainer's word ("also update it on 0.4.0-rc.1 so everything is consistent") the orchestrator edited the GitHub release `v0.4.0-rc.1`: title `v0.4.0-rc.1`, body the Nx notes without the 30 entries whose commits are ancestors of `d7f0e73`, the previous implementation, which rc.1 does not ship (46 entries left). Tag, assets and npm untouched. Undo: `gh release edit v0.4.0-rc.1 --notes-file` with the unfiltered Nx output; the same question for 0.4.0 is an open question in docs/distribution.mara.md.
 - 2026-11-23, for the maintainer to decide: `nx release changelog` sends each commit author's email address to ungh.cc, and then to GitHub's user search, to print GitHub names; the worker's local dry runs sent the maintainer's commit email there. `release.changelog.workspaceChangelog.renderOptions.applyUsernameToAuthors: false` turns it off; it stays at Nx's default, as in zban and nx-rust (`DES-RELEASE-WORKFLOW`). Since then no agent runs `nx release` locally.
 
-- [ ] The maintainer accepts Neon High’s independent review of the full rc.1 decision list in place of personal reading.
+- [x] The maintainer accepts Neon High’s independent review of the full rc.1 decision list in place of personal reading.
 
 ## Delegated technical review against 059822a
 
@@ -236,3 +237,15 @@ At that revision, only the maintainer’s personal reading attestation remained 
 - For mara-a3aq0n and mara-mknkec, ADR-DISPATCHED-RELEASE replaces automatic rehearsals, path filters and duplicate checks with manual dispatch. Keep manual Cargo versions without build metadata, selectable dist-tags and the prerelease ban on `latest`. Prepare rejects existing versions and tags. Dry run skips a package only if it appeared after Prepare. Require CI, dry run and omahawk measurements on the same `main` commit before live dispatch. Prepare does not check CI.
 - Keep shared setup, queued runs, uncached builds and SHA-256 checks. Only Publish and Tag get write access, with approval. Keep provenance, native-first publishing and registry checks against saved dist-tags. Retry failed jobs with the original artifacts and reject mismatches. Under mara-23j2h9, failed registry reads stop publication after bounded retries. Only a missing version warrants waiting for propagation. Keep the eight audit tasks and three related refactors closed as cancelled or consolidated.
 - Keep mara-n918j4's Nx notes for project mara, the `v<version>` title and tag, matching dry and live push arguments and recovery that preserves existing releases. Reject a release missing its remote tag. This overrides GitHub-generated notes. Confirm the provisional rc.1 exclusion of pre-rewrite claims. Leave past releases unchanged. Disable author email lookups before rehearsal in mara-wca0jn. Apply the ancestry boundary and upgrade guidance to stable notes in mara-b0fmb1.
+
+## Decisions made
+
+On 2026-12-16 the maintainer delegated the review to Neon High and explicitly approved closing this issue on that basis. This replaces the personal reading requirement for this issue only. Publication still requires separate maintainer approval in mara-chjvk9.
+
+Neon High reviewed the maintainer and orchestrator decisions, all 15 worker sections and the earlier review against `9cbbfad9ac8a8efc5454bb77c78b86fcd2a51475`. It recommended acceptance with no unresolved technical blocker. The packaging and notice checks in mara-a4m588, the author privacy fix in mara-wca0jn and the release notes in mara-b0fmb1 address the earlier concerns.
+
+Before publication, confirm whether the npm Trusted Publisher entries require the `release` environment. The November record named no environment and the current settings could not be verified. Check CI and the dry run on the same release commit under ADR-DISPATCHED-RELEASE. Scheduled performance verification remains with mara-4dr2p2.
+
+## Summary of Changes
+
+Recorded the delegated review and its acceptance. Checked the release dependencies, validated the schema and project, and inspected every page of the enforcement map.
