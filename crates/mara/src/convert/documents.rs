@@ -12,7 +12,7 @@ use mara_engine::work::WorkCounts;
 use mara_engine::write::{self, label};
 
 use super::report::Entry;
-use super::scan::{self, Block, Scan, Token};
+use super::scan::{self, Block, Markdown, Scan, Token};
 use super::schema::{Role, STATUS, Vocabulary};
 
 /// A document of the project as read.
@@ -22,11 +22,21 @@ pub struct Source {
     pub text: String,
     /// What the item format reads in it: the items of a document already converted.
     pub parsed: Document,
+    pub markdown: Markdown,
     /// Its `:::mara` blocks.
     pub scan: Scan,
 }
 
 impl Source {
+    fn tokens(&self, range: Range<usize>) -> Vec<Token<'_>> {
+        scan::tokens(
+            &self.text[range.clone()],
+            &self.markdown.raw,
+            &self.parsed,
+            range.start,
+        )
+    }
+
     /// Whether the document is already in the item format, as a stopped conversion leaves it:
     /// it holds items and no block. A rerun keeps it as it is, but for the rows that other
     /// documents' assertions give its items, and reports nothing of it: its lines are no longer
@@ -386,22 +396,21 @@ impl<'s> Conversion<'s> {
     /// links, thematic breaks as `<hr>`, setext headings as ATX headings, without the blank lines
     /// around it. Inline relations give rows.
     fn body(&mut self, source: usize, me: usize, text: &str, block: &Block) -> String {
-        let markdown = scan::markdown(text);
+        let document = &self.sources[source];
+        let relative = |range: &Range<usize>| {
+            (block.body.start <= range.start && range.end <= block.body.end)
+                .then(|| range.start - block.body.start..range.end - block.body.start)
+        };
         let first_line = block.line + 1 + block.metadata.len();
         let line_at = |offset: usize| first_line + text[..offset].matches('\n').count();
         let mut replacements: Vec<(Range<usize>, String)> = Vec::new();
-        for token in scan::tokens(
-            text,
-            &markdown.raw,
-            &self.sources[source].parsed,
-            block.body.start,
-        ) {
+        for token in document.tokens(block.body.clone()) {
             let line = line_at(token.range.start);
             if let Some(link) = self.token(source, Some(me), &token, line) {
                 replacements.push((token.range.clone(), link));
             }
         }
-        for range in &markdown.rules {
+        for range in document.markdown.rules.iter().filter_map(relative) {
             if starts_line(text, range.start) {
                 let rule = &text[range.clone()];
                 let marks = rule.trim_end_matches(['\n', '\r']);
@@ -410,10 +419,13 @@ impl<'s> Conversion<'s> {
                 if !next.is_empty() && !next.lines().next().unwrap_or_default().trim().is_empty() {
                     new.push('\n');
                 }
-                replacements.push((range.clone(), new));
+                replacements.push((range, new));
             }
         }
-        for (range, level) in &markdown.setext {
+        for (range, level) in &document.markdown.setext {
+            let Some(range) = relative(range) else {
+                continue;
+            };
             if !starts_line(text, range.start) {
                 continue;
             }
@@ -434,7 +446,7 @@ impl<'s> Conversion<'s> {
                 .collect();
             let ending = &heading[content_end..];
             let new = format!("{} {}{ending}", "#".repeat(*level), words.join(" "));
-            replacements.push((range.clone(), new));
+            replacements.push((range, new));
         }
         replacements.sort_by_key(|(range, _)| range.start);
         let converted = splice(text, &replacements);
@@ -458,9 +470,7 @@ impl<'s> Conversion<'s> {
             let Some(&me) = self.holders.get(&Holder::Item(index, number)) else {
                 continue;
             };
-            let text = &source.text[item.body.clone()];
-            let markdown = scan::markdown(text);
-            for token in scan::tokens(text, &markdown.raw, &source.parsed, item.body.start) {
+            for token in source.tokens(item.body.clone()) {
                 if token.in_label
                     && let Some(name) = token.relation
                     && let Role::Inverse(relation) = self.vocabulary.role(name)
@@ -708,16 +718,22 @@ impl<'s> Conversion<'s> {
     ) -> Option<usize> {
         let sources = self.sources;
         let text = &sources[index].text[range.clone()];
-        let markdown = scan::markdown(text);
         let first_line = 1 + sources[index].text[..range.start].matches('\n').count();
-        for token in scan::tokens(text, &markdown.raw, &sources[index].parsed, range.start) {
+        for token in sources[index].tokens(range.clone()) {
             let line = first_line + text[..token.range.start].matches('\n').count();
             if let Some(link) = self.token(index, None, &token, line) {
                 let at = range.start + token.range.start..range.start + token.range.end;
                 splices.push((at, link));
             }
         }
-        markdown.headings.last().copied().or(level)
+        sources[index]
+            .markdown
+            .headings
+            .iter()
+            .rev()
+            .find(|(at, _)| range.contains(at))
+            .map(|&(_, level)| level)
+            .or(level)
     }
 }
 

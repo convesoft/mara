@@ -374,13 +374,28 @@ pub const MAX_DOCUMENT_BYTES: usize = u32::MAX as usize;
 // @mara implements ADR-READ-BACK-EVERY-EDIT
 /// Parses the contents of one document and counts one parse in `work`.
 pub fn parse(bytes: &[u8], work: &mut WorkCounts) -> Document {
-    parse_within(bytes, MAX_DOCUMENT_BYTES, work)
+    parse_with_events(bytes, work, |_, _| {})
+}
+
+/// As [`parse`], also visiting each Markdown event and its byte range in the same pass.
+/// Conversion needs the source ranges of Markdown syntax that the document does not retain.
+pub fn parse_with_events(
+    bytes: &[u8],
+    work: &mut WorkCounts,
+    observe: impl FnMut(&Event<'_>, Range<usize>),
+) -> Document {
+    parse_within(bytes, MAX_DOCUMENT_BYTES, work, observe)
 }
 
 /// [`parse`], refusing a document of more than `limit` bytes, at most [`MAX_DOCUMENT_BYTES`].
 // Where `usize` has 32 bits, as in WebAssembly, `MAX_DOCUMENT_BYTES` is its maximum.
 #[cfg_attr(target_pointer_width = "32", allow(clippy::unnecessary_min_or_max))]
-fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
+fn parse_within(
+    bytes: &[u8],
+    limit: usize,
+    work: &mut WorkCounts,
+    mut observe: impl FnMut(&Event<'_>, Range<usize>),
+) -> Document {
     work.parses += 1;
     if bytes.len() > limit.min(MAX_DOCUMENT_BYTES) {
         return Document {
@@ -442,6 +457,7 @@ fn parse_within(bytes: &[u8], limit: usize, work: &mut WorkCounts) -> Document {
     let mut events = Parser::new_ext(&text[start..], options).into_offset_iter();
     while let Some((event, span)) = events.next() {
         let span = at(span);
+        observe(&event, span.clone());
         match &event {
             Event::Start(
                 Tag::Link {

@@ -252,6 +252,134 @@ fn only_a_typed_label_in_the_body_asserts_a_relation() {
     assert_eq!(project.mara(&["project", "validate"]).status, 0);
 }
 
+fn converted_c() -> String {
+    format!(
+        "<a id=\"{MID_C}\"></a>\n\n## C\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-C |\n| Status | Draft |\n"
+    )
+}
+
+/// Put the first body and narrative lines directly against the legacy delimiters.
+fn convert_links(before: &str, body: &str, after: &str) -> (Project, Vec<(u64, String)>) {
+    let project = Project::empty();
+    project.write(".mara/project.toml", CONFIG);
+    project.write(".mara/schema.yaml", SCHEMA);
+    project.write("docs/c.mara.md", format!(
+        "{before}:::mara requirement REQ-C\n:mid: {MID_C}\n:title: C\n:status: draft\n{body}\n:::\n{after}"
+    ));
+    project.write(
+        "docs/l.mara.md",
+        format!(
+            ":::mara requirement REQ-L\n:mid: {MID_L}\n:title: L\n:status: draft\n\nBody.\n:::\n"
+        ),
+    );
+    let run = project.convert();
+    assert_eq!(crate::report(&project), run.entries());
+    assert_eq!(project.mara(&["project", "validate"]).status, 0);
+    assert_eq!(project.items("docs/l.mara.md").items[0].rows.len(), 3);
+    let entries = run
+        .entries()
+        .into_iter()
+        .filter(|(path, _, _)| path.starts_with("docs/"))
+        .map(|(path, line, message)| {
+            assert_eq!(path, "docs/c.mara.md");
+            (line, message)
+        })
+        .collect();
+    (project, entries)
+}
+
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies ADR-CONVERSION-REPORT-FILE
+#[test]
+fn legacy_delimiters_separate_markdown_blocks_but_share_definitions() {
+    let definition = "[ref]: https://example.com/guide \"Guide\"\n";
+    let reference = "Read [details of [[REQ-L]]][ref].";
+    let inline = "Read [details of [[REQ-L]]](https://example.com/guide \"Guide\").";
+    let first = format!("{definition}\n{reference}");
+    for (before, body, after, line) in [
+        ("", first.as_str(), "", 7),
+        ("", reference, definition, 5),
+        ("<details>\n", inline, "</details>\n", 6),
+    ] {
+        let (project, entries) = convert_links(before, body, after);
+        let converted = project.read("docs/c.mara.md");
+        let prefix = if before.is_empty() {
+            ""
+        } else {
+            "<details>\n\n---\n\n"
+        };
+        let suffix = if after.is_empty() {
+            String::new()
+        } else {
+            format!("\n---\n\n{after}")
+        };
+        assert_eq!(
+            converted,
+            format!("{prefix}{}\n{body}\n{suffix}", converted_c())
+        );
+        assert_links(
+            &converted,
+            &[("https://example.com/guide", "Guide", "details of [[REQ-L]]")],
+        );
+        assert_eq!(project.items("docs/c.mara.md").items[0].rows.len(), 3);
+        let message = "Mara kept `[[REQ-L]]` as text in `REQ-C` because Markdown cannot nest links. \
+                       Move the token outside the link label to add a mention link.";
+        assert_eq!(entries, [(line, message.to_owned())]);
+    }
+}
+
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+#[test]
+fn a_shortcut_defined_outside_the_item_leaves_the_following_assertion_visible() {
+    let before = "[logo]: https://example.com/inner\n\n";
+    let body = r#"[[logo]](https://example.com "[[depends_on:REQ-L]]")"#;
+    let (project, entries) = convert_links(before, body, "");
+    assert!(entries.is_empty(), "{entries:?}");
+    let target = format!("l.mara.md#{MID_L}");
+    let mention = format!("[REQ-L]({target})");
+    let converted = project.read("docs/c.mara.md");
+    assert_eq!(
+        converted,
+        format!(
+            "{before}---\n\n{}| Depends on | {mention} |\n\n[[logo]](https://example.com \"{mention}\")\n",
+            converted_c()
+        )
+    );
+    assert_links(
+        &converted,
+        &[
+            (&target, "", "REQ-L"),
+            ("https://example.com/inner", "", "logo"),
+            (&target, "", "REQ-L"),
+        ],
+    );
+    let items = project.items("docs/c.mara.md").items;
+    assert_eq!(items[0].value("depends_on"), Some(mention.as_str()));
+}
+
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn autolinks_definitions_and_image_metadata_never_assert_relations() {
+    let body = r#"[ref]: https://example.com/guide "[[depends_on:REQ-L]]"
+
+<https://example.com/[[depends_on:REQ-L]]>
+[![alt](img.png "[[depends_on:REQ-L]]")](https://example.com)
+![alt [[REQ-L]]](img/[[depends_on:REQ-L]].png)
+![[[REQ-L]]](image.png)
+[Guide][ref] and [[REQ-L]]."#;
+    let (project, entries) = convert_links("", body, "");
+    assert!(entries.is_empty(), "{entries:?}");
+    let items = project.items("docs/c.mara.md").items;
+    assert_eq!(items[0].rows.len(), 3);
+    let expected = body.replace("[[REQ-L]]", &format!("[REQ-L](l.mara.md#{MID_L})"));
+    assert_eq!(
+        project.read("docs/c.mara.md"),
+        format!("{}\n{expected}\n", converted_c())
+    );
+}
+
 /// A file the conversion writes, changed while it waits at the pause before step 2: the first
 /// file, created, and a later one. Then its first file created at the pause before its second
 /// check. Each is refused with nothing replaced and no temporary file left.

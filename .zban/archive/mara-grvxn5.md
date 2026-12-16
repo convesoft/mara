@@ -17,7 +17,7 @@ Adding `[details of [[REQ-CODE-TRACEABILITY]]](https://example.com/guide "Guide"
 
 The orchestrator and Neon High approved this release blocker. Keep the outer destination, title and literal token. Markdown cannot nest a second link there. Report the omitted mention link and advise moving the mention outside the label. An expressible typed assertion in an item body still contributes its directed relation once on the source item. Narrative contributes no row.
 
-- Resolve labels against the whole document so a definition outside the item still works.
+- Read link labels, definitions and destinations in one document parse. Treat the directive, metadata and closer as blank lines so they separate Markdown blocks without shifting offsets. Keep autolinks and image destinations and titles literal. Convert mentions in image alt text.
 - On retry, restore an inverse row in a file awaiting conversion only when the converted item still contains the assertion in a link label and its original report entry matches.
 
 ## Acceptance for 0.4.0
@@ -32,6 +32,6 @@ The orchestrator and Neon High approved this release blocker. Keep the outer des
 
 The converter preserves inline and reference links and reports omitted mention links in the v1 file and CLI result. The migration mapping explains how to restore a mention link.
 
-- All 20 converter tests passed. The interrupted run matched every file and report entry of the uninterrupted run.
+- All 23 converter tests passed. The added CLI cases check adjacent definitions and HTML, a shortcut defined in narrative, autolinks and image metadata against saved bytes, reloaded rows and the report. The interrupted run matched every file and report entry of the uninterrupted run.
 - Both copies of the v0.3.0 corpus retained all 136 ID/MID pairs and validated cleanly. The original conversion result matched byte for byte. The added guide link produced one entry at the original line 228.
 - Project fix found nothing to change. Schema and project validation, enforcement review, zban check, fast checks, and full checks passed, including the fixed-project work counts.
