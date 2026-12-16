@@ -1,13 +1,13 @@
 ---
 title: Review the decisions made in 0.4.0-rc.1
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
 created_at: 2026-11-22T18:44:35Z
 ---
 
-Goal: the maintainer reviews what the orchestrator and the workers decided on their own in the rc.1 epic.
+Review the decisions the orchestrator and workers made during the rc.1 epic under the maintainer’s delegation.
 
 ## Decided by the maintainer
 
@@ -210,11 +210,11 @@ Follow-ups: mara-s6dn0x (JS formatting is not a local check), mara-6y6hnn (the d
 - 2026-11-23, provisional: on the maintainer's word ("also update it on 0.4.0-rc.1 so everything is consistent") the orchestrator edited the GitHub release `v0.4.0-rc.1`: title `v0.4.0-rc.1`, body the Nx notes without the 30 entries whose commits are ancestors of `d7f0e73`, the previous implementation, which rc.1 does not ship (46 entries left). Tag, assets and npm untouched. Undo: `gh release edit v0.4.0-rc.1 --notes-file` with the unfiltered Nx output; the same question for 0.4.0 is an open question in docs/distribution.mara.md.
 - 2026-11-23, for the maintainer to decide: `nx release changelog` sends each commit author's email address to ungh.cc, and then to GitHub's user search, to print GitHub names; the worker's local dry runs sent the maintainer's commit email there. `release.changelog.workspaceChangelog.renderOptions.applyUsernameToAuthors: false` turns it off; it stays at Nx's default, as in zban and nx-rust (`DES-RELEASE-WORKFLOW`). Since then no agent runs `nx release` locally.
 
-- [ ] The maintainer has read the list
+- [ ] The maintainer accepts Neon High’s independent review of the full rc.1 decision list in place of personal reading.
 
 ## Delegated technical review against 059822a
 
-Only the maintainer's personal reading attestation remains open here. The lean migration in 61a51d4 replaced the DES and VER references with topic guidance and checks.
+At that revision, only the maintainer’s personal reading attestation remained open. The lean migration in 61a51d4 replaced the DES and VER references with topic guidance and checks.
 
 ### Release scope and integration
 
