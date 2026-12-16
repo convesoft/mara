@@ -1,7 +1,7 @@
 //! The documents of a 0.3.0 project in the item format: each `:::mara` block becomes an item
-//! written by the item writer, each relation one row on its source item, each `[[…]]` mention a
-//! mention link. Narrative and items already in the item format, as a stopped conversion leaves
-//! them, keep their bytes.
+//! written by the item writer, each relation one row on its source item, each `[[…]]` mention
+//! outside a link label a mention link. Narrative and items already in the item format, as a
+//! stopped conversion leaves them, keep their bytes.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -92,6 +92,9 @@ pub fn convert(
     let mut missing = Vec::new();
     let mut items = Vec::with_capacity(sources.len());
     for (index, source) in sources.iter().enumerate() {
+        if source.converted() {
+            conversion.resume_label_relations(index, recorded);
+        }
         let mut blocks = Vec::with_capacity(source.scan.blocks.len());
         for (number, block) in source.scan.blocks.iter().enumerate() {
             let item = conversion.block(index, number, block);
@@ -387,7 +390,12 @@ impl<'s> Conversion<'s> {
         let first_line = block.line + 1 + block.metadata.len();
         let line_at = |offset: usize| first_line + text[..offset].matches('\n').count();
         let mut replacements: Vec<(Range<usize>, String)> = Vec::new();
-        for token in scan::tokens(text, &markdown.raw) {
+        for token in scan::tokens(
+            text,
+            &markdown.raw,
+            &self.sources[source].parsed,
+            block.body.start,
+        ) {
             let line = line_at(token.range.start);
             if let Some(link) = self.token(source, Some(me), &token, line) {
                 replacements.push((token.range.clone(), link));
@@ -433,6 +441,62 @@ impl<'s> Conversion<'s> {
         trim_blank_lines(&converted).to_owned()
     }
 
+    /// A stop can leave an inverse assertion in a converted label before the file that
+    /// owns its row is written. Replay only recorded assertions going to legacy blocks.
+    // @mara implements ADR-CONVERSION-RERUN
+    fn resume_label_relations(&mut self, index: usize, recorded: &[Entry]) {
+        let source = &self.sources[index];
+        let messages: HashSet<_> = recorded
+            .iter()
+            .filter(|entry| entry.path == source.path)
+            .map(|entry| entry.message.as_str())
+            .collect();
+        if messages.is_empty() {
+            return;
+        }
+        for (number, item) in source.parsed.items.iter().enumerate() {
+            let Some(&me) = self.holders.get(&Holder::Item(index, number)) else {
+                continue;
+            };
+            let text = &source.text[item.body.clone()];
+            let markdown = scan::markdown(text);
+            for token in scan::tokens(text, &markdown.raw, &source.parsed, item.body.start) {
+                if token.in_label
+                    && let Some(name) = token.relation
+                    && let Role::Inverse(relation) = self.vocabulary.role(name)
+                    && let Some(target) = self.resolve(token.target)
+                    && matches!(self.targets[target].holder, Holder::Block(..))
+                    && messages.contains(omitted_link(&token, Some(self.targets[me].id)).as_str())
+                    && let Some(row) = self.edge(target, &relation.name, me)
+                {
+                    self.incoming(target, row);
+                }
+            }
+        }
+    }
+
+    // @mara implements REQ-CONVERT-DIRECTIVE-CORPUS
+    // @mara implements REQ-MINIMAL-REWRITE
+    fn mention(
+        &mut self,
+        source: usize,
+        me: Option<usize>,
+        target: usize,
+        token: &Token,
+        line: usize,
+    ) -> Option<String> {
+        if token.in_label {
+            self.entry(
+                source,
+                line,
+                omitted_link(token, me.map(|item| self.targets[item].id)),
+            );
+            None
+        } else {
+            Some(self.link(source, target))
+        }
+    }
+
     /// What the token `token` at `line` of the source `source` becomes: a mention link, or
     /// `None` when it stays as text. In the item `me`, a typed token gives its relation's row;
     /// outside an item it is only a mention.
@@ -446,7 +510,7 @@ impl<'s> Conversion<'s> {
         let shown = format!("`[[{}]]`", token.inner);
         let Some(name) = token.relation else {
             return match self.resolve(token.target) {
-                Some(target) => Some(self.link(source, target)),
+                Some(target) => self.mention(source, me, target, token, line),
                 None => {
                     let message = format!("{shown} names no item, so it stays as text");
                     self.entry(source, line, message);
@@ -496,6 +560,7 @@ impl<'s> Conversion<'s> {
                     self.incoming(target, row);
                 }
             }
+            (None, _) if token.in_label => {}
             (None, _) => {
                 let message = format!(
                     "{shown} in narrative outside an item becomes a mention link: a relation is a \
@@ -504,7 +569,7 @@ impl<'s> Conversion<'s> {
                 self.entry(source, line, message);
             }
         }
-        Some(self.link(source, target))
+        self.mention(source, me, target, token, line)
     }
 
     /// The new contents of the source `index`, `None` when they are its contents, read back to
@@ -645,7 +710,7 @@ impl<'s> Conversion<'s> {
         let text = &sources[index].text[range.clone()];
         let markdown = scan::markdown(text);
         let first_line = 1 + sources[index].text[..range.start].matches('\n').count();
-        for token in scan::tokens(text, &markdown.raw) {
+        for token in scan::tokens(text, &markdown.raw, &sources[index].parsed, range.start) {
             let line = first_line + text[..token.range.start].matches('\n').count();
             if let Some(link) = self.token(index, None, &token, line) {
                 let at = range.start + token.range.start..range.start + token.range.end;
@@ -776,6 +841,15 @@ fn read(cell: &str) -> String {
 /// Whether a 0.3.0 relation target is a code reference or an external address, not an item.
 fn is_address(target: &str) -> bool {
     target.starts_with("code:") || target.starts_with("external:")
+}
+
+fn omitted_link(token: &Token, item: Option<&str>) -> String {
+    let location = item.map_or_else(|| "in narrative".to_owned(), |id| format!("in `{id}`"));
+    format!(
+        "Mara kept `[[{}]]` as text {location} because Markdown cannot nest links. \
+         Move the token outside the link label to add a mention link.",
+        token.inner
+    )
 }
 
 fn not_an_item(shown: &str) -> String {

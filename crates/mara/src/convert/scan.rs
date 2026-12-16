@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 
+use mara_engine::document::{Document, ReferenceKind};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 /// A line: where it starts, where its text ends and where it ends after its line ending (LF,
@@ -214,7 +215,7 @@ fn indented(line: &str) -> Option<&str> {
 /// What the conversion needs to know of a Markdown fragment, at offsets in it.
 #[derive(Debug, Default)]
 pub struct Markdown {
-    /// Code spans, code blocks and HTML, where `[[…]]` is text.
+    /// Code, HTML and link destinations and titles, where `[[…]]` is text.
     pub raw: Vec<Range<usize>>,
     /// Thematic breaks.
     pub rules: Vec<Range<usize>>,
@@ -231,12 +232,21 @@ pub fn markdown(text: &str) -> Markdown {
         | Options::ENABLE_TASKLISTS;
     let mut out = Markdown::default();
     let mut skip_until: Option<usize> = None;
+    let mut previous_end = 0;
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         if skip_until.is_some_and(|end| range.start < end) {
             continue;
         }
         skip_until = None;
+        let end = range.end;
         match event {
+            // The final child ends before the destination and title. An empty label has
+            // no child, so start just past the opening bracket in that case.
+            Event::Start(Tag::Link { .. }) => {
+                previous_end = range.start + 1;
+                continue;
+            }
+            Event::End(TagEnd::Link) => out.raw.push(previous_end..range.end),
             Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock) => {
                 skip_until = Some(range.end);
                 out.raw.push(range);
@@ -253,9 +263,9 @@ pub fn markdown(text: &str) -> Markdown {
                     out.setext.push((range, level));
                 }
             }
-            Event::End(TagEnd::CodeBlock | TagEnd::HtmlBlock) => {}
             _ => {}
         }
+        previous_end = end;
     }
     out
 }
@@ -264,6 +274,7 @@ pub fn markdown(text: &str) -> Markdown {
 #[derive(Debug)]
 pub struct Token<'t> {
     pub range: Range<usize>,
+    pub in_label: bool,
     /// Between the brackets.
     pub inner: &'t str,
     /// The relation name of a typed token.
@@ -273,13 +284,31 @@ pub struct Token<'t> {
 }
 
 /// The tokens of `text` outside the `raw` ranges, whose opening brackets no backslash escapes.
-pub fn tokens<'t>(text: &'t str, raw: &[Range<usize>]) -> Vec<Token<'t>> {
+pub fn tokens<'t>(
+    text: &'t str,
+    raw: &[Range<usize>],
+    document: &Document,
+    offset: usize,
+) -> Vec<Token<'t>> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(found) = text[from..].find("[[") {
         let start = from + found;
         from = start + 2;
         if raw.iter().any(|range| range.contains(&start)) {
+            continue;
+        }
+        // A reference definition can be outside this fragment, even in another item.
+        let at = offset + start;
+        if document.definitions.iter().any(|span| span.contains(&at)) {
+            continue;
+        }
+        let link = document.references.iter().find(|reference| {
+            reference.kind == ReferenceKind::Link && reference.span.contains(&at)
+        });
+        if link.is_some_and(|link| link.span.start == at) {
+            // In `[[[ID]]](url)` the first bracket opens the link.
+            from = start + 1;
             continue;
         }
         let escapes = text[..start]
@@ -308,6 +337,7 @@ pub fn tokens<'t>(text: &'t str, raw: &[Range<usize>]) -> Vec<Token<'t>> {
         let end = start + 2 + length + 2;
         out.push(Token {
             range: start..end,
+            in_label: link.is_some(),
             inner,
             relation,
             target,
@@ -380,7 +410,7 @@ mod tests {
     fn finds_tokens_outside_code_and_escapes() {
         let text = "See [[REQ-A]], `[[REQ-B]]`, \\[[REQ-C]], [[satisfies:DES-D]], [[not a token]] and [[01M1PXP2KGFTACAY742WPSWRK7]].\n\n```\n[[REQ-E]]\n```\n";
         let raw = markdown(text).raw;
-        let found: Vec<(&str, Option<&str>)> = tokens(text, &raw)
+        let found: Vec<(&str, Option<&str>)> = tokens(text, &raw, &Document::default(), 0)
             .iter()
             .map(|token| (token.target, token.relation))
             .collect();

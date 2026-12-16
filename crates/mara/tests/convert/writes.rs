@@ -75,6 +75,183 @@ fn keeps_the_narrative_line_endings_and_modes_and_every_other_file() {
     assert_eq!(project.mara(&["project", "validate"]).status, 0);
 }
 
+/// Check the visible label and resolved destination and title in the converted Markdown.
+fn assert_links(text: &str, expected: &[(&str, &str, &str)]) {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+
+    let mut links = Vec::new();
+    let mut events = Parser::new(text);
+    while let Some(event) = events.next() {
+        if let Event::Start(Tag::Link {
+            dest_url, title, ..
+        }) = event
+        {
+            let mut label = String::new();
+            for child in events.by_ref() {
+                match child {
+                    Event::End(TagEnd::Link) => break,
+                    Event::Text(text) | Event::Code(text) => label.push_str(&text),
+                    _ => {}
+                }
+            }
+            links.push((dest_url, title, label));
+        }
+    }
+    let actual: Vec<_> = links
+        .iter()
+        .map(|(url, title, label)| (url.as_ref(), title.as_ref(), label.as_str()))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+/// The definition serves both narrative and body links. REQ-C asserts the inverse twice,
+/// before the file that will hold the forward row has been written.
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies ADR-CONVERSION-RERUN
+// @mara verifies ADR-CONVERSION-REPORT-FILE
+#[test]
+fn keeps_markdown_links_and_reports_omitted_mentions_even_after_a_stop() {
+    let project = Project::empty();
+    project.write(".mara/project.toml", CONFIG);
+    project.write(".mara/schema.yaml", SCHEMA);
+    let path = "docs/c.mara.md";
+    let next = "docs/l.mara.md";
+    let narrative = format!(
+        "Read [details of [[REQ-L]]](https://example.com/guide \"Guide\").  \n\
+         [[[depends_on:REQ-L]]][ref] and [[{MID_L}]].\n\n\
+         [ref]: https://example.com/reference 'Reference'\n"
+    );
+    let body = format!(
+        "See [[[REQ-L]]](https://example.com/item \"Item\") and [see [[{MID_L}]]][ref].\n\
+         [Needs [[required_by:REQ-L]]][ref] and [[[required_by:REQ-L]]](other \"Other\").\n\n\
+         [`[[REQ-L]]`](code) and ![alt [[REQ-L]]](image.png).\n\n\
+         ```\n[example [[depends_on:REQ-L]]](url)\n```"
+    );
+    project.write(path, format!(
+        "{narrative}\n:::mara requirement REQ-C\n:mid: {MID_C}\n:title: C\n:status: draft\n\n{body}\n:::\n"
+    ));
+    project.write(
+        next,
+        format!(
+            ":::mara requirement REQ-L\n:mid: {MID_L}\n:title: L\n:status: draft\n\nBody.\n:::\n"
+        ),
+    );
+    let interrupted = project.copy();
+    let run = project.convert();
+    let converted = project.read(path);
+    let target = format!("l.mara.md#{MID_L}");
+    assert_links(
+        &converted,
+        &[
+            ("https://example.com/guide", "Guide", "details of [[REQ-L]]"),
+            (
+                "https://example.com/reference",
+                "Reference",
+                "[[depends_on:REQ-L]]",
+            ),
+            (&target, "", "REQ-L"),
+            ("https://example.com/item", "Item", "[[REQ-L]]"),
+            (
+                "https://example.com/reference",
+                "Reference",
+                &format!("see [[{MID_L}]]"),
+            ),
+            (
+                "https://example.com/reference",
+                "Reference",
+                "Needs [[required_by:REQ-L]]",
+            ),
+            ("other", "Other", "[[required_by:REQ-L]]"),
+            ("code", "", "[[REQ-L]]"),
+            (&target, "", "REQ-L"),
+        ],
+    );
+    let mention = format!("[REQ-L]({target})");
+    assert!(converted.starts_with(&narrative.replace(&format!("[[{MID_L}]]"), &mention)));
+    assert!(converted.ends_with(&format!(
+        "{}\n",
+        body.replace("alt [[REQ-L]]", &format!("alt {mention}"))
+    )));
+    let c = project.items(path);
+    let l = project.items(next);
+    assert_eq!(c.items[0].rows.len(), 3);
+    assert_eq!(l.items[0].rows.len(), 4);
+    assert_eq!(
+        l.items[0].value("depends_on"),
+        Some(format!("[REQ-C](c.mara.md#{MID_C})").as_str())
+    );
+    assert_eq!(project.mara(&["project", "validate"]).status, 0);
+
+    let entries = run.entries();
+    assert_eq!(run.json["format_version"], 1);
+    assert_eq!(crate::report(&project), entries);
+    let omissions: Vec<_> = entries.iter().filter(|(file, _, _)| file == path).collect();
+    let expected = [
+        (1, "REQ-L"),
+        (2, "depends_on:REQ-L"),
+        (11, MID_L),
+        (11, "REQ-L"),
+        (12, "required_by:REQ-L"),
+    ];
+    assert_eq!(omissions.len(), expected.len(), "{omissions:?}");
+    for (line, token) in expected {
+        assert!(
+            omissions.iter().any(|(_, at, message)| *at == line
+                && message.contains(&format!("[[{token}]]"))
+                && message.contains("mention link")
+                && message.contains("outside the link label")),
+            "{omissions:?}"
+        );
+    }
+
+    let stopped = interrupted.paused(interrupted.command(&["project", "convert"]), |file, _| {
+        if file == next { Step::Kill } else { Step::Go }
+    });
+    assert!(stopped.is_none());
+    assert_eq!(interrupted.read(path), converted);
+    assert_eq!(crate::report(&interrupted), entries);
+    assert_eq!(interrupted.convert().entries(), entries);
+    assert_eq!(
+        changed(&interrupted.tree(), &project.tree()),
+        Vec::<String>::new()
+    );
+}
+
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+#[test]
+fn only_a_typed_label_in_the_body_asserts_a_relation() {
+    let project = Project::empty();
+    project.write(".mara/project.toml", CONFIG);
+    project.write(".mara/schema.yaml", SCHEMA);
+    let path = "docs/items.mara.md";
+    let link = r#"[See [[depends_on:REQ-L]]](guide "[[depends_on:REQ-C]]")"#;
+    project.write(
+        path,
+        format!(
+            ":::mara requirement REQ-C\n:mid: {MID_C}\n:title: C\n:status: draft\n\n{link}\n:::\n\n\
+         :::mara requirement REQ-L\n:mid: {MID_L}\n:title: L\n:status: draft\n\nBody.\n:::\n"
+        ),
+    );
+    let run = project.convert();
+    let items = project.items(path).items;
+    assert_eq!(items[0].rows.len(), 4);
+    assert_eq!(
+        items[0].value("depends_on"),
+        Some(format!("[REQ-L](#{MID_L})").as_str())
+    );
+    assert_eq!(items[1].rows.len(), 3);
+    assert_eq!(project.read(path)[items[0].body.clone()].trim_end(), link);
+    assert_eq!(
+        run.entries()
+            .iter()
+            .filter(|(file, _, _)| file == path)
+            .count(),
+        1
+    );
+    assert_eq!(project.mara(&["project", "validate"]).status, 0);
+}
+
 /// A file the conversion writes, changed while it waits at the pause before step 2: the first
 /// file, created, and a later one. Then its first file created at the pause before its second
 /// check. Each is refused with nothing replaced and no temporary file left.
