@@ -727,3 +727,57 @@ fn snapshot_counts_at(size: usize) {
         "undeclared files changed at {size}×"
     );
 }
+
+pub const REMOVE_RELATIONS: [&str; 5] = [
+    "relation",
+    "remove",
+    "TERM-GUIDE",
+    "supersedes",
+    "TERM-NEXT",
+];
+
+pub fn repeated_relations(size: usize, separated: bool) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    cli::run(root, &["project", "init", "--template", "engineering"], 0);
+    fs::create_dir(root.join("docs")).unwrap();
+    let mut page = String::from(
+        "<a id=\"01M7D8DZ2663WP3A037SR2HJH1\"></a>\n\n## Next\n\n\
+         | Type | Term |\n| --- | --- |\n| ID | TERM-NEXT |\n| Status | Draft |\n\nNext.\n\n---\n\n\
+         <a id=\"01M7D8DZ2663WP3A037SR2HJH2\"></a>\n\n## Guide\n\n\
+         | Type | Term |\n| --- | --- |\n| ID | TERM-GUIDE |\n| Status | Draft |",
+    );
+    for index in 0..1024 * size {
+        if separated {
+            page.push_str(&format!("\n| Aliases | Name {index} |"));
+        }
+        page.push_str("\n| Supersedes | [TERM-NEXT](#01M7D8DZ2663WP3A037SR2HJH1) |");
+    }
+    fs::write(root.join("docs/guide.mara.md"), page).unwrap();
+    dir
+}
+
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+#[test]
+fn repeated_relation_removal_counts() {
+    let projects = [false, true]
+        .map(|separated| PULL_REQUEST_SIZES.map(|size| repeated_relations(size, separated)));
+    restore::settle(SystemTime::now());
+    for (separated, sizes) in projects.iter().enumerate() {
+        for (size, project) in PULL_REQUEST_SIZES.into_iter().zip(sizes) {
+            assert_eq!(
+                cli::run(project.path(), &REMOVE_RELATIONS, 0).work,
+                WorkCounts {
+                    file_reads: 6,
+                    hashes: 6,
+                    parses: 2,
+                    snapshot_builds: 1,
+                    ..WorkCounts::default()
+                },
+            );
+            let page = fs::read_to_string(project.path().join("docs/guide.mara.md")).unwrap();
+            assert!(!page.contains("Supersedes"));
+            assert_eq!(page.matches("| Aliases |").count(), separated * 1024 * size);
+        }
+    }
+}

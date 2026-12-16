@@ -210,7 +210,7 @@ Before checking targets, `item delete` requires a [scan at the configured level]
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-Adding a relation writes one canonical link row on the source item and is refused when the schema does not allow that relation between the two types. Removing a relation deletes that row. Both take only the forward relation name: a request with an inverse name is refused and names the forward request.
+Adding a relation appends one canonical link after the last physical row, including its padding, only if the schema allows the source and target types. Removing a relation deletes all rows that match the forward name and target MID, or refuses the whole edit if any match has extra cells or header promotion would skip a row or change the delimiter width. Both operations reject inverse names and give the forward request.
 
 ---
 
@@ -252,6 +252,7 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 - Use one locked session for authoring and repair. Check every document against the original snapshot before replacing any file. Reuse the engine's checked parse for single-file edits and check code markers during rename planning.
 - Checking each file just before replacing it could leave earlier files changed when a later edit fails to read back.
 - Enumerating special cases for open fences, HTML, and references missed interactions between blocks.
+- Refuse the entire relation removal if any matching row has extra cells. Deleting the row would discard user data. Promote only the next surviving physical row with the original delimiter. Changing the column count can hide or create links in unchanged rows.
 
 ---
 
