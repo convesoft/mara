@@ -1,6 +1,6 @@
 ---
 title: Preserve Markdown links containing 0.3.0 mentions during project convert
-status: in-progress
+status: todo
 type: bug
 priority: high
 parent: mara-qzp1gd
