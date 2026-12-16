@@ -1,6 +1,6 @@
 ---
 title: Preserve metadata tables across relation add and remove
-status: todo
+status: in-progress
 type: bug
 priority: high
 parent: mara-qzp1gd
