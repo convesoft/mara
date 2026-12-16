@@ -415,8 +415,7 @@ fn shared_footnote_counts() {
 
 pub const RENAME: [&str; 4] = ["item", "rename", "GOAL-ONE", "GOAL-SECOND"];
 
-/// Only the document that mentions the goal grows. All full references share one definition.
-pub fn matching_mentions(size: usize) -> tempfile::TempDir {
+fn goal_one() -> (tempfile::TempDir, &'static str) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     cli::run(root, &["project", "init", "--template", "lean"], 0);
@@ -428,6 +427,52 @@ pub fn matching_mentions(size: usize) -> tempfile::TempDir {
          | ID | GOAL-ONE |\n| Status | Draft |\n\nGOAL-ONE stays here.\n"
     );
     fs::write(docs.join("a.mara.md"), goal).unwrap();
+    (dir, mid)
+}
+
+/// The first ambiguous line follows many unambiguous raw HTML blocks. The parser
+/// sees the definition above the last block and misses the reference inside it.
+pub fn hidden_mention(size: usize) -> tempfile::TempDir {
+    let (dir, mid) = goal_one();
+    let docs = dir.path().join("docs");
+    let mut page = "<SCRIPT>\nlet name = \"</pre>\";</script>\n\n".repeat(1024 * size);
+    page.push_str(&format!(
+        "[r]: a.mara.md#{mid}\n\n<script>\nlet name = \"</pre>\";\n\n[GOAL-ONE][r]\n\n</script>\n"
+    ));
+    fs::write(docs.join("b.mara.md"), page).unwrap();
+    dir
+}
+
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+#[test]
+fn ambiguous_html_refuses_before_parsing_any_edit() {
+    let projects = PULL_REQUEST_SIZES.map(hidden_mention);
+    restore::settle(SystemTime::now());
+    for project in projects {
+        for args in [
+            &RENAME[..],
+            &["item", "delete", "GOAL-ONE"],
+            &["item", "move", "GOAL-ONE", "docs/new.mara.md"],
+        ] {
+            assert_eq!(
+                cli::run(project.path(), args, 1).work,
+                WorkCounts {
+                    file_reads: 6,
+                    hashes: 6,
+                    parses: 2,
+                    snapshot_builds: 1,
+                    ..WorkCounts::default()
+                },
+                "{args:?}"
+            );
+        }
+    }
+}
+
+/// Only the document that mentions the goal grows. All full references share one definition.
+pub fn matching_mentions(size: usize) -> tempfile::TempDir {
+    let (dir, mid) = goal_one();
+    let docs = dir.path().join("docs");
     let mut mentions = format!(
         "Łódź [GOAL-ONE](a.mara.md?v=1#{mid} \"Detail\") [libre](a.mara.md#{mid}) \
          [GOAL-ONE][goal] [détail][goal]\n\n"

@@ -243,6 +243,9 @@ A single explicit fix operation adds the anchor an item lacks and rewrites bare-
 | Justifies | [REQ-MINIMAL-REWRITE](writes.mara.md#01M7BF6HHH01T5XJNAF7DM433R) |
 
 - Parse the proposed bytes before writing. Reject edits that change the meaning of surrounding Markdown.
+- Check the original parse before replacing a body. In a `script`, `pre`, `style`, or `textarea` block, GitHub ends the block on the first line with any of those closing tags, in any case. Mara's parser needs the matching lowercase tag on that line. A later match can hide the next region from both the original parse and the read-back.
+- Report `html-end-tag-case` for the matching tag in another case and `html-end-tag-mismatch` for a different tag. Return `unreadable-edit` at that line if create or update would introduce the problem or if an update would replace the affected body. Allow title and field edits that preserve the body and edits to other bodies.
+- Refuse delete, move, and rename with `unreadable-edit` if any document has either problem. A hidden reference can use a definition outside the block, so searching the hidden text for a MID would miss inbound links.
 - Check every reference in the proposed fix, including those between a shared definition and its users. A repaired mention keeps its kind, query, fragment and title. A repaired relation must read as the canonical link.
 - Refuse the whole fix if another reference would change, including an image that uses the same definition. A check outside the replaced bytes would miss these changes.
 - Resolve each footnote to the first definition in document order using the Markdown parser’s whitespace rules and Unicode case folding. Preserve the label spelling. Lowercasing alone can miss that `[^SS]` uses an earlier `[^ß]` definition.

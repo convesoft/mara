@@ -487,25 +487,22 @@ impl<'t> Reader<'t> {
                 }
             }
             Event::Html(html) => {
-                let mut end_tags = Vec::new();
+                let mut missed = None;
                 if let Some(block) = &mut self.block {
                     let mut offset = span.start;
                     for line in lines(&html) {
                         match block.html.line(line) {
                             HtmlLine::Anchor(mid) => block.anchor(mid, offset),
-                            HtmlLine::EndTagCase(end) => end_tags.push((end, offset)),
+                            HtmlLine::MissedEnd(code, message) => {
+                                missed = Some((code, offset, message))
+                            }
                             HtmlLine::Other => {}
                         }
                         offset += line.len();
                     }
                 }
-                for (end, offset) in end_tags {
-                    let message = format!(
-                        "write this end tag in lowercase, `{end}`: Mara's Markdown parser ends \
-                         the HTML block only there, so it reads what follows as HTML, unlike \
-                         GitHub"
-                    );
-                    self.problem("html-end-tag-case", offset, message);
+                if let Some((code, offset, message)) = missed {
+                    self.problem(code, offset, message);
                 }
             }
             _ => {
@@ -1144,6 +1141,7 @@ impl<'t> Reader<'t> {
         self.document.problems.push(Problem {
             code,
             message,
+            offset,
             line,
         });
     }
