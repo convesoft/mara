@@ -5,6 +5,7 @@
 //                                           by default dist/npm of the workspace
 //   verify-install.mjs --registry <version> @convesoft/mara@<version> from the npm registry
 //
+// Tarball verification also runs versioned npx against a private registry of these archives.
 // Both compare the installed dispatcher's `docs/` with the files that Git tracks under `docs/` at the
 // checkout's HEAD, so they run from a checkout of the packed commit whose `docs/` Git reports clean:
 // with --registry, the commit of that version.
@@ -14,7 +15,7 @@
 //
 // It prints one line per case and exits 1 if any fails, naming the command and its output.
 
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   accessSync,
   constants,
@@ -45,6 +46,7 @@ import {
   tarballProblems,
   workspace,
 } from "./packages.mjs";
+import { startStagedRegistry } from "./staged-registry.mjs";
 import { embeddedScript, projectFiles, startPackageServer, within } from "./verify-hosts.mjs";
 
 const { values: options } = parseArgs({
@@ -235,6 +237,33 @@ function compareVersions(left, right) {
   return 0;
 }
 
+function ranProgram(stderr) {
+  const stats = stderr
+    .split("\n")
+    .map((line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return undefined;
+      }
+    })
+    .find((value) => value?.program_runs !== undefined);
+  return stats?.program_runs >= 1;
+}
+
+function initialize() {
+  return {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "mara-verify-install", version },
+    },
+  };
+}
+
 // Starts `mara --no-daemon mcp`, sends `initialize`, closes its standard input and waits for it to
 // end. Settles on the child's `close`, or on its `error` when it cannot start.
 function mcpInitialize(mara, binary, cwd, env) {
@@ -312,19 +341,138 @@ function mcpInitialize(mara, binary, cwd, env) {
         }
       }, 5_000).unref();
     });
-    child.stdin.write(
-      `${JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: "mara-verify-install", version },
-        },
-      })}\n`,
-    );
+    child.stdin.write(`${JSON.stringify(initialize())}\n`);
   });
+}
+
+// @mara verifies ADR-SCRIPT-FREE-NPM-PACKAGES
+// @mara verifies REQ-RUN-WITHOUT-TOOLCHAIN
+async function verifyStagedNpx(
+  environment,
+  project,
+  directDiagnostics,
+  sameAsPrinted,
+  checkDaemon,
+) {
+  const npx = executableOnPath("npx", process.env.PATH ?? "");
+  if (!npx) {
+    throw new Error("npx is not on PATH");
+  }
+  // npm exec adds ancestor bin directories to PATH. Keep ambient installs out of the test.
+  for (let dir = project; ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, "node_modules", ".bin"))) {
+      throw new Error(`found node_modules/.bin under ${dir}; use an isolated TMPDIR`);
+    }
+    if (dir === path.dirname(dir)) break;
+  }
+  const home = path.join(work, "npx");
+  mkdirSync(home);
+  // Stop npm's project discovery here, even when TMPDIR is inside another npm project.
+  writeFileSync(path.join(work, "package.json"), "{}");
+  const registry = await startStagedRegistry(tarballs, platform, version);
+  try {
+    const env = {
+      ...environment,
+      HOME: home,
+      TMPDIR: home,
+      npm_config_prefix: path.join(home, "prefix"),
+      npm_config_cache: path.join(home, "cache"),
+      npm_config_userconfig: path.join(home, ".npmrc"),
+      npm_config_globalconfig: path.join(home, "global.npmrc"),
+      npm_config_registry: registry.url,
+      npm_config_script_shell: "/bin/sh",
+      npm_config_audit: "false",
+      npm_config_update_notifier: "false",
+      npm_config_fetch_retries: "0",
+    };
+    const prefix = ["--yes", "--ignore-scripts", `${dispatcherName}@${version}`];
+    // Keep the event loop free to serve npm while npx runs.
+    const invoke = (args, input = "") =>
+      new Promise((resolve) => {
+        const command = [...prefix, ...args];
+        const child = execFile(
+          npx,
+          command,
+          { cwd: project, env, timeout: 120_000 },
+          (error, stdout, stderr) => {
+            const result = { status: error ? error.code : 0, stdout, stderr, error };
+            resolve({ result, details: describe("npx", command, result) });
+          },
+        );
+        started.children.push(child);
+        child.stdin.on("error", () => {
+          // An early exit is reported by the callback.
+        });
+        child.stdin.end(input);
+      });
+
+    await verifyCase(`npx ${prefix.join(" ")} fetches both staged tarballs`, async () => {
+      const { result, details } = await invoke(["--version"]);
+      return {
+        problem: registry.missing.size
+          ? `no download of ${[...registry.missing].join(", ")}`
+          : result.status !== 0 || result.stdout !== `mara ${version}\n`
+            ? `expected mara ${version} and exit 0`
+            : undefined,
+        details,
+      };
+    });
+    await verifyCase("staged npx evaluates the invariant with bundled Soufflé", async () => {
+      const { result, details } = await invoke([
+        "--no-daemon",
+        "project",
+        "validate",
+        "--debug-stats",
+      ]);
+      return {
+        problem:
+          result.status === 1 && result.stdout === directDiagnostics && ranProgram(result.stderr)
+            ? undefined
+            : "expected the direct diagnostic, exit 1 and a program run",
+        details,
+      };
+    });
+    // @mara verifies REQ-CLI-MCP-PARITY
+    await verifyCase("staged npx returns the CLI validation over stdio MCP", async () => {
+      const messages = [
+        initialize(),
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "project_validate", arguments: {} },
+        },
+      ];
+      const { result, details } = await invoke(
+        ["--no-daemon", "mcp"],
+        messages.map((message) => JSON.stringify(message) + "\n").join(""),
+      );
+      try {
+        const replies = result.stdout
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        const server = replies.find((reply) => reply.id === 1).result.serverInfo;
+        const validation = replies.find((reply) => reply.id === 2).result;
+        const reply = JSON.parse(validation.content[0].text);
+        return {
+          problem:
+            result.status === 0 && server.name === "mara" && server.version === version
+              ? sameAsPrinted(reply)
+              : `expected serverInfo mara ${version} and exit 0`,
+          details,
+        };
+      } catch {
+        return { problem: "expected initialize and project_validate responses", details };
+      }
+    });
+    await verifyCase("staged npx starts, queries and stops the daemon", () =>
+      checkDaemon(invoke, env.npm_config_cache),
+    );
+  } finally {
+    await registry.close();
+  }
 }
 
 // @mara verifies REQ-RUN-WITHOUT-TOOLCHAIN
@@ -420,16 +568,6 @@ async function main() {
     const validate = run(["--no-daemon", "project", "validate", "--debug-stats"], {
       cwd: project,
     });
-    const stats = validate.result.stderr
-      .split("\n")
-      .map((line) => {
-        try {
-          return JSON.parse(line);
-        } catch {
-          return undefined;
-        }
-      })
-      .find((value) => value?.program_runs !== undefined);
     directDiagnostics = validate.result.stdout;
     return {
       problem:
@@ -441,7 +579,7 @@ async function main() {
               ? "expected exit 1"
               : !validate.result.stdout.includes(`${at}: error[requirement-has-basis]`)
                 ? `no error of requirement-has-basis at ${at}`
-                : !(stats?.program_runs >= 1)
+                : !ranProgram(validate.result.stderr)
                   ? "the stats line counts no program run"
                   : undefined,
       details: init.details + create.details + validate.details,
@@ -454,14 +592,14 @@ async function main() {
     mcpInitialize(mara(installed), binary, project, environment),
   );
 
-  await verifyCase("the daemon serves a validation", async () => {
-    const start = run(["daemon", "start"], { cwd: project });
+  async function checkDaemon(invoke, cache) {
+    const start = await invoke(["daemon", "start"]);
     const startedPid = Number(start.result.stdout.match(/as process (\d+)/)?.[1]);
     if (startedPid > 0) {
       started.daemons.push(startedPid);
     }
-    const validate = run(["project", "validate"], { cwd: project });
-    const status = run(["--format", "json", "daemon", "status"], { cwd: project });
+    const validate = await invoke(["project", "validate"]);
+    const status = await invoke(["--format", "json", "daemon", "status"]);
     let pid;
     let served;
     try {
@@ -472,7 +610,8 @@ async function main() {
     if (pid > 0 && pid !== startedPid) {
       started.daemons.push(pid);
     }
-    const stop = run(["daemon", "stop"], { cwd: project });
+    const executable = cache && processExecutables().find((entry) => entry.pid === pid)?.executable;
+    const stop = await invoke(["daemon", "stop"]);
     const ended =
       pid !== undefined && (await processEnds(() => runsFromTheVerification(pid), 5_000));
     return {
@@ -481,16 +620,24 @@ async function main() {
           ? "daemon start failed"
           : validate.result.status !== 1 || validate.result.stdout !== directDiagnostics
             ? "the validation's result differs from direct mode's"
-            : served !== 1
-              ? `served is ${served}, not 1`
-              : stop.result.status !== 0
-                ? "daemon stop failed"
-                : !ended
-                  ? `the daemon's process ${pid} still runs 5 s after the stop`
-                  : undefined,
+            : cache &&
+                (status.result.status !== 0 ||
+                  pid !== startedPid ||
+                  !executable?.startsWith(cache + path.sep))
+              ? `expected daemon ${startedPid} under ${cache}, found ${pid} (${executable})`
+              : served !== 1
+                ? `served is ${served}, not 1`
+                : stop.result.status !== 0
+                  ? "daemon stop failed"
+                  : !ended
+                    ? `the daemon's process ${pid} still runs 5 s after the stop`
+                    : undefined,
       details: start.details + validate.details + status.details + stop.details,
     };
-  });
+  }
+  await verifyCase("the daemon serves a validation", () =>
+    checkDaemon((args) => run(args, { cwd: project })),
+  );
 
   // What `project validate` of the project prints with `--format json` in direct mode, which the
   // Node library and the browser workspace must give.
@@ -794,6 +941,10 @@ import(${JSON.stringify(`${dispatcherName}/browser`)}).then(
         };
       });
     }
+  }
+
+  if (options.registry === undefined) {
+    await verifyStagedNpx(environment, project, directDiagnostics, sameAsPrinted, checkDaemon);
   }
 }
 
