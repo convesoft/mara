@@ -116,7 +116,8 @@ fn checks_every_reference_inside_a_shared_repair() {
 
     let mid = "01M7D8DZ2663WP3A037SR2HJH2";
     let source = format!(
-        "[a][r] [other](keep) ![image](logo) [^SS] [b][r]\n\n[^ß]: **Note**.\n\n[r]: old?q#{mid} 'Title'"
+        "[a][r] [other](keep) ![image](logo) [^SS] [b][r]\n\n\
+         [^ß]: **Note**.  \n    [inside][r] [other](keep)\n\n[r]: old?q#{mid} 'Title'"
     );
     let old = ParsedFile::parse(source.as_bytes().to_vec(), &mut Default::default());
     let fixed = source.replace("old?", "new?");
@@ -129,7 +130,7 @@ fn checks_every_reference_inside_a_shared_repair() {
                 expect: Expect::Bytes,
             }],
             repairs: vec![],
-            links: ["[a]", "[b]"]
+            links: ["[a]", "[b]", "[inside]"]
                 .map(|label| LinkChange {
                     at: source.find(label).unwrap(),
                     destination: format!("new?q#{mid}"),
@@ -152,9 +153,48 @@ fn checks_every_reference_inside_a_shared_repair() {
         fixed.replace("(keep)", "(changed)"),
         fixed.replace("![image](logo)", ""),
         fixed.replace("**Note**", "*Note*"),
+        fixed.replace("  \n", "\n"),
+        fixed.replace("[inside]", "[changed]"),
+        fixed.replace("[inside][r]", &format!("[inside](new?q#{mid} 'Title')")),
+        fixed.replace("[inside][r] [other](keep)", "[inside][r] [other](changed)"),
+        fixed.replace("[^ß]:", "[^SS]:"),
+        format!("{fixed}\n\n[^SS]: Another note."),
         fixed.replace("[other]", "[extra](new) [other]"),
     ] {
         check(broken).unwrap_err();
+    }
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+#[test]
+fn a_repair_cannot_move_a_note_or_its_reference_to_another_owner() {
+    use crate::snapshot::ParsedFile;
+    use crate::write::ReadBack;
+
+    let mid = "01M7D8DZ2663WP3A037SR2HJH2";
+    let item = format!(
+        "---\n\n<a id=\"{mid}\"></a>\n\n### One\n\n| Type | Requirement |\n| --- | --- |\n\
+         | ID | REQ-ONE |\n\nBody.\n\n"
+    );
+    let source = format!("See[^n].\n\n[^n]: Note.\n\n{item}");
+    let old = ParsedFile::parse(source.as_bytes().to_vec(), &mut Default::default());
+    for text in [
+        format!("See[^n].\n\n{item}[^n]: Note.\n"),
+        format!("Intro.\n\n{item}See[^n].\n\n---\n\n[^n]: Note.\n"),
+    ] {
+        let fix = DocumentFix {
+            document: 0,
+            splices: vec![Splice {
+                range: 0..source.len(),
+                text,
+                expect: Expect::Bytes,
+            }],
+            repairs: vec![],
+            links: vec![],
+        };
+        ReadBack::default()
+            .repair(&old, &fix, &mut Default::default())
+            .unwrap_err();
     }
 }
 

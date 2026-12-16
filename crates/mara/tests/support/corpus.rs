@@ -1051,17 +1051,25 @@ impl Hub {
         write(self.root(), path, markers.as_bytes());
     }
 
-    /// All users precede all definitions, so the repair ranges overlap in one splice.
+    /// All users precede all link definitions, so the repair ranges overlap in one
+    /// splice. A growing footnote used by every source must be checked only once.
     pub fn add_trailing_definitions(&self) {
-        let mut page = String::new();
+        let mut page = String::from("See also[^all].\n\n");
         for n in 0..self.edges {
             let _ = writeln!(
                 page,
-                "[Read the requirement][r{n}] ![Project logo](keep.png) [Return to the requirement][r{n}]"
+                "[Read the requirement][r{n}] ![Project logo](keep.png) [Return to the requirement][r{n}] [^all]"
+            );
+        }
+        let mid = Self::mid(0);
+        page.push_str("\n[^all]: Further reading.\n");
+        for n in 0..self.edges {
+            let _ = writeln!(
+                page,
+                "    [Shared][r{n}] and [Inline\n      ](hub.mara.md?note={n}#{mid})."
             );
         }
         page.push('\n');
-        let mid = Self::mid(0);
         for n in 0..self.edges {
             let _ = writeln!(page, "[r{n}]: hub.mara.md?q={n}#{mid} 'Shared'");
         }

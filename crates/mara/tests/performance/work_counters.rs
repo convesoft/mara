@@ -643,6 +643,14 @@ fn moved_hub_fix_counts() {
             trailing.matches("![Project logo](keep.png)").count(),
             hub.edges
         );
+        assert_eq!(trailing.matches("[^all]").count(), hub.edges + 2);
+        assert_eq!(trailing.matches("[Shared][r").count(), hub.edges);
+        assert_eq!(
+            trailing
+                .matches("[Inline\n      ](moved/hub.mara.md?note=")
+                .count(),
+            hub.edges
+        );
         let run = cli::run(hub.root(), &fix, 0);
         assert_eq!(run.work, cold, "fix with nothing to write at {size}×");
         let run = cli::run(hub.root(), &["project", "validate"], 0);

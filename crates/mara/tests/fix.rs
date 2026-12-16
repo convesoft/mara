@@ -745,6 +745,88 @@ fn fixes_shared_users_and_only_the_outer_inline_destination() {
 }
 
 // @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies ADR-LINK-DESTINATION-SPELLING
+// @mara verifies REQ-ONE-FIX-OPERATION
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn repairs_mentions_in_footnotes_and_continued_labels_in_one_pass() {
+    let path = "docs/b.mara.md";
+    let project = Project::with(&[("docs/a.mara.md", item(A, "REQ-A", "", "Target."))]);
+    let handwritten = format!(
+        "### One\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-ONE |\n| Status | Draft |\n\n\
+         See note[^1].\n\n[^1]: See [REQ-A](#{A}).\n"
+    );
+    project.write(path, &handwritten);
+    let problems = [
+        at("incomplete-item", path, 1),
+        at("stale-link-path", path, 10),
+    ];
+    assert_eq!(project.diagnostics(), problems);
+    assert_eq!(project.fix().repairs(), problems);
+    let after = project.read(path);
+    let mid = new_mid(&handwritten, &after);
+    assert_eq!(
+        after,
+        format!(
+            "<a id=\"{mid}\"></a>\n\n{}",
+            handwritten.replace("(#", "(a.mara.md#")
+        )
+    );
+    assert_eq!(project.diagnostics(), []);
+    let tree = project.tree();
+    assert_eq!(project.fix().repairs(), []);
+    assert_eq!(project.tree(), tree);
+
+    for (source, lines) in [
+        (
+            format!(
+                "[one][r] and [^1].\n\n[^1]: See [two](old.mara.md#{A}).\n\n[r]: old.mara.md#{A}\n"
+            ),
+            vec![1, 3],
+        ),
+        (
+            format!(
+                "Outside[^1].\n\n[one][r] and [^1].\n\n[^1]: See [two][r].\n\n[r]: old.mara.md?q#{A} 'Shared'\n"
+            ),
+            vec![3, 5],
+        ),
+        (
+            format!(
+                "[one][r] and [^1].\n\n[^1]: Read [two][r] and [^2].\n\n    [^2]: See [three](old.mara.md?q#{A} \"Title\") and [^1].\n\n[r]: old.mara.md#{A}\n"
+            ),
+            vec![1, 3, 5],
+        ),
+        // The splice ends after [two][r], partway through the note.
+        (
+            format!(
+                "Outside[^1].\n\n[r]: old.mara.md#{A}\n\n[^1]: See [two][r].  \n    More **text** and [keep](keep).\n"
+            ),
+            vec![5],
+        ),
+        (
+            format!("[one\n  ](old.mara.md#{A})\n\n> [two\r\n> ](<old.mara.md?q#{A}> 'Title')\r\n"),
+            vec![1, 4],
+        ),
+    ] {
+        project.write(path, &source);
+        let problems = lines
+            .into_iter()
+            .map(|line| at("stale-link-path", path, line))
+            .collect::<Vec<_>>();
+        assert_eq!(project.diagnostics(), problems, "{source}");
+        assert_eq!(project.fix().repairs(), problems, "{source}");
+        assert_eq!(
+            project.read(path),
+            source.replace("old.mara.md", "a.mara.md")
+        );
+        assert_eq!(project.diagnostics(), []);
+        let tree = project.tree();
+        assert_eq!(project.fix().repairs(), []);
+        assert_eq!(project.tree(), tree);
+    }
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
 // @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
 #[test]
 fn refuses_a_definition_repair_that_redirects_an_image_before_writing_any_file() {

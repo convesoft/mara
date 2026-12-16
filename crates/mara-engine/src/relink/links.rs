@@ -16,7 +16,10 @@ pub(crate) fn inline_destination(
     destination: &str,
 ) -> Option<Range<usize>> {
     let body = source.strip_suffix(')')?;
-    let rest = skip_space(body.get(close..)?.strip_prefix("](")?);
+    // After a line break the parser omits indentation and quote markers from
+    // the label's children. Never scan past other text for a lookalike bracket.
+    let tail = body.get(close..)?.trim_start_matches([' ', '\t', '>']);
+    let rest = skip_space(tail.strip_prefix("](")?);
     literal_destination(body, rest, destination)
 }
 

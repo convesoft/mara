@@ -176,7 +176,7 @@ fn hub_and_search_growth_per_doubling() {
     };
     check_writes(
         &moved,
-        "mara project fix on a moved hub with interleaved and trailing definitions",
+        "mara project fix on a moved hub with shared notes and trailing definitions",
         run,
         |hub| hub.root(),
     );

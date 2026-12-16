@@ -30,7 +30,8 @@ See REQ-ONE-FIX-OPERATION, REQ-MINIMAL-REWRITE, ADR-READ-BACK-EVERY-EDIT and ADR
 
 - Locate the outer destination from Markdown parser offsets. Compare the proposed references with the plan before writing any file.
 - Check replacement conflicts against neighbouring ranges and sort each splice once. The moved hub now includes a page with all users before all definitions.
-- Verified skips, successful repairs and refusals in disposable CLI projects. Both check scripts passed, including the work counters and CPU scaling tests.
+- Verified skips, successful repairs and refusals in disposable CLI projects. Checked complete files and no-op retries for handwritten items, shared links in nested notes, references before the edit, notes continuing past the edit and labels ending on a continuation or quote line.
+- Checked that read-back rejects changes to note labels, hard breaks, link syntax, titles and unrelated targets. Both check scripts passed, including the moved-hub work counters and CPU scaling test with a growing footnote used by every source.
 
 ## Decisions made
 
