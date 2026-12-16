@@ -193,3 +193,24 @@ If Mara refuses a program that runs in Soufflé, check the [allowed constructs](
 
 - Replay the synchronous WASM request with each new Soufflé result supplied by the worker.
 - A synchronous wait requires cross-origin isolation. Promise integration lacks support in some browsers.
+
+---
+
+<a id="01M9YW8FPGJZDGA4NKSASCAAGP"></a>
+
+## Reserve the source name `code` for the code scan
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-RESERVE-CODE-SOURCE |
+| Status | Accepted |
+| Enforcement | Behavioral |
+| Justifies | [REQ-EXTERNAL-RECORDS-AS-SUPPLIED](index.mara.md#01M7BF6HDVZSZM8E9BAEF7NNQ0) |
+| Justifies | [REQ-UNAVAILABLE-NOT-PARTIAL](../engine.mara.md#01M7BF6GXSJVVASJ4C8ZGHM909) |
+| Justifies | [REQ-CODE-MARKER-LINKS](../code.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) |
+| Justifies | [REQ-PROJECT-AUTHORED-LOGIC](index.mara.md#01M7BF6HDMR4G13G7VFDA770ZN) |
+
+- When planning a query, view or gate, reject `code` in `inputs` even if the program never reads `code_link`. Both `project validate` and execution report `invalid-relation` at that name in `.mara/config.toml`.
+- An internal `.decl code` remains legal. Other entries that share the program still read inputs unique to the refused entry as empty relations.
+- To migrate, rename the input, external relation and request key together, for example to `code_record`. Use `--complete code_record` and `source_complete("code_record")` for the external records. Keep `source_complete("code")` for the scan.
+- Rejecting the project at load time would block unrelated reads. In `mara.dl` v1, sharing the name lets either source certify the other. Rejecting only `--complete code` would still let a complete scan certify partial records.

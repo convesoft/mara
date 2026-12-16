@@ -219,7 +219,9 @@ A project defines invariants, named queries, gates and views as Soufflé Datalog
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](../product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-Mara evaluates externally supplied records, such as verification results, as given: it never runs tests or vouches for their truth. A record counts as missing only when its source is marked complete; otherwise the outcome is unavailable.
+Mara evaluates external records as supplied, without running tests or vouching for their truth. A record counts as missing only when its own source is complete. Otherwise the outcome is unavailable.
+
+The code scan and external inputs have independent completeness claims. [Migrate an input named `code`](decisions.mara.md#01M9YW8FPGJZDGA4NKSASCAAGP) before running its consumer.
 
 ---
 
