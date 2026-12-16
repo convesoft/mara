@@ -1,6 +1,6 @@
 ---
 title: Prevent edits from erasing content after an ambiguous HTML block ending
-status: in-progress
+status: todo
 type: bug
 priority: high
 parent: mara-qzp1gd
@@ -54,4 +54,4 @@ Keep the existing `html-end-tag-case` diagnostic. Identify a different closing t
 - [ ] Keep ordinary lowercase endings, uppercase opening tags and same-line endings working. Exclude examples in code and comments. Unrelated diagnostics must still allow safe edits. With normal inbound links, move and rename update links and delete reports `targeted-item`.
 - [ ] Document the policy, update the parser cache version and verify work counters and the 2.3× CPU limit per doubling.
 
-See REQ-SOURCE-IS-PUBLISHED-FORM, REQ-UPDATE-ITEM, REQ-DELETE-ITEM, REQ-MOVE-ITEM, REQ-RENAME-ID, REQ-MINIMAL-REWRITE, REQ-REFUSED-EDIT-CHANGES-NOTHING, ADR-READ-BACK-EVERY-EDIT, REQ-CLI-MCP-PARITY, REQ-WORK-FOLLOWS-CHANGE and REQ-NEAR-LINEAR-SCALING.
+See REQ-SOURCE-IS-PUBLISHED-FORM, REQ-CREATE-ITEM, REQ-UPDATE-ITEM, REQ-DELETE-ITEM, REQ-MOVE-ITEM, REQ-RENAME-ID, REQ-MINIMAL-REWRITE, REQ-REFUSED-EDIT-CHANGES-NOTHING, ADR-READ-BACK-EVERY-EDIT, REQ-CLI-MCP-PARITY, REQ-WORK-FOLLOWS-CHANGE and REQ-NEAR-LINEAR-SCALING.
