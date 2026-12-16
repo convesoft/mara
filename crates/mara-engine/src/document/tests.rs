@@ -1313,10 +1313,22 @@ fn text_before_a_merged_anchor_is_a_unit_of_its_own() {
 #[test]
 fn refuses_a_document_longer_than_its_offsets_can_reach() {
     let text = item(A, "LIMIT");
-    let at_limit = parse_within(text.as_bytes(), text.len(), &mut WorkCounts::default());
+    let (at_limit, _) = parse_within(
+        text.as_bytes(),
+        text.len(),
+        text.len(),
+        &mut WorkCounts::default(),
+        |_, _| {},
+    );
     assert_eq!((problems(&at_limit), at_limit.items.len()), (vec![], 1));
     let mut work = WorkCounts::default();
-    let over = parse_within(text.as_bytes(), text.len() - 1, &mut work);
+    let (over, _) = parse_within(
+        text.as_bytes(),
+        text.len() - 1,
+        text.len(),
+        &mut work,
+        |_, _| {},
+    );
     assert_eq!(problems(&over), [(1, "document-too-large")]);
     assert!(over.items.is_empty() && over.units.is_empty() && over.words.is_empty());
     assert_eq!(work.parses, 1);

@@ -21,7 +21,6 @@ use std::path::Path;
 
 use mara_engine::config::{CONFIG_PATH, LEGACY_CONFIG_PATH};
 use mara_engine::diagnostic::Diagnostic;
-use mara_engine::document;
 use mara_engine::work::WorkCounts;
 
 use crate::write::{self, Basis, FileWrite, WriteError, WriteLock};
@@ -138,14 +137,15 @@ pub fn convert(
     for path in paths {
         let (contents, basis) = Basis::read(&lock, &path, work)?;
         let Some(contents) = contents else { continue };
-        let parsed = document::parse(&contents, work);
         match String::from_utf8(contents) {
             Ok(text) => {
                 let scan = scan::scan(&text);
+                let (parsed, markdown) = scan::markdown(&text, &scan.blocks, work);
                 sources.push(documents::Source {
                     path,
                     text,
                     parsed,
+                    markdown,
                     scan,
                 });
                 bases.push(basis);
