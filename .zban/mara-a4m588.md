@@ -1,6 +1,6 @@
 ---
 title: Verify native and browser packages for the stable release
-status: todo
+status: in-progress
 type: feature
 parent: mara-qzp1gd
 blocked_by:
