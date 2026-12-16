@@ -1351,6 +1351,67 @@ subjects = ["bad"]
 conditions = ["bad"]
 "#;
 
+// @mara verifies ADR-RESERVE-CODE-SOURCE
+// @mara verifies REQ-PROJECT-AUTHORED-LOGIC
+// @mara verifies REQ-CLI-MCP-PARITY
+#[test]
+fn code_is_reserved_only_as_an_input_even_without_code_links() {
+    let dir = engineering_project();
+    let config = dir.read(".mara/config.toml")
+        + r#"
+[queries.local]
+program = ".mara/rules/local.dl"
+relation = "listed"
+description = "Read the helper"
+
+[views.external]
+program = ".mara/rules/local.dl"
+relation = "listed"
+description = "Supply an input"
+inputs = [
+    "code"
+]
+"#;
+    let line = config.lines().position(|s| s.trim() == "\"code\"").unwrap() + 1;
+    dir.write(".mara/config.toml", &config);
+    let undeclared = r#".include "mara.dl"
+.decl listed(m: Mid)
+listed(m) :- item(m, _, _, _, _, _).
+"#;
+    let helper = r#".include "mara.dl"
+.decl code(x: symbol)
+code("local").
+.decl listed(m: Mid)
+listed(m) :- item(m, _, _, _, _, _), code("local").
+"#;
+    let mut p = Parity::new(dir);
+    // The reserved name takes precedence over an undeclared input.
+    for program in [undeclared, helper] {
+        p.dir.write(".mara/rules/local.dl", program);
+        let failed = p.refused(
+            &["query", "view", "external", "--input", "code=test"],
+            "program-failed",
+        );
+        let diagnostic = &failed["error"]["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "invalid-relation", "{failed}");
+        assert_eq!(diagnostic["path"], ".mara/config.toml");
+        assert_eq!(diagnostic["line"], line);
+        let validation = p.expect(&["project", "validate"], 1);
+        assert!(
+            validation["diagnostics"]
+                .as_array()
+                .unwrap()
+                .contains(diagnostic),
+            "{validation}"
+        );
+    }
+    p.expect(&["get", "NEED-FAST-ANSWERS"], 0);
+    p.expect(&["query", "list"], 0);
+    let local = p.expect(&["query", "execute", "local"], 0);
+    assert_eq!(local["rows"].as_array().unwrap().len(), 2);
+    p.finish();
+}
+
 /// The `query` operations, failing requests included, with the inputs a file holds on the CLI and
 /// passed as rows through MCP.
 // @mara verifies REQ-CLI-MCP-PARITY

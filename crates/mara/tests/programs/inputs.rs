@@ -226,3 +226,167 @@ fn a_later_request_without_inputs_is_refused_with_the_project_tree_unchanged() {
     assert!(sandbox.files() == before, "a file changed");
     assert_eq!(sandbox.tmp_entries(), tmp);
 }
+
+const RECORDS: &str = r#".include "mara.dl"
+.decl code_record(x: symbol)
+.decl subject(m: Mid)
+subject(m) :- item(m, _, _, _, _, _).
+.decl missing(m: Mid)
+missing(m) :- subject(m), !code_link(_, m, _, _, _, _), !code_record("required"),
+              source_complete("code"), source_complete("code_record").
+.decl unknown(m: Mid)
+unknown(m) :- subject(m), !source_complete("code").
+unknown(m) :- subject(m), !source_complete("code_record").
+"#;
+
+const RECORD_ENTRIES: &str = r#"
+[code]
+format_version = 1
+
+[code.languages.rust]
+include = ["src/**/*.rs"]
+comment_prefixes = ["//"]
+
+[queries.subjects]
+program = ".mara/rules/gate.dl"
+description = "All subjects"
+relation = "subject"
+
+[queries.absent]
+program = ".mara/rules/gate.dl"
+description = "Missing records"
+relation = "missing"
+inputs = ["code_record"]
+
+[views.absent-table]
+program = ".mara/rules/gate.dl"
+description = "Missing records as a table"
+relation = "missing"
+inputs = ["code_record"]
+
+[gates.verified]
+program = ".mara/rules/gate.dl"
+description = "Check both sources"
+subjects = ["subject"]
+conditions = ["missing"]
+unavailable = ["unknown"]
+inputs = ["code_record"]
+"#;
+
+fn unreadable_code(sandbox: &Sandbox) {
+    use std::os::unix::fs::PermissionsExt;
+
+    sandbox.write("src/demo.rs", "fn demo() {}");
+    let path = sandbox.project().join("src/demo.rs");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+}
+
+// @mara verifies ADR-RESERVE-CODE-SOURCE
+// @mara verifies REQ-EXTERNAL-RECORDS-AS-SUPPLIED
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+#[test]
+fn neither_a_complete_scan_nor_a_complete_input_can_certify_the_other() {
+    let sandbox = Sandbox::new();
+    let entries = RECORD_ENTRIES.replace("code_record", "code");
+    sandbox.program("gate.dl", &RECORDS.replace("code_record", "code"), &entries);
+    let lines: Vec<u64> = crate::config(&entries)
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("inputs ="))
+        .map(|(i, _)| i as u64 + 1)
+        .collect();
+    let check = |diagnostics: &[Value], line| {
+        crate::assert_diagnostic(
+            diagnostics,
+            "invalid-relation",
+            ".mara/config.toml",
+            line,
+            &[
+                "`code`",
+                "Rename the input",
+                "external relation",
+                "request key",
+                "code_record",
+            ],
+        );
+    };
+    let validation = sandbox.validate();
+    assert_eq!(validation.status, 1, "{validation:#?}");
+    assert_eq!(
+        validation.diagnostics().len(),
+        lines.len(),
+        "{validation:#?}"
+    );
+    for &line in &lines {
+        check(validation.diagnostics(), line);
+    }
+    let subjects = sandbox.mara(&["query", "execute", "subjects"]);
+    assert_eq!(subjects.status, 0, "{subjects:#?}");
+    assert_eq!(subjects.json["rows"].as_array().unwrap().len(), 3);
+
+    // An empty scan used to certify partial records. A complete request used to
+    // certify an unreadable file. Both requests must stop before evaluation.
+    for complete in [false, true] {
+        if complete {
+            unreadable_code(&sandbox);
+        }
+        for (command, name, line) in [
+            ("execute", "absent", lines[0]),
+            ("view", "absent-table", lines[1]),
+            ("gate", "verified", lines[2]),
+            ("report", "verified", lines[2]),
+        ] {
+            let mut args = vec![
+                "query",
+                command,
+                name,
+                "--id",
+                "REQ-A",
+                "--input",
+                "code=partial",
+            ];
+            if complete {
+                args.extend(["--complete", "code"]);
+            }
+            let run = sandbox.mara(&args);
+            assert_eq!(run.status, 1, "{run:#?}");
+            assert_eq!((run.runs(), run.spawns()), (0, 0), "{args:?}");
+            let json = &run.json;
+            if matches!(command, "execute" | "view") {
+                assert_eq!(json["error"]["code"], "program-failed");
+                assert!(json.get("rows").is_none());
+                check(json["error"]["diagnostics"].as_array().unwrap(), line);
+            } else {
+                assert_eq!(json[command]["outcome"], "unavailable");
+                if command == "gate" {
+                    assert_eq!(json["items"][0]["outcome"], "unavailable");
+                    assert_eq!(json["items"][0]["rows"], json!([]));
+                } else {
+                    assert_eq!(json["rows"], json!([]));
+                }
+                check(run.diagnostics(), line);
+            }
+        }
+    }
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+// @mara verifies REQ-EXTERNAL-RECORDS-AS-SUPPLIED
+#[test]
+fn a_missing_record_requires_both_the_scan_and_the_renamed_input_to_be_complete() {
+    let sandbox = Sandbox::new();
+    sandbox.program("gate.dl", RECORDS, RECORD_ENTRIES);
+    assert_eq!(sandbox.validate().status, 0);
+    let partial = ["--input", "code_record=partial"];
+    let complete = [partial, ["--complete", "code_record"]].concat();
+    assert_eq!(
+        gate(&sandbox, &partial).json["gate"]["outcome"],
+        "unavailable"
+    );
+    assert_eq!(gate(&sandbox, &complete).json["gate"]["outcome"], "failed");
+    unreadable_code(&sandbox);
+    let run = gate(&sandbox, &complete);
+    assert_eq!(run.json["gate"]["outcome"], "unavailable", "{run:#?}");
+    assert_eq!(run.with_code("io-error")[0]["path"], "src/demo.rs");
+    assert_eq!((run.runs(), run.spawns()), (1, 1));
+}
