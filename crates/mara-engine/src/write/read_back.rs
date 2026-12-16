@@ -10,14 +10,22 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use pulldown_cmark::{Event, Tag};
+
 use super::{Expect, Misread, RowChange, Splice};
 use crate::document::{Item, Reference, ReferenceKind, Row, front_matter};
+use crate::fix::{ChangeKind, LinkChange};
 use crate::snapshot::ParsedFile;
 
 /// Checks that `new`, the parse of `old` with `splices` applied, reads as
 /// [`super::ReadBack::edit`] requires.
-pub(super) fn check(old: &ParsedFile, new: &ParsedFile, splices: &[Splice]) -> Result<(), Misread> {
-    Reading::new(old, new, splices).check()
+pub(super) fn check(
+    old: &ParsedFile,
+    new: &ParsedFile,
+    splices: &[Splice],
+    links: Option<&[LinkChange]>,
+) -> Result<(), Misread> {
+    Reading::new(old, new, splices).check(links)
 }
 
 /// An edit's old and new parse, with where each splice's text lands.
@@ -70,7 +78,7 @@ impl<'r> Reading<'r> {
         }
     }
 
-    fn check(mut self) -> Checked {
+    fn check(mut self, links: Option<&[LinkChange]>) -> Checked {
         if markdown_start(&self.old.contents) != markdown_start(&self.new.contents) {
             return misread(
                 1,
@@ -84,7 +92,11 @@ impl<'r> Reading<'r> {
         let inserted = self.inserted()?;
         self.items(&inserted)?;
         self.rows()?;
-        self.references()?;
+        let mut checked = HashSet::new();
+        if let Some(links) = links {
+            self.repaired_references(links, &mut checked)?;
+        }
+        self.references(&mut checked)?;
         self.blocks()?;
         self.problems(&inserted)
     }
@@ -499,13 +511,161 @@ impl<'r> Reading<'r> {
         Ok(())
     }
 
+    // @mara implements ADR-READ-BACK-EVERY-EDIT
+    /// Fix preserves reference order. Only a bare ID adds a link. A definition and all
+    /// its users may share one splice with unrelated links, images and footnotes.
+    fn repaired_references(&self, links: &[LinkChange], checked: &mut HashSet<usize>) -> Checked {
+        self.repaired_footnotes(links, checked)?;
+        let mut before = self.old.document.references.iter().peekable();
+        let mut after = self.new.document.references.iter();
+        let mut changes = links.iter().peekable();
+        let mismatch = |at| Misread {
+            line: self.line(at),
+            message: "a repair would change a reference unexpectedly. Check the link, its title \
+                      and any shared definition or write the link inline"
+                .to_owned(),
+        };
+        while before.peek().is_some() || changes.peek().is_some() {
+            let new = after.next();
+            if let Some(change) = changes.next_if(|change| {
+                before
+                    .peek()
+                    .is_none_or(|reference| change.at <= reference.span.start)
+            }) {
+                let title = match change.kind {
+                    ChangeKind::BareId => "",
+                    ChangeKind::Relation | ChangeKind::Mention => {
+                        let old = before
+                            .next()
+                            .filter(|reference| {
+                                reference.span.start == change.at
+                                    && reference.kind == ReferenceKind::Link
+                            })
+                            .ok_or_else(|| mismatch(change.at))?;
+                        if change.kind == ChangeKind::Relation {
+                            ""
+                        } else {
+                            &old.title
+                        }
+                    }
+                };
+                if !new.is_some_and(|new| {
+                    new.kind == ReferenceKind::Link
+                        && new.destination == change.destination
+                        && new.title == title
+                        && self.repaired_owner(change.at, new.span.start)
+                }) {
+                    return Err(mismatch(change.at));
+                }
+            } else if let Some(old) = before.next()
+                && !new.is_some_and(|new| {
+                    self.repaired_owner(old.span.start, new.span.start)
+                        && self.same_reading(old, new, checked)
+                })
+            {
+                return Err(mismatch(old.span.start));
+            }
+        }
+        if let Some(extra) = after.next() {
+            return misread(
+                self.old_line(extra.span.start),
+                "the repair would add an unexpected reference".to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Adding an anchor promotes its own region from narrative to an item. Every
+    /// other reference stays in its original item or in narrative.
+    fn repaired_owner(&self, old: usize, new: usize) -> bool {
+        let before = &self.old.document;
+        let after = holder(&self.new.document.items, new);
+        if let Some(item) = holder(&before.items, old) {
+            return after.is_some_and(|owner| owner.mid == item.mid);
+        }
+        let regions = &before.anchorless;
+        let prior = regions.partition_point(|region| region.span.end <= old);
+        if regions
+            .get(prior)
+            .is_some_and(|region| region.span.contains(&old))
+        {
+            let index = prior + before.items.partition_point(|item| item.span.start < old);
+            return self
+                .new
+                .document
+                .items
+                .get(index)
+                .is_some_and(|item| item.span.contains(&new));
+        }
+        after.is_none()
+    }
+
+    /// Fix checks every link destination in source order against the plan, including
+    /// links in notes. Compare the remaining Markdown once in the flat event stream,
+    /// even for nested or cyclic notes. A splice can end partway through a note.
+    fn repaired_footnotes(&self, links: &[LinkChange], checked: &mut HashSet<usize>) -> Checked {
+        let old = &self.old.document.footnotes;
+        let new = &self.new.document.footnotes;
+        if old.events.is_empty() && new.events.is_empty() {
+            return Ok(());
+        }
+        if old.events.len() != new.events.len()
+            || !old.events.iter().zip(&new.events).all(same_note_event)
+        {
+            return misread(
+                self.line(old.first.keys().copied().min().unwrap_or(0)),
+                "a repair would change the Markdown of a footnote. Check its links and definitions"
+                    .to_owned(),
+            );
+        }
+        // Keep the same references in each note. Only bare IDs converted to links
+        // before the definition shift its position in the reference sequence.
+        let added: Vec<_> = links
+            .iter()
+            .filter(|link| link.kind == ChangeKind::BareId)
+            .map(|link| link.at)
+            .collect();
+        let starts: HashMap<_, _> = new
+            .first
+            .iter()
+            .map(|(&at, note)| (note.events.start, (at, note)))
+            .collect();
+        for (&at, note) in &old.first {
+            let shift = added.partition_point(|&offset| offset < at);
+            if let Some(&(written, other)) = starts.get(&note.events.start)
+                && note.matches == other.matches
+                && note.events == other.events
+                && note.references.start + shift == other.references.start
+                && note.references.end + shift == other.references.end
+                && self.repaired_owner(at, written)
+                && self.same_definition_start(at, written)
+            {
+                checked.insert(at);
+            } else {
+                return misread(
+                    self.line(at),
+                    "a repair would move or shadow this footnote definition".to_owned(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// An identical copy in another splice is a different target.
+    fn same_definition_start(&self, old: usize, new: usize) -> bool {
+        if !self.inside_written(new) {
+            return self.unmap(new) == old;
+        }
+        let index = self.starts.partition_point(|&start| start <= new) - 1;
+        self.splices[index].range.contains(&old)
+    }
+
     /// Every link, image and footnote reference whose bytes the edit leaves alone reads as
     /// before, in the same item or narrative, and no other appears outside the text the edit
     /// writes.
-    fn references(&self) -> Checked {
+    fn references(&self, checked: &mut HashSet<usize>) -> Checked {
         let old_references = &self.old.document.references;
         let new_references = &self.new.document.references;
-        let mut checked = HashSet::new();
         for reference in old_references {
             if self.changed(&reference.span) {
                 continue;
@@ -516,7 +676,7 @@ impl<'r> Reading<'r> {
             let old_owner = holder(&self.old.document.items, reference.span.start);
             let new_owner = holder(&self.new.document.items, at);
             let same_owner = old_owner.map(|item| &item.mid) == new_owner.map(|item| &item.mid);
-            let same = found.is_some_and(|after| self.same_reading(reference, after, &mut checked));
+            let same = found.is_some_and(|after| self.same_reading(reference, after, checked));
             if same && same_owner {
                 continue;
             }
@@ -772,6 +932,28 @@ impl<'r> Reading<'r> {
             ),
             None => String::new(),
         }
+    }
+}
+
+/// The repair plan checks destinations. Keep the link syntax, label and title
+/// here, and compare every other event (including images and breaks) exactly.
+fn same_note_event((before, after): (&Event<'_>, &Event<'_>)) -> bool {
+    match (before, after) {
+        (
+            Event::Start(Tag::Link {
+                link_type,
+                title,
+                id,
+                ..
+            }),
+            Event::Start(Tag::Link {
+                link_type: kind,
+                title: text,
+                id: label,
+                ..
+            }),
+        ) => (link_type, title, id) == (kind, text, label),
+        _ => before == after,
     }
 }
 

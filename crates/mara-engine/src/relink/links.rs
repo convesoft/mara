@@ -10,51 +10,36 @@ enum Operation {
 
 // @mara implements ADR-LINK-DESTINATION-SPELLING
 /// Fix needs a unique literal destination.
-pub(crate) fn inline_destination(source: &str, destination: &str) -> Option<Range<usize>> {
-    let (path, fragment) = destination.split_once('#')?;
-    if !source.ends_with(')') {
-        return None;
-    }
-    let needle = format!("#{fragment}");
-    let mut found = None;
-    for (at, _) in source.rmatch_indices(&needle) {
-        let end = at + needle.len();
-        let pointy = match source.as_bytes().get(end) {
-            Some(b'>') => true,
-            Some(b')' | b' ' | b'\t' | b'\n' | b'\r') => false,
-            _ => continue,
-        };
-        let before = &source[..at];
-        let Some(start) = literal_start(before, path, pointy) else {
-            continue;
-        };
-        let after = &source[end + usize::from(pointy)..];
-        if after == ")" || after.starts_with([' ', '\t', '\n', '\r']) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(start..end);
-        }
-    }
-    found
+pub(crate) fn inline_destination(
+    source: &str,
+    close: usize,
+    destination: &str,
+) -> Option<Range<usize>> {
+    let body = source.strip_suffix(')')?;
+    // After a line break the parser omits indentation and quote markers from
+    // the label's children. Never scan past other text for a lookalike bracket.
+    let tail = body.get(close..)?.trim_start_matches([' ', '\t', '>']);
+    let rest = skip_space(tail.strip_prefix("](")?);
+    literal_destination(body, rest, destination)
 }
 
-/// A bare destination starts after the opening whitespace. Only angle brackets can
-/// enclose a path whose first byte is itself whitespace or `<`.
-fn literal_start(before: &str, path: &str, pointy: bool) -> Option<usize> {
-    let prefix = before.strip_suffix(path)?;
-    let space = if pointy {
-        prefix.strip_suffix('<')?
-    } else {
-        prefix
-    };
-    let opener = space.trim_end_matches([' ', '\t', '\n', '\r']);
-    if !opener.ends_with("](") {
+fn literal_destination(source: &str, rest: &str, destination: &str) -> Option<Range<usize>> {
+    let written = rest.strip_prefix('<').unwrap_or(rest);
+    let mut after = written.strip_prefix(destination)?;
+    if rest.starts_with('<') {
+        after = after.strip_prefix('>')?;
+    }
+    if !after.is_empty() && !after.starts_with([' ', '\t', '\n', '\r']) {
         return None;
     }
-    let rest = skip_space(&before[opener.len()..]);
-    (rest.starts_with('<') == pointy && rest.len() == path.len() + usize::from(pointy))
-        .then_some(prefix.len())
+    // Leading whitespace belongs to the URL only inside angle brackets.
+    let unique = if destination.starts_with([' ', '\t', '<']) {
+        source.matches(&format!("<{destination}>")).count() == 1
+    } else {
+        source.matches(destination).count() == 1
+    };
+    let start = source.len() - written.len();
+    unique.then_some(start..start + destination.len())
 }
 
 /// Skip horizontal space and at most one line ending before a literal destination.
@@ -83,21 +68,8 @@ fn definition_start(source: &str, operation: Operation) -> Option<&str> {
 }
 
 pub(crate) fn definition_destination(source: &str, destination: &str) -> Option<Range<usize>> {
-    let (path, fragment) = destination.split_once('#')?;
     let rest = definition_start(source, Operation::Fix)?;
-    let (destination, after) = if let Some(inner) = rest.strip_prefix('<') {
-        inner.split_once('>')?
-    } else {
-        rest.split_at(
-            rest.find(|c: char| c.is_ascii_whitespace())
-                .unwrap_or(rest.len()),
-        )
-    };
-    let written = destination.strip_suffix(fragment)?.strip_suffix('#')?;
-    let matches =
-        written == path && (after.is_empty() || after.starts_with([' ', '\t', '\n', '\r']));
-    let start = source.len() - rest.len() + usize::from(rest.starts_with('<'));
-    matches.then_some(start..start + destination.len())
+    literal_destination(source, rest, destination)
 }
 
 // @mara implements ADR-LINK-DESTINATION-SPELLING
@@ -348,7 +320,7 @@ mod tests {
     fn only_a_move_matches_escaped_punctuation() {
         let destination = format!("a.md#{M}");
         let link = format!("[x](a\\.md#{M})");
-        assert_eq!(inline_destination(&link, &destination), None);
+        assert_eq!(inline_destination(&link, 2, &destination), None);
         assert_eq!(inline(&link, "a.md").as_deref(), Some("a\\.md"));
 
         let definition = format!("[r]: a\\.md#{M}");
@@ -363,7 +335,7 @@ mod tests {
     fn opening_space_in_a_title_is_not_part_of_a_bare_path() {
         let link = format!("[x](< a#{M}> \" ]( a#{M} )\")");
         let destination = format!(" a#{M}");
-        let range = inline_destination(&link, &destination).unwrap();
+        let range = inline_destination(&link, 2, &destination).unwrap();
         assert_eq!(range, 5..5 + destination.len());
     }
 

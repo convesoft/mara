@@ -35,8 +35,7 @@ fn project_fix(context: &mut Context, _: &super::Args) -> Result<Response, Failu
     let mut batch = session.batch();
     let mut repairs = Vec::new();
     for fix in plan {
-        let path = &snapshot.documents()[fix.document].path;
-        batch.document(path, &fix.splices, context.work)?;
+        batch.repair(&fix, context.work)?;
         repairs.extend(fix.repairs);
     }
     batch.apply(context.work)?;
