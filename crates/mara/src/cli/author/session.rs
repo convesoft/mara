@@ -7,9 +7,10 @@ use mara::write::{Basis, FileWrite, WriteLock};
 use mara_engine::authoring::WrittenFile;
 use mara_engine::code::CodeEdit;
 use mara_engine::document::Document;
+use mara_engine::fix::DocumentFix;
 use mara_engine::snapshot::ParsedFile;
 use mara_engine::work::WorkCounts;
-use mara_engine::write::{ReadBack, Splice, UNREADABLE_EDIT};
+use mara_engine::write::{Misread, ReadBack, Splice, UNREADABLE_EDIT};
 
 use super::{Context, Failure};
 
@@ -110,7 +111,23 @@ impl Batch<'_> {
             Some(index) => &*snapshot.documents()[index].file,
             None => &empty,
         };
-        let new = self.read_back.edit(old, splices, work).map_err(|misread| {
+        let result = self.read_back.edit(old, splices, work);
+        self.prepare(path, result)
+    }
+
+    pub fn repair(&mut self, fix: &DocumentFix, work: &mut WorkCounts) -> Result<(), Failure> {
+        let document = &self.session.generation.snapshot.documents()[fix.document];
+        let result = self.read_back.repair(&document.file, fix, work);
+        self.prepare(&document.path, result)?;
+        Ok(())
+    }
+
+    fn prepare(
+        &mut self,
+        path: &str,
+        result: Result<ParsedFile, Misread>,
+    ) -> Result<&Document, Failure> {
+        let new = result.map_err(|misread| {
             let what = match self.session.edit {
                 Edit::Fix => "repairs",
                 _ => "edit",
