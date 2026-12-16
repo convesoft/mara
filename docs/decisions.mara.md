@@ -173,6 +173,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 
 - **Decision** Dispatch the [release workflow](distribution.mara.md#release-workflow) manually and default to a dry run. Require CI and the dry run to pass on the same version commit on `main`. The dry run covers package builds, packing, installation and the GLIBC floor that CI skips. Publish verified tarballs before tagging the commit.
 - **Decision** Keep the release scripts and test them against loopback npm and GitHub servers and a disposable Git remote. Dry runs skip the Publish, Registry check and Tag jobs, including recovery of interrupted uploads.
+- **Decision** In each Linux Build job, serve the staged dispatcher and native tarballs on loopback. Run `npx --yes --ignore-scripts @convesoft/mara@<version>` with a fresh npm cache and no toolchain. Require the CLI, stdio MCP server, and daemon to report the same rule violation with bundled Soufflé. A direct install can hide a missing optional dependency.
 - **Decision** Credit authors by name in release notes. Disable GitHub username lookup because Nx sends commit email addresses to external services even during dry runs.
 - **Decision** For stable 0.4.0 alone, start the notes after `d7f0e73` and include [upgrade steps](migration.mara.md#steps). Omit the date so a retry on another day reproduces the preview.
 - **Rejected** Starting at `v0.3.0` includes changes to the discarded implementation. Starting at a release candidate omits part of the rewrite.
