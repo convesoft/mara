@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::{CONFIG_PATH, EntryKind, Named, Rules};
 use crate::diagnostic::Diagnostic;
-use crate::facts::{CODE_LINK, Column, InputDecl};
+use crate::facts::{CODE_LINK, CODE_SOURCE, Column, InputDecl};
 use crate::program::{self, BoundaryError, ColumnKind, DECLARATIONS, Files, Program};
 
 /// Which declared files run as programs.
@@ -39,6 +39,9 @@ pub struct Planned {
     /// The configuration line that declares it ([`Rules::declaring_line`]).
     pub declared_at: usize,
     pub entries: Vec<PlannedEntry>,
+    /// Inputs of consumers refused for using the scan's source name. Other consumers
+    /// of the same program still need their empty relations to compile.
+    empty_inputs: Vec<InputDecl>,
     /// Every relation that one of `entries` names, each once, sorted: every consumer reads
     /// the same run.
     pub outputs: Vec<String>,
@@ -60,10 +63,11 @@ impl Planned {
         self.program.names(CODE_LINK) || self.outputs.iter().any(|output| output == CODE_LINK)
     }
 
-    /// Every input that one of its entries lists, each once.
+    /// Every input the program reads, each once.
     pub fn inputs(&self) -> Vec<&InputDecl> {
         let mut inputs: Vec<&InputDecl> = Vec::new();
-        for input in self.entries.iter().flat_map(|entry| &entry.inputs) {
+        let listed = self.entries.iter().flat_map(|entry| &entry.inputs);
+        for input in listed.chain(&self.empty_inputs) {
             if !inputs.iter().any(|seen| seen.name == input.name) {
                 inputs.push(input);
             }
@@ -157,6 +161,7 @@ pub fn plan(rules: &Rules, roots: Roots, files: &Files) -> Plan {
             }
         };
         let mut entries = Vec::new();
+        let mut empty_inputs = Vec::new();
         for &index in named.get(path).into_iter().flatten() {
             let entry = &rules.entries[index];
             let mut fits = true;
@@ -167,7 +172,18 @@ pub fn plan(rules: &Rules, roots: Roots, files: &Files) -> Plan {
                 }
             }
             let mut inputs = Vec::new();
+            let mut reserved = false;
             for named in &entry.inputs {
+                if named.name == CODE_SOURCE {
+                    diagnostics.push(reserved_source(named));
+                    reserved = true;
+                    // Keep a usable declaration for shared runs. The reservation
+                    // takes precedence even when there is no such declaration.
+                    if let Ok(declaration) = input(&program, path, named) {
+                        inputs.push(declaration);
+                    }
+                    continue;
+                }
                 match input(&program, path, named) {
                     Ok(input) => inputs.push(input),
                     Err(diagnostic) => {
@@ -176,7 +192,9 @@ pub fn plan(rules: &Rules, roots: Roots, files: &Files) -> Plan {
                     }
                 }
             }
-            if fits {
+            if fits && reserved {
+                empty_inputs.extend(inputs);
+            } else if fits {
                 entries.push(PlannedEntry {
                     entry: index,
                     inputs,
@@ -193,6 +211,7 @@ pub fn plan(rules: &Rules, roots: Roots, files: &Files) -> Plan {
             program,
             declared_at: rules.declaring_line(path),
             entries,
+            empty_inputs,
             outputs: outputs.into_iter().collect(),
         });
     }
@@ -221,6 +240,19 @@ fn consumed(program: &Program, path: &str, named: &Named) -> Result<(), Box<Diag
         )));
     }
     Ok(())
+}
+
+// @mara implements ADR-RESERVE-CODE-SOURCE
+// @mara implements REQ-EXTERNAL-RECORDS-AS-SUPPLIED
+fn reserved_source(named: &Named) -> Diagnostic {
+    Diagnostic::error(
+        "invalid-relation",
+        CONFIG_PATH,
+        named.line,
+        "`code` is reserved for the code scan. Rename the input, external relation \
+         and request key together, for example to `code_record`."
+            .to_owned(),
+    )
 }
 
 /// The input that an entry lists: a relation of the program, not one of Mara's facts.
