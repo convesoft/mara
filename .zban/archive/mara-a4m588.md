@@ -1,6 +1,6 @@
 ---
 title: Verify native and browser packages for the stable release
-status: in-progress
+status: done
 type: feature
 parent: mara-qzp1gd
 blocked_by:
@@ -8,21 +8,22 @@ blocked_by:
   - mara-jgtxk5
   - mara-865a2e
 created_at: 2026-11-13T22:10:06Z
+closed_at: 2026-12-16T10:15:42Z
 ---
 
 Follow `docs/distribution.mara.md#packages`, REQ-RUN-WITHOUT-TOOLCHAIN and ADR-SCRIPT-FREE-NPM-PACKAGES.
 
-- [ ] The Node addon in both Linux native packages that mara-svq540 introduced in rc.1
-- [ ] Browser package with the engine and Soufflé WASM modules
-- [ ] The install verification of mara-svq540 also loads the Node addon and the browser package, without lifecycle scripts
+- [x] The Node addon in both Linux native packages that mara-svq540 introduced in rc.1
+- [x] Browser package with the engine and Soufflé WASM modules
+- [x] The install verification of mara-svq540 also loads the Node addon and the browser package, without lifecycle scripts
 
 Verify the three items from mara-865a2e in rc.2 (mara-xzfeyj) for stable 0.4.0.
 
-- [ ] Prepare the versioned registry check before publication and test it against staged Linux packages using an isolated registry. The check must cover the following scenario. On Linux x64 and arm64 with glibc, run `npx --yes --ignore-scripts @convesoft/mara@0.4.0` in a clean environment without an external toolchain. Exercise the CLI, MCP and daemon, including rule evaluation with the bundled Soufflé. Checking only `--version` or calling a local install does not cover this path. Leave the published registry result to mara-qzp1gd. This task can finish before publication.
+- [x] Prepare the versioned registry check before publication and test it against staged Linux packages using an isolated registry. The check must cover the following scenario. On Linux x64 and arm64 with glibc, run `npx --yes --ignore-scripts @convesoft/mara@0.4.0` in a clean environment without an external toolchain. Exercise the CLI, MCP and daemon, including rule evaluation with the bundled Soufflé. Checking only `--version` or calling a local install does not cover this path. Leave the published registry result to mara-qzp1gd. This task can finish before publication.
 
 See REQ-NODE-LIBRARY, REQ-BROWSER-LOCAL-WORKSPACE.
 
-- [ ] On the prepared 0.4.0 commit, run the ignored `adds_each_catalog_language_from_its_real_repository` test in the code suite. Confirm the shipped Rust and Python grammars both download and resolve the sample markers to their declarations. Record the commit and result. See REQ-ONLY-CODE-ADD-DOWNLOADS and mara-7ztypp.
+- [x] On the prepared 0.4.0 commit, run the ignored `adds_each_catalog_language_from_its_real_repository` test in the code suite. Confirm the shipped Rust and Python grammars both download and resolve the sample markers to their declarations. Record the commit and result. See REQ-ONLY-CODE-ADD-DOWNLOADS and mara-7ztypp.
 
 ## Decisions made
 
@@ -67,3 +68,7 @@ The 64× post-edit diagnostic (12,800 items) has no time limit. The incomplete a
 ## Earlier local 0.4.0-rc.2 result
 
 The local Linux x64 verifier on glibc 2.44 exited 1 before and after the staged npx change. The CLI and addon required GLIBC_2.39 and Soufflé required GLIBC_2.36 and GLIBC_2.38. The staged npx, direct install, Node, Chromium, docs and file checks passed with Node 26.15.0 and npm 11.21.3. The Ubuntu jobs above establish the 0.4.0 glibc floor.
+
+## Summary of Changes
+
+Verified all five staged package and grammar criteria for 0.4.0 against the recorded runs. Cross-checked the archive hashes and recalculated the reference medians and ranges. The tracker check, schema and project validation, and fast local checks passed.
