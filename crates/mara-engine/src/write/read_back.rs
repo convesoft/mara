@@ -79,6 +79,8 @@ impl<'r> Reading<'r> {
     }
 
     fn check(mut self, links: Option<&[LinkChange]>) -> Checked {
+        // Report the ending itself before the region checks report a missing item.
+        super::check_html(&self.new.document, |at| self.inside_written(at))?;
         if markdown_start(&self.old.contents) != markdown_start(&self.new.contents) {
             return misread(
                 1,

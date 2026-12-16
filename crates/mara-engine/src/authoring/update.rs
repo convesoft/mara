@@ -107,6 +107,8 @@ pub fn update(
             },
         };
         if !already_written(text, &file.document, item, &splice.text) {
+            write::check_html(&file.document, |at| item.body.contains(&at))
+                .map_err(|why| EditError::misread(path, &why))?;
             body_at = Some(splices.len());
             splices.push(splice);
         }

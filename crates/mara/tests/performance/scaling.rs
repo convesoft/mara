@@ -37,6 +37,27 @@ fn corpora() -> Vec<(usize, Corpus)> {
     debug_assertions,
     ignore = "times a release build: cargo test --release --package mara --test performance"
 )]
+fn ambiguous_html_growth_per_doubling() {
+    if cfg!(debug_assertions) {
+        panic!("scaling tests require a release build");
+    }
+    let projects =
+        PULL_REQUEST_SIZES.map(|size| (size, crate::work_counters::hidden_mention(size)));
+    check_growth(
+        &projects,
+        "mara item rename with a hidden mention",
+        |_, dir| {
+            cli::run(dir.path(), &RENAME, 1);
+        },
+    );
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "times a release build: cargo test --release --package mara --test performance"
+)]
 fn cli_growth_per_doubling() {
     if cfg!(debug_assertions) {
         panic!("scaling tests require a release build");

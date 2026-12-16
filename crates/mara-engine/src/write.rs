@@ -56,9 +56,33 @@ pub const UNREADABLE_EDIT: &str = "unreadable-edit";
 /// Why the contents an edit gives a document would not read as the edit wrote them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Misread {
-    /// The line of the document as it is now where the edit goes wrong.
+    /// The offending line, in the proposed document for a newly written HTML ending.
     pub line: usize,
     pub message: String,
+}
+
+// @mara implements ADR-READ-BACK-EVERY-EDIT
+/// A missed HTML end can put the next region inside an item's parsed body.
+pub(crate) fn check_html(
+    document: &Document,
+    within: impl Fn(usize) -> bool,
+) -> Result<(), Misread> {
+    if let Some((line, message)) = document.ambiguous_html(within) {
+        return Err(Misread {
+            line,
+            message: message.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// Delete, move and rename depend on every inbound link. A hidden reference
+/// can use a definition outside the block, so searching the block for a MID is insufficient.
+pub(crate) fn check_inbound(snapshot: &Snapshot) -> Result<(), (&str, Misread)> {
+    for doc in snapshot.documents() {
+        check_html(&doc.file.document, |_| true).map_err(|why| (doc.path.as_str(), why))?;
+    }
+    Ok(())
 }
 
 impl Misread {

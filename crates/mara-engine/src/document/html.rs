@@ -1,7 +1,9 @@
-//! The lines of one HTML block: MID anchor lines, and the end tag of a `script`, `pre`, `style` or
-//! `textarea` block written other than in lowercase.
+//! MID anchors and block endings that the Markdown parser misses in raw HTML.
 
 use super::anchor_line;
+
+pub(super) const END_TAG_CASE: &str = "html-end-tag-case";
+pub(super) const END_TAG_MISMATCH: &str = "html-end-tag-mismatch";
 
 /// The tag names of the blocks that end at a line holding their end tag, with that end tag.
 const RAW: [(&str, &str); 4] = [
@@ -18,7 +20,7 @@ pub(super) struct HtmlBlock {
     /// The lowercase end tag of a `script`, `pre`, `style` or `textarea` block, until a line
     /// holds it.
     end_tag: Option<&'static str>,
-    /// A line held the end tag in another case: `pulldown-cmark` reads on as HTML anyway.
+    /// GitHub ends the block here, but `pulldown-cmark` reads on as HTML.
     swallowed: bool,
 }
 
@@ -27,11 +29,12 @@ pub(super) enum HtmlLine<'l> {
     Other,
     /// The line is a MID anchor; its MID.
     Anchor(&'l str),
-    /// The line holds the block's end tag, which is this, in another case.
-    EndTagCase(&'static str),
+    MissedEnd(&'static str, String),
 }
 
 impl HtmlBlock {
+    // @mara implements REQ-SOURCE-IS-PUBLISHED-FORM
+    // @mara implements REQ-REPORT-EVERY-PROBLEM
     pub(super) fn line<'l>(&mut self, line: &'l str) -> HtmlLine<'l> {
         if !self.started {
             self.started = true;
@@ -41,11 +44,29 @@ impl HtmlBlock {
             return HtmlLine::Other;
         }
         if let Some(end) = self.end_tag {
+            // Both readers end at the end of the line, regardless of earlier tags on it.
             if line.contains(end) {
                 self.end_tag = None;
-            } else if contains_ignoring_case(line, end) {
+            } else if let Some(found) = closing_tag(line) {
                 self.swallowed = true;
-                return HtmlLine::EndTagCase(end);
+                if found.eq_ignore_ascii_case(end) {
+                    return HtmlLine::MissedEnd(
+                        END_TAG_CASE,
+                        format!(
+                            "write this end tag in lowercase, `{end}`: Mara's Markdown parser ends \
+                             the HTML block only there, so it reads what follows as HTML, unlike \
+                             GitHub"
+                        ),
+                    );
+                }
+                return HtmlLine::MissedEnd(
+                    END_TAG_MISMATCH,
+                    format!(
+                        "GitHub ends this HTML block at `{found}`, but Mara reads on until `{end}`. \
+                         Close the block with `{end}` on this line or put the example in a fenced \
+                         code block"
+                    ),
+                );
             }
         }
         anchor_line(line).map_or(HtmlLine::Other, HtmlLine::Anchor)
@@ -67,9 +88,12 @@ fn raw_end_tag(line: &str) -> Option<&'static str> {
     })
 }
 
-fn contains_ignoring_case(text: &str, needle: &str) -> bool {
-    let needle = needle.as_bytes();
-    text.as_bytes()
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle))
+fn closing_tag(line: &str) -> Option<&str> {
+    line.match_indices("</").find_map(|(at, _)| {
+        RAW.iter().find_map(|&(_, end)| {
+            line[at..]
+                .get(..end.len())
+                .filter(|tag| tag.eq_ignore_ascii_case(end))
+        })
+    })
 }
