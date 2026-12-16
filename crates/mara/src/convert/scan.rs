@@ -217,7 +217,7 @@ fn indented(line: &str) -> Option<&str> {
 /// Markdown ranges in the original document, shared by narrative and item bodies.
 #[derive(Debug, Default)]
 pub struct Markdown {
-    /// Code, HTML and link destinations and titles, where `[[…]]` is text.
+    /// Front matter, code, HTML and link destinations and titles, where `[[…]]` is text.
     pub raw: Vec<Range<usize>>,
     /// Thematic breaks.
     pub rules: Vec<Range<usize>>,
@@ -228,8 +228,8 @@ pub struct Markdown {
 }
 
 /// Directives separate Markdown blocks, but reference definitions apply across them.
-/// Replace their non-newline bytes with spaces so the parser sees blank lines and every
-/// range still addresses the original text, including after non-ASCII metadata.
+/// An empty block quote between blank lines ends lists and footnotes as well as paragraphs.
+/// It fits even the three-byte closer, so every offset still addresses the original text.
 pub fn markdown(text: &str, blocks: &[Block], work: &mut WorkCounts) -> (Document, Markdown) {
     let mut bytes = Cow::Borrowed(text.as_bytes());
     for block in blocks {
@@ -237,7 +237,12 @@ pub fn markdown(text: &str, blocks: &[Block], work: &mut WorkCounts) -> (Documen
             block.range.start..block.body.start,
             block.body.end..block.range.end,
         ] {
-            for byte in &mut bytes.to_mut()[range] {
+            if range.is_empty() {
+                continue;
+            }
+            let delimiter = &mut bytes.to_mut()[range];
+            delimiter[..3].copy_from_slice(b"\n>\n");
+            for byte in &mut delimiter[3..] {
                 if !matches!(*byte, b'\r' | b'\n') {
                     *byte = b' ';
                 }
@@ -246,7 +251,8 @@ pub fn markdown(text: &str, blocks: &[Block], work: &mut WorkCounts) -> (Documen
     }
     let mut out = Markdown::default();
     let mut previous_end = 0;
-    let parsed = document::parse_with_events(&bytes, work, |event, range| {
+    let prefix_len = blocks.first().map_or(text.len(), |block| block.range.start);
+    let (parsed, start) = document::parse_with_events(&bytes, prefix_len, work, |event, range| {
         let end = range.end;
         match event {
             Event::Start(
@@ -286,6 +292,7 @@ pub fn markdown(text: &str, blocks: &[Block], work: &mut WorkCounts) -> (Documen
         }
         previous_end = end;
     });
+    out.raw.push(0..start);
     (parsed, out)
 }
 

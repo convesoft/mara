@@ -385,17 +385,18 @@ pub const MAX_DOCUMENT_BYTES: usize = u32::MAX as usize;
 // @mara implements ADR-READ-BACK-EVERY-EDIT
 /// Parses the contents of one document and counts one parse in `work`.
 pub fn parse(bytes: &[u8], work: &mut WorkCounts) -> Document {
-    parse_with_events(bytes, work, |_, _| {})
+    parse_with_events(bytes, bytes.len(), work, |_, _| {}).0
 }
 
-/// As [`parse`], also visiting each Markdown event and its byte range in the same pass.
-/// Conversion needs the source ranges of Markdown syntax that the document does not retain.
+/// As [`parse`], also visiting each Markdown event and returning where Markdown starts.
+/// Conversion limits front matter to the prefix before the first legacy directive.
 pub fn parse_with_events(
     bytes: &[u8],
+    prefix_len: usize,
     work: &mut WorkCounts,
     observe: impl FnMut(&Event<'_>, Range<usize>),
-) -> Document {
-    parse_within(bytes, MAX_DOCUMENT_BYTES, work, observe)
+) -> (Document, usize) {
+    parse_within(bytes, MAX_DOCUMENT_BYTES, prefix_len, work, observe)
 }
 
 /// [`parse`], refusing a document of more than `limit` bytes, at most [`MAX_DOCUMENT_BYTES`].
@@ -404,44 +405,47 @@ pub fn parse_with_events(
 fn parse_within(
     bytes: &[u8],
     limit: usize,
+    prefix_len: usize,
     work: &mut WorkCounts,
     mut observe: impl FnMut(&Event<'_>, Range<usize>),
-) -> Document {
+) -> (Document, usize) {
     work.parses += 1;
+    let refused = |problem| {
+        (
+            Document {
+                problems: vec![problem],
+                ..Document::default()
+            },
+            0,
+        )
+    };
     if bytes.len() > limit.min(MAX_DOCUMENT_BYTES) {
-        return Document {
-            problems: vec![Problem {
-                code: "document-too-large",
-                offset: 0,
-                message: format!(
-                    "the document holds {} bytes, more than the {limit} Mara reads, so none of its \
-                     items is read: split it into smaller documents",
-                    bytes.len()
-                ),
-                line: 1,
-            }],
-            ..Document::default()
-        };
+        return refused(Problem {
+            code: "document-too-large",
+            offset: 0,
+            message: format!(
+                "the document holds {} bytes, more than the {limit} Mara reads, so none of its \
+                 items is read: split it into smaller documents",
+                bytes.len()
+            ),
+            line: 1,
+        });
     }
     let lines = LineIndex::new(bytes);
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(error) => {
-            return Document {
-                problems: vec![Problem {
-                    code: "invalid-utf8",
-                    offset: error.valid_up_to(),
-                    message: "the document is not UTF-8 text, so none of its items is read"
-                        .to_owned(),
-                    line: lines.line(error.valid_up_to()),
-                }],
-                ..Document::default()
-            };
+            return refused(Problem {
+                code: "invalid-utf8",
+                offset: error.valid_up_to(),
+                message: "the document is not UTF-8 text, so none of its items is read".to_owned(),
+                line: lines.line(error.valid_up_to()),
+            });
         }
     };
     let text = lone_cr_as_lf(text);
     let text = text.as_ref();
-    let (start, anchors) = front_matter(text);
+    let (start, anchors) = front_matter(&text[..text.floor_char_boundary(prefix_len)]);
     // Front matter is not Markdown, so an item in it would be lost without a word.
     let skipped: Vec<Problem> = anchors
         .into_iter()
@@ -585,7 +589,7 @@ fn parse_within(
     document.footnotes = footnotes;
     // The front matter precedes every other line, so its problems come first.
     document.problems.splice(0..0, skipped);
-    document
+    (document, start)
 }
 
 /// The schema name that a key or value label matches: labels match case-insensitively, and a space

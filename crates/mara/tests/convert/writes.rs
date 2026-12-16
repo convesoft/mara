@@ -330,6 +330,78 @@ fn legacy_delimiters_separate_markdown_blocks_but_share_definitions() {
 }
 
 // @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn lists_and_footnotes_end_before_indented_code_across_directives() {
+    let code = "    [[depends_on:REQ-L]]";
+    let path = "docs/c.mara.md";
+    for container in ["- a bullet", "[^1]: Footnote text."] {
+        let narrative = format!("{container}\n\n");
+        let item = format!(
+            ":::mara requirement REQ-A\n:mid: {MID_A}\n:title: A\n:status: draft\n\n{container}\n:::\n\n"
+        );
+        for before in [narrative, item] {
+            let (project, entries) = convert_links(&before, code, "");
+            assert!(entries.is_empty(), "{entries:?}");
+            let converted = project.read(path);
+            assert!(
+                converted.ends_with(&format!("{}\n{code}\n", converted_c())),
+                "{converted}"
+            );
+            assert!(
+                project
+                    .items(path)
+                    .items
+                    .iter()
+                    .all(|item| item.rows.len() == 3)
+            );
+        }
+        let tail = "    [[REQ-L]]\n";
+        let (project, entries) = convert_links("", container, tail);
+        assert!(entries.is_empty(), "{entries:?}");
+        assert_eq!(
+            project.read(path),
+            format!("{}\n{container}\n\n---\n\n{tail}", converted_c())
+        );
+    }
+}
+
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies ADR-CONVERSION-REPORT-FILE
+#[test]
+fn a_setext_underline_in_an_item_cannot_close_front_matter() {
+    let prose = r#"See [details of [[REQ-L]]](https://example.com/guide "Guide") and `[[REQ-L]]`."#;
+    let body = format!("{prose}\n\nSubheading\n---");
+    let (project, entries) = convert_links("---\n\n", &body, "");
+    let converted = project.read("docs/c.mara.md");
+    assert_eq!(
+        converted,
+        format!("---\n\n{}\n{prose}\n\n## Subheading\n", converted_c())
+    );
+    assert_links(
+        &converted,
+        &[("https://example.com/guide", "Guide", "details of [[REQ-L]]")],
+    );
+    let message = "Mara kept `[[REQ-L]]` as text in `REQ-C` because Markdown cannot nest links. \
+                   Move the token outside the link label to add a mention link.";
+    assert_eq!(entries, [(7, message.to_owned())]);
+}
+
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn conversion_leaves_front_matter_out_of_the_mention_scan() {
+    let yaml = "---\ntitle: My Doc\nnote: See [guide [[REQ-L]]](https://example.com) and `[[REQ-L]]`\n---\n\n";
+    let (project, entries) = convert_links(yaml, "See [[REQ-L]].", "");
+    assert!(entries.is_empty(), "{entries:?}");
+    assert_eq!(
+        project.read("docs/c.mara.md"),
+        format!("{yaml}{}\nSee [REQ-L](l.mara.md#{MID_L}).\n", converted_c())
+    );
+}
+
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
 #[test]
 fn a_shortcut_defined_outside_the_item_leaves_the_following_assertion_visible() {
     let before = "[logo]: https://example.com/inner\n\n";
