@@ -5,9 +5,12 @@
 //! `:key: value` metadata lines, then its body, and closes at a line `:::` outside fenced code in
 //! the body, or at the end of the file.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use mara_engine::document::{self, Document, ReferenceKind};
+use mara_engine::work::WorkCounts;
+use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 
 /// A line: where it starts, where its text ends and where it ends after its line ending (LF,
 /// CRLF or a lone CR).
@@ -211,41 +214,73 @@ fn indented(line: &str) -> Option<&str> {
     (line.len() - rest.len() <= 3).then_some(rest)
 }
 
-/// What the conversion needs to know of a Markdown fragment, at offsets in it.
+/// Markdown ranges in the original document, shared by narrative and item bodies.
 #[derive(Debug, Default)]
 pub struct Markdown {
-    /// Code spans, code blocks and HTML, where `[[…]]` is text.
+    /// Front matter, code, HTML and link destinations and titles, where `[[…]]` is text.
     pub raw: Vec<Range<usize>>,
     /// Thematic breaks.
     pub rules: Vec<Range<usize>>,
     /// Setext headings, with their levels.
     pub setext: Vec<(Range<usize>, usize)>,
-    /// The level of each heading, in order.
-    pub headings: Vec<usize>,
+    /// The start and level of each heading, in order.
+    pub headings: Vec<(usize, usize)>,
 }
 
-pub fn markdown(text: &str) -> Markdown {
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS;
-    let mut out = Markdown::default();
-    let mut skip_until: Option<usize> = None;
-    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
-        if skip_until.is_some_and(|end| range.start < end) {
-            continue;
-        }
-        skip_until = None;
-        match event {
-            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock) => {
-                skip_until = Some(range.end);
-                out.raw.push(range);
+/// Directives separate Markdown blocks, but reference definitions apply across them.
+/// An empty block quote between blank lines ends lists and footnotes as well as paragraphs.
+/// It fits even the three-byte closer, so every offset still addresses the original text.
+pub fn markdown(text: &str, blocks: &[Block], work: &mut WorkCounts) -> (Document, Markdown) {
+    let mut bytes = Cow::Borrowed(text.as_bytes());
+    for block in blocks {
+        for range in [
+            block.range.start..block.body.start,
+            block.body.end..block.range.end,
+        ] {
+            if range.is_empty() {
+                continue;
             }
+            let delimiter = &mut bytes.to_mut()[range];
+            delimiter[..3].copy_from_slice(b"\n>\n");
+            for byte in &mut delimiter[3..] {
+                if !matches!(*byte, b'\r' | b'\n') {
+                    *byte = b' ';
+                }
+            }
+        }
+    }
+    let mut out = Markdown::default();
+    let mut previous_end = 0;
+    let prefix_len = blocks.first().map_or(text.len(), |block| block.range.start);
+    let (parsed, start) = document::parse_with_events(&bytes, prefix_len, work, |event, range| {
+        let end = range.end;
+        match event {
+            Event::Start(
+                Tag::Link {
+                    link_type: LinkType::Autolink | LinkType::Email,
+                    ..
+                }
+                | Tag::CodeBlock(_)
+                | Tag::HtmlBlock,
+            ) => out.raw.push(range),
+            // The final child ends before the destination and title. For empty labels,
+            // start just past the opening bracket. Image alt text can contain mentions.
+            Event::Start(Tag::Link { .. }) => {
+                previous_end = range.start + 1;
+                out.raw.push(range.start..previous_end);
+                return;
+            }
+            Event::Start(Tag::Image { .. }) => {
+                previous_end = range.start + 2;
+                out.raw.push(range.start..previous_end);
+                return;
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => out.raw.push(previous_end..end),
             Event::Code(_) | Event::Html(_) | Event::InlineHtml(_) => out.raw.push(range),
             Event::Rule => out.rules.push(range),
             Event::Start(Tag::Heading { level, .. }) => {
-                let level = level as usize;
-                out.headings.push(level);
+                let level = *level as usize;
+                out.headings.push((range.start, level));
                 if !text[range.clone()]
                     .trim_start_matches([' ', '\t'])
                     .starts_with('#')
@@ -253,17 +288,19 @@ pub fn markdown(text: &str) -> Markdown {
                     out.setext.push((range, level));
                 }
             }
-            Event::End(TagEnd::CodeBlock | TagEnd::HtmlBlock) => {}
             _ => {}
         }
-    }
-    out
+        previous_end = end;
+    });
+    out.raw.push(0..start);
+    (parsed, out)
 }
 
 /// An inline token of 0.3.0: `[[ID]]`, `[[MID]]` or `[[relation:target]]`.
 #[derive(Debug)]
 pub struct Token<'t> {
     pub range: Range<usize>,
+    pub in_label: bool,
     /// Between the brackets.
     pub inner: &'t str,
     /// The relation name of a typed token.
@@ -273,15 +310,27 @@ pub struct Token<'t> {
 }
 
 /// The tokens of `text` outside the `raw` ranges, whose opening brackets no backslash escapes.
-pub fn tokens<'t>(text: &'t str, raw: &[Range<usize>]) -> Vec<Token<'t>> {
+pub fn tokens<'t>(
+    text: &'t str,
+    raw: &[Range<usize>],
+    document: &Document,
+    offset: usize,
+) -> Vec<Token<'t>> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(found) = text[from..].find("[[") {
         let start = from + found;
-        from = start + 2;
-        if raw.iter().any(|range| range.contains(&start)) {
+        let at = offset + start;
+        if raw
+            .iter()
+            .chain(&document.definitions)
+            .any(|span| span.contains(&at))
+        {
+            // In `[[[ID]]](url)` and `![[[ID]]](url)` only the first bracket is syntax.
+            from = start + 1;
             continue;
         }
+        from = start + 2;
         let escapes = text[..start]
             .bytes()
             .rev()
@@ -308,6 +357,9 @@ pub fn tokens<'t>(text: &'t str, raw: &[Range<usize>]) -> Vec<Token<'t>> {
         let end = start + 2 + length + 2;
         out.push(Token {
             range: start..end,
+            in_label: document.references.iter().any(|reference| {
+                reference.kind == ReferenceKind::Link && reference.span.contains(&at)
+            }),
             inner,
             relation,
             target,
@@ -379,8 +431,8 @@ mod tests {
     #[test]
     fn finds_tokens_outside_code_and_escapes() {
         let text = "See [[REQ-A]], `[[REQ-B]]`, \\[[REQ-C]], [[satisfies:DES-D]], [[not a token]] and [[01M1PXP2KGFTACAY742WPSWRK7]].\n\n```\n[[REQ-E]]\n```\n";
-        let raw = markdown(text).raw;
-        let found: Vec<(&str, Option<&str>)> = tokens(text, &raw)
+        let (parsed, markdown) = markdown(text, &[], &mut WorkCounts::default());
+        let found: Vec<(&str, Option<&str>)> = tokens(text, &markdown.raw, &parsed, 0)
             .iter()
             .map(|token| (token.target, token.relation))
             .collect();
@@ -397,7 +449,7 @@ mod tests {
     #[test]
     fn finds_rules_and_setext_headings() {
         let text = "Title\n=====\n\npara\n\n---\n\n***\n\nSub\n---\n\n# Atx\n";
-        let found = markdown(text);
+        let (_, found) = markdown(text, &[], &mut WorkCounts::default());
         assert_eq!(found.rules.len(), 2);
         let setext: Vec<(&str, usize)> = found
             .setext
@@ -405,6 +457,13 @@ mod tests {
             .map(|(range, level)| (&text[range.clone()], *level))
             .collect();
         assert_eq!(setext, [("Title\n=====\n", 1), ("Sub\n---\n", 2)]);
-        assert_eq!(found.headings, [1, 2, 1]);
+        assert_eq!(
+            found
+                .headings
+                .iter()
+                .map(|&(_, level)| level)
+                .collect::<Vec<_>>(),
+            [1, 2, 1]
+        );
     }
 }
