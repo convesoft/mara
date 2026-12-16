@@ -1482,3 +1482,131 @@ fn updates_keep_the_physical_table_and_its_diagnostics_on_retry() {
     );
     p.finish();
 }
+
+const TERMS: &str = "docs/terms.mara.md";
+const GUIDE: &str = "01M7D8DZ2663WP3A037SR2HJH2";
+const ADD: [&str; 5] = ["relation", "add", GUIDE, "supersedes", "TERM-NEXT"];
+const REMOVE: [&str; 5] = ["relation", "remove", GUIDE, "supersedes", "TERM-NEXT"];
+const RELATION: &str = "| Supersedes | [TERM-NEXT](#01M7D8DZ2663WP3A037SR2HJH1) |";
+const STALE: &str = "|supersedes|[old](old.md#01M7D8DZ2663WP3A037SR2HJH1)|";
+const DELIMITER: &str = " | :--- | ---: |  ";
+const TYPE_ROW: &str = "  | Type | Term | \t";
+
+fn terms(table: &str, eol: &str, ending: &str) -> String {
+    format!(
+        "<a id=\"01M7D8DZ2663WP3A037SR2HJH1\"></a>\n\n## Next\n\n\
+         | Type | Term |\n| --- | --- |\n| ID | TERM-NEXT |\n| Status | Draft |\n\nNext.\n\n---\n\n\
+         <a id=\"{GUIDE}\"></a>\n\n## Guide\n\n{table}{ending}"
+    )
+    .replace('\n', eol)
+}
+
+// @mara verifies REQ-EDIT-RELATIONS
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies REQ-INVALID-ROWS-REPORTED
+// @mara verifies REQ-MINIMAL-REWRITE
+#[test]
+fn relation_edits_preserve_physical_rows_and_diagnostics() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init", "--template", "engineering"], 0);
+    let base = format!("{TYPE_ROW}\n{DELIMITER}\n| ID | TERM-GUIDE |\n| Status | Draft |  \t");
+    for eol in ["\n", "\r\n", "\r"] {
+        for ending in ["", "\n"] {
+            let page = |table: &str| terms(table, eol, ending);
+            for tail in ["", "\n | Aliases | keep | extra |\n  | Broken |  \t"] {
+                let table = format!("{base}{tail}");
+                p.dir.write(TERMS, &page(&table));
+                let before = p.dir.files();
+                let report = p.expect(&["project", "validate"], 1);
+                let malformed: Vec<_> = report["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|d| d["code"] == "malformed-row")
+                    .map(|d| d["line"].as_u64().unwrap())
+                    .collect();
+                assert_eq!(
+                    malformed,
+                    if tail.is_empty() {
+                        vec![]
+                    } else {
+                        vec![22, 23]
+                    }
+                );
+                let added = p.expect(&ADD, 0);
+                assert_eq!(p.dir.read(TERMS), page(&format!("{table}\n{RELATION}")));
+                assert_eq!(added["line"], if tail.is_empty() { 22 } else { 24 });
+                assert_eq!(p.expect(&REMOVE, 0)["line"], added["line"]);
+                assert_eq!(p.dir.files(), before);
+                assert_eq!(p.expect(&["project", "validate"], 1), report);
+            }
+            let kept = format!("{TYPE_ROW}\n{DELIMITER}");
+            for table in [
+                format!(" {RELATION} \n{DELIMITER}\n{TYPE_ROW}"),
+                format!("{RELATION}\n{DELIMITER}\n{STALE}\n{TYPE_ROW}"),
+                format!("{STALE}\n{DELIMITER}\n{TYPE_ROW}\n{RELATION}"),
+                format!("{kept}\n{RELATION}\n{STALE}"),
+            ] {
+                p.dir.write(TERMS, &page(&table));
+                p.expect(&REMOVE, 0);
+                assert_eq!(p.dir.read(TERMS), page(&kept));
+            }
+        }
+    }
+    let separate = format!("{base}\n{RELATION}\n| Broken |\n{STALE}\n\nGuide.");
+    p.dir.write(TERMS, &terms(&separate, "\n", ""));
+    p.expect(&REMOVE, 0);
+    assert_eq!(
+        p.dir.read(TERMS),
+        terms(&format!("{base}\n| Broken |\n\nGuide."), "\n", "")
+    );
+    let promoted = "| Aliases | [keep][ref] |  ";
+    let tail = "| Broken |\n| Aliases | keep | extra |\n| Type | Term |\n\nSee [keep][ref].\n\n[ref]: guide";
+    let before = format!("{STALE}\n{DELIMITER}\n{promoted}\n{RELATION}\n{tail}");
+    p.dir.write(TERMS, &terms(&before, "\n", ""));
+    p.refused(&ADD, "invalid-item");
+    assert_eq!(p.expect(&REMOVE, 0)["line"], 18);
+    let after = format!("{promoted}\n{DELIMITER}\n{tail}");
+    assert_eq!(p.dir.read(TERMS), terms(&after, "\n", ""));
+    assert_eq!(p.expect(&["get", GUIDE], 0)["content"], "See [keep][ref].");
+    p.finish();
+}
+
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-EDIT-RELATIONS
+// @mara verifies REQ-CLI-MCP-PARITY
+#[test]
+fn unsafe_relation_removal_refuses_every_match() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init", "--template", "engineering"], 0);
+    for table in [
+        format!("{RELATION}\n{DELIMITER}\n| Broken |\n{TYPE_ROW}"),
+        format!(
+            "{RELATION} extra |\n| --- | --- | --- |\n| Broken |  | [lost](https://example.com) |\n{TYPE_ROW}"
+        ),
+        format!(
+            "{STALE}\n{DELIMITER}\n{TYPE_ROW} extra |\n| Broken |  | [new](https://example.com) |"
+        ),
+        format!("{TYPE_ROW}\n{DELIMITER}\n{RELATION}\n{STALE} keep |"),
+        format!("{STALE}\n{DELIMITER}\n{TYPE_ROW}\n{RELATION} keep |"),
+    ] {
+        for (eol, ending) in [("\n", ""), ("\r\n", "\n"), ("\r", "")] {
+            p.dir.write(TERMS, &terms(&table, eol, ending));
+            let before = p.dir.files();
+            let report = p.expect(&["project", "validate"], 1);
+            let error = p.expect(&REMOVE, 1);
+            assert_eq!(error["error"]["code"], "invalid-item");
+            let message = error["error"]["message"].as_str().unwrap();
+            assert!(
+                message.contains(TERMS)
+                    && message.contains("line")
+                    && message.contains("extra cells"),
+                "{message}"
+            );
+            assert_eq!(p.dir.files(), before);
+            assert_eq!(p.expect(&["project", "validate"], 1), report);
+        }
+    }
+    p.finish();
+}
