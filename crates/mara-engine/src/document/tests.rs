@@ -551,6 +551,8 @@ fn reports_anchor_lines_inside_html_blocks() {
     assert_eq!(problems(&parse_text(&text)), []);
 }
 
+// @mara verifies REQ-SOURCE-IS-PUBLISHED-FORM
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
 #[test]
 fn reports_an_end_tag_that_the_parser_misses() {
     let anchor = format!("<a id=\"{A}\"></a>");
@@ -580,11 +582,32 @@ fn reports_an_end_tag_that_the_parser_misses() {
             format!("<script>\nlet a;\n</script>\n\n***\n\n{anchor}{tail}"),
             vec![],
         ),
-        // `<scripts>` opens no such block; another block's end tag is not its own.
+        // A different tag ends the block on GitHub, even with a later matching closer.
+        (
+            "<pre>\n</SCRIPT>\n</pre>\n".to_owned(),
+            vec![(2, "html-end-tag-mismatch")],
+        ),
+        ("<pre>\n</SCRIPT></pre>\n".to_owned(), vec![]),
         ("<scripts>\n</SCRIPTS>\n".to_owned(), vec![]),
-        ("<pre>\n</SCRIPT>\n</pre>\n".to_owned(), vec![]),
     ] {
         assert_eq!(problems(&parse_text(&text)), expected, "{text:?}");
+    }
+}
+
+// @mara verifies REQ-SOURCE-IS-PUBLISHED-FORM
+#[test]
+fn only_the_first_missed_ending_of_each_raw_html_block_is_reported() {
+    for eol in ["\n", "\r\n", "\r"] {
+        let text = "\
+            > <PRE class=x>\n> </sTyLe>\n> </PRE>\n> </pre>\n\n\
+            - <textarea>\n  </PRE>\n  </textarea>\n\n\
+            <script>let s = \"</textarea>\";\n</script>\n\n\
+            <style>body {}</style>\n\n\
+            <!--\n<pre>\n</style>\n-->\n\n`<pre></STYLE>`\n\n    <script>\n    </PRE>\n";
+        assert_eq!(
+            problems(&parse_text(&text.replace('\n', eol))),
+            [2, 7, 10].map(|line| (line, "html-end-tag-mismatch")),
+        );
     }
 }
 

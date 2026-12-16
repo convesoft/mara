@@ -21,7 +21,7 @@ use crate::work::WorkCounts;
 
 /// The version of everything [`parse`] derives from a document's bytes, search words included.
 /// A change to any of it takes a new version, which changes every [`DocumentKey`].
-pub const PARSER_VERSION: u32 = 16;
+pub const PARSER_VERSION: u32 = 17;
 
 /// The key of a parsed document: parser version and file hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -318,10 +318,21 @@ impl Link {
 struct Problem {
     code: &'static str,
     message: String,
+    offset: usize,
     line: usize,
 }
 
 impl Document {
+    /// The first missed HTML ending at a selected byte of this document.
+    pub(crate) fn ambiguous_html(&self, within: impl Fn(usize) -> bool) -> Option<(usize, &str)> {
+        self.problems
+            .iter()
+            .find(|p| {
+                matches!(p.code, html::END_TAG_CASE | html::END_TAG_MISMATCH) && within(p.offset)
+            })
+            .map(|p| (p.line, p.message.as_str()))
+    }
+
     /// Can the gap between blocks be split here without cutting a link definition in two?
     /// Only definitions and whitespace in this gap produce no Markdown blocks.
     pub(crate) fn definition_boundary(&self, text: &str, gap: Range<usize>, at: usize) -> bool {
@@ -401,6 +412,7 @@ fn parse_within(
         return Document {
             problems: vec![Problem {
                 code: "document-too-large",
+                offset: 0,
                 message: format!(
                     "the document holds {} bytes, more than the {limit} Mara reads, so none of its \
                      items is read: split it into smaller documents",
@@ -418,6 +430,7 @@ fn parse_within(
             return Document {
                 problems: vec![Problem {
                     code: "invalid-utf8",
+                    offset: error.valid_up_to(),
                     message: "the document is not UTF-8 text, so none of its items is read"
                         .to_owned(),
                     line: lines.line(error.valid_up_to()),
@@ -434,6 +447,7 @@ fn parse_within(
         .into_iter()
         .map(|(mid, offset)| Problem {
             code: "item-in-front-matter",
+            offset,
             message: format!(
                 "the anchor of MID {mid} is inside the front matter that the `---` on the first \
                  line opens, so its item is not read; a file never starts with `---`"

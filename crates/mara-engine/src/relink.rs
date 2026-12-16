@@ -51,6 +51,14 @@ impl RelinkError {
 
 type LinkReading = (ReferenceKind, String, String);
 
+fn check_inbound(snapshot: &Snapshot) -> Result<(), RelinkError> {
+    write::check_inbound(snapshot).map_err(|(path, why)| RelinkError {
+        code: UNREADABLE_EDIT,
+        message: format!("{path}: {}; nothing is written", why.message),
+        diagnostics: vec![why.diagnostic(path)],
+    })
+}
+
 /// A move of an item: the edits in write order, destination first, then the source, then the
 /// documents whose links to the item change.
 #[derive(Debug)]
@@ -166,6 +174,7 @@ pub fn move_item(
     line: Option<usize>,
 ) -> Result<Move, RelinkError> {
     let mid = named_mid(snapshot, reference)?;
+    check_inbound(snapshot)?;
     let target = snapshot.document(destination);
     let copies = snapshot.items_with_mid(&mid);
     let in_destination = |item: usize| Some(snapshot.items()[item].document) == target;
@@ -296,6 +305,7 @@ pub struct Rename {
 /// the item's type, or another item has it.
 pub fn rename(snapshot: &Snapshot, reference: &str, new_id: &str) -> Result<Rename, RelinkError> {
     let mid = named_mid(snapshot, reference)?;
+    check_inbound(snapshot)?;
     let item = match *snapshot.items_with_mid(&mid) {
         [item] => item,
         ref copies => return Err(ambiguous(snapshot, copies, "MID", &mid)),

@@ -65,11 +65,12 @@ impl Parity {
     }
 
     /// A failure with `code`.
-    fn refused(&mut self, args: &[&str], code: &str) {
+    fn refused(&mut self, args: &[&str], code: &str) -> Value {
         let before = self.dir.files();
         let json = self.expect(args, 1);
         assert_eq!(json["error"]["code"], code, "{args:?}: {json}");
         assert_eq!(self.dir.files(), before, "{args:?}");
+        json
     }
 
     /// A required option left out: the CLI's operation rejects it with exit status 2, and `mara
@@ -186,6 +187,156 @@ fn create_guide<'a>(path: &'a str, body: &'a str) -> [&'a str; 10] {
 
 fn update_guide(body: &str) -> [&str; 5] {
     ["item", "update", "GOAL-GUIDE", "--body", body]
+}
+
+fn refused_html(p: &mut Parity, args: &[&str], path: &str, line: usize, end: &str) {
+    let result = p.refused(args, "unreadable-edit");
+    let diagnostic = &result["error"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "unreadable-edit", "{result}");
+    assert_eq!(diagnostic["path"], path, "{result}");
+    assert_eq!(diagnostic["line"], line, "{result}");
+    assert!(
+        diagnostic["message"].as_str().unwrap().contains(end),
+        "{result}"
+    );
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies REQ-CREATE-ITEM
+// @mara verifies REQ-UPDATE-ITEM
+// @mara verifies REQ-MINIMAL-REWRITE
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn ambiguous_html_cannot_enter_or_replace_a_body() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let path = "docs/goals.mara.md";
+    let empty = p.dir.files();
+    for (body, end, eol) in [
+        ("<pre>\nExample.\n</PRE>", "</pre>", "\n"),
+        (
+            "<script>\nExample.\nlet name = \"</pre>\";\n\n/*\n\n---\n\nUnrelated narrative.\n*/\n</script>",
+            "</script>",
+            "\r\n",
+        ),
+        ("- <STYLE>\n  a {}\n  </Style>\n  Hidden.", "</style>", "\r"),
+        (
+            "> <textarea>\n> Example.\n> </ScRiPt>\n> Hidden.\n> </textarea>",
+            "</textarea>",
+            "\n",
+        ),
+    ] {
+        p.dir.restore(&empty);
+        let body = body.replace('\n', eol);
+        refused_html(&mut p, &create_guide(path, &body), path, 12, end);
+        p.expect(&create_guide(path, "Details."), 0);
+        let mut other = create_guide(path, "Other body.");
+        other[5] = "Other";
+        p.expect(&other, 0);
+        let page = p.dir.read(path).replace('\n', eol);
+        p.dir.write(path, &page);
+        refused_html(&mut p, &update_guide(&body), path, 12, end);
+
+        let damaged = page.replace("Details.", &body);
+        p.dir.write(path, &damaged);
+        let validation = p.expect(&["project", "validate"], 1);
+        let code = match end {
+            "</pre>" | "</style>" => "html-end-tag-case",
+            _ => "html-end-tag-mismatch",
+        };
+        assert_eq!(validation["diagnostics"][0]["code"], code, "{validation}");
+        assert_eq!(validation["diagnostics"][0]["line"], 12);
+        for args in [
+            &update_guide("Replacement.")[..],
+            &["item", "delete", "GOAL-GUIDE"],
+            &["item", "move", "GOAL-GUIDE", "docs/new.mara.md"],
+            &["item", "rename", "GOAL-GUIDE", "GOAL-BOOK"],
+        ] {
+            refused_html(&mut p, args, path, 12, end);
+        }
+        p.expect(
+            &[
+                "item",
+                "update",
+                "GOAL-GUIDE",
+                "--title",
+                "Book",
+                "--field",
+                "status=accepted",
+            ],
+            0,
+        );
+        let edited = damaged
+            .replace("## Guide", "## Book")
+            .replacen("Draft", "Accepted", 1);
+        assert_eq!(p.dir.read(path), edited);
+        if end != "</pre>" {
+            p.expect(&["item", "update", "GOAL-OTHER", "--body", "New."], 0);
+            assert_eq!(p.dir.read(path), edited.replace("Other body.", "New."));
+            assert_eq!(p.expect(&["get", "GOAL-OTHER"], 0)["content"], "New.");
+        }
+    }
+    p.dir.restore(&empty);
+    p.expect(&create_guide(path, "<PRE>\nExample.\n</pre>"), 0);
+    let safe = "<script>\nlet name = \"</pre>\";</script>";
+    p.expect(&update_guide(safe), 0);
+    assert_eq!(p.expect(&["get", "GOAL-GUIDE"], 0)["content"], safe);
+    p.expect(&["project", "validate"], 0);
+    p.expect(&["item", "delete", "GOAL-GUIDE"], 0);
+    assert_eq!(p.dir.read(path), "");
+    p.finish();
+}
+
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies REQ-DELETE-ITEM
+// @mara verifies REQ-MOVE-ITEM
+// @mara verifies REQ-RENAME-ID
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+#[test]
+fn ambiguous_html_can_hide_inbound_links_in_another_document() {
+    let mut p = Parity::new(Dir::new());
+    p.expect(&["project", "init"], 0);
+    let path = "docs/goals.mara.md";
+    let page = "docs/page.mara.md";
+    let created = p.expect(&create_guide(path, "Details."), 0);
+    let mid = created["item"]["mid"].as_str().unwrap();
+    let delete = ["item", "delete", "GOAL-GUIDE"];
+    let move_item = ["item", "move", "GOAL-GUIDE", "docs/new.mara.md"];
+    let rename = ["item", "rename", "GOAL-GUIDE", "GOAL-BOOK"];
+    let url = format!("goals.mara.md#{mid}");
+    for (definition, link) in [
+        (String::new(), format!("[GOAL-GUIDE]({url})")),
+        (format!("[r]: {url}"), "[GOAL-GUIDE][r]".to_owned()),
+    ] {
+        for tag in ["</pre>", "</ScRiPt>"] {
+            let text =
+                format!("{definition}\n\n<script>\nlet name = \"{tag}\";\n\n{link}\n\n</script>\n");
+            p.dir.write(page, &text);
+            for args in [&delete[..], &move_item, &rename] {
+                refused_html(&mut p, args, page, 4, "</script>");
+            }
+        }
+    }
+
+    // The parser and GitHub now end the block on the same line. Unrelated
+    // diagnostics and examples in code and comments must not block edits.
+    let examples =
+        "Heading\n=======\n\n```html\n<pre>\n</PRE>\n```\n\n<!--\n<style>\n</pre>\n-->\n";
+    let text =
+        format!("{examples}\n<SCRIPT>\nlet name = \"</pre>\";</script>\n\n[GOAL-GUIDE]({url})\n");
+    p.dir.write(page, &text);
+    p.refused(&delete, "targeted-item");
+    p.expect(&move_item, 0);
+    let moved = text.replace("goals.mara.md", "new.mara.md");
+    assert_eq!(p.dir.read(page), moved);
+    p.expect(&rename, 0);
+    assert_eq!(p.dir.read(page), moved.replace("GOAL-GUIDE", "GOAL-BOOK"));
+    let read = p.expect(&["get", "GOAL-BOOK"], 0);
+    assert_eq!(read["node"]["mid"], mid);
+    assert_eq!(read["node"]["path"], "docs/new.mara.md");
+    p.refused(&["item", "delete", "GOAL-BOOK"], "targeted-item");
+    p.finish();
 }
 
 // @mara verifies ADR-READ-BACK-EVERY-EDIT
