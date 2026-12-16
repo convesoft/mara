@@ -18,6 +18,7 @@ import {
   root,
   tarballName,
 } from "../scripts/packages.mjs";
+import { startStagedRegistry } from "../scripts/staged-registry.mjs";
 import { souffleLicenses } from "../scripts/third-party-licenses.mjs";
 import { environment, run, sha256, startRegistry, temporaryDirectory } from "./support.mjs";
 
@@ -480,7 +481,11 @@ function nativeTarball({ directory, env }, out) {
 }
 
 async function verify({ directory, env, script }, args) {
-  const result = await run(script("verify-install.mjs"), args, { cwd: directory, env });
+  // The verifier retains a failed installation. Keep it inside the disposable fixture.
+  const result = await run(script("verify-install.mjs"), args, {
+    cwd: directory,
+    env: { ...env, TMPDIR: directory },
+  });
   const line = (name) => result.stdout.split("\n").find((text) => text.includes(name));
   return {
     result,
@@ -488,6 +493,48 @@ async function verify({ directory, env, script }, args) {
     files: line(`the file list of ${dispatcher}`),
   };
 }
+
+test("staged npx fetches both archives privately and rejects a version-only executable", async (t) => {
+  const fixture = workspace(t);
+  const packed = await pack(fixture);
+  assert.equal(packed.status, 0, packed.stderr);
+  nativeTarball(fixture, packed.out);
+  const ambient = await startRegistry(t);
+  fixture.env.npm_config_registry = ambient.url;
+  fs.writeFileSync(fixture.env.npm_config_userconfig, `@convesoft:registry=${ambient.url}\n`);
+  const { result } = await verify(fixture, ["--tarballs", packed.out]);
+  assert.deepEqual(ambient.log, []);
+  assert.equal(result.status, 1, result.output);
+  const command = `npx --yes --ignore-scripts @convesoft/mara@${version}`;
+  assert.ok(
+    result.stdout.includes(`ok      ${command} fetches both staged tarballs`),
+    result.output,
+  );
+  assert.match(result.stdout, /^FAILED  staged npx evaluates the invariant/m);
+  assert.match(result.stdout, /^FAILED  staged npx returns the CLI validation over stdio MCP/m);
+  assert.match(result.stdout, /^FAILED  staged npx starts, queries and stops the daemon/m);
+  for (const args of [
+    "--no-daemon project validate --debug-stats",
+    "--no-daemon mcp",
+    "daemon start",
+    "project validate",
+    "--format json daemon status",
+    "daemon stop",
+  ]) {
+    assert.ok(result.stdout.includes(`command: ${command} ${args}\n`), result.output);
+  }
+});
+
+test("the staged registry refuses a dispatcher in place of the host archive", async (t) => {
+  const fixture = workspace(t);
+  const packed = await pack(fixture);
+  assert.equal(packed.status, 0, packed.stderr);
+  const platform = hostPlatform();
+  await assert.rejects(
+    startStagedRegistry({ dispatcher: packed.tarball, native: packed.tarball }, platform, version),
+    { message: `expected ${platform.name}@${version} in ${packed.tarball}` },
+  );
+});
 
 test("the install verification compares the dispatcher's docs/ with the checkout's HEAD", async (t) => {
   const fixture = workspace(t);
@@ -527,10 +574,11 @@ test("with --registry, a docs mismatch at another version names both versions", 
     fs.readFileSync(packed.tarball),
   );
 
-  const { docs } = await verify(
+  const { docs, result } = await verify(
     { ...fixture, env: { ...fixture.env, npm_config_registry: registry.url } },
     [`--registry=${version}`],
   );
+  assert.doesNotMatch(result.stdout, /staged npx|fetches both staged tarballs/);
   assert.match(docs, /^FAILED /);
   assert.ok(docs.includes("docs/index.mara.md differs from the packed commit's"), docs);
   assert.ok(
