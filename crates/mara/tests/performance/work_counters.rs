@@ -601,6 +601,7 @@ pub fn hub_writes() -> [[&'static str; 4]; 2] {
 /// `project fix` after the hub item is moved by hand rewrites every edge's link: a cold request
 /// and 1 parse per distinct content written, and nothing more. A second fix finds nothing to
 /// write.
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn moved_hub_fix_counts() {
     let hubs: Vec<(usize, Hub)> = PULL_REQUEST_SIZES
@@ -608,12 +609,13 @@ fn moved_hub_fix_counts() {
         .map(|&size| (size, Hub::with_mentions(size)))
         .collect();
     for (_, hub) in &hubs {
+        hub.add_trailing_definitions();
         hub.move_hub();
     }
     // Every file the fix writes last changed at least 2 s before.
     restore::settle(SystemTime::now());
     for (size, hub) in &hubs {
-        let documents = hub.edges.div_ceil(100) as u64 + 2;
+        let documents = hub.edges.div_ceil(100) as u64 + 3;
         let cold = WorkCounts {
             file_reads: documents + 2,
             hashes: documents + 2,
@@ -632,6 +634,23 @@ fn moved_hub_fix_counts() {
         let run = run.expect("the case ran");
         assert_eq!(run.work, expected, "fix of the moved hub at {size}×");
         check_moved_mentions(hub);
+        let trailing = fs::read_to_string(hub.root().join("docs/trailing.mara.md")).unwrap();
+        assert_eq!(
+            trailing.matches(": moved/hub.mara.md?q=").count(),
+            hub.edges
+        );
+        assert_eq!(
+            trailing.matches("![Project logo](keep.png)").count(),
+            hub.edges
+        );
+        assert_eq!(trailing.matches("[^all]").count(), hub.edges + 2);
+        assert_eq!(trailing.matches("[Shared][r").count(), hub.edges);
+        assert_eq!(
+            trailing
+                .matches("[Inline\n      ](moved/hub.mara.md?note=")
+                .count(),
+            hub.edges
+        );
         let run = cli::run(hub.root(), &fix, 0);
         assert_eq!(run.work, cold, "fix with nothing to write at {size}×");
         let run = cli::run(hub.root(), &["project", "validate"], 0);
