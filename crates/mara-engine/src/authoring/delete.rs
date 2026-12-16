@@ -23,6 +23,7 @@ pub fn delete(
     work: &mut WorkCounts,
 ) -> Result<Written, EditError> {
     let index = resolve_item(snapshot, address)?;
+    write::check_inbound(snapshot).map_err(|(path, why)| EditError::misread(path, &why))?;
     let summary = ItemSummary::of(snapshot, index);
     let name = summary.id.clone().unwrap_or_else(|| summary.mid.clone());
     let mut places: Vec<Diagnostic> = Vec::new();
