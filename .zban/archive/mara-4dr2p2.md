@@ -1,19 +1,20 @@
 ---
 title: Run nightly scaling checks and establish performance budgets
-status: in-progress
+status: done
 type: task
 parent: mara-qzp1gd
 related:
   - mara-hh81bw
 created_at: 2026-11-14T11:05:37Z
+closed_at: 2026-12-17T08:15:33Z
 ---
 
-Verify REQ-NEAR-LINEAR-SCALING and REQ-WORK-FOLLOWS-CHANGE on the hosted runners. Check REQ-TIME-BUDGETS and REQ-READS-DURING-VALIDATION on `omahawk` before releases. Follow [Measure work and scaling](../docs/performance.mara.md#measure-work-and-scaling).
+Verify REQ-NEAR-LINEAR-SCALING and REQ-WORK-FOLLOWS-CHANGE on the hosted runners. Check REQ-TIME-BUDGETS and REQ-READS-DURING-VALIDATION on `omahawk` before releases. Follow [Measure work and scaling](../../docs/performance.mara.md#measure-work-and-scaling).
 
-- [x] Schedule advisory CPU growth measurements and both ignored 64× work-counter tests on Linux x64 and arm64 in [Nightly performance](../.github/workflows/performance.yml). Keep the required checks in ADR-CI-CHECKS.
-- [x] Document the [manual Hyperfine run](../docs/performance.mara.md#measure-wall-time-on-omahawk) and record the reference baseline below.
+- [x] Schedule advisory CPU growth measurements and all ignored 64× work-counter tests on Linux x64 and arm64 in [Nightly performance](../../.github/workflows/performance.yml). Keep the required checks in ADR-CI-CHECKS.
+- [x] Document the [manual Hyperfine run](../../docs/performance.mara.md#measure-wall-time-on-omahawk) and record the reference baseline below.
 - [x] Set budgets from the first measurements, add direct checks and move REQ-TIME-BUDGETS to Accepted once the proof is in place.
-- [ ] Verify the first successful scheduled Nightly performance run on `main`. Record its URL and commit here. Confirm that CPU growth and both 64× work-counter tests passed on each architecture before closing this issue and unblocking package verification in mara-a4m588.
+- [x] Record the first successful scheduled Nightly performance run on `main` and its commit. Verify that each architecture passed all CPU growth and ignored 64× work-count tests selected at that commit.
 
 If a 16× post-edit read exceeds its budget, profile the snapshot rebuild. Reopen mara-hh81bw if the rebuild caused the miss.
 
@@ -56,3 +57,15 @@ The workflow's nextest filters selected 11 CPU growth tests and both 64× counte
 - Keep the starting limits in REQ-TIME-BUDGETS for ADR-REFERENCE-MACHINE. Check each sample, including the first after an edit. A median alone could hide a miss.
 - Use `get` of the first item so the returned title proves freshness. Cold calls bypass the daemon and leave the filesystem cache intact. The 64× edit is diagnostic.
 - The maintainer chose manual Hyperfine checks on the release commit under ADR-COUNTERS-GATE-PULL-REQUESTS. Hosted checks already cover scaling and work counts on both architectures. Only `omahawk` measures the absolute budgets, so it needs no nightly runner.
+- Close the scheduling check on the first successful `schedule` run. The earlier [`workflow_dispatch` run](https://github.com/convesoft/mara/actions/runs/49755803987) satisfied the hosted performance prerequisite for package verification under mara-jgtxk5 and for the 0.4.0 release checklist under mara-etqkgf. Package verification (mara-a4m588) is complete.
+
+## Summary of changes
+
+GitHub created the [first scheduled Nightly performance run](https://github.com/convesoft/mara/actions/runs/49809462801) on `main` at 2026-12-16 13:36:35 UTC (event `schedule`, attempt 1). Both hosted jobs passed at [`5e29223652ebbddbaadc22f512ca9b7542688c40`](https://github.com/convesoft/mara/commit/5e29223652ebbddbaadc22f512ca9b7542688c40).
+
+| Ubuntu 22.04 job | CPU growth | Ignored 64× work counts |
+| --- | --- | --- |
+| [x64](https://github.com/convesoft/mara/actions/runs/49809462801/job/153462329941) | 15/15 passed | 3/3 passed |
+| [arm64](https://github.com/convesoft/mara/actions/runs/49809462801/job/153462330439) | 15/15 passed | 3/3 passed |
+
+The results match the [workflow](https://github.com/convesoft/mara/blob/5e29223652ebbddbaadc22f512ca9b7542688c40/.github/workflows/performance.yml) and [nextest filters](https://github.com/convesoft/mara/blob/5e29223652ebbddbaadc22f512ca9b7542688c40/.config/nextest.toml) at that commit. Inverting the CI filter selected all 15 `_growth_per_doubling` tests. The ignored `_64x` selection covered `cold_counts_64x`, `hub_counts_64x` and `snapshot_counts_64x`. Neither step selected `reference_budgets`.
