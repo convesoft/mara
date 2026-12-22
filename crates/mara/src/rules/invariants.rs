@@ -95,7 +95,15 @@ pub fn invariants(
             true => &*code_facts.get_or_insert_with(|| code(work)),
             false => &unread,
         };
-        let mut supplied = vec![code.source_complete(&none_complete), code.links.clone()];
+        let tests = match planned.uses_tests() {
+            true => &code.tests,
+            false => &unread.tests,
+        };
+        let mut supplied = vec![
+            code.source_complete(&none_complete),
+            code.links.clone(),
+            tests.clone(),
+        ];
         supplied.extend(
             planned
                 .inputs()

@@ -35,6 +35,8 @@ tempfile = "3.27"
 # The head of a request to the daemon's listener for browsers (ADR-HTTPARSE-LISTENER), the
 # parser that `ureq` already builds.
 httparse = "1.10.1"
+# `results read` (ADR-REPORTER-PROFILES): the XML of a test report.
+roxmltree = "0.21.3"
 
 # The host tests hash the files that a browser workspace is given, as its change set's `base` does.
 [dev-dependencies]

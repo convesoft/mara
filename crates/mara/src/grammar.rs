@@ -23,13 +23,14 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mara_engine::code::{Syntax, SyntaxDeclaration};
+use mara_engine::code::{Named, Syntax, SyntaxDeclaration};
 use mara_engine::config::{CHECKSUM_PREFIX, CONFIG_PATH, GrammarPin, Language};
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::hash::Hash;
 use tree_sitter::{
-    LANGUAGE_VERSION, MIN_COMPATIBLE_LANGUAGE_VERSION, ParseOptions, Parser, Query, QueryCursor,
-    QueryCursorOptions, StreamingIterator, Tree, WasmStore, wasmtime,
+    CaptureQuantifier, LANGUAGE_VERSION, MIN_COMPATIBLE_LANGUAGE_VERSION, ParseOptions, Parser,
+    Query, QueryCursor, QueryCursorOptions, QueryMatch, StreamingIterator, Tree, WasmStore,
+    wasmtime,
 };
 
 use crate::hooks::{self, Hook};
@@ -40,6 +41,10 @@ pub const UNAVAILABLE_GRAMMAR: &str = "unavailable-grammar";
 pub const WASM_FILE: &str = "grammar.wasm";
 /// The grammar's upstream `queries/tags.scm` in its cache directory.
 pub const TAGS_FILE: &str = "tags.scm";
+
+/// Mara's own test query of each language that has one (ADR-OWN-TEST-QUERIES), added to the grammar's
+/// `tags.scm`. A changed query needs a new `SCANNER_VERSION`.
+const TEST_QUERIES: &[(&str, &str)] = &[("rust", include_str!("grammar/tests/rust.scm"))];
 
 /// Node kinds that are comments.
 const COMMENTS: &[&str] = &["comment", "line_comment", "block_comment"];
@@ -517,6 +522,66 @@ fn budget(length: usize, path: &str) -> Duration {
     )
 }
 
+/// What a pattern of the query finds, by the captures it has: the node and its name.
+struct Capture {
+    node: Option<u32>,
+    name: Option<u32>,
+}
+
+impl Capture {
+    fn new(query: &Query, kind: &str) -> Capture {
+        Capture {
+            node: query.capture_index_for_name(&format!("{kind}.definition")),
+            name: query.capture_index_for_name(&format!("{kind}.name")),
+        }
+    }
+
+    /// The node and name of `found`, when its pattern captures both.
+    fn find(&self, found: &QueryMatch, contents: &[u8]) -> Option<Named> {
+        let captured = |index: Option<u32>| {
+            let captures = found.captures().iter();
+            index.and_then(|index| captures.clone().find(|capture| capture.index == index))
+        };
+        let (node, name) = (captured(self.node)?, captured(self.name)?);
+        let text = &contents[name.node.byte_range()];
+        Some(Named {
+            name: String::from_utf8_lossy(text).into_owned(),
+            range: node.node.byte_range(),
+        })
+    }
+}
+
+/// The query of `tags`, with Mara's test query for the grammar `symbol` when that fits the
+/// grammar's version.
+fn query(language: &tree_sitter::Language, symbol: &str, tags: &str) -> Result<Query, String> {
+    let own = TEST_QUERIES
+        .iter()
+        .find(|(name, _)| *name == symbol)
+        .and_then(|(_, tests)| Query::new(language, &format!("{tags}\n{tests}")).ok());
+    let query = match own {
+        Some(query) => query,
+        None => Query::new(language, tags)
+            .map_err(|error| format!("its tags.scm is no query of the grammar: {error}"))?,
+    };
+    // tree-sitter hands back a predicate it does not know and matches as if it held.
+    let tests: Vec<bool> = (query.capture_names().iter())
+        .map(|name| name.starts_with("test.") || name.starts_with("namespace."))
+        .collect();
+    for pattern in 0..query.pattern_count() {
+        let unknown = (query.general_predicates(pattern).iter())
+            .find(|predicate| predicate.operator.ends_with('?'));
+        let finds_tests = (query.capture_quantifiers(pattern).iter().zip(&tests))
+            .any(|(quantifier, &test)| test && *quantifier != CaptureQuantifier::Zero);
+        if let (Some(predicate), true) = (unknown, finds_tests) {
+            return Err(format!(
+                "its tags.scm finds tests with the predicate `#{}`, which Mara does not evaluate",
+                predicate.operator
+            ));
+        }
+    }
+    Ok(query)
+}
+
 /// The parser, its WebAssembly store and the tags query of one grammar, on its own thread.
 struct Worker {
     parser: Parser,
@@ -524,6 +589,8 @@ struct Worker {
     /// Whether each capture of the query is a definition (`@definition.*`).
     definitions: Vec<bool>,
     name: Option<u32>,
+    test: Capture,
+    namespace: Capture,
 }
 
 impl Worker {
@@ -547,8 +614,7 @@ impl Worker {
                  {MIN_COMPATIBLE_LANGUAGE_VERSION} to {LANGUAGE_VERSION}"
             )));
         }
-        let query = Query::new(&language, tags)
-            .map_err(|error| failed(format!("its tags.scm is no query of the grammar: {error}")))?;
+        let query = query(&language, symbol, tags).map_err(failed)?;
         let mut parser = Parser::new();
         parser
             .set_wasm_store(store)
@@ -560,6 +626,8 @@ impl Worker {
         let name = query.capture_index_for_name("name");
         Ok(Worker {
             parser,
+            test: Capture::new(&query, "test"),
+            namespace: Capture::new(&query, "namespace"),
             query,
             definitions,
             name,
@@ -607,6 +675,10 @@ impl Worker {
         let mut matches =
             cursor.matches_with_options(&self.query, tree.root_node(), contents, options);
         while let Some(found) = matches.next() {
+            syntax.tests.extend(self.test.find(found, contents));
+            syntax
+                .namespaces
+                .extend(self.namespace.find(found, contents));
             let definition = found
                 .captures()
                 .iter()

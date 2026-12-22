@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::{CONFIG_PATH, EntryKind, Named, Rules};
 use crate::diagnostic::Diagnostic;
-use crate::facts::{CODE_LINK, CODE_SOURCE, Column, InputDecl};
+use crate::facts::{CODE_LINK, CODE_SOURCE, Column, InputDecl, TEST_DECLARATION};
 use crate::program::{self, BoundaryError, ColumnKind, DECLARATIONS, Files, Program};
 
 /// Which declared files run as programs.
@@ -57,10 +57,20 @@ pub struct PlannedEntry {
 }
 
 impl Planned {
-    /// Whether its run reads code links: a clause of the program names `code_link`, or one of its
-    /// entries consumes it.
+    /// Whether its run reads code: a clause of the program names `code_link` or
+    /// `test_declaration`, or one of its entries consumes either.
     pub fn uses_code(&self) -> bool {
-        self.program.names(CODE_LINK) || self.outputs.iter().any(|output| output == CODE_LINK)
+        self.reads(CODE_LINK) || self.uses_tests()
+    }
+
+    /// Whether its run reads the tests in source. Another run gets none, so that a moved test
+    /// does not change its key.
+    pub fn uses_tests(&self) -> bool {
+        self.reads(TEST_DECLARATION)
+    }
+
+    fn reads(&self, relation: &str) -> bool {
+        self.program.names(relation) || self.outputs.iter().any(|output| output == relation)
     }
 
     /// Every input the program reads, each once.

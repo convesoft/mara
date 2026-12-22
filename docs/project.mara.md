@@ -6,7 +6,7 @@ Run `mara project init` in the working directory or `mara --project <path> proje
 
 | Template | Files |
 | --- | --- |
-| `lean` (default) | `.mara/schema.toml` with Goal, Requirement, Decision and Risk, `.mara/rules/invariants.dl` for [REQ-LEAN-ENFORCEMENT](#01M9R71EW5N84CVDX5ZA6DZG5S), `.mara/rules/grounding.dl` for [REQ-LEAN-GROUNDING](#01M9R71EQ863F87PMYD707BSF0), `.mara/config.toml` |
+| `lean` (default) | `.mara/schema.toml` with Goal, Requirement, Decision and Risk, `.mara/rules/invariants.dl` for [REQ-LEAN-ENFORCEMENT](#01M9R71EW5N84CVDX5ZA6DZG5S), `.mara/rules/grounding.dl` for [REQ-LEAN-GROUNDING](#01M9R71EQ863F87PMYD707BSF0), `.mara/rules/results.dl` for [test results](results.mara.md), `.mara/config.toml` |
 | `engineering` | `.mara/schema.toml`, the vocabulary of [Types and relations](template/vocabulary.mara.md#types-and-relations), the programs `.mara/rules/knowledge.dl`, `.mara/rules/readiness.dl` and `.mara/rules/risk-matrix.dl` ([Queries](template/readiness.mara.md#queries)), `.mara/config.toml` |
 | `empty` | `.mara/schema.toml`, with the statuses `draft`, `accepted` and `retired` and no type or relation; `.mara/config.toml` |
 
@@ -65,7 +65,7 @@ The first request returns two rows for `src/auth_tests.rs`, one for `REQ-LOGIN` 
 
 Combine the linked files with the runner's dependency selection. Keep the native selection when Mara finds nothing. Deduplicate equivalent checks per project runner and preserve any separate regression test. If the native selection is inconclusive, run the full suite.
 
-A marker records a link. Only the runner can establish which checks ran and passed. Run linked checks separately if the runner cannot confirm their execution. Report checks that cannot run as missing evidence. A failed command blocks success.
+A marker records a link. Only the runner can establish which checks ran and passed. With nextest, [match its report](results.mara.md) to the linked tests. Run linked checks separately if the runner cannot confirm their execution. Report checks that cannot run as missing evidence. A failed command blocks success.
 
 ## Project configuration
 

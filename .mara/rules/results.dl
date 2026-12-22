@@ -1,0 +1,98 @@
+.once
+// Results of the tests that `verifies` markers name, for one candidate. A case proves a test only
+// when exactly one declaration fits it.
+
+.include "mara.dl"
+
+// Inputs a request supplies. `mara results read` prints `test_case` rows.
+.decl candidate(candidate: symbol)
+.decl test_case(run: symbol, candidate: symbol, case: symbol, attempt: number, result: symbol, path: Path, suite: symbol, test: symbol)
+
+// The candidate, when the request supplies exactly one.
+.decl ambiguous_candidate(candidate: symbol)
+ambiguous_candidate(C) :- candidate(C), candidate(D), C != D.
+
+.decl the_candidate(candidate: symbol)
+the_candidate(C) :- candidate(C), !ambiguous_candidate(C).
+
+// Each declaration that a case of a candidate could be.
+.decl fits(candidate: symbol, case: symbol, path: Path, line: number)
+fits(N, C, P, L) :- test_case(_, N, C, _, _, P, S, T), test_declaration(P, L, _, S, T).
+
+.decl fits_several(case: symbol)
+fits_several(C) :- the_candidate(N), fits(N, C, P, _), fits(N, C, Q, _), P != Q.
+fits_several(C) :- the_candidate(N), fits(N, C, P, L), fits(N, C, P, K), L != K.
+
+.decl fits_none(case: symbol)
+fits_none(C) :- the_candidate(N), test_case(_, N, C, _, _, _, _, _), !fits(N, C, _, _).
+
+// The state of a case over all its attempts. A result that is not known counts as an error.
+.decl attempt(case: symbol, result: symbol)
+attempt(C, X) :- the_candidate(N), test_case(_, N, C, _, X, _, _, _).
+
+.decl not_passed(case: symbol)
+not_passed(C) :- attempt(C, X), X != "pass".
+
+.decl not_skipped(case: symbol)
+not_skipped(C) :- attempt(C, X), X != "skipped".
+
+.decl case_state(case: symbol, state: symbol)
+case_state(C, "pass") :- attempt(C, "pass"), !not_passed(C).
+case_state(C, "flaky") :- attempt(C, "pass"), not_passed(C).
+case_state(C, "fail") :- attempt(C, "fail"), !attempt(C, "pass").
+case_state(C, "error") :- not_skipped(C), !attempt(C, "pass"), !attempt(C, "fail").
+case_state(C, "skipped") :- attempt(C, "skipped"), !not_skipped(C).
+
+// The tests that contracts name, and the marked places that are no test.
+.decl linked(subject: Mid, id: Id, path: Path, line: number, declaration: symbol)
+linked(M, I, P, L, D) :-
+    code_link("verifies", M, P, L, _, D),
+    item(M, _, I, S, _, _),
+    S != "retired".
+
+.decl linked_test(subject: Mid, id: Id, path: Path, line: number, declaration: symbol)
+linked_test(M, I, P, L, D) :- linked(M, I, P, L, D), test_declaration(P, L, _, _, D).
+
+.decl has_case(path: Path, line: number)
+has_case(P, L) :- the_candidate(N), fits(N, _, P, L).
+
+.decl has_stale_case(path: Path, line: number)
+has_stale_case(P, L) :- the_candidate(N), fits(K, _, P, L), K != N, !has_case(P, L).
+
+.decl test_results(subject: Mid, id: Id, path: Path, line: number, declaration: symbol, case: symbol, state: symbol)
+test_results(M, I, P, L, D, C, X) :-
+    linked_test(M, I, P, L, D),
+    the_candidate(N),
+    fits(N, C, P, L),
+    !fits_several(C),
+    case_state(C, X).
+test_results(M, I, P, L, D, C, "ambiguous") :-
+    linked_test(M, I, P, L, D),
+    the_candidate(N),
+    fits(N, C, P, L),
+    fits_several(C).
+test_results(M, I, P, L, D, "", "stale") :-
+    linked_test(M, I, P, L, D),
+    has_stale_case(P, L).
+test_results(M, I, P, L, D, "", "not_run") :-
+    linked_test(M, I, P, L, D),
+    the_candidate(_),
+    source_complete("test_case"),
+    !has_case(P, L),
+    !has_stale_case(P, L).
+test_results(M, I, P, L, D, "", "unavailable") :-
+    linked_test(M, I, P, L, D),
+    the_candidate(_),
+    !source_complete("test_case"),
+    !has_case(P, L),
+    !has_stale_case(P, L).
+test_results(M, I, P, L, D, "", "unavailable") :-
+    linked_test(M, I, P, L, D),
+    !the_candidate(_).
+test_results(M, I, P, L, D, "", "not_a_test") :-
+    linked(M, I, P, L, D),
+    !linked_test(M, I, P, L, D).
+
+.decl unmatched_cases(case: symbol, state: symbol)
+unmatched_cases(C, "no_declaration") :- fits_none(C).
+unmatched_cases(C, "ambiguous") :- fits_several(C).

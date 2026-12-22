@@ -26,6 +26,7 @@ mod mcp;
 mod pause_points;
 mod prime;
 mod restore;
+mod results;
 mod scaling;
 #[cfg(target_os = "linux")]
 mod warm;

@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::facts::{CODE_LINK, Relation, SNAPSHOT_RELATIONS, Value, write_row};
+use crate::facts::{CODE_LINK, Relation, SNAPSHOT_RELATIONS, TEST_DECLARATION, Value, write_row};
 use crate::json::Object;
 use crate::program::Program;
 
@@ -626,7 +626,7 @@ impl<'a> Leaves<'a> {
                 "a leaf of Soufflé's proof, `{text}`, could be several rows of `{name}`"
             ));
         }
-        if !SNAPSHOT_RELATIONS.contains(&name) && name != CODE_LINK {
+        if !SNAPSHOT_RELATIONS.contains(&name) && ![CODE_LINK, TEST_DECLARATION].contains(&name) {
             return Ok(Node::Input {
                 name: name.to_owned(),
                 values: values.clone(),
@@ -642,7 +642,7 @@ impl<'a> Leaves<'a> {
     }
 
     /// The path and line of a fact: its own for an item or an edge; the code file and the
-    /// marker's line for a code link; the item's for its title,
+    /// marker's line for a code link, or the test's first line; the item's for its title,
     /// revision or field; and for a folded text the first item, in snapshot order, whose title
     /// or field value it is. A place found through a MID that several items have is no one
     /// place, and the leaf `text` cannot be placed.
@@ -660,10 +660,11 @@ impl<'a> Leaves<'a> {
             _ => None,
         };
         match name {
-            "item" | "edge" | CODE_LINK => {
+            "item" | "edge" | CODE_LINK | TEST_DECLARATION => {
                 let (path, line) = match name {
                     "item" => (4, 5),
                     "edge" => (3, 4),
+                    TEST_DECLARATION => (0, 1),
                     _ => (2, 4),
                 };
                 at(values.get(path), values.get(line)).ok_or_else(unplaced)

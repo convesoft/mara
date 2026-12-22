@@ -63,6 +63,8 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | `result` | `pass`, `fail`, `error` or `skipped` |
 | `path`, `suite`, `test` | One place where the case's test could be declared, or three empty values when there is none |
 
+- A report or crate description over 64 MiB, or a report with a DTD, is refused.
+- With nextest's `flaky-result = "fail"`, a case that passed on a retry is reported as `fail`, as nextest reports it.
 - A case has a row for each attempt and each place. For `math::tests::works` in the library of a crate below `app/`, the places are module `math::tests` in `app/src/lib.rs`, module `tests` in `app/src/math.rs` and `app/src/math/mod.rs`, and `app/src/math/tests.rs` and `app/src/math/tests/mod.rs`.
 - The crate root comes from `cargo metadata`, so the package name can differ from its directory.
 - Reporter profiles in `crates/mara/src/cli/results/reporters.toml` say where a report holds each value, as a path from its `testcase` element. A profile can extend another. The paths are a subset of XPath 1.0: `@attribute` and `ancestor::element[1]/@attribute`.
@@ -78,7 +80,7 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | Type | Requirement |
 | --- | --- |
 | ID | REQ-TEST-DECLARATIONS |
-| Status | Draft |
+| Status | Accepted |
 | Derives from | [REQ-CODE-MARKER-LINKS](code.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) |
 
 At the grammar level, `test_declaration` holds one row for each test that a [test query](#test-declarations) finds: its path, first and last line, the names of the modules or suites around it joined with `::`, and its name. A file that fell back to the basic level gives no row.
@@ -92,7 +94,7 @@ At the grammar level, `test_declaration` holds one row for each test that a [tes
 | Type | Requirement |
 | --- | --- |
 | ID | REQ-READ-TEST-REPORT |
-| Status | Draft |
+| Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
 `results read` gives [rows](#report-rows) for every case and attempt in the named reports, including cases that no known crate declares. If a report or the crate description cannot be read, is malformed or lacks a value that the profile requires, the operation fails and prints no rows.
@@ -106,7 +108,7 @@ At the grammar level, `test_declaration` holds one row for each test that a [tes
 | Type | Requirement |
 | --- | --- |
 | ID | REQ-LEAN-TEST-RESULTS |
-| Status | Draft |
+| Status | Accepted |
 | Derives from | [REQ-LEAN-CHANGE-IMPACT](project.mara.md#01MAF4NS5NNA0VVWFHBA4XG0FM) |
 
 In a lean project, `test-results` shows for each non-retired contract the [state](#match-nextest-cases-to-linked-tests) of every case of every test linked with `verifies`. A case counts for a test only when exactly one declaration has the case's path, modules and name. Every linked test has a row, and a missing, stale, ambiguous or repeated result is never shown as `pass` unless all its attempts passed for the requested candidate.

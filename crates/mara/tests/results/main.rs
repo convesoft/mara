@@ -1,0 +1,555 @@
+//! `results read` through the real CLI in disposable projects, on a real report of nextest
+//! 0.9.152 (`tests/fixtures/results`) and on small ones written here.
+
+#![cfg(unix)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use mara_engine::facts::{Column, InputDecl, Supplied, check_inputs};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+/// The run of the report fixture.
+const RUN: &str = "08612fa9-b62e-445a-9555-c3b704dba191";
+
+/// A disposable directory with an empty lean project in `project` and a `HOME` of its own. The
+/// project holds the fixture's report as `junit.xml` and the description of its crates, with their
+/// workspace at the project root, as `metadata.json`.
+struct Dir {
+    _dir: TempDir,
+    root: PathBuf,
+}
+
+/// A finished `mara`.
+#[derive(Debug)]
+struct Finished {
+    status: i32,
+    stdout: String,
+    stderr: String,
+}
+
+impl Dir {
+    fn new() -> Dir {
+        let dir = tempfile::Builder::new()
+            .prefix("mara-results-")
+            .tempdir()
+            .expect("create a temporary directory");
+        let root = fs::canonicalize(dir.path()).unwrap();
+        for directory in ["home", "project"] {
+            fs::create_dir(root.join(directory)).unwrap();
+        }
+        let dir = Dir { _dir: dir, root };
+        let init = dir.mara(&["project", "init", "--template", "lean"]);
+        assert_eq!(init.status, 0, "{init:?}");
+        dir.write("junit.xml", &fixture("nextest.xml"));
+        dir.describe(&dir.project());
+        dir
+    }
+
+    fn project(&self) -> PathBuf {
+        self.root.join("project")
+    }
+
+    fn write(&self, relative: &str, contents: &str) {
+        let path = self.project().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    /// Writes `metadata.json` as Cargo prints it for the fixture's workspace at `workspace`.
+    fn describe(&self, workspace: &Path) {
+        let metadata = fixture("metadata.json").replace("/workspace", workspace.to_str().unwrap());
+        self.write("metadata.json", &metadata);
+    }
+
+    /// Runs `mara <args>` in the project.
+    fn mara(&self, args: &[&str]) -> Finished {
+        self.mara_in(&self.project(), args)
+    }
+
+    fn mara_in(&self, directory: &Path, args: &[&str]) -> Finished {
+        let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+            .args(args)
+            .current_dir(directory)
+            .env_clear()
+            .env("MARA_NO_DAEMON", "1")
+            .env("HOME", self.root.join("home"))
+            .env("TMPDIR", std::env::temp_dir())
+            .output()
+            .expect("run mara");
+        Finished {
+            status: output.status.code().expect("mara exited"),
+            stdout: String::from_utf8(output.stdout).unwrap(),
+            stderr: String::from_utf8(output.stderr).unwrap(),
+        }
+    }
+
+    /// The rows of `mara results read <reports>` for the candidate `c`.
+    fn rows(&self, reports: &[&str]) -> Value {
+        let read = self.mara(&command(reports));
+        assert_eq!((read.status, read.stderr.as_str()), (0, ""), "{read:?}");
+        serde_json::from_str(&read.stdout).expect("stdout is JSON")
+    }
+
+    /// Requires that `args` fail with `status`, `code` and a message holding each of `parts`, and
+    /// print no rows in either form.
+    fn refuses(&self, args: &[&str], status: i32, code: &str, parts: &[&str]) {
+        let human = self.mara(args);
+        assert_eq!((human.status, human.stdout.as_str()), (status, ""));
+        let json = self.mara(&[args, &["--format", "json"]].concat());
+        assert_eq!((json.status, json.stderr.as_str()), (status, ""));
+        let json: Value = serde_json::from_str(&json.stdout).unwrap();
+        assert_eq!(json["error"]["code"], code, "{json}");
+        assert_eq!(json.get("rows"), None, "{json}");
+        for part in parts {
+            assert!(human.stderr.contains(part), "no {part:?}: {human:?}");
+            let message = json["error"]["message"].as_str().unwrap();
+            assert!(message.contains(part), "no {part:?}: {json}");
+        }
+    }
+}
+
+fn fixture(name: &str) -> String {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    fs::read_to_string(directory.join(name)).unwrap()
+}
+
+/// The arguments of `mara results read <reports>` for the candidate `c`.
+fn command<'a>(reports: &[&'a str]) -> Vec<&'a str> {
+    let options = [
+        "--reporter",
+        "nextest",
+        "--cargo-metadata",
+        "metadata.json",
+        "--candidate",
+        "c",
+    ];
+    [&["results", "read"], reports, &options].concat()
+}
+
+/// A nextest report of the run `r` that holds `cases`.
+fn report(cases: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"nextest-run\" uuid=\"r\">\n\
+         <testsuite name=\"s\">\n{cases}\n</testsuite>\n</testsuites>\n"
+    )
+}
+
+/// The rows of the fixture's report for the candidate `c`, its crate in `app` of the project.
+fn fixture_rows(app: &str) -> Value {
+    let row = |case: &str, attempt: u32, result: &str, file: &str, suite: &str, test: &str| {
+        let path = format!("{app}/{file}");
+        json!([RUN, "c", case, attempt, result, path, suite, test])
+    };
+    let (flaky, fails) = (
+        "notes-app::api flaky::second_time",
+        "notes-app math::tests::fails",
+    );
+    let mut rows = vec![
+        row(
+            "notes-app::bin/notes-app works",
+            1,
+            "pass",
+            "src/main.rs",
+            "",
+            "works",
+        ),
+        row(
+            "notes-app::api works",
+            1,
+            "pass",
+            "tests/api/main.rs",
+            "",
+            "works",
+        ),
+        row(
+            flaky,
+            1,
+            "fail",
+            "tests/api/main.rs",
+            "flaky",
+            "second_time",
+        ),
+        row(flaky, 1, "fail", "tests/api/flaky.rs", "", "second_time"),
+        row(
+            flaky,
+            1,
+            "fail",
+            "tests/api/flaky/mod.rs",
+            "",
+            "second_time",
+        ),
+        row(
+            flaky,
+            2,
+            "pass",
+            "tests/api/main.rs",
+            "flaky",
+            "second_time",
+        ),
+        row(flaky, 2, "pass", "tests/api/flaky.rs", "", "second_time"),
+        row(
+            flaky,
+            2,
+            "pass",
+            "tests/api/flaky/mod.rs",
+            "",
+            "second_time",
+        ),
+    ];
+    let works = "notes-app math::tests::works";
+    rows.extend([
+        row(works, 1, "pass", "src/lib.rs", "math::tests", "works"),
+        row(works, 1, "pass", "src/math.rs", "tests", "works"),
+        row(works, 1, "pass", "src/math/mod.rs", "tests", "works"),
+        row(works, 1, "pass", "src/math/tests.rs", "", "works"),
+        row(works, 1, "pass", "src/math/tests/mod.rs", "", "works"),
+        row(
+            "notes-app tests::works",
+            1,
+            "pass",
+            "src/lib.rs",
+            "tests",
+            "works",
+        ),
+        row(
+            "notes-app tests::works",
+            1,
+            "pass",
+            "src/tests.rs",
+            "",
+            "works",
+        ),
+        row(
+            "notes-app tests::works",
+            1,
+            "pass",
+            "src/tests/mod.rs",
+            "",
+            "works",
+        ),
+    ]);
+    for attempt in 1..=3 {
+        rows.extend([
+            row(fails, attempt, "fail", "src/lib.rs", "math::tests", "fails"),
+            row(fails, attempt, "fail", "src/math.rs", "tests", "fails"),
+            row(fails, attempt, "fail", "src/math/mod.rs", "tests", "fails"),
+            row(fails, attempt, "fail", "src/math/tests.rs", "", "fails"),
+            row(fails, attempt, "fail", "src/math/tests/mod.rs", "", "fails"),
+        ]);
+    }
+    Value::Array(rows)
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_nextest_report_gives_a_row_for_each_attempt_and_place() {
+    let dir = Dir::new();
+    let read = dir.mara(&command(&["junit.xml"]));
+    assert_eq!((read.status, read.stderr.as_str()), (0, ""), "{read:?}");
+    let list = read.stdout.strip_suffix('\n').expect("a final newline");
+    assert!(list.starts_with('[') && list.ends_with(']'), "{list}");
+    let rows: Value = serde_json::from_str(list).unwrap();
+    assert_eq!(rows, fixture_rows("crates/app"));
+
+    let enveloped = dir.mara(&[&command(&["junit.xml"])[..], &["--format", "json"]].concat());
+    let enveloped: Value = serde_json::from_str(&enveloped.stdout).unwrap();
+    assert_eq!(enveloped, json!({"format_version": 1, "rows": rows}));
+
+    // What `--input test_case=@<file>` checks.
+    let (symbol, number) = (Column::Symbol, Column::Number);
+    let columns = [vec![symbol; 3], vec![number], vec![symbol; 4]].concat();
+    let input = InputDecl {
+        name: "test_case".to_owned(),
+        columns,
+    };
+    let supplied = vec![("test_case".to_owned(), Supplied::Rows(rows))];
+    let checked = check_inputs(&[input], supplied, &[]);
+    assert!(checked.is_ok(), "{checked:?}");
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn several_reports_give_their_rows_in_order_from_any_directory() {
+    let dir = Dir::new();
+    dir.write(
+        "shards/2.xml",
+        &report(
+            "<testcase name=\"works\" classname=\"notes-app::api\"><error/><rerunError/>\
+             <rerunFailure/></testcase>\n\
+             <testcase name=\"later\" classname=\"notes-app::api\"><skipped/></testcase>",
+        ),
+    );
+    let mut expected = fixture_rows("crates/app");
+    let place = "crates/app/tests/api/main.rs";
+    let works = "notes-app::api works";
+    expected.as_array_mut().unwrap().extend([
+        json!(["r", "c", works, 1, "error", place, "", "works"]),
+        json!(["r", "c", works, 2, "error", place, "", "works"]),
+        json!(["r", "c", works, 3, "fail", place, "", "works"]),
+        json!([
+            "r",
+            "c",
+            "notes-app::api later",
+            1,
+            "skipped",
+            place,
+            "",
+            "later"
+        ]),
+    ]);
+    assert_eq!(dir.rows(&["junit.xml", "shards/2.xml"]), expected);
+
+    // Files are named from the working directory, places from the project root.
+    let read = dir.mara_in(
+        &dir.project().join("shards"),
+        &[
+            "results",
+            "read",
+            "../junit.xml",
+            "2.xml",
+            "--reporter=nextest",
+            "--cargo-metadata=../metadata.json",
+            "--candidate=c",
+        ],
+    );
+    assert_eq!(read.status, 0, "{read:?}");
+    let rows: Value = serde_json::from_str(&read.stdout).unwrap();
+    assert_eq!(rows, expected);
+}
+
+/// A binary that the metadata does not describe, a setup script, and a name that a custom harness
+/// gives and no Rust function can have.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_case_without_a_place_keeps_its_row() {
+    let dir = Dir::new();
+    dir.write(
+        "junit.xml",
+        &report(
+            "<testcase name=\"tests::works\" classname=\"other\"><failure/></testcase>\n\
+             <testcase name=\"db\" classname=\"@setup-script:db\"/>\n\
+             <testcase name=\"ui/../a &quot;b&quot;.rs\" classname=\"notes-app::api\"/>",
+        ),
+    );
+    let expected = json!([
+        ["r", "c", "other tests::works", 1, "fail", "", "", ""],
+        ["r", "c", "@setup-script:db db", 1, "pass", "", "", ""],
+        [
+            "r",
+            "c",
+            "notes-app::api ui/../a \"b\".rs",
+            1,
+            "pass",
+            "",
+            "",
+            ""
+        ],
+    ]);
+    assert_eq!(dir.rows(&["junit.xml"]), expected);
+}
+
+/// Library-like and proc-macro targets are named by their package, and every other kind by the
+/// kind; a package outside the workspace names no tested binary. `mod r#async` is in `async.rs`.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn every_kind_of_target_gives_its_crate_root() {
+    let dir = Dir::new();
+    let target = |kinds: &[&str], name: &str, path: &str| {
+        let path = dir.project().join(path);
+        json!({"kind": kinds, "name": name, "src_path": path})
+    };
+    let package =
+        |name: &str, targets: &[Value]| json!({"id": name, "name": name, "targets": targets});
+    let metadata = json!({
+        "workspace_members": ["ffi", "derive", "tool"],
+        "packages": [
+            package("ffi", &[target(&["cdylib", "rlib"], "ffi", "ffi.rs")]),
+            package("derive", &[target(&["proc-macro"], "derive", "derive/src/lib.rs")]),
+            package("tool", &[
+                target(&["example"], "demo", "tool/examples/demo.rs"),
+                target(&["bench"], "speed", "tool/benches/speed.rs"),
+            ]),
+            package("dependency", &[target(&["lib"], "dependency", "vendor/lib.rs")]),
+        ],
+    });
+    dir.write("metadata.json", &metadata.to_string());
+    let case = |binary| format!("<testcase name=\"r#async::t\" classname=\"{binary}\"/>\n");
+    let binaries = ["ffi", "derive", "tool::example/demo", "tool::bench/speed"];
+    let cases: String = binaries.into_iter().map(case).collect();
+    dir.write("junit.xml", &report(&(cases + &case("dependency"))));
+
+    let mut expected = Vec::new();
+    for (binary, root, module) in [
+        (binaries[0], "ffi.rs", "async"),
+        (binaries[1], "derive/src/lib.rs", "derive/src/async"),
+        (binaries[2], "tool/examples/demo.rs", "tool/examples/async"),
+        (binaries[3], "tool/benches/speed.rs", "tool/benches/async"),
+    ] {
+        let case = format!("{binary} r#async::t");
+        expected.extend([
+            json!(["r", "c", case, 1, "pass", root, "r#async", "t"]),
+            json!(["r", "c", case, 1, "pass", format!("{module}.rs"), "", "t"]),
+            json!([
+                "r",
+                "c",
+                case,
+                1,
+                "pass",
+                format!("{module}/mod.rs"),
+                "",
+                "t"
+            ]),
+        ]);
+    }
+    expected.push(json!([
+        "r",
+        "c",
+        "dependency r#async::t",
+        1,
+        "pass",
+        "",
+        "",
+        ""
+    ]));
+    assert_eq!(dir.rows(&["junit.xml"]), Value::Array(expected));
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn crate_roots_are_found_from_the_canonical_project_root() {
+    let dir = Dir::new();
+    // The workspace as Cargo names it when it runs through a link to the project.
+    let link = dir.root.join("link");
+    std::os::unix::fs::symlink(dir.project(), &link).unwrap();
+    dir.describe(&link);
+    assert_eq!(dir.rows(&["junit.xml"]), fixture_rows("crates/app"));
+
+    // A target's `path` with `..`, which Cargo keeps.
+    fs::create_dir_all(dir.project().join("shared/crates/app/src")).unwrap();
+    fs::create_dir_all(dir.project().join("shared/crates/app/tests/api")).unwrap();
+    fs::create_dir(dir.project().join("member")).unwrap();
+    dir.describe(&dir.project().join("member/../shared"));
+    assert_eq!(dir.rows(&["junit.xml"]), fixture_rows("shared/crates/app"));
+
+    // A workspace beside the project, whose name starts with the project's.
+    dir.describe(&dir.root.join("project-2"));
+    let rows = dir.rows(&["junit.xml"]);
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 9, "one for each attempt: {rows:?}");
+    for row in rows {
+        assert_eq!(row.as_array().unwrap()[5..], ["", "", ""], "{row}");
+    }
+}
+
+/// Each bad report comes after a good one, whose rows are not printed.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_report_that_cannot_be_read_whole_prints_no_rows() {
+    let dir = Dir::new();
+    let truncated = fixture("nextest.xml").replace("</testsuites>", "");
+    let dtd = format!(
+        "<!DOCTYPE testsuites [<!ENTITY a \"works\">]>\n{}",
+        report("<testcase name=\"&a;\" classname=\"notes-app\"/>")
+            .replace("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n", "")
+    );
+    let no_name = report("<testcase classname=\"notes-app\"/>");
+    let no_binary = report("<testcase name=\"works\"/>");
+    let empty_name = report("<testcase name=\"\" classname=\"notes-app\"/>");
+    let no_run = report("<testcase name=\"a\" classname=\"b\"/>").replace(" uuid=\"r\"", "");
+    for (contents, parts) in [
+        (truncated.as_str(), &["bad.xml: "][..]),
+        ("", &["bad.xml: "]),
+        (&dtd, &["bad.xml: ", "DTD"]),
+        (&no_name, &["bad.xml: line 4: ", "`name`"]),
+        (&no_binary, &["bad.xml: line 4: ", "`classname`"]),
+        (&empty_name, &["bad.xml: line 4: ", "`name`"]),
+        (&no_run, &["bad.xml: line 4: ", "`testsuites`", "`uuid`"]),
+        ("<html/>", &["bad.xml: line 1: ", "`html`", "`testsuites`"]),
+    ] {
+        dir.write("bad.xml", contents);
+        dir.refuses(
+            &command(&["junit.xml", "bad.xml"]),
+            1,
+            "invalid-report",
+            parts,
+        );
+    }
+    fs::write(
+        dir.project().join("bad.xml"),
+        b"<testsuites uuid=\"\xff\"/>",
+    )
+    .unwrap();
+    let args = command(&["junit.xml", "bad.xml"]);
+    dir.refuses(&args, 1, "invalid-report", &["bad.xml: ", "UTF-8"]);
+    dir.refuses(
+        &command(&["junit.xml", "gone.xml"]),
+        1,
+        "io-error",
+        &["gone.xml"],
+    );
+
+    // Sparse, so that it takes no space on the disk.
+    let large = fs::File::create(dir.project().join("large.xml")).unwrap();
+    large.set_len(64 * 1024 * 1024 + 1).unwrap();
+    let args = command(&["junit.xml", "large.xml"]);
+    dir.refuses(&args, 1, "io-error", &["large.xml", "64 MiB"]);
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_crate_description_that_cannot_be_read_prints_no_rows() {
+    let dir = Dir::new();
+    let no_path = fixture("metadata.json").replace("src_path", "path");
+    for (contents, part) in [
+        ("error: no Cargo.toml", "JSON"),
+        ("[]", "`workspace_members`"),
+        ("{\"workspace_members\": []}", "`packages`"),
+        (&no_path, "`src_path`"),
+    ] {
+        dir.write("metadata.json", contents);
+        let parts = ["metadata.json", part];
+        dir.refuses(
+            &command(&["junit.xml"]),
+            1,
+            "invalid-cargo-metadata",
+            &parts,
+        );
+    }
+    fs::remove_file(dir.project().join("metadata.json")).unwrap();
+    dir.refuses(&command(&["junit.xml"]), 1, "io-error", &["metadata.json"]);
+}
+
+#[test]
+fn incomplete_or_unknown_arguments_are_rejected() {
+    let dir = Dir::new();
+    let whole = command(&["junit.xml"]);
+    let refuses = |args: &[&str], part| dir.refuses(args, 2, "invalid-argument", &[part]);
+    // The report, then each option with its value.
+    for (at, count, part) in [
+        (2, 1, "<report>..."),
+        (3, 2, "--reporter"),
+        (5, 2, "--cargo-metadata"),
+        (7, 2, "--candidate"),
+    ] {
+        let mut args = whole.clone();
+        args.drain(at..at + count);
+        refuses(&args, part);
+    }
+    // `junit` is a base of other profiles, not a reporter.
+    for reporter in ["jest", "junit"] {
+        let mut args = whole.clone();
+        args[4] = reporter;
+        dir.refuses(
+            &args,
+            2,
+            "invalid-argument",
+            &["--reporter", reporter, "`nextest`"],
+        );
+    }
+    let mut args = whole.clone();
+    args[8] = "";
+    refuses(&args, "--candidate");
+}

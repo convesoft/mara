@@ -7,7 +7,7 @@ mod outline;
 #[cfg(test)]
 mod tests;
 
-pub use outline::{Declaration, Outline, Owner, Syntax, SyntaxDeclaration};
+pub use outline::{Declaration, Named, Outline, Owner, Syntax, SyntaxDeclaration, Test};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use crate::validation::{is_id, list};
 use crate::work::WorkCounts;
 
 /// The version of the scan, part of every [`MarkerKey`].
-pub const SCANNER_VERSION: u32 = 3;
+pub const SCANNER_VERSION: u32 = 4;
 /// The version of the code layer's key.
 const LAYER_VERSION: u32 = 2;
 

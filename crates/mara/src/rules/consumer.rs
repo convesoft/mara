@@ -39,7 +39,7 @@ pub struct Consumed<T = Rows> {
 /// that only another entry lists is read empty, as validation reads it. Nothing supplied is
 /// stored.
 ///
-/// A program that uses code links reads the code links that `code` gives, called once after the
+/// A program that uses code reads the code links and tests that `code` gives, called once after the
 /// inputs were checked, and `source_complete("code")` when all code was read; `code` is not called
 /// for any other program.
 pub fn consume(
@@ -122,7 +122,15 @@ fn consume_with<T>(
         true => code(work),
         false => CodeFacts::unread(),
     };
-    let mut inputs = vec![code.source_complete(&checked.source_complete), code.links];
+    let tests = match planned.uses_tests() {
+        true => code.tests.clone(),
+        false => CodeFacts::unread().tests,
+    };
+    let mut inputs = vec![
+        code.source_complete(&checked.source_complete),
+        code.links,
+        tests,
+    ];
     for input in planned.inputs() {
         let given = checked
             .relations

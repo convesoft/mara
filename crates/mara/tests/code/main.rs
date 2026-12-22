@@ -10,6 +10,7 @@ mod add;
 #[cfg(target_os = "linux")]
 #[path = "../support/daemons.rs"]
 mod daemons;
+mod declarations;
 mod edits;
 mod facts;
 mod grammar;

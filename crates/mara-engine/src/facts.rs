@@ -20,11 +20,11 @@ use crate::snapshot::{EdgeSource, Snapshot};
 pub use inputs::{Column, InputDecl, InputError, Inputs, Supplied, check_inputs};
 
 /// The format version of [`MARA_DL`].
-pub const MARA_DL_VERSION: u32 = 1;
+pub const MARA_DL_VERSION: u32 = 2;
 
 /// The declarations file that programs include with `.include "mara.dl"`.
 pub const MARA_DL: &str = r#".once
-// mara.dl format version 1 (docs/rules/index.mara.md#fact-bridge). Mara supplies these relations' facts.
+// mara.dl format version 2 (docs/rules/index.mara.md#fact-bridge). Mara supplies these relations' facts.
 
 .type Mid <: symbol
 .type Id <: symbol
@@ -40,6 +40,7 @@ pub const MARA_DL: &str = r#".once
 .decl folded(text: symbol, folded: symbol)
 .decl edge(rel: Rel, src: Mid, dst: Mid, path: Path, line: number)
 .decl code_link(rel: Rel, dst: Mid, path: Path, line: number, marker_line: number, declaration: symbol)
+.decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol)
 .decl source_complete(source: symbol)
 "#;
 
@@ -51,6 +52,9 @@ pub const SOURCE_COMPLETE: &str = "source_complete";
 
 /// The relation of code links; its rows come with a request that reads code.
 pub const CODE_LINK: &str = "code_link";
+
+/// The relation of the tests in source; its rows come with a request that reads code.
+pub const TEST_DECLARATION: &str = "test_declaration";
 
 /// The source that `source_complete` names when a request read all code.
 pub const CODE_SOURCE: &str = "code";
@@ -224,10 +228,11 @@ pub(crate) fn derive(snapshot: &Snapshot) -> Facts {
 }
 
 /// What a request that reads code gives a program: a `code_link` row per reliable link and target
-/// item, and whether all code was read.
+/// item, a `test_declaration` row per test, and whether all code was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeFacts {
     pub links: Relation,
+    pub tests: Relation,
     /// Every file was scanned at its configured level and nothing could hide another.
     /// The request adds `source_complete("code")`.
     pub complete: bool,
@@ -235,6 +240,7 @@ pub struct CodeFacts {
 
 impl CodeFacts {
     // @mara implements REQ-CODE-MARKER-LINKS
+    // @mara implements REQ-TEST-DECLARATIONS
     // @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
     /// The facts of `links`, excluding fallback scans: one row per marker and item whose ID it
     /// names, in path and line order, its relation as the marker names it, with its code
@@ -261,17 +267,33 @@ impl CodeFacts {
                 ]);
             }
         }
+        let mut tests = Vec::new();
+        for file in links.layer.files() {
+            let outline = file.scanned.outline.as_ref();
+            for test in outline.map_or(&[][..], |outline| &outline.tests) {
+                tests.push(vec![
+                    Value::Symbol(file.path.clone()),
+                    line(test.first_line),
+                    line(test.last_line),
+                    Value::Symbol(test.suite.clone()),
+                    Value::Symbol(test.name.clone()),
+                ]);
+            }
+        }
         CodeFacts {
             links: Relation::new(CODE_LINK, rows),
+            tests: Relation::new(TEST_DECLARATION, tests),
             complete: links.layer.unread.is_empty() && links.layer.fallbacks.is_empty(),
         }
     }
 
-    /// The facts of a request that read no code: no code link, and code not complete. Every
-    /// run reads `code_link`, which `mara.dl` declares, so that Soufflé finds it defined.
+    /// The facts of a request that read no code: no code link or test, and code not
+    /// complete. Every run reads both relations, which `mara.dl` declares, so that Soufflé finds
+    /// them defined.
     pub fn unread() -> CodeFacts {
         CodeFacts {
             links: Relation::new(CODE_LINK, Vec::new()),
+            tests: Relation::new(TEST_DECLARATION, Vec::new()),
             complete: false,
         }
     }
