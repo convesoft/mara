@@ -88,6 +88,7 @@ The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` le
 - Before it opens its pull request, the worker merges `origin/main` into its branch, runs the [local checks](#local-checks) and pushes the branch. The worker is authorized to push its issue branch and open its pull request to `main`.
 - The pull request follows [the template](.github/pull_request_template.md). Give it a title that follows the commit rules above. Write each paragraph of the description on one line and complete the `Refs:` footer with the issue ID.
 - A worker never merges its own pull request, never force-pushes and never pushes to `main`.
+- Only the orchestrator may enable [squash auto-merge and branch updates](docs/distribution.mara.md#update-reviewed-branches) after review. Workers leave auto-merge off.
 - Only the orchestrator squash-merges pull requests to `main`, one at a time after the required checks pass. Use the pull request title as the squash commit subject and the description as its body. The orchestrator's tracker-only changes go through a pull request of their own that changes only `.zban/`.
 - Nobody rewrites the history of `main`: `d7f0e73` and the alpha tags stay on it.
 
