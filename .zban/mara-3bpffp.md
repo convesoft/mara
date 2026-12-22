@@ -1,6 +1,6 @@
 ---
 title: Report verification lost between two revisions of a lean project
-status: todo
+status: in-progress
 type: feature
 discovered_from: mara-2nm3z4
 created_at: 2026-12-22T18:47:19Z
