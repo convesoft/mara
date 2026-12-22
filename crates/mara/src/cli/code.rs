@@ -98,7 +98,8 @@ const CHECKSUM_MISMATCH: &str = "checksum-mismatch";
 /// Where a grammar's files come from.
 struct Source {
     wasm: String,
-    tags: String,
+    /// The URLs of the parts of its `tags.scm`.
+    tags: Vec<String>,
     version: String,
     /// The repository to pin: `None` for the catalog.
     repository: Option<String>,
@@ -113,7 +114,7 @@ impl Source {
         let base = format!("{}/{language}/{version}", url.trim_end_matches('/'));
         Source {
             wasm: format!("{base}/{WASM_FILE}"),
-            tags: format!("{base}/{TAGS_FILE}"),
+            tags: vec![format!("{base}/{TAGS_FILE}")],
             version: version.to_owned(),
             repository: Some(url.to_owned()),
             expected,
@@ -526,7 +527,12 @@ fn fetch_and_store(cache: &Path, language: &str, source: &Source) -> Result<Hash
             ),
         ));
     }
-    let tags = get(&source.tags)?;
+    let tags: Vec<Vec<u8>> = source
+        .tags
+        .iter()
+        .map(|url| get(url))
+        .collect::<Result<_, _>>()?;
+    let tags = tags.join(&b'\n');
     let checksum = grammar::checksum(&wasm, &tags);
     if let Some(expected) = source.expected
         && expected != checksum

@@ -8,7 +8,8 @@ mod outline;
 mod tests;
 
 pub use outline::{
-    Declaration, Named, NamedModule, Outline, Owner, Syntax, SyntaxDeclaration, Test, TestModule,
+    Declaration, Named, NamedModule, NamedTest, Outline, Owner, Syntax, SyntaxDeclaration, Test,
+    TestModule,
 };
 
 use std::collections::HashMap;
@@ -23,7 +24,7 @@ use crate::validation::{is_id, list};
 use crate::work::WorkCounts;
 
 /// The version of the scan, part of every [`MarkerKey`].
-pub const SCANNER_VERSION: u32 = 4;
+pub const SCANNER_VERSION: u32 = 5;
 /// The version of the code layer's key.
 const LAYER_VERSION: u32 = 2;
 

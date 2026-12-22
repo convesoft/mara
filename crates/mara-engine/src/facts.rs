@@ -40,7 +40,7 @@ pub const MARA_DL: &str = r#".once
 .decl folded(text: symbol, folded: symbol)
 .decl edge(rel: Rel, src: Mid, dst: Mid, path: Path, line: number)
 .decl code_link(rel: Rel, dst: Mid, path: Path, line: number, marker_line: number, declaration: symbol)
-.decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol)
+.decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol)
 .decl test_module(path: Path, line: number, name: symbol, file: Path)
 .decl source_complete(source: symbol)
 "#;
@@ -311,6 +311,7 @@ impl CodeFacts {
                     line(test.last_line),
                     Value::Symbol(test.suite.clone()),
                     Value::Symbol(test.name.clone()),
+                    Value::Symbol(if test.derived { "derived" } else { "own" }.to_owned()),
                 ]);
             }
         }

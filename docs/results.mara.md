@@ -25,7 +25,27 @@ For an existing project, merge `.mara/rules/results.dl` and the entries that nam
 
 Remove the old report first. If the build fails, nextest writes none, and the old one would count for the new candidate.
 
-The candidate is any name for the exact source you tested. A commit does not describe uncommitted changes. Read the report before you edit the source, because Mara compares it with the files as they are now.
+The candidate is any name for the exact source you tested. A commit does not describe uncommitted changes. Query the rows before you edit the source, because Mara compares them with the files as they are now.
+
+Continue with [the states](#read-the-states).
+
+## Match Vitest cases to linked tests
+
+Run `mara code add typescript`, or `javascript`, to pin the grammar and Mara's test query. Vitest's JSON report needs the location of each test. Its JUnit report does not work here ([ADR-VITEST-JSON-REPORT](#01MAFH525G4P32NC704763CMC6)).
+
+```sh
+rm -f target/vitest.json
+pnpm exec vitest run --includeTaskLocation --reporter=default \
+  --reporter=json --outputFile.json=target/vitest.json
+mara results read target/vitest.json --reporter vitest \
+  --candidate "$(git rev-parse HEAD)" > target/cases.json
+```
+
+Query the rows as for nextest. To give both reports in one request, join the two lists.
+
+Vitest prints an error that no test caught, exits with a failure and leaves it out of the JSON report. Check its exit status too.
+
+## Read the states
 
 `test-results` has a row for each case of each test that a `verifies` marker names, and one row for a marked test without a case.
 
@@ -49,8 +69,8 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | State | Meaning |
 | --- | --- |
 | `ambiguous` | The case fits several tests |
-| `no_declaration` | The crate is known, but source declares no such test. A macro can generate it, as `#[rstest]` does, or the binary has a test harness of its own |
-| `unknown_crate` | `cargo metadata` describes no such binary in the project, as for a setup script |
+| `no_declaration` | The file is known, but source declares no such test there. A macro or a function of another file can generate it, the binary can have a test harness of its own, or a Vitest file or hook failed outside its tests |
+| `unknown_file` | The case is in no file of the project, or `cargo metadata` describes no such binary, as for a setup script |
 
 A case of a module with a conditional path, `#[cfg_attr(…, path = "…")]`, counts for a test of the same name in the module's default file.
 
@@ -71,12 +91,12 @@ mara query gate tests-passed --id REQ-LOGIN --input test_case=@target/cases.json
 
 - A pass says that the linked tests passed. It does not say that they cover the contract: a contract that also requires safe deletion passes with a linked test that only reads.
 - A test that one build skips needs the report of a build that runs it. Copy each report before the next run replaces it, and give all of them to one `mara results read`.
-- When `unplaced_failure` names a linked test, find the case with `unmatched-cases`. It could be that test in a module or crate that Mara does not know.
+- When `unplaced_failure` names a linked test, find the case with `unmatched-cases`. It could be that test in a module, crate or file that Mara does not know.
 - The gate judges only the contracts you name. [Select them](project.mara.md#select-checks-for-changed-paths) from the changed paths.
 
 ## Test declarations
 
-`mara code add rust` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
+`mara code add rust`, `javascript` or `typescript` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
 
 ```toml
 [code.languages.rust]
@@ -89,8 +109,11 @@ tests = { commit = "3b04b514469c207e202023582a632d506fe5b4be", checksum = "blake
 - The query is `queries/<language>/tests.scm` in Mara's repository at the pinned commit. A pin takes a whole commit hash, no branch, tag or short hash, because those can come to name another file.
 - `mara code add <language>` takes the pinned commit, else the catalog's when the grammar comes from the catalog. `--tests <commit>` replaces the pin. A commit that neither the pin nor the catalog holds is trusted on first use, then held to its checksum. If the grammar is pinned in a form that cannot be edited in place, the command fetches it and says that it pinned no test query.
 - To publish a fix, merge it to `main` first. Then name that commit in `crates/mara/src/cli/code/catalog.toml` for new pins. Existing projects can take it at once with `--tests`.
-- A Rust test is a function with an attribute whose path ends in `test`, such as `#[test]` or `#[tokio::test]`.
-- The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
+- A Rust test is a function with an attribute whose path ends in `test`, such as `#[test]` or `#[tokio::test]`, or in `rstest`, `test_case` or `test_matrix`. The last three generate cases in a module with the function's name.
+- A JavaScript or TypeScript test is a call of `test` or `it` with a title, also with Vitest's modifiers, such as `test.skip`, `it.skipIf(…)` and `test.each(…)`. `describe` and `suite` give the suites. A marker above the call belongs to it.
+- A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`.
+- A test's name is the text of a plain title. A title with an escape, a substitution or an expression keeps its source form, as `` `adds ${n}` ``.
+- The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. Mara adds `@test.derived` for a test whose cases can have other names. Tests, modules and suites own markers as the declarations of `tags.scm` do. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
 - `@test.module.definition`, `@test.module.name` and `@test.module.path` capture a module that names its file. The Rust query finds `#[path = "…"] mod name;`. Mara follows it when the module is outside every inline module and the file is in the project. Below such a file, it follows inline modules and further modules with a `#[path]`.
 - A pattern with these captures and a predicate that Mara does not evaluate makes the grammar `unavailable-grammar`.
 - A pinned query that is not in the cache, does not match its pin or is no query of the pinned grammar makes the grammar `unavailable-grammar`.
@@ -101,19 +124,21 @@ tests = { commit = "3b04b514469c207e202023582a632d506fe5b4be", checksum = "blake
 
 | Column | Holds |
 | --- | --- |
-| `run` | The run that the report names; nextest gives each run a UUID |
+| `run` | The run that the report names: nextest's UUID, or Vitest's start time |
 | `candidate` | The value of `--candidate` |
-| `case` | The case as the runner names it, `<binary> <test>` for nextest |
+| `case` | The case as the runner names it: `<binary> <test>` for nextest, `<file>:<line> <suites> > <test>` for Vitest |
 | `attempt` | 1 for the first execution, then one more for each retry |
 | `result` | `pass`, `fail`, `error` or `skipped` |
-| `path`, `suite`, `test` | One place where the case's test could be declared. The path is empty when no known crate builds the binary |
+| `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is that of the test's call, or 0 when the runner reports none, as nextest |
 
-- A report or crate description over 64 MiB, or a report with a DTD, is refused.
+- A report or crate description over 64 MiB, or an XML report with a DTD, is refused. So is a Vitest report in which no test has a location.
+- A Vitest test that never ended, because its worker crashed, is `error`. One that passed after a retry has a `fail` before its `pass`, whatever the number of retries.
+- A Vitest file that did not load, or whose tests do not explain its failure, gives one more case named after the file.
 - With nextest's `flaky-result = "fail"`, a case that passed on a retry is reported as `fail`, as nextest reports it.
 - A case has a row for each attempt and each place. For `math::tests::works` in the library of a crate below `app/`, the places are module `math::tests` in `app/src/lib.rs`, module `tests` in `app/src/math.rs` and `app/src/math/mod.rs`, and `app/src/math/tests.rs` and `app/src/math/tests/mod.rs`.
 - A name that no Rust function can have, as a custom harness can give its cases, is a test of the crate root.
 - The crate root comes from `cargo metadata`, so the package name can differ from its directory.
-- Reporter profiles in `crates/mara/src/cli/results/reporters.toml` say where a report holds each value, as a path from its `testcase` element. A profile can extend another. The paths are a subset of XPath 1.0: `@attribute` and `ancestor::element[1]/@attribute`.
+- Reporter profiles in `crates/mara/src/cli/results/reporters.toml` say where an XML report holds each value, as a path from its `testcase` element. A profile can extend another. The paths are a subset of XPath 1.0: `@attribute` and `ancestor::element[1]/@attribute`.
 
 ## Requirements
 
@@ -129,7 +154,7 @@ tests = { commit = "3b04b514469c207e202023582a632d506fe5b4be", checksum = "blake
 | Status | Accepted |
 | Derives from | [REQ-CODE-MARKER-LINKS](code.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) |
 
-At the grammar level, `test_declaration` holds one row for each test that a [test query](#test-declarations) finds: its path, first and last line, the names of the modules or suites around it joined with `::`, and its name. `test_module` holds one row for each module that names its file. A file that fell back to the basic level gives no row.
+At the grammar level, `test_declaration` holds one row for each test that a [test query](#test-declarations) finds: its path, first and last line, the names of the modules or suites around it joined with `::`, its name, and whether its cases can have other names. `test_module` holds one row for each module that names its file. A file that fell back to the basic level gives no row.
 
 ---
 
@@ -157,7 +182,7 @@ At the grammar level, `test_declaration` holds one row for each test that a [tes
 | Status | Accepted |
 | Derives from | [REQ-LEAN-CHANGE-IMPACT](project.mara.md#01MAF4NS5NNA0VVWFHBA4XG0FM) |
 
-In a lean project, `test-results` shows for each non-retired contract the [state](#match-nextest-cases-to-linked-tests) of every case of every test linked with `verifies`. A case counts for a test only when exactly one declaration has the case's path, modules and name. Every linked test has a row, and a missing, stale, ambiguous or repeated result is never shown as `pass` unless all its attempts passed for the requested candidate.
+In a lean project, `test-results` shows for each non-retired contract the [state](#read-the-states) of every case of every test linked with `verifies`. A case counts for a test only when exactly one declaration [fits it](#01MAFH527C2BWJ88XK696QHSZR). Every linked test has a row, and a missing, stale, ambiguous or repeated result is never shown as `pass` unless all its attempts passed for the requested candidate.
 
 ---
 
@@ -227,7 +252,7 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 | Status | Accepted |
 | Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
 
-- **Decision** One XML reader and a TOML profile per reporter. Mara evaluates only the XPath forms that a shipped profile uses.
+- **Decision** One XML reader and a TOML profile per reporter with an XML report. Mara evaluates only the XPath forms that a shipped profile uses. Vitest's JSON report has [a reader of its own](#01MAFH525G4P32NC704763CMC6).
 - **Rejected** A full XPath engine. The pure Rust crates for XPath 1.0 had their last release in 2018 or 2019, and `libxml` needs a C library.
 - **Rejected** `barnacle_core`, which drops the run, files, properties and the results of single attempts.
 
@@ -248,3 +273,36 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 - **Rejected** An invariant. Validation has no results, and documentation stays valid when a test fails.
 - **Rejected** Judging whether the tests cover the contract. A read-only check once passed for a claim that also required safe deletion, and no fact that Mara has can tell the two apart.
 - **Rejected** Verification and evidence documents in lean. The engineering template has them.
+
+---
+
+<a id="01MAFH525G4P32NC704763CMC6"></a>
+
+## Read Vitest's JSON report
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-VITEST-JSON-REPORT |
+| Status | Accepted |
+| Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
+
+- **Decision** Read the report of Vitest's `json` reporter, with `--includeTaskLocation`. It gives the file, the line of each call, the suites apart from the title, and the tests that never ended.
+- **Rejected** Its JUnit report. When a worker crashes, it shows the tests that never ran as passed. It has no line, and it joins suites and title with ` > `, which a title can hold too.
+- **Rejected** A reporter of Mara's own. Each project would load another package.
+- **Rejected** Profiles for JSON reports. No other reporter has one yet.
+
+---
+
+<a id="01MAFH527C2BWJ88XK696QHSZR"></a>
+
+## Fit a case by its line, else by its name
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-FIT-BY-LINE-OR-NAME |
+| Status | Accepted |
+| Justifies | [REQ-LEAN-TEST-RESULTS](#01MAF9GSPEZ6HDXQZYXARKRX64) |
+
+- **Decision** A case with a line fits the test whose lines hold it. A plain title must also be equal, so that source edited after the run gives no result to another test. A [derived name](#test-declarations) cannot be compared.
+- **Decision** A case without a line fits the test with its path, modules and name. It also fits a Rust function whose macro generates cases, when it is in the module with that function's name.
+- **Rejected** Patterns from titles, as `adds .*` for `adds %i`. A case can fit the pattern of another test, and a wholly computed title fits everything.

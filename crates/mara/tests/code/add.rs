@@ -238,7 +238,7 @@ fn catalog(server: &GrammarServer, language: &str, checksum: &str) -> tempfile::
     let text = format!(
         "tests = \"{}\"\n\
          [languages.{language}]\nversion = \"{version}\"\nwasm = \"{base}/grammar.wasm\"\n\
-         tags = \"{base}/tags.scm\"\nchecksum = \"{checksum}\"\nextensions = [\"rs\"]\n\
+         tags = [\"{base}/tags.scm\"]\nchecksum = \"{checksum}\"\nextensions = [\"rs\"]\n\
          comment_prefixes = [\"//\", \"///\"]\n",
         server.url()
     );
@@ -683,6 +683,52 @@ fn refuses_a_file_that_is_no_valid_module_and_an_unusable_proxy() {
     unchanged(&before, &project.tree(), "an unusable proxy");
 }
 
+/// A grammar whose tags queries are in several repositories, as TypeScript's are.
+// @mara verifies REQ-ONLY-CODE-ADD-DOWNLOADS
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the catalog hook of debug builds"
+)]
+fn adds_a_grammar_with_several_tags_queries() {
+    let server = GrammarServer::start();
+    let (wasm, tags, version) = fixture("typescript");
+    let text = String::from_utf8(tags.clone()).unwrap();
+    let (own, base) = text.split_once("\n\n(\n  (comment)* @doc").unwrap();
+    let base = format!("(\n  (comment)* @doc{base}");
+    server.serve_grammar(
+        "typescript",
+        version,
+        wasm.clone(),
+        format!("{own}\n").into(),
+    );
+    server.serve("/base/tags.scm", base.into());
+    let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
+    let one = catalog(&server, "typescript", &checksum);
+    let two = fs::read_to_string(one.path()).unwrap().replace(
+        "/tags.scm\"]",
+        &format!("/tags.scm\", \"{}/base/tags.scm\"]", server.url()),
+    );
+    fs::write(one.path(), two.replace("[\"rs\"]", "[\"ts\"]")).unwrap();
+    let project = Project::new();
+    let env = [("MARA_TEST_GRAMMAR_CATALOG", one.path())];
+    let added = project
+        .mara(&["code", "add", "typescript"], &env)
+        .output()
+        .unwrap();
+    assert_eq!(added.status.code(), Some(0), "{added:?}");
+    project.write(
+        "web/login.ts",
+        "// @mara implements REQ-LOGIN\nexport function login(): void {}\n\
+         // @mara implements REQ-LOGIN\nexport interface Session {}\n",
+    );
+    let at = |line: u64, name: &str| ("web/login.ts".to_owned(), line, Value::from(name));
+    assert_eq!(
+        endpoints(&project, "REQ-LOGIN"),
+        [at(2, "login"), at(4, "Session")]
+    );
+}
+
 /// The built-in catalog pins the fixture grammars, at their release tags, and the test queries at their
 /// commits: the ignored test below
 /// confirms that the real repositories serve those files.
@@ -697,8 +743,9 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
         let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
         assert_eq!(entry["version"].as_str(), Some(version), "{language}");
         assert_eq!(entry["checksum"].as_str(), Some(&*checksum), "{language}");
-        for url in ["wasm", "tags"] {
-            let url = entry[url].as_str().unwrap();
+        // The later tags queries are those of the grammars that this one extends.
+        for url in [&entry["wasm"], &entry["tags"][0]] {
+            let url = url.as_str().unwrap();
             assert!(url.contains(&format!("/v{version}/")), "{language}: {url}");
         }
         if let Some(tests) = entry.get("tests") {
@@ -731,6 +778,16 @@ fn adds_each_catalog_language_from_its_real_repository() {
                 "scripts/login.py",
                 "# @mara implements REQ-LOGIN\ndef login():\n    pass\n",
                 "login",
+            ),
+            "javascript" => (
+                "scripts/login.mjs",
+                "// @mara implements REQ-LOGIN\nexport function login() {}\n",
+                "login",
+            ),
+            "typescript" => (
+                "web/login.ts",
+                "// @mara implements REQ-LOGIN\nexport abstract class Login {}\n",
+                "Login",
             ),
             other => panic!("add a marked sample of {other} to this test"),
         };

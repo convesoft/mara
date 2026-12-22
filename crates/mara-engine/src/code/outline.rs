@@ -15,11 +15,19 @@ pub struct Syntax {
     /// The declarations that the grammar's `tags.scm` defines.
     pub declarations: Vec<SyntaxDeclaration>,
     /// The tests, once each match: the same test can be there twice.
-    pub tests: Vec<Named>,
+    pub tests: Vec<NamedTest>,
     /// The modules or suites that can hold tests.
     pub namespaces: Vec<Named>,
     /// The modules whose file the source names.
     pub modules: Vec<NamedModule>,
+}
+
+/// A test of a test query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedTest {
+    pub test: Named,
+    /// Whether its cases can have other names, as those of a table do.
+    pub derived: bool,
 }
 
 /// A module of a test query that names its file, as Rust's `#[path = "…"] mod name;` does.
@@ -52,6 +60,8 @@ pub struct Test {
     pub name: String,
     /// The names of the namespaces that contain it, the outer one first, joined with `::`.
     pub suite: String,
+    /// Whether its cases can have other names, as those of a table do.
+    pub derived: bool,
     /// 1-based.
     pub first_line: usize,
     pub last_line: usize,
@@ -137,26 +147,34 @@ fn tests(
     cut: &dyn Fn(&Range<usize>) -> Range<usize>,
     line_of: &dyn Fn(usize) -> usize,
 ) -> Vec<Test> {
-    let tests = syntax.tests.iter().map(|test| (test, true));
-    let namespaces = syntax.namespaces.iter().map(|space| (space, false));
-    let mut found: Vec<(Range<usize>, &str, bool)> = tests
+    // A name, and for a test whether its cases can have others.
+    let tests = (syntax.tests.iter()).map(|test| (&test.test, Some(test.derived)));
+    let namespaces = syntax.namespaces.iter().map(|space| (space, None));
+    let mut found: Vec<(Range<usize>, &str, Option<bool>)> = tests
         .chain(namespaces)
         .map(|(named, test)| (cut(&named.range), named.name.as_str(), test))
         .filter(|(range, ..)| !range.is_empty())
         .collect();
-    found.sort_by_key(|(range, _, test)| (range.start, std::cmp::Reverse(range.end), *test));
-    found.dedup();
+    // A namespace first, and of the matches of one test one that says `derived`.
+    found.sort_by_key(|&(ref range, name, test)| {
+        let end = std::cmp::Reverse(range.end);
+        (range.start, end, test.is_some(), name, test != Some(true))
+    });
+    found.dedup_by(|later, earlier| {
+        (&later.0, later.1, later.2.is_some()) == (&earlier.0, earlier.1, earlier.2.is_some())
+    });
     let mut open: Vec<(usize, &str)> = Vec::new();
     let mut tests = Vec::new();
     for (range, name, test) in found {
         while open.last().is_some_and(|&(end, _)| end <= range.start) {
             open.pop();
         }
-        if test {
+        if let Some(derived) = test {
             let names: Vec<&str> = open.iter().map(|&(_, name)| name).collect();
             tests.push(Test {
                 name: name.to_owned(),
                 suite: names.join("::"),
+                derived,
                 first_line: line_of(range.start),
                 last_line: line_of(range.end - 1),
             });

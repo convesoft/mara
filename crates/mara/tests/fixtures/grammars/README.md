@@ -8,5 +8,9 @@ Official release files of tree-sitter grammars, unchanged, for the [grammar test
 | `rust/tags.scm` | same release, `tree-sitter-rust.tar.gz` (SHA-256 `953d7a7122cc004d3ad516ae193dde408e633c2da59356ba67e713f3e52d73fc`) | `f22867fdebde5cb091861c08d34690dc2540f4318068bf81be9f6b0d348ab8c1` |
 | `python/tree-sitter-python.wasm` | <https://github.com/tree-sitter/tree-sitter-python/releases/tag/v0.25.0> | `16108b50df4ee9a30168794252ab55e7c93bfc5765d7fa0aa3e335752c515f47` |
 | `python/tags.scm` | same release, `tree-sitter-python.tar.gz` (SHA-256 `7bce887eb2f33e94bf74a69645cf5138d4096720e54fd3269a6124c06b93c584`) | `d0f3e577878167bfabc30e526e497bce58d1699b9bcabf8ab3a50698efb5ca3e` |
+| `javascript/tree-sitter-javascript.wasm` | <https://github.com/tree-sitter/tree-sitter-javascript/releases/tag/v0.25.0> | `5fb488d0cabb4775a594bab85682de5ad6ce83c0d6ac997a9f82dd084d571240` |
+| `javascript/tags.scm` | same release, `tree-sitter-javascript.tar.gz` (SHA-256 `3385229430f686c6ff6e756168d7e05a01da4c45acb7708239edc9fa9ee41514`) | `6ef988cce5a428a15b5460e3ee96f1478705f965fc6e848a91a18bfa6c6f0212` |
+| `typescript/tree-sitter-typescript.wasm` | <https://github.com/tree-sitter/tree-sitter-typescript/releases/tag/v0.23.2> | `778025db5a8be0e70f8ccc3671e486dfeddd048c25d9e8a70c26de2e1bf6f97d` |
+| `typescript/tags.scm` | `queries/tags.scm` at that tag (SHA-256 `b391288bcc71b513a5df7c9bb232d8bc7418d7e274b125aa0aa4bdd6121a0338`), a line feed, and `javascript/tags.scm`, which is the same at the tag v0.23.1 that TypeScript's grammar uses | `f4bf7fbd23cf628b69014aec145a80718506ad68c33ae5552c42a7bae7053450` |
 
-The release assets' SHA-256 digests match those GitHub publishes for them. The tests compute each grammar's pin checksum ([grammar assets](../../../../../docs/code.mara.md#grammar-assets)) from these files.
+The release assets' SHA-256 digests match those GitHub publishes for them, except for TypeScript's `.wasm`, for which it publishes none. The tests compute each grammar's pin checksum ([grammar assets](../../../../../docs/code.mara.md#grammar-assets)) from these files.
