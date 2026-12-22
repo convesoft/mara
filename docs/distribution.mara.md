@@ -159,6 +159,16 @@ At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.
 
 Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, and cargo-nextest 0.9.152. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned grammars with `mara code add rust` and `mara code add typescript` before validation.
 
+### Update reviewed branches
+
+The [branch updater](../.github/workflows/update-branches.yml) uses the private `convesoft-automation` GitHub App. Install it only on Mara with write access to contents and pull requests. The OIDC policy trusts this workflow on `main` for `push`, `pull_request_target` and `workflow_dispatch`. Keep the job on trusted code from `main`.
+
+Set the repository variables `MARA_UPDATER_CLIENT_ID` to the app's client ID and `MARA_UPDATER_ACTOR_ID` to the orchestrator's numeric GitHub user ID. Dispatch the workflow on `main` to check authentication and selection with read-only permissions. Require up-to-date branches for both architecture checks before using squash auto-merge.
+
+Only the orchestrator enables auto-merge after review. Disable it before further edits and review the new head. The updater checks the head during each update. It cannot detect an earlier push by a writer who left auto-merge enabled.
+
+On a push to `main` or a change to auto-merge, the updater considers the oldest eligible pull request in this repository. If its branch is behind, the app merges `main` into that branch. The update triggers the usual pull request checks. If checks fail or the branch conflicts, disable auto-merge to let the next pull request proceed.
+
 ## Release workflow
 
 Set the workspace version in `Cargo.toml` and update `Cargo.lock` in one commit. Use a clean checkout of that commit, including `docs/`. Pack only tracked regular docs with UTF-8 names and no line breaks. Extra files, even ignored files, or modified content fail the package check.
