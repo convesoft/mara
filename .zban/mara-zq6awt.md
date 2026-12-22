@@ -6,7 +6,6 @@ priority: deferred
 tags:
   - maintainer
   - deferred
-parent: mara-qzp1gd
 discovered_from: mara-t6xn9z
 created_at: 2026-11-14T15:26:41Z
 ---
@@ -33,3 +32,5 @@ let a = 1;
 Deferred by the maintainer on 2026-11-14: "Defer upstream reporting to the very end". The `html-end-tag-case` error stays until then. Reporting upstream posts to an external project, so it needs the maintainer's go-ahead when the time comes.
 
 See REQ-SOURCE-IS-PUBLISHED-FORM.
+
+Taken out of mara-qzp1gd on 2026-12-22, so that the epic of the published 0.4.0 can close. It waits for upstream and is still deferred.
