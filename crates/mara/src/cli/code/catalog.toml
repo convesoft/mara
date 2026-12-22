@@ -26,4 +26,4 @@ tags = "https://raw.githubusercontent.com/tree-sitter/tree-sitter-rust/v0.24.2/q
 checksum = "blake3:f03b54d5fcef88042d4645c2820c4a4bedbd4edaed2e01ad85e67b325c2d7149"
 extensions = ["rs"]
 comment_prefixes = ["//", "///"]
-tests = { commit = "1ff1af1dd37f36e01a004289f71d625ea0f2cb13", checksum = "blake3:39ed4e50ff84ee79263667df3e18a7f00220a546922bbb43d4381c47146ee9f5" }
+tests = { commit = "3b04b514469c207e202023582a632d506fe5b4be", checksum = "blake3:39ed4e50ff84ee79263667df3e18a7f00220a546922bbb43d4381c47146ee9f5" }
