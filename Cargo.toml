@@ -18,20 +18,20 @@ debug = "line-tables-only"
 testRunner = "nextest"
 affectedTests = true
 
-# Nx targets of the workspace project `cargo-workspace` (ADR-NX-RUST-TASKS). `souffle` builds or
-# checks the pinned Soufflé that the tests and `project validate` run; it is not cached, because
-# what it builds depends on the host's C++ toolchain and a download, and its check of an existing
-# binary takes about a second.
+# Nx targets of the workspace project `cargo-workspace` (ADR-NX-RUST-TASKS). `souffle` checks,
+# copies from the user's cache (ADR-SOUFFLE-USER-CACHE) or builds the pinned Soufflé that the tests
+# and `project validate` run; Nx does not cache it, because what it builds depends on the host's C++
+# toolchain and a download, and its check of an existing binary takes about a second.
 [workspace.metadata.nx.project.targets.souffle]
-command = "scripts/build-souffle.sh"
+command = "scripts/cached-souffle.sh native"
 outputs = ["{workspaceRoot}/target/souffle-2.5"]
 cache = false
 
-# `souffle-wasm` builds or checks the same Soufflé with Emscripten for the browser package, which
-# `mara-browser:build` copies; not cached for the same reasons, with the Emscripten SDK on `PATH`
-# besides, and its check of an existing module takes under a second.
+# `souffle-wasm` does the same for Soufflé built with Emscripten for the browser package, which
+# `mara-browser:build` copies; Nx does not cache it for the same reasons, with the Emscripten SDK on
+# `PATH` besides, and its check of an existing module takes under a second.
 [workspace.metadata.nx.project.targets.souffle-wasm]
-command = "scripts/build-souffle-wasm.sh"
+command = "scripts/cached-souffle.sh wasm"
 outputs = ["{workspaceRoot}/target/souffle-2.5-wasm"]
 cache = false
 

@@ -36,6 +36,7 @@
         "default",
         "{workspaceRoot}/scripts/build-souffle.sh",
         "{workspaceRoot}/scripts/build-souffle-wasm.sh",
+        "{workspaceRoot}/scripts/cached-souffle.sh",
         "{workspaceRoot}/.github/workflows/release.yml"
       ],
       "command": "node --test \"packages/mara-npm/tests/*.test.mjs\"",
