@@ -1651,8 +1651,8 @@ impl<'w> Walk<'w> {
 
 /// The key of `language`'s scans, at the grammar level when `grammar` is set.
 fn key_of(language: &Language, grammar: bool) -> LanguageKey {
-    let checksum = language.grammar.as_ref().map(|pin| &pin.checksum);
-    LanguageKey::new(language, checksum.filter(|_| grammar))
+    let checksum = language.grammar_key().filter(|_| grammar);
+    LanguageKey::new(language, checksum.as_ref())
 }
 
 /// Whether `path` names a directory above `to`.

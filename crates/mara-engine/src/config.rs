@@ -61,6 +61,33 @@ pub struct Language {
     pub prefixes: Vec<String>,
     /// The grammar of the grammar level; `None` at the basic level, also when the pin is invalid.
     pub grammar: Option<GrammarPin>,
+    /// The test query that finds the tests in its files; `None` without a grammar.
+    pub tests: Option<TestsPin>,
+}
+
+impl Language {
+    /// The hash of everything the grammar level runs for this language: its grammar's checksum,
+    /// with that of its test query when it pins one. `None` at the basic level.
+    pub fn grammar_key(&self) -> Option<Hash> {
+        let grammar = self.grammar.as_ref()?.checksum;
+        Some(match &self.tests {
+            Some(tests) => {
+                Hash::of_bytes(&[*grammar.as_bytes(), *tests.checksum.as_bytes()].concat())
+            }
+            None => grammar,
+        })
+    }
+}
+
+/// The commit and checksum of a test query that `code add` stored in the per-user cache.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestsPin {
+    /// The commit of Mara's repository that holds it ([`is_commit`]).
+    pub commit: String,
+    /// The BLAKE3 hash of the query.
+    pub checksum: Hash,
+    /// The configuration line of `tests`, where its problems are reported.
+    pub line: usize,
 }
 
 /// The version and checksum of a grammar that `code add` stored in the per-user cache, and the
@@ -77,6 +104,16 @@ pub struct GrammarPin {
     /// The configuration line of `grammar`, where its problems are reported.
     pub line: usize,
 }
+
+/// Whether `text` is a whole Git commit hash, which always names the same files. A branch, a tag or
+/// a short hash can come to name others.
+pub fn is_commit(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// What [`is_commit`] takes, for a message.
+pub const COMMIT_FORM: &str =
+    "a test query's commit is its whole hash, 40 lowercase hexadecimal digits";
 
 /// The prefix of a grammar checksum's text.
 pub const CHECKSUM_PREFIX: &str = "blake3:";
@@ -311,7 +348,7 @@ fn languages(file: &mut TomlFile, at: std::ops::Range<usize>, code: &Table) -> V
         }
         file.unknown_keys(
             settings,
-            &["include", "comment_prefixes", "grammar"],
+            &["include", "comment_prefixes", "grammar", "tests"],
             &place,
         );
         let include = file
@@ -329,11 +366,20 @@ fn languages(file: &mut TomlFile, at: std::ops::Range<usize>, code: &Table) -> V
         let grammar = settings
             .get_key_value("grammar")
             .and_then(|(key, value)| grammar(file, key.span(), value));
+        let tests = settings.get_key_value("tests").and_then(|(key, value)| {
+            if settings.get("grammar").is_none() {
+                let message = "a test query needs the `grammar` that it is for".to_owned();
+                file.error("invalid-value", key.span(), message);
+                return None;
+            }
+            tests(file, key.span(), value)
+        });
         if let (true, Some(include), Some(prefixes)) = (named, include, prefixes) {
             languages.push(Language {
                 name: name.to_owned(),
                 include,
                 prefixes,
+                tests: tests.filter(|_| grammar.is_some()),
                 grammar,
             });
         }
@@ -396,20 +442,7 @@ fn grammar(file: &mut TomlFile, at: std::ops::Range<usize>, value: &Value) -> Op
             }
             Some(version.to_owned())
         });
-    let checksum = file
-        .required(table, "checksum", at.clone(), PLACE)
-        .and_then(|value| {
-            let text = file.string("checksum", value)?;
-            let hash = text.strip_prefix(CHECKSUM_PREFIX).and_then(Hash::from_hex);
-            if hash.is_none() {
-                let message = format!(
-                    "a grammar checksum is `{CHECKSUM_PREFIX}` and 64 lowercase hexadecimal \
-                     digits: `{text}`"
-                );
-                file.error("invalid-value", value.span(), message);
-            }
-            hash
-        });
+    let checksum = checksum(file, table, at.clone(), PLACE, "grammar");
     let repository = match table.get("repository") {
         None => Some(None),
         Some(value) => file
@@ -428,6 +461,52 @@ fn grammar(file: &mut TomlFile, at: std::ops::Range<usize>, value: &Value) -> Op
         repository: repository?,
         line: file.line(at.start),
     })
+}
+
+/// A language's test query pin, `{ commit = "…", checksum = "blake3:…" }`, whose key is at `at`.
+/// `None` when it is invalid: the language's files then have no tests of Mara's query.
+fn tests(file: &mut TomlFile, at: std::ops::Range<usize>, value: &Value) -> Option<TestsPin> {
+    const PLACE: &str = "`tests`";
+    let table = file.table("tests", value)?;
+    file.unknown_keys(table, &["commit", "checksum"], PLACE);
+    let commit = file
+        .required(table, "commit", at.clone(), PLACE)
+        .and_then(|value| {
+            let commit = file.string("commit", value)?;
+            if !is_commit(commit) {
+                let message = format!("{COMMIT_FORM}: `{commit}`");
+                file.error("invalid-value", value.span(), message);
+                return None;
+            }
+            Some(commit.to_owned())
+        });
+    let checksum = checksum(file, table, at.clone(), PLACE, "test query");
+    Some(TestsPin {
+        commit: commit?,
+        checksum: checksum?,
+        line: file.line(at.start),
+    })
+}
+
+/// The `checksum` of a pin, `table` at `at`; `what` it pins, for a message.
+fn checksum(
+    file: &mut TomlFile,
+    table: &Table,
+    at: std::ops::Range<usize>,
+    place: &str,
+    what: &str,
+) -> Option<Hash> {
+    let value = file.required(table, "checksum", at, place)?;
+    let text = file.string("checksum", value)?;
+    let hash = text.strip_prefix(CHECKSUM_PREFIX).and_then(Hash::from_hex);
+    if hash.is_none() {
+        let message = format!(
+            "a {what} checksum is `{CHECKSUM_PREFIX}` and 64 lowercase hexadecimal digits: \
+             `{text}`"
+        );
+        file.error("invalid-value", value.span(), message);
+    }
+    hash
 }
 
 fn path(file: &mut TomlFile, key: &str, value: &Value) -> Option<PathSetting> {
@@ -652,6 +731,39 @@ mod tests {
                 (36, "invalid-value"),
             ]
         );
+    }
+
+    #[test]
+    fn reads_a_test_query_pin_only_beside_a_valid_grammar() {
+        let base = "format_version = 1\nschema = \"s.toml\"\n[documents]\nformat_version = 1\ninclude = []\n[code]\nformat_version = 1\n[code.languages.a]\ninclude = []\ncomment_prefixes = [\"//\"]\n";
+        let hex = "ab".repeat(32);
+        let grammar = format!("grammar = {{ version = \"1\", checksum = \"blake3:{hex}\" }}\n");
+        let commit = "0a".repeat(20);
+        let tests = format!("tests = {{ commit = \"{commit}\", checksum = \"blake3:{hex}\" }}\n");
+        let read = |text: &str| {
+            let (config, diagnostics) = parse_config(format!("{base}{text}").as_bytes());
+            let language = config.code[0].clone();
+            (language.grammar_key(), language.tests, codes(&diagnostics))
+        };
+        let checksum = Hash::from_hex(&hex).unwrap();
+        assert_eq!(read(&grammar), (Some(checksum), None, vec![]));
+        let pin = TestsPin {
+            commit: commit.clone(),
+            checksum,
+            line: 12,
+        };
+        let (key, found, problems) = read(&format!("{grammar}{tests}"));
+        assert_eq!((found, problems), (Some(pin), vec![]));
+        assert!(key.is_some_and(|key| key != checksum));
+        assert_eq!(read(&tests), (None, None, vec![(11, "invalid-value")]));
+        for other in ["main", "v0.4.0", "0a0a0a0", "0A".repeat(20).as_str()] {
+            let invalid = tests.replace(&commit, other);
+            assert_eq!(
+                read(&format!("{grammar}{invalid}")),
+                (Some(checksum), None, vec![(12, "invalid-value")]),
+                "{other}"
+            );
+        }
     }
 
     #[test]

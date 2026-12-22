@@ -19,14 +19,15 @@ const SECTIONS: [&str; 5] = [
     "## Link code",
     "## Validate",
 ];
-/// The operations the full guide leaves to the notes, `prime` itself, the MCP server, `code add`
-/// and the daemon's control.
-const NOT_IN_GUIDE: [&str; 8] = [
+/// The operations the full guide leaves to the notes, `prime` itself, the MCP server, `code add`,
+/// `results read` and the daemon's control.
+const NOT_IN_GUIDE: [&str; 9] = [
     "project init",
     "project convert",
     "prime",
     "mcp",
     "code add",
+    "results read",
     "daemon status",
     "daemon start",
     "daemon stop",

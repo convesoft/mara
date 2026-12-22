@@ -6,11 +6,11 @@ Run `mara project init` in the working directory or `mara --project <path> proje
 
 | Template | Files |
 | --- | --- |
-| `lean` (default) | `.mara/schema.toml` with Goal, Requirement, Decision and Risk, `.mara/rules/invariants.dl` for [REQ-LEAN-ENFORCEMENT](#01M9R71EW5N84CVDX5ZA6DZG5S), `.mara/rules/grounding.dl` for [REQ-LEAN-GROUNDING](#01M9R71EQ863F87PMYD707BSF0), `.mara/config.toml` |
+| `lean` (default) | `.mara/schema.toml` with Goal, Requirement, Decision and Risk, `.mara/rules/invariants.dl` for [REQ-LEAN-ENFORCEMENT](#01M9R71EW5N84CVDX5ZA6DZG5S), `.mara/rules/grounding.dl` for [REQ-LEAN-GROUNDING](#01M9R71EQ863F87PMYD707BSF0), `.mara/rules/results.dl` for [test results](results.mara.md), `.mara/config.toml` |
 | `engineering` | `.mara/schema.toml`, the vocabulary of [Types and relations](template/vocabulary.mara.md#types-and-relations), the programs `.mara/rules/knowledge.dl`, `.mara/rules/readiness.dl` and `.mara/rules/risk-matrix.dl` ([Queries](template/readiness.mara.md#queries)), `.mara/config.toml` |
 | `empty` | `.mara/schema.toml`, with the statuses `draft`, `accepted` and `retired` and no type or relation; `.mara/config.toml` |
 
-Both rule templates register error invariants, queries, and views over `.mara/rules/*.dl`. Only engineering registers gates. Each template writes the configuration last. The result lists `created` paths relative to the project root in write order.
+Both rule templates register error invariants, queries, and views over `.mara/rules/*.dl`. Lean registers the gate [`tests-passed`](results.mara.md#gate-contracts-on-their-tests), engineering its [readiness gates](template/readiness.mara.md). Each template writes the configuration last. The result lists `created` paths relative to the project root in write order.
 
 - Before writing, Mara reports `legacy-project` for a 0.3.0 project, `symbolic-link` for a linked `.mara`, or `existing-file` for conflicting paths. Each diagnostic names the path at line 1.
 - Before the first rename, failure removes newly created directories that are still empty. After a partial write, inspect the reported files before removing them and retrying. Mara refuses to overwrite them.
@@ -65,12 +65,12 @@ The first request returns two rows for `src/auth_tests.rs`, one for `REQ-LOGIN` 
 
 Combine the linked files with the runner's dependency selection. Keep the native selection when Mara finds nothing. Deduplicate equivalent checks per project runner and preserve any separate regression test. If the native selection is inconclusive, run the full suite.
 
-A marker records a link. Only the runner can establish which checks ran and passed. Run linked checks separately if the runner cannot confirm their execution. Report checks that cannot run as missing evidence. A failed command blocks success.
+A marker records a link. Only the runner can establish which checks ran and passed. With nextest, [match its report](results.mara.md) to the linked tests. Run linked checks separately if the runner cannot confirm their execution. Report checks that cannot run as missing evidence. A failed command blocks success.
 
 ## Project configuration
 
 - The configuration is `.mara/config.toml`. The directory that contains `.mara/` is the project root.
-- It declares every input by a path or pattern relative to the project root: document include patterns, the schema, Soufflé programs, and code languages with their include patterns, comment prefixes and optional grammar pin (version, checksum and, for a given repository, the repository), in the optional `[code]` that [Index code comments](code.mara.md#index-code-comments) defines.
+- It declares every input by a path or pattern relative to the project root: document include patterns, the schema, Soufflé programs, and code languages with their include patterns, comment prefixes and optional pins of a grammar (version, checksum and, for a given repository, the repository) and a test query (commit and checksum), in the optional `[code]` that [Index code comments](code.mara.md#index-code-comments) defines.
 - A directory below the project root whose `.mara/` holds `config.toml` or `project.toml` is the root of another project. Nothing below it is an input, even where a pattern matches. A `config.toml` outside a `.mara/` directory makes no project.
 - `project init` writes a template's configuration, schema and programs ([Initialize a project](#initialize-a-project)).
 - The configuration and the schema are TOML. Each carries its own `format_version`, starting at 1. The configuration also holds the version of the document syntax, `[documents] format_version`.

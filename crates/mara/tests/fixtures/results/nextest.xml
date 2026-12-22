@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="6" skipped="0" failures="1" errors="0" uuid="08612fa9-b62e-445a-9555-c3b704dba191" timestamp="2026-12-22T17:31:22.597+01:00" time="0.008">
+    <testsuite name="notes-app::bin/notes-app" tests="1" skipped="0" errors="0" failures="0">
+        <testcase name="works" classname="notes-app::bin/notes-app" timestamp="2026-12-22T17:31:22.597+01:00" time="0.002"/>
+    </testsuite>
+    <testsuite name="notes-app::api" tests="2" skipped="0" errors="0" failures="0">
+        <testcase name="works" classname="notes-app::api" timestamp="2026-12-22T17:31:22.597+01:00" time="0.002"/>
+        <testcase name="flaky::second_time" classname="notes-app::api" timestamp="2026-12-22T17:31:22.601+01:00" time="0.002">
+            <flakyFailure timestamp="2026-12-22T17:31:22.597+01:00" time="0.002" message="thread &apos;flaky::second_time&apos; (2030508) panicked at crates/app/tests/api/flaky.rs:4:55" type="test failure with exit code 101">thread &apos;flaky::second_time&apos; (2030508) panicked at crates/app/tests/api/flaky.rs:4:55:
+first
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+                <system-out>
+running 1 test
+test flaky::second_time ... FAILED
+
+failures:
+
+failures:
+    flaky::second_time
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>
+thread &apos;flaky::second_time&apos; (2030508) panicked at crates/app/tests/api/flaky.rs:4:55:
+first
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+            </flakyFailure>
+        </testcase>
+    </testsuite>
+    <testsuite name="notes-app" tests="3" skipped="0" errors="0" failures="1">
+        <testcase name="math::tests::works" classname="notes-app" timestamp="2026-12-22T17:31:22.597+01:00" time="0.002"/>
+        <testcase name="tests::works" classname="notes-app" timestamp="2026-12-22T17:31:22.597+01:00" time="0.002"/>
+        <testcase name="math::tests::fails" classname="notes-app" timestamp="2026-12-22T17:31:22.597+01:00" time="0.002">
+            <failure message="thread &apos;math::tests::fails&apos; (2030510) panicked at crates/app/src/math/tests.rs:4:14" type="test failure with exit code 101">thread &apos;math::tests::fails&apos; (2030510) panicked at crates/app/src/math/tests.rs:4:14:
+no
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <rerunFailure timestamp="2026-12-22T17:31:22.601+01:00" time="0.002" message="thread &apos;math::tests::fails&apos; (2030514) panicked at crates/app/src/math/tests.rs:4:14" type="test failure with exit code 101">thread &apos;math::tests::fails&apos; (2030514) panicked at crates/app/src/math/tests.rs:4:14:
+no
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+                <system-out>
+running 1 test
+test math::tests::fails ... FAILED
+
+failures:
+
+failures:
+    math::tests::fails
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>
+thread &apos;math::tests::fails&apos; (2030514) panicked at crates/app/src/math/tests.rs:4:14:
+no
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+            </rerunFailure>
+            <rerunFailure timestamp="2026-12-22T17:31:22.604+01:00" time="0.002" message="thread &apos;math::tests::fails&apos; (2030516) panicked at crates/app/src/math/tests.rs:4:14" type="test failure with exit code 101">thread &apos;math::tests::fails&apos; (2030516) panicked at crates/app/src/math/tests.rs:4:14:
+no
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+                <system-out>
+running 1 test
+test math::tests::fails ... FAILED
+
+failures:
+
+failures:
+    math::tests::fails
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>
+thread &apos;math::tests::fails&apos; (2030516) panicked at crates/app/src/math/tests.rs:4:14:
+no
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+            </rerunFailure>
+            <system-out>
+running 1 test
+test math::tests::fails ... FAILED
+
+failures:
+
+failures:
+    math::tests::fails
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;math::tests::fails&apos; (2030510) panicked at crates/app/src/math/tests.rs:4:14:
+no
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+    </testsuite>
+</testsuites>

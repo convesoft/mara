@@ -1,7 +1,7 @@
 //! `code add`: REQ-ONLY-CODE-ADD-DOWNLOADS in `docs/code.mara.md`.
 //!
 //! It fetches a grammar's `.wasm` and `tags.scm` from the built-in catalog or from a given
-//! repository, checks them against the checksum it knows, stores them in the per-user cache and
+//! repository, and Mara's test query for its language, checks them against the checksum it knows, stores them in the per-user cache and
 //! pins them in the configuration through the write procedure. The client runs it itself: no
 //! daemon and no MCP tool serves it, and it reads no document or code file.
 
@@ -13,11 +13,11 @@ use std::fs;
 use std::io::Write as _;
 use std::path::Path;
 
-use mara::grammar::{self, TAGS_FILE, WASM_FILE};
+use mara::grammar::{self, TAGS_FILE, TESTS_FILE, WASM_FILE};
 use mara::write::{self, Basis, FileWrite, WriteLock};
 use mara_engine::config::{
-    CHECKSUM_PREFIX, CONFIG_PATH, GrammarPin, check_repository, is_grammar_version,
-    is_language_name, parse_config, repository,
+    CHECKSUM_PREFIX, COMMIT_FORM, CONFIG_PATH, GrammarPin, TestsPin, check_repository, is_commit,
+    is_grammar_version, is_language_name, parse_config, repository,
 };
 use mara_engine::diagnostic::Severity;
 use mara_engine::hash::Hash;
@@ -31,13 +31,13 @@ use super::{
 pub const ADD: Operation = Operation {
     words: &["code", "add"],
     summary: "Fetches a language's tree-sitter grammar from the built-in catalog or a given \
-              repository, checks its checksum, caches it for this user and pins it in the \
-              configuration.",
+              repository, and Mara's query for its tests, checks their checksums, caches them for \
+              this user and pins them in the configuration.",
     arguments: &[Argument {
         name: "language",
         help: "The code language, as `[code.languages.<language>]` names it.",
     }],
-    options: &[REPOSITORY, VERSION],
+    options: &[REPOSITORY, VERSION, TESTS],
     run: Run::Command(code_add),
 };
 
@@ -68,6 +68,22 @@ const VERSION: Opt = Opt {
             "`{value}` is no grammar version: letters, digits, `.`, `-`, `_` and `+`, not \
              starting with `.`"
         )),
+    },
+};
+
+/// `--tests <commit>`: the commit of Mara's repository to take the test query from, trusted on
+/// first use unless a pin or the catalog has it.
+const TESTS: Opt = Opt {
+    name: "tests",
+    value: "commit",
+    help: "The commit of Mara's repository, as a whole hash, to take its test query from instead \
+           of the pinned one or the catalog's.",
+    repeatable: false,
+    required: false,
+    kind: Kind::Text,
+    check: |value| match is_commit(value) {
+        true => Ok(()),
+        false => Err(format!("{COMMIT_FORM}: `{value}`")),
     },
 };
 
@@ -114,6 +130,83 @@ impl Source {
             expected: Some(entry.checksum),
             shown: "the built-in catalog".to_owned(),
         }
+    }
+}
+
+/// Where a language's test query comes from.
+struct TestsSource {
+    url: String,
+    commit: String,
+    /// The checksum it must have and what gives it, unless trusted on first use.
+    expected: Option<(Hash, &'static str)>,
+}
+
+impl TestsSource {
+    /// The commit given, else the pinned one, else the catalog's for a grammar of the catalog.
+    /// `None` when none of them names one, as for a given repository, whose `tags.scm` can find
+    /// tests itself.
+    fn find(
+        language: &str,
+        given: Option<&str>,
+        pinned: Option<&TestsPin>,
+        catalog: &catalog::Catalog,
+        grammar: &Source,
+    ) -> Option<TestsSource> {
+        let own = catalog
+            .find(language)
+            .and_then(|entry| entry.tests.as_ref());
+        let commit = given.or(pinned.map(|pin| pin.commit.as_str())).or(own
+            .filter(|_| grammar.repository.is_none())
+            .map(|(commit, _)| commit.as_str()))?;
+        let pin = pinned.filter(|pin| pin.commit == commit);
+        let own = own.filter(|(known, _)| known == commit);
+        Some(TestsSource {
+            url: format!("{}/{commit}/queries/{language}/{TESTS_FILE}", catalog.tests),
+            commit: commit.to_owned(),
+            expected: match (pin, own) {
+                (Some(pin), _) => Some((pin.checksum, "the configuration pins")),
+                (None, Some((_, checksum))) => Some((*checksum, "the built-in catalog gives")),
+                (None, None) => None,
+            },
+        })
+    }
+
+    fn pin(&self, checksum: Hash) -> TestsPin {
+        TestsPin {
+            commit: self.commit.clone(),
+            checksum,
+            line: 0,
+        }
+    }
+
+    /// The checksum of the query, and whether it was fetched because the cache below `cache` does
+    /// not hold it with the checksum it must have.
+    fn store(&self, cache: &Path, language: &str) -> Result<(Hash, bool), Failure> {
+        let file =
+            |checksum| grammar::tests_dir(cache, language, &self.pin(checksum)).join(TESTS_FILE);
+        if let Some((expected, _)) = self.expected
+            && fs::read(file(expected)).is_ok_and(|tests| Hash::of_bytes(&tests) == expected)
+        {
+            return Ok((expected, false));
+        }
+        let tests = get(&self.url)?;
+        let checksum = Hash::of_bytes(&tests);
+        if let Some((expected, giver)) = self.expected
+            && expected != checksum
+        {
+            return Err(Failure::new(
+                CHECKSUM_MISMATCH,
+                format!(
+                    "the {language} test query of commit {} from {} has the checksum \
+                     {CHECKSUM_PREFIX}{checksum}, not {CHECKSUM_PREFIX}{expected} as {giver}; \
+                     nothing was written",
+                    self.commit, self.url
+                ),
+            ));
+        }
+        let directory = grammar::tests_dir(cache, language, &self.pin(checksum));
+        store(&directory, &[(TESTS_FILE, &tests)])?;
+        Ok((checksum, true))
     }
 }
 
@@ -167,13 +260,21 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         });
     }
     let catalog = catalog::load().map_err(|why| Failure::new("io-error", why))?;
-    let entry = catalog::find(&catalog, language);
+    let entry = catalog.find(language);
     let declared = config.code.iter().find(|known| known.name == language);
     let pinned = declared.and_then(|known| known.grammar.as_ref());
+    let pinned_tests = declared.and_then(|known| known.tests.as_ref());
     let given = given
         .as_ref()
         .map(|(url, version)| (url.as_str(), *version));
     let source = source(language, given, pinned, entry, declared.is_some())?;
+    let mut tests = TestsSource::find(
+        language,
+        args.value(TESTS.name),
+        pinned_tests,
+        &catalog,
+        &source,
+    );
     let declaration = match (declared, entry) {
         (Some(_), _) => None,
         (None, Some(entry)) => Some(pin::Declaration {
@@ -202,25 +303,45 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                 == (&source.version, checksum, &source.repository)
         })
     };
+    let unchanged_tests = |pin: Option<&TestsPin>| {
+        pin.is_none_or(|pin| {
+            pinned_tests
+                .is_some_and(|known| (&known.commit, known.checksum) == (&pin.commit, pin.checksum))
+        })
+    };
     let text = String::from_utf8(bytes)
         .map_err(|_| Failure::new("invalid-utf8", format!("{CONFIG_PATH} is not UTF-8")))?;
-    let plan = |checksum: Hash| {
+    let plan = |checksum: Hash, tests: Option<&TestsPin>| {
         let pin = GrammarPin {
             version: source.version.clone(),
             checksum,
             repository: source.repository.clone(),
             line: 0,
         };
-        pin::pinned(&text, language, &pin, declaration.clone())
+        let pins = pin::Pins {
+            grammar: (!unchanged(checksum)).then_some(&pin),
+            tests: tests.filter(|_| !unchanged_tests(tests)),
+        };
+        pin::pinned(&text, language, pins, declaration.clone())
     };
-    let planned = source.expected.unwrap_or_else(|| Hash::of_bytes(b""));
-    if !unchanged(planned) {
-        plan(planned).map_err(|why| {
-            Failure::new(
+    let stand_in = Hash::of_bytes(b"");
+    let planned = source.expected.unwrap_or(stand_in);
+    let planned_tests = (tests.as_ref())
+        .map(|tests| tests.pin(tests.expected.map_or(stand_in, |(checksum, _)| checksum)));
+    let mut unpinned = None;
+    if (!unchanged(planned) || !unchanged_tests(planned_tests.as_ref()))
+        && let Err(why) = plan(planned, planned_tests.as_ref())
+    {
+        // The grammar is pinned in a form that cannot be edited in place, and nobody asked for a
+        // test query: the grammar is fetched without one.
+        if !unchanged(planned) || args.value(TESTS.name).is_some() {
+            return Err(Failure::new(
                 "unreadable-edit",
                 format!("{why}; nothing was written or fetched"),
-            )
-        })?;
+            ));
+        }
+        tests = None;
+        unpinned = Some(why);
     }
     let cache = grammar::cache_root().ok_or_else(|| {
         let message = "the environment names no home directory for the grammar cache: set HOME";
@@ -267,9 +388,16 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         }
         failure
     };
-    let changed = !unchanged(checksum);
+    let (tests, fetched_tests) = match &tests {
+        Some(tests) => {
+            let (checksum, fetched) = tests.store(&cache, language).map_err(kept)?;
+            (Some(tests.pin(checksum)), fetched)
+        }
+        None => (None, false),
+    };
+    let changed = !unchanged(checksum) || !unchanged_tests(tests.as_ref());
     if changed {
-        let contents = plan(checksum).map_err(|why| {
+        let contents = plan(checksum, tests.as_ref()).map_err(|why| {
             kept(Failure::new(
                 "unreadable-edit",
                 format!("{why}; {CONFIG_PATH} was not written"),
@@ -282,7 +410,18 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         };
         write::apply(&lock, &[edit], context.work).map_err(|error| kept(error.into()))?;
     }
-    Ok(respond(language, &pin, &source.shown, fetched, changed))
+    let mut response = respond(
+        language,
+        &pin,
+        tests.as_ref(),
+        &source.shown,
+        (fetched, fetched_tests),
+        changed,
+    );
+    if let Some(why) = unpinned {
+        (response.human).push_str(&format!("no test query was pinned: {why}\n"));
+    }
+    Ok(response)
 }
 
 /// Where the grammar comes from and the checksum it must have: the repository given, the pin's
@@ -358,21 +497,22 @@ fn source(
     }
 }
 
+/// The file at `url`.
+fn get(url: &str) -> Result<Vec<u8>, Failure> {
+    fetch::get(url).map_err(|why| {
+        Failure::new(
+            FETCH_FAILED,
+            format!(
+                "cannot fetch {url}: {why}; nothing was written. Check the URL and the \
+                 network, and run this again"
+            ),
+        )
+    })
+}
+
 /// Fetches the grammar's files from `source`, checks their checksum and stores them in the cache
-/// below `cache`, each under a temporary name in its directory and then renamed: nothing is
-/// written before the checksum is checked, and nothing under its final name before it is whole.
+/// below `cache`: nothing is written before the checksum is checked.
 fn fetch_and_store(cache: &Path, language: &str, source: &Source) -> Result<Hash, Failure> {
-    let get = |url: &str| {
-        fetch::get(url).map_err(|why| {
-            Failure::new(
-                FETCH_FAILED,
-                format!(
-                    "cannot fetch {url}: {why}; nothing was written. Check the URL and the \
-                     network, and run this again"
-                ),
-            )
-        })
-    };
     let wasm = get(&source.wasm)?;
     // Validated, not compiled or run: a grammar runs only when an operation loads it.
     let engine = wasmtime::Engine::default();
@@ -413,6 +553,13 @@ fn fetch_and_store(cache: &Path, language: &str, source: &Source) -> Result<Hash
         line: 0,
     };
     let directory = grammar::grammar_dir(cache, language, &pin);
+    store(&directory, &[(WASM_FILE, &wasm), (TAGS_FILE, &tags)])?;
+    Ok(checksum)
+}
+
+/// Stores `files` in the cache directory `directory`, each under a temporary name and then
+/// renamed: nothing is under its final name before every file is whole.
+fn store(directory: &Path, files: &[(&str, &Vec<u8>)]) -> Result<(), Failure> {
     let failed = |error: std::io::Error| {
         Failure::new(
             "io-error",
@@ -422,29 +569,37 @@ fn fetch_and_store(cache: &Path, language: &str, source: &Source) -> Result<Hash
             ),
         )
     };
-    fs::create_dir_all(&directory).map_err(failed)?;
-    let staged = [(WASM_FILE, &wasm), (TAGS_FILE, &tags)].map(|(name, contents)| {
+    fs::create_dir_all(directory).map_err(failed)?;
+    let stage = |contents: &[u8]| {
         let mut file = tempfile::Builder::new()
             .prefix(".mara-tmp-")
-            .tempfile_in(&directory)?;
+            .tempfile_in(directory)?;
         file.write_all(contents)?;
         file.as_file().sync_all()?;
-        Ok::<_, std::io::Error>((name, file))
-    });
-    let mut files = Vec::new();
-    for staged in staged {
-        files.push(staged.map_err(failed)?);
+        Ok(file)
+    };
+    let mut staged = Vec::new();
+    for (name, contents) in files {
+        staged.push((name, stage(contents).map_err(failed)?));
     }
-    for (name, file) in files {
+    for (name, file) in staged {
         file.persist(directory.join(name))
             .map_err(|error| failed(error.error))?;
     }
-    Ok(checksum)
+    Ok(())
 }
 
-/// `{"format_version":1,"language","version","checksum","repository","fetched","pinned"}`, and a
-/// line of what happened.
-fn respond(language: &str, pin: &GrammarPin, shown: &str, fetched: bool, pinned: bool) -> Response {
+/// `{"format_version":1,"language","version","checksum","repository","tests","fetched","pinned"}`,
+/// and a line of what happened. `tests` is `null` or the `commit`, `checksum` and `fetched` of the
+/// test query. `fetched` says of the grammar and of the test query whether each was fetched.
+fn respond(
+    language: &str,
+    pin: &GrammarPin,
+    tests: Option<&TestsPin>,
+    shown: &str,
+    (fetched, fetched_tests): (bool, bool),
+    pinned: bool,
+) -> Response {
     let checksum = format!("{CHECKSUM_PREFIX}{}", pin.checksum);
     let mut json = String::new();
     let mut object = Object::new(&mut json);
@@ -453,12 +608,34 @@ fn respond(language: &str, pin: &GrammarPin, shown: &str, fetched: bool, pinned:
     object.string("version", &pin.version);
     object.string("checksum", &checksum);
     object.optional_string("repository", pin.repository.as_deref());
+    match tests {
+        None => object.optional_string("tests", None),
+        Some(tests) => {
+            let mut inner = Object::new(object.key("tests"));
+            inner.string("commit", &tests.commit);
+            inner.string("checksum", &format!("{CHECKSUM_PREFIX}{}", tests.checksum));
+            inner.bool("fetched", fetched_tests);
+            inner.end();
+        }
+    }
     object.bool("fetched", fetched);
     object.bool("pinned", pinned);
     object.end();
     let got = match fetched {
         true => format!("fetched from {shown}"),
         false => "already in the grammar cache".to_owned(),
+    };
+    let tests = match tests {
+        None => String::new(),
+        Some(tests) => format!(
+            ", with the test query of commit {} ({CHECKSUM_PREFIX}{}){}",
+            tests.commit,
+            tests.checksum,
+            match fetched_tests {
+                true => " fetched",
+                false => "",
+            }
+        ),
     };
     let pinned = match pinned {
         true => format!("pinned in {CONFIG_PATH}"),
@@ -467,7 +644,7 @@ fn respond(language: &str, pin: &GrammarPin, shown: &str, fetched: bool, pinned:
     Response {
         json,
         human: format!(
-            "the {language} grammar {} ({checksum}): {got}, {pinned}\n",
+            "the {language} grammar {} ({checksum}): {got}{tests}, {pinned}\n",
             pin.version
         ),
         status: SUCCESS,

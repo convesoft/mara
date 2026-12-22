@@ -1,0 +1,29 @@
+# The reporter profiles of `mara results read`: where a runner's XML report holds each value.
+#
+# `extends` takes over another profile's keys. A profile that lacks one of the first four keys is
+# only a base for others, and no `--reporter` names it.
+#
+# root      The report's root element.
+# run       The run's name, as a path from a `testcase` element.
+# binary    The test binary, as such a path.
+# test      The test's name in its binary, as such a path.
+# result    The results that a child element of `testcase` gives the case itself; without one it
+#           passed.
+# earlier   The results of attempts before the case's own, one for each such child.
+# later     The results of attempts after it.
+#
+# A path is `@<attribute>` or `ancestor::<element>[1]/@<attribute>`.
+
+[junit]
+root = "testsuites"
+test = "@name"
+result = { failure = "fail", error = "error", skipped = "skipped" }
+
+# A case that passed in the end holds its failed attempts first; one that failed gives its first
+# attempt as its own result and then each retry.
+[nextest]
+extends = "junit"
+run = "ancestor::testsuites[1]/@uuid"
+binary = "@classname"
+earlier = { flakyFailure = "fail", flakyError = "error" }
+later = { rerunFailure = "fail", rerunError = "error" }

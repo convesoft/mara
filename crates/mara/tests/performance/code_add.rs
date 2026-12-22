@@ -9,7 +9,7 @@ use mara_engine::work::WorkCounts;
 use serde_json::{Map, Value, json};
 
 use crate::cli::Code;
-use crate::corpus::Corpus;
+use crate::corpus::{CANDIDATE, Corpus};
 use crate::grammar_server::{GrammarServer, fixture};
 use crate::restore::Written;
 use crate::{PULL_REQUEST_SIZES, SEED, cli, mcp, restore, scaling};
@@ -322,7 +322,8 @@ fn no_other_operation_connects_to_another_machine() {
 
 /// The probes of every operation but `code add`, the daemon's and `mcp`, by their words: the
 /// harness's cases, which read code as they say, then `project init` into a directory below `outside`,
-/// which each run empties again, `project convert`, which refuses a project that is no 0.3.0 one, and `prime`.
+/// which each run empties again, `project convert`, which refuses a project that is no 0.3.0 one, `prime`, and
+/// `results read` of the report fixture.
 fn probes(corpus: &Corpus, outside: &Path) -> Vec<(String, Probe)> {
     let operations = [
         "project validate",
@@ -404,6 +405,20 @@ fn probes(corpus: &Corpus, outside: &Path) -> Vec<(String, Probe)> {
         code: false,
     };
     probes.push(("prime".to_owned(), prime));
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    let fixture = |name: &str| fixtures.join(name).to_str().unwrap().to_owned();
+    let results = Probe {
+        args: vec![
+            fixture("nextest.xml"),
+            "--reporter=nextest".to_owned(),
+            format!("--cargo-metadata={}", fixture("metadata.json")),
+            format!("--candidate={CANDIDATE}"),
+        ],
+        status: 0,
+        fails: false,
+        code: false,
+    };
+    probes.push(("results read".to_owned(), results));
     probes
 }
 

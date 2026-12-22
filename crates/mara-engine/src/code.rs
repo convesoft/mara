@@ -7,7 +7,9 @@ mod outline;
 #[cfg(test)]
 mod tests;
 
-pub use outline::{Declaration, Outline, Owner, Syntax, SyntaxDeclaration};
+pub use outline::{
+    Declaration, Named, NamedModule, Outline, Owner, Syntax, SyntaxDeclaration, Test, TestModule,
+};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,7 +23,7 @@ use crate::validation::{is_id, list};
 use crate::work::WorkCounts;
 
 /// The version of the scan, part of every [`MarkerKey`].
-pub const SCANNER_VERSION: u32 = 3;
+pub const SCANNER_VERSION: u32 = 4;
 /// The version of the code layer's key.
 const LAYER_VERSION: u32 = 2;
 
@@ -38,8 +40,8 @@ const MARA: &[u8] = b"@mara";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MarkerKey(pub Hash);
 
-/// The hash of what a language's scan depends on: its comment prefixes, and the checksum of the
-/// grammar that scans its files, `None` at the basic level.
+/// The hash of what a language's scan depends on: its comment prefixes, and
+/// [`Language::grammar_key`] when a grammar scans its files, `None` at the basic level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LanguageKey(Hash);
 

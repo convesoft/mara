@@ -36,6 +36,12 @@ program = ".mara/rules/grounding.dl"
 relation = "code_enforcement_links"
 description = "All @mara code links (implements, enforces, verifies) pointing to a requirement or decision"
 
+[queries.unmatched-cases]
+program = ".mara/rules/results.dl"
+relation = "unmatched_cases"
+description = "Each reported test case that fits no test in source, or several"
+inputs = ["candidate", "test_case"]
+
 [views.grounding]
 program = ".mara/rules/grounding.dl"
 relation = "grounding"
@@ -81,6 +87,20 @@ program = ".mara/rules/grounding.dl"
 relation = "change_impact"
 description = "Other @mara implements locations for each affected contract outside the input paths"
 inputs = ["path"]
+
+[views.test-results]
+program = ".mara/rules/results.dl"
+relation = "test_results"
+description = "Result of each test case of each test linked with @mara verifies, for one candidate"
+inputs = ["candidate", "test_case"]
+
+[gates.tests-passed]
+program = ".mara/rules/results.dl"
+description = "Every test linked to the named requirements and decisions passed for one candidate; it does not say whether the tests cover them"
+subjects = ["contract"]
+conditions = ["no_linked_test", "linked_test_not_passed"]
+unavailable = ["results_unavailable", "unplaced_failure"]
+inputs = ["candidate", "test_case"]
 
 [invariants.requirement-has-basis]
 program = ".mara/rules/invariants.dl"

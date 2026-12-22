@@ -23,13 +23,14 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mara_engine::code::{Syntax, SyntaxDeclaration};
-use mara_engine::config::{CHECKSUM_PREFIX, CONFIG_PATH, GrammarPin, Language};
+use mara_engine::code::{Named, NamedModule, Syntax, SyntaxDeclaration};
+use mara_engine::config::{CHECKSUM_PREFIX, CONFIG_PATH, GrammarPin, Language, TestsPin};
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::hash::Hash;
 use tree_sitter::{
-    LANGUAGE_VERSION, MIN_COMPATIBLE_LANGUAGE_VERSION, ParseOptions, Parser, Query, QueryCursor,
-    QueryCursorOptions, StreamingIterator, Tree, WasmStore, wasmtime,
+    CaptureQuantifier, LANGUAGE_VERSION, MIN_COMPATIBLE_LANGUAGE_VERSION, ParseOptions, Parser,
+    Query, QueryCursor, QueryCursorOptions, QueryMatch, StreamingIterator, Tree, WasmStore,
+    wasmtime,
 };
 
 use crate::hooks::{self, Hook};
@@ -40,6 +41,8 @@ pub const UNAVAILABLE_GRAMMAR: &str = "unavailable-grammar";
 pub const WASM_FILE: &str = "grammar.wasm";
 /// The grammar's upstream `queries/tags.scm` in its cache directory.
 pub const TAGS_FILE: &str = "tags.scm";
+/// Mara's test query (ADR-OWN-TEST-QUERIES) in its cache directory, added to the grammar's `tags.scm`.
+pub const TESTS_FILE: &str = "tests.scm";
 
 /// Node kinds that are comments.
 const COMMENTS: &[&str] = &["comment", "line_comment", "block_comment"];
@@ -87,6 +90,15 @@ pub fn grammar_dir(root: &Path, language: &str, pin: &GrammarPin) -> PathBuf {
         .join(pin.checksum.to_string())
 }
 
+/// The directory of the test query that `pin` pins for `language`, beside the grammars at `root`:
+/// `tests/<language>/<commit>/<checksum>`.
+pub fn tests_dir(root: &Path, language: &str, pin: &TestsPin) -> PathBuf {
+    root.with_file_name("tests")
+        .join(language)
+        .join(&pin.commit)
+        .join(pin.checksum.to_string())
+}
+
 /// The checksum of a grammar's files: the BLAKE3 hash of the BLAKE3 hashes of its `.wasm` and
 /// its `tags.scm`, in that order.
 pub fn checksum(wasm: &[u8], tags: &[u8]) -> Hash {
@@ -101,9 +113,9 @@ pub fn checksum(wasm: &[u8], tags: &[u8]) -> Hash {
 /// shares them. The registry is locked only to look a grammar up, never across a load.
 #[derive(Debug, Default)]
 struct Registry {
-    /// By language name and checksum.
+    /// By language name and [`Language::grammar_key`].
     slots: HashMap<(String, Hash), Arc<Slot>>,
-    /// By language name and checksum, with the reason.
+    /// As `slots`, with the reason.
     dropped: HashMap<(String, Hash), String>,
 }
 
@@ -120,7 +132,8 @@ struct Slot {
 struct Loaded {
     /// The directory of the files it was loaded from.
     directory: PathBuf,
-    stats: Option<[Stat; 2]>,
+    /// Those of its `.wasm`, its `tags.scm` and the test query it pins.
+    stats: Option<Vec<Stat>>,
     grammar: Result<Arc<Grammar>, String>,
 }
 
@@ -181,7 +194,7 @@ fn drop_for_process(key: &(String, Hash), reason: String) {
 pub fn get(language: &Language) -> Option<Result<Arc<Grammar>, Diagnostic>> {
     let pin = language.grammar.as_ref()?;
     let unavailable = |reason: String| unavailable(language, &reason);
-    let key = (language.name.clone(), pin.checksum);
+    let key = (language.name.clone(), language.grammar_key()?);
     let slot = {
         let mut registry = registry();
         if let Some(reason) = registry.dropped.get(&key) {
@@ -194,7 +207,10 @@ pub fn get(language: &Language) -> Option<Result<Arc<Grammar>, Diagnostic>> {
         return Some(Err(unavailable(reason.to_owned())));
     };
     let directory = grammar_dir(&root, &language.name, pin);
-    let (wasm, tags) = (directory.join(WASM_FILE), directory.join(TAGS_FILE));
+    let mut files = vec![directory.join(WASM_FILE), directory.join(TAGS_FILE)];
+    if let Some(tests) = &language.tests {
+        files.push(tests_dir(&root, &language.name, tests).join(TESTS_FILE));
+    }
     let seen = slot.attempts.load(Ordering::Acquire);
     let mut held = match slot.loaded.try_lock() {
         Ok(loaded) => loaded,
@@ -212,7 +228,7 @@ pub fn get(language: &Language) -> Option<Result<Arc<Grammar>, Diagnostic>> {
     // failure to this request too; a later request checks the files again and loads again after
     // a failure.
     let shared = slot.attempts.load(Ordering::Acquire) != seen;
-    let stats = Stat::of(&wasm).zip(Stat::of(&tags)).map(|(a, b)| [a, b]);
+    let stats: Option<Vec<Stat>> = files.iter().map(|file| Stat::of(file)).collect();
     let reusable = held.as_ref().is_some_and(|loaded| {
         (shared && loaded.directory == directory)
             || (loaded.stats.is_some() && loaded.stats == stats && loaded.grammar.is_ok())
@@ -220,7 +236,7 @@ pub fn get(language: &Language) -> Option<Result<Arc<Grammar>, Diagnostic>> {
     let loaded = match &mut *held {
         Some(loaded) if reusable => loaded,
         empty_or_stale => {
-            let grammar = load(&key, pin, &wasm, &tags).map(Arc::new);
+            let grammar = load(&key, language, pin, &files).map(Arc::new);
             let fresh = empty_or_stale.insert(Loaded {
                 directory,
                 stats,
@@ -273,12 +289,13 @@ pub fn fallback(language: &Language, path: &str, reason: &str) -> Diagnostic {
     Diagnostic::error(UNAVAILABLE_GRAMMAR, CONFIG_PATH, line, message)
 }
 
-/// Reads the grammar's files, checks them against `pin` and loads them on a new thread.
+/// Reads `files`, the grammar's and then its test query, checks them against the pins of
+/// `language` and loads them on a new thread.
 fn load(
     key: &(String, Hash),
+    language: &Language,
     pin: &GrammarPin,
-    wasm: &Path,
-    tags: &Path,
+    files: &[PathBuf],
 ) -> Result<Grammar, String> {
     let read = |path: &Path| {
         fs::read(path).map_err(|error| match error.kind() {
@@ -294,7 +311,7 @@ fn load(
             ),
         })
     };
-    let (wasm, tags) = (read(wasm)?, read(tags)?);
+    let (wasm, tags) = (read(&files[0])?, read(&files[1])?);
     let found = checksum(&wasm, &tags);
     if found != pin.checksum {
         return Err(format!(
@@ -304,13 +321,30 @@ fn load(
     let Ok(tags) = String::from_utf8(tags) else {
         return Err("cannot be loaded: its tags.scm is not UTF-8".to_owned());
     };
+    let tests = match (&language.tests, files.get(2)) {
+        (Some(pin), Some(file)) => {
+            let tests = read(file).map_err(|reason| format!("has a test query that {reason}"))?;
+            let found = Hash::of_bytes(&tests);
+            if found != pin.checksum {
+                return Err(format!(
+                    "has a test query that in the cache does not match its pin: its checksum is \
+                     {CHECKSUM_PREFIX}{found}"
+                ));
+            }
+            Some(
+                String::from_utf8(tests)
+                    .map_err(|_| "cannot be loaded: its test query is not UTF-8".to_owned())?,
+            )
+        }
+        _ => None,
+    };
     let symbol = format!("tree_sitter_{}", key.0.replace('-', "_"));
     if let Err(reason) = module::check(&wasm, &symbol) {
         return Err(format!(
             "cannot be loaded: it is no tree-sitter grammar ({reason})"
         ));
     }
-    Grammar::start(key, wasm, tags)
+    Grammar::start(key, wasm, tags, tests)
 }
 
 /// A loaded grammar and the thread that runs it.
@@ -367,8 +401,14 @@ pub enum ParseFailure {
 }
 
 impl Grammar {
-    /// Loads the module `wasm` and its tags query `tags` on a new thread, which keeps them.
-    fn start(key: &(String, Hash), wasm: Vec<u8>, tags: String) -> Result<Grammar, String> {
+    /// Loads the module `wasm` with its tags query `tags` and test query `tests` on a new thread,
+    /// which keeps them.
+    fn start(
+        key: &(String, Hash),
+        wasm: Vec<u8>,
+        tags: String,
+        tests: Option<String>,
+    ) -> Result<Grammar, String> {
         let (jobs, received) = mpsc::channel::<Job>();
         let (ready, loaded) = mpsc::channel::<Result<(), String>>();
         let name = &key.0;
@@ -391,7 +431,7 @@ impl Grammar {
                         park_forever();
                     }
                 };
-                match Worker::load(&symbol, &wasm, &tags, &answer) {
+                match Worker::load(&symbol, &wasm, &tags, tests.as_deref(), &answer) {
                     Ok(mut worker) => {
                         answer();
                         if ready.send(Ok(())).is_ok() {
@@ -517,6 +557,72 @@ fn budget(length: usize, path: &str) -> Duration {
     )
 }
 
+/// What a pattern of the query finds, by the captures it has: the node and its name.
+struct Capture {
+    node: Option<u32>,
+    name: Option<u32>,
+}
+
+impl Capture {
+    fn new(query: &Query, kind: &str) -> Capture {
+        Capture {
+            node: query.capture_index_for_name(&format!("{kind}.definition")),
+            name: query.capture_index_for_name(&format!("{kind}.name")),
+        }
+    }
+
+    /// The node and name of `found`, when its pattern captures both.
+    fn find(&self, found: &QueryMatch, contents: &[u8]) -> Option<Named> {
+        let captured = |index: Option<u32>| {
+            let captures = found.captures().iter();
+            index.and_then(|index| captures.clone().find(|capture| capture.index == index))
+        };
+        let (node, name) = (captured(self.node)?, captured(self.name)?);
+        let text = &contents[name.node.byte_range()];
+        Some(Named {
+            name: String::from_utf8_lossy(text).into_owned(),
+            range: node.node.byte_range(),
+        })
+    }
+}
+
+/// The query of `tags` and of `tests`, Mara's test query.
+fn query(
+    language: &tree_sitter::Language,
+    tags: &str,
+    tests: Option<&str>,
+) -> Result<Query, String> {
+    let mut query = Query::new(language, tags)
+        .map_err(|error| format!("its tags.scm is no query of the grammar: {error}"))?;
+    if let Some(tests) = tests {
+        Query::new(language, tests)
+            .map_err(|error| format!("its test query is no query of the grammar: {error}"))?;
+        query = Query::new(language, &format!("{tags}\n{tests}"))
+            .map_err(|error| format!("its queries do not fit together: {error}"))?;
+    }
+    // tree-sitter hands back a predicate it does not know and matches as if it held.
+    let tests: Vec<bool> = (query.capture_names().iter())
+        .map(|name| name.starts_with("test.") || name.starts_with("namespace."))
+        .collect();
+    for pattern in 0..query.pattern_count() {
+        let general = (query.general_predicates(pattern).iter())
+            .map(|predicate| &*predicate.operator)
+            .find(|operator| operator.ends_with('?'));
+        let property = (query.property_predicates(pattern).iter())
+            .map(|(_, holds)| if *holds { "is?" } else { "is-not?" });
+        let unknown = general.or(property.into_iter().next());
+        let finds_tests = (query.capture_quantifiers(pattern).iter().zip(&tests))
+            .any(|(quantifier, &test)| test && *quantifier != CaptureQuantifier::Zero);
+        if let (Some(predicate), true) = (unknown, finds_tests) {
+            return Err(format!(
+                "its queries find tests with the predicate `#{}`, which Mara does not evaluate",
+                predicate
+            ));
+        }
+    }
+    Ok(query)
+}
+
 /// The parser, its WebAssembly store and the tags query of one grammar, on its own thread.
 struct Worker {
     parser: Parser,
@@ -524,11 +630,21 @@ struct Worker {
     /// Whether each capture of the query is a definition (`@definition.*`).
     definitions: Vec<bool>,
     name: Option<u32>,
+    test: Capture,
+    namespace: Capture,
+    module: Capture,
+    module_path: Option<u32>,
 }
 
 impl Worker {
     /// Loads the grammar, calling `answer` before a failure drops anything it loaded.
-    fn load(symbol: &str, wasm: &[u8], tags: &str, answer: &dyn Fn()) -> Result<Worker, String> {
+    fn load(
+        symbol: &str,
+        wasm: &[u8],
+        tags: &str,
+        tests: Option<&str>,
+        answer: &dyn Fn(),
+    ) -> Result<Worker, String> {
         stall_load(symbol);
         let failed = |reason: String| {
             answer();
@@ -547,8 +663,7 @@ impl Worker {
                  {MIN_COMPATIBLE_LANGUAGE_VERSION} to {LANGUAGE_VERSION}"
             )));
         }
-        let query = Query::new(&language, tags)
-            .map_err(|error| failed(format!("its tags.scm is no query of the grammar: {error}")))?;
+        let query = query(&language, tags, tests).map_err(failed)?;
         let mut parser = Parser::new();
         parser
             .set_wasm_store(store)
@@ -560,6 +675,10 @@ impl Worker {
         let name = query.capture_index_for_name("name");
         Ok(Worker {
             parser,
+            test: Capture::new(&query, "test"),
+            namespace: Capture::new(&query, "namespace"),
+            module: Capture::new(&query, "test.module"),
+            module_path: query.capture_index_for_name("test.module.path"),
             query,
             definitions,
             name,
@@ -607,6 +726,16 @@ impl Worker {
         let mut matches =
             cursor.matches_with_options(&self.query, tree.root_node(), contents, options);
         while let Some(found) = matches.next() {
+            syntax.tests.extend(self.test.find(found, contents));
+            syntax
+                .namespaces
+                .extend(self.namespace.find(found, contents));
+            let path =
+                (found.captures().iter()).find(|capture| Some(capture.index) == self.module_path);
+            if let (Some(module), Some(path)) = (self.module.find(found, contents), path) {
+                let file = String::from_utf8_lossy(&contents[path.node.byte_range()]).into_owned();
+                syntax.modules.push(NamedModule { module, file });
+            }
             let definition = found
                 .captures()
                 .iter()

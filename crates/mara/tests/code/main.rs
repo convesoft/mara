@@ -10,6 +10,7 @@ mod add;
 #[cfg(target_os = "linux")]
 #[path = "../support/daemons.rs"]
 mod daemons;
+mod declarations;
 mod edits;
 mod facts;
 mod grammar;
@@ -99,6 +100,15 @@ impl Drop for Project {
     }
 }
 
+/// The commit that a test pins a test query to, which no test fetches.
+const COMMIT: &str = "0000000000000000000000000000000000000000";
+
+/// Mara's test query of `language` in `queries/`.
+pub fn test_query(language: &str) -> Vec<u8> {
+    let queries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../queries");
+    fs::read(queries.join(language).join("tests.scm")).unwrap()
+}
+
 impl Project {
     /// A project initialized from `engineering`, its configuration declaring [`CODE`], with
     /// REQ-LOGIN, REQ-AUDIT, REQ-LOGIN-AUDIT and NEED-ACCESS in `docs/req.mara.md`.
@@ -177,6 +187,29 @@ impl Project {
         );
         let line = config[..at].lines().count() as u64 + 1;
         (directory, line)
+    }
+
+    /// Installs Mara's test query of `language` beside its installed grammar, as `code add` stores
+    /// it, and pins it. Returns its file in the cache.
+    pub fn install_tests(&mut self, language: &str) -> PathBuf {
+        let tests = test_query(language);
+        let checksum = mara_engine::hash::Hash::of_bytes(&tests);
+        let directory = self
+            .home()
+            .join(format!(".cache/mara/tests/{language}/{COMMIT}/{checksum}"));
+        fs::create_dir_all(&directory).unwrap();
+        let file = directory.join(mara::grammar::TESTS_FILE);
+        fs::write(&file, tests).unwrap();
+        let config = self.read(".mara/config.toml");
+        let header = format!("[code.languages.{language}]\n");
+        let at = config.find(&header).expect("the language is declared") + header.len();
+        let pin =
+            format!("tests = {{ commit = \"{COMMIT}\", checksum = \"blake3:{checksum}\" }}\n");
+        self.write(
+            ".mara/config.toml",
+            format!("{}{pin}{}", &config[..at], &config[at..]),
+        );
+        file
     }
 
     pub fn root(&self) -> PathBuf {
@@ -429,7 +462,6 @@ impl Daemon {
         command.stdin(Stdio::null()).output().expect("run mara")
     }
 
-    // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
     /// Runs `all` through the daemon on the files `before`, as `project` held them before
     /// direct mode answered `direct`, then leaves the files as direct mode left them. The daemon
     /// must leave the names, bytes and modes that direct mode left, and every file that direct
