@@ -1,6 +1,6 @@
 ---
 title: Count connections correctly when the test server sees a reused port
-status: todo
+status: in-progress
 type: bug
 priority: low
 discovered_from: mara-3bpffp
