@@ -163,6 +163,8 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 
 The [branch updater](../.github/workflows/update-branches.yml) uses the private `convesoft-automation` GitHub App. Install it only on Mara with write access to contents and pull requests. The OIDC policy trusts this workflow on `main` for `push`, `pull_request_target` and `workflow_dispatch`. Keep the job on trusted code from `main`.
 
+GitHub [blocks `pull_request_target` by default](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target) in public repositories. In **Settings → Actions → Policies**, create an active event policy for `.github/workflows/update-branches.yml` only. Allow the same three events as the OIDC policy. A manual dispatch can succeed even when GitHub blocks the auto-merge event before the job starts.
+
 Set the repository variables `MARA_UPDATER_CLIENT_ID` to the app's client ID and `MARA_UPDATER_ACTOR_ID` to the orchestrator's numeric GitHub user ID. Dispatch the workflow on `main` to check authentication and selection with read-only permissions. Require up-to-date branches for both architecture checks before using squash auto-merge.
 
 Only the orchestrator enables auto-merge after review. Disable it before further edits and review the new head. The updater checks the head during each update. It cannot detect an earlier push by a writer who left auto-merge enabled.
