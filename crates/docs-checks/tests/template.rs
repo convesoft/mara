@@ -139,7 +139,7 @@ fn engineering_programs_declare_the_relations_their_consumers_read() {
 
 #[test]
 fn lean_programs_declare_the_relations_their_consumers_read() {
-    let files = ["invariants.dl", "grounding.dl", "results.dl"];
+    let files = ["invariants.dl", "grounding.dl", "results.dl", "changes.dl"];
     check_programs("lean", files, files);
 }
 

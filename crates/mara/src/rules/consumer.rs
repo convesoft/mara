@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use mara_engine::config::CONFIG_PATH;
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::evaluation::{self, Fault, Limits, Roots, Rows};
-use mara_engine::facts::{CodeFacts, InputError, MARA_DL, Relation, Supplied, check_inputs};
+use mara_engine::facts::{
+    CodeFacts, InputError, MARA_DL, Relation, Supplied, check_inputs, unread_documents,
+};
 use mara_engine::hash::Hash;
 use mara_engine::program::{Column, Files};
 use mara_engine::work::WorkCounts;
@@ -129,6 +131,7 @@ fn consume_with<T>(
     };
     let mut inputs = vec![
         code.source_complete(&checked.source_complete),
+        unread_documents(&generation.diagnostics),
         code.links,
         tests,
         modules,

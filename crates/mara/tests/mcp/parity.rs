@@ -130,6 +130,7 @@ fn init_defaults_to_lean_and_refuses_existing_projects() {
                     ".mara/rules/invariants.dl",
                     ".mara/rules/grounding.dl",
                     ".mara/rules/results.dl",
+                    ".mara/rules/changes.dl",
                     ".mara/config.toml"
                 ])
             );
