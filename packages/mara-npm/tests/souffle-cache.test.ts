@@ -79,6 +79,7 @@ const passes = (result: Pick<Result, "status" | "stdout" | "stderr">, word: stri
 };
 
 for (const kind of ["native", "wasm"] as const) {
+  // @mara verifies ADR-SOUFFLE-USER-CACHE
   test(`${kind}: a new worktree copies the build of another without a toolchain`, (t) => {
     const { worktree, entries } = machine(t);
     const first = worktree("first");
@@ -92,6 +93,7 @@ for (const kind of ["native", "wasm"] as const) {
     assert.deepEqual(fs.readdirSync(path.join(second.root, "target")), [KINDS[kind].out]);
   });
 
+  // @mara verifies ADR-SOUFFLE-USER-CACHE
   test(`${kind}: a valid build in target/ fills the cache`, (t) => {
     const { cache, worktree } = machine(t);
     const first = worktree("first");
@@ -101,6 +103,7 @@ for (const kind of ["native", "wasm"] as const) {
     passes(worktree("second").run(kind, false), "reused");
   });
 
+  // @mara verifies ADR-SOUFFLE-USER-CACHE
   test(`${kind}: worktrees that build at once leave one whole entry`, async (t) => {
     const { worktree, entries } = machine(t);
     const names = ["first", "second", "third", "fourth"];
@@ -113,6 +116,7 @@ for (const kind of ["native", "wasm"] as const) {
   const inputs = [KINDS[kind].script, "souffle-records.patch"];
   if (kind === "wasm") inputs.push("souffle-emscripten.patch");
   for (const input of inputs) {
+    // @mara verifies ADR-SOUFFLE-USER-CACHE
     test(`${kind}: a changed ${input} misses the cache`, (t) => {
       const { worktree, entries } = machine(t);
       passes(worktree("first").run(kind, true), "built");
@@ -125,6 +129,7 @@ for (const kind of ["native", "wasm"] as const) {
     });
   }
 
+  // @mara verifies ADR-SOUFFLE-USER-CACHE
   test(`${kind}: a damaged entry is refused, then replaced by the next build`, (t) => {
     const { cache, worktree, entries } = machine(t);
     passes(worktree("first").run(kind, true), "built");
@@ -139,6 +144,7 @@ for (const kind of ["native", "wasm"] as const) {
     passes(worktree("third").run(kind, false), "reused");
   });
 
+  // @mara verifies ADR-SOUFFLE-USER-CACHE
   test(`${kind}: a copy that fails the smoke run is built again and replaced`, (t) => {
     const { cache, worktree, entries } = machine(t);
     const first = worktree("first");
@@ -161,6 +167,7 @@ for (const kind of ["native", "wasm"] as const) {
   });
 }
 
+// @mara verifies ADR-SOUFFLE-USER-CACHE
 test("native: a build without its licence is used but not saved", (t) => {
   const { cache, worktree } = machine(t);
   const first = worktree("first");
