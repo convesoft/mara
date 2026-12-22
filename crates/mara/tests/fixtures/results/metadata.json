@@ -1,0 +1,85 @@
+{
+    "packages": [
+        {
+            "name": "notes-app",
+            "version": "0.1.0",
+            "id": "path+file:///workspace/crates/app#notes-app@0.1.0",
+            "license": null,
+            "license_file": null,
+            "description": null,
+            "source": null,
+            "dependencies": [],
+            "targets": [
+                {
+                    "kind": [
+                        "lib"
+                    ],
+                    "crate_types": [
+                        "lib"
+                    ],
+                    "name": "notes_app",
+                    "src_path": "/workspace/crates/app/src/lib.rs",
+                    "edition": "2024",
+                    "doc": true,
+                    "doctest": true,
+                    "test": true
+                },
+                {
+                    "kind": [
+                        "bin"
+                    ],
+                    "crate_types": [
+                        "bin"
+                    ],
+                    "name": "notes-app",
+                    "src_path": "/workspace/crates/app/src/main.rs",
+                    "edition": "2024",
+                    "doc": true,
+                    "doctest": false,
+                    "test": true
+                },
+                {
+                    "kind": [
+                        "test"
+                    ],
+                    "crate_types": [
+                        "bin"
+                    ],
+                    "name": "api",
+                    "src_path": "/workspace/crates/app/tests/api/main.rs",
+                    "edition": "2024",
+                    "doc": false,
+                    "doctest": false,
+                    "test": true
+                }
+            ],
+            "features": {},
+            "manifest_path": "/workspace/crates/app/Cargo.toml",
+            "metadata": null,
+            "publish": null,
+            "authors": [],
+            "categories": [],
+            "keywords": [],
+            "readme": null,
+            "repository": null,
+            "homepage": null,
+            "documentation": null,
+            "edition": "2024",
+            "links": null,
+            "default_run": null,
+            "rust_version": null
+        }
+    ],
+    "workspace_members": [
+        "path+file:///workspace/crates/app#notes-app@0.1.0"
+    ],
+    "workspace_default_members": [
+        "path+file:///workspace/crates/app#notes-app@0.1.0"
+    ],
+    "resolve": null,
+    "target_directory": "/workspace/target",
+    "build_directory": "/workspace/target",
+    "version": 1,
+    "workspace_root": "/workspace",
+    "metadata": null
+}
