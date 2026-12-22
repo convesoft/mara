@@ -1,6 +1,6 @@
 ---
 title: Match Vitest results to the tests that verify a contract
-status: todo
+status: in-progress
 type: feature
 parent: mara-nz4zdy
 blocked_by:
