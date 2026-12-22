@@ -176,11 +176,11 @@ importers:
   .:
     devDependencies:
       '@convesoft/nx-rust':
-        specifier: 1.0.0-rc.2
-        version: 1.0.0-rc.2(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))
+        specifier: 1.0.0-rc.3
+        version: 1.0.0-rc.3(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))
       '@convesoft/zban':
-        specifier: 1.0.0-rc.1
-        version: 1.0.0-rc.1
+        specifier: 1.0.0
+        version: 1.0.0
       '@nx/js':
         specifier: 24.0.6
         version: 24.0.6(@babel/traverse@7.29.15(supports-color@7.2.0))(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18))(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))(supports-color@7.2.0)
@@ -779,33 +779,33 @@ packages:
     resolution: {integrity: sha512-y7/yvZ2TPAnR9+jnc00klvNNLkJiXFFrQA/hlLCcxA9a2A4zQIOimyFQ9XfwYKiGD1fb5GY8vbKIIgO8d5Tb2A==}
     engines: {node: '>= 20.12.0'}
 
-  '@convesoft/nx-rust@1.0.0-rc.2':
-    resolution: {integrity: sha512-7flxyCtt7PGDTkdeI2V/JmTFBGYm18kTafZAbrA+WVDnaQYIHkplBf+7g8ovpkPphHyhnQj7X5tWfOMtL+kO6Q==}
+  '@convesoft/nx-rust@1.0.0-rc.3':
+    resolution: {integrity: sha512-7JoUNUrxvYz/q1WxVkCyif5W9X5kFSD2ddqesdLy9o0U4aoqm3LOsOKOOSqFd/3PtGj56H17mmTDao9jUyvx4A==}
     peerDependencies:
       nx: ^24
 
-  '@convesoft/zban-darwin-arm64@1.0.0-rc.1':
-    resolution: {integrity: sha512-COEGic4h0an4Pl0Ga79grgHKZb/PM95aPwrgbVBbss9S7cMKRuKdve9WjDoPfBOOzyGoGZLD9zEgGeKFyM9FaA==}
+  '@convesoft/zban-darwin-arm64@1.0.0':
+    resolution: {integrity: sha512-A1mbRPK6KHPkX+d5YmZsjauXD9mvItbCibaty11mhx0DoP1dwG99CFhJquxvr8F1QP+AVWqevFd70FzEUuhegg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@convesoft/zban-darwin-x64@1.0.0-rc.1':
-    resolution: {integrity: sha512-kiLMUgWSlXMQh6EhoD7dszqwGBjk7WHvkhbb5iW5FwIHweMGeRe4FPKmIr2DyxAZJR6o3w1tn6/3SDdOtz8B1Q==}
+  '@convesoft/zban-darwin-x64@1.0.0':
+    resolution: {integrity: sha512-sptrwareG6pJ214Iu9lgIB3Xqvv3n+vuAClD1WXjhCgaUygEhFwL9GA2KcUZggOCgR13eXZm50tu4zQkrS+koA==}
     cpu: [x64]
     os: [darwin]
 
-  '@convesoft/zban-linux-arm64@1.0.0-rc.1':
-    resolution: {integrity: sha512-/T+LgG8Xvfag6K99ONR75HnVOP+mhDSd/vdaz71zLPVq5Pr5ZQbk9hGhUb2t9R8C0C3WqAis53I62t4ETQ7+5Q==}
+  '@convesoft/zban-linux-arm64@1.0.0':
+    resolution: {integrity: sha512-dBBskUoBWcyxToGS5kfH47T5HP5QcHWwkcZ02Z9rjL1UsztrfEv4ULO8DF3WKwndM6laFwOzh1VeOnQ/kiEC5Q==}
     cpu: [arm64]
     os: [linux]
 
-  '@convesoft/zban-linux-x64@1.0.0-rc.1':
-    resolution: {integrity: sha512-8xVSTykyOi4LDroq2ZIVnUFdeftGWHCuFZyuHqU0mATymhKBRIHFTVRgv5M82w8j8E9lN6fLrDTXDo7FYGucVQ==}
+  '@convesoft/zban-linux-x64@1.0.0':
+    resolution: {integrity: sha512-0xEMouiBy4X4gF6crovaifpwh7FY6PPB+9cH5XLJgcj7r5/nyrI9DstVWhDbRHextyn/W+oQ/VRDuDj8gElBHg==}
     cpu: [x64]
     os: [linux]
 
-  '@convesoft/zban@1.0.0-rc.1':
-    resolution: {integrity: sha512-dCBjcL0/HToiPJkoQUlAPjrLmU56hhLcicGo5jULKWjDVr63xZkrBQxd3RZvtUEW8r4RUf4XTk7wG/u3opzC+g==}
+  '@convesoft/zban@1.0.0':
+    resolution: {integrity: sha512-pmjYT0tJLma2Ln8gLWTVXJCmIfYiGgVsacGmmBdLpDP0aZOcA16rYA71i2D4t/TZ7HdrYiV3tq0Y/3EMVEX/ZQ==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -3147,31 +3147,31 @@ snapshots:
       fast-wrap-ansi: 0.2.0
       sisteransi: 1.0.5
 
-  '@convesoft/nx-rust@1.0.0-rc.2(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))':
+  '@convesoft/nx-rust@1.0.0-rc.3(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))':
     dependencies:
       '@nx/devkit': 24.0.6(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))
       nx: 24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18))
       smol-toml: 1.9.0
       tslib: 2.9.1
 
-  '@convesoft/zban-darwin-arm64@1.0.0-rc.1':
+  '@convesoft/zban-darwin-arm64@1.0.0':
     optional: true
 
-  '@convesoft/zban-darwin-x64@1.0.0-rc.1':
+  '@convesoft/zban-darwin-x64@1.0.0':
     optional: true
 
-  '@convesoft/zban-linux-arm64@1.0.0-rc.1':
+  '@convesoft/zban-linux-arm64@1.0.0':
     optional: true
 
-  '@convesoft/zban-linux-x64@1.0.0-rc.1':
+  '@convesoft/zban-linux-x64@1.0.0':
     optional: true
 
-  '@convesoft/zban@1.0.0-rc.1':
+  '@convesoft/zban@1.0.0':
     optionalDependencies:
-      '@convesoft/zban-darwin-arm64': 1.0.0-rc.1
-      '@convesoft/zban-darwin-x64': 1.0.0-rc.1
-      '@convesoft/zban-linux-arm64': 1.0.0-rc.1
-      '@convesoft/zban-linux-x64': 1.0.0-rc.1
+      '@convesoft/zban-darwin-arm64': 1.0.0
+      '@convesoft/zban-darwin-x64': 1.0.0
+      '@convesoft/zban-linux-arm64': 1.0.0
+      '@convesoft/zban-linux-x64': 1.0.0
 
   '@emnapi/core@1.11.2':
     dependencies:
