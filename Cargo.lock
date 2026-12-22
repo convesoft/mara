@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "docs-checks"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "mara",
  "mara-engine",
@@ -873,7 +873,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "mara"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "blake3",
  "globset",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "mara-engine"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "blake3",
  "pulldown-cmark",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "mara-in-process"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "libc",
  "mara",
@@ -917,7 +917,7 @@ dependencies = [
 
 [[package]]
 name = "mara-node"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "libc",
  "mara",
@@ -929,7 +929,7 @@ dependencies = [
 
 [[package]]
 name = "mara-wasm"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "mara",
  "mara-engine",

@@ -3,7 +3,7 @@ title: Select checks, risks, gaps and related implementations for changed paths 
 status: done
 type: feature
 created_at: 2026-12-22T15:04:40Z
-closed_at: 2026-12-22T15:17:24Z
+closed_at: 2026-12-22T15:38:04Z
 ---
 
 Given repo-relative paths, a lean project can find affected contracts and the code and risks linked to them. Keep joins in the shipped Soufflé program and preserve the existing views and validation rules. The engineering template and runtime evidence gates are out of scope.
@@ -26,3 +26,9 @@ The affected-tests regression first failed with unknown-entry. All seven lean te
 - Use one check row per contract and file. Path alone lost reasons, and marker locations repeated files. Use enforcement-links for individual declarations.
 - Reuse the enforcement invariants for known gaps. Report unavailable when an incomplete scan could hide a needed check, including a structural check with only a test visible.
 - Keep runtime results separate. The deferred design question is mara-d3xr0p.
+
+## Workspace version
+
+- [x] Set the workspace version to 0.4.1 for the lean views and verify Cargo.lock, CLI output and the three package names under ADR-DISPATCHED-RELEASE, REQ-CLI-MCP-PARITY and REQ-RUN-WITHOUT-TOOLCHAIN. Leave publication to the release workflow.
+
+Locked Cargo metadata showed 0.4.1 for all six members. The CLI printed `mara 0.4.1` and the package helper returned the matching dispatcher and Linux tarball names. `pnpm run checks` passed on 0.4.1. No dependency versions changed.
