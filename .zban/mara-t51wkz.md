@@ -1,6 +1,6 @@
 ---
 title: Run the host tests with Vitest and TypeScript
-status: todo
+status: in-progress
 type: task
 parent: mara-nz4zdy
 blocked_by:
