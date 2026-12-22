@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync } from "node:fs";
-import { test } from "node:test";
+import { test } from "vitest";
 import { mappedPath } from "../scripts/verify-hosts.mjs";
 
 test("a mapped pathname keeps its spaces, adjacent ones included", () => {

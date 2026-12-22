@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
-import { environment, run, temporaryDirectory } from "./support.mjs";
+import { test } from "vitest";
+import { environment, run, temporaryDirectory } from "./support.ts";
 
 test("a script that exits without reading its input gives its exit status and output", async (t) => {
   const directory = temporaryDirectory(t);

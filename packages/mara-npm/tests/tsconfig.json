@@ -1,0 +1,18 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declarationMap": false,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    // Vitest resolves imports with Vite.
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    // The tested scripts are JavaScript, whose types TypeScript infers.
+    "allowJs": true,
+    "lib": ["es2024"],
+    "types": ["node"]
+  },
+  "include": ["*.ts", "../vitest.config.ts"]
+}

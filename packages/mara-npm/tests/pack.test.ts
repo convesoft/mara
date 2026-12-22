@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "vitest";
 import {
   browserFiles,
   fromTarListing,
@@ -20,7 +20,7 @@ import {
 } from "../scripts/packages.mjs";
 import { startStagedRegistry } from "../scripts/staged-registry.mjs";
 import { souffleLicenses } from "../scripts/third-party-licenses.mjs";
-import { environment, run, sha256, startRegistry, temporaryDirectory } from "./support.mjs";
+import { environment, run, sha256, startRegistry, temporaryDirectory } from "./support.ts";
 
 const version = "0.0.1";
 const dispatcher = tarballName("@convesoft/mara", version);
@@ -36,10 +36,10 @@ const pages = {
 
 // A WebAssembly module that exports `memory` and the functions `names`, each taking and returning
 // nothing: a stand-in of the engine's module for the packer's check of its exports.
-function wasmModule(names) {
-  const vector = (items) => [items.length, ...items.flat()];
-  const section = (id, content) => [id, content.length, ...content];
-  const text = (name) => [name.length, ...Buffer.from(name)];
+function wasmModule(names: string[]) {
+  const vector = (items: number[][]) => [items.length, ...items.flat()];
+  const section = (id: number, content: number[]) => [id, content.length, ...content];
+  const text = (name: string) => [name.length, ...Buffer.from(name)];
   // The magic number and version 1.
   const magic = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
   return Buffer.from([
@@ -60,9 +60,12 @@ function wasmModule(names) {
 const engineExports = ["mara_alloc", "mara_call", "mara_answer", "mara_answer_length"];
 const engine = "target/wasm32-unknown-unknown/release/mara_wasm.wasm";
 
+type Files = Record<string, string | Buffer>;
+type Fixture = ReturnType<typeof workspace>;
+
 // The workspace, committed, with `pages` under docs/ and `extra` files anywhere, and the builds that
 // `pack.mjs dispatcher` reads in `target/`, which Git ignores.
-function workspace(t, extra = {}, cargoVersion = version, builds = {}) {
+function workspace(t: TestContext, extra: Files = {}, cargoVersion = version, builds: Files = {}) {
   const directory = temporaryDirectory(t);
   const repo = path.join(directory, "repo");
   const env = environment(directory, { LC_ALL: "C" });
@@ -91,13 +94,13 @@ function workspace(t, extra = {}, cargoVersion = version, builds = {}) {
     fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
     fs.copyFileSync(path.join(root, file), path.join(repo, file));
   }
-  const crate = (name, main) => ({
+  const crate = (name: string, main: boolean) => ({
     [`crates/${name}/Cargo.toml`]:
       `[package]\nname = "${name}"\nversion = "${cargoVersion}"\nedition = "2024"\n` +
       `repository = "https://example.invalid/mara"\n`,
     [`crates/${name}/src/${main ? "main" : "lib"}.rs`]: main ? "fn main() {}\n" : "\n",
   });
-  const files = {
+  const files: Files = {
     ".gitignore": "/target/\n",
     "Cargo.toml": `[workspace]\nmembers = ["crates/*"]\nresolver = "3"\n`,
     ...crate("mara", true),
@@ -106,7 +109,7 @@ function workspace(t, extra = {}, cargoVersion = version, builds = {}) {
     ...pages,
     ...extra,
   };
-  const built = {
+  const built: Files = {
     [engine]: wasmModule(engineExports),
     "target/souffle-2.5-wasm/souffle.js": "export default () => {};\n",
     "target/souffle-2.5-wasm/souffle.wasm": "souffle.wasm\n",
@@ -119,19 +122,22 @@ function workspace(t, extra = {}, cargoVersion = version, builds = {}) {
   }
   // The licence inventory reads the workspace with `--locked`.
   execFileSync("cargo", ["generate-lockfile", "--offline"], { cwd: repo, env, stdio: "ignore" });
-  const git = (...args) =>
+  const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, ...args], { cwd: directory, env, encoding: "utf8" });
   git("init", "--quiet");
   git("add", ".");
   git("commit", "--quiet", "--message", "workspace");
-  const script = (name) => path.join(project, "scripts", name);
+  const script = (name: string) => path.join(project, "scripts", name);
   return { directory, repo, env, git, script };
 }
 
-const extract = (tarball, file, { directory }, encoding = "utf8") =>
-  execFileSync("tar", ["-xzOf", tarball, `package/${file}`], { cwd: directory, encoding });
+const extractBytes = (tarball: string, file: string, { directory }: Fixture) =>
+  execFileSync("tar", ["-xzOf", tarball, `package/${file}`], { cwd: directory });
+const extract = (tarball: string, file: string, fixture: Fixture) =>
+  extractBytes(tarball, file, fixture).toString("utf8");
 
-async function pack({ directory, repo, env, script }, out = path.join(directory, "out")) {
+async function pack({ directory, repo, env, script }: Fixture) {
+  const out = path.join(directory, "out");
   const souffleWasm = path.join(repo, "target", "souffle-2.5-wasm");
   const result = await run(script("pack.mjs"), ["dispatcher", souffleWasm, out], {
     cwd: directory,
@@ -140,7 +146,7 @@ async function pack({ directory, repo, env, script }, out = path.join(directory,
   return { ...result, tarball: path.join(out, dispatcher), out };
 }
 
-const listing = (tarball, { directory, env }) =>
+const listing = (tarball: string, { directory, env }: Fixture) =>
   execFileSync("tar", ["-tzf", tarball], { cwd: directory, env, encoding: "latin1" })
     .split("\n")
     .filter(Boolean)
@@ -182,9 +188,9 @@ test("the dispatcher holds the Node library, the browser workspace with both mod
   });
   assert.equal(manifest.scripts, undefined);
   assert.equal(manifest.dependencies, undefined);
-  const same = (file, source) =>
+  const same = (file: string, source: string) =>
     assert.ok(
-      Buffer.from(extract(result.tarball, file, fixture, "buffer")).equals(
+      extractBytes(result.tarball, file, fixture).equals(
         fs.readFileSync(path.join(fixture.repo, source)),
       ),
       `${file} differs from ${source}`,
@@ -225,7 +231,7 @@ for (const [name, contents, problem] of [
     wasmModule(engineExports.filter((name) => name !== "mara_call")),
     /mara_wasm\.wasm does not export mara_call/,
   ],
-]) {
+] as const) {
   test(`the packaging script refuses an engine module ${name} and writes no tarball`, async (t) => {
     const fixture = workspace(t, {}, version, { [engine]: contents });
     const result = await pack(fixture);
@@ -250,7 +256,7 @@ test("the packaging script refuses a Cargo target directory other than target/ a
 
 // `pack.mjs native` on stand-ins of `release/mara`, which prints the version, of the addon
 // `release/libmara_node.so` and of Soufflé.
-async function packNative(fixture, { addon = true } = {}) {
+async function packNative(fixture: Fixture, { addon = true } = {}) {
   const release = path.join(fixture.repo, "target", "release");
   fs.mkdirSync(release, { recursive: true });
   fs.writeFileSync(path.join(release, "mara"), `#!/bin/sh\necho "mara ${version}"\n`, {
@@ -311,7 +317,7 @@ for (const [file, component, packTarget] of [
   ["souffle/NOTICES", "Soufflé span", pack],
   ["emscripten/system/lib/libcxx/LICENSE.TXT", "libcxx", pack],
   ["gcc/COPYING.RUNTIME", "GCC", packNative],
-]) {
+] as const) {
   test(`packing fails for missing and empty ${file}`, async (t) => {
     const fixture = workspace(t);
     const location = path.join(fixture.repo, "packages/mara-npm/licenses", file);
@@ -345,8 +351,8 @@ test("a native package holds the addon as bin/mara.node beside bin/mara", async 
   assert.match(notices, new RegExp(`^Third-party licences of mara and mara-node ${version} for `));
 });
 
-function noticeWorkspace(t) {
-  const files = {
+function noticeWorkspace(t: TestContext) {
+  const files: Record<string, string> = {
     "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nexclude = ["vendor"]\nresolver = "3"\n',
     "crates/mara-node/Cargo.toml": `[package]\nname = "mara-node"\nversion = "${version}"\n[dependencies]\n`,
     "vendor/granit-parser/.licenses/ChenYuheng-Apache": "ChenYuheng-Apache\n",
@@ -397,15 +403,19 @@ test("the package credits each crate for its nested notices and prints shared te
   ]) {
     assert.ok(notices.includes(`Used by: ${users}\n${rule}\n\n${text}\n`), text);
   }
-  assert.equal(notices.match(/Shared text/g).length, 1);
+  assert.equal(notices.match(/Shared text/g)?.length, 1);
   assert.doesNotMatch(notices, /Unrelated Rust source/);
 });
 
 for (const [crate, file, problem] of [
   ["granit-parser", ".licenses/Ethiraric-MIT", /granit-parser 1\.3\.0.*\.licenses\/Ethiraric-MIT/],
-  ["tree-sitter", "src/wasm-stdlib/libc/LICENSE", /tree-sitter 0\.27\.2.*src\/wasm-stdlib\/libc\/LICENSE/],
+  [
+    "tree-sitter",
+    "src/wasm-stdlib/libc/LICENSE",
+    /tree-sitter 0\.27\.2.*src\/wasm-stdlib\/libc\/LICENSE/,
+  ],
   ["tree-sitter", "LICENSE", /these crates ship no licence file: tree-sitter 0\.27\.2/],
-]) {
+] as const) {
   test(`packing fails without ${crate}'s ${file}`, async (t) => {
     const fixture = noticeWorkspace(t);
     fs.unlinkSync(path.join(fixture.repo, "vendor", crate, file));
@@ -456,7 +466,7 @@ test("the packaging script fails, naming it, on a tracked page that npm never pa
 
 // A native package for the host whose `bin/mara` only prints the version: enough for npm to install
 // the dispatcher with it, so that the install verification reaches the dispatcher's cases.
-function nativeTarball({ directory, env }, out) {
+function nativeTarball({ directory, env }: Fixture, out: string) {
   const platform = hostPlatform();
   const stage = path.join(directory, "native");
   fs.mkdirSync(path.join(stage, "bin"), { recursive: true });
@@ -480,13 +490,14 @@ function nativeTarball({ directory, env }, out) {
   });
 }
 
-async function verify({ directory, env, script }, args) {
+async function verify({ directory, env, script }: Fixture, args: string[]) {
   // The verifier retains a failed installation. Keep it inside the disposable fixture.
   const result = await run(script("verify-install.mjs"), args, {
     cwd: directory,
     env: { ...env, TMPDIR: directory },
   });
-  const line = (name) => result.stdout.split("\n").find((text) => text.includes(name));
+  const line = (name: string) =>
+    result.stdout.split("\n").find((text) => text.includes(name)) ?? "";
   return {
     result,
     docs: line("the installed dispatcher's docs/ equals the checkout's"),

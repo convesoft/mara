@@ -2,8 +2,9 @@
 // says so, and any other answer fails after its tries.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "vitest";
 import {
+  type Registry,
   environment,
   natives,
   run,
@@ -11,11 +12,11 @@ import {
   startRegistry,
   temporaryDirectory,
   version,
-} from "./support.mjs";
+} from "./support.ts";
 
 const name = natives[0].name;
 
-async function read(t, setUp, ...args) {
+async function read(t: TestContext, setUp: (registry: Registry) => void, ...args: string[]) {
   const directory = temporaryDirectory(t);
   const registry = await startRegistry(t);
   setUp(registry);
@@ -75,7 +76,7 @@ for (const [label, answer] of [
     "a listed version without a SHA-1",
     { status: 200, body: { name, versions: { [version]: { dist: {} } } } },
   ],
-]) {
+] as const) {
   test(`${label} on every try fails, and is never read as absence`, async (t) => {
     const answers = Array.from({ length: 5 }, () => answer);
     const { registry, result } = await read(

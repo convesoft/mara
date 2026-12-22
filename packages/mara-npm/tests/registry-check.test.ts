@@ -4,8 +4,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "vitest";
 import {
+  type DistTags,
+  type Registry,
+  type RegistryAnswer,
   environment,
   natives,
   others,
@@ -16,9 +19,14 @@ import {
   startRegistry,
   temporaryDirectory,
   version,
-} from "./support.mjs";
+} from "./support.ts";
 
-async function distTags(t, command, setUp, extra = {}) {
+async function distTags(
+  t: TestContext,
+  command: "record" | "check",
+  setUp: (registry: Registry, file: string) => void,
+  extra: NodeJS.ProcessEnv = {},
+) {
   const directory = temporaryDirectory(t);
   const registry = await startRegistry(t);
   const file = path.join(directory, "runner-temp", "dist-tags", "dist-tags-before.json");
@@ -35,8 +43,8 @@ async function distTags(t, command, setUp, extra = {}) {
   return { registry, result, file, env };
 }
 
-const baseline = Object.fromEntries(
-  packages.map((entry, index) => [
+const baseline: Record<string, DistTags> = Object.fromEntries(
+  packages.map((entry, index): [string, DistTags] => [
     entry.name,
     index === 0 ? {} : { latest: "0.3.0", next: "0.0.0" },
   ]),
@@ -79,15 +87,15 @@ test("record fails on a registry error and writes nothing", async (t) => {
   assert.equal(outputs(env).recorded, undefined);
 });
 
-function writeBaseline(file) {
+function writeBaseline(file: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(baseline));
 }
 
-function published(registry, { changed } = {}) {
+function published(registry: Registry, { changed }: { changed?: string } = {}) {
   for (const [name, tags] of Object.entries(baseline)) {
     // Another order of the keys than the baseline's: the comparison is by JSON value.
-    const after = { next: version, ...tags };
+    const after: DistTags = { next: version, ...tags };
     after.next = version;
     if (name === changed) {
       after.latest = "9.9.9";
@@ -112,12 +120,12 @@ test("check waits until the dist-tag names the version and the others are unchan
 test("check fails when another dist-tag changed", async (t) => {
   const { result } = await distTags(t, "check", (registry, file) => {
     writeBaseline(file);
-    published(registry, { changed: others.at(-1).name });
+    published(registry, { changed: others.at(-1)!.name });
   });
   assert.equal(result.status, 1, result.output);
   assert.match(
     result.stdout,
-    new RegExp(`::error::the other dist-tags of ${others.at(-1).name} changed`),
+    new RegExp(`::error::the other dist-tags of ${others.at(-1)!.name} changed`),
   );
 });
 
@@ -152,10 +160,14 @@ test("check fails at once on a registry error", async (t) => {
   assert.doesNotMatch(result.stdout, /::error::next of/);
 });
 
-async function npxCheck(t, printed, { answers = [], ...extra } = {}) {
+async function npxCheck(
+  t: TestContext,
+  printed: string,
+  { answers = [], waitSeconds = "60" }: { answers?: RegistryAnswer[]; waitSeconds?: string } = {},
+) {
   const directory = temporaryDirectory(t);
   const registry = await startRegistry(t);
-  const dispatcher = others.at(-1).name;
+  const dispatcher = others.at(-1)!.name;
   registry.add(
     dispatcher,
     { version, bin: { mara: "bin/mara.cjs" } },
@@ -165,8 +177,7 @@ async function npxCheck(t, printed, { answers = [], ...extra } = {}) {
   const env = environment(directory, {
     VERSION: version,
     NPM_REGISTRY: registry.url,
-    RELEASE_WAIT_SECONDS: "60",
-    ...extra,
+    RELEASE_WAIT_SECONDS: waitSeconds,
   });
   const result = await run("release-npx-check.sh", [], { cwd: directory, env });
   return { registry, result };
@@ -191,7 +202,7 @@ test("npx is tried again, in an empty directory and cache, while the registry la
 });
 
 test("npx that prints another version fails once the time is up", async (t) => {
-  const { result } = await npxCheck(t, "mara 0.0.0", { RELEASE_WAIT_SECONDS: "0" });
+  const { result } = await npxCheck(t, "mara 0.0.0", { waitSeconds: "0" });
   assert.equal(result.status, 1, result.output);
   assert.match(
     result.stdout,
