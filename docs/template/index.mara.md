@@ -1,6 +1,6 @@
 # Engineering template
 
-Run `mara project init --template engineering` to use the extended vocabulary, acceptance rules, and readiness gates. The [default lean template](../project.mara.md#initialize-a-project) uses code checks and has no gates.
+Run `mara project init --template engineering` to use the extended vocabulary, acceptance rules, and readiness gates. The [default lean template](../project.mara.md#initialize-a-project) uses code checks and gates only the [results of linked tests](../results.mara.md#gate-contracts-on-their-tests).
 
 | Page | Holds |
 | --- | --- |

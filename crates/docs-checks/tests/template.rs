@@ -139,11 +139,15 @@ fn engineering_programs_declare_the_relations_their_consumers_read() {
 
 #[test]
 fn lean_programs_declare_the_relations_their_consumers_read() {
-    let files = ["invariants.dl", "grounding.dl"];
+    let files = ["invariants.dl", "grounding.dl", "results.dl"];
     check_programs("lean", files, files);
 }
 
-fn check_programs<const N: usize>(name: &str, paths: [&str; N], entries: [&str; 2]) {
+fn check_programs<const N: usize, const M: usize>(
+    name: &str,
+    paths: [&str; N],
+    entries: [&str; M],
+) {
     let (config, _) = template(name);
     let rules = config.rules.unwrap();
     assert_eq!(rules.programs[0].path, ".mara/rules/*.dl");

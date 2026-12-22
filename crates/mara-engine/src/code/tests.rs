@@ -77,6 +77,7 @@ fn keys_markers_by_prefixes_and_contents() {
         include: Vec::new(),
         prefixes: prefixes(list),
         grammar: None,
+        tests: None,
     };
     let rust = LanguageKey::new(&language(&["//"]), None);
     assert_eq!(rust, LanguageKey::new(&language(&["//"]), None));
@@ -204,6 +205,7 @@ fn owns_markers_by_the_declaration_they_precede_or_stand_in() {
             // Out of the file: cut to it, then dropped as empty.
             declaration("gone", 10_000..10_010, None),
         ],
+        ..Syntax::default()
     };
     let mut work = WorkCounts::default();
     let scanned = ScannedFile::scan_syntax(text, &prefixes(&["//", "*"]), &syntax, &mut work);

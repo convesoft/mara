@@ -26,6 +26,8 @@ mod mcp;
 mod query;
 mod read;
 mod relink;
+#[cfg(not(target_arch = "wasm32"))]
+mod results;
 pub mod tool;
 mod validate;
 #[cfg(target_arch = "wasm32")]
@@ -82,6 +84,8 @@ const OPERATIONS: &[Operation] = &[
     query::REPORT,
     #[cfg(not(target_arch = "wasm32"))]
     code::ADD,
+    #[cfg(not(target_arch = "wasm32"))]
+    results::READ,
     #[cfg(not(target_arch = "wasm32"))]
     daemon::STATUS,
     #[cfg(not(target_arch = "wasm32"))]
@@ -144,11 +148,31 @@ pub enum Run {
     Serve(fn(&mut Context) -> u8),
 }
 
-/// A positional argument.
+/// A positional argument. The last one of a [`Run::Command`] repeats, given once or more, when
+/// its name ends in [`REPEATS`].
 pub struct Argument {
     pub name: &'static str,
     /// What it names: its MCP parameter's description.
     pub help: &'static str,
+}
+
+/// The end of a repeating argument's name.
+#[cfg(not(target_arch = "wasm32"))]
+const REPEATS: &str = "...";
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Argument {
+    fn repeats(&self) -> bool {
+        self.name.ends_with(REPEATS)
+    }
+
+    /// `<name>`, or `<name>...` for one that repeats, as the usage and messages write it.
+    fn shown(&self) -> String {
+        match self.name.strip_suffix(REPEATS) {
+            Some(name) => format!("<{name}>{REPEATS}"),
+            None => format!("<{}>", self.name),
+        }
+    }
 }
 
 /// An option with a value: `--<name> <value>` or `--<name>=<value>`.
@@ -350,6 +374,12 @@ impl Args {
     /// The positional argument at `index`, which [`Operation::arguments`] declares.
     pub fn argument(&self, index: usize) -> &str {
         &self.arguments[index]
+    }
+
+    /// Every positional argument, the values of one that repeats included.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn arguments(&self) -> &[String] {
+        &self.arguments
     }
 
     /// `--limit`, or the default number of records per page.
@@ -706,7 +736,9 @@ fn parse(arguments: &[OsString]) -> Result<(Option<&'static Operation>, Args), F
         } else if argument.starts_with('-') {
             return Err(Failure::rejected(format!("unknown option `{argument}`")));
         } else if let Some(operation) = operation {
-            if args.arguments.len() == operation.arguments.len() {
+            if args.arguments.len() >= operation.arguments.len()
+                && !operation.arguments.last().is_some_and(Argument::repeats)
+            {
                 return Err(Failure::rejected(format!(
                     "unexpected argument `{argument}`: `{}` takes {}",
                     operation.words.join(" "),
@@ -756,10 +788,7 @@ fn describe_arguments(operation: &Operation) -> String {
     match operation.arguments {
         [] => "no argument".to_owned(),
         arguments => {
-            let names: Vec<String> = arguments
-                .iter()
-                .map(|argument| format!("<{}>", argument.name))
-                .collect();
+            let names: Vec<String> = arguments.iter().map(Argument::shown).collect();
             names.join(" ")
         }
     }
@@ -783,7 +812,7 @@ fn usage() -> String {
     for operation in OPERATIONS {
         let mut line = format!("  mara {}", operation.words.join(" "));
         for argument in operation.arguments {
-            write!(line, " <{}>", argument.name).expect("writing to a String cannot fail");
+            write!(line, " {}", argument.shown()).expect("writing to a String cannot fail");
         }
         for opt in operation.options {
             line.push_str(&option(opt));
@@ -828,6 +857,8 @@ mod tests {
         let (operation, args) = parse(&arguments("item validate REQ-A --limit 5")).unwrap();
         assert_eq!(operation.unwrap().words, ["item", "validate"]);
         assert_eq!((args.argument(0), args.limit()), ("REQ-A", 5));
+        let (_, args) = parse(&arguments("results read a --candidate c b")).unwrap();
+        assert_eq!(args.arguments(), ["a", "b"]);
         let (operation, _) = parse(&arguments("--debug-stats")).unwrap();
         assert!(operation.is_none());
     }
@@ -850,6 +881,7 @@ mod tests {
             ("item validate", "`item validate` takes <id-or-mid>"),
             ("item validate A B", "unexpected argument `B`"),
             ("project validate extra", "unexpected argument `extra`"),
+            ("results read", "`results read` takes <report>..."),
             ("project validate --limit", "`--limit` needs a value"),
             (
                 "project validate --limit 0",

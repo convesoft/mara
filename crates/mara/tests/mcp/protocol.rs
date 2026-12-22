@@ -4,10 +4,11 @@ use serde_json::json;
 
 use crate::{Dir, Server, usage};
 
-/// The CLI operations that are no tools: `code add`, the daemon's control, the server itself and
-/// the agent guide.
-const NOT_TOOLS: [&str; 6] = [
+/// The CLI operations that are no tools: `code add`, `results read`, the daemon's control, the
+/// server itself and the agent guide.
+const NOT_TOOLS: [&str; 7] = [
     "code add",
+    "results read",
     "daemon status",
     "daemon start",
     "daemon stop",

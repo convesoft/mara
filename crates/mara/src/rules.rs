@@ -34,14 +34,15 @@ use crate::caller;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::hooks::{self, Hook};
 
-/// Writes `mara.dl`, every fact relation of `facts`, every relation of `inputs` and an empty
-/// `code_link` into `dir`, the evaluation's private directory, each relation to the file
+/// Writes `mara.dl`, every fact relation of `facts`, every relation of `inputs` and empty
+/// code relations into `dir`, the evaluation's private directory, each relation to the file
 /// [`file_name`] names. Each relation renders its JSON only on first use.
 pub fn write_facts(dir: &Path, facts: &Facts, inputs: &Inputs) -> io::Result<()> {
     caller::write(&dir.join("mara.dl"), MARA_DL)?;
     let relations = facts.relations.iter().chain(&inputs.relations);
-    let no_code = CodeFacts::unread().links;
-    for relation in relations.chain([&inputs.source_complete, &no_code]) {
+    let no_code = CodeFacts::unread();
+    let no_code = [&no_code.links, &no_code.tests, &no_code.modules];
+    for relation in relations.chain([&inputs.source_complete]).chain(no_code) {
         caller::write(&dir.join(file_name(&relation.name)), relation.json())?;
     }
     Ok(())

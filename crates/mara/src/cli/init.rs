@@ -55,6 +55,10 @@ const LEAN: &[(&str, &str)] = &[
         include_str!("../../templates/lean/rules/grounding.dl"),
     ),
     (
+        ".mara/rules/results.dl",
+        include_str!("../../templates/lean/rules/results.dl"),
+    ),
+    (
         CONFIG_PATH,
         include_str!("../../templates/lean/config.toml"),
     ),
