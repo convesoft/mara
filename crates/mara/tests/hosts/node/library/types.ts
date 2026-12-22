@@ -1,4 +1,4 @@
-// The module of the `tsc` case of Node tests, which `types.test.mjs` checks with `tsc --strict
+// The module of the `tsc` case of Node tests, which `types.test.ts` checks with `tsc --strict
 // --noEmit` where the library is installed: it calls every document operation, reads every member
 // of its result, and passes each operation's argument and result types to `NoAny`. Each line
 // marked `@ts-expect-error` must be an error.

@@ -7,6 +7,12 @@ import { mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:f
 import { dirname, join } from "node:path";
 
 import {
+  type Answer,
+  type Arguments,
+  type Change,
+  type Files,
+  type Json,
+  type Page,
   applied,
   changeSet,
   cli,
@@ -18,37 +24,41 @@ import {
   pairMids,
   replaceMids,
   withoutGeneratedRevisions,
-} from "./hosts.mjs";
+} from "./hosts.ts";
 
 export class Compared {
+  readonly page: Page;
+  readonly supplied: ReturnType<typeof fixture>;
+  readonly root: string;
+
   /** A workspace of the fixture `name`'s files but `.git` on `page`, and its CLI copy. */
-  static async create(page, name) {
+  static async create(page: Page, name: string) {
     const supplied = fixture(name);
     const created = await page.harness("create", encode(supplied.files));
     assert.deepEqual(created, {}, `the workspace of ${name} was not created`);
     return new Compared(page, supplied, copy(supplied.root));
   }
 
-  constructor(page, supplied, root) {
+  constructor(page: Page, supplied: ReturnType<typeof fixture>, root: string) {
     this.page = page;
     this.supplied = supplied;
     this.root = root;
   }
 
   /** The workspace's call `name` with `args`: `{ result }`, or `{ error }` with its reply. */
-  browser(name, args = {}, options) {
+  browser(name: string, args: Arguments = {}, options?: Json): Promise<Answer> {
     return this.page.harness("run", name, args, options);
   }
 
   /** The change set of the workspace. */
-  async export() {
+  async export(): Promise<Change[]> {
     const exported = await this.page.harness("export");
     assert.equal(exported.error, undefined, JSON.stringify(exported.error));
     return exported.changes;
   }
 
   /** The files of the workspace: the supplied files with its change set applied. */
-  async files() {
+  async files(): Promise<Files> {
     return applied(this.supplied.files, await this.export());
   }
 
@@ -68,7 +78,11 @@ export class Compared {
    * paired with the copy's, and `normalize`, given each and whether it is the workspace's, made
    * them alike. Returns the copy's printed object.
    */
-  async request(name, args = {}, normalize = (value) => value) {
+  async request(
+    name: string,
+    args: Arguments = {},
+    normalize: (value: Json, browser: boolean) => Json = (value) => value,
+  ): Promise<Json> {
     const ours = await this.browser(name, args);
     const theirs = cli(this.root, name, args);
     const pairs = pairMids(this.supplied.files, this.expectedFiles(), await this.files());
@@ -85,8 +99,8 @@ export class Compared {
   }
 
   /** Gives the file at `path` the bytes `contents` in the workspace and in the copy. */
-  async write(path, contents) {
-    const bytes = Buffer.from(contents);
+  async write(path: string, contents: string | Buffer) {
+    const bytes = Buffer.from(contents as string);
     assert.deepEqual(await this.page.harness("write", path, bytes.toString("base64")), {});
     mkdirSync(dirname(join(this.root, path)), { recursive: true });
     writeFileSync(join(this.root, path), bytes);
@@ -96,7 +110,7 @@ export class Compared {
    * Removes the file at `path` in the workspace and in the copy, with each directory above it in
    * the copy that it leaves empty, as the workspace's memory does.
    */
-  async remove(path) {
+  async remove(path: string) {
     assert.deepEqual(await this.page.harness("remove", path), {});
     rmSync(join(this.root, path));
     for (let directory = dirname(path); directory !== "."; directory = dirname(directory)) {
