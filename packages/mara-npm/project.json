@@ -37,7 +37,8 @@
         "{workspaceRoot}/scripts/build-souffle.sh",
         "{workspaceRoot}/scripts/build-souffle-wasm.sh",
         "{workspaceRoot}/scripts/cached-souffle.sh",
-        "{workspaceRoot}/.github/workflows/release.yml"
+        "{workspaceRoot}/.github/workflows/release.yml",
+        "{workspaceRoot}/.github/scripts/update-branches.mjs"
       ],
       "command": "vitest run --config packages/mara-npm/vitest.config.ts",
       "cache": false
@@ -46,6 +47,7 @@
       "inputs": [
         "default",
         "{workspaceRoot}/tsconfig.base.json",
+        "{workspaceRoot}/.github/scripts/update-branches.mjs",
         { "externalDependencies": ["typescript", "@types/node", "nx", "vitest"] }
       ],
       "command": "tsc --noEmit --project packages/mara-npm/tests/tsconfig.json",

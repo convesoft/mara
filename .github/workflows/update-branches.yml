@@ -1,0 +1,44 @@
+name: Update reviewed branches
+
+on:
+  push:
+    branches: [main]
+  pull_request_target:
+    branches: [main]
+    types: [auto_merge_enabled, auto_merge_disabled]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  update:
+    if: >-
+      github.repository == 'convesoft/mara' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'pull_request_target' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    # A dry run must never replace a pending write. Each automatic run re-reads live PRs.
+    concurrency:
+      group: mara-update-branches-${{ github.event_name == 'workflow_dispatch' && 'dry' || 'live' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # On pull_request_target the event SHA belongs to main. Never run PR code here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.MARA_UPDATER_CLIENT_ID }}
+          permission-contents: ${{ github.event_name == 'workflow_dispatch' && 'read' || 'write' }}
+          permission-pull-requests: ${{ github.event_name == 'workflow_dispatch' && 'read' || 'write' }}
+      - name: Check the oldest opted-in pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          MARA_UPDATER_ACTOR_ID: ${{ vars.MARA_UPDATER_ACTOR_ID }}
+        run: node .github/scripts/update-branches.mjs
