@@ -57,9 +57,9 @@ signal-hook = { version = "0.3.18", default-features = false }
 # Soufflé's (`souffle.js`, `souffle.wasm`), which `mara-browser:build` copies there, Playwright's
 # library and the Chromium they launch, found through `PLAYWRIGHT_BROWSERS_PATH` or the per-user
 # cache and keyed by the path, size and modification time that
-# `tests/hosts/node/support/browser.mjs` prints, and the `node` on `PATH`; the Node library's
+# `tests/hosts/node/support/browser.mts` prints, and the `node` on `PATH`; the Node library's
 # files in `packages/mara-npm`, the addon `libmara_node.so` that `mara-node:build` builds, and
-# TypeScript's compiler of the workspace's `node_modules`, keyed by its version.
+# TypeScript's compiler and Vitest of the workspace's `node_modules`, keyed by their versions.
 [package.metadata.nx.targets.test]
 inputs = [
   "{workspaceRoot}/queries/**/*",
@@ -68,9 +68,10 @@ inputs = [
   "{workspaceRoot}/packages/mara-npm/**/*",
   { dependentTasksOutputFiles = "**/*.{wasm,js,so}" },
   { runtime = "node node_modules/typescript/bin/tsc --version 2>&1; true" },
+  { externalDependencies = ["vitest"] },
   { env = "PLAYWRIGHT_BROWSERS_PATH" },
   # ci-affected excludes the browser tests. A fresh Chromium install has a new mtime on every runner.
-  { runtime = "node --version 2>&1; [ \"$NEXTEST_PROFILE\" = ci-affected ] || node crates/mara/tests/hosts/node/support/browser.mjs 2>&1; true" },
+  { runtime = "node --version 2>&1; [ \"$NEXTEST_PROFILE\" = ci-affected ] || node crates/mara/tests/hosts/node/support/browser.mts 2>&1; true" },
   "...",
   { env = "CI" },
   { env = "MARA_NO_DAEMON" },
@@ -97,14 +98,27 @@ dependsOn = [
   { projects = ["mara-node"], target = "build", params = "forward" },
 ]
 
+# The types of the host tests, which Vitest removes without checking them (ADR-VITEST-TYPESCRIPT).
+[package.metadata.nx.targets.typecheck]
+command = "tsc --noEmit --project crates/mara/tests/hosts/node/tsconfig.json"
+cache = true
+inputs = [
+  "{projectRoot}/tests/hosts/node/**/*",
+  "{workspaceRoot}/packages/mara-npm/**/*",
+  "{workspaceRoot}/packages/mara-browser/**/*",
+  "{workspaceRoot}/tsconfig.base.json",
+  { externalDependencies = ["typescript", "@types/node", "playwright", "vitest"] },
+]
+
 # `project validate` of this repository's own project (ADR-NX-RUST-TASKS), with the command of the
 # local check. It reads `docs/`, `.mara/`, the crates' files (their Rust files, `.gitignore` files
-# and any nested project's `.mara/config.toml`), the npm package's tests with their ancestor ignore and nested project files, the root `.gitignore`, the pinned grammars in the
-# per-user cache on Linux or macOS, the variables that the debug build and its test hooks read,
-# `TMPDIR`, under which rule evaluations run, and the Soufflé they run. As a cargo command it also
-# reads the repository's Cargo configuration and the `CARGO_TARGET_*` variables, such as a runner.
-# The dependencies' outputs, the `mara` executable and the Soufflé folder, are in the key, and
-# Nx hashes it after they have run.
+# and any nested project's `.mara/config.toml`), the npm package's tests with their ancestor ignore
+# and nested project files, the root `.gitignore`, the pinned grammars in the per-user cache on
+# Linux or macOS, the variables that the debug build and its test hooks read, `TMPDIR`, under which
+# rule evaluations run, and the Soufflé they run. As a cargo command it also reads the repository's
+# Cargo configuration and the `CARGO_TARGET_*` variables, such as a runner. The dependencies'
+# outputs, the `mara` executable and the Soufflé folder, are in the key, and Nx hashes it after they
+# have run.
 [package.metadata.nx.targets.validate]
 command = "cargo run --locked --quiet --bin mara -- --no-daemon project validate"
 cache = true

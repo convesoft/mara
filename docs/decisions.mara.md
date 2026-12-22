@@ -387,4 +387,5 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - Check the types with `tsc --noEmit` in the `typecheck` target, because Vitest removes types without checking them.
 - Keep the published files and the packaging scripts in JavaScript, which Node runs without a build.
 - Run the tests of the installed packages in `mara-npm:verify-install`, not in `mara-npm:test`, because they need the packed tarballs. A script starts Vitest for them, because Vitest's command line refuses `--registry`.
+- The Rust tests of `mara::hosts` prepare the fixtures and run one Vitest file each. They keep the markers, so nextest reports the host tests. A file in which no test ran fails.
 - **Rejected** `node:test` with TypeScript. It needs no dependency, but Mara would need a second JavaScript reporter profile.

@@ -4,15 +4,23 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import type { Browser } from "playwright";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
-import { CODE_ENTRIES, CODE_PROGRAM } from "../support/programs.mjs";
-import { agentWork } from "../support/agent-work.mjs";
+import { CODE_ENTRIES, CODE_PROGRAM } from "../support/programs.ts";
+import { agentWork } from "../support/agent-work.ts";
 import {
+  type Arguments,
+  type Files,
+  type Json,
+  type Page,
+  type Server,
   cli,
   copy,
   encode,
+  env,
   filesOf,
   fixture,
   launchBrowser,
@@ -20,7 +28,7 @@ import {
   requireSouffle,
   startServer,
   testDir,
-} from "../support/hosts.mjs";
+} from "../support/hosts.ts";
 import {
   clientEnv,
   daemon,
@@ -31,22 +39,34 @@ import {
   status,
   stopDaemons,
   waitFor,
-} from "../support/library.mjs";
+} from "../support/library.ts";
 import {
+  type Host,
   Lockstep,
+  type Printed,
   diskHost,
   mcpDirect,
   printedModule,
   restore,
   toolList,
   workspaceHost,
-} from "../support/lockstep.mjs";
-import { tools as browserTools } from "../../../../../../packages/mara-browser/daemon.js";
+} from "../support/lockstep.ts";
+import { tools } from "../../../../../../packages/mara-browser/daemon.js";
+
+const browserTools: Record<
+  string,
+  { arguments: string[]; options: Record<string, string>; required?: string[]; inProcess?: boolean }
+> = tools;
+
+// Node loads this module itself, as the module says.
+const { clientCalls } = createRequire(import.meta.url)(
+  "../support/client-calls.mts",
+) as typeof import("../support/client-calls.mts");
 
 /** The build's `mara`, whose daemon listens for the test's pages: no case of it needs the addon. */
-const maraBin = process.env.MARA_BIN;
+const maraBin = env("MARA_BIN");
 
-const served = (name) => !browserTools[name].inProcess;
+const served = (name: string) => !browserTools[name].inProcess;
 
 /** The work of a call that ran nothing. */
 const NO_WORK = {
@@ -62,24 +82,24 @@ const NO_WORK = {
 };
 
 /** A new empty directory of the test. */
-function emptyDir(name) {
+function emptyDir(name: string) {
   const parent = join(testDir, "empty");
   mkdirSync(parent, { recursive: true });
   return mkdtempSync(join(parent, `${name}-`));
 }
 
 /** `make()` once, on the first call; its failure fails every later call too. */
-function once(make) {
-  let made;
+function once<T>(make: () => T) {
+  let made: T | undefined;
   return () => (made ??= make());
 }
 
 /** The files of `root` must be `before`, byte for byte. */
-function unchanged(root, before) {
+function unchanged(root: string, before: Files) {
   const after = filesOf(root);
   assert.deepEqual([...after.keys()], [...before.keys()]);
   for (const [path, bytes] of after) {
-    assert.ok(bytes.equals(before.get(path)), path);
+    assert.ok(bytes.equals(before.get(path)!), path);
   }
 }
 
@@ -87,7 +107,7 @@ function unchanged(root, before) {
  * The daemon's `served` rose by `count` across each call, under the same process. With
  * `nonExecutable`, `mara` cannot be executed while the call runs.
  */
-function servedBy(mara, pid, { nonExecutable = false } = {}) {
+function servedBy(mara: string, pid: number, { nonExecutable = false } = {}): Host["served"] {
   return {
     before: () => {
       const now = status(mara);
@@ -108,139 +128,15 @@ function servedBy(mara, pid, { nonExecutable = false } = {}) {
   };
 }
 
-// Build these arguments in the caller's realm. JSON IPC would drop the function and undefined.
-async function clientCalls({ library, project, files, connection }) {
-  const api = await import(library);
-  let client;
-  if (files) {
-    client = await api.createWorkspace(
-      files.map(({ path, contents }) => ({ path, contents: Uint8Array.fromBase64(contents) })),
-    );
-  } else if (connection) {
-    client = api.connectDaemon(connection);
-  } else {
-    client = api.createClient({ project, noDaemon: true });
-  }
-  const run = async (name, args, options = { debugStats: true }) => {
-    const promise = client.run(name, args, options);
-    try {
-      return await promise;
-    } catch (error) {
-      return {
-        maraError: error instanceof api.MaraError,
-        code: error.code,
-        reply: error.reply,
-        hasStats: Object.hasOwn(error, "stats"),
-        stats: error.stats,
-      };
-    }
-  };
-  const cycle = [];
-  cycle.push(cycle);
-  const query = (candidate) => ({
-    __proto__: null,
-    name: "verification-status",
-    limit: 1,
-    input: { __proto__: null, candidate, verification_result: [] },
-  });
-  try {
-    const refusals = [];
-    const dates = { date: new Date(0), invalidDate: new Date(NaN) };
-    const iso = dates.date.toISOString();
-    let conversions = 0;
-    const custom = {
-      toJSON() {
-        conversions++;
-        return "abc";
-      },
-    };
-    // Exercise stats omission once per client. Check every refusal with counters enabled.
-    for (const options of [null, { debugStats: false }]) {
-      const error = await run("item_list", { limit: NaN }, options);
-      refusals.push({ debugStats: options?.debugStats, rejected: { nan: error } });
-    }
-    const options = { debugStats: true };
-    const rejected = {
-      nonString: await run(["item_list"], { limit: 1 }, options),
-      nonCloneable: await run("item_list", { limit: () => 1 }, options),
-      symbol: await run("query_execute", query([[Symbol()]]), options),
-      bigInt: await run("query_execute", query([[1n]]), options),
-      cycle: await run("query_execute", query(cycle), options),
-      nan: await run("item_list", { limit: NaN }, options),
-      positive: await run("item_list", { limit: Infinity }, options),
-      negative: await run("item_list", { limit: -Infinity }, options),
-      boxedNan: await run("item_list", { limit: new Number(NaN) }, options),
-      boxedOne: await run("item_list", { limit: new Number(1) }, options),
-      boxedQuery: await run("search", { query: new String("Goal") }, options),
-      boxedFilter: await run("item_list", { type: [new String("Goal")] }, options),
-      boxedInline: await run("query_execute", query(new String("abc")), options),
-      boxedCell: await run("query_execute", query([[new String("abc😀")]]), options),
-      loneHigh: await run("query_execute", query([["\ud800"]]), options),
-      loneLow: await run("query_execute", query([["\udfff"]]), options),
-      boxedText: await run("query_execute", query([[new String("\ud800")]]), options),
-      loneKey: await run("query_execute", query([[{ "\ud800": 1 }]]), options),
-      custom: await run("query_execute", query([[custom]]), options),
-    };
-    for (const [kind, value] of Object.entries({
-      boxedString: new String(""),
-      boxedNumber: new Number(1),
-      boxedBoolean: new Boolean(false),
-      boxedBigInt: Object(1n),
-      ...dates,
-    })) {
-      rejected[`${kind}Args`] = await run("project_fix", value, options);
-      rejected[`${kind}Inputs`] = await run(
-        "query_execute",
-        { name: "requirement-basis", input: value },
-        options,
-      );
-    }
-    for (const [kind, date] of Object.entries(dates)) {
-      rejected[`${kind}Query`] = await run("search", { query: date }, options);
-      rejected[`${kind}Node`] = await run("get", { node: date }, options);
-      rejected[`${kind}Cursor`] = await run("item_list", { cursor: date }, options);
-      rejected[`${kind}Filter`] = await run("item_list", { type: [date] }, options);
-      rejected[`${kind}Inline`] = await run("query_execute", query(date), options);
-    }
-    refusals.push({ debugStats: true, rejected });
-    return {
-      refusals,
-      conversions,
-      changes: await client.export?.(),
-      nullArgs: await run("schema_list", null, null),
-      nullInput: await run("query_execute", { name: "requirement-basis", limit: 1, input: null }, null),
-      nullOptions: await run("item_list", { limit: 1, cursor: null }, null),
-      omitted: await run(
-        "query_execute",
-        { name: "requirement-basis", limit: 1, input: { a: undefined } },
-        null,
-      ),
-      search: await run("search", { query: "Goal", type: ["Goal"], limit: 1 }, null),
-      isoSearch: await run("search", { query: iso }, null),
-      isoInline: await run("query_execute", query(iso), null),
-      inline: await run("query_execute", query("abc😀"), null),
-      rows: await run("query_execute", query([["abc\ud83d\ude00\\ud800"]]), null),
-      convert: files || connection ? await run("project_convert", { status: new String("Accepted") }) : undefined,
-      boxedArgs: files || connection ? await run("project_init", Object(1n)) : undefined,
-      unavailable: files || connection ? await run("project_convert", dates.date) : undefined,
-      init: files || connection
-        ? await run("project_init", { template: () => 1, limit: new Number(1), text: "\ud800" })
-        : undefined,
-    };
-  } finally {
-    client.close?.();
-  }
-}
-
 describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_800_000 }, () => {
   const corpus = fixture("corpus");
   const legacy = fixture("legacy");
-  const roots = {};
-  let server;
-  let other;
-  let listener;
-  let browser;
-  const pages = [];
+  const roots: Record<string, string> = {};
+  let server: Server;
+  let other: Server;
+  let listener: { port: number; token: string };
+  let browser: Browser | undefined;
+  const pages: Page[] = [];
   /** The Node library installed twice: without `mara`, and with a copy of its own. */
   const node = once(async () => ({
     embedded: install(emptyDir("embedded"), { binary: false }),
@@ -248,7 +144,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
   }));
 
   /** A page of `on`, a server of the test, in Chromium, which loads the browser package. */
-  const open = async (on) => {
+  const open = async (on: Server) => {
     browser ??= await launchBrowser();
     const page = await openPage(browser, on);
     pages.push(page);
@@ -278,7 +174,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     return listener;
   });
 
-  before(async () => {
+  beforeAll(async () => {
     roots.direct = copy(corpus.root);
     roots.embedded = copy(corpus.root);
     roots.daemon = copy(corpus.root);
@@ -297,7 +193,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     other = await startServer();
   });
 
-  after(async () => {
+  afterAll(async () => {
     for (const page of pages) {
       await page.close();
     }
@@ -407,7 +303,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
   for (const host of ["Node", "Workspace", "DaemonClient"]) {
     test(`${host} handles JavaScript arguments and options`, async () => {
       const original = filesOf(roots.args);
-      let calls;
+      let calls: Awaited<ReturnType<typeof clientCalls>>;
       if (host === "Node") {
         const { embedded } = await node();
         calls = await clientCalls({ library: join(embedded.dir, "library.mjs"), project: roots.args });
@@ -478,7 +374,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     });
   }
 
-  function checkPrintedTypes(printed) {
+  function checkPrintedTypes(printed: Printed[]) {
     // Only the declarations: an installation without the native package's files would do.
     const dir = emptyDir("printed");
     const { dispatcher } = install(dir, { binary: false, addon: false });
@@ -487,7 +383,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     writeFileSync(join(dir, "printed.ts"), printedModule(printed));
     const checked = spawnSync(
       process.execPath,
-      [process.env.MARA_TSC, "--strict", "--noEmit", "--module", "nodenext", "--moduleResolution", "nodenext", "--target", "es2023", "printed.ts"],
+      [env("MARA_TSC"), "--strict", "--noEmit", "--module", "nodenext", "--moduleResolution", "nodenext", "--target", "es2023", "printed.ts"],
       { cwd: dir, encoding: "utf8" },
     );
     assert.equal(`${checked.stdout}${checked.stderr}`, "");
@@ -495,7 +391,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
   }
 
   test("the browser's daemon client declares the parameters of mara mcp's tools", () => {
-    const kinds = { string: "string", integer: "integer" };
+    const kinds: Record<string, string> = { string: "string", integer: "integer" };
     const tools = toolList(roots.legacy);
     for (const tool of tools) {
       const declared = browserTools[tool.name];
@@ -538,13 +434,13 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     for (const [installation, noDaemon] of [
       [embedded, true],
       [through, false],
-    ]) {
+    ] as const) {
       const client = startClient(installation, { options: { project: copy(control), noDaemon } });
       try {
         for (const name of ["implemented", "complete"]) {
           const expected = cli(control, "query_execute", { name }).json;
           assert.deepEqual(expected.rows, []);
-          assert.ok(expected.diagnostics.some((d) => d.code === "unavailable-grammar"));
+          assert.ok(expected.diagnostics.some((d: Json) => d.code === "unavailable-grammar"));
           const answer = await client.run("query_execute", { name });
           assert.deepEqual(answer.result, expected);
         }
@@ -561,14 +457,14 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     for (const [installation, noDaemon] of [
       [embedded, true],
       [through, false],
-    ]) {
+    ] as const) {
       const root = copy(supplied.root);
       const client = startClient(installation, { options: { project: root, noDaemon } });
       try {
         for (const [name, args] of [
           ["item_rename", { "id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN" }],
           ["item_delete", { item: "REQ-INLINE" }],
-        ]) {
+        ] as [string, Arguments][]) {
           const expected = cli(control, name, args);
           assert.equal(expected.json.error?.code, "unavailable-grammar");
           const answer = await client.run(name, args);
@@ -586,12 +482,12 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     for (const [installation, noDaemon] of [
       [embedded, true],
       [through, false],
-    ]) {
+    ] as const) {
       const daemons = daemonsOfTest();
       for (const [name, source] of [
         ["project_init", null],
         ["project_convert", legacy.root],
-      ]) {
+      ] as [string, string | null][]) {
         const root = source ? copy(source) : emptyDir("init");
         const expectedRoot = source ? copy(source) : emptyDir("init");
         const client = startClient(installation, { options: { project: root, noDaemon } });
@@ -622,7 +518,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
       // Arguments of no shape: the operation is unavailable before they are read.
       [roots.http, "project_init", [1]],
       [roots.legacy, "project_convert", {}],
-    ]) {
+    ] as [string, string, Arguments][]) {
       assert.deepEqual(await browserPage.harness("connect", url(), listener.token, root), {});
       const before = status(maraBin).served;
       const { error } = await browserPage.harness("daemonRun", name, args, { debugStats: true });
@@ -700,11 +596,11 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     const expectedRoot = copy(corpus.root);
     const client = startClient(embedded, { options: { project: root, noDaemon: true } });
     try {
-      const document = [...filesOf(root).keys()].find((path) => path.endsWith(".mara.md"));
+      const document = [...filesOf(root).keys()].find((path) => path.endsWith(".mara.md"))!;
       const read = { node: document };
       const first = await client.run("get", read);
       assert.deepEqual(first.result, cli(expectedRoot, "get", read).json);
-      const edited = Buffer.concat([filesOf(root).get(document), Buffer.from("\nAn edited line.\n")]);
+      const edited = Buffer.concat([filesOf(root).get(document)!, Buffer.from("\nAn edited line.\n")]);
       restore(root, new Map([...filesOf(root), [document, edited]]));
       restore(expectedRoot, new Map([...filesOf(expectedRoot), [document, edited]]));
       const second = await client.run("get", read);

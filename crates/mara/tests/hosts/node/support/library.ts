@@ -17,20 +17,15 @@ import {
   readlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { testDir } from "./hosts.mjs";
-
-/** A variable that `hosts/node.rs` sets. */
-function env(name) {
-  const value = process.env[name];
-  if (!value) {
-    throw new Error(`${name} is not set: run these modules through \`cargo test --test hosts\``);
-  }
-  return value;
-}
+import {
+  libraryFiles,
+  libraryManifest,
+  platforms,
+} from "../../../../../../packages/mara-npm/scripts/packages.mjs";
+import { type Answer, type Json, env, testDir } from "./hosts.ts";
 
 const maraBin = env("MARA_BIN");
 const dispatcherDir = env("MARA_DISPATCHER");
@@ -45,28 +40,29 @@ mkdirSync(runtime, { recursive: true, mode: 0o700 });
 export const home = join(testDir, "home");
 mkdirSync(home, { recursive: true });
 
-const require = createRequire(import.meta.url);
-const { platforms } = require(join(dispatcherDir, "bin", "mara.cjs"));
-/** The files of the Node library in the dispatcher, and its manifest's members for them. */
-const { libraryFiles, libraryManifest } = await import(
-  join(dispatcherDir, "scripts", "packages.mjs")
-);
-
 /** The version that the installed packages carry, the build's own. */
 const version = execFileSync(maraBin, ["--version"], { encoding: "utf8" }).trim().split(" ")[1];
 
 /** The native package's name for this platform. */
 const nativeName = platforms.find(
-  (platform) => platform.os === process.platform && platform.cpu === process.arch,
+  (platform: { os: string; cpu: string }) => platform.os === process.platform && platform.cpu === process.arch,
 )?.name;
 
 /** Links `from` to `to`, or copies it where no link can be made, such as across filesystems. */
-function linkOrCopy(from, to) {
+function linkOrCopy(from: string, to: string) {
   try {
     linkSync(from, to);
   } catch {
     copyFileSync(from, to);
   }
+}
+
+/** The folders of an installation, and its `mara`. */
+export interface Installation {
+  dir: string;
+  dispatcher: string;
+  native: string;
+  mara: string;
 }
 
 /**
@@ -76,7 +72,7 @@ function linkOrCopy(from, to) {
  * `mara` of its own, whose mode and place the test may change without touching the build's.
  * Returns the installation's folders and its `mara`.
  */
-export function install(dir, { binary = true, addon: withAddon = true } = {}) {
+export function install(dir: string, { binary = true, addon: withAddon = true } = {}): Installation {
   if (withAddon && (addon === undefined || !existsSync(addon))) {
     throw new Error(
       `the Node cases need the built addon at ${addon}: build it with \`nx run mara-node:build\``,
@@ -108,7 +104,7 @@ export function install(dir, { binary = true, addon: withAddon = true } = {}) {
   copyFileSync(join(env("MARA_BROWSER_PACKAGE"), "errors.js"), join(dispatcher, "browser", "errors.js"));
   writeFileSync(join(native, "package.json"), JSON.stringify({ name: nativeName, version }));
   if (withAddon) {
-    linkOrCopy(addon, join(native, "bin", "mara.node"));
+    linkOrCopy(addon!, join(native, "bin", "mara.node"));
   }
   linkOrCopy(souffle, join(native, "bin", "souffle"));
   const mara = join(native, "bin", "mara");
@@ -131,7 +127,7 @@ export function pathWithoutMara() {
 }
 
 /** The environment of a client of the test: its runtime directory and `HOME`, and `extra`. */
-export function clientEnv(extra = {}) {
+export function clientEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const base = {
     PATH: process.env.PATH ?? "",
     HOME: home,
@@ -143,25 +139,44 @@ export function clientEnv(extra = {}) {
   );
 }
 
-const childScript = fileURLToPath(new URL("./library-child.mjs", import.meta.url));
+const childScript = fileURLToPath(new URL("./library-child.mts", import.meta.url));
+
+/** A message to a client's process: a call, or a change of its working directory. */
+export interface Request {
+  id: number;
+  name: string;
+  args?: Json;
+  options?: Json;
+  timed?: boolean;
+  chdir?: string;
+}
 
 /**
  * A client of the installation `installation`, created with `options`, in a Node process of its
  * own that runs in `cwd` with the environment `env`: `run(name, args, options, { timed })`
  * resolves with `{ result }`, or `{ error }` with the `MaraError`'s members, `promised`, whether
  * the call returned a promise without throwing, and for a timed call `times`
- * (`library-child.mjs`). `close()` ends the process.
+ * (`library-child.mts`). `close()` ends the process.
  */
-export function startClient(installation, { options = {}, cwd = installation.dir, env = clientEnv() } = {}) {
+export function startClient(
+  installation: Installation,
+  {
+    options = {},
+    cwd = installation.dir,
+    env = clientEnv(),
+  }: { options?: Json; cwd?: string; env?: NodeJS.ProcessEnv } = {},
+) {
   const child = fork(childScript, [join(installation.dir, "library.mjs"), JSON.stringify(options)], {
     cwd,
     env,
+    // Not the options of Vitest's worker, which a fork takes over by default.
+    execArgv: [],
     stdio: ["ignore", "inherit", "inherit", "ipc"],
   });
   let next = 0;
-  const pending = new Map();
-  child.on("message", (message) => {
-    const resolve = pending.get(message.id);
+  const pending = new Map<number, (answer: Answer) => void>();
+  child.on("message", (message: Answer) => {
+    const resolve = pending.get(message.id)!;
     pending.delete(message.id);
     resolve(message);
   });
@@ -173,7 +188,7 @@ export function startClient(installation, { options = {}, cwd = installation.dir
   });
   return {
     pid: child.pid,
-    run(name, args, options, { timed = false } = {}) {
+    run(name: string, args?: Json, options?: Json, { timed = false } = {}): Promise<Answer> {
       const id = next++;
       return new Promise((resolve) => {
         pending.set(id, resolve);
@@ -181,15 +196,15 @@ export function startClient(installation, { options = {}, cwd = installation.dir
       });
     },
     /** Changes the process's working directory, after the calls sent before. */
-    chdir(directory) {
+    chdir(directory: string) {
       const id = next++;
-      return new Promise((resolve) => {
+      return new Promise<Answer>((resolve) => {
         pending.set(id, resolve);
         child.send({ id, chdir: directory });
       });
     },
     close: () =>
-      new Promise((resolve) => {
+      new Promise<void>((resolve) => {
         if (child.exitCode !== null || child.signalCode !== null) {
           resolve();
           return;
@@ -201,7 +216,7 @@ export function startClient(installation, { options = {}, cwd = installation.dir
 }
 
 /** `mara daemon <args>` of the binary `mara` with the test's runtime directory, which must succeed. */
-export function daemon(mara, args, extra = {}) {
+export function daemon(mara: string, args: string[], extra: NodeJS.ProcessEnv = {}): Json {
   const ran = spawnSync(mara, ["--format", "json", "daemon", ...args], {
     cwd: testDir,
     env: clientEnv(extra),
@@ -212,7 +227,7 @@ export function daemon(mara, args, extra = {}) {
 }
 
 /** `mara daemon status` of the binary `mara`. */
-export const status = (mara) => daemon(mara, ["status"]);
+export const status = (mara: string) => daemon(mara, ["status"]);
 
 /**
  * The daemons of the test that run: processes whose environment holds its runtime directory and
@@ -220,13 +235,13 @@ export const status = (mara) => daemon(mara, ["status"]);
  */
 export function daemonsOfTest() {
   const entry = `XDG_RUNTIME_DIR=${runtime}`;
-  const found = [];
+  const found: number[] = [];
   for (const name of readdirSync("/proc")) {
     if (!/^\d+$/.test(name)) {
       continue;
     }
-    let executable;
-    let environment;
+    let executable: string;
+    let environment: string;
     try {
       executable = readlinkSync(`/proc/${name}/exe`).replace(/ \(deleted\)$/, "");
       environment = readFileSync(`/proc/${name}/environ`, "latin1");
@@ -241,7 +256,7 @@ export function daemonsOfTest() {
 }
 
 /** Waits until `check()` returns a value other than undefined, for at most 10 s, polling. */
-export async function waitFor(what, check) {
+export async function waitFor<T>(what: string, check: () => T | undefined): Promise<T> {
   const deadline = Date.now() + 10_000;
   for (;;) {
     const value = check();
@@ -254,7 +269,7 @@ export async function waitFor(what, check) {
 }
 
 /** Stops every daemon of the test, by `mara daemon stop` of each binary of `binaries`. */
-export async function stopDaemons(binaries) {
+export async function stopDaemons(binaries: string[]) {
   for (const mara of binaries) {
     if (existsSync(mara)) {
       daemon(mara, ["stop"]);

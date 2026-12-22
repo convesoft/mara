@@ -1,0 +1,23 @@
+{
+  "extends": "../../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declarationMap": false,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    // Vitest resolves imports with Vite.
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    // Node loads the `.mts` files itself and only removes their types.
+    "erasableSyntaxOnly": true,
+    // The packaging scripts and the browser package are JavaScript, whose types TypeScript infers.
+    "allowJs": true,
+    // The functions that Playwright runs in a page use the page's globals.
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "types": ["node"]
+  },
+  "include": ["**/*.ts", "**/*.mts"],
+  // `types.test.ts` compiles this module where the library is installed.
+  "exclude": ["library/types.ts"]
+}

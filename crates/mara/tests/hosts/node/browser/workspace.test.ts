@@ -3,9 +3,14 @@
 // expected bytes.
 
 import assert from "node:assert/strict";
-import { after, before, describe, test } from "node:test";
+import type { Browser } from "playwright";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import {
+  type Change,
+  type Json,
+  type Page,
+  type Server,
   encode,
   isPackageFile,
   launchBrowser,
@@ -14,8 +19,8 @@ import {
   replaceMids,
   requireSouffle,
   startServer,
-} from "../support/hosts.mjs";
-import { Compared } from "../support/workspace.mjs";
+} from "../support/hosts.ts";
+import { Compared } from "../support/workspace.ts";
 
 const SCHEMA_WITHOUT_REQUIREMENT = `format_version = 1
 statuses = ["draft", "accepted", "retired"]
@@ -42,7 +47,7 @@ Bytes that the caller wrote.
 `;
 
 /** `changes` with each MID that `pairs` holds replaced in their contents. */
-function paired(changes, pairs) {
+function paired(changes: Change[], pairs: Map<string, string>) {
   return changes.map(({ path, base, contents }) => ({
     path,
     base,
@@ -52,17 +57,17 @@ function paired(changes, pairs) {
 }
 
 describe("a browser workspace works on supplied files as CLI direct mode on a copy", { timeout: 300_000 }, () => {
-  let server;
-  let browser;
-  let page;
+  let server: Server;
+  let browser: Browser;
+  let page: Page;
 
-  before(async () => {
+  beforeAll(async () => {
     server = await startServer();
     browser = await launchBrowser();
     page = await openPage(browser, server);
   });
 
-  after(async () => {
+  afterAll(async () => {
     await page?.close();
     await browser?.close();
     await server?.close();
@@ -134,7 +139,7 @@ describe("a browser workspace works on supplied files as CLI direct mode on a co
 
   test("the caller's removal is a change; a file written back or added and removed is none", async () => {
     const workspace = await Compared.create(page, "workspace");
-    const reqs = workspace.supplied.files.get("docs/reqs.mara.md");
+    const reqs = workspace.supplied.files.get("docs/reqs.mara.md")!;
     await workspace.remove("docs/needs.mara.md");
     await workspace.write("docs/reqs.mara.md", "# Other bytes\n");
     await workspace.write("docs/reqs.mara.md", reqs);
@@ -147,7 +152,7 @@ describe("a browser workspace works on supplied files as CLI direct mode on a co
 
   test("an item that the caller wrote reads as its bytes hold it", async () => {
     const workspace = await Compared.create(page, "workspace");
-    const reqs = workspace.supplied.files.get("docs/reqs.mara.md").toString("utf8");
+    const reqs = workspace.supplied.files.get("docs/reqs.mara.md")!.toString("utf8");
     await workspace.write("docs/reqs.mara.md", reqs + writtenItem);
     const got = await workspace.request("get", { node: "REQ-WRITTEN" });
     assert.equal(got.content, "Bytes that the caller wrote.");
@@ -155,7 +160,7 @@ describe("a browser workspace works on supplied files as CLI direct mode on a co
 
   test("the caller's configuration, schema and .gitignore apply as in CLI direct mode", async () => {
     const workspace = await Compared.create(page, "workspace");
-    const config = workspace.supplied.files.get(".mara/config.toml").toString("utf8");
+    const config = workspace.supplied.files.get(".mara/config.toml")!.toString("utf8");
     const narrowed = config.replace('include = ["docs/**/*.mara.md"]', 'include = ["docs/reqs.mara.md"]');
     assert.notEqual(narrowed, config);
     for (const [path, contents] of [
@@ -175,13 +180,13 @@ describe("a browser workspace works on supplied files as CLI direct mode on a co
     const program = '.include "mara.dl"\n.decl drafted(m: Mid)\ndrafted(m) :- item(m, "requirement", _, "draft", _, _).\n';
     await workspace.write(".mara/rules/drafts.dl", program);
     await workspace.request("project_validate");
-    const config = workspace.supplied.files.get(".mara/config.toml").toString("utf8");
+    const config = workspace.supplied.files.get(".mara/config.toml")!.toString("utf8");
     const declared =
       `${config}\n[rules]\nprograms = [".mara/rules/*.dl"]\n\n[invariants.drafted]\n` +
       'program = ".mara/rules/drafts.dl"\nrelation = "drafted"\nseverity = "warning"\nmessage = "Still a draft"\n';
     await workspace.write(".mara/config.toml", declared);
     const validated = await workspace.request("project_validate");
-    assert.equal(validated.diagnostics.filter((d) => d.code === "drafted").length, 2, JSON.stringify(validated));
+    assert.equal(validated.diagnostics.filter((d: Json) => d.code === "drafted").length, 2, JSON.stringify(validated));
     await workspace.request("item_list");
   });
 
@@ -276,7 +281,7 @@ describe("a browser workspace works on supplied files as CLI direct mode on a co
       caches: [],
       opfs: [],
     });
-    const notPackage = (path) => path !== "/" && !isPackageFile(path);
+    const notPackage = (path: string) => path !== "/" && !isPackageFile(path);
     const origin = new URL(server.url).origin;
     assert.deepEqual(
       page.requests.filter((url) => new URL(url).origin !== origin || notPackage(new URL(url).pathname)),
