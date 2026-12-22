@@ -134,7 +134,7 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 .decl folded(text: symbol, folded: symbol)
 .decl edge(rel: Rel, src: Mid, dst: Mid, path: Path, line: number)
 .decl code_link(rel: Rel, dst: Mid, path: Path, line: number, marker_line: number, declaration: symbol)
-.decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol)
+.decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol)
 .decl test_module(path: Path, line: number, name: symbol, file: Path)
 .decl source_complete(source: symbol)
 ```
@@ -152,7 +152,7 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 - `source_complete` names a source whose records are all present ([Inputs a request supplies](#inputs-a-request-supplies)).
 - `code_link` holds a row for each link from a [file scanned at its configured level](../code.mara.md#operations-that-read-code) and each item whose ID its marker names: the marker's relation, the item's MID, the code location's path and line, the marker's line, and the owning declaration's name. At the basic level the location's line is the marker's and the name is empty, so the grammar level changes values, never columns.
 - A fallback scan supplies no rows, even for markers visible in `relation list`. In a successful scan, an invalid or unresolved marker gives no row. A disallowed target still gives one. `code_link` is empty in a run of a request that reads no code ([Operations that read code](../code.mara.md#operations-that-read-code)).
-- `test_declaration` holds a row for each [test in source](../results.mara.md#test-declarations): its path, first and last line, the modules or suites around it and its name. `test_module` holds a row for each module that names its file: the path and line of its declaration, its name and the file's path. Only a program that names one of the two gets rows of either. A program that declares a relation of either name itself is refused.
+- `test_declaration` holds a row for each [test in source](../results.mara.md#test-declarations): its path, first and last line, the modules or suites around it, its name, and `own` when its cases have that name or `derived` when they can have others. `test_module` holds a row for each module that names its file: the path and line of its declaration, its name and the file's path. Only a program that names one of the two gets rows of either. A program that declares a relation of either name itself is refused.
 - The file's format version starts at 1 and changes only with a released contract change, never for internal iterations.
 
 ## Admitted program profile

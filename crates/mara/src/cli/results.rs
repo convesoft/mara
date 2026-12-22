@@ -1,11 +1,12 @@
 //! `results read`: REQ-READ-TEST-REPORT in `docs/results.mara.md`.
 //!
-//! It turns the XML reports of a test runner into the `test_case` rows that a query takes as an
+//! It turns the reports of a test runner into the `test_case` rows that a query takes as an
 //! input. The client runs it itself: no daemon and no MCP tool serves it, and it reads the named
 //! files and no document, code or configuration.
 
 mod crates;
 mod profile;
+mod vitest;
 
 use std::fs::File;
 use std::io::Read as _;
@@ -17,7 +18,7 @@ use super::{
     Args, Argument, Context, FORMAT_VERSION, Failure, Kind, Operation, Opt, Response, Run, SUCCESS,
 };
 use crates::{Crates, Place};
-use profile::{Case, Profile};
+use profile::{Outcome, Profile};
 
 pub const READ: Operation = Operation {
     words: &["results", "read"],
@@ -34,21 +35,27 @@ pub const READ: Operation = Operation {
 const REPORTER: Opt = Opt {
     name: "reporter",
     value: "name",
-    help: "The runner that wrote the reports: `nextest`.",
+    help: "The runner that wrote the reports: `nextest`, or `vitest` for its JSON report.",
     repeatable: false,
     required: true,
     kind: Kind::Text,
-    check: |value| Profile::named(value).map(drop),
+    check: |value| match value {
+        VITEST => Ok(()),
+        _ => Profile::named(value).map(drop),
+    },
 };
 
-/// `--cargo-metadata <file>`: the crates that the runner tested.
+/// The reporter whose reports are JSON; every other is a profile.
+const VITEST: &str = "vitest";
+
+/// `--cargo-metadata <file>`: the crates that nextest tested.
 const CARGO_METADATA: Opt = Opt {
     name: "cargo-metadata",
     value: "file",
     help: "The output of `cargo metadata --format-version 1 --no-deps`, relative to the working \
-           directory.",
+           directory. nextest needs it.",
     repeatable: false,
-    required: true,
+    required: false,
     kind: Kind::Text,
     check: |_| Ok(()),
 };
@@ -72,35 +79,52 @@ const CANDIDATE: Opt = Opt {
 /// cases.
 const LARGEST_FILE: u64 = 64 * 1024 * 1024;
 
-/// A report that is no XML of the runner's form.
+/// A report that does not have the runner's form.
 const INVALID_REPORT: &str = "invalid-report";
 /// The crate description is not the output of `cargo metadata`.
 const INVALID_METADATA: &str = "invalid-cargo-metadata";
 
+/// A case of a report.
+struct Case {
+    run: String,
+    /// As a message shows it.
+    name: String,
+    /// The outcome of each attempt, the first execution first.
+    attempts: Vec<Outcome>,
+    /// Every place where its test could be declared.
+    places: Vec<Place>,
+}
+
 // @mara implements REQ-READ-TEST-REPORT
 fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let reporter = required(args, &REPORTER)?;
-    let metadata = required(args, &CARGO_METADATA)?;
     let candidate = required(args, &CANDIDATE)?;
-    let profile = Profile::named(reporter).expect("checked before the operation ran");
     let root = context.root()?;
-    let bytes = read(context, metadata)?;
-    let crates = Crates::read(&bytes, &root)
-        .map_err(|why| Failure::new(INVALID_METADATA, format!("{metadata} {why}")))?;
+    let nextest = match (reporter, args.value(CARGO_METADATA.name)) {
+        (VITEST, None) => None,
+        (VITEST, Some(_)) => {
+            let why = "`--cargo-metadata` describes the crates of nextest, not of `vitest`";
+            return Err(Failure::rejected(why.to_owned()));
+        }
+        _ => {
+            let metadata = required(args, &CARGO_METADATA)?;
+            let profile = Profile::named(reporter).expect("checked before the operation ran");
+            let crates = Crates::read(&read(context, metadata)?, &root)
+                .map_err(|why| Failure::new(INVALID_METADATA, format!("{metadata} {why}")))?;
+            Some((profile, crates))
+        }
+    };
     let mut rows = Vec::new();
     for report in args.arguments() {
-        let invalid = |why: String| Failure::new(INVALID_REPORT, format!("{report}: {why}"));
-        let text = String::from_utf8(read(context, report)?)
-            .map_err(|_| invalid("it is not UTF-8".to_owned()))?;
-        // Without a DTD, no entity can expand.
-        let options = ParsingOptions {
-            allow_dtd: false,
-            ..ParsingOptions::default()
+        let bytes = read(context, report)?;
+        let cases = match &nextest {
+            Some((profile, crates)) => xml_cases(bytes, profile, crates),
+            None => vitest::cases(&bytes, &root),
         };
-        let document = Document::parse_with_options(&text, options)
-            .map_err(|error| invalid(error.to_string()))?;
-        for case in profile.cases(&document).map_err(invalid)? {
-            write_rows(&case, candidate, &crates, &mut rows);
+        let cases =
+            cases.map_err(|why| Failure::new(INVALID_REPORT, format!("{report}: {why}")))?;
+        for case in &cases {
+            write_rows(case, candidate, &mut rows);
         }
     }
     let mut json = String::new();
@@ -115,27 +139,44 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     })
 }
 
-/// Adds the rows of `case` in JSON form: one for each attempt and place, with an empty place when
-/// it has none.
-fn write_rows(case: &Case, candidate: &str, crates: &Crates, rows: &mut Vec<String>) {
-    let mut places = crates.places(case.binary, case.test);
-    if places.is_empty() {
-        places.push(Place {
-            path: String::new(),
-            suite: String::new(),
-            test: String::new(),
-        });
-    }
-    let name = format!("{} {}", case.binary, case.test);
+/// The cases of an XML `report`, read with `profile`, whose tests are in `crates`.
+fn xml_cases(report: Vec<u8>, profile: &Profile, crates: &Crates) -> Result<Vec<Case>, String> {
+    let text = String::from_utf8(report).map_err(|_| "it is not UTF-8")?;
+    // Without a DTD, no entity can expand.
+    let options = ParsingOptions {
+        allow_dtd: false,
+        ..ParsingOptions::default()
+    };
+    let document =
+        Document::parse_with_options(&text, options).map_err(|error| error.to_string())?;
+    let cases = profile.cases(&document)?.into_iter();
+    Ok(cases
+        .map(|case| Case {
+            run: case.run.to_owned(),
+            name: format!("{} {}", case.binary, case.test),
+            attempts: case.attempts,
+            places: crates.places(case.binary, case.test),
+        })
+        .collect())
+}
+
+/// Adds the rows of `case` in JSON form: one for each attempt and place.
+fn write_rows(case: &Case, candidate: &str, rows: &mut Vec<String>) {
     for (index, outcome) in case.attempts.iter().enumerate() {
-        for place in &places {
+        for place in &case.places {
             let mut row = String::from("[");
-            for text in [case.run, candidate, &name] {
+            for text in [&*case.run, candidate, &case.name] {
                 json::string(&mut row, text);
                 row.push(',');
             }
             row.push_str(&(index + 1).to_string());
-            for text in [outcome.name(), &place.path, &place.suite, &place.test] {
+            for text in [outcome.name(), &place.path] {
+                row.push(',');
+                json::string(&mut row, text);
+            }
+            row.push(',');
+            row.push_str(&place.line.to_string());
+            for text in [&place.suite, &place.test] {
                 row.push(',');
                 json::string(&mut row, text);
             }

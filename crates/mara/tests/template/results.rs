@@ -1,5 +1,5 @@
 //! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI, with the Rust
-//! grammar.
+//! and TypeScript grammars.
 
 use std::fs;
 use std::path::Path;
@@ -13,31 +13,35 @@ const COMMIT: &str = "0000000000000000000000000000000000000000";
 
 /// A lean project with the fixture Rust grammar and Mara's test query cached and pinned for `crates/**/*.rs`.
 fn project() -> Project {
+    project_in("rust", "0.24.2", "crates/**/*.rs")
+}
+
+/// A lean project with the fixture grammar `version` of `language` and Mara's test query cached and
+/// pinned for the files `include`.
+fn project_in(language: &str, version: &str, include: &str) -> Project {
     let project = Project::from_template("lean");
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars/rust");
-    let wasm = fs::read(fixtures.join("tree-sitter-rust.wasm")).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars");
+    let fixtures = fixtures.join(language);
+    let wasm = fs::read(fixtures.join(format!("tree-sitter-{language}.wasm"))).unwrap();
     let tags = fs::read(fixtures.join("tags.scm")).unwrap();
     let checksum = mara::grammar::checksum(&wasm, &tags);
-    let cache = project
-        .root()
-        .join(format!("home/.cache/mara/grammars/rust/0.24.2/{checksum}"));
-    fs::create_dir_all(&cache).unwrap();
-    fs::write(cache.join(mara::grammar::WASM_FILE), wasm).unwrap();
-    fs::write(cache.join(mara::grammar::TAGS_FILE), tags).unwrap();
+    let cache = project.root().join("home/.cache/mara");
+    let grammar = cache.join(format!("grammars/{language}/{version}/{checksum}"));
+    fs::create_dir_all(&grammar).unwrap();
+    fs::write(grammar.join(mara::grammar::WASM_FILE), wasm).unwrap();
+    fs::write(grammar.join(mara::grammar::TAGS_FILE), tags).unwrap();
     let queries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../queries");
-    let tests = fs::read(queries.join("rust/tests.scm")).unwrap();
+    let tests = fs::read(queries.join(language).join("tests.scm")).unwrap();
     let tests_checksum = mara_engine::hash::Hash::of_bytes(&tests);
-    let cache = project.root().join(format!(
-        "home/.cache/mara/tests/rust/{COMMIT}/{tests_checksum}"
-    ));
-    fs::create_dir_all(&cache).unwrap();
-    fs::write(cache.join(mara::grammar::TESTS_FILE), tests).unwrap();
+    let query = cache.join(format!("tests/{language}/{COMMIT}/{tests_checksum}"));
+    fs::create_dir_all(&query).unwrap();
+    fs::write(query.join(mara::grammar::TESTS_FILE), tests).unwrap();
     let path = project.path().join(".mara/config.toml");
     let config = fs::read_to_string(&path).unwrap();
     let code = format!(
-        "\n[code]\nformat_version = 1\n\n[code.languages.rust]\ninclude = [\"crates/**/*.rs\"]\n\
+        "\n[code]\nformat_version = 1\n\n[code.languages.{language}]\ninclude = [\"{include}\"]\n\
          comment_prefixes = [\"//\"]\n\
-         grammar = {{ version = \"0.24.2\", checksum = \"blake3:{checksum}\" }}\n\
+         grammar = {{ version = \"{version}\", checksum = \"blake3:{checksum}\" }}\n\
          tests = {{ commit = \"{COMMIT}\", checksum = \"blake3:{tests_checksum}\" }}\n"
     );
     fs::write(path, config + &code).unwrap();
@@ -62,7 +66,7 @@ fn results(project: &Project, cases: &Value, candidate: &str, complete: bool) ->
 
 /// One attempt of `case` for candidate `now`, declared as `suite` and `test` in `path`.
 fn case(case: &str, attempt: u32, result: &str, path: &str, suite: &str, test: &str) -> Value {
-    json!(["run", "now", case, attempt, result, path, suite, test])
+    json!(["run", "now", case, attempt, result, path, 0, suite, test])
 }
 
 const LIB: &str = "crates/app/src/lib.rs";
@@ -110,7 +114,17 @@ fn a_case_passes_only_when_every_attempt_of_every_run_passed() {
         // The same attempts as first executions of separate runs, such as shards.
         let runs: Vec<Value> = numbered
             .map(|(result, run)| {
-                json!([run.to_string(), "now", "app one", 1, result, LIB, "", "one"])
+                json!([
+                    run.to_string(),
+                    "now",
+                    "app one",
+                    1,
+                    result,
+                    LIB,
+                    0,
+                    "",
+                    "one"
+                ])
             })
             .collect();
         assert_eq!(
@@ -225,7 +239,7 @@ fn a_case_that_fits_several_tests_or_none_proves_nothing() {
             ["app one", "ambiguous"],
             [m, "ambiguous"],
             ["app generated", "no_declaration"],
-            ["gone one", "unknown_crate"],
+            ["gone one", "unknown_file"],
         ])
     );
 }
@@ -620,7 +634,7 @@ fn tests_that_start_on_one_line_keep_their_own_results() {
 fn the_gate_takes_the_results_of_several_builds_together() {
     let project = one_test();
     let other = case("app other", 1, "pass", LIB, "", "other");
-    let release = json!(["release", "now", "app one", 1, "pass", LIB, "", "one"]);
+    let release = json!(["release", "now", "app one", 1, "pass", LIB, 0, "", "one"]);
     let judge = |cases: Value| {
         let input = project.input("test_case", &cases);
         let args = [
@@ -635,4 +649,226 @@ fn the_gate_takes_the_results_of_several_builds_together() {
     };
     assert_eq!(judge(json!([other])), "failed");
     assert_eq!(judge(json!([other, release])), "passed");
+}
+
+/// The tests that `rstest` and `test-case` generate are in a module with the function's name.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+#[test]
+fn a_generated_case_fits_the_function_it_comes_from() {
+    let mut project = project();
+    project.write(&["REQ-TOP", "REQ-INNER", "REQ-PLAIN"].map(accepted));
+    project.code(&[(
+        LIB,
+        "// @mara verifies REQ-TOP\n#[rstest]\n#[case(1)]\nfn adds(#[case] n: u32) {}\n\
+         mod inner {\n    // @mara verifies REQ-INNER\n    #[test_case(1)]\n    fn adds(n: u32) {}\n}\n\
+         // @mara verifies REQ-PLAIN\n#[test]\nfn plain() {}\n"
+            .into(),
+    )]);
+    let in_lib = |result: &str, suite: &str, test: &str| {
+        case(&format!("app {suite}::{test}"), 1, result, LIB, suite, test)
+    };
+    let cases = json!([
+        in_lib("pass", "adds", "case_1"),
+        in_lib("fail", "adds::case_2", "n_1_1"),
+        in_lib("pass", "inner::adds", "_1_expects"),
+        // Not generated from any of the three.
+        in_lib("pass", "adds_more", "case_1"),
+        in_lib("pass", "plain", "case_1"),
+        in_lib("pass", "other::adds", "case_1"),
+    ]);
+    let mut found = results(&project, &cases, "now", true);
+    found.sort();
+    let row = |id: &str, line: &str, name: &str, case: &str, state: &str| {
+        [id, LIB, line, name, case, state]
+            .map(str::to_owned)
+            .to_vec()
+    };
+    assert_eq!(
+        found,
+        [
+            row(
+                "REQ-INNER",
+                "8",
+                "adds",
+                "app inner::adds::_1_expects",
+                "pass"
+            ),
+            row("REQ-PLAIN", "12", "plain", "", "not_run"),
+            row("REQ-TOP", "4", "adds", "app adds::case_1", "pass"),
+            row("REQ-TOP", "4", "adds", "app adds::case_2::n_1_1", "fail"),
+        ]
+    );
+    let input = project.input("test_case", &cases);
+    let args = ["--input", &input, "--input", "candidate=now"];
+    assert_eq!(
+        project.rows("execute", "unmatched-cases", &args),
+        rows(&[
+            ["app adds_more::case_1", "no_declaration"],
+            ["app plain::case_1", "no_declaration"],
+            ["app other::adds::case_1", "no_declaration"],
+        ])
+    );
+}
+
+/// The sources and the report in `fixtures/results`, made by Vitest 5.1.2 with
+/// `vitest run --includeTaskLocation --reporter=json`.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests() {
+    const FILES: [&str; 5] = [
+        "broken.test",
+        "crash.test",
+        "notes.test",
+        "shared",
+        "teardown.test",
+    ];
+    let mut project = project_in("typescript", "0.23.2", "web/**/*.ts");
+    let contracts = [
+        "REQ-PLAIN",
+        "REQ-TABLE",
+        "REQ-LOOP",
+        "REQ-FLAKY",
+        "REQ-SKIPPED",
+        "REQ-OWN-FUNCTION",
+        "REQ-SHARED",
+        "REQ-CRASH",
+        "REQ-BROKEN",
+        "REQ-TEARDOWN",
+    ];
+    project.write(&contracts.map(accepted));
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    let paths = FILES.map(|file| format!("web/{file}.ts"));
+    let sources =
+        FILES.map(|file| fs::read_to_string(fixtures.join(format!("vitest/{file}.ts"))).unwrap());
+    let code: Vec<(&str, String)> = paths.iter().map(String::as_str).zip(sources).collect();
+    project.code(&code);
+    let report = fs::read_to_string(fixtures.join("vitest.json")).unwrap();
+    let report = report.replace("/workspace", project.path().to_str().unwrap());
+    fs::write(project.root().join("report.json"), report).unwrap();
+    let read = project.mara(&[
+        "results",
+        "read",
+        "../report.json",
+        "--reporter",
+        "vitest",
+        "--candidate",
+        "now",
+    ]);
+    assert_eq!(read.status, 0, "{read:#?}");
+    let cases = &read.json["rows"];
+    let mut found = results(&project, cases, "now", true);
+    found.sort();
+    let row = |id: &str, file: &str, line: &str, name: &str, case: &str, state: &str| {
+        let path = format!("web/{file}.ts");
+        let case = match case {
+            "" => String::new(),
+            case => format!("{path}:{case}"),
+        };
+        [id, &path, line, name, &case, state]
+            .map(str::to_owned)
+            .to_vec()
+    };
+    let notes = "notes.test";
+    let kind = "finds a ${kind}";
+    let kind = &format!("`{kind}`");
+    assert_eq!(
+        found,
+        [
+            row(
+                "REQ-BROKEN",
+                "broken.test",
+                "5",
+                "never runs",
+                "",
+                "not_run"
+            ),
+            row(
+                "REQ-CRASH",
+                "crash.test",
+                "4",
+                "before the crash",
+                "4 before the crash",
+                "error"
+            ),
+            row("REQ-FLAKY", notes, "26", "syncs", "26 syncs", "flaky"),
+            row(
+                "REQ-LOOP",
+                notes,
+                "18",
+                kind,
+                "18 search > finds a body",
+                "pass"
+            ),
+            row(
+                "REQ-LOOP",
+                notes,
+                "18",
+                kind,
+                "18 search > finds a title",
+                "pass"
+            ),
+            // Mara does not see that `signedIn` is a test function: the marker is on the file.
+            row("REQ-OWN-FUNCTION", notes, "1", "", "", "not_a_test"),
+            row(
+                "REQ-PLAIN",
+                notes,
+                "21",
+                "saves a note",
+                "21 search > saves a note",
+                "pass"
+            ),
+            row(
+                "REQ-PLAIN",
+                notes,
+                "5",
+                "saves a note",
+                "5 saves a note",
+                "pass"
+            ),
+            row("REQ-SHARED", "shared", "5", "exports", "", "not_run"),
+            row("REQ-SKIPPED", notes, "32", "prints", "32 prints", "skipped"),
+            row("REQ-TABLE", notes, "8", "adds %i", "8 adds 1", "pass"),
+            row("REQ-TABLE", notes, "8", "adds %i", "8 adds 2", "fail"),
+            row(
+                "REQ-TEARDOWN",
+                "teardown.test",
+                "8",
+                "closes",
+                "8 cleanup > closes",
+                "pass"
+            ),
+        ]
+    );
+    let input = project.input("test_case", cases);
+    let args = ["--input", &input, "--input", "candidate=now"];
+    assert_eq!(
+        project.rows("execute", "unmatched-cases", &args),
+        rows(&[
+            ["web/broken.test.ts", "no_declaration"],
+            ["web/notes.test.ts:37 shares", "no_declaration"],
+            ["web/notes.test.ts:41 exports", "no_declaration"],
+            ["web/teardown.test.ts", "no_declaration"],
+        ])
+    );
+    let complete = [&args[..], &["--complete", "test_case"]].concat();
+    for (contract, outcome) in [
+        ("REQ-PLAIN", "passed"),
+        ("REQ-LOOP", "passed"),
+        ("REQ-TABLE", "failed"),
+        ("REQ-CRASH", "failed"),
+    ] {
+        assert_eq!(gate(&project, contract, &complete).0, outcome, "{contract}");
+    }
+
+    // A plain title moved to the lines of another test after the run.
+    let moved = code[2].1.replace("saves a note", "loses a note");
+    project.code(&[("web/notes.test.ts", moved)]);
+    let found = results(&project, cases, "now", true);
+    let states: Vec<&str> = (found.iter())
+        .filter(|row| row[0] == "REQ-PLAIN")
+        .map(|row| row[5].as_str())
+        .collect();
+    assert_eq!(states, ["not_run", "not_run"]);
 }

@@ -5,10 +5,13 @@ use std::fs;
 use crate::grammar::unavailable;
 use crate::{Project, documents};
 
-/// Copies `test_declaration`, and `test_module` with its line twice.
+/// Copies `test_declaration`, with the tests whose cases can have other names again in `derived`, and
+/// `test_module` with its line twice.
 const PROGRAM: &str = ".include \"mara.dl\"\n\
     .decl found(path: Path, line: number, last_line: number, suite: symbol, name: symbol)\n\
-    found(p, l, z, s, n) :- test_declaration(p, l, z, s, n).\n\
+    found(p, l, z, s, n) :- test_declaration(p, l, z, s, n, _).\n\
+    .decl derived(path: Path, line: number, last_line: number, suite: symbol, name: symbol)\n\
+    derived(p, l, z, s, n) :- test_declaration(p, l, z, s, n, \"derived\").\n\
     .decl modules(path: Path, line: number, last_line: number, name: symbol, file: symbol)\n\
     modules(p, l, l, n, f) :- test_module(p, l, n, f).\n";
 
@@ -62,7 +65,7 @@ fn project() -> Project {
              description = \"Tests\"\n"
         )
     };
-    let config = config + &query("found") + &query("modules");
+    let config = config + &query("found") + &query("derived") + &query("modules");
     project.write(".mara/config.toml", config);
     project
 }
@@ -167,6 +170,186 @@ fn a_given_tags_query_adds_tests_unless_mara_cannot_evaluate_it() {
         let problems = unavailable(&validated);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].2.contains(name), "{problems:?}");
+    }
+}
+
+/// Tests that a macro generates from a function, once for each set of values.
+const GENERATED: &str = r#"#[rstest]
+#[case(1)]
+// One more.
+#[case(2)]
+fn cases(#[case] n: u32) {}
+mod inner {
+    #[test_case(1; "one")]
+    #[test_case::test_matrix([1, 2])]
+    #[test]
+    fn both(n: u32) {}
+}
+#[rstest]
+struct NoTest;
+fn plain() {}
+"#;
+
+// @mara verifies REQ-TEST-DECLARATIONS
+#[test]
+fn a_rust_test_with_generated_cases_says_so() {
+    let mut project = project();
+    project.install_grammar("rust");
+    project.install_tests("rust");
+    project.write("src/login.rs", GENERATED);
+    let path = "src/login.rs";
+    let rows = [
+        at(path, 5, 5, "", "cases"),
+        at(path, 10, 10, "inner", "both"),
+    ];
+    assert_eq!(found(&project), rows);
+    assert_eq!(execute(&project, "derived"), rows);
+}
+
+/// Each way to write a Vitest test, and calls that only look like one.
+const VITEST: &str = r#"import { describe, it, test } from "vitest";
+test("plain", () => {});
+it('single "quotes"', () => {});
+test(`backticks`, () => {});
+test.skip(`skipped`, () => {});
+test.concurrent.only("modifiers", { retry: 2 }, async () => {});
+test.skipIf(process.platform === "win32")("conditional", () => {});
+test.todo("later");
+test
+  .concurrent
+  .each([[1, 2]])
+  (
+    "far %i",
+    () => {},
+  );
+test.each`
+  a | b
+  ${1} | ${2}
+`("table $a", () => {});
+it.skipIf(false).for([1])("for %i", () => {});
+test("it\'s escaped\n", () => {});
+for (const k of ["p"]) test(`loop ${k}`, () => {});
+test(login.name, () => {});
+describe("suite", { timeout: 1 }, () => {
+  describe.each(["x"])(`inner %s`, (name) => {
+    it("nested", () => {});
+  });
+  describe.skip(Login, () => {
+    test("in a class", () => {});
+  });
+});
+/test/.test("a regular expression");
+test.extend({});
+test.beforeEach("no test", () => {});
+test.each([1]);
+context.test("no test", () => {});
+testing("no test", () => {});
+it.next(1);
+const text = `
+test("quoted", () => {});
+`;
+"#;
+
+/// A project whose configuration declares `language` for the files `include`, with its fixture
+/// grammar and Mara's test query.
+fn javascript(language: &str, include: &str) -> Project {
+    let mut project = project();
+    let config = project.read(".mara/config.toml");
+    let (config, other) = config.split_once("[code.languages.typescript]").unwrap();
+    let (_, rest) = other.split_once("\n\n").unwrap();
+    let declared = format!(
+        "\n[code.languages.{language}]\ninclude = [\"{include}\"]\ncomment_prefixes = [\"//\"]\n"
+    );
+    project.write(".mara/config.toml", format!("{config}{rest}{declared}"));
+    project.install_grammar(language);
+    project.install_tests(language);
+    project
+}
+
+// @mara verifies REQ-TEST-DECLARATIONS
+#[test]
+fn each_vitest_test_is_one_row_with_its_suites_and_lines() {
+    for (language, path) in [
+        ("javascript", "web/a.test.js"),
+        ("typescript", "web/a.test.ts"),
+    ] {
+        let project = javascript(language, "web/**");
+        project.write(path, VITEST);
+        let derived = [
+            at(path, 9, 15, "", "far %i"),
+            at(path, 16, 19, "", "table $a"),
+            at(path, 20, 20, "", "for %i"),
+            at(path, 21, 21, "", r#""it\'s escaped\n""#),
+            at(path, 22, 22, "", "`loop ${k}`"),
+            at(path, 23, 23, "", "login.name"),
+        ];
+        let own = [
+            at(path, 2, 2, "", "plain"),
+            at(path, 3, 3, "", r#"single "quotes""#),
+            at(path, 4, 4, "", "backticks"),
+            at(path, 5, 5, "", "skipped"),
+            at(path, 6, 6, "", "modifiers"),
+            at(path, 7, 7, "", "conditional"),
+            at(path, 8, 8, "", "later"),
+            at(path, 26, 26, "suite::inner %s", "nested"),
+            at(path, 29, 29, "suite::Login", "in a class"),
+        ];
+        assert_eq!(execute(&project, "derived"), derived, "{language}");
+        let mut all = [own.as_slice(), &derived].concat();
+        all.sort();
+        assert_eq!(found(&project), all, "{language}");
+    }
+}
+
+// @mara verifies REQ-TEST-DECLARATIONS
+#[test]
+fn typescript_tests_can_have_types() {
+    let project = javascript("typescript", "web/**");
+    let path = "web/a.test.ts";
+    project.write(
+        path,
+        "test.each<[number, Array<string>]>([[1, []]])(\"typed %i\", (n: number) => {});\n\
+         describe<Context>(\"suite\", () => {\n  test<Context>(\"generic\", (c) => {});\n});\n",
+    );
+    assert_eq!(
+        found(&project),
+        [
+            at(path, 1, 1, "", "typed %i"),
+            at(path, 3, 3, "suite", "generic"),
+        ]
+    );
+    assert_eq!(
+        execute(&project, "derived"),
+        [at(path, 1, 1, "", "typed %i")]
+    );
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn a_marked_test_call_owns_its_marker() {
+    for (language, path) in [
+        ("javascript", "web/a.test.js"),
+        ("typescript", "web/a.test.ts"),
+    ] {
+        let project = javascript(language, "web/**");
+        project.write(
+            path,
+            "// @mara implements REQ-LOGIN\ntest(\"signs in\", () => {\n  \
+             // @mara implements REQ-AUDIT\n  login();\n});\n\
+             // @mara implements REQ-LOGIN-AUDIT\ndescribe(\"audits\", () => {});\n",
+        );
+        let owners = |item: &str| {
+            let args = ["relation", "list", item, "--relation", "implemented_by"];
+            let result = project.json(&args, 0);
+            let code = &result["connections"][0]["neighbour"];
+            (
+                code["line"].as_u64().unwrap(),
+                code["declaration"].as_str().unwrap().to_owned(),
+            )
+        };
+        assert_eq!(owners("REQ-LOGIN"), (2, "signs in".into()), "{language}");
+        assert_eq!(owners("REQ-AUDIT"), (2, "signs in".into()), "{language}");
+        assert_eq!(owners("REQ-LOGIN-AUDIT"), (7, "audits".into()));
     }
 }
 

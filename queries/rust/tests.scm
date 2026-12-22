@@ -16,6 +16,24 @@
   (function_item name: (identifier) @test.name) @test.definition
   (#eq? @_attribute "test"))
 
+; Tests that `rstest` and `test-case` generate from a function: one per set of values, in a module
+; with the function's name.
+((attribute_item
+    (attribute
+      [
+        (identifier) @_attribute
+        (scoped_identifier name: (identifier) @_attribute)
+      ]) @test.derived)
+  .
+  [
+    (attribute_item)
+    (line_comment)
+    (block_comment)
+  ]*
+  .
+  (function_item name: (identifier) @test.name) @test.definition
+  (#any-of? @_attribute "rstest" "test_case" "test_matrix"))
+
 ; Modules around tests.
 (mod_item
   name: (identifier) @namespace.name
