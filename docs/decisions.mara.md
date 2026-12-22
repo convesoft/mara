@@ -386,4 +386,5 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - Run every JavaScript test of this repository with Vitest and write it in TypeScript. Projects that use Mara run Vitest, so Mara has to read its reports. With the same runner here, one reporter profile covers both and these tests exercise it.
 - Check the types with `tsc --noEmit` in the `typecheck` target, because Vitest removes types without checking them.
 - Keep the published files and the packaging scripts in JavaScript, which Node runs without a build.
+- Run the tests of the installed packages in `mara-npm:verify-install`, not in `mara-npm:test`, because they need the packed tarballs. A script starts Vitest for them, because Vitest's command line refuses `--registry`.
 - **Rejected** `node:test` with TypeScript. It needs no dependency, but Mara would need a second JavaScript reporter profile.
