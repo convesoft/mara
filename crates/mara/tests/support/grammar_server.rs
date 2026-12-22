@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The version of the fixture grammars by language.
 pub const FIXTURE_VERSIONS: [(&str, &str); 4] = [
@@ -37,8 +37,8 @@ pub fn fixture(language: &str) -> (Vec<u8>, Vec<u8>, &'static str) {
 pub struct GrammarServer {
     port: u16,
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    /// The peer of each connection accepted, in the order accepted.
-    accepted: Arc<Mutex<Vec<SocketAddr>>>,
+    /// The connections accepted.
+    accepted: Arc<AtomicUsize>,
     /// The connections that [`GrammarServer::connections`] made itself.
     sentinels: AtomicUsize,
     stop: Arc<AtomicBool>,
@@ -52,16 +52,16 @@ impl GrammarServer {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
         let port = listener.local_addr().unwrap().port();
         let files = Arc::new(Mutex::new(HashMap::new()));
-        let accepted = Arc::new(Mutex::new(Vec::new()));
+        let accepted = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (files, accepted, stop) = (files.clone(), accepted.clone(), stop.clone());
             thread::spawn(move || {
-                while let Ok((stream, peer)) = listener.accept() {
+                while let Ok((stream, _)) = listener.accept() {
                     if stop.load(Ordering::SeqCst) {
                         return;
                     }
-                    accepted.lock().unwrap().push(peer);
+                    accepted.fetch_add(1, Ordering::SeqCst);
                     answer(stream, &files);
                 }
             })
@@ -92,26 +92,26 @@ impl GrammarServer {
         self.serve(&format!("/{language}/{version}/tags.scm"), tags);
     }
 
-    /// The connections made so far, its own aside. It connects once more and waits until that
-    /// connection is accepted: the listen queue is first in, first out, so every connection
-    /// completed before, also one its client closed at once, has been accepted and counted.
+    /// The connections made so far, its own aside.
     pub fn connections(&self) -> usize {
-        let sentinel = TcpStream::connect(("127.0.0.1", self.port)).expect("connect to the server");
-        let own = sentinel.local_addr().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            let accepted = self.accepted.lock().unwrap();
-            if accepted.contains(&own) {
-                let sentinels = self.sentinels.fetch_add(1, Ordering::SeqCst) + 1;
-                return accepted.len() - sentinels;
-            }
-            drop(accepted);
-            assert!(
-                Instant::now() < deadline,
-                "the server accepts no connection"
-            );
-            thread::sleep(Duration::from_millis(1));
-        }
+        self.connections_before(
+            TcpStream::connect(("127.0.0.1", self.port)).expect("connect to the server"),
+        )
+    }
+
+    /// The connections made before `sentinel`, a new connection to this server. It sends a request
+    /// and waits for the answer: the listen queue is first in, first out, and the server answers one
+    /// connection at a time, so every connection completed before, also one its client closed at
+    /// once, has been accepted and counted. The address of `sentinel` cannot show that, because the
+    /// system can give it the port of an earlier connection.
+    pub fn connections_before(&self, mut sentinel: TcpStream) -> usize {
+        (sentinel.set_read_timeout(Some(Duration::from_secs(10)))).expect("set a read timeout");
+        sentinel
+            .write_all(b"GET /sentinel HTTP/1.1\r\n\r\n")
+            .expect("send a request to the server");
+        (sentinel.read_to_end(&mut Vec::new())).expect("the server answers the connection");
+        let sentinels = self.sentinels.fetch_add(1, Ordering::SeqCst) + 1;
+        self.accepted.load(Ordering::SeqCst) - sentinels
     }
 }
 
