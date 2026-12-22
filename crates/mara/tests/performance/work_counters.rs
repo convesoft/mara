@@ -396,8 +396,8 @@ fn shared_footnote_counts() {
     for project in projects {
         let fix = || cli::run(project.path(), &["project", "fix"], 0).work;
         let expected = WorkCounts {
-            file_reads: 6,
-            hashes: 6,
+            file_reads: 7,
+            hashes: 7,
             parses: 2,
             snapshot_builds: 1,
             ..WorkCounts::default()
@@ -457,8 +457,8 @@ fn ambiguous_html_refuses_before_parsing_any_edit() {
             assert_eq!(
                 cli::run(project.path(), args, 1).work,
                 WorkCounts {
-                    file_reads: 7,
-                    hashes: 7,
+                    file_reads: 8,
+                    hashes: 8,
                     parses: 2,
                     snapshot_builds: 1,
                     ..WorkCounts::default()
@@ -499,8 +499,8 @@ fn rename_matching_mentions_round_trip() {
         assert_eq!(
             cli::run(root, &RENAME, 0).work,
             WorkCounts {
-                file_reads: 7,
-                hashes: 7,
+                file_reads: 8,
+                hashes: 8,
                 parses: 4,
                 snapshot_builds: 1,
                 ..WorkCounts::default()

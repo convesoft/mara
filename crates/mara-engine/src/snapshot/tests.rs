@@ -372,3 +372,35 @@ fn item_spans_index_the_original_contents() {
         assert_eq!(body, "Repeats an ID.");
     }
 }
+
+// @mara verifies REQ-LEAN-LINK-IDENTITY
+#[test]
+fn a_content_revision_changes_with_the_text_but_not_with_where_links_find_their_files() {
+    let other = "01M7D8DZ2663WP3A037SR2HJH2";
+    let revisions = |path: &str, body: &str| {
+        let text = item(A, "Alpha", "", body);
+        let snapshot = build(vec![input(path, &text)], None);
+        (snapshot.revision(0), snapshot.content_revision(0))
+    };
+    let body = |to_item: &str, to_page: &str, definition: &str| {
+        format!(
+            "See [B]({to_item}#{other}), [the page]({to_page}#part), ![x](<{to_page}>), \
+             [d][r] and <https://example.org/x>.\n\n[r]: {definition}#{other}"
+        )
+    };
+    let here = revisions("docs/a.mara.md", &body("", "page.md", "b.mara.md"));
+    let moved = revisions(
+        "docs/sub/c.mara.md",
+        &body("../a.mara.md", "../page.md", "../b.mara.md"),
+    );
+    assert_ne!(here.0, moved.0);
+    assert_eq!(here.1, moved.1);
+    for changed in [
+        body("", "other.md", "b.mara.md"),
+        body("", "page.md", "b.mara.md").replace("See", "Avoid"),
+        body("", "page.md", "b.mara.md").replace(other, "01M7D8DZ2663WP3A037SR2HJH3"),
+        body("", "page.md", "b.mara.md").replace("example.org", "example.com"),
+    ] {
+        assert_ne!(revisions("docs/a.mara.md", &changed).1, here.1, "{changed}");
+    }
+}

@@ -209,7 +209,9 @@ fn the_rewritten_trial_programs_compile() {
     ];
     for (root, boundary) in cases {
         let mut relations: Vec<String> = boundary.iter().map(|name| (*name).to_owned()).collect();
+        // The trial's own `mara.dl` predates `content_revision`.
         let facts = mara_engine::facts::SNAPSHOT_RELATIONS.iter();
+        let facts = facts.filter(|name| **name != "content_revision");
         let facts = facts.chain([&mara_engine::facts::SOURCE_COMPLETE]);
         relations.extend(facts.map(|name| (*name).to_owned()));
         let outcome = run(&dir, root, &relations, &Json::Null).expect("admitted");

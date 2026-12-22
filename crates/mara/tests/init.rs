@@ -14,11 +14,12 @@ use serde_json::{Value, json};
 const SCHEMA: &str = ".mara/schema.toml";
 const CONFIG: &str = ".mara/config.toml";
 
-const LEAN: [&str; 5] = [
+const LEAN: [&str; 6] = [
     SCHEMA,
     ".mara/rules/invariants.dl",
     ".mara/rules/grounding.dl",
     ".mara/rules/results.dl",
+    ".mara/rules/changes.dl",
     CONFIG,
 ];
 const ENGINEERING: [&str; 5] = [
@@ -157,6 +158,7 @@ fn writes_each_template_in_order_into_the_working_or_a_named_directory() {
         include_str!("../templates/lean/rules/invariants.dl"),
         include_str!("../templates/lean/rules/grounding.dl"),
         include_str!("../templates/lean/rules/results.dl"),
+        include_str!("../templates/lean/rules/changes.dl"),
         include_str!("../templates/lean/config.toml"),
     ];
     let engineering = [

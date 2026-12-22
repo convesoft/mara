@@ -12,7 +12,7 @@ use crate::{Project, accepted, retired, rows};
 const COMMIT: &str = "0000000000000000000000000000000000000000";
 
 /// A lean project with the fixture Rust grammar and Mara's test query cached and pinned for `crates/**/*.rs`.
-fn project() -> Project {
+pub fn project() -> Project {
     project_in("rust", "0.24.2", "crates/**/*.rs")
 }
 
