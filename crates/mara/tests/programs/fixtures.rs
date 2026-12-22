@@ -21,7 +21,7 @@ pub fn souffle() -> PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/souffle-2.5/souffle");
     assert!(
         path.is_file(),
-        "{} is missing: run scripts/build-souffle.sh first",
+        "{} is missing: run scripts/cached-souffle.sh native first",
         path.display()
     );
     path

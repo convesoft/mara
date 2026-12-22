@@ -281,7 +281,7 @@ export function requireSouffle() {
     if (!existsSync(join(packageDir, name))) {
       throw new Error(
         `the browser package has no ${name} of Soufflé's module: build it with ` +
-          "scripts/build-souffle-wasm.sh, which `nx run mara-browser:build` runs and copies",
+          "`nx run mara-browser:build`",
       );
     }
   }

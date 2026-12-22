@@ -79,7 +79,7 @@ pub fn supplied_input(
 
 /// The pinned Soufflé: `souffle` beside the host's `mara` binary ([`crate::system::executable`]),
 /// as a package installs them, else `../souffle-2.5/souffle` from it, where
-/// `scripts/build-souffle.sh` puts it for a binary that Cargo built in the same `target/`. Never a
+/// `scripts/cached-souffle.sh` puts it for a binary that Cargo built in the same `target/`. Never a
 /// `souffle` on `PATH`, which could be another version.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn souffle() -> Result<PathBuf, String> {
@@ -98,7 +98,7 @@ pub fn souffle() -> Result<PathBuf, String> {
         .ok_or_else(|| {
             format!(
                 "Mara cannot find its Soufflé {SOUFFLE_VERSION}: neither {} nor {} exists; in a \
-                 checkout of Mara, run scripts/build-souffle.sh",
+                 checkout of Mara, run scripts/cached-souffle.sh native",
                 candidates[0].display(),
                 candidates[1].display()
             )
