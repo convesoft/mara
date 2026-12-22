@@ -169,7 +169,7 @@ pnpm nx run mara-npm:pack-native:release
 pnpm nx run mara-npm:verify-install
 ```
 
-Use the default `target/` for the browser build. Leave `CARGO_BUILD_TARGET` and Cargo's `build.target` unset for native builds. The verifier installs the tarballs in `dist/npm` and runs with Chromium and no compiler on the runtime path. For a published version, use `--registry=<version>` at that commit.
+Use the default `target/` for the browser build. Leave `CARGO_BUILD_TARGET` and Cargo's `build.target` unset for native builds. The verifier installs the tarballs in `dist/npm` and runs with Chromium and no compiler on the runtime path. For a published version, use `--registry=<version>` at that commit. Both write the [Vitest report](results.mara.md#match-vitest-cases-to-linked-tests) to `dist/verify-install.json`.
 
 Before publication, [measure wall time on omahawk](performance.mara.md#measure-wall-time-on-omahawk) at the exact `main` commit you plan to release. Record the commit SHA and the results in the zban issue for that release.
 

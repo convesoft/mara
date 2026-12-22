@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { type TestContext, test } from "vitest";
+import type { JsonTestResults } from "vitest/node";
 import {
   browserFiles,
   fromTarListing,
@@ -75,6 +76,11 @@ function workspace(t: TestContext, extra: Files = {}, cargoVersion = version, bu
       recursive: true,
     });
   }
+  fs.cpSync(
+    path.join(root, "packages", "mara-npm", "tests", "install"),
+    path.join(project, "tests", "install"),
+    { recursive: true },
+  );
   // `run` starts a script by its path.
   for (const name of ["pack.mjs", "verify-install.mjs"]) {
     fs.chmodSync(path.join(project, "scripts", name), 0o755);
@@ -127,6 +133,8 @@ function workspace(t: TestContext, extra: Files = {}, cargoVersion = version, bu
   git("init", "--quiet");
   git("add", ".");
   git("commit", "--quiet", "--message", "workspace");
+  // The verification runs with the checkout's Vitest and Playwright.
+  fs.symlinkSync(path.join(root, "node_modules"), path.join(repo, "node_modules"));
   const script = (name: string) => path.join(project, "scripts", name);
   return { directory, repo, env, git, script };
 }
@@ -490,18 +498,27 @@ function nativeTarball({ directory, env }: Fixture, out: string) {
   });
 }
 
-async function verify({ directory, env, script }: Fixture, args: string[]) {
+async function verify({ directory, repo, env, script }: Fixture, args: string[]) {
   // The verifier retains a failed installation. Keep it inside the disposable fixture.
   const result = await run(script("verify-install.mjs"), args, {
     cwd: directory,
     env: { ...env, TMPDIR: directory },
   });
-  const line = (name: string) =>
-    result.stdout.split("\n").find((text) => text.includes(name)) ?? "";
+  const report: JsonTestResults = JSON.parse(
+    fs.readFileSync(path.join(repo, "dist", "verify-install.json"), "utf8"),
+  );
+  const cases = report.testResults.flatMap((file) => file.assertionResults);
+  // The case's status and failures, by its suites and title.
+  const verified = (name: string) => {
+    const found = cases.find((entry) => entry.fullName === name);
+    assert.ok(found, `no case ${name}\n${result.output}`);
+    return { status: found.status, failure: found.failureMessages?.join("\n") ?? "" };
+  };
   return {
     result,
-    docs: line("the installed dispatcher's docs/ equals the checkout's"),
-    files: line(`the file list of ${dispatcher}`),
+    verified,
+    docs: verified("the installed dispatcher's docs/ equals the checkout's"),
+    files: verified("the file list of the dispatcher's tarball"),
   };
 }
 
@@ -513,26 +530,30 @@ test("staged npx fetches both archives privately and rejects a version-only exec
   const ambient = await startRegistry(t);
   fixture.env.npm_config_registry = ambient.url;
   fs.writeFileSync(fixture.env.npm_config_userconfig, `@convesoft:registry=${ambient.url}\n`);
-  const { result } = await verify(fixture, ["--tarballs", packed.out]);
+  const { result, verified } = await verify(fixture, ["--tarballs", packed.out]);
   assert.deepEqual(ambient.log, []);
   assert.equal(result.status, 1, result.output);
   const command = `npx --yes --ignore-scripts @convesoft/mara@${version}`;
-  assert.ok(
-    result.stdout.includes(`ok      ${command} fetches both staged tarballs`),
-    result.output,
+  const fetched = verified(
+    "staged npx fetches both tarballs and runs mara without lifecycle scripts",
   );
-  assert.match(result.stdout, /^FAILED  staged npx evaluates the invariant/m);
-  assert.match(result.stdout, /^FAILED  staged npx returns the CLI validation over stdio MCP/m);
-  assert.match(result.stdout, /^FAILED  staged npx starts, queries and stops the daemon/m);
-  for (const args of [
-    "--no-daemon project validate --debug-stats",
-    "--no-daemon mcp",
-    "daemon start",
-    "project validate",
-    "--format json daemon status",
-    "daemon stop",
-  ]) {
-    assert.ok(result.stdout.includes(`command: ${command} ${args}\n`), result.output);
+  assert.equal(fetched.status, "passed", fetched.failure);
+  for (const [name, commands] of [
+    [
+      "evaluates the invariant with bundled Soufflé",
+      ["--no-daemon project validate --debug-stats"],
+    ],
+    ["returns the CLI validation over stdio MCP", ["--no-daemon mcp"]],
+    [
+      "starts, queries and stops the daemon",
+      ["daemon start", "project validate", "--format json daemon status", "daemon stop"],
+    ],
+  ] as const) {
+    const { status, failure } = verified(`staged npx ${name}`);
+    assert.equal(status, "failed", name);
+    for (const args of commands) {
+      assert.ok(failure.includes(`${command} ${args}\n`), failure);
+    }
   }
 });
 
@@ -555,18 +576,19 @@ test("the install verification compares the dispatcher's docs/ with the checkout
 
   // The stand-in binary fails the cases that run mara, but not the dispatcher's.
   const same = await verify(fixture, ["--tarballs", packed.out]);
-  assert.equal(same.docs, "ok      the installed dispatcher's docs/ equals the checkout's");
-  assert.equal(same.files, `ok      the file list of ${dispatcher}`);
+  for (const { status, failure } of [same.docs, same.files]) {
+    assert.equal(status, "passed", failure);
+  }
 
   // HEAD moves on: one page changed, one removed, so the tarball's copy is changed and extra.
   fs.writeFileSync(path.join(fixture.repo, "docs", "[id].md"), "# Changed\n");
   fixture.git("rm", "--quiet", "docs/démarrage.md");
   fixture.git("commit", "--quiet", "--all", "--message", "change");
   const moved = await verify(fixture, ["--tarballs", packed.out]);
-  for (const line of [moved.docs, moved.files]) {
-    assert.match(line, /^FAILED /);
-    assert.ok(line.includes("docs/[id].md differs from the packed commit's"), line);
-    assert.ok(line.includes("unexpected docs/démarrage.md"), line);
+  for (const { status, failure } of [moved.docs, moved.files]) {
+    assert.equal(status, "failed");
+    assert.ok(failure.includes("docs/[id].md differs from the packed commit's"), failure);
+    assert.ok(failure.includes("unexpected docs/démarrage.md"), failure);
   }
 });
 
@@ -585,17 +607,23 @@ test("with --registry, a docs mismatch at another version names both versions", 
     fs.readFileSync(packed.tarball),
   );
 
-  const { docs, result } = await verify(
+  const { docs, verified } = await verify(
     { ...fixture, env: { ...fixture.env, npm_config_registry: registry.url } },
     [`--registry=${version}`],
   );
-  assert.doesNotMatch(result.stdout, /staged npx|fetches both staged tarballs/);
-  assert.match(docs, /^FAILED /);
-  assert.ok(docs.includes("docs/index.mara.md differs from the packed commit's"), docs);
+  const staged = verified(
+    "staged npx fetches both tarballs and runs mara without lifecycle scripts",
+  );
+  assert.equal(staged.status, "skipped");
+  assert.equal(docs.status, "failed");
   assert.ok(
-    docs.includes(
+    docs.failure.includes("docs/index.mara.md differs from the packed commit's"),
+    docs.failure,
+  );
+  assert.ok(
+    docs.failure.includes(
       `the checkout is at version 0.0.2, not ${version}: run from a checkout of ${version}'s commit`,
     ),
-    docs,
+    docs.failure,
   );
 });

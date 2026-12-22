@@ -14,5 +14,5 @@
     "lib": ["es2024"],
     "types": ["node"]
   },
-  "include": ["*.ts", "../vitest.config.ts"]
+  "include": ["**/*.ts", "../vitest.config.ts"]
 }
