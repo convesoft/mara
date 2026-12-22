@@ -12,8 +12,8 @@ Follow the maintainer’s order from top to bottom. P0, P1, P2 and P3 map to cri
 
 | Tier | Language | Indexing | Proposed runner | Test support |
 | --- | --- | --- | --- | --- |
-| P0 | Bash and POSIX sh | mara-1rp5fe | ShellSpec | mara-q37pkp |
-| P0 | YAML | mara-eanggz | Helm unittest | mara-10sf3v |
+| P0 | Bash and POSIX sh | mara-1rp5fe | Bats | mara-q37pkp |
+| P0 | YAML | mara-eanggz | — | — |
 | P0 | Python | Shipped | pytest | mara-d0qtms |
 | P1 | Apex | mara-6ffhsm | Salesforce Apex tests | mara-191mtb |
 | P1 | Go | mara-na43ff | go test | mara-hc1pff |
@@ -33,6 +33,6 @@ Each indexing issue delivers a working `code add` language and declaration links
 
 Each test issue proposes one runner. Discover tests, import a real report and prove the linked result under [test results](../docs/results.mara.md) (REQ-TEST-DECLARATIONS, REQ-READ-TEST-REPORT, REQ-LEAN-TEST-RESULTS, REQ-LEAN-TEST-GATE). The caller runs the tests. Follow ADR-OWN-TEST-QUERIES and ADR-FIT-BY-LINE-OR-NAME. Record the runner choice, alternatives and limitations in the relevant Mara items with the implementation.
 
-Keep HTML, CSS and Soufflé scoped to indexing unless a runner can identify tests declared in those files. Track non-test evidence separately in mara-n62j92. An ordinary workflow step, a proof or a successful tool exit cannot establish that a linked test passed.
+Limit YAML, Soufflé, HTML and CSS to indexing. Track non-test evidence separately in mara-n62j92. An ordinary workflow step, a proof or a successful tool exit cannot establish that a linked test passed.
 
 - [ ] For each merged test query, complete its follow-up under this epic to pin the published commit and checksum. Verify that a fresh project gets discovery and results without a `--tests` override.
