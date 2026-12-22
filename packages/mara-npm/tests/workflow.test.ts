@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { test } from "vitest";
 import { createNxReleaseConfig } from "nx/src/command-line/release/config/config";
 import { resolveChangelogRenderer } from "nx/src/command-line/release/utils/resolve-changelog-renderer";
+import type { NxJsonConfiguration } from "nx/src/config/nx-json";
 import { platforms, root } from "../scripts/packages.mjs";
 
 const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "release.yml"), "utf8");
 
 // The platform that a GitHub-hosted runner image builds for, by its name.
-function platformOf(image) {
+function platformOf(image: string) {
   if (image.startsWith("ubuntu-")) {
     return { os: "linux", cpu: image.endsWith("-arm") ? "arm64" : "x64" };
   }
@@ -20,7 +21,7 @@ function platformOf(image) {
 }
 
 // The `os` entries of a job's matrix, from the job's block of the workflow.
-function matrix(job) {
+function matrix(job: string) {
   const block = workflow.match(new RegExp(`^  ${job}:\\n((?:    .*\\n|\\n)*)`, "m"));
   assert.ok(block, `release.yml has no job ${job}`);
   const entries = block[1].match(/^ {8}os: \[([^\]]*)\]$/m);
@@ -41,7 +42,7 @@ for (const job of ["build", "registry-check"]) {
 }
 
 // The steps of a job, from the job's block of the workflow.
-function steps(job) {
+function steps(job: string) {
   return workflow.match(new RegExp(`^  ${job}:\\n((?:    .*\\n|\\n)*)`, "m"))?.[1] ?? "";
 }
 
@@ -63,6 +64,7 @@ test("both native builds check the release compilers before packing", () => {
   const step = steps("build")
     .split(/^      - /m)
     .find((text) => text.includes("mara-npm:pack-native:release"));
+  assert.ok(step, "Build packs no native package");
   assert.match(step, /^ +CC: gcc-11$/m);
   assert.match(step, /^ +CXX: g\+\+-11$/m);
   const check = step.slice(0, step.indexOf("pnpm nx run mara-npm:pack-native:release"));
@@ -78,23 +80,32 @@ test("Dry run and Tag use the workspace changelog, including recovery", () => {
 
 const author = { name: "Ada Example", email: "ada@example.invalid" };
 
-async function renderNotes(release) {
-  const mara = { name: "mara", type: "app", data: { root: "crates/mara" } };
+async function renderNotes(release: NxJsonConfiguration["release"]) {
+  const mara = { name: "mara", type: "app" as const, data: { root: "crates/mara" } };
   const { error, nxReleaseConfig } = await createNxReleaseConfig(
     { nodes: { mara }, dependencies: { mara: [] } },
     { mara: [] },
     release,
   );
   assert.equal(error, null);
+  // The fields that Nx's types leave optional and its resolved configuration has.
+  assert.ok(nxReleaseConfig?.changelog && nxReleaseConfig.groups);
   const { workspaceChangelog, projectChangelogs } = nxReleaseConfig.changelog;
   assert.equal(projectChangelogs, false);
   for (const [name, group] of Object.entries(nxReleaseConfig.groups)) {
-    assert.equal(group.changelog, false, `Release group ${name} must use only the workspace changelog`);
+    assert.equal(
+      group.changelog,
+      false,
+      `Release group ${name} must use only the workspace changelog`,
+    );
   }
+  assert.ok(typeof workspaceChangelog === "object");
+  assert.ok(typeof workspaceChangelog.createRelease === "object");
   assert.equal(workspaceChangelog.createRelease.provider, "github");
   const Renderer = resolveChangelogRenderer(workspaceChangelog.renderer);
-  const lookups = [];
-  const notes = await new Renderer({
+  const lookups: string[][] = [];
+  // The parts of the configuration that the renderer reads.
+  const config = {
     changes: [{ type: "fix", description: "correct a path", authors: [author] }],
     project: null,
     changelogEntryVersion: "0.4.0",
@@ -103,9 +114,13 @@ async function renderNotes(release) {
     remoteReleaseClient: {
       remoteReleaseProviderName: "GitHub",
       getRemoteRepoData: () => ({ repo: "fixture" }),
-      applyUsernameToAuthors: (authors) => lookups.push([...authors.get(author.name).email]),
+      applyUsernameToAuthors: (authors: Map<string, { email: Set<string> }>) =>
+        lookups.push([...(authors.get(author.name)?.email ?? [])]),
     },
-  }).render();
+  };
+  const notes = await new Renderer(
+    config as unknown as ConstructorParameters<typeof Renderer>[0],
+  ).render();
   return { lookups, notes };
 }
 

@@ -180,7 +180,7 @@ jobs:
           pnpm nx run cargo-workspace:souffle --output-style=static
           cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()'
 
-      - name: Check formatting and lint
+      - name: Check formatting, lint and types
         if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate'
         env:
           SCOPE: ${{ steps.scope.outputs.scope }}
@@ -195,7 +195,7 @@ jobs:
             node) tasks=(run-many -p mara-node) ;;
             *) tasks=(affected --base="$BASE" --head=HEAD) ;;
           esac
-          pnpm nx "${tasks[@]}" -t fmt-check lint --output-style=static
+          pnpm nx "${tasks[@]}" -t fmt-check lint typecheck --output-style=static
 
       - name: Check WebAssembly targets
         if: inputs.suite == 'release' && steps.scope.outputs.wasm == 'true'

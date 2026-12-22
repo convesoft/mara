@@ -5,8 +5,17 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
-import { environment, git, run, sha256, startGitHub, temporaryDirectory } from "./support.mjs";
+import { type TestContext, test } from "vitest";
+import {
+  type GitHub,
+  type NewAsset,
+  environment,
+  git,
+  run,
+  sha256,
+  startGitHub,
+  temporaryDirectory,
+} from "./support.ts";
 
 const version = "0.4.0-rc.2";
 const tag = `v${version}`;
@@ -26,7 +35,7 @@ curl -sSf -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" \\
   -d "{\\"tag_name\\":\\"$TAG\\"}" "$GITHUB_API_URL/repos/$GH_REPO/releases"
 `;
 
-async function fixture(t) {
+async function fixture(t: TestContext) {
   const directory = temporaryDirectory(t);
   const github = await startGitHub(t);
   const bin = path.join(directory, "bin");
@@ -63,7 +72,7 @@ async function fixture(t) {
   };
 }
 
-const assertNoConnect = (github) =>
+const assertNoConnect = (github: GitHub) =>
   assert.deepEqual(
     github.log.filter((line) => line.startsWith("CONNECT")),
     [],
@@ -156,7 +165,7 @@ test("another answer of GitHub than 200 or 404 fails before Nx runs", async (t) 
 });
 
 // The tarballs and SHA256SUMS of the run.
-function files(directory) {
+function files(directory: string) {
   const out = path.join(directory, "attach");
   fs.mkdirSync(out);
   for (const name of ["a-0.4.0-rc.2.tgz", "b-0.4.0-rc.2.tgz", "SHA256SUMS"]) {
@@ -165,7 +174,7 @@ function files(directory) {
   return out;
 }
 
-async function attach(t, assets) {
+async function attach(t: TestContext, assets: NewAsset[] | undefined) {
   const f = await fixture(t);
   const directory = files(path.dirname(f.checkout));
   if (assets !== undefined) {
@@ -183,7 +192,7 @@ const every = {
   "b-0.4.0-rc.2.tgz": "the file b-0.4.0-rc.2.tgz",
   SHA256SUMS: "the file SHA256SUMS",
 };
-const uploads = (f) =>
+const uploads = (f: { github: GitHub }) =>
   f.github.log.filter((line) => line.startsWith("POST uploads.github.localhost"));
 
 test("attach uploads every file to a release without assets", async (t) => {

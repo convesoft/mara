@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { test } from "vitest";
 import { root } from "../scripts/packages.mjs";
-import { environment, git, run, startGitHub, temporaryDirectory } from "./support.mjs";
+import { environment, git, run, startGitHub, temporaryDirectory } from "./support.ts";
 
 // Nx needs a GitHub URL for links. Only the local bare repository handles Git traffic.
 // Resolve the production boundary to the corresponding commit in the synthetic history.
@@ -24,20 +24,21 @@ test("stable notes match the preview across publication and recovery", async (t)
   const bin = path.join(directory, "bin");
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, "git"), gitStub, { mode: 0o755 });
+  const pushes = path.join(directory, "pushes");
   const env = environment(directory, {
     ...github.env,
     ORIGINAL_PATH: process.env.PATH,
     PATH: `${bin}:${process.env.PATH}`,
-    PUSHES: path.join(directory, "pushes"),
+    PUSHES: pushes,
     NX_DAEMON: "false",
     NX_USE_LOCAL: "true",
     NO_PROXY: "127.0.0.1",
   });
-  const repo = (...args) => git(cwd, env, ...args);
+  const repo = (...args: string[]) => git(cwd, env, ...args);
   git(directory, env, "init", "-q", "-b", "main", cwd);
   git(directory, env, "init", "-q", "--bare", origin);
   repo("remote", "add", "origin", origin);
-  function commit(author, message) {
+  function commit(author: string, message: string) {
     git(cwd, { ...env, GIT_AUTHOR_NAME: author }, "commit", "-q", "--allow-empty", "-m", message);
   }
   commit("Legacy", "chore: release");
@@ -75,7 +76,7 @@ exec node node_modules/nx/dist/bin/nx.js "$@"
   fs.writeFileSync(path.join(cwd, "nx.json"), JSON.stringify({ analytics: false, release }));
   fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ name: "mara", nx: {} }));
 
-  async function notes(version, ...args) {
+  async function notes(version: string, ...args: string[]) {
     const result = await run("release-tag.sh", args, {
       cwd,
       env: { ...env, VERSION: version, TAG: `v${version}` },
@@ -96,7 +97,7 @@ exec node node_modules/nx/dist/bin/nx.js "$@"
   assert.equal(github.notes(tag), undefined);
   assert.equal(repo("ls-remote", "origin"), "");
   await notes("0.4.0");
-  const published = github.notes(tag);
+  const published = github.notes(tag) ?? "";
   assert.equal(
     preview
       .split("\n")
@@ -141,7 +142,7 @@ exec node node_modules/nx/dist/bin/nx.js "$@"
   assert.equal(github.notes(tag), "edited notes");
   assert.equal(github.log.filter((line) => line.startsWith("POST")).length, 2);
   assert.ok(!github.log.some((line) => line.startsWith("CONNECT")));
-  assert.equal(fs.readFileSync(env.PUSHES, "utf8").trim().split("\n").length, 1);
+  assert.equal(fs.readFileSync(pushes, "utf8").trim().split("\n").length, 1);
   assert.deepEqual(repo("ls-remote", "origin").split("\n"), [
     `${tagObject}\trefs/tags/${tag}`,
     `${env.SHA}\trefs/tags/${tag}^{}`,

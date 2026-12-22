@@ -39,8 +39,17 @@
         "{workspaceRoot}/scripts/cached-souffle.sh",
         "{workspaceRoot}/.github/workflows/release.yml"
       ],
-      "command": "node --test \"packages/mara-npm/tests/*.test.mjs\"",
+      "command": "vitest run --config packages/mara-npm/vitest.config.ts",
       "cache": false
+    },
+    "typecheck": {
+      "inputs": [
+        "default",
+        "{workspaceRoot}/tsconfig.base.json",
+        { "externalDependencies": ["typescript", "@types/node", "nx", "vitest"] }
+      ],
+      "command": "tsc --noEmit --project packages/mara-npm/tests/tsconfig.json",
+      "cache": true
     }
   }
 }

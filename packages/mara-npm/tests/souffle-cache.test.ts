@@ -7,8 +7,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "node:test";
-import { environment, run, temporaryDirectory } from "./support.mjs";
+import { type TestContext, test } from "vitest";
+import { type Result, environment, run, temporaryDirectory } from "./support.ts";
 
 const SCRIPT = fileURLToPath(new URL("../../../scripts/cached-souffle.sh", import.meta.url));
 
@@ -17,7 +17,9 @@ const KINDS = {
   wasm: { script: "build-souffle-wasm.sh", out: "souffle-2.5-wasm", main: "souffle.wasm" },
 };
 
-const standIn = ({ out, main }) => `#!/usr/bin/env bash
+type Kind = keyof typeof KINDS;
+
+const standIn = ({ out, main }: (typeof KINDS)[Kind]) => `#!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/target/${out}"
@@ -36,11 +38,11 @@ echo "$build" >"$out/build.sha256"
 echo built
 `;
 
-function machine(t) {
+function machine(t: TestContext) {
   const directory = temporaryDirectory(t);
   const cache = path.join(directory, "cache", "mara-build", "souffle");
   const env = { ...environment(directory), XDG_CACHE_HOME: path.join(directory, "cache") };
-  const worktree = (name) => {
+  const worktree = (name: string) => {
     const root = path.join(directory, name);
     fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
     fs.copyFileSync(SCRIPT, path.join(root, "scripts", "cached-souffle.sh"));
@@ -51,16 +53,16 @@ function machine(t) {
     fs.writeFileSync(path.join(root, "scripts", "souffle-emscripten.patch"), "emscripten\n");
     return {
       root,
-      append: (file) => fs.appendFileSync(path.join(root, "scripts", file), "# changed\n"),
-      output: (kind) => path.join(root, "target", KINDS[kind].out),
-      main: (kind) =>
+      append: (file: string) => fs.appendFileSync(path.join(root, "scripts", file), "# changed\n"),
+      output: (kind: Kind) => path.join(root, "target", KINDS[kind].out),
+      main: (kind: Kind) =>
         fs.readFileSync(path.join(root, "target", KINDS[kind].out, KINDS[kind].main), "utf8"),
-      start: (kind) =>
+      start: (kind: Kind) =>
         run(path.join(root, "scripts", "cached-souffle.sh"), [kind], {
           cwd: directory,
           env: { ...env, TOOLCHAIN: "1" },
         }),
-      run: (kind, toolchain) =>
+      run: (kind: Kind, toolchain: boolean) =>
         spawnSync(path.join(root, "scripts", "cached-souffle.sh"), [kind], {
           cwd: directory,
           env: { ...env, TOOLCHAIN: toolchain ? "1" : "" },
@@ -71,12 +73,12 @@ function machine(t) {
   return { cache, worktree, entries: () => fs.readdirSync(cache).sort() };
 }
 
-const passes = (result, word) => {
+const passes = (result: Pick<Result, "status" | "stdout" | "stderr">, word: string) => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, new RegExp(`^${word}$`, "m"));
 };
 
-for (const kind of Object.keys(KINDS)) {
+for (const kind of ["native", "wasm"] as const) {
   test(`${kind}: a new worktree copies the build of another without a toolchain`, (t) => {
     const { worktree, entries } = machine(t);
     const first = worktree("first");

@@ -4,12 +4,21 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "vitest";
 import { releasePackages, root } from "../scripts/packages.mjs";
-import { environment, git, outputs, run, startRegistry, temporaryDirectory } from "./support.mjs";
+import {
+  type Environment,
+  type Registry,
+  environment,
+  git,
+  outputs,
+  run,
+  startRegistry,
+  temporaryDirectory,
+} from "./support.ts";
 
 // A Cargo workspace whose package `mara` has the version, committed and pushed to `origin`.
-function workspace(directory, env, version) {
+function workspace(directory: string, env: Environment, version: string) {
   const origin = path.join(directory, "origin.git");
   const checkout = path.join(directory, "checkout");
   git(directory, env, "init", "-q", "--bare", origin);
@@ -35,15 +44,23 @@ function workspace(directory, env, version) {
   return checkout;
 }
 
+interface Dispatch {
+  version?: string;
+  distTag?: string;
+  dryRun?: "true" | "false";
+  ref?: string;
+  setUp?: (fixture: { registry: Registry; checkout: string; env: Environment }) => void;
+}
+
 async function prepare(
-  t,
+  t: TestContext,
   {
     version = "0.4.0-rc.2",
     distTag = "next",
     dryRun = "true",
     ref = "refs/heads/main",
     setUp = () => {},
-  } = {},
+  }: Dispatch = {},
 ) {
   const directory = temporaryDirectory(t);
   const registry = await startRegistry(t);
@@ -75,14 +92,14 @@ test("a dispatch records the commit, the version, the tag, the dist-tag and the 
     dist_tag: "next",
     packages: JSON.stringify(releasePackages("0.4.0-rc.2")),
   });
-  const packages = JSON.parse(recorded.packages);
+  const packages: ReturnType<typeof releasePackages> = JSON.parse(recorded.packages);
   assert.ok(packages.length >= 2);
   // Native packages first, the dispatcher last.
   assert.deepEqual(
     packages.map((entry) => entry.native),
     packages.map((entry) => entry.native).toSorted((a, b) => Number(b) - Number(a)),
   );
-  assert.equal(packages.at(-1).name, "@convesoft/mara");
+  assert.equal(packages.at(-1)?.name, "@convesoft/mara");
   assert.deepEqual(
     registry.log,
     packages.map((entry) => `GET ${entry.name}`),
@@ -113,7 +130,7 @@ for (const [label, options, message] of [
     { dryRun: "false", ref: "refs/heads/work" },
     /::error::a publication runs only from refs\/heads\/main, not refs\/heads\/work/,
   ],
-]) {
+] as const) {
   test(`Prepare refuses ${label}`, async (t) => {
     const { result, outputs: recorded, registry } = await prepare(t, options);
     assert.equal(result.status, 1, result.output);

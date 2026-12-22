@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { test } from "vitest";
 import {
+  type ReleasePackage,
   environment,
   natives,
   others,
@@ -14,9 +15,9 @@ import {
   run,
   sha256,
   temporaryDirectory,
-} from "./support.mjs";
+} from "./support.ts";
 
-const content = (tarball) => Buffer.from(`the tarball ${tarball}`);
+const content = (tarball: string) => Buffer.from(`the tarball ${tarball}`);
 
 // The table with a second package for any platform, before the dispatcher, as the browser
 // package of 0.4.0-rc.2 will be.
@@ -29,10 +30,16 @@ const wider = [
   },
   ...others,
 ];
-const anyOf = (table) => table.filter((entry) => !entry.native);
+const anyOf = (table: ReleasePackage[]) => table.filter((entry) => !entry.native);
 
 // A Build job's dist/npm: the table's packages for any platform and the given native packages.
-function distribution(directory, label, nativeEntries, extra = [], table = packages) {
+function distribution(
+  directory: string,
+  label: string,
+  nativeEntries: readonly ReleasePackage[],
+  extra: readonly string[] = [],
+  table = packages,
+) {
   const dist = path.join(directory, `dist-${label}`);
   fs.mkdirSync(dist, { recursive: true });
   for (const entry of [...anyOf(table), ...nativeEntries]) {
@@ -44,7 +51,7 @@ function distribution(directory, label, nativeEntries, extra = [], table = packa
   return dist;
 }
 
-async function record(directory, dist, label, table = packages) {
+async function record(directory: string, dist: string, label: string, table = packages) {
   const env = environment(directory, { PACKAGES: JSON.stringify(table) });
   const out = path.join(directory, `out-${label}`);
   const result = await run("release-tarballs.sh", ["record", dist, out, label], {
@@ -75,7 +82,7 @@ for (const [label, nativeEntries, extra] of [
   ["no native tarball", [], []],
   ["two native tarballs", natives.slice(0, 2), []],
   ["a tarball of no package", [natives[0]], ["other-0.0.1.tgz"]],
-]) {
+] as const) {
   test(`record fails on ${label}`, async (t) => {
     const directory = temporaryDirectory(t);
     const { result, out } = await record(
@@ -95,14 +102,14 @@ for (const [label, nativeEntries, extra] of [
 test("record fails without a package for any platform", async (t) => {
   const directory = temporaryDirectory(t);
   const dist = distribution(directory, "a", [natives[0]], [], wider);
-  fs.rmSync(path.join(dist, others.at(-1).tarball));
+  fs.rmSync(path.join(dist, others.at(-1)!.tarball));
   const { result } = await record(directory, dist, "a", wider);
   assert.equal(result.status, 1, result.output);
   assert.match(result.stdout, /::error::expected the tarballs of the packages for any platform/);
 });
 
 // Every Build job's artifact, downloaded into one directory as the action's merge does.
-async function artifacts(directory, table = packages) {
+async function artifacts(directory: string, table = packages) {
   const merged = path.join(directory, "npm");
   fs.mkdirSync(merged);
   for (const [index, entry] of natives.entries()) {
@@ -119,7 +126,7 @@ async function artifacts(directory, table = packages) {
   return merged;
 }
 
-async function collect(directory, merged, table = packages) {
+async function collect(directory: string, merged: string, table = packages) {
   const env = environment(directory, { PACKAGES: JSON.stringify(table) });
   const result = await run("release-tarballs.sh", ["collect", merged], { cwd: directory, env });
   return { result, env };
@@ -160,7 +167,7 @@ test("collect fails when two Build jobs verified different tarballs of one name"
   const lines = fs
     .readFileSync(record, "utf8")
     .replace(
-      new RegExp(`^[0-9a-f]{64}(  ${others.at(-1).tarball.replaceAll(".", "\\.")})$`, "m"),
+      new RegExp(`^[0-9a-f]{64}(  ${others.at(-1)!.tarball.replaceAll(".", "\\.")})$`, "m"),
       `${"0".repeat(64)}$1`,
     );
   fs.writeFileSync(record, lines);
@@ -169,7 +176,7 @@ test("collect fails when two Build jobs verified different tarballs of one name"
   assert.match(
     result.stdout,
     new RegExp(
-      `::error::the Build jobs verified different tarballs named ${others.at(-1).tarball}`,
+      `::error::the Build jobs verified different tarballs named ${others.at(-1)!.tarball}`,
     ),
   );
 });

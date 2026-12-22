@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, before, test } from "node:test";
+import { type TestContext, afterAll, beforeAll, test } from "vitest";
 import {
+  type Registry,
   environment,
   natives,
   npmLogin,
@@ -16,18 +17,22 @@ import {
   tarballDirectory,
   temporaryDirectory,
   version,
-} from "./support.mjs";
+} from "./support.ts";
 
-let shared;
-let tarballs;
+let shared: string;
+let tarballs: string;
 
-before(() => {
+beforeAll(() => {
   shared = fs.mkdtempSync(path.join(os.tmpdir(), "mara-release-"));
   tarballs = tarballDirectory(shared);
 });
-after(() => fs.rmSync(shared, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(shared, { recursive: true, force: true }));
 
-async function dryRun(t, setUp = () => {}, directoryOf = () => tarballs) {
+async function dryRun(
+  t: TestContext,
+  setUp: (registry: Registry) => void = () => {},
+  directoryOf: (directory: string) => string = () => tarballs,
+) {
   const directory = temporaryDirectory(t);
   const registry = await startRegistry(t);
   setUp(registry);
