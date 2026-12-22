@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "vitest";
 import {
   blobContents,
   dispatcherContents,
@@ -16,15 +16,15 @@ import {
   tarballProblems,
   trackedDocs,
 } from "../scripts/packages.mjs";
-import { environment, temporaryDirectory } from "./support.mjs";
+import { environment, temporaryDirectory } from "./support.ts";
 
 // A repository whose HEAD tracks `docs/` with a nested page, a name with a blank and an executable
 // page, and a file outside `docs/`.
-function repository(t) {
+function repository(t: TestContext) {
   const directory = temporaryDirectory(t);
   const repo = path.join(directory, "repo");
   const env = environment(directory);
-  const git = (...args) =>
+  const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, ...args], { cwd: directory, env, encoding: "utf8" });
   fs.mkdirSync(path.join(repo, "docs", "rules"), { recursive: true });
   fs.writeFileSync(path.join(repo, "docs", "index.mara.md"), "# Index\n");
@@ -65,7 +65,7 @@ test("packaging reads the docs' contents from Git's objects, not from the workin
   assert.equal(contents.get("docs/rules/page one.mara.md").toString(), "# Rules\n");
 });
 
-for (const [name, change, named] of [
+const changes: [string, (setup: ReturnType<typeof repository>) => void, string][] = [
   [
     "a modified page",
     ({ repo }) => fs.appendFileSync(path.join(repo, "docs", "index.mara.md"), "x"),
@@ -99,13 +99,14 @@ for (const [name, change, named] of [
     ({ repo }) => fs.symlinkSync(path.join(repo, "README.md"), path.join(repo, "docs", "link.md")),
     "docs/link.md",
   ],
-]) {
+];
+for (const [name, change, named] of changes) {
   test(`packaging refuses docs/ with ${name} in the working tree`, (t) => {
     const setup = repository(t);
     change(setup);
     assert.throws(
       () => trackedDocs(setup.repo),
-      (error) => {
+      (error: Error) => {
         assert.match(error.message, /docs\/ in the working tree differs from HEAD/);
         assert.ok(error.message.includes(named), error.message);
         return true;
@@ -136,7 +137,7 @@ for (const [name, file] of [
     "a byte that is not UTF-8",
     Buffer.from([...Buffer.from("docs/latin"), 0xe9, ...Buffer.from(".md")]),
   ],
-]) {
+] as const) {
   test(`packaging refuses a tracked page whose name holds ${name}`, (t) => {
     const { repo, git } = repository(t);
     fs.writeFileSync(Buffer.concat([Buffer.from(`${repo}/`), file]), "x");
@@ -146,17 +147,20 @@ for (const [name, file] of [
   });
 }
 
+type PackedFile = { contents: string | Buffer; mode?: number } | { link: string };
+type PackedFiles = Record<string, PackedFile>;
+
 // A tarball as npm packs it: one member per file under `package/`, no directory members.
-function tarball(directory, name, files) {
+function tarball(directory: string, name: string, files: PackedFiles) {
   const stage = path.join(directory, `stage-${name}`);
-  for (const [file, { contents, mode = 0o644, link }] of Object.entries(files)) {
+  for (const [file, packed] of Object.entries(files)) {
     const destination = path.join(stage, "package", file);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
-    if (link === undefined) {
-      fs.writeFileSync(destination, contents);
-      fs.chmodSync(destination, mode);
+    if ("link" in packed) {
+      fs.symlinkSync(packed.link, destination);
     } else {
-      fs.symlinkSync(link, destination);
+      fs.writeFileSync(destination, packed.contents);
+      fs.chmodSync(destination, packed.mode ?? 0o644);
     }
   }
   const out = path.join(directory, `${name}.tgz`);
@@ -165,9 +169,9 @@ function tarball(directory, name, files) {
   return out;
 }
 
-function packedFiles(repo, docs) {
+function packedFiles(repo: string, docs: PackedFiles): PackedFiles {
   // Every file of the dispatcher but `docs/`, empty, with its mode.
-  const files = Object.fromEntries(
+  const files: PackedFiles = Object.fromEntries(
     Object.entries(dispatcherFiles).map(([file, mode]) => [file, { contents: "", mode }]),
   );
   for (const page of pages) {
@@ -179,7 +183,7 @@ function packedFiles(repo, docs) {
 test("the tarball check compares docs/ with the packed commit by name, mode and contents", (t) => {
   const { directory, repo } = repository(t);
   const { files, blobs } = dispatcherContents(repo);
-  const problems = (name, docs) =>
+  const problems = (name: string, docs: PackedFiles): string[] =>
     tarballProblems(tarball(directory, name, packedFiles(repo, docs)), files, blobs).problems;
 
   assert.deepEqual(problems("exact", {}), []);
@@ -265,7 +269,7 @@ test("a tar listing decodes into the name, and one that does not decode is refus
   ]) {
     assert.throws(
       () => fromTarListing(listed),
-      (error) => error.message === `tar listed ${JSON.stringify(listed)}, ${reason}`,
+      (error: Error) => error.message === `tar listed ${JSON.stringify(listed)}, ${reason}`,
     );
   }
 });

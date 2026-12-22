@@ -32,7 +32,7 @@ Stable 0.4.0 adds two sections after the Rust inventory for shared sources and t
 
 Before packing offline, run `cargo metadata --format-version 1 --locked --filter-platform <triple> > /dev/null`. A target-only fetch can omit workspace dependencies that Cargo needs to resolve the inventory. Use `wasm32-unknown-unknown` for the dispatcher and the output of `rustc --print host-tuple` for Linux. GCC 11.4.0 identifies the reference texts. Release runners can use another GCC 11 minor. Review the runtime notices separately for other local toolchains.
 
-When you change the Soufflé archive, Emscripten SDK, compiler, or build flags, compare the pinned sources with `packages/mara-npm/licenses/`. Check the profiler headers, Emscripten's `tools/system_libs.py`, file-specific credits, and both GCC texts. Copy the original notices verbatim. Update the source paths and revisions in `third-party-licenses.mjs` and the reviewed pins and hashes in `pack.test.mjs`. Inspect the tarballs for each target.
+When you change the Soufflé archive, Emscripten SDK, compiler, or build flags, compare the pinned sources with `packages/mara-npm/licenses/`. Check the profiler headers, Emscripten's `tools/system_libs.py`, file-specific credits, and both GCC texts. Copy the original notices verbatim. Update the source paths and revisions in `third-party-licenses.mjs` and the reviewed pins and hashes in `pack.test.ts`. Inspect the tarballs for each target.
 
 ### CLI startup
 
@@ -134,7 +134,7 @@ Each pull request and push to `main` runs [three jobs](../.github/workflows/chec
 | --- | --- |
 | Hosts | Always validate the project and check zban. Run the selected Nx tests, doctests and integration suites. |
 | Native | Run the complement of the `ci-functional` filter when both functional shards run. |
-| Release | Check formatting and lint for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
+| Release | Check formatting, lint and types for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
 
 Pushes to `main` run every check in the table for the entire workspace. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. For the other files, use this table.
 

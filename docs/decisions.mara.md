@@ -371,3 +371,19 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - On pull requests, select projects with Nx and Rust tests with nx-rust. Collect coverage nightly per architecture to keep instrumentation off the push path. Run full suites on shared changes and on `main` because coverage can miss compile-time dependencies.
 - Select tests that call the Mara library directly by coverage in `mara-in-process`. Keep tests that start the CLI in `mara` and select whole suites by path because their coverage misses work in child processes. Run all CLI suites on shared code changes.
 - Run `mara:validate` with `--bin mara` so Cargo resolves the same workspace features as nextest. Selecting `--package mara` can replace the executable during a test and change which daemon serves it.
+
+---
+
+<a id="01MAFFPBSYYDY7H4Q41Z1S8RHP"></a>
+
+## Test JavaScript with Vitest in TypeScript
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-VITEST-TYPESCRIPT |
+| Status | Accepted |
+
+- Run every JavaScript test of this repository with Vitest and write it in TypeScript. Projects that use Mara run Vitest, so Mara has to read its reports. With the same runner here, one reporter profile covers both and these tests exercise it.
+- Check the types with `tsc --noEmit` in the `typecheck` target, because Vitest removes types without checking them.
+- Keep the published files and the packaging scripts in JavaScript, which Node runs without a build.
+- **Rejected** `node:test` with TypeScript. It needs no dependency, but Mara would need a second JavaScript reporter profile.

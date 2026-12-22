@@ -5,8 +5,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, before, test } from "node:test";
+import { type TestContext, afterAll, beforeAll, test } from "vitest";
 import {
+  type Registry,
+  type ReleasePackage,
   environment,
   natives,
   npmLogin,
@@ -18,19 +20,27 @@ import {
   tarballDirectory,
   temporaryDirectory,
   version,
-} from "./support.mjs";
+} from "./support.ts";
 
-let shared;
-let tarballs;
-const bytes = (entry) => fs.readFileSync(path.join(tarballs, entry.tarball));
+let shared: string;
+let tarballs: string;
+const bytes = (entry: ReleasePackage) => fs.readFileSync(path.join(tarballs, entry.tarball));
 
-before(() => {
+beforeAll(() => {
   shared = fs.mkdtempSync(path.join(os.tmpdir(), "mara-release-"));
   tarballs = tarballDirectory(shared);
 });
-after(() => fs.rmSync(shared, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(shared, { recursive: true, force: true }));
 
-async function publish(t, setUp = () => {}, { args = [], login = true, env: extra = {} } = {}) {
+async function publish(
+  t: TestContext,
+  setUp: (registry: Registry, directory: string) => void = () => {},
+  {
+    args = [],
+    login = true,
+    env: extra = {},
+  }: { args?: string[]; login?: boolean; env?: NodeJS.ProcessEnv } = {},
+) {
   const directory = temporaryDirectory(t);
   const registry = await startRegistry(t);
   setUp(registry, directory);
@@ -46,7 +56,7 @@ async function publish(t, setUp = () => {}, { args = [], login = true, env: extr
   return { registry, result };
 }
 
-const names = (entries) => entries.map((entry) => entry.name);
+const names = (entries: ReleasePackage[]) => entries.map((entry) => entry.name);
 
 test("a publication publishes the native packages, waits until npm shows them, then the others", async (t) => {
   const { registry, result } = await publish(t, (registry) => (registry.hiddenReads = 2));
@@ -78,7 +88,7 @@ test("a re-run skips a version that npm has with the tarball's SHA-1 and publish
 
 test("a version that npm has with another SHA-1 fails at once, before that package and those after it are published", async (t) => {
   const { registry, result } = await publish(t, (registry) =>
-    registry.add(natives.at(-1).name, { version }, Buffer.from("another tarball")),
+    registry.add(natives.at(-1)!.name, { version }, Buffer.from("another tarball")),
   );
   assert.equal(result.status, 1, result.output);
   assert.match(

@@ -3,8 +3,8 @@
   "private": true,
   "license": "MIT OR Apache-2.0",
   "scripts": {
-    "checks": "NX_RUST_TEST_MODE=full nx run-many -t fmt-check lint test validate zban-check --output-style=static && nx run mara-engine:build:wasm32 --output-style=static && nx run mara-wasm:lint:wasm32 --output-style=static && nx run mara:test:performance --skip-nx-cache --output-style=static",
-    "checks:fast": "NX_RUST_TEST_MODE=full nx run-many -t fmt-check lint test validate zban-check --output-style=static"
+    "checks": "NX_RUST_TEST_MODE=full nx run-many -t fmt-check lint typecheck test validate zban-check --output-style=static && nx run mara-engine:build:wasm32 --output-style=static && nx run mara-wasm:lint:wasm32 --output-style=static && nx run mara:test:performance --skip-nx-cache --output-style=static",
+    "checks:fast": "NX_RUST_TEST_MODE=full nx run-many -t fmt-check lint typecheck test validate zban-check --output-style=static"
   },
   "dependencies": {},
   "devDependencies": {
@@ -21,7 +21,8 @@
     "oxlint": "^1.75.0",
     "playwright": "1.64.1",
     "tslib": "^2.3.0",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "5.1.2"
   },
   "packageManager": "pnpm@12.21.0"
 }
