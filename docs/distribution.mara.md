@@ -55,6 +55,13 @@ When you change the Soufflé archive, Emscripten SDK, compiler, or build flags, 
 
 Build the pinned Soufflé 2.5 release under UPL-1.0. Use the repository root for both commands.
 
+| Command | Output |
+| --- | --- |
+| `pnpm nx run cargo-workspace:souffle` | `target/souffle-2.5/souffle` and its licence |
+| `pnpm nx run cargo-workspace:souffle-wasm` | `target/souffle-2.5-wasm/` with `souffle.js`, `souffle.wasm`, and the licence |
+
+Each command reuses a build of the same script and patches from `target/`, or else from [the per-user cache](#01MAFE8HYAVCNEF4JFV9TBR36Z). Without a match it builds Soufflé from source. Reuse needs neither Flex nor the Emscripten SDK. To clear the cache, delete `${XDG_CACHE_HOME:-~/.cache}/mara-build/souffle/`.
+
 Both source builds need Flex 2.6.4. If `flex --version` reports another version or Flex is missing, build a private copy with a C compiler, Make and M4. Set `TMPDIR` to a writable directory on disk. The last two commands select and check Flex in the current shell.
 
 ```sh
@@ -74,14 +81,9 @@ export PATH="$tools/flex/bin:$PATH"
 flex --version
 ```
 
-| Command | Output |
-| --- | --- |
-| `pnpm nx run cargo-workspace:souffle` | `target/souffle-2.5/souffle` and its licence |
-| `pnpm nx run cargo-workspace:souffle-wasm` | `target/souffle-2.5-wasm/` with `souffle.js`, `souffle.wasm`, and the licence |
-
 For a WebAssembly build, install the Emscripten SDK pinned in `scripts/build-souffle-wasm.sh` outside the checkout. Put `upstream/emscripten` on `PATH` for the build.
 
-Both scripts smoke test existing outputs before reuse. The WebAssembly script rebuilds if `souffle-emscripten.patch.sha256` beside the module is missing or differs from the SHA-256 of `scripts/souffle-emscripten.patch`. A cache hit needs only Node and `sha256sum`.
+Both scripts smoke test existing outputs before reuse. The WebAssembly script rebuilds if `souffle-emscripten.patch.sha256` beside the module is missing or differs from the SHA-256 of `scripts/souffle-emscripten.patch`. To reuse a build, the WebAssembly script needs Node and `sha256sum`. The native script still checks for CMake, Bison, a C++ compiler and its other tools except Flex.
 
 Native execution looks for `souffle` beside the executable or addon. The browser package ships the module and loader. The checksum stays in the build directory.
 
@@ -100,6 +102,27 @@ Native execution looks for `souffle` beside the executable or addon. The browser
 Both builds need `patch` to apply `scripts/souffle-records.patch` to Soufflé 2.5. The WebAssembly build then applies `scripts/souffle-emscripten.patch`.
 
 Each script checks `build.sha256` in its output directory before reuse. A missing checksum or a change to the script or the shared patch triggers a rebuild. A smoke test alone can accept a binary that prints [different proof labels](rules/evaluation.mara.md#01M7BF6HCQX66B3MYRH5BZM6BE).
+
+---
+
+<a id="01MAFE8HYAVCNEF4JFV9TBR36Z"></a>
+
+### Keep Soufflé builds in a per-user cache
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-SOUFFLE-USER-CACHE |
+| Status | Accepted |
+| Justifies | [REQ-SAME-RESULT-ON-EVERY-HOST](engine.mara.md#01M7BF6GXHZNABX9R7NKPNGJNM) |
+
+- `scripts/cached-souffle.sh` copies a matching entry into `target/` when that has no current build. It then runs the build script, which checks the copy as it checks any existing build. It saves a build that passed.
+- The key holds the SHA-256 of the build script and of every patch that the build applies. The native key adds the machine architecture. A changed script or patch therefore never finds an older build.
+- Each entry lists the SHA-256 of its files. Refuse a copy that differs from the list, because a smoke test can miss damage. Publish an entry with a rename, because several worktrees can build at once.
+- Save only a build with its licence, which the native package needs.
+- The release workflow restores no cache, so it still builds with its pinned compiler.
+- **Rejected** Caching inside the build scripts. Their text is part of the checksum, so the edit would invalidate every existing build and CI's cache keys. A build script that you run directly bypasses the cache.
+- **Rejected** Symbolic links to the cache. A rebuild through a link would change Soufflé for every worktree.
+- **Rejected** Nx's cache. It belongs to one worktree.
 
 ---
 
