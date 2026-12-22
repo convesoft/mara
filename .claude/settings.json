@@ -1,9 +1,3 @@
 {
-  "autoMemoryEnabled": false,
-  "deniedMcpServers": [
-    { "serverName": "mara" }
-  ],
-  "skillOverrides": {
-    "mara": "off"
-  }
+  "autoMemoryEnabled": false
 }
