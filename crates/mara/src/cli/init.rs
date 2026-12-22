@@ -96,6 +96,9 @@ const EMPTY: &[(&str, &str)] = &[
     ),
 ];
 
+// @mara implements REQ-LEAN-CHANGE-IMPACT
+// @mara implements REQ-LEAN-AFFECTED-RISKS
+// @mara implements REQ-LEAN-VERIFICATION-GAPS
 /// The files of the template `name`, relative to the project root, in the order they are
 /// written: the configuration last, so that no operation selects a project that is half
 /// written.

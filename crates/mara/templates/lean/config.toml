@@ -44,13 +44,43 @@ description = "Governing intent fences for a requirement or decision: self, ance
 [views.file-grounding]
 program = ".mara/rules/grounding.dl"
 relation = "file_grounding"
-description = "Governing intent fences for one touched repo-relative code path (pass --input path=src/foo.rs, --input path=src, or --input path=src/)"
+description = "Governing items for repo-relative paths (--input path=src/foo.rs, path=src/ or path=@paths.json)"
 inputs = ["path"]
 
 [views.enforcement-map]
 program = ".mara/rules/grounding.dl"
 relation = "enforcement_map"
 description = "Live rule-to-enforcement table for every non-retired requirement and decision"
+
+[views.affected-tests]
+program = ".mara/rules/grounding.dl"
+relation = "affected_tests"
+description = "Each file with @mara verifies for a contract linked from the input paths"
+inputs = ["path"]
+
+[views.affected-enforcement]
+program = ".mara/rules/grounding.dl"
+relation = "affected_enforcement"
+description = "Each file with @mara enforces for a contract linked from the input paths"
+inputs = ["path"]
+
+[views.affected-risks]
+program = ".mara/rules/grounding.dl"
+relation = "affected_risks"
+description = "Active risks in each affected contract's grounding, with the threatened item and any accepting decision"
+inputs = ["path"]
+
+[views.verification-gaps]
+program = ".mara/rules/grounding.dl"
+relation = "verification_gaps"
+description = "Affected accepted contracts with a required check missing or unavailable after an incomplete scan"
+inputs = ["path"]
+
+[views.change-impact]
+program = ".mara/rules/grounding.dl"
+relation = "change_impact"
+description = "Other @mara implements locations for each affected contract outside the input paths"
+inputs = ["path"]
 
 [invariants.requirement-has-basis]
 program = ".mara/rules/invariants.dl"
