@@ -1,6 +1,6 @@
 ---
 title: Move the npm package tests to Vitest and TypeScript
-status: todo
+status: in-progress
 type: task
 parent: mara-nz4zdy
 created_at: 2026-12-22T18:11:41Z
