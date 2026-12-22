@@ -99,8 +99,7 @@ dependsOn = [
 
 # `project validate` of this repository's own project (ADR-NX-RUST-TASKS), with the command of the
 # local check. It reads `docs/`, `.mara/`, the crates' files (their Rust files, `.gitignore` files
-# and any nested project's `.mara/config.toml`), the install verifier and the npm package's tests with their
-# ancestor ignore and nested project files, the root `.gitignore`, the pinned grammars in the
+# and any nested project's `.mara/config.toml`), the npm package's tests with their ancestor ignore and nested project files, the root `.gitignore`, the pinned grammars in the
 # per-user cache on Linux or macOS, the variables that the debug build and its test hooks read,
 # `TMPDIR`, under which rule evaluations run, and the Soufflé they run. As a cargo command it also
 # reads the repository's Cargo configuration and the `CARGO_TARGET_*` variables, such as a runner.
@@ -115,17 +114,16 @@ inputs = [
   "{workspaceRoot}/docs/**/*",
   "{workspaceRoot}/.mara/**/*",
   "{workspaceRoot}/crates/**/*",
-  "{workspaceRoot}/packages/mara-npm/scripts/verify-install.mjs",
-  "{workspaceRoot}/packages/mara-npm/tests/*.ts",
+  "{workspaceRoot}/packages/mara-npm/tests/**/*.ts",
   "{workspaceRoot}/packages/.gitignore",
   "{workspaceRoot}/packages/.mara/config.toml",
   "{workspaceRoot}/packages/.mara/project.toml",
   "{workspaceRoot}/packages/mara-npm/.gitignore",
   "{workspaceRoot}/packages/mara-npm/.mara/config.toml",
   "{workspaceRoot}/packages/mara-npm/.mara/project.toml",
-  "{workspaceRoot}/packages/mara-npm/scripts/.gitignore",
-  "{workspaceRoot}/packages/mara-npm/scripts/.mara/config.toml",
-  "{workspaceRoot}/packages/mara-npm/scripts/.mara/project.toml",
+  "{workspaceRoot}/packages/mara-npm/tests/install/.gitignore",
+  "{workspaceRoot}/packages/mara-npm/tests/install/.mara/config.toml",
+  "{workspaceRoot}/packages/mara-npm/tests/install/.mara/project.toml",
   "{workspaceRoot}/packages/mara-npm/tests/.gitignore",
   "{workspaceRoot}/packages/mara-npm/tests/.mara/config.toml",
   "{workspaceRoot}/packages/mara-npm/tests/.mara/project.toml",
