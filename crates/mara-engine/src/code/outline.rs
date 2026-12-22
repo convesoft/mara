@@ -18,6 +18,25 @@ pub struct Syntax {
     pub tests: Vec<Named>,
     /// The modules or suites that can hold tests.
     pub namespaces: Vec<Named>,
+    /// The modules whose file the source names.
+    pub modules: Vec<NamedModule>,
+}
+
+/// A module of a test query that names its file, as Rust's `#[path = "…"] mod name;` does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedModule {
+    pub module: Named,
+    /// As written, relative to the directory of the source file.
+    pub file: String,
+}
+
+/// A module that a file declares outside every other, with the file it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestModule {
+    pub name: String,
+    pub file: String,
+    /// 1-based.
+    pub line: usize,
 }
 
 /// A node of a test query with the text of its name.
@@ -85,6 +104,8 @@ pub struct Outline {
     pub declarations: Vec<Declaration>,
     /// By start, each once.
     pub tests: Vec<Test>,
+    /// By start, each once.
+    pub modules: Vec<TestModule>,
     /// The comment and attribute nodes, by start.
     runs: Vec<Run>,
     /// Per line, the offset of its first byte that is no space or tab, else of its end.
@@ -146,6 +167,38 @@ fn tests(
     tests
 }
 
+/// The modules of `syntax` by start that no namespace contains: inside one, the directory that a
+/// path starts from depends on how the crate reaches the file.
+fn modules(
+    syntax: &Syntax,
+    cut: &dyn Fn(&Range<usize>) -> Range<usize>,
+    line_of: &dyn Fn(usize) -> usize,
+) -> Vec<TestModule> {
+    let mut found: Vec<(Range<usize>, &NamedModule)> = (syntax.modules.iter())
+        .map(|named| (cut(&named.module.range), named))
+        .filter(|(range, _)| !range.is_empty())
+        .collect();
+    found.sort_by_key(|(range, _)| (range.start, range.end));
+    found.dedup();
+    let mut spaces: Vec<Range<usize>> = syntax.namespaces.iter().map(|s| cut(&s.range)).collect();
+    spaces.sort_by_key(|range| range.start);
+    let (mut spaces, mut inside) = (spaces.into_iter().peekable(), 0);
+    let mut modules = Vec::new();
+    for (range, named) in found {
+        while let Some(space) = spaces.next_if(|space| space.start <= range.start) {
+            inside = inside.max(space.end);
+        }
+        if inside <= range.start {
+            modules.push(TestModule {
+                name: named.module.name.clone(),
+                file: named.file.clone(),
+                line: line_of(range.start),
+            });
+        }
+    }
+    modules
+}
+
 impl Outline {
     // @mara implements REQ-CODE-MARKER-LINKS
     /// The outline of `contents`, whose lines start at `starts`, from what a grammar found in
@@ -196,6 +249,7 @@ impl Outline {
         }
 
         let tests = tests(syntax, &cut, &line_of);
+        let modules = modules(syntax, &cut, &line_of);
         let mut runs: Vec<Run> = (syntax.comments.iter())
             .chain(&syntax.attributes)
             .map(cut)
@@ -210,6 +264,7 @@ impl Outline {
         let mut outline = Outline {
             declarations,
             tests,
+            modules,
             runs,
             first_text,
             parent_starts,

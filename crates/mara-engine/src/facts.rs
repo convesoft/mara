@@ -41,6 +41,7 @@ pub const MARA_DL: &str = r#".once
 .decl edge(rel: Rel, src: Mid, dst: Mid, path: Path, line: number)
 .decl code_link(rel: Rel, dst: Mid, path: Path, line: number, marker_line: number, declaration: symbol)
 .decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol)
+.decl test_module(path: Path, line: number, name: symbol, file: Path)
 .decl source_complete(source: symbol)
 "#;
 
@@ -55,6 +56,9 @@ pub const CODE_LINK: &str = "code_link";
 
 /// The relation of the tests in source; its rows come with a request that reads code.
 pub const TEST_DECLARATION: &str = "test_declaration";
+
+/// The relation of the modules whose file the source names; its rows come with the tests.
+pub const TEST_MODULE: &str = "test_module";
 
 /// The source that `source_complete` names when a request read all code.
 pub const CODE_SOURCE: &str = "code";
@@ -233,9 +237,28 @@ pub(crate) fn derive(snapshot: &Snapshot) -> Facts {
 pub struct CodeFacts {
     pub links: Relation,
     pub tests: Relation,
+    pub modules: Relation,
     /// Every file was scanned at its configured level and nothing could hide another.
     /// The request adds `source_complete("code")`.
     pub complete: bool,
+}
+
+/// The project path of `file`, written relative to the directory of the project file `source`:
+/// `None` when it leaves the project.
+fn beside(source: &str, file: &str) -> Option<String> {
+    if file.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = source.split('/').collect();
+    parts.pop();
+    for part in file.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()?),
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 impl CodeFacts {
@@ -267,9 +290,20 @@ impl CodeFacts {
                 ]);
             }
         }
-        let mut tests = Vec::new();
+        let (mut tests, mut modules) = (Vec::new(), Vec::new());
         for file in links.layer.files() {
             let outline = file.scanned.outline.as_ref();
+            for module in outline.map_or(&[][..], |outline| &outline.modules) {
+                let Some(target) = beside(&file.path, &module.file) else {
+                    continue;
+                };
+                modules.push(vec![
+                    Value::Symbol(file.path.clone()),
+                    line(module.line),
+                    Value::Symbol(module.name.clone()),
+                    Value::Symbol(target),
+                ]);
+            }
             for test in outline.map_or(&[][..], |outline| &outline.tests) {
                 tests.push(vec![
                     Value::Symbol(file.path.clone()),
@@ -283,17 +317,19 @@ impl CodeFacts {
         CodeFacts {
             links: Relation::new(CODE_LINK, rows),
             tests: Relation::new(TEST_DECLARATION, tests),
+            modules: Relation::new(TEST_MODULE, modules),
             complete: links.layer.unread.is_empty() && links.layer.fallbacks.is_empty(),
         }
     }
 
-    /// The facts of a request that read no code: no code link or test, and code not
-    /// complete. Every run reads both relations, which `mara.dl` declares, so that Soufflé finds
+    /// The facts of a request that read no code: no code link, test or module, and code not
+    /// complete. Every run reads these relations, which `mara.dl` declares, so that Soufflé finds
     /// them defined.
     pub fn unread() -> CodeFacts {
         CodeFacts {
             links: Relation::new(CODE_LINK, Vec::new()),
             tests: Relation::new(TEST_DECLARATION, Vec::new()),
+            modules: Relation::new(TEST_MODULE, Vec::new()),
             complete: false,
         }
     }

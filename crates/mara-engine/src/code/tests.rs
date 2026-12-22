@@ -77,6 +77,7 @@ fn keys_markers_by_prefixes_and_contents() {
         include: Vec::new(),
         prefixes: prefixes(list),
         grammar: None,
+        tests: None,
     };
     let rust = LanguageKey::new(&language(&["//"]), None);
     assert_eq!(rust, LanguageKey::new(&language(&["//"]), None));

@@ -61,16 +61,20 @@ impl Crates {
     }
 
     /// Every place where `test` of `binary` could be declared: for a test in modules, the crate
-    /// root with them all inline, then each module in turn as a file that holds the rest. None
-    /// when no crate below the project root builds `binary`, or `test` is no path of a Rust
-    /// function, as a custom harness can name its cases.
+    /// root with them all inline, then each module in turn as a file that holds the rest. A name
+    /// that is no path of a Rust function, as a custom harness can give its cases, is a test of the
+    /// crate root. None when no crate below the project root builds `binary`.
     pub fn places(&self, binary: &str, test: &str) -> Vec<Place> {
         let Some(Some(root)) = self.0.get(binary) else {
             return Vec::new();
         };
         let names: Vec<&str> = test.split("::").collect();
         if !names.iter().all(|name| is_identifier(name)) {
-            return Vec::new();
+            return vec![Place {
+                path: root.file.clone(),
+                suite: String::new(),
+                test: test.to_owned(),
+            }];
         }
         let (test, modules) = names.split_last().expect("a split gives at least one part");
         let place = |path: String, inline: &[&str]| Place {

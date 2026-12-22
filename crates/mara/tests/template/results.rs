@@ -1,4 +1,4 @@
-//! Lean's `test-results` view and `unmatched-cases` query through the real CLI, with the Rust
+//! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI, with the Rust
 //! grammar.
 
 use std::fs;
@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 
 use crate::{Project, accepted, retired, rows};
 
-/// A lean project with the fixture Rust grammar cached and pinned for `crates/**/*.rs`.
+/// The commit that the test query is pinned to, which nothing fetches.
+const COMMIT: &str = "0000000000000000000000000000000000000000";
+
+/// A lean project with the fixture Rust grammar and Mara's test query cached and pinned for `crates/**/*.rs`.
 fn project() -> Project {
     let project = Project::from_template("lean");
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars/rust");
@@ -21,12 +24,21 @@ fn project() -> Project {
     fs::create_dir_all(&cache).unwrap();
     fs::write(cache.join(mara::grammar::WASM_FILE), wasm).unwrap();
     fs::write(cache.join(mara::grammar::TAGS_FILE), tags).unwrap();
+    let queries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../queries");
+    let tests = fs::read(queries.join("rust/tests.scm")).unwrap();
+    let tests_checksum = mara_engine::hash::Hash::of_bytes(&tests);
+    let cache = project.root().join(format!(
+        "home/.cache/mara/tests/rust/{COMMIT}/{tests_checksum}"
+    ));
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join(mara::grammar::TESTS_FILE), tests).unwrap();
     let path = project.path().join(".mara/config.toml");
     let config = fs::read_to_string(&path).unwrap();
     let code = format!(
         "\n[code]\nformat_version = 1\n\n[code.languages.rust]\ninclude = [\"crates/**/*.rs\"]\n\
          comment_prefixes = [\"//\"]\n\
-         grammar = {{ version = \"0.24.2\", checksum = \"blake3:{checksum}\" }}\n"
+         grammar = {{ version = \"0.24.2\", checksum = \"blake3:{checksum}\" }}\n\
+         tests = {{ commit = \"{COMMIT}\", checksum = \"blake3:{tests_checksum}\" }}\n"
     );
     fs::write(path, config + &code).unwrap();
     project
@@ -213,7 +225,7 @@ fn a_case_that_fits_several_tests_or_none_proves_nothing() {
             ["app one", "ambiguous"],
             [m, "ambiguous"],
             ["app generated", "no_declaration"],
-            ["gone one", "no_declaration"],
+            ["gone one", "unknown_crate"],
         ])
     );
 }
@@ -340,4 +352,220 @@ fn a_real_nextest_report_gives_each_contract_the_results_of_its_own_tests() {
         project.rows("execute", "unmatched-cases", &args),
         rows::<2>(&[])
     );
+}
+
+/// `shared.rs` is a module of two test binaries, through modules that name its file.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+#[test]
+fn a_case_in_a_module_that_names_its_file_fits_the_test_in_that_file() {
+    const SHARED: &str = "crates/app/support/shared.rs";
+    const DEEP: &str = "crates/app/support/deep.rs";
+    const API: &str = "crates/app/tests/api.rs";
+    const CLI: &str = "crates/app/tests/cli.rs";
+    let mut project = project();
+    project.write(&[accepted("REQ-A"), accepted("REQ-B")]);
+    let test = "// @mara verifies REQ-A\n#[test]\nfn one() {}\n";
+    let nested = format!("mod inner {{\n{test}}}\n#[path = \"deep.rs\"]\nmod deep;\n");
+    project.code(&[
+        (
+            API,
+            "#[path = \"../support/shared.rs\"]\nmod common;\n".into(),
+        ),
+        (
+            CLI,
+            "#[path = \"../support/shared.rs\"]\nmod shared;\nmod common_other {}\n".into(),
+        ),
+        (SHARED, nested),
+        (DEEP, test.replace("REQ-A", "REQ-B")),
+    ]);
+    let cases = json!([
+        case(
+            "app::api common::inner::one",
+            1,
+            "pass",
+            API,
+            "common::inner",
+            "one"
+        ),
+        case(
+            "app::cli shared::inner::one",
+            1,
+            "fail",
+            CLI,
+            "shared::inner",
+            "one"
+        ),
+        case(
+            "app::api common::deep::one",
+            1,
+            "pass",
+            API,
+            "common::deep",
+            "one"
+        ),
+        // Neither the module `common` nor below it.
+        case(
+            "app::api common_other::one",
+            1,
+            "pass",
+            API,
+            "common_other",
+            "one"
+        ),
+    ]);
+    let mut found = results(&project, &cases, "now", true);
+    found.sort();
+    let row = |id: &str, path: &str, line: &str, case: &str, state: &str| {
+        [id, path, line, "one", case, state]
+            .map(str::to_owned)
+            .to_vec()
+    };
+    assert_eq!(
+        found,
+        [
+            row("REQ-A", SHARED, "4", "app::api common::inner::one", "pass"),
+            row("REQ-A", SHARED, "4", "app::cli shared::inner::one", "fail"),
+            row("REQ-B", DEEP, "3", "app::api common::deep::one", "pass"),
+        ]
+    );
+    let input = project.input("test_case", &cases);
+    let args = ["--input", &input, "--input", "candidate=now"];
+    assert_eq!(
+        project.rows("execute", "unmatched-cases", &args),
+        rows(&[["app::api common_other::one", "no_declaration"]])
+    );
+}
+
+/// The outcome of `tests-passed` for `id`, and the relation and last value of each of its rows.
+fn gate(project: &Project, id: &str, args: &[&str]) -> (String, Vec<(String, String)>) {
+    let gate = ["query", "gate", "tests-passed", "--id", id];
+    let run = project.mara(&[&gate, args].concat());
+    let item = &run.json["items"][0];
+    let outcome = item["outcome"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{run:#?}"));
+    assert_eq!(run.status == 0, outcome == "passed", "{run:#?}");
+    let rows = item["rows"].as_array().unwrap().iter();
+    let mut rows: Vec<(String, String)> = rows
+        .filter(|row| row["role"] != "subject")
+        .map(|row| {
+            let last = row["values"].as_array().unwrap().last().unwrap();
+            let relation = row["relation"].as_str().unwrap();
+            (relation.to_owned(), last.as_str().unwrap().to_owned())
+        })
+        .collect();
+    rows.sort();
+    (outcome.to_owned(), rows)
+}
+
+// @mara verifies REQ-LEAN-TEST-GATE
+#[test]
+fn the_gate_passes_only_when_every_linked_test_passed() {
+    let mut project = project();
+    let all = ["REQ-A", "REQ-NONE", "REQ-HELPER"].map(accepted);
+    project.write(&[&all[..], &[retired("REQ-OLD")]].concat());
+    project.code(&[(
+        LIB,
+        "// @mara verifies REQ-A\n#[test]\nfn one() {}\n// @mara verifies REQ-A\n#[test]\n\
+         fn two() {}\n// @mara verifies REQ-HELPER\nfn helper() {}\n"
+            .into(),
+    )]);
+    let complete = ["--complete", "test_case"];
+    let judge = |id: &str, cases: Value, candidate: &str, complete: &[&str]| {
+        let input = project.input("test_case", &cases);
+        let candidate = format!("candidate={candidate}");
+        let args = ["--input", &input, "--input", &candidate];
+        gate(&project, id, &[&args, complete].concat())
+    };
+    let row = |relation: &str, last: &str| (relation.to_owned(), last.to_owned());
+    let failed = |state: &str| {
+        let rows = vec![row("linked_test_not_passed", state)];
+        ("failed".to_owned(), rows)
+    };
+    let one = case("app one", 1, "pass", LIB, "", "one");
+    let two = |attempt, result| case("app two", attempt, result, LIB, "", "two");
+    let passed = json!([one, two(1, "pass")]);
+    assert_eq!(
+        judge("REQ-A", passed.clone(), "now", &complete),
+        ("passed".to_owned(), vec![])
+    );
+    for (cases, state) in [
+        (json!([one, two(1, "fail")]), "fail"),
+        (json!([one, two(1, "error")]), "error"),
+        (json!([one, two(1, "skipped")]), "skipped"),
+        (json!([one, two(1, "fail"), two(2, "pass")]), "flaky"),
+        (json!([one]), "not_run"),
+    ] {
+        assert_eq!(judge("REQ-A", cases, "now", &complete), failed(state));
+    }
+    let stale = vec![row("linked_test_not_passed", "stale"); 2];
+    assert_eq!(
+        judge("REQ-A", passed.clone(), "later", &complete),
+        ("failed".to_owned(), stale)
+    );
+    // A second result of a test in a shard that is not supplied could be a failure.
+    assert_eq!(
+        judge("REQ-A", passed.clone(), "now", &[]),
+        (
+            "unavailable".to_owned(),
+            vec![row("results_unavailable", "test_case")]
+        )
+    );
+    assert_eq!(
+        judge("REQ-A", json!([one, two(1, "fail")]), "now", &[]).0,
+        "failed"
+    );
+    assert_eq!(
+        judge("REQ-HELPER", passed.clone(), "now", &complete),
+        failed("not_a_test")
+    );
+    let (outcome, rows) = judge("REQ-NONE", passed.clone(), "now", &complete);
+    assert_eq!((outcome.as_str(), rows.len()), ("failed", 1), "{rows:?}");
+    assert_eq!(rows[0].0, "no_linked_test");
+    assert_eq!(
+        judge("REQ-OLD", passed.clone(), "now", &complete).0,
+        "not-applicable"
+    );
+
+    // Two candidates are no one candidate.
+    let input = project.input("test_case", &passed);
+    let two = project.input("candidate", &json!([["now"], ["later"]]));
+    let args = [
+        "--input",
+        &input,
+        "--input",
+        &two,
+        "--complete",
+        "test_case",
+    ];
+    assert_eq!(gate(&project, "REQ-A", &args).0, "unavailable");
+
+    // Source that cannot be scanned as configured could hide a linked test.
+    fs::remove_dir_all(project.root().join("home/.cache/mara/tests")).unwrap();
+    let (outcome, rows) = judge("REQ-NONE", passed, "now", &complete);
+    assert_eq!(outcome, "unavailable");
+    assert_eq!(rows, [row("results_unavailable", "code")]);
+}
+
+/// A test that one build skips and another runs, each with a report of its own.
+// @mara verifies REQ-LEAN-TEST-GATE
+#[test]
+fn the_gate_takes_the_results_of_several_builds_together() {
+    let project = one_test();
+    let other = case("app other", 1, "pass", LIB, "", "other");
+    let release = json!(["release", "now", "app one", 1, "pass", LIB, "", "one"]);
+    let judge = |cases: Value| {
+        let input = project.input("test_case", &cases);
+        let args = [
+            "--input",
+            &input,
+            "--input",
+            "candidate=now",
+            "--complete",
+            "test_case",
+        ];
+        gate(&project, "REQ-A", &args).0
+    };
+    assert_eq!(judge(json!([other])), "failed");
+    assert_eq!(judge(json!([other, release])), "passed");
 }

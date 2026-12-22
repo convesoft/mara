@@ -7,7 +7,9 @@ mod outline;
 #[cfg(test)]
 mod tests;
 
-pub use outline::{Declaration, Named, Outline, Owner, Syntax, SyntaxDeclaration, Test};
+pub use outline::{
+    Declaration, Named, NamedModule, Outline, Owner, Syntax, SyntaxDeclaration, Test, TestModule,
+};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -38,8 +40,8 @@ const MARA: &[u8] = b"@mara";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MarkerKey(pub Hash);
 
-/// The hash of what a language's scan depends on: its comment prefixes, and the checksum of the
-/// grammar that scans its files, `None` at the basic level.
+/// The hash of what a language's scan depends on: its comment prefixes, and
+/// [`Language::grammar_key`] when a grammar scans its files, `None` at the basic level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LanguageKey(Hash);
 

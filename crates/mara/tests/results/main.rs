@@ -320,11 +320,11 @@ fn several_reports_give_their_rows_in_order_from_any_directory() {
     assert_eq!(rows, expected);
 }
 
-/// A binary that the metadata does not describe, a setup script, and a name that a custom harness
-/// gives and no Rust function can have.
+/// A binary that the metadata does not describe and a setup script have no place. A name that a
+/// custom harness gives and no Rust function can have is in the crate root of its binary.
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
-fn a_case_without_a_place_keeps_its_row() {
+fn a_case_without_a_known_crate_or_test_name_keeps_its_row() {
     let dir = Dir::new();
     dir.write(
         "junit.xml",
@@ -343,9 +343,9 @@ fn a_case_without_a_place_keeps_its_row() {
             "notes-app::api ui/../a \"b\".rs",
             1,
             "pass",
+            "crates/app/tests/api/main.rs",
             "",
-            "",
-            ""
+            "ui/../a \"b\".rs"
         ],
     ]);
     assert_eq!(dir.rows(&["junit.xml"]), expected);

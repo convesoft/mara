@@ -41,7 +41,8 @@ pub fn write_facts(dir: &Path, facts: &Facts, inputs: &Inputs) -> io::Result<()>
     caller::write(&dir.join("mara.dl"), MARA_DL)?;
     let relations = facts.relations.iter().chain(&inputs.relations);
     let no_code = CodeFacts::unread();
-    for relation in relations.chain([&inputs.source_complete, &no_code.links, &no_code.tests]) {
+    let no_code = [&no_code.links, &no_code.tests, &no_code.modules];
+    for relation in relations.chain([&inputs.source_complete]).chain(no_code) {
         caller::write(&dir.join(file_name(&relation.name)), relation.json())?;
     }
     Ok(())

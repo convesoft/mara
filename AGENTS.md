@@ -62,7 +62,7 @@ The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` le
 
 - Once in a fresh worktree: `pnpm install --frozen-lockfile`. The checks build Soufflé and its WebAssembly module when they are missing.
 - Once on each machine: the Emscripten SDK of the version that `scripts/build-souffle-wasm.sh` pins, installed with emsdk outside the checkout (on this machine under `$TMPDIR`), with its `upstream/emscripten` on `PATH` while the module is built ([Soufflé builds](docs/distribution.mara.md#build-soufflé)).
-- Once on each machine: `cargo run --quiet --bin mara -- --no-daemon code add rust`, because `mara:validate` needs this repository's pinned grammar in the per-user cache ([grammar assets](docs/code.mara.md#grammar-assets)).
+- Once on each machine: `cargo run --quiet --bin mara -- --no-daemon code add rust`, because `mara:validate` needs this repository's pinned grammar and test query in the per-user cache ([grammar assets](docs/code.mara.md#grammar-assets)).
 - `rustup` installs the toolchain, components and target that `rust-toolchain.toml` pins.
 - Once on each machine: `pnpm exec playwright install chromium`, the browser that the host tests drive ([host parity](docs/engine.mara.md#01M7BF6GXHZNABX9R7NKPNGJNM)), at the revision that the pinned Playwright names, into Playwright's per-user cache. They need Node 26.1.0 or later.
 - Install cargo-nextest, at the version that [CI](docs/distribution.mara.md#continuous-integration) pins, before running the local checks.

@@ -15,9 +15,19 @@ ambiguous_candidate(C) :- candidate(C), candidate(D), C != D.
 .decl the_candidate(candidate: symbol)
 the_candidate(C) :- candidate(C), !ambiguous_candidate(C).
 
+// Each place where the test of a case could be declared: those of its rows, and the file that a
+// module names, such as `#[path = "shared.rs"] mod shared;`, for the modules below it.
+.decl place(candidate: symbol, case: symbol, path: Path, suite: symbol, test: symbol)
+place(N, C, P, S, T) :- test_case(_, N, C, _, _, P, S, T).
+place(N, C, F, "", T) :- place(N, C, P, M, T), test_module(P, _, M, F).
+place(N, C, F, substr(S, strlen(M) + 2, strlen(S)), T) :-
+    place(N, C, P, S, T),
+    test_module(P, _, M, F),
+    substr(S, 0, strlen(M) + 2) = cat(M, "::").
+
 // Each declaration that a case of a candidate could be.
 .decl fits(candidate: symbol, case: symbol, path: Path, line: number)
-fits(N, C, P, L) :- test_case(_, N, C, _, _, P, S, T), test_declaration(P, L, _, S, T).
+fits(N, C, P, L) :- place(N, C, P, S, T), test_declaration(P, L, _, S, T).
 
 .decl fits_several(case: symbol)
 fits_several(C) :- the_candidate(N), fits(N, C, P, _), fits(N, C, Q, _), P != Q.
@@ -93,6 +103,33 @@ test_results(M, I, P, L, D, "", "not_a_test") :-
     linked(M, I, P, L, D),
     !linked_test(M, I, P, L, D).
 
+.decl known_crate(case: symbol)
+known_crate(C) :- the_candidate(N), test_case(_, N, C, _, _, P, _, _), P != "".
+
 .decl unmatched_cases(case: symbol, state: symbol)
-unmatched_cases(C, "no_declaration") :- fits_none(C).
+unmatched_cases(C, "no_declaration") :- fits_none(C), known_crate(C).
+unmatched_cases(C, "unknown_crate") :- fits_none(C), !known_crate(C).
 unmatched_cases(C, "ambiguous") :- fits_several(C).
+
+// The gate `tests-passed`: a contract passes only when it has linked tests, all of them passed,
+// and nothing could hide another link or result.
+.decl contract(contract: Mid)
+contract(M) :- item(M, "requirement", _, S, _, _), S != "retired".
+contract(M) :- item(M, "decision", _, S, _, _), S != "retired".
+
+.decl has_linked_test(contract: Mid)
+has_linked_test(M) :- linked(M, _, _, _, _).
+
+.decl no_linked_test(contract: Mid)
+no_linked_test(M) :- contract(M), !has_linked_test(M), source_complete("code").
+
+.decl linked_test_not_passed(contract: Mid, path: Path, line: number, declaration: symbol, case: symbol, state: symbol)
+linked_test_not_passed(M, P, L, D, C, X) :-
+    test_results(M, _, P, L, D, C, X),
+    X != "pass",
+    X != "unavailable".
+
+.decl results_unavailable(contract: Mid, missing: symbol)
+results_unavailable(M, "code") :- contract(M), !source_complete("code").
+results_unavailable(M, "test_case") :- contract(M), !source_complete("test_case").
+results_unavailable(M, "candidate") :- contract(M), !the_candidate(_).

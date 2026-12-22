@@ -1,14 +1,16 @@
-//! The `test_declaration` facts that a grammar's test query gives a program.
+//! The `test_declaration` and `test_module` facts that a test query gives a program.
 
 use std::fs;
 
 use crate::grammar::unavailable;
 use crate::{Project, documents};
 
-/// Copies `test_declaration`.
+/// Copies `test_declaration`, and `test_module` with its line twice.
 const PROGRAM: &str = ".include \"mara.dl\"\n\
     .decl found(path: Path, line: number, last_line: number, suite: symbol, name: symbol)\n\
-    found(p, l, z, s, n) :- test_declaration(p, l, z, s, n).\n";
+    found(p, l, z, s, n) :- test_declaration(p, l, z, s, n).\n\
+    .decl modules(path: Path, line: number, last_line: number, name: symbol, file: symbol)\n\
+    modules(p, l, l, n, f) :- test_module(p, l, n, f).\n";
 
 /// Each way to write a Rust test, and functions that only look like one.
 const RUST: &str = r#"#[test]
@@ -54,15 +56,25 @@ fn project() -> Project {
     let project = Project::new();
     project.write(".mara/rules/tests.dl", PROGRAM);
     let config = project.read(".mara/config.toml");
-    let query = "\n[queries.found]\nprogram = \".mara/rules/tests.dl\"\nrelation = \"found\"\n\
-                 description = \"Tests\"\n";
-    project.write(".mara/config.toml", config + query);
+    let query = |name: &str| {
+        format!(
+            "\n[queries.{name}]\nprogram = \".mara/rules/tests.dl\"\nrelation = \"{name}\"\n\
+             description = \"Tests\"\n"
+        )
+    };
+    let config = config + &query("found") + &query("modules");
+    project.write(".mara/config.toml", config);
     project
 }
 
 /// The rows of `found`: path, lines, suite and name, in that order.
 fn found(project: &Project) -> Vec<(String, u64, u64, String, String)> {
-    let result = project.json(&["query", "execute", "found", "--limit", "100"], 0);
+    execute(project, "found")
+}
+
+/// The rows of the query `name`, in order.
+fn execute(project: &Project, name: &str) -> Vec<(String, u64, u64, String, String)> {
+    let result = project.json(&["query", "execute", name, "--limit", "100"], 0);
     let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
     let mut rows: Vec<_> = (result["rows"].as_array().unwrap().iter())
         .map(|row| {
@@ -107,7 +119,10 @@ fn each_rust_test_is_one_row_with_its_modules_and_lines() {
     project.write("scripts/tool.py", "def test_tool():\n    pass\n");
     // The basic level finds no test.
     assert_eq!(found(&project), []);
+    // The grammar alone finds none either: its `tags.scm` names no test.
     project.install_grammar("rust");
+    assert_eq!(found(&project), []);
+    project.install_tests("rust");
     let before = documents(&project.tree());
     let path = "src/login.rs";
     assert_eq!(
@@ -145,4 +160,82 @@ fn a_given_tags_query_adds_tests_unless_mara_cannot_evaluate_it() {
     let problems = unavailable(&validated);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].2.contains("`#lua-match?`"), "{problems:?}");
+}
+
+/// Each way to name a module's file, and modules whose file Rust finds itself or that Mara cannot
+/// place.
+const MODULES: &str = r#"#[path = "../support/shared.rs"]
+mod shared;
+#[cfg(unix)]
+#[path = "unix.rs"]
+// For the sockets.
+#[allow(dead_code)]
+pub mod sockets;
+mod plain;
+#[path = "../../../outside.rs"]
+mod outside;
+#[path = "/absolute.rs"]
+mod absolute;
+#[doc = "path"]
+mod documented;
+mod inline {
+    #[path = "nested.rs"]
+    mod nested;
+}
+"#;
+
+// @mara verifies REQ-TEST-DECLARATIONS
+#[test]
+fn a_module_that_names_its_file_is_one_row_with_the_file() {
+    let mut project = project();
+    project.install_grammar("rust");
+    project.install_tests("rust");
+    project.write("src/api/login.rs", MODULES);
+    let path = "src/api/login.rs";
+    assert_eq!(
+        execute(&project, "modules"),
+        [
+            at(path, 2, 2, "shared", "src/support/shared.rs"),
+            at(path, 7, 7, "sockets", "src/api/unix.rs"),
+        ]
+    );
+}
+
+// @mara verifies REQ-TEST-DECLARATIONS
+#[test]
+fn a_test_query_that_cannot_be_used_makes_its_grammar_unavailable() {
+    let mut project = project();
+    project.write("src/login.rs", RUST);
+    project.install_grammar("rust");
+    let file = project.install_tests("rust");
+    let whole = fs::read(&file).unwrap();
+    let refused = |project: &Project, part: &str| {
+        assert_eq!(found(project), []);
+        let validated = project.json(&["project", "validate"], 1);
+        let problems = unavailable(&validated);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].2.contains(part), "{part}: {problems:?}");
+        assert!(
+            problems[0].2.contains("`mara code add rust`"),
+            "{problems:?}"
+        );
+    };
+    fs::write(&file, b"; changed").unwrap();
+    refused(&project, "does not match its pin");
+    fs::remove_file(&file).unwrap();
+    refused(&project, "is not in the grammar cache");
+    fs::write(&file, whole).unwrap();
+    assert_eq!(found(&project).len(), 5);
+
+    // A query for another version of the grammar.
+    let other = b"(no_such_node) @test.definition";
+    let checksum = mara_engine::hash::Hash::of_bytes(other).to_string();
+    let directory = file.parent().unwrap();
+    let old = directory.file_name().unwrap().to_str().unwrap();
+    let config = project.read(".mara/config.toml").replace(old, &checksum);
+    project.write(".mara/config.toml", config);
+    let moved = directory.with_file_name(&checksum);
+    fs::create_dir(&moved).unwrap();
+    fs::write(moved.join(mara::grammar::TESTS_FILE), other).unwrap();
+    refused(&project, "its test query is no query of the grammar");
 }

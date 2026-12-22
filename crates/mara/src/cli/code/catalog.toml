@@ -3,6 +3,12 @@
 # `checksum` ("blake3:<hex>"), `extensions` and `comment_prefixes`. Each checksum is that of the
 # fixture grammar in crates/mara/tests/fixtures/grammars; a test of crates/mara/tests/code/add.rs
 # holds them equal.
+#
+# `tests` is where Mara's test queries are, the files of queries/ in this repository:
+# `<tests>/<commit>/queries/<language>/tests.scm`. `[languages.<name>.tests]` holds the `commit` and
+# `checksum` of the one that `code add` pins. Name a commit of the main branch.
+tests = "https://raw.githubusercontent.com/convesoft/mara"
+
 [languages]
 
 [languages.python]
@@ -20,3 +26,4 @@ tags = "https://raw.githubusercontent.com/tree-sitter/tree-sitter-rust/v0.24.2/q
 checksum = "blake3:f03b54d5fcef88042d4645c2820c4a4bedbd4edaed2e01ad85e67b325c2d7149"
 extensions = ["rs"]
 comment_prefixes = ["//", "///"]
+tests = { commit = "1ff1af1dd37f36e01a004289f71d625ea0f2cb13", checksum = "blake3:39ed4e50ff84ee79263667df3e18a7f00220a546922bbb43d4381c47146ee9f5" }

@@ -96,13 +96,14 @@ pub fn invariants(
             false => &unread,
         };
         let tests = match planned.uses_tests() {
-            true => &code.tests,
-            false => &unread.tests,
+            true => code,
+            false => &unread,
         };
         let mut supplied = vec![
             code.source_complete(&none_complete),
             code.links.clone(),
-            tests.clone(),
+            tests.tests.clone(),
+            tests.modules.clone(),
         ];
         supplied.extend(
             planned

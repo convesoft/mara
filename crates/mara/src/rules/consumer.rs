@@ -122,14 +122,16 @@ fn consume_with<T>(
         true => code(work),
         false => CodeFacts::unread(),
     };
-    let tests = match planned.uses_tests() {
-        true => code.tests.clone(),
-        false => CodeFacts::unread().tests,
+    let unread = CodeFacts::unread();
+    let (tests, modules) = match planned.uses_tests() {
+        true => (code.tests.clone(), code.modules.clone()),
+        false => (unread.tests, unread.modules),
     };
     let mut inputs = vec![
         code.source_complete(&checked.source_complete),
         code.links,
         tests,
+        modules,
     ];
     for input in planned.inputs() {
         let given = checked

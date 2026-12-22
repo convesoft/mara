@@ -94,6 +94,14 @@ relation = "test_results"
 description = "Result of each test case of each test linked with @mara verifies, for one candidate"
 inputs = ["candidate", "test_case"]
 
+[gates.tests-passed]
+program = ".mara/rules/results.dl"
+description = "Every test linked to the named requirements and decisions passed for one candidate; it does not say whether the tests cover them"
+subjects = ["contract"]
+conditions = ["no_linked_test", "linked_test_not_passed"]
+unavailable = ["results_unavailable"]
+inputs = ["candidate", "test_case"]
+
 [invariants.requirement-has-basis]
 program = ".mara/rules/invariants.dl"
 relation = "requirement_without_basis"

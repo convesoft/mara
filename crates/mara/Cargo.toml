@@ -62,6 +62,7 @@ signal-hook = { version = "0.3.18", default-features = false }
 # TypeScript's compiler of the workspace's `node_modules`, keyed by its version.
 [package.metadata.nx.targets.test]
 inputs = [
+  "{workspaceRoot}/queries/**/*",
   "{workspaceRoot}/scripts/souffle-records.patch",
   "{workspaceRoot}/packages/mara-browser/**/*",
   "{workspaceRoot}/packages/mara-npm/**/*",

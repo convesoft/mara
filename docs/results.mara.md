@@ -2,7 +2,7 @@
 
 ## Match nextest cases to linked tests
 
-Use this in a [lean project](project.mara.md#ground-a-change-in-a-lean-project) with a [pinned Rust grammar](code.mara.md#grammar-assets). Turn on nextest's JUnit report in `.config/nextest.toml`:
+Use this in a [lean project](project.mara.md#ground-a-change-in-a-lean-project). Run `mara code add rust` to pin the Rust grammar and [test query](#test-declarations). Turn on nextest's JUnit report in `.config/nextest.toml`:
 
 ```toml
 [profile.default.junit]
@@ -19,6 +19,8 @@ mara results read target/nextest/default/junit.xml --reporter nextest \
 mara query view test-results --input test_case=@target/cases.json \
   --input candidate="$(git rev-parse HEAD)" --complete test_case
 ```
+
+For an existing project, merge `.mara/rules/results.dl` and the entries that name it from a new lean project.
 
 The candidate is any name for the exact source you tested. A commit does not describe uncommitted changes. Read the report before you edit the source, because Mara compares it with the files as they are now.
 
@@ -39,16 +41,53 @@ Only `pass` is evidence that a test passed. The view does not say whether the li
 
 Pass `--complete test_case` only when the rows hold every shard of a run without a filter. nextest leaves ignored and filtered tests out of its report by default, so they show as `not_run`.
 
-`mara query execute unmatched-cases` with the same inputs lists each case that names no test in source (`no_declaration`) or several (`ambiguous`). Tests that a macro generates and modules with a `#[path]` attribute have no declaration.
+`mara query execute unmatched-cases` with the same inputs lists each case that proves no test:
+
+| State | Meaning |
+| --- | --- |
+| `ambiguous` | The case fits several tests |
+| `no_declaration` | The crate is known, but source declares no such test. A macro can generate it, as `#[rstest]` does, or the binary has a test harness of its own |
+| `unknown_crate` | `cargo metadata` describes no such binary in the project, as for a setup script |
+
+## Gate contracts on their tests
+
+The gate `tests-passed` takes the same inputs and the contracts to judge.
+
+```sh
+mara query gate tests-passed --id REQ-LOGIN --input test_case=@target/cases.json \
+  --input candidate="$(git rev-parse HEAD)" --complete test_case
+```
+
+| Outcome | When |
+| --- | --- |
+| Passed | The contract has a linked test, and every linked test is `pass` |
+| Failed | No `verifies` marker names the contract, or a linked test has any state but `pass` and `unavailable`, `flaky`, `skipped` and `not_a_test` included |
+| Unavailable | Otherwise, when the results are not marked complete, the request names no single candidate or the code scan is incomplete |
+
+- A pass says that the linked tests passed. It does not say that they cover the contract: a contract that also requires safe deletion passes with a linked test that only reads.
+- A test that one build skips needs the report of a build that runs it. Copy each report before the next run replaces it, and give all of them to one `mara results read`.
+- The gate judges only the contracts you name. [Select them](project.mara.md#select-checks-for-changed-paths) from the changed paths.
 
 ## Test declarations
 
-`mara code add rust` is enough to find tests. Mara adds its own test query to the grammar's `tags.scm`.
+`mara code add rust` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
 
+```toml
+[code.languages.rust]
+include = ["src/**/*.rs"]
+comment_prefixes = ["//", "///"]
+grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4a4bedbd4edaed2e01ad85e67b325c2d7149" }
+tests = { commit = "1ff1af1dd37f36e01a004289f71d625ea0f2cb13", checksum = "blake3:39ed4e50ff84ee79263667df3e18a7f00220a546922bbb43d4381c47146ee9f5" }
+```
+
+- The query is `queries/<language>/tests.scm` in Mara's repository at the pinned commit. A pin takes a whole commit hash, no branch, tag or short hash, because those can come to name another file.
+- `mara code add <language>` takes the pinned commit, else the catalog's when the grammar comes from the catalog. `--tests <commit>` replaces the pin. A commit that neither the pin nor the catalog holds is trusted on first use, then held to its checksum.
+- To publish a fix, merge it to `main` first. Then name that commit in `crates/mara/src/cli/code/catalog.toml` for new pins. Existing projects can take it at once with `--tests`.
 - A Rust test is a function with an attribute whose path ends in `test`, such as `#[test]` or `#[tokio::test]`.
 - The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
+- `@test.module.definition`, `@test.module.name` and `@test.module.path` capture a module that names its file. The Rust query finds `#[path = "…"] mod name;`. Mara follows it when the module is outside every inline module and the file is in the project. Below such a file, it follows inline modules and further modules with a `#[path]`.
 - A pattern with these captures and a predicate that Mara does not evaluate makes the grammar `unavailable-grammar`.
-- If the built-in query does not fit the pinned grammar's version, the grammar still finds declarations and markers, and a marked test is `not_a_test`.
+- A pinned query that is not in the cache, does not match its pin or is no query of the pinned grammar makes the grammar `unavailable-grammar`.
 
 ## Report rows
 
@@ -61,11 +100,12 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | `case` | The case as the runner names it, `<binary> <test>` for nextest |
 | `attempt` | 1 for the first execution, then one more for each retry |
 | `result` | `pass`, `fail`, `error` or `skipped` |
-| `path`, `suite`, `test` | One place where the case's test could be declared, or three empty values when there is none |
+| `path`, `suite`, `test` | One place where the case's test could be declared, or three empty values when no known crate builds the binary |
 
 - A report or crate description over 64 MiB, or a report with a DTD, is refused.
 - With nextest's `flaky-result = "fail"`, a case that passed on a retry is reported as `fail`, as nextest reports it.
 - A case has a row for each attempt and each place. For `math::tests::works` in the library of a crate below `app/`, the places are module `math::tests` in `app/src/lib.rs`, module `tests` in `app/src/math.rs` and `app/src/math/mod.rs`, and `app/src/math/tests.rs` and `app/src/math/tests/mod.rs`.
+- A name that no Rust function can have, as a custom harness can give its cases, is a test of the crate root.
 - The crate root comes from `cargo metadata`, so the package name can differ from its directory.
 - Reporter profiles in `crates/mara/src/cli/results/reporters.toml` say where a report holds each value, as a path from its `testcase` element. A profile can extend another. The paths are a subset of XPath 1.0: `@attribute` and `ancestor::element[1]/@attribute`.
 
@@ -83,7 +123,7 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | Status | Accepted |
 | Derives from | [REQ-CODE-MARKER-LINKS](code.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) |
 
-At the grammar level, `test_declaration` holds one row for each test that a [test query](#test-declarations) finds: its path, first and last line, the names of the modules or suites around it joined with `::`, and its name. A file that fell back to the basic level gives no row.
+At the grammar level, `test_declaration` holds one row for each test that a [test query](#test-declarations) finds: its path, first and last line, the names of the modules or suites around it joined with `::`, and its name. `test_module` holds one row for each module that names its file. A file that fell back to the basic level gives no row.
 
 ---
 
@@ -115,6 +155,20 @@ In a lean project, `test-results` shows for each non-retired contract the [state
 
 ---
 
+<a id="01MAFBT2VR6YNH2PSG0GK0NKYS"></a>
+
+## Gate contracts on the results of their linked tests
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-LEAN-TEST-GATE |
+| Status | Accepted |
+| Derives from | [REQ-LEAN-TEST-RESULTS](#01MAF9GSPEZ6HDXQZYXARKRX64) |
+
+In a lean project, `tests-passed` passes a named contract only when it has a linked test and every linked test is `pass` in `test-results` for the one requested candidate. It fails a contract without a linked test or with one in any other known state. It is unavailable when unsupplied results, unread code or several candidates could hide a failure.
+
+---
+
 ## Decisions
 
 ---
@@ -129,7 +183,13 @@ In a lean project, `test-results` shows for each non-retired contract the [state
 | Status | Accepted |
 | Justifies | [REQ-TEST-DECLARATIONS](#01MAF9GSPEPVZKQPP9YXZ8Z090) |
 
-- **Decision** Ship one test query per language inside Mara, with Neotest's capture names. It changes only with a Mara release and needs no pin or download of its own.
+- **Decision** Write one test query per language, with Neotest's capture names. `mara code add` downloads it from Mara's repository and pins it apart from the grammar, so a fixed query needs no Mara release and a grammar pin stays valid without one.
+- **Decision** Pin the query by commit. Git keeps the file of a commit unchanged, so a pin can be fetched again after any later fix.
+- **Rejected** Numbered versions of the query. Each needs a copy of the file, and nothing stops an edit of a published one.
+- **Rejected** Mara's release tags. A fix then waits for a release.
+- **Rejected** A repository of its own. A query change is tested with the scanner that runs it.
+- **Rejected** The queries inside the binary or the npm package. A fix then waits for a Mara release.
+- **Rejected** One checksum for the grammar and the query. Each fix would then replace the pin of an unchanged grammar.
 - **Rejected** Neotest's queries as they are. Most live inside Lua code, and the Rust one reports a function that follows a test as a test.
 - **Rejected** Zed's `runnables.scm`. Its directory has only a GPL license, and the Rust query accepts any attribute that contains `test`.
 
@@ -164,3 +224,21 @@ In a lean project, `test-results` shows for each non-retired contract the [state
 - **Decision** One XML reader and a TOML profile per reporter. Mara evaluates only the XPath forms that a shipped profile uses.
 - **Rejected** A full XPath engine. The pure Rust crates for XPath 1.0 had their last release in 2018 or 2019, and `libxml` needs a C library.
 - **Rejected** `barnacle_core`, which drops the run, files, properties and the results of single attempts.
+
+---
+
+<a id="01MAFBT2ZB44DK6M198TFATJM8"></a>
+
+## Let the lean gate judge results only
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-GATE-LINKED-TESTS |
+| Status | Accepted |
+| Justifies | [REQ-LEAN-TEST-GATE](#01MAFBT2VR6YNH2PSG0GK0NKYS) |
+
+- **Decision** `tests-passed` judges the contracts that a request names by the states of their linked tests. Flaky and skipped tests fail it, because neither shows that the behavior holds in this candidate.
+- **Decision** Count a marker on something that is no recognized test as a failure. Ignoring it would pass a contract whose check Mara cannot see.
+- **Rejected** An invariant. Validation has no results, and documentation stays valid when a test fails.
+- **Rejected** Judging whether the tests cover the contract. A read-only check once passed for a claim that also required safe deletion, and no fact that Mara has can tell the two apart.
+- **Rejected** Verification and evidence documents in lean. The engineering template has them.
