@@ -36,6 +36,37 @@ Requirements need a check by default. On a decision, set `Enforcement` to `Behav
 
 Inspect the paths and lines returned by `enforcement-links` to confirm that the checks exercise the obligation. For a deliberate gap, record an accepted risk with `Kind` set to `verification-gap` and `Threatens` pointing to the exact obligation. A separate accepted decision must link to that risk with `Accepts`. An operational risk grants no waiver.
 
+### Select checks for changed paths
+
+Use the lean views after [configuring code indexing](code.mara.md#index-code-comments). For an existing project, check `mara query list`. If the views are absent, initialize a separate directory and merge the new view entries and grounding rules into your project.
+
+Suppose `src/login.rs` implements `REQ-LOGIN` and `src/reset.rs` implements `REQ-RESET`. Two tests in `src/auth_tests.rs` verify login. One also verifies reset. Save `[["src/login.rs"], ["src/reset.rs"]]` as `paths.json`.
+
+```sh
+mara query view affected-tests --input path=@paths.json --format json
+mara query view change-impact --input path=src/login.rs --id REQ-LOGIN
+mara query execute enforcement-links --id REQ-LOGIN
+```
+
+The first request returns two rows for `src/auth_tests.rs`, one for `REQ-LOGIN` and one for `REQ-RESET`. If `src/backup.rs` also implements login, the second request shows its location. The last request shows both login checks separately.
+
+| View | Columns after the affected contract's MID and ID |
+| --- | --- |
+| `affected-tests` | Path of each file with a behavioral check, including changed files |
+| `affected-enforcement` | Path of each file with a structural check, including changed files |
+| `affected-risks` | Risk ID, risk status and grounding detail for each threat and accepting decision |
+| `verification-gaps` | Required enforcement and [gap state](#01MAF4P61SWG9266HQETRNQG95) |
+| `change-impact` | Path, line and declaration of each implementation outside the input paths |
+
+- Supply `path` once. Use a repo-relative file, a directory with or without a trailing slash, or a [batch of one-column rows](rules/index.mara.md#inputs-a-request-supplies). Leading `./` prefixes are ignored. Both `.` and `./` select the whole project.
+- Each `implements`, `verifies` or `enforces` marker on a matched path selects its draft or accepted requirement or decision. Repeat `--id` to keep specific contracts. Overlapping paths do not repeat rows.
+- Only the risk view expands the selection through grounding. It follows threats to ancestors, goals and governing decisions, including those reached through mitigations. Retired risks are excluded.
+- Read `rows[].values` in `query.columns` order and follow every `next_cursor`. An empty batch or no matches returns `rows: []`. Inspect diagnostics before relying on an empty result. An unreadable file can hide the link that would select a contract.
+
+Combine the linked files with the runner's dependency selection. Keep the native selection when Mara finds nothing. Deduplicate equivalent checks per project runner and preserve any separate regression test. If the native selection is inconclusive, run the full suite.
+
+A marker records a link. Only the runner can establish which checks ran and passed. Run linked checks separately if the runner cannot confirm their execution. Report checks that cannot run as missing evidence. A failed command blocks success.
+
 ## Project configuration
 
 - The configuration is `.mara/config.toml`. The directory that contains `.mara/` is the project root.
@@ -209,6 +240,49 @@ In a lean project, `grounding` shows a requirement or decision and its governing
 
 ---
 
+<a id="01MAF4NS5NNA0VVWFHBA4XG0FM"></a>
+
+### Find checks and other implementations for changed paths
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-LEAN-CHANGE-IMPACT |
+| Status | Accepted |
+| Derives from | [REQ-LEAN-GROUNDING](#01M9R71EQ863F87PMYD707BSF0) |
+
+Each non-retired requirement or decision linked from any input path is an affected contract. For each contract, `affected-tests` lists each file with a `verifies` link once and `affected-enforcement` does the same for `enforces`. The `change-impact` view lists each `implements` location outside all input paths for that contract.
+
+---
+
+<a id="01MAF4P5SX6NBYNC4GDZ30273K"></a>
+
+### Trace risks to affected contracts
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-LEAN-AFFECTED-RISKS |
+| Status | Accepted |
+| Derives from | [REQ-LEAN-CHANGE-IMPACT](#01MAF4NS5NNA0VVWFHBA4XG0FM) |
+
+For each affected contract, `affected-risks` returns the active risks in its grounding context. Each row identifies the contract, risk, status, threatened item and any accepting decision.
+
+---
+
+<a id="01MAF4P61SWG9266HQETRNQG95"></a>
+
+### Distinguish missing checks from incomplete scans
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-LEAN-VERIFICATION-GAPS |
+| Status | Accepted |
+| Derives from | [REQ-LEAN-CHANGE-IMPACT](#01MAF4NS5NNA0VVWFHBA4XG0FM) |
+| Derives from | [REQ-LEAN-ENFORCEMENT](#01M9R71EW5N84CVDX5ZA6DZG5S) |
+
+For each affected accepted contract without a waiver or a sufficient check, `verification-gaps` returns the required enforcement and one outcome. The outcome is `missing` if the code scan is complete and `unavailable` otherwise. Decisions without an enforcement field have no obligation.
+
+---
+
 <a id="01M7BF6H97RDY6XY07F5SC4777"></a>
 
 ### The project's schema defines the vocabulary
@@ -234,3 +308,23 @@ Types, fields, allowed values and relations come only from the project's schema.
 | Contributes to | [GOAL-ONE-SOURCE](product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
 Schema inspection lists the types and relations and returns each one's description, ID prefix, fields and endpoints.
+
+---
+
+## Decisions
+
+---
+
+<a id="01MAF4P6E6QEAZ2G6CDZK3VS4R"></a>
+
+### Select check files by contract
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-LEAN-CHECK-FILES |
+| Status | Accepted |
+| Justifies | [REQ-LEAN-CHANGE-IMPACT](#01MAF4NS5NNA0VVWFHBA4XG0FM) |
+
+- **Decision** Use a contract and file pair for check selection. Keep the contract first so callers can filter by ID and explain why they selected a shared file.
+- **Rejected** A row per marker repeats files for runners that take paths. Callers that need individual declarations can query `enforcement-links`.
+- **Rejected** A single row per file loses the other contracts that the file checks.
