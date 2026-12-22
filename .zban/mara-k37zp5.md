@@ -1,6 +1,6 @@
 ---
 title: Run the npm install verification as Vitest tests
-status: todo
+status: in-progress
 type: task
 parent: mara-nz4zdy
 blocked_by:
