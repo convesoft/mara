@@ -21,9 +21,11 @@ struct CrateRoot {
 }
 
 /// One place where a test could be declared.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Place {
     pub path: String,
+    /// A line of its declaration, 1-based, or 0 when the runner reports none.
+    pub line: i32,
     pub suite: String,
     pub test: String,
 }
@@ -73,6 +75,7 @@ impl Crates {
         };
         let place = |path: String, inline: &[&str]| Place {
             path,
+            line: 0,
             suite: inline.join("::"),
             test: test.to_owned(),
         };
@@ -111,9 +114,9 @@ fn binary_id(package: &str, kind: &str, target: &str) -> String {
 }
 
 /// `file` relative to `root`, a canonical directory, with `/`: `None` when it is not below it.
-/// Cargo can give the path through a symbolic link to `root`, and with the `..` of a target's
+/// A runner can give the path through a symbolic link to `root`, and with the `..` of a target's
 /// `path` setting. A link below `root` stays as it is, since rustc finds modules from there.
-fn below(root: &Path, file: &Path) -> Option<String> {
+pub fn below(root: &Path, file: &Path) -> Option<String> {
     let resolved;
     let mut file = file;
     if file.components().any(|part| part == Component::ParentDir) {
@@ -139,10 +142,10 @@ fn is_identifier(name: &str) -> bool {
         && name.chars().all(|c| c == '_' || c.is_alphanumeric())
 }
 
-fn list<'v>(value: &'v Value, key: &str) -> Result<&'v Vec<Value>, String> {
+pub fn list<'v>(value: &'v Value, key: &str) -> Result<&'v Vec<Value>, String> {
     (value[key].as_array()).ok_or_else(|| format!("has no list `{key}` where one is needed"))
 }
 
-fn text<'v>(value: &'v Value, key: &str) -> Result<&'v str, String> {
+pub fn text<'v>(value: &'v Value, key: &str) -> Result<&'v str, String> {
     (value[key].as_str()).ok_or_else(|| format!("has no text `{key}` where one is needed"))
 }

@@ -16,8 +16,8 @@ pub struct Entry {
     pub version: String,
     /// The URL of its `.wasm` release file.
     pub wasm: String,
-    /// The URL of its `queries/tags.scm` at the same release.
-    pub tags: String,
+    /// The URLs of its tags queries, whose contents joined with a line feed are its `tags.scm`.
+    pub tags: Vec<String>,
     /// The checksum of the two files.
     pub checksum: Hash,
     /// The extensions of its files, without the dot: each gives the include pattern `**/*.<ext>`.
@@ -98,7 +98,7 @@ fn parse(text: &str) -> Result<Catalog, String> {
         let entry = Entry {
             version: text("version")?,
             wasm: text("wasm")?,
-            tags: text("tags")?,
+            tags: list("tags")?,
             checksum: checksum_of(fields)?,
             extensions: list("extensions")?,
             comment_prefixes: list("comment_prefixes")?,
@@ -120,6 +120,7 @@ fn check(entry: &Entry) -> Result<(), String> {
     let valid = is_language_name(language)
         && is_grammar_version(&entry.version)
         && (entry.tests.iter()).all(|(commit, _)| is_commit(commit))
+        && !entry.tags.is_empty()
         && !entry.extensions.is_empty()
         && (entry.extensions.iter()).all(|e| !e.is_empty() && e.chars().all(char::is_alphanumeric))
         && !entry.comment_prefixes.is_empty();
@@ -127,7 +128,7 @@ fn check(entry: &Entry) -> Result<(), String> {
         return Err(format!("`{language}` is no valid entry"));
     }
     check_repository(&entry.wasm)?;
-    check_repository(&entry.tags)
+    entry.tags.iter().try_for_each(|url| check_repository(url))
 }
 
 impl Catalog {
@@ -148,7 +149,7 @@ mod tests {
         let entry = |wasm: &str| {
             format!(
                 "tests = \"https://example.com/q/\"\n[languages.rust]\nversion = \"0.24.2\"\nwasm = \"{wasm}\"\n\
-                 tags = \"https://example.com/tags.scm\"\nchecksum = \"blake3:{hex}\"\n\
+                 tags = [\"https://example.com/tags.scm\"]\nchecksum = \"blake3:{hex}\"\n\
                  extensions = [\"rs\"]\ncomment_prefixes = [\"//\"]\n"
             )
         };
@@ -167,5 +168,14 @@ mod tests {
         assert!(tests("main").is_err());
         assert!(parse(&entry("http://example.com/r.wasm")).is_err());
         assert!(parse(&entry("https://example.com/r.wasm").replace("rs\"]", "\"]")).is_err());
+        let tags = |tags: &str| {
+            let old = "[\"https://example.com/tags.scm\"]";
+            parse(&entry("https://example.com/r.wasm").replace(old, tags))
+        };
+        let two = tags("[\"https://example.com/a\", \"https://example.com/b\"]").unwrap();
+        let urls = ["https://example.com/a", "https://example.com/b"];
+        assert_eq!(two.find("rust").unwrap().tags, urls);
+        assert!(tags("[]").is_err());
+        assert!(tags("[\"https://example.com/a\", \"http://example.com/b\"]").is_err());
     }
 }

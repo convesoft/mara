@@ -23,13 +23,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mara_engine::code::{Named, NamedModule, Syntax, SyntaxDeclaration};
+use mara_engine::code::{Named, NamedModule, NamedTest, Syntax, SyntaxDeclaration};
 use mara_engine::config::{CHECKSUM_PREFIX, CONFIG_PATH, GrammarPin, Language, TestsPin};
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::hash::Hash;
 use tree_sitter::{
-    CaptureQuantifier, LANGUAGE_VERSION, MIN_COMPATIBLE_LANGUAGE_VERSION, ParseOptions, Parser,
-    Query, QueryCursor, QueryCursorOptions, QueryMatch, StreamingIterator, Tree, WasmStore,
+    CaptureQuantifier, LANGUAGE_VERSION, MIN_COMPATIBLE_LANGUAGE_VERSION, Node, ParseOptions,
+    Parser, Query, QueryCursor, QueryCursorOptions, QueryMatch, StreamingIterator, Tree, WasmStore,
     wasmtime,
 };
 
@@ -572,17 +572,30 @@ impl Capture {
     }
 
     /// The node and name of `found`, when its pattern captures both.
-    fn find(&self, found: &QueryMatch, contents: &[u8]) -> Option<Named> {
+    fn find<'t>(&self, found: &QueryMatch<'_, 't>, contents: &[u8]) -> Option<(Node<'t>, Named)> {
         let captured = |index: Option<u32>| {
             let captures = found.captures().iter();
             index.and_then(|index| captures.clone().find(|capture| capture.index == index))
         };
         let (node, name) = (captured(self.node)?, captured(self.name)?);
-        let text = &contents[name.node.byte_range()];
-        Some(Named {
-            name: String::from_utf8_lossy(text).into_owned(),
+        let named = Named {
+            name: text(name.node, contents),
             range: node.node.byte_range(),
-        })
+        };
+        Some((node.node, named))
+    }
+}
+
+/// The source of `node`.
+fn text(node: Node, contents: &[u8]) -> String {
+    String::from_utf8_lossy(&contents[node.byte_range()]).into_owned()
+}
+
+fn declaration(node: Node, name: String) -> SyntaxDeclaration {
+    SyntaxDeclaration {
+        name,
+        range: node.byte_range(),
+        parent_start: node.parent().map(|parent| parent.start_byte()),
     }
 }
 
@@ -631,6 +644,8 @@ struct Worker {
     definitions: Vec<bool>,
     name: Option<u32>,
     test: Capture,
+    /// Marks a test whose cases can have other names than the test.
+    derived: Option<u32>,
     namespace: Capture,
     module: Capture,
     module_path: Option<u32>,
@@ -676,6 +691,7 @@ impl Worker {
         Ok(Worker {
             parser,
             test: Capture::new(&query, "test"),
+            derived: query.capture_index_for_name("test.derived"),
             namespace: Capture::new(&query, "namespace"),
             module: Capture::new(&query, "test.module"),
             module_path: query.capture_index_for_name("test.module.path"),
@@ -726,31 +742,40 @@ impl Worker {
         let mut matches =
             cursor.matches_with_options(&self.query, tree.root_node(), contents, options);
         while let Some(found) = matches.next() {
-            syntax.tests.extend(self.test.find(found, contents));
-            syntax
-                .namespaces
-                .extend(self.namespace.find(found, contents));
-            let path =
-                (found.captures().iter()).find(|capture| Some(capture.index) == self.module_path);
-            if let (Some(module), Some(path)) = (self.module.find(found, contents), path) {
-                let file = String::from_utf8_lossy(&contents[path.node.byte_range()]).into_owned();
+            let captured = |index: Option<u32>| {
+                (found.captures().iter()).find(|capture| Some(capture.index) == index)
+            };
+            // A test or suite that `tags.scm` does not define, as a call in JavaScript, still owns
+            // the markers on it.
+            for (capture, is_test) in [(&self.test, true), (&self.namespace, false)] {
+                let Some((node, named)) = capture.find(found, contents) else {
+                    continue;
+                };
+                syntax
+                    .declarations
+                    .push(declaration(node, named.name.clone()));
+                if is_test {
+                    let derived = captured(self.derived).is_some();
+                    syntax.tests.push(NamedTest {
+                        test: named,
+                        derived,
+                    });
+                } else {
+                    syntax.namespaces.push(named);
+                }
+            }
+            let path = captured(self.module_path);
+            if let (Some((_, module)), Some(path)) = (self.module.find(found, contents), path) {
+                let file = text(path.node, contents);
                 syntax.modules.push(NamedModule { module, file });
             }
             let definition = found
                 .captures()
                 .iter()
                 .find(|capture| self.definitions[capture.index as usize]);
-            let name = found
-                .captures()
-                .iter()
-                .find(|capture| Some(capture.index) == self.name);
-            if let (Some(definition), Some(name)) = (definition, name) {
-                let text = &contents[name.node.byte_range()];
-                syntax.declarations.push(SyntaxDeclaration {
-                    name: String::from_utf8_lossy(text).into_owned(),
-                    range: definition.node.byte_range(),
-                    parent_start: definition.node.parent().map(|parent| parent.start_byte()),
-                });
+            if let (Some(definition), Some(name)) = (definition, captured(self.name)) {
+                let name = text(name.node, contents);
+                syntax.declarations.push(declaration(definition.node, name));
             }
         }
         if Instant::now() >= deadline {

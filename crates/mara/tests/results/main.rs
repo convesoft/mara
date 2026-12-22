@@ -88,9 +88,7 @@ impl Dir {
 
     /// The rows of `mara results read <reports>` for the candidate `c`.
     fn rows(&self, reports: &[&str]) -> Value {
-        let read = self.mara(&command(reports));
-        assert_eq!((read.status, read.stderr.as_str()), (0, ""), "{read:?}");
-        serde_json::from_str(&read.stdout).expect("stdout is JSON")
+        rows_of(self, &command(reports))
     }
 
     /// Requires that `args` fail with `status`, `code` and a message holding each of `parts`, and
@@ -109,6 +107,13 @@ impl Dir {
             assert!(message.contains(part), "no {part:?}: {json}");
         }
     }
+}
+
+/// The rows that `mara <args>` prints.
+fn rows_of(dir: &Dir, args: &[&str]) -> Value {
+    let read = dir.mara(args);
+    assert_eq!((read.status, read.stderr.as_str()), (0, ""), "{read:?}");
+    serde_json::from_str(&read.stdout).expect("stdout is JSON")
 }
 
 fn fixture(name: &str) -> String {
@@ -137,11 +142,17 @@ fn report(cases: &str) -> String {
     )
 }
 
+/// The arguments of `mara results read <reports>` for Vitest and the candidate `c`.
+fn vitest<'a>(reports: &[&'a str]) -> Vec<&'a str> {
+    let options = ["--reporter", "vitest", "--candidate", "c"];
+    [&["results", "read"], reports, &options].concat()
+}
+
 /// The rows of the fixture's report for the candidate `c`, its crate in `app` of the project.
 fn fixture_rows(app: &str) -> Value {
     let row = |case: &str, attempt: u32, result: &str, file: &str, suite: &str, test: &str| {
         let path = format!("{app}/{file}");
-        json!([RUN, "c", case, attempt, result, path, suite, test])
+        json!([RUN, "c", case, attempt, result, path, 0, suite, test])
     };
     let (flaky, fails) = (
         "notes-app::api flaky::second_time",
@@ -260,7 +271,14 @@ fn a_nextest_report_gives_a_row_for_each_attempt_and_place() {
 
     // What `--input test_case=@<file>` checks.
     let (symbol, number) = (Column::Symbol, Column::Number);
-    let columns = [vec![symbol; 3], vec![number], vec![symbol; 4]].concat();
+    let columns = [
+        vec![symbol; 3],
+        vec![number],
+        vec![symbol; 2],
+        vec![number],
+        vec![symbol; 2],
+    ]
+    .concat();
     let input = InputDecl {
         name: "test_case".to_owned(),
         columns,
@@ -286,9 +304,9 @@ fn several_reports_give_their_rows_in_order_from_any_directory() {
     let place = "crates/app/tests/api/main.rs";
     let works = "notes-app::api works";
     expected.as_array_mut().unwrap().extend([
-        json!(["r", "c", works, 1, "error", place, "", "works"]),
-        json!(["r", "c", works, 2, "error", place, "", "works"]),
-        json!(["r", "c", works, 3, "fail", place, "", "works"]),
+        json!(["r", "c", works, 1, "error", place, 0, "", "works"]),
+        json!(["r", "c", works, 2, "error", place, 0, "", "works"]),
+        json!(["r", "c", works, 3, "fail", place, 0, "", "works"]),
         json!([
             "r",
             "c",
@@ -296,6 +314,7 @@ fn several_reports_give_their_rows_in_order_from_any_directory() {
             1,
             "skipped",
             place,
+            0,
             "",
             "later"
         ]),
@@ -342,10 +361,11 @@ fn a_case_without_a_known_crate_or_test_name_keeps_its_row() {
             1,
             "fail",
             "",
+            0,
             "tests",
             "works"
         ],
-        ["r", "c", "@setup-script:db db", 1, "pass", "", "", "db"],
+        ["r", "c", "@setup-script:db db", 1, "pass", "", 0, "", "db"],
         [
             "r",
             "c",
@@ -353,6 +373,7 @@ fn a_case_without_a_known_crate_or_test_name_keeps_its_row() {
             1,
             "pass",
             "crates/app/tests/api/main.rs",
+            0,
             "",
             "ui/../a \"b\".rs"
         ],
@@ -399,8 +420,18 @@ fn every_kind_of_target_gives_its_crate_root() {
     ] {
         let case = format!("{binary} r#async::t");
         expected.extend([
-            json!(["r", "c", case, 1, "pass", root, "r#async", "t"]),
-            json!(["r", "c", case, 1, "pass", format!("{module}.rs"), "", "t"]),
+            json!(["r", "c", case, 1, "pass", root, 0, "r#async", "t"]),
+            json!([
+                "r",
+                "c",
+                case,
+                1,
+                "pass",
+                format!("{module}.rs"),
+                0,
+                "",
+                "t"
+            ]),
             json!([
                 "r",
                 "c",
@@ -408,6 +439,7 @@ fn every_kind_of_target_gives_its_crate_root() {
                 1,
                 "pass",
                 format!("{module}/mod.rs"),
+                0,
                 "",
                 "t"
             ]),
@@ -420,6 +452,7 @@ fn every_kind_of_target_gives_its_crate_root() {
         1,
         "pass",
         "",
+        0,
         "r#async",
         "t"
     ]));
@@ -450,7 +483,7 @@ fn crate_roots_are_found_from_the_canonical_project_root() {
     assert_eq!(rows.len(), 9, "one for each attempt: {rows:?}");
     for row in rows {
         assert_eq!(row[5], "", "{row}");
-        assert_ne!(row[7], "", "{row}");
+        assert_ne!(row[8], "", "{row}");
     }
 }
 
@@ -548,6 +581,12 @@ fn incomplete_or_unknown_arguments_are_rejected() {
         args.drain(at..at + count);
         refuses(&args, part);
     }
+    let args = [
+        &vitest(&["junit.xml"])[..],
+        &["--cargo-metadata", "metadata.json"],
+    ]
+    .concat();
+    refuses(&args, "`--cargo-metadata`");
     // `junit` is a base of other profiles, not a reporter.
     for reporter in ["jest", "junit"] {
         let mut args = whole.clone();
@@ -562,4 +601,113 @@ fn incomplete_or_unknown_arguments_are_rejected() {
     let mut args = whole.clone();
     args[8] = "";
     refuses(&args, "--candidate");
+}
+
+/// The run of the Vitest report fixture, whose sources are in `tests/fixtures/results/vitest`.
+const VITEST_RUN: &str = "1797964860051";
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_vitest_report_gives_a_row_for_each_attempt_with_the_line_of_the_test() {
+    let dir = Dir::new();
+    let report = |root: &Path| fixture("vitest.json").replace("/workspace", root.to_str().unwrap());
+    dir.write("vitest.json", &report(&dir.project()));
+    let row = |file: &str, line: u32, attempt: u32, result: &str, suites: &[&str], test: &str| {
+        let path = format!("web/{file}.test.ts");
+        let titles = [suites, &[test]].concat().join(" > ");
+        let case = match line {
+            0 => path.clone(),
+            line => format!("{path}:{line} {titles}"),
+        };
+        let suite = suites.join("::");
+        json!([
+            VITEST_RUN, "c", case, attempt, result, path, line, suite, test
+        ])
+    };
+    let expected = json!([
+        // A file that did not load.
+        row("broken", 0, 1, "error", &[], ""),
+        // Tests whose worker was killed.
+        row("crash", 4, 1, "error", &[], "before the crash"),
+        row("crash", 5, 1, "error", &[], "crashes"),
+        row("notes", 5, 1, "pass", &[], "saves a note"),
+        row("notes", 8, 1, "pass", &[], "adds 1"),
+        row("notes", 8, 1, "fail", &[], "adds 2"),
+        row("notes", 18, 1, "pass", &["search"], "finds a title"),
+        row("notes", 18, 1, "pass", &["search"], "finds a body"),
+        row("notes", 21, 1, "pass", &["search"], "saves a note"),
+        // Passed on a retry.
+        row("notes", 26, 1, "fail", &[], "syncs"),
+        row("notes", 26, 2, "pass", &[], "syncs"),
+        row("notes", 32, 1, "skipped", &[], "prints"),
+        row("notes", 37, 1, "pass", &[], "shares"),
+        // The call of the function that declares it in another file.
+        row("notes", 41, 1, "pass", &[], "exports"),
+        row("notes", 47, 1, "pass", &["cleanup"], "closes"),
+        row("teardown", 8, 1, "pass", &["cleanup"], "closes"),
+        // Its `afterAll` failed.
+        row("teardown", 0, 1, "error", &[], ""),
+    ]);
+    assert_eq!(rows_of(&dir, &vitest(&["vitest.json"])), expected);
+
+    // Outside the project.
+    dir.write("vitest.json", &report(&dir.root.join("other")));
+    let rows = rows_of(&dir, &vitest(&["vitest.json"]));
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 17);
+    for row in rows {
+        assert_eq!(row[5], "", "{row}");
+        assert!(row[2].as_str().unwrap().contains("/other/web/"), "{row}");
+    }
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_vitest_report_that_cannot_be_read_whole_prints_no_rows() {
+    let dir = Dir::new();
+    dir.write("vitest.json", &fixture("vitest.json"));
+    let test = json!({
+        "ancestorTitles": [], "title": "works", "status": "passed", "failureMessages": [],
+        "location": {"line": 1, "column": 1},
+    });
+    let report = |test: &Value| {
+        json!({
+            "startTime": 1,
+            "testResults": [{
+                "name": "/a.test.ts", "status": "passed", "message": "", "assertionResults": [test],
+            }],
+        })
+    };
+    let without = |key: &str| {
+        let mut test = test.clone();
+        test.as_object_mut().unwrap().remove(key);
+        report(&test).to_string()
+    };
+    let mut unknown = test.clone();
+    unknown["status"] = json!("focused");
+    let mut no_run = report(&test);
+    no_run.as_object_mut().unwrap().remove("startTime");
+    dir.write("bad.json", &report(&test).to_string());
+    assert_eq!(
+        rows_of(&dir, &vitest(&["bad.json"]))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    for (contents, part) in [
+        ("<testsuites/>".to_owned(), "JSON"),
+        ("{\"startTime\": 1}".to_owned(), "`testResults`"),
+        (no_run.to_string(), "`startTime`"),
+        (without("title"), "`title`"),
+        (without("status"), "`status`"),
+        (without("ancestorTitles"), "`ancestorTitles`"),
+        (without("failureMessages"), "`failureMessages`"),
+        (without("location"), "`--includeTaskLocation`"),
+        (report(&unknown).to_string(), "`focused`"),
+    ] {
+        dir.write("bad.json", &contents);
+        let args = vitest(&["vitest.json", "bad.json"]);
+        dir.refuses(&args, 1, "invalid-report", &["bad.json: ", part]);
+    }
 }

@@ -11,7 +11,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// The version of the fixture grammars by language.
-pub const FIXTURE_VERSIONS: [(&str, &str); 2] = [("rust", "0.24.2"), ("python", "0.25.0")];
+pub const FIXTURE_VERSIONS: [(&str, &str); 4] = [
+    ("rust", "0.24.2"),
+    ("python", "0.25.0"),
+    ("javascript", "0.25.0"),
+    ("typescript", "0.23.2"),
+];
 
 /// The `.wasm` and `tags.scm` of the fixture grammar of `language`, and its version.
 pub fn fixture(language: &str) -> (Vec<u8>, Vec<u8>, &'static str) {

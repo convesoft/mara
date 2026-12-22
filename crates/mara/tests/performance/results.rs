@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::path::Path;
 
 use mara_engine::work::WorkCounts;
 use serde_json::{Value, json};
@@ -23,8 +24,42 @@ const ARGS: [&str; 8] = [
     "json",
 ];
 
+const VITEST: [&str; 7] = [
+    "results",
+    "read",
+    "vitest.json",
+    "--reporter=vitest",
+    "--candidate=c",
+    "--format",
+    "json",
+];
+
+/// Vitest's report of 20 × `size` files below `root`, each of [`CASES`] cases, every tenth of them
+/// flaky.
+fn vitest(root: &Path, size: usize) -> Value {
+    let test = |case: usize| {
+        let errors = if case.is_multiple_of(10) {
+            json!(["Error"])
+        } else {
+            json!([])
+        };
+        json!({
+            "ancestorTitles": ["a", "b"], "title": format!("t{case}"), "status": "passed",
+            "failureMessages": errors, "location": {"line": case + 1, "column": 1},
+        })
+    };
+    let tests: Vec<Value> = (0..CASES).map(test).collect();
+    let file = |file: usize| {
+        json!({
+            "name": root.join(format!("web/{file}.test.ts")), "status": "passed",
+            "message": "", "assertionResults": tests,
+        })
+    };
+    json!({"startTime": 1, "testResults": (0..20 * size).map(file).collect::<Vec<_>>()})
+}
+
 /// A corpus of each size with a report of 20 × size crates of [`CASES`] cases, every tenth of
-/// them flaky, and the description of the crates.
+/// them flaky, the description of the crates, and as large a report of Vitest.
 fn corpora() -> Vec<(usize, Corpus)> {
     let corpus = |size| {
         let corpus = Corpus::generate(size, SEED);
@@ -62,6 +97,8 @@ fn corpora() -> Vec<(usize, Corpus)> {
         let metadata = json!({"workspace_members": members, "packages": packages});
         fs::write(root.join("junit.xml"), report).unwrap();
         fs::write(root.join("metadata.json"), metadata.to_string()).unwrap();
+        let report = vitest(&root, size).to_string();
+        fs::write(root.join("vitest.json"), report).unwrap();
         (size, corpus)
     };
     PULL_REQUEST_SIZES.into_iter().map(corpus).collect()
@@ -82,6 +119,17 @@ fn results_read_counts() {
         let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
         let rows = result["rows"].as_array().unwrap().len();
         assert_eq!(rows, 20 * size * (CASES + CASES / 10) * 5, "at {size}×");
+
+        // Vitest names one place for each case, and no other file describes it.
+        let run = cli::run(corpus.root(), &VITEST, 0);
+        let expected = WorkCounts {
+            file_reads: 1,
+            ..WorkCounts::default()
+        };
+        assert_eq!(run.work, expected, "mara results read of Vitest at {size}×");
+        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
+        let rows = result["rows"].as_array().unwrap().len();
+        assert_eq!(rows, 20 * size * (CASES + CASES / 10), "at {size}×");
     }
 }
 
@@ -95,7 +143,11 @@ fn results_read_growth_per_doubling() {
     if cfg!(debug_assertions) {
         panic!("scaling tests require a release build");
     }
-    scaling::check_growth(&corpora(), "mara results read", |_, corpus| {
+    let corpora = corpora();
+    scaling::check_growth(&corpora, "mara results read", |_, corpus| {
         cli::run(corpus.root(), &ARGS, 0);
+    });
+    scaling::check_growth(&corpora, "mara results read of Vitest", |_, corpus| {
+        cli::run(corpus.root(), &VITEST, 0);
     });
 }
