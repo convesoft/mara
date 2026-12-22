@@ -40,6 +40,7 @@ function repository(t: TestContext) {
 
 const pages = ["docs/index.mara.md", "docs/rules/page one.mara.md", "docs/run.mara.md"];
 
+// @mara verifies ADR-BUNDLED-DOCS
 test("the docs are the files that Git tracks under docs/ at HEAD, with their blobs", (t) => {
   const { repo, git } = repository(t);
   const docs = trackedDocs(repo);
@@ -55,6 +56,7 @@ test("the docs are the files that Git tracks under docs/ at HEAD, with their blo
   assert.equal(blobs.size, 3);
 });
 
+// @mara verifies ADR-BUNDLED-DOCS
 test("packaging reads the docs' contents from Git's objects, not from the working tree", (t) => {
   const { repo } = repository(t);
   const docs = trackedDocs(repo);
@@ -101,6 +103,7 @@ const changes: [string, (setup: ReturnType<typeof repository>) => void, string][
   ],
 ];
 for (const [name, change, named] of changes) {
+  // @mara verifies ADR-BUNDLED-DOCS
   test(`packaging refuses docs/ with ${name} in the working tree`, (t) => {
     const setup = repository(t);
     change(setup);
@@ -115,6 +118,7 @@ for (const [name, change, named] of changes) {
   });
 }
 
+// @mara verifies ADR-BUNDLED-DOCS
 test("packaging refuses a symbolic link that Git tracks under docs/", (t) => {
   const { repo, git } = repository(t);
   fs.symlinkSync("../README.md", path.join(repo, "docs", "readme.md"));
@@ -180,6 +184,7 @@ function packedFiles(repo: string, docs: PackedFiles): PackedFiles {
   return { ...files, ...docs };
 }
 
+// @mara verifies ADR-BUNDLED-DOCS
 test("the tarball check compares docs/ with the packed commit by name, mode and contents", (t) => {
   const { directory, repo } = repository(t);
   const { files, blobs } = dispatcherContents(repo);
@@ -209,6 +214,7 @@ test("the tarball check compares docs/ with the packed commit by name, mode and 
   );
 });
 
+// @mara verifies ADR-BUNDLED-DOCS
 test("the install verification compares the installed docs/ with the packed commit", (t) => {
   const { directory, repo } = repository(t);
   const blobs = trackedDocs(repo);

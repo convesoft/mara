@@ -103,7 +103,7 @@ mara query gate tests-passed --id REQ-LOGIN --input test_case=@target/cases.json
 include = ["src/**/*.rs"]
 comment_prefixes = ["//", "///"]
 grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4a4bedbd4edaed2e01ad85e67b325c2d7149" }
-tests = { commit = "3b04b514469c207e202023582a632d506fe5b4be", checksum = "blake3:39ed4e50ff84ee79263667df3e18a7f00220a546922bbb43d4381c47146ee9f5" }
+tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake3:a46bee31d5c205104d46b25e3629d2611afa554e496b21d7f033453e049ed51e" }
 ```
 
 - The query is `queries/<language>/tests.scm` in Mara's repository at the pinned commit. A pin takes a whole commit hash, no branch, tag or short hash, because those can come to name another file.

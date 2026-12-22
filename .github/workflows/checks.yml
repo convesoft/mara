@@ -123,7 +123,9 @@ jobs:
             browser=$!
           fi
           grammar=0
-          cargo run --locked --quiet --bin mara -- --no-daemon code add rust || grammar=$?
+          for language in rust typescript; do
+            cargo run --locked --quiet --bin mara -- --no-daemon code add "$language" || grammar=$?
+          done
           if [[ -n "${browser:-}" ]]; then wait "$browser"; fi
           exit "$grammar"
 
