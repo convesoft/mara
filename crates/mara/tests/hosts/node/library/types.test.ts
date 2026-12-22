@@ -7,13 +7,13 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test } from "vitest";
 import { fileURLToPath } from "node:url";
 
-import { testDir } from "../support/hosts.mjs";
-import { install } from "../support/library.mjs";
+import { env, testDir } from "../support/hosts.ts";
+import { install } from "../support/library.ts";
 
-const tsc = process.env.MARA_TSC;
+const tsc = env("MARA_TSC");
 
 test("the library's types check every operation and hold no any", () => {
   const dir = mkdtempSync(join(testDir, "types-"));

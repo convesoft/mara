@@ -6,12 +6,43 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
 import { extname, join, relative, sep } from "node:path";
+import type { Browser } from "playwright";
 
-export { launchBrowser } from "./browser.mjs";
+import { browserFiles } from "../../../../../../packages/mara-npm/scripts/packages.mjs";
+
+export { launchBrowser } from "./browser.mts";
+
+/** JSON that a host answered, whose shape the assertions check. */
+export type Json = any;
+
+/** The arguments of an operation, or what a case passes in their place. */
+export type Arguments = Record<string, Json>;
+
+/** A project's files by path. */
+export type Files = Map<string, Buffer>;
+
+/** One file of a change set, with its contents in base64. */
+export interface Change {
+  path: string;
+  base: string | null;
+  contents: string | null;
+}
+
+/** What a call returned: `result`, or `error` with the reply. */
+export type Answer = Json;
+
+declare global {
+  interface Window {
+    harness: Record<string, (...args: Json[]) => Json>;
+    harnessError?: string;
+  }
+}
 
 /** A variable that `hosts/node.rs` sets. */
-function env(name) {
+export function env(name: string): string {
   const value = process.env[name];
   if (!value) {
     throw new Error(`${name} is not set: run these modules through \`cargo test --test hosts\``);
@@ -25,9 +56,9 @@ const maraBin = env("MARA_BIN");
 const packageDir = env("MARA_BROWSER_PACKAGE");
 
 /** The files below `root` but `.git`, by path relative to it with `/` between parts. */
-export function filesOf(root) {
-  const files = new Map();
-  const walk = (directory) => {
+export function filesOf(root: string): Files {
+  const files: Files = new Map();
+  const walk = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
       if (entry.name === ".git") {
@@ -45,9 +76,9 @@ export function filesOf(root) {
 }
 
 /** The fixture `name`: its root, its files but `.git`, and their BLAKE3 hashes, if it has them. */
-export function fixture(name) {
+export function fixture(name: string) {
   const root = join(fixturesDir, name);
-  let hashes = {};
+  let hashes: Record<string, string> = {};
   try {
     hashes = JSON.parse(readFileSync(join(fixturesDir, `${name}.hashes.json`), "utf8"));
   } catch {
@@ -57,7 +88,7 @@ export function fixture(name) {
 }
 
 /** A copy of `root`, `.git` included, in the test's directory, for CLI direct mode. */
-export function copy(root) {
+export function copy(root: string) {
   const parent = join(testDir, "copies");
   mkdirSync(parent, { recursive: true });
   const target = mkdtempSync(join(parent, "project-"));
@@ -66,7 +97,7 @@ export function copy(root) {
 }
 
 /** The positional arguments of each document operation, in order, by MCP tool name. */
-const POSITIONAL = {
+const POSITIONAL: Record<string, string[]> = {
   item_validate: ["id-or-mid"],
   search: ["query"],
   get: ["node"],
@@ -91,8 +122,8 @@ let inputFiles = 0;
  * The CLI's `--input` arguments for the `input` object of a `query` tool call: a string value
  * inline, rows as a JSON file of the test's directory, outside every project.
  */
-function inputArguments(input) {
-  const out = [];
+function inputArguments(input: Arguments) {
+  const out: string[] = [];
   for (const [name, value] of Object.entries(input)) {
     if (typeof value === "string") {
       out.push("--input", `${name}=${value}`);
@@ -108,7 +139,7 @@ function inputArguments(input) {
 }
 
 /** The CLI's arguments for the MCP tool call `name` with `args`. */
-export function cliArguments(name, args = {}) {
+export function cliArguments(name: string, args: Arguments = {}) {
   const words = name === "search" || name === "get" ? [name] : name.split("_");
   const positional = POSITIONAL[name] ?? [];
   const out = [...words, ...positional.map((argument) => String(args[argument]))];
@@ -133,13 +164,13 @@ export function cliArguments(name, args = {}) {
  * runtime directory, so any daemon would name the test's directory. Returns the printed object
  * and the exit status.
  */
-export function cli(root, name, args = {}) {
+export function cli(root: string, name: string, args: Arguments = {}): { status: number; json: Json } {
   const home = join(testDir, "home");
   const runtime = join(testDir, "run");
   mkdirSync(home, { recursive: true });
   mkdirSync(runtime, { recursive: true, mode: 0o700 });
   const argv = ["--no-daemon", "--format", "json", ...cliArguments(name, args)];
-  let stdout;
+  let stdout: string;
   let status = 0;
   try {
     stdout = execFileSync(maraBin, argv, {
@@ -147,11 +178,13 @@ export function cli(root, name, args = {}) {
       env: { MARA_NO_DAEMON: "1", HOME: home, XDG_RUNTIME_DIR: runtime },
       encoding: "utf8",
     });
-  } catch (error) {
+  } catch (caught) {
+    const error = caught as { status?: number; stdout: string };
     if (typeof error.status !== "number") {
-      throw error;
+      throw caught;
     }
-    ({ stdout, status } = error);
+    stdout = error.stdout;
+    status = error.status;
   }
   return { status, json: JSON.parse(stdout) };
 }
@@ -160,7 +193,7 @@ export function cli(root, name, args = {}) {
  * The stats line of the MCP tool call `name` with `args` run as `mara --no-daemon --debug-stats`
  * in `root`, in the environment of [`cli`].
  */
-export function cliStats(root, name, args = {}) {
+export function cliStats(root: string, name: string, args: Arguments = {}): Json {
   const argv = ["--no-daemon", "--debug-stats", "--format", "json", ...cliArguments(name, args)];
   const ran = spawnSync(maraBin, argv, {
     cwd: root,
@@ -168,12 +201,12 @@ export function cliStats(root, name, args = {}) {
     encoding: "utf8",
   });
   const line = ran.stderr.trim().split("\n").at(-1);
-  return JSON.parse(line);
+  return JSON.parse(line ?? "");
 }
 
 /** The MID of each anchor line, by `<path>:<line>`. */
-function anchors(files) {
-  const out = new Map();
+function anchors(files: Files) {
+  const out = new Map<string, string>();
   for (const [path, bytes] of files) {
     const lines = bytes.toString("utf8").split("\n");
     lines.forEach((line, index) => {
@@ -191,23 +224,23 @@ function anchors(files) {
  * left `expected` generated at the same path and line: a map from each of `files`' new MIDs to
  * `expected`'s. Both runs must have generated MIDs at the same places.
  */
-export function pairMids(before, expected, files) {
+export function pairMids(before: Files, expected: Files, files: Files) {
   const known = new Set(anchors(before).values());
-  const generated = (of) => new Map([...anchors(of)].filter(([, mid]) => !known.has(mid)));
+  const generated = (of: Files) => new Map([...anchors(of)].filter(([, mid]) => !known.has(mid)));
   const [theirs, ours] = [generated(expected), generated(files)];
-  const places = (map) => [...map.keys()].sort().join(", ");
+  const places = (map: Map<string, string>) => [...map.keys()].sort().join(", ");
   if (places(theirs) !== places(ours)) {
     throw new Error(`MIDs generated at other places: ${places(ours)} against ${places(theirs)}`);
   }
-  const pairs = new Map();
+  const pairs = new Map<string, string>();
   for (const [place, mid] of ours) {
-    pairs.set(mid, theirs.get(place));
+    pairs.set(mid, theirs.get(place)!);
   }
   return pairs;
 }
 
 /** `text` with each MID that `pairs` holds replaced by its pair. */
-export function replaceMids(text, pairs) {
+export function replaceMids(text: string, pairs: Map<string, string>) {
   let out = text;
   for (const [mid, paired] of pairs) {
     out = out.split(mid).join(paired);
@@ -216,12 +249,12 @@ export function replaceMids(text, pairs) {
 }
 
 /** `value` without the `revision` of each object that holds one of `mids`. */
-export function withoutGeneratedRevisions(value, mids) {
+export function withoutGeneratedRevisions(value: Json, mids: Set<string>): Json {
   if (Array.isArray(value)) {
     return value.map((element) => withoutGeneratedRevisions(element, mids));
   }
   if (value && typeof value === "object") {
-    const generated = Object.values(value).some((member) => mids.has(member));
+    const generated = Object.values(value as Record<string, string>).some((member) => mids.has(member));
     return Object.fromEntries(
       Object.entries(value)
         .filter(([key]) => !(generated && key === "revision"))
@@ -232,7 +265,7 @@ export function withoutGeneratedRevisions(value, mids) {
 }
 
 /** The files `supplied` with the change set `changes` applied. */
-export function applied(supplied, changes) {
+export function applied(supplied: Files, changes: Change[]): Files {
   const files = new Map(supplied);
   for (const { path, contents } of changes) {
     if (contents === null) {
@@ -245,18 +278,18 @@ export function applied(supplied, changes) {
 }
 
 /** The change set that turns `before` into `after`, with `hashes` of `before`'s files. */
-export function changeSet(before, after, hashes) {
+export function changeSet(before: Files, after: Files, hashes: Record<string, string>): Change[] {
   const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
   return paths
-    .filter((path) => !(before.has(path) && after.has(path) && before.get(path).equals(after.get(path))))
+    .filter((path) => !(before.has(path) && after.has(path) && before.get(path)!.equals(after.get(path)!)))
     .map((path) => ({
       path,
       base: before.has(path) ? hashes[path] : null,
-      contents: after.has(path) ? after.get(path).toString("base64") : null,
+      contents: after.has(path) ? after.get(path)!.toString("base64") : null,
     }));
 }
 
-const TYPES = {
+const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".ts": "text/plain; charset=utf-8",
@@ -269,7 +302,6 @@ const TYPES = {
  * operations' types that `mara-browser:build` copies there.
  */
 const SOUFFLE_MODULE = ["souffle.js", "souffle.wasm"];
-const { browserFiles } = await import(join(env("MARA_DISPATCHER"), "scripts", "packages.mjs"));
 const packageFiles = Object.keys(browserFiles).map((file) => file.slice("browser/".length));
 
 /**
@@ -294,13 +326,14 @@ export function requireSouffle() {
  * `answer(path, null)` serves it again.
  */
 export async function startServer() {
-  const requests = [];
-  const handlers = new Map();
+  const requests: string[] = [];
+  const handlers = new Map<string, (response: ServerResponse) => void>();
   const server = createServer((request, response) => {
-    const path = new URL(request.url, "http://localhost").pathname;
+    const path = new URL(request.url ?? "", "http://localhost").pathname;
     requests.push(path);
-    if (handlers.has(path)) {
-      handlers.get(path)(response);
+    const handler = handlers.get(path);
+    if (handler) {
+      handler(response);
       return;
     }
     if (path === "/") {
@@ -324,19 +357,19 @@ export async function startServer() {
     response.writeHead(404).end();
   });
   // Connections are closed with the server, so that `close` ends.
-  const sockets = new Set();
+  const sockets = new Set<Socket>();
   server.on("connection", (socket) => {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
-    answer: (path, handler) => (handler ? handlers.set(path, handler) : handlers.delete(path)),
+    answer: (path: string, handler: ((response: ServerResponse) => void) | null) => (handler ? handlers.set(path, handler) : handlers.delete(path)),
     close: () =>
-      new Promise((resolve) => {
+      new Promise<unknown>((resolve) => {
         for (const socket of sockets) {
           socket.destroy();
         }
@@ -346,7 +379,7 @@ export async function startServer() {
 }
 
 /** Whether `path`, a path the server received, names a file of the browser package. */
-export function isPackageFile(path) {
+export function isPackageFile(path: string) {
   return path.startsWith("/package/") && packageFiles.includes(path.slice("/package/".length));
 }
 
@@ -357,12 +390,12 @@ export function isPackageFile(path) {
  * `requests` hold what Playwright reports; `souffleWorkers()` each Soufflé worker that a
  * workspace started, `{ closed }`, in order.
  */
-export async function openPage(browser, server) {
+export async function openPage(browser: Browser, server: Server) {
   const context = await browser.newContext();
   const page = await context.newPage();
-  const workers = [];
-  const states = [];
-  const requests = [];
+  const workers: string[] = [];
+  const states: { url: string; closed: boolean }[] = [];
+  const requests: string[] = [];
   page.on("worker", (worker) => {
     workers.push(worker.url());
     const state = { url: worker.url(), closed: false };
@@ -383,13 +416,18 @@ export async function openPage(browser, server) {
     workers,
     souffleWorkers: () => states.filter((state) => state.url.endsWith("/package/souffle-worker.js")),
     requests,
-    harness: (name, ...args) => page.evaluate(([name, args]) => window.harness[name](...args), [name, args]),
+    harness: (name: string, ...args: Json[]): Promise<Json> =>
+      page.evaluate(([name, args]) => window.harness[name](...args), [name, args] as [string, Json[]]),
     close: () => context.close(),
   };
 }
 
+/** The server of the test's pages, and a page of it. */
+export type Server = Awaited<ReturnType<typeof startServer>>;
+export type Page = Awaited<ReturnType<typeof openPage>>;
+
 /** Bytes as base64, for a call of the page's harness. */
-export function encode(files) {
+export function encode(files: Files) {
   return [...files].map(([path, bytes]) => ({ path, contents: bytes.toString("base64") }));
 }
 
@@ -540,6 +578,6 @@ try {
 `;
 
 /** `value` as JSON reads it back: without members that are `undefined`. */
-export function json(value) {
+export function json(value: Json): Json {
   return JSON.parse(JSON.stringify(value));
 }

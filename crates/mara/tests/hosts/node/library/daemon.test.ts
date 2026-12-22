@@ -19,27 +19,37 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { after, describe, test } from "node:test";
+import { afterAll, describe, test } from "vitest";
 
-import { cliStats, copy, filesOf, fixture, testDir } from "../support/hosts.mjs";
+import {
+  type Arguments,
+  type Json,
+  cliStats,
+  copy,
+  env,
+  filesOf,
+  fixture,
+  testDir,
+} from "../support/hosts.ts";
 import {
   clientEnv,
   daemon,
   daemonsOfTest,
+  type Installation,
   install,
   startClient,
   status,
   stopDaemons,
   waitFor,
-} from "../support/library.mjs";
+} from "../support/library.ts";
 
-const maraBin = process.env.MARA_BIN;
+const maraBin = env("MARA_BIN");
 
 /** The read of the cases. */
-const READ = ["item_list", { limit: 5 }];
+const READ: [string, Arguments] = ["item_list", { limit: 5 }];
 
 /** A new directory of the test. */
-const dirOf = (name) => mkdtempSync(join(testDir, `${name}-`));
+const dirOf = (name: string) => mkdtempSync(join(testDir, `${name}-`));
 
 /**
  * A copy of the fixture `workspace` with `REQ-TWO` in `docs/reqs.mara.md`, as the CLI writes it.
@@ -57,7 +67,7 @@ function project() {
 }
 
 /** The debug stats of `READ` in CLI direct mode in `root`: the counts of a cold request. */
-function cold(root) {
+function cold(root: string) {
   return cliStats(root, ...READ);
 }
 
@@ -71,7 +81,7 @@ async function noneStarts(ms = 1000) {
 }
 
 /** Runs `script` with Node in `cwd`, a module beside the installation's `library.mjs`. */
-function node(installation, script, cwd, env = clientEnv()) {
+function node(installation: Installation, script: string, cwd: string, env = clientEnv()) {
   const file = join(installation.dir, `script-${Date.now()}-${Math.random()}.mjs`);
   writeFileSync(file, script);
   return spawn(process.execPath, [file], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -81,7 +91,7 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
   const installation = install(dirOf("package"));
   const copied = install(dirOf("copy"));
 
-  after(async () => {
+  afterAll(async () => {
     await stopDaemons([installation.mara, copied.mara]);
   });
 
@@ -128,7 +138,7 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
 
   test("CI, MARA_NO_DAEMON=1 and the direct-mode option serve every call in-process", async () => {
     const root = project();
-    const ways = [
+    const ways: [Json, NodeJS.ProcessEnv][] = [
       [{}, { CI: "true" }],
       [{}, { MARA_NO_DAEMON: "1" }],
       [{ noDaemon: true }, {}],
@@ -163,7 +173,7 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
   test("MARA_NO_DAEMON=1 and CI in a worker thread's environment serve its calls in-process", async () => {
     const root = project();
     // A worker thread's `env` is its own: the native process never sees it.
-    const read = (variables) => {
+    const read = (variables: Record<string, string>) => {
       const script = join(installation.dir, `worker-${Date.now()}-${Math.random()}.mjs`);
       writeFileSync(
         script,
@@ -181,7 +191,7 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
       assert.equal(ran.status, 0, ran.stderr);
       return JSON.parse(ran.stdout);
     };
-    const ways = [{ MARA_NO_DAEMON: "1" }, { CI: "true" }];
+    const ways: Record<string, string>[] = [{ MARA_NO_DAEMON: "1" }, { CI: "true" }];
     await stopDaemons([installation.mara]);
     for (const variables of ways) {
       assert.deepEqual(read(variables), cold(root), JSON.stringify(variables));
@@ -277,14 +287,14 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
 });
 
 /** A daemon of `installation` whose writer waits at each pause point, and its pauses' directory. */
-function pausedDaemon(installation) {
+function pausedDaemon(installation: Installation) {
   const pauses = dirOf("pauses");
   daemon(installation.mara, ["start"], { MARA_TEST_PAUSE: pauses });
   return { pid: status(installation.mara).pid, paused: join(pauses, "paused") };
 }
 
 /** What the writer's pause holds, once it waits there. */
-async function pausedAt(paused) {
+async function pausedAt(paused: string) {
   return waitFor("the daemon's writer to pause", () => {
     try {
       return readFileSync(paused, "utf8");
@@ -296,12 +306,12 @@ async function pausedAt(paused) {
 
 // The writer's pause points exist in debug builds only (ADR-DEBUG-PAUSE-POINT), as for the
 // daemon's own write cases.
-const pauses = process.env.MARA_HOSTS_DEBUG === "1" ? false : "the pause points exist in debug builds only";
+const pausePoints = env("MARA_HOSTS_DEBUG") === "1";
 
-describe("a Node write whose daemon is killed fails with daemon-lost and is not run again", { timeout: 600_000, skip: pauses }, () => {
+describe.runIf(pausePoints)("a Node write whose daemon is killed fails with daemon-lost and is not run again", { timeout: 600_000 }, () => {
   const installation = install(dirOf("writes"));
 
-  after(async () => {
+  afterAll(async () => {
     await stopDaemons([installation.mara]);
   });
 
@@ -331,7 +341,7 @@ describe("a Node write whose daemon is killed fails with daemon-lost and is not 
     const after = filesOf(root);
     assert.deepEqual([...after.keys()], [...before.keys()]);
     for (const [path, bytes] of after) {
-      assert.ok(bytes.equals(before.get(path)), path);
+      assert.ok(bytes.equals(before.get(path)!), path);
     }
   });
 
@@ -367,8 +377,8 @@ describe("a Node write whose daemon is killed fails with daemon-lost and is not 
     const validator = startClient(installation, { cwd: root, options: { noDaemon: true } });
     try {
       const validated = await validator.run("project_validate", {});
-      const codes = validated.result.diagnostics.map((diagnostic) => diagnostic.code);
-      assert.ok(codes.some((code) => code.startsWith("duplicate-")), JSON.stringify(codes));
+      const codes = validated.result.diagnostics.map((diagnostic: Json) => diagnostic.code);
+      assert.ok(codes.some((code: string) => code.startsWith("duplicate-")), JSON.stringify(codes));
     } finally {
       await validator.close();
     }
@@ -379,7 +389,7 @@ test("an embedded Node write and a CLI write at once land as two CLI writes do",
   const installation = install(dirOf("writers"), { binary: false });
   const root = project();
   const client = startClient(installation, { cwd: root, options: { noDaemon: true } });
-  const create = (title) => ({
+  const create = (title: string) => ({
     type: "requirement",
     path: "docs/reqs.mara.md",
     title,

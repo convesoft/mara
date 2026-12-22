@@ -2,11 +2,22 @@
 // must make the outcome unavailable.
 
 import assert from "node:assert/strict";
-import { after, before, describe, test } from "node:test";
+import type { Browser } from "playwright";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
-import { cliStats, launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
-import { PROGRAMS_LINE, admitted, bothSeverities, declare, invariant, mid } from "../support/programs.mjs";
-import { Compared } from "../support/workspace.mjs";
+import {
+  type Arguments,
+  type Json,
+  type Page,
+  type Server,
+  cliStats,
+  launchBrowser,
+  openPage,
+  requireSouffle,
+  startServer,
+} from "../support/hosts.ts";
+import { PROGRAMS_LINE, admitted, bothSeverities, declare, invariant, mid } from "../support/programs.ts";
+import { Compared } from "../support/workspace.ts";
 
 /** Copy each fact relation into one that starts with an item's MID. */
 const FACTS = `.include "mara.dl"
@@ -111,7 +122,7 @@ crowded(m) :- item(m, "need", _, _, _, _), total(c), c > 1.
 `;
 
 /** The proof steps of `proof`, depth first. */
-function nodes(proof) {
+function nodes(proof: Json): Json[] {
   return [proof, ...(proof.children ?? []).flatMap(nodes)];
 }
 
@@ -120,7 +131,7 @@ function nodes(proof) {
  * and `query gate` with `gate` where given, before and after it, which it must leave as they were.
  * Returns the report of CLI direct mode.
  */
-async function report(workspace, args, { gate } = {}) {
+async function report(workspace: Compared, args: Arguments, { gate }: { gate?: Arguments } = {}) {
   const outcomes = async () => [
     await workspace.request("project_validate"),
     gate ? await workspace.request("query_gate", gate) : null,
@@ -132,7 +143,7 @@ async function report(workspace, args, { gate } = {}) {
 }
 
 /** Every row of a report has a proof. */
-function explained(report) {
+function explained(report: Json) {
   assert.ok(report.rows.length > 0, JSON.stringify(report));
   for (const row of report.rows) {
     assert.ok(row.proof, JSON.stringify(row));
@@ -140,18 +151,18 @@ function explained(report) {
 }
 
 describe("programs in a browser workspace give the rows and proofs of CLI direct mode", { timeout: 600_000 }, () => {
-  let server;
-  let browser;
-  let page;
+  let server: Server;
+  let browser: Browser;
+  let page: Page;
 
-  before(async () => {
+  beforeAll(async () => {
     requireSouffle();
     server = await startServer();
     browser = await launchBrowser();
     page = await openPage(browser, server);
   });
 
-  after(async () => {
+  afterAll(async () => {
     await page?.close();
     await browser?.close();
     await server?.close();
@@ -204,7 +215,7 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     explained(early);
     // No constraint leaf: the proof's step has the one `item` atom of its rule.
     const children = early.rows[0].proof.children;
-    assert.deepEqual(children.map((child) => child.relation), ["item"], JSON.stringify(early));
+    assert.deepEqual(children.map((child: Json) => child.relation), ["item"], JSON.stringify(early));
 
     const release =
       '\n[gates.release]\nprogram = ".mara/rules/p.dl"\ndescription = "d"\n' +
@@ -219,8 +230,8 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     const input = { result: results, score: [[mid(1), -1]] };
     const scored = { name: "release", id: ["REQ-A"], input };
     const unwritable = await report(workspace, { name: "release", id: "REQ-A", input }, { gate: scored });
-    assert.equal(unwritable.rows.filter((row) => row.proof).length, 1, JSON.stringify(unwritable));
-    const document = workspace.supplied.files.get("docs/a.mara.md").toString("utf8");
+    assert.equal(unwritable.rows.filter((row: Json) => row.proof).length, 1, JSON.stringify(unwritable));
+    const document = workspace.supplied.files.get("docs/a.mara.md")!.toString("utf8");
     await workspace.write("docs/a.mara.md", document.replace("### Héllo", '### Say "hi"'));
     const quoted = await report(workspace, { name: "titled", id: "REQ-B" }, { gate: scored });
     assert.match(quoted.rows[0].unexplained, /quote/);
@@ -231,14 +242,14 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     for (const name of ["counted", "crowded"]) {
       const counted = await report(workspace, { name, id: "NEED-ONE" });
       assert.equal(counted.report.outcome, "failed");
-      assert.ok(counted.rows.length > 0 && counted.rows.every((row) => row.unexplained), JSON.stringify(counted));
+      assert.ok(counted.rows.length > 0 && counted.rows.every((row: Json) => row.unexplained), JSON.stringify(counted));
     }
   });
 
   test("record identity follows types and visible encounters within each root proof", async () => {
     const workspace = await Compared.create(page, "programs");
     const text = 'quoted ", record #99, " here, record #1 (é)';
-    const document = workspace.supplied.files.get("docs/a.mara.md").toString("utf8");
+    const document = workspace.supplied.files.get("docs/a.mara.md")!.toString("utf8");
     await workspace.write("docs/a.mara.md", document.replace("### Héllo", `### ${text}`));
     const program = `.include "mara.dl"
 .type A = [x: number]
@@ -260,7 +271,7 @@ records(m,n) :- mixed(m,n,_,_,_,_,_,_,_).
     assert.deepEqual([browser.stats.program_runs, browser.stats.subprocess_spawns], [3, 0]);
     const result = await report(workspace, args);
     explained(result);
-    assert.deepEqual(result.rows.map((row) => row.values), [[mid(2), 1], [mid(2), 2]]);
+    assert.deepEqual(result.rows.map((row: Json) => row.values), [[mid(2), 1], [mid(2), 2]]);
     for (const { values: [m, n], proof } of result.rows) {
       assert.equal(
         proof.children[0].atom,
@@ -310,15 +321,15 @@ seen([n]) :- n = range(0,20).
 .decl result(m: Mid)
 result(m) :- item(m,_, "REQ-A",_,_,_), item(b,_, "REQ-B",_,_,_), title(b,_), !seen([101]).
 `, invariant("result", "p.dl", "result", "warning"));
-    const document = workspace.supplied.files.get("docs/a.mara.md").toString("utf8");
-    const row = async (padding) => {
+    const document = workspace.supplied.files.get("docs/a.mara.md")!.toString("utf8");
+    const row = async (padding: number) => {
       const title = 'é "record #99"' + "x".repeat(padding);
       await workspace.write("docs/a.mara.md", document.replace("### Héllo", `### ${title}`));
       const result = await workspace.request("query_report", { name: "result", id: "REQ-A" });
       assert.equal(result.error, undefined, JSON.stringify(result.error));
       return result.rows[0];
     };
-    const size = (proof) => Buffer.byteLength(JSON.stringify(proof));
+    const size = (proof: Json) => Buffer.byteLength(JSON.stringify(proof));
     const sample = await row(0);
     assert.deepEqual(nodes(sample.proof).flatMap((node) => node.absent ?? []), ["seen(record #1)"]);
     const padding = 32768 - size(sample.proof);
@@ -361,7 +372,7 @@ conditions = ["wide"]
 `;
     const gate = { name: "width", id: ["REQ-A"] };
     const reportArgs = { name: "width", id: "REQ-A" };
-    const program = (numbers) => `.include "mara.dl"
+    const program = (numbers: number[]) => `.include "mara.dl"
 .decl subject(m: Mid)
 subject(m) :- item(m, _, _, _, _, _).
 .decl wide(m: Mid, ${numbers.map((n) => `c${n}: number`).join(", ")})
@@ -409,10 +420,10 @@ wide(m, ${numbers.join(", ")}) :- subject(m).
 
   test("provenance explains 19 body literals and faults before producing rows at 20", async () => {
     const workspace = await Compared.create(page, "programs");
-    const schema = workspace.supplied.files.get(".mara/schema.toml").toString("utf8");
+    const schema = workspace.supplied.files.get(".mara/schema.toml")!.toString("utf8");
     await workspace.write(".mara/schema.toml", `${schema}\n[types.need.fields.tags]\nkind = "text"\nrepeatable = true\n`);
     const tags = Array.from({ length: 64 }, (_, n) => `tag-${n}`);
-    const document = workspace.supplied.files.get("docs/a.mara.md").toString("utf8");
+    const document = workspace.supplied.files.get("docs/a.mara.md")!.toString("utf8");
     const fields = tags.map((tag) => `| Tags | ${tag} |`).join("\n");
     await workspace.write("docs/a.mara.md", document.replace("| ID | NEED-ONE |", `| ID | NEED-ONE |\n${fields}`));
     const entries = `
@@ -432,7 +443,7 @@ subject(m) :- item(m, _, _, _, _, _).
 incoming(m, s) :- edge(_, s, m, _, _), item(s, _, _, _, _, 5), title(s, t), folded(t, _), ${atoms.join(", ")}.
 `, entries);
       const gate = await workspace.request("query_gate", { name: "links", id: ["NEED-ONE", "REQ-A"] });
-      assert.deepEqual(gate.items.map((item) => item.outcome), ["failed", "passed"]);
+      assert.deepEqual(gate.items.map((item: Json) => item.outcome), ["failed", "passed"]);
       const result = await workspace.request("query_report", args);
       if (count === 15) {
         assert.equal(result.report.outcome, "failed");
@@ -452,13 +463,13 @@ incoming(m, s) :- edge(_, s, m, _, _), item(s, _, _, _, _, 5), title(s, t), fold
 
   test("an ancestry closure over a chain of 8 links is expanded", async () => {
     const workspace = await Compared.create(page, "programs");
-    const schema = workspace.supplied.files.get(".mara/schema.toml").toString("utf8");
+    const schema = workspace.supplied.files.get(".mara/schema.toml")!.toString("utf8");
     await workspace.write(
       ".mara/schema.toml",
       `${schema}\n[relations.decomposes]\ninverse = "decomposed_by"\n` +
         'description = "The source refines the target."\ntargets = { requirement = ["requirement"] }\n',
     );
-    const step = (n) => {
+    const step = (n: number) => {
       const row = n === 8 ? "" : `| Decomposes | [C${n + 1}](#${mid(20 + n + 1)}) |\n`;
       return (
         `<a id="${mid(20 + n)}"></a>\n\n### Step ${n}\n\n| Type | Requirement |\n| --- | --- |\n` +
@@ -502,7 +513,7 @@ bad(m) :- field(m, "owner", v), to_number(v) > 0.
     }
     const gate = await workspace.request("query_gate", { name: "as-gate", id: ["REQ-A", "NEED-ONE"] });
     assert.equal(gate.gate.outcome, "unavailable");
-    assert.deepEqual(gate.items.map((item) => item.outcome), ["unavailable", "unavailable"]);
+    assert.deepEqual(gate.items.map((item: Json) => item.outcome), ["unavailable", "unavailable"]);
     assert.deepEqual(gate.diagnostics, [fault]);
     const result = await workspace.request("query_report", { name: "as-error", id: "REQ-A" });
     assert.equal(result.report.outcome, "unavailable");
@@ -526,17 +537,17 @@ bad(m) :- field(m, "owner", v), to_number(v) > 0.
         `.include "mara.dl"\n.decl s(i: number, t: symbol)\ns(0, "x").\ns(i + 1, cat(t, t)) :- s(i, t), i < 24.\n.decl big(t: symbol)\nbig(cat(${copies})) :- s(24, t).\n.decl bad(m: Mid, c: number)\nbad(m, c) :- item(m, _, _, _, _, _), c = count : big(_).\n`,
         /memory limit of 1024 MiB/,
       ],
-    ]) {
+    ] as const) {
       await declare(workspace, program, bothSeverities("p.dl", "bad"));
       const validated = await workspace.browser("project_validate");
       const result = validated.result;
       assert.equal(result?.valid, false, `${what}: ${JSON.stringify(validated)}`);
-      const faults = result.diagnostics.filter((d) => d.code === "program-fault");
+      const faults = result.diagnostics.filter((d: Json) => d.code === "program-fault");
       assert.equal(faults.length, 1, `${what}: ${JSON.stringify(result)}`);
       const [fault] = faults;
       assert.deepEqual([fault.path, fault.line], [".mara/config.toml", PROGRAMS_LINE], `${what}: ${JSON.stringify(fault)}`);
       assert.match(fault.message, reason, what);
-      assert.equal(result.diagnostics.filter((d) => d.code.startsWith("as-")).length, 0, what);
+      assert.equal(result.diagnostics.filter((d: Json) => d.code.startsWith("as-")).length, 0, what);
       for (const name of ["query_execute", "query_view"]) {
         const failed = await workspace.browser(name, { name: name === "query_view" ? "as-view" : "as-query" });
         assert.equal(failed.error?.code, "program-failed", `${what}: ${JSON.stringify(failed)}`);
@@ -544,7 +555,7 @@ bad(m) :- field(m, "owner", v), to_number(v) > 0.
       }
       const gate = (await workspace.browser("query_gate", { name: "as-gate", id: ["REQ-A", "NEED-ONE"] })).result;
       assert.equal(gate?.gate.outcome, "unavailable", `${what}: ${JSON.stringify(gate)}`);
-      assert.deepEqual(gate.items.map((item) => item.outcome), ["unavailable", "unavailable"], what);
+      assert.deepEqual(gate.items.map((item: Json) => item.outcome), ["unavailable", "unavailable"], what);
     }
     // Lenient text functions are no fault: the rows of CLI direct mode.
     await declare(
@@ -583,7 +594,7 @@ bad(m) :- field(m, "owner", v), to_number(v) > 0.
       '-2147483648 bshru 31 = 1, strlen("hé") = 3, to_number("0x10") = 16';
     await declare(workspace, admitted(checks), bothSeverities("p.dl", "bad"));
     const validated = await workspace.request("project_validate");
-    assert.equal(validated.diagnostics.filter((d) => d.code === "as-error").length, 2, JSON.stringify(validated));
+    assert.equal(validated.diagnostics.filter((d: Json) => d.code === "as-error").length, 2, JSON.stringify(validated));
     await workspace.request("query_execute", { name: "as-query" });
   });
 });

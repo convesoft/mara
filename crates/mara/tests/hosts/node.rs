@@ -1,5 +1,5 @@
 //! The setup of the Node and browser cases: a temporary directory for the test, the fixtures that
-//! a module compares against, and one run of a module by `node --test`, after which no process
+//! a module compares against, and one run of a module by Vitest, after which no process
 //! that names the directory may run.
 //!
 //! The module gets, in its environment:
@@ -87,9 +87,9 @@ impl Host {
         .expect("write the hashes");
     }
 
-    /// Runs the module `module` of `node/` with `node --test`, which must pass. Then no process
-    /// whose command line or environment names the test's directory may run: any that does is
-    /// sent `SIGTERM` and fails the test.
+    /// Runs the module `module` of `node/` with Vitest, which must pass and fails when the module
+    /// has no test. Then no process whose command line or environment names the test's directory
+    /// may run, Vitest's workers included: any that does is sent `SIGTERM` and fails the test.
     pub fn run(&self, module: &str) {
         let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/hosts/node");
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -101,8 +101,9 @@ impl Host {
         let builds = binary.parent().expect("the build's directory");
         node_version();
         let output = Command::new("node")
-            .arg("--test")
-            .arg("--test-reporter=spec")
+            .arg(workspace.join("node_modules/vitest/vitest.mjs"))
+            .args(["run", "--configLoader", "native", "--config"])
+            .arg(tests.join("vitest.config.mts"))
             .arg(tests.join(module))
             .env("MARA_HOSTS_DIR", self.path())
             .env("MARA_HOSTS_FIXTURES", self.path().join("fixtures"))
@@ -137,10 +138,10 @@ impl Host {
         }
         assert!(
             left.is_empty(),
-            "processes that name {} still run after `node --test {module}`: {left:#?}",
+            "processes that name {} still run after `vitest run {module}`: {left:#?}",
             self.path().display()
         );
-        assert!(output.status.success(), "`node --test {module}` failed");
+        assert!(output.status.success(), "`vitest run {module}` failed");
     }
 }
 

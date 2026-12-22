@@ -6,25 +6,37 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import type { Browser } from "playwright";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
-import { cli, launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
-import { Compared } from "../support/workspace.mjs";
+import {
+  type Arguments,
+  type Json,
+  type Page,
+  type Server,
+  cli,
+  env,
+  launchBrowser,
+  openPage,
+  requireSouffle,
+  startServer,
+} from "../support/hosts.ts";
+import { Compared } from "../support/workspace.ts";
 
 describe("a browser workspace evaluates the engineering template as CLI direct mode", { timeout: 600_000 }, () => {
-  let server;
-  let browser;
-  let page;
-  const described = JSON.parse(readFileSync(join(process.env.MARA_HOSTS_FIXTURES, "corpus.json"), "utf8"));
+  let server: Server;
+  let browser: Browser;
+  let page: Page;
+  const described = JSON.parse(readFileSync(join(env("MARA_HOSTS_FIXTURES"), "corpus.json"), "utf8"));
 
-  before(async () => {
+  beforeAll(async () => {
     requireSouffle();
     server = await startServer();
     browser = await launchBrowser();
     page = await openPage(browser, server);
   });
 
-  after(async () => {
+  afterAll(async () => {
     await page?.close();
     await browser?.close();
     await server?.close();
@@ -32,8 +44,8 @@ describe("a browser workspace evaluates the engineering template as CLI direct m
 
   test("every query and view, the gate with the corpus's inputs and the report of its failing row", async () => {
     const workspace = await Compared.create(page, "corpus");
-    const results = JSON.parse(workspace.supplied.files.get(described.results).toString("utf8"));
-    const supplied = {
+    const results = JSON.parse(workspace.supplied.files.get(described.results)!.toString("utf8"));
+    const supplied: Arguments = {
       candidate: described.candidate,
       verification_result: results,
       validation_context: [],
@@ -41,8 +53,8 @@ describe("a browser workspace evaluates the engineering template as CLI direct m
     };
     const entries = cli(workspace.root, "query_list").json.entries;
     let rows = 0;
-    for (const entry of entries.filter(({ kind }) => kind === "query" || kind === "view")) {
-      const input = Object.fromEntries(entry.inputs.map((name) => [name, supplied[name]]));
+    for (const entry of entries.filter(({ kind }: Json) => kind === "query" || kind === "view")) {
+      const input = Object.fromEntries(entry.inputs.map((name: string) => [name, supplied[name]]));
       const args = { name: entry.name, ...(entry.inputs.length > 0 ? { input } : {}), limit: 100 };
       const operation = entry.kind === "view" ? "query_view" : "query_execute";
       // Every page, each read with the cursor that the previous page gave.

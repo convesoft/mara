@@ -4,18 +4,30 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
 import { join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import type { Browser } from "playwright";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
-import { launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
-import { CODE_ENTRIES, CODE_PROGRAM, PROGRAMS_LINE, admitted, bothSeverities, declare } from "../support/programs.mjs";
-import { Compared } from "../support/workspace.mjs";
+import {
+  type Arguments,
+  type Json,
+  type Page,
+  type Server,
+  env,
+  launchBrowser,
+  openPage,
+  requireSouffle,
+  startServer,
+} from "../support/hosts.ts";
+import { CODE_ENTRIES, CODE_PROGRAM, PROGRAMS_LINE, admitted, bothSeverities, declare } from "../support/programs.ts";
+import { Compared } from "../support/workspace.ts";
 
 /**
  * `value` with the message of each `unavailable-grammar` diagnostic left out: the workspace's
  * says that the browser cannot load grammars.
  */
-function grammarMessages(value, browser) {
+function grammarMessages(value: Json, browser: boolean): Json {
   if (Array.isArray(value)) {
     return value.map((element) => grammarMessages(element, browser));
   }
@@ -34,7 +46,7 @@ function grammarMessages(value, browser) {
 }
 
 /** The `unavailable-grammar` diagnostics that `value` holds. */
-function unavailableGrammars(value) {
+function unavailableGrammars(value: Json): Json[] {
   if (Array.isArray(value)) {
     return value.flatMap(unavailableGrammars);
   }
@@ -46,17 +58,17 @@ function unavailableGrammars(value) {
 }
 
 describe("a browser workspace reports what it cannot do as unavailable", { timeout: 300_000 }, () => {
-  let server;
-  let browser;
-  let page;
+  let server: Server;
+  let browser: Browser;
+  let page: Page;
 
-  before(async () => {
+  beforeAll(async () => {
     server = await startServer();
     browser = await launchBrowser();
     page = await openPage(browser, server);
   });
 
-  after(async () => {
+  afterAll(async () => {
     await page?.close();
     await browser?.close();
     await server?.close();
@@ -69,7 +81,7 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
     ["workspace", "project_init", { template: "engineering" }],
     ["workspace", "project_init", { template: "empty" }],
     ["legacy", "project_convert", {}],
-  ]) {
+  ] as [string, string, Arguments][]) {
     test(`${name} ${JSON.stringify(args)} fails with unavailable-operation and changes nothing`, async () => {
       const workspace = await Compared.create(page, fixture);
       const { error } = await workspace.browser(name, args);
@@ -90,7 +102,7 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
       ["item_rename", { "id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN" }],
       ["item_delete", { item: "REQ-INLINE" }],
       ["project_validate", {}],
-    ];
+    ] as [string, Arguments][];
     let reported = 0;
     for (const [name, args] of requests) {
       const expected = await workspace.request(name, args, grammarMessages);
@@ -110,7 +122,7 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
   test("each operation that reads code only for a program gives CLI direct mode's result without the grammars", async () => {
     requireSouffle();
     const workspace = await Compared.create(page, "grammars");
-    const config = workspace.supplied.files.get(".mara/config.toml").toString("utf8");
+    const config = workspace.supplied.files.get(".mara/config.toml")!.toString("utf8");
     await workspace.write(".mara/rules/code.dl", CODE_PROGRAM);
     await workspace.write(".mara/config.toml", config + CODE_ENTRIES);
     let reported = 0;
@@ -122,7 +134,7 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
       ["query_gate", { name: "implemented-gate", id: ["REQ-LOGIN", "REQ-AUDIT"] }],
       ["item_validate", { "id-or-mid": "REQ-LOGIN" }],
       ["query_report", { name: "unimplemented", id: "REQ-LOGIN" }],
-    ]) {
+    ] as [string, Arguments][]) {
       const expected = await workspace.request(name, args, grammarMessages);
       reported += unavailableGrammars(expected).length;
       if (["query_execute", "query_view", "query_report"].includes(name)) {
@@ -133,16 +145,16 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
   });
 
   for (const [what, answer] of [
-    ["answered with status 404", (response) => response.writeHead(404).end()],
+    ["answered with status 404", (response: ServerResponse) => response.writeHead(404).end()],
     [
       "truncated",
-      (response) => {
-        const module = readFileSync(join(process.env.MARA_BROWSER_PACKAGE, "souffle.wasm"));
+      (response: ServerResponse) => {
+        const module = readFileSync(join(env("MARA_BROWSER_PACKAGE"), "souffle.wasm"));
         response.writeHead(200, { "content-type": "application/wasm" });
         response.end(module.subarray(0, module.length >> 1));
       },
     ],
-  ]) {
+  ] as [string, (response: ServerResponse) => void][]) {
     test(`a Soufflé module ${what} is a fault without a line for each declared program`, async () => {
       requireSouffle();
       server.answer("/package/souffle.wasm", answer);
@@ -156,7 +168,7 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
         const validated = (await workspace.browser("project_validate")).result;
         assert.equal(validated?.valid, false, JSON.stringify(validated));
         assert.deepEqual(
-          validated.diagnostics.map((d) => [d.code, d.path, d.line, d.message.split(":")[0]]),
+          validated.diagnostics.map((d: Json) => [d.code, d.path, d.line, d.message.split(":")[0]]),
           [
             ["program-fault", ".mara/config.toml", PROGRAMS_LINE, ".mara/rules/p.dl"],
             ["program-fault", ".mara/config.toml", PROGRAMS_LINE, ".mara/rules/q.dl"],
@@ -176,7 +188,7 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
         }
         const gate = (await workspace.browser("query_gate", { name: "as-gate", id: ["REQ-A", "NEED-ONE"] })).result;
         assert.equal(gate?.gate.outcome, "unavailable", JSON.stringify(gate));
-        assert.deepEqual(gate.items.map((item) => item.outcome), ["unavailable", "unavailable"]);
+        assert.deepEqual(gate.items.map((item: Json) => item.outcome), ["unavailable", "unavailable"]);
         assert.deepEqual(await workspace.export(), before);
       } finally {
         server.answer("/package/souffle.wasm", null);

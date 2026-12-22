@@ -11,23 +11,29 @@ import { mkdirSync, renameSync, rmSync, rmdirSync, readdirSync, writeFileSync } 
 import { dirname, join } from "node:path";
 
 import {
+  type Answer,
+  type Arguments,
+  type Files,
+  type Json,
+  type Page,
   applied,
   cli,
+  env,
   filesOf,
   pairMids,
   replaceMids,
   testDir,
   withoutGeneratedRevisions,
-} from "./hosts.mjs";
+} from "./hosts.ts";
 
-const maraBin = process.env.MARA_BIN;
+const maraBin = env("MARA_BIN");
 
 /**
  * The MCP tool call `name` with `args` to `mara mcp --no-daemon` bound to `root`: what it returns,
  * as `{ status, json }` with the status that the CLI would exit with. The baseline of an argument
  * that a client rejects, whose message names the parameter as MCP does.
  */
-export function mcpDirect(root, name, args) {
+export function mcpDirect(root: string, name: string, args: Arguments): { status: number; json: Json } {
   const lines = [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
     { jsonrpc: "2.0", method: "notifications/initialized" },
@@ -50,7 +56,7 @@ export function mcpDirect(root, name, args) {
 }
 
 /** The tool list of `mara mcp`, each tool with its input schema. */
-export function toolList(root) {
+export function toolList(root: string): { name: string; inputSchema: Json }[] {
   const lines = [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
     { jsonrpc: "2.0", method: "notifications/initialized" },
@@ -70,8 +76,18 @@ export function toolList(root) {
   return response.result.tools;
 }
 
+/** One host of the comparison. */
+export interface Host {
+  label: string;
+  files(): Promise<Files>;
+  sync(files: Files): Promise<void>;
+  call(name: string, args: Arguments): Promise<Answer>;
+  /** The checks around a call of what the host's daemon served. */
+  served?: { before(): number; after(before: number, count: number, shown: string): void };
+}
+
 /** Makes `root` hold exactly `files`, `.git` left as it is, writing only what differs. */
-export function restore(root, files) {
+export function restore(root: string, files: Files) {
   const now = filesOf(root);
   for (const path of now.keys()) {
     if (!files.has(path)) {
@@ -94,7 +110,12 @@ export function restore(root, files) {
 }
 
 /** A host on a copy of the project on disk: `call(name, args)` answers as `startClient`'s `run`. */
-export function diskHost(label, root, call, { served } = {}) {
+export function diskHost(
+  label: string,
+  root: string,
+  call: Host["call"],
+  { served }: Pick<Host, "served"> = {},
+): Host {
   return {
     label,
     files: async () => filesOf(root),
@@ -105,9 +126,9 @@ export function diskHost(label, root, call, { served } = {}) {
 }
 
 /** A browser workspace of `page`, created from `supplied`, the files of the project but `.git`. */
-export function workspaceHost(label, page, supplied) {
-  const encode = (bytes) => bytes.toString("base64");
-  const host = {
+export function workspaceHost(label: string, page: Page, supplied: Files): Host {
+  const encode = (bytes: Buffer) => bytes.toString("base64");
+  const host: Host = {
     label,
     files: async () => {
       const exported = await page.harness("export");
@@ -132,33 +153,42 @@ export function workspaceHost(label, page, supplied) {
   return host;
 }
 
+/** An operation and what it printed. */
+export interface Printed {
+  name: string;
+  json: Json;
+}
+
 /**
  * The project of the baseline, at `root`, and the hosts that each hold a copy of it. `sent`
  * holds the tool of every request sent.
  */
 export class Lockstep {
-  constructor(root, hosts) {
+  readonly root: string;
+  readonly hosts: Host[];
+  readonly sent = new Set<string>();
+  /** Each request's tool and what direct mode printed for it. */
+  readonly printed: Printed[] = [];
+
+  constructor(root: string, hosts: Host[]) {
     this.root = root;
     this.hosts = hosts;
-    this.sent = new Set();
-    /** Each request's tool and what direct mode printed for it. */
-    this.printed = [];
   }
 
   /** The baseline's file `path` as text. */
-  read(path) {
-    return filesOf(this.root).get(path).toString("utf8");
+  read(path: string) {
+    return filesOf(this.root).get(path)!.toString("utf8");
   }
 
   /** Writes `contents` at `path` of every host's project, as another program would. */
-  async write(path, contents) {
+  async write(path: string, contents: string) {
     mkdirSync(dirname(join(this.root, path)), { recursive: true });
     writeFileSync(join(this.root, path), contents);
     await this.#sync();
   }
 
   /** Renames `from` to `to` in every host's project, as another program would. */
-  async rename(from, to) {
+  async rename(from: string, to: string) {
     mkdirSync(dirname(join(this.root, to)), { recursive: true });
     renameSync(join(this.root, from), join(this.root, to));
     await this.#sync();
@@ -176,7 +206,7 @@ export class Lockstep {
    * `mara mcp --no-daemon` when the client rejects the arguments before it sends them
    * (`rejected`), and the baseline's printed object.
    */
-  async run(name, args = {}, { rejected = false } = {}) {
+  async run(name: string, args: Arguments = {}, { rejected = false } = {}): Promise<Json> {
     const before = filesOf(this.root);
     const expected = rejected ? mcpDirect(this.root, name, args) : cli(this.root, name, args);
     const expectedFiles = filesOf(this.root);
@@ -184,7 +214,7 @@ export class Lockstep {
     for (const host of this.hosts) {
       const served = host.served?.before();
       const answer = await host.call(name, args);
-      host.served?.after(served, rejected ? 0 : 1, shown);
+      host.served?.after(served!, rejected ? 0 : 1, shown);
       if (answer.promised !== undefined) {
         assert.equal(answer.promised, true, `${host.label}: ${shown} did not return a promise`);
       }
@@ -222,7 +252,7 @@ export class Lockstep {
  * its operation, or as a failure, with the library's types: it compiles only when the types hold
  * every member that the operations printed, and no other.
  */
-export function printedModule(printed) {
+export function printedModule(printed: Printed[]) {
   const lines = ['import type { FailureReply, Result } from "@convesoft/mara";', ""];
   printed.forEach(({ name, json }, index) => {
     const type = json.error === undefined ? `Result<${JSON.stringify(name)}>` : "FailureReply";

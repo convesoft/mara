@@ -16,7 +16,7 @@ async function playwright() {
     return await import("playwright");
   } catch (error) {
     throw new Error(
-      `the browser cases need Playwright's library: run \`pnpm install --frozen-lockfile\` (${error.message})`,
+      `the browser cases need Playwright's library: run \`pnpm install --frozen-lockfile\` (${(error as Error).message})`,
     );
   }
 }

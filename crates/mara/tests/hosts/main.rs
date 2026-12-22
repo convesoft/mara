@@ -1,4 +1,4 @@
-//! Run each Node test module against a disposable workspace. Browser cases drive Playwright's
+//! Run each Vitest module against a disposable workspace. Browser cases drive Playwright's
 //! Chromium. Compare host results with CLI direct mode.
 
 // The setup ends leftover processes by signal.
@@ -22,7 +22,7 @@ const SEED: u64 = 0x4D41_5241;
 fn browser_workspace() {
     let host = Host::new();
     fixtures::workspace(&host);
-    host.run("browser/workspace.test.mjs");
+    host.run("browser/workspace.test.ts");
 }
 
 // @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
@@ -33,7 +33,7 @@ fn browser_unavailable() {
     fixtures::grammars(&host);
     fixtures::legacy(&host);
     fixtures::programs(&host);
-    host.run("browser/unavailable.test.mjs");
+    host.run("browser/unavailable.test.ts");
 }
 
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
@@ -45,7 +45,7 @@ fn browser_work_counters() {
     // The document of the first cluster, which the caller writes.
     let described = serde_json::json!({ "document": corpus.ids[0].1, "id": corpus.first_id });
     std::fs::write(host.fixture("corpus.json"), described.to_string()).unwrap();
-    host.run("browser/work_counters.test.mjs");
+    host.run("browser/work_counters.test.ts");
 }
 
 // @mara verifies REQ-EXPLAIN-OUTCOMES
@@ -56,7 +56,7 @@ fn browser_programs() {
     let host = Host::new();
     fixtures::programs(&host);
     fixtures::facts(&host);
-    host.run("browser/programs.test.mjs");
+    host.run("browser/programs.test.ts");
 }
 
 // @mara verifies REQ-EVALUATION-TIME-LIMIT
@@ -68,7 +68,7 @@ fn browser_programs() {
 fn browser_limits() {
     let host = Host::new();
     fixtures::programs(&host);
-    host.run("browser/limits.test.mjs");
+    host.run("browser/limits.test.ts");
 }
 
 // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
@@ -84,7 +84,7 @@ fn browser_corpus_programs() {
         "results": corpus::RESULTS,
     });
     std::fs::write(host.fixture("corpus.json"), described.to_string()).unwrap();
-    host.run("browser/corpus.test.mjs");
+    host.run("browser/corpus.test.ts");
 }
 
 // @mara verifies REQ-NODE-LIBRARY
@@ -97,14 +97,14 @@ fn library_parity() {
     fixtures::copy(corpus.root(), &host.fixture("corpus"));
     fixtures::grammars(&host);
     fixtures::legacy(&host);
-    host.run("library/parity.test.mjs");
+    host.run("library/parity.test.ts");
 }
 
 // @mara verifies REQ-NODE-LIBRARY
 #[test]
 fn library_types() {
     let host = Host::new();
-    host.run("library/types.test.mjs");
+    host.run("library/types.test.ts");
 }
 
 // @mara verifies REQ-NODE-LIBRARY
@@ -112,7 +112,7 @@ fn library_types() {
 fn library_timing() {
     let host = Host::new();
     fixtures::programs(&host);
-    host.run("library/timing.test.mjs");
+    host.run("library/timing.test.ts");
 }
 
 // @mara verifies REQ-NODE-LIBRARY
@@ -120,5 +120,5 @@ fn library_timing() {
 fn library_daemon() {
     let host = Host::new();
     fixtures::workspace(&host);
-    host.run("library/daemon.test.mjs");
+    host.run("library/daemon.test.ts");
 }

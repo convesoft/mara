@@ -8,11 +8,24 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { after, before, describe, test } from "node:test";
+import type { Browser } from "playwright";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
-import { cli, cliStats, launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
-import { PROGRAMS_LINE, admitted, bothSeverities, config, declare } from "../support/programs.mjs";
-import { Compared } from "../support/workspace.mjs";
+import {
+  type Answer,
+  type Json,
+  type Page,
+  type Server,
+  cli,
+  cliStats,
+  env,
+  launchBrowser,
+  openPage,
+  requireSouffle,
+  startServer,
+} from "../support/hosts.ts";
+import { PROGRAMS_LINE, admitted, bothSeverities, config, declare } from "../support/programs.ts";
+import { Compared } from "../support/workspace.ts";
 
 /**
  * Long program: a `count` over the four-fold product of a `range` of 1,000 numbers, hours of work
@@ -23,7 +36,7 @@ const LONG =
   "bad(m, c) :- item(m, _, _, _, _, _), c = count : { n(w), n(x), n(y), n(z), w + x + y + z < 0 }.\n";
 
 /** Waits until `holds()` is true, at most `ms`. */
-async function until(holds, ms = 10_000) {
+async function until(holds: () => boolean, ms = 10_000) {
   const end = Date.now() + ms;
   while (!holds() && Date.now() < end) {
     await sleep(20);
@@ -32,7 +45,7 @@ async function until(holds, ms = 10_000) {
 }
 
 /** Unexported edits of `workspace`: an item that Mara writes and a document that the caller writes. */
-async function edit(workspace) {
+async function edit(workspace: Compared) {
   await workspace.request("item_create", {
     type: "requirement",
     path: "docs/a.mara.md",
@@ -44,26 +57,26 @@ async function edit(workspace) {
 }
 
 /** The only program fault of `validated`, a `project validate` of the workspace that failed. */
-function onlyFault(validated) {
+function onlyFault(validated: Answer): Json {
   assert.equal(validated.result?.valid, false, JSON.stringify(validated));
-  const faults = validated.result.diagnostics.filter((d) => d.code === "program-fault");
+  const faults = validated.result.diagnostics.filter((d: Json) => d.code === "program-fault");
   assert.equal(faults.length, 1, JSON.stringify(validated));
   return faults[0];
 }
 
 describe("an evaluation stopped in Soufflé's worker loses nothing of the workspace", { timeout: 300_000 }, () => {
-  let server;
-  let browser;
-  let page;
+  let server: Server;
+  let browser: Browser;
+  let page: Page;
 
-  before(async () => {
+  beforeAll(async () => {
     requireSouffle();
     server = await startServer();
     browser = await launchBrowser();
     page = await openPage(browser, server);
   });
 
-  after(async () => {
+  afterAll(async () => {
     await page?.close();
     await browser?.close();
     await server?.close();
@@ -88,7 +101,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     // A program that ends: another Soufflé worker evaluates it.
     await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
     const validated = await workspace.request("project_validate");
-    assert.equal(validated.diagnostics.filter((d) => d.code === "as-error").length, 2, JSON.stringify(validated));
+    assert.equal(validated.diagnostics.filter((d: Json) => d.code === "as-error").length, 2, JSON.stringify(validated));
     assert.equal(page.souffleWorkers().length, 2);
     await workspace.sameFiles();
   });
@@ -140,7 +153,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     const before = await workspace.export();
     const validated = await workspace.browser("project_validate", {}, { debugStats: true });
     const expected = cli(workspace.root, "project_validate");
-    assert.deepEqual(expected.json.diagnostics.map((d) => d.code).sort(), ["as-error", "as-warning"]);
+    assert.deepEqual(expected.json.diagnostics.map((d: Json) => d.code).sort(), ["as-error", "as-warning"]);
     assert.deepEqual(validated.result, expected.json);
     assert.deepEqual([validated.stats.program_runs, validated.stats.subprocess_spawns], [1, 0]);
     const native = cliStats(workspace.root, "project_validate");
@@ -154,7 +167,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
   test("a successful disconnected join stops its scan before the next conversion", async () => {
     const workspace = await Compared.create(page, "programs");
     // The second tuple faults if the first lookup did not end the scan.
-    const program = (first) =>
+    const program = (first: string) =>
       admitted(", pick(i, v), lookup(i, x), to_number(v) = x") +
       `.decl pick(i: number, v: symbol)\npick(0, "${first}").\npick(1, "bad").\n` +
       ".decl lookup(i: number, x: number)\nlookup(0, 0).\nlookup(1, 1).\n";
@@ -197,7 +210,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
   for (const [failure, rejection, expected] of [
     ["out of memory", 'Promise.reject(new RangeError("Out of memory: wasm memory"))', /memory limit of 1024 MiB/],
     ["missing imports", "instantiate(module, {})", /Soufflé's worker failed: .*Import/],
-  ]) {
+  ] as const) {
     test(`Soufflé instantiation fails with ${failure} and the next evaluation works`, async () => {
       // Fail only the first instantiation in the real worker. The next run uses the same compiled module.
       server.answer("/package/souffle-worker.js", (response) => {
@@ -209,7 +222,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
             return ${rejection};
           };
         `);
-        response.end(readFileSync(join(process.env.MARA_BROWSER_PACKAGE, "souffle-worker.js")));
+        response.end(readFileSync(join(env("MARA_BROWSER_PACKAGE"), "souffle-worker.js")));
       });
       const fresh = await openPage(browser, server);
       try {
@@ -251,7 +264,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
       // The recovery request must download and compile the module on a cold worker.
       await workspace.write(".mara/config.toml", config(entries));
       const validated = await workspace.request("project_validate");
-      assert.equal(validated.diagnostics.filter((d) => d.code === "as-error").length, 2, JSON.stringify(validated));
+      assert.equal(validated.diagnostics.filter((d: Json) => d.code === "as-error").length, 2, JSON.stringify(validated));
       await workspace.sameFiles();
     } finally {
       server.answer("/package/souffle.wasm", null);
@@ -266,7 +279,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
         "content-type": "text/javascript; charset=utf-8",
         "content-security-policy": "worker-src 'none'",
       });
-      response.end(readFileSync(join(process.env.MARA_BROWSER_PACKAGE, "worker.js")));
+      response.end(readFileSync(join(env("MARA_BROWSER_PACKAGE"), "worker.js")));
     });
     const fresh = await openPage(browser, server);
     try {

@@ -4,19 +4,24 @@
 // 10 ms interval timer just before it and records when the call starts, returns its promise,
 // runs each callback and settles, by Node's monotonic clock.
 
+import type { Json } from "./hosts.ts";
+import type { Request } from "./library.ts";
+
 const [library, options] = process.argv.slice(2);
 const { createClient, MaraError } = await import(library);
+/** Sends the parent, which forked this process, an answer. */
+const send = (answer: Json) => process.send!(answer);
 const client = createClient(JSON.parse(options));
 
-process.on("message", async ({ id, name, args, options, timed, chdir }) => {
+process.on("message", async ({ id, name, args, options, timed, chdir }: Request) => {
   if (chdir !== undefined) {
     process.chdir(chdir);
-    process.send({ id });
+    send({ id });
     return;
   }
-  let promise;
-  let threw;
-  const callbacks = [];
+  let promise: Json;
+  let threw: string | undefined;
+  const callbacks: number[] = [];
   const timer = timed ? setInterval(() => callbacks.push(performance.now()), 10) : undefined;
   const called = performance.now();
   try {
@@ -32,10 +37,10 @@ process.on("message", async ({ id, name, args, options, timed, chdir }) => {
   };
   try {
     const result = await promise;
-    process.send({ id, promised, result, times: times() });
+    send({ id, promised, result, times: times() });
   } catch (error) {
-    const { code, message, diagnostics, reply, stats } = error;
-    process.send({
+    const { code, message, diagnostics, reply, stats } = error as Json;
+    send({
       id,
       promised,
       times: times(),

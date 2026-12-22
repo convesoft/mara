@@ -6,9 +6,22 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import type { Browser } from "playwright";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
-import { encode, fixture, launchBrowser, openPage, requireSouffle, startServer } from "../support/hosts.mjs";
+import {
+  type Arguments,
+  type Json,
+  type Page,
+  type Server,
+  encode,
+  env,
+  fixture,
+  launchBrowser,
+  openPage,
+  requireSouffle,
+  startServer,
+} from "../support/hosts.ts";
 
 /** No work: every counter 0. */
 const NONE = {
@@ -24,27 +37,27 @@ const NONE = {
 };
 
 describe("a browser workspace does only the work that a change calls for", { timeout: 300_000 }, () => {
-  let server;
-  let browser;
-  let page;
+  let server: Server;
+  let browser: Browser;
+  let page: Page;
   const corpus = fixture("corpus");
-  const { document, id } = JSON.parse(readFileSync(join(process.env.MARA_HOSTS_FIXTURES, "corpus.json"), "utf8"));
+  const { document, id } = JSON.parse(readFileSync(join(env("MARA_HOSTS_FIXTURES"), "corpus.json"), "utf8"));
 
   /** The stats of the call `name` with `args`, whether it succeeds or fails. */
-  async function stats(name, args = {}) {
+  async function stats(name: string, args: Arguments = {}): Promise<Json> {
     const answer = await page.harness("run", name, args, { debugStats: true });
     const stats = answer.stats ?? answer.error?.stats;
     assert.ok(stats, `${name}: no stats: ${JSON.stringify(answer)}`);
     return stats;
   }
 
-  before(async () => {
+  beforeAll(async () => {
     server = await startServer();
     browser = await launchBrowser();
     page = await openPage(browser, server);
   });
 
-  after(async () => {
+  afterAll(async () => {
     await page?.close();
     await browser?.close();
     await server?.close();
@@ -60,7 +73,7 @@ describe("a browser workspace does only the work that a change calls for", { tim
       ["relation_list", { node: id }],
       ["item_validate", { "id-or-mid": id }],
       ["schema_list", {}],
-    ];
+    ] as [string, Arguments][];
     for (const [name, args] of reads) {
       await stats(name, args);
       assert.deepEqual(await stats(name, args), NONE, `${name} again`);
@@ -70,7 +83,7 @@ describe("a browser workspace does only the work that a change calls for", { tim
   test("a document written by the caller, then a read: 1 hash, 1 parse, 1 snapshot build", async () => {
     assert.deepEqual(await page.harness("create", encode(corpus.files)), {});
     await stats("item_list");
-    const edited = Buffer.concat([corpus.files.get(document), Buffer.from("\nEdited by the caller.\n")]);
+    const edited = Buffer.concat([corpus.files.get(document)!, Buffer.from("\nEdited by the caller.\n")]);
     assert.deepEqual(await page.harness("write", document, edited.toString("base64")), {});
     // Written contents are hashed by the engine and are no file reads.
     assert.deepEqual(await stats("item_list"), { ...NONE, hashes: 1, parses: 1, snapshot_builds: 1 });
@@ -94,7 +107,7 @@ describe("a browser workspace does only the work that a change calls for", { tim
     await stats("project_validate");
     // No other program includes `readiness.dl`, which includes the template's other two.
     const path = ".mara/rules/readiness.dl";
-    const edited = Buffer.concat([corpus.files.get(path), Buffer.from("\n// Edited by the caller.\n")]);
+    const edited = Buffer.concat([corpus.files.get(path)!, Buffer.from("\n// Edited by the caller.\n")]);
     assert.deepEqual(await page.harness("write", path, edited.toString("base64")), {});
     assert.deepEqual(await stats("project_validate"), { ...NONE, hashes: 1, program_runs: 1 });
   });

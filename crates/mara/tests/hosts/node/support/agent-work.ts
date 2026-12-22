@@ -4,13 +4,16 @@
 
 import assert from "node:assert/strict";
 
+import type { Json } from "./hosts.ts";
+import type { Lockstep } from "./lockstep.ts";
+
 /** An invariant over code links, so that an item validation reads code. */
 const IMPLEMENTED =
   '\n[invariants.requirement-implemented]\nprogram = ".mara/rules/readiness.dl"\n' +
   'relation = "not_implemented"\nseverity = "warning"\n' +
   'message = "No code implements this requirement"\n';
 
-export async function agentWork(s) {
+export async function agentWork(s: Lockstep) {
   await s.write(".mara/config.toml", s.read(".mara/config.toml") + IMPLEMENTED);
   await s.run("item_create", {
     type: "need",
@@ -122,9 +125,9 @@ export async function agentWork(s) {
     'description = "Supplied numbers"\ninputs = ["supplied"]\n');
   await s.write(".mara/rules/numbers.dl",
     '.include "mara.dl"\n.decl supplied(n: number)\n.decl seen(m: Mid, n: number)\nseen(m, n) :- item(m, _, "REQ-COLD-READ-BUDGET", _, _, _), supplied(n).\n');
-  const numbers = (value) => s.run("query_execute", { name: "numbers", input: { supplied: [[value]] } });
+  const numbers = (value: number) => s.run("query_execute", { name: "numbers", input: { supplied: [[value]] } });
   const result = await numbers(-2_147_483_648);
-  assert.deepEqual(result.rows?.map((row) => row.values[1]), [-2_147_483_648], JSON.stringify(result));
+  assert.deepEqual(result.rows?.map((row: Json) => row.values[1]), [-2_147_483_648], JSON.stringify(result));
   const invalid = await numbers(1.5);
   assert.equal(invalid.error?.code, "invalid-input", JSON.stringify(invalid));
   // An error in the program of an existing gate must also reach the client.

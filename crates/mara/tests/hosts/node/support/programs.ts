@@ -2,6 +2,8 @@
 // cases: the configuration of the fixture `programs` with entries, the consumers of one relation,
 // and the caller's writes that declare a program.
 
+import type { Compared } from "./workspace.ts";
+
 /** The configuration line of `[rules] programs`, where a fault without a line is reported. */
 export const PROGRAMS_LINE = 9;
 
@@ -23,7 +25,7 @@ export const CODE_ENTRIES =
   'relation = "implemented"\nseverity = "warning"\nmessage = "implemented"\n';
 
 /** The configuration of the fixture `programs` followed by `entries`. */
-export function config(entries = "", timeLimit = null) {
+export function config(entries = "", timeLimit: number | null = null) {
   const limit = timeLimit === null ? "" : `time_limit_seconds = ${timeLimit}\n`;
   return (
     'format_version = 1\nschema = ".mara/schema.toml"\n\n[documents]\nformat_version = 1\n' +
@@ -33,7 +35,7 @@ export function config(entries = "", timeLimit = null) {
 }
 
 /** An invariant entry of `severity` on `relation` of `program`, a path below `.mara/rules/`. */
-export function invariant(name, program, relation, severity) {
+export function invariant(name: string, program: string, relation: string, severity: string) {
   return (
     `\n[invariants.${name}]\nprogram = ".mara/rules/${program}"\nrelation = "${relation}"\n` +
     `severity = "${severity}"\nmessage = "${name} failed"\n`
@@ -44,7 +46,7 @@ export function invariant(name, program, relation, severity) {
  * An error and a warning invariant on `relation` of `program`, the query `as-query` and the view
  * `as-view` on it, and the gate `as-gate` whose subject and condition it is.
  */
-export function bothSeverities(program, relation) {
+export function bothSeverities(program: string, relation: string) {
   return (
     invariant("as-error", program, relation, "error") +
     invariant("as-warning", program, relation, "warning") +
@@ -57,17 +59,22 @@ export function bothSeverities(program, relation) {
 }
 
 /** `bad(m)` for each accepted item that meets `condition`, which starts with a comma. */
-export function admitted(condition) {
+export function admitted(condition: string) {
   return `.include "mara.dl"\n.decl bad(m: Mid)\nbad(m) :- item(m, _, _, "accepted", _, _)${condition}.\n`;
 }
 
 /** The `n`th MID of the fixtures `programs` and `facts`. */
-export function mid(n) {
+export function mid(n: number) {
   return `01M7D8DZ2663WP3A03000000${String(n).padStart(2, "0")}`;
 }
 
 /** Writes `text` as `.mara/rules/<name>` and the configuration with `entries` in `workspace`. */
-export async function declare(workspace, text, entries, { name = "p.dl", timeLimit = null } = {}) {
+export async function declare(
+  workspace: Compared,
+  text: string,
+  entries: string,
+  { name = "p.dl", timeLimit = null }: { name?: string; timeLimit?: number | null } = {},
+) {
   await workspace.write(`.mara/rules/${name}`, text);
   await workspace.write(".mara/config.toml", config(entries, timeLimit));
 }
