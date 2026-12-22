@@ -605,14 +605,18 @@ fn query(
         .map(|name| name.starts_with("test.") || name.starts_with("namespace."))
         .collect();
     for pattern in 0..query.pattern_count() {
-        let unknown = (query.general_predicates(pattern).iter())
-            .find(|predicate| predicate.operator.ends_with('?'));
+        let general = (query.general_predicates(pattern).iter())
+            .map(|predicate| &*predicate.operator)
+            .find(|operator| operator.ends_with('?'));
+        let property = (query.property_predicates(pattern).iter())
+            .map(|(_, holds)| if *holds { "is?" } else { "is-not?" });
+        let unknown = general.or(property.into_iter().next());
         let finds_tests = (query.capture_quantifiers(pattern).iter().zip(&tests))
             .any(|(quantifier, &test)| test && *quantifier != CaptureQuantifier::Zero);
         if let (Some(predicate), true) = (unknown, finds_tests) {
             return Err(format!(
                 "its queries find tests with the predicate `#{}`, which Mara does not evaluate",
-                predicate.operator
+                predicate
             ));
         }
     }

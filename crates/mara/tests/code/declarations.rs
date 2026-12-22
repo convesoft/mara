@@ -151,15 +151,23 @@ fn a_given_tags_query_adds_tests_unless_mara_cannot_evaluate_it() {
     let runs = at("scripts/tool.py", 2, 3, "TestTool", "test_runs");
     assert_eq!(found(&project), [runs]);
 
-    let mut project = self::project();
-    project.write("scripts/tool.py", python);
-    let unknown = PATTERNS.replace("(#match?", "(#lua-match?");
-    extend_python(&mut project, &unknown);
-    assert_eq!(found(&project), []);
-    let validated = project.json(&["project", "validate"], 1);
-    let problems = unavailable(&validated);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].2.contains("`#lua-match?`"), "{problems:?}");
+    // tree-sitter parses `is-not?` itself and leaves it to its caller too.
+    for (predicate, name) in [
+        ("(#lua-match? @test.name \"^test_\")", "`#lua-match?`"),
+        ("(#is-not? local)", "`#is-not?`"),
+        ("(#is? local)", "`#is?`"),
+    ] {
+        let mut project = self::project();
+        project.write("scripts/tool.py", python);
+        let unknown = PATTERNS.replace("(#match? @test.name \"^test_\")", predicate);
+        assert_ne!(unknown, PATTERNS);
+        extend_python(&mut project, &unknown);
+        assert_eq!(found(&project), []);
+        let validated = project.json(&["project", "validate"], 1);
+        let problems = unavailable(&validated);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].2.contains(name), "{problems:?}");
+    }
 }
 
 /// Each way to name a module's file, and modules whose file Rust finds itself or that Mara cannot

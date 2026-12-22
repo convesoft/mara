@@ -320,7 +320,7 @@ fn several_reports_give_their_rows_in_order_from_any_directory() {
     assert_eq!(rows, expected);
 }
 
-/// A binary that the metadata does not describe and a setup script have no place. A name that a
+/// A binary that the metadata does not describe and a setup script have a place without a path. A name that a
 /// custom harness gives and no Rust function can have is in the crate root of its binary.
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
@@ -335,8 +335,17 @@ fn a_case_without_a_known_crate_or_test_name_keeps_its_row() {
         ),
     );
     let expected = json!([
-        ["r", "c", "other tests::works", 1, "fail", "", "", ""],
-        ["r", "c", "@setup-script:db db", 1, "pass", "", "", ""],
+        [
+            "r",
+            "c",
+            "other tests::works",
+            1,
+            "fail",
+            "",
+            "tests",
+            "works"
+        ],
+        ["r", "c", "@setup-script:db db", 1, "pass", "", "", "db"],
         [
             "r",
             "c",
@@ -411,8 +420,8 @@ fn every_kind_of_target_gives_its_crate_root() {
         1,
         "pass",
         "",
-        "",
-        ""
+        "r#async",
+        "t"
     ]));
     assert_eq!(dir.rows(&["junit.xml"]), Value::Array(expected));
 }
@@ -440,7 +449,8 @@ fn crate_roots_are_found_from_the_canonical_project_root() {
     let rows = rows.as_array().unwrap();
     assert_eq!(rows.len(), 9, "one for each attempt: {rows:?}");
     for row in rows {
-        assert_eq!(row.as_array().unwrap()[5..], ["", "", ""], "{row}");
+        assert_eq!(row[5], "", "{row}");
+        assert_ne!(row[7], "", "{row}");
     }
 }
 

@@ -195,7 +195,7 @@ fn a_case_that_fits_several_tests_or_none_proves_nothing() {
         ),
         case("app old", 1, "pass", LIB, "", "old"),
         case("app generated", 1, "pass", LIB, "", "generated"),
-        case("gone one", 1, "pass", "", "", ""),
+        case("gone one", 1, "pass", "", "", "one"),
     ]);
     let mut found = results(&project, &cases, "now", true);
     found.sort();
@@ -545,6 +545,73 @@ fn the_gate_passes_only_when_every_linked_test_passed() {
     let (outcome, rows) = judge("REQ-NONE", passed, "now", &complete);
     assert_eq!(outcome, "unavailable");
     assert_eq!(rows, [row("results_unavailable", "code")]);
+}
+
+/// A failure that fits no declaration could be one of a linked test with its name: in a module
+/// that Mara does not follow, or in a crate that it does not know.
+// @mara verifies REQ-LEAN-TEST-GATE
+#[test]
+fn a_failure_that_cannot_be_placed_leaves_the_gate_unavailable() {
+    let project = one_test();
+    let judge = |other: Value| {
+        let cases = json!([case("app one", 1, "pass", LIB, "", "one"), other]);
+        let input = project.input("test_case", &cases);
+        let args = [
+            "--input",
+            &input,
+            "--input",
+            "candidate=now",
+            "--complete",
+            "test_case",
+        ];
+        gate(&project, "REQ-A", &args)
+    };
+    let unknown = (
+        "unavailable".to_owned(),
+        vec![("unplaced_failure".to_owned(), "one".to_owned())],
+    );
+    let it = "crates/app/tests/it.rs";
+    for result in ["fail", "error", "skipped"] {
+        let nested = case("app::it lib::one", 1, result, it, "lib", "one");
+        assert_eq!(judge(nested), unknown, "{result}");
+        let gone = case("gone lib::one", 1, result, "", "lib", "one");
+        assert_eq!(judge(gone), unknown, "{result}");
+    }
+    // One that passed hides nothing, and neither does a failure of another name.
+    for other in [
+        case("app::it lib::one", 1, "pass", it, "lib", "one"),
+        case("app::it lib::two", 1, "fail", it, "lib", "two"),
+    ] {
+        assert_eq!(judge(other).0, "passed");
+    }
+}
+
+// @mara verifies REQ-LEAN-TEST-RESULTS
+#[test]
+fn tests_that_start_on_one_line_keep_their_own_results() {
+    let mut project = project();
+    project.write(&[accepted("REQ-A")]);
+    project.code(&[(
+        LIB,
+        "// @mara verifies REQ-A\n#[test] fn one() {} #[test] fn two() {}\n".into(),
+    )]);
+    let row = |case: &str, state: &str| {
+        vec![
+            ["REQ-A", LIB, "2", "one", case, state]
+                .map(str::to_owned)
+                .to_vec(),
+        ]
+    };
+    let two = case("app two", 1, "pass", LIB, "", "two");
+    assert_eq!(
+        results(&project, &json!([two]), "now", true),
+        row("", "not_run")
+    );
+    let one = case("app one", 1, "pass", LIB, "", "one");
+    assert_eq!(
+        results(&project, &json!([one, two]), "now", true),
+        row("app one", "pass")
+    );
 }
 
 /// A test that one build skips and another runs, each with a report of its own.

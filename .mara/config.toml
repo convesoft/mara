@@ -100,7 +100,7 @@ program = ".mara/rules/results.dl"
 description = "Every test linked to the named requirements and decisions passed for one candidate; it does not say whether the tests cover them"
 subjects = ["contract"]
 conditions = ["no_linked_test", "linked_test_not_passed"]
-unavailable = ["results_unavailable"]
+unavailable = ["results_unavailable", "unplaced_failure"]
 inputs = ["candidate", "test_case"]
 
 [invariants.requirement-has-basis]

@@ -12,6 +12,7 @@ path = "junit.xml"
 Run the tests, describe the crates and convert the report. Then ask for the results of the same candidate.
 
 ```sh
+rm -f target/nextest/default/junit.xml
 cargo nextest run --workspace --no-fail-fast
 cargo metadata --format-version 1 --no-deps > target/metadata.json
 mara results read target/nextest/default/junit.xml --reporter nextest \
@@ -21,6 +22,8 @@ mara query view test-results --input test_case=@target/cases.json \
 ```
 
 For an existing project, merge `.mara/rules/results.dl` and the entries that name it from a new lean project.
+
+Remove the old report first. If the build fails, nextest writes none, and the old one would count for the new candidate.
 
 The candidate is any name for the exact source you tested. A commit does not describe uncommitted changes. Read the report before you edit the source, because Mara compares it with the files as they are now.
 
@@ -49,6 +52,8 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | `no_declaration` | The crate is known, but source declares no such test. A macro can generate it, as `#[rstest]` does, or the binary has a test harness of its own |
 | `unknown_crate` | `cargo metadata` describes no such binary in the project, as for a setup script |
 
+A case of a module with a conditional path, `#[cfg_attr(…, path = "…")]`, counts for a test of the same name in the module's default file.
+
 ## Gate contracts on their tests
 
 The gate `tests-passed` takes the same inputs and the contracts to judge.
@@ -62,10 +67,11 @@ mara query gate tests-passed --id REQ-LOGIN --input test_case=@target/cases.json
 | --- | --- |
 | Passed | The contract has a linked test, and every linked test is `pass` |
 | Failed | No `verifies` marker names the contract, or a linked test has any state but `pass` and `unavailable`, `flaky`, `skipped` and `not_a_test` included |
-| Unavailable | Otherwise, when the results are not marked complete, the request names no single candidate or the code scan is incomplete |
+| Unavailable | Otherwise, when the results are not marked complete, the request names no single candidate, the code scan is incomplete, or an unmatched case that did not pass has the name of a linked test |
 
 - A pass says that the linked tests passed. It does not say that they cover the contract: a contract that also requires safe deletion passes with a linked test that only reads.
 - A test that one build skips needs the report of a build that runs it. Copy each report before the next run replaces it, and give all of them to one `mara results read`.
+- When `unplaced_failure` names a linked test, find the case with `unmatched-cases`. It could be that test in a module or crate that Mara does not know.
 - The gate judges only the contracts you name. [Select them](project.mara.md#select-checks-for-changed-paths) from the changed paths.
 
 ## Test declarations
@@ -81,7 +87,7 @@ tests = { commit = "3b04b514469c207e202023582a632d506fe5b4be", checksum = "blake
 ```
 
 - The query is `queries/<language>/tests.scm` in Mara's repository at the pinned commit. A pin takes a whole commit hash, no branch, tag or short hash, because those can come to name another file.
-- `mara code add <language>` takes the pinned commit, else the catalog's when the grammar comes from the catalog. `--tests <commit>` replaces the pin. A commit that neither the pin nor the catalog holds is trusted on first use, then held to its checksum.
+- `mara code add <language>` takes the pinned commit, else the catalog's when the grammar comes from the catalog. `--tests <commit>` replaces the pin. A commit that neither the pin nor the catalog holds is trusted on first use, then held to its checksum. If the grammar is pinned in a form that cannot be edited in place, the command fetches it and says that it pinned no test query.
 - To publish a fix, merge it to `main` first. Then name that commit in `crates/mara/src/cli/code/catalog.toml` for new pins. Existing projects can take it at once with `--tests`.
 - A Rust test is a function with an attribute whose path ends in `test`, such as `#[test]` or `#[tokio::test]`.
 - The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
@@ -100,7 +106,7 @@ tests = { commit = "3b04b514469c207e202023582a632d506fe5b4be", checksum = "blake
 | `case` | The case as the runner names it, `<binary> <test>` for nextest |
 | `attempt` | 1 for the first execution, then one more for each retry |
 | `result` | `pass`, `fail`, `error` or `skipped` |
-| `path`, `suite`, `test` | One place where the case's test could be declared, or three empty values when no known crate builds the binary |
+| `path`, `suite`, `test` | One place where the case's test could be declared. The path is empty when no known crate builds the binary |
 
 - A report or crate description over 64 MiB, or a report with a DTD, is refused.
 - With nextest's `flaky-result = "fail"`, a case that passed on a retry is reported as `fail`, as nextest reports it.
@@ -165,7 +171,7 @@ In a lean project, `test-results` shows for each non-retired contract the [state
 | Status | Accepted |
 | Derives from | [REQ-LEAN-TEST-RESULTS](#01MAF9GSPEZ6HDXQZYXARKRX64) |
 
-In a lean project, `tests-passed` passes a named contract only when it has a linked test and every linked test is `pass` in `test-results` for the one requested candidate. It fails a contract without a linked test or with one in any other known state. It is unavailable when unsupplied results, unread code or several candidates could hide a failure.
+In a lean project, `tests-passed` passes a named contract only when it has a linked test and every linked test is `pass` in `test-results` for the one requested candidate. It fails a contract without a linked test or with one in any other known state. It is unavailable when unsupplied results, unread code, several candidates or a failure that fits no declaration could hide a failure of a linked test.
 
 ---
 

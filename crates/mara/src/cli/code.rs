@@ -268,7 +268,7 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         .as_ref()
         .map(|(url, version)| (url.as_str(), *version));
     let source = source(language, given, pinned, entry, declared.is_some())?;
-    let tests = TestsSource::find(
+    let mut tests = TestsSource::find(
         language,
         args.value(TESTS.name),
         pinned_tests,
@@ -328,13 +328,20 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let planned = source.expected.unwrap_or(stand_in);
     let planned_tests = (tests.as_ref())
         .map(|tests| tests.pin(tests.expected.map_or(stand_in, |(checksum, _)| checksum)));
-    if !unchanged(planned) || !unchanged_tests(planned_tests.as_ref()) {
-        plan(planned, planned_tests.as_ref()).map_err(|why| {
-            Failure::new(
+    let mut unpinned = None;
+    if (!unchanged(planned) || !unchanged_tests(planned_tests.as_ref()))
+        && let Err(why) = plan(planned, planned_tests.as_ref())
+    {
+        // The grammar is pinned in a form that cannot be edited in place, and nobody asked for a
+        // test query: the grammar is fetched without one.
+        if !unchanged(planned) || args.value(TESTS.name).is_some() {
+            return Err(Failure::new(
                 "unreadable-edit",
                 format!("{why}; nothing was written or fetched"),
-            )
-        })?;
+            ));
+        }
+        tests = None;
+        unpinned = Some(why);
     }
     let cache = grammar::cache_root().ok_or_else(|| {
         let message = "the environment names no home directory for the grammar cache: set HOME";
@@ -403,14 +410,18 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         };
         write::apply(&lock, &[edit], context.work).map_err(|error| kept(error.into()))?;
     }
-    Ok(respond(
+    let mut response = respond(
         language,
         &pin,
         tests.as_ref(),
         &source.shown,
         (fetched, fetched_tests),
         changed,
-    ))
+    );
+    if let Some(why) = unpinned {
+        (response.human).push_str(&format!("no test query was pinned: {why}\n"));
+    }
+    Ok(response)
 }
 
 /// Where the grammar comes from and the checksum it must have: the repository given, the pin's

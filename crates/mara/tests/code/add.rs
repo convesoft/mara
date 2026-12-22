@@ -433,6 +433,64 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
     assert_eq!(project.read(".mara/config.toml"), pinned);
 }
 
+/// A grammar pin in a form that `code add` cannot edit, from before test queries: another machine
+/// still gets the grammar, and the configuration stays as it is.
+// @mara verifies REQ-ONLY-CODE-ADD-DOWNLOADS
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the catalog hook of debug builds"
+)]
+fn a_pinned_grammar_in_another_form_is_fetched_without_a_test_query() {
+    let server = GrammarServer::start();
+    let (wasm, tags, version) = fixture("rust");
+    server.serve_grammar("rust", version, wasm.clone(), tags.clone());
+    let commit = "1a".repeat(20);
+    let query = crate::test_query("rust");
+    server.serve(&format!("/{commit}/queries/rust/tests.scm"), query.clone());
+    let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
+    let plain = catalog(&server, "rust", &checksum);
+    let pin = format!(
+        "tests = {{ commit = \"{commit}\", checksum = \"blake3:{}\" }}\n",
+        mara_engine::hash::Hash::of_bytes(&query)
+    );
+    let mut catalog = tempfile::NamedTempFile::new().unwrap();
+    let text = fs::read_to_string(plain.path()).unwrap() + &pin;
+    std::io::Write::write_all(&mut catalog, text.as_bytes()).unwrap();
+    let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
+
+    let mut project = Project::bare();
+    project.run(&["project", "init"], 0);
+    let home = project.home();
+    let config = format!(
+        "{}\n[code]\nformat_version = 1\n\n[code.languages]\nrust.include = [\"src/**/*.rs\"]\n\
+         rust.comment_prefixes = [\"//\"]\n\
+         rust.grammar = {{ version = \"{version}\", checksum = \"{checksum}\" }}\n",
+        project.read(".mara/config.toml")
+    );
+    project.write(".mara/config.toml", &config);
+    assert_eq!(
+        failure(
+            &project,
+            &["code", "add", "rust", "--tests", &commit],
+            &env,
+            1
+        ),
+        "unreadable-edit"
+    );
+    assert_eq!(cached(&home), Vec::<PathBuf>::new());
+    let output = project
+        .mara(&["code", "add", "rust"], &env)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("no test query was pinned"), "{stdout}");
+    assert_eq!(project.read(".mara/config.toml"), config);
+    assert_eq!(cached(&home).len(), 2);
+    assert!(!home.join(".cache/mara/tests").exists());
+}
+
 #[test]
 #[cfg_attr(
     not(debug_assertions),
