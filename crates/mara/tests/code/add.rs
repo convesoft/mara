@@ -3,9 +3,13 @@
 //! reaches another machine.
 
 use std::fs;
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use serde_json::Value;
+use socket2::{Domain, Socket, Type};
 
 use crate::grammar_server::{GrammarServer, fixture};
 use crate::{Project, Tree, paused, unchanged};
@@ -228,6 +232,32 @@ fn rejects_other_repositories_before_a_connection() {
     assert_eq!(server.connections(), 0);
     assert_eq!(cached(&home), Vec::<PathBuf>::new());
     unchanged(&before, &project.tree(), "rejected arguments");
+}
+
+/// The count of the test server itself, on which the tests that nothing is fetched rest.
+#[test]
+fn the_server_counts_every_connection_before_one_from_a_reused_port() {
+    let server = GrammarServer::start();
+    let to: SocketAddr = (server.url().strip_prefix("http://").unwrap())
+        .parse()
+        .unwrap();
+    let first = TcpStream::connect(to).unwrap();
+    let from = first.local_addr().unwrap();
+    assert_eq!(server.connections_before(first), 0);
+
+    // The server serves this connection until it closes, and accepts the next one only then.
+    let earlier = TcpStream::connect(to).unwrap();
+    let reused = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    reused.set_reuse_address(true).unwrap();
+    reused.bind(&from.into()).unwrap();
+    reused.connect(&to.into()).unwrap();
+    let closing = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        drop(earlier);
+    });
+    assert_eq!(server.connections_before(reused.into()), 1);
+    closing.join().unwrap();
+    assert_eq!(server.connections(), 1);
 }
 
 /// A catalog of the server's URLs for `language`, with `checksum` and without a test query, in a

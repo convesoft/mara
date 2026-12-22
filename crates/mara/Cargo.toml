@@ -41,6 +41,8 @@ roxmltree = "0.21.3"
 # The host tests hash the files that a browser workspace is given, as its change set's `base` does.
 [dev-dependencies]
 blake3 = "1.8"
+# Connects from a chosen port in the test of the grammar server.
+socket2 = "0.6.5"
 
 # The limits of the `souffle` child process; the daemon's user ID, peer credentials, `fork`,
 # `setsid` and signals; and the CPU time of the scaling test.
