@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::code::CodeLinks;
+use crate::diagnostic::Diagnostic;
 use crate::document::label_name;
 use crate::schema::FieldKind;
 use crate::snapshot::{EdgeSource, Snapshot};
@@ -36,9 +37,11 @@ pub const MARA_DL: &str = r#".once
 .decl item(mid: Mid, type: Type, id: Id, status: Status, path: Path, line: number)
 .decl title(mid: Mid, text: symbol)
 .decl revision(mid: Mid, hash: symbol)
+.decl content_revision(mid: Mid, hash: symbol)
 .decl field(mid: Mid, key: symbol, value: symbol)
 .decl folded(text: symbol, folded: symbol)
 .decl edge(rel: Rel, src: Mid, dst: Mid, path: Path, line: number)
+.decl unread_document(path: Path, line: number)
 .decl code_link(rel: Rel, dst: Mid, path: Path, line: number, marker_line: number, declaration: symbol)
 .decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol)
 .decl test_module(path: Path, line: number, name: symbol, file: Path)
@@ -46,10 +49,21 @@ pub const MARA_DL: &str = r#".once
 "#;
 
 /// The fact relations of a snapshot, in the order [`MARA_DL`] declares them.
-pub const SNAPSHOT_RELATIONS: [&str; 6] = ["item", "title", "revision", "field", "folded", "edge"];
+pub const SNAPSHOT_RELATIONS: [&str; 7] = [
+    "item",
+    "title",
+    "revision",
+    "content_revision",
+    "field",
+    "folded",
+    "edge",
+];
 
 /// The relation of the sources whose records are all present; its rows come with a request.
 pub const SOURCE_COMPLETE: &str = "source_complete";
+
+/// The relation of the places where a document could not be read; its rows come with a request.
+pub const UNREAD_DOCUMENT: &str = "unread_document";
 
 /// The relation of code links; its rows come with a request that reads code.
 pub const CODE_LINK: &str = "code_link";
@@ -158,12 +172,9 @@ fn line(line: usize) -> Value {
 pub(crate) fn derive(snapshot: &Snapshot) -> Facts {
     let count = snapshot.items().len();
     let (mut items, mut titles) = (Vec::with_capacity(count), Vec::with_capacity(count));
-    let (mut revisions, mut fields, mut folded, mut edges) = (
-        Vec::with_capacity(count),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    );
+    let (mut revisions, mut content_revisions) =
+        (Vec::with_capacity(count), Vec::with_capacity(count));
+    let (mut fields, mut folded, mut edges) = (Vec::new(), Vec::new(), Vec::new());
     let mut seen = HashSet::new();
     let mut fold_once = |text: &str, folded: &mut Vec<Vec<Value>>| {
         if seen.insert(text.to_owned()) {
@@ -188,6 +199,10 @@ pub(crate) fn derive(snapshot: &Snapshot) -> Facts {
         titles.push(vec![symbol(&item.mid), symbol(&item.title)]);
         fold_once(&item.title, &mut folded);
         revisions.push(vec![symbol(&item.mid), symbol(&snapshot.revision(index))]);
+        content_revisions.push(vec![
+            symbol(&item.mid),
+            symbol(&snapshot.content_revision(index)),
+        ]);
         let declared = snapshot
             .schema()
             .and_then(|schema| schema.types.get(&kind))
@@ -222,13 +237,32 @@ pub(crate) fn derive(snapshot: &Snapshot) -> Facts {
             ]);
         }
     }
-    let rows = [items, titles, revisions, fields, folded, edges];
+    let rows = [
+        items,
+        titles,
+        revisions,
+        content_revisions,
+        fields,
+        folded,
+        edges,
+    ];
     let relations = SNAPSHOT_RELATIONS
         .iter()
         .zip(rows)
         .map(|(name, rows)| Relation::new(name, rows))
         .collect();
     Facts { relations }
+}
+
+// @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
+/// The place of each of `diagnostics`, the problems of the inventory that leave out a document or
+/// could hide one.
+pub fn unread_documents(diagnostics: &[Diagnostic]) -> Relation {
+    let rows = diagnostics
+        .iter()
+        .map(|problem| vec![Value::Symbol(problem.path.clone()), line(problem.line)])
+        .collect();
+    Relation::new(UNREAD_DOCUMENT, rows)
 }
 
 /// What a request that reads code gives a program: a `code_link` row per reliable link and target

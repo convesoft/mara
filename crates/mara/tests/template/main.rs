@@ -7,6 +7,7 @@
 //! `TMPDIR`, both inside the test's temporary directory; it finds the pinned `souffle` beside its
 //! own `target/` directory.
 
+mod changes;
 mod code;
 mod invariants;
 mod lean;

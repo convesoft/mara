@@ -5,7 +5,9 @@
 use mara_engine::config::EntryKind;
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::evaluation::{self, Fault, InvariantFinding, Limits, Roots};
-use mara_engine::facts::{CodeFacts, MARA_DL, Relation, SNAPSHOT_RELATIONS, SOURCE_COMPLETE};
+use mara_engine::facts::{
+    CodeFacts, MARA_DL, Relation, SNAPSHOT_RELATIONS, SOURCE_COMPLETE, unread_documents,
+};
 use mara_engine::hash::Hash;
 use mara_engine::program::Files;
 use mara_engine::work::WorkCounts;
@@ -101,6 +103,10 @@ pub fn invariants(
         };
         let mut supplied = vec![
             code.source_complete(&none_complete),
+            unread_documents(match with_facts {
+                true => &generation.diagnostics,
+                false => &[],
+            }),
             code.links.clone(),
             tests.tests.clone(),
             tests.modules.clone(),

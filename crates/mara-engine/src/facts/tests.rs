@@ -90,6 +90,13 @@ fn derives_each_relation_with_schema_names() {
         ]
     );
     assert_eq!(
+        rows(facts, "content_revision"),
+        [
+            vec![s(A), s(&snapshot.content_revision(0))],
+            vec![s(B), s(&snapshot.content_revision(1))]
+        ]
+    );
+    assert_eq!(
         rows(facts, "field"),
         [
             vec![s(A), s("priority"), s("very_high")],

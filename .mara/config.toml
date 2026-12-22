@@ -45,6 +45,12 @@ relation = "unmatched_cases"
 description = "Each reported test case that fits no test in source, or several"
 inputs = ["candidate", "test_case"]
 
+[queries.verification-snapshot]
+program = ".mara/rules/changes.dl"
+relation = "verification_snapshot"
+description = "Contracts, code links, decisions and waivers of one revision, to supply as the baseline of verification-changes"
+inputs = ["snapshot_revision", "snapshot_scan"]
+
 [views.grounding]
 program = ".mara/rules/grounding.dl"
 relation = "grounding"
@@ -96,6 +102,12 @@ program = ".mara/rules/results.dl"
 relation = "test_results"
 description = "Result of each test case of each test linked with @mara verifies, for one candidate"
 inputs = ["candidate", "test_case"]
+
+[views.verification-changes]
+program = ".mara/rules/changes.dl"
+relation = "verification_changes"
+description = "Checks, obligations and governing decisions lost or changed since an exported baseline; only a row with outcome complete establishes that nothing else was lost"
+inputs = ["baseline", "baseline_revision", "snapshot_revision", "snapshot_scan"]
 
 [gates.tests-passed]
 program = ".mara/rules/results.dl"

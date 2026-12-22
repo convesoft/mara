@@ -75,7 +75,7 @@ pub(crate) fn definition_destination(source: &str, destination: &str) -> Option<
 // @mara implements ADR-LINK-DESTINATION-SPELLING
 /// Start at the end of the label. Neither a copy of the destination in the label nor one
 /// in the title identifies the bytes to change.
-pub(super) fn inline_path(
+pub(crate) fn inline_path(
     contents: &str,
     span: &Range<usize>,
     destination: &str,
@@ -111,7 +111,7 @@ pub(super) fn inline_path(
     Some(path)
 }
 
-pub(super) fn definition_path(
+pub(crate) fn definition_path(
     contents: &str,
     span: &Range<usize>,
     destination: &str,

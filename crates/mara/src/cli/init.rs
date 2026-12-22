@@ -59,6 +59,10 @@ const LEAN: &[(&str, &str)] = &[
         include_str!("../../templates/lean/rules/results.dl"),
     ),
     (
+        ".mara/rules/changes.dl",
+        include_str!("../../templates/lean/rules/changes.dl"),
+    ),
+    (
         CONFIG_PATH,
         include_str!("../../templates/lean/config.toml"),
     ),
@@ -103,6 +107,10 @@ const EMPTY: &[(&str, &str)] = &[
 // @mara implements REQ-LEAN-CHANGE-IMPACT
 // @mara implements REQ-LEAN-AFFECTED-RISKS
 // @mara implements REQ-LEAN-VERIFICATION-GAPS
+// @mara implements REQ-LEAN-VERIFICATION-SNAPSHOT
+// @mara implements REQ-LEAN-VERIFICATION-CHANGES
+// @mara implements REQ-LEAN-DECISION-CHANGES
+// @mara implements REQ-LEAN-COMPARISON-UNAVAILABLE
 /// The files of the template `name`, relative to the project root, in the order they are
 /// written: the configuration last, so that no operation selects a project that is half
 /// written.

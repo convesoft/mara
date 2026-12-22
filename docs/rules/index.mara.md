@@ -114,7 +114,7 @@ A gate request names the items to judge; an empty scope is refused. Mara judges 
 
 ## Fact bridge
 
-Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; programs include it with `.include "mara.dl"`. It declares only relations that every vocabulary has. Version 2 adds `test_declaration` and `test_module`:
+Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; programs include it with `.include "mara.dl"`. It declares only relations that every vocabulary has. Version 2 adds `content_revision`, `unread_document`, `test_declaration` and `test_module`:
 
 ```souffle
 .once
@@ -130,9 +130,11 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 .decl item(mid: Mid, type: Type, id: Id, status: Status, path: Path, line: number)
 .decl title(mid: Mid, text: symbol)
 .decl revision(mid: Mid, hash: symbol)
+.decl content_revision(mid: Mid, hash: symbol)
 .decl field(mid: Mid, key: symbol, value: symbol)
 .decl folded(text: symbol, folded: symbol)
 .decl edge(rel: Rel, src: Mid, dst: Mid, path: Path, line: number)
+.decl unread_document(path: Path, line: number)
 .decl code_link(rel: Rel, dst: Mid, path: Path, line: number, marker_line: number, declaration: symbol)
 .decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol)
 .decl test_module(path: Path, line: number, name: symbol, file: Path)
@@ -143,6 +145,8 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 - Types, statuses, field keys, enum values and relation names are schema names (`requirement`, `derives_from`), never labels.
 - The distinct subtypes `Mid`, `Id` and `Path` make Soufflé reject rules that mix identities.
 - `revision` is the hash of the item's region. `get` returns the same value, so whoever records a result can record the definition it belongs to.
+- `content_revision` is the hash of the same region without the paths of links to a MID, and with every other relative link written from the project root. Moving the item or a target changes `revision` and keeps `content_revision`.
+- `unread_document` holds the path and line of each [inventory problem](../engine.mara.md#project-inputs) that leaves out a document or could hide one. Without a row, every document was read.
 - `folded` gives the NFC, case-folded form of every title and field value, as search normalizes text. Soufflé has no case folding.
 - `item` holds an item's first `Type`, `ID` and `Status` values, an absent one as an empty symbol, and its anchor's line.
 - `field` holds each row whose key the schema declares as a field of the item's type: an enum value as its schema name, a text value as written.

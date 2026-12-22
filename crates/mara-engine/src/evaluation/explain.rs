@@ -12,7 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::facts::{
-    CODE_LINK, Relation, SNAPSHOT_RELATIONS, TEST_DECLARATION, TEST_MODULE, Value, write_row,
+    CODE_LINK, Relation, SNAPSHOT_RELATIONS, TEST_DECLARATION, TEST_MODULE, UNREAD_DOCUMENT, Value,
+    write_row,
 };
 use crate::json::Object;
 use crate::program::Program;
@@ -629,7 +630,7 @@ impl<'a> Leaves<'a> {
             ));
         }
         if !SNAPSHOT_RELATIONS.contains(&name)
-            && ![CODE_LINK, TEST_DECLARATION, TEST_MODULE].contains(&name)
+            && ![CODE_LINK, TEST_DECLARATION, TEST_MODULE, UNREAD_DOCUMENT].contains(&name)
         {
             return Ok(Node::Input {
                 name: name.to_owned(),
@@ -646,7 +647,8 @@ impl<'a> Leaves<'a> {
     }
 
     /// The path and line of a fact: its own for an item or an edge; the code file and the
-    /// marker's line for a code link, or the first line of a test or module; the item's for its title,
+    /// marker's line for a code link, or the first line of a test or module; its own for an unread
+    /// document; the item's for its title,
     /// revision or field; and for a folded text the first item, in snapshot order, whose title
     /// or field value it is. A place found through a MID that several items have is no one
     /// place, and the leaf `text` cannot be placed.
@@ -664,11 +666,11 @@ impl<'a> Leaves<'a> {
             _ => None,
         };
         match name {
-            "item" | "edge" | CODE_LINK | TEST_DECLARATION | TEST_MODULE => {
+            "item" | "edge" | CODE_LINK | TEST_DECLARATION | TEST_MODULE | UNREAD_DOCUMENT => {
                 let (path, line) = match name {
                     "item" => (4, 5),
                     "edge" => (3, 4),
-                    TEST_DECLARATION | TEST_MODULE => (0, 1),
+                    TEST_DECLARATION | TEST_MODULE | UNREAD_DOCUMENT => (0, 1),
                     _ => (2, 4),
                 };
                 at(values.get(path), values.get(line)).ok_or_else(unplaced)

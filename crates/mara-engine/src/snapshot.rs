@@ -14,11 +14,14 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use crate::document::{
-    self, Document, DocumentKey, Item, Link, Node, Posting, Unit, Zone, is_mid, label_name,
+    self, Document, DocumentKey, Item, Link, Node, Posting, ReferenceKind, Unit, Zone, has_scheme,
+    is_mid, label_name, url_path_and_suffix,
 };
 use crate::facts::{self, Facts};
 use crate::hash::{Hash, KeyHasher};
+use crate::relink::links;
 use crate::schema::Schema;
+use crate::validation::resolve;
 use crate::work::WorkCounts;
 
 pub use spelling::{LONGEST_TOLERANT, Spellings, edits_allowed};
@@ -371,6 +374,57 @@ impl Snapshot {
     pub fn revision(&self, index: usize) -> String {
         let contents = &self.documents[self.items[index].document].file.contents;
         Hash::of_bytes(&contents[self.item(index).span.clone()]).to_string()
+    }
+
+    // @mara implements REQ-LEAN-LINK-IDENTITY
+    /// The revision of the item at `index` but for where its links find their files: a link to a
+    /// MID counts without its path, and another relative link with the project path it leads to.
+    /// Moving the item or a target keeps it.
+    pub fn content_revision(&self, index: usize) -> String {
+        let document = &self.documents[self.items[index].document];
+        let span = self.item(index).span.clone();
+        let Ok(contents) = std::str::from_utf8(&document.file.contents) else {
+            return self.revision(index);
+        };
+        let references = &document.file.document.references;
+        let first = references.partition_point(|reference| reference.span.start < span.start);
+        let mut paths: Vec<(Range<usize>, String)> = references[first..]
+            .iter()
+            .take_while(|reference| reference.span.start < span.end)
+            .filter(|reference| {
+                reference.kind != ReferenceKind::Footnote && !has_scheme(&reference.destination)
+            })
+            .filter_map(|reference| {
+                let destination = &reference.destination;
+                let written = match &reference.definition {
+                    None => links::inline_path(contents, &reference.span, destination),
+                    Some(definition)
+                        if span.start <= definition.start && definition.end <= span.end =>
+                    {
+                        links::definition_path(contents, definition, destination)
+                    }
+                    Some(_) => None,
+                }?;
+                let (path, suffix) = url_path_and_suffix(destination);
+                let target = match suffix.strip_prefix('#').is_some_and(is_mid) {
+                    true => String::new(),
+                    false => resolve(&document.path, path)?,
+                };
+                Some((written, target))
+            })
+            .collect();
+        // Several references can share one definition.
+        paths.sort_by_key(|(written, _)| written.start);
+        paths.dedup();
+        let mut text = String::with_capacity(span.len());
+        let mut at = span.start;
+        for (written, target) in paths {
+            text.push_str(&contents[at..written.start]);
+            text.push_str(&target);
+            at = written.end;
+        }
+        text.push_str(&contents[at..span.end]);
+        Hash::of_bytes(text.as_bytes()).to_string()
     }
 
     fn add_document(&mut self, input: DocumentInput) {
