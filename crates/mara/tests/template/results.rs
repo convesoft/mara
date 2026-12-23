@@ -1,5 +1,5 @@
-//! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI, with the Rust
-//! and TypeScript grammars.
+//! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI, with the Rust,
+//! Python and TypeScript grammars.
 
 use std::fs;
 use std::path::Path;
@@ -38,9 +38,10 @@ fn project_in(language: &str, version: &str, include: &str) -> Project {
     fs::write(query.join(mara::grammar::TESTS_FILE), tests).unwrap();
     let path = project.path().join(".mara/config.toml");
     let config = fs::read_to_string(&path).unwrap();
+    let prefix = if language == "python" { "#" } else { "//" };
     let code = format!(
         "\n[code]\nformat_version = 1\n\n[code.languages.{language}]\ninclude = [\"{include}\"]\n\
-         comment_prefixes = [\"//\"]\n\
+         comment_prefixes = [\"{prefix}\"]\n\
          grammar = {{ version = \"{version}\", checksum = \"blake3:{checksum}\" }}\n\
          tests = {{ commit = \"{COMMIT}\", checksum = \"blake3:{tests_checksum}\" }}\n"
     );
@@ -871,6 +872,121 @@ fn a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests() {
         .map(|row| row[5].as_str())
         .collect();
     assert_eq!(states, ["not_run", "not_run"]);
+}
+
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests() {
+    const FILES: [&str; 3] = ["shared.py", "test_broken.py", "test_notes.py"];
+    const NOTES: &str = "web/test_notes.py";
+    let mut project = project_in("python", "0.25.0", "web/**/*.py");
+    let contracts = [
+        "REQ-SHARED",
+        "REQ-BROKEN",
+        "REQ-FIXTURE",
+        "REQ-PLAIN",
+        "REQ-TABLE",
+        "REQ-SEARCH",
+        "REQ-TITLES",
+        "REQ-LOCAL",
+        "REQ-UNITTEST",
+        "REQ-SKIPPED",
+        "REQ-EXPECTED-FAILURE",
+        "REQ-FLAKY",
+        "REQ-TEARDOWN",
+        "REQ-REPLACED",
+        "REQ-TWICE",
+    ];
+    project.write(&contracts.map(accepted));
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    let paths = FILES.map(|file| format!("web/{file}"));
+    let sources = FILES.map(|file| fs::read_to_string(fixtures.join("pytest").join(file)).unwrap());
+    let code: Vec<(&str, String)> = paths.iter().map(String::as_str).zip(sources).collect();
+    project.code(&code);
+    let report = fixtures.join("pytest.xml");
+    let read = |candidate: &str| {
+        let read = project.mara(&[
+            "results",
+            "read",
+            report.to_str().unwrap(),
+            "--reporter",
+            "pytest",
+            "--candidate",
+            candidate,
+        ]);
+        assert_eq!(read.status, 0, "{read:#?}");
+        read.json["rows"].clone()
+    };
+    let cases = &read("now");
+    let states = |cases: &Value| {
+        let mut found: Vec<String> = (results(&project, cases, "now", true).iter())
+            .map(|row| {
+                let case = row[4].strip_prefix(NOTES).unwrap_or(&row[4]);
+                format!("{} {}:{} {} {}", row[0], row[2], row[3], row[5], case)
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(
+        states(cases),
+        [
+            "REQ-BROKEN 7:test_never_runs not_run ",
+            "REQ-EXPECTED-FAILURE 83:test_exports skipped ::test_exports",
+            "REQ-FIXTURE 17:test_note not_a_test ",
+            "REQ-FLAKY 89:test_syncs flaky ::test_syncs",
+            "REQ-LOCAL 60:test_finds pass ::TestLocal::test_finds",
+            "REQ-PLAIN 28:test_saves pass ::test_saves",
+            // `retries` returns a function of its own file.
+            "REQ-REPLACED 101:test_retries not_run ",
+            "REQ-SEARCH 46:test_finds pass ::TestSearch::test_finds[a]",
+            "REQ-SEARCH 46:test_finds pass ::TestSearch::test_finds[b]",
+            // Two classes inherit it.
+            "REQ-SHARED 8:test_opens fail web.test_notes.TestRemote::test_opens",
+            "REQ-SHARED 8:test_opens pass web.test_notes.TestLocal::test_opens",
+            "REQ-SKIPPED 77:test_prints skipped ::test_prints",
+            "REQ-TABLE 39:test_adds fail ::test_adds[]",
+            "REQ-TABLE 39:test_adds pass ::test_adds[[b]::c]",
+            "REQ-TABLE 39:test_adds pass ::test_adds[a]",
+            "REQ-TEARDOWN 95:test_closes error ::test_closes",
+            "REQ-TITLES 51:test_finds fail ::TestSearch::TestTitles::test_finds",
+            // Only the other test of that name ran.
+            "REQ-TWICE 107:test_twice ambiguous ::test_twice",
+            "REQ-UNITTEST 71:test_prints pass ::Notes::test_prints",
+        ]
+    );
+    let input = project.input("test_case", cases);
+    let args = ["--input", &input, "--input", "candidate=now"];
+    assert_eq!(
+        project.rows("execute", "unmatched-cases", &args),
+        rows(&[
+            ["web.test_notes::test_retries", "no_declaration"],
+            ["web/test_broken.py", "no_declaration"],
+            ["web/test_notes.py::test_twice", "ambiguous"],
+        ])
+    );
+    let complete = [&args[..], &["--complete", "test_case"]].concat();
+    for contract in contracts {
+        let passes = ["REQ-LOCAL", "REQ-PLAIN", "REQ-SEARCH", "REQ-UNITTEST"];
+        let outcome = if passes.contains(&contract) {
+            "passed"
+        } else {
+            "failed"
+        };
+        assert_eq!(gate(&project, contract, &complete).0, outcome, "{contract}");
+    }
+    // An incomplete run proves nothing.
+    assert_eq!(gate(&project, "REQ-PLAIN", &args).0, "unavailable");
+
+    // The report of another candidate.
+    let stale = states(&read("before"));
+    assert!(
+        stale.contains(&"REQ-PLAIN 28:test_saves stale ".to_owned()),
+        "{stale:?}"
+    );
+    assert!(!stale.iter().any(|row| row.contains(" pass ")), "{stale:?}");
 }
 
 const SMOKE: &str = "web/smoke.test.ts";

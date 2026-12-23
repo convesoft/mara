@@ -364,6 +364,114 @@ fn any_expression_can_be_a_title() {
     }
 }
 
+/// Each way to write a pytest test, and functions that only look like one.
+const PYTEST: &str = r#"import pytest, unittest
+def test_plain(): pass
+async def test_async():
+    def test_nested(): pass
+    class Client:
+        def test_connection(self): pass
+@pytest.mark.parametrize("fixture", [1, 2])
+# A comment.
+@pytest.mark.slow
+def test_table(
+    fixture,
+):
+    assert fixture
+@pytest.fixture
+def test_data(): return 1
+@pytest.fixture(scope="module")
+@decorated
+def test_scoped(): return 1
+@decorated
+@fixture
+def test_imported(): return 1
+def helper(): pass
+def make_test(): pass
+class TestNotes:
+    def test_plain(self): pass
+    @staticmethod
+    def test_static(): pass
+    @pytest.fixture
+    def test_client(self): return 1
+    def helper(self): pass
+    class TestInner:
+        def test_plain(self): pass
+    if True:
+        def test_in_a_class(self): pass
+@decorated
+class Notes(unittest.TestCase):
+    def test_unit(self): pass
+    def setUp(self): pass
+class Helper:
+    def test_connection(self): pass
+class Meta(metaclass=ABCMeta):
+    def test_connection(self): pass
+if new:
+    def test_new(): pass
+elif old:
+    @decorated
+    def test_old(): pass
+else:
+    def test_other(): pass
+text = """
+def test_quoted(): pass
+"""
+test_name = helper
+"#;
+
+// @mara verifies REQ-TEST-DECLARATIONS
+#[test]
+fn each_pytest_test_is_one_row_with_its_classes_and_lines() {
+    let mut project = project();
+    project.install_grammar("python");
+    let path = "scripts/test_notes.py";
+    project.write(path, PYTEST);
+    assert_eq!(found(&project), []);
+    project.install_tests("python");
+    assert_eq!(
+        found(&project),
+        [
+            at(path, 2, 2, "", "test_plain"),
+            at(path, 3, 6, "", "test_async"),
+            at(path, 10, 13, "", "test_table"),
+            at(path, 25, 25, "TestNotes", "test_plain"),
+            at(path, 27, 27, "TestNotes", "test_static"),
+            at(path, 32, 32, "TestNotes::TestInner", "test_plain"),
+            at(path, 34, 34, "TestNotes", "test_in_a_class"),
+            at(path, 37, 37, "Notes", "test_unit"),
+            at(path, 44, 44, "", "test_new"),
+            at(path, 47, 47, "", "test_old"),
+            at(path, 49, 49, "", "test_other"),
+        ]
+    );
+    assert_eq!(execute(&project, "derived"), []);
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn a_marker_above_a_pytest_test_belongs_to_it() {
+    let mut project = project();
+    project.install_grammar("python");
+    project.install_tests("python");
+    project.write(
+        "scripts/test_notes.py",
+        "# @mara implements REQ-LOGIN\n@pytest.mark.slow\n@pytest.mark.skip\ndef test_top():\n    \
+         # @mara implements REQ-AUDIT\n    pass\n\nclass TestNotes:\n    \
+         @pytest.mark.slow\n    # @mara implements REQ-LOGIN-AUDIT\n    def test_top(self): pass\n\
+         text = \"# @mara implements REQ-LOGIN\"\n",
+    );
+    for (item, line) in [("REQ-LOGIN", 4), ("REQ-AUDIT", 4), ("REQ-LOGIN-AUDIT", 11)] {
+        let args = ["relation", "list", item, "--relation", "implemented_by"];
+        let result = project.json(&args, 0);
+        let links = result["connections"].as_array().unwrap();
+        assert_eq!(links.len(), 1, "{item}: {links:?}");
+        let code = &links[0]["neighbour"];
+        assert_eq!(code["line"], line, "{item}");
+        assert_eq!(code["declaration"], "test_top", "{item}");
+    }
+}
+
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn a_marked_test_call_owns_its_marker() {
