@@ -288,7 +288,7 @@ fn falls_back(project: &Project, line: u64, reason: &str) {
     assert_eq!(got["node"]["declaration"], Value::Null);
 }
 
-// @mara verifies REQ-ONLY-CODE-ADD-DOWNLOADS
+// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 fn a_grammar_missing_from_the_cache_falls_back_to_the_basic_level() {
     let mut project = Project::new();

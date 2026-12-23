@@ -1,4 +1,4 @@
-//! The built-in grammar catalog of `code add`: per language, the release it pins, where its two
+//! The built-in grammar catalog of `code add` and `code update`: per language, the release it pins, where its two
 //! files are fetched from, their checksum, and what declares the language in a configuration that
 //! lacks it.
 //!
@@ -6,7 +6,11 @@
 //! `MARA_TEST_GRAMMAR_CATALOG` names, so that tests fetch from a loopback server of their own.
 
 use mara::hooks::{self, Hook};
-use mara_engine::config::{check_repository, is_commit, is_grammar_version, is_language_name};
+use mara_engine::config::{
+    CONFIG_PATH, Config, Language, check_repository, is_commit, is_grammar_version,
+    is_language_name,
+};
+use mara_engine::diagnostic::{Diagnostic, Severity};
 use mara_engine::hash::Hash;
 
 /// A grammar of the catalog.
@@ -25,12 +29,35 @@ pub struct Entry {
     pub comment_prefixes: Vec<String>,
     /// The commit and checksum of Mara's test query for it, if there is one.
     pub tests: Option<(String, Hash)>,
+    /// The checksums of the grammars and test queries that earlier catalogs gave.
+    pub superseded: Vec<Hash>,
+}
+
+/// How a language's pins compare with the catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pins {
+    /// The language pins no grammar.
+    Unpinned,
+    /// `keep_pins` is set.
+    Kept,
+    /// The grammar is of a given repository.
+    Repository,
+    /// A pin is neither the catalog's nor an earlier catalog's, and none is outdated.
+    Unknown,
+    /// Every pin is the catalog's.
+    Current,
+    /// These pins are of an earlier catalog.
+    Outdated { grammar: bool, tests: bool },
 }
 
 /// The catalog.
 pub struct Catalog {
     pub entries: Vec<Entry>,
     /// Where Mara's test queries are: `<tests>/<commit>/queries/<language>/tests.scm`.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "only native hosts fetch")
+    )]
     pub tests: String,
 }
 
@@ -90,6 +117,13 @@ fn parse(text: &str) -> Result<Catalog, String> {
                 })
                 .collect()
         };
+        let superseded = match fields.contains_key("superseded") {
+            false => Vec::new(),
+            true => (list("superseded")?.iter())
+                .map(|text| text.strip_prefix(CHECKSUM_PREFIX).and_then(Hash::from_hex))
+                .collect::<Option<_>>()
+                .ok_or(format!("`{language}.superseded` holds no `blake3:<hex>`"))?,
+        };
         let own = match fields.get("tests").map(|v| v.get_ref()) {
             None => None,
             Some(DeValue::Table(tests)) => Some((text_of(tests, "commit")?, checksum_of(tests)?)),
@@ -103,6 +137,7 @@ fn parse(text: &str) -> Result<Catalog, String> {
             extensions: list("extensions")?,
             comment_prefixes: list("comment_prefixes")?,
             tests: own,
+            superseded,
             language,
         };
         check(&entry)?;
@@ -120,6 +155,8 @@ fn check(entry: &Entry) -> Result<(), String> {
     let valid = is_language_name(language)
         && is_grammar_version(&entry.version)
         && (entry.tests.iter()).all(|(commit, _)| is_commit(commit))
+        && !entry.superseded.contains(&entry.checksum)
+        && (entry.tests.iter()).all(|(_, checksum)| !entry.superseded.contains(checksum))
         && !entry.tags.is_empty()
         && !entry.extensions.is_empty()
         && (entry.extensions.iter()).all(|e| !e.is_empty() && e.chars().all(char::is_alphanumeric))
@@ -136,6 +173,83 @@ impl Catalog {
     pub fn find(&self, language: &str) -> Option<&Entry> {
         (self.entries.iter()).find(|entry| entry.language == language)
     }
+
+    /// How the pins of `language` compare. A pin that this catalog does not know may be of a later
+    /// Mara, so it is not outdated, and neither is a test query beside a grammar that it does not
+    /// know.
+    pub fn pins(&self, language: &Language) -> Pins {
+        let Some(grammar) = &language.grammar else {
+            return Pins::Unpinned;
+        };
+        if language.keep_pins {
+            return Pins::Kept;
+        }
+        if grammar.repository.is_some() {
+            return Pins::Repository;
+        }
+        let Some(entry) = self.find(&language.name) else {
+            return Pins::Unknown;
+        };
+        let old = |checksum: Hash| entry.superseded.contains(&checksum);
+        let old_grammar = old(grammar.checksum);
+        if !old_grammar && grammar.checksum != entry.checksum {
+            return Pins::Unknown;
+        }
+        let (old_tests, known_tests) = match (&language.tests, &entry.tests) {
+            (None, _) => (false, true),
+            (Some(_), None) => (false, false),
+            (Some(pin), Some((_, checksum))) => (old(pin.checksum), pin.checksum == *checksum),
+        };
+        match (old_grammar, old_tests) {
+            (false, false) if known_tests => Pins::Current,
+            (false, false) => Pins::Unknown,
+            (grammar, tests) => Pins::Outdated { grammar, tests },
+        }
+    }
+}
+
+// @mara implements REQ-WARN-OUTDATED-PIN
+/// A warning at each pin of `config` that the catalog has replaced.
+pub fn outdated(config: &Config) -> Vec<Diagnostic> {
+    if config
+        .code
+        .iter()
+        .all(|language| language.grammar.is_none())
+    {
+        return Vec::new();
+    }
+    // Only a debug build's test catalog can fail to load.
+    let Ok(catalog) = load() else {
+        return Vec::new();
+    };
+    let mut warnings = Vec::new();
+    for language in &config.code {
+        let Pins::Outdated { grammar, tests } = catalog.pins(language) else {
+            continue;
+        };
+        let name = &language.name;
+        let mut warn = |what: String, line: usize| {
+            let message = format!(
+                "{what}, which this Mara's catalog has replaced: run `mara code update {name}`, or set \
+                 `keep_pins = true` in `[code.languages.{name}]` to keep it"
+            );
+            warnings.push(Diagnostic {
+                severity: Severity::Warning,
+                ..Diagnostic::error("outdated-pin", CONFIG_PATH, line, message)
+            });
+        };
+        if let Some(pin) = language.grammar.as_ref().filter(|_| grammar) {
+            warn(
+                format!("`{name}` pins the grammar {}", pin.version),
+                pin.line,
+            );
+        }
+        if let Some(pin) = language.tests.as_ref().filter(|_| tests) {
+            let what = format!("`{name}` pins the test query of commit {}", pin.commit);
+            warn(what, pin.line);
+        }
+    }
+    warnings
 }
 
 #[cfg(test)]

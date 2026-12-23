@@ -40,6 +40,7 @@ Parsing reports the Document structure failures and the malformed metadata rows 
 | `invalid-marker` | A line that starts as a marker but is not one | The line |
 | `unresolved-marker` | No item has the marker's ID | The marker |
 | `unavailable-grammar` | A pinned grammar is not cached, does not match its pin, cannot be loaded, or could not parse a code file in time ([Grammar assets](code.mara.md#grammar-assets)) | The configuration line that pins it |
+| `outdated-pin` | A warning of `project validate`: Mara's catalog has replaced a pinned grammar or test query ([Update pins](code.mara.md#update-pins)) | The configuration line that pins it |
 | `relation-cycle` | Links of an acyclic relation form a cycle | Its first link |
 
 - Earlier and first are in path and line order. A problem that several items share, a repeated MID or ID or a cycle, is reported once to the project and to the validation of each item it concerns, there at that item's own anchor, row or link.
@@ -58,7 +59,7 @@ Conditional obligations, such as "an accepted Verification verifies an accepted 
 - A diagnostic has a code, a severity (`error` or `warning`), a message, a path and a line, and the ID and MID of the item it concerns.
 - Codes are stable kebab-case names such as `stale-link-path`. An invariant violation carries the invariant's name.
 - A diagnostic owns its strings, except the code of a built-in check, which is a constant of the program and is not allocated; a process keeps none of the others once the result that carries the diagnostic is dropped.
-- Every built-in check failure is an error. A warning comes only from an invariant that declares that severity.
+- Every built-in check failure is an error, except `outdated-pin`. Any other warning comes from an invariant that declares that severity.
 - A result carries the project's validity and its error and warning counts, then one page of diagnostics in path and line order.
 - The CLI prints each diagnostic as `<path>:<line>: <severity>[<code>]: <message>`.
 - Validity and counts cover the target. `project validate` targets the whole project. `item validate <ID or MID>` targets the diagnostics of that item, of the configuration and of the programs its invariants use ([Evaluation limits and errors](rules/evaluation.mara.md#evaluation-limits-and-errors)), and fails with `unknown-item` or `ambiguous-item` when no item or several have the handle. `schema validate` targets the diagnostics of the schema file and those of the configuration at the line that names the schema, or every configuration diagnostic when it names no schema, and reads no document.

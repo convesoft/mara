@@ -27,7 +27,7 @@ fn cache_dir(home: &Path, language: &str) -> PathBuf {
 }
 
 /// Every file below `home`'s grammar cache.
-fn cached(home: &Path) -> Vec<PathBuf> {
+pub fn cached(home: &Path) -> Vec<PathBuf> {
     fn walk(directory: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(directory) else {
             return;
@@ -71,7 +71,7 @@ fn without_config(tree: &Tree) -> Tree {
 }
 
 /// The `error.code` of a failed JSON result.
-fn failure(project: &Project, args: &[&str], env: &[(&str, &Path)], status: i32) -> String {
+pub fn failure(project: &Project, args: &[&str], env: &[(&str, &Path)], status: i32) -> String {
     let mut all = vec!["--format", "json"];
     all.extend(args);
     let output = project.mara(&all, env).output().expect("run mara");
@@ -345,7 +345,7 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
 
 /// A project that pins a grammar only, then the catalog's test query, then that of another commit, which
 /// a second machine gets from the pin.
-// @mara verifies REQ-ONLY-CODE-ADD-DOWNLOADS
+// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -465,7 +465,7 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
 
 /// A grammar pin in a form that `code add` cannot edit, from before test queries: another machine
 /// still gets the grammar, and the configuration stays as it is.
-// @mara verifies REQ-ONLY-CODE-ADD-DOWNLOADS
+// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -714,7 +714,7 @@ fn refuses_a_file_that_is_no_valid_module_and_an_unusable_proxy() {
 }
 
 /// A grammar whose tags queries are in several repositories, as TypeScript's are.
-// @mara verifies REQ-ONLY-CODE-ADD-DOWNLOADS
+// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -791,6 +791,53 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
             assert_eq!(tests["checksum"].as_str(), Some(&*checksum), "{language}");
         }
     }
+}
+
+/// `code update` knows an outdated pin only by the list of the catalog, so a checksum that a commit
+/// of the catalog gave and this one does not must be on it.
+// @mara enforces ADR-CATALOG-LISTS-REPLACED-PINS
+#[test]
+fn the_catalog_lists_every_checksum_it_replaced() {
+    const PATH: &str = "crates/mara/src/cli/code/catalog.toml";
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let checksums = |entry: &toml::Value| -> Vec<String> {
+        [Some(entry), entry.get("tests")]
+            .into_iter()
+            .flatten()
+            .filter_map(|pin| Some(pin.get("checksum")?.as_str()?.to_owned()))
+            .collect()
+    };
+    let parse = |text: &str| -> toml::Table { toml::from_str(text).unwrap() };
+    let now = parse(include_str!("../../src/cli/code/catalog.toml"));
+    let log = git(&["log", "--format=%H", "--", PATH]);
+    let mut replaced = 0;
+    for commit in log.lines() {
+        let then = parse(&git(&["show", &format!("{commit}:{PATH}")]));
+        for (language, entry) in then["languages"].as_table().unwrap() {
+            let current = &now["languages"][language];
+            for checksum in checksums(entry) {
+                if checksums(current).contains(&checksum) {
+                    continue;
+                }
+                let listed = current.get("superseded").and_then(|list| list.as_array());
+                let checksum = toml::Value::String(checksum);
+                assert!(
+                    listed.is_some_and(|list| list.contains(&checksum)),
+                    "{language}: `superseded` lacks {checksum} of {commit}"
+                );
+                replaced += 1;
+            }
+        }
+    }
+    assert!(replaced > 0, "the history of {PATH} is missing");
 }
 
 /// Each language of the built-in catalog, added from its real repository: run with `--ignored`

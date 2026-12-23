@@ -63,6 +63,8 @@ pub struct Language {
     pub grammar: Option<GrammarPin>,
     /// The test query that finds the tests in its files; `None` without a grammar.
     pub tests: Option<TestsPin>,
+    /// `keep_pins`: its pins stay as they are, however old.
+    pub keep_pins: bool,
 }
 
 impl Language {
@@ -348,7 +350,13 @@ fn languages(file: &mut TomlFile, at: std::ops::Range<usize>, code: &Table) -> V
         }
         file.unknown_keys(
             settings,
-            &["include", "comment_prefixes", "grammar", "tests"],
+            &[
+                "include",
+                "comment_prefixes",
+                "grammar",
+                "tests",
+                "keep_pins",
+            ],
             &place,
         );
         let include = file
@@ -374,6 +382,9 @@ fn languages(file: &mut TomlFile, at: std::ops::Range<usize>, code: &Table) -> V
             }
             tests(file, key.span(), value)
         });
+        let keep_pins = (settings.get("keep_pins"))
+            .and_then(|value| file.boolean("keep_pins", value))
+            .unwrap_or(false);
         if let (true, Some(include), Some(prefixes)) = (named, include, prefixes) {
             languages.push(Language {
                 name: name.to_owned(),
@@ -381,6 +392,7 @@ fn languages(file: &mut TomlFile, at: std::ops::Range<usize>, code: &Table) -> V
                 prefixes,
                 tests: tests.filter(|_| grammar.is_some()),
                 grammar,
+                keep_pins,
             });
         }
     }
@@ -658,6 +670,18 @@ mod tests {
                 (24, "missing-key"),
             ]
         );
+        let settings = |keep: &str| {
+            let text = format!(
+                "{base}[code]\nformat_version = 1\n[code.languages.rust]\ninclude = []\n\
+                 comment_prefixes = [\"//\"]\n{keep}"
+            );
+            let (config, diagnostics) = parse_config(text.as_bytes());
+            (config.code[0].keep_pins, codes(&diagnostics))
+        };
+        assert_eq!(settings(""), (false, vec![]));
+        assert_eq!(settings("keep_pins = true\n"), (true, vec![]));
+        let wrong = (false, vec![(11, "invalid-value")]);
+        assert_eq!(settings("keep_pins = \"yes\"\n"), wrong);
         // `[code]` without a language declares none, and is no problem.
         let (config, diagnostics) =
             parse_config(format!("{base}[code]\nformat_version = 1\n").as_bytes());

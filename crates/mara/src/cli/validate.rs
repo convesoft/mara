@@ -104,6 +104,7 @@ fn project_validate(context: &mut Context, args: &Args) -> Result<Response, Fail
     paths.dedup();
     let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
     let mut diagnostics = generation.project.diagnostics.clone();
+    diagnostics.extend(super::catalog::outdated(&generation.project.config));
     diagnostics.extend(generation.diagnostics.iter().cloned());
     diagnostics.extend(invariants.diagnostics);
     let mut request = vec!["project validate"];

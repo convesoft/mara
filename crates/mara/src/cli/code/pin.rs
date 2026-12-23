@@ -87,7 +87,15 @@ fn set(text: &str, language: &str, key: &str, value: &str) -> Result<String, Str
         ));
     }
     match settings_table.get(key) {
-        Some(pin) if text[pin.span()].starts_with('{') => Ok(replace(text, pin.span(), value)),
+        Some(pin) if text[pin.span()].starts_with('{') => {
+            if holds_comment(text, pin) {
+                return Err(format!(
+                    "the `{key}` pin of `{language}` holds a comment that a new pin would drop: \
+                     move it out of the braces"
+                ));
+            }
+            Ok(replace(text, pin.span(), value))
+        }
         Some(_) => Err(format!(
             "the `{key}` pin of `{language}` is a table of its own: write it as \
              `{key} = {{ … }}` in `[code.languages.{language}]`, or remove it"
@@ -100,6 +108,17 @@ fn set(text: &str, language: &str, key: &str, value: &str) -> Result<String, Str
             Ok(insert_line(text, end, &format!("{key} = {value}\n")))
         }
     }
+}
+
+/// Whether a comment stands in the inline table `pin`: a `#` outside its keys and values.
+fn holds_comment(text: &str, pin: &Spanned<DeValue>) -> bool {
+    let DeValue::Table(fields) = pin.get_ref() else {
+        return false;
+    };
+    let written = |at: usize| {
+        (fields.iter()).any(|(key, value)| key.span().contains(&at) || value.span().contains(&at))
+    };
+    (text[pin.span()].match_indices('#')).any(|(offset, _)| !written(pin.span().start + offset))
 }
 
 /// The inline table of a grammar's pin.
@@ -205,13 +224,14 @@ fn read_back(original: &str, edited: &str, language: &str, pins: Pins) -> Result
 
 /// A pin without its line.
 type PinKey = (String, String, Option<String>);
-/// A language's name, include patterns, comment prefixes and pins, without lines.
+/// A language's name, include patterns, comment prefixes, pins and `keep_pins`, without lines.
 type Setting = (
     String,
     Vec<String>,
     Vec<String>,
     Option<PinKey>,
     Option<(String, String)>,
+    bool,
 );
 
 fn tests_key(pin: &TestsPin) -> (String, String) {
@@ -236,6 +256,7 @@ fn settings(config: &Config) -> Vec<Setting> {
                 language.prefixes.clone(),
                 language.grammar.as_ref().map(grammar_key),
                 language.tests.as_ref().map(tests_key),
+                language.keep_pins,
             )
         })
         .collect()
@@ -335,6 +356,25 @@ mod tests {
                 )
             )
         );
+    }
+
+    #[test]
+    fn refuses_to_drop_a_comment_inside_a_pin() {
+        let text = |note: &str, version: &str| {
+            format!(
+                "{BASE}[code]\nformat_version = 1\n[code.languages.rust]\ninclude = []\ncomment_prefixes = [\"//\"]\ngrammar = {{\n  version = \"{version}\",{note}\n  checksum = \"blake3:{}\",\n}} # outside\n",
+                "ab".repeat(32)
+            )
+        };
+        let pin = pin(None);
+        let why = pinned(&text(" # why", "0.1"), "rust", grammar(&pin), None).unwrap_err();
+        assert!(why.contains("holds a comment"), "{why}");
+        // Neither lines without a comment nor a `#` in a value stand in the way.
+        for version in ["0.1", "0#1"] {
+            let edited = pinned(&text("", version), "rust", grammar(&pin), None).unwrap();
+            assert!(edited.contains(&pin.checksum.to_string()), "{edited}");
+            assert!(edited.ends_with("} # outside\n"), "{edited}");
+        }
     }
 
     #[test]

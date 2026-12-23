@@ -73,6 +73,7 @@ fn keys_markers_by_prefixes_and_contents() {
     let mut work = WorkCounts::default();
     let file = Hash::of_file(b"x", &mut work);
     let language = |list: &[&str]| Language {
+        keep_pins: false,
         name: "rust".to_owned(),
         include: Vec::new(),
         prefixes: prefixes(list),
