@@ -1594,6 +1594,130 @@ fn an_lspec_report_gives_a_row_for_each_run_of_a_test_in_each_source() {
     assert_eq!(places[..2], [NOTES, "Tests/Other.lean"]);
 }
 
+/// A group can have a name that is empty or holds `::`, a title or message several lines, and what a
+/// group needs can fail before its tests run.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn an_lspec_report_with_unusual_names_is_read_whole() {
+    const EDGES: &str = "Tests/Edges.lean";
+    let dir = Dir::new();
+    dir.write("lspec.txt", &fixture("lspec-edges.txt"));
+    dir.write(EDGES, "");
+    let row = |case: &str, result: &str, path: &str, suite: &str, test: &str| {
+        json!(["5", "c", case, 1, result, path, 0, suite, test])
+    };
+    let server = "resource: test server";
+    let expected = json!([
+        row(
+            "Server/resource: test server",
+            "fail",
+            EDGES,
+            "Server",
+            server
+        ),
+        row("Server/", "fail", EDGES, "Server", ""),
+        row("Server/starts", "pass", EDGES, "Server", "starts"),
+        row("title", "pass", EDGES, "", "title"),
+        row("title/runs", "pass", EDGES, "title", "runs"),
+        row(
+            "in a group without a name",
+            "pass",
+            EDGES,
+            "",
+            "in a group without a name"
+        ),
+        // Its group could be two, so its place is not known.
+        row("a::b/same", "pass", "", "a::b", "same"),
+        row("a/b/same", "fail", EDGES, "a::b", "same"),
+        row(
+            "two\nlines/in\ntwo lines",
+            "fail",
+            EDGES,
+            "two\nlines",
+            "in\ntwo lines"
+        ),
+        row("two\nlines/waits", "skipped", EDGES, "two\nlines", "waits"),
+    ]);
+    assert_eq!(rows_of(&dir, &lspec(&["lspec.txt"], &[EDGES])), expected);
+}
+
+/// The text of a test can hold what LSpec writes itself, which would add groups and tests.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn an_lspec_report_with_colors_in_its_text_is_refused() {
+    let dir = Dir::new();
+    dir.write("Tests/Notes.lean", "");
+    let report = |lines: &str, counts: &str| {
+        let color = lines
+            .replace("<pass>", "\x1b[32m✓\x1b[0m ")
+            .replace("<fail>", "\x1b[31m×\x1b[0m \x1b[31m")
+            .replace("<skip>", "\x1b[33m○\x1b[0m ")
+            .replace("<bold>", "\x1b[1m")
+            .replace("<off>", "\x1b[0m")
+            .replace("<time>", " \x1b[2m(0 ms)\x1b[0m");
+        let failing = "\n\x1b[1;31m---- Failing tests ----\x1b[0m\n\x1b[31m× A/a\x1b[0m\n  diff\n";
+        let failing = if lines.contains("<fail>") {
+            failing
+        } else {
+            ""
+        };
+        format!(
+            "\x1b[1mA\x1b[0m\n{color}\n{failing}\n\x1b[1;31m{counts}\x1b[0m \x1b[2m(2 total, 0 ms, \
+             threads=1, seed=5)\x1b[0m\n"
+        )
+    };
+    let colors = "holds terminal colors";
+    let line = "a line that LSpec does not write there";
+    let one_failed = "1 passed, 1 failed, 0 skipped";
+    let args = lspec(&["report.txt"], &["Tests/Notes.lean"]);
+    for (lines, counts, part) in [
+        // A message.
+        (
+            "  <fail>a: diff\n<pass>x<time>\n<bold>B<off><off><time>\n  <pass>b<time>",
+            one_failed,
+            colors,
+        ),
+        (
+            "  <fail>a: diff<off><time>\n<bold>B<off>\n<off><time>\n  <pass>b<time>",
+            one_failed,
+            line,
+        ),
+        // A reason.
+        (
+            "  <skip>a\x1b[33m (later)<off>\n<bold>B<off>\n)<off>\n  <pass>b<time>",
+            "1 passed, 0 failed, 1 skipped",
+            line,
+        ),
+        // A title.
+        (
+            "  <pass>a<time>\n<bold>B<off>\n<time>\n  <pass>b<time>",
+            "2 passed, 0 failed, 0 skipped",
+            line,
+        ),
+        (
+            "  <pass>a \x1b[36mblue<off><time>\n  <pass>b<time>",
+            "2 passed, 0 failed, 0 skipped",
+            colors,
+        ),
+        // The name of a group.
+        (
+            "<bold>B <bold>C<off><off>\n  <pass>a<time>\n  <pass>b<time>",
+            "2 passed, 0 failed, 0 skipped",
+            colors,
+        ),
+    ] {
+        dir.write("report.txt", &report(lines, counts));
+        dir.refuses(&args, 1, "invalid-report", &["report.txt: ", part]);
+    }
+    // What describes a failed test is deeper than it, so its colors change nothing.
+    let details =
+        "  <fail>a: diff<off><time>\n      <bold>B<off>\n      <pass>x<time>\n  <pass>b<time>";
+    dir.write("report.txt", &report(details, one_failed));
+    let rows = rows_of(&dir, &args);
+    let cases: Vec<&Value> = rows.as_array().unwrap().iter().map(|row| &row[2]).collect();
+    assert_eq!(cases, ["A/a", "A/b"]);
+}
+
 /// Without colors, or cut short, the report cannot tell each test from the text around it.
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
@@ -1617,16 +1741,21 @@ fn an_lspec_report_without_colors_or_its_end_is_refused() {
         (whole.replace(summary, ""), end),
         // Another run that did not end.
         (
-            whole.clone() + &whole[..whole.find("counts").unwrap() - 14],
+            whole.clone() + &whole[..whole.find("    \x1b[32m✓\x1b[0m counts").unwrap()],
             end,
         ),
+        (whole.clone() + "\x1b[1mNotes\x1b[0m\n", end),
         (
             whole[..whole.find("a colon").unwrap()].to_owned(),
-            "it ends in a test's name",
+            "it ends in the name of a test",
         ),
         // The output of the tests took a line, or added one that looks like a test.
         (
             whole.replace("\x1b[32m✓\x1b[0m counts", "\x1b[32m✓\x1b[0 counts"),
+            "a line that LSpec does not write there",
+        ),
+        (
+            whole.replace(" passed, ", "0 passed, "),
             "its last line counts",
         ),
         (

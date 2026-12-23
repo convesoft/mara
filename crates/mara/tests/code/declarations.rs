@@ -1007,6 +1007,14 @@ def login : Spec := do
   it (title ++ "!") do expect true
   describe title do
     it r"raw" do expect true
+  describe "a::b" do
+    describe "" do
+      it "joined" do expect true
+  withContext context "Admin" do it "in no group" do expect true
+  shouldBe it "stolen"
+  tagged "slow" <| describe "One" do it "line" do expect true
+  beforeAll setUp fun db => it "after a function" do expect true
+  if fast then it "one way" do pass else it "other way" do pass
 
 def pure : Spec := do
   test "adds" (1 + 1 == 2)
@@ -1019,6 +1027,9 @@ def pure : Spec := do
 def text := "it \"quoted\" do"
 def other := test value
 theorem one_is_one : 1 = 1 := rfl
+theorem in_a_type : test "typed" true = 1 := rfl
+#eval test "evaluated" true
+#eval lspecIO (it "evaluated too" do pass)
 "##;
 
 // @mara verifies REQ-TEST-DECLARATIONS
@@ -1035,11 +1046,11 @@ fn each_lspec_test_is_one_row_with_its_groups_and_markers() {
     let path = "Tests/Login.lean";
     project.write(path, LSPEC);
     let derived = [
-        at(path, 18, 18, "Login::as a guest", r#""says \"no\"""#),
-        at(path, 21, 21, "", "s!\"counts {n}\""),
-        at(path, 22, 22, "", "title"),
-        at(path, 23, 23, "", "(title ++ \"!\")"),
-        at(path, 25, 25, "title", "r\"raw\""),
+        at(path, 18, 18, "Login::as a guest", r#"xit "says \"no\"""#),
+        at(path, 21, 21, "", "it s!\"counts {n}\""),
+        at(path, 22, 22, "", "it title"),
+        at(path, 23, 23, "", "it (title ++ \"!\")"),
+        at(path, 25, 25, "describe title", "it r\"raw\""),
     ];
     assert_eq!(execute(&project, "derived"), derived);
     let mut all = [
@@ -1048,9 +1059,15 @@ fn each_lspec_test_is_one_row_with_its_groups_and_markers() {
             at(path, 9, 12, "Login", "signs in"),
             at(path, 15, 15, "Login::as a guest", "sees nothing"),
             at(path, 19, 19, "Login", "keeps its name"),
-            at(path, 28, 28, "", "adds"),
-            at(path, 29, 29, "nested", "again"),
-            at(path, 30, 31, "", "after it"),
+            at(path, 28, 28, "describe \"a::b\"", "joined"),
+            at(path, 29, 29, "", "in no group"),
+            at(path, 31, 31, "One", "line"),
+            at(path, 32, 32, "", "after a function"),
+            at(path, 33, 33, "", "one way"),
+            at(path, 33, 33, "", "other way"),
+            at(path, 36, 36, "", "adds"),
+            at(path, 37, 37, "nested", "again"),
+            at(path, 38, 39, "", "after it"),
         ][..],
         &derived,
     ]
@@ -1068,6 +1085,6 @@ fn each_lspec_test_is_one_row_with_its_groups_and_markers() {
         [(5, "login".into(), 4), (9, "signs in".into(), 8)]
     );
     assert_eq!(owner("REQ-AUDIT"), [(9, "signs in".into(), 11)]);
-    let title = r#""says \"no\"""#;
+    let title = r#"xit "says \"no\"""#;
     assert_eq!(owner("REQ-LOGIN-AUDIT"), [(18, title.into(), 17)]);
 }

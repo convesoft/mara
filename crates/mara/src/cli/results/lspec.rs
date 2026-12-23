@@ -16,6 +16,7 @@ const SKIPPED: &str = "\x1b[33m○\x1b[0m ";
 const REASON: &str = "\x1b[33m (";
 /// Before a test's time, and before the result of a property.
 const DIM: &str = " \x1b[2m";
+const TIME_END: &str = " ms)\x1b[0m";
 /// Before the heading of the failed tests and the summary of a run with one.
 const BOLD_RED: &str = "\x1b[1;31m";
 const BOLD_GREEN: &str = "\x1b[1;32m";
@@ -32,6 +33,9 @@ struct Test<'t> {
 
 /// The cases of `report` in its order. Each could be declared in any of `sources`, because LSpec
 /// names no file. Or why it is no complete report.
+///
+/// LSpec prints a run at its end, after all that its tests print, so each line of it must have one of
+/// the forms below. Only what describes a test is free text, and is indented deeper than it.
 pub fn cases(report: &[u8], sources: &[String]) -> Result<Vec<Case>, String> {
     let mut rest = std::str::from_utf8(report).map_err(|_| "it is not UTF-8")?;
     let mut cases = Vec::new();
@@ -43,52 +47,49 @@ pub fn cases(report: &[u8], sources: &[String]) -> Result<Vec<Case>, String> {
     // The paths of the failed tests, once their heading was read.
     let mut failed: Option<Vec<&str>> = None;
     while !rest.is_empty() {
-        let line = rest.split('\n').next().unwrap_or_default();
-        let after = |length: usize| rest.get(length + 1..).unwrap_or_default();
+        let (line, below) = rest.split_once('\n').unwrap_or((rest, ""));
         if let Some(summary) = Summary::read(line) {
             cases.extend(summary.cases(&tests, &failed.take().unwrap_or_default(), sources)?);
             runs += 1;
             groups.clear();
             tests.clear();
             test_indent = None;
-            rest = after(line.len());
+            rest = below;
             continue;
         }
         if let Some(paths) = &mut failed {
-            // A path can hold a line feed. What describes the failure is indented.
-            let path = (rest.strip_prefix(FAILED_PATH)).and_then(|path| path.split_once(RESET));
-            let length = match path {
-                Some((path, _)) => {
+            rest = match rest.strip_prefix(FAILED_PATH) {
+                // A path can hold a line feed.
+                Some(path) => {
+                    let (path, after) = until_escape(path)?;
                     paths.push(path);
-                    FAILED_PATH.len() + path.len() + RESET.len()
+                    ended(after.strip_prefix(RESET))?
                 }
-                None => line.len(),
+                None if line.is_empty() || line.starts_with("  ") => below,
+                None => return Err(unknown(line)),
             };
-            rest = after(length);
             continue;
         }
         if line.starts_with(BOLD_RED) && line.contains(" Failing tests ") {
             failed = Some(Vec::new());
-            rest = after(line.len());
+            rest = below;
             continue;
         }
         let text = rest.trim_start_matches(' ');
         let indent = rest.len() - text.len();
-        let level = indent / 2;
-        if indent % 2 == 1
-            || level > groups.len()
-            || test_indent.is_some_and(|test_indent| indent > test_indent)
-        {
-            rest = after(line.len());
+        if test_indent.is_some_and(|test_indent| indent > test_indent) {
+            rest = below;
             continue;
         }
-        let length = if let Some(name) = text.strip_prefix(GROUP) {
-            let (name, _) = name.split_once(RESET).ok_or("it ends in a group's name")?;
+        let level = indent / 2;
+        let is_nested = indent % 2 == 0 && level <= groups.len();
+        if let Some(name) = text.strip_prefix(GROUP).filter(|_| is_nested) {
+            let (name, after) = until_escape(name)?;
             groups.truncate(level);
             groups.push(name);
             test_indent = None;
-            indent + GROUP.len() + name.len() + RESET.len()
-        } else if let Some((text, outcome, length)) = test(text)? {
+            rest = ended(after.strip_prefix(RESET))?;
+        } else if let Some((text, outcome, after)) = test(text)?.filter(|_| is_nested) {
             groups.truncate(level);
             tests.push(Test {
                 groups: groups.clone(),
@@ -96,13 +97,15 @@ pub fn cases(report: &[u8], sources: &[String]) -> Result<Vec<Case>, String> {
                 outcome,
             });
             test_indent = Some(indent);
-            indent + length
+            rest = after;
+        } else if line.is_empty() || (groups.is_empty() && tests.is_empty()) {
+            // Before a run, the tests can print anything.
+            rest = below;
         } else {
-            line.len()
-        };
-        rest = after(length);
+            return Err(unknown(line));
+        }
     }
-    if runs == 0 || !tests.is_empty() || failed.is_some() {
+    if runs == 0 || !groups.is_empty() || !tests.is_empty() || failed.is_some() {
         return Err(
             "it lacks the last line of an LSpec run in color: let the run end, and pass `--color` \
              to the tests"
@@ -112,35 +115,65 @@ pub fn cases(report: &[u8], sources: &[String]) -> Result<Vec<Case>, String> {
     Ok(cases)
 }
 
+fn unknown(line: &str) -> String {
+    format!("it has a line that LSpec does not write there: {line:?}")
+}
+
+/// `text` before its next escape character, and from there. A title or message is raw text in the
+/// report, so one with an escape character of its own could look like the lines of other tests.
+fn until_escape(text: &str) -> Result<(&str, &str), String> {
+    let end = text
+        .find('\x1b')
+        .ok_or("it ends in the name of a test or group")?;
+    Ok(text.split_at(end))
+}
+
+/// The lines below `rest`, which is what follows the known text of a line, when nothing else does.
+fn ended(rest: Option<&str>) -> Result<&str, String> {
+    let rest = rest.filter(|rest| rest.is_empty() || rest.starts_with('\n'));
+    let rest = rest.ok_or(
+        "it is cut short, or a title, message or reason in it holds terminal colors, which Mara \
+         cannot tell from those of LSpec",
+    )?;
+    Ok(rest.strip_prefix('\n').unwrap_or_default())
+}
+
+/// The text after a test's time, as ` (5 ms)` in its color, at the start of `rest`.
+fn after_time(rest: &str) -> Option<&str> {
+    let time = rest.strip_prefix(DIM)?.strip_prefix('(')?;
+    let after = time.trim_start_matches(|byte: char| byte.is_ascii_digit());
+    (after.len() < time.len())
+        .then_some(after)?
+        .strip_prefix(TIME_END)
+}
+
 /// The name and outcome of the test at the start of `text`, for a failed one with its message, and
-/// how many bytes it takes. `None` when no test starts there.
-fn test(text: &str) -> Result<Option<(&str, Outcome, usize)>, String> {
+/// the lines below them. `None` when no test starts there.
+fn test(text: &str) -> Result<Option<(&str, Outcome, &str)>, String> {
     let (start, outcome) = match text {
         _ if text.starts_with(PASSED) => (PASSED, Outcome::Pass),
         _ if text.starts_with(FAILED) => (FAILED, Outcome::Fail),
         _ if text.starts_with(SKIPPED) => (SKIPPED, Outcome::Skipped),
         _ => return Ok(None),
     };
-    let body = &text[start.len()..];
-    let unfinished = || "it ends in a test's name".to_owned();
-    if start == SKIPPED {
-        let (body, _) = body.split_once(RESET).ok_or_else(unfinished)?;
-        let (name, _) = body.split_once(REASON).ok_or_else(unfinished)?;
-        return Ok(Some((
-            name,
-            outcome,
-            start.len() + body.len() + RESET.len(),
-        )));
-    }
-    // The time ends a test, whose message can have several lines.
-    let end = format!(" ms){RESET}");
-    let (body, _) = body.split_once(&end).ok_or_else(unfinished)?;
-    let (name, _) = match start {
-        PASSED => body.split_once(DIM),
-        _ => body.split_once(RESET),
-    }
-    .ok_or_else(unfinished)?;
-    Ok(Some((name, outcome, start.len() + body.len() + end.len())))
+    let (mut name, mut after) = until_escape(&text[start.len()..])?;
+    let below = if start == SKIPPED {
+        let reason = after.strip_prefix(REASON).map(until_escape).transpose()?;
+        ended(reason.and_then(|(_, after)| after.strip_prefix(RESET)))
+    } else if start == FAILED {
+        ended(after.strip_prefix(RESET).and_then(after_time))
+    } else {
+        // The space before the color of what follows.
+        name = name.strip_suffix(' ').unwrap_or(name);
+        after = &text[start.len() + name.len()..];
+        // A property has its result before the time.
+        let result = || {
+            let (_, after) = until_escape(after.strip_prefix(DIM)?).ok()?;
+            after_time(after.strip_prefix(RESET)?)
+        };
+        ended(after_time(after)).or_else(|_| ended(result()))
+    };
+    Ok(Some((name, outcome, below?)))
 }
 
 /// The last line of a run.
@@ -149,6 +182,17 @@ struct Summary<'t> {
     failed: usize,
     skipped: usize,
     seed: &'t str,
+}
+
+/// The name at the start of `text`, a failed test with its message, whose path ends in `name`. The
+/// path of a resource that LSpec could not set up leaves out what stands before its name.
+fn failed_name<'t>(text: &'t str, name: &str) -> Option<&'t str> {
+    let named = |start: &str| {
+        let message = text.strip_prefix(start)?.strip_prefix(name)?;
+        let is_whole = message.is_empty() || message.starts_with(": ");
+        is_whole.then(|| &text[..text.len() - message.len()])
+    };
+    named("").or_else(|| named("resource: "))
 }
 
 impl<'t> Summary<'t> {
@@ -173,8 +217,8 @@ impl<'t> Summary<'t> {
     /// once under one name is one case with an attempt for each.
     fn cases(
         &self,
-        tests: &[Test],
-        failed: &[&str],
+        tests: &[Test<'t>],
+        failed: &[&'t str],
         sources: &[String],
     ) -> Result<Vec<Case>, String> {
         let count = |outcome| tests.iter().filter(|test| test.outcome == outcome).count();
@@ -186,19 +230,17 @@ impl<'t> Summary<'t> {
         let mut cases: Vec<Case> = Vec::new();
         let mut known: HashMap<(&[&str], &str), usize> = HashMap::new();
         for test in tests {
-            let groups: String = test
-                .groups
-                .iter()
-                .map(|group| format!("{group}/"))
-                .collect();
+            let groups = test.groups.join("/");
+            let below_groups = |path: &'t str| match path.strip_prefix(&*groups)? {
+                // The path leaves out an empty name.
+                "" => Some(""),
+                name if groups.is_empty() => Some(name),
+                name => name.strip_prefix('/'),
+            };
             let name = match test.outcome {
-                // The message follows the name, and both can hold a colon.
                 Outcome::Fail => (failed.next())
-                    .and_then(|path| path.strip_prefix(&*groups))
-                    .filter(|name| {
-                        let message = test.text.strip_prefix(name);
-                        message.is_some_and(|text| text.is_empty() || text.starts_with(": "))
-                    })
+                    .and_then(|path| below_groups(path))
+                    .and_then(|name| failed_name(test.text, name))
                     .ok_or("its failed tests are not those that it lists at its end")?,
                 _ => test.text,
             };
@@ -207,17 +249,27 @@ impl<'t> Summary<'t> {
                 case.attempts.push(test.outcome);
                 continue;
             }
-            let place = |source: &String| Place {
-                path: source.clone(),
+            let place = |source: &str| Place {
+                path: source.to_owned(),
                 line: 0,
                 suite: test.groups.join("::"),
                 test: name.to_owned(),
             };
+            // `a::b` around a test would be equal to `a` around `b`. The test query names such a
+            // group by its call, so its cases have no known place.
+            let is_unclear = |group: &&str| group.contains("::") || group.starts_with(':');
+            let places = match test.groups.iter().any(is_unclear) {
+                true => vec![place("")],
+                false => sources.iter().map(|source| place(source)).collect(),
+            };
             cases.push(Case {
                 run: self.seed.to_owned(),
-                name: format!("{groups}{name}"),
+                name: match groups.is_empty() {
+                    true => name.to_owned(),
+                    false => format!("{groups}/{name}"),
+                },
                 attempts: vec![test.outcome],
-                places: sources.iter().map(place).collect(),
+                places,
             });
         }
         Ok(cases)

@@ -1,0 +1,43 @@
+[1mServer[0m
+  [31m×[0m [31mresource: test server: failed to acquire resource 'test server'[0m [2m(0 ms)[0m
+      IO error: no server
+  [31m×[0m [31m: ✓ no title (0 ms)
+× Server/answers[0m [2m(0 ms)[0m
+      at /workspace/Tests/Edges.lean:26:13
+  [32m✓[0m starts [2m(0 ms)[0m
+[32m✓[0m title [2m(0 ms)[0m
+[1mtitle[0m
+  [32m✓[0m runs [2m(0 ms)[0m
+[32m✓[0m in a group without a name [2m(0 ms)[0m
+[1ma::b[0m
+  [32m✓[0m same [2m(0 ms)[0m
+[1ma[0m
+  [1mb[0m
+    [31m×[0m [31msame: expected true, got false[0m [2m(0 ms)[0m
+        at /workspace/Tests/Edges.lean:43:19
+[1mtwo
+lines[0m
+  [31m×[0m [31min
+two lines: expected true, got false[0m [2m(0 ms)[0m
+      at /workspace/Tests/Edges.lean:45:26
+  [33m○[0m waits[33m (for
+○ a server)[0m
+
+[1;31m-------------------------------- Failing tests ---------------------------------[0m
+[31m× Server/test server[0m
+  failed to acquire resource 'test server'
+  IO error: no server
+[31m× Server[0m
+  ✓ no title (0 ms)
+  × Server/answers
+  at /workspace/Tests/Edges.lean:26:13
+[31m× a/b/same[0m
+  expected true, got false
+  at /workspace/Tests/Edges.lean:43:19
+[31m× two
+lines/in
+two lines[0m
+  expected true, got false
+  at /workspace/Tests/Edges.lean:45:26
+
+[1;31m5 passed, 4 failed, 1 skipped[0m [2m(10 total, 0 ms, threads=1, seed=5)[0m

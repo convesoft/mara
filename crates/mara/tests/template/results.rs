@@ -1456,6 +1456,60 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     }
 }
 
+/// The cases that Mara reads from the fixture `report` of LSpec.
+fn lspec_cases(project: &Project, report: &str, source: &str, candidate: &str) -> Value {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    fs::copy(fixtures.join(report), project.root().join(report)).unwrap();
+    let report = format!("../{report}");
+    let args = ["results", "read", &report, "--reporter", "lspec"];
+    let options = ["--source", source, "--candidate", candidate];
+    let read = project.mara(&[&args[..], &options].concat());
+    assert_eq!(read.status, 0, "{read:#?}");
+    read.json["rows"].clone()
+}
+
+/// The contract, declaration, case and state of each result of `cases` for the candidate `now`.
+fn lspec_states(project: &Project, cases: &Value) -> Vec<String> {
+    let mut found: Vec<String> = (results(project, cases, "now", true).iter())
+        .map(|row| {
+            [&row[0], &row[3], &row[4], &row[5]]
+                .map(String::as_str)
+                .join("|")
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// A name that Lean computes, that holds `::` or that is empty is never taken for another one.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn an_lspec_case_gives_no_result_to_a_test_with_a_name_like_its_own() {
+    const EDGES: &str = "Tests/Edges.lean";
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    let source = fs::read_to_string(fixtures.join("lspec/Edges.lean")).unwrap();
+    let expected = [
+        // LSpec could not set up what the test needs.
+        "REQ-BEHIND-RESOURCE|answers||not_run",
+        "REQ-COLONS-JOINED|same||not_run",
+        "REQ-COLONS-NESTED|same|a/b/same|fail",
+        "REQ-COMPUTED-LIKE-GROUP|it Server||not_run",
+        "REQ-COMPUTED-LIKE-TITLE|it title||not_run",
+        "REQ-IN-COMPUTED-GROUP|runs||not_run",
+        "REQ-IN-EMPTY-GROUP|in a group without a name|in a group without a name|pass",
+        "REQ-RUNS|runs|title/runs|pass",
+        "REQ-STARTS|starts|Server/starts|pass",
+        "REQ-TITLE|title|title|pass",
+    ];
+    let contracts = expected.map(|row| row.split_once('|').unwrap().0);
+    let mut project = project_in("lean", "0.1.0-f5ff94e", "Tests/**/*.lean");
+    project.write(&contracts.map(accepted));
+    project.code(&[(EDGES, source.clone())]);
+    let cases = lspec_cases(&project, "lspec-edges.txt", EDGES, "now");
+    assert_eq!(lspec_states(&project, &cases), expected);
+}
+
 /// The tests and report in `fixtures/results`, made by LSpec 3 at commit `b12338b` with
 /// `tests --color --seed 5`.
 // @mara verifies REQ-LEAN-TEST-RESULTS
@@ -1468,13 +1522,13 @@ fn a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests() {
     let source = fs::read_to_string(fixtures.join("lspec/Notes.lean")).unwrap();
     // Contract, declaration, case and state.
     let mut expected = [
-        "REQ-COMPUTED|s!\"case {n}\"||not_run",
+        "REQ-COMPUTED|it s!\"case {n}\"||not_run",
         "REQ-DELETE|keeps the text|Notes/delete/keeps the text|fail",
         "REQ-DELETE-LATER|later|Notes/delete/later|skipped",
         "REQ-DELETE-PENDS|pends|Notes/delete/pends|skipped",
         "REQ-DELETE-PROPERTY|is small|Notes/delete/is small|fail",
         // LSpec prints the title without its escapes.
-        "REQ-ESCAPED|\"say \\\"hello\\\"\"||not_run",
+        "REQ-ESCAPED|it \"say \\\"hello\\\"\"||not_run",
         "REQ-FORGOTTEN|never runs||not_run",
         "REQ-GROUP|Notes||not_a_test",
         "REQ-LOOP|in a loop|Repeated/in a loop|flaky",
@@ -1494,38 +1548,9 @@ fn a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests() {
     let mut project = project_in("lean", "0.1.0-f5ff94e", "Tests/**/*.lean");
     project.write(&contracts.map(accepted));
     project.code(&[(NOTES, source.clone())]);
-    fs::copy(
-        fixtures.join("lspec.txt"),
-        project.root().join("report.txt"),
-    )
-    .unwrap();
-    let read = |candidate: &str| {
-        let read = project.mara(&[
-            "results",
-            "read",
-            "../report.txt",
-            "--reporter",
-            "lspec",
-            "--source",
-            NOTES,
-            "--candidate",
-            candidate,
-        ]);
-        assert_eq!(read.status, 0, "{read:#?}");
-        read.json["rows"].clone()
-    };
+    let read = |candidate: &str| lspec_cases(&project, "lspec.txt", NOTES, candidate);
     let cases = read("now");
-    let states = |cases: &Value| {
-        let mut found: Vec<String> = (results(&project, cases, "now", true).iter())
-            .map(|row| {
-                [&row[0], &row[3], &row[4], &row[5]]
-                    .map(String::as_str)
-                    .join("|")
-            })
-            .collect();
-        found.sort();
-        found
-    };
+    let states = |cases: &Value| lspec_states(&project, cases);
     assert_eq!(states(&cases), expected);
 
     let input = project.input("test_case", &cases);

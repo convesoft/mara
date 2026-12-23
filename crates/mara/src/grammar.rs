@@ -571,15 +571,20 @@ impl Capture {
         }
     }
 
-    /// The node and name of `found`, when its pattern captures both.
+    /// The node and name of `found`, when its pattern captures both. A pattern that captures the name
+    /// in several nodes names it by the text from the first to the last of them.
     fn find<'t>(&self, found: &QueryMatch<'_, 't>, contents: &[u8]) -> Option<(Node<'t>, Named)> {
         let captured = |index: Option<u32>| {
             let captures = found.captures().iter();
             index.and_then(|index| captures.clone().find(|capture| capture.index == index))
         };
-        let (node, name) = (captured(self.node)?, captured(self.name)?);
+        let (node, first) = (captured(self.node)?, captured(self.name)?);
+        let mut names = found.captures().iter().rev();
+        let last = names.find(|capture| Some(capture.index) == self.name);
+        let last = last.unwrap_or(first).node.end_byte();
+        let name = contents.get(first.node.start_byte()..last);
         let named = Named {
-            name: text(name.node, contents),
+            name: String::from_utf8_lossy(name.unwrap_or_default()).into_owned(),
             range: node.node.byte_range(),
         };
         Some((node.node, named))
