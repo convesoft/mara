@@ -167,7 +167,7 @@ GitHub [blocks `pull_request_target` by default](https://docs.github.com/en/acti
 
 Set the repository variables `MARA_UPDATER_CLIENT_ID` to the app's client ID and `MARA_UPDATER_ACTOR_ID` to the numeric GitHub user ID of the account authorized to enable squash auto-merge. Dispatch the workflow on `main` to check authentication and selection with read-only permissions. Require up-to-date branches for both architecture checks before using squash auto-merge.
 
-The issue owner uses the configured account to enable squash auto-merge after [independent review of the current head](../AGENTS.md#pull-requests). The updater checks the head during each update. It cannot detect an earlier push by a writer who left auto-merge enabled.
+The issue owner uses the configured account to enable squash auto-merge after [independent review of the change](../AGENTS.md#pull-requests). The updater checks the head during each update. It cannot detect an earlier push by a writer who left auto-merge enabled.
 
 On a push to `main` or a change to auto-merge, the updater considers the oldest eligible pull request in this repository. If its branch is behind, the app merges `main` into that branch. The update triggers the usual pull request checks. If checks fail or the branch conflicts, disable auto-merge to let the next pull request proceed.
 

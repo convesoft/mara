@@ -19,6 +19,7 @@ pub const GRAMMARS: &[(&str, &str, &str)] = &[
     ("typescript", "0.23.2", "tree-sitter-typescript.wasm"),
     ("shell", "0.25.1", "tree-sitter-bash.wasm"),
     ("yaml", "0.7.2", "tree-sitter-yaml.wasm"),
+    ("lean", "0.1.0-f5ff94e", "tree-sitter-lean-lazy.wasm"),
     ("postgres", "19.0.0", "tree-sitter-postgres.wasm"),
 ];
 
