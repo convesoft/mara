@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::grammar_server::{GrammarServer, fixture};
 use crate::{Mcp, Project};
@@ -258,4 +258,277 @@ fn a_statement_owns_its_markers_and_quoted_text_holds_none() {
     assert_eq!(result["diagnostics"][0]["code"], "unavailable-grammar");
     let basic = [3, 8, 12, 15, 18, 22, 24, 29].map(|line| at(line, None, line));
     assert_eq!(links(&mut mcp, "REQ-LOGIN", migration), basic);
+}
+
+/// Lines that hold a marker each, with the name of the test below it, and whether its cases can have
+/// another name. Statements without a name are no tests.
+const PGTAP: &[(&str, &str, bool)] = &[
+    ("SELECT plan(3)", "", false),
+    ("SELECT ok(true, 'signs in')", "signs in", false),
+    ("select public.is( 1, 1, 'folds' )", "folds", false),
+    (
+        "SELECT results_eq('SELECT 1', 'VALUES (1)', 'it''s \"one\"' /* why */)",
+        "it''s \"one\"",
+        false,
+    ),
+    ("SELECT pass('counts') FROM t", "counts", false),
+    (
+        "WITH n (a) AS (VALUES (1)) SELECT ok(a > 0, 'positive') FROM n ORDER BY 1",
+        "positive",
+        false,
+    ),
+    // Without a description, pgTAP writes one of its own, or none.
+    ("SELECT has_table('t')", "has_table('t')", true),
+    ("SELECT has_table('t', 'exists')", "exists", false),
+    ("SELECT is(a, 'paid')", "is(a, 'paid')", true),
+    ("SELECT cmp_ok(a, '<', 'b')", "cmp_ok(a, '<', 'b')", true),
+    ("SELECT cmp_ok(a, '<', 'b', 'sorts')", "sorts", false),
+    (
+        "SELECT fk_ok('a', 'b', 'c', 'd')",
+        "fk_ok('a', 'b', 'c', 'd')",
+        true,
+    ),
+    (
+        "SELECT fk_ok('a', 'b', 'c', 'd', 'refers')",
+        "refers",
+        false,
+    ),
+    (
+        "SELECT fk_ok('s', 'a', 'b', 's', 'c', 'd')",
+        "fk_ok('s', 'a', 'b', 's', 'c', 'd')",
+        true,
+    ),
+    (
+        "SELECT fk_ok('s', 'a', 'b', 's', 'c', 'd', 'refers too')",
+        "refers too",
+        false,
+    ),
+    (
+        "SELECT trigger_is('s', 't', 'r', 's', 'f')",
+        "trigger_is('s', 't', 'r', 's', 'f')",
+        true,
+    ),
+    (
+        "SELECT trigger_is('s', 't', 'r', 's', 'f', 'audits')",
+        "audits",
+        false,
+    ),
+    // pgTAP extends this one: `one isa integer`.
+    (
+        "SELECT isa_ok(1, 'int', 'one')",
+        "isa_ok(1, 'int', 'one')",
+        true,
+    ),
+    // The second of three arguments is an error code when it has five characters.
+    (
+        "SELECT throws_ok('q', '22012', 'by zero')",
+        "throws_ok('q', '22012', 'by zero')",
+        true,
+    ),
+    (
+        "SELECT throws_ok('q', 'by zero', 'divides')",
+        "divides",
+        false,
+    ),
+    (
+        "SELECT ok(true, format('%s', 1))",
+        "ok(true, format('%s', 1))",
+        true,
+    ),
+    ("SELECT ok(true, E'a\\tb')", "ok(true, E'a\\tb')", true),
+    ("SELECT ok(true)", "ok(true)", true),
+    ("SELECT ok(true, '')", "ok(true, '')", true),
+    ("SELECT ok(true, $$quoted$$)", "ok(true, $$quoted$$)", true),
+    (
+        "SELECT ok(true, 'two\nlines')",
+        "ok(true, 'two\nlines')",
+        true,
+    ),
+    ("SELECT pass()", "pass()", true),
+    ("SELECT skip('later', 1)", "", false),
+    ("SELECT todo('later', 1)", "", false),
+    ("SELECT diag('note')", "", false),
+    ("SELECT * FROM finish()", "", false),
+    ("SELECT * FROM runtests('app'::name)", "", false),
+    ("SELECT ok_later(1, 'x')", "", false),
+    ("SELECT 'ok(true, ''quoted'')'", "", false),
+    // As many arguments with a description and without one, by their types.
+    (
+        "SELECT function_returns('f', 'int', 'returns')",
+        "returns",
+        false,
+    ),
+    (
+        "SELECT col_type_is('t', 'c', 'int', 'is a number')",
+        "is a number",
+        false,
+    ),
+    (
+        "SELECT domain_type_is('d', 'int', 'extends')",
+        "extends",
+        false,
+    ),
+    ("SELECT has_index('t', 'i', 'is fast')", "is fast", false),
+    // Here pgTAP reports the last argument, also when it looks like an expression.
+    (
+        "SELECT has_index('s', 't', 'i', 'lower(a)')",
+        "lower(a)",
+        false,
+    ),
+    (
+        "SELECT col_type_is('s', 't', 'c', 's', 'int'::text, 'has a type')",
+        "has a type",
+        false,
+    ),
+    (
+        "SELECT function_returns('s', 'f', ARRAY['int'], 'int'::text, 'is a sum')",
+        "is a sum",
+        false,
+    ),
+    (
+        "SELECT ok(true, '[t] has {braces}')",
+        "[t] has {braces}",
+        false,
+    ),
+    // An error code has five bytes.
+    (
+        "SELECT throws_ok('q', 'café', 'divides')",
+        "throws_ok('q', 'café', 'divides')",
+        true,
+    ),
+    (
+        "SELECT throws_ok('q', 'a€b', 'divides')",
+        "throws_ok('q', 'a€b', 'divides')",
+        true,
+    ),
+    ("SELECT throws_ok('q', 'cafe', 'divides')", "divides", false),
+    (
+        "SELECT throws_ok('q', 'cafés!', 'divides')",
+        "divides",
+        false,
+    ),
+    // pgTAP writes the second line as a comment.
+    ("SELECT ok(true, 'one\rtwo')", "ok(true, 'one\rtwo')", true),
+    ("SELECT pass(/* none */)", "pass(/* none */)", true),
+    (
+        "SELECT -- why\n  ok( -- first\n    true, -- second\n    'explains' -- third\n  )",
+        "explains",
+        false,
+    ),
+    (
+        "SELECT /* a */ /* b */ ok(true, 'aliased') AS t",
+        "aliased",
+        false,
+    ),
+    (
+        "WITH n AS (SELECT 1) /* a */ SELECT /* b */ ok(true, 'after with')",
+        "after with",
+        false,
+    ),
+    ("SELECT ok(true, 'part') || 'x'", "", false),
+    ("SELECT ok(true, 'first'), ok(true, 'second')", "", false),
+    // The assertion is part of another statement.
+    ("PREPARE q AS SELECT ok(true, 'prepared')", "", false),
+    ("SELECT * FROM (SELECT ok(true, 'inner')) t", "", false),
+];
+
+/// Calls whose last argument is a value, although other calls with as many end with a description. The
+/// name is the whole call.
+const VALUES: &[&str] = &[
+    "function_lang_is('f', ARRAY['int'], 'sql')",
+    "function_returns('f', ARRAY['int'], 'int')",
+    "volatility_is('f', ARRAY['int'], 'stable')",
+    "is_indexed('s', 't'::name, 'c')",
+    "has_index('t', 'i', 'lower(c)')",
+    "domain_type_is('s'::name, 'd', 'int')",
+    "domain_type_isnt('s'::name, 'd', 'int')",
+    "is_ancestor_of('s', 'a', 's', 'b')",
+    "isnt_ancestor_of('s', 'a', 's', 'b')",
+    "is_descendent_of('s', 'a', 's', 'b')",
+    "isnt_descendent_of('s', 'a', 's', 'b')",
+    "function_lang_is('s', 'f', ARRAY['int'], 'sql')",
+    "function_returns('s', 'f', ARRAY['int'], 'int')",
+    "volatility_is('s', 'f', ARRAY['int'], 'stable')",
+    "function_owner_is('s', 'f', ARRAY['int'], 'alice')",
+    "col_type_is('s'::name, 't'::name, 'c'::name, 'int')",
+    "policy_cmd_is('s', 't', 'p'::name, 'all')",
+    "rule_is_on('s', 't', 'r'::name, 'insert')",
+    "col_type_is('s', 't', 'c', 'int'::name, 'text')",
+    // An array in a string.
+    "tables_are('s'::name, '{t}')",
+    "columns_are('s', 't'::name, ' {c}')",
+    "table_privs_are('s', 't', 'alice'::name, '[1:1]={SELECT}')",
+];
+
+/// Functions with a marker each, and the name of the test that `runtests()` makes of it.
+const XUNIT: &[(&str, bool)] = &[
+    ("app.test_total()", true),
+    ("app.\"test Quoted\"()", true),
+    ("app.test_comment(/* none */)", true),
+    ("app.setup_total()", false),
+    ("app.latest()", false),
+    // `runtests()` calls it without its argument and fails.
+    ("app.test_helper(a int)", false),
+];
+
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn pgtap_assertions_and_test_functions_are_tests_that_own_their_markers() {
+    let mut project = Project::new();
+    let program = ".include \"mara.dl\"\n\
+                   .decl found(path: Path, line: number, last: number, name: symbol, own: symbol)\n\
+                   found(p, l, z, n, d) :- test_declaration(p, l, z, \"\", n, d).\n";
+    project.write(".mara/rules/tests.dl", program);
+    let config = project.read(".mara/config.toml")
+        + "\n[queries.found]\nprogram = \".mara/rules/tests.dl\"\nrelation = \"found\"\n\
+           description = \"Tests\"\n\n[code.languages.postgres]\ninclude = [\"**/*.sql\"]\n\
+           comment_prefixes = [\"--\", \"*\"]\n";
+    project.write(".mara/config.toml", config);
+    project.install_grammar("postgres");
+    project.install_tests("postgres");
+
+    let mut source = String::new();
+    let mut line = 1;
+    // The rows of `found`, and the links of the markers.
+    let (mut tests, mut owners) = (Vec::new(), Vec::new());
+    let mut add = |sql: &str, name: Option<&str>, test: Option<bool>| {
+        source += &format!("-- @mara verifies REQ-AUDIT\n{sql};\n");
+        let last = line + sql.lines().count() as u64;
+        if let Some(derived) = test {
+            let own = if derived { "derived" } else { "own" };
+            tests.push(json!(["tests/a.sql", line + 1, last, name.unwrap(), own]));
+        }
+        owners.push(at(if name.is_some() { line + 1 } else { 1 }, name, line));
+        line = last + 1;
+    };
+    for (sql, name, derived) in PGTAP {
+        let name = Some(*name).filter(|name| !name.is_empty());
+        add(sql, name, name.map(|_| *derived));
+    }
+    for call in VALUES {
+        add(&format!("SELECT {call}"), Some(call), Some(true));
+    }
+    for (function, test) in XUNIT {
+        let sql = format!(
+            "CREATE FUNCTION {function} RETURNS SETOF text LANGUAGE sql AS $$\n\
+             SELECT ok(true, 'inside')\n$$"
+        );
+        let name = &function[..function.find('(').unwrap()];
+        add(&sql, Some(name), test.then_some(false));
+    }
+    // The grammar reads this body, and its assertion is still a part of the function.
+    let atomic = "CREATE FUNCTION app.setup_atomic() RETURNS text LANGUAGE sql BEGIN ATOMIC\n\
+                  SELECT ok(true, 'in setup');\nEND";
+    add(atomic, Some("app.setup_atomic"), None);
+    project.write("tests/a.sql", source);
+
+    let mut mcp = project.mcp();
+    let result = mcp.call("query_execute", json!({"name": "found", "limit": 100}));
+    let mut found: Vec<Value> = (result["rows"].as_array().unwrap().iter())
+        .map(|row| row["values"].clone())
+        .collect();
+    found.sort_by_key(|row| row[1].as_u64());
+    assert_eq!(found, tests);
+    assert_eq!(links(&mut mcp, "REQ-AUDIT", "tests/a.sql"), owners);
 }
