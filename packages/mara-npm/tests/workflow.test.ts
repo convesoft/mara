@@ -216,6 +216,17 @@ test("a live run's Prepare looks for the dry run and hands on what it found", ()
   assert.match(block, /^ {6}actions: read$/m);
 });
 
+test("Publish looks for the recorded dist-tags without failing or hiding a failure", () => {
+  const find = steps("publish")
+    .split(/^      - /m)
+    .find((text) => text.startsWith("name: Find the dist-tags that an earlier attempt recorded"));
+  assert.ok(find, "Publish looks for no recorded dist-tags");
+  // A missing `name` is an error of the action; a `pattern` without a match is none.
+  assert.match(find, /^ +pattern: dist-tags-before$/m);
+  assert.doesNotMatch(find, /^ +name: dist-tags-before$/m);
+  assert.doesNotMatch(find, /continue-on-error/);
+});
+
 test("the jobs and artifacts have the names that release-find-dry-run.sh reads", () => {
   assert.match(steps("dry-run"), /^ {4}name: Dry run$/m);
   assert.match(steps("publish"), /^ {4}name: Publish$/m);
