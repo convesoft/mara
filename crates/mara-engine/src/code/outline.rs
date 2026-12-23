@@ -372,9 +372,8 @@ impl Outline {
         found.sort_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)));
         found.dedup_by(|later, earlier| later.0 == earlier.0);
         // Each declaration's parent and end, by a sweep over the nesting of their ranges. A
-        // declaration ends where its parent does at the latest, so that the comments and blank space
-        // cut from the parent are not visited again. HTML's grammar puts the blank space before the
-        // next tag inside an element without an end tag.
+        // declaration ends where its parent does at the latest, so that the blank space and the
+        // comments cut from the parent are not visited again.
         let mut declarations = Vec::with_capacity(found.len());
         let mut parent_starts = Vec::with_capacity(found.len());
         let mut attributed = HashMap::new();
@@ -395,8 +394,7 @@ impl Outline {
             if let Some(&parent) = open.last() {
                 range.end = range.end.min(declarations[parent].range.end);
             }
-            let text = &contents[range.start.min(range.end)..range.end];
-            range.end -= text.iter().rev().take_while(blank).count();
+            range.end = range.start + contents[range.clone()].trim_ascii_end().len();
             range.end = own_end(&comments, &range, column(range.start));
             declarations.push(Declaration {
                 name: declaration.name.clone(),

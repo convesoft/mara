@@ -17,7 +17,9 @@ mod grammar;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;
 mod html;
+mod lean;
 mod markers;
+mod postgres;
 mod shell;
 mod update;
 mod yaml;
@@ -74,6 +76,9 @@ pub struct Files {
     pub tree: Tree,
     pub modes: BTreeMap<String, u32>,
 }
+
+/// A debug build takes seconds to load the PostgreSQL grammar, and longer on a busy machine.
+const LOAD_MS: (&str, &str) = ("MARA_TEST_GRAMMAR_LOAD_MS", "60000");
 
 /// A disposable project, removed on drop.
 pub struct Project {
@@ -387,7 +392,8 @@ fn client(root: &Path, home: &Path, args: &[&str]) -> Command {
         .current_dir(root)
         .env_clear()
         .env("TMPDIR", std::env::temp_dir())
-        .env("HOME", home);
+        .env("HOME", home)
+        .env(LOAD_MS.0, LOAD_MS.1);
     command
 }
 
@@ -633,7 +639,8 @@ impl Mcp {
             .current_dir(directory)
             .env_clear()
             .env("MARA_NO_DAEMON", "1")
-            .env("TMPDIR", std::env::temp_dir());
+            .env("TMPDIR", std::env::temp_dir())
+            .env(LOAD_MS.0, LOAD_MS.1);
         if let Some(home) = home {
             command.env("HOME", home);
         }

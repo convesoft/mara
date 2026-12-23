@@ -39,3 +39,9 @@ run = "ancestor::testsuite[1]/@timestamp"
 class = "@classname"
 file = "@file"
 line = "@line"
+
+# Bats names no run, but the time when it wrote each file's results. Its `binary` is the test file.
+[bats]
+extends = "junit"
+run = "ancestor::testsuite[1]/@timestamp"
+binary = "@classname"

@@ -15,7 +15,7 @@ mod module;
 
 use std::collections::HashMap;
 use std::fs;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -586,6 +586,95 @@ impl Capture {
     }
 }
 
+/// The setting of a pattern, `(#set! test.name.quoted)`, whose `@test.name` captures the quotes
+/// around the name too, where the grammar has no node for the text between them.
+const QUOTED: &str = "test.name.quoted";
+
+/// The setting of a pattern, `(#set! line.start)`, whose matches count only when their first capture
+/// is the first text of its line, where the runner reads lines and not the language's syntax.
+const LINE_START: &str = "line.start";
+
+/// By pattern of `query`, whether it has the setting `key`.
+fn has_setting(query: &Query, key: &str) -> Vec<bool> {
+    let has = |pattern| {
+        let settings = query.property_settings(pattern);
+        settings.iter().any(|setting| &*setting.key == key)
+    };
+    (0..query.pattern_count()).map(has).collect()
+}
+
+/// Whether only blanks are between the start of the line and `at`.
+fn starts_line(contents: &[u8], at: usize) -> bool {
+    let before = contents[..at].iter().rev();
+    let mut text = before.skip_while(|byte| matches!(byte, b' ' | b'\t'));
+    text.next().is_none_or(|byte| *byte == b'\n')
+}
+
+/// Extends each test at `opened`, indices of `syntax.tests` and `syntax.declarations`, over its body
+/// to one of `closes`: a grammar that does not know the runner's syntax can read the first line of a
+/// test, the lines of its body and its end as nodes side by side. Such a grammar can also hide the
+/// end, or the start of the next test, so the lines decide what the body is ([`body_end`]). A test
+/// without a body keeps the lines of its own node.
+fn extend(
+    syntax: &mut Syntax,
+    contents: &[u8],
+    mut opened: Vec<(usize, usize)>,
+    mut closes: Vec<Range<usize>>,
+) {
+    let start = |syntax: &Syntax, test: usize| syntax.tests[test].test.range.start;
+    opened.sort_by_key(|&(test, _)| start(syntax, test));
+    closes.sort_by_key(|close| close.end);
+    for at in 0..opened.len() {
+        let (test, declaration) = opened[at];
+        let own = syntax.tests[test].test.range.clone();
+        let next = opened.get(at + 1).map(|&(next, _)| start(syntax, next));
+        let until = next.unwrap_or(contents.len());
+        if let Some(end) = body_end(contents, &own, until, &closes) {
+            syntax.tests[test].test.range.end = end;
+            syntax.declarations[declaration].range.end = end;
+        }
+    }
+}
+
+/// The end of the body of the test that starts at `own`, before `until`: the first of `closes` on
+/// the same line, else the one that ends with the first text of the first line that is not indented
+/// deeper than the test. The body holds no other text of `own`, as `@test`.
+fn body_end(
+    contents: &[u8],
+    own: &Range<usize>,
+    until: usize,
+    closes: &[Range<usize>],
+) -> Option<usize> {
+    let indent = |line: &[u8]| {
+        let text = |byte: &u8| !matches!(byte, b' ' | b'\t');
+        line.iter().position(text).unwrap_or(line.len())
+    };
+    let line = contents[..own.start].iter().rposition(|&b| b == b'\n');
+    let test_indent = indent(&contents[line.map_or(0, |at| at + 1)..]);
+    let word = &contents[own.clone()];
+    let mut start = own.end;
+    let lines = contents.get(own.end..until)?;
+    for (index, line) in lines.split_inclusive(|byte| *byte == b'\n').enumerate() {
+        let (depth, end) = (indent(line), start + line.len());
+        let close = closes.get(closes.partition_point(|close| close.end <= start));
+        let close = close.map(|close| close.end);
+        if index == 0 {
+            if close.is_some_and(|close| close <= end) {
+                return close;
+            }
+        } else if !line.trim_ascii().is_empty() {
+            if line.windows(word.len().max(1)).any(|part| part == word) {
+                return None;
+            }
+            if depth <= test_indent {
+                return close.filter(|close| *close == start + depth + 1);
+            }
+        }
+        start = end;
+    }
+    None
+}
+
 /// The source of `node`.
 fn text(node: Node, contents: &[u8]) -> String {
     String::from_utf8_lossy(&contents[node.byte_range()]).into_owned()
@@ -646,6 +735,13 @@ struct Worker {
     test: Capture,
     /// Marks a test whose cases can have other names than the test.
     derived: Option<u32>,
+    /// Marks a test whose node ends before its body, and the end of such a body.
+    open: Option<u32>,
+    close: Option<u32>,
+    /// By pattern, whether it has the setting [`QUOTED`].
+    quoted: Vec<bool>,
+    /// By pattern, whether it has the setting [`LINE_START`].
+    line_start: Vec<bool>,
     /// Marks a node whose tests the runner does not run.
     excluded: Option<u32>,
     namespace: Capture,
@@ -694,6 +790,10 @@ impl Worker {
             parser,
             test: Capture::new(&query, "test"),
             derived: query.capture_index_for_name("test.derived"),
+            open: query.capture_index_for_name("test.open"),
+            close: query.capture_index_for_name("test.close"),
+            quoted: has_setting(&query, QUOTED),
+            line_start: has_setting(&query, LINE_START),
             excluded: query.capture_index_for_name("test.excluded"),
             namespace: Capture::new(&query, "namespace"),
             module: Capture::new(&query, "test.module"),
@@ -736,6 +836,7 @@ impl Worker {
         };
         let mut syntax = Syntax::default();
         nodes(&tree, &mut syntax);
+        let (mut opened, mut closes) = (Vec::new(), Vec::new());
         let mut progress = |_: &tree_sitter::QueryCursorState| match Instant::now() < deadline {
             true => ControlFlow::Continue(()),
             false => ControlFlow::Break(()),
@@ -745,19 +846,34 @@ impl Worker {
         let mut matches =
             cursor.matches_with_options(&self.query, tree.root_node(), contents, options);
         while let Some(found) = matches.next() {
+            if self.line_start[found.pattern_index]
+                && let Some(first) = found.captures().first()
+                && !starts_line(contents, first.node.start_byte())
+            {
+                continue;
+            }
             let captured = |index: Option<u32>| {
                 (found.captures().iter()).find(|capture| Some(capture.index) == index)
             };
             // A test or suite that `tags.scm` does not define, as a call in JavaScript, still owns
             // the markers on it.
             for (capture, is_test) in [(&self.test, true), (&self.namespace, false)] {
-                let Some((node, named)) = capture.find(found, contents) else {
+                let Some((node, mut named)) = capture.find(found, contents) else {
                     continue;
                 };
+                if is_test && self.quoted[found.pattern_index] {
+                    let mut name = named.name.chars();
+                    name.next();
+                    name.next_back();
+                    named.name = name.as_str().to_owned();
+                }
                 syntax
                     .declarations
                     .push(declaration(node, named.name.clone()));
                 if is_test {
+                    if captured(self.open).is_some() {
+                        opened.push((syntax.tests.len(), syntax.declarations.len() - 1));
+                    }
                     let derived = captured(self.derived).is_some();
                     syntax.tests.push(NamedTest {
                         test: named,
@@ -767,6 +883,7 @@ impl Worker {
                     syntax.namespaces.push(named);
                 }
             }
+            closes.extend(captured(self.close).map(|close| close.node.byte_range()));
             if let Some(node) = captured(self.excluded) {
                 syntax.excluded.push(node.node.byte_range());
             }
@@ -787,6 +904,7 @@ impl Worker {
         if Instant::now() >= deadline {
             return Err(late());
         }
+        extend(&mut syntax, contents, opened, closes);
         Ok(syntax)
     }
 }

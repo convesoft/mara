@@ -26,7 +26,7 @@ Implements REQ-CODE-MARKER-LINKS.
 - A comment that starts with `<!--` ends a marker at `-->`, at both levels. The basic scan goes on after it, so a line can hold several comments.
 - `queries/html/tags.scm` makes each element a declaration with the name of its tag.
 - Comments that tree-sitter-html finds inside a tag are no comments. It takes one from an attribute value that starts with `<!--`.
-- A declaration ends at its last text. tree-sitter-html puts the blank space before the next tag inside an element without an end tag, so `get` returned the next line too.
+- A test holds that `get` of an element without an end tag stops before the next element. `main` ends each declaration before its trailing blank space.
 - `crates/mara/tests/code/html.rs` covers owners, rename with LF and CRLF, and the fallback, through the CLI and the daemon.
 - A debug build scans 1.2 MB with 40,000 sibling elements in 5.4 s, linear from 5,000 elements. Nesting 1,000 deep takes 1.4 s. At 2,000 the file falls back with `unavailable-grammar`.
 
