@@ -15,6 +15,14 @@ tests = "https://raw.githubusercontent.com/convesoft/mara"
 
 [languages]
 
+[languages.go]
+version = "0.25.0"
+wasm = "https://github.com/tree-sitter/tree-sitter-go/releases/download/v0.25.0/tree-sitter-go.wasm"
+tags = ["https://raw.githubusercontent.com/tree-sitter/tree-sitter-go/v0.25.0/queries/tags.scm"]
+checksum = "blake3:f57fbddf2fd0a7a00b6e771e9ace1a77d805661feb624fb3ddabc64b228599f9"
+extensions = ["go"]
+comment_prefixes = ["//"]
+
 [languages.javascript]
 version = "0.25.0"
 wasm = "https://github.com/tree-sitter/tree-sitter-javascript/releases/download/v0.25.0/tree-sitter-javascript.wasm"
@@ -51,6 +59,7 @@ tags = ["https://raw.githubusercontent.com/convesoft/mara/067fa5b003add0d2edf4c7
 checksum = "blake3:8a0706fd454a90811494f35d558e5fd650feab2dc1d9823f63876d8c559ada41"
 extensions = ["sh", "bash", "bats"]
 comment_prefixes = ["#"]
+tests = { commit = "bc4a8e0e2fb087aae9236023904d6fa938212d11", checksum = "blake3:0caef4430d6602141b1713bd61bf9bbdb142be6f0b04060386bf09ea0e494813" }
 
 [languages.typescript]
 version = "0.23.2"

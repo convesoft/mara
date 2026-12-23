@@ -12,6 +12,8 @@ use std::time::Duration;
 
 /// The fixture grammars: language, version, and the `.wasm` file's name in its directory.
 pub const GRAMMARS: &[(&str, &str, &str)] = &[
+    ("css", "0.25.0", "tree-sitter-css.wasm"),
+    ("go", "0.25.0", "tree-sitter-go.wasm"),
     ("rust", "0.24.2", "tree-sitter-rust.wasm"),
     ("python", "0.25.0", "tree-sitter-python.wasm"),
     ("html", "0.23.2", "tree-sitter-html.wasm"),

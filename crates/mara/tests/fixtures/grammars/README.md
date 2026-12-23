@@ -4,6 +4,7 @@ Files of tree-sitter grammars for the [grammar tests](../../code/grammar.rs). Ea
 
 | File | Source | SHA-256 |
 | --- | --- | --- |
+| `css/tree-sitter-css.wasm` | <https://github.com/tree-sitter/tree-sitter-css/releases/tag/v0.25.0>, whose `tree-sitter-css.tar.gz` holds no `queries/tags.scm` | `8a23977fe271357cce6f254ef88c9bebf3854602d8046605aef6a45c02135c59` |
 | `rust/tree-sitter-rust.wasm` | <https://github.com/tree-sitter/tree-sitter-rust/releases/tag/v0.24.2> | `24c89bd9252255e4aebbcbd7d2d308bd92c86dd95a130fdc80efa49577b8d738` |
 | `rust/tags.scm` | same release, `tree-sitter-rust.tar.gz` (SHA-256 `953d7a7122cc004d3ad516ae193dde408e633c2da59356ba67e713f3e52d73fc`) | `f22867fdebde5cb091861c08d34690dc2540f4318068bf81be9f6b0d348ab8c1` |
 | `python/tree-sitter-python.wasm` | <https://github.com/tree-sitter/tree-sitter-python/releases/tag/v0.25.0> | `16108b50df4ee9a30168794252ab55e7c93bfc5765d7fa0aa3e335752c515f47` |
@@ -11,6 +12,8 @@ Files of tree-sitter grammars for the [grammar tests](../../code/grammar.rs). Ea
 | `html/tree-sitter-html.wasm` | <https://github.com/tree-sitter/tree-sitter-html/releases/tag/v0.23.2>, whose `tree-sitter-html.tar.xz` holds no `queries/tags.scm` | `c48fcd82c7ea8bf943180088ba7f28c48b2bb5287874179168bf9d31e394cf85` |
 | `javascript/tree-sitter-javascript.wasm` | <https://github.com/tree-sitter/tree-sitter-javascript/releases/tag/v0.25.0> | `5fb488d0cabb4775a594bab85682de5ad6ce83c0d6ac997a9f82dd084d571240` |
 | `javascript/tags.scm` | same release, `tree-sitter-javascript.tar.gz` (SHA-256 `3385229430f686c6ff6e756168d7e05a01da4c45acb7708239edc9fa9ee41514`) | `6ef988cce5a428a15b5460e3ee96f1478705f965fc6e848a91a18bfa6c6f0212` |
+| `go/tree-sitter-go.wasm` | <https://github.com/tree-sitter/tree-sitter-go/releases/tag/v0.25.0> | `9504573f352b20be7f2f1911754d710622aedc15afff16d5ed8fb5645681aee7` |
+| `go/tags.scm` | same release, `tree-sitter-go.tar.gz` (SHA-256 `ac412018d59f7cd5bb72fbde557e9ebf9fdfac12c5853f2bb03669f980a953bb`) | `d1a9b1f678fe0278b85054e2dc56a28ef26aa478b8c88fb2b0dd83cdcdb9db35` |
 | `typescript/tree-sitter-typescript.wasm` | <https://github.com/tree-sitter/tree-sitter-typescript/releases/tag/v0.23.2> | `778025db5a8be0e70f8ccc3671e486dfeddd048c25d9e8a70c26de2e1bf6f97d` |
 | `typescript/tags.scm` | `queries/tags.scm` at that tag (SHA-256 `b391288bcc71b513a5df7c9bb232d8bc7418d7e274b125aa0aa4bdd6121a0338`), a line feed, and `javascript/tags.scm`, which is the same at the tag v0.23.1 that TypeScript's grammar uses | `f4bf7fbd23cf628b69014aec145a80718506ad68c33ae5552c42a7bae7053450` |
 | `shell/tree-sitter-bash.wasm` | <https://github.com/tree-sitter/tree-sitter-bash/releases/tag/v0.25.1>, whose `tree-sitter-bash.tar.gz` holds no `queries/tags.scm` | `8292919c88a0f7d3fb31d0cd0253ca5a9531bc1ede82b0537f2c63dd8abe6a7a` |
