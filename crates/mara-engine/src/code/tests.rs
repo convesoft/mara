@@ -85,6 +85,11 @@ fn ends_a_marker_at_the_closing_delimiter_of_its_comment() {
         link(8, "REQ-G"),
     ];
     assert_eq!(scan(text, css), found);
+    // The `*` of the start can be the one that ends the comment.
+    let empty = b"/**/ a { } /* @mara implements REQ-A */\n/*\n*/ /* @mara implements REQ-B */\n\
+                  /**//** @mara implements REQ-C */\n/*/ @mara implements REQ-D */\n";
+    let found = [link(1, "REQ-A"), link(3, "REQ-B"), link(4, "REQ-C")];
+    assert_eq!(scan(empty, css), found);
     let malformed = b"/* @mara implements */\n/* @mara implements REQ-A REQ-B */\n\
                       /* @mara implements REQ-A * /\n";
     assert_eq!(scan(malformed, css), [(1, None), (2, None), (3, None)]);
