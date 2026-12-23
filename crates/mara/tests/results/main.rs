@@ -1,5 +1,6 @@
 //! `results read` through the real CLI in disposable projects, on a real report of nextest
-//! 0.9.152, of Vitest and of pytest 9.2.0 (`tests/fixtures/results`) and on small ones written here.
+//! 0.9.152, of Vitest, of pytest 9.2.0 and of Go 1.27.5 (`tests/fixtures/results`) and on small ones
+//! written here.
 
 #![cfg(unix)]
 
@@ -975,4 +976,302 @@ fn a_bats_report_needs_the_path_that_bats_was_given() {
     // As from a shell variable that is not set.
     let empty = bats(&["bats.xml"], "");
     dir.refuses(&empty, 2, "invalid-argument", &["--base-path"]);
+}
+
+/// The arguments of `mara results read <reports>` of `go test -json` for the candidate `c`.
+fn go_test<'a>(reports: &[&'a str]) -> Vec<&'a str> {
+    let options = [
+        "--reporter",
+        "go-test",
+        "--go-list",
+        "go-list.json",
+        "--candidate",
+        "c",
+    ];
+    [&["results", "read"], reports, &options].concat()
+}
+
+/// Writes `go-list.json` for the package `a`, which has test files of both of its packages, the
+/// package `b` without a test file, and the package `c` outside the project.
+fn go_list(dir: &Dir) {
+    let root = dir.project();
+    let packages = [
+        json!({
+            "Dir": root.join("a"), "ImportPath": "m/a",
+            "TestGoFiles": ["a_test.go"], "XTestGoFiles": ["x_test.go"],
+        }),
+        json!({"Dir": root.join("b"), "ImportPath": "m/b"}),
+        json!({"Dir": dir.root.join("c"), "ImportPath": "m/c", "TestGoFiles": ["c_test.go"]}),
+    ];
+    let list = packages.map(|package| format!("{package:#}\n"));
+    dir.write("go-list.json", &list.concat());
+}
+
+/// The event `action` of `package` and, unless it is empty, `test`, as `go test -json` writes it.
+fn event(action: &str, package: &str, test: &str) -> String {
+    let mut event = json!({"Time": "t", "Action": action, "Package": package});
+    if !test.is_empty() {
+        event["Test"] = json!(test);
+    }
+    format!("{event}\n")
+}
+
+/// The run of the Go report fixture, whose sources are in `tests/fixtures/results/go`: the time of
+/// the first event that has one.
+const GO_RUN: &str = "2026-12-23T12:17:15.026298499+01:00";
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_go_report_gives_a_row_for_each_attempt_and_test_file_of_the_package() {
+    let dir = Dir::new();
+    let module = dir.project().join("app");
+    let list = fixture("go-list.json").replace("/workspace", module.to_str().unwrap());
+    dir.write("go-list.json", &list);
+    dir.write("go-test.json", &fixture("go-test.json"));
+    let mut expected = Vec::new();
+    let mut add = |package: &str, files: &[&str], name: &str, results: &[&str]| {
+        let case = format!("example.com/notes/{package} {name}");
+        let test = name.split('/').next().unwrap();
+        for (result, attempt) in results.iter().zip(1..) {
+            for file in files {
+                let path = format!("app/{package}/{file}");
+                let case = case.trim_end();
+                expected.push(json!([
+                    GO_RUN, "c", case, attempt, result, path, 0, "", test
+                ]));
+            }
+        }
+    };
+    let math = &["math_test.go"][..];
+    let store = &["store_test.go"][..];
+    // The file that a build tag leaves out is not in the package.
+    let text = &["export_test.go", "text_test.go"][..];
+    // It does not compile.
+    add("broken", &["broken_test.go"], "", &["error"]);
+    add("text", text, "TestWorks", &["pass"]);
+    add("math", math, "TestWorks", &["pass"]);
+    add("math", math, "TestAdds", &["fail"]);
+    add("math", math, "TestAdds/small", &["pass"]);
+    add("math", math, "TestAdds/too_large", &["fail"]);
+    add("text", text, "TestWorks/first", &["pass"]);
+    add("text", text, "TestWorks/first/deep", &["pass"]);
+    add("text", text, "TestWorks/second/part", &["pass"]);
+    add("text", text, "TestPrints", &["pass"]);
+    add("text", text, "TestPrints/on_paper", &["skipped"]);
+    // One in each of the two packages of the directory.
+    add("text", text, "TestBoth", &["pass", "pass"]);
+    add("text", text, "FuzzParse", &["pass"]);
+    add("text", text, "FuzzParse/seed#0", &["pass"]);
+    add("text", text, "Example", &["pass"]);
+    add("store", store, "TestWorks", &["pass"]);
+    // Its `TestMain` failed after the tests.
+    add("store", store, "", &["error"]);
+    assert_eq!(
+        rows_of(&dir, &go_test(&["go-test.json"])),
+        Value::Array(expected)
+    );
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_go_test_that_never_ended_or_ran_again_keeps_each_attempt() {
+    let dir = Dir::new();
+    go_list(&dir);
+    // Case, attempt, result and path of each row.
+    let found = |events: &[(&str, &str, &str)]| {
+        let events = events
+            .iter()
+            .map(|(action, package, test)| event(action, package, test));
+        dir.write("go-test.json", &events.collect::<String>());
+        let rows = rows_of(&dir, &go_test(&["go-test.json"]));
+        let rows = rows.as_array().unwrap().iter();
+        rows.map(|row| {
+            let text = |column: usize| row[column].as_str().unwrap();
+            format!("{}|{}|{}|{}", text(2), row[3], text(4), text(5))
+        })
+        .collect::<Vec<_>>()
+    };
+    let both = |rows: &[&str]| -> Vec<String> {
+        let files = ["a/a_test.go", "a/x_test.go"];
+        let rows = rows
+            .iter()
+            .flat_map(|row| files.map(|f| format!("{row}|{f}")));
+        rows.collect()
+    };
+
+    // `-count=2`, with a parallel test.
+    let twice = [
+        ("start", "m/a", ""),
+        ("run", "m/a", "TestA"),
+        ("pause", "m/a", "TestA"),
+        ("cont", "m/a", "TestA"),
+        ("fail", "m/a", "TestA"),
+        ("run", "m/a", "TestA"),
+        ("pass", "m/a", "TestA"),
+        ("fail", "m/a", ""),
+    ];
+    let attempts = both(&["m/a TestA|1|fail", "m/a TestA|2|pass"]);
+    assert_eq!(found(&twice), attempts);
+
+    // The process ended in a test, which explains the failure of the package. A second report of
+    // the package follows.
+    let crashed = [
+        ("start", "m/a", ""),
+        ("run", "m/a", "TestA"),
+        ("run", "m/a", "TestA/b"),
+        ("fail", "m/a", ""),
+        ("start", "m/a", ""),
+        ("run", "m/a", "TestA"),
+        ("pass", "m/a", "TestA"),
+        ("pass", "m/a", ""),
+    ];
+    let attempts = both(&[
+        "m/a TestA|1|error",
+        "m/a TestA|2|pass",
+        "m/a TestA/b|1|error",
+    ]);
+    assert_eq!(found(&crashed), attempts);
+
+    // Tests of one name in the two packages of a directory, side by side.
+    let mut parallel = vec![
+        ("start", "m/a", ""),
+        ("run", "m/a", "TestA"),
+        ("pause", "m/a", "TestA"),
+        ("run", "m/a", "TestA"),
+        ("pause", "m/a", "TestA"),
+        ("cont", "m/a", "TestA"),
+        ("pass", "m/a", "TestA"),
+    ];
+    let crashed = [&parallel[..], &[("fail", "m/a", "")]].concat();
+    let attempts = both(&["m/a TestA|1|pass", "m/a TestA|2|error"]);
+    assert_eq!(found(&crashed), attempts);
+    parallel.extend([("pass", "m/a", "TestA"), ("pass", "m/a", "")]);
+    let attempts = both(&["m/a TestA|1|pass", "m/a TestA|2|pass"]);
+    assert_eq!(found(&parallel), attempts);
+
+    // Stopped between two tests, and before a package had any.
+    let stopped = [
+        ("start", "m/a", ""),
+        ("start", "m/b", ""),
+        ("run", "m/a", "TestA"),
+        ("pass", "m/a", "TestA"),
+    ];
+    let rows = [
+        both(&["m/a TestA|1|pass", "m/a|1|error"]),
+        vec!["m/b|1|error|".into()],
+    ];
+    assert_eq!(found(&stopped), rows.concat());
+    // The whole report of a second run follows in the same file.
+    let whole = [
+        ("start", "m/a", ""),
+        ("run", "m/a", "TestA"),
+        ("pass", "m/a", "TestA"),
+        ("pass", "m/a", ""),
+        ("start", "m/b", ""),
+        ("skip", "m/b", ""),
+    ];
+    let attempts = both(&["m/a TestA|1|pass", "m/a TestA|2|pass", "m/a|1|error"]);
+    let rows = [attempts, vec!["m/b|1|error|".into()]].concat();
+    assert_eq!(found(&[&stopped[..], &whole].concat()), rows);
+
+    // No test: a package without tests, and benchmarks, whose end Go does not report. A failed one
+    // leaves the failure of its package.
+    let others = [
+        ("start", "m/b", ""),
+        ("skip", "m/b", ""),
+        ("start", "m/a", ""),
+        ("run", "m/a", "BenchmarkA"),
+        ("fail", "m/a", "BenchmarkA"),
+        ("fail", "m/a", ""),
+    ];
+    assert_eq!(found(&others), both(&["m/a|1|error"]));
+
+    // Outside the project, and in no package of the list.
+    let unknown = [
+        ("run", "m/c", "TestC"),
+        ("pass", "m/c", "TestC"),
+        ("pass", "m/c", ""),
+        ("run", "command-line-arguments", "TestD"),
+        ("skip", "command-line-arguments", "TestD"),
+        ("pass", "command-line-arguments", ""),
+    ];
+    let rows = [
+        "m/c TestC|1|pass|",
+        "command-line-arguments TestD|1|skipped|",
+    ];
+    assert_eq!(found(&unknown), rows);
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_go_report_or_package_list_that_cannot_be_read_whole_prints_no_rows() {
+    let dir = Dir::new();
+    go_list(&dir);
+    let whole = event("run", "m/a", "TestA") + &event("pass", "m/a", "TestA");
+    dir.write("go-test.json", &whole);
+    let untimed = "{\"Action\":\"build-fail\",\"ImportPath\":\"m/a\"}\n";
+    for (contents, part) in [
+        // Without `-json`, and a line that another command wrote.
+        ("ok  \tm/a\t0.1s\n".to_owned(), "JSON"),
+        (whole.clone() + "FAIL\n", "JSON"),
+        // Cut off.
+        (whole[..whole.len() - 4].to_owned(), "JSON"),
+        (whole.clone() + "1\n", "`Action`"),
+        (whole.replace("Action", "Act"), "`Action`"),
+        (untimed.to_owned(), "`Time`"),
+        (String::new(), "`Time`"),
+    ] {
+        dir.write("bad.json", &contents);
+        let args = go_test(&["go-test.json", "bad.json"]);
+        dir.refuses(&args, 1, "invalid-report", &["bad.json: ", part]);
+    }
+
+    let list = fs::read_to_string(dir.project().join("go-list.json")).unwrap();
+    for (contents, part) in [
+        ("m/a\n".to_owned(), "JSON"),
+        (String::new(), "no package"),
+        (list.replace("\"Dir\"", "\"Directory\""), "`Dir`"),
+        (list.replace("ImportPath", "Path"), "`ImportPath`"),
+        (
+            list.replace("[\n    \"a_test.go\"\n  ]", "1"),
+            "`TestGoFiles`",
+        ),
+        (list.replace("\"a_test.go\"", "1"), "test file"),
+    ] {
+        dir.write("go-list.json", &contents);
+        let args = go_test(&["go-test.json"]);
+        dir.refuses(&args, 1, "invalid-go-list", &["go-list.json", part]);
+    }
+}
+
+/// One package for two builds, or two modules with one path: a case could be in a file of each, so
+/// that no build's pass counts for a test of another one alone.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_go_package_listed_twice_keeps_the_files_of_both() {
+    let dir = Dir::new();
+    let package = |files: &[&str]| {
+        json!({"Dir": dir.project(), "ImportPath": "m", "TestGoFiles": files}).to_string()
+    };
+    let list = package(&["a_test.go", "linux_test.go"]) + &package(&["a_test.go", "mac_test.go"]);
+    dir.write("go-list.json", &list);
+    let events = ["run", "pass"].map(|action| event(action, "m", "TestA"));
+    let report = events.concat() + &event("pass", "m", "");
+    dir.write("go-test.json", &report);
+    let rows = rows_of(&dir, &go_test(&["go-test.json"]));
+    let paths: Vec<&Value> = (rows.as_array().unwrap().iter())
+        .map(|row| &row[5])
+        .collect();
+    assert_eq!(paths, ["a_test.go", "linux_test.go", "mac_test.go"]);
+}
+
+#[test]
+fn a_go_report_needs_the_list_of_its_packages() {
+    let dir = Dir::new();
+    let mut without = go_test(&["go-test.json"]);
+    without.drain(5..7);
+    dir.refuses(&without, 2, "invalid-argument", &["--go-list"]);
+    let vitest = [&vitest(&["a.json"])[..], &["--go-list", "go-list.json"]].concat();
+    let parts = ["`--go-list`", "`go-test`", "`vitest`"];
+    dir.refuses(&vitest, 2, "invalid-argument", &parts);
 }
