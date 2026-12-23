@@ -1,6 +1,6 @@
 ---
 title: Index Go declarations and comment markers
-status: todo
+status: in-progress
 type: feature
 priority: high
 tags:
@@ -17,4 +17,4 @@ Cover `.go` files including `_test.go`. Resolve types, functions and receiver me
 - [ ] Show the marker’s owner through `get` and `relation list` in a disposable project. Distinguish identical method names on different receiver types. Check raw strings and package comments.
 - [ ] Check fallback with a missing grammar and document the supported forms in [code links](../docs/code.mara.md).
 
-Implements REQ-ONLY-CODE-ADD-DOWNLOADS and REQ-CODE-MARKER-LINKS.
+Implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD and REQ-CODE-MARKER-LINKS.
