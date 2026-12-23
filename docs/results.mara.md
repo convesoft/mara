@@ -71,11 +71,11 @@ Query the rows as for nextest.
 | Passed when `pytest-rerunfailures` ran it again | `flaky` |
 | In a module that could not be imported | `not_run`. The module is a case in `unmatched-cases` |
 
+A test that several classes inherit has a case for each of them.
+
 Mara cannot place these cases, and they never count as a pass:
 
-- Two functions with the same name in one class or module, as in both branches of an `if`. A case of either is `ambiguous`.
 - A test whose decorator returns another function without `functools.wraps`. pytest reports the line of that function, so the case is `no_declaration` and the test `not_run`.
-- A decorated test that a class inherits. Without decorators, a case of each subclass counts for the inherited test.
 - A test that Mara does not [recognize](#test-declarations), as one with a name that `python_functions` allows, and a doctest.
 
 A plugin that runs a failed test again without reporting it hides the failure. The case is then `pass`.
@@ -176,10 +176,10 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - A JavaScript or TypeScript test is a call of `test` or `it` with a title, also with Vitest's modifiers, such as `test.skip`, `it.skipIf(…)` and `test.each(…)`. `describe` and `suite` give the suites. A marker above the call belongs to it.
 - A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`. Mara cannot see that such a call shares the line of a test with a [computed title](#when-a-case-fits-several-tests), and would give its case to that test. Keep them on separate lines.
 - A JavaScript or TypeScript query pinned at commit `3238eb1` misses a title in parentheses or with a type, `await`, `new`, an assignment or a unary operator, as `test(name as string, …)`. On a shared line, the case of such a test can count for another one. Run [`mara code update`](code.mara.md#update-pins).
-- A Python test is a function or method whose name starts with `test`, at the top level of a module or of a test class, or in an `if` there. A test class has a name that starts with `Test`, or a base class, as `unittest.TestCase` tests have. A fixture is no test, and neither is a function inside another one. A marker above the function or its decorators belongs to it. The classes give the suites.
+- A Python test is a function or method whose name starts with `test`. It starts with its first decorator, and a marker above or below a decorator belongs to it. Fixtures, everything inside a function, and the methods of a class that is no test class are no tests. A test class has a name that starts with `Test`, or a base class, as `unittest.TestCase` tests have. The classes give the suites.
 - Mara does not read pytest's configuration, and shows a function as a test also when pytest does not collect its file or class. To mark tests of a class that others only inherit, give it a name that starts with `Test` and `__test__ = False`, and set `__test__ = True` in each subclass.
 - A JavaScript or TypeScript test's name is the text of a plain title. A title with an escape, a substitution or an expression keeps its source form, as `` `adds ${n}` ``.
-- The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. Mara adds `@test.derived` for a test whose cases can have other names. Tests, modules and suites own markers as the declarations of `tags.scm` do. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
+- The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. Mara adds `@test.derived` for a test whose cases can have other names, and `@test.excluded` for a node whose functions the runner does not collect. Tests, modules and suites own markers as the declarations of `tags.scm` do. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
 - `@test.module.definition`, `@test.module.name` and `@test.module.path` capture a module that names its file. The Rust query finds `#[path = "…"] mod name;`. Mara follows it when the module is outside every inline module and the file is in the project. Below such a file, it follows inline modules and further modules with a `#[path]`.
 - A pattern with these captures and a predicate that Mara does not evaluate makes the grammar `unavailable-grammar`.
 - A pinned query that is not in the cache, does not match its pin or is no query of the pinned grammar makes the grammar `unavailable-grammar`.
@@ -200,7 +200,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - A report or crate description over 64 MiB, or an XML report with a DTD, is refused. So is a Vitest report in which no test has a location.
 - A Vitest test that never ended, because its worker crashed, is `error`. One that passed after a retry has a `fail` before its `pass`, whatever the number of retries.
 - A Vitest file that did not load, or whose tests do not explain its failure, gives one more case named after the file.
-- A pytest report in which no case has a file is refused. A case has a row for its line and one for its name, because a declaration starts below its decorators.
+- A pytest report in which no case has a file is refused.
 - pytest repeats a case in its report for each run of `pytest-rerunfailures`, without the failure. Mara gives every such attempt but the last a `fail`. It does the same for a test that you ask pytest to run twice under one name.
 - With nextest's `flaky-result = "fail"`, a case that passed on a retry is reported as `fail`, as nextest reports it.
 - A case has a row for each attempt and each place. For `math::tests::works` in the library of a crate below `app/`, the places are module `math::tests` in `app/src/lib.rs`, module `tests` in `app/src/math.rs` and `app/src/math/mod.rs`, and `app/src/math/tests.rs` and `app/src/math/tests/mod.rs`.
@@ -422,8 +422,8 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 | Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
 
 - **Decision** pytest is the runner for Python, also for `unittest` classes. Its own JUnit reporter needs no plugin, and the `xunit1` form gives the file, line, classes and values of each case.
-- **Decision** Give each case a place by its line and one by its classes and name. The line is that of the first decorator, which no declaration holds. The name alone would lose tests that a class inherits.
-- **Decision** Let a repeated name in one scope be `ambiguous`. The line could tell undecorated functions apart, but two rules for the same case would then disagree.
+- **Decision** Place a case by its file, line and name. pytest reports the line of the first decorator, so the declaration of a decorated test starts there too.
+- **Rejected** Placing a case by its classes and name. A decorator or a second definition can put another function under that name, and its pass would count for a test that never ran.
 - **Rejected** The default `xunit2` form. It has neither file nor line, and `a.b.C` can be a class `C` in `a/b.py` or `b.C` in `a.py`.
 - **Rejected** The plugins `pytest-json-report` and `pytest-reportlog`. Each project would install another package for values that the built-in report has.
 - **Rejected** The runner of `unittest`. It writes no report.

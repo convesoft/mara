@@ -369,7 +369,8 @@ const PYTEST: &str = r#"import pytest, unittest
 def test_plain(): pass
 async def test_async():
     def test_nested(): pass
-    class Client:
+    class TestClient(Base):
+        @decorated
         def test_connection(self): pass
 @pytest.mark.parametrize("fixture", [1, 2])
 # A comment.
@@ -413,7 +414,17 @@ elif old:
     @decorated
     def test_old(): pass
 else:
-    def test_other(): pass
+    try:
+        with old:
+            def test_other(): pass
+    except Error:
+        class TestDeep:
+            class TestDeeper:
+                class TestDeepest:
+                    def test_deep(self): pass
+class Outer:
+    class TestInHelper:
+        def test_connection(self): pass
 text = """
 def test_quoted(): pass
 """
@@ -433,16 +444,23 @@ fn each_pytest_test_is_one_row_with_its_classes_and_lines() {
         found(&project),
         [
             at(path, 2, 2, "", "test_plain"),
-            at(path, 3, 6, "", "test_async"),
-            at(path, 10, 13, "", "test_table"),
-            at(path, 25, 25, "TestNotes", "test_plain"),
-            at(path, 27, 27, "TestNotes", "test_static"),
-            at(path, 32, 32, "TestNotes::TestInner", "test_plain"),
-            at(path, 34, 34, "TestNotes", "test_in_a_class"),
-            at(path, 37, 37, "Notes", "test_unit"),
-            at(path, 44, 44, "", "test_new"),
-            at(path, 47, 47, "", "test_old"),
-            at(path, 49, 49, "", "test_other"),
+            at(path, 3, 7, "", "test_async"),
+            at(path, 8, 14, "", "test_table"),
+            at(path, 26, 26, "TestNotes", "test_plain"),
+            at(path, 27, 28, "TestNotes", "test_static"),
+            at(path, 33, 33, "TestNotes::TestInner", "test_plain"),
+            at(path, 35, 35, "TestNotes", "test_in_a_class"),
+            at(path, 38, 38, "Notes", "test_unit"),
+            at(path, 45, 45, "", "test_new"),
+            at(path, 47, 48, "", "test_old"),
+            at(path, 52, 52, "", "test_other"),
+            at(
+                path,
+                57,
+                57,
+                "TestDeep::TestDeeper::TestDeepest",
+                "test_deep"
+            ),
         ]
     );
     assert_eq!(execute(&project, "derived"), []);
@@ -459,16 +477,37 @@ fn a_marker_above_a_pytest_test_belongs_to_it() {
         "# @mara implements REQ-LOGIN\n@pytest.mark.slow\n@pytest.mark.skip\ndef test_top():\n    \
          # @mara implements REQ-AUDIT\n    pass\n\nclass TestNotes:\n    \
          @pytest.mark.slow\n    # @mara implements REQ-LOGIN-AUDIT\n    def test_top(self): pass\n\
-         text = \"# @mara implements REQ-LOGIN\"\n",
+         text = \"# @mara implements REQ-LOGIN\"\n\
+         # A fixture.\n@pytest.fixture\ndef test_note(): pass\n",
     );
-    for (item, line) in [("REQ-LOGIN", 4), ("REQ-AUDIT", 4), ("REQ-LOGIN-AUDIT", 11)] {
+    // A test starts with its first decorator, another function below its decorators.
+    for (item, line, name) in [
+        ("REQ-LOGIN", 2, "test_top"),
+        ("REQ-AUDIT", 2, "test_top"),
+        ("REQ-LOGIN-AUDIT", 9, "test_top"),
+    ] {
         let args = ["relation", "list", item, "--relation", "implemented_by"];
         let result = project.json(&args, 0);
         let links = result["connections"].as_array().unwrap();
         assert_eq!(links.len(), 1, "{item}: {links:?}");
         let code = &links[0]["neighbour"];
         assert_eq!(code["line"], line, "{item}");
-        assert_eq!(code["declaration"], "test_top", "{item}");
+        assert_eq!(code["declaration"], name, "{item}");
+    }
+    // `get` of a decorator or a line of the body returns the test with its decorators.
+    let top = "@pytest.mark.slow\n@pytest.mark.skip\ndef test_top():\n    \
+               # @mara implements REQ-AUDIT\n    pass\n";
+    let fixture = "def test_note(): pass\n";
+    for (line, content) in [
+        (1, top),
+        (2, top),
+        (4, top),
+        (6, top),
+        (14, fixture),
+        (15, fixture),
+    ] {
+        let got = project.json(&["get", &format!("scripts/test_notes.py:{line}")], 0);
+        assert_eq!(got["content"], content, "line {line}");
     }
 }
 

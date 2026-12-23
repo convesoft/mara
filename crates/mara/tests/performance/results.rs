@@ -160,12 +160,12 @@ fn results_read_counts() {
         let rows = result["rows"].as_array().unwrap().len();
         assert_eq!(rows, 20 * size * (CASES + CASES / 10), "at {size}×");
 
-        // pytest gives the line and the name of each test.
+        // pytest names one place for each case too.
         let run = cli::run(corpus.root(), &PYTEST, 0);
         assert_eq!(run.work, expected, "mara results read of pytest at {size}×");
         let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
         let rows = result["rows"].as_array().unwrap().len();
-        assert_eq!(rows, 20 * size * (CASES + CASES / 10) * 2, "at {size}×");
+        assert_eq!(rows, 20 * size * (CASES + CASES / 10), "at {size}×");
     }
 }
 

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="2" failures="3" skipped="2" tests="18" time="0.025" timestamp="2026-12-23T11:50:46.054722+01:00" hostname="host"><testcase classname="" name="web.test_broken" file="web/test_broken.py" time="0.000"><error message="collection failure">ImportError while importing test module '/workspace/web/test_broken.py'.
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="2" failures="3" skipped="2" tests="19" time="0.045" timestamp="2026-12-23T12:19:56.019700+01:00" hostname="host"><testcase classname="" name="web.test_broken" file="web/test_broken.py" time="0.000"><error message="collection failure">ImportError while importing test module '/workspace/web/test_broken.py'.
 Hint: make sure your test modules/packages have valid Python names.
 Traceback:
 /usr/lib/python3.14/importlib/__init__.py:88: in import_module
@@ -18,23 +18,24 @@ E   ModuleNotFoundError: No module named 'a_module_that_does_not_exist'</error><
 &gt;       assert text
 E       AssertionError: assert ''
 
-web/test_notes.py:40: AssertionError</failure></testcase><testcase classname="web.test_notes.TestSearch" name="test_finds[a]" file="web/test_notes.py" line="44" time="0.000" /><testcase classname="web.test_notes.TestSearch" name="test_finds[b]" file="web/test_notes.py" line="44" time="0.000" /><testcase classname="web.test_notes.TestSearch.TestTitles" name="test_finds" file="web/test_notes.py" line="50" time="0.000"><failure message="AssertionError: assert not 'found'">self = &lt;test_notes.TestSearch.TestTitles object at 0x7f56617e60d0&gt;
+web/test_notes.py:40: AssertionError</failure></testcase><testcase classname="web.test_notes.TestSearch" name="test_finds[a]" file="web/test_notes.py" line="44" time="0.000" /><testcase classname="web.test_notes.TestSearch" name="test_finds[b]" file="web/test_notes.py" line="44" time="0.000" /><testcase classname="web.test_notes.TestSearch.TestTitles" name="test_finds" file="web/test_notes.py" line="50" time="0.000"><failure message="AssertionError: assert not 'found'">self = &lt;test_notes.TestSearch.TestTitles object at 0x7f0b09cd8690&gt;
 
     def test_finds(self):
 &gt;       assert not "found"
 E       AssertionError: assert not 'found'
 
-web/test_notes.py:52: AssertionError</failure></testcase><testcase classname="web.test_notes.TestLocal" name="test_opens" file="web/shared.py" line="7" time="0.000" /><testcase classname="web.test_notes.TestLocal" name="test_finds" file="web/test_notes.py" line="59" time="0.000" /><testcase classname="web.test_notes.TestRemote" name="test_opens" file="web/shared.py" line="7" time="0.000"><failure message="AssertionError">self = &lt;test_notes.TestRemote object at 0x7f56617e6490&gt;
+web/test_notes.py:52: AssertionError</failure></testcase><testcase classname="web.test_notes.TestLocal" name="test_opens" file="web/shared.py" line="9" time="0.000" /><testcase classname="web.test_notes.TestLocal" name="test_finds" file="web/test_notes.py" line="59" time="0.000" /><testcase classname="web.test_notes.TestRemote" name="test_opens" file="web/shared.py" line="9" time="0.000"><failure message="AssertionError">self = &lt;test_notes.TestRemote object at 0x7f0b09cd8a50&gt;
 
+    @pytest.mark.filterwarnings("default")
     def test_opens(self):
 &gt;       assert self.name
                ^^^^^^^^^
 E       AssertionError
 
-web/shared.py:9: AssertionError</failure></testcase><testcase classname="web.test_notes.Notes" name="test_prints" file="web/test_notes.py" line="70" time="0.000" /><testcase classname="web.test_notes" name="test_prints" file="web/test_notes.py" line="75" time="0.000"><skipped type="pytest.skip" message="no printer">/workspace/web/test_notes.py:76: no printer</skipped></testcase><testcase classname="web.test_notes" name="test_exports" file="web/test_notes.py" line="81" time="0.000"><skipped type="pytest.xfail" message="" /></testcase><testcase classname="web.test_notes" name="test_syncs" file="web/test_notes.py" line="87" time="0.000" /><testcase classname="web.test_notes" name="test_syncs" file="web/test_notes.py" line="87" time="0.000" /><testcase classname="web.test_notes" name="test_closes" file="web/test_notes.py" line="94" time="0.000"><error message="failed on teardown with &quot;OSError: cannot close&quot;">@pytest.fixture
+web/shared.py:12: AssertionError</failure></testcase><testcase classname="web.test_notes.Notes" name="test_prints" file="web/test_notes.py" line="70" time="0.000" /><testcase classname="web.test_notes" name="test_prints" file="web/test_notes.py" line="75" time="0.000"><skipped type="pytest.skip" message="no printer">/workspace/web/test_notes.py:76: no printer</skipped></testcase><testcase classname="web.test_notes" name="test_exports" file="web/test_notes.py" line="81" time="0.000"><skipped type="pytest.xfail" message="" /></testcase><testcase classname="web.test_notes" name="test_syncs" file="web/test_notes.py" line="87" time="0.000" /><testcase classname="web.test_notes" name="test_syncs" file="web/test_notes.py" line="87" time="0.000" /><testcase classname="web.test_notes" name="test_closes" file="web/test_notes.py" line="94" time="0.000"><error message="failed on teardown with &quot;OSError: cannot close&quot;">@pytest.fixture
     def closing():
         yield
 &gt;       raise OSError("cannot close")
 E       OSError: cannot close
 
-web/test_notes.py:24: OSError</error></testcase><testcase classname="web.test_notes" name="test_retries" file="web/shared.py" line="12" time="0.000" /><testcase classname="web.test_notes" name="test_twice" file="web/test_notes.py" line="110" time="0.000" /></testsuite></testsuites>
+web/test_notes.py:24: OSError</error></testcase><testcase classname="web.test_notes" name="test_retries" file="web/shared.py" line="15" time="0.000" /><testcase classname="web.test_notes" name="test_ignores" file="web/test_notes.py" line="105" time="0.000" /><testcase classname="web.test_notes" name="test_twice" file="web/test_notes.py" line="123" time="0.000" /></testsuite></testsuites>

@@ -102,11 +102,24 @@ def test_retries():
     pass
 
 
+def ignores(function):
+    def attempt():
+        pass
+
+    return attempt
+
+
+# @mara verifies REQ-REPLACED-HERE
+@ignores
+def test_ignores():
+    assert not "called"
+
+
 if attempts:
     # @mara verifies REQ-TWICE
     def test_twice():
-        pass
+        assert not "called"
 else:
-
+    # @mara verifies REQ-ELSE
     def test_twice():
         pass

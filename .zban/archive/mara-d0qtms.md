@@ -32,7 +32,8 @@ Mara items: REQ-TEST-DECLARATIONS, REQ-READ-TEST-REPORT, REQ-LEAN-TEST-RESULTS, 
 ## Decisions made
 
 - Use the `xunit1` form of pytest's built-in report, and refuse a report without files (ADR-PYTEST-XUNIT1-REPORT).
-- Place a case by its line and by its classes and name. pytest reports the line of the first decorator.
+- Place a case by its file, line and name only. pytest reports the line of the first decorator, so the declaration of a decorated Python test starts there. The first review found that placing a case also by its classes and name could give a test the pass of another function.
+- Add the capture `@test.excluded`, because a query cannot say that a function is outside every other function.
 - Count a repeated case as a failed attempt. `pytest-rerunfailures` writes a failed attempt without its failure, so a flaky test would otherwise pass.
 - Show the worst result when one case holds several. A skipped test whose fixture then failed is `error`.
 - Recognize methods only of classes named `Test…` or with a base class. pytest's configuration is not read.

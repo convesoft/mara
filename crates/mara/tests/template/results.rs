@@ -897,7 +897,9 @@ fn a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests() {
         "REQ-FLAKY",
         "REQ-TEARDOWN",
         "REQ-REPLACED",
+        "REQ-REPLACED-HERE",
         "REQ-TWICE",
+        "REQ-ELSE",
     ];
     project.write(&contracts.map(accepted));
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
@@ -934,26 +936,28 @@ fn a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests() {
         states(cases),
         [
             "REQ-BROKEN 7:test_never_runs not_run ",
-            "REQ-EXPECTED-FAILURE 83:test_exports skipped ::test_exports",
+            "REQ-ELSE 124:test_twice pass ::test_twice",
+            "REQ-EXPECTED-FAILURE 82:test_exports skipped ::test_exports",
             "REQ-FIXTURE 17:test_note not_a_test ",
-            "REQ-FLAKY 89:test_syncs flaky ::test_syncs",
+            "REQ-FLAKY 88:test_syncs flaky ::test_syncs",
             "REQ-LOCAL 60:test_finds pass ::TestLocal::test_finds",
             "REQ-PLAIN 28:test_saves pass ::test_saves",
-            // `retries` returns a function of its own file.
-            "REQ-REPLACED 101:test_retries not_run ",
-            "REQ-SEARCH 46:test_finds pass ::TestSearch::test_finds[a]",
-            "REQ-SEARCH 46:test_finds pass ::TestSearch::test_finds[b]",
+            // `retries` and `ignores` return another function.
+            "REQ-REPLACED 100:test_retries not_run ",
+            "REQ-REPLACED-HERE 113:test_ignores not_run ",
+            "REQ-SEARCH 45:test_finds pass ::TestSearch::test_finds[a]",
+            "REQ-SEARCH 45:test_finds pass ::TestSearch::test_finds[b]",
             // Two classes inherit it.
-            "REQ-SHARED 8:test_opens fail web.test_notes.TestRemote::test_opens",
-            "REQ-SHARED 8:test_opens pass web.test_notes.TestLocal::test_opens",
-            "REQ-SKIPPED 77:test_prints skipped ::test_prints",
-            "REQ-TABLE 39:test_adds fail ::test_adds[]",
-            "REQ-TABLE 39:test_adds pass ::test_adds[[b]::c]",
-            "REQ-TABLE 39:test_adds pass ::test_adds[a]",
+            "REQ-SHARED 10:test_opens fail web.test_notes.TestRemote::test_opens",
+            "REQ-SHARED 10:test_opens pass web.test_notes.TestLocal::test_opens",
+            "REQ-SKIPPED 76:test_prints skipped ::test_prints",
+            "REQ-TABLE 33:test_adds fail ::test_adds[]",
+            "REQ-TABLE 33:test_adds pass ::test_adds[[b]::c]",
+            "REQ-TABLE 33:test_adds pass ::test_adds[a]",
             "REQ-TEARDOWN 95:test_closes error ::test_closes",
             "REQ-TITLES 51:test_finds fail ::TestSearch::TestTitles::test_finds",
             // Only the other test of that name ran.
-            "REQ-TWICE 107:test_twice ambiguous ::test_twice",
+            "REQ-TWICE 120:test_twice not_run ",
             "REQ-UNITTEST 71:test_prints pass ::Notes::test_prints",
         ]
     );
@@ -964,12 +968,18 @@ fn a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests() {
         rows(&[
             ["web.test_notes::test_retries", "no_declaration"],
             ["web/test_broken.py", "no_declaration"],
-            ["web/test_notes.py::test_twice", "ambiguous"],
+            ["web/test_notes.py::test_ignores", "no_declaration"],
         ])
     );
     let complete = [&args[..], &["--complete", "test_case"]].concat();
     for contract in contracts {
-        let passes = ["REQ-LOCAL", "REQ-PLAIN", "REQ-SEARCH", "REQ-UNITTEST"];
+        let passes = [
+            "REQ-ELSE",
+            "REQ-LOCAL",
+            "REQ-PLAIN",
+            "REQ-SEARCH",
+            "REQ-UNITTEST",
+        ];
         let outcome = if passes.contains(&contract) {
             "passed"
         } else {

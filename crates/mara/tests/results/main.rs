@@ -725,11 +725,11 @@ fn pytest_report(cases: &str) -> String {
 }
 
 /// The run of the pytest report fixture, whose sources are in `tests/fixtures/results/pytest`.
-const PYTEST_RUN: &str = "2026-12-23T11:50:46.054722+01:00";
+const PYTEST_RUN: &str = "2026-12-23T12:19:56.019700+01:00";
 
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
-fn a_pytest_report_gives_a_row_for_each_attempt_and_place() {
+fn a_pytest_report_gives_a_row_for_each_attempt_with_the_line_of_the_test() {
     let dir = Dir::new();
     dir.write("pytest.xml", &fixture("pytest.xml"));
     let row = |case: &str, attempt: u32, result: &str, at: (&str, u32), suite: &str, test: &str| {
@@ -746,20 +746,17 @@ fn a_pytest_report_gives_a_row_for_each_attempt_and_place() {
             "error",
             ("web/test_broken.py", 0),
             "",
-            "web.test_broken",
+            "",
         ),
     ];
     let notes = "web/test_notes.py";
-    // Each line is that of the first decorator, and the name of the test places it too.
     let mut own = |line: u32, attempt: u32, result: &str, classes: &str, test: &str| {
         let case = match classes {
             "" => format!("{notes}::{test}"),
             classes => format!("{notes}::{classes}::{test}"),
         };
         let test = test.split('[').next().unwrap();
-        for line in [line, 0] {
-            expected.push(row(&case, attempt, result, (notes, line), classes, test));
-        }
+        expected.push(row(&case, attempt, result, (notes, line), classes, test));
     };
     own(28, 1, "pass", "", "test_saves");
     own(33, 1, "pass", "", "test_adds[a]");
@@ -776,12 +773,14 @@ fn a_pytest_report_gives_a_row_for_each_attempt_and_place() {
     own(88, 1, "fail", "", "test_syncs");
     own(88, 2, "pass", "", "test_syncs");
     own(95, 1, "error", "", "test_closes");
-    own(111, 1, "pass", "", "test_twice");
-    // Functions of another file than the one that pytest collected have only a line.
+    // The function that the decorator returned.
+    own(106, 1, "pass", "", "test_ignores");
+    own(124, 1, "pass", "", "test_twice");
+    // Functions of another file than the one that pytest collected.
     for (index, class, line, result, test) in [
-        (15, "web.test_notes.TestLocal", 8, "pass", "test_opens"),
-        (18, "web.test_notes.TestRemote", 8, "fail", "test_opens"),
-        (31, "web.test_notes", 13, "pass", "test_retries"),
+        (8, "web.test_notes.TestLocal", 10, "pass", "test_opens"),
+        (10, "web.test_notes.TestRemote", 10, "fail", "test_opens"),
+        (17, "web.test_notes", 16, "pass", "test_retries"),
     ] {
         let case = format!("{class}::{test}");
         let at = ("web/shared.py", line);
@@ -871,13 +870,8 @@ fn a_pytest_report_that_cannot_be_read_whole_prints_no_rows() {
     let case = |attributes: &str| pytest_report(&format!("<testcase {attributes}/>"));
     let whole = "classname=\"a\" name=\"test_b\" file=\"a.py\" line=\"0\"";
     dir.write("bad.xml", &case(whole));
-    assert_eq!(
-        rows_of(&dir, &pytest(&["bad.xml"]))
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    let row = json!(["r", "c", "a.py::test_b", 1, "pass", "a.py", 1, "", "test_b"]);
+    assert_eq!(rows_of(&dir, &pytest(&["bad.xml"])), json!([row]));
     dir.write("bad.xml", &pytest_report(""));
     assert_eq!(rows_of(&dir, &pytest(&["bad.xml"])), json!([]));
     for (contents, part) in [
