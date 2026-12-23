@@ -8,6 +8,8 @@ tags:
   - sql
   - indexing
 parent: mara-yp4pek
+blocked_by:
+  - mara-fz321j
 created_at: 2026-12-22T19:20:44Z
 ---
 
@@ -17,4 +19,4 @@ Cover `.sql` migrations, schema-qualified tables, views and functions in Postgre
 - [ ] Show the marker’s owner through `get` and `relation list` in a disposable project. Check dollar-quoted function bodies, `--` inside values and overloaded functions.
 - [ ] Check fallback with a missing grammar and document the supported forms in [code links](../docs/code.mara.md).
 
-Implements REQ-ONLY-CODE-ADD-DOWNLOADS and REQ-CODE-MARKER-LINKS.
+Implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD and REQ-CODE-MARKER-LINKS.
