@@ -116,7 +116,7 @@ Put the marker on the line above the test. A marker inside a body belongs to the
 
 ## Match Apex cases to linked tests
 
-Run `mara code add apex --tests <commit>` to pin the [grammar](code.mara.md#apex-files) and Mara's test query. Name a commit of Mara's `main` that holds `queries/apex/tests.scm`. Then deploy the source to a scratch org or sandbox, run its tests and convert the report of the [Salesforce CLI](https://developer.salesforce.com/docs/platform/salesforce-cli-reference/guide/cli_reference_apex_run_test.html):
+Run `mara code add apex` to pin the [grammar](code.mara.md#apex-files) and Mara's [test query](#test-declarations). Then deploy the source to a scratch org or sandbox, run its tests and convert the report of the [Salesforce CLI](https://developer.salesforce.com/docs/platform/salesforce-cli-reference/guide/cli_reference_apex_run_test.html):
 
 ```sh
 sf project deploy start
