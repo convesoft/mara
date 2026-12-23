@@ -181,7 +181,7 @@ Mara cannot place these cases, and they never count as a pass:
 
 ## Match pgTAP cases to linked tests
 
-[pgTAP](https://pgtap.org/) tests a PostgreSQL database, and [`pg_prove`](https://pgtap.org/pg_prove.html) runs its scripts. Run `mara code add postgres --tests <commit>` to pin the [grammar](code.mara.md#sql-and-postgresql) and Mara's [test query](#test-declarations), with a commit of Mara that has `queries/postgres/tests.scm`. Then run these commands in one directory:
+[pgTAP](https://pgtap.org/) tests a PostgreSQL database, and [`pg_prove`](https://pgtap.org/pg_prove.html) runs its scripts. Run `mara code add postgres` to pin the [grammar](code.mara.md#sql-and-postgresql) and Mara's [test query](#test-declarations). Then run these commands in one directory:
 
 ```sh
 rm -rf target/tap
