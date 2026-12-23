@@ -30,7 +30,7 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 - Code files are read as bytes, in lines that end at a line feed. A marker is ASCII, so the rest of a file need not be UTF-8.
 - At grammar level, declarations are the nodes that `tags.scm` captures as `@definition.*`, each named by its match's `@name` capture, and comments are recognized by node kind (`comment`, `line_comment`, `block_comment`). A comment starts where its node starts, or on a later line of a block comment at a prefix that is the line's first text; text in a string is never a comment there, so a marker-like string is a marker at basic level only.
 - At grammar level, a marker has the same owner as its source line in `get` and `relation list`. Start at the line's first text, even for a trailing marker. A declaration owns the line if it starts there or its parent starts there and the declaration starts on the same line, as in `export function f() {}`. Otherwise the innermost declaration that contains the first text owns the line, or the file if none does.
-- If the first text is in a comment or attribute, use the owner of the line where that node starts. When the node starts at that line's first text, skip the run of comments, attributes and whitespace. Apply the same declaration start rule at the next token. If no declaration starts there, use the innermost declaration that contains the node's start, or the file. Attributes are nodes of the kinds `attribute_item`, `inner_attribute_item`, `decorator`, `annotation`, `marker_annotation` and `attribute_list`.
+- If the first text is in a comment or attribute, use the owner of the line where that node starts. When the node starts at that line's first text, skip the run of comments, attributes and whitespace. Apply the same declaration start rule at the next token. If no declaration starts there, use the innermost declaration that contains the node's start, or the file. A test of a [test query](results.mara.md#test-declarations) that starts with its attributes, as a decorated Python test, is one declaration with the function below them. Attributes are nodes of the kinds `attribute_item`, `inner_attribute_item`, `decorator`, `annotation`, `marker_annotation` and `attribute_list`.
 - At grammar level, a declaration ends before the comments at its end that stand on lines of their own and are indented no deeper than it. YAML's grammar, for example, puts the comment above the next key inside the key before it.
 - A marker names one relation and one ID, never a MID. Several items take several markers. Each marker is one code link; one whose ID several items have links to each of them.
 - A code location is addressed as `<path>:<line>`, like a narrative unit ([Narrative units](retrieval.mara.md#narrative-units)). Its line is the marker's line at basic level, and at grammar level the owning declaration's first line, or 1 for the file. `relation list` adds the declaration name at grammar level. A code link's source is the marker's path and line.
@@ -68,7 +68,7 @@ An operation reads code only when its result holds something from code.
 - It verifies a checksum, stores the files in a per-user cache, and pins version and checksum in the project configuration.
 - A catalog entry carries the language, the release's version, the URL of its `.wasm` release file, the URLs of its tags queries, whose contents joined with a line feed are its `tags.scm`, the checksum of the two files, the extensions of the language's files and its comment prefixes. A language that `[code.languages]` does not declare is declared from its entry, with `include = ["**/*.<extension>", …]`, before the pin; without an entry it is `unknown-grammar`, also with a repository.
 - For a grammar whose release has no tags query, Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
-- The built-in catalog holds rust 0.24.2, with extension `rs` and comment prefixes `//` and `///`, python 0.25.0, with `py` and `#`, javascript 0.25.0, with `js`, `mjs`, `cjs` and `jsx`, and typescript 0.23.2, with `ts`, `mts` and `cts`, the last two with `//` and `*`. TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag.
+- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own.
 - A given repository serves `<url>/<language>/<version>/grammar.wasm` and `tags.scm`, the layout of the cache without the checksum. It is trusted on first use: `code add` pins the checksum of what it fetched, and the repository with it. Every later fetch and every load checks the files against the pin: a fetch that does not match fails with `checksum-mismatch` and leaves the cache and the configuration unchanged; a load is `unavailable-grammar`.
 - Two repositories are the same when they have the same form, which is what the pin holds and what `code add` compares and fetches from: the scheme and the host in lowercase, a final root `.` of the host dropped, an IPv6 address in its shortest form, the scheme's default port left out, and every `/` at the end removed; the rest of the path counts as written.
 - With a pin and without `--repository`, `code add <language>` fetches the pinned release from the pin's repository, or from the catalog when its entry has that version and checksum, else fails with `unknown-grammar`. A repository and version that the pin holds are checked against it; others are trusted on first use and replace the pin. Files already in the cache with the expected checksum are not fetched again.
@@ -86,6 +86,66 @@ An operation reads code only when its result holds something from code.
 - A grammar runs on a thread of its own with at most 128 MiB of linear memory, tree-sitter's limit for the module and not for the process, and 1 s plus 1 s per 256 KiB of a file to parse it and run its tags query. Finding the markers and their owners from what it found runs after that time, in work linear in the file. A trap, or the end of that time, leaves the file at the basic level, with `unavailable-grammar` at the pin's line naming the language and the file. A grammar that does not answer within twice that time and 1 s more, as when it loops inside one call, is no longer used in that process and its thread is left running. Every file of its language in that request, those scanned before too, is then read at the basic level, with one `unavailable-grammar`, and later requests of that process neither load that grammar nor wait for it ([ADR-GRAMMAR-WATCHDOG-THREAD](#01M7K2QH6DMGBZ1S9SPKJC296V)).
 - A grammar loads on its thread too, within 10 s, counted from the start of that thread to the end of compiling its module and its tags query; reading, hashing and checking its files before that are not counted. One that does not load in that time is dropped for the process the same way, its thread left running: that request reports `unavailable-grammar`, and later requests of that process neither load it nor wait for it.
 - A load holds up only the requests that need that grammar: a request for another grammar, of any project, is served meanwhile, and one for the same grammar waits for that load and starts no other. A load that fails for another reason than its time gives that failure to the requests that waited for it, and a later request tries it again, since its files may have been repaired.
+
+### Built-in languages
+
+| Language | Version | Extensions | Comment prefixes |
+| --- | --- | --- | --- |
+| `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
+| `python` | 0.25.0 | `py` | `#` |
+| `rust` | 0.24.2 | `rs` | `//`, `///` |
+| [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash` | `#` |
+| `typescript` | 0.23.2 | `ts`, `mts`, `cts` | `//`, `*` |
+| [`yaml`](#yaml-files) | 0.7.2 | `yml`, `yaml` | `#` |
+
+## Shell scripts
+
+`mara code add shell` indexes Bash and POSIX sh with tree-sitter-bash. An existing `[code.languages.shell]` table keeps its patterns and gets the pin. A new one includes `**/*.sh` and `**/*.bash`. Add a pattern for each script without an extension:
+
+```toml
+[code.languages.shell]
+include = ["scripts/**/*.sh", "bin/release"]
+comment_prefixes = ["#"]
+```
+
+- The declarations are functions, written as `name() { …; }`, `function name { …; }` or `function name() { …; }`. A marker above an assignment, an alias or a command belongs to the function around it, or to the file.
+- To link a whole script, such as a smoke check, put the marker near the top, with a command such as `set -eu` between it and the first function. A marker with only comments and blank lines before a function belongs to that function.
+- A `#` in a string or a here-document starts no comment, but one inside `$(…)` does.
+
+## YAML files
+
+`mara code add yaml` indexes `**/*.yml` and `**/*.yaml` with tree-sitter-yaml. Put a marker above a job or a named step:
+
+```yaml
+jobs:
+  # @mara enforces REQ-CHECKED-MERGE
+  checks:
+    steps:
+      # @mara enforces REQ-NO-WARNINGS
+      - name: Lint
+        run: |
+          cargo clippy -- --deny warnings
+```
+
+| Marker above | Owner |
+| --- | --- |
+| A key of a block mapping, such as a job or `metadata` | That key, with everything below it |
+| A sequence item whose mapping has a `name`, such as a named step | That item, by its `name`, wherever the `name` stands in it |
+| Any other sequence item | The key that holds the sequence, such as `steps`. Give the step a `name` to link it |
+| An entry in a flow collection, `{…}` or `[…]` | The block key that holds the collection |
+
+- A `#` in a quoted scalar or a block scalar, such as a multiline `run`, starts no comment.
+- A quoted key or `name` keeps its quotes, as `"on"`. A `name` written as a block scalar names no item.
+- The same key in another document of the file is another declaration. Their lines tell them apart.
+- A job or step is no [test](results.mara.md#test-declarations). Its `verifies` marker cannot make `tests-passed` pass.
+- The grammar reads the first 32,767 lines of a file. Mara finds no marker after them and reports nothing.
+- Helm templates are not YAML until Helm renders them. A `{{ … }}` can hide the markers of the whole file, without a diagnostic. Declare the templates as a language without a grammar, before `yaml`, because the first language that matches a file gets it:
+
+```toml
+[code.languages.helm]
+include = ["charts/*/templates/**/*.yaml"]
+comment_prefixes = ["#"]
+```
 
 ## Update pins
 
@@ -283,3 +343,21 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 - **Decision** For a grammar whose release has no `tags.scm`, keep one in `queries/<language>/` and name it in the catalog at a merged commit. Git keeps that file unchanged, so the pin's checksum holds after a later fix.
 - **Rejected** The tags queries of editors and other tools. Helix's Bash query has no `@name` capture and Aider's puts the name in another capture, so neither gives Mara a declaration.
 - **Rejected** A query inside the binary. The catalog would need a second kind of source beside its URLs.
+
+---
+
+<a id="01MAHAM0FRCT7WEV5Q4SJJYK18"></a>
+
+### Read SQL with a grammar generated from PostgreSQL
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-POSTGRES-GRAMMAR |
+| Status | Accepted |
+| Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
+
+- **Decision** Use [`tree-sitter-postgres`](https://github.com/gmr/tree-sitter-postgres), under BSD-3-Clause. It is generated from PostgreSQL's own grammar, and its releases have a `.wasm` with a build attestation. It takes 15 MB in the cache and about 0.3 s to load in each process that reads SQL.
+- **Decision** Name the language `postgres`, as the grammar does. The name `sql` would promise other dialects.
+- **Decision** A declaration is a `CREATE` statement that names what it creates, or an `ALTER TABLE`, because migrations add constraints and columns with it. Other statements declare nothing, such as `CREATE CAST` or `CREATE INDEX` without a name.
+- **Rejected** [`tree-sitter-sql`](https://github.com/DerekStride/tree-sitter-sql), which covers several dialects. Its releases have no `.wasm`, so Mara would have to build and host one.
+- **Rejected** Parsing PL/pgSQL bodies with the grammar's second language. Its releases have no `.wasm` for it, and a marker above the function has the same owner.
