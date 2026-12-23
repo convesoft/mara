@@ -20,6 +20,7 @@ mod grammar_server;
 #[cfg(target_os = "linux")]
 mod idle_period;
 mod init;
+mod lean;
 #[path = "../support/legacy_project.rs"]
 mod legacy_project;
 mod mcp;

@@ -99,10 +99,10 @@ fn rejects_malformed_and_unsupported_configurations_and_schemas() {
 }
 
 #[test]
-fn mara_dl_declares_the_version_two_fact_format() {
-    assert_eq!(MARA_DL_VERSION, 2);
+fn mara_dl_declares_the_version_three_fact_format() {
+    assert_eq!(MARA_DL_VERSION, 3);
     assert!(MARA_DL.starts_with(".once\n"));
-    assert!(MARA_DL.contains("format version 2 "));
+    assert!(MARA_DL.contains("format version 3 "));
     let declarations: Vec<_> = MARA_DL
         .lines()
         .filter(|line| line.starts_with(".type ") || line.starts_with(".decl "))
@@ -124,8 +124,10 @@ fn mara_dl_declares_the_version_two_fact_format() {
             ".decl folded(text: symbol, folded: symbol)",
             ".decl edge(rel: Rel, src: Mid, dst: Mid, path: Path, line: number)",
             ".decl unread_document(path: Path, line: number)",
+            ".decl unread_document_reason(path: Path, line: number, reason: symbol)",
             ".decl code_link(rel: Rel, dst: Mid, path: Path, line: number, marker_line: number, declaration: symbol)",
             ".decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol)",
+            ".decl test_occurrence(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol, occurrence: number)",
             ".decl test_module(path: Path, line: number, name: symbol, file: Path)",
             ".decl source_complete(source: symbol)",
         ]

@@ -67,7 +67,7 @@ Combine the linked files with the runner's dependency selection. Keep the native
 
 A marker records a link. Only the runner can establish which checks ran and passed. With nextest, [match its report](results.mara.md) to the linked tests. Run linked checks separately if the runner cannot confirm their execution. Report checks that cannot run as missing evidence. A failed command blocks success.
 
-These views see one revision. To find a check that a change removed, [compare it with a reviewed one](comparison.mara.md).
+These views see one revision. To find a check that a change removed, [compare it with a reviewed one](comparison.mara.md). To see the results of tests that no contract links, use [`test-execution`](results.mara.md#see-the-results-of-every-test).
 
 ## Project configuration
 

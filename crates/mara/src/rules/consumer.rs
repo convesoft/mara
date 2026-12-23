@@ -124,18 +124,13 @@ fn consume_with<T>(
         true => code(work),
         false => CodeFacts::unread(),
     };
-    let unread = CodeFacts::unread();
-    let (tests, modules) = match planned.uses_tests() {
-        true => (code.tests.clone(), code.modules.clone()),
-        false => (unread.tests, unread.modules),
+    let code = match planned.uses_tests() {
+        true => code,
+        false => code.without_tests(),
     };
-    let mut inputs = vec![
-        code.source_complete(&checked.source_complete),
-        unread_documents(&generation.diagnostics),
-        code.links,
-        tests,
-        modules,
-    ];
+    let mut inputs = vec![code.source_complete(&checked.source_complete)];
+    inputs.extend(unread_documents(&generation.unread_documents()));
+    inputs.extend(code.relations().map(Relation::clone));
     for input in planned.inputs() {
         let given = checked
             .relations

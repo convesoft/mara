@@ -39,7 +39,7 @@ rows . view verification-changes \
 cat "$dir/changes"
 ```
 
-A project created by Mara 0.4.0 has neither entry. Take `.mara/rules/changes.dl` and the entries that name it from a new lean project, and merge them before the first comparison: the baseline needs them too.
+A project created by an earlier version lacks some of these entries. Take `.mara/rules/changes.dl`, `.mara/rules/results.dl` and the entries that name them from a new lean project, and merge them before the first comparison: the baseline needs them too, so export it again.
 
 When `checkout_writer` loses its marker, `$dir/changes` holds these two rows, the second one shown here by column:
 
@@ -53,6 +53,8 @@ When `checkout_writer` loses its marker, `$dir/changes` holds these two rows, th
 | `before`, `before_path`, `before_line` | `checkout_writer`, `src/writer.rs`, 3 |
 | `after`, `after_path`, `after_line` | Empty, empty and 0: the candidate has no match |
 | `via` | The path from the affected item to the change, as `REQ-CHILD decomposes REQ-PARENT justified_by ADR-LOG` |
+
+To find lost tests that no contract links, [compare the tests](#find-lost-tests-that-no-contract-links) with the same baseline.
 
 An affected item keeps the MID and ID of the baseline, also when the candidate deleted it. Do not pass `--id`: it cannot name a deleted item and hides the outcome of the comparison.
 
@@ -85,6 +87,41 @@ The view exits with status 0 whatever it finds.
 
 A decision governs a requirement when it justifies the requirement, one of its ancestors through `Decomposes` and `Derives from`, or a goal that one of these contributes to. A changed, retired or removed decision also has a row of its own, unless it is a `contract-removed` or `contract-retired`.
 
+## Find lost tests that no contract links
+
+`test-changes` takes the inputs of `verification-changes` and compares all [tests in source](results.mara.md#test-declarations), linked or not. Add this to the script, after its last `rows` command:
+
+```bash
+rows . view test-changes \
+  --input baseline=@"$dir/baseline.json" --complete baseline --input baseline_revision="$base" \
+  --input snapshot_revision="$(git describe --always --abbrev=40 --exclude='*' --dirty)" --input snapshot_scan="$(scan .)"
+```
+
+Tests are the same when their file, suites and name are. The view returns `unavailable` rows, or one `complete` row and a row for each file, suite and name that has fewer tests than before:
+
+| Change | Outcome | Reported when |
+| --- | --- | --- |
+| `test-removed` | `loss` | None is left, and no new test could be it |
+| `test-reduced` | `loss` | Some of several with that name are left, and no new test could be the missing one |
+| `test-moved` | `review` | Exactly one other file gained as many tests of that suite and name |
+| `test-unclear` | `ambiguous` | A new test could be the missing one: one of the same file and name, else one of the same name, else one of the same file |
+| `test-shortfall` | `loss` | More `test-unclear` tests of one name, or of one file, are missing than new tests could replace |
+
+| Column | Holds |
+| --- | --- |
+| `before`, `before_suite`, `before_path`, `before_line` | The name, suites, file and first line in the baseline |
+| `before_count`, `kept_count` | The number of such tests in the baseline, and how many are still there |
+| `after`, `after_suite`, `after_path`, `after_line`, `after_count` | The test that it could be now. With several candidates, only the name or file that they share with it |
+| `candidates` | The number of new tests, by file, suite and name, that it could be |
+
+- In the `complete` row, `before` and `after` hold the two revisions, `before_count` and `after_count` the number of all tests. Two zeros mean that Mara found no test on either side.
+- Several `test-unclear` rows can name the same new test, which replaces at most one of them. After five tests of a file gave way to one new test, the view has five such rows and a `test-shortfall`.
+- A `test-shortfall` row names no test. `before` or `before_path` holds the shared name or file, `before_count` the number of missing tests, `after_count` the number of new ones, and `candidates` how many files, suites and names these have.
+- A replaced test in the same file is `test-unclear`, although the number of tests stayed the same. A new test in another file with another name does not explain a loss.
+- A shifted line and a new test give no row.
+- The view reads source and says nothing about execution. A moved test is `review` because the runner may not find it in its new file. Look for `not_run` in [`test-execution`](results.mara.md#see-the-results-of-every-test) with a complete report of the candidate.
+- A test that keeps its name can check less than before. Read its difference.
+
 ## How links match
 
 A link of the baseline is compared only with links of the same item and relation, by file, modules or suites, and name of the declaration.
@@ -105,11 +142,11 @@ A link of the baseline is compared only with links of the same item and relation
 | `baseline-property` | A property is missing or has two values, as when pages of two exports were joined |
 | `baseline-truncated` | The input has another number of records than the export stated |
 | `baseline-not-complete` | The request does not mark `baseline` complete |
-| `baseline-format` | The export has another format version than the rules |
+| `baseline-format` | The export has [another format version](#export-rows) than the rules. Export the baseline again |
 | `baseline-revision` | The export is not of `baseline_revision` |
 | `scan-differs` | The two values of `snapshot_scan` differ |
 | `baseline-code`, `candidate-code` | A code file could not be [scanned at its configured level](code.mara.md#operations-that-read-code) |
-| `baseline-documents`, `candidate-documents` | A document could not be read |
+| `baseline-documents`, `candidate-documents` | A document could not be read, as one that is not UTF-8. There is a row for each, with the diagnostic code in `before` or `after` and the document's path and line beside it. Repair it, then export or compare again |
 | `baseline-repeated-mid`, `candidate-repeated-mid` | Two items have the MID of the item named |
 | `candidate-property` | The request gives none or several values for `snapshot_revision` or `snapshot_scan` |
 
@@ -128,12 +165,15 @@ A kept marker does not show that the test still checks the same behavior, and an
 
 `verification-snapshot` returns the rows of one revision. Pass them as they are.
 
+Format 2 needs a Mara with version 3 of [`mara.dl`](rules/index.mara.md#fact-bridge). Format 1, which 0.4.1-rc.1 writes, is refused as a baseline: it calls documents complete that were not UTF-8, and holds identical tests of one line once.
+
 | `record` | Row |
 | --- | --- |
-| `snapshot` | A property without an item: `format` (1), `revision`, `scan`, `code` and `documents` (`complete` or `incomplete`), and `records`, the number of other rows |
+| `snapshot` | A property without an item: `format` (2), `revision`, `scan`, `code` and `documents` (`complete` or `incomplete`), and `records`, the number of other rows |
 | `item` | A goal, requirement, decision or `verification-gap` risk: its type in `name`, ID, status, required enforcement, place and `revision`. `value` holds its [content revision](rules/index.mara.md#fact-bridge) |
 | `link` | A marker of a requirement or decision: the relation in `name`, and the path, line, modules or suites, and name of the declaration |
-| `test` | A [test in source](results.mara.md#test-declarations), linked or not |
+| `test` | A [test in source](results.mara.md#test-declarations), linked or not: `own` or `derived` in `name`. `value` numbers the tests with the same line, suites and name from 1 |
+| `unread` | A document that could not be read, or a directory or `.gitignore` file that could hide one: the diagnostic code in `name`, and its path and line |
 | `relation` | A relation between two exported items: its name, and the MID of the target in `value` |
 
 An export of a project without items and code has the six properties and `records` 0. It is a valid baseline.
@@ -153,7 +193,7 @@ An export of a project without items and code has the six properties and `record
 | Derives from | [REQ-LEAN-ENFORCEMENT](project.mara.md#01M9R71EW5N84CVDX5ZA6DZG5S) |
 | Derives from | [REQ-LEAN-CHANGE-IMPACT](project.mara.md#01MAF4NS5NNA0VVWFHBA4XG0FM) |
 
-In a lean project, `verification-snapshot` returns every requirement, decision, goal and `verification-gap` risk, the relations between them, each code link and each test as [rows](#export-rows). The rows also state the revision and scan that the caller names, the number of records, and whether all documents and code were read.
+In a lean project, `verification-snapshot` returns every requirement, decision, goal and `verification-gap` risk, the relations between them, each code link and each test, identical ones too, as [rows](#export-rows). The rows also state the revision and scan that the caller names, the number of records, whether all documents and code were read, and why a document was not.
 
 ---
 
@@ -200,6 +240,20 @@ A shifted line and an identifiable move of a declaration or item give no finding
 
 ---
 
+<a id="01MAGVTV2Q27G6K5JC1CFTWJWH"></a>
+
+## Name each test that a change lost
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-LEAN-TEST-CHANGES |
+| Status | Accepted |
+| Derives from | [REQ-LEAN-VERIFICATION-SNAPSHOT](#01MAFNKRYEY7TDZ1P74XDVT3JE) |
+
+`test-changes` returns a [row](#find-lost-tests-that-no-contract-links) for each file, suite and name of which the project has fewer tests than the baseline, whether a contract links them or not. Neither a new test nor an unchanged number of tests hides one. A move that is clear is `review` and never dropped, and a loss that new tests could explain is `ambiguous`. When more tests are missing than new ones could replace, a `loss` row says so.
+
+---
+
 <a id="01MAFNKRYEVJZ9TZRXCX8EMCKQ"></a>
 
 ## Never report an incomplete comparison as clean
@@ -211,7 +265,7 @@ A shifted line and an identifiable move of a declaration or item give no finding
 | Derives from | [REQ-LEAN-VERIFICATION-CHANGES](#01MAFNKRYENKY82N9BTQ5A7054) |
 | Derives from | [REQ-UNAVAILABLE-NOT-PARTIAL](engine.mara.md#01M7BF6GXSJVVASJ4C8ZGHM909) |
 
-If the baseline is missing, truncated, not marked complete, of another revision, format or scan, or if either side could not read a document or code file, `verification-changes` returns only `unavailable` rows with their reasons. Otherwise it returns one `complete` row besides its findings.
+If the baseline is missing, truncated, not marked complete, of another revision, format or scan, or if either side could not read a document or code file, `verification-changes` and `test-changes` return only `unavailable` rows with their reasons. For a document they name its path and line. Otherwise each returns one `complete` row besides its findings.
 
 ---
 
@@ -253,6 +307,28 @@ If the baseline is missing, truncated, not marked complete, of another revision,
 - **Rejected** The number of links. Another test keeps it constant.
 - **Rejected** The line as part of the identity. Each edit above a test would lose its link.
 - **Rejected** A hash of the test's source. Every edit of a test would be a finding, and none says whether it still checks the same behavior.
+
+---
+
+<a id="01MAGVTV8KEFRS6ZESNCH7EE0D"></a>
+
+## Compare tests by the number of each name in a file
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-TESTS-BY-COUNT |
+| Status | Accepted |
+| Justifies | [REQ-LEAN-TEST-CHANGES](#01MAGVTV2Q27G6K5JC1CFTWJWH) |
+| Justifies | [REQ-LEAN-VERIFICATION-SNAPSHOT](#01MAFNKRYEY7TDZ1P74XDVT3JE) |
+
+- **Decision** Count the tests of each file, suite and name on both sides. The export numbers identical tests of one line, so that each has a row, and `mara.dl` gives them in a relation of its own, because a new column would break programs that read `test_declaration`.
+- **Decision** Report a clear move as `review`. After a file was renamed to a name that its runner ignores, both tests of it were still in source and none ran.
+- **Decision** Give each lost test one row. With several candidates it holds their number, because naming each pair would grow with the square of a renamed file.
+- **Decision** Compare the numbers of missing and new tests in a row of its own. Without it, one new test turned the loss of every other test of its file into `ambiguous`.
+- **Decision** Refuse an export of format 1 as a baseline. It cannot show whether it left out a document or an identical test.
+- **Rejected** The column of a test as part of its identity. Text added before it on its line would lose the test.
+- **Rejected** Rows in `verification-changes`. Its rows are about contracts, and callers already decide by them.
+- **Rejected** A verdict on moves. Which files a runner reads and who accepts a move is the policy of a project.
 
 ---
 

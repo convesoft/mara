@@ -106,6 +106,7 @@ A gate request names the items to judge; an empty scope is refused. Mara judges 
 - A missing or refused program, an entry that does not fit its program, a compile error or a runtime fault causes evaluation to fail. A query or view then returns `program-failed` with diagnostics.
 - On evaluation failure, a gate and all its items are `unavailable` with no rows. Every page includes all evaluation diagnostics before the inventory diagnostics, which keep their usual budget.
 - A project whose configuration or schema has an error refuses every `query` request as `invalid-project` before any outcome, as every operation but validation ([Project configuration](../project.mara.md#project-configuration)); `unavailable` is the outcome of a gate whose evaluation failed.
+- A query, view, gate or report also lists the diagnostic of each document that was refused as a whole, because its items are missing from the facts.
 - Results page as reads do ([Read results](../retrieval.mara.md#read-results)). The result key covers the evaluation key, the operation, the entry and the named items' MIDs.
 - Both forms of `query execute` and `query view` hold the same JSON; the human form of a view is a Markdown table under the column names, that of a query one line per row. A gate exits with 0 only when it passed.
 - A file that `--input` names counts as a file read, not hashed: it is no input of the project.
@@ -114,11 +115,11 @@ A gate request names the items to judge; an empty scope is refused. Mara judges 
 
 ## Fact bridge
 
-Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; programs include it with `.include "mara.dl"`. It declares only relations that every vocabulary has. Version 2 adds `content_revision`, `unread_document`, `test_declaration` and `test_module`:
+Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; programs include it with `.include "mara.dl"`. It declares only relations that every vocabulary has. Version 2, released with 0.4.1-rc.1, adds `content_revision`, `unread_document`, `test_declaration` and `test_module`. Version 3 adds `unread_document_reason` and `test_occurrence`:
 
 ```souffle
 .once
-// mara.dl format version 2 (docs/rules/index.mara.md#fact-bridge). Mara supplies these relations' facts.
+// mara.dl format version 3 (docs/rules/index.mara.md#fact-bridge). Mara supplies these relations' facts.
 
 .type Mid <: symbol
 .type Id <: symbol
@@ -135,8 +136,10 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 .decl folded(text: symbol, folded: symbol)
 .decl edge(rel: Rel, src: Mid, dst: Mid, path: Path, line: number)
 .decl unread_document(path: Path, line: number)
+.decl unread_document_reason(path: Path, line: number, reason: symbol)
 .decl code_link(rel: Rel, dst: Mid, path: Path, line: number, marker_line: number, declaration: symbol)
 .decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol)
+.decl test_occurrence(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol, occurrence: number)
 .decl test_module(path: Path, line: number, name: symbol, file: Path)
 .decl source_complete(source: symbol)
 ```
@@ -146,7 +149,7 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 - The distinct subtypes `Mid`, `Id` and `Path` make Soufflé reject rules that mix identities.
 - `revision` is the hash of the item's region. `get` returns the same value, so whoever records a result can record the definition it belongs to.
 - `content_revision` is the hash of the same region without the paths of links to a MID, and with every other relative link written from the project root. Moving the item or a target changes `revision` and keeps `content_revision`.
-- `unread_document` holds the path and line of each [inventory problem](../engine.mara.md#project-inputs) that leaves out a document or could hide one. Without a row, every document was read.
+- `unread_document` holds the path and line of each [inventory problem](../engine.mara.md#project-inputs) that leaves out a document or could hide one, and of each document that is refused as a whole, with `invalid-utf8` or `document-too-large` ([Documents and regions](../format.mara.md#documents-and-regions)). Without a row, every document was read. Other errors inside a document give no row: `project validate` reports them. `unread_document_reason` holds the same places with the diagnostic code.
 - `folded` gives the NFC, case-folded form of every title and field value, as search normalizes text. Soufflé has no case folding.
 - `item` holds an item's first `Type`, `ID` and `Status` values, an absent one as an empty symbol, and its anchor's line.
 - `field` holds each row whose key the schema declares as a field of the item's type: an enum value as its schema name, a text value as written.
@@ -156,7 +159,7 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 - `source_complete` names a source whose records are all present ([Inputs a request supplies](#inputs-a-request-supplies)).
 - `code_link` holds a row for each link from a [file scanned at its configured level](../code.mara.md#operations-that-read-code) and each item whose ID its marker names: the marker's relation, the item's MID, the code location's path and line, the marker's line, and the owning declaration's name. At the basic level the location's line is the marker's and the name is empty, so the grammar level changes values, never columns.
 - A fallback scan supplies no rows, even for markers visible in `relation list`. In a successful scan, an invalid or unresolved marker gives no row. A disallowed target still gives one. `code_link` is empty in a run of a request that reads no code ([Operations that read code](../code.mara.md#operations-that-read-code)).
-- `test_declaration` holds a row for each [test in source](../results.mara.md#test-declarations): its path, first and last line, the modules or suites around it, its name, and `own` when its cases have that name or `derived` when they can have others. `test_module` holds a row for each module that names its file: the path and line of its declaration, its name and the file's path. Only a program that names one of the two gets rows of either. A program that declares a relation of either name itself is refused.
+- `test_declaration` holds a row for each [test in source](../results.mara.md#test-declarations): its path, first and last line, the modules or suites around it, its name, and `own` when its cases have that name or `derived` when they can have others. `test_module` holds a row for each module that names its file: the path and line of its declaration, its name and the file's path. `test_occurrence` holds the columns of `test_declaration` and a number, 1 for the first test of a line, suite and name and one more for each later one. Facts are sets, so two identical tests on one line are one row of `test_declaration` and two of `test_occurrence`. Only a program that names one of the three gets rows of them. A program that declares a relation of one of these names itself is refused.
 - The file's format version starts at 1 and changes only with a released contract change, never for internal iterations.
 
 ## Admitted program profile

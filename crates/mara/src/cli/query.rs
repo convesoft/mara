@@ -277,7 +277,7 @@ fn supplied(context: &mut Context, args: &Args) -> Result<Supplying, Failure> {
 
 /// The inputs the request supplies, then the entry evaluated with them. The code files are read
 /// only when the entry's program uses code links; a code file that cannot be read then joins the
-/// request's diagnostics.
+/// request's diagnostics, and so does each document that was refused as a whole.
 fn evaluate(
     context: &mut Context,
     args: &Args,
@@ -293,6 +293,7 @@ fn evaluate(
     } = request;
     let now = context.now;
     let mut unread = Vec::new();
+    let refused: Vec<_> = generation.snapshot.refused().collect();
     let mut code = |work: &mut _| read_code(inputs, generation, now, &mut unread, work);
     let consumed = rules::consume(
         generation,
@@ -304,6 +305,7 @@ fn evaluate(
         context.work,
     )
     .map_err(refuse)?;
+    unread.extend(refused);
     add_unread(generation, unread);
     Ok(consumed)
 }
@@ -324,8 +326,8 @@ fn read_code(
     CodeFacts::new(&links, &generation.snapshot)
 }
 
-/// Adds to the request's diagnostics each of `unread`, the diagnostics of reading code, that the
-/// listing did not report.
+/// Adds to the request's diagnostics each of `unread`, the diagnostics of reading code and
+/// documents, that the listing did not report.
 fn add_unread(generation: &mut Generation, unread: Vec<mara_engine::diagnostic::Diagnostic>) {
     let diagnostics = &mut generation.diagnostics;
     for diagnostic in unread {
@@ -489,6 +491,7 @@ fn report(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         )
         .map_err(refuse)?
     };
+    unread.extend(request.generation.snapshot.refused());
     add_unread(&mut request.generation, unread);
     let entry = request.entry();
     let item = request.items[0];

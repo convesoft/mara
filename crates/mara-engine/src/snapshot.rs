@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
+use crate::diagnostic::Diagnostic;
 use crate::document::{
     self, Document, DocumentKey, Item, Link, Node, Posting, ReferenceKind, Unit, Zone, has_scheme,
     is_mid, label_name, url_path_and_suffix,
@@ -233,6 +234,13 @@ impl Snapshot {
     /// The documents, by path.
     pub fn documents(&self) -> &[SnapshotDocument] {
         &self.documents
+    }
+
+    /// Why each document that is no UTF-8 text or too long was not read, by path. The snapshot holds
+    /// none of its items.
+    pub fn refused(&self) -> impl Iterator<Item = Diagnostic> + '_ {
+        (self.documents.iter())
+            .filter_map(|document| document.file.document.refusal(&document.path))
     }
 
     /// The index of the document at `path`.
