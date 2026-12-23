@@ -223,6 +223,43 @@ Mara cannot place these cases, and the test is `not_run` or `ambiguous`:
 - An assertion that a script includes with `\i`, because its case has the name of the including script. Give it a description that the including script does not use.
 - A function that several files declare, as after `CREATE OR REPLACE FUNCTION` in a later migration.
 
+## Match LSpec cases to linked tests
+
+[LSpec](https://github.com/argumentcomputer/LSpec) 3 runs tests of Lean 4. A proof is no test: Lean checks it when it builds the file.
+
+Run `mara code add lean --tests <commit>` to pin the [grammar](code.mara.md#lean-4-files) and Mara's test query. Name a commit of Mara's `main` that holds `queries/lean/tests.scm`. Then build the test executable, run it with `--color` and convert its output. This example has the executable `tests` with tests in two files:
+
+```sh
+rm -f target/lspec.txt
+mkdir -p target
+lake build tests
+.lake/build/bin/tests --color > target/lspec.txt
+mara results read target/lspec.txt --reporter lspec \
+  --source Tests/Login.lean --source Tests/Notes.lean \
+  --candidate "$(git rev-parse HEAD)" > target/cases.json
+```
+
+Query the rows as for nextest.
+
+- LSpec prints a test's groups and title, but no file. Name every file that holds tests of the executable with `--source`. A test in a file that you leave out can give its result to a test of the same name in another one.
+- Use `--color`. Without colors, Mara cannot tell a title from the text after it, and refuses the report.
+- A case is identified by its groups and title. Two tests with equal ones are `ambiguous`, also in two files. A test that runs several times under one name, as in a loop, is one case with an attempt for each run. It is `pass` only when all of them passed.
+- Keep terminal colors out of titles, messages and skip reasons. Mara cannot tell them from those of LSpec, and refuses the report. The output of a test and the details of a failure can have colors.
+- Give each executable its own report and its own `mara results read`, with its own sources. To query them in one request, join the lists.
+
+| LSpec | [State](#read-the-states) |
+| --- | --- |
+| A property that LSpec could falsify, or for which it found too few inputs | `fail` |
+| `xit`, `xprop`, `pending`, or not run because of `--fail-fast` | `skipped` |
+| A resource of `beforeAll` that failed | `not_run` for the tests that need it, and a case `resource: <description>` with `fail` |
+| Left out by a filter or by its tag | `not_run` |
+
+Mara cannot place these cases, and the test is `not_run`:
+
+- A test with a computed title, as `it s!"adds {n}"`, or a title with an escape. A computed title can be equal to the plain title of another test in the group, so give such tests a group of their own.
+- A test in a group that Lean adds elsewhere, as `describe "Notes" notesSpec` around tests of another definition. Write the group in the definition that holds the tests.
+- A test in a group whose name is computed, has an escape, holds `::` or starts with a colon.
+
 ## Read the states
 
 `test-results` has a row for each case of each test that a `verifies` marker names, and one row for a marked test without a case.
@@ -320,13 +357,14 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - A Bats test is a block `@test "title" { … }` whose `@test` starts a line, or a function, with `()` or `function`, that has `# @test` after its opening brace. A marker above it belongs to it, and [most markers in its body](#match-bats-cases-to-linked-tests). `setup`, `teardown` and helper functions are no tests.
 - A Go test is a function without results or type parameters: `Test…` whose only parameter is a `*testing.T`, `Fuzz…` with a `*testing.F`, or `Example…` without parameters and with a comment that starts with `Output:` or `Unordered output:`. No lowercase letter follows the prefix. `TestMain`, benchmarks, helpers and methods are no tests. Mara also shows such a function outside a `_test.go` file, as `not_run`.
 - A pgTAP test is a statement `SELECT`, also after `WITH`, whose only column is one assertion, such as `ok(…)`, `is(…)` or `has_table(…)`, or a function without parameters whose name starts with `test`, as `runtests()` finds it. The name of an assertion is its plain description, where a quote stays doubled, or the whole call. An assertion inside another statement, as in `UNION` or `PREPARE`, is no test. `plan`, `finish`, `skip`, `todo`, setup functions and your own assertion functions are no tests.
+- A Lean test is a call of LSpec's `it`, `itBool`, `itCheck`, `itThunk`, `test`, `prop`, `propWith` or `propThunk`, or of one with an `x` before it, such as `xit`, with a title. The call starts a term or follows `<|`, `$` or `=>`. `describe`, `context` and `group` give the suites. A title that is computed or has an escape gives the call as the name, as `it s!"adds {n}"`. A marker above or inside the call belongs to it. Theorems and `#eval` are no tests.
 - A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`. Mara cannot see that such a call shares the line of a test with a [computed title](#when-a-case-fits-several-tests), and would give its case to that test. Keep them on separate lines.
 - A JavaScript or TypeScript query pinned at commit `3238eb1` misses a title in parentheses or with a type, `await`, `new`, an assignment or a unary operator, as `test(name as string, …)`. On a shared line, the case of such a test can count for another one. Run [`mara code update`](code.mara.md#update-pins).
 - An Apex test is a method with the annotation `@IsTest`, in any case and with any parameters, or with the older modifier `testMethod`. Its class is the suite. `@TestSetup` methods and helpers are no tests.
 - A Python test is a function or method whose name starts with `test`. It starts with its first decorator, and a marker above or below a decorator belongs to it. Fixtures, everything inside a function, and the methods of a class that is no test class are no tests. A test class has a name that starts with `Test`, or a base class, as `unittest.TestCase` tests have. The classes give the suites.
 - Mara does not read pytest's configuration, and shows a function as a test also when pytest does not collect its file or class. To mark tests of a class that others only inherit, give it a name that starts with `Test` and `__test__ = False`, and set `__test__ = True` in each subclass.
 - A JavaScript or TypeScript test's name is the text of a plain title. A title with an escape, a substitution or an expression keeps its source form, as `` `adds ${n}` ``.
-- The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. Mara adds `@test.derived` for a test whose cases can have other names, and `@test.excluded` for a node whose functions the runner does not collect. Where a grammar does not know the runner's syntax and reads a test's first line, body and end side by side, `@test.open` in the test and `@test.close` at the end extend it over the body: the lines that are indented deeper than the test and do not hold the text of `@test.definition`, and the end at the indentation of the test. `(#set! test.name.quoted)` leaves out the quotes that `@test.name` captured. A pattern with `(#set! line.start)` counts only where its first capture is the first text of its line. Tests, modules and suites own markers as the declarations of `tags.scm` do. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
+- The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. A name captured in several nodes is the text from the first to the last. Mara adds `@test.derived` for a test whose cases can have other names, and `@test.excluded` for a node whose functions the runner does not collect. Where a grammar does not know the runner's syntax and reads a test's first line, body and end side by side, `@test.open` in the test and `@test.close` at the end extend it over the body: the lines that are indented deeper than the test and do not hold the text of `@test.definition`, and the end at the indentation of the test. `(#set! test.name.quoted)` leaves out the quotes that `@test.name` captured, and `(#set! namespace.name.quoted)` those of `@namespace.name`. A pattern with `(#set! line.start)` counts only where its first capture is the first text of its line. Tests, modules and suites own markers as the declarations of `tags.scm` do. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
 - `@test.module.definition`, `@test.module.name` and `@test.module.path` capture a module that names its file. The Rust query finds `#[path = "…"] mod name;`. Mara follows it when the module is outside every inline module and the file is in the project. Below such a file, it follows inline modules and further modules with a `#[path]`.
 - A pattern with these captures and a predicate that Mara does not evaluate makes the grammar `unavailable-grammar`.
 - A pinned query that is not in the cache, does not match its pin or is no query of the pinned grammar makes the grammar `unavailable-grammar`.
@@ -337,17 +375,18 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 
 | Column | Holds |
 | --- | --- |
-| `run` | The run that the report names: nextest's UUID, the start time of Vitest or pytest, the time of Go's first event, or the time that Bats gives the results of a file. Empty for `pg_prove` |
+| `run` | The run that the report names: nextest's UUID, the start time of Vitest or pytest, the time of Go's first event, the time that Bats gives the results of a file, or LSpec's seed. Empty for `pg_prove` |
 | `candidate` | The value of `--candidate` |
-| `case` | The case as the runner names it: `<binary> <test>` for nextest, `<file>:<line> <suites> > <test>` for Vitest, `<file> <title>` for Bats, `<import path> <test>` for Go, `<script> <number> <description>` for `pg_prove`, and pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`. When the function is in another file than its case, `<module>.<class>::<test>` for pytest |
+| `case` | The case as the runner names it: `<binary> <test>` for nextest, `<file>:<line> <suites> > <test>` for Vitest, `<file> <title>` for Bats, `<import path> <test>` for Go, `<groups>/<title>` for LSpec, `<script> <number> <description>` for `pg_prove`, and pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`. When the function is in another file than its case, `<module>.<class>::<test>` for pytest |
 | `attempt` | 1 for the first execution, then one more for each retry |
 | `result` | `pass`, `fail`, `error` or `skipped` |
-| `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is that of the test's call or of its first decorator, or 0 when the runner reports none, as nextest, Bats, Go and `pg_prove`. For a function that `runtests()` ran, the path is empty and the suite is `runtests()` |
+| `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is that of the test's call or of its first decorator, or 0 when the runner reports none, as nextest, Bats, Go, LSpec and `pg_prove`. For a function that `runtests()` ran, the path is empty and the suite is `runtests()` |
 
 - A report, crate description or package list over 64 MiB, or an XML report with a DTD, is refused. So is a Vitest report in which no test has a location, and a Go report with a line that is no JSON event.
 - A Vitest test that never ended, because its worker crashed, is `error`. One that passed after a retry has a `fail` before its `pass`, whatever the number of retries.
 - A Vitest file that did not load, or whose tests do not explain its failure, gives one more case named after the file.
 - A pytest report in which no case has a file is refused.
+- An LSpec report is refused when it has no colors, lacks its last line, holds other tests than that line counts, or has a line in a run that LSpec does not write there. The path of a case is empty when a group around it holds `::` or starts with a colon.
 - pytest repeats a case in its report for each run of `pytest-rerunfailures`, without the failure. Mara gives every such attempt but the last a `fail`. It does the same for a test that you ask pytest to run twice under one name.
 - A Go case has a row for each test file of its package. Each time a test starts is an attempt, and one that never ended is `error`. A package that failed when none of its tests did, or that never ended, gives one more case named after the package.
 - A directory for `pg_prove` that holds no file is refused. A script that stopped, planned another number of assertions or numbered them wrongly gives one more case, with the result `error`, named after the script.
@@ -659,3 +698,22 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 - **Decision** Report a script that stopped as one more case and keep the results before it. Refusing it would hide the results of every other script.
 - **Rejected** The JUnit report of `TAP::Formatter::JUnit`. It is a separate module, changes the names of files, and shows skipped and expected failures as plain cases.
 - **Rejected** The output of `pg_prove --verbose`. It mixes the results with messages for people.
+
+---
+
+<a id="01MAHNACN4WRNQNYPM4EFQACS1"></a>
+
+## Read LSpec's console report with its sources
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-LSPEC-CONSOLE-REPORT |
+| Status | Accepted |
+| Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
+
+- **Decision** LSpec is the runner for Lean 4. Read the output of its own console, because it writes no other report. Its last line counts the tests, and each line has a known form, so Mara refuses a report that ends early or that it reads differently.
+- **Decision** Require the colors. They mark where a title ends. Without them, `adds: twice` can be a title or a title with a message. Refuse a title, message or reason with colors of its own, because it could look like the lines of other tests.
+- **Decision** Require `--source`. The report names no file, so the caller says where the tests can be. Mara looks for each case in all of these files, and a name that two tests have proves neither.
+- **Rejected** Looking for a case's name in every Lean file. A case could count for a test that another executable runs.
+- **Rejected** A `TestProcessor` of Mara's own that writes JSON. Each project would load another package.
+- **Rejected** The place that a failed test prints. It is that of the assertion, and a test that passed prints none.

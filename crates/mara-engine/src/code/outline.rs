@@ -153,6 +153,7 @@ fn tests(
     collected: &[&NamedTest],
     cut: &dyn Fn(&Range<usize>) -> Range<usize>,
     line_of: &dyn Fn(usize) -> usize,
+    contents: &[u8],
 ) -> Vec<Test> {
     // A name, and for a test whether its cases can have others.
     let tests = collected
@@ -175,6 +176,8 @@ fn tests(
     let mut open: Vec<(usize, &str)> = Vec::new();
     let mut tests: Vec<Test> = Vec::new();
     let mut occurrences: HashMap<(usize, String, &str), usize> = HashMap::new();
+    // Where a node ends, and its last text. Nodes inside each other can end together.
+    let mut last = (0, 0);
     for (range, name, test) in found {
         while open.last().is_some_and(|&(end, _)| end <= range.start) {
             open.pop();
@@ -185,12 +188,16 @@ fn tests(
             let occurrence = (occurrences.entry((first_line, suite.clone(), name)))
                 .and_modify(|count| *count += 1)
                 .or_insert(1);
+            if last.0 != range.end {
+                let length = contents[range.clone()].trim_ascii_end().len();
+                last = (range.end, range.start + length);
+            }
             tests.push(Test {
                 name: name.to_owned(),
                 suite,
                 derived,
                 first_line,
-                last_line: line_of(range.end - 1),
+                last_line: line_of(last.1.saturating_sub(1).max(range.start)),
                 occurrence: *occurrence,
             });
         } else {
@@ -408,7 +415,7 @@ impl Outline {
             open.push(index);
         }
 
-        let tests = tests(syntax, &collected, &cut, &line_of);
+        let tests = tests(syntax, &collected, &cut, &line_of, contents);
         let modules = modules(syntax, &cut, &line_of);
         let mut outline = Outline {
             declarations,
