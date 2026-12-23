@@ -78,6 +78,152 @@ test("Dry run and Tag use the workspace changelog, including recovery", () => {
   assert.match(steps("tag"), /^ +run: \.github\/scripts\/release-tag\.sh$/m);
 });
 
+type JobResult = "success" | "failure" | "cancelled" | "skipped";
+
+interface Outcome {
+  dryRun: boolean;
+  results: Record<string, JobResult>;
+  dryRunId?: string;
+  cancelled?: boolean;
+}
+
+// The jobs that a job names in `needs`.
+const needsOf = (job: string) =>
+  (steps(job).match(/^ {4}needs: \[?([^\]\n]+)\]?$/m)?.[1] ?? "").split(", ").filter(Boolean);
+// Those, and the jobs that they need in turn.
+const ancestorsOf = (job: string): string[] => [
+  ...new Set(needsOf(job).flatMap((name) => [name, ...ancestorsOf(name)])),
+];
+
+// Whether a job runs, from its `needs` and `if` in the workflow. GitHub adds `success()`, that no
+// ancestor failed or was skipped, to a condition without a status function.
+function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }: Outcome) {
+  const [, folded, line] =
+    steps(job).match(/^ {4}if: (?:>-\n((?: {6}.*\n)+)|(.*)\n)/m) ?? assert.fail(`${job} has no if`);
+  const condition = (folded ?? line).replace(/\$\{\{|\}\}/g, "").trim();
+  const value = new Function(
+    "github",
+    "inputs",
+    "needs",
+    "cancelled",
+    `return (${condition.replace(/\bneeds\.([a-z-]+)/g, 'needs["$1"]')});`,
+  )(
+    { event_name: "workflow_dispatch" },
+    { dry_run: dryRun },
+    Object.fromEntries(
+      needsOf(job).map((name) => [
+        name,
+        { result: results[name], outputs: name === "prepare" ? { dry_run_id: dryRunId } : {} },
+      ]),
+    ),
+    () => cancelled,
+  );
+  const status = /\b(cancelled|always|failure|success)\(\)/.test(condition);
+  return (
+    Boolean(value) &&
+    (status || ancestorsOf(job).every((ancestor) => results[ancestor] === "success"))
+  );
+}
+
+for (const [label, expected, outcome] of [
+  ["runs after the live run's own Dry run", true, { dry: "success" }],
+  ["runs with the dry run that Prepare found", true, { dry: "skipped", dryRunId: "7" }],
+  ["stays off when the live run's Build failed", false, { dry: "skipped" }],
+  ["stays off when the live run's Dry run failed", false, { dry: "failure" }],
+  ["stays off when the live run's Dry run was cancelled", false, { dry: "cancelled" }],
+  ["stays off when Prepare failed", false, { prepare: "failure", dry: "skipped" }],
+  [
+    "stays off when Prepare failed after it found a dry run",
+    false,
+    { prepare: "failure", dry: "skipped", dryRunId: "7" },
+  ],
+  ["stays off in a cancelled run", false, { dry: "skipped", dryRunId: "7", cancelled: true }],
+  ["stays off in a dry run", false, { dry: "success", dryRun: true }],
+  [
+    "stays off in a dry run whatever it found",
+    false,
+    { dry: "skipped", dryRunId: "7", dryRun: true },
+  ],
+] as [string, boolean, Partial<Outcome> & { prepare?: JobResult; dry: JobResult }][]) {
+  test(`Publish ${label}`, () => {
+    const { prepare = "success", dry, dryRun = false, ...rest } = outcome;
+    const results = { prepare, "pack-dispatcher": dry, build: dry, "dry-run": dry };
+    assert.equal(runs("publish", { dryRun, results, ...rest }), expected);
+  });
+}
+
+test("Pack dispatcher runs unless Prepare found a dry run", () => {
+  const results = { prepare: "success" } as const;
+  for (const dryRun of [true, false]) {
+    assert.equal(runs("pack-dispatcher", { dryRun, results }), true);
+  }
+  assert.equal(runs("pack-dispatcher", { dryRun: false, results, dryRunId: "7" }), false);
+  // Without an `if`, Build and Dry run run only when every job before them passed.
+  for (const job of ["build", "dry-run"]) {
+    assert.doesNotMatch(steps(job), /^ {4}if:/m);
+  }
+  assert.match(steps("build"), /^ {4}needs: \[prepare, pack-dispatcher\]$/m);
+  assert.match(steps("dry-run"), /^ {4}needs: \[prepare, build\]$/m);
+});
+
+for (const [job, before] of [
+  ["registry-check", "publish"],
+  ["tag", "registry-check"],
+]) {
+  test(`${job} runs after ${before} passed, although the reused dry run left jobs skipped`, () => {
+    for (const [result, expected] of [
+      ["success", true],
+      ["failure", false],
+      ["skipped", false],
+      ["cancelled", false],
+    ] as const) {
+      const results = {
+        prepare: "success",
+        "pack-dispatcher": "skipped",
+        build: "skipped",
+        "dry-run": "skipped",
+        [before]: result,
+      } as const;
+      assert.equal(runs(job, { dryRun: false, results, dryRunId: "7" }), expected);
+    }
+  });
+}
+
+test("Publish and Tag take the tarballs of the dry run that Prepare found, with read access", () => {
+  for (const job of ["publish", "tag"]) {
+    const block = steps(job);
+    assert.match(block, /^ +run-id: \$\{\{ needs\.prepare\.outputs\.dry_run_id \}\}$/m);
+    assert.match(
+      block,
+      /^ +artifact-ids: \$\{\{ needs\.prepare\.outputs\.dry_run_artifacts \}\}$/m,
+    );
+    assert.match(block, /^ {6}actions: read$/m);
+  }
+});
+
+test("a live run's Prepare looks for the dry run and hands on what it found", () => {
+  const block = steps("prepare");
+  const step = block
+    .split(/^      - /m)
+    .find((text) => text.includes("run: .github/scripts/release-find-dry-run.sh"));
+  assert.ok(step, "Prepare looks for no dry run");
+  assert.match(step, /^ +id: find-dry-run$/m);
+  // A dry run that reused another would check nothing.
+  assert.match(step, /^ +if: \$\{\{ !inputs\.dry_run \}\}$/m);
+  for (const name of ["dry_run_id", "dry_run_artifacts"]) {
+    assert.ok(block.includes(`${name}: \${{ steps.find-dry-run.outputs.${name} }}`), name);
+  }
+  assert.match(block, /^ {6}actions: read$/m);
+});
+
+test("the jobs and artifacts have the names that release-find-dry-run.sh reads", () => {
+  assert.match(steps("dry-run"), /^ {4}name: Dry run$/m);
+  assert.match(steps("publish"), /^ {4}name: Publish$/m);
+  assert.match(steps("build"), /^ {4}name: Build \(\$\{\{ matrix\.os \}\}\)$/m);
+  assert.match(steps("build"), /^ {10}name: npm-\$\{\{ matrix\.os \}\}$/m);
+  assert.match(steps("pack-dispatcher"), /^ {10}name: npm-dispatcher$/m);
+});
+
 const author = { name: "Ada Example", email: "ada@example.invalid" };
 
 async function renderNotes(release: NxJsonConfiguration["release"]) {
