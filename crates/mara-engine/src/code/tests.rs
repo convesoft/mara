@@ -258,6 +258,55 @@ fn owns_markers_by_the_declaration_they_precede_or_stand_in() {
     assert_eq!((function.line, function.last_line), (2, Some(4)));
 }
 
+/// As in Java and Apex, where a declaration's node starts with its annotations.
+#[test]
+fn a_declaration_that_starts_with_its_attributes_owns_the_markers_before_them() {
+    let text: &[u8] = b"// @mara implements REQ-A\n@a\nclass C {\n  // @mara implements REQ-B\n  \
+                        @a @b\n  // @mara implements REQ-C\n  @c\n  void f() {}\n  @a void g() {}\n}\n";
+    let class = span(text, "@a\nclass", "\n}");
+    let attribute = |start: &str, name: &str| {
+        let at = span(text, start, name).end;
+        at - name.len()..at
+    };
+    let syntax = Syntax {
+        comments: vec![
+            span(text, "// @mara implements REQ-A", "A"),
+            span(text, "// @mara implements REQ-B", "B"),
+            span(text, "// @mara implements REQ-C", "C"),
+        ],
+        attributes: vec![
+            attribute("@a\nclass", "@a"),
+            attribute("@a @b", "@a"),
+            attribute("@a @b", "@b"),
+            attribute("@c", "@c"),
+            attribute("@a void", "@a"),
+        ],
+        declarations: vec![
+            declaration("C", class.clone(), None),
+            declaration("f", span(text, "@a @b", "{}"), Some(class.start + 11)),
+            declaration("g", span(text, "@a void", "{}"), Some(class.start + 11)),
+        ],
+        ..Syntax::default()
+    };
+    let mut work = WorkCounts::default();
+    let scanned = ScannedFile::scan_syntax(text, &prefixes(&["//"]), &syntax, &mut work);
+    let at = |line, id: &str, location, name: &str| {
+        (line, id.to_owned(), location, Some(name.to_owned()))
+    };
+    assert_eq!(
+        owned(&scanned),
+        [
+            at(1, "REQ-A", 2, "C"),
+            at(4, "REQ-B", 5, "f"),
+            // Between two attributes of the declaration.
+            at(6, "REQ-C", 5, "f"),
+        ]
+    );
+    let lines: Vec<Owner> = (1..=10).map(|line| scanned.owner(line)).collect();
+    let owners = [0, 0, 0, 1, 1, 1, 1, 1, 2, 0].map(Owner::Declaration);
+    assert_eq!(lines, owners);
+}
+
 #[test]
 fn reads_markers_only_in_comment_nodes_at_the_grammar_level() {
     let text: &[u8] = b"let s = \"// @mara implements REQ-A\";\n/* @mara implements REQ-B */\n\

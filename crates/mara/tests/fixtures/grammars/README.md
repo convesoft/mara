@@ -1,6 +1,6 @@
 # Grammar fixtures
 
-Official release files of tree-sitter grammars, unchanged, for the [grammar tests](../../code/grammar.rs). Each `.wasm` is the release asset; each `tags.scm` is `queries/tags.scm` from the release's `tree-sitter-<language>.tar.gz`. A directory without a `tags.scm` is of a grammar that has none, and the tests take [Mara's own](../../../../../queries). Each directory keeps the grammar's MIT licence as `LICENSE`.
+Published files of tree-sitter grammars, unchanged, for the [grammar tests](../../code/grammar.rs). Each `.wasm` but Apex's is the release asset; each `tags.scm` is `queries/tags.scm` from the release's `tree-sitter-<language>.tar.gz`. A directory without a `tags.scm` is of a grammar that has none or lacks declarations, and the tests take [Mara's own](../../../../../queries). Each directory keeps the grammar's MIT licence as `LICENSE`.
 
 | File | Source | SHA-256 |
 | --- | --- | --- |
@@ -13,5 +13,6 @@ Official release files of tree-sitter grammars, unchanged, for the [grammar test
 | `typescript/tree-sitter-typescript.wasm` | <https://github.com/tree-sitter/tree-sitter-typescript/releases/tag/v0.23.2> | `778025db5a8be0e70f8ccc3671e486dfeddd048c25d9e8a70c26de2e1bf6f97d` |
 | `typescript/tags.scm` | `queries/tags.scm` at that tag (SHA-256 `b391288bcc71b513a5df7c9bb232d8bc7418d7e274b125aa0aa4bdd6121a0338`), a line feed, and `javascript/tags.scm`, which is the same at the tag v0.23.1 that TypeScript's grammar uses | `f4bf7fbd23cf628b69014aec145a80718506ad68c33ae5552c42a7bae7053450` |
 | `shell/tree-sitter-bash.wasm` | <https://github.com/tree-sitter/tree-sitter-bash/releases/tag/v0.25.1>, whose `tree-sitter-bash.tar.gz` holds no `queries/tags.scm` | `8292919c88a0f7d3fb31d0cd0253ca5a9531bc1ede82b0537f2c63dd8abe6a7a` |
+| `apex/tree-sitter-apex.wasm` | `docs/playground/tree-sitter-apex.wasm` of <https://github.com/aheber/tree-sitter-sfapex> at the commit `9c07659fb5697b5db8d57a9bd4478e5577baf42c`, the same file as in the npm package `web-tree-sitter-sfapex` 3.0.2 | `e76aa57c9a9b5c29dad55a251372c1437876373f9da2f898ae41bd09b246d897` |
 
-The release assets' SHA-256 digests match those GitHub publishes for them, except for TypeScript's `.wasm`, for which it publishes none. The tests compute each grammar's pin checksum ([grammar assets](../../../../../docs/code.mara.md#grammar-assets)) from these files.
+The release assets' SHA-256 digests match those GitHub publishes for them, except for TypeScript's and Apex's `.wasm`, for which it publishes none. The tests compute each grammar's pin checksum ([grammar assets](../../../../../docs/code.mara.md#grammar-assets)) from these files.

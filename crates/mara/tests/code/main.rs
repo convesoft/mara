@@ -7,6 +7,7 @@
 #![cfg(unix)]
 
 mod add;
+mod apex;
 #[cfg(target_os = "linux")]
 #[path = "../support/daemons.rs"]
 mod daemons;
@@ -72,6 +73,10 @@ pub struct Files {
     pub tree: Tree,
     pub modes: BTreeMap<String, u32>,
 }
+
+/// The time that a debug build gives a grammar to load, in milliseconds. It compiles Apex about 13
+/// times slower than a release build, so tests in parallel can pass the shipped limit of 10 s.
+pub const GRAMMAR_LOAD_MS: &str = "60000";
 
 /// A disposable project, removed on drop.
 pub struct Project {
@@ -377,7 +382,7 @@ impl Project {
 }
 
 /// `mara <args>` in `root`, its environment holding only the test's `TMPDIR`, which receives the
-/// private directories of program runs, and `home` as `HOME`.
+/// private directories of program runs, `home` as `HOME`, and [`GRAMMAR_LOAD_MS`].
 fn client(root: &Path, home: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
     command
@@ -385,7 +390,8 @@ fn client(root: &Path, home: &Path, args: &[&str]) -> Command {
         .current_dir(root)
         .env_clear()
         .env("TMPDIR", std::env::temp_dir())
-        .env("HOME", home);
+        .env("HOME", home)
+        .env("MARA_TEST_GRAMMAR_LOAD_MS", GRAMMAR_LOAD_MS);
     command
 }
 

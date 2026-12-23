@@ -298,11 +298,17 @@ impl Outline {
             parent_starts,
         };
         // Where the text after each run continues: the first byte that is no blank space and
-        // in no comment or attribute. Resolved from the last run back, each run once, so that
-        // a long run of comments costs linear work.
+        // in no comment or attribute, or the attribute that starts a declaration, as in Apex.
+        // Resolved from the last run back, each run once, so that a long run of comments costs
+        // linear work.
         let count = outline.runs.len();
         let mut next = vec![0; count];
         for index in (0..count).rev() {
+            let start = outline.runs[index].range.start;
+            if outline.preceded(start, line_of(start)).is_some() {
+                next[index] = start;
+                continue;
+            }
             let mut at = outline.runs[index].range.end;
             while contents.get(at).is_some_and(u8::is_ascii_whitespace) {
                 at += 1;
