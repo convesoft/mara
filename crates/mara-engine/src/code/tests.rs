@@ -258,6 +258,37 @@ fn owns_markers_by_the_declaration_they_precede_or_stand_in() {
     assert_eq!((function.line, function.last_line), (2, Some(4)));
 }
 
+/// A grammar of a language that nests by indentation can put the comments after a declaration inside
+/// it. Those that are indented no deeper than the declaration are not its own.
+#[test]
+fn a_declaration_ends_before_the_comments_that_are_not_indented_below_it() {
+    let text: &[u8] =
+        b"a:\n  b:\n    c: 1 # C\n    # in b\n\n  # in a  \r\n  # also in a\n\n# out\nd: 2\n";
+    let comments = ["# C", "# in b", "# in a  ", "# also in a", "# out"];
+    let to = |needle: &str| find(text, needle.as_bytes()).unwrap();
+    // Each of the nested declarations reaches to the next one, as the grammar gives them.
+    let syntax = Syntax {
+        comments: comments.map(|comment| span(text, comment, comment)).into(),
+        declarations: vec![
+            declaration("a", 0..to("d:"), None),
+            declaration("b", to("b:")..to("d:"), Some(0)),
+            declaration("c", to("c:")..to("d:"), Some(to("b:"))),
+            declaration("d", to("d:")..text.len(), None),
+        ],
+        ..Syntax::default()
+    };
+    let mut work = WorkCounts::default();
+    let scanned = ScannedFile::scan_syntax(text, &prefixes(&["#"]), &syntax, &mut work);
+    let lines: Vec<_> = (0..4)
+        .map(|index| scanned.location(Owner::Declaration(index)))
+        .map(|at| (at.declaration.unwrap(), at.line, at.last_line.unwrap()))
+        .collect();
+    assert_eq!(
+        lines,
+        [("a", 1, 7), ("b", 2, 4), ("c", 3, 3), ("d", 10, 10)]
+    );
+}
+
 #[test]
 fn reads_markers_only_in_comment_nodes_at_the_grammar_level() {
     let text: &[u8] = b"let s = \"// @mara implements REQ-A\";\n/* @mara implements REQ-B */\n\

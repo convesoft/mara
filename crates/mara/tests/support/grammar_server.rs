@@ -11,12 +11,23 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 /// The version of the fixture grammars by language.
-pub const FIXTURE_VERSIONS: [(&str, &str); 4] = [
+pub const FIXTURE_VERSIONS: [(&str, &str); 5] = [
     ("rust", "0.24.2"),
     ("python", "0.25.0"),
     ("javascript", "0.25.0"),
     ("typescript", "0.23.2"),
+    ("yaml", "0.7.2"),
 ];
+
+/// The `tags.scm` of the fixture grammar of `language`: the release's, else the one that Mara wrote
+/// for it in `queries/`.
+pub fn fixture_tags(language: &str) -> Vec<u8> {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+    ["tests/fixtures/grammars", "../../queries"]
+        .iter()
+        .find_map(|home| std::fs::read(package.join(home).join(language).join("tags.scm")).ok())
+        .expect("a tags query")
+}
 
 /// The `.wasm` and `tags.scm` of the fixture grammar of `language`, and its version.
 pub fn fixture(language: &str) -> (Vec<u8>, Vec<u8>, &'static str) {
@@ -29,8 +40,7 @@ pub fn fixture(language: &str) -> (Vec<u8>, Vec<u8>, &'static str) {
         .join("tests/fixtures/grammars")
         .join(language);
     let wasm = std::fs::read(directory.join(format!("tree-sitter-{language}.wasm"))).unwrap();
-    let tags = std::fs::read(directory.join("tags.scm")).unwrap();
-    (wasm, tags, version)
+    (wasm, fixture_tags(language), version)
 }
 
 /// A running server, stopped on drop.

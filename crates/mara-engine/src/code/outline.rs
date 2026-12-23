@@ -227,6 +227,32 @@ fn modules(
     modules
 }
 
+/// Where the declaration at `range` ends without the comments at its end that are `outside` it.
+/// In a language that nests by indentation, a grammar can put the comment above the next
+/// declaration, or one at the end of the file, inside the declaration before it.
+fn own_end(
+    contents: &[u8],
+    comments: &[Range<usize>],
+    range: &Range<usize>,
+    outside: impl Fn(usize) -> bool,
+) -> usize {
+    let mut end = range.end;
+    let inside = comments.partition_point(|comment| comment.start < end);
+    for comment in comments[..inside].iter().rev() {
+        let after = &contents[comment.end.min(end)..end];
+        if comment.start <= range.start
+            || !outside(comment.start)
+            || !after.iter().all(u8::is_ascii_whitespace)
+        {
+            break;
+        }
+        let before = &contents[range.start..comment.start];
+        let blank = before.iter().rev().take_while(|b| b.is_ascii_whitespace());
+        end = comment.start - blank.count();
+    }
+    end
+}
+
 impl Outline {
     // @mara implements REQ-CODE-MARKER-LINKS
     /// The outline of `contents`, whose lines start at `starts`, from what a grammar found in
@@ -234,7 +260,7 @@ impl Outline {
     pub(super) fn new(contents: &[u8], starts: &[usize], syntax: &Syntax) -> Outline {
         let length = contents.len();
         let cut = |range: &Range<usize>| range.start.min(length)..range.end.min(length);
-        let first_text = starts
+        let first_text: Vec<usize> = starts
             .iter()
             .map(|&start| {
                 let line = &contents[start..];
@@ -244,6 +270,10 @@ impl Outline {
             })
             .collect();
         let line_of = |at: usize| starts.partition_point(|&start| start <= at).max(1);
+        let mut comments: Vec<Range<usize>> = (syntax.comments.iter().map(cut))
+            .filter(|range| !range.is_empty())
+            .collect();
+        comments.sort_by_key(|range| range.start);
 
         let mut found: Vec<(Range<usize>, &SyntaxDeclaration)> = syntax
             .declarations
@@ -253,11 +283,13 @@ impl Outline {
             .collect();
         found.sort_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)));
         found.dedup_by(|later, earlier| later.0 == earlier.0);
-        // Each declaration's parent, by a sweep over the nesting of their ranges.
+        // Each declaration's parent and end, by a sweep over the nesting of their ranges. A
+        // declaration ends where its parent does at the latest, so that the comments cut from the
+        // parent are not visited again.
         let mut declarations = Vec::with_capacity(found.len());
         let mut parent_starts = Vec::with_capacity(found.len());
         let mut open: Vec<usize> = Vec::new();
-        for (range, declaration) in found {
+        for (mut range, declaration) in found {
             while open.last().is_some_and(|&index: &usize| {
                 let open: &Declaration = &declarations[index];
                 open.range.end <= range.start
@@ -265,6 +297,14 @@ impl Outline {
                 open.pop();
             }
             let index = declarations.len();
+            let column = |at: usize| at - starts[line_of(at) - 1];
+            if let Some(&parent) = open.last() {
+                range.end = range.end.min(declarations[parent].range.end);
+            }
+            range.end = own_end(contents, &comments, &range, |comment| {
+                first_text[line_of(comment) - 1] == comment
+                    && column(comment) <= column(range.start)
+            });
             declarations.push(Declaration {
                 name: declaration.name.clone(),
                 first_line: line_of(range.start),

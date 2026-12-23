@@ -65,7 +65,11 @@ fn with_grammars() -> Project {
 
 /// The code links of `node` that `relation` gives, as (location's path, line and declaration,
 /// source line).
-fn links(project: &Project, node: &str, relation: &str) -> Vec<(String, u64, Value, u64)> {
+pub(super) fn links(
+    project: &Project,
+    node: &str,
+    relation: &str,
+) -> Vec<(String, u64, Value, u64)> {
     let args = [
         "relation",
         "list",
@@ -96,7 +100,12 @@ fn links(project: &Project, node: &str, relation: &str) -> Vec<(String, u64, Val
         .collect()
 }
 
-fn at(path: &str, line: u64, declaration: Option<&str>, source: u64) -> (String, u64, Value, u64) {
+pub(super) fn at(
+    path: &str,
+    line: u64,
+    declaration: Option<&str>,
+    source: u64,
+) -> (String, u64, Value, u64) {
     (path.to_owned(), line, json!(declaration), source)
 }
 

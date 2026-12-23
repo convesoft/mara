@@ -7,7 +7,7 @@ For a first link, use basic indexing. Configure the file's language below and ad
 | Level | Needs | Endpoint |
 | --- | --- | --- |
 | Basic, every language | Comment prefixes and include patterns configured per language | File and line |
-| Grammar | A tree-sitter WASM grammar and its upstream `queries/tags.scm` | File and owning declaration |
+| Grammar | A tree-sitter WASM grammar and a `tags.scm`, its own or [Mara's](#01MAH8EB4VDRZEP3AW93FTNF8K) | File and owning declaration |
 
 Add `[code]` to `.mara/config.toml` for marker syntax version 1. Each language needs [include patterns](project.mara.md#project-configuration) and one or more nonempty `comment_prefixes` without spaces, tabs, or line breaks. The `grammar` pin is optional, as is [`keep_pins`](#update-pins). See [Grammar assets](#grammar-assets).
 
@@ -31,6 +31,7 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 - At grammar level, declarations are the nodes that `tags.scm` captures as `@definition.*`, each named by its match's `@name` capture, and comments are recognized by node kind (`comment`, `line_comment`, `block_comment`). A comment starts where its node starts, or on a later line of a block comment at a prefix that is the line's first text; text in a string is never a comment there, so a marker-like string is a marker at basic level only.
 - At grammar level, a marker has the same owner as its source line in `get` and `relation list`. Start at the line's first text, even for a trailing marker. A declaration owns the line if it starts there or its parent starts there and the declaration starts on the same line, as in `export function f() {}`. Otherwise the innermost declaration that contains the first text owns the line, or the file if none does.
 - If the first text is in a comment or attribute, use the owner of the line where that node starts. When the node starts at that line's first text, skip the run of comments, attributes and whitespace. Apply the same declaration start rule at the next token. If no declaration starts there, use the innermost declaration that contains the node's start, or the file. Attributes are nodes of the kinds `attribute_item`, `inner_attribute_item`, `decorator`, `annotation`, `marker_annotation` and `attribute_list`.
+- At grammar level, a declaration ends before the comments at its end that stand on lines of their own and are indented no deeper than it. YAML's grammar, for example, puts the comment above the next key inside the key before it.
 - A marker names one relation and one ID, never a MID. Several items take several markers. Each marker is one code link; one whose ID several items have links to each of them.
 - A code location is addressed as `<path>:<line>`, like a narrative unit ([Narrative units](retrieval.mara.md#narrative-units)). Its line is the marker's line at basic level, and at grammar level the owning declaration's first line, or 1 for the file. `relation list` adds the declaration name at grammar level. A code link's source is the marker's path and line.
 - `get` and `relation list` of `<path>:<line>` name that line at basic level and its owner at grammar level. `<path>` names the whole file.
@@ -265,3 +266,20 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 - **Rejected** Calling every other pin outdated. A commit hash does not tell which of two pins is older.
 - **Rejected** A severity setting for the warning. A project would lose the warning for all languages to keep one pin.
 - **Rejected** Updating in `code add`. A second machine that only needs the pinned files would change the project.
+
+---
+
+<a id="01MAH8EB4VDRZEP3AW93FTNF8K"></a>
+
+### Write the tags query that a grammar lacks
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-OWN-TAGS-QUERIES |
+| Status | Accepted |
+| Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
+
+- **Decision** Where a grammar's release has no `tags.scm`, write it as `queries/<language>/tags.scm` in this repository. The catalog names the file by the commit that merged it to `main`, as for [Mara's test queries](results.mara.md#test-declarations). A new query therefore reaches `main` before the catalog entry that names it.
+- **Decision** Its checksum is part of the grammar pin. A project then pins the same two files for every language, and `code update` moves it like any other grammar.
+- **Rejected** The query inside the binary. `code add` would need a second source for one of the two files that it fetches and verifies.
+- **Rejected** Queries of editors, such as `outline.scm` and `locals.scm`. Their captures differ from those of `tags.scm`, and they serve another purpose.
