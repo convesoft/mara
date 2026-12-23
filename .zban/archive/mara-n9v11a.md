@@ -28,7 +28,7 @@ mara-xe7yz8 reported the same failure and is cancelled as a duplicate of this is
 
 The recorded cause was mostly wrong. No other process has to hold the port. `connect` can choose a port on which a closed connection to another address is still in TIME_WAIT, and `bind` refuses that port until the entry expires. In all 74 failures examined, the only sockets on the port were in TIME_WAIT, and a second `bind` failed as well.
 
-The test now lets `bind` choose the port. The first and the reusing socket both hold it, with `SO_REUSEADDR`, before either connects, so it is never released. The first connection closes with a reset, because otherwise its closing socket can make the second `connect` fail with `AddrNotAvailable`. The test also checks that another socket cannot bind the port after the first connection closed, and that the second connection uses it. Both connection-count assertions are unchanged.
+The test now lets `bind` choose the port. The first and the reusing socket both hold it, with `SO_REUSEADDR`, before either connects, so it is never released. The first connection closes with a reset, because otherwise its closing socket can make the second `connect` fail with `AddrNotAvailable`. The test also checks that another socket cannot bind the port after the first connection closed, and that the second connection uses it. All three connection-count assertions are unchanged.
 
 Evidence, from running the real test binary in a private network namespace with 2000 ephemeral ports:
 
