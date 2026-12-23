@@ -227,7 +227,7 @@ Mara cannot place these cases, and the test is `not_run` or `ambiguous`:
 
 [LSpec](https://github.com/argumentcomputer/LSpec) 3 runs tests of Lean 4. A proof is no test: Lean checks it when it builds the file.
 
-Run `mara code add lean --tests <commit>` to pin the [grammar](code.mara.md#lean-4-files) and Mara's test query. Name a commit of Mara's `main` that holds `queries/lean/tests.scm`. Then build the test executable, run it with `--color` and convert its output. This example has the executable `tests` with tests in two files:
+Run `mara code add lean` to pin the [grammar](code.mara.md#lean-4-files) and Mara's [test query](#test-declarations). Then build the test executable, run it with `--color` and convert its output. This example has the executable `tests` with tests in two files:
 
 ```sh
 rm -f target/lspec.txt

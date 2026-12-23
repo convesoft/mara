@@ -60,6 +60,7 @@ tags = ["https://raw.githubusercontent.com/convesoft/mara/3905d2f2a88704cb178041
 checksum = "blake3:3ede6a92ed13531db3f4cf1034f42bbfd6f77608861874a8facd21d650d9f908"
 extensions = ["lean"]
 comment_prefixes = ["--"]
+tests = { commit = "94f76d0d353aee564ae8e2e99210239f8e8aa832", checksum = "blake3:b67a9b01431847b078220c6b57317800eae9c0ec3970b2a39036e136f51a434e" }
 
 [languages.postgres]
 version = "19.0.0"
