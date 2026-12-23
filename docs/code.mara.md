@@ -95,7 +95,7 @@ An operation reads code only when its result holds something from code.
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
 | `python` | 0.25.0 | `py` | `#` |
 | `rust` | 0.24.2 | `rs` | `//`, `///` |
-| [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash` | `#` |
+| [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash`, `bats` | `#` |
 | `typescript` | 0.23.2 | `ts`, `mts`, `cts` | `//`, `*` |
 | [`yaml`](#yaml-files) | 0.7.2 | `yml`, `yaml` | `#` |
 
@@ -116,7 +116,7 @@ An operation reads code only when its result holds something from code.
 
 ## Shell scripts
 
-`mara code add shell` indexes Bash and POSIX sh with tree-sitter-bash. An existing `[code.languages.shell]` table keeps its patterns and gets the pin. A new one includes `**/*.sh` and `**/*.bash`. Add a pattern for each script without an extension:
+`mara code add shell` indexes Bash and POSIX sh with tree-sitter-bash. An existing `[code.languages.shell]` table keeps its patterns and gets the pin. A new one includes `**/*.sh`, `**/*.bash` and `**/*.bats`. Add a pattern for each script without an extension:
 
 ```toml
 [code.languages.shell]
@@ -127,6 +127,7 @@ comment_prefixes = ["#"]
 - The declarations are functions, written as `name() { …; }`, `function name { …; }` or `function name() { …; }`. A marker above an assignment, an alias or a command belongs to the function around it, or to the file.
 - To link a whole script, such as a smoke check, put the marker near the top, with a command such as `set -eu` between it and the first function. A marker with only comments and blank lines before a function belongs to that function.
 - A `#` in a string or a here-document starts no comment, but one inside `$(…)` does.
+- [Match Bats results](results.mara.md#match-bats-cases-to-linked-tests) to the tests that markers link.
 
 ## YAML files
 

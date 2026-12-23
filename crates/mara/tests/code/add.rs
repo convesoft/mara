@@ -855,6 +855,7 @@ fn the_catalog_lists_every_checksum_it_replaced() {
 #[ignore = "fetches the catalog's grammars from their real repositories"]
 fn adds_each_catalog_language_from_its_real_repository() {
     let catalog = include_str!("../../src/cli/code/catalog.toml");
+    let entries: toml::Table = toml::from_str(catalog).unwrap();
     let languages =
         (catalog.lines()).filter_map(|line| line.strip_prefix("[languages.")?.strip_suffix(']'));
     for language in languages {
@@ -897,11 +898,8 @@ fn adds_each_catalog_language_from_its_real_repository() {
         project.write(path, sample);
         let result = project.json(&["code", "add", language], 0);
         assert_eq!(result["fetched"], true, "{language}: {result}");
-        assert_eq!(
-            result["tests"].is_object(),
-            !["go", "shell", "yaml"].contains(&language),
-            "{result}"
-        );
+        let pins_tests = entries["languages"][language].get("tests").is_some();
+        assert_eq!(result["tests"].is_object(), pins_tests, "{result}");
         let found = endpoints(&project, "REQ-LOGIN");
         assert_eq!(found.len(), 1, "{language}: {found:?}");
         assert_eq!(
