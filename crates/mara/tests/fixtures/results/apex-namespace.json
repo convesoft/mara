@@ -1,0 +1,85 @@
+{
+  "summary": {
+    "failRate": "50%",
+    "failing": 2,
+    "hostname": "https://notes.scratch.my.salesforce.com",
+    "orgId": "00D000000000001EAA",
+    "outcome": "Failed",
+    "passRate": "50%",
+    "passing": 2,
+    "skipped": 0,
+    "testRunId": "",
+    "testStartTime": "2026-12-23T11:55:45.024Z",
+    "testsRan": 4,
+    "username": "test@example.com",
+    "commandTime": "1 ms",
+    "testExecutionTime": "365 ms",
+    "testTotalTime": "365 ms"
+  },
+  "tests": [
+    {
+      "Id": "",
+      "QueueItemId": "",
+      "StackTrace": "",
+      "Message": "",
+      "AsyncApexJobId": "",
+      "MethodName": "legacy",
+      "Outcome": "Pass",
+      "ApexClass": {
+        "Id": "01p9Z00000OlOdnQAF",
+        "Name": "LoginTest",
+        "NamespacePrefix": "notes"
+      },
+      "RunTime": 15,
+      "FullName": "notes.LoginTest.legacy"
+    },
+    {
+      "Id": "",
+      "QueueItemId": "",
+      "StackTrace": "",
+      "Message": "",
+      "AsyncApexJobId": "",
+      "MethodName": "works",
+      "Outcome": "Pass",
+      "ApexClass": {
+        "Id": "01p9Z00000OlOdnQAF",
+        "Name": "LoginTest",
+        "NamespacePrefix": "notes"
+      },
+      "RunTime": 29,
+      "FullName": "notes.LoginTest.works"
+    },
+    {
+      "Id": "",
+      "QueueItemId": "",
+      "StackTrace": "Class.notes.LoginTest.rejectsAnUnknownUser: line 16, column 1",
+      "Message": "System.AssertException: Assertion Failed: An unknown user is refused.: Expected: denied, Actual: allowed",
+      "AsyncApexJobId": "",
+      "MethodName": "rejectsAnUnknownUser",
+      "Outcome": "Fail",
+      "ApexClass": {
+        "Id": "01p9Z00000OlOdnQAF",
+        "Name": "LoginTest",
+        "NamespacePrefix": "notes"
+      },
+      "RunTime": 13,
+      "FullName": "notes__LoginTest.rejectsAnUnknownUser"
+    },
+    {
+      "Id": "",
+      "QueueItemId": "",
+      "StackTrace": "Class.notes.LoginTest.stopsOnAnException: line 26, column 1",
+      "Message": "System.NullPointerException: Attempt to de-reference a null object",
+      "AsyncApexJobId": "",
+      "MethodName": "stopsOnAnException",
+      "Outcome": "Fail",
+      "ApexClass": {
+        "Id": "01p9Z00000OlOdnQAF",
+        "Name": "LoginTest",
+        "NamespacePrefix": "notes"
+      },
+      "RunTime": 13,
+      "FullName": "notes__LoginTest.stopsOnAnException"
+    }
+  ]
+}

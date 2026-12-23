@@ -59,7 +59,7 @@ fn quoted() {}
 ";
 "#;
 
-fn project() -> Project {
+pub fn project() -> Project {
     let project = Project::new();
     project.write(".mara/rules/tests.dl", PROGRAM);
     let config = project.read(".mara/config.toml");
@@ -76,12 +76,12 @@ fn project() -> Project {
 }
 
 /// The rows of `found`: path, lines, suite and name, in that order.
-fn found(project: &Project) -> Vec<(String, u64, u64, String, String)> {
+pub fn found(project: &Project) -> Vec<(String, u64, u64, String, String)> {
     execute(project, "found")
 }
 
 /// The rows of the query `name`, in order.
-fn execute(project: &Project, name: &str) -> Vec<(String, u64, u64, String, String)> {
+pub fn execute(project: &Project, name: &str) -> Vec<(String, u64, u64, String, String)> {
     let result = project.json(&["query", "execute", name, "--limit", "100"], 0);
     let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
     let mut rows: Vec<_> = (result["rows"].as_array().unwrap().iter())
@@ -95,7 +95,7 @@ fn execute(project: &Project, name: &str) -> Vec<(String, u64, u64, String, Stri
     rows
 }
 
-fn at(
+pub fn at(
     path: &str,
     first: u64,
     last: u64,
