@@ -17,7 +17,8 @@ set -euo pipefail
 # Prints the list <key> of the answer to repos/$GH_REPO/actions/<path>.
 list() {
   local path=$1 key=$2
-  gh api "repos/$GH_REPO/actions/$path" | jq -ce --arg key "$key" '.[$key] | arrays' || {
+  # `-s` makes an empty answer fail with jq 1.6 too, whose `-e` passes one.
+  gh api "repos/$GH_REPO/actions/$path" | jq -cse --arg key "$key" '.[0][$key] | arrays' || {
     echo "::error::GitHub gave no usable answer for actions/$path; rerun this job" >&2
     return 1
   }
