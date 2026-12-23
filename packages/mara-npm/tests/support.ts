@@ -394,6 +394,19 @@ interface Release {
   assets: Asset[];
 }
 
+// A run of a workflow, as the API gives it, with its jobs and artifacts.
+export interface WorkflowRun {
+  id: number;
+  html_url: string;
+  head_sha: string;
+  head_branch: string;
+  event: string;
+  status: string;
+  conclusion: string | null;
+  jobs: { name: string; conclusion: string | null }[];
+  artifacts: { id: number; name: string; expired: boolean }[];
+}
+
 export type NewAsset = Omit<Asset, "id" | "state"> & { state?: string };
 
 export type GitHub = Awaited<ReturnType<typeof startGitHub>>;
@@ -404,6 +417,8 @@ export type GitHub = Awaited<ReturnType<typeof startGitHub>>;
 // would send, and logs it. Each request is logged as `METHOD path`.
 export async function startGitHub(t: TestContext) {
   const releases = new Map<string, Release>();
+  const runs = new Map<string, WorkflowRun[]>();
+  const failures = new Map<string, RegistryAnswer>();
   const log: string[] = [];
   let nextId = 1;
   let lookups: number[] = [];
@@ -441,6 +456,25 @@ export async function startGitHub(t: TestContext) {
     log.push(`${request.method} ${url.host}${url.pathname}`);
     let match: RegExpMatchArray | null;
     if (request.method === "POST" && url.pathname === "/graphql") {
+      return json(response, 404, { message: "Not Found" });
+    }
+    if ((match = url.pathname.match(/^\/repos\/o\/r\/actions\/(.+)$/))) {
+      const failure = failures.get(match[1]);
+      if (failure !== undefined) {
+        return json(response, failure.status, failure.body);
+      }
+      // Every run of the workflow file, whatever the query asks for, so that a script which trusts
+      // the query alone fails its test.
+      const file = match[1].match(/^workflows\/([^/]+)\/runs$/)?.[1];
+      if (file !== undefined) {
+        const found = runs.get(file) ?? [];
+        return json(response, 200, { total_count: found.length, workflow_runs: found });
+      }
+      const [, id, key] = match[1].match(/^runs\/(\d+)\/(jobs|artifacts)$/) ?? [];
+      const found = [...runs.values()].flat().find((run) => run.id === Number(id));
+      if (found !== undefined && (key === "jobs" || key === "artifacts")) {
+        return json(response, 200, { total_count: found[key].length, [key]: found[key] });
+      }
       return json(response, 404, { message: "Not Found" });
     }
     if ((match = url.pathname.match(/^\/repos\/o\/r\/releases\/tags\/(.+)$/))) {
@@ -542,6 +576,14 @@ export async function startGitHub(t: TestContext) {
     },
     assets(tag: string) {
       return releases.get(tag)?.assets ?? [];
+    },
+    // Adds a run of a workflow file.
+    run(file: string, run: WorkflowRun) {
+      runs.set(file, [...(runs.get(file) ?? []), run]);
+    },
+    // Answers every request for a path below `actions/` with this {status, body}.
+    failActions(path: string, answer: RegistryAnswer) {
+      failures.set(path, answer);
     },
     // Answers the next lookups of a release by tag with these statuses, in order.
     lookups(...statuses: number[]) {
