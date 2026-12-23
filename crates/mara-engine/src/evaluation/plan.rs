@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::config::{CONFIG_PATH, EntryKind, Named, Rules};
 use crate::diagnostic::Diagnostic;
 use crate::facts::{
-    CODE_LINK, CODE_SOURCE, Column, InputDecl, SCAN_HASH, TEST_DECLARATION, TEST_MODULE,
-    TEST_OCCURRENCE,
+    CODE_LINK, CODE_SOURCE, Column, InputDecl, SCAN_HASH, SCAN_INPUT, TEST_DECLARATION,
+    TEST_MODULE, TEST_OCCURRENCE,
 };
 use crate::program::{self, BoundaryError, ColumnKind, DECLARATIONS, Files, Program};
 
@@ -74,10 +74,10 @@ impl Planned {
             .any(|relation| self.reads(relation))
     }
 
-    /// Whether its run reads the scan hash. Another run gets none, so that a change of a setting
-    /// does not change its key.
-    pub fn uses_scan_hash(&self) -> bool {
-        self.reads(SCAN_HASH)
+    /// Whether its run reads the scan hash or its inputs. Another run gets neither, so that a change
+    /// of a setting does not change its key.
+    pub fn uses_scan(&self) -> bool {
+        self.reads(SCAN_HASH) || self.reads(SCAN_INPUT)
     }
 
     fn reads(&self, relation: &str) -> bool {

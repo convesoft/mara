@@ -15,7 +15,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::code::CodeLinks;
 use crate::diagnostic::Diagnostic;
 use crate::document::label_name;
-use crate::hash::Hash;
+use crate::scan::{ScanInput, scan_hash};
 use crate::schema::FieldKind;
 use crate::snapshot::{EdgeSource, Snapshot};
 
@@ -50,6 +50,7 @@ pub const MARA_DL: &str = r#".once
 .decl test_module(path: Path, line: number, name: symbol, file: Path)
 .decl source_complete(source: symbol)
 .decl scan_hash(hash: symbol)
+.decl scan_input(kind: symbol, name: symbol, path: Path, value: symbol)
 "#;
 
 /// The fact relations of a snapshot, in the order [`MARA_DL`] declares them.
@@ -86,6 +87,9 @@ pub const TEST_MODULE: &str = "test_module";
 
 /// The relation of the project's scan hash; its row comes with a request.
 pub const SCAN_HASH: &str = "scan_hash";
+
+/// The relation of what that hash covers; its rows come with the hash.
+pub const SCAN_INPUT: &str = "scan_input";
 
 /// The source that `source_complete` names when a request read all code.
 pub const CODE_SOURCE: &str = "code";
@@ -287,10 +291,20 @@ pub fn unread_documents(diagnostics: &[Diagnostic]) -> [Relation; 2] {
     ]
 }
 
-/// The one row of `scan_hash` ([`crate::scan::scan_hash`]), or none for a run that gets no hash.
-pub fn scan_hash(hash: Option<Hash>) -> Relation {
-    let rows = hash.map(|hash| vec![Value::Symbol(hash.to_string())]);
-    Relation::new(SCAN_HASH, rows.into_iter().collect())
+/// The one row of `scan_hash` and a row of `scan_input` for each of `inputs`; none in either for a
+/// run that gets no scan inputs.
+pub fn scan_facts(inputs: Option<&[ScanInput]>) -> [Relation; 2] {
+    let hash = inputs.map(|inputs| vec![Value::Symbol(scan_hash(inputs).to_string())]);
+    let row = |input: &ScanInput| {
+        [input.kind.name(), &input.name, &input.path, &input.value]
+            .map(|text| Value::Symbol(text.to_owned()))
+            .to_vec()
+    };
+    let inputs = inputs.unwrap_or_default();
+    [
+        Relation::new(SCAN_HASH, hash.into_iter().collect()),
+        Relation::new(SCAN_INPUT, inputs.iter().map(row).collect()),
+    ]
 }
 
 /// What a request that reads code gives a program: a `code_link` row per reliable link and target
