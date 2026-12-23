@@ -18,12 +18,15 @@ set -euo pipefail
 record() {
   local directory=$1 out=$2 label=$3 tarball list
   local -a any natives tarballs found=() unexpected=()
+  local -A kind=()
   list=$(jq -r '.[] | select(.native | not) | .tarball' <<<"$PACKAGES")
   any=()
   [ -z "$list" ] || mapfile -t any <<<"$list"
   list=$(jq -r '.[] | select(.native) | .tarball' <<<"$PACKAGES")
   natives=()
   [ -z "$list" ] || mapfile -t natives <<<"$list"
+  for tarball in "${any[@]}"; do kind[$tarball]=any; done
+  for tarball in "${natives[@]}"; do kind[$tarball]=native; done
   case $out in
     /*) ;;
     *) out="$PWD/$out" ;;
@@ -32,11 +35,11 @@ record() {
   shopt -s nullglob
   tarballs=(*.tgz)
   for tarball in "${tarballs[@]}"; do
-    if printf '%s\n' "${natives[@]}" | grep -Fxq -- "$tarball"; then
-      found+=("$tarball")
-    elif ! printf '%s\n' "${any[@]}" | grep -Fxq -- "$tarball"; then
-      unexpected+=("$tarball")
-    fi
+    case ${kind[$tarball]:-} in
+      native) found+=("$tarball") ;;
+      any) ;;
+      *) unexpected+=("$tarball") ;;
+    esac
   done
   for tarball in "${any[@]}"; do
     if [ ! -f "$tarball" ]; then
