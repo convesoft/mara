@@ -1,6 +1,6 @@
 # The packed tarballs of a release run, for the Dry run, Publish and Tag jobs of release.yml:
-# downloads every `npm-*` artifact of the run and checks them with
-# `.github/scripts/release-tarballs.sh collect`.
+# downloads every `npm-*` artifact of the run, or those of the dry run that Prepare found, and
+# checks them with `.github/scripts/release-tarballs.sh collect`.
 name: Collect the verified tarballs
 description: >-
   Downloads the tarballs that the Pack dispatcher and Build jobs uploaded and checks them against
@@ -9,6 +9,12 @@ inputs:
   packages:
     description: The JSON list of {name, native, tarball} that the Prepare job wrote, native packages first.
     required: true
+  run-id:
+    description: The ID of the dry run to take the tarballs from, or empty for this run.
+    default: ""
+  artifact-ids:
+    description: The IDs of that run's artifacts, comma-separated.
+    default: ""
 outputs:
   directory:
     description: The directory that holds the tarballs and SHA256SUMS, and nothing else.
@@ -16,8 +22,14 @@ outputs:
 runs:
   using: composite
   steps:
+    # Without a token the action reads this run alone, whatever `run-id` says, and without IDs it
+    # takes the pattern. The IDs keep the choice: were the dry run's jobs run again, the action
+    # would no longer find them, and `collect` or the action fails.
     - uses: actions/download-artifact@v8
       with:
+        github-token: ${{ inputs.run-id && github.token }}
+        run-id: ${{ inputs.run-id }}
+        artifact-ids: ${{ inputs.artifact-ids }}
         pattern: npm-*
         path: ${{ runner.temp }}/npm
         merge-multiple: true

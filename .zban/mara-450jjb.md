@@ -1,6 +1,6 @@
 ---
 title: Publish the packages that the dry run built
-status: todo
+status: in-progress
 type: feature
 related:
   - mara-cbnenv

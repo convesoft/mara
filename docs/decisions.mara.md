@@ -171,7 +171,9 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | ID | ADR-DISPATCHED-RELEASE |
 | Status | Accepted |
 
-- **Decision** Dispatch the [release workflow](distribution.mara.md#release-workflow) manually and default to a dry run. Require CI and the dry run to pass on the same version commit on `main`. The dry run covers package builds, packing, installation and the GLIBC floor that CI skips. Publish verified tarballs before tagging the commit.
+- **Decision** Dispatch the [release workflow](distribution.mara.md#release-workflow) manually and default to a dry run. Require CI to pass on the same version commit on `main`. The dry run covers package builds, packing, installation and the GLIBC floor that CI skips. Publish verified tarballs before tagging the commit.
+- **Decision** A live run publishes the packages of a successful dry run on `main` with the same commit. Without one, or without all of its artifacts, it is a full run that packs, builds, verifies and passes its own Dry run job before Publish. A separate dry run is therefore optional. The run's branch, commit, event and job results establish where the packages come from, because the checksums lie beside the tarballs in the same artifacts. A failed lookup stops the run.
+- **Decision** Prepare records the dry run and its artifact IDs, and a rerun of failed jobs keeps them. Artifacts that replace them make the run fail instead of changing the packages between Publish and Tag.
 - **Decision** Keep the release scripts and test them against loopback npm and GitHub servers and a disposable Git remote. Dry runs skip the Publish, Registry check and Tag jobs, including recovery of interrupted uploads.
 - **Decision** In each Linux Build job, serve the staged dispatcher and native tarballs on loopback. Run `npx --yes --ignore-scripts @convesoft/mara@<version>` with a fresh npm cache and no toolchain. Require the CLI, stdio MCP server, and daemon to report the same rule violation with bundled Soufflé. A direct install can hide a missing optional dependency.
 - **Decision** Credit authors by name in release notes. Disable GitHub username lookup because Nx sends commit email addresses to external services even during dry runs.
@@ -181,6 +183,8 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - **Rejected** Publishing from the integration branch would conflict with the release environment’s branch policy and existing provenance.
 - **Rejected** Moving the shell back inline and dropping its tests would leave failures and retries untested until publication.
 - **Rejected** Automatic dry runs on every push to `main` could delay a manual release on the same ref.
+- **Rejected** One run that waits for approval between the dry run and publication would leave approval as the only step before publication and hold up later runs of the ref.
+- **Rejected** Release branches or a commit input, so that both runs keep their commit while `main` moves. An older commit checked out from `main` gives npm provenance the wrong commit. A branch needs a wider environment policy and its own protection.
 - **Rejected** Dry runs on pull requests that change release inputs cannot verify the final commit on `main`. Between releases, Prepare rejects versions already tagged or published.
 
 ---
