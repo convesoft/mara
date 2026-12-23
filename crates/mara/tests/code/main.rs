@@ -7,6 +7,7 @@
 #![cfg(unix)]
 
 mod add;
+mod css;
 #[cfg(target_os = "linux")]
 #[path = "../support/daemons.rs"]
 mod daemons;
