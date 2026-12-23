@@ -40,4 +40,4 @@ Mara items: REQ-TEST-DECLARATIONS, REQ-READ-TEST-REPORT, REQ-LEAN-TEST-RESULTS, 
 - `results read` requires `--base-path` for Bats, because the report never names the directory that its files are relative to (ADR-BATS-JUNIT-REPORT).
 - `--cargo-metadata` and `--base-path` are rejected for every runner but their own.
 - A title that Bash expands is a derived test, and its case counts for no test.
-- Test queries can use `@test.open`, `@test.close` and `(#set! test.name.quoted)`. A general `#offset!` evaluator was written and dropped as more than this language needs.
+- Test queries can use `@test.open`, `@test.close`, `(#set! test.name.quoted)` and `(#set! line.start)`. The first review found that `echo @test "x" {` in a test gave a test of its own, which could take a marker and pass for the failing test around it. Bats reads lines, so the query now does too. A general `#offset!` evaluator was written and dropped as more than this language needs.

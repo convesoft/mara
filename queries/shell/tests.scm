@@ -6,7 +6,8 @@
 ;
 ; The grammar also misreads some bodies: with a redirection between one `[ … ]` and another, it takes
 ; the lines from the first to the second, and an `@test` among them, for the words of one command.
-; The patterns with `(_ … )` find those tests, whatever holds the words.
+; The patterns with `(_ … )` find those tests, whatever holds the words. As Bats, they take a word
+; only where it starts a line (`line.start`): `echo @test "x" {` is no test.
 ;
 ; A title is plain when Bash expands nothing in it, since Bats reports it expanded. Its quotes are
 ; no part of the name (`test.name.quoted`).
@@ -18,6 +19,7 @@
   .
   argument: (word) @test.open)
   (#eq? @test.definition "@test")
+  (#set! line.start)
   (#match? @test.name "^(\"[^\"\\\\`$\\n]+\"|'[^\"\\\\`$\\n]+')$")
   (#set! test.name.quoted)
   (#match? @test.open "^\\{"))
@@ -29,6 +31,7 @@
   .
   (word) @test.open)
   (#eq? @test.definition "@test")
+  (#set! line.start)
   (#match? @test.name "^(\"[^\"\\\\`$\\n]+\"|'[^\"\\\\`$\\n]+')$")
   (#set! test.name.quoted)
   (#match? @test.open "^\\{"))
@@ -40,6 +43,7 @@
   .
   argument: (word) @test.open)
   (#eq? @test.definition "@test")
+  (#set! line.start)
   (#match? @test.name "^[^\"'\\\\`$\\s]+$")
   (#match? @test.open "^\\{"))
 
@@ -50,6 +54,7 @@
   .
   (word) @test.open)
   (#eq? @test.definition "@test")
+  (#set! line.start)
   (#match? @test.name "^[^\"'\\\\`$\\s]+$")
   (#match? @test.open "^\\{"))
 
@@ -61,6 +66,7 @@
   .
   argument: (word) @test.open)
   (#eq? @test.definition "@test")
+  (#set! line.start)
   (#not-match? @test.name "^(\"[^\"\\\\`$\\n]+\"|'[^\"\\\\`$\\n]+'|[^\"'\\\\`$\\s]+)$")
   (#match? @test.open "^\\{"))
 
@@ -71,14 +77,21 @@
   .
   (word) @test.open)
   (#eq? @test.definition "@test")
+  (#set! line.start)
   (#not-match? @test.name "^(\"[^\"\\\\`$\\n]+\"|'[^\"\\\\`$\\n]+'|[^\"'\\\\`$\\s]+)$")
   (#match? @test.open "^\\{"))
 
-; The end of a body: the word `}`, which is a command of its own or misread as more words of an
-; earlier one, also as the last line of a word.
+; The end of a body: `}` as a command, or misread as one more word of an earlier command, on a line
+; of its own or as the last line of a word.
+((command_name (word) @test.close)
+  (#eq? @test.close "}"))
 ((word) @test.close
-  (#match? @test.close "(^|\\n[ \\t]*)\\}$"))
+  (#eq? @test.close "}")
+  (#set! line.start))
+((word) @test.close
+  (#match? @test.close "\\n[ \\t]*\\}$"))
 
 ((function_definition
   name: (word) @test.name) @test.definition
+  (#set! line.start)
   (#match? @test.definition "^[^\\n]*[ \\t]\\{[ \\t]+#[ \\t]*@test[ \\t]*\\r?\\n"))

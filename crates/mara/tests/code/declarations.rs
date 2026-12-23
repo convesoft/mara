@@ -427,6 +427,48 @@ fn each_bats_test_is_one_row_with_the_lines_of_its_body_and_its_markers() {
     assert_eq!(got["content"], body);
 }
 
+/// Bats finds a test only where `@test` starts a line. The words `@test` and `}` of another command
+/// would else take the marker and the end of the test around them.
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn a_bats_test_starts_its_line_and_no_argument_ends_it() {
+    let project = shell();
+    let path = "test/login.bats";
+    let source = r#"helper() { echo @test "works" {; }
+@test "fails" {
+  # @mara verifies REQ-LOGIN
+  echo @test "x" {
+  true; @test "y" {
+  # @mara verifies REQ-AUDIT
+  false
+}
+@test "prints" {
+  run printf '%s\n' }
+  # @mara verifies REQ-LOGIN-AUDIT
+  [ "$output" = "}" ]
+}
+  @test "indented" { true; }
+"#;
+    project.write(path, source);
+    assert_eq!(
+        found(&project),
+        [
+            at(path, 2, 8, "", "fails"),
+            at(path, 9, 13, "", "prints"),
+            at(path, 14, 14, "", "indented"),
+        ]
+    );
+    for (id, line, name) in [
+        ("REQ-LOGIN", 2, "fails"),
+        ("REQ-AUDIT", 2, "fails"),
+        ("REQ-LOGIN-AUDIT", 9, "prints"),
+    ] {
+        let links = links(&project, id, "verified_by");
+        assert_eq!((links[0].1, &links[0].2), (line, &name.into()), "{id}");
+    }
+}
+
 /// The bash grammar reads the lines from one `[ … ]` to another as one command with their words as
 /// its arguments when a redirection is between them.
 // @mara verifies REQ-TEST-DECLARATIONS

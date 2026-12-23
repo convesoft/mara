@@ -586,6 +586,26 @@ impl Capture {
 /// around the name too, where the grammar has no node for the text between them.
 const QUOTED: &str = "test.name.quoted";
 
+/// The setting of a pattern, `(#set! line.start)`, whose matches count only when their first capture
+/// is the first text of its line, where the runner reads lines and not the language's syntax.
+const LINE_START: &str = "line.start";
+
+/// By pattern of `query`, whether it has the setting `key`.
+fn has_setting(query: &Query, key: &str) -> Vec<bool> {
+    let has = |pattern| {
+        let settings = query.property_settings(pattern);
+        settings.iter().any(|setting| &*setting.key == key)
+    };
+    (0..query.pattern_count()).map(has).collect()
+}
+
+/// Whether only blanks are between the start of the line and `at`.
+fn starts_line(contents: &[u8], at: usize) -> bool {
+    let before = contents[..at].iter().rev();
+    let mut text = before.skip_while(|byte| matches!(byte, b' ' | b'\t'));
+    text.next().is_none_or(|byte| *byte == b'\n')
+}
+
 /// Extends each test at `opened`, indices of `syntax.tests` and `syntax.declarations`, to the end of
 /// the first of `closes` after it and before the next one opened: a grammar that does not know the
 /// runner's syntax can read the first line of a test, the lines of its body and its end as nodes
@@ -673,6 +693,8 @@ struct Worker {
     close: Option<u32>,
     /// By pattern, whether it has the setting [`QUOTED`].
     quoted: Vec<bool>,
+    /// By pattern, whether it has the setting [`LINE_START`].
+    line_start: Vec<bool>,
     namespace: Capture,
     module: Capture,
     module_path: Option<u32>,
@@ -721,12 +743,8 @@ impl Worker {
             derived: query.capture_index_for_name("test.derived"),
             open: query.capture_index_for_name("test.open"),
             close: query.capture_index_for_name("test.close"),
-            quoted: (0..query.pattern_count())
-                .map(|pattern| {
-                    let settings = query.property_settings(pattern);
-                    settings.iter().any(|setting| &*setting.key == QUOTED)
-                })
-                .collect(),
+            quoted: has_setting(&query, QUOTED),
+            line_start: has_setting(&query, LINE_START),
             namespace: Capture::new(&query, "namespace"),
             module: Capture::new(&query, "test.module"),
             module_path: query.capture_index_for_name("test.module.path"),
@@ -778,6 +796,12 @@ impl Worker {
         let mut matches =
             cursor.matches_with_options(&self.query, tree.root_node(), contents, options);
         while let Some(found) = matches.next() {
+            if self.line_start[found.pattern_index]
+                && let Some(first) = found.captures().first()
+                && !starts_line(contents, first.node.start_byte())
+            {
+                continue;
+            }
             let captured = |index: Option<u32>| {
                 (found.captures().iter()).find(|capture| Some(capture.index) == index)
             };
