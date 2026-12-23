@@ -18,7 +18,7 @@ tests = "https://raw.githubusercontent.com/convesoft/mara"
 [languages.css]
 version = "0.25.0"
 wasm = "https://github.com/tree-sitter/tree-sitter-css/releases/download/v0.25.0/tree-sitter-css.wasm"
-tags = ["https://raw.githubusercontent.com/convesoft/mara/f4d58a39c69f13633f4bac740f81f404b64e6dee/queries/css/tags.scm"]
+tags = ["https://raw.githubusercontent.com/convesoft/mara/c051bfea834dfe47423ede7ff1e10ac4170392f7/queries/css/tags.scm"]
 checksum = "blake3:8117245ba9c1bd8cc13d1f4baeb728bbdc2ecf4f37296898fae10625d7fce78a"
 extensions = ["css"]
 comment_prefixes = ["/*", "/**", "*"]
