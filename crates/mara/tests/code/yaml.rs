@@ -1,5 +1,5 @@
 //! Markers in YAML files, owned by the keys and named items that `queries/yaml/tags.scm` finds with
-//! the released grammar.
+//! the released grammar, which `code add` pins.
 
 use std::fs;
 
@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::Project;
 use crate::grammar::{at, links, unavailable};
+use crate::grammar_server::{GrammarServer, fixture};
 
 /// A GitHub Actions workflow with markers above jobs and steps, and marker-like text in scalars.
 const WORKFLOW: &str = r##"# @mara implements REQ-LOGIN
@@ -50,23 +51,29 @@ const SERVICES: &str = "# @mara implements REQ-LOGIN\nmetadata:\n  name: web\n--
 const CI: &str = ".github/workflows/ci.yml";
 const DEPLOY: &str = "deploy/services.yaml";
 
-/// A project that declares YAML and has both files.
+/// What `code add yaml` declares in a project that lacks the language.
+const YAML: &str = "\n[code.languages.yaml]\ninclude = [\"**/*.yml\", \"**/*.yaml\"]\n\
+                    comment_prefixes = [\"#\"]\n";
+
+/// A project with both files.
 fn project() -> Project {
     let project = Project::new();
-    let config = project.read(".mara/config.toml");
-    let yaml = "\n[code.languages.yaml]\ninclude = [\"**/*.yml\", \"**/*.yaml\"]\n\
-                comment_prefixes = [\"#\"]\n";
-    project.write(".mara/config.toml", config + yaml);
     project.write(CI, WORKFLOW);
     project.write(DEPLOY, SERVICES);
     project
 }
 
 // @mara verifies REQ-CODE-MARKER-LINKS
+// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 fn keys_and_named_items_own_the_markers_of_a_yaml_file() {
-    let mut project = project();
-    project.install_grammar("yaml");
+    let project = project();
+    let server = GrammarServer::start();
+    let (wasm, tags, version) = fixture("yaml");
+    server.serve_grammar("yaml", version, wasm, tags);
+    let from = ["--repository", &server.url(), "--version", version];
+    project.json(&[&["code", "add", "yaml"], &from[..]].concat(), 0);
+    assert!(project.read(".mara/config.toml").contains(YAML));
     assert_eq!(project.problems(), []);
     assert_eq!(
         links(&project, "REQ-LOGIN", "implemented_by"),
@@ -128,6 +135,8 @@ fn keys_and_named_items_own_the_markers_of_a_yaml_file() {
 #[test]
 fn a_missing_yaml_grammar_falls_back_to_the_basic_level() {
     let mut project = project();
+    let config = project.read(".mara/config.toml");
+    project.write(".mara/config.toml", config + YAML);
     let (cached, line) = project.install_grammar("yaml");
     fs::remove_dir_all(cached).unwrap();
     let validated = project.json(&["project", "validate"], 1);

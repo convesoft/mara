@@ -68,7 +68,7 @@ An operation reads code only when its result holds something from code.
 - It verifies a checksum, stores the files in a per-user cache, and pins version and checksum in the project configuration.
 - A catalog entry carries the language, the release's version, the URL of its `.wasm` release file, the URLs of its tags queries, whose contents joined with a line feed are its `tags.scm`, the checksum of the two files, the extensions of the language's files and its comment prefixes. A language that `[code.languages]` does not declare is declared from its entry, with `include = ["**/*.<extension>", …]`, before the pin; without an entry it is `unknown-grammar`, also with a repository.
 - For a grammar whose release has no tags query, Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
-- The built-in catalog holds rust 0.24.2, with extension `rs` and comment prefixes `//` and `///`, python 0.25.0, with `py` and `#`, javascript 0.25.0, with `js`, `mjs`, `cjs` and `jsx`, and typescript 0.23.2, with `ts`, `mts` and `cts`, the last two with `//` and `*`, and [shell](#shell-scripts) 0.25.1, with `sh`, `bash` and `#`. TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own.
+- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own.
 - A given repository serves `<url>/<language>/<version>/grammar.wasm` and `tags.scm`, the layout of the cache without the checksum. It is trusted on first use: `code add` pins the checksum of what it fetched, and the repository with it. Every later fetch and every load checks the files against the pin: a fetch that does not match fails with `checksum-mismatch` and leaves the cache and the configuration unchanged; a load is `unavailable-grammar`.
 - Two repositories are the same when they have the same form, which is what the pin holds and what `code add` compares and fetches from: the scheme and the host in lowercase, a final root `.` of the host dropped, an IPv6 address in its shortest form, the scheme's default port left out, and every `/` at the end removed; the rest of the path counts as written.
 - With a pin and without `--repository`, `code add <language>` fetches the pinned release from the pin's repository, or from the catalog when its entry has that version and checksum, else fails with `unknown-grammar`. A repository and version that the pin holds are checked against it; others are trusted on first use and replace the pin. Files already in the cache with the expected checksum are not fetched again.
@@ -87,6 +87,17 @@ An operation reads code only when its result holds something from code.
 - A grammar loads on its thread too, within 10 s, counted from the start of that thread to the end of compiling its module and its tags query; reading, hashing and checking its files before that are not counted. One that does not load in that time is dropped for the process the same way, its thread left running: that request reports `unavailable-grammar`, and later requests of that process neither load it nor wait for it.
 - A load holds up only the requests that need that grammar: a request for another grammar, of any project, is served meanwhile, and one for the same grammar waits for that load and starts no other. A load that fails for another reason than its time gives that failure to the requests that waited for it, and a later request tries it again, since its files may have been repaired.
 
+### Built-in languages
+
+| Language | Version | Extensions | Comment prefixes |
+| --- | --- | --- | --- |
+| `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
+| `python` | 0.25.0 | `py` | `#` |
+| `rust` | 0.24.2 | `rs` | `//`, `///` |
+| [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash` | `#` |
+| `typescript` | 0.23.2 | `ts`, `mts`, `cts` | `//`, `*` |
+| [`yaml`](#yaml-files) | 0.7.2 | `yml`, `yaml` | `#` |
+
 ## Shell scripts
 
 `mara code add shell` indexes Bash and POSIX sh with tree-sitter-bash. An existing `[code.languages.shell]` table keeps its patterns and gets the pin. A new one includes `**/*.sh` and `**/*.bash`. Add a pattern for each script without an extension:
@@ -100,6 +111,41 @@ comment_prefixes = ["#"]
 - The declarations are functions, written as `name() { …; }`, `function name { …; }` or `function name() { …; }`. A marker above an assignment, an alias or a command belongs to the function around it, or to the file.
 - To link a whole script, such as a smoke check, put the marker near the top, with a command such as `set -eu` between it and the first function. A marker with only comments and blank lines before a function belongs to that function.
 - A `#` in a string or a here-document starts no comment, but one inside `$(…)` does.
+
+## YAML files
+
+`mara code add yaml` indexes `**/*.yml` and `**/*.yaml` with tree-sitter-yaml. Put a marker above a job or a named step:
+
+```yaml
+jobs:
+  # @mara enforces REQ-CHECKED-MERGE
+  checks:
+    steps:
+      # @mara enforces REQ-NO-WARNINGS
+      - name: Lint
+        run: |
+          cargo clippy -- --deny warnings
+```
+
+| Marker above | Owner |
+| --- | --- |
+| A key of a block mapping, such as a job or `metadata` | That key, with everything below it |
+| A sequence item whose mapping has a `name`, such as a named step | That item, by its `name`, wherever the `name` stands in it |
+| Any other sequence item | The key that holds the sequence, such as `steps`. Give the step a `name` to link it |
+| An entry in a flow collection, `{…}` or `[…]` | The block key that holds the collection |
+
+- A `#` in a quoted scalar or a block scalar, such as a multiline `run`, starts no comment.
+- A quoted key or `name` keeps its quotes, as `"on"`. A `name` written as a block scalar names no item.
+- The same key in another document of the file is another declaration. Their lines tell them apart.
+- A job or step is no [test](results.mara.md#test-declarations). Its `verifies` marker cannot make `tests-passed` pass.
+- The grammar reads the first 32,767 lines of a file. Mara finds no marker after them and reports nothing.
+- Helm templates are not YAML until Helm renders them. A `{{ … }}` can hide the markers of the whole file, without a diagnostic. Declare the templates as a language without a grammar, before `yaml`, because the first language that matches a file gets it:
+
+```toml
+[code.languages.helm]
+include = ["charts/*/templates/**/*.yaml"]
+comment_prefixes = ["#"]
+```
 
 ## Update pins
 
