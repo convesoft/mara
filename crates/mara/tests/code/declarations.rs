@@ -2,6 +2,8 @@
 
 use std::fs;
 
+use serde_json::Value;
+
 use crate::grammar::{links, unavailable};
 use crate::{Project, documents};
 
@@ -396,7 +398,8 @@ fn each_bats_test_is_one_row_with_the_lines_of_its_body_and_its_markers() {
     let path = "test/login.bats";
     project.write(path, BATS);
     let derived = [
-        at(path, 17, 22, "", "\"costs $price\""),
+        // Bats rewrites a line of its body that starts with `@test`, also in a here-document.
+        at(path, 17, 17, "", "\"costs $price\""),
         at(path, 23, 25, "", r#""says \"no\"""#),
     ];
     assert_eq!(execute(&project, "derived"), derived);
@@ -466,6 +469,35 @@ fn a_bats_test_starts_its_line_and_no_argument_ends_it() {
     ] {
         let links = links(&project, id, "verified_by");
         assert_eq!((links[0].1, &links[0].2), (line, &name.into()), "{id}");
+    }
+}
+
+/// The grammar shows no end for `[[ … ]] }` and no test for a title without quotes. The test before
+/// must not reach over such a test and take its markers.
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn a_bats_test_never_reaches_over_the_next_one() {
+    let project = shell();
+    let firsts = ["[[ 1 -eq 1 ]] }", "if true; then true; fi }", "}"];
+    let seconds = ["@test two words {", "\t@test \"tight\" {:;", "@test"];
+    let mut rows = Vec::new();
+    for (i, first) in firsts.iter().enumerate() {
+        for (j, second) in seconds.iter().enumerate() {
+            let path = format!("test/{i}{j}.bats");
+            let source = format!(
+                "@test \"ok\" {{ {first}\n\n# @mara verifies REQ-LOGIN\n{second}\n  \
+                 # @mara verifies REQ-AUDIT\n  false\n}}\n"
+            );
+            project.write(&path, source);
+            rows.push(at(&path, 1, 1, "", "ok"));
+        }
+    }
+    assert_eq!(found(&project), rows);
+    for id in ["REQ-LOGIN", "REQ-AUDIT"] {
+        let links = links(&project, id, "verified_by");
+        assert_eq!(links.len(), rows.len(), "{links:?}");
+        assert!(links.iter().all(|link| link.2 == Value::Null), "{links:?}");
     }
 }
 

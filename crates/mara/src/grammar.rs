@@ -607,21 +607,30 @@ fn starts_line(contents: &[u8], at: usize) -> bool {
 }
 
 /// Extends each test at `opened`, indices of `syntax.tests` and `syntax.declarations`, to the end of
-/// the first of `closes` after it and before the next one opened: a grammar that does not know the
-/// runner's syntax can read the first line of a test, the lines of its body and its end as nodes
-/// side by side. Without such an end, the test stays its own node.
-fn extend(syntax: &mut Syntax, mut opened: Vec<(usize, usize)>, mut closes: Vec<Range<usize>>) {
+/// the first of `closes` after it: a grammar that does not know the runner's syntax can read the
+/// first line of a test, the lines of its body and its end as nodes side by side. The grammar can
+/// also hide that end and the next test, so a test never reaches over a later one of `opened`, nor
+/// over a line that starts with its own text, as `@test`. It then stays its own node.
+fn extend(
+    syntax: &mut Syntax,
+    contents: &[u8],
+    mut opened: Vec<(usize, usize)>,
+    mut closes: Vec<Range<usize>>,
+) {
     let start = |syntax: &Syntax, test: usize| syntax.tests[test].test.range.start;
     opened.sort_by_key(|&(test, _)| start(syntax, test));
     closes.sort_by_key(|close| close.start);
     for at in 0..opened.len() {
         let (test, declaration) = opened[at];
-        let from = start(syntax, test);
-        let close = closes.get(closes.partition_point(|close| close.start < from));
+        let own = syntax.tests[test].test.range.clone();
+        let close = closes.get(closes.partition_point(|close| close.start < own.start));
         let next = opened.get(at + 1).map(|&(next, _)| start(syntax, next));
-        if let Some(close) = close
-            && next.is_none_or(|next| close.start < next)
-        {
+        let Some(close) = close.filter(|close| next.is_none_or(|next| close.start < next)) else {
+            continue;
+        };
+        let body = contents.get(own.end..close.start).unwrap_or_default();
+        let mut lines = body.split(|byte| *byte == b'\n').skip(1);
+        if !lines.any(|line| line.trim_ascii_start().starts_with(&contents[own.clone()])) {
             syntax.tests[test].test.range.end = close.end;
             syntax.declarations[declaration].range.end = close.end;
         }
@@ -857,7 +866,7 @@ impl Worker {
         if Instant::now() >= deadline {
             return Err(late());
         }
-        extend(&mut syntax, opened, closes);
+        extend(&mut syntax, contents, opened, closes);
         Ok(syntax)
     }
 }

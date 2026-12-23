@@ -77,7 +77,10 @@ const BASE_PATH: Opt = Opt {
     repeatable: false,
     required: false,
     kind: Kind::Text,
-    check: |_| Ok(()),
+    check: |value| match value {
+        "" => Err("an empty text names no path".to_owned()),
+        _ => Ok(()),
+    },
 };
 
 /// `--candidate <text>`: what was tested.

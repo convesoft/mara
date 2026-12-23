@@ -972,4 +972,7 @@ fn a_bats_report_needs_the_path_that_bats_was_given() {
     let parts = ["`--base-path`", "`bats`", "`nextest`"];
     dir.refuses(&nextest, 2, "invalid-argument", &parts);
     dir.refuses(&bats(&["bats.xml"], "gone"), 1, "io-error", &["gone"]);
+    // As from a shell variable that is not set.
+    let empty = bats(&["bats.xml"], "");
+    dir.refuses(&empty, 2, "invalid-argument", &["--base-path"]);
 }
