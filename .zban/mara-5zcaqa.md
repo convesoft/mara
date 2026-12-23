@@ -20,15 +20,17 @@ See [REQ-BOUNDED-PAGES](../docs/retrieval.mara.md#01M7BF6HC3AE196XHCMXGKJXFS), [
 - [ ] Run `mara query view affected-tests --input path=@changed-paths.json --output affected-tests.json` with `[["src/a.rs"],["src/b.rs"]]`. Check that the file contains the same row values as the paged result.
 - [ ] Export all 501 rows of a fully scanned lean project in one command. Pass the unchanged file to both views on the candidate revision. Each view must report `complete`.
 
+With the lean rules of export format 3, Mara computes the [scan hash](../docs/comparison.mara.md#what-the-scan-hash-covers) and refuses `snapshot_scan` as an input. Run all three commands with the same Mara build, `.mara/` and `.gitignore` files. Otherwise the views report `unavailable`.
+
 ```sh
 mara query execute verification-snapshot \
-  --input snapshot_revision=base --input snapshot_scan=scan --output baseline.json
+  --input snapshot_revision=base --output baseline.json
 
 mara query view verification-changes \
   --input baseline=@baseline.json --complete baseline \
-  --input baseline_revision=base --input snapshot_revision=now --input snapshot_scan=scan
+  --input baseline_revision=base --input snapshot_revision=now
 
 mara query view test-changes \
   --input baseline=@baseline.json --complete baseline \
-  --input baseline_revision=base --input snapshot_revision=now --input snapshot_scan=scan
+  --input baseline_revision=base --input snapshot_revision=now
 ```
