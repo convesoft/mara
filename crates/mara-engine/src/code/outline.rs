@@ -255,6 +255,34 @@ fn modules(
     modules
 }
 
+/// A comment and the text around it, so that no declaration that contains it reads the blank space
+/// beside it again.
+struct Trailing {
+    start: usize,
+    /// Its column when it is the first text of its line.
+    column: Option<usize>,
+    /// Where the text before it ends, and where that after it starts.
+    before: usize,
+    after: usize,
+}
+
+/// Where the declaration at `range`, which starts in `column`, ends without the comments at its end
+/// that are indented no deeper than it. In a language that nests by indentation, a grammar can put
+/// the comment above the next declaration, or one at the end of the file, inside the declaration
+/// before it.
+fn own_end(comments: &[Trailing], range: &Range<usize>, column: usize) -> usize {
+    let mut end = range.end;
+    let inside = comments.partition_point(|comment| comment.start < end);
+    for comment in comments[..inside].iter().rev() {
+        let outside = comment.column.is_some_and(|own| own <= column);
+        if !outside || comment.start <= range.start || comment.after < end {
+            break;
+        }
+        end = comment.before.max(range.start);
+    }
+    end
+}
+
 impl Outline {
     // @mara implements REQ-CODE-MARKER-LINKS
     /// The outline of `contents`, whose lines start at `starts`, from what a grammar found in
@@ -262,7 +290,7 @@ impl Outline {
     pub(super) fn new(contents: &[u8], starts: &[usize], syntax: &Syntax) -> Outline {
         let length = contents.len();
         let cut = |range: &Range<usize>| range.start.min(length)..range.end.min(length);
-        let first_text = starts
+        let first_text: Vec<usize> = starts
             .iter()
             .map(|&start| {
                 let line = &contents[start..];
@@ -272,6 +300,18 @@ impl Outline {
             })
             .collect();
         let line_of = |at: usize| starts.partition_point(|&start| start <= at).max(1);
+        let column = |at: usize| at - starts[line_of(at) - 1];
+        let blank = |byte: &&u8| byte.is_ascii_whitespace();
+        let mut comments: Vec<Trailing> = (syntax.comments.iter().map(cut))
+            .filter(|range| !range.is_empty())
+            .map(|Range { start, end }| Trailing {
+                start,
+                column: (first_text[line_of(start) - 1] == start).then(|| column(start)),
+                before: start - contents[..start].iter().rev().take_while(blank).count(),
+                after: end + contents[end..].iter().take_while(blank).count(),
+            })
+            .collect();
+        comments.sort_by_key(|comment| comment.start);
 
         let mut runs: Vec<Run> = (syntax.comments.iter())
             .chain(&syntax.attributes)
@@ -328,11 +368,16 @@ impl Outline {
             .collect();
         found.sort_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)));
         found.dedup_by(|later, earlier| later.0 == earlier.0);
-        // Each declaration's parent, by a sweep over the nesting of their ranges.
+        // Each declaration's parent and end, by a sweep over the nesting of their ranges. A
+        // declaration ends where its parent does at the latest, so that the comments cut from the
+        // parent are not visited again.
         let mut declarations = Vec::with_capacity(found.len());
         let mut parent_starts = Vec::with_capacity(found.len());
+        let mut attributed = HashMap::new();
+        let below: HashMap<&Range<usize>, usize> =
+            whole.iter().map(|(&below, test)| (test, below)).collect();
         let mut open: Vec<usize> = Vec::new();
-        for (range, declaration) in found {
+        for (mut range, declaration) in found {
             while open.last().is_some_and(|&index: &usize| {
                 let open: &Declaration = &declarations[index];
                 open.range.end <= range.start
@@ -340,6 +385,13 @@ impl Outline {
                 open.pop();
             }
             let index = declarations.len();
+            if let Some(&below) = below.get(&range) {
+                attributed.insert(below, index);
+            }
+            if let Some(&parent) = open.last() {
+                range.end = range.end.min(declarations[parent].range.end);
+            }
+            range.end = own_end(&comments, &range, column(range.start));
             declarations.push(Declaration {
                 name: declaration.name.clone(),
                 first_line: line_of(range.start),
@@ -350,17 +402,6 @@ impl Outline {
             parent_starts.push(declaration.parent_start);
             open.push(index);
         }
-
-        let attributed = (whole.into_iter())
-            .filter_map(|(below, test)| {
-                let order = |range: &Range<usize>| (range.start, std::cmp::Reverse(range.end));
-                let found = declarations
-                    .binary_search_by_key(&order(&test), |declaration: &Declaration| {
-                        order(&declaration.range)
-                    });
-                Some((below, found.ok()?))
-            })
-            .collect();
 
         let tests = tests(syntax, &collected, &cut, &line_of);
         let modules = modules(syntax, &cut, &line_of);

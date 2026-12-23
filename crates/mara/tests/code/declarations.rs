@@ -478,7 +478,9 @@ fn a_marker_above_a_pytest_test_belongs_to_it() {
          # @mara implements REQ-AUDIT\n    pass\n\nclass TestNotes:\n    \
          @pytest.mark.slow\n    # @mara implements REQ-LOGIN-AUDIT\n    def test_top(self): pass\n\
          text = \"# @mara implements REQ-LOGIN\"\n\
-         # A fixture.\n@pytest.fixture\ndef test_note(): pass\n",
+         # A fixture.\n@pytest.fixture\ndef test_note(): pass\n\
+         class TestLast:\n    # The last test.\n    @pytest.mark.slow\n    def test_end(self): pass\n    \
+         # A comment at the end.\n# Another one.\n",
     );
     // A test starts with its first decorator, another function below its decorators.
     for (item, line, name) in [
@@ -498,11 +500,14 @@ fn a_marker_above_a_pytest_test_belongs_to_it() {
     let top = "@pytest.mark.slow\n@pytest.mark.skip\ndef test_top():\n    \
                # @mara implements REQ-AUDIT\n    pass\n";
     let fixture = "def test_note(): pass\n";
+    let last = "    @pytest.mark.slow\n    def test_end(self): pass\n";
     for (line, content) in [
         (1, top),
         (2, top),
         (4, top),
         (6, top),
+        (17, last),
+        (19, last),
         (14, fixture),
         (15, fixture),
     ] {
