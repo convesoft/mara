@@ -187,6 +187,7 @@ Mara cannot place these cases, and the test is `not_run` or `ambiguous`:
 
 - An assertion without a plain description, `'…'`. It has none, as `is(total, 'paid')`, pgTAP writes it, as for `has_table('invoice')` and `isa_ok(…)`, or it is computed, as with `format(…)`, `E'…'` or `$$…$$`. Such a description can be equal to the plain one of another assertion in the script, and then counts for it.
 - An assertion with a description whose argument before it is an array or a cast, where pgTAP could take the last string for a value. These are `col_type_is`, `domain_type_is`, `domain_type_isnt`, `function_lang_is`, `function_returns`, `volatility_is`, `policy_cmd_is` and `rule_is_on`. Write that argument as a plain string, or give the schema and every argument. The same goes for `is_indexed` with three arguments, and for `function_owner_is`, `is_ancestor_of`, `isnt_ancestor_of`, `is_descendent_of` and `isnt_descendent_of` with four.
+- An assertion whose description starts with `{`, or with `[` and a number. pgTAP can take such a string for an array, as in `tables_are('public'::name, '{invoice}')`.
 - An assertion that a script includes with `\i`, because its case has the name of the including script. Give it a description that the including script does not use.
 - A function that several files declare, as after `CREATE OR REPLACE FUNCTION` in a later migration.
 

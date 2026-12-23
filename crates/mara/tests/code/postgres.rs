@@ -369,6 +369,27 @@ const PGTAP: &[(&str, &str, bool)] = &[
         false,
     ),
     ("SELECT has_index('t', 'i', 'is fast')", "is fast", false),
+    // Here pgTAP reports the last argument, also when it looks like an expression.
+    (
+        "SELECT has_index('s', 't', 'i', 'lower(a)')",
+        "lower(a)",
+        false,
+    ),
+    (
+        "SELECT col_type_is('s', 't', 'c', 's', 'int'::text, 'has a type')",
+        "has a type",
+        false,
+    ),
+    (
+        "SELECT function_returns('s', 'f', ARRAY['int'], 'int'::text, 'is a sum')",
+        "is a sum",
+        false,
+    ),
+    (
+        "SELECT ok(true, '[t] has {braces}')",
+        "[t] has {braces}",
+        false,
+    ),
     ("SELECT pass(/* none */)", "pass(/* none */)", true),
     (
         "SELECT -- why\n  ok( -- first\n    true, -- second\n    'explains' -- third\n  )",
@@ -413,6 +434,11 @@ const VALUES: &[&str] = &[
     "col_type_is('s'::name, 't'::name, 'c'::name, 'int')",
     "policy_cmd_is('s', 't', 'p'::name, 'all')",
     "rule_is_on('s', 't', 'r'::name, 'insert')",
+    "col_type_is('s', 't', 'c', 'int'::name, 'text')",
+    // An array in a string.
+    "tables_are('s'::name, '{t}')",
+    "columns_are('s', 't'::name, ' {c}')",
+    "table_privs_are('s', 't', 'alice'::name, '[1:1]={SELECT}')",
 ];
 
 /// Functions with a marker each, and the name of the test that `runtests()` makes of it.
