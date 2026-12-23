@@ -8,6 +8,8 @@ tags:
   - shell
   - indexing
 parent: mara-yp4pek
+blocked_by:
+  - mara-8dxxg2
 created_at: 2026-12-22T19:20:44Z
 ---
 

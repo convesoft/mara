@@ -65,7 +65,11 @@ fn with_grammars() -> Project {
 
 /// The code links of `node` that `relation` gives, as (location's path, line and declaration,
 /// source line).
-fn links(project: &Project, node: &str, relation: &str) -> Vec<(String, u64, Value, u64)> {
+pub(super) fn links(
+    project: &Project,
+    node: &str,
+    relation: &str,
+) -> Vec<(String, u64, Value, u64)> {
     let args = [
         "relation",
         "list",
