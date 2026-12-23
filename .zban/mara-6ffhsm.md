@@ -8,6 +8,8 @@ tags:
   - apex
   - indexing
 parent: mara-yp4pek
+blocked_by:
+  - mara-4aak1p
 created_at: 2026-12-22T19:20:44Z
 ---
 
@@ -17,4 +19,4 @@ Cover `.cls`, `.trigger` and anonymous `.apex` scripts like the Salesforce deplo
 - [ ] Show the marker’s owner through `get` and `relation list` in a disposable project. Check annotations, overloaded methods, `//` in strings and a marker above a trigger.
 - [ ] Check fallback with a missing grammar and document the supported forms in [code links](../docs/code.mara.md).
 
-Implements REQ-ONLY-CODE-ADD-DOWNLOADS and REQ-CODE-MARKER-LINKS.
+Implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD and REQ-CODE-MARKER-LINKS.
