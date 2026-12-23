@@ -186,6 +186,7 @@ CREATE FUNCTION billing.test_tax() RETURNS SETOF text LANGUAGE sql AS $$ … $$;
 Mara cannot place these cases, and the test is `not_run` or `ambiguous`:
 
 - An assertion without a plain description, `'…'`. It has none, as `is(total, 'paid')`, pgTAP writes it, as for `has_table('invoice')` and `isa_ok(…)`, or it is computed, as with `format(…)`, `E'…'` or `$$…$$`. Such a description can be equal to the plain one of another assertion in the script, and then counts for it.
+- An assertion with a description whose argument before it is an array or a cast, where pgTAP could take the last string for a value. These are `col_type_is`, `domain_type_is`, `domain_type_isnt`, `function_lang_is`, `function_returns`, `volatility_is`, `policy_cmd_is` and `rule_is_on`. Write that argument as a plain string, or give the schema and every argument. The same goes for `is_indexed` with three arguments, and for `function_owner_is`, `is_ancestor_of`, `isnt_ancestor_of`, `is_descendent_of` and `isnt_descendent_of` with four.
 - An assertion that a script includes with `\i`, because its case has the name of the including script. Give it a description that the including script does not use.
 - A function that several files declare, as after `CREATE OR REPLACE FUNCTION` in a later migration.
 
@@ -596,7 +597,7 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 
 - **Decision** pgTAP is the test framework for PostgreSQL and `pg_prove` its runner. Read the TAP that `pg_prove` keeps for each script with `PERL_TEST_HARNESS_DUMP_TAP`. It needs no plugin, and a file's path below the directory is that of the script.
 - **Decision** Take a script's own assertions as cases. For a function that `runtests()` ran, take one case, because its body is only a string to the grammar. A skipped assertion or one that failed after `todo()` decides its result, because pgTAP passes such a function.
-- **Decision** Tell an assertion's description from its other arguments by their number for each pgTAP function. Taking the last string would name `is(status, 'paid')` `paid`, and another assertion's result could count for it.
+- **Decision** Take the last argument for the description only where every overload of pgTAP that the call can mean reads it so. The number of arguments is not enough. With four, `function_returns` ends with a description or, after an array, with the type. In a doubtful call the name is the whole call, which no case has. A wrong guess would let another assertion's pass count for a failed one.
 - **Decision** Place a function by its name with the schema, in any file. The TAP does not say where the database got it from.
 - **Decision** Report a script that stopped as one more case and keep the results before it. Refusing it would hide the results of every other script.
 - **Rejected** The JUnit report of `TAP::Formatter::JUnit`. It is a separate module, changes the names of files, and shows skipped and expected failures as plain cases.

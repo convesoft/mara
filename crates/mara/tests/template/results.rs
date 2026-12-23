@@ -1273,6 +1273,7 @@ fn a_real_go_report_gives_each_contract_the_results_of_its_own_tests() {
 #[test]
 fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     const INVOICE: &str = "tests/invoice.sql";
+    const SCHEMA: &str = "tests/schema.sql";
     const UNIT: &str = "tests/unit/invoice.sql";
     const FUNCTIONS: &str = "db/tests.sql";
     // The contract of each test, by the start of the test's first line.
@@ -1285,6 +1286,8 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
         (INVOICE, "SELECT is(1, 1, format", "REQ-COMPUTED"),
         (INVOICE, "WITH totals", "REQ-ROWS"),
         (INVOICE, "SELECT plan(11)", "REQ-PLAN"),
+        (SCHEMA, "SELECT function_returns(", "REQ-RETURNS"),
+        (SCHEMA, "SELECT -- a comment", "REQ-COMMENT"),
         (UNIT, "SELECT pass(", "REQ-UNIT"),
         (UNIT, "SELECT ok(1 / 0", "REQ-ABORTED"),
         (FUNCTIONS, "CREATE FUNCTION app.test_total", "REQ-TOTAL"),
@@ -1296,7 +1299,7 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     let mut project = project_in("postgres", "19.0.0", "**/*.sql");
     project.write(&linked.map(|(_, _, contract)| accepted(contract)));
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results/pg_prove");
-    let code = [INVOICE, UNIT, FUNCTIONS].map(|path| {
+    let code = [INVOICE, SCHEMA, UNIT, FUNCTIONS].map(|path| {
         let mut source = fs::read_to_string(fixtures.join(path)).unwrap();
         for (_, test, contract) in linked.iter().filter(|(file, ..)| *file == path) {
             let marked = format!("\n-- @mara verifies {contract}\n{test}");
@@ -1307,7 +1310,13 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     });
     project.code(&code);
     // Outside the project, whose patterns would else index the TAP as SQL.
-    for script in ["functions", "invoice", "unit/invoice", "unplanned"] {
+    for script in [
+        "functions",
+        "invoice",
+        "schema",
+        "unit/invoice",
+        "unplanned",
+    ] {
         let script = format!("tap/tests/{script}.sql");
         let copy = project.root().join(&script);
         fs::create_dir_all(copy.parent().unwrap()).unwrap();
@@ -1335,6 +1344,7 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     };
     let expected = [
         "REQ-ABORTED|tests/unit/invoice.sql|divides||not_run",
+        "REQ-COMMENT|tests/schema.sql|says why|tests/schema.sql 3 says why|pass",
         "REQ-COMPUTED|tests/invoice.sql|is(1, 1, format('total of %s', 1))||not_run",
         "REQ-FUNCTION|db/tests.sql|app.test_tax|tests/functions.sql 4 app.test_tax|fail",
         "REQ-LATER|db/tests.sql|app.test_todo|tests/functions.sql 5 app.test_todo|fail",
@@ -1344,6 +1354,8 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
         "REQ-QUOTE|tests/invoice.sql|customer''s #1 total|tests/invoice.sql 8 customer's #1 total|pass",
         "REQ-REPEATED|tests/invoice.sql|repeated|tests/invoice.sql 4 repeated|ambiguous",
         "REQ-REPEATED|tests/invoice.sql|repeated|tests/invoice.sql 5 repeated|ambiguous",
+        // It failed. The next assertion passed, and its description is this one's last argument.
+        "REQ-RETURNS|tests/schema.sql|function_returns('public', 'total', ARRAY['bigint'], 'numeric')||not_run",
         "REQ-ROWS|tests/invoice.sql|every total is positive|tests/invoice.sql 10 every total is positive|pass",
         "REQ-ROWS|tests/invoice.sql|every total is positive|tests/invoice.sql 11 every total is positive|pass",
         "REQ-SETUP|db/tests.sql|app.setup_invoice||not_a_test",
@@ -1367,6 +1379,11 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
             ["tests/invoice.sql 5 repeated", "ambiguous"],
             ["tests/invoice.sql 6", "no_declaration"],
             ["tests/invoice.sql 9 total of 1", "no_declaration"],
+            [
+                "tests/schema.sql 1 Function public.total(bigint) should return numeric",
+                "no_declaration"
+            ],
+            ["tests/schema.sql 2 numeric", "no_declaration"],
             ["tests/unit/invoice.sql", "no_declaration"],
             ["tests/unplanned.sql 1 needs no number", "no_declaration"],
         ])
@@ -1384,6 +1401,7 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     };
     let complete = [&input[..], &["--complete", "test_case"]].concat();
     let passes = [
+        "REQ-COMMENT",
         "REQ-LINES",
         "REQ-QUOTE",
         "REQ-ROWS",
@@ -1403,7 +1421,7 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     assert!(!stale.iter().any(|row| row.ends_with("|pass")), "{stale:?}");
 
     // Two files that declare a function leave its case to neither.
-    let again = code[2].1.replace("REQ-TOTAL", "REQ-UNIT");
+    let again = code[3].1.replace("REQ-TOTAL", "REQ-UNIT");
     project.code(&[("db/again.sql", again)]);
     let found = states(&cases);
     let ambiguous = "app.test_total|tests/functions.sql 6 app.test_total|ambiguous";

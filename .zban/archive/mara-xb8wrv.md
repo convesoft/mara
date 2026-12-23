@@ -34,10 +34,12 @@ The fixtures hold real TAP of pg_prove 3.37, pgTAP 1.3 and PostgreSQL 17.12, wit
 
 Mara items: REQ-TEST-DECLARATIONS, REQ-READ-TEST-REPORT, REQ-LEAN-TEST-RESULTS, REQ-LEAN-TEST-GATE, ADR-PGTAP-RAW-TAP.
 
+PostgreSQL 17 with pgTAP 1.3 accepted 20,187 generated calls of all 205 assertions with strings, arrays, casts and numbers as arguments. Their output shows which take the last string for the description. For 1,067 that failed, as they need valid SQL, the overload that PostgreSQL chose shows it. The query gives each call exactly one name and never takes a value for a description. The number of arguments alone, tried first, named 872 of them wrongly.
+
 ## Decisions made
 
 - pgTAP is the framework and `pg_prove` the runner, and Mara reads the raw TAP of `PERL_TEST_HARNESS_DUMP_TAP`, not a JUnit report (ADR-PGTAP-RAW-TAP).
 - An assertion is identified by its script and plain description, and a test function by its name with the schema, in any file.
 - A function that `runtests()` ran is `skipped` or `fail` when one of its assertions was skipped or failed after `todo()`, although pgTAP passes it.
-- An assertion is a test only as a statement of its own. Without a description, or with a computed one, its name is the whole call.
+- An assertion is a test only as a statement of its own. Without a description, or with a computed one, its name is the whole call. So is that of a call whose last string pgTAP could take for a value.
 - A script that stopped gives one more case with the result `error`. The assertions that it did not reach are `not_run`.

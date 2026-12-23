@@ -352,15 +352,74 @@ const PGTAP: &[(&str, &str, bool)] = &[
     ("SELECT * FROM runtests('app'::name)", "", false),
     ("SELECT ok_later(1, 'x')", "", false),
     ("SELECT 'ok(true, ''quoted'')'", "", false),
+    // As many arguments with a description and without one, by their types.
+    (
+        "SELECT function_returns('f', 'int', 'returns')",
+        "returns",
+        false,
+    ),
+    (
+        "SELECT col_type_is('t', 'c', 'int', 'is a number')",
+        "is a number",
+        false,
+    ),
+    (
+        "SELECT domain_type_is('d', 'int', 'extends')",
+        "extends",
+        false,
+    ),
+    ("SELECT has_index('t', 'i', 'is fast')", "is fast", false),
+    ("SELECT pass(/* none */)", "pass(/* none */)", true),
+    (
+        "SELECT -- why\n  ok( -- first\n    true, -- second\n    'explains' -- third\n  )",
+        "explains",
+        false,
+    ),
+    (
+        "SELECT /* a */ /* b */ ok(true, 'aliased') AS t",
+        "aliased",
+        false,
+    ),
+    (
+        "WITH n AS (SELECT 1) /* a */ SELECT /* b */ ok(true, 'after with')",
+        "after with",
+        false,
+    ),
+    ("SELECT ok(true, 'part') || 'x'", "", false),
+    ("SELECT ok(true, 'first'), ok(true, 'second')", "", false),
     // The assertion is part of another statement.
     ("PREPARE q AS SELECT ok(true, 'prepared')", "", false),
     ("SELECT * FROM (SELECT ok(true, 'inner')) t", "", false),
+];
+
+/// Calls whose last argument is a value, although other calls with as many end with a description. The
+/// name is the whole call.
+const VALUES: &[&str] = &[
+    "function_lang_is('f', ARRAY['int'], 'sql')",
+    "function_returns('f', ARRAY['int'], 'int')",
+    "volatility_is('f', ARRAY['int'], 'stable')",
+    "is_indexed('s', 't'::name, 'c')",
+    "has_index('t', 'i', 'lower(c)')",
+    "domain_type_is('s'::name, 'd', 'int')",
+    "domain_type_isnt('s'::name, 'd', 'int')",
+    "is_ancestor_of('s', 'a', 's', 'b')",
+    "isnt_ancestor_of('s', 'a', 's', 'b')",
+    "is_descendent_of('s', 'a', 's', 'b')",
+    "isnt_descendent_of('s', 'a', 's', 'b')",
+    "function_lang_is('s', 'f', ARRAY['int'], 'sql')",
+    "function_returns('s', 'f', ARRAY['int'], 'int')",
+    "volatility_is('s', 'f', ARRAY['int'], 'stable')",
+    "function_owner_is('s', 'f', ARRAY['int'], 'alice')",
+    "col_type_is('s'::name, 't'::name, 'c'::name, 'int')",
+    "policy_cmd_is('s', 't', 'p'::name, 'all')",
+    "rule_is_on('s', 't', 'r'::name, 'insert')",
 ];
 
 /// Functions with a marker each, and the name of the test that `runtests()` makes of it.
 const XUNIT: &[(&str, bool)] = &[
     ("app.test_total()", true),
     ("app.\"test Quoted\"()", true),
+    ("app.test_comment(/* none */)", true),
     ("app.setup_total()", false),
     ("app.latest()", false),
     // `runtests()` calls it without its argument and fails.
@@ -401,6 +460,9 @@ fn pgtap_assertions_and_test_functions_are_tests_that_own_their_markers() {
     for (sql, name, derived) in PGTAP {
         let name = Some(*name).filter(|name| !name.is_empty());
         add(sql, name, name.map(|_| *derived));
+    }
+    for call in VALUES {
+        add(&format!("SELECT {call}"), Some(call), Some(true));
     }
     for (function, test) in XUNIT {
         let sql = format!(

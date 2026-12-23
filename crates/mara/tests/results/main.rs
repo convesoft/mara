@@ -1282,7 +1282,13 @@ fn a_go_report_needs_the_list_of_its_packages() {
 
 /// The TAP that `pg_prove` kept for `tests/fixtures/results/pg_prove`, below `target/tap`.
 fn write_tap(dir: &Dir) {
-    for script in ["functions", "invoice", "unit/invoice", "unplanned"] {
+    for script in [
+        "functions",
+        "invoice",
+        "schema",
+        "unit/invoice",
+        "unplanned",
+    ] {
         let tap = fixture(&format!("pg_prove/tap/tests/{script}.sql"));
         dir.write(&format!("target/tap/tests/{script}.sql"), &tap);
     }
@@ -1309,6 +1315,7 @@ fn the_tap_of_pg_prove_gives_a_row_for_each_case_with_its_script() {
         json!(["", "c", case, 1, result, "", 0, "runtests()", name])
     };
     let (invoice, unit) = ("tests/invoice.sql", "tests/unit/invoice.sql");
+    let schema = "tests/schema.sql";
     let expected = json!([
         function(1, "app.test_helper", "fail"),
         // pgTAP passes both functions, whose only assertion did not run or failed.
@@ -1329,6 +1336,14 @@ fn the_tap_of_pg_prove_gives_a_row_for_each_case_with_its_script() {
         row(invoice, 9, "total of 1", "pass"),
         row(invoice, 10, "every total is positive", "pass"),
         row(invoice, 11, "every total is positive", "pass"),
+        row(
+            schema,
+            1,
+            "Function public.total(bigint) should return numeric",
+            "fail"
+        ),
+        row(schema, 2, "numeric", "pass"),
+        row(schema, 3, "says why", "pass"),
         row(unit, 1, "adds lines", "pass"),
         // The script stopped before the other two that it planned.
         ["", "c", unit, 1, "error", unit, 0, "", ""],
