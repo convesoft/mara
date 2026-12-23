@@ -23,7 +23,7 @@ Implements REQ-CODE-MARKER-LINKS.
 ## Summary of Changes
 
 - `queries/postgres/tags.scm` finds the named `CREATE` statements and `ALTER TABLE`. tree-sitter-postgres 19.0.0 is a test fixture.
-- `postgres::a_statement_owns_its_markers_and_quoted_text_holds_none` checks 21 kinds of owning statement, 8 that leave the marker to the file, quoted text, function bodies, overloads and the fallback.
+- `postgres::a_statement_owns_its_markers_and_quoted_text_holds_none` checks 46 owning statements, each also with comments before its name, 10 that leave the marker to the file, quoted text, function bodies, overloads and the fallback.
 - On the 135 SQL files of pgTAP and supabase/auth, 706 of 760 added markers got their statement. 27 stood in quoted bodies and 27 above statements with a templated name.
 
 Mara items: ADR-POSTGRES-GRAMMAR (new), REQ-CODE-MARKER-LINKS, REQ-ONLY-CODE-COMMANDS-DOWNLOAD, ADR-OWN-TAGS-QUERIES.

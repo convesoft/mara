@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{Mcp, Project};
 
@@ -40,15 +40,16 @@ INSERT INTO billing.invoice VALUES (1, '-- @mara implements REQ-LOGIN');
 COMMIT;
 "#;
 
-/// Statements that own the marker above them, with the name of each.
+/// Statements that own the marker above them, with the name of each. The test also puts a comment
+/// before each name.
 const OWNERS: &[(&str, &str)] = &[
     ("CREATE TABLE plain (id int)", "plain"),
-    ("CREATE TABLE /* odd */ odd (id int)", "odd"),
     (
         "CREATE TABLE p1 PARTITION OF billing.p FOR VALUES IN (1)",
         "p1",
     ),
     ("CREATE TABLE a.b AS SELECT 1", "a.b"),
+    ("CREATE TABLE a.e AS EXECUTE plan", "a.e"),
     ("CREATE FOREIGN TABLE a.f (id int) SERVER s", "a.f"),
     ("ALTER TABLE a.b ADD CHECK (id > 0)", "a.b"),
     ("ALTER TABLE IF EXISTS ONLY a.b DROP COLUMN c", "a.b"),
@@ -81,11 +82,59 @@ const OWNERS: &[(&str, &str)] = &[
     ("CREATE RULE r AS ON INSERT TO a.b DO INSTEAD NOTHING", "r"),
     ("CREATE SCHEMA IF NOT EXISTS billing", "billing"),
     ("CREATE EXTENSION IF NOT EXISTS pgtap", "pgtap"),
+    ("CREATE STATISTICS st1 (dependencies) ON a, b FROM t", "st1"),
+    (
+        "CREATE STATISTICS IF NOT EXISTS a.st2 ON a, b FROM t",
+        "a.st2",
+    ),
+    ("CREATE ASSERTION a1 CHECK (true)", "a1"),
+    (
+        "CREATE OPERATOR a.=== (leftarg = int, function = f)",
+        "a.===",
+    ),
+    (
+        "CREATE OPERATOR CLASS a.ops FOR TYPE int USING btree AS STORAGE int",
+        "a.ops",
+    ),
+    ("CREATE OPERATOR FAMILY a.fam USING btree", "a.fam"),
+    ("CREATE COLLATION a.c1 (locale = 'C')", "a.c1"),
+    ("CREATE COLLATION IF NOT EXISTS a.c2 FROM a.c1", "a.c2"),
+    ("CREATE TEXT SEARCH PARSER a.ts1 (start = f)", "a.ts1"),
+    (
+        "CREATE TEXT SEARCH DICTIONARY a.ts2 (template = x)",
+        "a.ts2",
+    ),
+    ("CREATE TEXT SEARCH TEMPLATE a.ts3 (lexize = f)", "a.ts3"),
+    ("CREATE TEXT SEARCH CONFIGURATION a.ts4 (copy = x)", "a.ts4"),
+    (
+        "CREATE CONVERSION a.conv FOR 'UTF8' TO 'LATIN1' FROM a.f",
+        "a.conv",
+    ),
+    ("CREATE LANGUAGE plpython3u", "plpython3u"),
+    ("CREATE ACCESS METHOD am TYPE TABLE HANDLER f", "am"),
+    ("CREATE FOREIGN DATA WRAPPER fdw", "fdw"),
+    ("CREATE SERVER s1 FOREIGN DATA WRAPPER fdw", "s1"),
+    (
+        "CREATE SERVER IF NOT EXISTS s2 FOREIGN DATA WRAPPER fdw",
+        "s2",
+    ),
+    ("CREATE PUBLICATION pub FOR ALL TABLES", "pub"),
+    (
+        "CREATE SUBSCRIPTION sub CONNECTION 'x' PUBLICATION pub",
+        "sub",
+    ),
+    ("CREATE DATABASE db", "db"),
+    ("CREATE TABLESPACE ts LOCATION '/x'", "ts"),
+    ("CREATE ROLE reader LOGIN", "reader"),
+    ("CREATE USER bob", "bob"),
+    ("CREATE GROUP devs", "devs"),
 ];
 
 /// Statements whose marker is the file's.
 const FILE: &[&str] = &[
     "CREATE INDEX ON a.b (id)",
+    "CREATE STATISTICS ON a, b FROM t",
+    "CREATE CAST (int AS text) WITHOUT FUNCTION",
     "ALTER TABLE a.b RENAME TO c",
     "DROP TABLE a.b",
     "COMMENT ON TABLE a.b IS 'invoices'",
@@ -98,19 +147,25 @@ const FILE: &[&str] = &[
 /// The code links of REQ-LOGIN or REQ-AUDIT in `path`: the location's line and declaration, and the
 /// marker's line.
 fn links(mcp: &mut Mcp, id: &str, path: &str) -> Vec<(u64, Option<String>, u64)> {
-    let result = mcp.call("relation_list", json!({"node": id, "limit": 100}));
-    assert_eq!(result["next_cursor"], Value::Null, "one page");
-    (result["connections"].as_array().unwrap().iter())
-        .filter(|connection| connection["neighbour"]["path"] == path)
-        .map(|connection| {
+    let mut found = Vec::new();
+    let mut page = json!({"node": id, "limit": 100});
+    loop {
+        let result = mcp.call("relation_list", page.clone());
+        for connection in result["connections"].as_array().unwrap() {
             let code = &connection["neighbour"];
-            (
-                code["line"].as_u64().unwrap(),
-                code["declaration"].as_str().map(str::to_owned),
-                connection["source"]["line"].as_u64().unwrap(),
-            )
-        })
-        .collect()
+            if code["path"] == path {
+                found.push((
+                    code["line"].as_u64().unwrap(),
+                    code["declaration"].as_str().map(str::to_owned),
+                    connection["source"]["line"].as_u64().unwrap(),
+                ));
+            }
+        }
+        if result["next_cursor"].is_null() {
+            return found;
+        }
+        page["cursor"] = result["next_cursor"].clone();
+    }
 }
 
 fn at(line: u64, declaration: Option<&str>, source: u64) -> (u64, Option<String>, u64) {
@@ -133,6 +188,13 @@ fn a_statement_owns_its_markers_and_quoted_text_holds_none() {
     let marked = |statement: &str| format!("-- @mara implements REQ-AUDIT\n{statement};\n");
     let owners: String = OWNERS.iter().map(|(sql, _)| marked(sql)).collect();
     project.write("db/owners.sql", owners);
+    let commented = |&(sql, name): &(&str, &str)| {
+        marked(&sql.replacen(&format!(" {name}"), &format!(" /* a */ /* b */ {name}"), 1))
+    };
+    project.write(
+        "db/commented.sql",
+        OWNERS.iter().map(commented).collect::<String>(),
+    );
     project.write(
         "db/file.sql",
         FILE.iter().map(|sql| marked(sql)).collect::<String>(),
@@ -161,7 +223,9 @@ fn a_statement_owns_its_markers_and_quoted_text_holds_none() {
         .zip(OWNERS)
         .map(|(line, (_, name))| at(line + 1, Some(name), line))
         .collect();
-    assert_eq!(links(&mut mcp, "REQ-AUDIT", "db/owners.sql"), expected);
+    for path in ["db/owners.sql", "db/commented.sql"] {
+        assert_eq!(links(&mut mcp, "REQ-AUDIT", path), expected, "{path}");
+    }
     let expected: Vec<_> = (1..)
         .step_by(2)
         .zip(FILE)

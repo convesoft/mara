@@ -358,6 +358,6 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 
 - **Decision** Use [`tree-sitter-postgres`](https://github.com/gmr/tree-sitter-postgres), under BSD-3-Clause. It is generated from PostgreSQL's own grammar, and its releases have a `.wasm` with a build attestation. It takes 15 MB in the cache and about 0.3 s to load in each process that reads SQL.
 - **Decision** Name the language `postgres`, as the grammar does. The name `sql` would promise other dialects.
-- **Decision** A declaration is a named `CREATE` statement or an `ALTER TABLE`, because migrations add constraints and columns with it. Other statements declare nothing.
+- **Decision** A declaration is a `CREATE` statement that names what it creates, or an `ALTER TABLE`, because migrations add constraints and columns with it. Other statements declare nothing, such as `CREATE CAST` or `CREATE INDEX` without a name.
 - **Rejected** [`tree-sitter-sql`](https://github.com/DerekStride/tree-sitter-sql), which covers several dialects. Its releases have no `.wasm`, so Mara would have to build and host one.
 - **Rejected** Parsing PL/pgSQL bodies with the grammar's second language. Its releases have no `.wasm` for it, and a marker above the function has the same owner.
