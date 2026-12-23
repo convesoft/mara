@@ -11,7 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 /// The fixture grammars: language, version, and the `.wasm` file's name in its directory.
-pub const GRAMMARS: [(&str, &str, &str); 7] = [
+pub const GRAMMARS: [(&str, &str, &str); 8] = [
     ("rust", "0.24.2", "tree-sitter-rust.wasm"),
     ("python", "0.25.0", "tree-sitter-python.wasm"),
     ("javascript", "0.25.0", "tree-sitter-javascript.wasm"),
