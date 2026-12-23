@@ -390,6 +390,25 @@ const PGTAP: &[(&str, &str, bool)] = &[
         "[t] has {braces}",
         false,
     ),
+    // An error code has five bytes.
+    (
+        "SELECT throws_ok('q', 'café', 'divides')",
+        "throws_ok('q', 'café', 'divides')",
+        true,
+    ),
+    (
+        "SELECT throws_ok('q', 'a€b', 'divides')",
+        "throws_ok('q', 'a€b', 'divides')",
+        true,
+    ),
+    ("SELECT throws_ok('q', 'cafe', 'divides')", "divides", false),
+    (
+        "SELECT throws_ok('q', 'cafés!', 'divides')",
+        "divides",
+        false,
+    ),
+    // pgTAP writes the second line as a comment.
+    ("SELECT ok(true, 'one\rtwo')", "ok(true, 'one\rtwo')", true),
     ("SELECT pass(/* none */)", "pass(/* none */)", true),
     (
         "SELECT -- why\n  ok( -- first\n    true, -- second\n    'explains' -- third\n  )",

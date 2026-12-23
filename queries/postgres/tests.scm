@@ -12,7 +12,7 @@
 ; - `@_form3` to `@_form5`, with as many: when the argument before it is a plain string. After an array
 ;   or a cast, as in `function_returns('f', ARRAY['int'], 'text')`, it can be a value.
 ; - `@_domain` with three: when both others are plain strings.
-; - `@_throws` with three: when the second is no error code, which has five characters.
+; - `@_throws` with three: when the second is no error code, which has five bytes.
 ; - `@_index` with three: when it has no parenthesis, which pgTAP takes for an expression.
 ; A string that PostgreSQL can read as an array, `'{…}'` or `'[1:2]={…}'`, is never taken for one.
 ;
@@ -51,7 +51,7 @@
   ])) .) .))))))
 ])) @test.definition))
   (#match? @_assertion "(?i)^((\\w+|\"[^\"]+\")\\s*\\.\\s*)?(ok|pass|fail|is|isnt|matches|imatches|doesnt_i?match|(un)?i?alike|unialike|cmp_ok|isa_ok|can|fk_ok|row_eq|lives_ok|throws_(ok|i?like|i?matching)|performs_(ok|within)|results_(eq|ne)|(set|bag)_(eq|ne|has|hasnt)|has(nt)?_(cast|column|composite|domain|enum|extension|fk|foreign_table|function|group|index|inherited_tables|language|leftop|materialized_view|opclass|operator|pk|relation|rightop|role|rule|schema|sequence|table|tablespace|trigger|type|user|view)|has_(check|unique)|col_(has_check|has(nt)?_default|default_is|type_is|not_null|is_null|is(nt)?_(fk|pk)|is_unique)|is(nt)?_(aggregate|ancestor_of|definer|descendent_of|empty|member_of|normal_function|partitioned|procedure|strict|superuser|window)|is_(clustered|indexed|partition_of)|index_is_(partial|primary|type|unique)|(domain_type_is|domain_type_isnt|enum_has_labels|cast_context_is|function_lang_is|function_returns|language_is_trusted|policy_cmd_is|policy_roles_are|rule_is_instead|rule_is_on|trigger_is|volatility_is)|(composite|db|foreign_table|function|index|language|materialized_view|opclass|relation|schema|sequence|table|tablespace|type|view)_owner_is|(any_column|column|database|fdw|function|language|schema|sequence|server|table|tablespace)_privs_are|(cast|column|domain|enum|extension|foreign_table|function|group|language|materialized_view|opclasse|operator|partition|policie|role|rule|schema|sequence|table|tablespace|trigger|type|user|view)s_are|indexes_are)$")
-  (#match? @test.name "^'[^\\S\\n]*([^'\\s{\\[]|''|\\[[^'\\n0-9+-])([^'\\n]|'')*'$")
+  (#match? @test.name "^'[^\\S\\n\\r]*([^'\\s{\\[]|''|\\[[^'\\n\\r0-9+-])([^'\\n\\r]|'')*'$")
   (#set! test.name.quoted)
   (#match? @_one "(?i)^((\\w+|\"[^\"]+\")\\s*\\.\\s*)?(pass|fail)$")
   (#not-match? @_two "(?i)^((\\w+|\"[^\"]+\")\\s*\\.\\s*)?((un)?i?alike|unialike|doesnt_i?match|i?matches|is|isnt|isa_ok|row_eq|performs_ok|volatility_is|enum_has_labels|rule_is_instead|throws_\\w+|col_\\w+|index_is_\\w+|\\w+_owner_is|domain_type_\\w+|(results|set|bag)_\\w+|function_(lang_is|returns)|has(nt)?_(cast|column|index|leftop|rightop|rule|trigger)|is(nt)?_(ancestor_of|descendent_of|member_of)|is_(clustered|indexed|partition_of)|(columns|indexes|partitions|policies|rules|triggers)_are)$")
@@ -67,7 +67,7 @@
   (#match? @_index "(?i)^((\\w+|\"[^\"]+\")\\s*\\.\\s*)?(has_index)$")
   (#match? @_before "^'([^']|'')*'$")
   (#match? @_pair "^'([^']|'')*'\\s*,\\s*'([^']|'')*'$")
-  (#match? @_message "^'(([^']|''){0,4}|([^']|''){6,})'$")
+  (#match? @_message "^'(([ -&(-~]|''){0,4}|([^']|''){6,})'$")
   (#not-match? @_plain "[(]"))
 
 ((toplevel_stmt (stmt (SelectStmt (select_no_parens [
@@ -105,8 +105,8 @@
   ])) .) .))))))
 ])) @test.definition))
   (#match? @_assertion "(?i)^((\\w+|\"[^\"]+\")\\s*\\.\\s*)?(ok|pass|fail|is|isnt|matches|imatches|doesnt_i?match|(un)?i?alike|unialike|cmp_ok|isa_ok|can|fk_ok|row_eq|lives_ok|throws_(ok|i?like|i?matching)|performs_(ok|within)|results_(eq|ne)|(set|bag)_(eq|ne|has|hasnt)|has(nt)?_(cast|column|composite|domain|enum|extension|fk|foreign_table|function|group|index|inherited_tables|language|leftop|materialized_view|opclass|operator|pk|relation|rightop|role|rule|schema|sequence|table|tablespace|trigger|type|user|view)|has_(check|unique)|col_(has_check|has(nt)?_default|default_is|type_is|not_null|is_null|is(nt)?_(fk|pk)|is_unique)|is(nt)?_(aggregate|ancestor_of|definer|descendent_of|empty|member_of|normal_function|partitioned|procedure|strict|superuser|window)|is_(clustered|indexed|partition_of)|index_is_(partial|primary|type|unique)|(domain_type_is|domain_type_isnt|enum_has_labels|cast_context_is|function_lang_is|function_returns|language_is_trusted|policy_cmd_is|policy_roles_are|rule_is_instead|rule_is_on|trigger_is|volatility_is)|(composite|db|foreign_table|function|index|language|materialized_view|opclass|relation|schema|sequence|table|tablespace|type|view)_owner_is|(any_column|column|database|fdw|function|language|schema|sequence|server|table|tablespace)_privs_are|(cast|column|domain|enum|extension|foreign_table|function|group|language|materialized_view|opclasse|operator|partition|policie|role|rule|schema|sequence|table|tablespace|trigger|type|user|view)s_are|indexes_are)$")
-  (#not-match? @_last "^'[^\\S\\n]*([^'\\s{\\[]|''|\\[[^'\\n0-9+-])([^'\\n]|'')*'$")
-  (#match? @_value "^'[^\\S\\n]*([^'\\s{\\[]|''|\\[[^'\\n0-9+-])([^'\\n]|'')*'$")
+  (#not-match? @_last "^'[^\\S\\n\\r]*([^'\\s{\\[]|''|\\[[^'\\n\\r0-9+-])([^'\\n\\r]|'')*'$")
+  (#match? @_value "^'[^\\S\\n\\r]*([^'\\s{\\[]|''|\\[[^'\\n\\r0-9+-])([^'\\n\\r]|'')*'$")
   (#not-match? @_one "(?i)^((\\w+|\"[^\"]+\")\\s*\\.\\s*)?(pass|fail)$")
   (#match? @_two "(?i)^((\\w+|\"[^\"]+\")\\s*\\.\\s*)?((un)?i?alike|unialike|doesnt_i?match|i?matches|is|isnt|isa_ok|row_eq|performs_ok|volatility_is|enum_has_labels|rule_is_instead|throws_\\w+|col_\\w+|index_is_\\w+|\\w+_owner_is|domain_type_\\w+|(results|set|bag)_\\w+|function_(lang_is|returns)|has(nt)?_(cast|column|index|leftop|rightop|rule|trigger)|is(nt)?_(ancestor_of|descendent_of|member_of)|is_(clustered|indexed|partition_of)|(columns|indexes|partitions|policies|rules|triggers)_are)$")
   (#match? @_three "(?i)^((\\w+|\"[^\"]+\")\\s*\\.\\s*)?(isa_ok|cmp_ok|performs_within|cast_context_is|trigger_is|rule_is_on|is_(clustered|indexed)|index_is_\\w+|(function|index)_owner_is|col_(default|type)_is|has(nt)?_operator|policy_(cmd_is|roles_are)|\\w+_privs_are)$")
@@ -121,7 +121,7 @@
   (#match? @_index "(?i)^((\\w+|\"[^\"]+\")\\s*\\.\\s*)?(has_index)$")
   (#not-match? @_other_before "^'([^']|'')*'$")
   (#not-match? @_other_pair "^'([^']|'')*'\\s*,\\s*'([^']|'')*'$")
-  (#not-match? @_other_message "^'(([^']|''){0,4}|([^']|''){6,})'$")
+  (#not-match? @_other_message "^'(([ -&(-~]|''){0,4}|([^']|''){6,})'$")
   (#match? @_expression "[(]")
   (#match? @_bare "(?i)^((\\w+|\"[^\"]+\")\\s*\\.\\s*)?(pass|fail)$"))
 

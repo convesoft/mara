@@ -1273,6 +1273,7 @@ fn a_real_go_report_gives_each_contract_the_results_of_its_own_tests() {
 #[test]
 fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     const INVOICE: &str = "tests/invoice.sql";
+    const NAMES: &str = "tests/names.sql";
     const SCHEMA: &str = "tests/schema.sql";
     const UNIT: &str = "tests/unit/invoice.sql";
     const FUNCTIONS: &str = "db/tests.sql";
@@ -1286,6 +1287,11 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
         (INVOICE, "SELECT is(1, 1, format", "REQ-COMPUTED"),
         (INVOICE, "WITH totals", "REQ-ROWS"),
         (INVOICE, "SELECT plan(11)", "REQ-PLAN"),
+        (NAMES, "SELECT throws_ok(", "REQ-THROWS"),
+        (NAMES, "SELECT ok(true, 'checks # TODO", "REQ-HASH"),
+        (NAMES, "SELECT ok(1 / 0 = 1, 'checks')", "REQ-CHECKS"),
+        (NAMES, "SELECT ok(true, 'trims ')", "REQ-SPACE"),
+        (NAMES, "SELECT ok(true, 'trims')", "REQ-TRIMS"),
         (SCHEMA, "SELECT function_returns(", "REQ-RETURNS"),
         (SCHEMA, "SELECT -- a comment", "REQ-COMMENT"),
         (UNIT, "SELECT pass(", "REQ-UNIT"),
@@ -1299,7 +1305,7 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     let mut project = project_in("postgres", "19.0.0", "**/*.sql");
     project.write(&linked.map(|(_, _, contract)| accepted(contract)));
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results/pg_prove");
-    let code = [INVOICE, SCHEMA, UNIT, FUNCTIONS].map(|path| {
+    let code = [INVOICE, NAMES, SCHEMA, UNIT, FUNCTIONS].map(|path| {
         let mut source = fs::read_to_string(fixtures.join(path)).unwrap();
         for (_, test, contract) in linked.iter().filter(|(file, ..)| *file == path) {
             let marked = format!("\n-- @mara verifies {contract}\n{test}");
@@ -1313,6 +1319,7 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     for script in [
         "functions",
         "invoice",
+        "names",
         "schema",
         "unit/invoice",
         "unplanned",
@@ -1344,9 +1351,12 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     };
     let expected = [
         "REQ-ABORTED|tests/unit/invoice.sql|divides||not_run",
+        // It did not run. `checks # TODO items` did, whose line is also that of `checks` under a `todo()`.
+        "REQ-CHECKS|tests/names.sql|checks|tests/names.sql 3 checks|ambiguous",
         "REQ-COMMENT|tests/schema.sql|says why|tests/schema.sql 3 says why|pass",
         "REQ-COMPUTED|tests/invoice.sql|is(1, 1, format('total of %s', 1))||not_run",
         "REQ-FUNCTION|db/tests.sql|app.test_tax|tests/functions.sql 4 app.test_tax|fail",
+        "REQ-HASH|tests/names.sql|checks # TODO items|tests/names.sql 3 checks|ambiguous",
         "REQ-LATER|db/tests.sql|app.test_todo|tests/functions.sql 5 app.test_todo|fail",
         "REQ-LINES|tests/invoice.sql|adds lines|tests/invoice.sql 2 adds lines|pass",
         "REQ-OFFLINE|db/tests.sql|app.test_skip|tests/functions.sql 2 app.test_skip|skipped",
@@ -1359,9 +1369,13 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
         "REQ-ROWS|tests/invoice.sql|every total is positive|tests/invoice.sql 10 every total is positive|pass",
         "REQ-ROWS|tests/invoice.sql|every total is positive|tests/invoice.sql 11 every total is positive|pass",
         "REQ-SETUP|db/tests.sql|app.setup_invoice||not_a_test",
+        "REQ-SPACE|tests/names.sql|trims |tests/names.sql 4 trims|pass",
         "REQ-TAX|tests/invoice.sql|adds tax|tests/invoice.sql 3 adds tax|fail",
+        // It failed, and the assertion after it passed with the description `needs a name`.
+        "REQ-THROWS|tests/names.sql|throws_ok('SELECT 1', 'café', 'needs a name')||not_run",
         "REQ-TODO|tests/invoice.sql|rounds|tests/invoice.sql 7 rounds|fail",
         "REQ-TOTAL|db/tests.sql|app.test_total|tests/functions.sql 6 app.test_total|pass",
+        "REQ-TRIMS|tests/names.sql|trims||not_run",
         "REQ-UNIT|tests/unit/invoice.sql|adds lines|tests/unit/invoice.sql 1 adds lines|pass",
     ];
     assert_eq!(states(&cases), expected);
@@ -1379,6 +1393,13 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
             ["tests/invoice.sql 5 repeated", "ambiguous"],
             ["tests/invoice.sql 6", "no_declaration"],
             ["tests/invoice.sql 9 total of 1", "no_declaration"],
+            ["tests/names.sql", "no_declaration"],
+            [
+                "tests/names.sql 1 threw café: needs a name",
+                "no_declaration"
+            ],
+            ["tests/names.sql 2 needs a name", "no_declaration"],
+            ["tests/names.sql 3 checks", "ambiguous"],
             [
                 "tests/schema.sql 1 Function public.total(bigint) should return numeric",
                 "no_declaration"
@@ -1391,7 +1412,9 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     // The contracts that pass the gate, from one run, as each run loads the grammar.
     let passing = |args: &[&str]| {
         let ids = linked.iter().flat_map(|(.., contract)| ["--id", contract]);
-        let gate = ["query", "gate", "tests-passed"].into_iter().chain(ids);
+        let gate = ["query", "gate", "tests-passed", "--limit", "50"]
+            .into_iter()
+            .chain(ids);
         let run = project.mara(&gate.chain(args.iter().copied()).collect::<Vec<_>>());
         let items = run.json["items"].as_array().unwrap();
         assert_eq!(items.len(), linked.len(), "{run:#?}");
@@ -1405,6 +1428,7 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
         "REQ-LINES",
         "REQ-QUOTE",
         "REQ-ROWS",
+        "REQ-SPACE",
         "REQ-TOTAL",
         "REQ-UNIT",
     ];
@@ -1421,7 +1445,7 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
     assert!(!stale.iter().any(|row| row.ends_with("|pass")), "{stale:?}");
 
     // Two files that declare a function leave its case to neither.
-    let again = code[3].1.replace("REQ-TOTAL", "REQ-UNIT");
+    let again = code[4].1.replace("REQ-TOTAL", "REQ-UNIT");
     project.code(&[("db/again.sql", again)]);
     let found = states(&cases);
     let ambiguous = "app.test_total|tests/functions.sql 6 app.test_total|ambiguous";

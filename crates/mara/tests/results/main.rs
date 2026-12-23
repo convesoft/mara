@@ -1285,6 +1285,7 @@ fn write_tap(dir: &Dir) {
     for script in [
         "functions",
         "invoice",
+        "names",
         "schema",
         "unit/invoice",
         "unplanned",
@@ -1315,7 +1316,7 @@ fn the_tap_of_pg_prove_gives_a_row_for_each_case_with_its_script() {
         json!(["", "c", case, 1, result, "", 0, "runtests()", name])
     };
     let (invoice, unit) = ("tests/invoice.sql", "tests/unit/invoice.sql");
-    let schema = "tests/schema.sql";
+    let (names, schema) = ("tests/names.sql", "tests/schema.sql");
     let expected = json!([
         function(1, "app.test_helper", "fail"),
         // pgTAP passes both functions, whose only assertion did not run or failed.
@@ -1332,10 +1333,70 @@ fn the_tap_of_pg_prove_gives_a_row_for_each_case_with_its_script() {
         row(invoice, 6, "", "skipped"),
         // A failure that pgTAP expects.
         row(invoice, 7, "rounds", "fail"),
+        [
+            "",
+            "c",
+            "tests/invoice.sql 7 rounds",
+            1,
+            "fail",
+            invoice,
+            0,
+            "",
+            "rounds # TODO next release"
+        ],
         row(invoice, 8, "customer's #1 total", "pass"),
         row(invoice, 9, "total of 1", "pass"),
         row(invoice, 10, "every total is positive", "pass"),
         row(invoice, 11, "every total is positive", "pass"),
+        row(names, 1, "threw café: needs a name", "fail"),
+        row(names, 2, "needs a name", "pass"),
+        // `checks` under `todo('items')`, or a description of its own.
+        [
+            "",
+            "c",
+            "tests/names.sql 3 checks",
+            1,
+            "pass",
+            names,
+            0,
+            "",
+            "checks"
+        ],
+        [
+            "",
+            "c",
+            "tests/names.sql 3 checks",
+            1,
+            "pass",
+            names,
+            0,
+            "",
+            "checks # TODO items"
+        ],
+        [
+            "",
+            "c",
+            "tests/names.sql 4 trims",
+            1,
+            "pass",
+            names,
+            0,
+            "",
+            "trims "
+        ],
+        [
+            "",
+            "c",
+            "tests/names.sql 4 trims",
+            1,
+            "pass",
+            names,
+            0,
+            "",
+            "trims  # TODO later"
+        ],
+        // The script stopped before the other two that it planned.
+        ["", "c", names, 1, "error", names, 0, "", ""],
         row(
             schema,
             1,
@@ -1403,11 +1464,31 @@ fn a_script_whose_tap_is_not_whole_gives_an_error() {
             &[("a", "pass"), stopped[0]],
         ),
         ("1..0 # SKIP no server\n", &[("", "skipped")]),
-        ("ok 1 - a # TODO b\n1..1\n", &[("a", "pass")]),
-        ("ok 1 - a # TODO & SKIP b\n1..1\n", &[("a", "skipped")]),
-        ("not ok 1 - a # skip b\n1..1\n", &[("a", "skipped")]),
+        (
+            "ok 1 - a # TODO b\n1..1\n",
+            &[("a", "pass"), ("a # TODO b", "pass")],
+        ),
+        (
+            "ok 1 - a # TODO & SKIP b\n1..1\n",
+            &[("a", "skipped"), ("a # TODO & SKIP b", "skipped")],
+        ),
+        (
+            "not ok 1 - a # skip b\n1..1\n",
+            &[("a", "skipped"), ("a # skip b", "skipped")],
+        ),
         ("ok 1 # TODO b # SKIP c\n1..1\n", &[("", "skipped")]),
-        ("ok 1 - a #1 # TODO b\n1..1\n", &[("a #1", "pass")]),
+        (
+            "ok 1 - a #1 # TODO b\n1..1\n",
+            &[("a #1", "pass"), ("a #1 # TODO b", "pass")],
+        ),
+        (
+            "ok 1 - # TODO a  # TODO b\n1..1\n",
+            &[
+                ("", "pass"),
+                ("# TODO a ", "pass"),
+                ("# TODO a  # TODO b", "pass"),
+            ],
+        ),
         // These are no directives.
         ("ok 1 - a #todos\n1..1\n", &[("a #todos", "pass")]),
         ("ok 1 - a #skipped b\n1..1\n", &[("a #skipped b", "pass")]),

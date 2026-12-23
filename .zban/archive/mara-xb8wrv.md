@@ -27,7 +27,7 @@ Implements REQ-TEST-DECLARATIONS, REQ-READ-TEST-REPORT, REQ-LEAN-TEST-RESULTS an
 
 `queries/postgres/tests.scm` finds pgTAP assertions and the functions that `runtests()` runs. `mara results read <directory> --reporter pg_prove` reads the TAP that `pg_prove` keeps for each script. One rule in `results.dl` places a function that `runtests()` ran by its name.
 
-The fixtures hold real TAP of pg_prove 3.37, pgTAP 1.3 and PostgreSQL 17.12, with a failed assertion, a repeated description, `todo()` and `skip()` in a script and in a function, a computed description, a script that stops and one without a plan. In a fresh project with a live database, the guide's `pg_prove` and `results read` commands gave the linked passing assertion and the linked failing function their cases, and `tests-passed` passed the first and failed the second. That project had the test query in its cache, because `--tests` needs a published commit.
+The fixtures hold real TAP of pg_prove 3.37, pgTAP 1.3 and PostgreSQL 17.12, with a failed assertion, a repeated description, `todo()` and `skip()` in a script and in a function, a computed description, a message of five bytes for `throws_ok`, descriptions with `# TODO` in them, a script that stops and one without a plan. In a fresh project with a live database, the guide's `pg_prove` and `results read` commands gave the linked passing assertion and the linked failing function their cases, and `tests-passed` passed the first and failed the second. That project had the test query in its cache, because `--tests` needs a published commit.
 
 - `mara-48ckay`: `query report` gives no proof for a `not_run` row in any language, because Soufflé crashes. The gate outcomes are right.
 - `mara-y9yfh8`: pin the query in the catalog.
@@ -42,4 +42,5 @@ PostgreSQL 17 with pgTAP 1.3 accepted 69,691 generated calls of all 205 assertio
 - An assertion is identified by its script and plain description, and a test function by its name with the schema, in any file.
 - A function that `runtests()` ran is `skipped` or `fail` when one of its assertions was skipped or failed after `todo()`, although pgTAP passes it.
 - An assertion is a test only as a statement of its own. Without a description, or with a computed one, its name is the whole call. So is that of a call whose last string pgTAP could take for a value. That includes a string that PostgreSQL reads as an array, `'{…}'`.
+- pgTAP writes the same line for `checks # TODO items` and for `checks` under `todo('items')`. Such a case fits both, so it is `ambiguous` when a script has both.
 - A script that stopped gives one more case with the result `error`. The assertions that it did not reach are `not_run`.
