@@ -67,6 +67,7 @@ tags = ["https://raw.githubusercontent.com/convesoft/mara/33ce828fada2d7429605b5
 checksum = "blake3:ec2e307af6be376f22691536b4f30f19da41830514195ead40e7941bca1a8ec6"
 extensions = ["sql"]
 comment_prefixes = ["--", "*"]
+tests = { commit = "b16c4f990c379f95c70592155123844beeaba551", checksum = "blake3:ec46c615e1575823c314e8acad9ad49cecd3b772ef3ea4ba9e8efa7a11fff067" }
 
 [languages.python]
 version = "0.25.0"

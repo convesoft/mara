@@ -980,3 +980,111 @@ fn identical_tests_of_one_line_are_one_declaration_and_several_occurrences() {
         .collect();
     assert_eq!(on_first.len(), 2, "{on_first:?}");
 }
+
+/// Each way to write an LSpec test, and text that only looks like one.
+const LSPEC: &str = r##"import LSpec
+open LSpec
+
+-- @mara verifies REQ-LOGIN
+def login : Spec := do
+  describe "Login" do
+    before setUp
+    -- @mara verifies REQ-LOGIN
+    it "signs in" do
+      let user ← signIn
+      -- @mara verifies REQ-AUDIT
+      shouldBe user.name "a"
+
+    context "as a guest" do
+      LSpec.itBool "sees nothing" (visible == [])
+
+      -- @mara verifies REQ-LOGIN-AUDIT
+      xit "says \"no\"" do pending
+    prop "keeps its name" fun (name : String) => (rename name) == name
+  for n in [1, 2] do
+    it s!"counts {n}" do expect true
+  it title <| expect true
+  it (title ++ "!") do expect true
+  describe title do
+    it r"raw" do expect true
+  describe "a::b" do
+    describe "" do
+      it "joined" do expect true
+  withContext context "Admin" do it "in no group" do expect true
+  shouldBe it "stolen"
+  tagged "slow" <| describe "One" do it "line" do expect true
+  beforeAll setUp fun db => it "after a function" do expect true
+  if fast then it "one way" do pass else it "other way" do pass
+
+def pure : Spec := do
+  test "adds" (1 + 1 == 2)
+  group "nested" (test "again" true)
+  LSpec.propWith "after it" { numTests := 5 } fun (a : Nat) =>
+    a == a
+
+-- it "commented" do expect true
+/-- it "documented" do expect true -/
+def text := "it \"quoted\" do"
+def other := test value
+theorem one_is_one : 1 = 1 := rfl
+theorem in_a_type : test "typed" true = 1 := rfl
+#eval test "evaluated" true
+#eval lspecIO (it "evaluated too" do pass)
+"##;
+
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn each_lspec_test_is_one_row_with_its_groups_and_markers() {
+    let mut project = project();
+    let config = project.read(".mara/config.toml");
+    let declared =
+        "\n[code.languages.lean]\ninclude = [\"Tests/**\"]\ncomment_prefixes = [\"--\"]\n";
+    project.write(".mara/config.toml", config + declared);
+    project.install_grammar("lean");
+    project.install_tests("lean");
+    let path = "Tests/Login.lean";
+    project.write(path, LSPEC);
+    let derived = [
+        at(path, 18, 18, "Login::as a guest", r#"xit "says \"no\"""#),
+        at(path, 21, 21, "", "it s!\"counts {n}\""),
+        at(path, 22, 22, "", "it title"),
+        at(path, 23, 23, "", "it (title ++ \"!\")"),
+        at(path, 25, 25, "describe title", "it r\"raw\""),
+    ];
+    assert_eq!(execute(&project, "derived"), derived);
+    let mut all = [
+        &[
+            // The blank lines after a body are not part of it.
+            at(path, 9, 12, "Login", "signs in"),
+            at(path, 15, 15, "Login::as a guest", "sees nothing"),
+            at(path, 19, 19, "Login", "keeps its name"),
+            at(path, 28, 28, "describe \"a::b\"", "joined"),
+            at(path, 29, 29, "", "in no group"),
+            at(path, 31, 31, "One", "line"),
+            at(path, 32, 32, "", "after a function"),
+            at(path, 33, 33, "", "one way"),
+            at(path, 33, 33, "", "other way"),
+            at(path, 36, 36, "", "adds"),
+            at(path, 37, 37, "nested", "again"),
+            at(path, 38, 39, "", "after it"),
+        ][..],
+        &derived,
+    ]
+    .concat();
+    all.sort();
+    assert_eq!(found(&project), all);
+
+    let owner = |id: &str| {
+        let links = links(&project, id, "verified_by").into_iter();
+        let owners = links.map(|(_, line, name, source)| (line, name, source));
+        owners.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        owner("REQ-LOGIN"),
+        [(5, "login".into(), 4), (9, "signs in".into(), 8)]
+    );
+    assert_eq!(owner("REQ-AUDIT"), [(9, "signs in".into(), 11)]);
+    let title = r#"xit "says \"no\"""#;
+    assert_eq!(owner("REQ-LOGIN-AUDIT"), [(18, title.into(), 17)]);
+}
