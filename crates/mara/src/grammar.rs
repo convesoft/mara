@@ -338,13 +338,9 @@ fn load(
         }
         _ => None,
     };
-    let symbol = format!("tree_sitter_{}", key.0.replace('-', "_"));
-    if let Err(reason) = module::check(&wasm, &symbol) {
-        return Err(format!(
-            "cannot be loaded: it is no tree-sitter grammar ({reason})"
-        ));
-    }
-    Grammar::start(key, wasm, tags, tests)
+    let symbol = module::language(&wasm, &key.0.replace('-', "_"))
+        .map_err(|reason| format!("cannot be loaded: it is no tree-sitter grammar ({reason})"))?;
+    Grammar::start(key, symbol, wasm, tags, tests)
 }
 
 /// A loaded grammar and the thread that runs it.
@@ -401,10 +397,11 @@ pub enum ParseFailure {
 }
 
 impl Grammar {
-    /// Loads the module `wasm` with its tags query `tags` and test query `tests` on a new thread,
-    /// which keeps them.
+    /// Loads the language `symbol` of the module `wasm` with its tags query `tags` and test query
+    /// `tests` on a new thread, which keeps them.
     fn start(
         key: &(String, Hash),
+        symbol: String,
         wasm: Vec<u8>,
         tags: String,
         tests: Option<String>,
@@ -412,7 +409,6 @@ impl Grammar {
         let (jobs, received) = mpsc::channel::<Job>();
         let (ready, loaded) = mpsc::channel::<Result<(), String>>();
         let name = &key.0;
-        let symbol = name.replace('-', "_");
         let state = Arc::new(AtomicU8::new(LOADING));
         let shared = Arc::clone(&state);
         let spawned = thread::Builder::new()
