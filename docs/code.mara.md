@@ -37,28 +37,6 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 - `get` and `relation list` of `<path>:<line>` name that line at basic level and its owner at grammar level. `<path>` names the whole file.
 - `get` of a code location returns the owning declaration, from its first line to its last, or the whole file that owns it, at grammar level, and the file from that line at basic level.
 
-## Mark HTML elements
-
-Put the marker in a comment above the element:
-
-```html
-<!-- @mara implements REQ-APPROVAL -->
-<form action="/approve">…</form>
-```
-
-At grammar level every element is a declaration with the [name of its tag](#01MAHAAB8Y554CN0JQNNJ41YY5), here `form`. That includes void, `script` and `style` elements.
-
-| Marker | Owner |
-| --- | --- |
-| Above an element, also with other comments between | That element. Siblings with the same tag differ by their line |
-| After an element on the same line | The element that starts at the line's first text |
-| Above text | The innermost element around the comment |
-| Outside every element, with none after it | The file |
-
-- Write the marker on the line where `<!--` stands. A later line of the comment holds none.
-- At grammar level, text in an attribute value, a script or a style is no marker. At basic level it is one when `<!--` starts the line or follows a space or tab.
-- Known limitation: tree-sitter-html reads an attribute value that starts with `<!--` as a comment up to the next `-->`. If the value lacks its own `-->`, the markers up to that point are missed.
-
 ## Operations that read code
 
 An operation reads code only when its result holds something from code.
@@ -90,7 +68,7 @@ An operation reads code only when its result holds something from code.
 - It verifies a checksum, stores the files in a per-user cache, and pins version and checksum in the project configuration.
 - A catalog entry carries the language, the release's version, the URL of its `.wasm` release file, the URLs of its tags queries, whose contents joined with a line feed are its `tags.scm`, the checksum of the two files, the extensions of the language's files and its comment prefixes. A language that `[code.languages]` does not declare is declared from its entry, with `include = ["**/*.<extension>", …]`, before the pin; without an entry it is `unknown-grammar`, also with a repository.
 - For a grammar whose release has no tags query, or [an incomplete one](#01MAH8BZ6TB6WZTH8ZVZQC52G8), Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
-- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own. [Apex](#apex-files) has no release on GitHub, so its `.wasm` URL names a commit.
+- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own. [Apex](#apex-files) has no release on GitHub, so its `.wasm` URL names a commit. So does that of [Lean 4](#lean-4-files), whose module Mara builds.
 - A given repository serves `<url>/<language>/<version>/grammar.wasm` and `tags.scm`, the layout of the cache without the checksum. It is trusted on first use: `code add` pins the checksum of what it fetched, and the repository with it. Every later fetch and every load checks the files against the pin: a fetch that does not match fails with `checksum-mismatch` and leaves the cache and the configuration unchanged; a load is `unavailable-grammar`.
 - Two repositories are the same when they have the same form, which is what the pin holds and what `code add` compares and fetches from: the scheme and the host in lowercase, a final root `.` of the host dropped, an IPv6 address in its shortest form, the scheme's default port left out, and every `/` at the end removed; the rest of the path counts as written.
 - With a pin and without `--repository`, `code add <language>` fetches the pinned release from the pin's repository, or from the catalog when its entry has that version and checksum, else fails with `unknown-grammar`. A repository and version that the pin holds are checked against it; others are trusted on first use and replace the pin. Files already in the cache with the expected checksum are not fetched again.
@@ -115,7 +93,9 @@ An operation reads code only when its result holds something from code.
 | --- | --- | --- | --- |
 | [`apex`](#apex-files) | 3.0.2 | `cls`, `trigger`, `apex` | `//`, `*` |
 | [`go`](#go-files) | 0.25.0 | `go` | `//` |
+| [`html`](#html-files) | 0.23.2 | `html` | `<!--` |
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
+| [`lean`](#lean-4-files) | 0.1.0-f5ff94e | `lean` | `--` |
 | [`postgres`](#sql-and-postgresql) | 19.0.0 | `sql` | `--`, `*` |
 | `python` | 0.25.0 | `py` | `#` |
 | `rust` | 0.24.2 | `rs` | `//`, `///` |
@@ -159,6 +139,33 @@ public static void login(String name) {}
 - Methods of the same name have the same declaration name. Their lines tell them apart, and `get` shows the receiver.
 - A `//` in a raw string starts no comment.
 
+## Lean 4 files
+
+`mara code add lean` indexes `**/*.lean` with [tree-sitter-lean-lazy](#01MAHC4WX02PQ3D76R1FYHSPGX). Put a marker in a `--` comment above a declaration or inside it:
+
+```lean
+-- @mara implements REQ-LOGIN
+/-- Checks a password. -/
+@[simp]
+def check (input : String) : Bool :=
+  input != ""
+```
+
+| Marker above | Owner |
+| --- | --- |
+| A `def`, `abbrev`, `theorem`, `lemma`, `opaque`, `axiom`, `structure`, `class` or `inductive` | That declaration, by its name as source writes it |
+| An `instance` or `example` | That declaration. One without a name is called `instance` or `example` |
+| One or two commands with `in` before a declaration, such as `open Nat in` | The declaration after them. With more commands, put the marker directly above the declaration |
+| A `namespace` | The namespace, which owns only its own line |
+| A field, a constructor or a `where` function | The declaration around it |
+| A `section`, a `mutual` or another command, such as `#eval` | The file |
+
+- A declaration's name leaves out the namespace. The path and line tell two of one name apart.
+- A declaration starts at its documentation comment or attribute, so `get` gives that line.
+- Mara reads no marker in a documentation comment, `/-- … -/` or `/-! … -/`. In another block comment, start a line with `--` before the marker.
+- A theorem is no [test](results.mara.md#test-declarations). Its `verifies` marker cannot make `tests-passed` pass.
+- Macros and notation of a project can keep the grammar from finding a declaration near them. Check a new marker with `relation list`.
+
 ## Shell scripts
 
 `mara code add shell` indexes Bash and POSIX sh with tree-sitter-bash. An existing `[code.languages.shell]` table keeps its patterns and gets the pin. A new one includes `**/*.sh`, `**/*.bash` and `**/*.bats`. Add a pattern for each script without an extension:
@@ -200,6 +207,28 @@ At grammar level the declarations are the rules and the at-rules. A rule has the
 - `//` starts no comment in CSS.
 - At grammar level, text in a string is no marker. At basic level it is one when `/*` starts the line or follows a space or tab.
 - The grammar cannot read a media range with two comparisons, as `@media (20em <= width <= 40em)`. A marker above it belongs to the rule around it, or to the file. The rules inside keep their markers.
+
+## HTML files
+
+`mara code add html` indexes `**/*.html` with tree-sitter-html. Put the marker in a comment above the element:
+
+```html
+<!-- @mara implements REQ-APPROVAL -->
+<form action="/approve">…</form>
+```
+
+At grammar level every element is a declaration with the [name of its tag](#01MAHAAB8Y554CN0JQNNJ41YY5), here `form`. That includes void, `script` and `style` elements.
+
+| Marker | Owner |
+| --- | --- |
+| Above an element, also with other comments between | That element. Siblings with the same tag differ by their line |
+| After an element on the same line | The element that starts at the line's first text |
+| Above text | The innermost element around the comment |
+| Outside every element, with none after it | The file |
+
+- Write the marker on the line where `<!--` stands. A later line of the comment holds none.
+- At grammar level, text in an attribute value, a script or a style is no marker. At basic level it is one when `<!--` starts the line or follows a space or tab.
+- Known limitation: tree-sitter-html reads an attribute value that starts with `<!--` as a comment up to the next `-->`. If the value lacks its own `-->`, the markers up to that point are missed.
 
 ## YAML files
 
