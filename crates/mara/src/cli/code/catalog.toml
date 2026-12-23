@@ -15,6 +15,15 @@ tests = "https://raw.githubusercontent.com/convesoft/mara"
 
 [languages]
 
+# Version 3.0.2 is on npm only. `wasm` is the same file, at the commit that the npm package names.
+[languages.apex]
+version = "3.0.2"
+wasm = "https://raw.githubusercontent.com/aheber/tree-sitter-sfapex/9c07659fb5697b5db8d57a9bd4478e5577baf42c/docs/playground/tree-sitter-apex.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/626d564bbe9ffdbb25421d37b24689bb9dbffd3f/queries/apex/tags.scm"]
+checksum = "blake3:eefc5d7f9f65457ee7b31d75b6e3d9c363c080df8059df6d13d45ec822294a3f"
+extensions = ["cls", "trigger", "apex"]
+comment_prefixes = ["//", "*"]
+
 [languages.go]
 version = "0.25.0"
 wasm = "https://github.com/tree-sitter/tree-sitter-go/releases/download/v0.25.0/tree-sitter-go.wasm"

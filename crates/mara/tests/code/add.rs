@@ -783,7 +783,9 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
         };
         let released = format!("/v{version}/");
         let wasm = entry["wasm"].as_str().unwrap();
-        assert!(wasm.contains(&released), "{language}: {wasm}");
+        let commit = |part: &str| part.len() == 40 && part.bytes().all(|b| b.is_ascii_hexdigit());
+        let fixed = wasm.contains(&released) || wasm.split('/').any(commit);
+        assert!(fixed, "{language}: {wasm}");
         // The later tags queries are those of the grammars that this one extends.
         let first = entry["tags"][0].as_str().unwrap();
         match first.strip_prefix("https://raw.githubusercontent.com/convesoft/mara/") {
@@ -890,6 +892,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
                 "db/login.sql",
                 "-- @mara implements REQ-LOGIN\nCREATE TABLE auth.login (id int);\n",
                 "auth.login",
+            ),
+            "apex" => (
+                "force-app/main/default/triggers/Login.trigger",
+                "// @mara implements REQ-LOGIN\ntrigger Login on User (before insert) {}\n",
+                "Login",
             ),
             "yaml" => (
                 ".github/workflows/login.yml",
