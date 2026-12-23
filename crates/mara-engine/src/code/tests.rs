@@ -295,10 +295,10 @@ fn a_declaration_ends_before_the_comments_that_are_not_indented_below_it() {
 fn ends_nested_declarations_in_time_proportional_to_the_file() {
     let depth = 2000;
     let text = format!("{}\n#{}\nx", "a".repeat(depth), " \n".repeat(200_000));
-    let scan = |comments: Vec<std::ops::Range<usize>>| {
+    let scan = |comment: Option<std::ops::Range<usize>>| {
         let nested = (0..depth).map(|at| declaration("a", at..text.len(), None));
         let syntax = Syntax {
-            comments,
+            comments: comment.into_iter().collect(),
             declarations: nested.collect(),
             ..Syntax::default()
         };
@@ -311,8 +311,8 @@ fn ends_nested_declarations_in_time_proportional_to_the_file() {
         );
         started.elapsed()
     };
-    let without = scan(Vec::new());
-    let with = scan(vec![depth + 1..depth + 2]);
+    let without = scan(None);
+    let with = scan(Some(depth + 1..depth + 2));
     assert!(
         with < without * 10,
         "{with:?} with the comment, {without:?} without"
