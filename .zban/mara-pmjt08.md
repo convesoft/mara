@@ -1,12 +1,7 @@
 ---
 title: Decide whether rule programs can carry code markers
-status: todo
+status: in-progress
 type: task
-priority: deferred
-tags:
-  - deferred
-  - backlog
-  - maintainer
 discovered_from: mara-cp1skx
 created_at: 2026-11-21T21:19:51Z
 ---
@@ -23,3 +18,7 @@ Options, with the orchestrator's recommendation first:
 - [ ] The maintainer chooses; the choice is written into `docs/code.mara.md#operations-that-read-code` or the template's docs, and a follow-up issue is filed if it needs code
 
 See REQ-CODE-MARKER-LINKS, REQ-TEMPLATE-GATES-PROVE-READINESS.
+
+## Decisions made
+
+The maintainer excluded Soufflé links from the language roadmap. Record the existing program exclusion and cancel mara-6wv5w4. Leave shipped templates and program evaluation unchanged.
