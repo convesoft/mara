@@ -1,8 +1,9 @@
 # The built-in grammar catalog of `code add`: one `[languages.<name>]` table per grammar, with
-# `version`, `wasm` (the URL of the release's `.wasm`), `tags` (the URLs of the tags queries that its
-# `tree-sitter.json` lists, or Mara's own at a commit of the main branch), `checksum`
-# ("blake3:<hex>"), `extensions` and `comment_prefixes`. Each checksum is that of the fixture grammar
-# in crates/mara/tests/fixtures/grammars; a test of crates/mara/tests/code/add.rs holds them equal.
+# `version`, `wasm` (the URL of the release's `.wasm`, or of Mara's own at a commit of the main
+# branch), `tags` (the URLs of the tags queries that its `tree-sitter.json` lists, or Mara's own at a
+# commit of the main branch), `checksum` ("blake3:<hex>"), `extensions` and `comment_prefixes`. Each
+# checksum is that of the fixture grammar in crates/mara/tests/fixtures/grammars; a test of
+# crates/mara/tests/code/add.rs holds them equal.
 #
 # `tests` is where Mara's test queries are, the files of queries/ in this repository:
 # `<tests>/<commit>/queries/<language>/tests.scm`. `[languages.<name>.tests]` holds the `commit` and
@@ -42,6 +43,14 @@ extensions = ["js", "mjs", "cjs", "jsx"]
 comment_prefixes = ["//", "*"]
 tests = { commit = "f5de49e19e36587bcc63ba94f00bc0a45d155f57", checksum = "blake3:b75524892fc586e4402983b37a9e7ac67966b94f4f2761c6cb84ae9d0bd91eb2" }
 superseded = ["blake3:fb40180be060fed40eb78ebe0db634e98b28e557d3f262ce56842ff7564c2fb5"]
+
+[languages.lean]
+version = "0.1.0-f5ff94e"
+wasm = "https://raw.githubusercontent.com/convesoft/mara/3905d2f2a88704cb17804167798ad5b132d54dd3/crates/mara/tests/fixtures/grammars/lean/tree-sitter-lean-lazy.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/3905d2f2a88704cb17804167798ad5b132d54dd3/queries/lean/tags.scm"]
+checksum = "blake3:3ede6a92ed13531db3f4cf1034f42bbfd6f77608861874a8facd21d650d9f908"
+extensions = ["lean"]
+comment_prefixes = ["--"]
 
 [languages.postgres]
 version = "19.0.0"

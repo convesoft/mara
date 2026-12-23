@@ -26,6 +26,10 @@ place(N, C, F, substr(S, strlen(M) + 2, strlen(S)), T) :-
     place(N, C, P, S, T),
     test_module(P, _, M, F),
     substr(S, 0, strlen(M) + 2) = cat(M, "::").
+// pgTAP's `runtests()` runs functions of the database, which any file can declare.
+place(N, C, P, "", T) :-
+    test_case(_, N, C, _, _, "", 0, "runtests()", T),
+    test_declaration(P, _, _, "", T, _).
 
 // Each declaration that a case of a candidate could be. Several tests can start on one line.
 // Without a line, a case has the modules and the name of its test, or is in a module with the name

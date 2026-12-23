@@ -90,7 +90,7 @@ An operation reads code only when its result holds something from code.
 - It verifies a checksum, stores the files in a per-user cache, and pins version and checksum in the project configuration.
 - A catalog entry carries the language, the release's version, the URL of its `.wasm` release file, the URLs of its tags queries, whose contents joined with a line feed are its `tags.scm`, the checksum of the two files, the extensions of the language's files and its comment prefixes. A language that `[code.languages]` does not declare is declared from its entry, with `include = ["**/*.<extension>", …]`, before the pin; without an entry it is `unknown-grammar`, also with a repository.
 - For a grammar whose release has no tags query, or [an incomplete one](#01MAH8BZ6TB6WZTH8ZVZQC52G8), Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
-- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own. [Apex](#apex-files) has no release on GitHub, so its `.wasm` URL names a commit.
+- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own. [Apex](#apex-files) has no release on GitHub, so its `.wasm` URL names a commit. So does that of [Lean 4](#lean-4-files), whose module Mara builds.
 - A given repository serves `<url>/<language>/<version>/grammar.wasm` and `tags.scm`, the layout of the cache without the checksum. It is trusted on first use: `code add` pins the checksum of what it fetched, and the repository with it. Every later fetch and every load checks the files against the pin: a fetch that does not match fails with `checksum-mismatch` and leaves the cache and the configuration unchanged; a load is `unavailable-grammar`.
 - Two repositories are the same when they have the same form, which is what the pin holds and what `code add` compares and fetches from: the scheme and the host in lowercase, a final root `.` of the host dropped, an IPv6 address in its shortest form, the scheme's default port left out, and every `/` at the end removed; the rest of the path counts as written.
 - With a pin and without `--repository`, `code add <language>` fetches the pinned release from the pin's repository, or from the catalog when its entry has that version and checksum, else fails with `unknown-grammar`. A repository and version that the pin holds are checked against it; others are trusted on first use and replace the pin. Files already in the cache with the expected checksum are not fetched again.
@@ -116,6 +116,7 @@ An operation reads code only when its result holds something from code.
 | [`apex`](#apex-files) | 3.0.2 | `cls`, `trigger`, `apex` | `//`, `*` |
 | [`go`](#go-files) | 0.25.0 | `go` | `//` |
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
+| [`lean`](#lean-4-files) | 0.1.0-f5ff94e | `lean` | `--` |
 | [`postgres`](#sql-and-postgresql) | 19.0.0 | `sql` | `--`, `*` |
 | `python` | 0.25.0 | `py` | `#` |
 | `rust` | 0.24.2 | `rs` | `//`, `///` |
@@ -158,6 +159,33 @@ public static void login(String name) {}
 
 - Methods of the same name have the same declaration name. Their lines tell them apart, and `get` shows the receiver.
 - A `//` in a raw string starts no comment.
+
+## Lean 4 files
+
+`mara code add lean` indexes `**/*.lean` with [tree-sitter-lean-lazy](#01MAHC4WX02PQ3D76R1FYHSPGX). Put a marker in a `--` comment above a declaration or inside it:
+
+```lean
+-- @mara implements REQ-LOGIN
+/-- Checks a password. -/
+@[simp]
+def check (input : String) : Bool :=
+  input != ""
+```
+
+| Marker above | Owner |
+| --- | --- |
+| A `def`, `abbrev`, `theorem`, `lemma`, `opaque`, `axiom`, `structure`, `class` or `inductive` | That declaration, by its name as source writes it |
+| An `instance` or `example` | That declaration. One without a name is called `instance` or `example` |
+| One or two commands with `in` before a declaration, such as `open Nat in` | The declaration after them. With more commands, put the marker directly above the declaration |
+| A `namespace` | The namespace, which owns only its own line |
+| A field, a constructor or a `where` function | The declaration around it |
+| A `section`, a `mutual` or another command, such as `#eval` | The file |
+
+- A declaration's name leaves out the namespace. The path and line tell two of one name apart.
+- A declaration starts at its documentation comment or attribute, so `get` gives that line.
+- Mara reads no marker in a documentation comment, `/-- … -/` or `/-! … -/`. In another block comment, start a line with `--` before the marker.
+- A theorem is no [test](results.mara.md#test-declarations). Its `verifies` marker cannot make `tests-passed` pass.
+- Macros and notation of a project can keep the grammar from finding a declaration near them. Check a new marker with `relation list`.
 
 ## Shell scripts
 
@@ -255,6 +283,7 @@ CREATE FUNCTION billing.total(invoice bigint) RETURNS numeric LANGUAGE sql AS $$
 
 - A quoted function body, such as `$$ … $$`, is a string, so a comment in it is no marker. Put the marker above `CREATE FUNCTION`. A `BEGIN ATOMIC` body is SQL, and its comments can hold markers.
 - Text that is not PostgreSQL's SQL can hide what follows it. A template such as `{{ schema }}.users` leaves its statement without an owner. A single quote in the data after `COPY … FROM stdin` or in a `psql` command such as `\echo it's` starts a string, which hides the markers up to the next quote. Keep markers out of such files. `relation list` shows whether Mara found one.
+- With Mara's test query, a pgTAP assertion owns its markers too. [Match pgTAP results](results.mara.md#match-pgtap-cases-to-linked-tests) to the tests that markers link.
 
 ## Update pins
 
