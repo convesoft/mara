@@ -1,5 +1,5 @@
-//! Markers in Bash and POSIX sh scripts with the bash grammar in the per-user cache of the test,
-//! in a project that names its language `shell`.
+//! Markers in Bash and POSIX sh scripts with the bash grammar, in a project that names its language
+//! `shell` and pins the grammar with `code add`.
 
 use std::fs;
 
@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::Project;
 use crate::grammar::{links, unavailable};
+use crate::grammar_server::{GrammarServer, fixture};
 
 /// As a project declares it that links its scripts at the basic level.
 const SHELL: &str = r##"
@@ -85,10 +86,18 @@ fn at(
 }
 
 // @mara verifies REQ-CODE-MARKER-LINKS
+// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 fn shell_functions_own_their_markers() {
-    let mut project = project();
-    project.install_grammar("shell");
+    let project = project();
+    let server = GrammarServer::start();
+    let (wasm, tags, version) = fixture("shell");
+    server.serve_grammar("shell", version, wasm, tags);
+    let url = server.url();
+    let from = ["--repository", &url, "--version", version];
+    project.json(&[&["code", "add", "shell"], &from[..]].concat(), 0);
+    let declared = &SHELL[..SHELL.len() - 1];
+    assert!(project.read(".mara/config.toml").contains(declared));
     assert_eq!(project.problems(), []);
     let (smoke, bash) = ("scripts/smoke.sh", "scripts/audit.bash");
     assert_eq!(owners(&project, "REQ-LOGIN"), [at(smoke, 1, None, 2)]);

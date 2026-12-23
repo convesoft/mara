@@ -20,6 +20,7 @@ mod html;
 mod markers;
 mod shell;
 mod update;
+mod yaml;
 
 #[cfg(target_os = "linux")]
 use std::cell::RefCell;
