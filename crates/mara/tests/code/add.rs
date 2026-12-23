@@ -759,7 +759,7 @@ fn adds_a_grammar_with_several_tags_queries() {
     );
 }
 
-/// The built-in catalog pins the fixture grammars, at their release tags or a commit of Mara, and the
+/// The built-in catalog pins the fixture grammars, at their release tags or a commit, and the
 /// test queries at their commits: the ignored test below
 /// confirms that the real repositories serve those files.
 #[test]
@@ -781,14 +781,22 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
             assert!(show.status.success(), "{language}: {show:?}");
             show.stdout
         };
-        // A file of the grammar's release, or one of Mara's own at a commit.
+        let is_commit =
+            |part: &str| part.len() == 40 && part.bytes().all(|b| b.is_ascii_hexdigit());
+        // One of Mara's own files at a commit, or a file of the grammar at its release or a commit.
         let serves = |url: &str, contents: &[u8]| {
             let own = url.strip_prefix("https://raw.githubusercontent.com/convesoft/mara/");
             match own.and_then(|own| own.split_once('/')) {
                 Some((commit, path)) => {
                     assert!(shown(commit, path) == contents, "{language}: {url}")
                 }
-                None => assert!(url.contains(&format!("/v{version}/")), "{language}: {url}"),
+                None => {
+                    let released = url.contains(&format!("/v{version}/"));
+                    assert!(
+                        released || url.split('/').any(is_commit),
+                        "{language}: {url}"
+                    );
+                }
             }
         };
         serves(entry["wasm"].as_str().unwrap(), &wasm);
@@ -864,6 +872,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
     for language in languages {
         let (path, sample, declaration) = match language {
             "rust" => ("src/lib.rs", MARKED, "login"),
+            "css" => (
+                "web/login.css",
+                "/* @mara implements REQ-LOGIN */\n.login {}\n",
+                ".login",
+            ),
             "python" => (
                 "scripts/login.py",
                 "# @mara implements REQ-LOGIN\ndef login():\n    pass\n",
@@ -898,6 +911,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
                 "db/login.sql",
                 "-- @mara implements REQ-LOGIN\nCREATE TABLE auth.login (id int);\n",
                 "auth.login",
+            ),
+            "apex" => (
+                "force-app/main/default/triggers/Login.trigger",
+                "// @mara implements REQ-LOGIN\ntrigger Login on User (before insert) {}\n",
+                "Login",
             ),
             "yaml" => (
                 ".github/workflows/login.yml",

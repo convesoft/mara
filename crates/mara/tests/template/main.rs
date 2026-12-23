@@ -4,8 +4,8 @@
 //! report` to explain each failed invariant and every failed or unavailable gate row.
 //!
 //! The binary runs in direct mode (`MARA_NO_DAEMON=1`) with an environment of only `HOME` and
-//! `TMPDIR`, both inside the test's temporary directory; it finds the pinned `souffle` beside its
-//! own `target/` directory.
+//! `TMPDIR`, both inside the test's temporary directory, and a longer limit for loading a grammar;
+//! it finds the pinned `souffle` beside its own `target/` directory.
 
 mod changes;
 mod code;
@@ -169,8 +169,8 @@ impl Project {
         self.root().join("project")
     }
 
-    /// `mara <args> --format json` in the project, in direct mode, with only `HOME` and `TMPDIR`
-    /// set.
+    /// `mara <args> --format json` in the project, in direct mode, with only `HOME`,
+    /// `TMPDIR` and the grammar load limit set.
     pub fn mara(&self, args: &[&str]) -> Run {
         let output = Command::new(env!("CARGO_BIN_EXE_mara"))
             .args(args)
@@ -178,10 +178,10 @@ impl Project {
             .current_dir(self.path())
             .env_clear()
             .env("MARA_NO_DAEMON", "1")
-            // A debug build compiles a large grammar slowly when the machine is busy.
-            .env("MARA_TEST_GRAMMAR_LOAD_MS", "60000")
             .env("HOME", self.root().join("home"))
             .env("TMPDIR", self.root().join("tmp"))
+            // A debug build takes seconds to load a grammar, and longer on a busy machine.
+            .env("MARA_TEST_GRAMMAR_LOAD_MS", "60000")
             .output()
             .expect("start mara");
         Run {
