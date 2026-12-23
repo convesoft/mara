@@ -81,6 +81,9 @@ const OWNERS: &[(&str, &str)] = &[
     ("CREATE POLICY own ON a.b USING (true)", "own"),
     ("CREATE RULE r AS ON INSERT TO a.b DO INSTEAD NOTHING", "r"),
     ("CREATE SCHEMA IF NOT EXISTS billing", "billing"),
+    ("CREATE SCHEMA ledger AUTHORIZATION alice", "ledger"),
+    ("CREATE SCHEMA AUTHORIZATION alice", "alice"),
+    ("CREATE SCHEMA IF NOT EXISTS AUTHORIZATION bob", "bob"),
     ("CREATE EXTENSION IF NOT EXISTS pgtap", "pgtap"),
     ("CREATE STATISTICS st1 (dependencies) ON a, b FROM t", "st1"),
     (
@@ -134,6 +137,7 @@ const OWNERS: &[(&str, &str)] = &[
 const FILE: &[&str] = &[
     "CREATE INDEX ON a.b (id)",
     "CREATE STATISTICS ON a, b FROM t",
+    "CREATE SCHEMA AUTHORIZATION CURRENT_USER",
     "CREATE CAST (int AS text) WITHOUT FUNCTION",
     "ALTER TABLE a.b RENAME TO c",
     "DROP TABLE a.b",

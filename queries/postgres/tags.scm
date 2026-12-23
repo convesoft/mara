@@ -47,6 +47,10 @@
 ; What a schema, a database or the cluster holds.
 
 (CreateSchemaStmt [(ColId) (opt_single_name)] @name) @definition.module
+; Without a name of its own, a schema has the name of its role.
+(CreateSchemaStmt
+  [(kw_schema) (kw_exists)] . (comment)* .
+  (kw_authorization) (RoleSpec (NonReservedWord) @name)) @definition.module
 (CreateExtensionStmt (name) @name) @definition.module
 (CreatePLangStmt (name) @name) @definition.module
 (CreateAmStmt (name) @name) @definition.module
