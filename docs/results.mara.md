@@ -114,6 +114,40 @@ Mara cannot place these cases, and the test is `not_run` or `not_a_test`:
 
 Put the marker on the line above the test. A marker inside a body belongs to the test only when the lines of the body are indented deeper than `@test`, its `}` is not, and no line of it holds the text `@test`. After a here-document without indentation, for example, it is `not_a_test`.
 
+## Match go test cases to linked tests
+
+Run `mara code add go --tests <commit>` to pin the [grammar](code.mara.md#go-files) and Mara's test query. Name a commit of Mara's `main` that holds `queries/go/tests.scm`. Then run the tests, list the packages and convert the report:
+
+```sh
+mkdir -p target
+go test -json -count=1 ./... > target/go-test.json
+go list -json=Dir,ImportPath,TestGoFiles,XTestGoFiles ./... > target/go-list.json
+mara results read target/go-test.json --reporter go-test --go-list target/go-list.json \
+  --candidate "$(git rev-parse HEAD)" > target/cases.json
+```
+
+Query the rows as for nextest.
+
+- Give `go list` the packages, build tags and platform that you gave `go test`. For several modules, append the output of each run to the two files.
+- A case is identified by its import path and test name. Go reports no file, so Mara looks for the function in the test files that `go list` gives for the package ([ADR-GO-TEST-JSON](#01MAHR20Z65VPV0WQ88Q93MCT4)).
+- `-count=1` runs every test. Go can otherwise repeat a cached result.
+- Check the exit status of `go test` too. A test that passed stays `pass` when its package fails afterwards, as in `TestMain`.
+
+| `go test` | [State](#read-the-states) |
+| --- | --- |
+| A subtest of `t.Run` at any depth, or a seed of a fuzz test | A case of the test function, with its own state. A marker above `t.Run` links the function |
+| `t.Skip` | `skipped`. One skipped subtest is enough to fail the [gate](#gate-contracts-on-their-tests) |
+| Different results with `-count=2` | `flaky` |
+| The process timed out or crashed during the test | `error` |
+| In a file that build tags leave out | `not_run` |
+| In a package that does not compile, or whose `TestMain` ran no test | `not_run`. When the package failed, it is a case in `unmatched-cases` |
+
+Mara cannot place these cases, and they never count as a pass:
+
+- A test of one name in both a package and its `_test` package. Go reports both under one name, so they are `ambiguous`. Rename one.
+- A benchmark and an example without an output comment. Go does not report that they passed, and a marker on one is `not_a_test`.
+- A method of a testify suite is `not_a_test`. Its cases belong to the function that runs the suite, so put the marker there.
+
 ## Read the states
 
 `test-results` has a row for each case of each test that a `verifies` marker names, and one row for a marked test without a case.
@@ -138,8 +172,8 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | State | Meaning |
 | --- | --- |
 | `ambiguous` | The case fits several tests |
-| `no_declaration` | The file is known, but source declares no such test there. A macro or a function of another file can generate it, the binary can have a test harness of its own, a Vitest file or hook failed outside its tests, or pytest could not import a module |
-| `unknown_file` | The case is in no file of the project, `cargo metadata` describes no such binary, as for a setup script, or `setup_file` or `setup_suite` failed in Bats |
+| `no_declaration` | The file is known, but source declares no such test there. A macro or a function of another file can generate it, the binary can have a test harness of its own, a Vitest file or hook failed outside its tests, pytest could not import a module, or a Go package failed outside its tests |
+| `unknown_file` | The case is in no file of the project, `cargo metadata` describes no such binary, as for a setup script, `go list` gives no test file for the package, or `setup_file` or `setup_suite` failed in Bats |
 
 ### When a case fits several tests
 
@@ -209,6 +243,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - A Rust test is a function with an attribute whose path ends in `test`, such as `#[test]` or `#[tokio::test]`, or in `rstest`, `test_case` or `test_matrix`. The last three generate cases in a module with the function's name.
 - A JavaScript or TypeScript test is a call of `test` or `it` with a title, also with Vitest's modifiers, such as `test.skip`, `it.skipIf(…)` and `test.each(…)`. `describe` and `suite` give the suites. A marker above the call belongs to it.
 - A Bats test is a block `@test "title" { … }` whose `@test` starts a line, or a function, with `()` or `function`, that has `# @test` after its opening brace. A marker above it belongs to it, and [most markers in its body](#match-bats-cases-to-linked-tests). `setup`, `teardown` and helper functions are no tests.
+- A Go test is a function `Test…` whose only parameter is a `*testing.T`, `Fuzz…` with a `*testing.F`, or `Example…` without parameters and with a comment that starts with `Output:` or `Unordered output:`. No lowercase letter follows the prefix. `TestMain`, benchmarks, helpers and methods are no tests. Mara also shows such a function outside a `_test.go` file, as `not_run`.
 - A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`. Mara cannot see that such a call shares the line of a test with a [computed title](#when-a-case-fits-several-tests), and would give its case to that test. Keep them on separate lines.
 - A JavaScript or TypeScript query pinned at commit `3238eb1` misses a title in parentheses or with a type, `await`, `new`, an assignment or a unary operator, as `test(name as string, …)`. On a shared line, the case of such a test can count for another one. Run [`mara code update`](code.mara.md#update-pins).
 - A Python test is a function or method whose name starts with `test`. It starts with its first decorator, and a marker above or below a decorator belongs to it. Fixtures, everything inside a function, and the methods of a class that is no test class are no tests. A test class has a name that starts with `Test`, or a base class, as `unittest.TestCase` tests have. The classes give the suites.
@@ -225,18 +260,19 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 
 | Column | Holds |
 | --- | --- |
-| `run` | The run that the report names: nextest's UUID, the start time of Vitest or pytest, or the time that Bats gives the results of a file |
+| `run` | The run that the report names: nextest's UUID, the start time of Vitest or pytest, the time of Go's first event, or the time that Bats gives the results of a file |
 | `candidate` | The value of `--candidate` |
-| `case` | The case as the runner names it: `<binary> <test>` for nextest, `<file>:<line> <suites> > <test>` for Vitest, `<file> <title>` for Bats, and pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`. When the function is in another file than its case, `<module>.<class>::<test>` for pytest |
+| `case` | The case as the runner names it: `<binary> <test>` for nextest, `<file>:<line> <suites> > <test>` for Vitest, `<file> <title>` for Bats, `<import path> <test>` for Go, and pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`. When the function is in another file than its case, `<module>.<class>::<test>` for pytest |
 | `attempt` | 1 for the first execution, then one more for each retry |
 | `result` | `pass`, `fail`, `error` or `skipped` |
-| `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is that of the test's call or of its first decorator, or 0 when the runner reports none, as nextest and Bats |
+| `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is that of the test's call or of its first decorator, or 0 when the runner reports none, as nextest, Bats and Go |
 
-- A report or crate description over 64 MiB, or an XML report with a DTD, is refused. So is a Vitest report in which no test has a location.
+- A report, crate description or package list over 64 MiB, or an XML report with a DTD, is refused. So is a Vitest report in which no test has a location, and a Go report with a line that is no JSON event.
 - A Vitest test that never ended, because its worker crashed, is `error`. One that passed after a retry has a `fail` before its `pass`, whatever the number of retries.
 - A Vitest file that did not load, or whose tests do not explain its failure, gives one more case named after the file.
 - A pytest report in which no case has a file is refused.
 - pytest repeats a case in its report for each run of `pytest-rerunfailures`, without the failure. Mara gives every such attempt but the last a `fail`. It does the same for a test that you ask pytest to run twice under one name.
+- A Go case has a row for each test file of its package. Each time a test starts is an attempt, and one that never ended is `error`. A package that failed when none of its tests did, or that never ended, gives one more case named after the package.
 - With nextest's `flaky-result = "fail"`, a case that passed on a retry is reported as `fail`, as nextest reports it.
 - A case has a row for each attempt and each place. For `math::tests::works` in the library of a crate below `app/`, the places are module `math::tests` in `app/src/lib.rs`, module `tests` in `app/src/math.rs` and `app/src/math/mod.rs`, and `app/src/math/tests.rs` and `app/src/math/tests/mod.rs`.
 - A name that no Rust function can have, as a custom harness can give its cases, is a test of the crate root.
@@ -370,7 +406,7 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 | Status | Accepted |
 | Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
 
-- **Decision** One XML reader and a TOML profile per reporter with an XML report. Mara evaluates only the XPath forms that a shipped profile uses. Vitest's JSON report has [a reader of its own](#01MAFH525G4P32NC704763CMC6).
+- **Decision** One XML reader and a TOML profile per reporter with an XML report. Mara evaluates only the XPath forms that a shipped profile uses. The JSON reports of [Vitest](#01MAFH525G4P32NC704763CMC6) and [Go](#01MAHR20Z65VPV0WQ88Q93MCT4) have readers of their own.
 - **Rejected** A full XPath engine. The pure Rust crates for XPath 1.0 had their last release in 2018 or 2019, and `libxml` needs a C library.
 - **Rejected** `barnacle_core`, which drops the run, files, properties and the results of single attempts.
 
@@ -424,7 +460,7 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 - **Decision** Read the report of Vitest's `json` reporter, with `--includeTaskLocation`. It gives the file, the line of each call, the suites apart from the title, and the tests that never ended.
 - **Rejected** Its JUnit report. When a worker crashes, it shows the tests that never ran as passed. It has no line, and it joins suites and title with ` > `, which a title can hold too.
 - **Rejected** A reporter of Mara's own. Each project would load another package.
-- **Rejected** Profiles for JSON reports. No other reporter has one yet.
+- **Rejected** Profiles for JSON reports. Vitest writes one tree of results, and Go a list of events.
 
 ---
 
@@ -481,3 +517,23 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 - **Decision** Place a case by its file and title only. Mara does not compute a title that Bash expands, and shows such a test as `not_run`.
 - **Rejected** Finding the file by the end of its path. `test/a.bats` and `test/unit/a.bats` can hold equal titles, and a pass would count for the wrong one.
 - **Rejected** The TAP report. It has no file for a test that passed.
+
+---
+
+<a id="01MAHR20Z65VPV0WQ88Q93MCT4"></a>
+
+## Read the events of go test and find files with go list
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-GO-TEST-JSON |
+| Status | Accepted |
+| Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
+
+- **Decision** `go test` is the runner for Go. Its `-json` events need no other tool, and they show the tests that never ended, repeated runs and failures of a package outside its tests.
+- **Decision** Require `go list -json`. The events name only an import path, and `go list` gives the directory and the test files of each package for the same build tags.
+- **Decision** Give a case one place in each test file of its package, and require exactly one declaration there. A passed test then never counts for a function of the same name in another package or in a file that was not compiled.
+- **Rejected** gotestsum and its JUnit report. Each project would install another tool for values that the events have.
+- **Rejected** Finding packages from `go.mod` and directories. Mara would have to repeat Go's rules for workspaces and build tags, and a wrong guess gives a result to another test.
+- **Rejected** The line in a test's output. A test that passes without a message has none.
+- **Rejected** Declarations for subtests. Their names are values at run time, as in a table of cases.

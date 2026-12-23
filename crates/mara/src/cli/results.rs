@@ -51,9 +51,9 @@ const REPORTER: Opt = Opt {
     },
 };
 
-/// The first reporter whose reports are JSON. Every reporter but these two is a profile.
+/// The reporter whose report is one JSON object.
 const VITEST: &str = "vitest";
-/// The other one. Its reports name packages, which only `go list` places.
+/// The reporter whose reports are JSON events that name packages, which only `go list` places.
 const GO_TEST: &str = "go-test";
 /// The reporter whose reports name crates, which only `cargo metadata` places.
 const NEXTEST: &str = "nextest";
