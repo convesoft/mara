@@ -27,7 +27,9 @@ pub fn language(wasm: &[u8], name: &str) -> Result<String, String> {
     let names: Vec<&str> = (module.exports.iter())
         .filter(|(_, kind, _)| *kind == 0)
         .filter_map(|(export, ..)| export.strip_prefix(LANGUAGE))
-        .filter(|export| !export.contains("_external_scanner_"))
+        // The store takes the name as a C string and ends the thread on a NUL byte in it.
+        .filter(|name| name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric()))
+        .filter(|name| !name.contains("_external_scanner_"))
         .collect();
     let found = match names[..] {
         _ if names.contains(&name) => name,
@@ -269,6 +271,8 @@ mod tests {
             &[("tree_sitter_x_external_scanner_create", 0)],
         );
         assert!(language(&scanner, "x").is_err());
+        let nul = module(&[returns], &[0], &[("tree_sitter_x\0y", 0)]);
+        assert!(language(&nul, "z").is_err());
         // The module of the review: the language function returns nothing.
         let no_result = module(&[empty], &[0], &[("tree_sitter_x", 0)]);
         assert!(language(&no_result, "x").is_err());
