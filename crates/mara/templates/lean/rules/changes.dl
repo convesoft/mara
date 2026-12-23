@@ -5,15 +5,13 @@
 
 .include "mara.dl"
 
-// Inputs a request supplies: the caller's name of the revision that the project holds, and of
-// what decides the code links: the Mara version and the `[code]` configuration.
+// Inputs a request supplies: the caller's name of the revision that the project holds.
 .decl snapshot_revision(revision: symbol)
-.decl snapshot_scan(scan: symbol)
 // The rows of the baseline's `verification-snapshot`, and the revision they must be of.
 .decl baseline(item: Mid, record: symbol, name: symbol, value: symbol, id: Id, status: Status, required: symbol, revision: symbol, path: Path, line: number, suite: symbol, declaration: symbol)
 .decl baseline_revision(revision: symbol)
 
-// Query: verification-snapshot (format 2). Each row is one record:
+// Query: verification-snapshot (format 3). Each row is one record:
 // - `snapshot`: a property of the whole export, without an item: name and value.
 // - `item`: a goal, requirement, decision or verification-gap risk: its type as the name, its
 //   content revision as the value.
@@ -60,9 +58,9 @@ snapshot_record("", "test", C, to_string(O), "", "", "", "", P, N, S, D) :-
 snapshot_record("", "unread", W, "", "", "", "", "", P, N, "", "") :- unread_document_reason(P, N, W).
 
 .decl snapshot_property(name: symbol, value: symbol)
-snapshot_property("format", "2").
+snapshot_property("format", "3").
 snapshot_property("revision", R) :- snapshot_revision(R).
-snapshot_property("scan", S) :- snapshot_scan(S).
+snapshot_property("scan", S) :- scan_hash(S).
 snapshot_property("code", "complete") :- source_complete("code").
 snapshot_property("code", "incomplete") :- !source_complete("code").
 snapshot_property("documents", "complete") :- !unread_document(_, _).
@@ -233,7 +231,7 @@ unavailable("baseline-property", N, "repeated") :-
     base.property(N, W),
     V < W.
 unavailable("baseline-not-complete", "", "") :- !source_complete("baseline").
-unavailable("baseline-format", V, "2") :- base.property("format", V), V != "2".
+unavailable("baseline-format", V, "3") :- base.property("format", V), V != "3".
 unavailable("baseline-truncated", V, to_string(N)) :-
     base.property("records", V),
     N = count : { baseline(_, K, _, _, _, _, _, _, _, _, _, _), K != "snapshot" },
