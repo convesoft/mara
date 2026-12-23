@@ -9,6 +9,7 @@ Files of tree-sitter grammars for the [grammar tests](../../code/grammar.rs). Ea
 | `rust/tags.scm` | same release, `tree-sitter-rust.tar.gz` (SHA-256 `953d7a7122cc004d3ad516ae193dde408e633c2da59356ba67e713f3e52d73fc`) | `f22867fdebde5cb091861c08d34690dc2540f4318068bf81be9f6b0d348ab8c1` |
 | `python/tree-sitter-python.wasm` | <https://github.com/tree-sitter/tree-sitter-python/releases/tag/v0.25.0> | `16108b50df4ee9a30168794252ab55e7c93bfc5765d7fa0aa3e335752c515f47` |
 | `python/tags.scm` | same release, `tree-sitter-python.tar.gz` (SHA-256 `7bce887eb2f33e94bf74a69645cf5138d4096720e54fd3269a6124c06b93c584`) | `d0f3e577878167bfabc30e526e497bce58d1699b9bcabf8ab3a50698efb5ca3e` |
+| `html/tree-sitter-html.wasm` | <https://github.com/tree-sitter/tree-sitter-html/releases/tag/v0.23.2>, whose `tree-sitter-html.tar.xz` holds no `queries/tags.scm` | `c48fcd82c7ea8bf943180088ba7f28c48b2bb5287874179168bf9d31e394cf85` |
 | `javascript/tree-sitter-javascript.wasm` | <https://github.com/tree-sitter/tree-sitter-javascript/releases/tag/v0.25.0> | `5fb488d0cabb4775a594bab85682de5ad6ce83c0d6ac997a9f82dd084d571240` |
 | `javascript/tags.scm` | same release, `tree-sitter-javascript.tar.gz` (SHA-256 `3385229430f686c6ff6e756168d7e05a01da4c45acb7708239edc9fa9ee41514`) | `6ef988cce5a428a15b5460e3ee96f1478705f965fc6e848a91a18bfa6c6f0212` |
 | `go/tree-sitter-go.wasm` | <https://github.com/tree-sitter/tree-sitter-go/releases/tag/v0.25.0> | `9504573f352b20be7f2f1911754d710622aedc15afff16d5ed8fb5645681aee7` |
@@ -21,4 +22,4 @@ Files of tree-sitter grammars for the [grammar tests](../../code/grammar.rs). Ea
 | `lean/tree-sitter-lean-lazy.wasm` | <https://github.com/travitch/tree-sitter-lean-lazy/tree/f5ff94e3b3c7dbbd0d8efbf788dadb9add57e867>, built by [`scripts/build-lean-grammar.sh`](../../../../../scripts/build-lean-grammar.sh) | `80e632205ba71292fd46a1f84fb4061cc9f4ed233d2fd73d3d832829bc8e2e74` |
 | `postgres/tree-sitter-postgres.wasm` | <https://github.com/gmr/tree-sitter-postgres/releases/tag/v19.0.0>, whose `tree-sitter-postgres.tar.gz` holds no `tags.scm` | `5147a8d6816424d3dc3527e824ff1579d392441a6de5b2ca54e35f2d0314413c` |
 
-The release assets' SHA-256 digests match those GitHub publishes for them, except for TypeScript's and Apex's `.wasm`, for which it publishes none. The tests compute each grammar's pin checksum ([grammar assets](../../../../../docs/code.mara.md#grammar-assets)) from these files.
+The release assets' SHA-256 digests match those GitHub publishes for them, except for the `.wasm` files of TypeScript, Apex and HTML, for which it publishes none. The tests compute each grammar's pin checksum ([grammar assets](../../../../../docs/code.mara.md#grammar-assets)) from these files.
