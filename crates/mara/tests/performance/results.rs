@@ -90,6 +90,28 @@ fn bats(size: usize) -> String {
     report + "</testsuites>\n"
 }
 
+const PG_PROVE: [&str; 7] = [
+    "results",
+    "read",
+    "tap",
+    "--reporter=pg_prove",
+    "--candidate=c",
+    "--format",
+    "json",
+];
+
+/// Writes the TAP of 20 × `size` scripts, each of [`CASES`] cases, below `root`.
+fn tap(root: &Path, size: usize) {
+    let mut tap = format!("1..{CASES}\n");
+    for case in 1..=CASES {
+        writeln!(tap, "ok {case} - t{case}").unwrap();
+    }
+    fs::create_dir_all(root.join("tap/tests")).unwrap();
+    for file in 0..20 * size {
+        fs::write(root.join(format!("tap/tests/{file}.sql")), &tap).unwrap();
+    }
+}
+
 const GO_TEST: [&str; 8] = [
     "results",
     "read",
@@ -154,8 +176,8 @@ fn vitest(root: &Path, size: usize) -> Value {
 }
 
 /// A corpus of each size with a report of 20 × size crates of [`CASES`] cases, every tenth of
-/// them flaky, the description of the crates, and as large reports of Vitest, pytest, Bats
-/// and Go.
+/// them flaky, the description of the crates, and as large reports of Vitest, pytest, Bats,
+/// pg_prove and Go.
 fn corpora() -> Vec<(usize, Corpus)> {
     let corpus = |size| {
         let corpus = Corpus::generate(size, SEED);
@@ -197,6 +219,7 @@ fn corpora() -> Vec<(usize, Corpus)> {
         fs::write(root.join("vitest.json"), report).unwrap();
         fs::write(root.join("pytest.xml"), pytest(size)).unwrap();
         fs::write(root.join("bats.xml"), bats(size)).unwrap();
+        tap(&root, size);
         let (report, list) = go_test(&root, size);
         fs::write(root.join("go-test.json"), report).unwrap();
         fs::write(root.join("go-list.json"), list).unwrap();
@@ -246,6 +269,17 @@ fn results_read_counts() {
         let rows = result["rows"].as_array().unwrap().len();
         assert_eq!(rows, 20 * size * CASES, "at {size}×");
 
+        // pg_prove keeps a file for each script.
+        let run = cli::run(corpus.root(), &PG_PROVE, 0);
+        let expected = WorkCounts {
+            file_reads: 20 * size as u64,
+            ..WorkCounts::default()
+        };
+        assert_eq!(run.work, expected, "mara results read of TAP at {size}×");
+        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
+        let rows = result["rows"].as_array().unwrap().len();
+        assert_eq!(rows, 20 * size * CASES, "at {size}×");
+
         // Go names only the package of a case, here of two test files.
         let run = cli::run(corpus.root(), &GO_TEST, 0);
         let expected = WorkCounts {
@@ -281,6 +315,9 @@ fn results_read_growth_per_doubling() {
     });
     scaling::check_growth(&corpora, "mara results read of Bats", |_, corpus| {
         cli::run(corpus.root(), &BATS, 0);
+    });
+    scaling::check_growth(&corpora, "mara results read of pg_prove", |_, corpus| {
+        cli::run(corpus.root(), &PG_PROVE, 0);
     });
     scaling::check_growth(&corpora, "mara results read of Go", |_, corpus| {
         cli::run(corpus.root(), &GO_TEST, 0);
