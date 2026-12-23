@@ -1,6 +1,6 @@
 # The built-in grammar catalog of `code add`: one `[languages.<name>]` table per grammar, with
 # `version`, `wasm` (the URL of the release's `.wasm`), `tags` (the URLs of the tags queries that its
-# `tree-sitter.json` lists), `checksum` ("blake3:<hex>"), `extensions` and `comment_prefixes`. Each
+# `tree-sitter.json` lists, or Mara's own at a commit of the main branch), `checksum` ("blake3:<hex>"), `extensions` and `comment_prefixes`. Each
 # checksum is that of the fixture grammar in crates/mara/tests/fixtures/grammars; a test of
 # crates/mara/tests/code/add.rs holds them equal.
 #
@@ -55,3 +55,11 @@ extensions = ["ts", "mts", "cts"]
 comment_prefixes = ["//", "*"]
 tests = { commit = "f5de49e19e36587bcc63ba94f00bc0a45d155f57", checksum = "blake3:e884f580e6b6f22c3e68eefd24623b347281c20679d12f8dc24b7905f6ba4aa6" }
 superseded = ["blake3:e92236818d82d6ccaa24a74f75a8c38675e1919f87fbcc20021a6700a4e4f231"]
+
+[languages.yaml]
+version = "0.7.2"
+wasm = "https://github.com/tree-sitter-grammars/tree-sitter-yaml/releases/download/v0.7.2/tree-sitter-yaml.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/a8b6a15cd626544fc65b881a8e714ff1f235ab85/queries/yaml/tags.scm"]
+checksum = "blake3:b1c576df999cd74d8c3cb6684b7a3370e3dd3b108d6abf4726df0aea77559f38"
+extensions = ["yml", "yaml"]
+comment_prefixes = ["#"]
