@@ -116,7 +116,7 @@ Put the marker on the line above the test. A marker inside a body belongs to the
 
 ## Match go test cases to linked tests
 
-Run `mara code add go --tests <commit>` to pin the [grammar](code.mara.md#go-files) and Mara's test query. Name a commit of Mara's `main` that holds `queries/go/tests.scm`. Then run the tests, list the packages and convert the report:
+Run `mara code add go` to pin the [grammar](code.mara.md#go-files) and Mara's [test query](#test-declarations). Then run the tests, list the packages and convert the report:
 
 ```sh
 mkdir -p target
@@ -227,7 +227,7 @@ mara query gate tests-passed --id REQ-LOGIN --input test_case=@target/cases.json
 
 ## Test declarations
 
-`mara code add rust`, `javascript`, `typescript`, `python` or `shell` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
+When a language has a `tests` entry in the [built-in catalog](../crates/mara/src/cli/code/catalog.toml), `mara code add <language>` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
 
 ```toml
 [code.languages.rust]
