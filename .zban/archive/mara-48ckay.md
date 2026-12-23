@@ -1,10 +1,11 @@
 ---
 title: Explain gate rows whose proof reaches a relation that Soufflé makes
-status: in-progress
+status: done
 type: bug
 priority: high
 discovered_from: mara-xb8wrv
 created_at: 2026-12-23T15:38:11Z
+closed_at: 2026-12-23T21:13:28Z
 ---
 
 `query report tests-passed --id <ID>` gives no proof for a contract whose linked test is `not_run`. The row reads `provenance mode aborted: Soufflé failed without a message`, and the command exits 1. `query gate` and its outcomes are right. It happens with the lean rules of main at fc4a809, in every language.
@@ -46,5 +47,20 @@ Run `souffle --no-preprocessor -t explain n.dl` with `format json`, `setdepth 3`
 
 ## Tasks
 
-- [ ] Explain a row whose proof reaches a relation without columns at the depth limit, on the native and WebAssembly hosts
-- [ ] Test `query report tests-passed` on a `not_run` row of the lean template
+- [x] Explain a row whose proof reaches a relation that Soufflé makes at the depth limit, on the native and WebAssembly hosts
+- [x] Test `query report tests-passed` on a `not_run` row of the lean template
+
+## Summary of Changes
+
+- `scripts/souffle-records.patch` lets the provenance console read `+` and `?` in relation names, so it expands the references that Soufflé itself prints. Mara's explainer, its depth and its limits are unchanged.
+- The same patch answers `Subproof not found` for a reference that is malformed or names no step. It parses the label without exceptions, because the WebAssembly module cannot catch one there. A first version with `canBeParsedAsRamSigned` trapped the module on `subproof r("x")` and `subproof r(99999999999)`.
+- Tests: `query report tests-passed` on a `not_run` row of a lean project, a report through `+disconnected<n>`, `+?exists_<name>` and a declared relation without columns, malformed console commands, and a gate with the rule shape of `not_run` in the browser. The report tests failed with the unpatched Soufflé on the host they cover.
+- In a lean project with a real nextest report, `query gate tests-passed` gave `failed` before and after. `query report` exited 1 without a proof before, and exits 0 with a proof of 16 steps after. The facts of that run give the same bytes from the native console and the WebAssembly module.
+
+A browser workspace cannot load grammars, so it never has the `not_run` row of a lean project itself.
+
+Mara items: REQ-EXPLAIN-OUTCOMES, ADR-SHARED-SOUFFLE-PATCH
+
+## Decisions made
+
+- Fix the console in the shared Soufflé patch. Mara cannot avoid the command without a deeper proof limit, which would let one reply grow past the bound on proof steps.
