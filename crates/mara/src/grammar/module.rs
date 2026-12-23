@@ -14,14 +14,30 @@ const I32: u8 = 0x7F;
 /// A function type: its parameter and result value types.
 type FunctionType = (Vec<u8>, Vec<u8>);
 
-/// Requires that `wasm` is a WebAssembly module that exports `symbol` as a function without
-/// parameters returning an `i32`, and each initializer it exports as a function without
-/// parameters or results. A module this reader cannot follow is refused.
-pub fn check(wasm: &[u8], symbol: &str) -> Result<(), String> {
+/// The start of the name of the function that returns a grammar's language.
+const LANGUAGE: &str = "tree_sitter_";
+
+/// The name under which the grammar `wasm` exports its language: `name` if it does, else the only
+/// one it exports, as `bash` for a language that a project calls `shell`. Requires that `wasm` is
+/// a WebAssembly module that exports `tree_sitter_<name>` as a function without parameters
+/// returning an `i32`, and each initializer it exports as a function without parameters or
+/// results. A module this reader cannot follow is refused.
+pub fn language(wasm: &[u8], name: &str) -> Result<String, String> {
     let module = Module::read(wasm).ok_or("its module cannot be read")?;
-    let found = module.function(symbol);
-    let language = found.ok_or_else(|| format!("it exports no function `{symbol}`"))?;
-    if *language != (vec![], vec![I32]) {
+    let names: Vec<&str> = (module.exports.iter())
+        .filter(|(_, kind, _)| *kind == 0)
+        .filter_map(|(export, ..)| export.strip_prefix(LANGUAGE))
+        // The store takes the name as a C string and ends the thread on a NUL byte in it.
+        .filter(|name| name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric()))
+        .filter(|name| !name.contains("_external_scanner_"))
+        .collect();
+    let found = match names[..] {
+        _ if names.contains(&name) => name,
+        [only] => only,
+        _ => return Err(format!("it exports no function `{LANGUAGE}{name}`")),
+    };
+    let symbol = format!("{LANGUAGE}{found}");
+    if module.function(&symbol) != Some(&(vec![], vec![I32])) {
         return Err(format!("`{symbol}` does not return a language"));
     }
     for name in INITIALIZERS {
@@ -31,7 +47,7 @@ pub fn check(wasm: &[u8], symbol: &str) -> Result<(), String> {
             return Err(format!("`{name}` is no initializer"));
         }
     }
-    Ok(())
+    Ok(found.to_owned())
 }
 
 /// What the check needs of a module.
@@ -226,30 +242,47 @@ mod tests {
 
     #[test]
     fn takes_a_grammar_and_refuses_other_modules() {
+        let named = |name: &str| Ok(name.to_owned());
         let rust = include_bytes!("../../tests/fixtures/grammars/rust/tree-sitter-rust.wasm");
-        assert_eq!(check(rust, "tree_sitter_rust"), Ok(()));
-        let python = include_bytes!("../../tests/fixtures/grammars/python/tree-sitter-python.wasm");
-        assert_eq!(check(python, "tree_sitter_python"), Ok(()));
-        assert!(check(rust, "tree_sitter_python").is_err());
+        assert_eq!(language(rust, "rust"), named("rust"));
+        let bash = include_bytes!("../../tests/fixtures/grammars/shell/tree-sitter-bash.wasm");
+        assert_eq!(language(bash, "shell"), named("bash"));
 
-        let language: (&[u8], &[u8]) = (&[], &[I32]);
+        let returns: (&[u8], &[u8]) = (&[], &[I32]);
         let empty: (&[u8], &[u8]) = (&[], &[]);
         let fine = module(
-            &[language, empty],
+            &[returns, empty],
             &[0, 1],
             &[("tree_sitter_x", 0), ("_initialize", 1)],
         );
-        assert_eq!(check(&fine, "tree_sitter_x"), Ok(()));
+        assert_eq!(language(&fine, "x"), named("x"));
+        // With several languages, only one of the name that the project uses is meant. A scanner's
+        // function is no language.
+        let two = module(
+            &[returns],
+            &[0, 0],
+            &[("tree_sitter_x", 0), ("tree_sitter_y", 1)],
+        );
+        assert_eq!(language(&two, "y"), named("y"));
+        assert!(language(&two, "z").is_err());
+        let scanner = module(
+            &[returns],
+            &[0],
+            &[("tree_sitter_x_external_scanner_create", 0)],
+        );
+        assert!(language(&scanner, "x").is_err());
+        let nul = module(&[returns], &[0], &[("tree_sitter_x\0y", 0)]);
+        assert!(language(&nul, "z").is_err());
         // The module of the review: the language function returns nothing.
         let no_result = module(&[empty], &[0], &[("tree_sitter_x", 0)]);
-        assert!(check(&no_result, "tree_sitter_x").is_err());
+        assert!(language(&no_result, "x").is_err());
         let initializer = module(
-            &[language],
+            &[returns],
             &[0, 0],
             &[("tree_sitter_x", 0), ("_initialize", 1)],
         );
-        assert!(check(&initializer, "tree_sitter_x").is_err());
-        assert!(check(b"\0asm\x01\0\0", "tree_sitter_x").is_err());
-        assert!(check(&fine[..fine.len() - 1], "tree_sitter_x").is_err());
+        assert!(language(&initializer, "x").is_err());
+        assert!(language(b"\0asm\x01\0\0", "x").is_err());
+        assert!(language(&fine[..fine.len() - 1], "x").is_err());
     }
 }

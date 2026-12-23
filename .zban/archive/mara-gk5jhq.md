@@ -14,7 +14,7 @@ closed_at: 2026-12-23T10:55:35Z
 
 Goal: `mara code add css` can pin a tags query for the CSS grammar, which mara-qaytfg adds to the catalog.
 
-Context: tree-sitter-css 0.25.0 ships no `queries/tags.scm`. A catalog entry needs the URL of one, and the catalog names only commits of the main branch, so the query has to be merged before mara-qaytfg can pin it. ADR-OWN-TEST-QUERIES keeps the queries that Mara writes in `queries/` and fetches them by commit.
+Context: tree-sitter-css 0.25.0 ships no `queries/tags.scm`. A catalog entry needs the URL of one, and the catalog names only commits of the main branch, so the query has to be merged before mara-qaytfg can pin it. ADR-OWN-TAGS-QUERIES keeps such queries in `queries/`.
 
 - [x] `queries/css/tags.scm` captures every rule by its selector list and every at-rule by its keyword
 - [x] A test runs it with the official 0.25.0 release grammar through `relation list` and `get` on nested rules, at-rules without a block and a file that the grammar parses only in part

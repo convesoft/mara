@@ -39,7 +39,7 @@ use crate::hooks::{self, Hook};
 pub const UNAVAILABLE_GRAMMAR: &str = "unavailable-grammar";
 /// The grammar's WebAssembly module in its cache directory.
 pub const WASM_FILE: &str = "grammar.wasm";
-/// The grammar's upstream `queries/tags.scm` in its cache directory.
+/// The grammar's upstream `queries/tags.scm`, or Mara's (ADR-OWN-TAGS-QUERIES), in its cache directory.
 pub const TAGS_FILE: &str = "tags.scm";
 /// Mara's test query (ADR-OWN-TEST-QUERIES) in its cache directory, added to the grammar's `tags.scm`.
 pub const TESTS_FILE: &str = "tests.scm";
@@ -338,13 +338,9 @@ fn load(
         }
         _ => None,
     };
-    let symbol = format!("tree_sitter_{}", key.0.replace('-', "_"));
-    if let Err(reason) = module::check(&wasm, &symbol) {
-        return Err(format!(
-            "cannot be loaded: it is no tree-sitter grammar ({reason})"
-        ));
-    }
-    Grammar::start(key, wasm, tags, tests)
+    let symbol = module::language(&wasm, &key.0.replace('-', "_"))
+        .map_err(|reason| format!("cannot be loaded: it is no tree-sitter grammar ({reason})"))?;
+    Grammar::start(key, symbol, wasm, tags, tests)
 }
 
 /// A loaded grammar and the thread that runs it.
@@ -401,10 +397,11 @@ pub enum ParseFailure {
 }
 
 impl Grammar {
-    /// Loads the module `wasm` with its tags query `tags` and test query `tests` on a new thread,
-    /// which keeps them.
+    /// Loads the language `symbol` of the module `wasm` with its tags query `tags` and test query
+    /// `tests` on a new thread, which keeps them.
     fn start(
         key: &(String, Hash),
+        symbol: String,
         wasm: Vec<u8>,
         tags: String,
         tests: Option<String>,
@@ -412,7 +409,6 @@ impl Grammar {
         let (jobs, received) = mpsc::channel::<Job>();
         let (ready, loaded) = mpsc::channel::<Result<(), String>>();
         let name = &key.0;
-        let symbol = name.replace('-', "_");
         let state = Arc::new(AtomicU8::new(LOADING));
         let shared = Arc::clone(&state);
         let spawned = thread::Builder::new()

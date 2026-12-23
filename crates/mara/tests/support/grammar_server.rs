@@ -10,38 +10,32 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-/// The version of the fixture grammars by language.
-pub const FIXTURE_VERSIONS: [(&str, &str); 5] = [
-    ("rust", "0.24.2"),
-    ("python", "0.25.0"),
-    ("javascript", "0.25.0"),
-    ("typescript", "0.23.2"),
-    ("css", "0.25.0"),
+/// The fixture grammars: language, version, and the `.wasm` file's name in its directory.
+pub const GRAMMARS: [(&str, &str, &str); 7] = [
+    ("rust", "0.24.2", "tree-sitter-rust.wasm"),
+    ("python", "0.25.0", "tree-sitter-python.wasm"),
+    ("javascript", "0.25.0", "tree-sitter-javascript.wasm"),
+    ("typescript", "0.23.2", "tree-sitter-typescript.wasm"),
+    ("shell", "0.25.1", "tree-sitter-bash.wasm"),
+    ("yaml", "0.7.2", "tree-sitter-yaml.wasm"),
+    ("css", "0.25.0", "tree-sitter-css.wasm"),
 ];
 
-/// The `.wasm` and `tags.scm` of the fixture grammar of `language`, and its version.
+/// The `.wasm` and `tags.scm` of the fixture grammar of `language`, and its version. The tags query
+/// is Mara's own in `queries/` where the grammar's release has none.
 pub fn fixture(language: &str) -> (Vec<u8>, Vec<u8>, &'static str) {
-    let version = FIXTURE_VERSIONS
+    let (_, version, wasm) = GRAMMARS
         .iter()
-        .find(|(name, _)| *name == language)
-        .expect("a fixture grammar")
-        .1;
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/grammars")
-        .join(language);
-    let wasm = std::fs::read(directory.join(format!("tree-sitter-{language}.wasm"))).unwrap();
-    (wasm, tags(language), version)
-}
-
-/// The `tags.scm` of the fixture grammar of `language`: Mara's own in `queries/` for a grammar whose
-/// release has none.
-pub fn tags(language: &str) -> Vec<u8> {
+        .find(|(name, ..)| *name == language)
+        .expect("a fixture grammar");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let own = root.join("../../queries").join(language);
-    let released = root.join("tests/fixtures/grammars").join(language);
-    std::fs::read(own.join("tags.scm"))
-        .or_else(|_| std::fs::read(released.join("tags.scm")))
-        .unwrap()
+    let directory = root.join("tests/fixtures/grammars").join(language);
+    let wasm = std::fs::read(directory.join(wasm)).unwrap();
+    let own = root.join("../../queries").join(language).join("tags.scm");
+    let tags = std::fs::read(directory.join("tags.scm"))
+        .or_else(|_| std::fs::read(own))
+        .unwrap();
+    (wasm, tags, version)
 }
 
 /// A running server, stopped on drop.
