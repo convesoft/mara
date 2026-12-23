@@ -4,6 +4,7 @@
 //! input. The client runs it itself: no daemon and no MCP tool serves it, and it reads the named
 //! files and no document, code or configuration.
 
+mod apex;
 mod bats;
 mod crates;
 mod go_test;
@@ -21,6 +22,7 @@ use roxmltree::{Document, ParsingOptions};
 use super::{
     Args, Argument, Context, FORMAT_VERSION, Failure, Kind, Operation, Opt, Response, Run, SUCCESS,
 };
+use apex::Classes;
 use crates::{Crates, Place};
 use go_test::Packages;
 use profile::{Outcome, Profile};
@@ -32,7 +34,14 @@ pub const READ: Operation = Operation {
         name: "report...",
         help: "A report of the runner, relative to the working directory.",
     }],
-    options: &[REPORTER, CARGO_METADATA, GO_LIST, BASE_PATH, CANDIDATE],
+    options: &[
+        REPORTER,
+        CARGO_METADATA,
+        GO_LIST,
+        BASE_PATH,
+        SFDX_PROJECT,
+        CANDIDATE,
+    ],
     run: Run::Command(results_read),
 };
 
@@ -41,12 +50,13 @@ const REPORTER: Opt = Opt {
     name: "reporter",
     value: "name",
     help: "The runner that wrote the reports: `nextest`, `pytest`, `bats`, `vitest` for its JSON \
-           report, or `go-test` for the output of `go test -json`.",
+           report, `go-test` for the output of `go test -json`, or `apex` for the JSON report of \
+           `sf apex run test`.",
     repeatable: false,
     required: true,
     kind: Kind::Text,
     check: |value| match value {
-        VITEST | GO_TEST => Ok(()),
+        VITEST | GO_TEST | APEX => Ok(()),
         _ => Profile::named(value).map(drop),
     },
 };
@@ -59,6 +69,9 @@ const GO_TEST: &str = "go-test";
 const NEXTEST: &str = "nextest";
 /// The reporter whose reports name files from the first path that the runner was given.
 const BATS: &str = "bats";
+
+/// The reporter whose JSON report names classes, which only the project's directories place.
+const APEX: &str = "apex";
 
 /// `--cargo-metadata <file>`: the crates that nextest tested.
 const CARGO_METADATA: Opt = Opt {
@@ -99,6 +112,18 @@ const BASE_PATH: Opt = Opt {
     },
 };
 
+/// `--sfdx-project <file>`: the project whose classes the Salesforce CLI tested.
+const SFDX_PROJECT: Opt = Opt {
+    name: "sfdx-project",
+    value: "file",
+    help: "The `sfdx-project.json` of the tested Apex classes, relative to the working directory. \
+           `apex` needs it.",
+    repeatable: false,
+    required: false,
+    kind: Kind::Text,
+    check: |_| Ok(()),
+};
+
 /// `--candidate <text>`: what was tested.
 const CANDIDATE: Opt = Opt {
     name: "candidate",
@@ -125,6 +150,9 @@ const INVALID_METADATA: &str = "invalid-cargo-metadata";
 /// The package description is not the output of `go list -json`.
 const INVALID_GO_LIST: &str = "invalid-go-list";
 
+/// The project description is no `sfdx-project.json`, or names a directory that cannot be read.
+const INVALID_SFDX_PROJECT: &str = "invalid-sfdx-project";
+
 /// What places the cases of a runner.
 enum Source {
     Vitest,
@@ -133,6 +161,7 @@ enum Source {
     GoTest(Packages),
     /// The directory from which the report names files.
     Bats(PathBuf),
+    Apex(Classes),
 }
 
 /// A case of a report.
@@ -155,6 +184,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
         (CARGO_METADATA, NEXTEST),
         (GO_LIST, GO_TEST),
         (BASE_PATH, BATS),
+        (SFDX_PROJECT, APEX),
     ] {
         if reporter != runner && args.value(option.name).is_some() {
             let name = option.name;
@@ -177,6 +207,16 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
                 .map_err(|why| Failure::new(INVALID_GO_LIST, format!("{list} {why}")))?;
             Source::GoTest(packages)
         }
+        APEX => {
+            let project = required(args, &SFDX_PROJECT)?;
+            let description = read(context, project)?;
+            // The package directories are relative to it.
+            let file = context.cwd()?.join(project);
+            let directory = file.parent().unwrap_or(&root);
+            let classes = Classes::read(&description, directory, &root)
+                .map_err(|why| Failure::new(INVALID_SFDX_PROJECT, format!("{project} {why}")))?;
+            Source::Apex(classes)
+        }
         _ => Source::Pytest,
     };
     let mut rows = Vec::new();
@@ -197,6 +237,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
             Source::Bats(base) => {
                 xml_cases(bytes, reporter, |cases| Ok(bats::cases(cases, base, &root)))
             }
+            Source::Apex(classes) => apex::cases(&bytes, classes),
             Source::Pytest => xml_cases(bytes, reporter, |cases| pytest::cases(cases, &root)),
         };
         let cases =

@@ -114,6 +114,37 @@ Mara cannot place these cases, and the test is `not_run` or `not_a_test`:
 
 Put the marker on the line above the test. A marker inside a body belongs to the test only when the lines of the body are indented deeper than `@test`, its `}` is not, and no line of it holds the text `@test`. After a here-document without indentation, for example, it is `not_a_test`.
 
+## Match Apex cases to linked tests
+
+Run `mara code add apex --tests <commit>` to pin the [grammar](code.mara.md#apex-files) and Mara's test query. Name a commit of Mara's `main` that holds `queries/apex/tests.scm`. Then deploy the source to a scratch org or sandbox, run its tests and convert the report of the [Salesforce CLI](https://developer.salesforce.com/docs/platform/salesforce-cli-reference/guide/cli_reference_apex_run_test.html):
+
+```sh
+sf project deploy start
+rm -rf target/apex
+sf apex run test --test-level RunLocalTests --wait 60 \
+  --result-format json --output-dir target/apex
+mara results read target/apex/test-result-*.json --reporter apex \
+  --sfdx-project sfdx-project.json --candidate "$(git rev-parse HEAD)" > target/cases.json
+```
+
+Query the rows as for nextest.
+
+- The org tests the classes that it holds, whatever the candidate says. Deploy exactly the source that you name, and stop when the deployment fails.
+- A case is identified by its namespace, class and method. The report names no file, so Mara looks for `<class>.cls` in the package directories of `sfdx-project.json` ([ADR-SALESFORCE-JSON-REPORT](#01MAJ26N7JW22BSD2TS8G4DC62)).
+- `sf apex run test` exits with 100 when a test failed, and still writes the report. When `--wait` runs out it exits with 0 and writes only the ID of the run. Fetch the report with `sf apex get test` and the same two output options.
+- Keep the report out of Git. It holds the user name and the address of the org.
+- Put the marker above the method. On the class or a `@TestSetup` method it is `not_a_test`.
+
+| Apex | [State](#read-the-states) |
+| --- | --- |
+| The `@TestSetup` method failed | `fail` for each test of the class |
+| The class does not compile in the org, as after a change to a class that it calls | `not_run` for each of its tests. The class is a case in `unmatched-cases`, as `RatesTest.<compile>` |
+
+Mara cannot place these cases, and they never count as a pass:
+
+- A test of a class whose name is in two package directories. The org holds only one of them, so a test in both is `ambiguous`.
+- A test of a namespace other than the one in `sfdx-project.json`, as of a managed package, or of a class that is only in the org. It is `unknown_file`.
+
 ## Match go test cases to linked tests
 
 Run `mara code add go --tests <commit>` to pin the [grammar](code.mara.md#go-files) and Mara's test query. Name a commit of Mara's `main` that holds `queries/go/tests.scm`. Then run the tests, list the packages and convert the report:
@@ -246,6 +277,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - A Go test is a function without results or type parameters: `Test…` whose only parameter is a `*testing.T`, `Fuzz…` with a `*testing.F`, or `Example…` without parameters and with a comment that starts with `Output:` or `Unordered output:`. No lowercase letter follows the prefix. `TestMain`, benchmarks, helpers and methods are no tests. Mara also shows such a function outside a `_test.go` file, as `not_run`.
 - A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`. Mara cannot see that such a call shares the line of a test with a [computed title](#when-a-case-fits-several-tests), and would give its case to that test. Keep them on separate lines.
 - A JavaScript or TypeScript query pinned at commit `3238eb1` misses a title in parentheses or with a type, `await`, `new`, an assignment or a unary operator, as `test(name as string, …)`. On a shared line, the case of such a test can count for another one. Run [`mara code update`](code.mara.md#update-pins).
+- An Apex test is a method with the annotation `@IsTest`, in any case and with any parameters, or with the older modifier `testMethod`. Its class is the suite. `@TestSetup` methods and helpers are no tests.
 - A Python test is a function or method whose name starts with `test`. It starts with its first decorator, and a marker above or below a decorator belongs to it. Fixtures, everything inside a function, and the methods of a class that is no test class are no tests. A test class has a name that starts with `Test`, or a base class, as `unittest.TestCase` tests have. The classes give the suites.
 - Mara does not read pytest's configuration, and shows a function as a test also when pytest does not collect its file or class. To mark tests of a class that others only inherit, give it a name that starts with `Test` and `__test__ = False`, and set `__test__ = True` in each subclass.
 - A JavaScript or TypeScript test's name is the text of a plain title. A title with an escape, a substitution or an expression keeps its source form, as `` `adds ${n}` ``.
@@ -276,6 +308,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - With nextest's `flaky-result = "fail"`, a case that passed on a retry is reported as `fail`, as nextest reports it.
 - A case has a row for each attempt and each place. For `math::tests::works` in the library of a crate below `app/`, the places are module `math::tests` in `app/src/lib.rs`, module `tests` in `app/src/math.rs` and `app/src/math/mod.rs`, and `app/src/math/tests.rs` and `app/src/math/tests/mod.rs`.
 - A name that no Rust function can have, as a custom harness can give its cases, is a test of the crate root.
+- An Apex case is `<class>.<method>`, after the namespace if it has one, with line 0. Its run is the ID of the test run, or the start time of a synchronous run, which has none. A class in several package directories gives a row for each file. For `--sfdx-project`, Mara also lists the package directories, and refuses the file when it cannot read one. A report with another outcome than `Pass`, `Fail`, `CompileFail` and `Skip` is refused.
 - The crate root comes from `cargo metadata`, so the package name can differ from its directory.
 - Reporter profiles in `crates/mara/src/cli/results/reporters.toml` say where an XML report holds each value, as a path from its `testcase` element. A profile can extend another. The paths are a subset of XPath 1.0: `@attribute` and `ancestor::element[1]/@attribute`.
 
@@ -406,7 +439,7 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 | Status | Accepted |
 | Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
 
-- **Decision** One XML reader and a TOML profile per reporter with an XML report. Mara evaluates only the XPath forms that a shipped profile uses. The JSON reports of [Vitest](#01MAFH525G4P32NC704763CMC6) and [Go](#01MAHR20Z65VPV0WQ88Q93MCT4) have readers of their own.
+- **Decision** One XML reader and a TOML profile per reporter with an XML report. Mara evaluates only the XPath forms that a shipped profile uses. The JSON reports of [Vitest](#01MAFH525G4P32NC704763CMC6), [Go](#01MAHR20Z65VPV0WQ88Q93MCT4) and [Salesforce](#01MAJ26N7JW22BSD2TS8G4DC62) have readers of their own.
 - **Rejected** A full XPath engine. The pure Rust crates for XPath 1.0 had their last release in 2018 or 2019, and `libxml` needs a C library.
 - **Rejected** `barnacle_core`, which drops the run, files, properties and the results of single attempts.
 
@@ -517,6 +550,27 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 - **Decision** Place a case by its file and title only. Mara does not compute a title that Bash expands, and shows such a test as `not_run`.
 - **Rejected** Finding the file by the end of its path. `test/a.bats` and `test/unit/a.bats` can hold equal titles, and a pass would count for the wrong one.
 - **Rejected** The TAP report. It has no file for a test that passed.
+
+---
+
+<a id="01MAJ26N7JW22BSD2TS8G4DC62"></a>
+
+## Read Salesforce's JSON report and find classes in its package directories
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-SALESFORCE-JSON-REPORT |
+| Status | Accepted |
+| Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
+
+- **Decision** `sf apex run test` is the runner for Apex, which runs only in an org. Its JSON report needs no plugin and has the namespace, class and method of each case as separate values.
+- **Decision** Require `--sfdx-project` and find `<class>.cls` in the package directories. An org holds one class of each name in a namespace, so class and method identify a test. Two files for one class leave its cases to neither.
+- **Decision** Give a file only to a case without a namespace or with the project's own. A managed package can hold a class of the same name.
+- **Rejected** Its JUnit report. It joins the namespace and the class in one value, and a skipped test looks like one that passed.
+- **Rejected** `FullName`. It joins the namespace with `.` for a test that passed and with `__` for one that failed.
+- **Rejected** The line in a stack trace. A test that passed has none.
+- **Rejected** Finding the class among all indexed files. A copy outside the package directories is never deployed, and would make each case `ambiguous`.
+- **Rejected** Reading the org from Mara. It would need a login, and the results of an earlier run could differ from the report.
 
 ---
 
