@@ -17,6 +17,7 @@ mod grammar;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;
 mod markers;
+mod shell;
 mod update;
 
 #[cfg(target_os = "linux")]
@@ -71,15 +72,6 @@ pub struct Files {
     pub tree: Tree,
     pub modes: BTreeMap<String, u32>,
 }
-
-/// The official release files of the grammars that the tests install: language, version, and the
-/// `.wasm` file's name in its fixture directory.
-pub const GRAMMARS: [(&str, &str, &str); 4] = [
-    ("rust", "0.24.2", "tree-sitter-rust.wasm"),
-    ("python", "0.25.0", "tree-sitter-python.wasm"),
-    ("javascript", "0.25.0", "tree-sitter-javascript.wasm"),
-    ("typescript", "0.23.2", "tree-sitter-typescript.wasm"),
-];
 
 /// A disposable project, removed on drop.
 pub struct Project {
@@ -162,13 +154,7 @@ impl Project {
     /// and pins it in the configuration's `[code.languages.<language>]`. Returns the cache
     /// directory and the configuration line of the pin.
     pub fn install_grammar(&mut self, language: &str) -> (PathBuf, u64) {
-        let (_, version, wasm) = GRAMMARS
-            .iter()
-            .find(|(name, ..)| *name == language)
-            .expect("a fixture grammar");
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars");
-        let wasm = fs::read(fixtures.join(language).join(wasm)).unwrap();
-        let tags = fs::read(fixtures.join(language).join("tags.scm")).unwrap();
+        let (wasm, tags, version) = grammar_server::fixture(language);
         let checksum = mara::grammar::checksum(&wasm, &tags);
         let directory = self
             .home()
