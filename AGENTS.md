@@ -81,10 +81,11 @@ The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` le
 ### Pull requests
 
 - Use one branch and worktree per zban issue, cut from `origin/main`. Set the issue `in-progress` in the first commit. Submit standalone tracker updates in a pull request that changes only `.zban/`.
-- Merge `origin/main` into your branch and run the [local checks](#local-checks). You may push the issue branch and open a pull request to `main`.
+- Once the full [local checks](#local-checks) pass on your change, you may push the issue branch and open a pull request to `main`. Leave clean updates from `main` to the [branch updater](docs/distribution.mara.md#update-reviewed-branches) and required CI.
 - The pull request follows [the template](.github/pull_request_template.md). Give it a title that follows the commit rules above. Write each paragraph of the description on one line and complete the `Refs:` footer with the issue ID.
-- Enable [squash auto-merge](docs/distribution.mara.md#update-reviewed-branches) only after independent review of the current head with no unresolved defects. If that head already includes `main` and all required checks have passed, you may squash-merge it directly. Use the pull request title and description as the squash commit subject and body.
-- Disable auto-merge before pushing edits or if required checks fail or the branch conflicts. Run local checks and get a fresh independent review after every fix, including changes requested during the first review.
+- Enable squash auto-merge only after independent review clears your change. If the branch already includes `main` and all required checks have passed, you may squash-merge it directly. Use the pull request title and description as the squash commit subject and body.
+- Do not restart local checks or independent review just because `main` advances or merges cleanly into the branch without other edits. Let any runs in progress finish.
+- Disable auto-merge before pushing edits or if required checks fail or the branch conflicts. Repeat full local checks and independent review after any edit, including a review fix or conflict resolution.
 - Follow the pull request through merge. Never bypass required checks, force-push or push to `main`.
 - Nobody rewrites the history of `main`: `d7f0e73` and the alpha tags stay on it.
 
