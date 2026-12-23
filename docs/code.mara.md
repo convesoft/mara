@@ -93,6 +93,7 @@ An operation reads code only when its result holds something from code.
 | --- | --- | --- | --- |
 | [`go`](#go-files) | 0.25.0 | `go` | `//` |
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
+| [`postgres`](#sql-and-postgresql) | 19.0.0 | `sql` | `--`, `*` |
 | `python` | 0.25.0 | `py` | `#` |
 | `rust` | 0.24.2 | `rs` | `//`, `///` |
 | [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash`, `bats` | `#` |
@@ -163,6 +164,26 @@ jobs:
 include = ["charts/*/templates/**/*.yaml"]
 comment_prefixes = ["#"]
 ```
+
+## SQL and PostgreSQL
+
+`mara code add postgres` indexes `**/*.sql` as PostgreSQL. For another database, declare a language without a `grammar` pin, with `comment_prefixes = ["--"]`.
+
+```sql
+-- @mara implements REQ-INVOICE-TOTAL
+CREATE FUNCTION billing.total(invoice bigint) RETURNS numeric LANGUAGE sql AS $$ … $$;
+```
+
+`relation list REQ-INVOICE-TOTAL` names `billing.total` and its line. A name keeps its schema and quotes as written. Overloads share a name and differ by line.
+
+| Marker above or inside | Owner |
+| --- | --- |
+| A `CREATE` statement that names what it creates | The statement |
+| `ALTER TABLE` that changes columns, constraints or settings | The statement, under the table's name |
+| Any other statement, such as `ALTER TABLE … RENAME`, `CREATE INDEX` without a name, `INSERT`, `GRANT`, `COMMENT ON` or `DO` | The file |
+
+- A quoted function body, such as `$$ … $$`, is a string, so a comment in it is no marker. Put the marker above `CREATE FUNCTION`. A `BEGIN ATOMIC` body is SQL, and its comments can hold markers.
+- Text that is not PostgreSQL's SQL can hide what follows it. A template such as `{{ schema }}.users` leaves its statement without an owner. A single quote in the data after `COPY … FROM stdin` or in a `psql` command such as `\echo it's` starts a string, which hides the markers up to the next quote. Keep markers out of such files. `relation list` shows whether Mara found one.
 
 ## Update pins
 

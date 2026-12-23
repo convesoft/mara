@@ -886,6 +886,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
                 "# @mara implements REQ-LOGIN\nlogin() { :; }\n",
                 "login",
             ),
+            "postgres" => (
+                "db/login.sql",
+                "-- @mara implements REQ-LOGIN\nCREATE TABLE auth.login (id int);\n",
+                "auth.login",
+            ),
             "yaml" => (
                 ".github/workflows/login.yml",
                 "jobs:\n  # @mara implements REQ-LOGIN\n  login:\n    needs: build\n",
