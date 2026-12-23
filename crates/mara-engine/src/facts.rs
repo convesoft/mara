@@ -15,6 +15,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::code::CodeLinks;
 use crate::diagnostic::Diagnostic;
 use crate::document::label_name;
+use crate::hash::Hash;
 use crate::schema::FieldKind;
 use crate::snapshot::{EdgeSource, Snapshot};
 
@@ -48,6 +49,7 @@ pub const MARA_DL: &str = r#".once
 .decl test_occurrence(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol, occurrence: number)
 .decl test_module(path: Path, line: number, name: symbol, file: Path)
 .decl source_complete(source: symbol)
+.decl scan_hash(hash: symbol)
 "#;
 
 /// The fact relations of a snapshot, in the order [`MARA_DL`] declares them.
@@ -81,6 +83,9 @@ pub const TEST_OCCURRENCE: &str = "test_occurrence";
 
 /// The relation of the modules whose file the source names; its rows come with the tests.
 pub const TEST_MODULE: &str = "test_module";
+
+/// The relation of the project's scan hash; its row comes with a request.
+pub const SCAN_HASH: &str = "scan_hash";
 
 /// The source that `source_complete` names when a request read all code.
 pub const CODE_SOURCE: &str = "code";
@@ -280,6 +285,12 @@ pub fn unread_documents(diagnostics: &[Diagnostic]) -> [Relation; 2] {
             diagnostics.iter().map(with_code).collect(),
         ),
     ]
+}
+
+/// The one row of `scan_hash` ([`crate::scan::scan_hash`]), or none for a run that gets no hash.
+pub fn scan_hash(hash: Option<Hash>) -> Relation {
+    let rows = hash.map(|hash| vec![Value::Symbol(hash.to_string())]);
+    Relation::new(SCAN_HASH, rows.into_iter().collect())
 }
 
 /// What a request that reads code gives a program: a `code_link` row per reliable link and target

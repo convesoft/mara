@@ -23,7 +23,6 @@ const EXPORT: &[&str] = &[
     "execute",
     "verification-snapshot",
     "--input=snapshot_revision=base",
-    "--input=snapshot_scan=scan",
 ];
 const CHANGES: &[&str] = &[
     "query",
@@ -33,7 +32,6 @@ const CHANGES: &[&str] = &[
     "--complete=baseline",
     "--input=baseline_revision=base",
     "--input=snapshot_revision=now",
-    "--input=snapshot_scan=scan",
 ];
 const LINKS: &[&str] = &[
     "query",
@@ -43,7 +41,6 @@ const LINKS: &[&str] = &[
     "--complete=baseline",
     "--input=baseline_revision=base",
     "--input=snapshot_revision=now",
-    "--input=snapshot_scan=scan",
 ];
 const EXECUTION: &[&str] = &[
     "query",
@@ -126,10 +123,14 @@ fn evidence(size: usize) -> TempDir {
         fs::write(root.join(&path), format!("{text}}}\n{shared}{other}}}\n")).unwrap();
     }
     let records = baseline.len().to_string();
+    // The baseline has other tests under the same scan.
+    let export: Value = serde_json::from_slice(&run(&dir, EXPORT).output.stdout).unwrap();
+    let mut rows = export["rows"].as_array().unwrap().iter();
+    let scan = rows.find(|row| row["values"][2] == "scan").unwrap()["values"][3].as_str();
     for (name, value) in [
-        ("format", "2"),
+        ("format", "3"),
         ("revision", "base"),
-        ("scan", "scan"),
+        ("scan", scan.unwrap()),
         ("code", "complete"),
         ("documents", "complete"),
         ("records", &records),

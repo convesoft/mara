@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 use crate::results::project;
 use crate::{Item, Project, accepted, draft, retired};
 
+mod scan;
+
 const WRITER: &str = "crates/app/src/writer.rs";
 const READER: &str = "crates/app/src/reader.rs";
 const REPLAY: &str = "REQ-EDIT-REPLAY";
@@ -47,6 +49,9 @@ fn pages(project: &Project, limit: &str, args: &[&str]) -> Vec<BTreeMap<String, 
     }
 }
 
+/// The views that compare a baseline with the project.
+const VIEWS: [&str; 2] = ["verification-changes", "test-changes"];
+
 const SNAPSHOT_COLUMNS: [&str; 12] = [
     "item",
     "record",
@@ -69,8 +74,6 @@ fn export(project: &Project, limit: &str) -> Vec<Value> {
         "verification-snapshot",
         "--input",
         "snapshot_revision=base",
-        "--input",
-        "snapshot_scan=scan",
     ];
     pages(project, limit, &args)
         .into_iter()
@@ -78,42 +81,30 @@ fn export(project: &Project, limit: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The value of the export's property `name`.
+#[track_caller]
+fn property(rows: &[Value], name: &str) -> String {
+    let row = (rows.iter()).find(|row| row[1] == "snapshot" && row[2] == name);
+    row.unwrap()[3].as_str().unwrap().to_owned()
+}
+
 /// `verification-changes` of the project against `baseline`, marked complete.
 fn compare(project: &Project, baseline: &[Value]) -> Vec<BTreeMap<String, Value>> {
-    compare_as(project, baseline, "base", "scan", true)
+    view_as(project, "verification-changes", baseline, "base", true)
 }
 
-fn compare_as(
-    project: &Project,
-    baseline: &[Value],
-    revision: &str,
-    scan: &str,
-    complete: bool,
-) -> Vec<BTreeMap<String, Value>> {
-    view_as(
-        project,
-        "verification-changes",
-        baseline,
-        revision,
-        scan,
-        complete,
-    )
-}
-
-/// The rows of `view` for `baseline`, exported as `revision` and compared with the scan `scan`.
+/// The rows of `view` for `baseline`, exported as `revision`.
 fn view_as(
     project: &Project,
     view: &str,
     baseline: &[Value],
     revision: &str,
-    scan: &str,
     complete: bool,
 ) -> Vec<BTreeMap<String, Value>> {
     let baseline = project.input("baseline", &json!(baseline));
     let revision = format!("baseline_revision={revision}");
-    let scan = format!("snapshot_scan={scan}");
     let mut args = vec!["view", view];
-    for input in [&baseline, &revision, "snapshot_revision=now", &scan] {
+    for input in [&baseline, &revision, "snapshot_revision=now"] {
         args.extend(["--input", input]);
     }
     if complete {
@@ -736,6 +727,8 @@ fn evidence_that_is_missing_or_does_not_fit_is_unavailable() {
         (edit("records", None), &["baseline-property"]),
         // 0.4.1-rc.1 called documents complete that it had not read, and counted identical tests once.
         (edit("format", Some("1")), &["baseline-format"]),
+        (edit("scan", None), &["baseline-property"]),
+        (edit("scan", Some("other")), &["scan-differs"]),
         (edit("code", Some("incomplete")), &["baseline-code"]),
         (
             edit("documents", Some("incomplete")),
@@ -745,13 +738,12 @@ fn evidence_that_is_missing_or_does_not_fit_is_unavailable() {
     ] {
         assert_eq!(unavailable(&compare(&project, &rows)), reasons);
     }
-    for (revision, scan, complete, reason) in [
-        ("other", "scan", true, "baseline-revision"),
-        ("base", "other", true, "scan-differs"),
-        ("base", "scan", false, "baseline-not-complete"),
+    for (revision, complete, reason) in [
+        ("other", true, "baseline-revision"),
+        ("base", false, "baseline-not-complete"),
     ] {
-        for view in ["verification-changes", "test-changes"] {
-            let rows = view_as(&project, view, &baseline, revision, scan, complete);
+        for view in VIEWS {
+            let rows = view_as(&project, view, &baseline, revision, complete);
             assert_eq!(unavailable(&rows), [reason], "{view}");
         }
     }
@@ -794,12 +786,6 @@ fn every_page_together_is_the_export_and_an_empty_project_has_a_complete_one() {
     let baseline = export(&project, "100");
     assert_eq!(export(&project, "3"), baseline);
     let records = baseline.iter().filter(|row| row[1] != "snapshot").count();
-    let property = |rows: &[Value], name: &str| {
-        let row = rows
-            .iter()
-            .find(|row| row[1] == "snapshot" && row[2] == name);
-        row.unwrap()[3].as_str().unwrap().to_owned()
-    };
     assert_eq!(property(&baseline, "records"), records.to_string());
     // One page of several is no whole export.
     assert_eq!(
@@ -837,7 +823,7 @@ fn unread(project: &Project, baseline: &[Value], side: &str) -> (String, String,
         (text(side), text(&format!("{side}_path")), line)
     };
     let contracts = place(&compare(project, baseline));
-    let tests = view_as(project, "test-changes", baseline, "base", "scan", true);
+    let tests = view_as(project, "test-changes", baseline, "base", true);
     assert_eq!(contracts, place(&tests));
     contracts
 }
@@ -867,8 +853,6 @@ fn a_document_that_is_no_text_makes_the_comparison_unavailable_until_it_is_repai
             "verification-snapshot",
             "--input",
             "snapshot_revision=base",
-            "--input",
-            "snapshot_scan=scan",
         ];
         let diagnostics = project.mara(&args).json["diagnostics"].clone();
         assert_eq!(diagnostics.as_array().unwrap().len(), 1, "{diagnostics}");
@@ -909,7 +893,7 @@ fn a_document_that_is_no_text_makes_the_comparison_unavailable_until_it_is_repai
 /// (kept of before) -> after place (candidates)`.
 #[track_caller]
 fn test_findings(project: &Project, baseline: &[Value]) -> Vec<String> {
-    let rows = view_as(project, "test-changes", baseline, "base", "scan", true);
+    let rows = view_as(project, "test-changes", baseline, "base", true);
     let (status, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row["change"] == "");
     assert_eq!(status.len(), 1, "{status:#?}");
     assert_eq!(status[0]["outcome"], "complete", "{status:#?}");

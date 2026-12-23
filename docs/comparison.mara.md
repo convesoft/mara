@@ -14,32 +14,27 @@ rows() {
   local project=$1 cursor= page
   shift
   while :; do
-    page=$(mara --project "$project" query "$@" --limit 100 --format json ${cursor:+--cursor "$cursor"})
+    page=$(mara --project "$project" query "$@" --limit 100 --format json ${cursor:+--cursor "$cursor"}) ||
+      { echo "$page" >&2; return 1; }
     jq -c '.rows[].values' <<<"$page"
     cursor=$(jq -r '.next_cursor // empty' <<<"$page")
     [ -n "$cursor" ] || return 0
   done
 }
 
-# What decides the rows besides the documents and code: Mara, its rules and what it scans.
-scan() {
-  { mara --version; cat "$1"/.mara/config.toml "$1"/.mara/schema.toml "$1"/.mara/rules/*.dl; } | sha256sum | cut -d' ' -f1
-}
-
 base=$(git merge-base origin/main HEAD)
 dir=$(mktemp -d)
 git worktree add --quiet --detach "$dir/base" "$base"
 trap 'git worktree remove --force "$dir/base"' EXIT
-rows "$dir/base" execute verification-snapshot \
-  --input snapshot_revision="$base" --input snapshot_scan="$(scan "$dir/base")" > "$dir/rows"
+rows "$dir/base" execute verification-snapshot --input snapshot_revision="$base" > "$dir/rows"
 jq -s . "$dir/rows" > "$dir/baseline.json"
 rows . view verification-changes \
   --input baseline=@"$dir/baseline.json" --complete baseline --input baseline_revision="$base" \
-  --input snapshot_revision="$(git describe --always --abbrev=40 --exclude='*' --dirty)" --input snapshot_scan="$(scan .)" > "$dir/changes"
+  --input snapshot_revision="$(git describe --always --abbrev=40 --exclude='*' --dirty)" > "$dir/changes"
 cat "$dir/changes"
 ```
 
-A project created by an earlier version lacks some of these entries. Take `.mara/rules/changes.dl`, `.mara/rules/results.dl` and the entries that name them from a new lean project, and merge them before the first comparison: the baseline needs them too, so export it again.
+The caller chooses both revisions. Mara computes the [scan hash](#what-the-scan-hash-covers) of each side and compares the two. If Mara 0.4.1-rc.2 or earlier created the project, [update it](#update-an-older-project) first.
 
 When `checkout_writer` loses its marker, `$dir/changes` holds these two rows, the second one shown here by column:
 
@@ -57,6 +52,37 @@ When `checkout_writer` loses its marker, `$dir/changes` holds these two rows, th
 To find lost tests that no contract links, [compare the tests](#find-lost-tests-that-no-contract-links) with the same baseline.
 
 An affected item keeps the MID and ID of the baseline, also when the candidate deleted it. Do not pass `--id`: it cannot name a deleted item and hides the outcome of the comparison.
+
+## Update an older project
+
+Mara 0.4.1-rc.2 took the scan as an input, `snapshot_scan`. Its rules still work with a later Mara, but they compare only the labels that the caller passes. To have Mara compute the scan, install a later release and update the project:
+
+1. Create a new lean project and take its comparison rules. If you edited `changes.dl`, merge the two files instead.
+
+   ```bash
+   new=$(mktemp -d)
+   mara --project "$new" project init
+   cp "$new/.mara/rules/changes.dl" .mara/rules/changes.dl
+   ```
+
+2. Remove `snapshot_scan` from the `inputs` of these three entries in `.mara/config.toml`. If the project lacks an entry, copy it from `$new`, together with `.mara/rules/results.dl` and its entries.
+
+   ```toml
+   [queries.verification-snapshot]
+   inputs = ["snapshot_revision"]
+
+   [views.verification-changes]
+   inputs = ["baseline", "baseline_revision", "snapshot_revision"]
+
+   [views.test-changes]
+   inputs = ["baseline", "baseline_revision", "snapshot_revision"]
+   ```
+
+3. Run `mara project validate`.
+4. Remove `--input snapshot_scan` from your commands. Mara refuses it as `unlisted-input`.
+5. Export the baseline again. The views refuse every older export with `baseline-format`.
+
+Merge the update before you compare other changes, because the base needs it too. To compare the update itself, run `cp -r .mara/. "$dir/base/.mara/"` in the script after `git worktree add`.
 
 ## Act on the outcome
 
@@ -94,7 +120,7 @@ A decision governs a requirement when it justifies the requirement, one of its a
 ```bash
 rows . view test-changes \
   --input baseline=@"$dir/baseline.json" --complete baseline --input baseline_revision="$base" \
-  --input snapshot_revision="$(git describe --always --abbrev=40 --exclude='*' --dirty)" --input snapshot_scan="$(scan .)"
+  --input snapshot_revision="$(git describe --always --abbrev=40 --exclude='*' --dirty)"
 ```
 
 Tests are the same when their file, suites and name are. The view returns `unavailable` rows, or one `complete` row and a row for each file, suite and name that has fewer tests than before:
@@ -144,18 +170,33 @@ A link of the baseline is compared only with links of the same item and relation
 | `baseline-not-complete` | The request does not mark `baseline` complete |
 | `baseline-format` | The export has [another format version](#export-rows) than the rules. Export the baseline again |
 | `baseline-revision` | The export is not of `baseline_revision` |
-| `scan-differs` | The two values of `snapshot_scan` differ |
+| `scan-differs` | The Mara release, `.mara/` or a `.gitignore` pattern is not the same on both sides, so the [scan hashes](#what-the-scan-hash-covers) differ |
 | `baseline-code`, `candidate-code` | A code file could not be [scanned at its configured level](code.mara.md#operations-that-read-code) |
 | `baseline-documents`, `candidate-documents` | A document could not be read, as one that is not UTF-8. There is a row for each, with the diagnostic code in `before` or `after` and the document's path and line beside it. Repair it, then export or compare again |
 | `baseline-repeated-mid`, `candidate-repeated-mid` | Two items have the MID of the item named |
-| `candidate-property` | The request gives none or several values for `snapshot_revision` or `snapshot_scan` |
+| `candidate-property` | The request gives none or several values for `snapshot_revision` |
 
 A page that fails ends the export: a cursor is refused when the project changed. Start the export again.
+
+## What the scan hash covers
+
+The hash stands for what decides which items, links and tests Mara finds in the documents and code:
+
+| Input | What counts |
+| --- | --- |
+| Mara | The release, and the versions of its document parser and code scanner |
+| `.mara/config.toml` | Every setting, with the pins of grammars and test queries. Comments and layout do not count |
+| The schema and each declared program | The path and the contents, comments included |
+| Each `.gitignore` file in a [directory that Mara lists](engine.mara.md#project-inputs) | The directory and the patterns in their order. Comments and blank lines do not count |
+
+- The project's path, the revision that the caller names, and the documents and code do not count. The same `.mara/` and `.gitignore` files give the same hash in every checkout.
+- Each Mara release has another hash. Export the baseline with the release that compares it.
+- No request can supply the hash. A program reads it from [`scan_hash`](rules/index.mara.md#fact-bridge).
 
 ## What the caller decides
 
 - **The baseline.** Mara compares with the rows it is given. Take them from a revision that was reviewed, and keep them where the change cannot edit them. Run `mara project validate` on both revisions first.
-- **The rules and the scan.** A change can weaken `.mara/` itself. The script then ends with `scan-differs`. Review that change, copy one reviewed `.mara/` into disposable checkouts of both revisions and compare these.
+- **The rules.** The view runs the rules of the candidate. A change of `.mara/` ends in `scan-differs`, unless it also edits the rule that says so. Review every change of `.mara/` and `.gitignore` files. Then copy one reviewed version of them into disposable checkouts of both revisions and compare these.
 - **The checks.** A comparison runs nothing. Run the tests and use the gate [`tests-passed`](results.mara.md#gate-contracts-on-their-tests).
 - **The exceptions.** A row says what changed. It does not say whether the maintainer agreed.
 
@@ -165,11 +206,14 @@ A kept marker does not show that the test still checks the same behavior, and an
 
 `verification-snapshot` returns the rows of one revision. Pass them as they are.
 
-Format 2 needs a Mara later than 0.4.1-rc.1, whose [`mara.dl`](rules/index.mara.md#fact-bridge) lacks two relations that the export reads. Format 1, which 0.4.1-rc.1 writes, is refused as a baseline: it calls documents complete that were not UTF-8, and holds identical tests of one line once.
+Format 3 needs a Mara later than 0.4.1-rc.2, whose [`mara.dl`](rules/index.mara.md#fact-bridge) lacks `scan_hash`. The views refuse the older formats as a baseline:
+
+- In format 2, which 0.4.1-rc.2 writes, `scan` is a label that the caller chose. It can equal the hash and stand for another scan.
+- Format 1, which 0.4.1-rc.1 writes, also calls documents complete that were not UTF-8, and holds identical tests of one line once.
 
 | `record` | Row |
 | --- | --- |
-| `snapshot` | A property without an item: `format` (2), `revision`, `scan`, `code` and `documents` (`complete` or `incomplete`), and `records`, the number of other rows |
+| `snapshot` | A property without an item: `format` (3), `revision`, `scan` (the [scan hash](#what-the-scan-hash-covers)), `code` and `documents` (`complete` or `incomplete`), and `records`, the number of other rows |
 | `item` | A goal, requirement, decision or `verification-gap` risk: its type in `name`, ID, status, required enforcement, place and `revision`. `value` holds its [content revision](rules/index.mara.md#fact-bridge) |
 | `link` | A marker of a requirement or decision: the relation in `name`, and the path, line, modules or suites, and name of the declaration |
 | `test` | A [test in source](results.mara.md#test-declarations), linked or not: `own` or `derived` in `name`. `value` numbers the tests with the same line, suites and name from 1 |
@@ -193,7 +237,7 @@ An export of a project without items and code has the six properties and `record
 | Derives from | [REQ-LEAN-ENFORCEMENT](project.mara.md#01M9R71EW5N84CVDX5ZA6DZG5S) |
 | Derives from | [REQ-LEAN-CHANGE-IMPACT](project.mara.md#01MAF4NS5NNA0VVWFHBA4XG0FM) |
 
-In a lean project, `verification-snapshot` returns every requirement, decision, goal and `verification-gap` risk, the relations between them, each code link and each test, identical ones too, as [rows](#export-rows). The rows also state the revision and scan that the caller names, the number of records, whether all documents and code were read, and why a document was not.
+In a lean project, `verification-snapshot` returns every requirement, decision, goal and `verification-gap` risk, the relations between them, each code link and each test, identical ones too, as [rows](#export-rows). The rows also state the revision that the caller names, the [scan hash](#01MAJ7XR48A5434F1TYZW8X9JA) that Mara computes, the number of records, whether all documents and code were read, and why a document was not.
 
 ---
 
@@ -266,6 +310,20 @@ A shifted line and an identifiable move of a declaration or item give no finding
 | Derives from | [REQ-UNAVAILABLE-NOT-PARTIAL](engine.mara.md#01M7BF6GXSJVVASJ4C8ZGHM909) |
 
 If the baseline is missing, truncated, not marked complete, of another revision, format or scan, or if either side could not read a document or code file, `verification-changes` and `test-changes` return only `unavailable` rows with their reasons. For a document they name its path and line. Otherwise each returns one `complete` row besides its findings.
+
+---
+
+<a id="01MAJ7XR48A5434F1TYZW8X9JA"></a>
+
+## Give each scan one hash that no caller sets
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-SCAN-HASH |
+| Status | Accepted |
+| Derives from | [REQ-LEAN-COMPARISON-UNAVAILABLE](#01MAFNKRYEVJZ9TZRXCX8EMCKQ) |
+
+Mara gives a program one hash of [what decides](#what-the-scan-hash-covers) which items, code links and tests it finds. A change to any of these inputs changes the hash. Another project path or an edit of documents, code or tests keeps it, and no request can supply it.
 
 ---
 
@@ -345,3 +403,24 @@ If the baseline is missing, truncated, not marked complete, of another revision,
 - **Decision** Follow `Decomposes`, `Derives from` and `Contributes to` up to the decisions that justify what they reach, and show one shortest path.
 - **Rejected** All the context that `grounding` shows. It also follows mitigated and operational risks, which connect requirements that do not depend on each other.
 - **Rejected** Every path. Their number grows exponentially with the depth.
+
+---
+
+<a id="01MAJ7XR8WYG9STNXWCF16WFAK"></a>
+
+## Compute the scan hash in the engine
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-SCAN-HASH |
+| Status | Accepted |
+| Justifies | [REQ-SCAN-HASH](#01MAJ7XR48A5434F1TYZW8X9JA) |
+
+- **Decision** The engine computes the hash and supplies it as a fact. Callers had to guess the inputs: two of them gave one scan different labels, and a label without the schema and rules reported `complete` after either changed.
+- **Decision** Cover the release version of Mara besides the versions of its parser and scanner. Changes to what a grammar finds have landed without a new scanner version, and a baseline can outlive the release that wrote it. Each release therefore needs a new baseline.
+- **Decision** Cover every setting of the configuration as Mara reads it, and the patterns of a `.gitignore` file. Comments and layout of either are no input. The schema and the programs count by their contents.
+- **Decision** Refuse `snapshot_scan` as an input that the entry does not list. A label that was accepted and ignored would hide that it has no effect.
+- **Decision** Give the export a new format version. A label in a baseline of format 2 can equal the hash and still stand for another scan.
+- **Rejected** A fact named `snapshot_scan`. Projects of 0.4.1-rc.2 declare that relation, and Mara refuses a program that declares a relation of `mara.dl`.
+- **Rejected** The key of the document snapshot. It changes with each edit of a document.
+- **Rejected** The hash of the loaded grammars. A grammar that is missing on one machine already leaves the code incomplete.

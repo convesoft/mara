@@ -6,7 +6,7 @@ use mara_engine::config::EntryKind;
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::evaluation::{self, Fault, InvariantFinding, Limits, Roots};
 use mara_engine::facts::{
-    CodeFacts, MARA_DL, Relation, SNAPSHOT_RELATIONS, SOURCE_COMPLETE, unread_documents,
+    CodeFacts, MARA_DL, Relation, SNAPSHOT_RELATIONS, SOURCE_COMPLETE, scan_hash, unread_documents,
 };
 use mara_engine::hash::Hash;
 use mara_engine::program::Files;
@@ -40,7 +40,8 @@ pub struct Invariants {
 /// when an invariant consumes it, else against empty facts, which compiles it. Validation supplies
 /// no input: each input that an entry lists is empty, and no source is complete but code. A
 /// program that an invariant consumes and that uses code links reads those that `code` gives,
-/// called at most once, and `source_complete("code")` when all code was read.
+/// called at most once, and `source_complete("code")` when all code was read; one that uses the
+/// scan hash reads that of `generation`.
 pub fn invariants(
     generation: &Generation,
     scope: Scope,
@@ -106,6 +107,10 @@ pub fn invariants(
         supplied.extend(unread_documents(match with_facts {
             true => &unread_places,
             false => &[],
+        }));
+        supplied.push(scan_hash(match with_facts && planned.uses_scan_hash() {
+            true => generation.scan_hash(),
+            false => None,
         }));
         supplied.extend(code.relations().map(Relation::clone));
         supplied.extend(

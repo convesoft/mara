@@ -19,6 +19,7 @@ mod admit;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::str::Utf8Error;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
@@ -32,6 +33,7 @@ use mara_engine::document::DocumentKey;
 use mara_engine::hash::Hash;
 use mara_engine::pattern::{Patterns, Positions};
 use mara_engine::program::ProgramInput;
+use mara_engine::scan::{ignore_patterns, scan_hash};
 use mara_engine::snapshot::{DocumentInput, ParsedFile, Snapshot, SnapshotInputs};
 use mara_engine::validation::{self, Finding};
 use mara_engine::work::WorkCounts;
@@ -128,7 +130,15 @@ pub enum CodeReads {
 
 /// A `.gitignore` file compiled by the `ignore` crate, or the line (1 for the whole file) and the
 /// reason it cannot be applied.
-type Compiled = Result<Arc<Gitignore>, (usize, String)>;
+type Compiled = Result<Ignore, (usize, String)>;
+
+/// A `.gitignore` file that Mara applies.
+#[derive(Clone, Debug)]
+struct Ignore {
+    matcher: Arc<Gitignore>,
+    /// The hash of its patterns ([`ignore_patterns`]).
+    patterns: Option<Hash>,
+}
 
 /// The findings of the built-in checks of one snapshot, run by the first request that needs
 /// them ([`Generation::check`]).
@@ -152,6 +162,10 @@ pub struct Generation {
     /// With [`CodeReads::List`], the listing's problems that may hide code, for
     /// [`Inputs::scan_listed`].
     listed_unread: Vec<Diagnostic>,
+    /// The hash of the patterns of each `.gitignore` file applied where a document, a program or a
+    /// code file can be, by the path of its directory. `None` without a listing of the code files,
+    /// which does not reach every such file.
+    ignores: Option<BTreeMap<String, Hash>>,
     /// For a request in a daemon's session, the outcomes of the session's evaluations, which an
     /// evaluation reads before it runs Soufflé.
     pub(crate) evaluated: Option<Arc<Evaluated>>,
@@ -165,6 +179,19 @@ impl Generation {
     pub fn unread_documents(&self) -> Vec<Diagnostic> {
         let refused = self.snapshot.refused();
         self.diagnostics.iter().cloned().chain(refused).collect()
+    }
+
+    /// What decides which items, code links and tests the request finds, besides the documents and
+    /// code ([`scan_hash`]). `None` when the request did not list the code files.
+    pub fn scan_hash(&self) -> Option<Hash> {
+        let schema = self.project.schema_hash.as_ref();
+        let ignores = self.ignores.as_ref()?;
+        Some(scan_hash(
+            &self.project.config,
+            schema,
+            &self.programs,
+            ignores,
+        ))
     }
 
     /// The findings of the built-in checks of the snapshot ([`validation::check`]): run, and
@@ -755,6 +782,13 @@ impl Inputs {
         } = walk;
         let all = found.reads == Some(CodeReads::List);
         refresh_ancestors(&mut self.state.ancestors, &next, all);
+        let ignores = all.then(|| {
+            let applied = next.gitignores.iter().filter_map(|(directory, read)| {
+                let patterns = read.value.as_ref().ok()?.patterns?;
+                Some((directory.clone(), patterns))
+            });
+            applied.collect()
+        });
         self.state.inventory = Arc::new(next);
         self.reads = Reads::default();
         diagnostics.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
@@ -798,6 +832,7 @@ impl Inputs {
             code: layer,
             code_paths,
             listed_unread,
+            ignores,
             evaluated: None,
             checks,
         }
@@ -1548,7 +1583,12 @@ impl<'w> Walk<'w> {
         let tracked = match checked {
             Ok(Check::Kept(tracked)) => tracked,
             Ok(Check::Read(read)) => {
-                let compiled = compile_gitignore(&read.contents).map(Arc::new);
+                let compiled = compile_gitignore(&read.contents).map(|matcher| Ignore {
+                    matcher: Arc::new(matcher),
+                    patterns: ignore_patterns(
+                        gitignore_lines(&read.contents).filter_map(|(_, line)| line.ok()),
+                    ),
+                });
                 read.with(compiled)
             }
             Err(error) => {
@@ -1560,7 +1600,7 @@ impl<'w> Walk<'w> {
         let compiled = tracked.value.clone();
         self.next.gitignores.insert(directory.to_owned(), tracked);
         match compiled {
-            Ok(gitignore) => Some(gitignore),
+            Ok(ignore) => Some(ignore.matcher),
             Err((line, reason)) => {
                 let message = format!("{reason}, {consequence}");
                 self.hiding(code_here, UNSUPPORTED_GITIGNORE, path, line, message);
@@ -1700,23 +1740,34 @@ pub(crate) fn ignored(ignores: &[(String, Arc<Gitignore>)], path: &str, is_dir: 
 /// A `.gitignore` that Mara's matcher, the `ignore` crate, cannot apply.
 const UNSUPPORTED_GITIGNORE: &str = "unsupported-gitignore";
 
+/// The patterns of a `.gitignore` file, each with its line number, split and trimmed as the `ignore`
+/// crate and its own reader do: a UTF-8 byte order mark skipped, a CR before each LF removed, a
+/// comment skipped before anything else of its line is read, and blanks at the end of a line dropped
+/// unless `\` escapes them.
+fn gitignore_lines(contents: &[u8]) -> impl Iterator<Item = (usize, Result<&str, Utf8Error>)> {
+    let contents = contents.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(contents);
+    (contents.split(|&byte| byte == b'\n').enumerate())
+        .filter(|(_, line)| line.first() != Some(&b'#'))
+        .map(|(index, line)| {
+            let line = std::str::from_utf8(line.strip_suffix(b"\r").unwrap_or(line));
+            let trimmed = line.map(|line| match line.ends_with("\\ ") {
+                true => line,
+                false => line.trim_end(),
+            });
+            (index + 1, trimmed)
+        })
+        .filter(|(_, line)| *line != Ok(""))
+}
+
 /// Compiles the contents of a `.gitignore` file to match paths relative to its directory, with
-/// the `ignore` crate, given the lines as its own reader splits them: a UTF-8 byte order mark
-/// skipped, and a CR before each LF removed. The crate takes a pattern only as text, and its
-/// reasons are kept: a line that is not UTF-8, and a pattern it cannot compile, give the line;
-/// a pattern set it cannot compile gives line 1. A file with any of them is never used in part.
+/// the `ignore` crate. The crate takes a pattern only as text, and its reasons are kept: a line that
+/// is not UTF-8, and a pattern it cannot compile, give the line; a pattern set it cannot compile
+/// gives line 1. A file with any of them is never used in part.
 pub(crate) fn compile_gitignore(contents: &[u8]) -> Result<Gitignore, (usize, String)> {
     // The root `.` keeps the matcher from stripping any prefix of the paths it is given.
     let mut builder = GitignoreBuilder::new(".");
-    let contents = contents.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(contents);
-    for (index, line) in contents.split(|&byte| byte == b'\n').enumerate() {
-        let number = index + 1;
-        // The crate skips a comment before it reads anything else of the line.
-        if line.first() == Some(&b'#') {
-            continue;
-        }
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let Ok(line) = std::str::from_utf8(line) else {
+    for (number, line) in gitignore_lines(contents) {
+        let Ok(line) = line else {
             let reason =
                 "this line is not UTF-8, and Mara reads `.gitignore` patterns only as UTF-8 text";
             return Err((number, reason.to_owned()));
