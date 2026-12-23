@@ -28,7 +28,7 @@ Implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD and REQ-CODE-MARKER-LINKS.
 - `mara code add css` pins tree-sitter-css 0.25.0 and Mara's own tags query, at the commit of `main` that added it (mara-gk5jhq). It indexes `**/*.css`.
 - A comment's marker ends before `*/`, at both levels, and the next comment on the line counts at basic level. So `/* @mara implements REQ-A */` works in CSS and in every language with a `*` prefix.
 - A declaration name with line breaks, as a selector list, shows each run of whitespace as one space.
-- The scanner version is 8, so cached markers are read again.
+- The scanner version is 9, so cached markers are read again.
 - [Code links](../docs/code.mara.md) lists the supported forms and their owners.
 
 Checked in a disposable project with an empty cache and the built-in catalog: the download, checksum and pin, the owners in `get` and `relation list`, a marker-like string, a rename that changed only the IDs, and the fallback without the grammar. The tests in `crates/mara/tests/code/css.rs` cover the same behavior. The pull request records the full checks.

@@ -7,6 +7,7 @@
 #![cfg(unix)]
 
 mod add;
+mod apex;
 mod css;
 #[cfg(target_os = "linux")]
 #[path = "../support/daemons.rs"]
@@ -14,6 +15,7 @@ mod daemons;
 mod declarations;
 mod edits;
 mod facts;
+mod go;
 mod grammar;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;
@@ -77,7 +79,8 @@ pub struct Files {
     pub modes: BTreeMap<String, u32>,
 }
 
-/// A debug build takes seconds to load the PostgreSQL grammar, and longer on a busy machine.
+/// A debug build takes seconds to load the PostgreSQL and Apex grammars, and longer on a busy
+/// machine.
 const LOAD_MS: (&str, &str) = ("MARA_TEST_GRAMMAR_LOAD_MS", "60000");
 
 /// A disposable project, removed on drop.
