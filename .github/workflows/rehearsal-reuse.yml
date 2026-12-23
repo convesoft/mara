@@ -1,0 +1,187 @@
+name: Rehearsal reuse
+on:
+  push:
+    branches:
+      - feat/mara-450jjb-reuse-dry-run
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  prepare:
+    name: Prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.prepare.outputs.sha }}
+      version: ${{ steps.prepare.outputs.version }}
+      tag: ${{ steps.prepare.outputs.tag }}
+      dist_tag: ${{ steps.prepare.outputs.dist_tag }}
+      packages: ${{ steps.prepare.outputs.packages }}
+      dry_run_id: ${{ steps.find-dry-run.outputs.dry_run_id }}
+      dry_run_artifacts: ${{ steps.find-dry-run.outputs.dry_run_artifacts }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: prepare
+        run: |-
+          packages=$(node --input-type=module -e 'const { releasePackages } = await import(process.argv[1]); console.log(JSON.stringify(releasePackages("0.4.1-rc.1")))' "$PWD/packages/mara-npm/scripts/packages.mjs")
+          { echo "sha=440de6e0c0cff334b7f59fb0ee2f56ced91cd8ab"; echo "version=0.4.1-rc.1"; echo "packages=$packages"; } >>"$GITHUB_OUTPUT"
+      - name: Look for the dry run on this commit
+        id: find-dry-run
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.prepare.outputs.sha }}
+        run: .github/scripts/release-find-dry-run.sh
+  pack-dispatcher:
+    name: Pack dispatcher
+    needs: prepare
+    if: needs.prepare.outputs.dry_run_id == ''
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - env:
+          PACKAGES: ${{ needs.prepare.outputs.packages }}
+        run: mkdir -p dist/npm; for t in $(jq -r '.[] | select(.native | not).tarball' <<<"$PACKAGES"); do echo "$t" >"dist/npm/$t"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-dispatcher
+          path: dist/npm/*.tgz
+          if-no-files-found: error
+  build:
+    name: Build (${{ matrix.os }})
+    needs:
+      - prepare
+      - pack-dispatcher
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-22.04
+          - ubuntu-22.04-arm
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-dispatcher
+          path: dist/npm
+      - if: matrix.os == 'ubuntu-22.04-arm' && github.run_attempt == 1
+        run: "echo 'simulated: build failure'; exit 1"
+      - env:
+          PACKAGES: ${{ needs.prepare.outputs.packages }}
+          OS: ${{ matrix.os }}
+        run: arch=x64; [ "$OS" = ubuntu-22.04 ] || arch=arm64; t=$(jq -r --arg a "$arch" '.[] | select(.native and (.tarball | contains($a))).tarball' <<<"$PACKAGES"); echo "$t" >"dist/npm/$t"
+      - name: Record the verified tarballs
+        env:
+          PACKAGES: ${{ needs.prepare.outputs.packages }}
+          OS: ${{ matrix.os }}
+        run: .github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-${{ matrix.os }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+  dry-run:
+    name: Dry run
+    needs:
+      - prepare
+      - build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: tarballs
+        uses: ./.github/actions/release-tarballs
+        with:
+          packages: ${{ needs.prepare.outputs.packages }}
+      - name: Fail in attempt 2
+        if: github.run_attempt == 2
+        run: 'echo "simulated: dry run failure"; exit 1'
+  publish:
+    name: Publish
+    needs:
+      - prepare
+      - dry-run
+    if: "!cancelled() && github.event_name == 'push' && !inputs.dry_run && needs.prepare.result == 'success' && (needs.dry-run.result == 'success' || (needs.dry-run.result == 'skipped' && needs.prepare.outputs.dry_run_id != ''))"
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: tarballs
+        uses: ./.github/actions/release-tarballs
+        with:
+          packages: ${{ needs.prepare.outputs.packages }}
+          run-id: ${{ needs.prepare.outputs.dry_run_id }}
+          artifact-ids: ${{ needs.prepare.outputs.dry_run_artifacts }}
+      - env:
+          DIRECTORY: ${{ steps.tarballs.outputs.directory }}
+        run: cat "$DIRECTORY/SHA256SUMS"
+      - name: Fail in attempt 1
+        if: github.run_attempt == 1
+        run: 'echo "simulated: partial publication"; exit 1'
+  registry-check:
+    name: Registry check (${{ matrix.os }})
+    needs:
+      - prepare
+      - publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-22.04
+          - ubuntu-22.04-arm
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - run: echo registry check
+  tag:
+    name: Tag
+    needs:
+      - prepare
+      - registry-check
+    if: "!cancelled() && github.event_name == 'push' && !inputs.dry_run && needs.registry-check.result == 'success'"
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: tarballs
+        uses: ./.github/actions/release-tarballs
+        with:
+          packages: ${{ needs.prepare.outputs.packages }}
+          run-id: ${{ needs.prepare.outputs.dry_run_id }}
+          artifact-ids: ${{ needs.prepare.outputs.dry_run_artifacts }}
+      - env:
+          DIRECTORY: ${{ steps.tarballs.outputs.directory }}
+        run: cat "$DIRECTORY/SHA256SUMS"
