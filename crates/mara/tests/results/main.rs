@@ -1,5 +1,5 @@
 //! `results read` through the real CLI in disposable projects, on a real report of nextest
-//! 0.9.152 (`tests/fixtures/results`) and on small ones written here.
+//! 0.9.152, of Vitest and of pytest 9.2.0 (`tests/fixtures/results`) and on small ones written here.
 
 #![cfg(unix)]
 
@@ -581,12 +581,10 @@ fn incomplete_or_unknown_arguments_are_rejected() {
         args.drain(at..at + count);
         refuses(&args, part);
     }
-    let args = [
-        &vitest(&["junit.xml"])[..],
-        &["--cargo-metadata", "metadata.json"],
-    ]
-    .concat();
-    refuses(&args, "`--cargo-metadata`");
+    for other in [vitest(&["junit.xml"]), pytest(&["junit.xml"])] {
+        let args = [&other[..], &["--cargo-metadata", "metadata.json"]].concat();
+        refuses(&args, "`--cargo-metadata`");
+    }
     // `junit` is a base of other profiles, not a reporter.
     for reporter in ["jest", "junit"] {
         let mut args = whole.clone();
@@ -595,7 +593,7 @@ fn incomplete_or_unknown_arguments_are_rejected() {
             &args,
             2,
             "invalid-argument",
-            &["--reporter", reporter, "`nextest`"],
+            &["--reporter", reporter, "`nextest`, `pytest`"],
         );
     }
     let mut args = whole.clone();
@@ -709,6 +707,188 @@ fn a_vitest_report_that_cannot_be_read_whole_prints_no_rows() {
         dir.write("bad.json", &contents);
         let args = vitest(&["vitest.json", "bad.json"]);
         dir.refuses(&args, 1, "invalid-report", &["bad.json: ", part]);
+    }
+}
+
+/// The arguments of `mara results read <reports>` for pytest and the candidate `c`.
+fn pytest<'a>(reports: &[&'a str]) -> Vec<&'a str> {
+    let options = ["--reporter", "pytest", "--candidate", "c"];
+    [&["results", "read"], reports, &options].concat()
+}
+
+/// A pytest report of the run `r` that holds `cases`.
+fn pytest_report(cases: &str) -> String {
+    format!(
+        "<testsuites name=\"pytest tests\"><testsuite name=\"pytest\" timestamp=\"r\">{cases}\
+         </testsuite></testsuites>"
+    )
+}
+
+/// The run of the pytest report fixture, whose sources are in `tests/fixtures/results/pytest`.
+const PYTEST_RUN: &str = "2026-12-23T12:19:56.019700+01:00";
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_pytest_report_gives_a_row_for_each_attempt_with_the_line_of_the_test() {
+    let dir = Dir::new();
+    dir.write("pytest.xml", &fixture("pytest.xml"));
+    let row = |case: &str, attempt: u32, result: &str, at: (&str, u32), suite: &str, test: &str| {
+        let (path, line) = at;
+        json!([
+            PYTEST_RUN, "c", case, attempt, result, path, line, suite, test
+        ])
+    };
+    let mut expected = vec![
+        // A module that pytest could not import has no test.
+        row(
+            "web/test_broken.py",
+            1,
+            "error",
+            ("web/test_broken.py", 0),
+            "",
+            "",
+        ),
+    ];
+    let notes = "web/test_notes.py";
+    let mut own = |line: u32, attempt: u32, result: &str, classes: &str, test: &str| {
+        let case = match classes {
+            "" => format!("{notes}::{test}"),
+            classes => format!("{notes}::{classes}::{test}"),
+        };
+        let test = test.split('[').next().unwrap();
+        expected.push(row(&case, attempt, result, (notes, line), classes, test));
+    };
+    own(28, 1, "pass", "", "test_saves");
+    own(33, 1, "pass", "", "test_adds[a]");
+    own(33, 1, "pass", "", "test_adds[[b]::c]");
+    own(33, 1, "fail", "", "test_adds[]");
+    own(45, 1, "pass", "TestSearch", "test_finds[a]");
+    own(45, 1, "pass", "TestSearch", "test_finds[b]");
+    own(51, 1, "fail", "TestSearch::TestTitles", "test_finds");
+    own(60, 1, "pass", "TestLocal", "test_finds");
+    own(71, 1, "pass", "Notes", "test_prints");
+    own(76, 1, "skipped", "", "test_prints");
+    own(82, 1, "skipped", "", "test_exports");
+    // The report holds no result for the attempt that failed.
+    own(88, 1, "fail", "", "test_syncs");
+    own(88, 2, "pass", "", "test_syncs");
+    own(95, 1, "error", "", "test_closes");
+    // The function that the decorator returned.
+    own(106, 1, "pass", "", "test_ignores");
+    own(124, 1, "pass", "", "test_twice");
+    // Functions of another file than the one that pytest collected.
+    for (index, class, line, result, test) in [
+        (8, "web.test_notes.TestLocal", 10, "pass", "test_opens"),
+        (10, "web.test_notes.TestRemote", 10, "fail", "test_opens"),
+        (17, "web.test_notes", 16, "pass", "test_retries"),
+    ] {
+        let case = format!("{class}::{test}");
+        let at = ("web/shared.py", line);
+        expected.insert(index, row(&case, 1, result, at, class, test));
+    }
+    assert_eq!(
+        rows_of(&dir, &pytest(&["pytest.xml"])),
+        Value::Array(expected)
+    );
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_pytest_case_keeps_its_row_without_a_file_or_a_line() {
+    let dir = Dir::new();
+    dir.write("other.py", "");
+    let cases = [
+        // A worker of pytest-xdist crashed.
+        "<testcase classname=\"a.test_b.TestC\" name=\"test_d[1]\" file=\"a/test_b.py\"><error/></testcase>",
+        // pytest itself failed.
+        "<testcase classname=\"pytest\" name=\"internal\"><error/></testcase>",
+        // The root directory of pytest is not that of the project.
+        "<testcase classname=\"...outside\" name=\"test_e\" file=\"../../outside.py\" line=\"0\"/>",
+        // `test_b` is no prefix of the module `test_bc`, and the report has a prefix of its own.
+        "<testcase classname=\"a.test_bc\" name=\"test_f\" file=\"a/test_b.py\" line=\"4\"/>",
+        "<testcase classname=\"ci.a.test_b\" name=\"test_f\" file=\"a/test_b.py\" line=\"4\"/>",
+        // One attempt that failed and could not clean up.
+        "<testcase classname=\"a\" name=\"test_g\" file=\"a.py\"><failure/></testcase>",
+        "<testcase classname=\"a\" name=\"test_g\" file=\"a.py\"><error/></testcase>",
+        "<testcase classname=\"a\" name=\"test_h\" file=\"a.py\"><skipped/><error/></testcase>",
+    ];
+    dir.write("pytest.xml", &pytest_report(&cases.concat()));
+    let rows = rows_of(&dir, &pytest(&["pytest.xml"]));
+    let found: Vec<Vec<Value>> = (rows.as_array().unwrap().iter())
+        .map(|row| row.as_array().unwrap()[2..].to_vec())
+        .collect();
+    let expected = json!([
+        [
+            "a/test_b.py::TestC::test_d[1]",
+            1,
+            "error",
+            "a/test_b.py",
+            0,
+            "TestC",
+            "test_d"
+        ],
+        ["pytest::internal", 1, "error", "", 0, "pytest", "internal"],
+        [
+            "...outside::test_e",
+            1,
+            "pass",
+            "",
+            1,
+            "...outside",
+            "test_e"
+        ],
+        [
+            "a.test_bc::test_f",
+            1,
+            "pass",
+            "a/test_b.py",
+            5,
+            "a.test_bc",
+            "test_f"
+        ],
+        [
+            "ci.a.test_b::test_f",
+            1,
+            "pass",
+            "a/test_b.py",
+            5,
+            "ci.a.test_b",
+            "test_f"
+        ],
+        ["a.py::test_g", 1, "fail", "a.py", 0, "", "test_g"],
+        ["a.py::test_g", 2, "error", "a.py", 0, "", "test_g"],
+        ["a.py::test_h", 1, "error", "a.py", 0, "", "test_h"],
+    ]);
+    assert_eq!(json!(found), expected);
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_pytest_report_that_cannot_be_read_whole_prints_no_rows() {
+    let dir = Dir::new();
+    dir.write("pytest.xml", &fixture("pytest.xml"));
+    let case = |attributes: &str| pytest_report(&format!("<testcase {attributes}/>"));
+    let whole = "classname=\"a\" name=\"test_b\" file=\"a.py\" line=\"0\"";
+    dir.write("bad.xml", &case(whole));
+    let row = json!(["r", "c", "a.py::test_b", 1, "pass", "a.py", 1, "", "test_b"]);
+    assert_eq!(rows_of(&dir, &pytest(&["bad.xml"])), json!([row]));
+    dir.write("bad.xml", &pytest_report(""));
+    assert_eq!(rows_of(&dir, &pytest(&["bad.xml"])), json!([]));
+    for (contents, part) in [
+        // The form that pytest writes by default.
+        (
+            case("classname=\"a\" name=\"test_b\""),
+            "`-o junit_family=xunit1`",
+        ),
+        (case(&whole.replace("name=\"test_b\"", "")), "`name`"),
+        (case(&whole.replace("\"0\"", "\"first\"")), "`first`"),
+        (case(&whole.replace("\"0\"", "\"-1\"")), "`-1`"),
+        (case(whole).replace("timestamp", "time"), "`timestamp`"),
+        ("{}".to_owned(), "bad.xml"),
+    ] {
+        dir.write("bad.xml", &contents);
+        let args = pytest(&["pytest.xml", "bad.xml"]);
+        dir.refuses(&args, 1, "invalid-report", &["bad.xml: ", part]);
     }
 }
 

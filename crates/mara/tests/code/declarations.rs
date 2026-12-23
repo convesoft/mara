@@ -540,6 +540,169 @@ fn any_expression_can_be_a_title() {
     }
 }
 
+/// Each way to write a pytest test, and functions that only look like one.
+const PYTEST: &str = r#"import pytest, unittest
+def test_plain(): pass
+async def test_async():
+    def test_nested(): pass
+    class TestClient(Base):
+        @decorated
+        def test_connection(self): pass
+@pytest.mark.parametrize("fixture", [1, 2])
+# A comment.
+@pytest.mark.slow
+def test_table(
+    fixture,
+):
+    assert fixture
+@pytest.fixture
+def test_data(): return 1
+@pytest.fixture(scope="module")
+@decorated
+def test_scoped(): return 1
+@decorated
+@fixture
+def test_imported(): return 1
+def helper(): pass
+def make_test(): pass
+class TestNotes:
+    def test_plain(self): pass
+    @staticmethod
+    def test_static(): pass
+    @pytest.fixture
+    def test_client(self): return 1
+    def helper(self): pass
+    class TestInner:
+        def test_plain(self): pass
+    if True:
+        def test_in_a_class(self): pass
+@decorated
+class Notes(unittest.TestCase):
+    def test_unit(self): pass
+    def setUp(self): pass
+class Helper:
+    def test_connection(self): pass
+class Meta(metaclass=ABCMeta):
+    def test_connection(self): pass
+if new:
+    def test_new(): pass
+elif old:
+    @decorated
+    def test_old(): pass
+else:
+    try:
+        with old:
+            def test_other(): pass
+    except Error:
+        class TestDeep:
+            class TestDeeper:
+                class TestDeepest:
+                    def test_deep(self): pass
+class Outer:
+    class TestInHelper:
+        def test_connection(self): pass
+class Empty( ):
+    def test_connection(self): pass
+class Flags(metaclass=ABCMeta, flag=True, other=1):
+    def test_connection(self): pass
+class Mixed(Base, metaclass=ABCMeta):
+    def test_mixed(self): pass
+text = """
+def test_quoted(): pass
+"""
+test_name = helper
+"#;
+
+// @mara verifies REQ-TEST-DECLARATIONS
+#[test]
+fn each_pytest_test_is_one_row_with_its_classes_and_lines() {
+    let mut project = project();
+    project.install_grammar("python");
+    let path = "scripts/test_notes.py";
+    project.write(path, PYTEST);
+    assert_eq!(found(&project), []);
+    project.install_tests("python");
+    assert_eq!(
+        found(&project),
+        [
+            at(path, 2, 2, "", "test_plain"),
+            at(path, 3, 7, "", "test_async"),
+            at(path, 8, 14, "", "test_table"),
+            at(path, 26, 26, "TestNotes", "test_plain"),
+            at(path, 27, 28, "TestNotes", "test_static"),
+            at(path, 33, 33, "TestNotes::TestInner", "test_plain"),
+            at(path, 35, 35, "TestNotes", "test_in_a_class"),
+            at(path, 38, 38, "Notes", "test_unit"),
+            at(path, 45, 45, "", "test_new"),
+            at(path, 47, 48, "", "test_old"),
+            at(path, 52, 52, "", "test_other"),
+            at(
+                path,
+                57,
+                57,
+                "TestDeep::TestDeeper::TestDeepest",
+                "test_deep"
+            ),
+            at(path, 66, 66, "Mixed", "test_mixed"),
+        ]
+    );
+    assert_eq!(execute(&project, "derived"), []);
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn a_marker_above_a_pytest_test_belongs_to_it() {
+    let mut project = project();
+    project.install_grammar("python");
+    project.install_tests("python");
+    project.write(
+        "scripts/test_notes.py",
+        "# @mara implements REQ-LOGIN\n@pytest.mark.slow\n@pytest.mark.skip\ndef test_top():\n    \
+         # @mara implements REQ-AUDIT\n    pass\n\nclass TestNotes:\n    \
+         @pytest.mark.slow\n    # @mara implements REQ-LOGIN-AUDIT\n    def test_top(self): pass\n\
+         text = \"# @mara implements REQ-LOGIN\"\n\
+         # A fixture.\n@pytest.fixture\ndef test_note(): pass\n\
+         class TestLast:\n    # The last test.\n    @pytest.mark.slow\n    def test_end(self): pass\n    \
+         # A comment at the end.\n# Another one.\n\
+         @pytest.fixture\n\ndef test_spaced(): pass\n",
+    );
+    // A test starts with its first decorator, another function below its decorators.
+    for (item, line, name) in [
+        ("REQ-LOGIN", 2, "test_top"),
+        ("REQ-AUDIT", 2, "test_top"),
+        ("REQ-LOGIN-AUDIT", 9, "test_top"),
+    ] {
+        let args = ["relation", "list", item, "--relation", "implemented_by"];
+        let result = project.json(&args, 0);
+        let links = result["connections"].as_array().unwrap();
+        assert_eq!(links.len(), 1, "{item}: {links:?}");
+        let code = &links[0]["neighbour"];
+        assert_eq!(code["line"], line, "{item}");
+        assert_eq!(code["declaration"], name, "{item}");
+    }
+    // `get` of a decorator or a line of the body returns the test with its decorators.
+    let top = "@pytest.mark.slow\n@pytest.mark.skip\ndef test_top():\n    \
+               # @mara implements REQ-AUDIT\n    pass\n";
+    let fixture = "def test_note(): pass\n";
+    let last = "    @pytest.mark.slow\n    def test_end(self): pass\n";
+    for (line, content) in [
+        (1, top),
+        (2, top),
+        (4, top),
+        (6, top),
+        (17, last),
+        (19, last),
+        (14, fixture),
+        (15, fixture),
+    ] {
+        let got = project.json(&["get", &format!("scripts/test_notes.py:{line}")], 0);
+        assert_eq!(got["content"], content, "line {line}");
+    }
+    // A fixture starts below its decorators, so a blank line between them belongs to the file.
+    let blank = project.json(&["get", "scripts/test_notes.py:23"], 0);
+    assert_eq!(blank["node"]["declaration"], serde_json::Value::Null);
+}
+
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn a_marked_test_call_owns_its_marker() {

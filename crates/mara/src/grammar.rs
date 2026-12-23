@@ -695,6 +695,8 @@ struct Worker {
     quoted: Vec<bool>,
     /// By pattern, whether it has the setting [`LINE_START`].
     line_start: Vec<bool>,
+    /// Marks a node whose tests the runner does not run.
+    excluded: Option<u32>,
     namespace: Capture,
     module: Capture,
     module_path: Option<u32>,
@@ -745,6 +747,7 @@ impl Worker {
             close: query.capture_index_for_name("test.close"),
             quoted: has_setting(&query, QUOTED),
             line_start: has_setting(&query, LINE_START),
+            excluded: query.capture_index_for_name("test.excluded"),
             namespace: Capture::new(&query, "namespace"),
             module: Capture::new(&query, "test.module"),
             module_path: query.capture_index_for_name("test.module.path"),
@@ -834,6 +837,9 @@ impl Worker {
                 }
             }
             closes.extend(captured(self.close).map(|close| close.node.byte_range()));
+            if let Some(node) = captured(self.excluded) {
+                syntax.excluded.push(node.node.byte_range());
+            }
             let path = captured(self.module_path);
             if let (Some((_, module)), Some(path)) = (self.module.find(found, contents), path) {
                 let file = text(path.node, contents);

@@ -1,14 +1,18 @@
 # The reporter profiles of `mara results read`: where a runner's XML report holds each value.
 #
-# `extends` takes over another profile's keys. A profile that lacks one of the first four keys is
+# `extends` takes over another profile's keys. A profile that lacks one of the first three keys is
 # only a base for others, and no `--reporter` names it.
 #
 # root      The report's root element.
 # run       The run's name, as a path from a `testcase` element.
+# test      The test's name, as such a path.
 # binary    The test binary, as such a path.
-# test      The test's name in its binary, as such a path.
-# result    The results that a child element of `testcase` gives the case itself; without one it
-#           passed.
+# class     The module and classes around the test, as such a path. A case can lack it, as it can
+#           lack the next two.
+# file      The file of the test, as such a path.
+# line      The line where the test starts, counted from 0, as such a path.
+# result    The results that a child element of `testcase` gives the case itself, the worst one if
+#           there are several; without one it passed.
 # earlier   The results of attempts before the case's own, one for each such child.
 # later     The results of attempts after it.
 #
@@ -27,6 +31,14 @@ run = "ancestor::testsuites[1]/@uuid"
 binary = "@classname"
 earlier = { flakyFailure = "fail", flakyError = "error" }
 later = { rerunFailure = "fail", rerunError = "error" }
+
+# In the `xunit1` form, the only one with `file` and `line`.
+[pytest]
+extends = "junit"
+run = "ancestor::testsuite[1]/@timestamp"
+class = "@classname"
+file = "@file"
+line = "@line"
 
 # Bats names no run, but the time when it wrote each file's results. Its `binary` is the test file.
 [bats]

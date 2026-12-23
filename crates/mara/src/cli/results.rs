@@ -7,6 +7,7 @@
 mod bats;
 mod crates;
 mod profile;
+mod pytest;
 mod vitest;
 
 use std::fs::File;
@@ -37,7 +38,8 @@ pub const READ: Operation = Operation {
 const REPORTER: Opt = Opt {
     name: "reporter",
     value: "name",
-    help: "The runner that wrote the reports: `nextest`, `bats`, or `vitest` for its JSON report.",
+    help: "The runner that wrote the reports: `nextest`, `pytest`, `bats`, or `vitest` for its JSON \
+           report.",
     repeatable: false,
     required: true,
     kind: Kind::Text,
@@ -105,6 +107,7 @@ const INVALID_METADATA: &str = "invalid-cargo-metadata";
 /// What places the cases of a runner.
 enum Source {
     Vitest,
+    Pytest,
     Nextest(Crates),
     /// The directory from which the report names files.
     Bats(PathBuf),
@@ -136,12 +139,13 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     let source = match reporter {
         VITEST => Source::Vitest,
         BATS => Source::Bats(base(context, required(args, &BASE_PATH)?)?),
-        _ => {
+        NEXTEST => {
             let metadata = required(args, &CARGO_METADATA)?;
             let crates = Crates::read(&read(context, metadata)?, &root)
                 .map_err(|why| Failure::new(INVALID_METADATA, format!("{metadata} {why}")))?;
             Source::Nextest(crates)
         }
+        _ => Source::Pytest,
     };
     let mut rows = Vec::new();
     for report in args.arguments() {
@@ -155,11 +159,12 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
                     attempts: case.attempts,
                     places: crates.places(case.binary, case.test),
                 });
-                cases.collect()
+                Ok(cases.collect())
             }),
             Source::Bats(base) => {
-                xml_cases(bytes, reporter, |cases| bats::cases(cases, base, &root))
+                xml_cases(bytes, reporter, |cases| Ok(bats::cases(cases, base, &root)))
             }
+            Source::Pytest => xml_cases(bytes, reporter, |cases| pytest::cases(cases, &root)),
         };
         let cases =
             cases.map_err(|why| Failure::new(INVALID_REPORT, format!("{report}: {why}")))?;
@@ -183,7 +188,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
 fn xml_cases(
     report: Vec<u8>,
     reporter: &str,
-    place: impl Fn(Vec<profile::Case>) -> Vec<Case>,
+    place: impl Fn(Vec<profile::Case>) -> Result<Vec<Case>, String>,
 ) -> Result<Vec<Case>, String> {
     let text = String::from_utf8(report).map_err(|_| "it is not UTF-8")?;
     // Without a DTD, no entity can expand.
@@ -194,7 +199,7 @@ fn xml_cases(
     let document =
         Document::parse_with_options(&text, options).map_err(|error| error.to_string())?;
     let profile = Profile::named(reporter).expect("checked before the operation ran");
-    Ok(place(profile.cases(&document)?))
+    place(profile.cases(&document)?)
 }
 
 /// The directory from which Bats names files when `path` is its first argument: that directory, or
