@@ -147,11 +147,11 @@ CREATE FUNCTION billing.test_tax() RETURNS SETOF text LANGUAGE sql AS $$ … $$;
 | The script stopped, or ran another number of assertions than it planned | The assertions that ran keep their results, and the others are `not_run`. The script is one more case, with the result `error` |
 | A `SELECT` with several rows | A case for each row. Every one must pass |
 | Several assertions of a script with one description | `ambiguous` |
-| An assertion inside a function that `runtests()` runs | Part of the result of that function |
+| An assertion inside a function that `runtests()` runs | Part of the result of that function. When one failed after `todo()` or was skipped, the function is `fail` or `skipped`, although pgTAP passes it |
 
 Mara cannot place these cases, and the test is `not_run` or `ambiguous`:
 
-- An assertion without a plain description, `'…'`, as its last argument. Either pgTAP describes it, as for `has_table('invoice')`, or the description is computed, as with `format(…)`, `E'…'` or `$$…$$`. Such a description can be equal to the plain one of another assertion in the script, and then counts for it.
+- An assertion without a plain description, `'…'`. It has none, as `is(total, 'paid')`, pgTAP writes it, as for `has_table('invoice')` and `isa_ok(…)`, or it is computed, as with `format(…)`, `E'…'` or `$$…$$`. Such a description can be equal to the plain one of another assertion in the script, and then counts for it.
 - An assertion that a script includes with `\i`, because its case has the name of the including script. Give it a description that the including script does not use.
 - A function that several files declare, as after `CREATE OR REPLACE FUNCTION` in a later migration.
 
@@ -250,7 +250,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - A Rust test is a function with an attribute whose path ends in `test`, such as `#[test]` or `#[tokio::test]`, or in `rstest`, `test_case` or `test_matrix`. The last three generate cases in a module with the function's name.
 - A JavaScript or TypeScript test is a call of `test` or `it` with a title, also with Vitest's modifiers, such as `test.skip`, `it.skipIf(…)` and `test.each(…)`. `describe` and `suite` give the suites. A marker above the call belongs to it.
 - A Bats test is a block `@test "title" { … }` whose `@test` starts a line, or a function, with `()` or `function`, that has `# @test` after its opening brace. A marker above it belongs to it, and [most markers in its body](#match-bats-cases-to-linked-tests). `setup`, `teardown` and helper functions are no tests.
-- A pgTAP test is a `SELECT` whose only column is one assertion, such as `ok(…)`, `is(…)` or `has_table(…)`, or a function without parameters whose name starts with `test`, as `runtests()` finds it. The name of an assertion is the plain description in its last argument, where a quote stays doubled, or the whole call. `plan`, `finish`, `skip`, `todo`, setup functions and your own assertion functions are no tests.
+- A pgTAP test is a statement `SELECT`, also after `WITH`, whose only column is one assertion, such as `ok(…)`, `is(…)` or `has_table(…)`, or a function without parameters whose name starts with `test`, as `runtests()` finds it. The name of an assertion is its plain description, where a quote stays doubled, or the whole call. An assertion inside another statement, as in `UNION` or `PREPARE`, is no test. `plan`, `finish`, `skip`, `todo`, setup functions and your own assertion functions are no tests.
 - A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`. Mara cannot see that such a call shares the line of a test with a [computed title](#when-a-case-fits-several-tests), and would give its case to that test. Keep them on separate lines.
 - A JavaScript or TypeScript query pinned at commit `3238eb1` misses a title in parentheses or with a type, `await`, `new`, an assignment or a unary operator, as `test(name as string, …)`. On a shared line, the case of such a test can count for another one. Run [`mara code update`](code.mara.md#update-pins).
 - A Python test is a function or method whose name starts with `test`. It starts with its first decorator, and a marker above or below a decorator belongs to it. Fixtures, everything inside a function, and the methods of a class that is no test class are no tests. A test class has a name that starts with `Test`, or a base class, as `unittest.TestCase` tests have. The classes give the suites.
@@ -539,7 +539,8 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 | Justifies | [REQ-LEAN-TEST-RESULTS](#01MAF9GSPEZ6HDXQZYXARKRX64) |
 
 - **Decision** pgTAP is the test framework for PostgreSQL and `pg_prove` its runner. Read the TAP that `pg_prove` keeps for each script with `PERL_TEST_HARNESS_DUMP_TAP`. It needs no plugin, and a file's path below the directory is that of the script.
-- **Decision** Take a script's own assertions as cases. For a function that `runtests()` ran, take the function's result, because its body is only a string to the grammar.
+- **Decision** Take a script's own assertions as cases. For a function that `runtests()` ran, take one case, because its body is only a string to the grammar. A skipped assertion or one that failed after `todo()` decides its result, because pgTAP passes such a function.
+- **Decision** Tell an assertion's description from its other arguments by their number for each pgTAP function. Taking the last string would name `is(status, 'paid')` `paid`, and another assertion's result could count for it.
 - **Decision** Place a function by its name with the schema, in any file. The TAP does not say where the database got it from.
 - **Decision** Report a script that stopped as one more case and keep the results before it. Refusing it would hide the results of every other script.
 - **Rejected** The JUnit report of `TAP::Formatter::JUnit`. It is a separate module, changes the names of files, and shows skipped and expected failures as plain cases.

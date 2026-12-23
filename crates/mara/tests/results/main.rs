@@ -1012,9 +1012,12 @@ fn the_tap_of_pg_prove_gives_a_row_for_each_case_with_its_script() {
     let (invoice, unit) = ("tests/invoice.sql", "tests/unit/invoice.sql");
     let expected = json!([
         function(1, "app.test_helper", "fail"),
-        function(2, "app.test_stops", "fail"),
-        function(3, "app.test_tax", "fail"),
-        function(4, "app.test_total", "pass"),
+        // pgTAP passes both functions, whose only assertion did not run or failed.
+        function(2, "app.test_skip", "skipped"),
+        function(3, "app.test_stops", "fail"),
+        function(4, "app.test_tax", "fail"),
+        function(5, "app.test_todo", "fail"),
+        function(6, "app.test_total", "pass"),
         row(invoice, 1, "Table invoice should exist", "pass"),
         row(invoice, 2, "adds lines", "pass"),
         row(invoice, 3, "adds tax", "fail"),
@@ -1040,7 +1043,7 @@ fn the_tap_of_pg_prove_gives_a_row_for_each_case_with_its_script() {
     let below = dir.project().join("target");
     let read = dir.mara_in(&below, &pg_prove(&["tap"]));
     let rows: Value = serde_json::from_str(&read.stdout).unwrap();
-    assert_eq!(rows[5][5], "target/tests/invoice.sql");
+    assert_eq!(rows[7][5], "target/tests/invoice.sql");
     let read = dir.mara_in(
         &dir.root,
         &[
@@ -1051,7 +1054,7 @@ fn the_tap_of_pg_prove_gives_a_row_for_each_case_with_its_script() {
     );
     let rows: Value = serde_json::from_str(&read.stdout).unwrap();
     assert_eq!(
-        (&rows[5][2], &rows[5][5]),
+        (&rows[7][2], &rows[7][5]),
         (&json!("tests/invoice.sql 2 adds lines"), &json!(""))
     );
 }
@@ -1089,6 +1092,21 @@ fn a_script_whose_tap_is_not_whole_gives_an_error() {
         ("ok 1 - a # TODO b\n1..1\n", &[("a", "pass")]),
         ("ok 1 - a # TODO & SKIP b\n1..1\n", &[("a", "skipped")]),
         ("not ok 1 - a # skip b\n1..1\n", &[("a", "skipped")]),
+        ("ok 1 # TODO b # SKIP c\n1..1\n", &[("", "skipped")]),
+        ("ok 1 - a #1 # TODO b\n1..1\n", &[("a #1", "pass")]),
+        // These are no directives.
+        ("ok 1 - a #todos\n1..1\n", &[("a #todos", "pass")]),
+        ("ok 1 - a #skipped b\n1..1\n", &[("a #skipped b", "pass")]),
+        ("ok 1 - a \\# SKIP b\n1..1\n", &[("a \\# SKIP b", "pass")]),
+        // The worst result of a function's assertions is its own.
+        (
+            "# Subtest: a()\n    not ok 1 # TODO b\n    ok 2 # SKIP c\n    1..2\nok 1 - a\n1..1\n",
+            &[("a", "fail")],
+        ),
+        (
+            "# Subtest: a()\n    ok 1 # SKIP b\n    ok 2 - c\n    1..2\nok 1 - a\n1..1\n",
+            &[("a", "skipped")],
+        ),
     ] {
         dir.write("tap/a.sql", tap);
         let rows = rows_of(&dir, &pg_prove(&["tap"]));

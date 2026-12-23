@@ -35,9 +35,10 @@ pub fn scripts(directory: &Path) -> io::Result<Vec<PathBuf>> {
 /// working directory `cwd`, with its file below `root`, the canonical project root.
 ///
 /// Only a line that starts with `ok` or `not ok` is a case: the assertions inside a function that
-/// `runtests()` ran are indented, and that function's own case follows them. A report without a
-/// plan or with another number of cases gives one more, named after the script, since the script
-/// stopped early or its results are incomplete.
+/// `runtests()` ran are indented, and that function's own case follows them. pgTAP passes a function
+/// whose assertions were skipped or failed after `todo()`, so they decide its result here. A report
+/// without a plan or with another number of cases gives one more, named after the script, since the
+/// script stopped early or its results are incomplete.
 pub fn cases(report: &[u8], script: &str, cwd: &Path, root: &Path) -> Result<Vec<Case>, String> {
     let path = below(root, &cwd.join(script));
     let shown = path.as_deref().unwrap_or(script);
@@ -58,20 +59,28 @@ pub fn cases(report: &[u8], script: &str, cwd: &Path, root: &Path) -> Result<Vec
     let mut plan = None;
     let mut whole = true;
     let mut skipped = false;
-    // The function whose assertions the next case sums up.
+    // The function whose assertions the next case sums up, and their result.
     let mut function = None;
     for line in report.lines() {
         if let Some(name) = line.strip_prefix("# Subtest: ") {
-            function = name.strip_suffix("()");
+            function = (name.strip_suffix("()")).map(|name| (name, Outcome::Pass));
+        } else if let (Some((_, inner)), Some((passed, rest))) =
+            (&mut function, line.strip_prefix("    ").and_then(result))
+        {
+            match directive(rest).1 {
+                _ if !passed => *inner = Outcome::Fail,
+                true if *inner == Outcome::Pass => *inner = Outcome::Skipped,
+                _ => {}
+            }
         } else if let Some((passed, rest)) = result(line) {
             let count = cases.len() + 1;
             let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
             let (number, rest) = rest.split_at(digits);
             whole &= number.is_empty() || number.parse() == Ok(count);
-            let (description, directive) = directive(rest.trim_start());
+            let (description, skip) = directive(rest.trim_start());
             let description = description.strip_prefix("- ").unwrap_or(description);
-            let outcome = match (directive, passed) {
-                (Some(Directive::Skip), _) => Outcome::Skipped,
+            let outcome = match (skip, passed) {
+                (true, _) => Outcome::Skipped,
                 (_, true) => Outcome::Pass,
                 (_, false) => Outcome::Fail,
             };
@@ -79,14 +88,21 @@ pub fn cases(report: &[u8], script: &str, cwd: &Path, root: &Path) -> Result<Vec
                 .trim_end()
                 .to_owned();
             // Source doubles a quote inside a string, and the test query keeps it so.
-            cases.push(match function.take() == Some(description) {
-                true => case(name, outcome, FUNCTION, description.to_owned()),
-                false => case(name, outcome, "", description.replace('\'', "''")),
+            cases.push(match function.take() {
+                Some((function, inner)) if function == description => {
+                    let outcome = if outcome == Outcome::Pass {
+                        inner
+                    } else {
+                        outcome
+                    };
+                    case(name, outcome, FUNCTION, description.to_owned())
+                }
+                _ => case(name, outcome, "", description.replace('\'', "''")),
             });
         } else if let Some((count, rest)) = planned(line) {
             whole &= plan.is_none();
             plan = Some(count);
-            skipped = count == 0 && matches!(directive(rest).1, Some(Directive::Skip));
+            skipped = count == 0 && directive(rest).1;
         } else if line.starts_with("Bail out!") {
             whole = false;
         }
@@ -97,11 +113,6 @@ pub fn cases(report: &[u8], script: &str, cwd: &Path, root: &Path) -> Result<Vec
         cases.push(case(shown.to_owned(), Outcome::Skipped, "", String::new()));
     }
     Ok(cases)
-}
-
-enum Directive {
-    Skip,
-    Todo,
 }
 
 /// Whether the case of `line` passed, and what follows `ok` or `not ok`, or `None` when the line is
@@ -126,18 +137,28 @@ fn planned(line: &str) -> Option<(usize, &str)> {
     Some((rest[..end].parse().ok()?, &rest[end..]))
 }
 
-/// The description of a case, and the directive after its `#`. pgTAP writes both of a skipped TODO
-/// test, as `# TODO & SKIP reason`, which did not run.
-fn directive(text: &str) -> (&str, Option<Directive>) {
-    for (at, _) in text.match_indices('#') {
+/// The description of a case before its first directive, and whether one of them is `SKIP`. A
+/// directive is the word `TODO` or `SKIP` after a `#` that no backslash escapes, as `pg_prove` reads
+/// it. pgTAP writes two for a skipped TODO test, as `# TODO & SKIP reason` or `# TODO why # SKIP
+/// reason`, which did not run.
+fn directive(text: &str) -> (&str, bool) {
+    let mut directives = text.match_indices('#').filter_map(|(at, _)| {
+        let escapes = text[..at].bytes().rev().take_while(|&byte| byte == b'\\');
         let after = text[at + 1..].trim_start().to_ascii_uppercase();
-        let found = match (after.starts_with("TODO"), after.starts_with("SKIP")) {
-            (true, _) if after.starts_with("TODO & SKIP") => Directive::Skip,
-            (true, _) => Directive::Todo,
-            (_, true) => Directive::Skip,
-            _ => continue,
+        let is = |word: &str| {
+            let rest = after.strip_prefix(word)?;
+            let ends = !rest.starts_with(|next: char| next.is_alphanumeric() || next == '_');
+            ends.then_some(rest)
         };
-        return (text[..at].trim_end(), Some(found));
+        let todo = is("TODO");
+        let skip = is("SKIP").is_some() || todo.is_some_and(|rest| rest.starts_with(" & SKIP"));
+        (escapes.count() % 2 == 0 && (skip || todo.is_some())).then_some((at, skip))
+    });
+    match directives.next() {
+        Some((at, skip)) => {
+            let skip = skip || directives.any(|(_, skip)| skip);
+            (text[..at].trim_end(), skip)
+        }
+        None => (text, false),
     }
-    (text, None)
 }

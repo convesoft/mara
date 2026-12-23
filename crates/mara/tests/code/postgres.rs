@@ -272,8 +272,64 @@ const PGTAP: &[(&str, &str, bool)] = &[
         false,
     ),
     ("SELECT pass('counts') FROM t", "counts", false),
-    // Without a description, pgTAP writes one of its own.
-    ("SELECT has_table('t')", "t", false),
+    (
+        "WITH n (a) AS (VALUES (1)) SELECT ok(a > 0, 'positive') FROM n ORDER BY 1",
+        "positive",
+        false,
+    ),
+    // Without a description, pgTAP writes one of its own, or none.
+    ("SELECT has_table('t')", "has_table('t')", true),
+    ("SELECT has_table('t', 'exists')", "exists", false),
+    ("SELECT is(a, 'paid')", "is(a, 'paid')", true),
+    ("SELECT cmp_ok(a, '<', 'b')", "cmp_ok(a, '<', 'b')", true),
+    ("SELECT cmp_ok(a, '<', 'b', 'sorts')", "sorts", false),
+    (
+        "SELECT fk_ok('a', 'b', 'c', 'd')",
+        "fk_ok('a', 'b', 'c', 'd')",
+        true,
+    ),
+    (
+        "SELECT fk_ok('a', 'b', 'c', 'd', 'refers')",
+        "refers",
+        false,
+    ),
+    (
+        "SELECT fk_ok('s', 'a', 'b', 's', 'c', 'd')",
+        "fk_ok('s', 'a', 'b', 's', 'c', 'd')",
+        true,
+    ),
+    (
+        "SELECT fk_ok('s', 'a', 'b', 's', 'c', 'd', 'refers too')",
+        "refers too",
+        false,
+    ),
+    (
+        "SELECT trigger_is('s', 't', 'r', 's', 'f')",
+        "trigger_is('s', 't', 'r', 's', 'f')",
+        true,
+    ),
+    (
+        "SELECT trigger_is('s', 't', 'r', 's', 'f', 'audits')",
+        "audits",
+        false,
+    ),
+    // pgTAP extends this one: `one isa integer`.
+    (
+        "SELECT isa_ok(1, 'int', 'one')",
+        "isa_ok(1, 'int', 'one')",
+        true,
+    ),
+    // The second of three arguments is an error code when it has five characters.
+    (
+        "SELECT throws_ok('q', '22012', 'by zero')",
+        "throws_ok('q', '22012', 'by zero')",
+        true,
+    ),
+    (
+        "SELECT throws_ok('q', 'by zero', 'divides')",
+        "divides",
+        false,
+    ),
     (
         "SELECT ok(true, format('%s', 1))",
         "ok(true, format('%s', 1))",
@@ -296,7 +352,9 @@ const PGTAP: &[(&str, &str, bool)] = &[
     ("SELECT * FROM runtests('app'::name)", "", false),
     ("SELECT ok_later(1, 'x')", "", false),
     ("SELECT 'ok(true, ''quoted'')'", "", false),
-    ("PREPARE q AS SELECT 1", "", false),
+    // The assertion is part of another statement.
+    ("PREPARE q AS SELECT ok(true, 'prepared')", "", false),
+    ("SELECT * FROM (SELECT ok(true, 'inner')) t", "", false),
 ];
 
 /// Functions with a marker each, and the name of the test that `runtests()` makes of it.
@@ -352,6 +410,10 @@ fn pgtap_assertions_and_test_functions_are_tests_that_own_their_markers() {
         let name = &function[..function.find('(').unwrap()];
         add(&sql, Some(name), test.then_some(false));
     }
+    // The grammar reads this body, and its assertion is still a part of the function.
+    let atomic = "CREATE FUNCTION app.setup_atomic() RETURNS text LANGUAGE sql BEGIN ATOMIC\n\
+                  SELECT ok(true, 'in setup');\nEND";
+    add(atomic, Some("app.setup_atomic"), None);
     project.write("tests/a.sql", source);
 
     let mut mcp = project.mcp();
