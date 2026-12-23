@@ -17,7 +17,7 @@
   (#match? @_decorator "^@\\s*([\\w.]*\\.)?(fixture|yield_fixture)\\b"))
 
 ; Classes whose name does not start with `Test`, unless a base class can make them test classes, as
-; `unittest.TestCase` does.
+; `unittest.TestCase` does. No base class can follow a keyword argument.
 ((class_definition
     name: (identifier) @_class
     !superclasses
@@ -25,9 +25,15 @@
   (#not-match? @_class "^Test"))
 ((class_definition
     name: (identifier) @_class
-    superclasses: (argument_list . (keyword_argument) .)
+    superclasses: (argument_list . (keyword_argument))
     body: (block) @test.excluded)
   (#not-match? @_class "^Test"))
+((class_definition
+    name: (identifier) @_class
+    superclasses: (argument_list) @_bases
+    body: (block) @test.excluded)
+  (#not-match? @_class "^Test")
+  (#match? @_bases "^\\(\\s*\\)$"))
 
 ; Classes around tests.
 (class_definition name: (identifier) @namespace.name) @namespace.definition

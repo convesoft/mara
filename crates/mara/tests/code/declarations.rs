@@ -425,6 +425,12 @@ else:
 class Outer:
     class TestInHelper:
         def test_connection(self): pass
+class Empty( ):
+    def test_connection(self): pass
+class Flags(metaclass=ABCMeta, flag=True, other=1):
+    def test_connection(self): pass
+class Mixed(Base, metaclass=ABCMeta):
+    def test_mixed(self): pass
 text = """
 def test_quoted(): pass
 """
@@ -461,6 +467,7 @@ fn each_pytest_test_is_one_row_with_its_classes_and_lines() {
                 "TestDeep::TestDeeper::TestDeepest",
                 "test_deep"
             ),
+            at(path, 66, 66, "Mixed", "test_mixed"),
         ]
     );
     assert_eq!(execute(&project, "derived"), []);
@@ -480,7 +487,8 @@ fn a_marker_above_a_pytest_test_belongs_to_it() {
          text = \"# @mara implements REQ-LOGIN\"\n\
          # A fixture.\n@pytest.fixture\ndef test_note(): pass\n\
          class TestLast:\n    # The last test.\n    @pytest.mark.slow\n    def test_end(self): pass\n    \
-         # A comment at the end.\n# Another one.\n",
+         # A comment at the end.\n# Another one.\n\
+         @pytest.fixture\n\ndef test_spaced(): pass\n",
     );
     // A test starts with its first decorator, another function below its decorators.
     for (item, line, name) in [
@@ -514,6 +522,9 @@ fn a_marker_above_a_pytest_test_belongs_to_it() {
         let got = project.json(&["get", &format!("scripts/test_notes.py:{line}")], 0);
         assert_eq!(got["content"], content, "line {line}");
     }
+    // A fixture starts below its decorators, so a blank line between them belongs to the file.
+    let blank = project.json(&["get", "scripts/test_notes.py:23"], 0);
+    assert_eq!(blank["node"]["declaration"], serde_json::Value::Null);
 }
 
 // @mara verifies REQ-CODE-MARKER-LINKS

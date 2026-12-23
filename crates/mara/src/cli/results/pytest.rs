@@ -61,6 +61,7 @@ fn place(case: &profile::Case, root: &Path) -> Result<Place, String> {
     let line = match case.line {
         "" => 0,
         line => (line.parse::<i32>().ok())
+            .filter(|line| *line >= 0)
             .and_then(|line| line.checked_add(1))
             .ok_or_else(|| format!("a `testcase` has the line `{line}`"))?,
     };

@@ -2,7 +2,7 @@
 //! found in a file, the markers of its comments and the declaration that owns each marker and each
 //! line.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// What a grammar found in one file, as byte ranges of its contents. The host parses; the
@@ -203,24 +203,23 @@ fn tests(
     tests
 }
 
-/// The tests of `syntax` that no excluded node contains, by start.
+/// The tests of `syntax` that no excluded node contains, by start, and the others.
 fn collected<'s>(
     syntax: &'s Syntax,
     cut: &dyn Fn(&Range<usize>) -> Range<usize>,
-) -> Vec<&'s NamedTest> {
+) -> (Vec<&'s NamedTest>, Vec<&'s NamedTest>) {
     let mut found: Vec<&NamedTest> = syntax.tests.iter().collect();
     found.sort_by_key(|test| cut(&test.test.range).start);
     let mut excluded: Vec<Range<usize>> = syntax.excluded.iter().map(cut).collect();
     excluded.sort_by_key(|range| range.start);
     let (mut excluded, mut inside) = (excluded.into_iter().peekable(), 0);
-    found.retain(|test| {
+    found.into_iter().partition(|test| {
         let start = cut(&test.test.range).start;
         while let Some(node) = excluded.next_if(|node| node.start <= start) {
             inside = inside.max(node.end);
         }
         inside <= start
-    });
-    found
+    })
 }
 
 /// The modules of `syntax` by start that no namespace contains: inside one, the directory that a
@@ -343,18 +342,20 @@ impl Outline {
 
         // A test that starts with its attributes, as a decorated function in Python, is one
         // declaration with the function below them. By where that starts, the range of the test.
-        let mut collected = collected(syntax, &cut);
-        let mut whole: HashMap<usize, Range<usize>> = HashMap::new();
-        for test in &collected {
+        let (mut collected, others) = collected(syntax, &cut);
+        let below = |test: &&NamedTest| {
             let range = cut(&test.test.range);
             let run = runs.partition_point(|run| run.range.start < range.start);
-            if runs
-                .get(run)
-                .is_some_and(|run| run.range.start == range.start)
-            {
-                whole.insert(next[run], range);
-            }
-        }
+            let starts = (runs.get(run)).is_some_and(|run| run.range.start == range.start);
+            starts.then(|| (next[run], range))
+        };
+        let whole: HashMap<usize, Range<usize>> = collected.iter().filter_map(below).collect();
+        // Of a function that is no test, only the declaration below its attributes counts.
+        let no_test: HashSet<Range<usize>> = others
+            .iter()
+            .filter_map(below)
+            .map(|(_, range)| range)
+            .collect();
         let below_attributes = |range: &Range<usize>| {
             (whole.get(&range.start)).is_some_and(|test| test.end == range.end)
         };
@@ -364,7 +365,9 @@ impl Outline {
             .declarations
             .iter()
             .map(|declaration| (cut(&declaration.range), declaration))
-            .filter(|(range, _)| !range.is_empty() && !below_attributes(range))
+            .filter(|(range, _)| {
+                !range.is_empty() && !below_attributes(range) && !no_test.contains(range)
+            })
             .collect();
         found.sort_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)));
         found.dedup_by(|later, earlier| later.0 == earlier.0);

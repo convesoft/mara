@@ -882,6 +882,7 @@ fn a_pytest_report_that_cannot_be_read_whole_prints_no_rows() {
         ),
         (case(&whole.replace("name=\"test_b\"", "")), "`name`"),
         (case(&whole.replace("\"0\"", "\"first\"")), "`first`"),
+        (case(&whole.replace("\"0\"", "\"-1\"")), "`-1`"),
         (case(whole).replace("timestamp", "time"), "`timestamp`"),
         ("{}".to_owned(), "bad.xml"),
     ] {
