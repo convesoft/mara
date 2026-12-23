@@ -1,23 +1,24 @@
-//! `code add`: REQ-ONLY-CODE-ADD-DOWNLOADS in `docs/code.mara.md`.
+//! `code add` and `code update`: REQ-ONLY-CODE-COMMANDS-DOWNLOAD and REQ-UPDATE-OUTDATED-PINS in
+//! `docs/code.mara.md`.
 //!
-//! It fetches a grammar's `.wasm` and `tags.scm` from the built-in catalog or from a given
+//! `code add` fetches a grammar's `.wasm` and `tags.scm` from the built-in catalog or from a given
 //! repository, and Mara's test query for its language, checks them against the checksum it knows, stores them in the per-user cache and
-//! pins them in the configuration through the write procedure. The client runs it itself: no
-//! daemon and no MCP tool serves it, and it reads no document or code file.
+//! pins them in the configuration through the write procedure. `code update` does so for the pins
+//! that the catalog has replaced. The client runs both itself: no daemon and no MCP tool serves
+//! them, and they read no document or code file.
 
-mod catalog;
 mod fetch;
 mod pin;
 
 use std::fs;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mara::grammar::{self, TAGS_FILE, TESTS_FILE, WASM_FILE};
 use mara::write::{self, Basis, FileWrite, WriteLock};
 use mara_engine::config::{
-    CHECKSUM_PREFIX, COMMIT_FORM, CONFIG_PATH, GrammarPin, TestsPin, check_repository, is_commit,
-    is_grammar_version, is_language_name, parse_config, repository,
+    CHECKSUM_PREFIX, COMMIT_FORM, CONFIG_PATH, Config, GrammarPin, Language, TestsPin,
+    check_repository, is_commit, is_grammar_version, is_language_name, parse_config, repository,
 };
 use mara_engine::diagnostic::Severity;
 use mara_engine::hash::Hash;
@@ -26,6 +27,7 @@ use tree_sitter::wasmtime;
 
 use super::{
     Args, Argument, Context, FORMAT_VERSION, Failure, Kind, Operation, Opt, Response, Run, SUCCESS,
+    catalog,
 };
 
 pub const ADD: Operation = Operation {
@@ -39,6 +41,18 @@ pub const ADD: Operation = Operation {
     }],
     options: &[REPOSITORY, VERSION, TESTS],
     run: Run::Command(code_add),
+};
+
+pub const UPDATE: Operation = Operation {
+    words: &["code", "update"],
+    summary: "Moves each grammar and test query pin that this Mara's catalog has replaced to the \
+              catalog's, for one language or all, and caches the files for this user.",
+    arguments: &[Argument {
+        name: "language?",
+        help: "The code language, as `[code.languages.<language>]` names it; all when left out.",
+    }],
+    options: &[],
+    run: Run::Command(code_update),
 };
 
 /// `--repository <url>`: a grammar repository instead of the catalog, trusted on first use.
@@ -211,15 +225,10 @@ impl TestsSource {
     }
 }
 
-// @mara implements REQ-ONLY-CODE-ADD-DOWNLOADS
+// @mara implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let language = args.argument(0);
-    if !is_language_name(language) {
-        return Err(Failure::rejected(format!(
-            "`{language}` is no language name: lowercase ASCII letters and digits in parts \
-             joined by single `_` or `-`"
-        )));
-    }
+    check_language(language)?;
     let given = match (args.value(REPOSITORY.name), args.value(VERSION.name)) {
         (Some(url), Some(version)) => {
             let url = repository(url)
@@ -242,24 +251,7 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     };
     let root = context.root()?;
     let lock = WriteLock::take(&root)?;
-    let (bytes, basis) = Basis::read(&lock, CONFIG_PATH, context.work)?;
-    let Some(bytes) = bytes else {
-        let message = format!("{CONFIG_PATH} is gone");
-        return Err(Failure::new("changed-file", message));
-    };
-    let (config, problems) = parse_config(&bytes);
-    let errors: Vec<_> = (problems.into_iter())
-        .filter(|problem| problem.severity == Severity::Error)
-        .collect();
-    if !errors.is_empty() {
-        return Err(Failure {
-            diagnostics: errors,
-            ..Failure::new(
-                "invalid-project",
-                format!("{CONFIG_PATH} has errors: fix them before pinning a grammar"),
-            )
-        });
-    }
+    let (text, config, basis) = configuration(&lock, context)?;
     let catalog = catalog::load().map_err(|why| Failure::new("io-error", why))?;
     let entry = catalog.find(language);
     let declared = config.code.iter().find(|known| known.name == language);
@@ -310,8 +302,6 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                 .is_some_and(|known| (&known.commit, known.checksum) == (&pin.commit, pin.checksum))
         })
     };
-    let text = String::from_utf8(bytes)
-        .map_err(|_| Failure::new("invalid-utf8", format!("{CONFIG_PATH} is not UTF-8")))?;
     let plan = |checksum: Hash, tests: Option<&TestsPin>| {
         let pin = GrammarPin {
             version: source.version.clone(),
@@ -344,27 +334,8 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         tests = None;
         unpinned = Some(why);
     }
-    let cache = grammar::cache_root().ok_or_else(|| {
-        let message = "the environment names no home directory for the grammar cache: set HOME";
-        Failure::new("io-error", message.to_owned())
-    })?;
-    let cached = source.expected.and_then(|checksum| {
-        let pin = GrammarPin {
-            version: source.version.clone(),
-            checksum,
-            repository: None,
-            line: 0,
-        };
-        let directory = grammar::grammar_dir(&cache, language, &pin);
-        let wasm = fs::read(directory.join(WASM_FILE)).ok()?;
-        let tags = fs::read(directory.join(TAGS_FILE)).ok()?;
-        (grammar::checksum(&wasm, &tags) == checksum).then_some(checksum)
-    });
-    let fetched = cached.is_none();
-    let checksum = match cached {
-        Some(checksum) => checksum,
-        None => fetch_and_store(&cache, language, &source)?,
-    };
+    let cache = cache()?;
+    let (checksum, fetched) = store_grammar(&cache, language, &source)?;
     let pin = GrammarPin {
         version: source.version.clone(),
         checksum,
@@ -373,22 +344,11 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     };
     // A refusal from here on leaves the project's files as they were; the cache keeps the files
     // that matched their checksum.
-    let kept = |mut failure: Failure| {
-        if fetched {
-            let directory = grammar::grammar_dir(&cache, language, &pin);
-            let note = format!(
-                "; the per-user grammar cache keeps the verified files in {}",
-                directory.display()
-            );
-            let messages = (failure.diagnostics.iter_mut().map(|d| &mut d.message))
-                .chain([&mut failure.message]);
-            for message in messages {
-                *message = message.replace("nothing was written", "no project file was written");
-                message.push_str(&note);
-            }
-        }
-        failure
+    let stored = match fetched {
+        true => vec![grammar::grammar_dir(&cache, language, &pin)],
+        false => Vec::new(),
     };
+    let kept = |failure| kept(failure, &stored);
     let (tests, fetched_tests) = match &tests {
         Some(tests) => {
             let (checksum, fetched) = tests.store(&cache, language).map_err(kept)?;
@@ -423,6 +383,306 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         (response.human).push_str(&format!("no test query was pinned: {why}\n"));
     }
     Ok(response)
+}
+
+/// What `code update` does with one language.
+struct Update<'c> {
+    language: &'c Language,
+    pins: catalog::Pins,
+    /// The catalog's grammar, in place of an outdated one, with its checksum and whether it was
+    /// fetched.
+    grammar: Option<(Source, GrammarPin, bool)>,
+    /// The catalog's test query, likewise.
+    tests: Option<(TestsSource, TestsPin, bool)>,
+}
+
+// @mara implements REQ-UPDATE-OUTDATED-PINS
+fn code_update(context: &mut Context, args: &Args) -> Result<Response, Failure> {
+    let only = args.arguments().first().map(String::as_str);
+    if let Some(language) = only {
+        check_language(language)?;
+    }
+    let root = context.root()?;
+    let lock = WriteLock::take(&root)?;
+    let (text, config, basis) = configuration(&lock, context)?;
+    let catalog = catalog::load().map_err(|why| Failure::new("io-error", why))?;
+    let languages: Vec<&Language> = (config.code.iter())
+        .filter(|language| only.is_none_or(|name| language.name == name))
+        .collect();
+    if let (Some(name), true) = (only, languages.is_empty()) {
+        return Err(Failure::new(
+            UNKNOWN_GRAMMAR,
+            format!(
+                "the configuration does not declare `{name}`, so it has no pin to update; \
+                 `mara code add` pins a new language"
+            ),
+        ));
+    }
+    // The whole edit is planned before a connection, with the checksums of the catalog.
+    let mut edited = text.clone();
+    let mut updates = Vec::new();
+    for language in languages {
+        let name = &language.name;
+        let pins = catalog.pins(language);
+        let mut update = Update {
+            language,
+            pins,
+            grammar: None,
+            tests: None,
+        };
+        if let catalog::Pins::Outdated { grammar, tests } = pins {
+            let entry = catalog
+                .find(name)
+                .expect("the catalog has replaced its pins");
+            let source = Source::catalog(entry);
+            if let Some((commit, checksum)) = entry.tests.as_ref().filter(|_| tests) {
+                let source =
+                    TestsSource::find(name, Some(commit.as_str()), None, &catalog, &source)
+                        .expect("a commit is given");
+                let pin = source.pin(*checksum);
+                update.tests = Some((source, pin, false));
+            }
+            if grammar {
+                let pin = GrammarPin {
+                    version: entry.version.clone(),
+                    checksum: entry.checksum,
+                    repository: None,
+                    line: 0,
+                };
+                update.grammar = Some((source, pin, false));
+            }
+            let pins = pin::Pins {
+                grammar: update.grammar.as_ref().map(|(_, pin, _)| pin),
+                tests: update.tests.as_ref().map(|(_, pin, _)| pin),
+            };
+            edited = pin::pinned(&edited, name, pins, None).map_err(|why| {
+                Failure::new(
+                    "unreadable-edit",
+                    format!("{why}; nothing was written or fetched"),
+                )
+            })?;
+        }
+        updates.push(update);
+    }
+    let changed = edited != text;
+    if changed {
+        let cache = cache()?;
+        let mut stored = Vec::new();
+        for update in &mut updates {
+            let name = &update.language.name;
+            if let Some((source, pin, fetched)) = &mut update.grammar {
+                *fetched = store_grammar(&cache, name, source)
+                    .map_err(|failure| kept(failure, &stored))?
+                    .1;
+                if *fetched {
+                    stored.push(grammar::grammar_dir(&cache, name, pin));
+                }
+            }
+            if let Some((source, pin, fetched)) = &mut update.tests {
+                *fetched = (source.store(&cache, name))
+                    .map_err(|failure| kept(failure, &stored))?
+                    .1;
+                if *fetched {
+                    stored.push(grammar::tests_dir(&cache, name, pin));
+                }
+            }
+        }
+        let edit = FileWrite {
+            path: CONFIG_PATH.to_owned(),
+            basis,
+            contents: edited.into_bytes(),
+        };
+        write::apply(&lock, &[edit], context.work).map_err(|error| kept(error.into(), &stored))?;
+    }
+    Ok(updated(&updates, changed))
+}
+
+/// `{"format_version":1,"languages":[{"language","state","grammar","tests"}],"pinned"}`, and a line
+/// for each language. `grammar` and `tests` are `null` or the `old` and `new` pin and `fetched`.
+fn updated(updates: &[Update], changed: bool) -> Response {
+    let mut json = String::new();
+    let mut human = String::new();
+    let mut object = Object::new(&mut json);
+    object.number("format_version", FORMAT_VERSION);
+    let languages = object.key("languages");
+    languages.push('[');
+    for (at, update) in updates.iter().enumerate() {
+        let name = &update.language.name;
+        let (state, why) = match update.pins {
+            catalog::Pins::Outdated { .. } => ("updated", ""),
+            catalog::Pins::Current => ("current", "up to date"),
+            catalog::Pins::Kept => ("kept", "left as it is, because `keep_pins` is set"),
+            catalog::Pins::Repository => (
+                "repository",
+                "left as it is, because its grammar is of a given repository",
+            ),
+            catalog::Pins::Unknown => (
+                "unknown",
+                "left as it is, because this Mara's catalog does not know its pins: a later Mara \
+                 or `--tests` can have set them",
+            ),
+            catalog::Pins::Unpinned => (
+                "unpinned",
+                "without a pin: `mara code add` pins its grammar",
+            ),
+        };
+        if at > 0 {
+            languages.push(',');
+        }
+        let mut entry = Object::new(languages);
+        entry.string("language", name);
+        entry.string("state", state);
+        let mut line = Vec::new();
+        match (&update.grammar, &update.language.grammar) {
+            (Some((_, new, fetched)), Some(old)) => {
+                let side = |pin: &GrammarPin| (pin.version.clone(), pin.checksum);
+                change(
+                    entry.key("grammar"),
+                    "version",
+                    [side(old), side(new)],
+                    *fetched,
+                );
+                line.push(format!("grammar {} -> {}", old.version, new.version));
+            }
+            _ => entry.optional_string("grammar", None),
+        }
+        match (&update.tests, &update.language.tests) {
+            (Some((_, new, fetched)), Some(old)) => {
+                let side = |pin: &TestsPin| (pin.commit.clone(), pin.checksum);
+                change(
+                    entry.key("tests"),
+                    "commit",
+                    [side(old), side(new)],
+                    *fetched,
+                );
+                line.push(format!("test query {} -> {}", old.commit, new.commit));
+            }
+            _ => entry.optional_string("tests", None),
+        }
+        entry.end();
+        let line = match line.is_empty() {
+            true => why.to_owned(),
+            false => line.join(", "),
+        };
+        human.push_str(&format!("{name}: {line}\n"));
+    }
+    languages.push(']');
+    object.bool("pinned", changed);
+    object.end();
+    if updates.is_empty() {
+        human.push_str("the configuration declares no code language\n");
+    } else if changed {
+        human.push_str(&format!("pinned in {CONFIG_PATH}\n"));
+    }
+    Response {
+        json,
+        human,
+        status: SUCCESS,
+    }
+}
+
+/// `{"old","new","fetched"}`: the two pins, each its `name` (`version` or `commit`) and checksum.
+fn change(out: &mut String, name: &str, pins: [(String, Hash); 2], fetched: bool) {
+    let mut object = Object::new(out);
+    for (key, (value, checksum)) in ["old", "new"].into_iter().zip(pins) {
+        let mut pin = Object::new(object.key(key));
+        pin.string(name, &value);
+        pin.string("checksum", &format!("{CHECKSUM_PREFIX}{checksum}"));
+        pin.end();
+    }
+    object.bool("fetched", fetched);
+    object.end();
+}
+
+fn check_language(name: &str) -> Result<(), Failure> {
+    match is_language_name(name) {
+        true => Ok(()),
+        false => Err(Failure::rejected(format!(
+            "`{name}` is no language name: lowercase ASCII letters and digits in parts joined by \
+             single `_` or `-`"
+        ))),
+    }
+}
+
+/// The text of the configuration, which has no error, what it declares, and the basis of its edit.
+fn configuration(
+    lock: &WriteLock,
+    context: &mut Context,
+) -> Result<(String, Config, Basis), Failure> {
+    let (bytes, basis) = Basis::read(lock, CONFIG_PATH, context.work)?;
+    let Some(bytes) = bytes else {
+        let message = format!("{CONFIG_PATH} is gone");
+        return Err(Failure::new("changed-file", message));
+    };
+    let (config, problems) = parse_config(&bytes);
+    let errors: Vec<_> = (problems.into_iter())
+        .filter(|problem| problem.severity == Severity::Error)
+        .collect();
+    if !errors.is_empty() {
+        return Err(Failure {
+            diagnostics: errors,
+            ..Failure::new(
+                "invalid-project",
+                format!("{CONFIG_PATH} has errors: fix them before pinning a grammar"),
+            )
+        });
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| Failure::new("invalid-utf8", format!("{CONFIG_PATH} is not UTF-8")))?;
+    Ok((text, config, basis))
+}
+
+/// The directory of the per-user cache.
+fn cache() -> Result<PathBuf, Failure> {
+    grammar::cache_root().ok_or_else(|| {
+        let message = "the environment names no home directory for the grammar cache: set HOME";
+        Failure::new("io-error", message.to_owned())
+    })
+}
+
+/// `failure`, which left the project's files as they were, naming the cache directories `stored`
+/// that keep verified files.
+fn kept(mut failure: Failure, stored: &[PathBuf]) -> Failure {
+    if stored.is_empty() {
+        return failure;
+    }
+    let directories: Vec<_> = (stored.iter())
+        .map(|directory| directory.display().to_string())
+        .collect();
+    let note = format!(
+        "; the per-user grammar cache keeps the verified files in {}",
+        directories.join(", ")
+    );
+    let messages =
+        (failure.diagnostics.iter_mut().map(|d| &mut d.message)).chain([&mut failure.message]);
+    for message in messages {
+        *message = message.replace("nothing was written", "no project file was written");
+        message.push_str(&note);
+    }
+    failure
+}
+
+/// The checksum of the grammar of `source`, and whether it was fetched because the cache below
+/// `cache` does not hold it with the checksum it must have.
+fn store_grammar(cache: &Path, language: &str, source: &Source) -> Result<(Hash, bool), Failure> {
+    let cached = source.expected.filter(|checksum| {
+        let pin = GrammarPin {
+            version: source.version.clone(),
+            checksum: *checksum,
+            repository: None,
+            line: 0,
+        };
+        let directory = grammar::grammar_dir(cache, language, &pin);
+        let files = (
+            fs::read(directory.join(WASM_FILE)),
+            fs::read(directory.join(TAGS_FILE)),
+        );
+        matches!(files, (Ok(wasm), Ok(tags)) if grammar::checksum(&wasm, &tags) == *checksum)
+    });
+    match cached {
+        Some(checksum) => Ok((checksum, false)),
+        None => Ok((fetch_and_store(cache, language, source)?, true)),
+    }
 }
 
 /// Where the grammar comes from and the checksum it must have: the repository given, the pin's

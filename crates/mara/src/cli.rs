@@ -10,6 +10,9 @@
 //! (`crates/mara/tests/performance/`).
 
 mod author;
+// Also in the browser's build, where `project validate` warns about outdated pins too.
+#[path = "cli/code/catalog.rs"]
+mod catalog;
 #[cfg(not(target_arch = "wasm32"))]
 mod client;
 #[cfg(not(target_arch = "wasm32"))]
@@ -85,6 +88,8 @@ const OPERATIONS: &[Operation] = &[
     #[cfg(not(target_arch = "wasm32"))]
     code::ADD,
     #[cfg(not(target_arch = "wasm32"))]
+    code::UPDATE,
+    #[cfg(not(target_arch = "wasm32"))]
     results::READ,
     #[cfg(not(target_arch = "wasm32"))]
     daemon::STATUS,
@@ -114,7 +119,7 @@ pub struct Operation {
     pub words: &'static [&'static str],
     /// What it does, in one sentence: its MCP tool's description.
     pub summary: &'static str,
-    /// Its positional arguments. Each is required.
+    /// Its positional arguments.
     pub arguments: &'static [Argument],
     pub options: &'static [Opt],
     pub run: Run,
@@ -148,8 +153,8 @@ pub enum Run {
     Serve(fn(&mut Context) -> u8),
 }
 
-/// A positional argument. The last one of a [`Run::Command`] repeats, given once or more, when
-/// its name ends in [`REPEATS`].
+/// A required positional argument. The last one of a [`Run::Command`] repeats, given once or more,
+/// when its name ends in [`REPEATS`], and can be left out when it ends in [`OPTIONAL`].
 pub struct Argument {
     pub name: &'static str,
     /// What it names: its MCP parameter's description.
@@ -160,17 +165,29 @@ pub struct Argument {
 #[cfg(not(target_arch = "wasm32"))]
 const REPEATS: &str = "...";
 
+/// The end of an optional argument's name.
+#[cfg(not(target_arch = "wasm32"))]
+const OPTIONAL: &str = "?";
+
 #[cfg(not(target_arch = "wasm32"))]
 impl Argument {
     fn repeats(&self) -> bool {
         self.name.ends_with(REPEATS)
     }
 
-    /// `<name>`, or `<name>...` for one that repeats, as the usage and messages write it.
+    fn optional(&self) -> bool {
+        self.name.ends_with(OPTIONAL)
+    }
+
+    /// `<name>`, `<name>...` for one that repeats, or `[<name>]` for an optional one, as the usage
+    /// and messages write it.
     fn shown(&self) -> String {
-        match self.name.strip_suffix(REPEATS) {
-            Some(name) => format!("<{name}>{REPEATS}"),
-            None => format!("<{}>", self.name),
+        if let Some(name) = self.name.strip_suffix(REPEATS) {
+            format!("<{name}>{REPEATS}")
+        } else if let Some(name) = self.name.strip_suffix(OPTIONAL) {
+            format!("[<{name}>]")
+        } else {
+            format!("<{}>", self.name)
         }
     }
 }
@@ -771,7 +788,12 @@ fn parse(arguments: &[OsString]) -> Result<(Option<&'static Operation>, Args), F
                 validation::list(named, count)
             )))
         }
-        Some(operation) if args.arguments.len() < operation.arguments.len() => {
+        Some(operation)
+            if args.arguments.len()
+                < (operation.arguments.iter())
+                    .filter(|a| !a.optional())
+                    .count() =>
+        {
             Err(Failure::rejected(format!(
                 "`{}` takes {}",
                 operation.words.join(" "),

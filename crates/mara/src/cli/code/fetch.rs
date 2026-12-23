@@ -1,4 +1,4 @@
-//! The only network access of Mara (REQ-ONLY-CODE-ADD-DOWNLOADS): `code add` fetches a grammar's
+//! The only network access of Mara (REQ-ONLY-CODE-COMMANDS-DOWNLOAD): `code add` fetches a grammar's
 //! files over HTTPS, or plain HTTP from a loopback address, through `ureq` with rustls
 //! (ADR-UREQ-RUSTLS-FETCH). Nothing else calls this module.
 

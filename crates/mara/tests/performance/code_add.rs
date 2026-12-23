@@ -126,6 +126,105 @@ fn code_add_growth_per_doubling() {
     );
 }
 
+/// Pins the catalog's Rust grammar and an outdated test query in `corpora`, and puts the files that
+/// `code update` then needs into the cache of a new `HOME`: a release build reads only its own
+/// catalog, whose files are on another machine.
+fn outdated(corpora: &[(usize, Corpus)]) -> tempfile::TempDir {
+    let catalog: toml::Table =
+        toml::from_str(include_str!("../../src/cli/code/catalog.toml")).unwrap();
+    let entry = &catalog["languages"]["rust"];
+    let text = |value: &toml::Value| value.as_str().unwrap().to_owned();
+    let hex = |value: &toml::Value| text(value).replace("blake3:", "");
+    let commit = text(&entry["tests"]["commit"]);
+    let (wasm, tags, version) = fixture("rust");
+    let home = temporary("mara-home-");
+    let cache = home.path().join(".cache/mara");
+    let grammar = cache.join(format!(
+        "grammars/rust/{version}/{}",
+        hex(&entry["checksum"])
+    ));
+    fs::create_dir_all(&grammar).unwrap();
+    fs::write(grammar.join("grammar.wasm"), wasm).unwrap();
+    fs::write(grammar.join("tags.scm"), tags).unwrap();
+    let query = std::process::Command::new("git")
+        .args(["show", &format!("{commit}:queries/rust/tests.scm")])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(query.status.success(), "{query:?}");
+    let tests = cache.join(format!(
+        "tests/rust/{commit}/{}",
+        hex(&entry["tests"]["checksum"])
+    ));
+    fs::create_dir_all(&tests).unwrap();
+    fs::write(tests.join("tests.scm"), query.stdout).unwrap();
+    let header = "[code.languages.rust]\n";
+    let pins = format!(
+        "{header}grammar = {{ version = \"{version}\", checksum = \"{}\" }}\n\
+         tests = {{ commit = \"{}\", checksum = \"{}\" }}\n",
+        text(&entry["checksum"]),
+        "1a".repeat(20),
+        text(&entry["superseded"][0])
+    );
+    for (_, corpus) in corpora {
+        let path = configuration(corpus.root());
+        let config = fs::read_to_string(&path).unwrap();
+        fs::write(&path, config.replacen(header, &pins, 1)).unwrap();
+    }
+    home
+}
+
+fn update_corpora() -> Vec<(usize, Corpus)> {
+    (PULL_REQUEST_SIZES.iter())
+        .map(|&size| (size, Corpus::generate(size, SEED)))
+        .collect()
+}
+
+/// As `code add`: the configuration read and hashed once, and no document or code file.
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+#[test]
+fn code_update_counts() {
+    let corpora = update_corpora();
+    let home = outdated(&corpora);
+    restore::settle(SystemTime::now());
+    let expected = WorkCounts {
+        file_reads: 1,
+        hashes: 1,
+        ..WorkCounts::default()
+    };
+    for (size, corpus) in &corpora {
+        let original = fs::read(configuration(corpus.root())).unwrap();
+        let args = ["code", "update"].map(str::to_owned);
+        let run = cli::run_with(corpus.root(), &args, &[("HOME", home.path())], 0);
+        let config = fs::read(configuration(corpus.root())).unwrap();
+        assert_ne!(config, original, "code update moved no pin");
+        assert_eq!(run.work, expected, "mara code update at {size}×");
+    }
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "times a release build: cargo test --release --package mara --test performance"
+)]
+fn code_update_growth_per_doubling() {
+    if cfg!(debug_assertions) {
+        panic!("scaling tests require a release build");
+    }
+    let corpora = update_corpora();
+    let home = outdated(&corpora);
+    let env = [("HOME", home.path())];
+    scaling::check_writes(
+        &corpora,
+        "mara code update",
+        |_, corpus| {
+            cli::run_with(corpus.root(), &["code", "update"], &env, 0);
+        },
+        Corpus::root,
+    );
+}
+
 /// One run of an operation in the no-download case: its arguments after its words, the exit
 /// status it must give with the grammar unavailable, whether that is a failed request (an MCP
 /// error) rather than a result, and whether it reads code.
@@ -141,7 +240,7 @@ struct Probe {
 /// counting loopback repository and the per-user cache, valid and empty, inside the test's `HOME`:
 /// no connection, the expected exit status, and `unavailable-grammar` in the result of each one
 /// that reads code and returns diagnostics.
-// @mara verifies REQ-ONLY-CODE-ADD-DOWNLOADS
+// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 #[cfg(target_os = "linux")]
 fn no_other_operation_connects_to_another_machine() {
@@ -186,7 +285,7 @@ fn no_other_operation_connects_to_another_machine() {
             let words = words.take_while(|word| !word.starts_with(['<', '[']));
             words.collect::<Vec<_>>().join(" ")
         })
-        .filter(|words| words != "code add")
+        .filter(|words| !["code add", "code update"].contains(&words.as_str()))
         .collect();
     let env = [("HOME", home.path())];
     for words in &operations {

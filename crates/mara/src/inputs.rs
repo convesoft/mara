@@ -1042,7 +1042,7 @@ struct Code {
 }
 
 impl Code {
-    // @mara implements REQ-ONLY-CODE-ADD-DOWNLOADS
+    // @mara implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD
     /// What a walk does with code files. With [`CodeReads::Scan`], reads them against
     /// `previous`, the code files as last read, loads the grammar of each language that pins
     /// one, and puts the `unavailable-grammar` diagnostic of each that cannot be used into

@@ -17,6 +17,7 @@ mod grammar;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;
 mod markers;
+mod update;
 
 #[cfg(target_os = "linux")]
 use std::cell::RefCell;
