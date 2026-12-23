@@ -16,6 +16,7 @@ mod facts;
 mod grammar;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;
+mod lean;
 mod markers;
 mod postgres;
 mod shell;
