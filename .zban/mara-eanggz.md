@@ -1,6 +1,6 @@
 ---
 title: Index YAML declarations and comment markers
-status: todo
+status: in-progress
 type: feature
 priority: critical
 tags:
