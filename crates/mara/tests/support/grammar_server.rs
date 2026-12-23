@@ -17,6 +17,7 @@ pub const GRAMMARS: &[(&str, &str, &str)] = &[
     ("go", "0.25.0", "tree-sitter-go.wasm"),
     ("rust", "0.24.2", "tree-sitter-rust.wasm"),
     ("python", "0.25.0", "tree-sitter-python.wasm"),
+    ("html", "0.23.2", "tree-sitter-html.wasm"),
     ("javascript", "0.25.0", "tree-sitter-javascript.wasm"),
     ("typescript", "0.23.2", "tree-sitter-typescript.wasm"),
     ("shell", "0.25.1", "tree-sitter-bash.wasm"),

@@ -7,6 +7,8 @@ tags:
   - html
   - indexing
 parent: mara-yp4pek
+blocked_by:
+  - mara-sq9wma
 related:
   - mara-yfwz0n
 created_at: 2026-12-22T19:20:44Z
@@ -18,4 +20,4 @@ Cover `.html` templates with markers in `<!-- … -->` comments above elements. 
 - [ ] Show the marker’s owner through `get` and `relation list` in a disposable project. Check closing delimiters, attribute values and literal text in script and style bodies. Preserve unrelated markup through a marker rename.
 - [ ] Check fallback with a missing grammar and document the supported forms in [code links](../docs/code.mara.md).
 
-Implements REQ-ONLY-CODE-ADD-DOWNLOADS and REQ-CODE-MARKER-LINKS.
+Implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD and REQ-CODE-MARKER-LINKS.
