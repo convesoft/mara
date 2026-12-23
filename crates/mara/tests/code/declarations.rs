@@ -430,6 +430,99 @@ fn each_bats_test_is_one_row_with_the_lines_of_its_body_and_its_markers() {
     assert_eq!(got["content"], body);
 }
 
+/// Each form that `go test` runs, then those that it does not.
+const GO: &str = r#"package notes
+
+import (
+	"testing"
+	check "testing"
+)
+
+// @mara verifies REQ-LOGIN
+func TestSaves(t *testing.T) {
+	// @mara verifies REQ-AUDIT
+	t.Run("first", func(t *testing.T) {})
+}
+func Test(t *check.T) {}
+func Test_saves(*testing.T) {}
+func Test2(t *testing.T) {}
+func TestÉté(t *testing.T) {}
+func FuzzParse(f *testing.F) {
+	f.Fuzz(func(t *testing.T, text string) {})
+}
+
+// @mara verifies REQ-LOGIN-AUDIT
+func Example() {
+	// Output: a note
+}
+func ExampleNote_second() {
+	/* unordered output:
+	b
+	a */
+}
+
+func TestMain(m *testing.M) {}
+func Testing(t *testing.T) {}
+func Testété(t *testing.T) {}
+func TestHelper(t *testing.T, want int) {}
+func TestValue(t testing.T) {}
+func TestSeed(f *testing.F) {}
+func FuzzWrong(t *testing.T) {}
+func BenchmarkSave(b *testing.B) {}
+func testSaves(t *testing.T) {}
+func help(t *testing.T) {}
+func (n Notes) TestMethod(t *testing.T) {}
+func ExampleSilent() {
+	// Prints nothing.
+}
+func ExampleOf(n int) {
+	// Output: a note
+}
+var TestVariable = func(t *testing.T) {}
+const text = `
+func TestQuoted(t *testing.T) {}
+`
+"#;
+
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn each_go_test_is_one_row_with_its_lines_and_its_markers() {
+    let mut project = project();
+    let config = project.read(".mara/config.toml");
+    let declared = "\n[code.languages.go]\ninclude = [\"**/*.go\"]\ncomment_prefixes = [\"//\"]\n";
+    project.write(".mara/config.toml", config + declared);
+    project.install_grammar("go");
+    let path = "notes/notes_test.go";
+    project.write(path, GO);
+    assert_eq!(found(&project), []);
+    project.install_tests("go");
+    assert_eq!(
+        found(&project),
+        [
+            at(path, 9, 12, "", "TestSaves"),
+            at(path, 13, 13, "", "Test"),
+            at(path, 14, 14, "", "Test_saves"),
+            at(path, 15, 15, "", "Test2"),
+            at(path, 16, 16, "", "TestÉté"),
+            at(path, 17, 19, "", "FuzzParse"),
+            at(path, 22, 24, "", "Example"),
+            at(path, 25, 29, "", "ExampleNote_second"),
+        ]
+    );
+    assert_eq!(execute(&project, "derived"), []);
+
+    let owner = |id: &str| {
+        let links = links(&project, id, "verified_by").into_iter();
+        let owners = links.map(|(_, line, name, source)| (line, name, source));
+        owners.collect::<Vec<_>>()
+    };
+    assert_eq!(owner("REQ-LOGIN"), [(9, "TestSaves".into(), 8)]);
+    // A subtest is no declaration of its own.
+    assert_eq!(owner("REQ-AUDIT"), [(9, "TestSaves".into(), 10)]);
+    assert_eq!(owner("REQ-LOGIN-AUDIT"), [(22, "Example".into(), 21)]);
+}
+
 /// Bats finds a test only where `@test` starts a line. The words `@test` and `}` of another command
 /// would else take the marker and the end of the test around them.
 // @mara verifies REQ-TEST-DECLARATIONS

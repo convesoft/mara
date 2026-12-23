@@ -1,6 +1,6 @@
 ---
 title: Discover Go tests and match results from go test
-status: todo
+status: in-progress
 type: feature
 priority: high
 tags:
