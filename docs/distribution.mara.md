@@ -183,7 +183,7 @@ pnpm nx run mara-npm:verify-install
 
 Use the default `target/` for the browser build. Leave `CARGO_BUILD_TARGET` and Cargo's `build.target` unset for native builds. The verifier installs the tarballs in `dist/npm` and runs with Chromium and no compiler on the runtime path. For a published version, use `--registry=<version>` at that commit. Both write the [Vitest report](results.mara.md#match-vitest-cases-to-linked-tests) to `dist/verify-install.json`.
 
-Before publication, [measure wall time on omahawk](performance.mara.md#measure-wall-time-on-omahawk) at the exact `main` commit you plan to release. Record the commit SHA and the results in the zban issue for that release.
+Before publication, [measure wall time on omahawk](performance.mara.md#measure-wall-time-on-omahawk) at the exact `main` commit you plan to release, or before the merge at a commit that differs from it only in `.zban/`. Record the commit SHA and the results in the zban issue for that release.
 
 1. Dispatch `.github/workflows/release.yml` with `dry_run` enabled and `dist_tag` set to `next` by default. The version comes from Cargo. Use a SemVer version and a tag matching `^[a-z][a-z0-9._-]*$`. A prerelease cannot use `latest`. Existing versions or Git tags stop preparation.
 2. Verify both Linux builds, package contents, SHA-256 checksums, installation, the npm dry run, and the proposed notes. The workflow does not run CI. Require passing CI on the same `main` commit before publication.
