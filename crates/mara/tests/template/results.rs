@@ -1,5 +1,5 @@
-//! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI, with the Rust,
-//! Python and TypeScript grammars.
+//! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI,
+//! with the Rust, Python, TypeScript and Bash grammars.
 
 use std::fs;
 use std::path::Path;
@@ -20,17 +20,25 @@ pub fn project() -> Project {
 /// pinned for the files `include`.
 fn project_in(language: &str, version: &str, include: &str) -> Project {
     let project = Project::from_template("lean");
+    let (grammar, prefix) = match language {
+        "shell" => ("bash", "#"),
+        "python" => (language, "#"),
+        _ => (language, "//"),
+    };
+    let queries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../queries");
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars");
     let fixtures = fixtures.join(language);
-    let wasm = fs::read(fixtures.join(format!("tree-sitter-{language}.wasm"))).unwrap();
-    let tags = fs::read(fixtures.join("tags.scm")).unwrap();
+    let wasm = fs::read(fixtures.join(format!("tree-sitter-{grammar}.wasm"))).unwrap();
+    // A grammar without a tags query has Mara's own.
+    let tags = fs::read(fixtures.join("tags.scm"))
+        .or_else(|_| fs::read(queries.join(language).join("tags.scm")))
+        .unwrap();
     let checksum = mara::grammar::checksum(&wasm, &tags);
     let cache = project.root().join("home/.cache/mara");
     let grammar = cache.join(format!("grammars/{language}/{version}/{checksum}"));
     fs::create_dir_all(&grammar).unwrap();
     fs::write(grammar.join(mara::grammar::WASM_FILE), wasm).unwrap();
     fs::write(grammar.join(mara::grammar::TAGS_FILE), tags).unwrap();
-    let queries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../queries");
     let tests = fs::read(queries.join(language).join("tests.scm")).unwrap();
     let tests_checksum = mara_engine::hash::Hash::of_bytes(&tests);
     let query = cache.join(format!("tests/{language}/{COMMIT}/{tests_checksum}"));
@@ -38,7 +46,6 @@ fn project_in(language: &str, version: &str, include: &str) -> Project {
     fs::write(query.join(mara::grammar::TESTS_FILE), tests).unwrap();
     let path = project.path().join(".mara/config.toml");
     let config = fs::read_to_string(&path).unwrap();
-    let prefix = if language == "python" { "#" } else { "//" };
     let code = format!(
         "\n[code]\nformat_version = 1\n\n[code.languages.{language}]\ninclude = [\"{include}\"]\n\
          comment_prefixes = [\"{prefix}\"]\n\
@@ -997,6 +1004,131 @@ fn a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests() {
         "{stale:?}"
     );
     assert!(!stale.iter().any(|row| row.contains(" pass ")), "{stale:?}");
+}
+
+/// The scripts, tests and report in `fixtures/results`, made by Bats 1.13.0 with
+/// `bats --report-formatter junit --output . -r test`.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_real_bats_report_gives_each_contract_the_results_of_its_own_tests() {
+    const SLUG: &str = "test/slug.bats";
+    const GREET: &str = "test/posix/greet.bats";
+    const BROKEN: &str = "test/broken.bats";
+    // The contract of each test, by the start of the test's first line.
+    let linked = [
+        (SLUG, "@test \"works\"", "REQ-SLUG"),
+        (SLUG, "@test 'fails", "REQ-ODD-TITLE"),
+        (SLUG, "@test \"explains", "REQ-EXPLAINED"),
+        (SLUG, "@test \"skipped here\"", "REQ-SKIPPED"),
+        (SLUG, "@test \"with $", "REQ-EXPANDED"),
+        (SLUG, "lists_nothing()", "REQ-FUNCTION"),
+        (SLUG, "setup()", "REQ-SETUP"),
+        (GREET, "@test \"works\"", "REQ-GREET"),
+        (BROKEN, "@test \"never runs\"", "REQ-BROKEN"),
+    ];
+    let mut project = project_in("shell", "0.25.1", "test/**/*.bats");
+    project.write(&linked.map(|(_, _, contract)| accepted(contract)));
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    let code = [SLUG, GREET, BROKEN].map(|path| {
+        let mut source = fs::read_to_string(fixtures.join("bats").join(path)).unwrap();
+        for (_, test, contract) in linked.iter().filter(|(file, ..)| *file == path) {
+            let marked = format!("\n# @mara verifies {contract}\n{test}");
+            assert_eq!(source.matches(&format!("\n{test}")).count(), 1, "{test}");
+            source = source.replace(&format!("\n{test}"), &marked);
+        }
+        (path, source)
+    });
+    project.code(&code);
+    let report = fs::read_to_string(fixtures.join("bats.xml")).unwrap();
+    let report = report.replace("/workspace", project.path().to_str().unwrap());
+    fs::write(project.root().join("report.xml"), report).unwrap();
+    let read = |candidate: &str| {
+        let read = project.mara(&[
+            "results",
+            "read",
+            "../report.xml",
+            "--reporter",
+            "bats",
+            "--base-path",
+            "test",
+            "--candidate",
+            candidate,
+        ]);
+        assert_eq!(read.status, 0, "{read:#?}");
+        read.json["rows"].clone()
+    };
+    let cases = read("now");
+
+    // Contract, path, declaration, case and state.
+    let states = |cases: &Value| {
+        let mut found: Vec<String> = (results(&project, cases, "now", true).iter())
+            .map(|row| {
+                [&row[0], &row[1], &row[3], &row[4], &row[5]]
+                    .map(String::as_str)
+                    .join("|")
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let expected = [
+        "REQ-BROKEN|test/broken.bats|never runs||not_run",
+        // Bats reports the path in place of the variable, and no quotes inside a title.
+        "REQ-EXPANDED|test/slug.bats|\"with $BATS_TEST_FILENAME\"||not_run",
+        "REQ-EXPLAINED|test/slug.bats|explains missing words|test/slug.bats explains missing words|fail",
+        "REQ-FUNCTION|test/slug.bats|lists_nothing|test/slug.bats lists_nothing|pass",
+        "REQ-GREET|test/posix/greet.bats|works|test/posix/greet.bats works|pass",
+        "REQ-ODD-TITLE|test/slug.bats|'fails & says \"why\"'||not_run",
+        "REQ-SETUP|test/slug.bats|setup||not_a_test",
+        "REQ-SKIPPED|test/slug.bats|skipped here|test/slug.bats skipped here|skipped",
+        "REQ-SLUG|test/slug.bats|works|test/slug.bats works|pass",
+    ];
+    assert_eq!(states(&cases), expected);
+    let args = |cases: &Value| {
+        let input = project.input("test_case", cases);
+        ["--input", &input, "--input", "candidate=now"].map(str::to_owned)
+    };
+    let expanded = format!(
+        "{SLUG} with {}",
+        project.path().join(SLUG).to_str().unwrap()
+    );
+    let input = args(&cases);
+    let input: Vec<&str> = input.iter().map(String::as_str).collect();
+    assert_eq!(
+        project.rows("execute", "unmatched-cases", &input),
+        rows(&[
+            ["setup_suite setup_file failed", "unknown_file"],
+            ["test/slug.bats fails & says why", "no_declaration"],
+            [&expanded, "no_declaration"],
+        ])
+    );
+    let complete = [&input[..], &["--complete", "test_case"]].concat();
+    for (contract, outcome) in [
+        ("REQ-SLUG", "passed"),
+        ("REQ-GREET", "passed"),
+        ("REQ-EXPLAINED", "failed"),
+        ("REQ-SKIPPED", "failed"),
+        ("REQ-ODD-TITLE", "failed"),
+        ("REQ-BROKEN", "failed"),
+    ] {
+        assert_eq!(gate(&project, contract, &complete).0, outcome, "{contract}");
+    }
+    // A partial run proves nothing, and neither do the results of another candidate.
+    assert_eq!(gate(&project, "REQ-SLUG", &input).0, "unavailable");
+    let stale = states(&read("before"));
+    assert_eq!(stale[8], "REQ-SLUG|test/slug.bats|works||stale");
+    assert!(!stale.iter().any(|row| row.ends_with("|pass")), "{stale:?}");
+
+    // A second test of the same title in one file, which Bats refuses to run, leaves the case to
+    // neither. The test of that title in the other file keeps its own.
+    let twice = code[1].1.clone() + "\n@test \"works\" {\n  true\n}\n";
+    project.code(&[(GREET, twice)]);
+    let ambiguous = "REQ-GREET|test/posix/greet.bats|works|test/posix/greet.bats works|ambiguous";
+    let found = states(&cases);
+    assert_eq!((&*found[4], &*found[8]), (ambiguous, expected[8]));
+    assert_eq!(gate(&project, "REQ-GREET", &complete).0, "failed");
 }
 
 const SMOKE: &str = "web/smoke.test.ts";

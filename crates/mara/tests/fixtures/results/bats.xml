@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites time="0.022">
+<testsuite name="broken.bats" tests="0" failures="0" errors="0" skipped="0" time="0" timestamp="2026-12-23T11:45:05" hostname="host">
+
+</testsuite>
+<testsuite name="setup_suite" tests="1" failures="1" errors="0" skipped="0" time="0" timestamp="2026-12-23T11:45:05" hostname="host">
+    <testcase classname="setup_suite" name="setup_file failed" time="0">
+        <failure type="failure">(from function `setup_file&#39; in test file test/broken.bats, line 5)
+  `false&#39; failed</failure>
+    </testcase>
+
+</testsuite>
+<testsuite name="posix/greet.bats" tests="2" failures="0" errors="0" skipped="0" time="0.007" timestamp="2026-12-23T11:45:05" hostname="host">
+    <testcase classname="posix/greet.bats" name="works" time="0.003" />
+    <testcase classname="posix/greet.bats" name="doesn&#39;t greet nobody" time="0.004" />
+
+</testsuite>
+<testsuite name="slug.bats" tests="7" failures="2" errors="0" skipped="1" time="0.015" timestamp="2026-12-23T11:45:05" hostname="host">
+    <testcase classname="slug.bats" name="works" time="0.003" />
+    <testcase classname="slug.bats" name="fails &amp; says why" time="0.003">
+        <failure type="failure">(in test file test/slug.bats, line 16)
+  `[ &quot;$status&quot; -eq 0 ]&#39; failed</failure>
+    </testcase>
+    <testcase classname="slug.bats" name="explains missing words" time="0.003">
+        <failure type="failure">(in test file test/slug.bats, line 21)
+  `[ &quot;$output&quot; = &quot;give a word&quot; ]&#39; failed</failure>
+    </testcase>
+    <testcase classname="slug.bats" name="skipped here" time="0">
+        <skipped>needs a newer Bash</skipped>
+    </testcase>
+    <testcase classname="slug.bats" name="with /workspace/test/slug.bats" time="0.002" />
+    <testcase classname="slug.bats" name="lists_nothing" time="0.003" />
+    <testcase classname="slug.bats" name="passes on the second try" time="0.001" />
+
+</testsuite>
+</testsuites>
