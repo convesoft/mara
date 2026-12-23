@@ -21,11 +21,11 @@ use crate::snapshot::{EdgeSource, Snapshot};
 pub use inputs::{Column, InputDecl, InputError, Inputs, Supplied, check_inputs};
 
 /// The format version of [`MARA_DL`].
-pub const MARA_DL_VERSION: u32 = 3;
+pub const MARA_DL_VERSION: u32 = 2;
 
 /// The declarations file that programs include with `.include "mara.dl"`.
 pub const MARA_DL: &str = r#".once
-// mara.dl format version 3 (docs/rules/index.mara.md#fact-bridge). Mara supplies these relations' facts.
+// mara.dl format version 2 (docs/rules/index.mara.md#fact-bridge). Mara supplies these relations' facts.
 
 .type Mid <: symbol
 .type Id <: symbol

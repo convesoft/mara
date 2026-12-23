@@ -99,10 +99,10 @@ fn rejects_malformed_and_unsupported_configurations_and_schemas() {
 }
 
 #[test]
-fn mara_dl_declares_the_version_three_fact_format() {
-    assert_eq!(MARA_DL_VERSION, 3);
+fn mara_dl_declares_the_version_two_fact_format() {
+    assert_eq!(MARA_DL_VERSION, 2);
     assert!(MARA_DL.starts_with(".once\n"));
-    assert!(MARA_DL.contains("format version 3 "));
+    assert!(MARA_DL.contains("format version 2 "));
     let declarations: Vec<_> = MARA_DL
         .lines()
         .filter(|line| line.starts_with(".type ") || line.starts_with(".decl "))

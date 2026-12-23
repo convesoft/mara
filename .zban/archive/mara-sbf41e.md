@@ -23,7 +23,7 @@ Released 0.4.1-rc.1 gives passing or clean evidence in three cases that were rep
 ## Summary of Changes
 
 - `results.dl`: a case that fits two titles, or identical tests, of one line and suite is `ambiguous` in the view, `unmatched-cases` and the gate.
-- `mara.dl` 3 adds `unread_document_reason` and `test_occurrence`. Documents refused for their encoding or size are now incomplete evidence, with a diagnostic, in every rule program.
+- `mara.dl` gains `unread_document_reason` and `test_occurrence` and stays at version 2. Documents refused for their encoding or size are now incomplete evidence, with a diagnostic, in every rule program.
 - `verification-snapshot` format 2 has a row for each occurrence of a test and each unread document. A baseline of format 1 is `baseline-format`.
 - The JavaScript and TypeScript test queries find titles in parentheses, with a type, `await`, `new`, an assignment or a unary operator. New pins wait for the merge: mara-bwxcwt.
 - Checked with Node's test runner and the built CLI in disposable projects, against 0.4.1-rc.1 for the first case, and with `pnpm run checks`.
@@ -34,3 +34,5 @@ Released 0.4.1-rc.1 gives passing or clean evidence in three cases that were rep
 - A plain title beside a computed one on its line is ambiguous (ADR-FIT-BY-LINE-OR-NAME).
 - A baseline of format 1 is refused, because it cannot show what it left out (ADR-TESTS-BY-COUNT).
 - Bytes that are not UTF-8 in code files stay legal, as Mara scans code as bytes.
+
+- `mara.dl` stays at version 2 during active development, as the maintainer decided: the new relations change none that a program already reads.

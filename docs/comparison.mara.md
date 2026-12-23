@@ -165,7 +165,7 @@ A kept marker does not show that the test still checks the same behavior, and an
 
 `verification-snapshot` returns the rows of one revision. Pass them as they are.
 
-Format 2 needs a Mara with version 3 of [`mara.dl`](rules/index.mara.md#fact-bridge). Format 1, which 0.4.1-rc.1 writes, is refused as a baseline: it calls documents complete that were not UTF-8, and holds identical tests of one line once.
+Format 2 needs a Mara later than 0.4.1-rc.1, whose [`mara.dl`](rules/index.mara.md#fact-bridge) lacks two relations that the export reads. Format 1, which 0.4.1-rc.1 writes, is refused as a baseline: it calls documents complete that were not UTF-8, and holds identical tests of one line once.
 
 | `record` | Row |
 | --- | --- |

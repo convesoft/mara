@@ -115,11 +115,11 @@ A gate request names the items to judge; an empty scope is refused. Mara judges 
 
 ## Fact bridge
 
-Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; programs include it with `.include "mara.dl"`. It declares only relations that every vocabulary has. Version 2, released with 0.4.1-rc.1, adds `content_revision`, `unread_document`, `test_declaration` and `test_module`. Version 3 adds `unread_document_reason` and `test_occurrence`:
+Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; programs include it with `.include "mara.dl"`. It declares only relations that every vocabulary has. Version 2 adds `content_revision`, `unread_document`, `test_declaration` and `test_module`, and after 0.4.1-rc.1 also `unread_document_reason` and `test_occurrence`:
 
 ```souffle
 .once
-// mara.dl format version 3 (docs/rules/index.mara.md#fact-bridge). Mara supplies these relations' facts.
+// mara.dl format version 2 (docs/rules/index.mara.md#fact-bridge). Mara supplies these relations' facts.
 
 .type Mid <: symbol
 .type Id <: symbol
