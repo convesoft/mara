@@ -31,6 +31,5 @@ Implements REQ-CODE-MARKER-LINKS.
 
 ## Decisions made
 
-- ADR-OWN-TAGS-QUERIES: Mara writes the tags query of a grammar that has none and serves it from its repository at a commit of `main`.
-- An element's name is its tag. Its `id` attribute is not used.
+- ADR-NAME-ELEMENTS-BY-TAG: an element's name is its tag, not its `id` attribute. The query itself follows ADR-OWN-TAGS-QUERIES.
 - An unclosed `<!--` at the start of an attribute value is a documented limitation of the grammar.

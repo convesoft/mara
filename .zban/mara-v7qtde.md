@@ -1,6 +1,6 @@
 ---
 title: Discover Java tests and match JUnit Jupiter results
-status: todo
+status: draft
 type: feature
 priority: low
 tags:
