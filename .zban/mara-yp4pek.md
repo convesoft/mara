@@ -1,6 +1,6 @@
 ---
 title: Expand Mara code indexing and match tests from one runner per language
-status: draft
+status: todo
 type: epic
 priority: critical
 tags:
@@ -8,7 +8,7 @@ tags:
 created_at: 2026-12-22T19:19:45Z
 ---
 
-Follow the maintainer’s order from top to bottom. P0, P1, P2 and P3 map to critical, high, normal and low. The tags preserve the tier when priorities change. JavaScript and TypeScript stay with mara-nz4zdy and mara-jbpezf.
+Run P0, P1 and P2 in parallel. Finish each language’s indexing issue before starting its test integration. Keep P3 in draft. P0, P1, P2 and P3 map to critical, high, normal and low. The tags preserve the tier when priorities change. JavaScript and TypeScript stay with mara-nz4zdy and mara-jbpezf.
 
 | Tier | Language | Indexing | Proposed runner | Test support |
 | --- | --- | --- | --- | --- |

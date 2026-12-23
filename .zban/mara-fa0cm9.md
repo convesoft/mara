@@ -1,6 +1,6 @@
 ---
 title: Index C++ declarations and comment markers
-status: todo
+status: draft
 type: feature
 priority: low
 tags:

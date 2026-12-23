@@ -1,6 +1,6 @@
 ---
 title: Discover QML tests and match Qt Quick Test results
-status: todo
+status: draft
 type: feature
 priority: low
 tags:
