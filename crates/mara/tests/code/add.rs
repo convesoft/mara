@@ -3,6 +3,7 @@
 //! reaches another machine.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -241,16 +242,30 @@ fn the_server_counts_every_connection_before_one_from_a_reused_port() {
     let to: SocketAddr = (server.url().strip_prefix("http://").unwrap())
         .parse()
         .unwrap();
-    let first = TcpStream::connect(to).unwrap();
-    let from = first.local_addr().unwrap();
-    assert_eq!(server.connections_before(first), 0);
+    let socket = || Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    let bound = |address: SocketAddr| {
+        let socket = socket();
+        socket.set_reuse_address(true).unwrap();
+        socket.bind(&address.into()).unwrap();
+        socket
+    };
+    // Both sockets hold the port before either connects. A port that `connect` chose can still have
+    // a closed connection to another address in TIME_WAIT, and `bind` then refuses it.
+    let first = bound(([127, 0, 0, 1], 0).into());
+    let from = first.local_addr().unwrap().as_socket().unwrap();
+    let reused = bound(from);
+    first.connect(&to.into()).unwrap();
+    // Closing resets the connection, so none from this port to the server is left when `reused`
+    // connects.
+    first.set_linger(Some(Duration::ZERO)).unwrap();
+    assert_eq!(server.connections_before(first.into()), 0);
+    let taken = socket().bind(&from.into()).unwrap_err();
+    assert_eq!(taken.kind(), ErrorKind::AddrInUse, "the port is still held");
 
     // The server serves this connection until it closes, and accepts the next one only then.
     let earlier = TcpStream::connect(to).unwrap();
-    let reused = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-    reused.set_reuse_address(true).unwrap();
-    reused.bind(&from.into()).unwrap();
     reused.connect(&to.into()).unwrap();
+    assert_eq!(reused.local_addr().unwrap().as_socket(), Some(from));
     let closing = thread::spawn(move || {
         thread::sleep(Duration::from_millis(100));
         drop(earlier);
