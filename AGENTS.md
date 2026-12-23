@@ -22,9 +22,8 @@
 - `Accepted` means decided. `Draft` marks a proposal or provisional number. Link only genuine relationships. Change the affected items, code, and checks together. Use `item move` to preserve MIDs and repair links.
 - Mark implementation boundaries with `@mara implements <ID>`. Put `@mara verifies <ID>` on a behavioral test or `@mara enforces <ID>` on a structural check. Use one marker per comment line in an [indexed file](docs/code.mara.md#index-code-comments). The pinned grammars scan `crates/**/*.rs` and `packages/mara-npm/tests/**/*.ts` and recognize markers only in comments.
 - Require proof for each accepted requirement and each accepted decision with `Enforcement`. Structural enforcement needs `enforces`. An implementation marker alone proves nothing. Leave the field off pure trade-off decisions.
-- Report missing proof to the orchestrator. Never lower acceptance or invent a waiver. Only an approved, accepted risk with `Kind` set to `verification-gap` that `Threatens` the exact item and a separate accepted decision that `Accepts` the risk can waive a check.
+- Report missing proof to the maintainer. Never lower acceptance or invent a waiver. Only an approved, accepted risk with `Kind` set to `verification-gap` that `Threatens` the exact item and a separate accepted decision that `Accepts` the risk can waive a check.
 - Run `project fix`, `schema validate`, and `project validate`. Inspect `query view enforcement-map` for missing or unavailable checks and `query execute enforcement-links --id <ID>` for the locations. Resolve errors and repeat the checks.
-- Ask before changing user-visible behavior, persisted formats, data safety, or scope. Small reversible choices need no question. Until 0.4.0 ships, [Deciding during the rewrite](#deciding-during-the-rewrite) replaces this rule.
 
 ## Work tracking
 
@@ -32,16 +31,13 @@
 - Use one epic per [release slice](docs/distribution.mara.md#packages). Each issue has one outcome and names the Mara IDs it implements.
 - A decision made while working goes into a Mara document, not only into an issue.
 
-## Deciding during the rewrite
+## Owning an issue
 
-One orchestrator starts a worker for each ready issue and integrates its branch.
-
-- A worker decides what the docs leave open: follow the docs, then 0.3.0 where the capability is kept, then the simplest option. It writes the decision into the item it belongs to and lists it under `## Decisions made` when it closes the issue.
-- A worker never decides alone to contradict an Accepted item, to add or drop a capability, or to loosen a requirement on data safety or security. It stops work on the issue and reports the question, with its recommended answer, to the orchestrator.
-- The orchestrator files such a question as an issue tagged `maintainer` that blocks the original issue, sets that issue back to `todo` and continues with other ready issues. It stops only when none is ready.
-- No worker starts an issue tagged `maintainer` or `deferred`.
-- When a slice's epic closes, the orchestrator appends the `## Decisions made` lists of its issues to the slice's review issue. That issue blocks the release, not the next slice. An overturned decision becomes a new issue.
-- A worker changes nothing outside its worktree and its temporary directories except for remote operations authorized by the integration rules below.
+- Use `$increment` to take each assigned issue through implementation, verification, independent review and merge. Finish each dependency before starting the issue it blocks. Skip issues tagged `maintainer` or `deferred`.
+- Make small, reversible choices within the approved scope. Get maintainer approval for changes to user-visible behavior, persisted formats, scope, Accepted contracts, data safety or security requirements.
+- If a decision blocks work, file the question and your recommendation in a `maintainer` issue. Make it block the original issue, return that issue to `todo` and continue with other assigned work.
+- List decisions under `## Decisions made` when closing an issue. When closing a release slice, collect those lists in its review issue. The review blocks release. File a new issue for each overturned decision.
+- Keep changes inside your worktree and temporary directories except for the authorized remote operations below.
 
 ## Engineering
 
@@ -84,12 +80,12 @@ The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` le
 
 ### Pull requests
 
-- One branch and worktree per zban issue, cut from `origin/main`. The worker sets its issue `in-progress` in the first commit of its branch.
-- Before it opens its pull request, the worker merges `origin/main` into its branch, runs the [local checks](#local-checks) and pushes the branch. The worker is authorized to push its issue branch and open its pull request to `main`.
+- Use one branch and worktree per zban issue, cut from `origin/main`. Set the issue `in-progress` in the first commit. Submit standalone tracker updates in a pull request that changes only `.zban/`.
+- Merge `origin/main` into your branch and run the [local checks](#local-checks). You may push the issue branch and open a pull request to `main`.
 - The pull request follows [the template](.github/pull_request_template.md). Give it a title that follows the commit rules above. Write each paragraph of the description on one line and complete the `Refs:` footer with the issue ID.
-- A worker never merges its own pull request, never force-pushes and never pushes to `main`.
-- Only the orchestrator may enable [squash auto-merge and branch updates](docs/distribution.mara.md#update-reviewed-branches) after review. Workers leave auto-merge off.
-- Only the orchestrator squash-merges pull requests to `main`, one at a time after the required checks pass. Use the pull request title as the squash commit subject and the description as its body. The orchestrator's tracker-only changes go through a pull request of their own that changes only `.zban/`.
+- Enable [squash auto-merge](docs/distribution.mara.md#update-reviewed-branches) only after independent review of the current head with no unresolved defects. If that head already includes `main` and all required checks have passed, you may squash-merge it directly. Use the pull request title and description as the squash commit subject and body.
+- Disable auto-merge before pushing edits or if required checks fail or the branch conflicts. Run local checks and get a fresh independent review after every fix, including changes requested during the first review.
+- Follow the pull request through merge. Never bypass required checks, force-push or push to `main`.
 - Nobody rewrites the history of `main`: `d7f0e73` and the alpha tags stay on it.
 
 ## Nx
