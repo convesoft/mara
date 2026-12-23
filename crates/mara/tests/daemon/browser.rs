@@ -819,6 +819,7 @@ fn operations_a_browser_cannot_run_are_unavailable() {
         (&["project", "convert"], &[]),
         (&["daemon", "stop"], &[]),
         (&["code", "add"], &["rust"]),
+        (&["code", "update"], &[]),
     ] {
         let request = browser.request(words, arguments, &[]);
         let response = browser.send(&request);

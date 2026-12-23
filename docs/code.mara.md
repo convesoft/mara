@@ -9,7 +9,7 @@ For a first link, use basic indexing. Configure the file's language below and ad
 | Basic, every language | Comment prefixes and include patterns configured per language | File and line |
 | Grammar | A tree-sitter WASM grammar and its upstream `queries/tags.scm` | File and owning declaration |
 
-Add `[code]` to `.mara/config.toml` for marker syntax version 1. Each language needs [include patterns](project.mara.md#project-configuration) and one or more nonempty `comment_prefixes` without spaces, tabs, or line breaks. The `grammar` pin is optional. See [Grammar assets](#grammar-assets).
+Add `[code]` to `.mara/config.toml` for marker syntax version 1. Each language needs [include patterns](project.mara.md#project-configuration) and one or more nonempty `comment_prefixes` without spaces, tabs, or line breaks. The `grammar` pin is optional, as is [`keep_pins`](#update-pins). See [Grammar assets](#grammar-assets).
 
 Without languages, Mara indexes no code. It skips a language with an invalid name, pattern list, or prefix list.
 
@@ -79,10 +79,42 @@ An operation reads code only when its result holds something from code.
 - The pin is `grammar = { version = "…", checksum = "blake3:…" }`, with `repository = "…"` for a given repository, in the language's table ([Index code comments](#index-code-comments)). The version is letters, digits, `.`, `-`, `_` and `+`, not starting with `.`. The checksum is the BLAKE3 hash of the BLAKE3 hashes of the `.wasm` and of `tags.scm`, in that order, as 64 lowercase hexadecimal digits. A repository is as `--repository` takes it. An invalid pin is `invalid-value`, and its language is read at the basic level.
 - The per-user cache is `$XDG_CACHE_HOME/mara/grammars` when that is absolute, else `~/.cache/mara/grammars`, and `~/Library/Caches/mara/grammars` on macOS. A pinned grammar's files are `<language>/<version>/<checksum>/grammar.wasm` and `tags.scm` there, the checksum in hexadecimal. Its tree-sitter name is the language's name with `-` read as `_`. A daemon finds the cache from its own environment, that of the client that started it.
 - A process loads a grammar once, for every request and project it serves, and again only when its files' stats change; each request that reads its language's code checks those stats. A request that scans every code file, such as `project validate`, loads each pinned grammar, also one whose language has no file, so that it reports every grammar it cannot use. The grammar's files are no project input that the work counters count ([Measure work and scaling](performance.mara.md#measure-work-and-scaling)).
-- A grammar that is not in the cache, does not match its pin or cannot be loaded is `unavailable-grammar`, an error at the configuration line that pins it naming `mara code add`; that language's files are scanned at the basic level. No operation but `code add` fetches it.
+- A grammar that is not in the cache, does not match its pin or cannot be loaded is `unavailable-grammar`, an error at the configuration line that pins it naming `mara code add`; that language's files are scanned at the basic level. No operation but `code add` and `code update` fetches it.
 - A grammar runs on a thread of its own with at most 128 MiB of linear memory, tree-sitter's limit for the module and not for the process, and 1 s plus 1 s per 256 KiB of a file to parse it and run its tags query. Finding the markers and their owners from what it found runs after that time, in work linear in the file. A trap, or the end of that time, leaves the file at the basic level, with `unavailable-grammar` at the pin's line naming the language and the file. A grammar that does not answer within twice that time and 1 s more, as when it loops inside one call, is no longer used in that process and its thread is left running. Every file of its language in that request, those scanned before too, is then read at the basic level, with one `unavailable-grammar`, and later requests of that process neither load that grammar nor wait for it ([ADR-GRAMMAR-WATCHDOG-THREAD](#01M7K2QH6DMGBZ1S9SPKJC296V)).
 - A grammar loads on its thread too, within 10 s, counted from the start of that thread to the end of compiling its module and its tags query; reading, hashing and checking its files before that are not counted. One that does not load in that time is dropped for the process the same way, its thread left running: that request reports `unavailable-grammar`, and later requests of that process neither load it nor wait for it.
 - A load holds up only the requests that need that grammar: a request for another grammar, of any project, is served meanwhile, and one for the same grammar waits for that load and starts no other. A load that fails for another reason than its time gives that failure to the requests that waited for it, and a later request tries it again, since its files may have been repaired.
+
+## Update pins
+
+`mara code add` keeps an existing pin. After you update Mara, move the pins that its catalog has replaced:
+
+```sh
+mara code update              # every language
+mara code update typescript   # one
+```
+
+- A pin is outdated when the installed Mara's catalog lists its checksum as replaced. `project validate` then warns with `outdated-pin` at the pin's line. A warning leaves the project valid.
+- The command replaces only outdated pins. It adds no missing pin and declares no language: use `code add`.
+- To keep an older pin on purpose, set `keep_pins = true` in the language's table. Then neither the warning nor `code update` concerns its pins, also when you name the language. `code add` still does what you ask.
+
+```toml
+[code.languages.typescript]
+keep_pins = true
+```
+
+- The JSON result is `format_version` (1), `languages` and `pinned`, false when nothing changed. A language holds `language`, `state`, `grammar` and `tests`. The last two are null, or `old`, `new` and `fetched` for a pin that moved.
+
+| `state` | The language's pins |
+| --- | --- |
+| `updated` | At least one was outdated and is now the catalog's |
+| `current` | Are the catalog's |
+| `kept` | Stay because of `keep_pins` |
+| `repository` | Stay because the grammar is of a given repository |
+| `unknown` | Stay because the catalog does not know the grammar or the test query. A later Mara or `--tests` can have set them |
+| `unpinned` | There is no grammar pin |
+
+- A language that the configuration does not declare is `unknown-grammar`.
+- The fetches, checks, cache and errors are those of [`code add`](#grammar-assets). The client runs the command itself, and it is no MCP tool.
 
 ## Requirements
 
@@ -108,15 +140,45 @@ Programs receive links only from files scanned at their configured level. A fall
 
 <a id="01M7BF6GPR0B36WAK7ESQH41WM"></a>
 
-### Only `mara code add` downloads
+### Only `mara code add` and `mara code update` download
 
 | Type | Requirement |
 | --- | --- |
-| ID | REQ-ONLY-CODE-ADD-DOWNLOADS |
+| ID | REQ-ONLY-CODE-COMMANDS-DOWNLOAD |
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-No operation other than `mara code add` connects to another machine. With a grammar missing, scanning falls back to the basic level and reports a diagnostic.
+No operation other than `mara code add` and `mara code update` connects to another machine. With a grammar missing, scanning falls back to the basic level and reports a diagnostic.
+
+---
+
+<a id="01MAGYYHF8ZAPQEFN01733HWWC"></a>
+
+### Update outdated pins only
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-UPDATE-OUTDATED-PINS |
+| Status | Accepted |
+| Enforcement | Behavioral |
+| Contributes to | [GOAL-ONE-SOURCE](product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
+
+`mara code update [<language>]` replaces each pin that the installed catalog lists as replaced with the catalog's, for one language or all. It changes no other pin or setting, and none at all when a file cannot be fetched or verified.
+
+---
+
+<a id="01MAGYYHK7MJP0XTC7GSYMWP4D"></a>
+
+### Warn about an outdated pin
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-WARN-OUTDATED-PIN |
+| Status | Accepted |
+| Enforcement | Behavioral |
+| Derives from | [REQ-UPDATE-OUTDATED-PINS](#01MAGYYHF8ZAPQEFN01733HWWC) |
+
+`project validate` gives the warning `outdated-pin` at each pin that `mara code update` would replace, and no such warning for a language with `keep_pins = true`.
 
 ---
 
@@ -132,7 +194,7 @@ No operation other than `mara code add` connects to another machine. With a gram
 | --- | --- |
 | ID | ADR-GRAMMAR-TRUST-ON-FIRST-USE |
 | Status | Accepted |
-| Justifies | [REQ-ONLY-CODE-ADD-DOWNLOADS](#01M7BF6GPR0B36WAK7ESQH41WM) |
+| Justifies | [REQ-ONLY-CODE-COMMANDS-DOWNLOAD](#01M7BF6GPR0B36WAK7ESQH41WM) |
 
 - Pin the checksum on first use of a custom grammar repository. Verify every later download and cached copy.
 - An unpinned cache permits silent changes. A checksum copied from the same server gives no independent assurance.
@@ -177,7 +239,26 @@ No operation other than `mara code add` connects to another machine. With a gram
 | --- | --- |
 | ID | ADR-UREQ-RUSTLS-FETCH |
 | Status | Accepted |
-| Justifies | [REQ-ONLY-CODE-ADD-DOWNLOADS](#01M7BF6GPR0B36WAK7ESQH41WM) |
+| Justifies | [REQ-ONLY-CODE-COMMANDS-DOWNLOAD](#01M7BF6GPR0B36WAK7ESQH41WM) |
 
 - Use blocking `ureq` with Rustls for the grammar downloads.
 - A second async runtime adds dependencies. A native TLS library adds a platform build requirement.
+
+---
+
+<a id="01MAGYYHQ73FY0QWKJN67SNYTH"></a>
+
+### List replaced pins in the catalog
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-CATALOG-LISTS-REPLACED-PINS |
+| Status | Accepted |
+| Enforcement | Structural |
+| Justifies | [REQ-UPDATE-OUTDATED-PINS](#01MAGYYHF8ZAPQEFN01733HWWC) |
+
+- **Decision** The catalog lists the checksums that earlier catalogs gave. Only these are outdated. An older Mara then neither warns about the pins of a later one nor brings a repaired fault back.
+- **Decision** `keep_pins` holds for a language, for the warning and for the command alike. One rule is easier to rely on than a command that overrides the setting when the language is named.
+- **Rejected** Calling every other pin outdated. A commit hash does not tell which of two pins is older.
+- **Rejected** A severity setting for the warning. A project would lose the warning for all languages to keep one pin.
+- **Rejected** Updating in `code add`. A second machine that only needs the pinned files would change the project.

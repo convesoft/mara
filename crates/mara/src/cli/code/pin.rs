@@ -205,13 +205,14 @@ fn read_back(original: &str, edited: &str, language: &str, pins: Pins) -> Result
 
 /// A pin without its line.
 type PinKey = (String, String, Option<String>);
-/// A language's name, include patterns, comment prefixes and pins, without lines.
+/// A language's name, include patterns, comment prefixes, pins and `keep_pins`, without lines.
 type Setting = (
     String,
     Vec<String>,
     Vec<String>,
     Option<PinKey>,
     Option<(String, String)>,
+    bool,
 );
 
 fn tests_key(pin: &TestsPin) -> (String, String) {
@@ -236,6 +237,7 @@ fn settings(config: &Config) -> Vec<Setting> {
                 language.prefixes.clone(),
                 language.grammar.as_ref().map(grammar_key),
                 language.tests.as_ref().map(tests_key),
+                language.keep_pins,
             )
         })
         .collect()

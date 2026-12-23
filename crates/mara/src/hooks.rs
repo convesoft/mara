@@ -36,7 +36,8 @@ pub enum Hook {
     GrammarLoadStall,
     /// `MARA_TEST_GRAMMAR_EVENTS`: the directory of the grammar events and the hold.
     GrammarEvents,
-    /// `MARA_TEST_GRAMMAR_CATALOG`: the catalog that `code add` reads instead of its own.
+    /// `MARA_TEST_GRAMMAR_CATALOG`: the catalog that is read instead of the
+    /// built-in one.
     GrammarCatalog,
     /// `MARA_TEST_PAUSE_ANSWER`: the daemon's listener for browsers before it sends an
     /// operation's answer.
