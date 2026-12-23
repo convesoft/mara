@@ -6,6 +6,7 @@
 
 mod bats;
 mod crates;
+mod go_test;
 mod profile;
 mod pytest;
 mod vitest;
@@ -21,6 +22,7 @@ use super::{
     Args, Argument, Context, FORMAT_VERSION, Failure, Kind, Operation, Opt, Response, Run, SUCCESS,
 };
 use crates::{Crates, Place};
+use go_test::Packages;
 use profile::{Outcome, Profile};
 
 pub const READ: Operation = Operation {
@@ -30,7 +32,7 @@ pub const READ: Operation = Operation {
         name: "report...",
         help: "A report of the runner, relative to the working directory.",
     }],
-    options: &[REPORTER, CARGO_METADATA, BASE_PATH, CANDIDATE],
+    options: &[REPORTER, CARGO_METADATA, GO_LIST, BASE_PATH, CANDIDATE],
     run: Run::Command(results_read),
 };
 
@@ -38,19 +40,21 @@ pub const READ: Operation = Operation {
 const REPORTER: Opt = Opt {
     name: "reporter",
     value: "name",
-    help: "The runner that wrote the reports: `nextest`, `pytest`, `bats`, or `vitest` for its JSON \
-           report.",
+    help: "The runner that wrote the reports: `nextest`, `pytest`, `bats`, `vitest` for its JSON \
+           report, or `go-test` for the output of `go test -json`.",
     repeatable: false,
     required: true,
     kind: Kind::Text,
     check: |value| match value {
-        VITEST => Ok(()),
+        VITEST | GO_TEST => Ok(()),
         _ => Profile::named(value).map(drop),
     },
 };
 
-/// The reporter whose reports are JSON; every other is a profile.
+/// The reporter whose report is one JSON object.
 const VITEST: &str = "vitest";
+/// The reporter whose reports are JSON events that name packages, which only `go list` places.
+const GO_TEST: &str = "go-test";
 /// The reporter whose reports name crates, which only `cargo metadata` places.
 const NEXTEST: &str = "nextest";
 /// The reporter whose reports name files from the first path that the runner was given.
@@ -62,6 +66,18 @@ const CARGO_METADATA: Opt = Opt {
     value: "file",
     help: "The output of `cargo metadata --format-version 1 --no-deps`, relative to the working \
            directory. nextest needs it.",
+    repeatable: false,
+    required: false,
+    kind: Kind::Text,
+    check: |_| Ok(()),
+};
+
+/// `--go-list <file>`: the packages that `go test` tested.
+const GO_LIST: Opt = Opt {
+    name: "go-list",
+    value: "file",
+    help: "The output of `go list -json` for the tested packages, relative to the working \
+           directory. `go-test` needs it.",
     repeatable: false,
     required: false,
     kind: Kind::Text,
@@ -106,12 +122,15 @@ const LARGEST_FILE: u64 = 64 * 1024 * 1024;
 const INVALID_REPORT: &str = "invalid-report";
 /// The crate description is not the output of `cargo metadata`.
 const INVALID_METADATA: &str = "invalid-cargo-metadata";
+/// The package description is not the output of `go list -json`.
+const INVALID_GO_LIST: &str = "invalid-go-list";
 
 /// What places the cases of a runner.
 enum Source {
     Vitest,
     Pytest,
     Nextest(Crates),
+    GoTest(Packages),
     /// The directory from which the report names files.
     Bats(PathBuf),
 }
@@ -132,7 +151,11 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     let reporter = required(args, &REPORTER)?;
     let candidate = required(args, &CANDIDATE)?;
     let root = context.root()?;
-    for (option, runner) in [(CARGO_METADATA, NEXTEST), (BASE_PATH, BATS)] {
+    for (option, runner) in [
+        (CARGO_METADATA, NEXTEST),
+        (GO_LIST, GO_TEST),
+        (BASE_PATH, BATS),
+    ] {
         if reporter != runner && args.value(option.name).is_some() {
             let name = option.name;
             let why = format!("`--{name}` is an option for `{runner}`, not for `{reporter}`");
@@ -148,6 +171,12 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
                 .map_err(|why| Failure::new(INVALID_METADATA, format!("{metadata} {why}")))?;
             Source::Nextest(crates)
         }
+        GO_TEST => {
+            let list = required(args, &GO_LIST)?;
+            let packages = Packages::read(&read(context, list)?, &root)
+                .map_err(|why| Failure::new(INVALID_GO_LIST, format!("{list} {why}")))?;
+            Source::GoTest(packages)
+        }
         _ => Source::Pytest,
     };
     let mut rows = Vec::new();
@@ -155,6 +184,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
         let bytes = read(context, report)?;
         let cases = match &source {
             Source::Vitest => vitest::cases(&bytes, &root),
+            Source::GoTest(packages) => go_test::cases(&bytes, packages),
             Source::Nextest(crates) => xml_cases(bytes, reporter, |cases| {
                 let cases = cases.into_iter().map(|case| Case {
                     run: case.run.to_owned(),

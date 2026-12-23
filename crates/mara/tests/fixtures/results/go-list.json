@@ -1,0 +1,100 @@
+{
+	"Dir": "/workspace/broken",
+	"ImportPath": "example.com/notes/broken",
+	"Name": "broken",
+	"Root": "/workspace",
+	"Module": {
+		"Path": "example.com/notes",
+		"Main": true,
+		"Dir": "/workspace",
+		"GoMod": "/workspace/go.mod",
+		"GoVersion": "1.24"
+	},
+	"Match": [
+		"./..."
+	],
+	"TestGoFiles": [
+		"broken_test.go"
+	],
+	"TestImports": [
+		"testing"
+	]
+}
+{
+	"Dir": "/workspace/math",
+	"ImportPath": "example.com/notes/math",
+	"Name": "math",
+	"Root": "/workspace",
+	"Module": {
+		"Path": "example.com/notes",
+		"Main": true,
+		"Dir": "/workspace",
+		"GoMod": "/workspace/go.mod",
+		"GoVersion": "1.24"
+	},
+	"Match": [
+		"./..."
+	],
+	"TestGoFiles": [
+		"math_test.go"
+	],
+	"TestImports": [
+		"os",
+		"testing"
+	]
+}
+{
+	"Dir": "/workspace/store",
+	"ImportPath": "example.com/notes/store",
+	"Name": "store",
+	"Root": "/workspace",
+	"Module": {
+		"Path": "example.com/notes",
+		"Main": true,
+		"Dir": "/workspace",
+		"GoMod": "/workspace/go.mod",
+		"GoVersion": "1.24"
+	},
+	"Match": [
+		"./..."
+	],
+	"TestGoFiles": [
+		"store_test.go"
+	],
+	"TestImports": [
+		"os",
+		"testing"
+	]
+}
+{
+	"Dir": "/workspace/text",
+	"ImportPath": "example.com/notes/text",
+	"Name": "text",
+	"Root": "/workspace",
+	"Module": {
+		"Path": "example.com/notes",
+		"Main": true,
+		"Dir": "/workspace",
+		"GoMod": "/workspace/go.mod",
+		"GoVersion": "1.24"
+	},
+	"Match": [
+		"./..."
+	],
+	"IgnoredGoFiles": [
+		"other_test.go"
+	],
+	"TestGoFiles": [
+		"text_test.go"
+	],
+	"TestImports": [
+		"fmt",
+		"testing"
+	],
+	"XTestGoFiles": [
+		"export_test.go"
+	],
+	"XTestImports": [
+		"testing"
+	]
+}
