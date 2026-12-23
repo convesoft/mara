@@ -1,6 +1,6 @@
 ---
 title: Discover C tests and match cmocka results
-status: todo
+status: draft
 type: feature
 priority: low
 tags:
