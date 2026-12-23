@@ -37,28 +37,6 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 - `get` and `relation list` of `<path>:<line>` name that line at basic level and its owner at grammar level. `<path>` names the whole file.
 - `get` of a code location returns the owning declaration, from its first line to its last, or the whole file that owns it, at grammar level, and the file from that line at basic level.
 
-## Mark HTML elements
-
-Put the marker in a comment above the element:
-
-```html
-<!-- @mara implements REQ-APPROVAL -->
-<form action="/approve">…</form>
-```
-
-At grammar level every element is a declaration with the [name of its tag](#01MAHAAB8Y554CN0JQNNJ41YY5), here `form`. That includes void, `script` and `style` elements.
-
-| Marker | Owner |
-| --- | --- |
-| Above an element, also with other comments between | That element. Siblings with the same tag differ by their line |
-| After an element on the same line | The element that starts at the line's first text |
-| Above text | The innermost element around the comment |
-| Outside every element, with none after it | The file |
-
-- Write the marker on the line where `<!--` stands. A later line of the comment holds none.
-- At grammar level, text in an attribute value, a script or a style is no marker. At basic level it is one when `<!--` starts the line or follows a space or tab.
-- Known limitation: tree-sitter-html reads an attribute value that starts with `<!--` as a comment up to the next `-->`. If the value lacks its own `-->`, the markers up to that point are missed.
-
 ## Operations that read code
 
 An operation reads code only when its result holds something from code.
@@ -115,6 +93,7 @@ An operation reads code only when its result holds something from code.
 | --- | --- | --- | --- |
 | [`apex`](#apex-files) | 3.0.2 | `cls`, `trigger`, `apex` | `//`, `*` |
 | [`go`](#go-files) | 0.25.0 | `go` | `//` |
+| [`html`](#html-files) | 0.23.2 | `html` | `<!--` |
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
 | [`postgres`](#sql-and-postgresql) | 19.0.0 | `sql` | `--`, `*` |
 | `python` | 0.25.0 | `py` | `#` |
@@ -200,6 +179,28 @@ At grammar level the declarations are the rules and the at-rules. A rule has the
 - `//` starts no comment in CSS.
 - At grammar level, text in a string is no marker. At basic level it is one when `/*` starts the line or follows a space or tab.
 - The grammar cannot read a media range with two comparisons, as `@media (20em <= width <= 40em)`. A marker above it belongs to the rule around it, or to the file. The rules inside keep their markers.
+
+## HTML files
+
+`mara code add html` indexes `**/*.html` with tree-sitter-html. Put the marker in a comment above the element:
+
+```html
+<!-- @mara implements REQ-APPROVAL -->
+<form action="/approve">…</form>
+```
+
+At grammar level every element is a declaration with the [name of its tag](#01MAHAAB8Y554CN0JQNNJ41YY5), here `form`. That includes void, `script` and `style` elements.
+
+| Marker | Owner |
+| --- | --- |
+| Above an element, also with other comments between | That element. Siblings with the same tag differ by their line |
+| After an element on the same line | The element that starts at the line's first text |
+| Above text | The innermost element around the comment |
+| Outside every element, with none after it | The file |
+
+- Write the marker on the line where `<!--` stands. A later line of the comment holds none.
+- At grammar level, text in an attribute value, a script or a style is no marker. At basic level it is one when `<!--` starts the line or follows a space or tab.
+- Known limitation: tree-sitter-html reads an attribute value that starts with `<!--` as a comment up to the next `-->`. If the value lacks its own `-->`, the markers up to that point are missed.
 
 ## YAML files
 

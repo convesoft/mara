@@ -33,6 +33,14 @@ extensions = ["go"]
 comment_prefixes = ["//"]
 tests = { commit = "39951c3de5968444fbdea3a29062b5b04b0bae27", checksum = "blake3:b2d6016d234a3d4416e055866114201f9aa45dff0207d2abef8432cc599bcbef" }
 
+[languages.html]
+version = "0.23.2"
+wasm = "https://github.com/tree-sitter/tree-sitter-html/releases/download/v0.23.2/tree-sitter-html.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/f1c786ff5abed8e4e2fa1e8c0ad7a06f509a304d/queries/html/tags.scm"]
+checksum = "blake3:87d27c680cc6392055b1acce659e916c8e10fd56ac4b658bd2d983eb097b2644"
+extensions = ["html"]
+comment_prefixes = ["<!--"]
+
 [languages.javascript]
 version = "0.25.0"
 wasm = "https://github.com/tree-sitter/tree-sitter-javascript/releases/download/v0.25.0/tree-sitter-javascript.wasm"
