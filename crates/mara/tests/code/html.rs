@@ -119,6 +119,23 @@ fn an_element_owns_the_comment_above_it() {
     unchanged(&before, &project.tree(), "reading code");
 }
 
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn an_element_without_an_end_tag_ends_at_its_last_text() {
+    let project = with_grammar();
+    let page = "<ul>\n  <li>One\n  <li>Two\n\n  more\n    <!-- @mara implements REQ-LOGIN -->\n  \
+                <li>Three\n  <!-- @mara implements REQ-AUDIT -->\n  <li><p>Four\n</ul>\n";
+    for page in [page.to_owned(), page.replace('\n', "\r\n")] {
+        project.write(PATH, &page);
+        let lines: Vec<&str> = page.split_inclusive('\n').collect();
+        for (line, first, last) in [(2, 2, 2), (5, 3, 6), (6, 7, 7), (8, 9, 9)] {
+            let got = project.json(&["get", &format!("{PATH}:{line}")], 0);
+            assert_eq!(got["node"]["declaration"], "li", "{line}");
+            assert_eq!(got["content"], lines[first - 1..last].concat(), "{line}");
+        }
+    }
+}
+
 // @mara verifies REQ-RENAME-ID
 // @mara verifies REQ-MINIMAL-REWRITE
 #[test]
