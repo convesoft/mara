@@ -1,6 +1,6 @@
 ---
 title: Pin the test queries that find every title expression
-status: todo
+status: in-progress
 type: bug
 priority: high
 discovered_from: mara-sbf41e
