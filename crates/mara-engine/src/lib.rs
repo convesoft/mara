@@ -15,6 +15,7 @@ pub mod pattern;
 pub mod program;
 pub mod read;
 pub mod relink;
+pub mod scan;
 pub mod schema;
 pub mod snapshot;
 mod toml_file;

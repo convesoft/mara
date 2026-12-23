@@ -49,7 +49,7 @@ inputs = ["candidate", "test_case"]
 program = ".mara/rules/changes.dl"
 relation = "verification_snapshot"
 description = "Contracts, code links, tests, decisions and waivers of one revision, to supply as the baseline of verification-changes and test-changes"
-inputs = ["snapshot_revision", "snapshot_scan"]
+inputs = ["snapshot_revision"]
 
 [views.grounding]
 program = ".mara/rules/grounding.dl"
@@ -113,13 +113,13 @@ inputs = ["candidate", "test_case"]
 program = ".mara/rules/changes.dl"
 relation = "verification_changes"
 description = "Checks, obligations and governing decisions lost or changed since an exported baseline; only a row with outcome complete establishes that nothing else was lost"
-inputs = ["baseline", "baseline_revision", "snapshot_revision", "snapshot_scan"]
+inputs = ["baseline", "baseline_revision", "snapshot_revision"]
 
 [views.test-changes]
 program = ".mara/rules/changes.dl"
 relation = "test_changes"
 description = "Tests in source, linked or not, that are gone, fewer or possibly moved since an exported baseline; it does not say whether any test ran"
-inputs = ["baseline", "baseline_revision", "snapshot_revision", "snapshot_scan"]
+inputs = ["baseline", "baseline_revision", "snapshot_revision"]
 
 [gates.tests-passed]
 program = ".mara/rules/results.dl"

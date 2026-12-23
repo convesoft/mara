@@ -24,6 +24,7 @@ tags = ["https://raw.githubusercontent.com/convesoft/mara/626d564bbe9ffdbb25421d
 checksum = "blake3:eefc5d7f9f65457ee7b31d75b6e3d9c363c080df8059df6d13d45ec822294a3f"
 extensions = ["cls", "trigger", "apex"]
 comment_prefixes = ["//", "*"]
+tests = { commit = "72c1dcedba30c8fd2f658a1243b7606bc432117f", checksum = "blake3:788d2e1ad4ae1599d374d52b4ef9276546e04c6b14edc305077942ea004e0f75" }
 
 [languages.go]
 version = "0.25.0"

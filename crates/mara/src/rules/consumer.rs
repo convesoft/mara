@@ -8,7 +8,7 @@ use mara_engine::config::CONFIG_PATH;
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::evaluation::{self, Fault, Limits, Roots, Rows};
 use mara_engine::facts::{
-    CodeFacts, InputError, MARA_DL, Relation, Supplied, check_inputs, unread_documents,
+    CodeFacts, InputError, MARA_DL, Relation, Supplied, check_inputs, scan_hash, unread_documents,
 };
 use mara_engine::hash::Hash;
 use mara_engine::program::{Column, Files};
@@ -43,7 +43,7 @@ pub struct Consumed<T = Rows> {
 ///
 /// A program that uses code reads the code links and tests that `code` gives, called once after the
 /// inputs were checked, and `source_complete("code")` when all code was read; `code` is not called
-/// for any other program.
+/// for any other program. A program that uses the scan hash reads that of `generation`.
 pub fn consume(
     generation: &Generation,
     entry: usize,
@@ -130,6 +130,10 @@ fn consume_with<T>(
     };
     let mut inputs = vec![code.source_complete(&checked.source_complete)];
     inputs.extend(unread_documents(&generation.unread_documents()));
+    inputs.push(scan_hash(match planned.uses_scan_hash() {
+        true => generation.scan_hash(),
+        false => None,
+    }));
     inputs.extend(code.relations().map(Relation::clone));
     for input in planned.inputs() {
         let given = checked
