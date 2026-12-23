@@ -759,8 +759,8 @@ fn adds_a_grammar_with_several_tags_queries() {
     );
 }
 
-/// The built-in catalog pins the fixture grammars, at their release tags, and the test queries at their
-/// commits: the ignored test below
+/// The built-in catalog pins the fixture grammars, at their release tags or a commit, and the
+/// test queries at their commits: the ignored test below
 /// confirms that the real repositories serve those files.
 #[test]
 fn the_built_in_catalog_pins_the_fixture_grammars() {
@@ -772,32 +772,41 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
         let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
         assert_eq!(entry["version"].as_str(), Some(version), "{language}");
         assert_eq!(entry["checksum"].as_str(), Some(&*checksum), "{language}");
-        let shown = |commit: &str, file: &str| {
+        let shown = |commit: &str, path: &str| {
             let show = std::process::Command::new("git")
-                .args(["show", &format!("{commit}:queries/{language}/{file}")])
+                .args(["show", &format!("{commit}:{path}")])
                 .current_dir(env!("CARGO_MANIFEST_DIR"))
                 .output()
                 .unwrap();
             assert!(show.status.success(), "{language}: {show:?}");
             show.stdout
         };
-        let released = format!("/v{version}/");
-        let wasm = entry["wasm"].as_str().unwrap();
-        let commit = |part: &str| part.len() == 40 && part.bytes().all(|b| b.is_ascii_hexdigit());
-        let fixed = wasm.contains(&released) || wasm.split('/').any(commit);
-        assert!(fixed, "{language}: {wasm}");
-        // The later tags queries are those of the grammars that this one extends.
-        let first = entry["tags"][0].as_str().unwrap();
-        match first.strip_prefix("https://raw.githubusercontent.com/convesoft/mara/") {
-            Some(own) => {
-                let (commit, path) = own.split_once('/').unwrap();
-                assert_eq!(path, format!("queries/{language}/tags.scm"));
-                assert!(shown(commit, "tags.scm") == tags, "{language}: {first}");
+        let is_commit =
+            |part: &str| part.len() == 40 && part.bytes().all(|b| b.is_ascii_hexdigit());
+        // One of Mara's own files at a commit, or a file of the grammar at its release or a commit.
+        let serves = |url: &str, contents: &[u8]| {
+            let own = url.strip_prefix("https://raw.githubusercontent.com/convesoft/mara/");
+            match own.and_then(|own| own.split_once('/')) {
+                Some((commit, path)) => {
+                    assert!(shown(commit, path) == contents, "{language}: {url}")
+                }
+                None => {
+                    let released = url.contains(&format!("/v{version}/"));
+                    assert!(
+                        released || url.split('/').any(is_commit),
+                        "{language}: {url}"
+                    );
+                }
             }
-            None => assert!(first.contains(&released), "{language}: {first}"),
-        }
+        };
+        serves(entry["wasm"].as_str().unwrap(), &wasm);
+        // The later tags queries are those of the grammars that this one extends.
+        serves(entry["tags"][0].as_str().unwrap(), &tags);
         if let Some(tests) = entry.get("tests") {
-            let query = shown(tests["commit"].as_str().unwrap(), "tests.scm");
+            let query = shown(
+                tests["commit"].as_str().unwrap(),
+                &format!("queries/{language}/tests.scm"),
+            );
             let checksum = format!("blake3:{}", mara_engine::hash::Hash::of_bytes(&query));
             assert_eq!(tests["checksum"].as_str(), Some(&*checksum), "{language}");
         }
@@ -891,6 +900,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
             "shell" => (
                 "scripts/login.sh",
                 "# @mara implements REQ-LOGIN\nlogin() { :; }\n",
+                "login",
+            ),
+            "lean" => (
+                "Proofs/Login.lean",
+                "-- @mara implements REQ-LOGIN\ntheorem login : True := trivial\n",
                 "login",
             ),
             "postgres" => (
