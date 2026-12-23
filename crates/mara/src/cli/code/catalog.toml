@@ -2,7 +2,8 @@
 # `version`, `wasm` (the URL of the release's `.wasm`), `tags` (the URLs of the tags queries that its
 # `tree-sitter.json` lists), `checksum` ("blake3:<hex>"), `extensions` and `comment_prefixes`. Each
 # checksum is that of the fixture grammar in crates/mara/tests/fixtures/grammars; a test of
-# crates/mara/tests/code/add.rs holds them equal.
+# crates/mara/tests/code/add.rs holds them equal. A grammar that has no tags query takes Mara's,
+# queries/<language>/tags.scm in this repository, at a commit of the main branch.
 #
 # `tests` is where Mara's test queries are, the files of queries/ in this repository:
 # `<tests>/<commit>/queries/<language>/tests.scm`. `[languages.<name>.tests]` holds the `commit` and
@@ -14,6 +15,14 @@
 tests = "https://raw.githubusercontent.com/convesoft/mara"
 
 [languages]
+
+[languages.css]
+version = "0.25.0"
+wasm = "https://github.com/tree-sitter/tree-sitter-css/releases/download/v0.25.0/tree-sitter-css.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/f4d58a39c69f13633f4bac740f81f404b64e6dee/queries/css/tags.scm"]
+checksum = "blake3:8117245ba9c1bd8cc13d1f4baeb728bbdc2ecf4f37296898fae10625d7fce78a"
+extensions = ["css"]
+comment_prefixes = ["/*", "/**", "*"]
 
 [languages.javascript]
 version = "0.25.0"

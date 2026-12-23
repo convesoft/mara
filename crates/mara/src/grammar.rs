@@ -774,7 +774,9 @@ impl Worker {
                 .iter()
                 .find(|capture| self.definitions[capture.index as usize]);
             if let (Some(definition), Some(name)) = (definition, captured(self.name)) {
+                // A selector list in CSS can take several lines.
                 let name = text(name.node, contents);
+                let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
                 syntax.declarations.push(declaration(definition.node, name));
             }
         }

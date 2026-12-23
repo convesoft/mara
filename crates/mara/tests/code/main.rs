@@ -170,13 +170,7 @@ impl Project {
             .expect("a fixture grammar");
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars");
         let wasm = fs::read(fixtures.join(language).join(wasm)).unwrap();
-        // Mara's own tags query, for a grammar without one.
-        let own = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../queries")
-            .join(language);
-        let tags = fs::read(own.join("tags.scm"))
-            .or_else(|_| fs::read(fixtures.join(language).join("tags.scm")))
-            .unwrap();
+        let tags = grammar_server::tags(language);
         let checksum = mara::grammar::checksum(&wasm, &tags);
         let directory = self
             .home()

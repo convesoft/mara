@@ -24,7 +24,7 @@ use crate::validation::{is_id, list};
 use crate::work::WorkCounts;
 
 /// The version of the scan, part of every [`MarkerKey`].
-pub const SCANNER_VERSION: u32 = 6;
+pub const SCANNER_VERSION: u32 = 7;
 /// The version of the code layer's key.
 const LAYER_VERSION: u32 = 2;
 
@@ -35,6 +35,10 @@ pub const DISALLOWED_TARGET: &str = "disallowed-target";
 
 /// What starts a marker after its comment start.
 const MARA: &[u8] = b"@mara";
+
+/// The ends of comment starts whose comment can end within a line, each with what ends it. `*` stands
+/// for `/*`, `/**` and the later lines of such a comment.
+const CLOSERS: &[(&[u8], &[u8])] = &[(b"*", b"*/")];
 
 /// The key of one file's markers: scanner version, the language's comment prefixes, its grammar's
 /// checksum at the grammar level and the file's hash.
@@ -126,15 +130,21 @@ impl ScannedFile {
         if find(contents, MARA).is_some() {
             let mut start = 0;
             for (index, line) in contents.split(|&byte| byte == b'\n').enumerate() {
-                if find(line, MARA).is_some()
-                    && let Some(after) = comment_start(line, prefixes)
-                    && let Some(link) = marker(line, after, start)
+                // A comment that ends on the line can have another one after it.
+                let last = line.windows(MARA.len()).rposition(|word| word == MARA);
+                let mut from = 0;
+                while last.is_some_and(|last| from <= last)
+                    && let Some(after) = comment_start(line, from, prefixes)
                 {
-                    markers.push(Marker {
-                        line: index + 1,
-                        link,
-                        owner: Owner::Line(index + 1),
-                    });
+                    let (end, next) = comment_end(line, after);
+                    if let Some(link) = marker(&line[..end], after, start) {
+                        markers.push(Marker {
+                            line: index + 1,
+                            link,
+                            owner: Owner::Line(index + 1),
+                        });
+                    }
+                    from = next;
                 }
                 start += line.len() + 1;
             }
@@ -204,7 +214,8 @@ impl ScannedFile {
                     .map(<[u8]>::len)
                     .max();
                 if let Some(prefix) = prefix
-                    && let Some(link) = marker(text, at + prefix, start)
+                    && let after = at + prefix
+                    && let Some(link) = marker(&text[..comment_end(text, after).0], after, start)
                 {
                     markers.push(Marker { line, link, owner });
                 }
@@ -313,11 +324,12 @@ fn marker(line: &[u8], after: usize, start: usize) -> Option<Option<MarkerLink>>
     }))
 }
 
-/// Where the comment on `line` starts its text: after the first of `prefixes` that stands at
-/// the line's start or after a space or tab, the longest one where several start there.
-fn comment_start(line: &[u8], prefixes: &[String]) -> Option<usize> {
-    (0..line.len()).find_map(|at| {
-        if at > 0 && !matches!(line[at - 1], b' ' | b'\t') {
+/// Where the first comment of `line` at or after `from`, the line's start or the end of a comment,
+/// starts its text: after the first of `prefixes` that stands there or after a space or tab, the
+/// longest one where several start there.
+fn comment_start(line: &[u8], from: usize, prefixes: &[String]) -> Option<usize> {
+    (from..line.len()).find_map(|at| {
+        if at > from && !matches!(line[at - 1], b' ' | b'\t') {
             return None;
         }
         prefixes
@@ -327,6 +339,18 @@ fn comment_start(line: &[u8], prefixes: &[String]) -> Option<usize> {
             .map(|prefix| at + prefix.len())
             .max()
     })
+}
+
+/// Where the text of the comment ends whose start ends at `after` in `line`, and where the line
+/// continues after it: before and after its closing delimiter, else both at the line's end.
+fn comment_end(line: &[u8], after: usize) -> (usize, usize) {
+    (CLOSERS.iter())
+        .find(|(open, _)| line[..after].ends_with(open))
+        .and_then(|(_, close)| {
+            let end = after + find(&line[after..], close)?;
+            Some((end, end + close.len()))
+        })
+        .unwrap_or((line.len(), line.len()))
 }
 
 /// The first offset of `needle` in `haystack`.

@@ -1,6 +1,6 @@
 ---
 title: Index CSS declarations and comment markers
-status: todo
+status: in-progress
 type: feature
 tags:
   - p2
@@ -20,4 +20,4 @@ Cover `.css` rules and nested at-rules with `/* … */` markers. Show the owning
 - [ ] Show the marker’s owner through `get` and `relation list` in a disposable project. Check closing delimiters, selector lists, nested blocks and comment-like content in string values. Preserve unrelated styles through a marker rename.
 - [ ] Check fallback with a missing grammar and document the supported forms in [code links](../docs/code.mara.md).
 
-Implements REQ-ONLY-CODE-ADD-DOWNLOADS and REQ-CODE-MARKER-LINKS.
+Implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD and REQ-CODE-MARKER-LINKS.
