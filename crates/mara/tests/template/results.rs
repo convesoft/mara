@@ -1,5 +1,5 @@
 //! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI,
-//! with the Rust, Python, TypeScript, Bash, Go and PostgreSQL grammars.
+//! with the Rust, Python, TypeScript, Bash, Go, PostgreSQL and Lean grammars.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -26,6 +26,7 @@ fn project_in(language: &str, version: &str, include: &str) -> Project {
     let (grammar, prefix) = match language {
         "shell" => ("bash", "#"),
         "python" => (language, "#"),
+        "lean" => ("lean-lazy", "--"),
         "postgres" => (language, "--"),
         _ => (language, "//"),
     };
@@ -1455,6 +1456,135 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
         let row = format!("{contract}|{path}|{ambiguous}");
         assert!(found.contains(&row), "{found:?}");
     }
+}
+
+/// The cases that Mara reads from the fixture `report` of LSpec.
+fn lspec_cases(project: &Project, report: &str, source: &str, candidate: &str) -> Value {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    fs::copy(fixtures.join(report), project.root().join(report)).unwrap();
+    let report = format!("../{report}");
+    let args = ["results", "read", &report, "--reporter", "lspec"];
+    let options = ["--source", source, "--candidate", candidate];
+    let read = project.mara(&[&args[..], &options].concat());
+    assert_eq!(read.status, 0, "{read:#?}");
+    read.json["rows"].clone()
+}
+
+/// The contract, declaration, case and state of each result of `cases` for the candidate `now`.
+fn lspec_states(project: &Project, cases: &Value) -> Vec<String> {
+    let mut found: Vec<String> = (results(project, cases, "now", true).iter())
+        .map(|row| {
+            [&row[0], &row[3], &row[4], &row[5]]
+                .map(String::as_str)
+                .join("|")
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// A name that Lean computes, that holds `::` or that is empty is never taken for another one.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn an_lspec_case_gives_no_result_to_a_test_with_a_name_like_its_own() {
+    const EDGES: &str = "Tests/Edges.lean";
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    let source = fs::read_to_string(fixtures.join("lspec/Edges.lean")).unwrap();
+    let expected = [
+        // LSpec could not set up what the test needs.
+        "REQ-BEHIND-RESOURCE|answers||not_run",
+        "REQ-COLONS-JOINED|same||not_run",
+        "REQ-COLONS-NESTED|same|a/b/same|fail",
+        "REQ-COMPUTED-LIKE-GROUP|it Server||not_run",
+        "REQ-COMPUTED-LIKE-TITLE|it title||not_run",
+        "REQ-IN-COMPUTED-GROUP|runs||not_run",
+        "REQ-IN-EMPTY-GROUP|in a group without a name|in a group without a name|pass",
+        "REQ-RUNS|runs|title/runs|pass",
+        "REQ-STARTS|starts|Server/starts|pass",
+        "REQ-TITLE|title|title|pass",
+    ];
+    let contracts = expected.map(|row| row.split_once('|').unwrap().0);
+    let mut project = project_in("lean", "0.1.0-f5ff94e", "Tests/**/*.lean");
+    project.write(&contracts.map(accepted));
+    project.code(&[(EDGES, source.clone())]);
+    let cases = lspec_cases(&project, "lspec-edges.txt", EDGES, "now");
+    assert_eq!(lspec_states(&project, &cases), expected);
+}
+
+/// The tests and report in `fixtures/results`, made by LSpec 3 at commit `b12338b` with
+/// `tests --color --seed 5`.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests() {
+    const NOTES: &str = "Tests/Notes.lean";
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    let source = fs::read_to_string(fixtures.join("lspec/Notes.lean")).unwrap();
+    // Contract, declaration, case and state.
+    let mut expected = [
+        "REQ-COMPUTED|it s!\"case {n}\"||not_run",
+        "REQ-DELETE|keeps the text|Notes/delete/keeps the text|fail",
+        "REQ-DELETE-LATER|later|Notes/delete/later|skipped",
+        "REQ-DELETE-PENDS|pends|Notes/delete/pends|skipped",
+        "REQ-DELETE-PROPERTY|is small|Notes/delete/is small|fail",
+        // LSpec prints the title without its escapes.
+        "REQ-ESCAPED|it \"say \\\"hello\\\"\"||not_run",
+        "REQ-FORGOTTEN|never runs||not_run",
+        "REQ-GROUP|Notes||not_a_test",
+        "REQ-LOOP|in a loop|Repeated/in a loop|flaky",
+        "REQ-PLAIN-BESIDE-COMPUTED|case 1|Computed/case 1|pass",
+        "REQ-REPEATED|same|Repeated/same|ambiguous",
+        // `main` puts the test in a group.
+        "REQ-REUSED|in another group||not_run",
+        "REQ-SAVE|keeps the text|Notes/save/keeps the text|pass",
+        "REQ-SAVE-BOOL|counts: one|Notes/save/counts: one|pass",
+        "REQ-SAVE-FAILS|fails: with a colon|Notes/save/fails: with a colon|fail",
+        "REQ-SAVE-PROPERTY|keeps the order|Notes/save/keeps the order|pass",
+        "REQ-THEOREM|adds_two||not_a_test",
+        "REQ-TOP|outside every group|outside every group|pass",
+    ];
+    let contracts = expected.map(|row| row.split_once('|').unwrap().0);
+    expected.sort_unstable();
+    let mut project = project_in("lean", "0.1.0-f5ff94e", "Tests/**/*.lean");
+    project.write(&contracts.map(accepted));
+    project.code(&[(NOTES, source.clone())]);
+    let read = |candidate: &str| lspec_cases(&project, "lspec.txt", NOTES, candidate);
+    let cases = read("now");
+    let states = |cases: &Value| lspec_states(&project, cases);
+    assert_eq!(states(&cases), expected);
+
+    let input = project.input("test_case", &cases);
+    let input = ["--input", &input, "--input", "candidate=now"];
+    assert_eq!(
+        project.rows("execute", "unmatched-cases", &input),
+        rows(&[
+            ["Computed/case 2", "no_declaration"],
+            ["Computed/case 3", "no_declaration"],
+            ["Escaped/say \"hello\"", "no_declaration"],
+            ["Repeated/same", "ambiguous"],
+            ["Reused/in another group", "no_declaration"],
+        ])
+    );
+    let complete = [&input[..], &["--complete", "test_case"]].concat();
+    for (contract, outcome) in [
+        ("REQ-SAVE", "passed"),
+        ("REQ-TOP", "passed"),
+        ("REQ-DELETE", "failed"),
+        ("REQ-DELETE-LATER", "failed"),
+        ("REQ-LOOP", "failed"),
+        ("REQ-REPEATED", "failed"),
+        ("REQ-THEOREM", "failed"),
+    ] {
+        assert_eq!(gate(&project, contract, &complete).0, outcome, "{contract}");
+    }
+    // A partial run proves nothing, and neither do the results of another candidate.
+    assert_eq!(gate(&project, "REQ-SAVE", &input).0, "unavailable");
+    let stale = states(&read("before"));
+    let save = "REQ-SAVE|keeps the text||stale".to_owned();
+    assert!(stale.contains(&save), "{stale:?}");
+    assert!(!stale.iter().any(|row| row.ends_with("|pass")), "{stale:?}");
 }
 
 const SMOKE: &str = "web/smoke.test.ts";

@@ -1,0 +1,61 @@
+[1mNotes[0m
+  [1msave[0m
+    [32m✓[0m keeps the text [2m(0 ms)[0m
+    [32m✓[0m counts: one [2m(0 ms)[0m
+    [32m✓[0m keeps the order [2m(100 tests, seed 15057146374428803004)[0m [2m(1 ms)[0m
+    [31m×[0m [31mfails: with a colon: first line
+second line: 5[0m [2m(0 ms)[0m
+        at /workspace/Tests/Notes.lean:29:8
+        [captured output]
+        [32m✓[0m keeps the text [2m(0 ms)[0m
+  [1mdelete[0m
+    [31m×[0m [31mkeeps the text: values not equal[0m [2m(0 ms)[0m
+        at /workspace/Tests/Notes.lean:33:29
+        expected: 5
+         but got: 4
+    [33m○[0m later[33m (skipped (xit))[0m
+    [33m○[0m pends[33m (why (not))[0m
+    [31m×[0m [31mis small: falsified after 4/50 tests (0 shrinks, seed 8633546221346964706)[0m [2m(0 ms)[0m
+        Falsified after 4/50 tests (0 shrinks, seed 8633546221346964706):
+          arg 0 := 5
+          reason: property evaluated to false
+[1mRepeated[0m
+  [32m✓[0m same [2m(0 ms)[0m
+  [32m✓[0m same [2m(0 ms)[0m
+  [32m✓[0m in a loop [2m(0 ms)[0m
+  [31m×[0m [31min a loop: values not equal[0m [2m(0 ms)[0m
+      at /workspace/Tests/Notes.lean:51:24
+      expected: 1
+       but got: 2
+[32m✓[0m outside every group [2m(0 ms)[0m
+[1mComputed[0m
+  [32m✓[0m case 1 [2m(0 ms)[0m
+  [32m✓[0m case 2 [2m(0 ms)[0m
+  [32m✓[0m case 3 [2m(0 ms)[0m
+[1mEscaped[0m
+  [32m✓[0m say "hello" [2m(0 ms)[0m
+[1mReused[0m
+  [32m✓[0m in another group [2m(0 ms)[0m
+
+[1;31m-------------------------------- Failing tests ---------------------------------[0m
+[31m× Notes/save/fails: with a colon[0m
+  first line
+  second line: 5
+  at /workspace/Tests/Notes.lean:29:8
+[31m× Notes/delete/keeps the text[0m
+  values not equal
+  at /workspace/Tests/Notes.lean:33:29
+  expected: 5
+   but got: 4
+[31m× Notes/delete/is small[0m
+  falsified after 4/50 tests (0 shrinks, seed 8633546221346964706)
+  Falsified after 4/50 tests (0 shrinks, seed 8633546221346964706):
+    arg 0 := 5
+    reason: property evaluated to false
+[31m× Repeated/in a loop[0m
+  values not equal
+  at /workspace/Tests/Notes.lean:51:24
+  expected: 1
+   but got: 2
+
+[1;31m12 passed, 4 failed, 2 skipped[0m [2m(18 total, 1 ms, threads=1, seed=5)[0m
