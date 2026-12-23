@@ -646,6 +646,8 @@ struct Worker {
     test: Capture,
     /// Marks a test whose cases can have other names than the test.
     derived: Option<u32>,
+    /// Marks a node whose tests the runner does not run.
+    excluded: Option<u32>,
     namespace: Capture,
     module: Capture,
     module_path: Option<u32>,
@@ -692,6 +694,7 @@ impl Worker {
             parser,
             test: Capture::new(&query, "test"),
             derived: query.capture_index_for_name("test.derived"),
+            excluded: query.capture_index_for_name("test.excluded"),
             namespace: Capture::new(&query, "namespace"),
             module: Capture::new(&query, "test.module"),
             module_path: query.capture_index_for_name("test.module.path"),
@@ -763,6 +766,9 @@ impl Worker {
                 } else {
                     syntax.namespaces.push(named);
                 }
+            }
+            if let Some(node) = captured(self.excluded) {
+                syntax.excluded.push(node.node.byte_range());
             }
             let path = captured(self.module_path);
             if let (Some((_, module)), Some(path)) = (self.module.find(found, contents), path) {
