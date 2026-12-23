@@ -31,7 +31,7 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 - At grammar level, declarations are the nodes that `tags.scm` captures as `@definition.*`, each named by its match's `@name` capture, and comments are recognized by node kind (`comment`, `line_comment`, `block_comment`). A comment starts where its node starts, or on a later line of a block comment at a prefix that is the line's first text; text in a string is never a comment there, so a marker-like string is a marker at basic level only.
 - At grammar level, a marker has the same owner as its source line in `get` and `relation list`. Start at the line's first text, even for a trailing marker. A declaration owns the line if it starts there or its parent starts there and the declaration starts on the same line, as in `export function f() {}`. Otherwise the innermost declaration that contains the first text owns the line, or the file if none does.
 - If the first text is in a comment or attribute, use the owner of the line where that node starts. When the node starts at that line's first text, skip the run of comments, attributes and whitespace. Apply the same declaration start rule at the next token. If no declaration starts there, use the innermost declaration that contains the node's start, or the file. Attributes are nodes of the kinds `attribute_item`, `inner_attribute_item`, `decorator`, `annotation`, `marker_annotation` and `attribute_list`.
-- At grammar level, a declaration ends before the comments at its end that stand on lines of their own and are indented no deeper than it. YAML's grammar, for example, puts the comment above the next key inside the key before it.
+- At grammar level, a declaration ends before the blank space and comments at its end, except comments that share a line with its text or are indented deeper than it. YAML's grammar, for example, puts the comment above the next key inside the key before it.
 - A marker names one relation and one ID, never a MID. Several items take several markers. Each marker is one code link; one whose ID several items have links to each of them.
 - A code location is addressed as `<path>:<line>`, like a narrative unit ([Narrative units](retrieval.mara.md#narrative-units)). Its line is the marker's line at basic level, and at grammar level the owning declaration's first line, or 1 for the file. `relation list` adds the declaration name at grammar level. A code link's source is the marker's path and line.
 - `get` and `relation list` of `<path>:<line>` name that line at basic level and its owner at grammar level. `<path>` names the whole file.
@@ -283,3 +283,20 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 - **Decision** For a grammar whose release has no `tags.scm`, keep one in `queries/<language>/` and name it in the catalog at a merged commit. Git keeps that file unchanged, so the pin's checksum holds after a later fix.
 - **Rejected** The tags queries of editors and other tools. Helix's Bash query has no `@name` capture and Aider's puts the name in another capture, so neither gives Mara a declaration.
 - **Rejected** A query inside the binary. The catalog would need a second kind of source beside its URLs.
+
+---
+
+<a id="01MAHC4WX02PQ3D76R1FYHSPGX"></a>
+
+### Build the Lean grammar from tree-sitter-lean-lazy
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-LEAN-LAZY-GRAMMAR |
+| Status | Accepted |
+| Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
+
+- **Decision** Use [tree-sitter-lean-lazy](https://github.com/travitch/tree-sitter-lean-lazy) for Lean 4. It leaves terms and proofs mostly unparsed. In December 2026, it parsed 97% of 897 mathlib files without a syntax error.
+- **Decision** Build its unmodified source with `scripts/build-lean-grammar.sh`, because no Lean grammar publishes a `.wasm`. Keep the module among the test fixtures. A catalog entry names it at a merged commit of `main`.
+- **Rejected** [Julian/tree-sitter-lean](https://github.com/Julian/tree-sitter-lean), which parsed 15% of those files without an error and gives a module of 8 MB instead of 0.9 MB.
+- **Rejected** The Lean grammar of Exercism, which parsed 7%. Syntax errors lose declarations.
