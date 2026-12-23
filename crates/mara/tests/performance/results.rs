@@ -112,6 +112,45 @@ fn tap(root: &Path, size: usize) {
     }
 }
 
+const GO_TEST: [&str; 8] = [
+    "results",
+    "read",
+    "go-test.json",
+    "--reporter=go-test",
+    "--go-list=go-list.json",
+    "--candidate=c",
+    "--format",
+    "json",
+];
+
+/// The report of `go test -json` for 20 × `size` packages below `root`, each of [`CASES`] cases
+/// that run side by side, every tenth of them twice, and the list of the packages, each with two
+/// test files.
+fn go_test(root: &Path, size: usize) -> (String, String) {
+    let (mut report, mut list) = (String::new(), String::new());
+    for package in 0..20 * size {
+        let mut event = |action: &str, test: Option<String>| {
+            let event = json!({
+                "Time": "run", "Action": action, "Package": format!("m/{package}"), "Test": test,
+            });
+            writeln!(report, "{event}").unwrap();
+        };
+        for cases in [0..CASES, 0..CASES / 10] {
+            event("start", None);
+            for action in ["run", "pass"] {
+                (cases.clone()).for_each(|case| event(action, Some(format!("TestA/{case}"))));
+            }
+            event("pass", None);
+        }
+        let package = json!({
+            "Dir": root.join(format!("go/{package}")), "ImportPath": format!("m/{package}"),
+            "TestGoFiles": ["a_test.go", "b_test.go"],
+        });
+        writeln!(list, "{package}").unwrap();
+    }
+    (report, list)
+}
+
 /// Vitest's report of 20 × `size` files below `root`, each of [`CASES`] cases, every tenth of them
 /// flaky.
 fn vitest(root: &Path, size: usize) -> Value {
@@ -137,8 +176,8 @@ fn vitest(root: &Path, size: usize) -> Value {
 }
 
 /// A corpus of each size with a report of 20 × size crates of [`CASES`] cases, every tenth of
-/// them flaky, the description of the crates, and as large reports of Vitest, pytest, Bats
-/// and pg_prove.
+/// them flaky, the description of the crates, and as large reports of Vitest, pytest, Bats,
+/// pg_prove and Go.
 fn corpora() -> Vec<(usize, Corpus)> {
     let corpus = |size| {
         let corpus = Corpus::generate(size, SEED);
@@ -181,12 +220,15 @@ fn corpora() -> Vec<(usize, Corpus)> {
         fs::write(root.join("pytest.xml"), pytest(size)).unwrap();
         fs::write(root.join("bats.xml"), bats(size)).unwrap();
         tap(&root, size);
+        let (report, list) = go_test(&root, size);
+        fs::write(root.join("go-test.json"), report).unwrap();
+        fs::write(root.join("go-list.json"), list).unwrap();
         (size, corpus)
     };
     PULL_REQUEST_SIZES.into_iter().map(corpus).collect()
 }
 
-/// One read of each report file, and no document, code or configuration file at any size. A case
+/// One read of each named file, and no document, code or configuration file at any size. A case
 /// in two modules has five places, and each tenth case two attempts.
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
@@ -237,6 +279,17 @@ fn results_read_counts() {
         let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
         let rows = result["rows"].as_array().unwrap().len();
         assert_eq!(rows, 20 * size * CASES, "at {size}×");
+
+        // Go names only the package of a case, here of two test files.
+        let run = cli::run(corpus.root(), &GO_TEST, 0);
+        let expected = WorkCounts {
+            file_reads: 2,
+            ..WorkCounts::default()
+        };
+        assert_eq!(run.work, expected, "mara results read of Go at {size}×");
+        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
+        let rows = result["rows"].as_array().unwrap().len();
+        assert_eq!(rows, 20 * size * (CASES + CASES / 10) * 2, "at {size}×");
     }
 }
 
@@ -265,5 +318,8 @@ fn results_read_growth_per_doubling() {
     });
     scaling::check_growth(&corpora, "mara results read of pg_prove", |_, corpus| {
         cli::run(corpus.root(), &PG_PROVE, 0);
+    });
+    scaling::check_growth(&corpora, "mara results read of Go", |_, corpus| {
+        cli::run(corpus.root(), &GO_TEST, 0);
     });
 }

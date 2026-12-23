@@ -1,5 +1,5 @@
 //! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI,
-//! with the Rust, Python, TypeScript, Bash and PostgreSQL grammars.
+//! with the Rust, Python, TypeScript, Bash, Go and PostgreSQL grammars.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -1131,6 +1131,138 @@ fn a_real_bats_report_gives_each_contract_the_results_of_its_own_tests() {
     let found = states(&cases);
     assert_eq!((&*found[4], &*found[8]), (ambiguous, expected[8]));
     assert_eq!(gate(&project, "REQ-GREET", &complete).0, "failed");
+}
+
+/// The module in `fixtures/results/go`, with its markers, and its report, made by Go 1.27.5 with
+/// `go test -json ./...` and `go list -json ./...`.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_real_go_report_gives_each_contract_the_results_of_its_own_tests() {
+    const FILES: [&str; 6] = [
+        "math/math_test.go",
+        "store/store_test.go",
+        "text/text_test.go",
+        "text/export_test.go",
+        "text/other_test.go",
+        "broken/broken_test.go",
+    ];
+    const CONTRACTS: [&str; 9] = [
+        "REQ-BOTH",
+        "REQ-BROKEN",
+        "REQ-HELPER",
+        "REQ-NAMED",
+        "REQ-OTHERS",
+        "REQ-SAME",
+        "REQ-SKIPPED",
+        "REQ-TABLE",
+        "REQ-TAGGED",
+    ];
+    let mut project = project_in("go", "0.25.0", "app/**/*.go");
+    project.write(&CONTRACTS.map(accepted));
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    let code = FILES.map(|file| {
+        let source = fs::read_to_string(fixtures.join("go").join(file)).unwrap();
+        (format!("app/{file}"), source)
+    });
+    project.code(
+        &code
+            .each_ref()
+            .map(|(path, source)| (&**path, source.clone())),
+    );
+    let list = fs::read_to_string(fixtures.join("go-list.json")).unwrap();
+    let list = list.replace("/workspace", project.path().join("app").to_str().unwrap());
+    fs::write(project.root().join("go-list.json"), list).unwrap();
+    let report = fixtures.join("go-test.json");
+    let read = |candidate: &str| {
+        let read = project.mara(&[
+            "results",
+            "read",
+            report.to_str().unwrap(),
+            "--reporter",
+            "go-test",
+            "--go-list",
+            "../go-list.json",
+            "--candidate",
+            candidate,
+        ]);
+        assert_eq!(read.status, 0, "{read:#?}");
+        read.json["rows"].clone()
+    };
+    let cases = read("now");
+
+    // Contract, file, declaration, case and state, without the module's path.
+    let states = |cases: &Value| {
+        let mut found: Vec<String> = (results(&project, cases, "now", true).iter())
+            .map(|row| {
+                [&row[0], &row[1], &row[3], &row[4], &row[5]]
+                    .map(|value| value.replace("example.com/notes/", "").replace("app/", ""))
+                    .join("|")
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let expected = [
+        // The two packages of the directory declare it, and Go does not tell them apart.
+        "REQ-BOTH|text/export_test.go|TestBoth|text TestBoth|ambiguous",
+        "REQ-BOTH|text/text_test.go|TestBoth|text TestBoth|ambiguous",
+        "REQ-BROKEN|broken/broken_test.go|TestWorks||not_run",
+        "REQ-HELPER|math/math_test.go|help||not_a_test",
+        "REQ-NAMED|text/text_test.go|TestWorks|text TestWorks/first/deep|pass",
+        "REQ-NAMED|text/text_test.go|TestWorks|text TestWorks/first|pass",
+        "REQ-NAMED|text/text_test.go|TestWorks|text TestWorks/second/part|pass",
+        "REQ-NAMED|text/text_test.go|TestWorks|text TestWorks|pass",
+        "REQ-OTHERS|text/text_test.go|Example|text Example|pass",
+        "REQ-OTHERS|text/text_test.go|FuzzParse|text FuzzParse/seed#0|pass",
+        "REQ-OTHERS|text/text_test.go|FuzzParse|text FuzzParse|pass",
+        // One name in two packages.
+        "REQ-SAME|math/math_test.go|TestWorks|math TestWorks|pass",
+        "REQ-SAME|store/store_test.go|TestWorks|store TestWorks|pass",
+        "REQ-SKIPPED|text/text_test.go|TestPrints|text TestPrints/on_paper|skipped",
+        "REQ-SKIPPED|text/text_test.go|TestPrints|text TestPrints|pass",
+        "REQ-TABLE|math/math_test.go|TestAdds|math TestAdds/small|pass",
+        "REQ-TABLE|math/math_test.go|TestAdds|math TestAdds/too_large|fail",
+        "REQ-TABLE|math/math_test.go|TestAdds|math TestAdds|fail",
+        // A build tag leaves its file out.
+        "REQ-TAGGED|text/other_test.go|TestTagged||not_run",
+    ];
+    assert_eq!(states(&cases), expected);
+
+    let args = |cases: &Value| {
+        let input = project.input("test_case", cases);
+        ["--input", &input, "--input", "candidate=now"].map(str::to_owned)
+    };
+    let input = args(&cases);
+    let input: Vec<&str> = input.iter().map(String::as_str).collect();
+    assert_eq!(
+        project.rows("execute", "unmatched-cases", &input),
+        rows(&[
+            ["example.com/notes/broken", "no_declaration"],
+            ["example.com/notes/store", "no_declaration"],
+            ["example.com/notes/text TestBoth", "ambiguous"],
+        ])
+    );
+    let complete = [&input[..], &["--complete", "test_case"]].concat();
+    for (contract, outcome) in [
+        ("REQ-BOTH", "failed"),
+        ("REQ-BROKEN", "failed"),
+        ("REQ-HELPER", "failed"),
+        ("REQ-NAMED", "passed"),
+        ("REQ-OTHERS", "passed"),
+        ("REQ-SAME", "passed"),
+        ("REQ-SKIPPED", "failed"),
+        ("REQ-TABLE", "failed"),
+        ("REQ-TAGGED", "failed"),
+    ] {
+        assert_eq!(gate(&project, contract, &complete).0, outcome, "{contract}");
+    }
+    // A partial run proves nothing, and neither do the results of another candidate.
+    assert_eq!(gate(&project, "REQ-SAME", &input).0, "unavailable");
+    let stale = states(&read("before"));
+    assert!(stale.contains(&"REQ-SAME|math/math_test.go|TestWorks||stale".to_owned()));
+    assert!(!stale.iter().any(|row| row.ends_with("|pass")), "{stale:?}");
 }
 
 /// The scripts, functions and TAP in `fixtures/results/pg_prove`, made by pg_prove 3.37 with pgTAP
