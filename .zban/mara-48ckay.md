@@ -1,6 +1,6 @@
 ---
-title: Explain gate rows whose proof reaches a relation without columns
-status: todo
+title: Explain gate rows whose proof reaches a relation that Soufflé makes
+status: in-progress
 type: bug
 priority: high
 discovered_from: mara-xb8wrv
@@ -11,7 +11,15 @@ created_at: 2026-12-23T15:38:11Z
 
 ## Cause
 
-Soufflé 2.5 segfaults on `subproof` of a relation without columns. For a rule with an atom that shares no variable with the rest, such as `the_candidate(_)` in the `not_run` rule of `rules/results.dl`, Soufflé adds a relation `+disconnected<n>()`. At its depth limit the proof ends in `subproof +disconnected1(1)`, and Mara's explainer sends that command (`subproof_command` in `crates/mara-engine/src/evaluation/explain.rs`).
+The first diagnosis blamed relations without columns. The controls below rule that out.
+
+The parser of Soufflé 2.5's provenance console accepts a relation name of letters, digits, `_`, `.` and `-` only (`parseTuple` in `Explain.h`). For any other name it returns no arguments, and the `subproof` command then reads the first of them, past the end of an empty vector. Soufflé makes relations with such names. For a rule with an atom that shares no variable with the rest, such as `the_candidate(_)` in the `not_run` rule of `rules/results.dl`, it adds `+disconnected<n>()`. For a relation used only for its existence it can add `+?exists_<name>()`. At its depth limit the proof ends in `subproof +disconnected1(1)`, and Mara's explainer sends that command (`subproof_command` in `crates/mara-engine/src/evaluation/explain.rs`).
+
+| Command in the unpatched console | Relation | Result |
+| --- | --- | --- |
+| `subproof flag(0)` | declared, no columns | proof |
+| `subproof fl?ag(0)` | declared, one column | exit 139 |
+| `subproof +disconnected0(0)` | made by Soufflé, no columns | exit 139 |
 
 Any project rule of that shape has the same fault. Save this as `n.dl`, where `d` keeps Soufflé from reducing the atom to an existence check:
 
@@ -33,8 +41,8 @@ Run `souffle --no-preprocessor -t explain n.dl` with `format json`, `setdepth 3`
 
 ## What was tried
 
-- `explain +disconnected1()` answers `Relation not found`, so the explainer cannot ask for the row directly.
-- `setdepth 100000` before `explain` gives the whole proof in one reply without a subproof. Its cost on deep recursive proofs is not measured.
+- `explain +disconnected1()` answers `Relation not found`, because the console cannot parse that name either.
+- `setdepth 100000` before `explain` gives the whole proof in one reply without a subproof. Its cost on deep recursive proofs is not measured. Rejected: it hides the fault behind an arbitrary depth and lets one reply grow past the bound on proof steps.
 
 ## Tasks
 
