@@ -24,13 +24,13 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 ```
 
 - A file that patterns of two languages match belongs to the first language in the configuration. A document, or a temporary file of a write ([Write procedure](authoring/writes.mara.md#write-procedure)), is never a code file.
-- A marker is a comment whose text is the marker, on its own line or after code on the same line, as in 0.3.0: the comment start, then `@mara`, directly or after spaces or tabs, then a relation's forward name and an ID, each after spaces or tabs, and nothing after the ID but spaces, tabs and a carriage return. `@mara` later in a comment's text is no marker.
-- At basic level a comment starts at the first of the language's comment prefixes on a line that stands at the line's start or after a space or tab, so `"// @mara …"` holds none. Where several prefixes start there, the longest one is the comment start, so `/// @mara …` is a marker when `///` is a prefix. A prefix that is also an operator, such as `*`, starts a comment after a space too, so `a * b; // @mara …` holds no marker. A prefix after a space inside a string literal is read as a comment start; only the grammar level tells strings apart.
+- A marker is a comment whose text is the marker, on its own line or after code on the same line, as in 0.3.0: the comment start, then `@mara`, directly or after spaces or tabs, then a relation's forward name and an ID, each after spaces or tabs, and nothing after the ID but spaces, tabs and a carriage return. `@mara` later in a comment's text is no marker. The text of a comment that starts with `/*`, `/**` or `*` ends before the first `*/` on that line, at both levels.
+- At basic level a comment starts at the first of the language's comment prefixes on a line that stands at the line's start or after a space or tab, so `"// @mara …"` holds none. Where several prefixes start there, the longest one is the comment start, so `/// @mara …` is a marker when `///` is a prefix. A prefix that is also an operator, such as `*`, starts a comment after a space too, so `a * b; // @mara …` holds no marker. After a `*/` that ends a comment, the next comment on the line counts too. A prefix after a space inside a string literal is read as a comment start; only the grammar level tells strings apart.
 - A comment start followed by `@mara` and a space, a tab or the line's end, but not by one forward name that the schema declares and one word of the form of an ID ([Human-readable IDs](identity.mara.md#human-readable-ids)), is `invalid-marker`. A marker whose ID no item has is `unresolved-marker`, and one whose relation does not lead from `code` to the target's type is `disallowed-target` ([Built-in checks](validation.mara.md#built-in-checks)). Each is an error at the marker's path and line, without an item's ID or MID. A `disallowed-target` marker still links.
 - Code files are read as bytes, in lines that end at a line feed. A marker is ASCII, so the rest of a file need not be UTF-8.
-- At grammar level, declarations are the nodes that `tags.scm` captures as `@definition.*`, each named by its match's `@name` capture, and comments are recognized by node kind (`comment`, `line_comment`, `block_comment`). A comment starts where its node starts, or on a later line of a block comment at a prefix that is the line's first text; text in a string is never a comment there, so a marker-like string is a marker at basic level only.
+- At grammar level, declarations are the nodes that `tags.scm` captures as `@definition.*`, each named by its match's `@name` capture with each run of whitespace as one space, and comments are recognized by node kind (`comment`, `line_comment`, `block_comment`). A comment starts where its node starts, or on a later line of a block comment at a prefix that is the line's first text; text in a string is never a comment there, so a marker-like string is a marker at basic level only.
 - At grammar level, a marker has the same owner as its source line in `get` and `relation list`. Start at the line's first text, even for a trailing marker. A declaration owns the line if it starts there or its parent starts there and the declaration starts on the same line, as in `export function f() {}`. Otherwise the innermost declaration that contains the first text owns the line, or the file if none does.
-- If the first text is in a comment or attribute, use the owner of the line where that node starts. When the node starts at that line's first text, skip the run of comments, attributes and whitespace. Apply the same declaration start rule at the next token. If no declaration starts there, use the innermost declaration that contains the node's start, or the file. A test of a [test query](results.mara.md#test-declarations) that starts with its attributes, as a decorated Python test, is one declaration with the function below them. Attributes are nodes of the kinds `attribute_item`, `inner_attribute_item`, `decorator`, `annotation`, `marker_annotation` and `attribute_list`.
+- If the first text is in a comment or attribute, use the owner of the line where that node starts. When the node starts at that line's first text, skip the run of comments, attributes and whitespace. Apply the same declaration start rule at the next token. If none starts there, a declaration that starts with those attributes owns the line, as an annotated Apex method does. Otherwise, use the innermost declaration that contains the node's start, or the file. A test of a [test query](results.mara.md#test-declarations) that starts with its attributes, as a decorated Python test, is one declaration with the function below them. Attributes are nodes of the kinds `attribute_item`, `inner_attribute_item`, `decorator`, `annotation`, `marker_annotation` and `attribute_list`.
 - At grammar level, a declaration ends before the blank space and comments at its end, except comments that share a line with its text or are indented deeper than it. YAML's grammar, for example, puts the comment above the next key inside the key before it.
 - A marker names one relation and one ID, never a MID. Several items take several markers. Each marker is one code link; one whose ID several items have links to each of them.
 - A code location is addressed as `<path>:<line>`, like a narrative unit ([Narrative units](retrieval.mara.md#narrative-units)). Its line is the marker's line at basic level, and at grammar level the owning declaration's first line, or 1 for the file. `relation list` adds the declaration name at grammar level. A code link's source is the marker's path and line.
@@ -67,8 +67,8 @@ An operation reads code only when its result holds something from code.
 - It also fetches and pins Mara's [test query](results.mara.md#test-declarations) for the language, stored beside the grammars in `mara/tests/<language>/<commit>/<checksum>/tests.scm`. Its pin is `tests = { commit = "…", checksum = "blake3:…" }`, the BLAKE3 hash of the file, and needs a `grammar` pin. The checks, fetch rules and errors of this section hold for it too.
 - It verifies a checksum, stores the files in a per-user cache, and pins version and checksum in the project configuration.
 - A catalog entry carries the language, the release's version, the URL of its `.wasm` release file, the URLs of its tags queries, whose contents joined with a line feed are its `tags.scm`, the checksum of the two files, the extensions of the language's files and its comment prefixes. A language that `[code.languages]` does not declare is declared from its entry, with `include = ["**/*.<extension>", …]`, before the pin; without an entry it is `unknown-grammar`, also with a repository.
-- For a grammar whose release has no tags query, Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
-- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own.
+- For a grammar whose release has no tags query, or [an incomplete one](#01MAH8BZ6TB6WZTH8ZVZQC52G8), Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
+- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own. [Apex](#apex-files) has no release on GitHub, so its `.wasm` URL names a commit.
 - A given repository serves `<url>/<language>/<version>/grammar.wasm` and `tags.scm`, the layout of the cache without the checksum. It is trusted on first use: `code add` pins the checksum of what it fetched, and the repository with it. Every later fetch and every load checks the files against the pin: a fetch that does not match fails with `checksum-mismatch` and leaves the cache and the configuration unchanged; a load is `unavailable-grammar`.
 - Two repositories are the same when they have the same form, which is what the pin holds and what `code add` compares and fetches from: the scheme and the host in lowercase, a final root `.` of the host dropped, an IPv6 address in its shortest form, the scheme's default port left out, and every `/` at the end removed; the rest of the path counts as written.
 - With a pin and without `--repository`, `code add <language>` fetches the pinned release from the pin's repository, or from the catalog when its entry has that version and checksum, else fails with `unknown-grammar`. A repository and version that the pin holds are checked against it; others are trusted on first use and replace the pin. Files already in the cache with the expected checksum are not fetched again.
@@ -91,13 +91,36 @@ An operation reads code only when its result holds something from code.
 
 | Language | Version | Extensions | Comment prefixes |
 | --- | --- | --- | --- |
+| [`apex`](#apex-files) | 3.0.2 | `cls`, `trigger`, `apex` | `//`, `*` |
 | [`go`](#go-files) | 0.25.0 | `go` | `//` |
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
+| [`postgres`](#sql-and-postgresql) | 19.0.0 | `sql` | `--`, `*` |
 | `python` | 0.25.0 | `py` | `#` |
 | `rust` | 0.24.2 | `rs` | `//`, `///` |
+| [`css`](#css-files) | 0.25.0 | `css` | `/*`, `/**`, `*` |
 | [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash`, `bats` | `#` |
 | `typescript` | 0.23.2 | `ts`, `mts`, `cts` | `//`, `*` |
 | [`yaml`](#yaml-files) | 0.7.2 | `yml`, `yaml` | `#` |
+
+## Apex files
+
+`mara code add apex` indexes `**/*.cls`, `**/*.trigger` and `**/*.apex` with [tree-sitter-sfapex](https://github.com/aheber/tree-sitter-sfapex).
+
+```java
+// @mara implements REQ-LOGIN
+@AuraEnabled
+public static void login(String name) {}
+```
+
+| Marker above or inside | Owner |
+| --- | --- |
+| A class, interface, enum, method, constructor or trigger, also above or between its annotations | That declaration |
+| A property, a field, a `static` block or an enum constant | The type around it |
+| A statement | The method or trigger around it, or the file in an anonymous script |
+
+- Overloads share a name and differ by line. `get` shows their parameters.
+- To link a whole anonymous script, put the marker above its first statement.
+- In a `/* … */` comment, start the marker's line with `*`. `/* @mara … */` on one line is no marker.
 
 ## Go files
 
@@ -128,6 +151,33 @@ comment_prefixes = ["#"]
 - To link a whole script, such as a smoke check, put the marker near the top, with a command such as `set -eu` between it and the first function. A marker with only comments and blank lines before a function belongs to that function.
 - A `#` in a string or a here-document starts no comment, but one inside `$(…)` does.
 - [Match Bats results](results.mara.md#match-bats-cases-to-linked-tests) to the tests that markers link.
+
+## CSS files
+
+`mara code add css` indexes `**/*.css` with tree-sitter-css. Put the marker in a comment above the rule or at-rule:
+
+```css
+/* @mara implements REQ-APPROVAL */
+.approve,
+.approve:hover {
+  color: green;
+}
+```
+
+At grammar level the declarations are the rules and the at-rules. A rule has the name of its whole selector list, here `.approve, .approve:hover`. An at-rule has the name of its keyword, as `@media` or `@layer`, and its line tells two of them apart.
+
+| Marker | Owner |
+| --- | --- |
+| Above a rule or an at-rule, also a nested one | That rule or at-rule |
+| Above a property, or at the end of a block | The innermost rule or at-rule around it |
+| In `@keyframes`, also above `50%` | `@keyframes` |
+| After code on the same line | The rule or at-rule that starts at the line's first text, else the innermost one around that text |
+| Outside every rule, with none after it | The file |
+
+- In a comment of several lines, start the marker's line with `*`. A line without it holds no marker.
+- `//` starts no comment in CSS.
+- At grammar level, text in a string is no marker. At basic level it is one when `/*` starts the line or follows a space or tab.
+- The grammar cannot read a media range with two comparisons, as `@media (20em <= width <= 40em)`. A marker above it belongs to the rule around it, or to the file. The rules inside keep their markers.
 
 ## YAML files
 
@@ -163,6 +213,26 @@ jobs:
 include = ["charts/*/templates/**/*.yaml"]
 comment_prefixes = ["#"]
 ```
+
+## SQL and PostgreSQL
+
+`mara code add postgres` indexes `**/*.sql` as PostgreSQL. For another database, declare a language without a `grammar` pin, with `comment_prefixes = ["--"]`.
+
+```sql
+-- @mara implements REQ-INVOICE-TOTAL
+CREATE FUNCTION billing.total(invoice bigint) RETURNS numeric LANGUAGE sql AS $$ … $$;
+```
+
+`relation list REQ-INVOICE-TOTAL` names `billing.total` and its line. A name keeps its schema and quotes as written. Overloads share a name and differ by line.
+
+| Marker above or inside | Owner |
+| --- | --- |
+| A `CREATE` statement that names what it creates | The statement |
+| `ALTER TABLE` that changes columns, constraints or settings | The statement, under the table's name |
+| Any other statement, such as `ALTER TABLE … RENAME`, `CREATE INDEX` without a name, `INSERT`, `GRANT`, `COMMENT ON` or `DO` | The file |
+
+- A quoted function body, such as `$$ … $$`, is a string, so a comment in it is no marker. Put the marker above `CREATE FUNCTION`. A `BEGIN ATOMIC` body is SQL, and its comments can hold markers.
+- Text that is not PostgreSQL's SQL can hide what follows it. A template such as `{{ schema }}.users` leaves its statement without an owner. A single quote in the data after `COPY … FROM stdin` or in a `psql` command such as `\echo it's` starts a string, which hides the markers up to the next quote. Keep markers out of such files. `relation list` shows whether Mara found one.
 
 ## Update pins
 
@@ -357,7 +427,7 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 | Status | Accepted |
 | Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
 
-- **Decision** For a grammar whose release has no `tags.scm`, keep one in `queries/<language>/` and name it in the catalog at a merged commit. Git keeps that file unchanged, so the pin's checksum holds after a later fix.
+- **Decision** For a grammar whose release has no `tags.scm`, or one that leaves out declarations, as Apex's leaves out triggers and constructors, keep one in `queries/<language>/` and name it in the catalog at a merged commit. Git keeps that file unchanged, so the pin's checksum holds after a later fix.
 - **Rejected** The tags queries of editors and other tools. Helix's Bash query has no `@name` capture and Aider's puts the name in another capture, so neither gives Mara a declaration.
 - **Rejected** A query inside the binary. The catalog would need a second kind of source beside its URLs.
 
