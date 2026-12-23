@@ -47,7 +47,7 @@ Vitest prints an error that no test caught, exits with a failure and leaves it o
 
 ## Match pytest cases to linked tests
 
-Run `mara code add python --tests <commit>` to pin the grammar and Mara's [test query](#test-declarations). Name a commit of Mara's `main` that holds `queries/python/tests.scm`. Then run these commands in the project root:
+Run `mara code add python` to pin the grammar and Mara's [test query](#test-declarations). Then run these commands in the project root:
 
 ```sh
 rm -f target/pytest.xml
@@ -159,7 +159,7 @@ mara query gate tests-passed --id REQ-LOGIN --input test_case=@target/cases.json
 
 ## Test declarations
 
-`mara code add rust`, `javascript` or `typescript` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
+`mara code add rust`, `javascript`, `typescript` or `python` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
 
 ```toml
 [code.languages.rust]
