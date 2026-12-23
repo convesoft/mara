@@ -7,6 +7,8 @@ tags:
   - css
   - indexing
 parent: mara-yp4pek
+blocked_by:
+  - mara-gk5jhq
 related:
   - mara-yfwz0n
 created_at: 2026-12-22T19:20:44Z
