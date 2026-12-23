@@ -227,7 +227,7 @@ mara query gate tests-passed --id REQ-LOGIN --input test_case=@target/cases.json
 
 ## Test declarations
 
-`mara code add rust`, `javascript`, `typescript`, `python`, `shell` or `go` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
+When a language has a `tests` entry in the [built-in catalog](../crates/mara/src/cli/code/catalog.toml), `mara code add <language>` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
 
 ```toml
 [code.languages.rust]
