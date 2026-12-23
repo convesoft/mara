@@ -33,7 +33,7 @@ use mara_engine::document::DocumentKey;
 use mara_engine::hash::Hash;
 use mara_engine::pattern::{Patterns, Positions};
 use mara_engine::program::ProgramInput;
-use mara_engine::scan::{ignore_patterns, scan_hash};
+use mara_engine::scan::{ScanInput, ignore_patterns, scan_inputs};
 use mara_engine::snapshot::{DocumentInput, ParsedFile, Snapshot, SnapshotInputs};
 use mara_engine::validation::{self, Finding};
 use mara_engine::work::WorkCounts;
@@ -182,11 +182,11 @@ impl Generation {
     }
 
     /// What decides which items, code links and tests the request finds, besides the documents and
-    /// code ([`scan_hash`]). `None` when the request did not list the code files.
-    pub fn scan_hash(&self) -> Option<Hash> {
+    /// code ([`scan_inputs`]). `None` when the request did not list the code files.
+    pub fn scan_inputs(&self) -> Option<Vec<ScanInput>> {
         let schema = self.project.schema_hash.as_ref();
         let ignores = self.ignores.as_ref()?;
-        Some(scan_hash(
+        Some(scan_inputs(
             &self.project.config,
             schema,
             &self.programs,

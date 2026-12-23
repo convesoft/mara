@@ -131,6 +131,7 @@ fn mara_dl_declares_the_version_two_fact_format() {
             ".decl test_module(path: Path, line: number, name: symbol, file: Path)",
             ".decl source_complete(source: symbol)",
             ".decl scan_hash(hash: symbol)",
+            ".decl scan_input(kind: symbol, name: symbol, path: Path, value: symbol)",
         ]
     );
 }
