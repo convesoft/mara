@@ -15,14 +15,6 @@ tests = "https://raw.githubusercontent.com/convesoft/mara"
 
 [languages]
 
-[languages.css]
-version = "0.25.0"
-wasm = "https://github.com/tree-sitter/tree-sitter-css/releases/download/v0.25.0/tree-sitter-css.wasm"
-tags = ["https://raw.githubusercontent.com/convesoft/mara/c051bfea834dfe47423ede7ff1e10ac4170392f7/queries/css/tags.scm"]
-checksum = "blake3:8117245ba9c1bd8cc13d1f4baeb728bbdc2ecf4f37296898fae10625d7fce78a"
-extensions = ["css"]
-comment_prefixes = ["/*", "/**", "*"]
-
 [languages.javascript]
 version = "0.25.0"
 wasm = "https://github.com/tree-sitter/tree-sitter-javascript/releases/download/v0.25.0/tree-sitter-javascript.wasm"
@@ -32,6 +24,14 @@ extensions = ["js", "mjs", "cjs", "jsx"]
 comment_prefixes = ["//", "*"]
 tests = { commit = "f5de49e19e36587bcc63ba94f00bc0a45d155f57", checksum = "blake3:b75524892fc586e4402983b37a9e7ac67966b94f4f2761c6cb84ae9d0bd91eb2" }
 superseded = ["blake3:fb40180be060fed40eb78ebe0db634e98b28e557d3f262ce56842ff7564c2fb5"]
+
+[languages.css]
+version = "0.25.0"
+wasm = "https://github.com/tree-sitter/tree-sitter-css/releases/download/v0.25.0/tree-sitter-css.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/c051bfea834dfe47423ede7ff1e10ac4170392f7/queries/css/tags.scm"]
+checksum = "blake3:8117245ba9c1bd8cc13d1f4baeb728bbdc2ecf4f37296898fae10625d7fce78a"
+extensions = ["css"]
+comment_prefixes = ["/*", "/**", "*"]
 
 [languages.python]
 version = "0.25.0"

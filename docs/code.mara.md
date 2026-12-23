@@ -91,8 +91,8 @@ An operation reads code only when its result holds something from code.
 
 | Language | Version | Extensions | Comment prefixes |
 | --- | --- | --- | --- |
-| [`css`](#css-files) | 0.25.0 | `css` | `/*`, `/**`, `*` |
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
+| [`css`](#css-files) | 0.25.0 | `css` | `/*`, `/**`, `*` |
 | `python` | 0.25.0 | `py` | `#` |
 | `rust` | 0.24.2 | `rs` | `//`, `///` |
 | [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash`, `bats` | `#` |
