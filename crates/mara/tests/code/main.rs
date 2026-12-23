@@ -8,6 +8,7 @@
 
 mod add;
 mod apex;
+mod css;
 #[cfg(target_os = "linux")]
 #[path = "../support/daemons.rs"]
 mod daemons;
