@@ -84,7 +84,7 @@ A plugin that runs a failed test again without reporting it hides the failure. T
 
 [Bats](https://bats-core.readthedocs.io/en/stable/) tests scripts of Bash and of POSIX sh. Bats itself runs in Bash, so start each script with its own shell, as `run sh greet.sh`.
 
-Run `mara code add shell --tests <commit>` to pin the [grammar](code.mara.md#shell-scripts) and Mara's test query. Name a commit of Mara's `main` that holds `queries/shell/tests.scm`. An existing `[code.languages.shell]` also needs a pattern for the tests, such as `test/**/*.bats`. Then run the tests and convert the report:
+Run `mara code add shell` to pin the [grammar](code.mara.md#shell-scripts) and Mara's [test query](#test-declarations). An existing `[code.languages.shell]` also needs a pattern for the tests, such as `test/**/*.bats`. Then run the tests and convert the report:
 
 ```sh
 mkdir -p target && rm -f target/report.xml
@@ -193,7 +193,7 @@ mara query gate tests-passed --id REQ-LOGIN --input test_case=@target/cases.json
 
 ## Test declarations
 
-`mara code add rust`, `javascript`, `typescript` or `python` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
+`mara code add rust`, `javascript`, `typescript`, `python` or `shell` pins Mara's test query beside the grammar, also in a project that pins only the grammar. Without a test query, no marked test is recognized and each is `not_a_test`.
 
 ```toml
 [code.languages.rust]
