@@ -57,6 +57,10 @@ const ATTRIBUTES: &[&str] = &[
     "attribute_list",
 ];
 
+/// Node kinds of HTML tags. A tag holds no comment, but tree-sitter-html finds one where an attribute
+/// value starts with `<!--`.
+const TAGS: &[&str] = &["start_tag", "self_closing_tag", "end_tag"];
+
 /// The time a grammar may take to load: to compile, instantiate and initialize.
 const LOAD_LIMIT: Duration = Duration::from_secs(10);
 /// The time a parse may take, besides [`BYTES_PER_SECOND`].
@@ -798,7 +802,7 @@ fn nodes(tree: &Tree, syntax: &mut Syntax) {
             syntax.attributes.push(node.byte_range());
             true
         } else {
-            false
+            TAGS.contains(&kind)
         };
         if !leaf && cursor.goto_first_child() {
             continue;
