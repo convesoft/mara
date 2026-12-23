@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 use crate::{Project, accepted, retired, rows};
 
+mod apex;
+
 /// The commit that the test query is pinned to, which nothing fetches.
 const COMMIT: &str = "0000000000000000000000000000000000000000";
 
