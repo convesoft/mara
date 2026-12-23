@@ -789,7 +789,8 @@ impl Worker {
                 };
                 if is_test && self.quoted[found.pattern_index] {
                     let mut name = named.name.chars();
-                    (name.next(), name.next_back());
+                    name.next();
+                    name.next_back();
                     named.name = name.as_str().to_owned();
                 }
                 syntax
