@@ -7,8 +7,9 @@ use toml::de::{DeTable, DeValue};
 /// The profiles this build ships.
 const REPORTERS: &str = include_str!("reporters.toml");
 
-/// What one attempt of a case came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What one attempt of a case came to. Of several results that did not pass, the first one here is
+/// the worst.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Outcome {
     Pass,
     Fail,
@@ -34,12 +35,17 @@ impl Outcome {
     }
 }
 
-/// A case of a report, with an outcome for each attempt, the first execution first.
+/// A case of a report, with an outcome for each attempt, the first execution first. `binary`,
+/// `class`, `file` and `line` are empty when the profile has no path for them, and the last three
+/// also when the report has no value.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Case<'d> {
     pub run: &'d str,
-    pub binary: &'d str,
     pub test: &'d str,
+    pub binary: &'d str,
+    pub class: &'d str,
+    pub file: &'d str,
+    pub line: &'d str,
     pub attempts: Vec<Outcome>,
 }
 
@@ -104,8 +110,11 @@ impl Outcomes {
 pub struct Profile {
     root: String,
     run: ValuePath,
-    binary: ValuePath,
     test: ValuePath,
+    binary: Option<ValuePath>,
+    class: Option<ValuePath>,
+    file: Option<ValuePath>,
+    line: Option<ValuePath>,
     result: Outcomes,
     earlier: Outcomes,
     later: Outcomes,
@@ -151,8 +160,11 @@ impl Profile {
         Some(Profile {
             root: text("root")?.to_owned(),
             run: path("run")?,
-            binary: path("binary")?,
             test: path("test")?,
+            binary: path("binary"),
+            class: path("class"),
+            file: path("file"),
+            line: path("line"),
             result: outcomes("result")?,
             earlier: outcomes("earlier")?,
             later: outcomes("later")?,
@@ -179,10 +191,17 @@ impl Profile {
                     path.read(node)
                         .map_err(|why| format!("line {}: the `testcase` {why}", line(node)))
                 };
+                let optional = |path: &Option<ValuePath>| {
+                    let value = path.as_ref().and_then(|path| path.read(node).ok());
+                    value.unwrap_or_default()
+                };
                 Ok(Case {
                     run: read(&self.run)?,
-                    binary: read(&self.binary)?,
                     test: read(&self.test)?,
+                    binary: self.binary.as_ref().map_or(Ok(""), read)?,
+                    class: optional(&self.class),
+                    file: optional(&self.file),
+                    line: optional(&self.line),
                     attempts: self.attempts(node),
                 })
             })
@@ -194,7 +213,7 @@ impl Profile {
             let children = case.children().filter_map(|child| outcomes.of(child));
             children.collect()
         };
-        let own = all(&self.result).first().copied();
+        let own = all(&self.result).into_iter().min();
         let mut attempts = all(&self.earlier);
         attempts.push(own.unwrap_or(Outcome::Pass));
         attempts.extend(all(&self.later));

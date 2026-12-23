@@ -6,10 +6,12 @@
 
 mod crates;
 mod profile;
+mod pytest;
 mod vitest;
 
 use std::fs::File;
 use std::io::Read as _;
+use std::path::Path;
 
 use mara_engine::json::{self, Object};
 use roxmltree::{Document, ParsingOptions};
@@ -35,7 +37,7 @@ pub const READ: Operation = Operation {
 const REPORTER: Opt = Opt {
     name: "reporter",
     value: "name",
-    help: "The runner that wrote the reports: `nextest`, or `vitest` for its JSON report.",
+    help: "The runner that wrote the reports: `nextest`, `pytest`, or `vitest` for its JSON report.",
     repeatable: false,
     required: true,
     kind: Kind::Text,
@@ -47,6 +49,8 @@ const REPORTER: Opt = Opt {
 
 /// The reporter whose reports are JSON; every other is a profile.
 const VITEST: &str = "vitest";
+/// The one whose reports do not name the source, so that it needs a description of the crates.
+const NEXTEST: &str = "nextest";
 
 /// `--cargo-metadata <file>`: the crates that nextest tested.
 const CARGO_METADATA: Opt = Opt {
@@ -100,25 +104,27 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     let reporter = required(args, &REPORTER)?;
     let candidate = required(args, &CANDIDATE)?;
     let root = context.root()?;
-    let nextest = match (reporter, args.value(CARGO_METADATA.name)) {
-        (VITEST, None) => None,
-        (VITEST, Some(_)) => {
-            let why = "`--cargo-metadata` describes the crates of nextest, not of `vitest`";
-            return Err(Failure::rejected(why.to_owned()));
-        }
-        _ => {
+    let crates = match (reporter, args.value(CARGO_METADATA.name)) {
+        (NEXTEST, _) => {
             let metadata = required(args, &CARGO_METADATA)?;
-            let profile = Profile::named(reporter).expect("checked before the operation ran");
             let crates = Crates::read(&read(context, metadata)?, &root)
                 .map_err(|why| Failure::new(INVALID_METADATA, format!("{metadata} {why}")))?;
-            Some((profile, crates))
+            Some(crates)
+        }
+        (_, None) => None,
+        (_, Some(_)) => {
+            let why =
+                format!("`--cargo-metadata` describes the crates of nextest, not of `{reporter}`");
+            return Err(Failure::rejected(why));
         }
     };
+    // Checked before the operation ran.
+    let profile = Profile::named(reporter).ok();
     let mut rows = Vec::new();
     for report in args.arguments() {
         let bytes = read(context, report)?;
-        let cases = match &nextest {
-            Some((profile, crates)) => xml_cases(bytes, profile, crates),
+        let cases = match &profile {
+            Some(profile) => xml_cases(bytes, profile, crates.as_ref(), &root),
             None => vitest::cases(&bytes, &root),
         };
         let cases =
@@ -139,8 +145,14 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     })
 }
 
-/// The cases of an XML `report`, read with `profile`, whose tests are in `crates`.
-fn xml_cases(report: Vec<u8>, profile: &Profile, crates: &Crates) -> Result<Vec<Case>, String> {
+/// The cases of an XML `report`, read with `profile`: their tests are in `crates` when the runner
+/// needs a description of them, else in the files that the report names, below `root`.
+fn xml_cases(
+    report: Vec<u8>,
+    profile: &Profile,
+    crates: Option<&Crates>,
+    root: &Path,
+) -> Result<Vec<Case>, String> {
     let text = String::from_utf8(report).map_err(|_| "it is not UTF-8")?;
     // Without a DTD, no entity can expand.
     let options = ParsingOptions {
@@ -149,15 +161,17 @@ fn xml_cases(report: Vec<u8>, profile: &Profile, crates: &Crates) -> Result<Vec<
     };
     let document =
         Document::parse_with_options(&text, options).map_err(|error| error.to_string())?;
-    let cases = profile.cases(&document)?.into_iter();
-    Ok(cases
-        .map(|case| Case {
-            run: case.run.to_owned(),
-            name: format!("{} {}", case.binary, case.test),
-            attempts: case.attempts,
-            places: crates.places(case.binary, case.test),
-        })
-        .collect())
+    let cases = profile.cases(&document)?;
+    let Some(crates) = crates else {
+        return pytest::cases(cases, root);
+    };
+    let cases = cases.into_iter().map(|case| Case {
+        run: case.run.to_owned(),
+        name: format!("{} {}", case.binary, case.test),
+        attempts: case.attempts,
+        places: crates.places(case.binary, case.test),
+    });
+    Ok(cases.collect())
 }
 
 /// Adds the rows of `case` in JSON form: one for each attempt and place.
