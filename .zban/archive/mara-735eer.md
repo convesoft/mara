@@ -31,7 +31,7 @@ Mara items: REQ-CODE-MARKER-LINKS, REQ-ONLY-CODE-COMMANDS-DOWNLOAD, ADR-OWN-TAGS
 
 ## Decisions made
 
-- Mara's own tags query is published by commit, as its test queries are (ADR-OWN-TAGS-QUERIES).
+- The query follows ADR-OWN-TAGS-QUERIES, which mara-8dxxg2 added.
 - An unnamed step has no declaration of its own. A marker above it belongs to `steps`.
 - A quoted key or name keeps its quotes, because a declaration's name is the text of its `@name` capture.
 
