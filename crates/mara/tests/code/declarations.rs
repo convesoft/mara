@@ -5,15 +5,17 @@ use std::fs;
 use crate::grammar::unavailable;
 use crate::{Project, documents};
 
-/// Copies `test_declaration`, with the tests whose cases can have other names again in `derived`, and
-/// `test_module` with its line twice.
+/// Copies `test_declaration`, with the tests whose cases can have other names again in `derived`,
+/// `test_module` with its line twice, and `test_occurrence` with the occurrence in place of the last line.
 const PROGRAM: &str = ".include \"mara.dl\"\n\
     .decl found(path: Path, line: number, last_line: number, suite: symbol, name: symbol)\n\
     found(p, l, z, s, n) :- test_declaration(p, l, z, s, n, _).\n\
     .decl derived(path: Path, line: number, last_line: number, suite: symbol, name: symbol)\n\
     derived(p, l, z, s, n) :- test_declaration(p, l, z, s, n, \"derived\").\n\
     .decl modules(path: Path, line: number, last_line: number, name: symbol, file: symbol)\n\
-    modules(p, l, l, n, f) :- test_module(p, l, n, f).\n";
+    modules(p, l, l, n, f) :- test_module(p, l, n, f).\n\
+    .decl occurrences(path: Path, line: number, occurrence: number, suite: symbol, name: symbol)\n\
+    occurrences(p, l, o, s, n) :- test_occurrence(p, l, _, s, n, _, o).\n";
 
 /// Each way to write a Rust test, and functions that only look like one.
 const RUST: &str = r#"#[test]
@@ -65,7 +67,8 @@ fn project() -> Project {
              description = \"Tests\"\n"
         )
     };
-    let config = config + &query("found") + &query("derived") + &query("modules");
+    let config =
+        config + &query("found") + &query("derived") + &query("modules") + &query("occurrences");
     project.write(".mara/config.toml", config);
     project
 }
@@ -324,6 +327,43 @@ fn typescript_tests_can_have_types() {
     );
 }
 
+/// A test that Mara missed on a line would leave its case to another test of that line.
+// @mara verifies REQ-TEST-DECLARATIONS
+#[test]
+fn any_expression_can_be_a_title() {
+    let shared = [
+        "(name)",
+        "await name",
+        "name = other",
+        "new Name()",
+        "!name",
+    ];
+    let typed = [
+        "name as string",
+        "name!",
+        "name satisfies string",
+        "<string>name",
+    ];
+    for (language, path, typed) in [
+        ("javascript", "web/a.test.js", &[][..]),
+        ("typescript", "web/a.test.ts", &typed[..]),
+    ] {
+        let project = javascript(language, "web/**");
+        let titles = [&shared[..], typed].concat();
+        let calls: String = (titles.iter())
+            .map(|title| format!("test({title}, () => {{}});\n"))
+            .collect();
+        project.write(path, calls);
+        let mut expected: Vec<_> = (1..)
+            .zip(&titles)
+            .map(|(line, title)| at(path, line, line, "", title))
+            .collect();
+        expected.sort();
+        assert_eq!(found(&project), expected, "{language}");
+        assert_eq!(execute(&project, "derived"), expected, "{language}");
+    }
+}
+
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn a_marked_test_call_owns_its_marker() {
@@ -429,4 +469,37 @@ fn a_test_query_that_cannot_be_used_makes_its_grammar_unavailable() {
     fs::create_dir(&moved).unwrap();
     fs::write(moved.join(mara::grammar::TESTS_FILE), other).unwrap();
     refused(&project, "its test query is no query of the grammar");
+}
+
+/// Facts are sets, so only an occurrence tells identical tests of one line apart.
+// @mara verifies REQ-TEST-DECLARATIONS
+#[test]
+fn identical_tests_of_one_line_are_one_declaration_and_several_occurrences() {
+    let project = javascript("javascript", "web/**");
+    let path = "web/a.test.js";
+    let same = "test(\"same\", () => {});";
+    project.write(
+        path,
+        format!(
+            "{same} {same} test(\"other\", () => {{}});\n{same}\n\
+             describe(\"suite\", () => {{ {same} }}); {same} test(same, () => {{\n}});\n"
+        ),
+    );
+    assert_eq!(
+        execute(&project, "occurrences"),
+        [
+            at(path, 1, 1, "", "other"),
+            at(path, 1, 1, "", "same"),
+            at(path, 1, 2, "", "same"),
+            at(path, 2, 1, "", "same"),
+            at(path, 3, 1, "", "same"),
+            at(path, 3, 1, "suite", "same"),
+            // A computed title whose source is the text of the plain one.
+            at(path, 3, 2, "", "same"),
+        ]
+    );
+    let on_first: Vec<_> = (found(&project).into_iter())
+        .filter(|row| row.1 == 1)
+        .collect();
+    assert_eq!(on_first.len(), 2, "{on_first:?}");
 }

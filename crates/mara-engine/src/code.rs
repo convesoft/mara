@@ -24,7 +24,7 @@ use crate::validation::{is_id, list};
 use crate::work::WorkCounts;
 
 /// The version of the scan, part of every [`MarkerKey`].
-pub const SCANNER_VERSION: u32 = 5;
+pub const SCANNER_VERSION: u32 = 6;
 /// The version of the code layer's key.
 const LAYER_VERSION: u32 = 2;
 

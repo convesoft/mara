@@ -109,6 +109,8 @@ const EMPTY: &[(&str, &str)] = &[
 // @mara implements REQ-LEAN-VERIFICATION-GAPS
 // @mara implements REQ-LEAN-VERIFICATION-SNAPSHOT
 // @mara implements REQ-LEAN-VERIFICATION-CHANGES
+// @mara implements REQ-LEAN-TEST-CHANGES
+// @mara implements REQ-LEAN-TEST-EXECUTION
 // @mara implements REQ-LEAN-DECISION-CHANGES
 // @mara implements REQ-LEAN-COMPARISON-UNAVAILABLE
 /// The files of the template `name`, relative to the project root, in the order they are

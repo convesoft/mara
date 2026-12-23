@@ -70,6 +70,7 @@ pub fn invariants(
     let mut evaluations = Evaluations::default();
     let souffle = super::souffle();
     let mut code_facts: Option<CodeFacts> = None;
+    let unread_places = generation.unread_documents();
     for planned in &plan.programs {
         let souffle = match &souffle {
             Ok(souffle) => souffle.as_path(),
@@ -97,20 +98,16 @@ pub fn invariants(
             true => &*code_facts.get_or_insert_with(|| code(work)),
             false => &unread,
         };
-        let tests = match planned.uses_tests() {
-            true => code,
-            false => &unread,
+        let code = match planned.uses_tests() {
+            true => code.clone(),
+            false => code.without_tests(),
         };
-        let mut supplied = vec![
-            code.source_complete(&none_complete),
-            unread_documents(match with_facts {
-                true => &generation.diagnostics,
-                false => &[],
-            }),
-            code.links.clone(),
-            tests.tests.clone(),
-            tests.modules.clone(),
-        ];
+        let mut supplied = vec![code.source_complete(&none_complete)];
+        supplied.extend(unread_documents(match with_facts {
+            true => &unread_places,
+            false => &[],
+        }));
+        supplied.extend(code.relations().map(Relation::clone));
         supplied.extend(
             planned
                 .inputs()

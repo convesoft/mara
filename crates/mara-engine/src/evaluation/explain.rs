@@ -12,8 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::facts::{
-    CODE_LINK, Relation, SNAPSHOT_RELATIONS, TEST_DECLARATION, TEST_MODULE, UNREAD_DOCUMENT, Value,
-    write_row,
+    CODE_LINK, Relation, SNAPSHOT_RELATIONS, TEST_DECLARATION, TEST_MODULE, TEST_OCCURRENCE,
+    UNREAD_DOCUMENT, UNREAD_DOCUMENT_REASON, Value, write_row,
 };
 use crate::json::Object;
 use crate::program::Program;
@@ -32,6 +32,15 @@ pub const MAX_NODES: usize = 1_000;
 
 /// The most bytes of JSON that one proof may take in a result: half a page.
 pub const MAX_PROOF_BYTES: usize = crate::paging::PAGE_BYTES / 2;
+
+/// The fact relations whose first two columns are the path and line of what a row is about.
+const PLACED_FIRST: [&str; 5] = [
+    TEST_DECLARATION,
+    TEST_OCCURRENCE,
+    TEST_MODULE,
+    UNREAD_DOCUMENT,
+    UNREAD_DOCUMENT_REASON,
+];
 
 /// A row of an output relation to explain.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -629,8 +638,7 @@ impl<'a> Leaves<'a> {
                 "a leaf of Soufflé's proof, `{text}`, could be several rows of `{name}`"
             ));
         }
-        if !SNAPSHOT_RELATIONS.contains(&name)
-            && ![CODE_LINK, TEST_DECLARATION, TEST_MODULE, UNREAD_DOCUMENT].contains(&name)
+        if !SNAPSHOT_RELATIONS.contains(&name) && name != CODE_LINK && !PLACED_FIRST.contains(&name)
         {
             return Ok(Node::Input {
                 name: name.to_owned(),
@@ -666,14 +674,11 @@ impl<'a> Leaves<'a> {
             _ => None,
         };
         match name {
-            "item" | "edge" | CODE_LINK | TEST_DECLARATION | TEST_MODULE | UNREAD_DOCUMENT => {
-                let (path, line) = match name {
-                    "item" => (4, 5),
-                    "edge" => (3, 4),
-                    TEST_DECLARATION | TEST_MODULE | UNREAD_DOCUMENT => (0, 1),
-                    _ => (2, 4),
-                };
-                at(values.get(path), values.get(line)).ok_or_else(unplaced)
+            "item" => at(values.get(4), values.get(5)).ok_or_else(unplaced),
+            "edge" => at(values.get(3), values.get(4)).ok_or_else(unplaced),
+            CODE_LINK => at(values.get(2), values.get(4)).ok_or_else(unplaced),
+            _ if PLACED_FIRST.contains(&name) => {
+                at(values.first(), values.get(1)).ok_or_else(unplaced)
             }
             _ => {
                 let Some(Value::Symbol(first)) = values.first() else {

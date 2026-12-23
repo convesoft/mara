@@ -42,8 +42,10 @@ pub const MARA_DL: &str = r#".once
 .decl folded(text: symbol, folded: symbol)
 .decl edge(rel: Rel, src: Mid, dst: Mid, path: Path, line: number)
 .decl unread_document(path: Path, line: number)
+.decl unread_document_reason(path: Path, line: number, reason: symbol)
 .decl code_link(rel: Rel, dst: Mid, path: Path, line: number, marker_line: number, declaration: symbol)
 .decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol)
+.decl test_occurrence(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol, occurrence: number)
 .decl test_module(path: Path, line: number, name: symbol, file: Path)
 .decl source_complete(source: symbol)
 "#;
@@ -65,11 +67,17 @@ pub const SOURCE_COMPLETE: &str = "source_complete";
 /// The relation of the places where a document could not be read; its rows come with a request.
 pub const UNREAD_DOCUMENT: &str = "unread_document";
 
+/// The relation of the same places with the code of what kept the document from being read.
+pub const UNREAD_DOCUMENT_REASON: &str = "unread_document_reason";
+
 /// The relation of code links; its rows come with a request that reads code.
 pub const CODE_LINK: &str = "code_link";
 
 /// The relation of the tests in source; its rows come with a request that reads code.
 pub const TEST_DECLARATION: &str = "test_declaration";
+
+/// The relation of the same tests that also tells apart those with equal values.
+pub const TEST_OCCURRENCE: &str = "test_occurrence";
 
 /// The relation of the modules whose file the source names; its rows come with the tests.
 pub const TEST_MODULE: &str = "test_module";
@@ -160,7 +168,7 @@ pub fn fold(text: &str) -> String {
     text.to_lowercase().nfc().collect()
 }
 
-/// A line as a `number` column; no realistic document has more lines.
+/// A line or another count as a `number` column; no realistic document has more.
 fn line(line: usize) -> Value {
     Value::Number(i32::try_from(line).unwrap_or(i32::MAX))
 }
@@ -255,22 +263,32 @@ pub(crate) fn derive(snapshot: &Snapshot) -> Facts {
 }
 
 // @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
-/// The place of each of `diagnostics`, the problems of the inventory that leave out a document or
-/// could hide one.
-pub fn unread_documents(diagnostics: &[Diagnostic]) -> Relation {
-    let rows = diagnostics
-        .iter()
-        .map(|problem| vec![Value::Symbol(problem.path.clone()), line(problem.line)])
-        .collect();
-    Relation::new(UNREAD_DOCUMENT, rows)
+/// The place of each of `diagnostics`, the problems that leave out a document or could hide one,
+/// without and with its code.
+pub fn unread_documents(diagnostics: &[Diagnostic]) -> [Relation; 2] {
+    let place =
+        |problem: &Diagnostic| vec![Value::Symbol(problem.path.clone()), line(problem.line)];
+    let with_code = |problem: &Diagnostic| {
+        let mut row = place(problem);
+        row.push(Value::Symbol(problem.code.to_string()));
+        row
+    };
+    [
+        Relation::new(UNREAD_DOCUMENT, diagnostics.iter().map(place).collect()),
+        Relation::new(
+            UNREAD_DOCUMENT_REASON,
+            diagnostics.iter().map(with_code).collect(),
+        ),
+    ]
 }
 
 /// What a request that reads code gives a program: a `code_link` row per reliable link and target
-/// item, a `test_declaration` row per test, and whether all code was read.
+/// item, a `test_declaration` and a `test_occurrence` row per test, and whether all code was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeFacts {
     pub links: Relation,
     pub tests: Relation,
+    pub occurrences: Relation,
     pub modules: Relation,
     /// Every file was scanned at its configured level and nothing could hide another.
     /// The request adds `source_complete("code")`.
@@ -324,7 +342,8 @@ impl CodeFacts {
                 ]);
             }
         }
-        let (mut tests, mut modules) = (Vec::new(), Vec::new());
+        let (mut tests, mut occurrences) = (Vec::new(), Vec::new());
+        let mut modules = Vec::new();
         for file in links.layer.files() {
             let outline = file.scanned.outline.as_ref();
             for module in outline.map_or(&[][..], |outline| &outline.modules) {
@@ -339,21 +358,40 @@ impl CodeFacts {
                 ]);
             }
             for test in outline.map_or(&[][..], |outline| &outline.tests) {
-                tests.push(vec![
+                let row = vec![
                     Value::Symbol(file.path.clone()),
                     line(test.first_line),
                     line(test.last_line),
                     Value::Symbol(test.suite.clone()),
                     Value::Symbol(test.name.clone()),
                     Value::Symbol(if test.derived { "derived" } else { "own" }.to_owned()),
-                ]);
+                ];
+                let mut occurrence = row.clone();
+                occurrence.push(line(test.occurrence));
+                tests.push(row);
+                occurrences.push(occurrence);
             }
         }
         CodeFacts {
             links: Relation::new(CODE_LINK, rows),
             tests: Relation::new(TEST_DECLARATION, tests),
+            occurrences: Relation::new(TEST_OCCURRENCE, occurrences),
             modules: Relation::new(TEST_MODULE, modules),
             complete: links.layer.unread.is_empty() && links.layer.fallbacks.is_empty(),
+        }
+    }
+
+    /// Every relation but `source_complete`, in the order [`MARA_DL`] declares them.
+    pub fn relations(&self) -> [&Relation; 4] {
+        [&self.links, &self.tests, &self.occurrences, &self.modules]
+    }
+
+    /// The same facts for a program that reads no test.
+    pub fn without_tests(&self) -> CodeFacts {
+        CodeFacts {
+            links: self.links.clone(),
+            complete: self.complete,
+            ..CodeFacts::unread()
         }
     }
 
@@ -364,6 +402,7 @@ impl CodeFacts {
         CodeFacts {
             links: Relation::new(CODE_LINK, Vec::new()),
             tests: Relation::new(TEST_DECLARATION, Vec::new()),
+            occurrences: Relation::new(TEST_OCCURRENCE, Vec::new()),
             modules: Relation::new(TEST_MODULE, Vec::new()),
             complete: false,
         }
