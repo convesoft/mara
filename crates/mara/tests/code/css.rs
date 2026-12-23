@@ -5,9 +5,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::add::shipped;
-use crate::grammar::unavailable;
-use crate::grammar_server::GrammarServer;
+use crate::grammar::{at, links, unavailable};
+use crate::grammar_server::{GrammarServer, fixture};
 use crate::{Project, unchanged};
 
 /// A project that reads `styles/**/*.css` with the CSS grammar and the catalog's comment prefixes.
@@ -180,40 +179,25 @@ const FORMS: &str = r#"/* @mara implements {ID} */
 .c   {color:RED;;}
 "#;
 
-/// The first line, the declaration and the marker's line of each code link of `id`.
-fn links(project: &Project, id: &str) -> Vec<(u64, Option<String>, u64)> {
-    let args = ["relation", "list", id, "--relation", "implemented_by"];
-    let result = project.json(&args, 0);
-    (result["connections"].as_array().unwrap().iter())
-        .map(|connection| {
-            let code = &connection["neighbour"];
-            let declaration = code["declaration"].as_str().map(str::to_owned);
-            let source = connection["source"]["line"].as_u64().unwrap();
-            (code["line"].as_u64().unwrap(), declaration, source)
-        })
-        .collect()
-}
-
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn a_marker_ends_with_its_comment_and_a_rename_changes_only_its_id() {
     let project = project();
     let path = "styles/app.css";
     project.write(path, FORMS.replace("{ID}", "REQ-LOGIN"));
-    let at = |line, name: &str, source| (line, Some(name.to_owned()), source);
     let owned = [
-        at(2, ".login, .login > a", 1),
-        at(2, ".login, .login > a", 4),
-        at(9, "@media", 8),
-        at(9, "@media", 9),
-        at(13, "@page", 12),
+        at(path, 2, Some(".login, .login > a"), 1),
+        at(path, 2, Some(".login, .login > a"), 4),
+        at(path, 9, Some("@media"), 8),
+        at(path, 9, Some("@media"), 9),
+        at(path, 13, Some("@page"), 12),
     ];
-    assert_eq!(links(&project, "REQ-LOGIN"), owned);
+    assert_eq!(links(&project, "REQ-LOGIN", "implemented_by"), owned);
     assert_eq!(project.problems(), []);
 
     project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 0);
     assert_eq!(project.read(path), FORMS.replace("{ID}", "REQ-SIGN-IN"));
-    assert_eq!(links(&project, "REQ-SIGN-IN"), owned);
+    assert_eq!(links(&project, "REQ-SIGN-IN", "implemented_by"), owned);
 }
 
 // @mara verifies REQ-CODE-MARKER-LINKS
@@ -226,7 +210,13 @@ fn without_its_grammar_css_is_read_by_line() {
         "/* @mara implements REQ-LOGIN */\n.a { color: red; } /* @mara implements REQ-LOGIN */\n",
     );
     fs::remove_dir_all(project.home().join(".cache/mara/grammars/css")).unwrap();
-    assert_eq!(links(&project, "REQ-LOGIN"), [(1, None, 1), (2, None, 2)]);
+    assert_eq!(
+        links(&project, "REQ-LOGIN", "implemented_by"),
+        [
+            at("styles/app.css", 1, None, 1),
+            at("styles/app.css", 2, None, 2),
+        ]
+    );
     let validated = project.json(&["project", "validate"], 1);
     let problems = unavailable(&validated);
     assert_eq!(problems.len(), 1, "{validated}");
@@ -249,7 +239,7 @@ fn code_add_declares_css_from_the_shipped_catalog() {
     let mut text = include_str!("../../src/cli/code/catalog.toml").to_owned();
     let catalog: toml::Table = toml::from_str(&text).unwrap();
     let entry = &catalog["languages"]["css"];
-    let (wasm, tags) = shipped("css");
+    let (wasm, tags, version) = fixture("css");
     for (url, contents) in [(&entry["wasm"], &wasm), (&entry["tags"][0], &tags)] {
         let url = url.as_str().unwrap();
         let (host, path) = url.split_at(url[8..].find('/').unwrap() + 8);
@@ -286,12 +276,12 @@ fn code_add_declares_css_from_the_shipped_catalog() {
     let declared = format!(
         "\n[code.languages.css]\ninclude = [\"**/*.css\"]\n\
          comment_prefixes = [\"/*\", \"/**\", \"*\"]\n\
-         grammar = {{ version = \"0.25.0\", checksum = \"{checksum}\" }}\n"
+         grammar = {{ version = \"{version}\", checksum = \"{checksum}\" }}\n"
     );
     let config = project.read(".mara/config.toml");
     assert!(config.ends_with(&declared), "{config}");
     assert_eq!(crate::add::cached(&project.home()).len(), 2);
-    let owner = (2, Some(".login".to_owned()), 1);
-    assert_eq!(links(&project, "REQ-LOGIN"), [owner]);
+    let owner = at("web/login.css", 2, Some(".login"), 1);
+    assert_eq!(links(&project, "REQ-LOGIN", "implemented_by"), [owner]);
     assert_eq!(server.connections(), 2, "only `code add` fetches");
 }

@@ -759,34 +759,6 @@ fn adds_a_grammar_with_several_tags_queries() {
     );
 }
 
-/// `git show <object>` in this repository.
-fn show(object: &str) -> Vec<u8> {
-    let show = std::process::Command::new("git")
-        .args(["show", object])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .unwrap();
-    assert!(show.status.success(), "{object}: {show:?}");
-    show.stdout
-}
-
-/// The `.wasm` and `tags.scm` that the built-in catalog's URLs of `language` serve: the fixtures, or
-/// Mara's own tags query at the commit that its URL names.
-pub fn shipped(language: &str) -> (Vec<u8>, Vec<u8>) {
-    let catalog: toml::Table =
-        toml::from_str(include_str!("../../src/cli/code/catalog.toml")).unwrap();
-    let (wasm, tags, _) = fixture(language);
-    let url = catalog["languages"][language]["tags"][0].as_str().unwrap();
-    let own = url.strip_prefix(catalog["tests"].as_str().unwrap());
-    match own.and_then(|path| path[1..].split_once('/')) {
-        Some((commit, path)) => {
-            assert_eq!(commit.len(), 40, "{url} names a whole commit");
-            (wasm, show(&format!("{commit}:{path}")))
-        }
-        None => (wasm, tags),
-    }
-}
-
 /// The built-in catalog pins the fixture grammars, at their release tags, and the test queries at their
 /// commits: the ignored test below
 /// confirms that the real repositories serve those files.
@@ -797,24 +769,35 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
     let languages = catalog["languages"].as_table().unwrap();
     assert!(!languages.contains_key("go"), "the refused language");
     for (language, entry) in languages {
-        let (_, _, version) = fixture(language);
-        let (wasm, tags) = shipped(language);
+        let (wasm, tags, version) = fixture(language);
         let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
         assert_eq!(entry["version"].as_str(), Some(version), "{language}");
         assert_eq!(entry["checksum"].as_str(), Some(&*checksum), "{language}");
+        let shown = |commit: &str, file: &str| {
+            let show = std::process::Command::new("git")
+                .args(["show", &format!("{commit}:queries/{language}/{file}")])
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .output()
+                .unwrap();
+            assert!(show.status.success(), "{language}: {show:?}");
+            show.stdout
+        };
+        let released = format!("/v{version}/");
+        let wasm = entry["wasm"].as_str().unwrap();
+        assert!(wasm.contains(&released), "{language}: {wasm}");
         // The later tags queries are those of the grammars that this one extends.
-        for url in [&entry["wasm"], &entry["tags"][0]] {
-            let url = url.as_str().unwrap();
-            let own = url.ends_with(&format!("/queries/{language}/tags.scm"))
-                && url.starts_with(catalog["tests"].as_str().unwrap());
-            let released = url.contains(&format!("/v{version}/"));
-            assert!(released || own, "{language}: {url}");
+        let first = entry["tags"][0].as_str().unwrap();
+        match first.strip_prefix("https://raw.githubusercontent.com/convesoft/mara/") {
+            Some(own) => {
+                let (commit, path) = own.split_once('/').unwrap();
+                assert_eq!(path, format!("queries/{language}/tags.scm"));
+                assert!(shown(commit, "tags.scm") == tags, "{language}: {first}");
+            }
+            None => assert!(first.contains(&released), "{language}: {first}"),
         }
         if let Some(tests) = entry.get("tests") {
-            let commit = tests["commit"].as_str().unwrap();
-            let query = show(&format!("{commit}:queries/{language}/tests.scm"));
-            let checksum = mara_engine::hash::Hash::of_bytes(&query);
-            let checksum = format!("blake3:{checksum}");
+            let query = shown(tests["commit"].as_str().unwrap(), "tests.scm");
+            let checksum = format!("blake3:{}", mara_engine::hash::Hash::of_bytes(&query));
             assert_eq!(tests["checksum"].as_str(), Some(&*checksum), "{language}");
         }
     }
@@ -893,6 +876,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
                 "// @mara implements REQ-LOGIN\nexport abstract class Login {}\n",
                 "Login",
             ),
+            "shell" => (
+                "scripts/login.sh",
+                "# @mara implements REQ-LOGIN\nlogin() { :; }\n",
+                "login",
+            ),
             "css" => (
                 "web/login.css",
                 "/* @mara implements REQ-LOGIN */\n.login {}\n",
@@ -907,7 +895,7 @@ fn adds_each_catalog_language_from_its_real_repository() {
         assert_eq!(result["fetched"], true, "{language}: {result}");
         assert_eq!(
             result["tests"].is_object(),
-            !matches!(language, "python" | "css"),
+            !["css", "python", "shell"].contains(&language),
             "{result}"
         );
         let found = endpoints(&project, "REQ-LOGIN");

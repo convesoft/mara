@@ -37,33 +37,6 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 - `get` and `relation list` of `<path>:<line>` name that line at basic level and its owner at grammar level. `<path>` names the whole file.
 - `get` of a code location returns the owning declaration, from its first line to its last, or the whole file that owns it, at grammar level, and the file from that line at basic level.
 
-## Mark CSS rules
-
-Run `mara code add css`. Put the marker in a comment above the rule or at-rule:
-
-```css
-/* @mara implements REQ-APPROVAL */
-.approve,
-.approve:hover {
-  color: green;
-}
-```
-
-At grammar level the declarations are the rules and the at-rules. A rule has the name of its whole selector list, here `.approve, .approve:hover`. An at-rule has the name of its keyword, as `@media` or `@layer`, and its line tells two of them apart.
-
-| Marker | Owner |
-| --- | --- |
-| Above a rule or an at-rule, also a nested one | That rule or at-rule |
-| Above a property, or at the end of a block | The innermost rule or at-rule around it |
-| In `@keyframes`, also above `50%` | `@keyframes` |
-| After code on the same line | The rule or at-rule that starts at the line's first text, else the innermost one around that text |
-| Outside every rule, with none after it | The file |
-
-- In a comment of several lines, start the marker's line with `*`. A line without it holds no marker.
-- `//` starts no comment in CSS.
-- At grammar level, text in a string is no marker. At basic level it is one when `/*` starts the line or follows a space or tab.
-- The grammar cannot read a media range with two comparisons, as `@media (20em <= width <= 40em)`. A marker above it belongs to the rule around it, or to the file. The rules inside keep their markers.
-
 ## Operations that read code
 
 An operation reads code only when its result holds something from code.
@@ -95,7 +68,7 @@ An operation reads code only when its result holds something from code.
 - It verifies a checksum, stores the files in a per-user cache, and pins version and checksum in the project configuration.
 - A catalog entry carries the language, the release's version, the URL of its `.wasm` release file, the URLs of its tags queries, whose contents joined with a line feed are its `tags.scm`, the checksum of the two files, the extensions of the language's files and its comment prefixes. A language that `[code.languages]` does not declare is declared from its entry, with `include = ["**/*.<extension>", …]`, before the pin; without an entry it is `unknown-grammar`, also with a repository.
 - For a grammar whose release has no tags query, Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
-- The built-in catalog holds rust 0.24.2, with extension `rs` and comment prefixes `//` and `///`, python 0.25.0, with `py` and `#`, javascript 0.25.0, with `js`, `mjs`, `cjs` and `jsx`, and typescript 0.23.2, with `ts`, `mts` and `cts`, the last two with `//` and `*`. TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag.
+- The built-in catalog holds rust 0.24.2, with extension `rs` and comment prefixes `//` and `///`, python 0.25.0, with `py` and `#`, javascript 0.25.0, with `js`, `mjs`, `cjs` and `jsx`, and typescript 0.23.2, with `ts`, `mts` and `cts`, the last two with `//` and `*`, [shell](#shell-scripts) 0.25.1, with `sh`, `bash` and `#`, and [css](#css-files) 0.25.0, with `css` and `/*`, `/**` and `*`. TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own.
 - A given repository serves `<url>/<language>/<version>/grammar.wasm` and `tags.scm`, the layout of the cache without the checksum. It is trusted on first use: `code add` pins the checksum of what it fetched, and the repository with it. Every later fetch and every load checks the files against the pin: a fetch that does not match fails with `checksum-mismatch` and leaves the cache and the configuration unchanged; a load is `unavailable-grammar`.
 - Two repositories are the same when they have the same form, which is what the pin holds and what `code add` compares and fetches from: the scheme and the host in lowercase, a final root `.` of the host dropped, an IPv6 address in its shortest form, the scheme's default port left out, and every `/` at the end removed; the rest of the path counts as written.
 - With a pin and without `--repository`, `code add <language>` fetches the pinned release from the pin's repository, or from the catalog when its entry has that version and checksum, else fails with `unknown-grammar`. A repository and version that the pin holds are checked against it; others are trusted on first use and replace the pin. Files already in the cache with the expected checksum are not fetched again.
@@ -113,6 +86,47 @@ An operation reads code only when its result holds something from code.
 - A grammar runs on a thread of its own with at most 128 MiB of linear memory, tree-sitter's limit for the module and not for the process, and 1 s plus 1 s per 256 KiB of a file to parse it and run its tags query. Finding the markers and their owners from what it found runs after that time, in work linear in the file. A trap, or the end of that time, leaves the file at the basic level, with `unavailable-grammar` at the pin's line naming the language and the file. A grammar that does not answer within twice that time and 1 s more, as when it loops inside one call, is no longer used in that process and its thread is left running. Every file of its language in that request, those scanned before too, is then read at the basic level, with one `unavailable-grammar`, and later requests of that process neither load that grammar nor wait for it ([ADR-GRAMMAR-WATCHDOG-THREAD](#01M7K2QH6DMGBZ1S9SPKJC296V)).
 - A grammar loads on its thread too, within 10 s, counted from the start of that thread to the end of compiling its module and its tags query; reading, hashing and checking its files before that are not counted. One that does not load in that time is dropped for the process the same way, its thread left running: that request reports `unavailable-grammar`, and later requests of that process neither load it nor wait for it.
 - A load holds up only the requests that need that grammar: a request for another grammar, of any project, is served meanwhile, and one for the same grammar waits for that load and starts no other. A load that fails for another reason than its time gives that failure to the requests that waited for it, and a later request tries it again, since its files may have been repaired.
+
+## Shell scripts
+
+`mara code add shell` indexes Bash and POSIX sh with tree-sitter-bash. An existing `[code.languages.shell]` table keeps its patterns and gets the pin. A new one includes `**/*.sh` and `**/*.bash`. Add a pattern for each script without an extension:
+
+```toml
+[code.languages.shell]
+include = ["scripts/**/*.sh", "bin/release"]
+comment_prefixes = ["#"]
+```
+
+- The declarations are functions, written as `name() { …; }`, `function name { …; }` or `function name() { …; }`. A marker above an assignment, an alias or a command belongs to the function around it, or to the file.
+- To link a whole script, such as a smoke check, put the marker near the top, with a command such as `set -eu` between it and the first function. A marker with only comments and blank lines before a function belongs to that function.
+- A `#` in a string or a here-document starts no comment, but one inside `$(…)` does.
+
+## CSS files
+
+`mara code add css` indexes `**/*.css` with tree-sitter-css. Put the marker in a comment above the rule or at-rule:
+
+```css
+/* @mara implements REQ-APPROVAL */
+.approve,
+.approve:hover {
+  color: green;
+}
+```
+
+At grammar level the declarations are the rules and the at-rules. A rule has the name of its whole selector list, here `.approve, .approve:hover`. An at-rule has the name of its keyword, as `@media` or `@layer`, and its line tells two of them apart.
+
+| Marker | Owner |
+| --- | --- |
+| Above a rule or an at-rule, also a nested one | That rule or at-rule |
+| Above a property, or at the end of a block | The innermost rule or at-rule around it |
+| In `@keyframes`, also above `50%` | `@keyframes` |
+| After code on the same line | The rule or at-rule that starts at the line's first text, else the innermost one around that text |
+| Outside every rule, with none after it | The file |
+
+- In a comment of several lines, start the marker's line with `*`. A line without it holds no marker.
+- `//` starts no comment in CSS.
+- At grammar level, text in a string is no marker. At basic level it is one when `/*` starts the line or follows a space or tab.
+- The grammar cannot read a media range with two comparisons, as `@media (20em <= width <= 40em)`. A marker above it belongs to the rule around it, or to the file. The rules inside keep their markers.
 
 ## Update pins
 
