@@ -71,6 +71,41 @@ fn reports_malformed_markers_and_ignores_what_is_no_marker() {
 }
 
 #[test]
+fn ends_a_marker_at_the_closing_delimiter_of_its_comment() {
+    let css: &[&str] = &["/*", "/**", "*"];
+    let text = b"/* @mara implements REQ-A */\n/**@mara implements REQ-B*/\r\n\
+                 a { } /* @mara implements REQ-C */ b { }\n/* @mara implements REQ-D\n*/\n\
+                 /* a *//* @mara implements REQ-E */ /* @mara implements REQ-F */\n\
+                 /*\n * @mara implements REQ-G */\n";
+    let found = [
+        link(1, "REQ-A"),
+        link(2, "REQ-B"),
+        link(3, "REQ-C"),
+        link(4, "REQ-D"),
+        link(6, "REQ-E"),
+        link(6, "REQ-F"),
+        link(8, "REQ-G"),
+    ];
+    assert_eq!(scan(text, css), found);
+    // The `*` of the start can be the one that ends the comment.
+    let empty = b"/**/ a { } /* @mara implements REQ-A */\n/*\n*/ /* @mara implements REQ-B */\n\
+                  /**//** @mara implements REQ-C */\n/*/ @mara implements REQ-D */\n";
+    let found = [link(1, "REQ-A"), link(3, "REQ-B"), link(4, "REQ-C")];
+    assert_eq!(scan(empty, css), found);
+    let malformed = b"/* @mara implements */\n/* @mara implements REQ-A REQ-B */\n\
+                      /* @mara implements REQ-A * /\n";
+    assert_eq!(scan(malformed, css), [(1, None), (2, None), (3, None)]);
+    let none = b"a { content: \"/* @mara implements REQ-A */\" }\n\
+                 /* see @mara implements REQ-A */\n/* a */ @mara implements REQ-A\n";
+    assert_eq!(scan(none, css), []);
+    // The delimiter of another kind of comment ends no marker.
+    assert_eq!(
+        scan(b"// @mara implements REQ-A */\n", &["//"]),
+        [(1, None)]
+    );
+}
+
+#[test]
 fn keys_markers_by_prefixes_and_contents() {
     let mut work = WorkCounts::default();
     let file = Hash::of_file(b"x", &mut work);

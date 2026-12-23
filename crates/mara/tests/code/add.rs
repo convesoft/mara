@@ -863,6 +863,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
     for language in languages {
         let (path, sample, declaration) = match language {
             "rust" => ("src/lib.rs", MARKED, "login"),
+            "css" => (
+                "web/login.css",
+                "/* @mara implements REQ-LOGIN */\n.login {}\n",
+                ".login",
+            ),
             "python" => (
                 "scripts/login.py",
                 "# @mara implements REQ-LOGIN\ndef login():\n    pass\n",

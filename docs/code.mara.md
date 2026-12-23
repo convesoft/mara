@@ -24,11 +24,11 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 ```
 
 - A file that patterns of two languages match belongs to the first language in the configuration. A document, or a temporary file of a write ([Write procedure](authoring/writes.mara.md#write-procedure)), is never a code file.
-- A marker is a comment whose text is the marker, on its own line or after code on the same line, as in 0.3.0: the comment start, then `@mara`, directly or after spaces or tabs, then a relation's forward name and an ID, each after spaces or tabs, and nothing after the ID but spaces, tabs and a carriage return. `@mara` later in a comment's text is no marker.
-- At basic level a comment starts at the first of the language's comment prefixes on a line that stands at the line's start or after a space or tab, so `"// @mara …"` holds none. Where several prefixes start there, the longest one is the comment start, so `/// @mara …` is a marker when `///` is a prefix. A prefix that is also an operator, such as `*`, starts a comment after a space too, so `a * b; // @mara …` holds no marker. A prefix after a space inside a string literal is read as a comment start; only the grammar level tells strings apart.
+- A marker is a comment whose text is the marker, on its own line or after code on the same line, as in 0.3.0: the comment start, then `@mara`, directly or after spaces or tabs, then a relation's forward name and an ID, each after spaces or tabs, and nothing after the ID but spaces, tabs and a carriage return. `@mara` later in a comment's text is no marker. The text of a comment that starts with `/*`, `/**` or `*` ends before the first `*/` on that line, at both levels.
+- At basic level a comment starts at the first of the language's comment prefixes on a line that stands at the line's start or after a space or tab, so `"// @mara …"` holds none. Where several prefixes start there, the longest one is the comment start, so `/// @mara …` is a marker when `///` is a prefix. A prefix that is also an operator, such as `*`, starts a comment after a space too, so `a * b; // @mara …` holds no marker. After a `*/` that ends a comment, the next comment on the line counts too. A prefix after a space inside a string literal is read as a comment start; only the grammar level tells strings apart.
 - A comment start followed by `@mara` and a space, a tab or the line's end, but not by one forward name that the schema declares and one word of the form of an ID ([Human-readable IDs](identity.mara.md#human-readable-ids)), is `invalid-marker`. A marker whose ID no item has is `unresolved-marker`, and one whose relation does not lead from `code` to the target's type is `disallowed-target` ([Built-in checks](validation.mara.md#built-in-checks)). Each is an error at the marker's path and line, without an item's ID or MID. A `disallowed-target` marker still links.
 - Code files are read as bytes, in lines that end at a line feed. A marker is ASCII, so the rest of a file need not be UTF-8.
-- At grammar level, declarations are the nodes that `tags.scm` captures as `@definition.*`, each named by its match's `@name` capture, and comments are recognized by node kind (`comment`, `line_comment`, `block_comment`). A comment starts where its node starts, or on a later line of a block comment at a prefix that is the line's first text; text in a string is never a comment there, so a marker-like string is a marker at basic level only.
+- At grammar level, declarations are the nodes that `tags.scm` captures as `@definition.*`, each named by its match's `@name` capture with each run of whitespace as one space, and comments are recognized by node kind (`comment`, `line_comment`, `block_comment`). A comment starts where its node starts, or on a later line of a block comment at a prefix that is the line's first text; text in a string is never a comment there, so a marker-like string is a marker at basic level only.
 - At grammar level, a marker has the same owner as its source line in `get` and `relation list`. Start at the line's first text, even for a trailing marker. A declaration owns the line if it starts there or its parent starts there and the declaration starts on the same line, as in `export function f() {}`. Otherwise the innermost declaration that contains the first text owns the line, or the file if none does.
 - If the first text is in a comment or attribute, use the owner of the line where that node starts. When the node starts at that line's first text, skip the run of comments, attributes and whitespace. Apply the same declaration start rule at the next token. If none starts there, a declaration that starts with those attributes owns the line, as an annotated Apex method does. Otherwise, use the innermost declaration that contains the node's start, or the file. A test of a [test query](results.mara.md#test-declarations) that starts with its attributes, as a decorated Python test, is one declaration with the function below them. Attributes are nodes of the kinds `attribute_item`, `inner_attribute_item`, `decorator`, `annotation`, `marker_annotation` and `attribute_list`.
 - At grammar level, a declaration ends before the blank space and comments at its end, except comments that share a line with its text or are indented deeper than it. YAML's grammar, for example, puts the comment above the next key inside the key before it.
@@ -97,6 +97,7 @@ An operation reads code only when its result holds something from code.
 | [`postgres`](#sql-and-postgresql) | 19.0.0 | `sql` | `--`, `*` |
 | `python` | 0.25.0 | `py` | `#` |
 | `rust` | 0.24.2 | `rs` | `//`, `///` |
+| [`css`](#css-files) | 0.25.0 | `css` | `/*`, `/**`, `*` |
 | [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash`, `bats` | `#` |
 | `typescript` | 0.23.2 | `ts`, `mts`, `cts` | `//`, `*` |
 | [`yaml`](#yaml-files) | 0.7.2 | `yml`, `yaml` | `#` |
@@ -150,6 +151,33 @@ comment_prefixes = ["#"]
 - To link a whole script, such as a smoke check, put the marker near the top, with a command such as `set -eu` between it and the first function. A marker with only comments and blank lines before a function belongs to that function.
 - A `#` in a string or a here-document starts no comment, but one inside `$(…)` does.
 - [Match Bats results](results.mara.md#match-bats-cases-to-linked-tests) to the tests that markers link.
+
+## CSS files
+
+`mara code add css` indexes `**/*.css` with tree-sitter-css. Put the marker in a comment above the rule or at-rule:
+
+```css
+/* @mara implements REQ-APPROVAL */
+.approve,
+.approve:hover {
+  color: green;
+}
+```
+
+At grammar level the declarations are the rules and the at-rules. A rule has the name of its whole selector list, here `.approve, .approve:hover`. An at-rule has the name of its keyword, as `@media` or `@layer`, and its line tells two of them apart.
+
+| Marker | Owner |
+| --- | --- |
+| Above a rule or an at-rule, also a nested one | That rule or at-rule |
+| Above a property, or at the end of a block | The innermost rule or at-rule around it |
+| In `@keyframes`, also above `50%` | `@keyframes` |
+| After code on the same line | The rule or at-rule that starts at the line's first text, else the innermost one around that text |
+| Outside every rule, with none after it | The file |
+
+- In a comment of several lines, start the marker's line with `*`. A line without it holds no marker.
+- `//` starts no comment in CSS.
+- At grammar level, text in a string is no marker. At basic level it is one when `/*` starts the line or follows a space or tab.
+- The grammar cannot read a media range with two comparisons, as `@media (20em <= width <= 40em)`. A marker above it belongs to the rule around it, or to the file. The rules inside keep their markers.
 
 ## YAML files
 
