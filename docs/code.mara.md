@@ -68,7 +68,7 @@ An operation reads code only when its result holds something from code.
 - It verifies a checksum, stores the files in a per-user cache, and pins version and checksum in the project configuration.
 - A catalog entry carries the language, the release's version, the URL of its `.wasm` release file, the URLs of its tags queries, whose contents joined with a line feed are its `tags.scm`, the checksum of the two files, the extensions of the language's files and its comment prefixes. A language that `[code.languages]` does not declare is declared from its entry, with `include = ["**/*.<extension>", …]`, before the pin; without an entry it is `unknown-grammar`, also with a repository.
 - For a grammar whose release has no tags query, Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
-- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own.
+- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag. For a module or query of Mara's own, it is `raw.githubusercontent.com` at a commit of Mara.
 - A given repository serves `<url>/<language>/<version>/grammar.wasm` and `tags.scm`, the layout of the cache without the checksum. It is trusted on first use: `code add` pins the checksum of what it fetched, and the repository with it. Every later fetch and every load checks the files against the pin: a fetch that does not match fails with `checksum-mismatch` and leaves the cache and the configuration unchanged; a load is `unavailable-grammar`.
 - Two repositories are the same when they have the same form, which is what the pin holds and what `code add` compares and fetches from: the scheme and the host in lowercase, a final root `.` of the host dropped, an IPv6 address in its shortest form, the scheme's default port left out, and every `/` at the end removed; the rest of the path counts as written.
 - With a pin and without `--repository`, `code add <language>` fetches the pinned release from the pin's repository, or from the catalog when its entry has that version and checksum, else fails with `unknown-grammar`. A repository and version that the pin holds are checked against it; others are trusted on first use and replace the pin. Files already in the cache with the expected checksum are not fetched again.
@@ -92,11 +92,39 @@ An operation reads code only when its result holds something from code.
 | Language | Version | Extensions | Comment prefixes |
 | --- | --- | --- | --- |
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
+| [`lean`](#lean-4-files) | 0.1.0-f5ff94e | `lean` | `--` |
 | `python` | 0.25.0 | `py` | `#` |
 | `rust` | 0.24.2 | `rs` | `//`, `///` |
 | [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash` | `#` |
 | `typescript` | 0.23.2 | `ts`, `mts`, `cts` | `//`, `*` |
 | [`yaml`](#yaml-files) | 0.7.2 | `yml`, `yaml` | `#` |
+
+## Lean 4 files
+
+`mara code add lean` indexes `**/*.lean` with [tree-sitter-lean-lazy](#01MAHC4WX02PQ3D76R1FYHSPGX). Put a marker in a `--` comment above a declaration or inside it:
+
+```lean
+-- @mara implements REQ-LOGIN
+/-- Checks a password. -/
+@[simp]
+def check (input : String) : Bool :=
+  input != ""
+```
+
+| Marker above | Owner |
+| --- | --- |
+| A `def`, `abbrev`, `theorem`, `lemma`, `opaque`, `axiom`, `structure`, `class` or `inductive` | That declaration, by its name as source writes it |
+| An `instance` or `example` | That declaration. One without a name is called `instance` or `example` |
+| One or two commands with `in` before a declaration, such as `open Nat in` | The declaration after them. With more commands, put the marker directly above the declaration |
+| A `namespace` | The namespace, which owns only its own line |
+| A field, a constructor or a `where` function | The declaration around it |
+| A `section`, a `mutual` or another command, such as `#eval` | The file |
+
+- A declaration's name leaves out the namespace. The path and line tell two of one name apart.
+- A declaration starts at its documentation comment or attribute, so `get` gives that line.
+- Mara reads no marker in a documentation comment, `/-- … -/` or `/-! … -/`. In another block comment, start a line with `--` before the marker.
+- A theorem is no [test](results.mara.md#test-declarations). Its `verifies` marker cannot make `tests-passed` pass.
+- Macros and notation of a project can keep the grammar from finding a declaration near them. Check a new marker with `relation list`.
 
 ## Shell scripts
 

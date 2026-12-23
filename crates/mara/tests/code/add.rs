@@ -881,6 +881,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
                 "# @mara implements REQ-LOGIN\nlogin() { :; }\n",
                 "login",
             ),
+            "lean" => (
+                "Proofs/Login.lean",
+                "-- @mara implements REQ-LOGIN\ntheorem login : True := trivial\n",
+                "login",
+            ),
             "yaml" => (
                 ".github/workflows/login.yml",
                 "jobs:\n  # @mara implements REQ-LOGIN\n  login:\n    needs: build\n",
@@ -895,7 +900,7 @@ fn adds_each_catalog_language_from_its_real_repository() {
         assert_eq!(result["fetched"], true, "{language}: {result}");
         assert_eq!(
             result["tests"].is_object(),
-            !["shell", "yaml"].contains(&language),
+            !["lean", "shell", "yaml"].contains(&language),
             "{result}"
         );
         let found = endpoints(&project, "REQ-LOGIN");
