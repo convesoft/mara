@@ -1,0 +1,54 @@
+{
+  "summary": {
+    "failRate": "50%",
+    "failing": 1,
+    "hostname": "https://notes.scratch.my.salesforce.com",
+    "orgId": "00D000000000001EAA",
+    "outcome": "Failed",
+    "passRate": "50%",
+    "passing": 1,
+    "skipped": 0,
+    "testRunId": "7079M00002TNcXV",
+    "testStartTime": "2026-12-23T18:18:00.000Z",
+    "testsRan": 2,
+    "userId": "005000000000001AAA",
+    "username": "test@example.com",
+    "commandTime": "84 ms",
+    "testExecutionTime": "0 ms",
+    "testTotalTime": "0 ms"
+  },
+  "tests": [
+    {
+      "Id": "07M9M00000rDzvOUAS",
+      "QueueItemId": "7099M000016tdrCQAQ",
+      "StackTrace": null,
+      "Message": null,
+      "AsyncApexJobId": "7079M00002TNcXVQA1",
+      "MethodName": "works",
+      "Outcome": "Pass",
+      "ApexClass": {
+        "Id": "01p9M00000V2J1VQAV",
+        "Name": "AccountTest",
+        "NamespacePrefix": null
+      },
+      "RunTime": 49,
+      "FullName": "AccountTest.works"
+    },
+    {
+      "Id": "07M9M00000rEGBbUAO",
+      "QueueItemId": "7099M000016tdrBQAQ",
+      "StackTrace": null,
+      "Message": "line 6, column 38: Previous load of class failed: RatesTest: line 6, column 38: Method does not exist or incorrect signature: void current() from the type Rates",
+      "AsyncApexJobId": "7079M00002TNcXVQA1",
+      "MethodName": "<compile>",
+      "Outcome": "CompileFail",
+      "ApexClass": {
+        "Id": "01p9M00000V2J1ZQAV",
+        "Name": "RatesTest",
+        "NamespacePrefix": null
+      },
+      "RunTime": 0,
+      "FullName": "RatesTest.<compile>"
+    }
+  ]
+}

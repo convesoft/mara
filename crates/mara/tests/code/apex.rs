@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::declarations;
 use crate::grammar::{at, links, unavailable};
 use crate::grammar_server::{GrammarServer, fixture};
 use crate::{LOAD_MS, Project};
@@ -149,4 +150,70 @@ fn apex_falls_back_without_its_grammar() {
         links(&project, "REQ-AUDIT", "implemented_by"),
         [at(class, 19, None, 19), at(class, 28, None, 28)]
     );
+}
+
+/// Each way to write an Apex test, and methods that only look like one.
+const TESTS: &str = r"// @mara verifies REQ-LOGIN-AUDIT
+@IsTest
+private class LoginTest {
+    @TestSetup static void prepare() {}
+    // @mara verifies REQ-LOGIN
+    @IsTest
+    // @mara verifies REQ-LOGIN
+    static void works() {
+        // @mara verifies REQ-LOGIN
+        check();
+    }
+    @istest(SeeAllData=true) static void inAnotherCase() {}
+    @TestVisible @IsTest static void last() {}
+    // @mara verifies REQ-AUDIT
+    static testMethod void legacy() {}
+    TESTMETHOD static void legacyFirst() {}
+    @IsTest static testMethod void both() {}
+    @TestVisible static void check() {}
+    static void isTest() { String s = '@IsTest static void quoted() {}'; }
+    // @IsTest static void commented() {}
+}
+";
+
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn each_apex_test_is_one_row_with_its_class_its_lines_and_its_markers() {
+    let mut project = declarations::project();
+    let config = project.read(".mara/config.toml");
+    project.write(".mara/config.toml", config + APEX);
+    project.install_grammar("apex");
+    let path = "force-app/classes/LoginTest.cls";
+    project.write(path, TESTS);
+    assert_eq!(declarations::found(&project), []);
+    project.install_tests("apex");
+    let test = |first, last, name| declarations::at(path, first, last, "LoginTest", name);
+    assert_eq!(
+        declarations::found(&project),
+        [
+            test(6, 11, "works"),
+            test(12, 12, "inAnotherCase"),
+            test(13, 13, "last"),
+            test(15, 15, "legacy"),
+            test(16, 16, "legacyFirst"),
+            test(17, 17, "both"),
+        ]
+    );
+    // One of them has both forms, and is one test all the same.
+    assert!(
+        declarations::execute(&project, "occurrences")
+            .iter()
+            .all(|row| row.2 == 1)
+    );
+    for (id, line, name, sources) in [
+        ("REQ-LOGIN", 6, "works", &[5, 7, 9][..]),
+        ("REQ-AUDIT", 15, "legacy", &[14]),
+        ("REQ-LOGIN-AUDIT", 2, "LoginTest", &[1]),
+    ] {
+        let expected: Vec<_> = (sources.iter())
+            .map(|&source| at(path, line, Some(name), source))
+            .collect();
+        assert_eq!(links(&project, id, "verified_by"), expected);
+    }
 }
