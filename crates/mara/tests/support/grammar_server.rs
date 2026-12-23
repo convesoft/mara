@@ -11,7 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 /// The fixture grammars: language, version, and the `.wasm` file's name in its directory.
-pub const GRAMMARS: [(&str, &str, &str); 7] = [
+pub const GRAMMARS: [(&str, &str, &str); 8] = [
     ("apex", "3.0.2", "tree-sitter-apex.wasm"),
     ("rust", "0.24.2", "tree-sitter-rust.wasm"),
     ("python", "0.25.0", "tree-sitter-python.wasm"),
@@ -19,6 +19,7 @@ pub const GRAMMARS: [(&str, &str, &str); 7] = [
     ("typescript", "0.23.2", "tree-sitter-typescript.wasm"),
     ("shell", "0.25.1", "tree-sitter-bash.wasm"),
     ("yaml", "0.7.2", "tree-sitter-yaml.wasm"),
+    ("postgres", "19.0.0", "tree-sitter-postgres.wasm"),
 ];
 
 /// The `.wasm` and `tags.scm` of the fixture grammar of `language`, and its version. The tags query

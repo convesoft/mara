@@ -18,6 +18,7 @@ mod grammar;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;
 mod markers;
+mod postgres;
 mod shell;
 mod update;
 mod yaml;
@@ -75,9 +76,9 @@ pub struct Files {
     pub modes: BTreeMap<String, u32>,
 }
 
-/// The time that a debug build gives a grammar to load, in milliseconds. It compiles Apex about 13
-/// times slower than a release build, so tests in parallel can pass the shipped limit of 10 s.
-pub const GRAMMAR_LOAD_MS: &str = "60000";
+/// A debug build takes seconds to load the PostgreSQL and Apex grammars, and longer on a busy
+/// machine.
+const LOAD_MS: (&str, &str) = ("MARA_TEST_GRAMMAR_LOAD_MS", "60000");
 
 /// A disposable project, removed on drop.
 pub struct Project {
@@ -383,7 +384,7 @@ impl Project {
 }
 
 /// `mara <args>` in `root`, its environment holding only the test's `TMPDIR`, which receives the
-/// private directories of program runs, `home` as `HOME`, and [`GRAMMAR_LOAD_MS`].
+/// private directories of program runs, and `home` as `HOME`.
 fn client(root: &Path, home: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
     command
@@ -392,7 +393,7 @@ fn client(root: &Path, home: &Path, args: &[&str]) -> Command {
         .env_clear()
         .env("TMPDIR", std::env::temp_dir())
         .env("HOME", home)
-        .env("MARA_TEST_GRAMMAR_LOAD_MS", GRAMMAR_LOAD_MS);
+        .env(LOAD_MS.0, LOAD_MS.1);
     command
 }
 
@@ -638,7 +639,8 @@ impl Mcp {
             .current_dir(directory)
             .env_clear()
             .env("MARA_NO_DAEMON", "1")
-            .env("TMPDIR", std::env::temp_dir());
+            .env("TMPDIR", std::env::temp_dir())
+            .env(LOAD_MS.0, LOAD_MS.1);
         if let Some(home) = home {
             command.env("HOME", home);
         }

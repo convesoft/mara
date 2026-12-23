@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::grammar::{at, links, unavailable};
-use crate::{GRAMMAR_LOAD_MS, Project};
+use crate::{LOAD_MS, Project};
 
 const APEX: &str = r#"
 [code.languages.apex]
@@ -111,7 +111,7 @@ fn owns_markers_in_classes_triggers_and_scripts() {
     // `get` returns each overload with its annotations.
     let trigger = project.json(&["get", &format!("{trigger}:3")], 0);
     assert_eq!(trigger["node"]["declaration"], "LoginTrigger");
-    let load = ("MARA_TEST_GRAMMAR_LOAD_MS", Path::new(GRAMMAR_LOAD_MS));
+    let load = (LOAD_MS.0, Path::new(LOAD_MS.1));
     let mut mcp = project.mcp_with(&[load]);
     let mut get = |node: String| mcp.call("get", json!({"node": node}));
     let lines: Vec<&str> = CLASS.split_inclusive('\n').collect();
