@@ -1,10 +1,11 @@
 //! Markers in SQL files, owned by the statements that `queries/postgres/tags.scm` finds with the
-//! released grammar.
+//! released grammar, which `code add` pins.
 
 use std::fs;
 
 use serde_json::json;
 
+use crate::grammar_server::{GrammarServer, fixture};
 use crate::{Mcp, Project};
 
 const MIGRATION: &str = r#"\set ON_ERROR_STOP on
@@ -181,11 +182,14 @@ fn at(line: u64, declaration: Option<&str>, source: u64) -> (u64, Option<String>
 #[test]
 fn a_statement_owns_its_markers_and_quoted_text_holds_none() {
     let mut project = Project::new();
-    let config = project.read(".mara/config.toml");
-    let postgres = "\n[code.languages.postgres]\ninclude = [\"db/**/*.sql\"]\n\
+    let server = GrammarServer::start();
+    let (wasm, tags, version) = fixture("postgres");
+    server.serve_grammar("postgres", version, wasm, tags);
+    let from = ["--repository", &server.url(), "--version", version];
+    project.json(&[&["code", "add", "postgres"], &from[..]].concat(), 0);
+    let declared = "\n[code.languages.postgres]\ninclude = [\"**/*.sql\"]\n\
                     comment_prefixes = [\"--\", \"*\"]\n";
-    project.write(".mara/config.toml", config + postgres);
-    let (cached, _) = project.install_grammar("postgres");
+    assert!(project.read(".mara/config.toml").contains(declared));
 
     let migration = "db/migrations/001_invoice.sql";
     project.write(migration, MIGRATION);
@@ -248,7 +252,7 @@ fn a_statement_owns_its_markers_and_quoted_text_holds_none() {
     }
 
     // Without the cached module, the basic level cannot tell quoted text from a comment.
-    fs::remove_dir_all(cached).unwrap();
+    fs::remove_dir_all(project.home().join(".cache/mara/grammars")).unwrap();
     let mut mcp = project.mcp();
     let result = mcp.call("relation_list", json!({"node": "REQ-LOGIN"}));
     assert_eq!(result["diagnostics"][0]["code"], "unavailable-grammar");
