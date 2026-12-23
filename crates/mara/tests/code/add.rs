@@ -886,6 +886,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
                 "/* @mara implements REQ-LOGIN */\n.login {}\n",
                 ".login",
             ),
+            "yaml" => (
+                ".github/workflows/login.yml",
+                "jobs:\n  # @mara implements REQ-LOGIN\n  login:\n    needs: build\n",
+                "login",
+            ),
             other => panic!("add a marked sample of {other} to this test"),
         };
         let mut project = Project::new();
@@ -895,7 +900,7 @@ fn adds_each_catalog_language_from_its_real_repository() {
         assert_eq!(result["fetched"], true, "{language}: {result}");
         assert_eq!(
             result["tests"].is_object(),
-            !["css", "python", "shell"].contains(&language),
+            !["css", "python", "shell", "yaml"].contains(&language),
             "{result}"
         );
         let found = endpoints(&project, "REQ-LOGIN");
