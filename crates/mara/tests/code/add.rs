@@ -877,6 +877,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
                 "/* @mara implements REQ-LOGIN */\n.login {}\n",
                 ".login",
             ),
+            "html" => (
+                "templates/login.html",
+                "<!-- @mara implements REQ-LOGIN -->\n<form action=\"/login\"></form>\n",
+                "form",
+            ),
             "python" => (
                 "scripts/login.py",
                 "# @mara implements REQ-LOGIN\ndef login():\n    pass\n",
