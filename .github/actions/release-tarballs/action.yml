@@ -23,8 +23,8 @@ runs:
   using: composite
   steps:
     # Without a token the action reads this run alone, whatever `run-id` says, and without IDs it
-    # takes the pattern. The IDs keep the choice: were the dry run's jobs run again, the action
-    # would no longer find them, and `collect` or the action fails.
+    # takes the pattern. The IDs keep the choice: once a rerun of the dry run has replaced an
+    # artifact, the action no longer finds the recorded one, and it or `collect` fails.
     - uses: actions/download-artifact@v8
       with:
         github-token: ${{ inputs.run-id && github.token }}

@@ -118,7 +118,7 @@ test("a newer run that does not qualify leaves an older dry run in place", async
   assert.ok(result.stdout.includes(`the dry run ${url(8)} no longer has all of its packages`));
 });
 
-test("of two artifacts of one name, the newest is taken", async (t) => {
+test("of two artifacts of one name, the one with the highest ID is taken", async (t) => {
   const { result, outputs: found } = await find(t, (github) =>
     github.run(
       "release.yml",

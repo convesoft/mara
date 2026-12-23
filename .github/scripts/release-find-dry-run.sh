@@ -48,8 +48,8 @@ for entry in "${entries[@]}"; do
   names=$(jq -c '
     ["npm-dispatcher"] + map(.name | capture("^Build \\((?<os>.+)\\)$") | "npm-\(.os)")' <<<"$jobs")
   uploaded=$(list "runs/$run/artifacts?per_page=100" artifacts)
-  # The newest artifact of each name, as actions/download-artifact takes it. Empty unless each is
-  # still there.
+  # The artifact with the highest ID of each name, as actions/download-artifact takes it. Empty
+  # unless each is still there.
   found=$(jq -r --argjson names "$names" '
     . as $all
     | [$names[] as $name | $all | map(select(.name == $name)) | max_by(.id)
