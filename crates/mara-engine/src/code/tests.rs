@@ -377,6 +377,31 @@ fn a_declaration_ends_before_the_comments_that_are_not_indented_below_it() {
     );
 }
 
+/// A grammar can let a declaration run on to the next token over blank lines.
+#[test]
+fn a_declaration_ends_with_its_last_text() {
+    let text: &[u8] = b"a\n  b\n\n\nc -- c\n\n";
+    let to = |needle: &str| find(text, needle.as_bytes()).unwrap();
+    let syntax = Syntax {
+        comments: vec![span(text, "-- c", "c")],
+        declarations: vec![
+            declaration("a", 0..to("c"), None),
+            declaration("b", to("b")..to("c"), Some(0)),
+            declaration("c", to("c")..text.len(), None),
+        ],
+        ..Syntax::default()
+    };
+    let scanned = ScannedFile::scan_syntax(
+        text,
+        &prefixes(&["--"]),
+        &syntax,
+        &mut WorkCounts::default(),
+    );
+    let last = |index| scanned.location(Owner::Declaration(index)).last_line;
+    assert_eq!([last(0), last(1), last(2)], [Some(2), Some(2), Some(5)]);
+    assert_eq!(scanned.owner(3), Owner::File);
+}
+
 /// Nested declarations that all contain a comment and the blank space after it do not each read that
 /// space. Reading it for each takes more than a hundred times as long here.
 #[test]

@@ -2,7 +2,9 @@
 
 use std::fs;
 
-use crate::grammar::unavailable;
+use serde_json::Value;
+
+use crate::grammar::{links, unavailable};
 use crate::{Project, documents};
 
 /// Copies `test_declaration`, with the tests whose cases can have other names again in `derived`,
@@ -324,6 +326,216 @@ fn typescript_tests_can_have_types() {
     assert_eq!(
         execute(&project, "derived"),
         [at(path, 1, 1, "", "typed %i")]
+    );
+}
+
+/// Each way to write a Bats test, bodies that the bash grammar reads as commands beside them, and
+/// text that only looks like a test.
+const BATS: &str = r##"#!/usr/bin/env bats
+setup() { load helpers; }
+teardown_file() { rm -f "$BATS_FILE_TMPDIR/log"; }
+
+# @mara verifies REQ-LOGIN
+@test "signs in" {
+  run login "$user"
+  [ "$status" -eq 0 ]
+  # @mara verifies REQ-AUDIT
+  [ "$output" = "$user" ]
+}
+
+@test 'single quotes' {
+  if true; then { :; }; fi
+}
+@test plain_word { true; }
+@test "costs $price" {
+  cat <<EOF
+@test "quoted" {
+}
+EOF
+}
+@test "says \"no\"" {
+  true
+}
+# @mara verifies REQ-LOGIN-AUDIT
+as_function() { # @test
+  true
+}
+function with_keyword { # @test
+  true
+}
+
+helper() {
+  echo '
+@test "quoted" {
+  true
+}'
+}
+other() {
+  : # @test
+}
+# @test "commented" {
+@test
+echo @test "printed"
+"##;
+
+/// A project with the `shell` language for `test/`, its fixture grammar and Mara's test query.
+fn shell() -> Project {
+    let mut project = project();
+    let config = project.read(".mara/config.toml");
+    let declared =
+        "\n[code.languages.shell]\ninclude = [\"test/**\"]\ncomment_prefixes = [\"#\"]\n";
+    project.write(".mara/config.toml", config + declared);
+    project.install_grammar("shell");
+    project.install_tests("shell");
+    project
+}
+
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn each_bats_test_is_one_row_with_the_lines_of_its_body_and_its_markers() {
+    let project = shell();
+    let path = "test/login.bats";
+    project.write(path, BATS);
+    let derived = [
+        // A here-document at the start of a line looks like the end of the body.
+        at(path, 17, 17, "", "\"costs $price\""),
+        at(path, 23, 25, "", r#""says \"no\"""#),
+    ];
+    assert_eq!(execute(&project, "derived"), derived);
+    let mut all = [
+        &[
+            at(path, 6, 11, "", "signs in"),
+            at(path, 13, 15, "", "single quotes"),
+            at(path, 16, 16, "", "plain_word"),
+            at(path, 27, 29, "", "as_function"),
+            at(path, 30, 32, "", "with_keyword"),
+        ][..],
+        &derived,
+    ]
+    .concat();
+    all.sort();
+    assert_eq!(found(&project), all);
+
+    let owner = |id: &str| {
+        let links = links(&project, id, "verified_by").into_iter();
+        let owners = links.map(|(_, line, name, source)| (line, name, source));
+        owners.collect::<Vec<_>>()
+    };
+    assert_eq!(owner("REQ-LOGIN"), [(6, "signs in".into(), 5)]);
+    assert_eq!(owner("REQ-AUDIT"), [(6, "signs in".into(), 9)]);
+    assert_eq!(owner("REQ-LOGIN-AUDIT"), [(27, "as_function".into(), 26)]);
+    let got = project.json(&["get", "test/login.bats:5"], 0);
+    let body: String = BATS.split_inclusive('\n').skip(5).take(6).collect();
+    assert_eq!(got["content"], body);
+}
+
+/// Bats finds a test only where `@test` starts a line. The words `@test` and `}` of another command
+/// would else take the marker and the end of the test around them.
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn a_bats_test_starts_its_line_and_no_argument_ends_it() {
+    let project = shell();
+    let path = "test/login.bats";
+    let source = r#"helper() { echo @test "works" {; }
+@test "fails" {
+  # @mara verifies REQ-LOGIN
+  echo @test "x" {
+  # @mara verifies REQ-AUDIT
+  false
+}
+@test "prints" {
+  run printf '%s\n' }
+  # @mara verifies REQ-LOGIN-AUDIT
+  [ "$output" = "}" ]
+}
+  @test "indented" { true; }
+"#;
+    project.write(path, source);
+    assert_eq!(
+        found(&project),
+        [
+            // Its body holds the word, so Mara does not tell where it ends.
+            at(path, 2, 2, "", "fails"),
+            at(path, 8, 12, "", "prints"),
+            at(path, 13, 13, "", "indented"),
+        ]
+    );
+    let owner = |id: &str| links(&project, id, "verified_by")[0].2.clone();
+    assert_eq!(owner("REQ-LOGIN"), Value::Null);
+    assert_eq!(owner("REQ-AUDIT"), Value::Null);
+    assert_eq!(owner("REQ-LOGIN-AUDIT"), "prints");
+}
+
+/// The grammar shows no end for `[[ … ]] }` and no test for a title without quotes. The test before
+/// must not reach over such a test and take its markers.
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn a_bats_test_never_reaches_over_the_next_one() {
+    let project = shell();
+    let firsts = ["[[ 1 -eq 1 ]] }", "if true; then true; fi }", "}"];
+    let seconds = [
+        "@test two words {",
+        "\t@test \"tight\" {:;",
+        "@test",
+        // Bats needs no parentheses.
+        "fails { # @test",
+        "  fails { # @test",
+        "bats_test_function -- fails; echo \\",
+    ];
+    let mut rows = Vec::new();
+    for (i, first) in firsts.iter().enumerate() {
+        for (j, second) in seconds.iter().enumerate() {
+            let path = format!("test/{i}{j}.bats");
+            let source = format!(
+                "@test \"ok\" {{ {first}\n\n# @mara verifies REQ-LOGIN\n{second}\n  \
+                 # @mara verifies REQ-AUDIT\n  false\n}}\n"
+            );
+            project.write(&path, source);
+            rows.push(at(&path, 1, 1, "", "ok"));
+        }
+    }
+    assert_eq!(found(&project), rows);
+    for id in ["REQ-LOGIN", "REQ-AUDIT"] {
+        let links = links(&project, id, "verified_by");
+        assert_eq!(links.len(), rows.len(), "{links:?}");
+        assert!(links.iter().all(|link| link.2 == Value::Null), "{links:?}");
+    }
+}
+
+/// The bash grammar reads the lines from one `[ … ]` to another as one command with their words as
+/// its arguments when a redirection is between them.
+// @mara verifies REQ-TEST-DECLARATIONS
+#[test]
+fn a_bats_test_that_the_grammar_reads_as_an_argument_is_found() {
+    let project = shell();
+    let path = "test/login.bats";
+    project.write(
+        path,
+        r#"@test "first" {
+  true
+  [ "$status" -eq 1 ]
+}
+
+@test "second" {
+  echo "$a" >"$log"
+  [ "$status" -eq 0 ]
+}
+
+@test "third" {
+  true
+}
+"#,
+    );
+    assert_eq!(
+        found(&project),
+        [
+            at(path, 1, 4, "", "first"),
+            at(path, 6, 9, "", "second"),
+            at(path, 11, 13, "", "third"),
+        ]
     );
 }
 
