@@ -207,6 +207,45 @@ fn a_changed_schema_configuration_or_gitignore_is_seen_by_the_next_request() {
     });
 }
 
+/// A session keeps the `.gitignore` files of the code directories between requests, also across one
+/// that lists no code. Its scan hash is that of a new process, and only another scan changes it.
+// @mara verifies REQ-SCAN-HASH
+// @mara verifies REQ-NEVER-STALE
+#[test]
+fn a_session_gives_the_scan_hash_of_the_files_as_they_are() {
+    let test = Test::new();
+    let root = project(&test, "project");
+    let program = ".include \"mara.dl\"\n.decl r_scan(h: symbol)\nr_scan(h) :- scan_hash(h).\n";
+    fs::write(root.join(".mara/rules/scan.dl"), program).unwrap();
+    let query = "\n[queries.scan]\nprogram = \".mara/rules/scan.dl\"\nrelation = \"r_scan\"\n\
+                 description = \"The scan hash\"\n";
+    fs::write(root.join(".mara/config.toml"), format!("{CONFIG}{query}")).unwrap();
+    settle();
+    let pid = daemon(&test, &root);
+    let scan = || {
+        same(&test, pid, &root, READS[0]);
+        let run = same(
+            &test,
+            pid,
+            &root,
+            &["--format", "json", "query", "execute", "scan"],
+        );
+        let result: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+        let rows = result["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{result}");
+        rows[0]["values"][0].as_str().unwrap().to_owned()
+    };
+    let before = scan();
+    fs::write(root.join("src/new.rs"), "pub fn new() {}\n").unwrap();
+    fs::write(root.join("docs/new.mara.md"), "# New\n").unwrap();
+    assert_eq!(scan(), before);
+    fs::write(root.join("src/.gitignore"), "generated.rs\n").unwrap();
+    let ignoring = scan();
+    assert_ne!(ignoring, before);
+    fs::remove_file(root.join("src/.gitignore")).unwrap();
+    assert_eq!(scan(), before);
+}
+
 /// A branch checkout: the documents' directory replaced by another at once, with a document
 /// changed, one added and one removed.
 #[test]

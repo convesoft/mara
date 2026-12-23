@@ -1,6 +1,6 @@
 ---
 title: Compute the verification scan hash in Mara
-status: todo
+status: in-progress
 type: feature
 created_at: 2026-12-23T19:49:42Z
 ---

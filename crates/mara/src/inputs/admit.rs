@@ -75,8 +75,8 @@ impl Inputs {
                         .get(&directory)
                         .map(|tracked| &tracked.value)
                     {
-                        Some(Ok(gitignore)) => {
-                            ignores.push((directory.clone(), Arc::clone(gitignore)))
+                        Some(Ok(ignore)) => {
+                            ignores.push((directory.clone(), Arc::clone(&ignore.matcher)))
                         }
                         _ => {
                             let file = join(&directory, ".gitignore");
