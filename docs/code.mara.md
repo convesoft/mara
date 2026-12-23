@@ -359,3 +359,21 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 - **Decision** For a grammar whose release has no `tags.scm`, keep one in `queries/<language>/` and name it in the catalog at a merged commit. Git keeps that file unchanged, so the pin's checksum holds after a later fix.
 - **Rejected** The tags queries of editors and other tools. Helix's Bash query has no `@name` capture and Aider's puts the name in another capture, so neither gives Mara a declaration.
 - **Rejected** A query inside the binary. The catalog would need a second kind of source beside its URLs.
+
+---
+
+<a id="01MAHAM0FRCT7WEV5Q4SJJYK18"></a>
+
+### Read SQL with a grammar generated from PostgreSQL
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-POSTGRES-GRAMMAR |
+| Status | Accepted |
+| Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
+
+- **Decision** Use [`tree-sitter-postgres`](https://github.com/gmr/tree-sitter-postgres), under BSD-3-Clause. It is generated from PostgreSQL's own grammar, and its releases have a `.wasm` with a build attestation. It takes 15 MB in the cache and about 0.3 s to load in each process that reads SQL.
+- **Decision** Name the language `postgres`, as the grammar does. The name `sql` would promise other dialects.
+- **Decision** A declaration is a `CREATE` statement that names what it creates, or an `ALTER TABLE`, because migrations add constraints and columns with it. Other statements declare nothing, such as `CREATE CAST` or `CREATE INDEX` without a name.
+- **Rejected** [`tree-sitter-sql`](https://github.com/DerekStride/tree-sitter-sql), which covers several dialects. Its releases have no `.wasm`, so Mara would have to build and host one.
+- **Rejected** Parsing PL/pgSQL bodies with the grammar's second language. Its releases have no `.wasm` for it, and a marker above the function has the same owner.
