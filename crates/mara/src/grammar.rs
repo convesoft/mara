@@ -606,11 +606,11 @@ fn starts_line(contents: &[u8], at: usize) -> bool {
     text.next().is_none_or(|byte| *byte == b'\n')
 }
 
-/// Extends each test at `opened`, indices of `syntax.tests` and `syntax.declarations`, to the end of
-/// the first of `closes` after it: a grammar that does not know the runner's syntax can read the
-/// first line of a test, the lines of its body and its end as nodes side by side. The grammar can
-/// also hide that end and the next test, so a test never reaches over a later one of `opened`, nor
-/// over a line that starts with its own text, as `@test`. It then stays its own node.
+/// Extends each test at `opened`, indices of `syntax.tests` and `syntax.declarations`, over its body
+/// to one of `closes`: a grammar that does not know the runner's syntax can read the first line of a
+/// test, the lines of its body and its end as nodes side by side. Such a grammar can also hide the
+/// end, or the start of the next test, so the lines decide what the body is ([`body_end`]). A test
+/// without a body keeps the lines of its own node.
 fn extend(
     syntax: &mut Syntax,
     contents: &[u8],
@@ -619,22 +619,56 @@ fn extend(
 ) {
     let start = |syntax: &Syntax, test: usize| syntax.tests[test].test.range.start;
     opened.sort_by_key(|&(test, _)| start(syntax, test));
-    closes.sort_by_key(|close| close.start);
+    closes.sort_by_key(|close| close.end);
     for at in 0..opened.len() {
         let (test, declaration) = opened[at];
         let own = syntax.tests[test].test.range.clone();
-        let close = closes.get(closes.partition_point(|close| close.start < own.start));
         let next = opened.get(at + 1).map(|&(next, _)| start(syntax, next));
-        let Some(close) = close.filter(|close| next.is_none_or(|next| close.start < next)) else {
-            continue;
-        };
-        let body = contents.get(own.end..close.start).unwrap_or_default();
-        let mut lines = body.split(|byte| *byte == b'\n').skip(1);
-        if !lines.any(|line| line.trim_ascii_start().starts_with(&contents[own.clone()])) {
-            syntax.tests[test].test.range.end = close.end;
-            syntax.declarations[declaration].range.end = close.end;
+        let until = next.unwrap_or(contents.len());
+        if let Some(end) = body_end(contents, &own, until, &closes) {
+            syntax.tests[test].test.range.end = end;
+            syntax.declarations[declaration].range.end = end;
         }
     }
+}
+
+/// The end of the body of the test that starts at `own`, before `until`: the first of `closes` on
+/// the same line, else the one that ends with the first text of the first line that is not indented
+/// deeper than the test. The body holds no other text of `own`, as `@test`.
+fn body_end(
+    contents: &[u8],
+    own: &Range<usize>,
+    until: usize,
+    closes: &[Range<usize>],
+) -> Option<usize> {
+    let indent = |line: &[u8]| {
+        let text = |byte: &u8| !matches!(byte, b' ' | b'\t');
+        line.iter().position(text).unwrap_or(line.len())
+    };
+    let line = contents[..own.start].iter().rposition(|&b| b == b'\n');
+    let test_indent = indent(&contents[line.map_or(0, |at| at + 1)..]);
+    let word = &contents[own.clone()];
+    let mut start = own.end;
+    let lines = contents.get(own.end..until)?;
+    for (index, line) in lines.split_inclusive(|byte| *byte == b'\n').enumerate() {
+        let (depth, end) = (indent(line), start + line.len());
+        let close = closes.get(closes.partition_point(|close| close.end <= start));
+        let close = close.map(|close| close.end);
+        if index == 0 {
+            if close.is_some_and(|close| close <= end) {
+                return close;
+            }
+        } else if !line.trim_ascii().is_empty() {
+            if line.windows(word.len().max(1)).any(|part| part == word) {
+                return None;
+            }
+            if depth <= test_indent {
+                return close.filter(|close| *close == start + depth + 1);
+            }
+        }
+        start = end;
+    }
+    None
 }
 
 /// The source of `node`.

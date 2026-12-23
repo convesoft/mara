@@ -398,7 +398,7 @@ fn each_bats_test_is_one_row_with_the_lines_of_its_body_and_its_markers() {
     let path = "test/login.bats";
     project.write(path, BATS);
     let derived = [
-        // Bats rewrites a line of its body that starts with `@test`, also in a here-document.
+        // A here-document at the start of a line looks like the end of the body.
         at(path, 17, 17, "", "\"costs $price\""),
         at(path, 23, 25, "", r#""says \"no\"""#),
     ];
@@ -442,7 +442,6 @@ fn a_bats_test_starts_its_line_and_no_argument_ends_it() {
 @test "fails" {
   # @mara verifies REQ-LOGIN
   echo @test "x" {
-  true; @test "y" {
   # @mara verifies REQ-AUDIT
   false
 }
@@ -457,19 +456,16 @@ fn a_bats_test_starts_its_line_and_no_argument_ends_it() {
     assert_eq!(
         found(&project),
         [
-            at(path, 2, 8, "", "fails"),
-            at(path, 9, 13, "", "prints"),
-            at(path, 14, 14, "", "indented"),
+            // Its body holds the word, so Mara does not tell where it ends.
+            at(path, 2, 2, "", "fails"),
+            at(path, 8, 12, "", "prints"),
+            at(path, 13, 13, "", "indented"),
         ]
     );
-    for (id, line, name) in [
-        ("REQ-LOGIN", 2, "fails"),
-        ("REQ-AUDIT", 2, "fails"),
-        ("REQ-LOGIN-AUDIT", 9, "prints"),
-    ] {
-        let links = links(&project, id, "verified_by");
-        assert_eq!((links[0].1, &links[0].2), (line, &name.into()), "{id}");
-    }
+    let owner = |id: &str| links(&project, id, "verified_by")[0].2.clone();
+    assert_eq!(owner("REQ-LOGIN"), Value::Null);
+    assert_eq!(owner("REQ-AUDIT"), Value::Null);
+    assert_eq!(owner("REQ-LOGIN-AUDIT"), "prints");
 }
 
 /// The grammar shows no end for `[[ … ]] }` and no test for a title without quotes. The test before
@@ -480,7 +476,15 @@ fn a_bats_test_starts_its_line_and_no_argument_ends_it() {
 fn a_bats_test_never_reaches_over_the_next_one() {
     let project = shell();
     let firsts = ["[[ 1 -eq 1 ]] }", "if true; then true; fi }", "}"];
-    let seconds = ["@test two words {", "\t@test \"tight\" {:;", "@test"];
+    let seconds = [
+        "@test two words {",
+        "\t@test \"tight\" {:;",
+        "@test",
+        // Bats needs no parentheses.
+        "fails { # @test",
+        "  fails { # @test",
+        "bats_test_function -- fails; echo \\",
+    ];
     let mut rows = Vec::new();
     for (i, first) in firsts.iter().enumerate() {
         for (j, second) in seconds.iter().enumerate() {
