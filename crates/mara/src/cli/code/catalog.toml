@@ -15,6 +15,15 @@ tests = "https://raw.githubusercontent.com/convesoft/mara"
 
 [languages]
 
+# Version 3.0.2 is on npm only. `wasm` is the same file, at the commit that the npm package names.
+[languages.apex]
+version = "3.0.2"
+wasm = "https://raw.githubusercontent.com/aheber/tree-sitter-sfapex/9c07659fb5697b5db8d57a9bd4478e5577baf42c/docs/playground/tree-sitter-apex.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/626d564bbe9ffdbb25421d37b24689bb9dbffd3f/queries/apex/tags.scm"]
+checksum = "blake3:eefc5d7f9f65457ee7b31d75b6e3d9c363c080df8059df6d13d45ec822294a3f"
+extensions = ["cls", "trigger", "apex"]
+comment_prefixes = ["//", "*"]
+
 [languages.go]
 version = "0.25.0"
 wasm = "https://github.com/tree-sitter/tree-sitter-go/releases/download/v0.25.0/tree-sitter-go.wasm"
@@ -32,6 +41,14 @@ extensions = ["js", "mjs", "cjs", "jsx"]
 comment_prefixes = ["//", "*"]
 tests = { commit = "f5de49e19e36587bcc63ba94f00bc0a45d155f57", checksum = "blake3:b75524892fc586e4402983b37a9e7ac67966b94f4f2761c6cb84ae9d0bd91eb2" }
 superseded = ["blake3:fb40180be060fed40eb78ebe0db634e98b28e557d3f262ce56842ff7564c2fb5"]
+
+[languages.postgres]
+version = "19.0.0"
+wasm = "https://github.com/gmr/tree-sitter-postgres/releases/download/v19.0.0/tree-sitter-postgres.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/33ce828fada2d7429605b5a0db6d128e198c68ac/queries/postgres/tags.scm"]
+checksum = "blake3:ec2e307af6be376f22691536b4f30f19da41830514195ead40e7941bca1a8ec6"
+extensions = ["sql"]
+comment_prefixes = ["--", "*"]
 
 [languages.python]
 version = "0.25.0"
@@ -51,6 +68,14 @@ extensions = ["rs"]
 comment_prefixes = ["//", "///"]
 tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake3:a46bee31d5c205104d46b25e3629d2611afa554e496b21d7f033453e049ed51e" }
 superseded = ["blake3:39ed4e50ff84ee79263667df3e18a7f00220a546922bbb43d4381c47146ee9f5"]
+
+[languages.css]
+version = "0.25.0"
+wasm = "https://github.com/tree-sitter/tree-sitter-css/releases/download/v0.25.0/tree-sitter-css.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/c051bfea834dfe47423ede7ff1e10ac4170392f7/queries/css/tags.scm"]
+checksum = "blake3:8117245ba9c1bd8cc13d1f4baeb728bbdc2ecf4f37296898fae10625d7fce78a"
+extensions = ["css"]
+comment_prefixes = ["/*", "/**", "*"]
 
 [languages.shell]
 version = "0.25.1"

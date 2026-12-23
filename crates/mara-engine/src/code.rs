@@ -24,7 +24,7 @@ use crate::validation::{is_id, list};
 use crate::work::WorkCounts;
 
 /// The version of the scan, part of every [`MarkerKey`].
-pub const SCANNER_VERSION: u32 = 7;
+pub const SCANNER_VERSION: u32 = 10;
 /// The version of the code layer's key.
 const LAYER_VERSION: u32 = 2;
 
@@ -36,8 +36,11 @@ pub const DISALLOWED_TARGET: &str = "disallowed-target";
 /// What starts a marker after its comment start.
 const MARA: &[u8] = b"@mara";
 
-/// The comment starts whose comment ends within a line, each with what ends it.
-const CLOSERS: &[(&[u8], &[u8])] = &[(b"<!--", b"-->")];
+/// The ends of comment starts whose comment can end within a line, each with what ends it and how
+/// many bytes of the start can belong to that end. `*` stands for `/**` and for the later lines of a
+/// block comment: `/**/` is a whole comment and `*/` ends one, but `/*/` does not.
+const CLOSERS: &[(&[u8], &[u8], usize)] =
+    &[(b"/*", b"*/", 0), (b"*", b"*/", 1), (b"<!--", b"-->", 0)];
 
 /// The key of one file's markers: scanner version, the language's comment prefixes, its grammar's
 /// checksum at the grammar level and the file's hash.
@@ -344,10 +347,10 @@ fn comment_start(line: &[u8], from: usize, prefixes: &[String]) -> Option<usize>
 /// continues after it: before and after its closing delimiter, else both at the line's end.
 fn comment_end(line: &[u8], after: usize) -> (usize, usize) {
     (CLOSERS.iter())
-        .find(|(open, _)| line[..after].ends_with(open))
-        .and_then(|(_, close)| {
-            let end = after + find(&line[after..], close)?;
-            Some((end, end + close.len()))
+        .find(|(open, _, _)| line[..after].ends_with(open))
+        .and_then(|(_, close, shared)| {
+            let end = after - shared + find(&line[after - shared..], close)?;
+            Some((end.max(after), end + close.len()))
         })
         .unwrap_or((line.len(), line.len()))
 }

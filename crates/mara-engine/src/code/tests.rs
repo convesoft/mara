@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use super::*;
 
 fn prefixes(list: &[&str]) -> Vec<String> {
@@ -70,6 +72,41 @@ fn reports_malformed_markers_and_ignores_what_is_no_marker() {
 
 #[test]
 fn ends_a_marker_at_the_closing_delimiter_of_its_comment() {
+    let css: &[&str] = &["/*", "/**", "*"];
+    let text = b"/* @mara implements REQ-A */\n/**@mara implements REQ-B*/\r\n\
+                 a { } /* @mara implements REQ-C */ b { }\n/* @mara implements REQ-D\n*/\n\
+                 /* a *//* @mara implements REQ-E */ /* @mara implements REQ-F */\n\
+                 /*\n * @mara implements REQ-G */\n";
+    let found = [
+        link(1, "REQ-A"),
+        link(2, "REQ-B"),
+        link(3, "REQ-C"),
+        link(4, "REQ-D"),
+        link(6, "REQ-E"),
+        link(6, "REQ-F"),
+        link(8, "REQ-G"),
+    ];
+    assert_eq!(scan(text, css), found);
+    // The `*` of the start can be the one that ends the comment.
+    let empty = b"/**/ a { } /* @mara implements REQ-A */\n/*\n*/ /* @mara implements REQ-B */\n\
+                  /**//** @mara implements REQ-C */\n/*/ @mara implements REQ-D */\n";
+    let found = [link(1, "REQ-A"), link(3, "REQ-B"), link(4, "REQ-C")];
+    assert_eq!(scan(empty, css), found);
+    let malformed = b"/* @mara implements */\n/* @mara implements REQ-A REQ-B */\n\
+                      /* @mara implements REQ-A * /\n";
+    assert_eq!(scan(malformed, css), [(1, None), (2, None), (3, None)]);
+    let none = b"a { content: \"/* @mara implements REQ-A */\" }\n\
+                 /* see @mara implements REQ-A */\n/* a */ @mara implements REQ-A\n";
+    assert_eq!(scan(none, css), []);
+    // The delimiter of another kind of comment ends no marker.
+    assert_eq!(
+        scan(b"// @mara implements REQ-A */\n", &["//"]),
+        [(1, None)]
+    );
+}
+
+#[test]
+fn ends_a_marker_at_the_end_of_its_html_comment() {
     let html = b"<!-- @mara implements REQ-A -->\n<!--@mara implements REQ-B-->\r\n\
                  <p>x</p> <!-- @mara implements REQ-C --><p>-->\n<!-- @mara implements REQ-D\n-->\n\
                  <!-- a --><!-- @mara implements REQ-E --> <!-- @mara implements REQ-F -->\n";
@@ -287,6 +324,92 @@ fn owns_markers_by_the_declaration_they_precede_or_stand_in() {
     );
     let function = scanned.location(d(0));
     assert_eq!((function.line, function.last_line), (2, Some(4)));
+}
+
+/// As in Java and Apex, where a declaration's node starts with its annotations.
+#[test]
+fn a_declaration_that_starts_with_its_attributes_owns_the_markers_before_them() {
+    let text: &[u8] = b"// @mara implements REQ-A\n@a\nclass C {\n  // @mara implements REQ-B\n  \
+                        @a @b\n  // @mara implements REQ-C\n  @c\n  void f() {}\n  @a void g() {}\n}\n";
+    let class = span(text, "@a\nclass", "\n}");
+    let attribute = |start: &str, name: &str| {
+        let at = span(text, start, name).end;
+        at - name.len()..at
+    };
+    let syntax = Syntax {
+        comments: vec![
+            span(text, "// @mara implements REQ-A", "A"),
+            span(text, "// @mara implements REQ-B", "B"),
+            span(text, "// @mara implements REQ-C", "C"),
+        ],
+        attributes: vec![
+            attribute("@a\nclass", "@a"),
+            attribute("@a @b", "@a"),
+            attribute("@a @b", "@b"),
+            attribute("@c", "@c"),
+            attribute("@a void", "@a"),
+        ],
+        declarations: vec![
+            declaration("C", class.clone(), None),
+            declaration("f", span(text, "@a @b", "{}"), Some(class.start + 11)),
+            declaration("g", span(text, "@a void", "{}"), Some(class.start + 11)),
+        ],
+        ..Syntax::default()
+    };
+    let mut work = WorkCounts::default();
+    let scanned = ScannedFile::scan_syntax(text, &prefixes(&["//"]), &syntax, &mut work);
+    let at = |line, id: &str, location, name: &str| {
+        (line, id.to_owned(), location, Some(name.to_owned()))
+    };
+    assert_eq!(
+        owned(&scanned),
+        [
+            at(1, "REQ-A", 2, "C"),
+            at(4, "REQ-B", 5, "f"),
+            // Between two attributes of the declaration.
+            at(6, "REQ-C", 5, "f"),
+        ]
+    );
+    let lines: Vec<Owner> = (1..=10).map(|line| scanned.owner(line)).collect();
+    let owners = [0, 0, 0, 1, 1, 1, 1, 1, 2, 0].map(Owner::Declaration);
+    assert_eq!(lines, owners);
+}
+
+/// The text after the attributes that start a declaration belongs to a declaration that starts or
+/// ends there as it does without the attributes.
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn attributes_that_start_a_declaration_claim_no_text_of_another() {
+    let owners = |text: &[u8], attribute: Range<usize>, declarations: &[Range<usize>]| {
+        let syntax = Syntax {
+            attributes: vec![attribute],
+            declarations: (declarations.iter())
+                .map(|range| declaration("d", range.clone(), None))
+                .collect(),
+            ..Syntax::default()
+        };
+        let mut work = WorkCounts::default();
+        let scanned = ScannedFile::scan_syntax(text, &prefixes(&["//"]), &syntax, &mut work);
+        (1..=text.split(|&byte| byte == b'\n').count() - 1)
+            .map(|line| scanned.owner(line))
+            .collect::<Vec<_>>()
+    };
+    let [outer, inner] = [0, 1].map(Owner::Declaration);
+    // A declaration below the attributes of the one around it.
+    assert_eq!(
+        owners(b"@a\nfn f() {}\n", 0..2, &[0..12, 3..12]),
+        [inner, inner]
+    );
+    // Two that start with the same attributes.
+    assert_eq!(
+        owners(b"@a\nbody\nrest\n", 0..2, &[0..12, 0..7]),
+        [outer, inner, outer]
+    );
+    // One whose parent ends before the text.
+    assert_eq!(
+        owners(b"a\n@b\nc\n", 2..4, &[0..4, 2..6]),
+        [outer, inner, Owner::File]
+    );
 }
 
 /// A grammar of a language that nests by indentation can put the comments after a declaration inside
