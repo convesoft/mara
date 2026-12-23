@@ -186,6 +186,7 @@ def check (input : String) : Bool :=
 - Mara reads no marker in a documentation comment, `/-- … -/` or `/-! … -/`. In another block comment, start a line with `--` before the marker.
 - A theorem is no [test](results.mara.md#test-declarations). Its `verifies` marker cannot make `tests-passed` pass.
 - Macros and notation of a project can keep the grammar from finding a declaration near them. Check a new marker with `relation list`.
+- [Match LSpec results](results.mara.md#match-lspec-cases-to-linked-tests) to the tests that markers link.
 
 ## Shell scripts
 

@@ -586,9 +586,10 @@ impl Capture {
     }
 }
 
-/// The setting of a pattern, `(#set! test.name.quoted)`, whose `@test.name` captures the quotes
-/// around the name too, where the grammar has no node for the text between them.
-const QUOTED: &str = "test.name.quoted";
+/// The settings of a pattern, as `(#set! test.name.quoted)`, whose `@test.name` or
+/// `@namespace.name` captures the quotes around the name too, where the grammar has no node for the
+/// text between them.
+const QUOTED: [&str; 2] = ["test.name.quoted", "namespace.name.quoted"];
 
 /// The setting of a pattern, `(#set! line.start)`, whose matches count only when their first capture
 /// is the first text of its line, where the runner reads lines and not the language's syntax.
@@ -738,8 +739,8 @@ struct Worker {
     /// Marks a test whose node ends before its body, and the end of such a body.
     open: Option<u32>,
     close: Option<u32>,
-    /// By pattern, whether it has the setting [`QUOTED`].
-    quoted: Vec<bool>,
+    /// For tests and for namespaces, whether each pattern has the setting in [`QUOTED`].
+    quoted: [Vec<bool>; 2],
     /// By pattern, whether it has the setting [`LINE_START`].
     line_start: Vec<bool>,
     /// Marks a node whose tests the runner does not run.
@@ -792,7 +793,7 @@ impl Worker {
             derived: query.capture_index_for_name("test.derived"),
             open: query.capture_index_for_name("test.open"),
             close: query.capture_index_for_name("test.close"),
-            quoted: has_setting(&query, QUOTED),
+            quoted: QUOTED.map(|key| has_setting(&query, key)),
             line_start: has_setting(&query, LINE_START),
             excluded: query.capture_index_for_name("test.excluded"),
             namespace: Capture::new(&query, "namespace"),
@@ -857,11 +858,16 @@ impl Worker {
             };
             // A test or suite that `tags.scm` does not define, as a call in JavaScript, still owns
             // the markers on it.
-            for (capture, is_test) in [(&self.test, true), (&self.namespace, false)] {
+            let [quoted_tests, quoted_namespaces] = &self.quoted;
+            let kinds = [
+                (&self.test, true, quoted_tests),
+                (&self.namespace, false, quoted_namespaces),
+            ];
+            for (capture, is_test, quoted) in kinds {
                 let Some((node, mut named)) = capture.find(found, contents) else {
                     continue;
                 };
-                if is_test && self.quoted[found.pattern_index] {
+                if quoted[found.pattern_index] {
                     let mut name = named.name.chars();
                     name.next();
                     name.next_back();

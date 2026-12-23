@@ -151,6 +151,41 @@ fn go_test(root: &Path, size: usize) -> (String, String) {
     (report, list)
 }
 
+const LSPEC: [&str; 8] = [
+    "results",
+    "read",
+    "lspec.txt",
+    "--reporter=lspec",
+    "--source=Tests.lean",
+    "--candidate=c",
+    "--format",
+    "json",
+];
+
+/// LSpec's report of 20 × `size` groups, each of [`CASES`] tests, every tenth of them failed.
+fn lspec(size: usize) -> String {
+    let (mut report, mut failed) = (String::new(), String::new());
+    for group in 0..20 * size {
+        writeln!(report, "\x1b[1mgroup {group}\x1b[0m").unwrap();
+        for case in 0..CASES {
+            let (test, time) = (format!("t{case}"), "\x1b[2m(0 ms)\x1b[0m");
+            if case % 10 == 0 {
+                let test = format!("\x1b[31m×\x1b[0m \x1b[31m{test}: no\x1b[0m");
+                writeln!(report, "  {test} {time}\n      at line 1").unwrap();
+                writeln!(failed, "\x1b[31m× group {group}/t{case}\x1b[0m\n  no").unwrap();
+            } else {
+                writeln!(report, "  \x1b[32m✓\x1b[0m {test} {time}").unwrap();
+            }
+        }
+    }
+    let fails = 20 * size * CASES / 10;
+    format!(
+        "{report}\n\x1b[1;31m- Failing tests -\x1b[0m\n{failed}\n\
+         \x1b[1;31m{} passed, {fails} failed, 0 skipped\x1b[0m \x1b[2m(seed=1)\x1b[0m\n",
+        9 * fails
+    )
+}
+
 /// Vitest's report of 20 × `size` files below `root`, each of [`CASES`] cases, every tenth of them
 /// flaky.
 fn vitest(root: &Path, size: usize) -> Value {
@@ -177,7 +212,7 @@ fn vitest(root: &Path, size: usize) -> Value {
 
 /// A corpus of each size with a report of 20 × size crates of [`CASES`] cases, every tenth of
 /// them flaky, the description of the crates, and as large reports of Vitest, pytest, Bats,
-/// pg_prove and Go.
+/// pg_prove, Go and LSpec.
 fn corpora() -> Vec<(usize, Corpus)> {
     let corpus = |size| {
         let corpus = Corpus::generate(size, SEED);
@@ -219,6 +254,8 @@ fn corpora() -> Vec<(usize, Corpus)> {
         fs::write(root.join("vitest.json"), report).unwrap();
         fs::write(root.join("pytest.xml"), pytest(size)).unwrap();
         fs::write(root.join("bats.xml"), bats(size)).unwrap();
+        fs::write(root.join("lspec.txt"), lspec(size)).unwrap();
+        fs::write(root.join("Tests.lean"), "").unwrap();
         tap(&root, size);
         let (report, list) = go_test(&root, size);
         fs::write(root.join("go-test.json"), report).unwrap();
@@ -265,6 +302,13 @@ fn results_read_counts() {
         // Bats names one place for each case too.
         let run = cli::run(corpus.root(), &BATS, 0);
         assert_eq!(run.work, expected, "mara results read of Bats at {size}×");
+        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
+        let rows = result["rows"].as_array().unwrap().len();
+        assert_eq!(rows, 20 * size * CASES, "at {size}×");
+
+        // LSpec has one place for each source.
+        let run = cli::run(corpus.root(), &LSPEC, 0);
+        assert_eq!(run.work, expected, "mara results read of LSpec at {size}×");
         let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
         let rows = result["rows"].as_array().unwrap().len();
         assert_eq!(rows, 20 * size * CASES, "at {size}×");
@@ -318,6 +362,9 @@ fn results_read_growth_per_doubling() {
     });
     scaling::check_growth(&corpora, "mara results read of pg_prove", |_, corpus| {
         cli::run(corpus.root(), &PG_PROVE, 0);
+    });
+    scaling::check_growth(&corpora, "mara results read of LSpec", |_, corpus| {
+        cli::run(corpus.root(), &LSPEC, 0);
     });
     scaling::check_growth(&corpora, "mara results read of Go", |_, corpus| {
         cli::run(corpus.root(), &GO_TEST, 0);

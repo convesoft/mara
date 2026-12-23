@@ -7,6 +7,7 @@
 mod bats;
 mod crates;
 mod go_test;
+mod lspec;
 mod pg_prove;
 mod profile;
 mod pytest;
@@ -14,7 +15,7 @@ mod vitest;
 
 use std::fs::File;
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mara_engine::json::{self, Object};
 use roxmltree::{Document, ParsingOptions};
@@ -34,7 +35,14 @@ pub const READ: Operation = Operation {
         help: "A report of the runner, or the directory where pg_prove kept its TAP, relative to \
                the working directory.",
     }],
-    options: &[REPORTER, CARGO_METADATA, GO_LIST, BASE_PATH, CANDIDATE],
+    options: &[
+        REPORTER,
+        CARGO_METADATA,
+        GO_LIST,
+        BASE_PATH,
+        SOURCE,
+        CANDIDATE,
+    ],
     run: Run::Command(results_read),
 };
 
@@ -43,12 +51,13 @@ const REPORTER: Opt = Opt {
     name: "reporter",
     value: "name",
     help: "The runner that wrote the reports: `nextest`, `pytest`, `bats`, `pg_prove`, `vitest` for \
-           its JSON report, or `go-test` for the output of `go test -json`.",
+           its JSON report, `go-test` for the output of `go test -json`, or `lspec` for its \
+           console report in color.",
     repeatable: false,
     required: true,
     kind: Kind::Text,
     check: |value| match value {
-        VITEST | GO_TEST | PG_PROVE => Ok(()),
+        VITEST | GO_TEST | PG_PROVE | LSPEC => Ok(()),
         _ => Profile::named(value).map(drop),
     },
 };
@@ -59,6 +68,8 @@ const VITEST: &str = "vitest";
 const GO_TEST: &str = "go-test";
 /// The reporter whose reports are TAP, a file for each script.
 const PG_PROVE: &str = "pg_prove";
+/// The reporter whose reports are the console output, which names no file.
+const LSPEC: &str = "lspec";
 /// The reporter whose reports name crates, which only `cargo metadata` places.
 const NEXTEST: &str = "nextest";
 /// The reporter whose reports name files from the first path that the runner was given.
@@ -103,6 +114,18 @@ const BASE_PATH: Opt = Opt {
     },
 };
 
+/// `--source <file>`: where the tests of LSpec can be declared.
+const SOURCE: Opt = Opt {
+    name: "source",
+    value: "file",
+    help: "A file with the tests that ran, relative to the working directory. LSpec needs each \
+           one.",
+    repeatable: true,
+    required: false,
+    kind: Kind::Text,
+    check: |_| Ok(()),
+};
+
 /// `--candidate <text>`: what was tested.
 const CANDIDATE: Opt = Opt {
     name: "candidate",
@@ -138,6 +161,8 @@ enum Source {
     GoTest(Packages),
     /// The directory from which the report names files.
     Bats(PathBuf),
+    /// The files of the tests, relative to the project's root.
+    Lspec(Vec<String>),
 }
 
 /// A case of a report.
@@ -160,6 +185,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
         (CARGO_METADATA, NEXTEST),
         (GO_LIST, GO_TEST),
         (BASE_PATH, BATS),
+        (SOURCE, LSPEC),
     ] {
         if reporter != runner && args.value(option.name).is_some() {
             let name = option.name;
@@ -171,6 +197,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
         VITEST => Source::Vitest,
         PG_PROVE => Source::PgProve,
         BATS => Source::Bats(base(context, required(args, &BASE_PATH)?)?),
+        LSPEC => Source::Lspec(sources(context, args, &root)?),
         NEXTEST => {
             let metadata = required(args, &CARGO_METADATA)?;
             let crates = Crates::read(&read(context, metadata)?, &root)
@@ -200,6 +227,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
             Source::PgProve => pg_prove::cases(&bytes, script, &cwd, &root),
             Source::Vitest => vitest::cases(&bytes, &root),
             Source::GoTest(packages) => go_test::cases(&bytes, packages),
+            Source::Lspec(sources) => lspec::cases(&bytes, sources),
             Source::Nextest(crates) => xml_cases(bytes, reporter, |cases| {
                 let cases = cases.into_iter().map(|case| Case {
                     run: case.run.to_owned(),
@@ -281,6 +309,24 @@ fn base(context: &Context, path: &str) -> Result<PathBuf, Failure> {
         Some(parent) => Ok(parent.to_owned()),
         None => Ok(path),
     }
+}
+
+/// The files that `--source` names, each once, relative to `root`.
+fn sources(context: &Context, args: &Args, root: &Path) -> Result<Vec<String>, Failure> {
+    required(args, &SOURCE)?;
+    let mut sources = Vec::new();
+    for given in args.values(SOURCE.name) {
+        let file = std::fs::canonicalize(context.cwd()?.join(given))
+            .map_err(|error| Failure::new("io-error", format!("cannot read {given}: {error}")))?;
+        let source = crates::below(root, &file).filter(|_| file.is_file());
+        let source = source.ok_or_else(|| {
+            Failure::rejected(format!("`--source {given}` is no file in the project"))
+        })?;
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
+    }
+    Ok(sources)
 }
 
 /// Adds the rows of `case` in JSON form: one for each attempt and place.

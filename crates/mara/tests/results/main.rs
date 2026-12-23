@@ -1,6 +1,6 @@
 //! `results read` through the real CLI in disposable projects, on a real report of nextest
-//! 0.9.152, of Vitest, of pytest 9.2.0 and of Go 1.27.5 (`tests/fixtures/results`) and on small ones
-//! written here.
+//! 0.9.152, of Vitest, of pytest 9.2.0, of Go 1.27.5 and of LSpec 3 (`tests/fixtures/results`)
+//! and on small ones written here.
 
 #![cfg(unix)]
 
@@ -589,6 +589,8 @@ fn incomplete_or_unknown_arguments_are_rejected() {
     ] {
         let args = [&other[..], &["--cargo-metadata", "metadata.json"]].concat();
         refuses(&args, "`--cargo-metadata`");
+        let args = [&other[..], &["--source", "Tests/Notes.lean"]].concat();
+        refuses(&args, "`--source` is an option for `lspec`");
     }
     // `junit` is a base of other profiles, not a reporter.
     for reporter in ["jest", "junit"] {
@@ -1526,4 +1528,134 @@ fn pg_prove_needs_the_directory_of_its_tap() {
     refuses("empty", "invalid-report", &["empty: ", variable]);
     fs::write(dir.project().join("empty/a.sql"), b"ok 1 - \xff\n").unwrap();
     refuses("empty", "invalid-report", &["empty/a.sql: ", "UTF-8"]);
+}
+
+/// The arguments of `mara results read <reports>` of LSpec for the candidate `c`, with `sources`.
+fn lspec<'a>(reports: &[&'a str], sources: &[&'a str]) -> Vec<&'a str> {
+    let options = ["--reporter", "lspec", "--candidate", "c"];
+    let sources = sources.iter().flat_map(|source| ["--source", source]);
+    [&["results", "read"], reports, &options]
+        .concat()
+        .into_iter()
+        .chain(sources)
+        .collect()
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn an_lspec_report_gives_a_row_for_each_run_of_a_test_in_each_source() {
+    const NOTES: &str = "Tests/Notes.lean";
+    let dir = Dir::new();
+    dir.write("lspec.txt", &fixture("lspec.txt"));
+    dir.write(NOTES, "");
+    dir.write("Tests/Other.lean", "");
+    let row = |groups: &[&str], test: &str, attempt: u32, result: &str| {
+        let case = [groups, &[test]].concat().join("/");
+        let suite = groups.join("::");
+        json!(["5", "c", case, attempt, result, NOTES, 0, suite, test])
+    };
+    let (save, delete) = (&["Notes", "save"], &["Notes", "delete"]);
+    let expected = [
+        row(save, "keeps the text", 1, "pass"),
+        row(save, "counts: one", 1, "pass"),
+        row(save, "keeps the order", 1, "pass"),
+        // The colon is part of the title, and the message has two lines.
+        row(save, "fails: with a colon", 1, "fail"),
+        row(delete, "keeps the text", 1, "fail"),
+        row(delete, "later", 1, "skipped"),
+        row(delete, "pends", 1, "skipped"),
+        row(delete, "is small", 1, "fail"),
+        row(&["Repeated"], "same", 1, "pass"),
+        row(&["Repeated"], "same", 2, "pass"),
+        row(&["Repeated"], "in a loop", 1, "pass"),
+        row(&["Repeated"], "in a loop", 2, "fail"),
+        row(&[], "outside every group", 1, "pass"),
+        row(&["Computed"], "case 1", 1, "pass"),
+        row(&["Computed"], "case 2", 1, "pass"),
+        row(&["Computed"], "case 3", 1, "pass"),
+        row(&["Escaped"], "say \"hello\"", 1, "pass"),
+        row(&["Reused"], "in another group", 1, "pass"),
+    ];
+    assert_eq!(
+        rows_of(&dir, &lspec(&["lspec.txt"], &[NOTES])),
+        json!(expected)
+    );
+    // A file that is given twice is one place.
+    let below = dir.project().join("Tests");
+    let twice = lspec(&["../lspec.txt"], &["Notes.lean", "../Tests/Notes.lean"]);
+    let read = dir.mara_in(&below, &twice);
+    let rows: Value = serde_json::from_str(&read.stdout).unwrap();
+    assert_eq!(rows, json!(expected));
+
+    let both = lspec(&["lspec.txt"], &[NOTES, "Tests/Other.lean"]);
+    let rows = rows_of(&dir, &both);
+    let places: Vec<&Value> = rows.as_array().unwrap().iter().map(|row| &row[5]).collect();
+    assert_eq!(places.len(), 2 * expected.len());
+    assert_eq!(places[..2], [NOTES, "Tests/Other.lean"]);
+}
+
+/// Without colors, or cut short, the report cannot tell each test from the text around it.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn an_lspec_report_without_colors_or_its_end_is_refused() {
+    let dir = Dir::new();
+    dir.write("Tests/Notes.lean", "");
+    let whole = fixture("lspec.txt");
+    let mut plain = String::new();
+    for (index, part) in whole.split('\x1b').enumerate() {
+        plain.push_str(if index == 0 {
+            part
+        } else {
+            part.split_once('m').unwrap().1
+        });
+    }
+    let summary = whole.lines().last().unwrap();
+    let end = "the last line of an LSpec run in color";
+    for (report, part) in [
+        (plain, end),
+        (String::new(), end),
+        (whole.replace(summary, ""), end),
+        // Another run that did not end.
+        (
+            whole.clone() + &whole[..whole.find("counts").unwrap() - 14],
+            end,
+        ),
+        (
+            whole[..whole.find("a colon").unwrap()].to_owned(),
+            "it ends in a test's name",
+        ),
+        // The output of the tests took a line, or added one that looks like a test.
+        (
+            whole.replace("\x1b[32m✓\x1b[0m counts", "\x1b[32m✓\x1b[0 counts"),
+            "its last line counts",
+        ),
+        (
+            whole.replace("× Notes/save", "× Notes/open"),
+            "lists at its end",
+        ),
+    ] {
+        dir.write("bad.txt", &report);
+        let args = lspec(&["bad.txt"], &["Tests/Notes.lean"]);
+        dir.refuses(&args, 1, "invalid-report", &["bad.txt: ", part]);
+    }
+}
+
+#[test]
+fn an_lspec_report_needs_the_files_of_its_tests() {
+    let dir = Dir::new();
+    dir.write("lspec.txt", &fixture("lspec.txt"));
+    fs::write(dir.root.join("Outside.lean"), "").unwrap();
+    let refuses = |sources: &[&str], status, code, part| {
+        dir.refuses(&lspec(&["lspec.txt"], sources), status, code, &[part]);
+    };
+    refuses(&[], 2, "invalid-argument", "`--source <file>`");
+    refuses(&["Gone.lean"], 1, "io-error", "Gone.lean");
+    for outside in ["../Outside.lean", ".mara", ""] {
+        refuses(
+            &[outside],
+            2,
+            "invalid-argument",
+            "is no file in the project",
+        );
+    }
 }
