@@ -1,6 +1,7 @@
 //! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI,
-//! with the Rust, Python, TypeScript and Bash grammars.
+//! with the Rust, Python, TypeScript, Bash and PostgreSQL grammars.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -23,6 +24,7 @@ fn project_in(language: &str, version: &str, include: &str) -> Project {
     let (grammar, prefix) = match language {
         "shell" => ("bash", "#"),
         "python" => (language, "#"),
+        "postgres" => (language, "--"),
         _ => (language, "//"),
     };
     let queries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../queries");
@@ -1129,6 +1131,150 @@ fn a_real_bats_report_gives_each_contract_the_results_of_its_own_tests() {
     let found = states(&cases);
     assert_eq!((&*found[4], &*found[8]), (ambiguous, expected[8]));
     assert_eq!(gate(&project, "REQ-GREET", &complete).0, "failed");
+}
+
+/// The scripts, functions and TAP in `fixtures/results/pg_prove`, made by pg_prove 3.37 with pgTAP
+/// 1.3 and PostgreSQL 17: `PERL_TEST_HARNESS_DUMP_TAP=tap pg_prove --recurse --ext .sql tests`.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
+    const INVOICE: &str = "tests/invoice.sql";
+    const UNIT: &str = "tests/unit/invoice.sql";
+    const FUNCTIONS: &str = "db/tests.sql";
+    // The contract of each test, by the start of the test's first line.
+    let linked = [
+        (INVOICE, "SELECT is(2 + 2, 4", "REQ-LINES"),
+        (INVOICE, "SELECT is(2 + 2, 5", "REQ-TAX"),
+        (INVOICE, "SELECT ok(true, 'repeated')", "REQ-REPEATED"),
+        (INVOICE, "SELECT ok(false, 'rounds')", "REQ-TODO"),
+        (INVOICE, "SELECT is(1, 1, 'customer", "REQ-QUOTE"),
+        (INVOICE, "SELECT is(1, 1, format", "REQ-COMPUTED"),
+        (INVOICE, "SELECT ok(sum > 0", "REQ-ROWS"),
+        (INVOICE, "SELECT plan(11)", "REQ-PLAN"),
+        (UNIT, "SELECT pass(", "REQ-UNIT"),
+        (UNIT, "SELECT ok(1 / 0", "REQ-ABORTED"),
+        (FUNCTIONS, "CREATE FUNCTION app.test_total", "REQ-TOTAL"),
+        (FUNCTIONS, "CREATE FUNCTION app.test_tax", "REQ-FUNCTION"),
+        (FUNCTIONS, "CREATE FUNCTION app.setup", "REQ-SETUP"),
+    ];
+    let mut project = project_in("postgres", "19.0.0", "**/*.sql");
+    project.write(&linked.map(|(_, _, contract)| accepted(contract)));
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results/pg_prove");
+    let code = [INVOICE, UNIT, FUNCTIONS].map(|path| {
+        let mut source = fs::read_to_string(fixtures.join(path)).unwrap();
+        for (_, test, contract) in linked.iter().filter(|(file, ..)| *file == path) {
+            let marked = format!("\n-- @mara verifies {contract}\n{test}");
+            assert_eq!(source.matches(&format!("\n{test}")).count(), 1, "{test}");
+            source = source.replace(&format!("\n{test}"), &marked);
+        }
+        (path, source)
+    });
+    project.code(&code);
+    // Outside the project, whose patterns would else index the TAP as SQL.
+    for script in ["functions", "invoice", "unit/invoice", "unplanned"] {
+        let script = format!("tap/tests/{script}.sql");
+        let copy = project.root().join(&script);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::copy(fixtures.join(&script), copy).unwrap();
+    }
+    let read = |candidate: &str| {
+        let options = ["--reporter", "pg_prove", "--candidate", candidate];
+        let read = project.mara(&[&["results", "read", "../tap"], &options[..]].concat());
+        assert_eq!(read.status, 0, "{read:#?}");
+        read.json["rows"].clone()
+    };
+    let cases = read("now");
+
+    // Contract, path, declaration, case and state.
+    let states = |cases: &Value| {
+        let mut found: Vec<String> = (results(&project, cases, "now", true).iter())
+            .map(|row| {
+                [&row[0], &row[1], &row[3], &row[4], &row[5]]
+                    .map(String::as_str)
+                    .join("|")
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let expected = [
+        "REQ-ABORTED|tests/unit/invoice.sql|divides||not_run",
+        "REQ-COMPUTED|tests/invoice.sql|is(1, 1, format('total of %s', 1))||not_run",
+        "REQ-FUNCTION|db/tests.sql|app.test_tax|tests/functions.sql 3 app.test_tax|fail",
+        "REQ-LINES|tests/invoice.sql|adds lines|tests/invoice.sql 2 adds lines|pass",
+        "REQ-PLAN|tests/invoice.sql|||not_a_test",
+        "REQ-QUOTE|tests/invoice.sql|customer''s #1 total|tests/invoice.sql 8 customer's #1 total|pass",
+        "REQ-REPEATED|tests/invoice.sql|repeated|tests/invoice.sql 4 repeated|ambiguous",
+        "REQ-REPEATED|tests/invoice.sql|repeated|tests/invoice.sql 5 repeated|ambiguous",
+        "REQ-ROWS|tests/invoice.sql|every total is positive|tests/invoice.sql 10 every total is positive|pass",
+        "REQ-ROWS|tests/invoice.sql|every total is positive|tests/invoice.sql 11 every total is positive|pass",
+        "REQ-SETUP|db/tests.sql|app.setup_invoice||not_a_test",
+        "REQ-TAX|tests/invoice.sql|adds tax|tests/invoice.sql 3 adds tax|fail",
+        "REQ-TODO|tests/invoice.sql|rounds|tests/invoice.sql 7 rounds|fail",
+        "REQ-TOTAL|db/tests.sql|app.test_total|tests/functions.sql 4 app.test_total|pass",
+        "REQ-UNIT|tests/unit/invoice.sql|adds lines|tests/unit/invoice.sql 1 adds lines|pass",
+    ];
+    assert_eq!(states(&cases), expected);
+    let input = project.input("test_case", &cases);
+    let input = ["--input", &input, "--input", "candidate=now"];
+    assert_eq!(
+        project.rows("execute", "unmatched-cases", &input),
+        rows(&[
+            ["tests/functions.sql 1 app.test_helper", "unknown_file"],
+            [
+                "tests/invoice.sql 1 Table invoice should exist",
+                "no_declaration"
+            ],
+            ["tests/invoice.sql 4 repeated", "ambiguous"],
+            ["tests/invoice.sql 5 repeated", "ambiguous"],
+            ["tests/invoice.sql 6", "no_declaration"],
+            ["tests/invoice.sql 9 total of 1", "no_declaration"],
+            ["tests/unit/invoice.sql", "no_declaration"],
+            ["tests/unplanned.sql 1 needs no number", "no_declaration"],
+        ])
+    );
+    // The contracts that pass the gate, from one run, as each run loads the grammar.
+    let passing = |args: &[&str]| {
+        let ids = linked.iter().flat_map(|(.., contract)| ["--id", contract]);
+        let gate = ["query", "gate", "tests-passed"].into_iter().chain(ids);
+        let run = project.mara(&gate.chain(args.iter().copied()).collect::<Vec<_>>());
+        let items = run.json["items"].as_array().unwrap();
+        assert_eq!(items.len(), linked.len(), "{run:#?}");
+        let passed = items.iter().filter(|item| item["outcome"] == "passed");
+        let id = |item: &Value| item["item"]["id"].as_str().unwrap().to_owned();
+        passed.map(id).collect::<BTreeSet<_>>()
+    };
+    let complete = [&input[..], &["--complete", "test_case"]].concat();
+    let passes = [
+        "REQ-LINES",
+        "REQ-QUOTE",
+        "REQ-ROWS",
+        "REQ-TOTAL",
+        "REQ-UNIT",
+    ];
+    assert_eq!(passing(&complete), passes.map(str::to_owned).into());
+    // A partial run proves nothing, and neither do the results of another candidate.
+    assert_eq!(passing(&input), BTreeSet::new());
+    let stale = states(&read("before"));
+    for contract in [
+        "REQ-LINES|tests/invoice.sql|adds lines",
+        "REQ-TOTAL|db/tests.sql|app.test_total",
+    ] {
+        assert!(stale.contains(&format!("{contract}||stale")), "{stale:?}");
+    }
+    assert!(!stale.iter().any(|row| row.ends_with("|pass")), "{stale:?}");
+
+    // Two files that declare a function leave its case to neither.
+    let again = code[2].1.replace("REQ-TOTAL", "REQ-UNIT");
+    project.code(&[("db/again.sql", again)]);
+    let found = states(&cases);
+    let ambiguous = "app.test_total|tests/functions.sql 4 app.test_total|ambiguous";
+    for (contract, path) in [("REQ-TOTAL", FUNCTIONS), ("REQ-UNIT", "db/again.sql")] {
+        let row = format!("{contract}|{path}|{ambiguous}");
+        assert!(found.contains(&row), "{found:?}");
+    }
 }
 
 const SMOKE: &str = "web/smoke.test.ts";

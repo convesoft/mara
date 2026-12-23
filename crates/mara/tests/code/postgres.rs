@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::grammar_server::{GrammarServer, fixture};
 use crate::{Mcp, Project};
@@ -258,4 +258,108 @@ fn a_statement_owns_its_markers_and_quoted_text_holds_none() {
     assert_eq!(result["diagnostics"][0]["code"], "unavailable-grammar");
     let basic = [3, 8, 12, 15, 18, 22, 24, 29].map(|line| at(line, None, line));
     assert_eq!(links(&mut mcp, "REQ-LOGIN", migration), basic);
+}
+
+/// Lines that hold a marker each, with the name of the test below it, and whether its cases can have
+/// another name. Statements without a name are no tests.
+const PGTAP: &[(&str, &str, bool)] = &[
+    ("SELECT plan(3)", "", false),
+    ("SELECT ok(true, 'signs in')", "signs in", false),
+    ("select public.is( 1, 1, 'folds' )", "folds", false),
+    (
+        "SELECT results_eq('SELECT 1', 'VALUES (1)', 'it''s \"one\"' /* why */)",
+        "it''s \"one\"",
+        false,
+    ),
+    ("SELECT pass('counts') FROM t", "counts", false),
+    // Without a description, pgTAP writes one of its own.
+    ("SELECT has_table('t')", "t", false),
+    (
+        "SELECT ok(true, format('%s', 1))",
+        "ok(true, format('%s', 1))",
+        true,
+    ),
+    ("SELECT ok(true, E'a\\tb')", "ok(true, E'a\\tb')", true),
+    ("SELECT ok(true)", "ok(true)", true),
+    ("SELECT ok(true, '')", "ok(true, '')", true),
+    ("SELECT ok(true, $$quoted$$)", "ok(true, $$quoted$$)", true),
+    (
+        "SELECT ok(true, 'two\nlines')",
+        "ok(true, 'two\nlines')",
+        true,
+    ),
+    ("SELECT pass()", "pass()", true),
+    ("SELECT skip('later', 1)", "", false),
+    ("SELECT todo('later', 1)", "", false),
+    ("SELECT diag('note')", "", false),
+    ("SELECT * FROM finish()", "", false),
+    ("SELECT * FROM runtests('app'::name)", "", false),
+    ("SELECT ok_later(1, 'x')", "", false),
+    ("SELECT 'ok(true, ''quoted'')'", "", false),
+    ("PREPARE q AS SELECT 1", "", false),
+];
+
+/// Functions with a marker each, and the name of the test that `runtests()` makes of it.
+const XUNIT: &[(&str, bool)] = &[
+    ("app.test_total()", true),
+    ("app.\"test Quoted\"()", true),
+    ("app.setup_total()", false),
+    ("app.latest()", false),
+    // `runtests()` calls it without its argument and fails.
+    ("app.test_helper(a int)", false),
+];
+
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn pgtap_assertions_and_test_functions_are_tests_that_own_their_markers() {
+    let mut project = Project::new();
+    let program = ".include \"mara.dl\"\n\
+                   .decl found(path: Path, line: number, last: number, name: symbol, own: symbol)\n\
+                   found(p, l, z, n, d) :- test_declaration(p, l, z, \"\", n, d).\n";
+    project.write(".mara/rules/tests.dl", program);
+    let config = project.read(".mara/config.toml")
+        + "\n[queries.found]\nprogram = \".mara/rules/tests.dl\"\nrelation = \"found\"\n\
+           description = \"Tests\"\n\n[code.languages.postgres]\ninclude = [\"**/*.sql\"]\n\
+           comment_prefixes = [\"--\", \"*\"]\n";
+    project.write(".mara/config.toml", config);
+    project.install_grammar("postgres");
+    project.install_tests("postgres");
+
+    let mut source = String::new();
+    let mut line = 1;
+    // The rows of `found`, and the links of the markers.
+    let (mut tests, mut owners) = (Vec::new(), Vec::new());
+    let mut add = |sql: &str, name: Option<&str>, test: Option<bool>| {
+        source += &format!("-- @mara verifies REQ-AUDIT\n{sql};\n");
+        let last = line + sql.lines().count() as u64;
+        if let Some(derived) = test {
+            let own = if derived { "derived" } else { "own" };
+            tests.push(json!(["tests/a.sql", line + 1, last, name.unwrap(), own]));
+        }
+        owners.push(at(if name.is_some() { line + 1 } else { 1 }, name, line));
+        line = last + 1;
+    };
+    for (sql, name, derived) in PGTAP {
+        let name = Some(*name).filter(|name| !name.is_empty());
+        add(sql, name, name.map(|_| *derived));
+    }
+    for (function, test) in XUNIT {
+        let sql = format!(
+            "CREATE FUNCTION {function} RETURNS SETOF text LANGUAGE sql AS $$\n\
+             SELECT ok(true, 'inside')\n$$"
+        );
+        let name = &function[..function.find('(').unwrap()];
+        add(&sql, Some(name), test.then_some(false));
+    }
+    project.write("tests/a.sql", source);
+
+    let mut mcp = project.mcp();
+    let result = mcp.call("query_execute", json!({"name": "found", "limit": 100}));
+    let mut found: Vec<Value> = (result["rows"].as_array().unwrap().iter())
+        .map(|row| row["values"].clone())
+        .collect();
+    found.sort_by_key(|row| row[1].as_u64());
+    assert_eq!(found, tests);
+    assert_eq!(links(&mut mcp, "REQ-AUDIT", "tests/a.sql"), owners);
 }

@@ -184,6 +184,7 @@ CREATE FUNCTION billing.total(invoice bigint) RETURNS numeric LANGUAGE sql AS $$
 
 - A quoted function body, such as `$$ … $$`, is a string, so a comment in it is no marker. Put the marker above `CREATE FUNCTION`. A `BEGIN ATOMIC` body is SQL, and its comments can hold markers.
 - Text that is not PostgreSQL's SQL can hide what follows it. A template such as `{{ schema }}.users` leaves its statement without an owner. A single quote in the data after `COPY … FROM stdin` or in a `psql` command such as `\echo it's` starts a string, which hides the markers up to the next quote. Keep markers out of such files. `relation list` shows whether Mara found one.
+- With Mara's test query, a pgTAP assertion owns its markers too. [Match pgTAP results](results.mara.md#match-pgtap-cases-to-linked-tests) to the tests that markers link.
 
 ## Update pins
 

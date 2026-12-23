@@ -180,6 +180,8 @@ impl Project {
             .env("MARA_NO_DAEMON", "1")
             .env("HOME", self.root().join("home"))
             .env("TMPDIR", self.root().join("tmp"))
+            // A debug build needs seconds to load the largest grammar, more on a busy machine.
+            .env("MARA_TEST_GRAMMAR_LOAD_MS", "60000")
             .output()
             .expect("start mara");
         Run {

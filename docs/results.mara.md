@@ -114,6 +114,47 @@ Mara cannot place these cases, and the test is `not_run` or `not_a_test`:
 
 Put the marker on the line above the test. A marker inside a body belongs to the test only when the lines of the body are indented deeper than `@test`, its `}` is not, and no line of it holds the text `@test`. After a here-document without indentation, for example, it is `not_a_test`.
 
+## Match pgTAP cases to linked tests
+
+[pgTAP](https://pgtap.org/) tests a PostgreSQL database, and [`pg_prove`](https://pgtap.org/pg_prove.html) runs its scripts. Run `mara code add postgres --tests <commit>` to pin the [grammar](code.mara.md#sql-and-postgresql) and Mara's [test query](#test-declarations), with a commit of Mara that has `queries/postgres/tests.scm`. Then run these commands in one directory:
+
+```sh
+rm -rf target/tap
+PERL_TEST_HARNESS_DUMP_TAP=target/tap pg_prove --recurse --ext .sql tests
+mara results read target/tap --reporter pg_prove \
+  --candidate "$(git rev-parse HEAD)" > target/cases.json
+```
+
+Query the rows as for nextest. Put the marker above the assertion, or above the function that `runtests()` runs:
+
+```sql
+-- @mara verifies REQ-INVOICE-TOTAL
+SELECT is(billing.total(7), 12.50, 'adds the lines of an invoice');
+
+-- @mara verifies REQ-INVOICE-TAX
+CREATE FUNCTION billing.test_tax() RETURNS SETOF text LANGUAGE sql AS $$ … $$;
+```
+
+- `pg_prove` keeps the output of each script at the script's path below `target/tap`. Give it relative paths, and run `mara results read` where you ran `pg_prove`. From another directory, a case could count for a script of the same path there.
+- Keep the directory ignored by Git. Its files end in `.sql` too, and Mara would index them.
+- An assertion is identified by its script and description. A function is identified by its name with the schema, as `billing.test_tax`, in any file. Declare it with the name that `runtests()` reports.
+- Check the exit status of `pg_prove` too. An error after the last planned assertion is not in this output.
+
+| pgTAP | [State](#read-the-states) |
+| --- | --- |
+| Failed after `todo()` | `fail` |
+| `skip()` | `not_run` for the assertion it replaces, because pgTAP reports no description. The skip is a case in `unmatched-cases` |
+| The script stopped, or ran another number of assertions than it planned | The assertions that ran keep their results, and the others are `not_run`. The script is one more case, with the result `error` |
+| A `SELECT` with several rows | A case for each row. Every one must pass |
+| Several assertions of a script with one description | `ambiguous` |
+| An assertion inside a function that `runtests()` runs | Part of the result of that function |
+
+Mara cannot place these cases, and the test is `not_run` or `ambiguous`:
+
+- An assertion without a plain description, `'…'`, as its last argument. Either pgTAP describes it, as for `has_table('invoice')`, or the description is computed, as with `format(…)`, `E'…'` or `$$…$$`. Such a description can be equal to the plain one of another assertion in the script, and then counts for it.
+- An assertion that a script includes with `\i`, because its case has the name of the including script. Give it a description that the including script does not use.
+- A function that several files declare, as after `CREATE OR REPLACE FUNCTION` in a later migration.
+
 ## Read the states
 
 `test-results` has a row for each case of each test that a `verifies` marker names, and one row for a marked test without a case.
@@ -138,8 +179,8 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | State | Meaning |
 | --- | --- |
 | `ambiguous` | The case fits several tests |
-| `no_declaration` | The file is known, but source declares no such test there. A macro or a function of another file can generate it, the binary can have a test harness of its own, a Vitest file or hook failed outside its tests, or pytest could not import a module |
-| `unknown_file` | The case is in no file of the project, `cargo metadata` describes no such binary, as for a setup script, or `setup_file` or `setup_suite` failed in Bats |
+| `no_declaration` | The file is known, but source declares no such test there. A macro or a function of another file can generate it, the binary can have a test harness of its own, a Vitest file or hook failed outside its tests, pytest could not import a module, or a pgTAP script stopped |
+| `unknown_file` | The case is in no file of the project, `cargo metadata` describes no such binary, as for a setup script, `setup_file` or `setup_suite` failed in Bats, or no file declares the function that `runtests()` ran |
 
 ### When a case fits several tests
 
@@ -209,6 +250,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - A Rust test is a function with an attribute whose path ends in `test`, such as `#[test]` or `#[tokio::test]`, or in `rstest`, `test_case` or `test_matrix`. The last three generate cases in a module with the function's name.
 - A JavaScript or TypeScript test is a call of `test` or `it` with a title, also with Vitest's modifiers, such as `test.skip`, `it.skipIf(…)` and `test.each(…)`. `describe` and `suite` give the suites. A marker above the call belongs to it.
 - A Bats test is a block `@test "title" { … }` whose `@test` starts a line, or a function, with `()` or `function`, that has `# @test` after its opening brace. A marker above it belongs to it, and [most markers in its body](#match-bats-cases-to-linked-tests). `setup`, `teardown` and helper functions are no tests.
+- A pgTAP test is a `SELECT` whose only column is one assertion, such as `ok(…)`, `is(…)` or `has_table(…)`, or a function without parameters whose name starts with `test`, as `runtests()` finds it. The name of an assertion is the plain description in its last argument, where a quote stays doubled, or the whole call. `plan`, `finish`, `skip`, `todo`, setup functions and your own assertion functions are no tests.
 - A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`. Mara cannot see that such a call shares the line of a test with a [computed title](#when-a-case-fits-several-tests), and would give its case to that test. Keep them on separate lines.
 - A JavaScript or TypeScript query pinned at commit `3238eb1` misses a title in parentheses or with a type, `await`, `new`, an assignment or a unary operator, as `test(name as string, …)`. On a shared line, the case of such a test can count for another one. Run [`mara code update`](code.mara.md#update-pins).
 - A Python test is a function or method whose name starts with `test`. It starts with its first decorator, and a marker above or below a decorator belongs to it. Fixtures, everything inside a function, and the methods of a class that is no test class are no tests. A test class has a name that starts with `Test`, or a base class, as `unittest.TestCase` tests have. The classes give the suites.
@@ -221,22 +263,23 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 
 ## Report rows
 
-`mara results read <report>...` prints a JSON list of `test_case` rows, which `--input test_case=@<file>` takes. It reads only the named files and writes none.
+`mara results read <report>...` prints a JSON list of `test_case` rows, which `--input test_case=@<file>` takes. It reads only the named files, or for `pg_prove` every file below the named directories, and writes none.
 
 | Column | Holds |
 | --- | --- |
-| `run` | The run that the report names: nextest's UUID, the start time of Vitest or pytest, or the time that Bats gives the results of a file |
+| `run` | The run that the report names: nextest's UUID, the start time of Vitest or pytest, or the time that Bats gives the results of a file. Empty for `pg_prove` |
 | `candidate` | The value of `--candidate` |
-| `case` | The case as the runner names it: `<binary> <test>` for nextest, `<file>:<line> <suites> > <test>` for Vitest, `<file> <title>` for Bats, and pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`. When the function is in another file than its case, `<module>.<class>::<test>` for pytest |
+| `case` | The case as the runner names it: `<binary> <test>` for nextest, `<file>:<line> <suites> > <test>` for Vitest, `<file> <title>` for Bats, `<script> <number> <description>` for `pg_prove`, and pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`. When the function is in another file than its case, `<module>.<class>::<test>` for pytest |
 | `attempt` | 1 for the first execution, then one more for each retry |
 | `result` | `pass`, `fail`, `error` or `skipped` |
-| `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is that of the test's call or of its first decorator, or 0 when the runner reports none, as nextest and Bats |
+| `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is that of the test's call or of its first decorator, or 0 when the runner reports none, as nextest, Bats and `pg_prove`. For a function that `runtests()` ran, the path is empty and the suite is `runtests()` |
 
 - A report or crate description over 64 MiB, or an XML report with a DTD, is refused. So is a Vitest report in which no test has a location.
 - A Vitest test that never ended, because its worker crashed, is `error`. One that passed after a retry has a `fail` before its `pass`, whatever the number of retries.
 - A Vitest file that did not load, or whose tests do not explain its failure, gives one more case named after the file.
 - A pytest report in which no case has a file is refused.
 - pytest repeats a case in its report for each run of `pytest-rerunfailures`, without the failure. Mara gives every such attempt but the last a `fail`. It does the same for a test that you ask pytest to run twice under one name.
+- A directory for `pg_prove` that holds no file is refused. A script that stopped, planned another number of assertions or numbered them wrongly gives one more case, with the result `error`, named after the script.
 - With nextest's `flaky-result = "fail"`, a case that passed on a retry is reported as `fail`, as nextest reports it.
 - A case has a row for each attempt and each place. For `math::tests::works` in the library of a crate below `app/`, the places are module `math::tests` in `app/src/lib.rs`, module `tests` in `app/src/math.rs` and `app/src/math/mod.rs`, and `app/src/math/tests.rs` and `app/src/math/tests/mod.rs`.
 - A name that no Rust function can have, as a custom harness can give its cases, is a test of the crate root.
@@ -481,3 +524,23 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 - **Decision** Place a case by its file and title only. Mara does not compute a title that Bash expands, and shows such a test as `not_run`.
 - **Rejected** Finding the file by the end of its path. `test/a.bats` and `test/unit/a.bats` can hold equal titles, and a pass would count for the wrong one.
 - **Rejected** The TAP report. It has no file for a test that passed.
+
+---
+
+<a id="01MAHQYPH6CGDT4MHHERYWQWBB"></a>
+
+## Read the TAP that pg_prove keeps
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PGTAP-RAW-TAP |
+| Status | Accepted |
+| Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
+| Justifies | [REQ-LEAN-TEST-RESULTS](#01MAF9GSPEZ6HDXQZYXARKRX64) |
+
+- **Decision** pgTAP is the test framework for PostgreSQL and `pg_prove` its runner. Read the TAP that `pg_prove` keeps for each script with `PERL_TEST_HARNESS_DUMP_TAP`. It needs no plugin, and a file's path below the directory is that of the script.
+- **Decision** Take a script's own assertions as cases. For a function that `runtests()` ran, take the function's result, because its body is only a string to the grammar.
+- **Decision** Place a function by its name with the schema, in any file. The TAP does not say where the database got it from.
+- **Decision** Report a script that stopped as one more case and keep the results before it. Refusing it would hide the results of every other script.
+- **Rejected** The JUnit report of `TAP::Formatter::JUnit`. It is a separate module, changes the names of files, and shows skipped and expected failures as plain cases.
+- **Rejected** The output of `pg_prove --verbose`. It mixes the results with messages for people.

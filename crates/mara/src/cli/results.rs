@@ -6,6 +6,7 @@
 
 mod bats;
 mod crates;
+mod pg_prove;
 mod profile;
 mod pytest;
 mod vitest;
@@ -28,7 +29,8 @@ pub const READ: Operation = Operation {
     summary: "Prints the cases of a test runner's reports as the rows of the input `test_case`.",
     arguments: &[Argument {
         name: "report...",
-        help: "A report of the runner, relative to the working directory.",
+        help: "A report of the runner, or the directory where pg_prove kept its TAP, relative to \
+               the working directory.",
     }],
     options: &[REPORTER, CARGO_METADATA, BASE_PATH, CANDIDATE],
     run: Run::Command(results_read),
@@ -38,19 +40,20 @@ pub const READ: Operation = Operation {
 const REPORTER: Opt = Opt {
     name: "reporter",
     value: "name",
-    help: "The runner that wrote the reports: `nextest`, `pytest`, `bats`, or `vitest` for its JSON \
-           report.",
+    help: "The runner that wrote the reports: `nextest`, `pytest`, `bats`, `pg_prove`, or `vitest` \
+           for its JSON report.",
     repeatable: false,
     required: true,
     kind: Kind::Text,
     check: |value| match value {
-        VITEST => Ok(()),
+        VITEST | PG_PROVE => Ok(()),
         _ => Profile::named(value).map(drop),
     },
 };
 
-/// The reporter whose reports are JSON; every other is a profile.
+/// The reporter whose reports are JSON and the one whose are TAP; every other is a profile.
 const VITEST: &str = "vitest";
+const PG_PROVE: &str = "pg_prove";
 /// The reporter whose reports name crates, which only `cargo metadata` places.
 const NEXTEST: &str = "nextest";
 /// The reporter whose reports name files from the first path that the runner was given.
@@ -110,6 +113,7 @@ const INVALID_METADATA: &str = "invalid-cargo-metadata";
 /// What places the cases of a runner.
 enum Source {
     Vitest,
+    PgProve,
     Pytest,
     Nextest(Crates),
     /// The directory from which the report names files.
@@ -141,6 +145,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     }
     let source = match reporter {
         VITEST => Source::Vitest,
+        PG_PROVE => Source::PgProve,
         BATS => Source::Bats(base(context, required(args, &BASE_PATH)?)?),
         NEXTEST => {
             let metadata = required(args, &CARGO_METADATA)?;
@@ -151,9 +156,18 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
         _ => Source::Pytest,
     };
     let mut rows = Vec::new();
+    let mut reports = Vec::new();
     for report in args.arguments() {
+        match source {
+            Source::PgProve => reports.extend(tap(context, report)?),
+            _ => reports.push((report.clone(), String::new())),
+        }
+    }
+    let cwd = context.cwd()?.to_owned();
+    for (report, script) in &reports {
         let bytes = read(context, report)?;
         let cases = match &source {
+            Source::PgProve => pg_prove::cases(&bytes, script, &cwd, &root),
             Source::Vitest => vitest::cases(&bytes, &root),
             Source::Nextest(crates) => xml_cases(bytes, reporter, |cases| {
                 let cases = cases.into_iter().map(|case| Case {
@@ -203,6 +217,25 @@ fn xml_cases(
         Document::parse_with_options(&text, options).map_err(|error| error.to_string())?;
     let profile = Profile::named(reporter).expect("checked before the operation ran");
     place(profile.cases(&document)?)
+}
+
+/// The TAP files below `directory`, which an argument names from the working directory, each with the
+/// path of its script as `pg_prove` was given it.
+fn tap(context: &Context, directory: &str) -> Result<Vec<(String, String)>, Failure> {
+    let failed = |why: String| Failure::new("io-error", format!("cannot read {directory}: {why}"));
+    let scripts = pg_prove::scripts(&context.cwd()?.join(directory))
+        .map_err(|error| failed(error.to_string()))?;
+    if scripts.is_empty() {
+        let why = "it holds no TAP: run pg_prove with `PERL_TEST_HARNESS_DUMP_TAP` set to it";
+        return Err(Failure::new(INVALID_REPORT, format!("{directory}: {why}")));
+    }
+    let named = scripts.into_iter().map(|script| {
+        let script = (script.into_os_string().into_string())
+            .map_err(|name| failed(format!("{} is not UTF-8", name.display())))?;
+        let file = format!("{}/{script}", directory.trim_end_matches('/'));
+        Ok((file, script))
+    });
+    named.collect()
 }
 
 /// The directory from which Bats names files when `path` is its first argument: that directory, or
