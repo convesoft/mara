@@ -7,12 +7,14 @@
 #![cfg(unix)]
 
 mod add;
+mod css;
 #[cfg(target_os = "linux")]
 #[path = "../support/daemons.rs"]
 mod daemons;
 mod declarations;
 mod edits;
 mod facts;
+mod go;
 mod grammar;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;

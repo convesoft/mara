@@ -91,6 +91,7 @@ An operation reads code only when its result holds something from code.
 
 | Language | Version | Extensions | Comment prefixes |
 | --- | --- | --- | --- |
+| [`go`](#go-files) | 0.25.0 | `go` | `//` |
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
 | [`lean`](#lean-4-files) | 0.1.0-f5ff94e | `lean` | `--` |
 | `python` | 0.25.0 | `py` | `#` |
@@ -98,6 +99,21 @@ An operation reads code only when its result holds something from code.
 | [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash`, `bats` | `#` |
 | `typescript` | 0.23.2 | `ts`, `mts`, `cts` | `//`, `*` |
 | [`yaml`](#yaml-files) | 0.7.2 | `yml`, `yaml` | `#` |
+
+## Go files
+
+`mara code add go` indexes `**/*.go`, tests in `_test.go` files included, with tree-sitter-go.
+
+| Marker above | Owner |
+| --- | --- |
+| A function or method | That function or method |
+| `type Name …`, or a type inside `type ( … )` | That type |
+| A struct field or an interface method | The type that holds it |
+| The package clause | The file |
+| A type alias, a constant, a variable or `type (` | The function around it, or the file |
+
+- Methods of the same name have the same declaration name. Their lines tell them apart, and `get` shows the receiver.
+- A `//` in a raw string starts no comment.
 
 ## Lean 4 files
 
