@@ -294,7 +294,7 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
 
     // A language the shipped catalog lacks, without a repository, is refused.
     assert_eq!(
-        failure(&project, &["code", "add", "go"], &[], 1),
+        failure(&project, &["code", "add", "unlisted"], &[], 1),
         "unknown-grammar"
     );
     unchanged(&before, &project.tree(), "a language the catalog lacks");
@@ -767,7 +767,6 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
     let catalog: toml::Table =
         toml::from_str(include_str!("../../src/cli/code/catalog.toml")).unwrap();
     let languages = catalog["languages"].as_table().unwrap();
-    assert!(!languages.contains_key("go"), "the refused language");
     for (language, entry) in languages {
         let (wasm, tags, version) = fixture(language);
         let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
@@ -856,14 +855,21 @@ fn the_catalog_lists_every_checksum_it_replaced() {
 #[ignore = "fetches the catalog's grammars from their real repositories"]
 fn adds_each_catalog_language_from_its_real_repository() {
     let catalog = include_str!("../../src/cli/code/catalog.toml");
-    let catalog: toml::Table = toml::from_str(catalog).unwrap();
-    for (language, entry) in catalog["languages"].as_table().unwrap() {
-        let (path, sample, declaration) = match &**language {
+    let entries: toml::Table = toml::from_str(catalog).unwrap();
+    let languages =
+        (catalog.lines()).filter_map(|line| line.strip_prefix("[languages.")?.strip_suffix(']'));
+    for language in languages {
+        let (path, sample, declaration) = match language {
             "rust" => ("src/lib.rs", MARKED, "login"),
             "python" => (
                 "scripts/login.py",
                 "# @mara implements REQ-LOGIN\ndef login():\n    pass\n",
                 "login",
+            ),
+            "go" => (
+                "login.go",
+                "package login\n\n// @mara implements REQ-LOGIN\nfunc Login() {}\n",
+                "Login",
             ),
             "javascript" => (
                 "scripts/login.mjs",
@@ -897,8 +903,8 @@ fn adds_each_catalog_language_from_its_real_repository() {
         project.write(path, sample);
         let result = project.json(&["code", "add", language], 0);
         assert_eq!(result["fetched"], true, "{language}: {result}");
-        let tests = entry.get("tests").is_some();
-        assert_eq!(result["tests"].is_object(), tests, "{language}: {result}");
+        let pins_tests = entries["languages"][language].get("tests").is_some();
+        assert_eq!(result["tests"].is_object(), pins_tests, "{result}");
         let found = endpoints(&project, "REQ-LOGIN");
         assert_eq!(found.len(), 1, "{language}: {found:?}");
         assert_eq!(
