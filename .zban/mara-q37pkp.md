@@ -1,6 +1,6 @@
 ---
 title: Discover Bats tests and match their results to shell checks
-status: todo
+status: in-progress
 type: feature
 priority: critical
 tags:

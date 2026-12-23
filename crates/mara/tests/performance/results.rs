@@ -34,6 +34,34 @@ const VITEST: [&str; 7] = [
     "json",
 ];
 
+const BATS: [&str; 8] = [
+    "results",
+    "read",
+    "bats.xml",
+    "--reporter=bats",
+    "--base-path=.",
+    "--candidate=c",
+    "--format",
+    "json",
+];
+
+/// Bats's report of 20 × `size` files, each of [`CASES`] cases.
+fn bats(size: usize) -> String {
+    let mut report = String::from("<testsuites>\n");
+    for file in 0..20 * size {
+        report.push_str("<testsuite timestamp=\"run\">\n");
+        for case in 0..CASES {
+            writeln!(
+                report,
+                "<testcase classname=\"./test/{file}.bats\" name=\"t{case}\" />"
+            )
+            .unwrap();
+        }
+        report.push_str("</testsuite>\n");
+    }
+    report + "</testsuites>\n"
+}
+
 /// Vitest's report of 20 × `size` files below `root`, each of [`CASES`] cases, every tenth of them
 /// flaky.
 fn vitest(root: &Path, size: usize) -> Value {
@@ -59,7 +87,7 @@ fn vitest(root: &Path, size: usize) -> Value {
 }
 
 /// A corpus of each size with a report of 20 × size crates of [`CASES`] cases, every tenth of
-/// them flaky, the description of the crates, and as large a report of Vitest.
+/// them flaky, the description of the crates, and as large reports of Vitest and Bats.
 fn corpora() -> Vec<(usize, Corpus)> {
     let corpus = |size| {
         let corpus = Corpus::generate(size, SEED);
@@ -99,6 +127,7 @@ fn corpora() -> Vec<(usize, Corpus)> {
         fs::write(root.join("metadata.json"), metadata.to_string()).unwrap();
         let report = vitest(&root, size).to_string();
         fs::write(root.join("vitest.json"), report).unwrap();
+        fs::write(root.join("bats.xml"), bats(size)).unwrap();
         (size, corpus)
     };
     PULL_REQUEST_SIZES.into_iter().map(corpus).collect()
@@ -130,6 +159,13 @@ fn results_read_counts() {
         let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
         let rows = result["rows"].as_array().unwrap().len();
         assert_eq!(rows, 20 * size * (CASES + CASES / 10), "at {size}×");
+
+        // Bats names one place for each case too.
+        let run = cli::run(corpus.root(), &BATS, 0);
+        assert_eq!(run.work, expected, "mara results read of Bats at {size}×");
+        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
+        let rows = result["rows"].as_array().unwrap().len();
+        assert_eq!(rows, 20 * size * CASES, "at {size}×");
     }
 }
 
@@ -149,5 +185,8 @@ fn results_read_growth_per_doubling() {
     });
     scaling::check_growth(&corpora, "mara results read of Vitest", |_, corpus| {
         cli::run(corpus.root(), &VITEST, 0);
+    });
+    scaling::check_growth(&corpora, "mara results read of Bats", |_, corpus| {
+        cli::run(corpus.root(), &BATS, 0);
     });
 }

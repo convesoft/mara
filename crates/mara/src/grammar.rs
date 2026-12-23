@@ -15,7 +15,7 @@ mod module;
 
 use std::collections::HashMap;
 use std::fs;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -582,6 +582,32 @@ impl Capture {
     }
 }
 
+/// The setting of a pattern, `(#set! test.name.quoted)`, whose `@test.name` captures the quotes
+/// around the name too, where the grammar has no node for the text between them.
+const QUOTED: &str = "test.name.quoted";
+
+/// Extends each test at `opened`, indices of `syntax.tests` and `syntax.declarations`, to the end of
+/// the first of `closes` after it and before the next one opened: a grammar that does not know the
+/// runner's syntax can read the first line of a test, the lines of its body and its end as nodes
+/// side by side. Without such an end, the test stays its own node.
+fn extend(syntax: &mut Syntax, mut opened: Vec<(usize, usize)>, mut closes: Vec<Range<usize>>) {
+    let start = |syntax: &Syntax, test: usize| syntax.tests[test].test.range.start;
+    opened.sort_by_key(|&(test, _)| start(syntax, test));
+    closes.sort_by_key(|close| close.start);
+    for at in 0..opened.len() {
+        let (test, declaration) = opened[at];
+        let from = start(syntax, test);
+        let close = closes.get(closes.partition_point(|close| close.start < from));
+        let next = opened.get(at + 1).map(|&(next, _)| start(syntax, next));
+        if let Some(close) = close
+            && next.is_none_or(|next| close.start < next)
+        {
+            syntax.tests[test].test.range.end = close.end;
+            syntax.declarations[declaration].range.end = close.end;
+        }
+    }
+}
+
 /// The source of `node`.
 fn text(node: Node, contents: &[u8]) -> String {
     String::from_utf8_lossy(&contents[node.byte_range()]).into_owned()
@@ -642,6 +668,11 @@ struct Worker {
     test: Capture,
     /// Marks a test whose cases can have other names than the test.
     derived: Option<u32>,
+    /// Marks a test whose node ends before its body, and the end of such a body.
+    open: Option<u32>,
+    close: Option<u32>,
+    /// By pattern, whether it has the setting [`QUOTED`].
+    quoted: Vec<bool>,
     namespace: Capture,
     module: Capture,
     module_path: Option<u32>,
@@ -688,6 +719,14 @@ impl Worker {
             parser,
             test: Capture::new(&query, "test"),
             derived: query.capture_index_for_name("test.derived"),
+            open: query.capture_index_for_name("test.open"),
+            close: query.capture_index_for_name("test.close"),
+            quoted: (0..query.pattern_count())
+                .map(|pattern| {
+                    let settings = query.property_settings(pattern);
+                    settings.iter().any(|setting| &*setting.key == QUOTED)
+                })
+                .collect(),
             namespace: Capture::new(&query, "namespace"),
             module: Capture::new(&query, "test.module"),
             module_path: query.capture_index_for_name("test.module.path"),
@@ -729,6 +768,7 @@ impl Worker {
         };
         let mut syntax = Syntax::default();
         nodes(&tree, &mut syntax);
+        let (mut opened, mut closes) = (Vec::new(), Vec::new());
         let mut progress = |_: &tree_sitter::QueryCursorState| match Instant::now() < deadline {
             true => ControlFlow::Continue(()),
             false => ControlFlow::Break(()),
@@ -744,13 +784,21 @@ impl Worker {
             // A test or suite that `tags.scm` does not define, as a call in JavaScript, still owns
             // the markers on it.
             for (capture, is_test) in [(&self.test, true), (&self.namespace, false)] {
-                let Some((node, named)) = capture.find(found, contents) else {
+                let Some((node, mut named)) = capture.find(found, contents) else {
                     continue;
                 };
+                if is_test && self.quoted[found.pattern_index] {
+                    let mut name = named.name.chars();
+                    (name.next(), name.next_back());
+                    named.name = name.as_str().to_owned();
+                }
                 syntax
                     .declarations
                     .push(declaration(node, named.name.clone()));
                 if is_test {
+                    if captured(self.open).is_some() {
+                        opened.push((syntax.tests.len(), syntax.declarations.len() - 1));
+                    }
                     let derived = captured(self.derived).is_some();
                     syntax.tests.push(NamedTest {
                         test: named,
@@ -760,6 +808,7 @@ impl Worker {
                     syntax.namespaces.push(named);
                 }
             }
+            closes.extend(captured(self.close).map(|close| close.node.byte_range()));
             let path = captured(self.module_path);
             if let (Some((_, module)), Some(path)) = (self.module.find(found, contents), path) {
                 let file = text(path.node, contents);
@@ -777,6 +826,7 @@ impl Worker {
         if Instant::now() >= deadline {
             return Err(late());
         }
+        extend(&mut syntax, opened, closes);
         Ok(syntax)
     }
 }

@@ -711,3 +711,85 @@ fn a_vitest_report_that_cannot_be_read_whole_prints_no_rows() {
         dir.refuses(&args, 1, "invalid-report", &["bad.json: ", part]);
     }
 }
+
+/// The arguments of `mara results read <reports>` of Bats, given `base` first, for the candidate
+/// `c`.
+fn bats<'a>(reports: &[&'a str], base: &'a str) -> Vec<&'a str> {
+    let options = [
+        "--reporter",
+        "bats",
+        "--base-path",
+        base,
+        "--candidate",
+        "c",
+    ];
+    [&["results", "read"], reports, &options].concat()
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_bats_report_gives_a_row_for_each_case_with_its_file() {
+    const RUN: &str = "2026-12-23T11:45:05";
+    let dir = Dir::new();
+    dir.write("bats.xml", &fixture("bats.xml"));
+    dir.write("test/slug.bats", "");
+    let row = |path: &str, name: &str, result: &str| {
+        let case = format!("{path} {name}");
+        json!([RUN, "c", case, 1, result, path, 0, "", name])
+    };
+    let slug = "test/slug.bats";
+    let expected = json!([
+        // No test, but the `setup_file` of a file whose tests did not run.
+        [
+            RUN,
+            "c",
+            "setup_suite setup_file failed",
+            1,
+            "fail",
+            "",
+            0,
+            "",
+            "setup_file failed"
+        ],
+        row("test/posix/greet.bats", "works", "pass"),
+        row("test/posix/greet.bats", "doesn't greet nobody", "pass"),
+        row(slug, "works", "pass"),
+        row(slug, "fails & says why", "fail"),
+        row(slug, "explains missing words", "fail"),
+        row(slug, "skipped here", "skipped"),
+        row(slug, "with /workspace/test/slug.bats", "pass"),
+        row(slug, "lists_nothing", "pass"),
+        row(slug, "passes on the second try", "pass"),
+    ]);
+    // Bats names files from the directory that it was given, or from that of the file.
+    for base in ["test", "./test/", "test/slug.bats"] {
+        assert_eq!(rows_of(&dir, &bats(&["bats.xml"], base)), expected);
+    }
+    let below = dir.project().join("test");
+    let args = bats(&["../bats.xml"], ".");
+    let read = dir.mara_in(&below, &args);
+    assert_eq!(
+        serde_json::from_str::<Value>(&read.stdout).unwrap(),
+        expected
+    );
+
+    // Outside the project.
+    let rows = rows_of(&dir, &bats(&["bats.xml"], "../home"));
+    assert_eq!(rows[3][2], "slug.bats works");
+    for row in rows.as_array().unwrap() {
+        assert_eq!(row[5], "", "{row}");
+    }
+}
+
+#[test]
+fn a_bats_report_needs_the_path_that_bats_was_given() {
+    let dir = Dir::new();
+    dir.write("bats.xml", &fixture("bats.xml"));
+    let mut without = bats(&["bats.xml"], "test");
+    without.drain(5..7);
+    dir.refuses(&without, 2, "invalid-argument", &["--base-path"]);
+    let nextest = [&command(&["junit.xml"])[..], &["--base-path", "test"]].concat();
+    let parts = ["`--base-path`", "`bats`", "`nextest`"];
+    dir.refuses(&nextest, 2, "invalid-argument", &parts);
+    dir.refuses(&bats(&["bats.xml"], "gone"), 1, "io-error", &["gone"]);
+}

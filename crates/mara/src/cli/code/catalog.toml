@@ -1,8 +1,8 @@
 # The built-in grammar catalog of `code add`: one `[languages.<name>]` table per grammar, with
 # `version`, `wasm` (the URL of the release's `.wasm`), `tags` (the URLs of the tags queries that its
-# `tree-sitter.json` lists, or Mara's own at a commit of the main branch), `checksum` ("blake3:<hex>"), `extensions` and `comment_prefixes`. Each
-# checksum is that of the fixture grammar in crates/mara/tests/fixtures/grammars; a test of
-# crates/mara/tests/code/add.rs holds them equal.
+# `tree-sitter.json` lists, or Mara's own at a commit of the main branch), `checksum`
+# ("blake3:<hex>"), `extensions` and `comment_prefixes`. Each checksum is that of the fixture grammar
+# in crates/mara/tests/fixtures/grammars; a test of crates/mara/tests/code/add.rs holds them equal.
 #
 # `tests` is where Mara's test queries are, the files of queries/ in this repository:
 # `<tests>/<commit>/queries/<language>/tests.scm`. `[languages.<name>.tests]` holds the `commit` and
@@ -48,7 +48,7 @@ version = "0.25.1"
 wasm = "https://github.com/tree-sitter/tree-sitter-bash/releases/download/v0.25.1/tree-sitter-bash.wasm"
 tags = ["https://raw.githubusercontent.com/convesoft/mara/067fa5b003add0d2edf4c7433f824beaa20b887f/queries/shell/tags.scm"]
 checksum = "blake3:8a0706fd454a90811494f35d558e5fd650feab2dc1d9823f63876d8c559ada41"
-extensions = ["sh", "bash"]
+extensions = ["sh", "bash", "bats"]
 comment_prefixes = ["#"]
 
 [languages.typescript]

@@ -68,7 +68,7 @@ An operation reads code only when its result holds something from code.
 - It verifies a checksum, stores the files in a per-user cache, and pins version and checksum in the project configuration.
 - A catalog entry carries the language, the release's version, the URL of its `.wasm` release file, the URLs of its tags queries, whose contents joined with a line feed are its `tags.scm`, the checksum of the two files, the extensions of the language's files and its comment prefixes. A language that `[code.languages]` does not declare is declared from its entry, with `include = ["**/*.<extension>", …]`, before the pin; without an entry it is `unknown-grammar`, also with a repository.
 - For a grammar whose release has no tags query, Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
-- The built-in catalog holds rust 0.24.2, with extension `rs` and comment prefixes `//` and `///`, python 0.25.0, with `py` and `#`, javascript 0.25.0, with `js`, `mjs`, `cjs` and `jsx`, and typescript 0.23.2, with `ts`, `mts` and `cts`, the last two with `//` and `*`, and [shell](#shell-scripts) 0.25.1, with `sh`, `bash` and `#`. TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own.
+- The built-in catalog holds rust 0.24.2, with extension `rs` and comment prefixes `//` and `///`, python 0.25.0, with `py` and `#`, javascript 0.25.0, with `js`, `mjs`, `cjs` and `jsx`, and typescript 0.23.2, with `ts`, `mts` and `cts`, the last two with `//` and `*`, and [shell](#shell-scripts) 0.25.1, with `sh`, `bash`, `bats` and `#`. TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own.
 - A given repository serves `<url>/<language>/<version>/grammar.wasm` and `tags.scm`, the layout of the cache without the checksum. It is trusted on first use: `code add` pins the checksum of what it fetched, and the repository with it. Every later fetch and every load checks the files against the pin: a fetch that does not match fails with `checksum-mismatch` and leaves the cache and the configuration unchanged; a load is `unavailable-grammar`.
 - Two repositories are the same when they have the same form, which is what the pin holds and what `code add` compares and fetches from: the scheme and the host in lowercase, a final root `.` of the host dropped, an IPv6 address in its shortest form, the scheme's default port left out, and every `/` at the end removed; the rest of the path counts as written.
 - With a pin and without `--repository`, `code add <language>` fetches the pinned release from the pin's repository, or from the catalog when its entry has that version and checksum, else fails with `unknown-grammar`. A repository and version that the pin holds are checked against it; others are trusted on first use and replace the pin. Files already in the cache with the expected checksum are not fetched again.
@@ -89,7 +89,7 @@ An operation reads code only when its result holds something from code.
 
 ## Shell scripts
 
-`mara code add shell` indexes Bash and POSIX sh with tree-sitter-bash. An existing `[code.languages.shell]` table keeps its patterns and gets the pin. A new one includes `**/*.sh` and `**/*.bash`. Add a pattern for each script without an extension:
+`mara code add shell` indexes Bash and POSIX sh with tree-sitter-bash. An existing `[code.languages.shell]` table keeps its patterns and gets the pin. A new one includes `**/*.sh`, `**/*.bash` and `**/*.bats`. Add a pattern for each script without an extension:
 
 ```toml
 [code.languages.shell]
@@ -100,6 +100,7 @@ comment_prefixes = ["#"]
 - The declarations are functions, written as `name() { …; }`, `function name { …; }` or `function name() { …; }`. A marker above an assignment, an alias or a command belongs to the function around it, or to the file.
 - To link a whole script, such as a smoke check, put the marker near the top, with a command such as `set -eu` between it and the first function. A marker with only comments and blank lines before a function belongs to that function.
 - A `#` in a string or a here-document starts no comment, but one inside `$(…)` does.
+- [Match Bats results](results.mara.md#match-bats-cases-to-linked-tests) to the tests that markers link.
 
 ## Update pins
 

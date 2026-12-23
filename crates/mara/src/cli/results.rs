@@ -4,12 +4,14 @@
 //! input. The client runs it itself: no daemon and no MCP tool serves it, and it reads the named
 //! files and no document, code or configuration.
 
+mod bats;
 mod crates;
 mod profile;
 mod vitest;
 
 use std::fs::File;
 use std::io::Read as _;
+use std::path::PathBuf;
 
 use mara_engine::json::{self, Object};
 use roxmltree::{Document, ParsingOptions};
@@ -27,7 +29,7 @@ pub const READ: Operation = Operation {
         name: "report...",
         help: "A report of the runner, relative to the working directory.",
     }],
-    options: &[REPORTER, CARGO_METADATA, CANDIDATE],
+    options: &[REPORTER, CARGO_METADATA, BASE_PATH, CANDIDATE],
     run: Run::Command(results_read),
 };
 
@@ -35,7 +37,7 @@ pub const READ: Operation = Operation {
 const REPORTER: Opt = Opt {
     name: "reporter",
     value: "name",
-    help: "The runner that wrote the reports: `nextest`, or `vitest` for its JSON report.",
+    help: "The runner that wrote the reports: `nextest`, `bats`, or `vitest` for its JSON report.",
     repeatable: false,
     required: true,
     kind: Kind::Text,
@@ -47,6 +49,10 @@ const REPORTER: Opt = Opt {
 
 /// The reporter whose reports are JSON; every other is a profile.
 const VITEST: &str = "vitest";
+/// The reporter whose reports name crates, which only `cargo metadata` places.
+const NEXTEST: &str = "nextest";
+/// The reporter whose reports name files from the first path that the runner was given.
+const BATS: &str = "bats";
 
 /// `--cargo-metadata <file>`: the crates that nextest tested.
 const CARGO_METADATA: Opt = Opt {
@@ -54,6 +60,18 @@ const CARGO_METADATA: Opt = Opt {
     value: "file",
     help: "The output of `cargo metadata --format-version 1 --no-deps`, relative to the working \
            directory. nextest needs it.",
+    repeatable: false,
+    required: false,
+    kind: Kind::Text,
+    check: |_| Ok(()),
+};
+
+/// `--base-path <path>`: where the files that Bats names start.
+const BASE_PATH: Opt = Opt {
+    name: "base-path",
+    value: "path",
+    help: "The first test file or directory that Bats was given, relative to the working \
+           directory. Bats needs it.",
     repeatable: false,
     required: false,
     kind: Kind::Text,
@@ -84,6 +102,14 @@ const INVALID_REPORT: &str = "invalid-report";
 /// The crate description is not the output of `cargo metadata`.
 const INVALID_METADATA: &str = "invalid-cargo-metadata";
 
+/// What places the cases of a runner.
+enum Source {
+    Vitest,
+    Nextest(Crates),
+    /// The directory from which the report names files.
+    Bats(PathBuf),
+}
+
 /// A case of a report.
 struct Case {
     run: String,
@@ -100,26 +126,40 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     let reporter = required(args, &REPORTER)?;
     let candidate = required(args, &CANDIDATE)?;
     let root = context.root()?;
-    let nextest = match (reporter, args.value(CARGO_METADATA.name)) {
-        (VITEST, None) => None,
-        (VITEST, Some(_)) => {
-            let why = "`--cargo-metadata` describes the crates of nextest, not of `vitest`";
-            return Err(Failure::rejected(why.to_owned()));
+    for (option, runner) in [(CARGO_METADATA, NEXTEST), (BASE_PATH, BATS)] {
+        if reporter != runner && args.value(option.name).is_some() {
+            let name = option.name;
+            let why = format!("`--{name}` is an option for `{runner}`, not for `{reporter}`");
+            return Err(Failure::rejected(why));
         }
+    }
+    let source = match reporter {
+        VITEST => Source::Vitest,
+        BATS => Source::Bats(base(context, required(args, &BASE_PATH)?)?),
         _ => {
             let metadata = required(args, &CARGO_METADATA)?;
-            let profile = Profile::named(reporter).expect("checked before the operation ran");
             let crates = Crates::read(&read(context, metadata)?, &root)
                 .map_err(|why| Failure::new(INVALID_METADATA, format!("{metadata} {why}")))?;
-            Some((profile, crates))
+            Source::Nextest(crates)
         }
     };
     let mut rows = Vec::new();
     for report in args.arguments() {
         let bytes = read(context, report)?;
-        let cases = match &nextest {
-            Some((profile, crates)) => xml_cases(bytes, profile, crates),
-            None => vitest::cases(&bytes, &root),
+        let cases = match &source {
+            Source::Vitest => vitest::cases(&bytes, &root),
+            Source::Nextest(crates) => xml_cases(bytes, reporter, |cases| {
+                let cases = cases.into_iter().map(|case| Case {
+                    run: case.run.to_owned(),
+                    name: format!("{} {}", case.binary, case.test),
+                    attempts: case.attempts,
+                    places: crates.places(case.binary, case.test),
+                });
+                cases.collect()
+            }),
+            Source::Bats(base) => {
+                xml_cases(bytes, reporter, |cases| bats::cases(cases, base, &root))
+            }
         };
         let cases =
             cases.map_err(|why| Failure::new(INVALID_REPORT, format!("{report}: {why}")))?;
@@ -139,8 +179,12 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     })
 }
 
-/// The cases of an XML `report`, read with `profile`, whose tests are in `crates`.
-fn xml_cases(report: Vec<u8>, profile: &Profile, crates: &Crates) -> Result<Vec<Case>, String> {
+/// The cases of an XML `report`, read with the profile of `reporter` and placed by `place`.
+fn xml_cases(
+    report: Vec<u8>,
+    reporter: &str,
+    place: impl Fn(Vec<profile::Case>) -> Vec<Case>,
+) -> Result<Vec<Case>, String> {
     let text = String::from_utf8(report).map_err(|_| "it is not UTF-8")?;
     // Without a DTD, no entity can expand.
     let options = ParsingOptions {
@@ -149,15 +193,22 @@ fn xml_cases(report: Vec<u8>, profile: &Profile, crates: &Crates) -> Result<Vec<
     };
     let document =
         Document::parse_with_options(&text, options).map_err(|error| error.to_string())?;
-    let cases = profile.cases(&document)?.into_iter();
-    Ok(cases
-        .map(|case| Case {
-            run: case.run.to_owned(),
-            name: format!("{} {}", case.binary, case.test),
-            attempts: case.attempts,
-            places: crates.places(case.binary, case.test),
-        })
-        .collect())
+    let profile = Profile::named(reporter).expect("checked before the operation ran");
+    Ok(place(profile.cases(&document)?))
+}
+
+/// The directory from which Bats names files when `path` is its first argument: that directory, or
+/// the one of that file.
+fn base(context: &Context, path: &str) -> Result<PathBuf, Failure> {
+    let path = context.cwd()?.join(path);
+    let kind = std::fs::metadata(&path).map_err(|error| {
+        let why = format!("cannot read {}: {error}", path.display());
+        Failure::new("io-error", why)
+    })?;
+    match path.parent().filter(|_| !kind.is_dir()) {
+        Some(parent) => Ok(parent.to_owned()),
+        None => Ok(path),
+    }
 }
 
 /// Adds the rows of `case` in JSON form: one for each attempt and place.
