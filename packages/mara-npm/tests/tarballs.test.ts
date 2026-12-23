@@ -78,6 +78,28 @@ test("record keeps the native tarball and the SHA-256 of every tarball verified"
   assert.deepEqual(lines, expected.sort());
 });
 
+// Looking a name up through `printf | grep -q` under pipefail now and then missed a name that was
+// there, when grep closed the pipe first. This many lookups in a long table make a miss all but
+// certain. PACKAGES stays below the 128 KiB that Linux allows one variable with 4 KiB pages.
+test("record finds every tarball of a long table", async (t) => {
+  const directory = temporaryDirectory(t);
+  const table = [
+    natives[0],
+    ...Array.from({ length: 1500 }, (_, index) => ({
+      name: `a${index}`,
+      native: false,
+      tarball: `a${index}.tgz`,
+    })),
+  ];
+  const dist = distribution(directory, "a", [natives[0]], [], table);
+  const { result, out } = await record(directory, dist, "a", table);
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(
+    fs.readFileSync(path.join(out, "verified-a.sha256"), "utf8").trim().split("\n").sort(),
+    table.map((entry) => `${sha256(content(entry.tarball))}  ${entry.tarball}`).sort(),
+  );
+});
+
 for (const [label, nativeEntries, extra] of [
   ["no native tarball", [], []],
   ["two native tarballs", natives.slice(0, 2), []],
