@@ -903,7 +903,7 @@ fn adds_each_catalog_language_from_its_real_repository() {
         assert_eq!(result["fetched"], true, "{language}: {result}");
         assert_eq!(
             result["tests"].is_object(),
-            !["lean", "shell", "yaml"].contains(&language),
+            !["lean", "yaml"].contains(&language),
             "{result}"
         );
         let found = endpoints(&project, "REQ-LOGIN");
