@@ -11,11 +11,12 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 /// The version of the fixture grammars by language.
-pub const FIXTURE_VERSIONS: [(&str, &str); 4] = [
+pub const FIXTURE_VERSIONS: [(&str, &str); 5] = [
     ("rust", "0.24.2"),
     ("python", "0.25.0"),
     ("javascript", "0.25.0"),
     ("typescript", "0.23.2"),
+    ("go", "0.25.0"),
 ];
 
 /// The `.wasm` and `tags.scm` of the fixture grammar of `language`, and its version.

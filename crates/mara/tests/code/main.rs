@@ -13,6 +13,7 @@ mod daemons;
 mod declarations;
 mod edits;
 mod facts;
+mod go;
 mod grammar;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;
@@ -74,11 +75,12 @@ pub struct Files {
 
 /// The official release files of the grammars that the tests install: language, version, and the
 /// `.wasm` file's name in its fixture directory.
-pub const GRAMMARS: [(&str, &str, &str); 4] = [
+pub const GRAMMARS: [(&str, &str, &str); 5] = [
     ("rust", "0.24.2", "tree-sitter-rust.wasm"),
     ("python", "0.25.0", "tree-sitter-python.wasm"),
     ("javascript", "0.25.0", "tree-sitter-javascript.wasm"),
     ("typescript", "0.23.2", "tree-sitter-typescript.wasm"),
+    ("go", "0.25.0", "tree-sitter-go.wasm"),
 ];
 
 /// A disposable project, removed on drop.

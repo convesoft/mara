@@ -294,7 +294,7 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
 
     // A language the shipped catalog lacks, without a repository, is refused.
     assert_eq!(
-        failure(&project, &["code", "add", "go"], &[], 1),
+        failure(&project, &["code", "add", "unlisted"], &[], 1),
         "unknown-grammar"
     );
     unchanged(&before, &project.tree(), "a language the catalog lacks");
@@ -767,7 +767,6 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
     let catalog: toml::Table =
         toml::from_str(include_str!("../../src/cli/code/catalog.toml")).unwrap();
     let languages = catalog["languages"].as_table().unwrap();
-    assert!(!languages.contains_key("go"), "the refused language");
     for (language, entry) in languages {
         let (wasm, tags, version) = fixture(language);
         let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
@@ -856,6 +855,11 @@ fn adds_each_catalog_language_from_its_real_repository() {
                 "# @mara implements REQ-LOGIN\ndef login():\n    pass\n",
                 "login",
             ),
+            "go" => (
+                "login.go",
+                "package login\n\n// @mara implements REQ-LOGIN\nfunc Login() {}\n",
+                "Login",
+            ),
             "javascript" => (
                 "scripts/login.mjs",
                 "// @mara implements REQ-LOGIN\nexport function login() {}\n",
@@ -875,7 +879,7 @@ fn adds_each_catalog_language_from_its_real_repository() {
         assert_eq!(result["fetched"], true, "{language}: {result}");
         assert_eq!(
             result["tests"].is_object(),
-            language != "python",
+            !["go", "python"].contains(&language),
             "{result}"
         );
         let found = endpoints(&project, "REQ-LOGIN");
