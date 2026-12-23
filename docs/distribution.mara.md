@@ -101,6 +101,8 @@ Native execution looks for `souffle` beside the executable or addon. The browser
 
 Both builds need `patch` to apply `scripts/souffle-records.patch` to Soufflé 2.5. The WebAssembly build then applies `scripts/souffle-emscripten.patch`.
 
+The shared patch numbers records in proofs. It also lets the console read the `+` and `?` in the relation names that Soufflé makes, such as `+disconnected0`. Soufflé 2.5 crashes on a `subproof` command with such a name.
+
 Each script checks `build.sha256` in its output directory before reuse. A missing checksum or a change to the script or the shared patch triggers a rebuild. A smoke test alone can accept a binary that prints [different proof labels](rules/evaluation.mara.md#01M7BF6HCQX66B3MYRH5BZM6BE).
 
 ---

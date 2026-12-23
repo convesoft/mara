@@ -2,6 +2,11 @@ Number records while Soufflé still knows each argument's type. A record
 handle is local to its table, and symbols can look like printed records.
 Only visible arguments advance the numbering for an explain command.
 
+Read `+` and `?` in the relation names of console commands. Proofs refer to
+steps of relations such as `+disconnected0` and `+?exists_r`, and the console
+crashed on those names. Answer a malformed or unknown `subproof` reference
+with `Subproof not found`.
+
 --- a/src/ast2ram/utility/TranslatorContext.cpp
 +++ b/src/ast2ram/utility/TranslatorContext.cpp
 @@ -125,7 +125,11 @@
@@ -109,3 +114,53 @@ Only visible arguments advance the numbering for an explain command.
          auto tuple = argsToNums(relName, args);
          if (tuple.empty()) {
              return mk<LeafNode>("Relation not found");
+@@ -234,14 +238,14 @@
+
+     Own<TreeNode> explainSubproof(
+             std::string relName, RamDomain subproofNum, std::size_t depthLimit) override {
+-        if (subproofNum >= (int)subproofs.size()) {
++        auto rel = prog.getRelation(relName);
++        if (rel == nullptr || subproofNum < 0 || subproofNum >= (int)subproofs.size() ||
++                subproofs[subproofNum].size() != rel->getArity()) {
+             return mk<LeafNode>("Subproof not found");
+         }
+
+         auto tup = subproofs[subproofNum];
+
+-        auto rel = prog.getRelation(relName);
+-
+         assert(rel->getAuxiliaryArity() == 2 && "unexpected auxiliary arity in provenance context");
+
+         RamDomain ruleNum;
+--- a/src/include/souffle/provenance/Explain.h
++++ b/src/include/souffle/provenance/Explain.h
+@@ -20,6 +20,7 @@
+ #include "souffle/provenance/ExplainProvenanceImpl.h"
+ #include "souffle/provenance/ExplainTree.h"
+ #include <algorithm>
++#include <charconv>
+ #include <csignal>
+ #include <cstdio>
+ #include <fstream>
+@@ -109,7 +110,11 @@
+                 return true;
+             }
+             query = parseTuple(command[1]);
+-            label = std::stoi(query.second[0]);
++            // The WebAssembly build cannot catch the exception of std::stoi.
++            if (query.second.size() == 1) {
++                const auto& text = query.second[0];
++                std::from_chars(text.data(), text.data() + text.size(), label);
++            }
+             printTree(prov.explainSubproof(query.first, label, ExplainConfig::getExplainConfig().depthLimit));
+         } else if (command[0] == "explainnegation") {
+             std::pair<std::string, std::vector<std::string>> query;
+@@ -302,7 +307,7 @@
+         // regex for matching tuples
+         // values matches numbers or strings enclosed in quotation marks
+         std::regex relationRegex(
+-                "([a-zA-Z0-9_.-]*)[[:blank:]]*\\(([[:blank:]]*([0-9]+|\"[^\"]*\")([[:blank:]]*,[[:blank:]]*(["
++                "([a-zA-Z0-9_.+?-]*)[[:blank:]]*\\(([[:blank:]]*([0-9]+|\"[^\"]*\")([[:blank:]]*,[[:blank:]]*(["
+                 "0-"
+                 "9]+|\"[^\"]*\"))*)?\\)",
+                 std::regex_constants::extended);

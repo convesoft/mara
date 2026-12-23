@@ -311,6 +311,37 @@ result(m) :- !seen([99],_), branch(m), !seen([100],m), visible(m,_), !seen([102]
     assert.equal(branch.children[0].children[0].atom, `deep("${mid(1)}", record #3, record #2)`);
   });
 
+  test("a subproof reference to a relation that Soufflé makes is expanded", async () => {
+    const workspace = await Compared.create(page, "programs");
+    // As in lean's rule for `not_run`, `candidate(_)` shares no variable with the other atoms, so
+    // Soufflé moves it to the relation `+disconnected<n>()`, here past its depth limit.
+    const program = `.include "mara.dl"
+.decl result(m: Mid, r: symbol)
+.decl candidate(r: symbol)
+candidate(r) :- result(_,r), !item(r,_,_,_,_,_).
+.decl state(m: Mid, s: symbol)
+state(m,"not_run") :- item(m,"requirement",_,_,_,_), candidate(_), !result(m,_).
+.decl linked(m: Mid, s: symbol)
+linked(m,s) :- title(m,_), state(m,s).
+.decl condition(m: Mid, s: symbol)
+condition(m,s) :- linked(m,s), s != "pass".
+.decl subject(m: Mid)
+subject(m) :- item(m,"requirement",_,_,_,_).
+`;
+    const entry =
+      '\n[gates.release]\nprogram = ".mara/rules/p.dl"\ndescription = "d"\n' +
+      'subjects = ["subject"]\nconditions = ["condition"]\ninputs = ["result"]\n';
+    await declare(workspace, program, entry);
+    const args = { name: "release", id: "REQ-A", input: { result: [["other", "now"]] } };
+    const result = await report(workspace, args, { gate: { ...args, id: ["REQ-A"] } });
+    explained(result);
+    assert.equal(result.report.outcome, "failed");
+    const steps = nodes(result.rows[0].proof);
+    assert.ok(steps.some((step) => step.atom?.startsWith("+disconnected")), JSON.stringify(result));
+    const supplied = steps.filter((step) => step.input);
+    assert.deepEqual(supplied, [{ input: "result", values: ["other", "now"] }]);
+  });
+
   test("the escaped proof includes its final record labels at the 32 KiB boundary", async () => {
     const workspace = await Compared.create(page, "programs");
     // Pack twenty records before the first visible one so the raw handle takes more digits.

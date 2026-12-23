@@ -574,6 +574,52 @@ fn the_gate_passes_only_when_every_linked_test_passed() {
     assert_eq!(rows, [row("results_unavailable", "code")]);
 }
 
+/// The proof of a test that did not run reaches the relation without columns that Soufflé makes of
+/// `the_candidate(_)`, past the depth at which Soufflé cuts a proof.
+// @mara verifies REQ-EXPLAIN-OUTCOMES
+#[test]
+fn a_linked_test_that_did_not_run_is_explained_down_to_its_declaration_and_candidate() {
+    let project = one_test();
+    let cases = json!([case("app other", 1, "pass", LIB, "", "other")]);
+    let input = project.input("test_case", &cases);
+    let args = [
+        "--input",
+        &input,
+        "--input",
+        "candidate=now",
+        "--complete",
+        "test_case",
+    ];
+    let judged = gate(&project, "REQ-A", &args);
+    let not_run = ("linked_test_not_passed".to_owned(), "not_run".to_owned());
+    assert_eq!(judged, ("failed".to_owned(), vec![not_run]));
+
+    let report = ["query", "report", "tests-passed", "--id", "REQ-A"];
+    let run = project.mara(&[&report[..], &args].concat());
+    assert_eq!(run.status, 0, "{run:#?}");
+    assert_eq!(run.json["report"]["outcome"], "failed", "{run:#?}");
+    let rows = run.json["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{run:#?}");
+    assert_eq!(rows[0]["relation"], "linked_test_not_passed");
+    let mut leaves = Vec::new();
+    let mut steps = vec![&rows[0]["proof"]];
+    while let Some(step) = steps.pop() {
+        match step["children"].as_array() {
+            Some(children) => steps.extend(children),
+            None => leaves.push(step),
+        }
+    }
+    let candidate = json!({"input": "candidate", "values": ["now"]});
+    assert!(leaves.contains(&&candidate), "{leaves:#?}");
+    let declared = |leaf: &&&Value| leaf["relation"] == "test_declaration";
+    let declaration = leaves.iter().find(declared).expect("a declaration");
+    assert_eq!(
+        (&declaration["path"], &declaration["line"]),
+        (&json!(LIB), &json!(3))
+    );
+    assert_eq!(gate(&project, "REQ-A", &args), judged);
+}
+
 /// A failure that fits no declaration could be one of a linked test with its name: in a module
 /// that Mara does not follow, or in a crate that it does not know.
 // @mara verifies REQ-LEAN-TEST-GATE

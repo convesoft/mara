@@ -3,9 +3,11 @@
 //! gate`.
 
 use std::fs;
+use std::process::Command;
 
 use serde_json::{Value, json};
 
+use crate::fixtures::souffle;
 use crate::{Run, SCHEMA, Sandbox, invariant, item, mid};
 
 /// Every node of a proof, depth first.
@@ -333,6 +335,94 @@ deep(a, b) :- above(a, b), item(a, _, "C0", _, _, _), item(b, _, "C8", _, _, _).
             .unwrap();
         assert_eq!(outgoing["source"]["line"], *line);
     }
+}
+
+/// Soufflé makes the relations `+disconnected<n>` and `+?exists_<name>` of atoms that share no
+/// variable with the rest of their rule. A reference to a step of one is expanded, as is one to a
+/// relation without columns that the program declares.
+// @mara verifies REQ-EXPLAIN-OUTCOMES
+#[test]
+fn a_reference_to_a_relation_that_soufflé_makes_is_expanded() {
+    let program = r#".include "mara.dl"
+.decl any(m: Mid)
+any(m) :- title(m, _), !edge(_, m, _, _, _).
+any(m) :- revision(m, _), !edge(_, m, _, _, _).
+.decl flag()
+flag() :- title(_, _).
+flag() :- edge(_, _, _, _, _).
+.decl state(m: Mid)
+state(m) :- item(m, "requirement", _, _, _, _), any(_), flag(),
+    item(n, "need", _, _, _, _), title(n, _).
+.decl middle(m: Mid)
+middle(m) :- state(m), title(m, _).
+.decl outer(m: Mid)
+outer(m) :- middle(m), title(m, _).
+"#;
+    let sandbox = Sandbox::new();
+    sandbox.program(
+        "p.dl",
+        program,
+        &invariant("outer", "p.dl", "outer", "warning"),
+    );
+    let run = report(&sandbox, "outer", "REQ-A", &[]);
+    let proof = only_proof(&run);
+    let atoms: Vec<&str> = (nodes(proof).into_iter())
+        .filter_map(|node| node["atom"].as_str())
+        .collect();
+    for start in ["+disconnected", "+?exists_any()", "flag()"] {
+        let named = atoms.iter().any(|atom| atom.starts_with(start));
+        assert!(named, "{start}: {proof:#}");
+    }
+    for leaf in leaves(proof) {
+        assert!(
+            leaf.get("path").is_some() || leaf.get("absent").is_some(),
+            "{proof:#}"
+        );
+    }
+}
+
+/// Soufflé answers a `subproof` command that names no step, then expands one that does.
+#[test]
+fn a_malformed_subproof_command_leaves_the_console_running() {
+    let directory = tempfile::tempdir().unwrap();
+    let program = r#".decl a(x: symbol)
+.decl b(x: symbol, y: symbol)
+.decl r(x: symbol)
+.output r
+a("x"). b("p", "q").
+r(x) :- a(x), b(y, _), !a(y).
+"#;
+    fs::write(directory.path().join("p.dl"), program).unwrap();
+    let malformed = [
+        "subproof",
+        "subproof r",
+        "subproof r()",
+        "subproof r(\"x\")",
+        "subproof r(0,0)",
+        "subproof r(99999999999)",
+        "subproof r(7)",
+        "subproof b(0)",
+        "subproof none(0)",
+        "subproof r@(0)",
+    ];
+    let commands = format!(
+        "format json\nsetdepth 2\nexplain r(\"x\")\n{}\nsubproof +disconnected0(0)\nexit\n",
+        malformed.join("\n")
+    );
+    fs::write(directory.path().join("commands"), commands).unwrap();
+    let output = Command::new(souffle())
+        .args(["--no-preprocessor", "-t", "explain", "p.dl"])
+        .current_dir(directory.path())
+        .stdin(fs::File::open(directory.path().join("commands")).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:#?}");
+    let printed = String::from_utf8(output.stdout).unwrap();
+    // The bare `subproof` prints its usage instead.
+    let refused = printed.matches("Subproof not found").count();
+    assert_eq!(refused, malformed.len() - 1, "{printed}");
+    let expanded = printed.contains(r#""premises": "+disconnected0()""#);
+    assert!(expanded, "{printed}");
 }
 
 #[test]
