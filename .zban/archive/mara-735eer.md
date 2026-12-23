@@ -24,6 +24,7 @@ Implements REQ-CODE-MARKER-LINKS.
 
 - `queries/yaml/tags.scm` finds each key of a block mapping and each sequence item with a `name`. tree-sitter-yaml 0.7.2 is a test fixture.
 - `Outline::new` ends a declaration before the comments at its end that are indented no deeper than it. `get` of a job no longer returns the marker above the next job, and a comment at the end of the file belongs to the file.
+- Each comment's surrounding blank space is read once, so nested declarations cost linear work. The first review found the quadratic case, which `ends_nested_declarations_in_time_proportional_to_the_file` now covers.
 - Proof: `cargo nextest run --package mara -E 'binary(code) and test(yaml::)'`, the engine test `a_declaration_ends_before_the_comments_that_are_not_indented_below_it`, and `pnpm run checks`. In a disposable project, 58 markers placed above the jobs and named steps of this repository's workflows each had the right owner.
 
 Mara items: REQ-CODE-MARKER-LINKS, REQ-ONLY-CODE-COMMANDS-DOWNLOAD, ADR-OWN-TAGS-QUERIES.

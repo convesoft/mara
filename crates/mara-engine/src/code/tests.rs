@@ -289,6 +289,36 @@ fn a_declaration_ends_before_the_comments_that_are_not_indented_below_it() {
     );
 }
 
+/// Nested declarations that all contain a comment and the blank space after it do not each read that
+/// space. Reading it for each takes more than a hundred times as long here.
+#[test]
+fn ends_nested_declarations_in_time_proportional_to_the_file() {
+    let depth = 2000;
+    let text = format!("{}\n#{}\nx", "a".repeat(depth), " \n".repeat(200_000));
+    let scan = |comments: Vec<std::ops::Range<usize>>| {
+        let nested = (0..depth).map(|at| declaration("a", at..text.len(), None));
+        let syntax = Syntax {
+            comments,
+            declarations: nested.collect(),
+            ..Syntax::default()
+        };
+        let started = std::time::Instant::now();
+        ScannedFile::scan_syntax(
+            text.as_bytes(),
+            &prefixes(&["#"]),
+            &syntax,
+            &mut WorkCounts::default(),
+        );
+        started.elapsed()
+    };
+    let without = scan(Vec::new());
+    let with = scan(vec![depth + 1..depth + 2]);
+    assert!(
+        with < without * 10,
+        "{with:?} with the comment, {without:?} without"
+    );
+}
+
 #[test]
 fn reads_markers_only_in_comment_nodes_at_the_grammar_level() {
     let text: &[u8] = b"let s = \"// @mara implements REQ-A\";\n/* @mara implements REQ-B */\n\
