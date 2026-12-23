@@ -12,5 +12,6 @@ Official release files of tree-sitter grammars, unchanged, for the [grammar test
 | `javascript/tags.scm` | same release, `tree-sitter-javascript.tar.gz` (SHA-256 `3385229430f686c6ff6e756168d7e05a01da4c45acb7708239edc9fa9ee41514`) | `6ef988cce5a428a15b5460e3ee96f1478705f965fc6e848a91a18bfa6c6f0212` |
 | `typescript/tree-sitter-typescript.wasm` | <https://github.com/tree-sitter/tree-sitter-typescript/releases/tag/v0.23.2> | `778025db5a8be0e70f8ccc3671e486dfeddd048c25d9e8a70c26de2e1bf6f97d` |
 | `typescript/tags.scm` | `queries/tags.scm` at that tag (SHA-256 `b391288bcc71b513a5df7c9bb232d8bc7418d7e274b125aa0aa4bdd6121a0338`), a line feed, and `javascript/tags.scm`, which is the same at the tag v0.23.1 that TypeScript's grammar uses | `f4bf7fbd23cf628b69014aec145a80718506ad68c33ae5552c42a7bae7053450` |
+| `css/tree-sitter-css.wasm` | <https://github.com/tree-sitter/tree-sitter-css/releases/tag/v0.25.0>, which has no `tags.scm`: Mara's is [queries/css/tags.scm](../../../../../queries/css/tags.scm) | `8a23977fe271357cce6f254ef88c9bebf3854602d8046605aef6a45c02135c59` |
 
 The release assets' SHA-256 digests match those GitHub publishes for them, except for TypeScript's `.wasm`, for which it publishes none. The tests compute each grammar's pin checksum ([grammar assets](../../../../../docs/code.mara.md#grammar-assets)) from these files.

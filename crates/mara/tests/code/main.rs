@@ -7,6 +7,7 @@
 #![cfg(unix)]
 
 mod add;
+mod css;
 #[cfg(target_os = "linux")]
 #[path = "../support/daemons.rs"]
 mod daemons;
@@ -74,11 +75,12 @@ pub struct Files {
 
 /// The official release files of the grammars that the tests install: language, version, and the
 /// `.wasm` file's name in its fixture directory.
-pub const GRAMMARS: [(&str, &str, &str); 4] = [
+pub const GRAMMARS: [(&str, &str, &str); 5] = [
     ("rust", "0.24.2", "tree-sitter-rust.wasm"),
     ("python", "0.25.0", "tree-sitter-python.wasm"),
     ("javascript", "0.25.0", "tree-sitter-javascript.wasm"),
     ("typescript", "0.23.2", "tree-sitter-typescript.wasm"),
+    ("css", "0.25.0", "tree-sitter-css.wasm"),
 ];
 
 /// A disposable project, removed on drop.
@@ -168,7 +170,13 @@ impl Project {
             .expect("a fixture grammar");
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars");
         let wasm = fs::read(fixtures.join(language).join(wasm)).unwrap();
-        let tags = fs::read(fixtures.join(language).join("tags.scm")).unwrap();
+        // Mara's own tags query, for a grammar without one.
+        let own = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../queries")
+            .join(language);
+        let tags = fs::read(own.join("tags.scm"))
+            .or_else(|_| fs::read(fixtures.join(language).join("tags.scm")))
+            .unwrap();
         let checksum = mara::grammar::checksum(&wasm, &tags);
         let directory = self
             .home()
