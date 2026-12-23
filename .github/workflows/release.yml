@@ -243,14 +243,14 @@ jobs:
       # The dist-tags before the run's first publication attempt, which Registry check compares.
       # An earlier attempt of this run uploaded them before it published anything; a re-run finds
       # that artifact and keeps it. Without one, no attempt has published, and the tags are read
-      # now. Should the download have failed although the artifact exists, the upload below fails,
-      # because an artifact's name is taken once per run.
+      # now. The action passes a `pattern` that matches nothing, but fails on a missing `name`, so
+      # that only a failed download stops the job here.
       - name: Find the dist-tags that an earlier attempt recorded
         uses: actions/download-artifact@v8
-        continue-on-error: true
         with:
-          name: dist-tags-before
+          pattern: dist-tags-before
           path: ${{ runner.temp }}/dist-tags
+          merge-multiple: true
       - name: Record the dist-tags of every package before the first publication
         id: dist-tags
         env:
