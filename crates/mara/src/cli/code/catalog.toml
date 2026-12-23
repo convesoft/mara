@@ -51,6 +51,7 @@ tags = ["https://raw.githubusercontent.com/convesoft/mara/067fa5b003add0d2edf4c7
 checksum = "blake3:8a0706fd454a90811494f35d558e5fd650feab2dc1d9823f63876d8c559ada41"
 extensions = ["sh", "bash", "bats"]
 comment_prefixes = ["#"]
+tests = { commit = "bc4a8e0e2fb087aae9236023904d6fa938212d11", checksum = "blake3:0caef4430d6602141b1713bd61bf9bbdb142be6f0b04060386bf09ea0e494813" }
 
 [languages.typescript]
 version = "0.23.2"
