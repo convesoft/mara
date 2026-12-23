@@ -18,7 +18,7 @@ tags = ["https://raw.githubusercontent.com/tree-sitter/tree-sitter-javascript/v0
 checksum = "blake3:d33c7fdd8b3ab70b1c37e9518a1abb382a08ac31be4183cd39adcbd0cfb2028b"
 extensions = ["js", "mjs", "cjs", "jsx"]
 comment_prefixes = ["//", "*"]
-tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake3:fb40180be060fed40eb78ebe0db634e98b28e557d3f262ce56842ff7564c2fb5" }
+tests = { commit = "f5de49e19e36587bcc63ba94f00bc0a45d155f57", checksum = "blake3:b75524892fc586e4402983b37a9e7ac67966b94f4f2761c6cb84ae9d0bd91eb2" }
 
 [languages.python]
 version = "0.25.0"
@@ -47,4 +47,4 @@ tags = [
 checksum = "blake3:5ca218b308ae51189c7c2fbae1282d1efb0cdaa1998fa2ca69a111e8027d0b86"
 extensions = ["ts", "mts", "cts"]
 comment_prefixes = ["//", "*"]
-tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake3:e92236818d82d6ccaa24a74f75a8c38675e1919f87fbcc20021a6700a4e4f231" }
+tests = { commit = "f5de49e19e36587bcc63ba94f00bc0a45d155f57", checksum = "blake3:e884f580e6b6f22c3e68eefd24623b347281c20679d12f8dc24b7905f6ba4aa6" }

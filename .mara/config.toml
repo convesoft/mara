@@ -19,7 +19,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 include = ["packages/mara-npm/tests/**/*.ts"]
 comment_prefixes = ["//"]
 grammar = { version = "0.23.2", checksum = "blake3:5ca218b308ae51189c7c2fbae1282d1efb0cdaa1998fa2ca69a111e8027d0b86" }
-tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake3:e92236818d82d6ccaa24a74f75a8c38675e1919f87fbcc20021a6700a4e4f231" }
+tests = { commit = "f5de49e19e36587bcc63ba94f00bc0a45d155f57", checksum = "blake3:e884f580e6b6f22c3e68eefd24623b347281c20679d12f8dc24b7905f6ba4aa6" }
 
 [rules]
 programs = [".mara/rules/*.dl"]
