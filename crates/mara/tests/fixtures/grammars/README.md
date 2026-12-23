@@ -1,6 +1,6 @@
 # Grammar fixtures
 
-Files of tree-sitter grammars for the [grammar tests](../../code/grammar.rs). Each `.wasm` is the unchanged release asset, except Lean's, which Mara builds because that grammar has no release. Each `tags.scm` is `queries/tags.scm` from the release's `tree-sitter-<language>.tar.gz`. A directory without a `tags.scm` is of a grammar that has none, and the tests take [Mara's own](../../../../../queries). Each directory keeps the grammar's MIT licence as `LICENSE`.
+Files of tree-sitter grammars for the [grammar tests](../../code/grammar.rs). Each `.wasm` is the unchanged release asset, except Lean's, which Mara builds because that grammar has no release. Each `tags.scm` is `queries/tags.scm` from the release's `tree-sitter-<language>.tar.gz`. A directory without a `tags.scm` is of a grammar that has none, and the tests take [Mara's own](../../../../../queries). Each directory keeps the grammar's licence as `LICENSE`: BSD-3-Clause for PostgreSQL, MIT for the others.
 
 | File | Source | SHA-256 |
 | --- | --- | --- |
@@ -15,5 +15,6 @@ Files of tree-sitter grammars for the [grammar tests](../../code/grammar.rs). Ea
 | `shell/tree-sitter-bash.wasm` | <https://github.com/tree-sitter/tree-sitter-bash/releases/tag/v0.25.1>, whose `tree-sitter-bash.tar.gz` holds no `queries/tags.scm` | `8292919c88a0f7d3fb31d0cd0253ca5a9531bc1ede82b0537f2c63dd8abe6a7a` |
 | `yaml/tree-sitter-yaml.wasm` | <https://github.com/tree-sitter-grammars/tree-sitter-yaml/releases/tag/v0.7.2>, whose `tree-sitter-yaml.tar.gz` holds no `queries/tags.scm` | `0a0e5ebcfeb0b2bf272d071396eeed107b2c4b2617b69d5959b13f78b357a4d6` |
 | `lean/tree-sitter-lean-lazy.wasm` | <https://github.com/travitch/tree-sitter-lean-lazy/tree/f5ff94e3b3c7dbbd0d8efbf788dadb9add57e867>, built by [`scripts/build-lean-grammar.sh`](../../../../../scripts/build-lean-grammar.sh) | `80e632205ba71292fd46a1f84fb4061cc9f4ed233d2fd73d3d832829bc8e2e74` |
+| `postgres/tree-sitter-postgres.wasm` | <https://github.com/gmr/tree-sitter-postgres/releases/tag/v19.0.0>, whose `tree-sitter-postgres.tar.gz` holds no `tags.scm` | `5147a8d6816424d3dc3527e824ff1579d392441a6de5b2ca54e35f2d0314413c` |
 
 The release assets' SHA-256 digests match those GitHub publishes for them, except for TypeScript's `.wasm`, for which it publishes none. The tests compute each grammar's pin checksum ([grammar assets](../../../../../docs/code.mara.md#grammar-assets)) from these files.
