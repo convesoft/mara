@@ -2,7 +2,7 @@
 //! found in a file, the markers of its comments and the declaration that owns each marker and each
 //! line.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// What a grammar found in one file, as byte ranges of its contents. The host parses; the
@@ -17,6 +17,8 @@ pub struct Syntax {
     pub declarations: Vec<SyntaxDeclaration>,
     /// The tests, once each match: the same test can be there twice.
     pub tests: Vec<NamedTest>,
+    /// The nodes whose tests the runner does not run, as the body of a function in Python.
+    pub excluded: Vec<Range<usize>>,
     /// The modules or suites that can hold tests.
     pub namespaces: Vec<Named>,
     /// The modules whose file the source names.
@@ -126,6 +128,9 @@ pub struct Outline {
     first_text: Vec<usize>,
     /// Where each declaration's parent node starts.
     parent_starts: Vec<Option<usize>>,
+    /// The declaration of each test that starts with its attributes, by where the text after them
+    /// starts.
+    attributed: HashMap<usize, usize>,
 }
 
 /// The offsets at which the lines of `contents` start; a last line without a line feed counts,
@@ -144,15 +149,18 @@ pub(super) fn line_starts(contents: &[u8]) -> Vec<usize> {
 }
 
 // @mara implements REQ-TEST-DECLARATIONS
-/// The tests of `syntax` by start, each with the namespaces around it, by a sweep over the nesting
-/// of their ranges.
+/// The tests of `collected` by start, each with the namespaces of `syntax` around it, by a sweep
+/// over the nesting of their ranges.
 fn tests(
     syntax: &Syntax,
+    collected: &[&NamedTest],
     cut: &dyn Fn(&Range<usize>) -> Range<usize>,
     line_of: &dyn Fn(usize) -> usize,
 ) -> Vec<Test> {
     // A name, and for a test whether its cases can have others.
-    let tests = (syntax.tests.iter()).map(|test| (&test.test, Some(test.derived)));
+    let tests = collected
+        .iter()
+        .map(|test| (&test.test, Some(test.derived)));
     let namespaces = syntax.namespaces.iter().map(|space| (space, None));
     let mut found: Vec<(Range<usize>, &str, Option<bool>)> = tests
         .chain(namespaces)
@@ -195,6 +203,25 @@ fn tests(
     tests
 }
 
+/// The tests of `syntax` that no excluded node contains, by start, and the others.
+fn collected<'s>(
+    syntax: &'s Syntax,
+    cut: &dyn Fn(&Range<usize>) -> Range<usize>,
+) -> (Vec<&'s NamedTest>, Vec<&'s NamedTest>) {
+    let mut found: Vec<&NamedTest> = syntax.tests.iter().collect();
+    found.sort_by_key(|test| cut(&test.test.range).start);
+    let mut excluded: Vec<Range<usize>> = syntax.excluded.iter().map(cut).collect();
+    excluded.sort_by_key(|range| range.start);
+    let (mut excluded, mut inside) = (excluded.into_iter().peekable(), 0);
+    found.into_iter().partition(|test| {
+        let start = cut(&test.test.range).start;
+        while let Some(node) = excluded.next_if(|node| node.start <= start) {
+            inside = inside.max(node.end);
+        }
+        inside <= start
+    })
+}
+
 /// The modules of `syntax` by start that no namespace contains: inside one, the directory that a
 /// path starts from depends on how the crate reaches the file.
 fn modules(
@@ -227,6 +254,34 @@ fn modules(
     modules
 }
 
+/// A comment and the text around it, so that no declaration that contains it reads the blank space
+/// beside it again.
+struct Trailing {
+    start: usize,
+    /// Its column when it is the first text of its line.
+    column: Option<usize>,
+    /// Where the text before it ends, and where that after it starts.
+    before: usize,
+    after: usize,
+}
+
+/// Where the declaration at `range`, which starts in `column`, ends without the comments at its end
+/// that are indented no deeper than it. In a language that nests by indentation, a grammar can put
+/// the comment above the next declaration, or one at the end of the file, inside the declaration
+/// before it.
+fn own_end(comments: &[Trailing], range: &Range<usize>, column: usize) -> usize {
+    let mut end = range.end;
+    let inside = comments.partition_point(|comment| comment.start < end);
+    for comment in comments[..inside].iter().rev() {
+        let outside = comment.column.is_some_and(|own| own <= column);
+        if !outside || comment.start <= range.start || comment.after < end {
+            break;
+        }
+        end = comment.before.max(range.start);
+    }
+    end
+}
+
 impl Outline {
     // @mara implements REQ-CODE-MARKER-LINKS
     /// The outline of `contents`, whose lines start at `starts`, from what a grammar found in
@@ -234,7 +289,7 @@ impl Outline {
     pub(super) fn new(contents: &[u8], starts: &[usize], syntax: &Syntax) -> Outline {
         let length = contents.len();
         let cut = |range: &Range<usize>| range.start.min(length)..range.end.min(length);
-        let first_text = starts
+        let first_text: Vec<usize> = starts
             .iter()
             .map(|&start| {
                 let line = &contents[start..];
@@ -244,40 +299,19 @@ impl Outline {
             })
             .collect();
         let line_of = |at: usize| starts.partition_point(|&start| start <= at).max(1);
-
-        let mut found: Vec<(Range<usize>, &SyntaxDeclaration)> = syntax
-            .declarations
-            .iter()
-            .map(|declaration| (cut(&declaration.range), declaration))
-            .filter(|(range, _)| !range.is_empty())
+        let column = |at: usize| at - starts[line_of(at) - 1];
+        let blank = |byte: &&u8| byte.is_ascii_whitespace();
+        let mut comments: Vec<Trailing> = (syntax.comments.iter().map(cut))
+            .filter(|range| !range.is_empty())
+            .map(|Range { start, end }| Trailing {
+                start,
+                column: (first_text[line_of(start) - 1] == start).then(|| column(start)),
+                before: start - contents[..start].iter().rev().take_while(blank).count(),
+                after: end + contents[end..].iter().take_while(blank).count(),
+            })
             .collect();
-        found.sort_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)));
-        found.dedup_by(|later, earlier| later.0 == earlier.0);
-        // Each declaration's parent, by a sweep over the nesting of their ranges.
-        let mut declarations = Vec::with_capacity(found.len());
-        let mut parent_starts = Vec::with_capacity(found.len());
-        let mut open: Vec<usize> = Vec::new();
-        for (range, declaration) in found {
-            while open.last().is_some_and(|&index: &usize| {
-                let open: &Declaration = &declarations[index];
-                open.range.end <= range.start
-            }) {
-                open.pop();
-            }
-            let index = declarations.len();
-            declarations.push(Declaration {
-                name: declaration.name.clone(),
-                first_line: line_of(range.start),
-                last_line: line_of(range.end.saturating_sub(1).max(range.start)),
-                parent: open.last().copied(),
-                range,
-            });
-            parent_starts.push(declaration.parent_start);
-            open.push(index);
-        }
+        comments.sort_by_key(|comment| comment.start);
 
-        let tests = tests(syntax, &cut, &line_of);
-        let modules = modules(syntax, &cut, &line_of);
         let mut runs: Vec<Run> = (syntax.comments.iter())
             .chain(&syntax.attributes)
             .map(cut)
@@ -289,6 +323,91 @@ impl Outline {
             .collect();
         runs.sort_by_key(|run| (run.range.start, std::cmp::Reverse(run.range.end)));
         runs.dedup_by(|later, earlier| later.range == earlier.range);
+        // Where the text after each run continues: the first byte that is no blank space and
+        // in no comment or attribute. Resolved from the last run back, each run once, so that
+        // a long run of comments costs linear work.
+        let count = runs.len();
+        let mut next = vec![0; count];
+        for index in (0..count).rev() {
+            let mut at = runs[index].range.end;
+            while contents.get(at).is_some_and(u8::is_ascii_whitespace) {
+                at += 1;
+            }
+            let following = runs.partition_point(|run| run.range.start < at);
+            next[index] = match runs.get(following) {
+                Some(run) if run.range.start == at && following > index => next[following],
+                _ => at,
+            };
+        }
+
+        // A test that starts with its attributes, as a decorated function in Python, is one
+        // declaration with the function below them. By where that starts, the range of the test.
+        let (mut collected, others) = collected(syntax, &cut);
+        let below = |test: &&NamedTest| {
+            let range = cut(&test.test.range);
+            let run = runs.partition_point(|run| run.range.start < range.start);
+            let starts = (runs.get(run)).is_some_and(|run| run.range.start == range.start);
+            starts.then(|| (next[run], range))
+        };
+        let whole: HashMap<usize, Range<usize>> = collected.iter().filter_map(below).collect();
+        // Of a function that is no test, only the declaration below its attributes counts.
+        let no_test: HashSet<Range<usize>> = others
+            .iter()
+            .filter_map(below)
+            .map(|(_, range)| range)
+            .collect();
+        let below_attributes = |range: &Range<usize>| {
+            (whole.get(&range.start)).is_some_and(|test| test.end == range.end)
+        };
+        collected.retain(|test| !below_attributes(&cut(&test.test.range)));
+
+        let mut found: Vec<(Range<usize>, &SyntaxDeclaration)> = syntax
+            .declarations
+            .iter()
+            .map(|declaration| (cut(&declaration.range), declaration))
+            .filter(|(range, _)| {
+                !range.is_empty() && !below_attributes(range) && !no_test.contains(range)
+            })
+            .collect();
+        found.sort_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)));
+        found.dedup_by(|later, earlier| later.0 == earlier.0);
+        // Each declaration's parent and end, by a sweep over the nesting of their ranges. A
+        // declaration ends where its parent does at the latest, so that the comments cut from the
+        // parent are not visited again.
+        let mut declarations = Vec::with_capacity(found.len());
+        let mut parent_starts = Vec::with_capacity(found.len());
+        let mut attributed = HashMap::new();
+        let below: HashMap<&Range<usize>, usize> =
+            whole.iter().map(|(&below, test)| (test, below)).collect();
+        let mut open: Vec<usize> = Vec::new();
+        for (mut range, declaration) in found {
+            while open.last().is_some_and(|&index: &usize| {
+                let open: &Declaration = &declarations[index];
+                open.range.end <= range.start
+            }) {
+                open.pop();
+            }
+            let index = declarations.len();
+            if let Some(&below) = below.get(&range) {
+                attributed.insert(below, index);
+            }
+            if let Some(&parent) = open.last() {
+                range.end = range.end.min(declarations[parent].range.end);
+            }
+            range.end = own_end(&comments, &range, column(range.start));
+            declarations.push(Declaration {
+                name: declaration.name.clone(),
+                first_line: line_of(range.start),
+                last_line: line_of(range.end.saturating_sub(1).max(range.start)),
+                parent: open.last().copied(),
+                range,
+            });
+            parent_starts.push(declaration.parent_start);
+            open.push(index);
+        }
+
+        let tests = tests(syntax, &collected, &cut, &line_of);
+        let modules = modules(syntax, &cut, &line_of);
         let mut outline = Outline {
             declarations,
             tests,
@@ -296,23 +415,8 @@ impl Outline {
             runs,
             first_text,
             parent_starts,
+            attributed,
         };
-        // Where the text after each run continues: the first byte that is no blank space and
-        // in no comment or attribute. Resolved from the last run back, each run once, so that
-        // a long run of comments costs linear work.
-        let count = outline.runs.len();
-        let mut next = vec![0; count];
-        for index in (0..count).rev() {
-            let mut at = outline.runs[index].range.end;
-            while contents.get(at).is_some_and(u8::is_ascii_whitespace) {
-                at += 1;
-            }
-            let following = outline.runs.partition_point(|run| run.range.start < at);
-            next[index] = match outline.runs.get(following) {
-                Some(run) if run.range.start == at && following > index => next[following],
-                _ => at,
-            };
-        }
         for index in 0..count {
             let range = outline.runs[index].range.clone();
             let line = line_of(range.start);
@@ -330,9 +434,13 @@ impl Outline {
         outline
     }
 
-    /// The declaration that starts at `at`, on line `line`, or whose parent node starts there
-    /// and which starts on the same line, as a function in an `export` statement does.
+    /// The declaration that starts at `at`, on line `line`, or with the attributes before `at`, as
+    /// a decorated test does, or whose parent node starts there and which starts on the same line,
+    /// as a function in an `export` statement does.
     fn preceded(&self, at: usize, line: usize) -> Option<Owner> {
+        if let Some(&test) = self.attributed.get(&at) {
+            return Some(Owner::Declaration(test));
+        }
         let index = (self.declarations).partition_point(|declaration| declaration.range.start < at);
         let declaration = self.declarations.get(index)?;
         let in_parent = self.parent_starts[index] == Some(at) && declaration.first_line == line;
