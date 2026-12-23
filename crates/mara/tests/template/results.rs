@@ -872,3 +872,218 @@ fn a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests() {
         .collect();
     assert_eq!(states, ["not_run", "not_run"]);
 }
+
+const SMOKE: &str = "web/smoke.test.ts";
+
+/// A TypeScript project with `source` in [`SMOKE`] and the requirement REQ-ALPHA.
+fn smoke(source: &str) -> Project {
+    let mut project = project_in("typescript", "0.23.2", "web/**/*.ts");
+    project.write(&[accepted("REQ-ALPHA")]);
+    project.code(&[(SMOKE, source.to_owned())]);
+    project
+}
+
+/// One case for each title and line, as a runner that reports lines gives them, with its result.
+fn on_lines(cases: &[(&str, u32, &str)]) -> Value {
+    let row = |(title, line, result): &(&str, u32, &str)| {
+        let case = format!("{SMOKE}:{line} {title}");
+        json!(["run", "now", case, 1, result, SMOKE, line, "", title])
+    };
+    cases.iter().map(row).collect()
+}
+
+/// The states of REQ-ALPHA's test by case title, the unmatched cases, and the gate's outcome.
+fn attributed(project: &Project, cases: &Value) -> (Vec<String>, Vec<String>, String) {
+    let title = |case: &str| case.rsplit(' ').next().unwrap().to_owned();
+    let mut states: Vec<String> = (results(project, cases, "now", true).iter())
+        .map(|row| format!("{}: {}", title(&row[4]), row[5]))
+        .collect();
+    states.sort();
+    let input = project.input("test_case", cases);
+    let args = ["--input", &input, "--input", "candidate=now"];
+    let unmatched = project.rows("execute", "unmatched-cases", &args);
+    let unmatched = unmatched
+        .iter()
+        .map(|row| format!("{}: {}", title(&row[0]), row[1]))
+        .collect();
+    let complete = [&args[..], &["--complete", "test_case"]].concat();
+    (states, unmatched, gate(project, "REQ-ALPHA", &complete).0)
+}
+
+/// Titles that source computes cannot be compared with a case, so only their lines tell them apart.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+#[test]
+fn a_case_on_the_line_of_two_tests_that_it_could_be_proves_neither() {
+    let check = |source: &str, cases: &[(&str, u32, &str)], expected: (&[&str], &[&str], &str)| {
+        let (states, unmatched, outcome) = attributed(&smoke(source), &on_lines(cases));
+        assert_eq!(states, expected.0, "{source}");
+        assert_eq!(unmatched, expected.1, "{source}");
+        assert_eq!(outcome, expected.2, "{source}");
+    };
+    let marked = "if (alpha) {\n// @mara verifies REQ-ALPHA\n";
+    let (alpha, beta) = (("alpha", 3, "pass"), ("beta", 3, "pass"));
+    let ambiguous = "ambiguous";
+    let shared = format!("{marked}test(first, () => {{}}); }} test(second, () => {{}});\n");
+    check(
+        &shared,
+        &[beta],
+        (&["beta: ambiguous"], &["beta: ambiguous"], "failed"),
+    );
+    let both = [alpha, beta].map(|(title, ..)| format!("{title}: {ambiguous}"));
+    let both = both.each_ref().map(String::as_str);
+    check(&shared, &[alpha, beta], (&both, &both, "failed"));
+
+    // On a line of its own, the test has its own result, or none.
+    let separate = format!("{marked}test(first, () => {{}}); }}\ntest(second, () => {{}});\n");
+    let beta_below = ("beta", 4, "pass");
+    check(&separate, &[beta_below], (&[": not_run"], &[], "failed"));
+    check(
+        &separate,
+        &[alpha, beta_below],
+        (&["alpha: pass"], &[], "passed"),
+    );
+
+    // Plain titles tell two tests of one line apart.
+    let plain = format!("{marked}test(\"alpha\", () => {{}}); }} test(\"beta\", () => {{}});\n");
+    check(&plain, &[beta], (&[": not_run"], &[], "failed"));
+    check(&plain, &[alpha, beta], (&["alpha: pass"], &[], "passed"));
+    let failed = ("beta", 3, "fail");
+    check(&plain, &[alpha, failed], (&["alpha: pass"], &[], "passed"));
+
+    // A computed title beside a plain one can be equal to it.
+    let mixed = format!("{marked}test(\"alpha\", () => {{}}); }} test(second, () => {{}});\n");
+    check(&mixed, &[beta], (&[": not_run"], &[], "failed"));
+    check(
+        &mixed,
+        &[alpha],
+        (&["alpha: ambiguous"], &["alpha: ambiguous"], "failed"),
+    );
+}
+
+/// Identical tests on one line have equal cases, whichever of them ran.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+#[test]
+fn a_case_of_identical_tests_on_one_line_proves_neither() {
+    let one = "// @mara verifies REQ-ALPHA\ntest(\"same\", () => {});";
+    let same = on_lines(&[("same", 2, "pass")]);
+    let judge = |source: &str| attributed(&smoke(source), &same);
+    let ambiguous = vec!["same: ambiguous".to_owned()];
+    // Their last lines can differ.
+    for second in [
+        "test(\"same\", () => {});\n",
+        "test(\"same\", () => {\n});\n",
+    ] {
+        assert_eq!(
+            judge(&format!("{one} {second}")),
+            (ambiguous.clone(), ambiguous.clone(), "failed".to_owned())
+        );
+    }
+    let passed = (vec!["same: pass".to_owned()], vec![], "passed".to_owned());
+    assert_eq!(judge(&format!("{one}\n")), passed);
+    // The same test on another line, or in a suite, is another one.
+    assert_eq!(
+        judge(&format!("{one}\ntest(\"same\", () => {{}});\n")),
+        passed
+    );
+}
+
+/// The rows of `test-execution`, sorted, each without its path unless that is empty, for `cases`.
+fn execution(project: &Project, cases: &Value, args: &[&str]) -> Vec<String> {
+    let input = project.input("test_case", cases);
+    let args = [&["--input", &input], args].concat();
+    let rows = project.rows("view", "test-execution", &args);
+    let mut rows: Vec<String> = (rows.iter())
+        .map(|row| match row[0].is_empty() {
+            true => format!("no path: {} {}", row[7], row[8]),
+            false => format!("{} {}", row[1..8].join("|"), row[8])
+                .trim_end()
+                .to_owned(),
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+// @mara verifies REQ-LEAN-TEST-EXECUTION
+#[test]
+fn every_test_has_its_results_whether_a_contract_links_it_or_not() {
+    let project = smoke(
+        "// @mara verifies REQ-ALPHA\ntest(\"linked\", () => {});\ntest(\"passes\", () => {});\n\
+         test(\"fails\", () => {});\ntest.skip(\"skipped\", () => {});\n\
+         test(\"flaky\", () => {});\ntest(\"never ran\", () => {});\n\
+         test(\"twin\", () => {}); test(\"twin\", () => {});\n\
+         describe(\"suite\", () => {\n  test(\"earlier\", () => {});\n});\n",
+    );
+    let mut cases = on_lines(&[
+        ("linked", 2, "pass"),
+        ("passes", 3, "pass"),
+        ("fails", 4, "fail"),
+        ("skipped", 5, "skipped"),
+        ("flaky", 6, "fail"),
+        ("twin", 8, "pass"),
+    ]);
+    let rows = cases.as_array_mut().unwrap();
+    let mut retry = rows[4].clone();
+    (retry[3], retry[4]) = (2.into(), "pass".into());
+    let case = "old earlier";
+    let old = json!([
+        "run", "before", case, 1, "pass", SMOKE, 10, "suite", "earlier"
+    ]);
+    rows.extend([retry, old]);
+
+    // Line, suite, declaration, identical tests on the line, contracts, case and state.
+    let known = |never: &str| {
+        let case = |line: u32, title: &str| format!("{SMOKE}:{line} {title}");
+        vec![
+            "10|suite|earlier|1|0||stale".to_owned(),
+            format!("2||linked|1|1|{}|pass", case(2, "linked")),
+            format!("3||passes|1|0|{}|pass", case(3, "passes")),
+            format!("4||fails|1|0|{}|fail", case(4, "fails")),
+            format!("5||skipped|1|0|{}|skipped", case(5, "skipped")),
+            format!("6||flaky|1|0|{}|flaky", case(6, "flaky")),
+            format!("7||never ran|1|0||{never}"),
+            format!("8||twin|2|0|{}|ambiguous", case(8, "twin")),
+        ]
+    };
+    let now = ["--input", "candidate=now"];
+    let complete = [&now[..], &["--complete", "test_case"]].concat();
+    assert_eq!(execution(&project, &cases, &complete), known("not_run"));
+    // A partial report cannot say that a test did not run, and says that it is partial.
+    let mut partial = known("unavailable");
+    partial.push("no path: unavailable test_case".to_owned());
+    assert_eq!(execution(&project, &cases, &now), partial);
+
+    // A complete report without a case, as of a runner that found no test.
+    let states = |rows: Vec<String>| -> Vec<String> {
+        let last = |row: String| row.rsplit('|').next().unwrap().to_owned();
+        let mut states: Vec<String> = rows.into_iter().map(last).collect();
+        states.dedup();
+        states
+    };
+    let none = execution(&project, &json!([]), &complete);
+    assert_eq!((none.len(), states(none)), (8, vec!["not_run".to_owned()]));
+    // Without one candidate, no result counts.
+    let two = project.input("candidate", &json!([["now"], ["before"]]));
+    let args = ["--input", &two, "--complete", "test_case"];
+    assert_eq!(
+        states(execution(&project, &cases, &args)),
+        ["unavailable", "no path: unavailable candidate"]
+    );
+
+    // A document that is no text hides its contracts, so that `contracts` can be too low.
+    let document = project.path().join("docs/unread.mara.md");
+    fs::write(&document, b"\xff").unwrap();
+    let mut unread = known("not_run");
+    unread.push("no path: unavailable documents".to_owned());
+    assert_eq!(execution(&project, &cases, &complete), unread);
+    fs::remove_file(document).unwrap();
+
+    // Code that cannot be scanned as configured hides its tests, and the view says so.
+    fs::remove_dir_all(project.root().join("home/.cache/mara/tests")).unwrap();
+    assert_eq!(
+        execution(&project, &cases, &complete),
+        ["no path: unavailable code"]
+    );
+}

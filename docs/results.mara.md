@@ -54,7 +54,7 @@ Vitest prints an error that no test caught, exits with a failure and leaves it o
 | `pass` | Every attempt of the case passed |
 | `flaky` | Some attempts passed and others did not |
 | `fail`, `error`, `skipped` | No attempt passed. The worst result is shown, in this order |
-| `ambiguous` | The case fits several tests, so it proves none of them |
+| `ambiguous` | The case fits [several tests](#when-a-case-fits-several-tests), so it proves none of them |
 | `stale` | Only results of another candidate name this test |
 | `not_run` | The complete results hold no case for this test |
 | `unavailable` | No case was found and the results are not marked complete, or the request names no single candidate |
@@ -72,7 +72,35 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | `no_declaration` | The file is known, but source declares no such test there. A macro or a function of another file can generate it, the binary can have a test harness of its own, or a Vitest file or hook failed outside its tests |
 | `unknown_file` | The case is in no file of the project, or `cargo metadata` describes no such binary, as for a setup script |
 
+### When a case fits several tests
+
+- Mara compares a plain title with the case. It cannot compare a [computed title](#test-declarations), so only the line tells such a test apart. After `test(first, …); test(second, …)` on one line, a case of that line is `ambiguous`. Put each test on a line of its own.
+- A test with a plain title and one with a computed title on one line both fit a case with the plain title.
+- Nothing tells tests of the same line, suite and name apart. A case that fits them is `ambiguous`, also when only one of them ran.
+
 A case of a module with a conditional path, `#[cfg_attr(…, path = "…")]`, counts for a test of the same name in the module's default file.
+
+## See the results of every test
+
+`test-execution` takes the same inputs as `test-results` and covers every [test in source](#test-declarations), with or without a contract.
+
+```sh
+mara query view test-execution --input test_case=@target/cases.json \
+  --input candidate="$(git rev-parse HEAD)" --complete test_case
+```
+
+| Column | Holds |
+| --- | --- |
+| `path`, `line`, `suite`, `declaration` | The test |
+| `occurrences` | The number of tests with the same line, suite and name |
+| `contracts` | The number of contracts, not retired, that a `verifies` marker on the test names. Tests of one line and name in different suites share it |
+| `case`, `state` | A case of the test and [its state](#read-the-states), or an empty case and `stale`, `not_run` or `unavailable` |
+| `missing` | Empty, except in a row without a path |
+
+- A row without a path has the state `unavailable` and names in `missing` what the request lacks: one `candidate`, `test_case` marked complete, `code` that could all be scanned, or `documents` that could all be read. With such a row, the other rows may not show every test, result or contract.
+- `not_run` shows a test that the runner did not find, as after its file was renamed to a name that the runner ignores. A complete report without a case makes every test `not_run`.
+- Only tests that Mara recognizes have a row. [`unmatched-cases`](#read-the-states) lists the cases that belong to none of them. A project without a [test query](#test-declarations) has no row at all.
+- The view judges nothing and takes no `--id`. An unlinked test that failed fails no contract. The project decides what to do about it.
 
 ## Gate contracts on their tests
 
@@ -111,7 +139,8 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - To publish a fix, merge it to `main` first. Then name that commit in `crates/mara/src/cli/code/catalog.toml` for new pins. Existing projects can take it at once with `--tests`.
 - A Rust test is a function with an attribute whose path ends in `test`, such as `#[test]` or `#[tokio::test]`, or in `rstest`, `test_case` or `test_matrix`. The last three generate cases in a module with the function's name.
 - A JavaScript or TypeScript test is a call of `test` or `it` with a title, also with Vitest's modifiers, such as `test.skip`, `it.skipIf(…)` and `test.each(…)`. `describe` and `suite` give the suites. A marker above the call belongs to it.
-- A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`.
+- A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`. Mara cannot see that such a call shares the line of a test with a [computed title](#when-a-case-fits-several-tests), and would give its case to that test. Keep them on separate lines.
+- The query at commit `3238eb1`, which the catalog pins, also misses a title in parentheses or with a type, `await`, `new`, an assignment or a unary operator, as `test(name as string, …)`. The query in the repository finds them.
 - A test's name is the text of a plain title. A title with an escape, a substitution or an expression keeps its source form, as `` `adds ${n}` ``.
 - The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. Mara adds `@test.derived` for a test whose cases can have other names. Tests, modules and suites own markers as the declarations of `tags.scm` do. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
 - `@test.module.definition`, `@test.module.name` and `@test.module.path` capture a module that names its file. The Rust query finds `#[path = "…"] mod name;`. Mara follows it when the module is outside every inline module and the file is in the project. Below such a file, it follows inline modules and further modules with a `#[path]`.
@@ -154,7 +183,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 | Status | Accepted |
 | Derives from | [REQ-CODE-MARKER-LINKS](code.mara.md#01M7BF6GPD85NN3TCFJE7RCKWB) |
 
-At the grammar level, `test_declaration` holds one row for each test that a [test query](#test-declarations) finds: its path, first and last line, the names of the modules or suites around it joined with `::`, its name, and whether its cases can have other names. `test_module` holds one row for each module that names its file. A file that fell back to the basic level gives no row.
+At the grammar level, `test_declaration` holds a row for each test that a [test query](#test-declarations) finds: its path, first and last line, the names of the modules or suites around it joined with `::`, its name, and whether its cases can have other names. `test_occurrence` numbers the tests that have the same first line, suite and name, so that identical tests stay apart. `test_module` holds one row for each module that names its file. A file that fell back to the basic level gives no row.
 
 ---
 
@@ -183,6 +212,21 @@ At the grammar level, `test_declaration` holds one row for each test that a [tes
 | Derives from | [REQ-LEAN-CHANGE-IMPACT](project.mara.md#01MAF4NS5NNA0VVWFHBA4XG0FM) |
 
 In a lean project, `test-results` shows for each non-retired contract the [state](#read-the-states) of every case of every test linked with `verifies`. A case counts for a test only when exactly one declaration [fits it](#01MAFH527C2BWJ88XK696QHSZR). Every linked test has a row, and a missing, stale, ambiguous or repeated result is never shown as `pass` unless all its attempts passed for the requested candidate.
+
+---
+
+<a id="01MAGVTTTQ7H0ME3EC8WZ913EK"></a>
+
+## Show the results of every test
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-LEAN-TEST-EXECUTION |
+| Status | Accepted |
+| Derives from | [REQ-LEAN-TEST-RESULTS](#01MAF9GSPEZ6HDXQZYXARKRX64) |
+| Derives from | [REQ-TEST-DECLARATIONS](#01MAF9GSPEPVZKQPP9YXZ8Z090) |
+
+In a lean project, `test-execution` shows the [state](#read-the-states) of every case of every [test in source](#test-declarations) for the one requested candidate, and how many contracts link the test. It never shows a test without a case as `not_run` unless the results are complete. If the candidate, complete results, a complete code scan or a document is missing, a row says so.
 
 ---
 
@@ -276,6 +320,23 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 
 ---
 
+<a id="01MAGVTVGRDHM5XBGE6J0XBBSZ"></a>
+
+## Show unlinked tests in a view of their own
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-ALL-TESTS-IN-A-VIEW |
+| Status | Accepted |
+| Justifies | [REQ-LEAN-TEST-EXECUTION](#01MAGVTTTQ7H0ME3EC8WZ913EK) |
+
+- **Decision** `test-execution` and `test-results` read one relation of results, so a linked test has the same states in both.
+- **Decision** Missing evidence is a row, not an empty result. Tests in a file that could not be scanned would otherwise be left out without a word.
+- **Rejected** Rows for unlinked tests in `test-results`. They have no contract, and the gate reads the view.
+- **Rejected** A gate over all tests. The runner already fails on a failed test, and which skipped or missing tests a project accepts is its own policy.
+
+---
+
 <a id="01MAFH525G4P32NC704763CMC6"></a>
 
 ## Read Vitest's JSON report
@@ -304,5 +365,7 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 | Justifies | [REQ-LEAN-TEST-RESULTS](#01MAF9GSPEZ6HDXQZYXARKRX64) |
 
 - **Decision** A case with a line fits the test whose lines hold it. A plain title must also be equal, so that source edited after the run gives no result to another test. A [derived name](#test-declarations) cannot be compared.
+- **Decision** A case that fits two tests of one line proves neither, whether their titles are computed or their line, suite and name are equal. The report rows have no column to tell them apart.
 - **Decision** A case without a line fits the test with its path, modules and name. It also fits a Rust function whose macro generates cases, when it is in the module with that function's name.
+- **Rejected** Preferring the plain title when a computed one on the same line also fits. The computed title can be equal to it, and its pass would then count for a test that did not run.
 - **Rejected** Patterns from titles, as `adds .*` for `adds %i`. A case can fit the pattern of another test, and a wholly computed title fits everything.

@@ -2,6 +2,7 @@
 //! found in a file, the markers of its comments and the declaration that owns each marker and each
 //! line.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// What a grammar found in one file, as byte ranges of its contents. The host parses; the
@@ -65,6 +66,9 @@ pub struct Test {
     /// 1-based.
     pub first_line: usize,
     pub last_line: usize,
+    /// 1 for the first test that starts on this line with this suite and name, then one more for
+    /// each later one.
+    pub occurrence: usize,
 }
 
 /// A node that `tags.scm` captures as a definition.
@@ -164,19 +168,25 @@ fn tests(
         (&later.0, later.1, later.2.is_some()) == (&earlier.0, earlier.1, earlier.2.is_some())
     });
     let mut open: Vec<(usize, &str)> = Vec::new();
-    let mut tests = Vec::new();
+    let mut tests: Vec<Test> = Vec::new();
+    let mut occurrences: HashMap<(usize, String, &str), usize> = HashMap::new();
     for (range, name, test) in found {
         while open.last().is_some_and(|&(end, _)| end <= range.start) {
             open.pop();
         }
         if let Some(derived) = test {
             let names: Vec<&str> = open.iter().map(|&(_, name)| name).collect();
+            let (suite, first_line) = (names.join("::"), line_of(range.start));
+            let occurrence = (occurrences.entry((first_line, suite.clone(), name)))
+                .and_modify(|count| *count += 1)
+                .or_insert(1);
             tests.push(Test {
                 name: name.to_owned(),
-                suite: names.join("::"),
+                suite,
                 derived,
-                first_line: line_of(range.start),
+                first_line,
                 last_line: line_of(range.end - 1),
+                occurrence: *occurrence,
             });
         } else {
             open.push((range.end, name));

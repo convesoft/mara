@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::{CONFIG_PATH, EntryKind, Named, Rules};
 use crate::diagnostic::Diagnostic;
-use crate::facts::{CODE_LINK, CODE_SOURCE, Column, InputDecl, TEST_DECLARATION, TEST_MODULE};
+use crate::facts::{
+    CODE_LINK, CODE_SOURCE, Column, InputDecl, TEST_DECLARATION, TEST_MODULE, TEST_OCCURRENCE,
+};
 use crate::program::{self, BoundaryError, ColumnKind, DECLARATIONS, Files, Program};
 
 /// Which declared files run as programs.
@@ -58,7 +60,7 @@ pub struct PlannedEntry {
 
 impl Planned {
     /// Whether its run reads code: a clause of the program names `code_link`,
-    /// `test_declaration` or `test_module`, or one of its entries consumes one.
+    /// `test_declaration`, `test_occurrence` or `test_module`, or one of its entries consumes one.
     pub fn uses_code(&self) -> bool {
         self.reads(CODE_LINK) || self.uses_tests()
     }
@@ -66,7 +68,9 @@ impl Planned {
     /// Whether its run reads the tests in source. Another run gets none, so that a moved test
     /// does not change its key.
     pub fn uses_tests(&self) -> bool {
-        self.reads(TEST_DECLARATION) || self.reads(TEST_MODULE)
+        [TEST_DECLARATION, TEST_OCCURRENCE, TEST_MODULE]
+            .iter()
+            .any(|relation| self.reads(relation))
     }
 
     fn reads(&self, relation: &str) -> bool {

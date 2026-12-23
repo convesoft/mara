@@ -1330,6 +1330,10 @@ fn refuses_a_document_longer_than_its_offsets_can_reach() {
         |_, _| {},
     );
     assert_eq!(problems(&over), [(1, "document-too-large")]);
+    assert_eq!(
+        over.refusal("a.mara.md").unwrap().code,
+        "document-too-large"
+    );
     assert!(over.items.is_empty() && over.units.is_empty() && over.words.is_empty());
     assert_eq!(work.parses, 1);
     assert_eq!(MAX_DOCUMENT_BYTES as u64, u64::from(u32::MAX));
@@ -1492,4 +1496,21 @@ fn footnotes_keep_the_parser_label_and_the_first_matching_definition() {
         let span = reference.definition.clone().unwrap();
         assert_eq!(&text[span], definition);
     }
+}
+
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+#[test]
+fn only_a_document_that_was_not_read_at_all_is_refused() {
+    let refusal = |bytes: &[u8]| {
+        let document = parse(bytes, &mut WorkCounts::default());
+        let found = document.refusal("a.mara.md")?;
+        Some((found.code.to_string(), found.path, found.line))
+    };
+    let refused = Some(("invalid-utf8".to_owned(), "a.mara.md".to_owned(), 2));
+    assert_eq!(refusal(b"# A\n\xff\n"), refused);
+    // Read, without and with a problem of its contents.
+    assert_eq!(refusal(b"# A\n"), None);
+    let anchor = "<a id=\"01M7D8DZ2663WP3A0300000001\"></a>\n";
+    assert!(!problems(&parse(anchor.as_bytes(), &mut WorkCounts::default())).is_empty());
+    assert_eq!(refusal(anchor.as_bytes()), None);
 }

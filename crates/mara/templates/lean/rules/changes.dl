@@ -1,6 +1,7 @@
 .once
-// Verification lost between two revisions. `verification-snapshot` exports one revision and
-// `verification-changes` compares an exported baseline with the project as it is now.
+// Verification lost between two revisions. `verification-snapshot` exports one revision.
+// `verification-changes` and `test-changes` compare an exported baseline with the project as it is
+// now: the first its contracts and their links, the second its tests, linked or not.
 
 .include "mara.dl"
 
@@ -12,12 +13,15 @@
 .decl baseline(item: Mid, record: symbol, name: symbol, value: symbol, id: Id, status: Status, required: symbol, revision: symbol, path: Path, line: number, suite: symbol, declaration: symbol)
 .decl baseline_revision(revision: symbol)
 
-// Query: verification-snapshot (format 1). Each row is one record:
+// Query: verification-snapshot (format 2). Each row is one record:
 // - `snapshot`: a property of the whole export, without an item: name and value.
 // - `item`: a goal, requirement, decision or verification-gap risk: its type as the name, its
 //   content revision as the value.
 // - `link`: a code link of a requirement or decision: its relation as the name.
-// - `test`: a test in source, linked or not, without an item: `own` or `derived` as the name.
+// - `test`: a test in source, linked or not, without an item: `own` or `derived` as the name, and
+//   as the value which of the tests of its line, suite and declaration it is, from 1.
+// - `unread`: a document that could not be read, or a place that could hide one, without an item:
+//   the reason as the name.
 // - `relation`: a relation between two exported items: its name, and the target's MID as the value.
 .decl contract_type(type: symbol)
 contract_type("requirement").
@@ -51,10 +55,12 @@ snapshot_record(M, "relation", R, X, I, "", "", "", P, N, "", "") :-
     required_level(M, _),
     required_level(X, _),
     item(M, _, I, _, _, _).
-snapshot_record("", "test", C, "", "", "", "", "", P, N, S, D) :- test_declaration(P, N, _, S, D, C).
+snapshot_record("", "test", C, to_string(O), "", "", "", "", P, N, S, D) :-
+    test_occurrence(P, N, _, S, D, C, O).
+snapshot_record("", "unread", W, "", "", "", "", "", P, N, "", "") :- unread_document_reason(P, N, W).
 
 .decl snapshot_property(name: symbol, value: symbol)
-snapshot_property("format", "1").
+snapshot_property("format", "2").
 snapshot_property("revision", R) :- snapshot_revision(R).
 snapshot_property("scan", S) :- snapshot_scan(S).
 snapshot_property("code", "complete") :- source_complete("code").
@@ -104,6 +110,22 @@ verification_snapshot("", "snapshot", N, V, "", "", "", "", "", 0, "", "") :-
     .decl holds(path: Path, suite: symbol, declaration: symbol)
     holds(P, S, D) :- link(_, _, P, S, D, _), D != "".
     holds(P, S, D) :- row(_, "test", _, _, _, _, _, _, P, _, S, D).
+
+    // The tests of one name in one suite of a file: their number and the first one's line.
+    .decl test(path: Path, suite: symbol, declaration: symbol, line: number, kind: symbol, occurrence: symbol)
+    test(P, S, D, N, C, O) :- row(_, "test", C, O, _, _, _, _, P, N, S, D).
+
+    .decl named(path: Path, suite: symbol, declaration: symbol)
+    named(P, S, D) :- test(P, S, D, _, _, _).
+
+    .decl tests(path: Path, suite: symbol, declaration: symbol, total: number, line: number)
+    tests(P, S, D, C, F) :-
+        named(P, S, D),
+        C = count : { test(P, S, D, _, _, _) },
+        F = min N : { test(P, S, D, N, _, _) }.
+
+    .decl unread(reason: symbol, path: Path, line: number)
+    unread(W, P, N) :- row(_, "unread", W, _, _, _, _, _, P, N, _, _).
 
     .decl relation(name: symbol, source: Mid, target: Mid, path: Path, line: number)
     relation(R, M, X, P, N) :-
@@ -190,7 +212,8 @@ cand.row(M, K, N, V, I, S, L, H, P, X, U, D) :-
 id_of(M, I) :- base.known(M, _, I, _, _, _, _, _, _).
 id_of(M, I) :- cand.known(M, _, I, _, _, _, _, _, _), !base.has(M).
 
-// Why the evidence allows no comparison, with what each side holds.
+// Why the evidence allows no comparison, with what each side holds. For a document,
+// `unread_evidence` has the place too.
 .decl property_name(name: symbol)
 property_name("format").
 property_name("revision").
@@ -210,7 +233,7 @@ unavailable("baseline-property", N, "repeated") :-
     base.property(N, W),
     V < W.
 unavailable("baseline-not-complete", "", "") :- !source_complete("baseline").
-unavailable("baseline-format", V, "1") :- base.property("format", V), V != "1".
+unavailable("baseline-format", V, "2") :- base.property("format", V), V != "2".
 unavailable("baseline-truncated", V, to_string(N)) :-
     base.property("records", V),
     N = count : { baseline(_, K, _, _, _, _, _, _, _, _, _, _), K != "snapshot" },
@@ -221,7 +244,11 @@ unavailable("baseline-revision", V, R) :-
     V != R.
 unavailable("baseline-revision", V, "") :- base.property("revision", V), !baseline_revision(_).
 unavailable("baseline-code", V, "") :- base.property("code", V), V != "complete".
-unavailable("baseline-documents", V, "") :- base.property("documents", V), V != "complete".
+unavailable("baseline-documents", V, "") :-
+    base.property("documents", V),
+    V != "complete",
+    !base.unread(_, _, _).
+unavailable("baseline-documents", W, "") :- base.unread(W, _, _).
 unavailable("baseline-repeated-mid", I, "") :- base.repeated(M), base.known(M, _, I, _, _, _, _, _, _).
 unavailable("scan-differs", V, W) :-
     base.property("scan", V),
@@ -230,8 +257,18 @@ unavailable("scan-differs", V, W) :-
 unavailable("candidate-property", "", N) :- property_name(N), !cand.property(N, _).
 unavailable("candidate-property", "", N) :- cand.property(N, V), cand.property(N, W), V < W.
 unavailable("candidate-code", "", V) :- cand.property("code", V), V != "complete".
-unavailable("candidate-documents", "", V) :- cand.property("documents", V), V != "complete".
+unavailable("candidate-documents", "", W) :- cand.unread(W, _, _).
 unavailable("candidate-repeated-mid", "", I) :- cand.repeated(M), cand.known(M, _, I, _, _, _, _, _, _).
+
+.decl unread_evidence(reason: symbol, before: symbol, before_path: Path, before_line: number, after: symbol, after_path: Path, after_line: number)
+unread_evidence("baseline-documents", W, P, N, "", "", 0) :- base.unread(W, P, N).
+unread_evidence("candidate-documents", "", "", 0, W, P, N) :- cand.unread(W, P, N).
+
+.decl unavailable_evidence(reason: symbol, before: symbol, before_path: Path, before_line: number, after: symbol, after_path: Path, after_line: number)
+unavailable_evidence(R, V, P, N, W, Q, K) :- unread_evidence(R, V, P, N, W, Q, K).
+unavailable_evidence(R, V, "", 0, W, "", 0) :-
+    unavailable(R, V, W),
+    !unread_evidence(R, V, _, _, W, _, _).
 
 .decl comparable(yes: symbol)
 comparable("yes") :- !unavailable(_, _, _).
@@ -350,8 +387,8 @@ retarget_outcome(M, "verifies", M, "enforces", "review") :-
 // View: verification-changes. An `unavailable` row for each reason that the evidence allows no
 // comparison, or one `complete` row and the findings.
 .decl verification_changes(item: Mid, id: Id, outcome: symbol, change: symbol, origin: Mid, origin_id: Id, decision: Id, relation: symbol, before: symbol, before_path: Path, before_line: number, after: symbol, after_path: Path, after_line: number, via: symbol)
-verification_changes("", "", "unavailable", Why, "", "", "", "", V, "", 0, W, "", 0, "") :-
-    unavailable(Why, V, W).
+verification_changes("", "", "unavailable", Why, "", "", "", "", V, P, N, W, Q, K, "") :-
+    unavailable_evidence(Why, V, P, N, W, Q, K).
 verification_changes("", "", "complete", "", "", "", "", "", V, "", 0, W, "", 0, "") :-
     comparable(_),
     base.property("revision", V),
@@ -550,3 +587,131 @@ verification_changes(M, I, "review", "decision-detached", O, OI, DI, R, T, P, N,
     id_of(M, I),
     id_of(O, OI),
     id_of(D, DI).
+
+// View: test-changes. The tests of the baseline that the candidate has fewer of, whether a contract
+// links them or not. Tests are the same when their file, suite and name are.
+.decl lost(path: Path, suite: symbol, declaration: symbol, before: number, kept: number, line: number)
+lost(P, S, D, B, 0, N) :- comparable(_), base.tests(P, S, D, B, N), !cand.tests(P, S, D, _, _).
+lost(P, S, D, B, K, N) :- comparable(_), base.tests(P, S, D, B, N), cand.tests(P, S, D, K, _), K < B.
+
+.decl gained(path: Path, suite: symbol, declaration: symbol, before: number, after: number, line: number)
+gained(P, S, D, 0, A, N) :- comparable(_), cand.tests(P, S, D, A, N), !base.tests(P, S, D, _, _).
+gained(P, S, D, B, A, N) :- comparable(_), cand.tests(P, S, D, A, N), base.tests(P, S, D, B, _), B < A.
+
+// One file lost as many tests of a suite and name as one other file gained. Each count below is
+// made once for its suite and name, name or file, however many lost tests ask for it.
+.decl lost_name(suite: symbol, declaration: symbol)
+lost_name(S, D) :- lost(_, S, D, _, _, _).
+
+.decl one_file_each(suite: symbol, declaration: symbol)
+one_file_each(S, D) :-
+    lost_name(S, D),
+    1 = count : { lost(_, S, D, _, _, _) },
+    1 = count : { gained(_, S, D, _, _, _) }.
+
+.decl test_moved(path: Path, suite: symbol, declaration: symbol, to: Path)
+test_moved(P, S, D, Q) :-
+    one_file_each(S, D),
+    lost(P, S, D, B, K, _),
+    gained(Q, S, D, C, A, _),
+    B - K = A - C.
+
+.decl unplaced(path: Path, suite: symbol, declaration: symbol)
+unplaced(P, S, D) :- lost(P, S, D, _, _, _), !test_moved(P, S, D, _).
+
+.decl unexplained(path: Path, suite: symbol, declaration: symbol)
+unexplained(P, S, D) :- gained(P, S, D, _, _, _), !test_moved(_, S, D, P).
+
+.decl gained_in_file(path: Path, declaration: symbol, candidates: number)
+gained_in_file(P, D, N) :- unexplained(P, _, D), N = count : { unexplained(P, _, D) }.
+
+.decl gained_name(declaration: symbol)
+gained_name(D) :- unexplained(_, _, D).
+
+.decl gained_anywhere(declaration: symbol, candidates: number)
+gained_anywhere(D, N) :- gained_name(D), N = count : { unexplained(_, _, D) }.
+
+.decl gained_file(path: Path)
+gained_file(P) :- unexplained(P, _, _).
+
+.decl gained_by_file(path: Path, candidates: number)
+gained_by_file(P, N) :- gained_file(P), N = count : { unexplained(P, _, _) }.
+
+// What the gained tests that a lost one could be share with it, the closest first, and their
+// number. A renamed suite leaves one of the same file and name for each of its tests.
+.decl possible(path: Path, suite: symbol, declaration: symbol, shared: symbol, candidates: number)
+possible(P, S, D, "file and name", N) :-
+    unplaced(P, S, D),
+    gained_in_file(P, D, N).
+possible(P, S, D, "name", N) :-
+    unplaced(P, S, D),
+    !gained_in_file(P, D, _),
+    gained_anywhere(D, N).
+possible(P, S, D, "file", N) :-
+    unplaced(P, S, D),
+    !gained_name(D),
+    gained_by_file(P, N).
+
+// The one that a lost test could be, or what several have in common, which keeps one row for each
+// lost test.
+.decl possible_after(path: Path, suite: symbol, declaration: symbol, after: symbol, after_suite: symbol, after_path: Path, after_line: number, after_count: number, candidates: number)
+possible_after(P, S, D, D, U, P, L, A, 1) :-
+    possible(P, S, D, "file and name", 1),
+    unexplained(P, U, D),
+    gained(P, U, D, _, A, L).
+possible_after(P, S, D, D, U, Q, L, A, 1) :-
+    possible(P, S, D, "name", 1),
+    unexplained(Q, U, D),
+    gained(Q, U, D, _, A, L).
+possible_after(P, S, D, E, U, P, L, A, 1) :-
+    possible(P, S, D, "file", 1),
+    unexplained(P, U, E),
+    gained(P, U, E, _, A, L).
+possible_after(P, S, D, D, "", P, 0, 0, N) :- possible(P, S, D, "file and name", N), N > 1.
+possible_after(P, S, D, D, "", "", 0, 0, N) :- possible(P, S, D, "name", N), N > 1.
+possible_after(P, S, D, "", "", P, 0, 0, N) :- possible(P, S, D, "file", N), N > 1.
+
+.decl test_changes(outcome: symbol, change: symbol, before: symbol, before_suite: symbol, before_path: Path, before_line: number, before_count: number, kept_count: number, after: symbol, after_suite: symbol, after_path: Path, after_line: number, after_count: number, candidates: number)
+test_changes("unavailable", Why, V, "", P, N, 0, 0, W, "", Q, K, 0, 0) :-
+    unavailable_evidence(Why, V, P, N, W, Q, K).
+test_changes("complete", "", V, "", "", 0, B, 0, W, "", "", 0, A, 0) :-
+    comparable(_),
+    base.property("revision", V),
+    cand.property("revision", W),
+    B = count : { base.test(_, _, _, _, _, _) },
+    A = count : { cand.test(_, _, _, _, _, _) }.
+test_changes("review", "test-moved", D, S, P, N, B, K, D, S, Q, L, A, 1) :-
+    test_moved(P, S, D, Q),
+    lost(P, S, D, B, K, N),
+    gained(Q, S, D, _, A, L).
+test_changes("ambiguous", "test-unclear", D, S, P, N, B, K, E, U, Q, L, A, C) :-
+    possible_after(P, S, D, E, U, Q, L, A, C),
+    lost(P, S, D, B, K, N).
+test_changes("loss", "test-removed", D, S, P, N, B, 0, "", "", "", 0, 0, 0) :-
+    unplaced(P, S, D),
+    !possible(P, S, D, _, _),
+    lost(P, S, D, B, 0, N).
+test_changes("loss", "test-reduced", D, S, P, N, B, K, "", "", "", 0, 0, 0) :-
+    unplaced(P, S, D),
+    !possible(P, S, D, _, _),
+    lost(P, S, D, B, K, N),
+    K > 0.
+
+// More tests are gone than new ones could be, so that some are lost whichever they are. A name
+// counts wherever it is new, a file only for names that are new nowhere.
+.decl tests_gone(path: Path, suite: symbol, declaration: symbol, tests: number)
+tests_gone(P, S, D, B - K) :- unplaced(P, S, D), lost(P, S, D, B, K, _).
+
+.decl tests_new(path: Path, suite: symbol, declaration: symbol, tests: number)
+tests_new(P, S, D, A - B) :- unexplained(P, S, D), gained(P, S, D, B, A, _).
+
+test_changes("loss", "test-shortfall", D, "", "", 0, G, 0, "", "", "", 0, A, C) :-
+    gained_anywhere(D, C),
+    G = sum N : { tests_gone(_, _, D, N) },
+    A = sum N : { tests_new(_, _, D, N) },
+    G > A.
+test_changes("loss", "test-shortfall", "", "", P, 0, G, 0, "", "", "", 0, A, C) :-
+    gained_by_file(P, C),
+    G = sum N : { possible(P, S, D, "file", _), tests_gone(P, S, D, N) },
+    A = sum N : { tests_new(P, _, _, N) },
+    G > A.

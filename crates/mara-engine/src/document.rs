@@ -67,6 +67,8 @@ pub struct Document {
     /// item's table or at the paragraph of inline HTML right before that heading, in source order.
     /// Fix inserts the `---` there.
     pub unseparated: Vec<usize>,
+    /// None of the contents was read: they are no UTF-8 text or too long, as the one problem says.
+    refused: bool,
     /// In line order.
     problems: Vec<Problem>,
 }
@@ -375,6 +377,12 @@ impl Document {
             Diagnostic::error(problem.code, path, problem.line, problem.message.clone())
         })
     }
+
+    /// Why nothing of the document at `path` was read, or `None` when it was read, with or without
+    /// problems in its contents.
+    pub fn refusal(&self, path: &str) -> Option<Diagnostic> {
+        self.refused.then(|| self.diagnostics(path).next())?
+    }
 }
 
 /// The most bytes of a document: every byte offset of it fits the `u32` of a [`Posting`]. A longer
@@ -413,6 +421,7 @@ fn parse_within(
     let refused = |problem| {
         (
             Document {
+                refused: true,
                 problems: vec![problem],
                 ..Document::default()
             },

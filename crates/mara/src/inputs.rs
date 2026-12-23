@@ -160,6 +160,13 @@ pub struct Generation {
 }
 
 impl Generation {
+    /// The problems that leave out a document or could hide one: those of the inventory, then each
+    /// document that was read from disk and refused as a whole ([`Snapshot::refused`]).
+    pub fn unread_documents(&self) -> Vec<Diagnostic> {
+        let refused = self.snapshot.refused();
+        self.diagnostics.iter().cloned().chain(refused).collect()
+    }
+
     /// The findings of the built-in checks of the snapshot ([`validation::check`]): run, and
     /// counted in `work`, only by the first request of the snapshot that needs them; a session
     /// keeps them with its snapshot.

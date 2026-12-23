@@ -90,10 +90,29 @@ fn compare_as(
     scan: &str,
     complete: bool,
 ) -> Vec<BTreeMap<String, Value>> {
+    view_as(
+        project,
+        "verification-changes",
+        baseline,
+        revision,
+        scan,
+        complete,
+    )
+}
+
+/// The rows of `view` for `baseline`, exported as `revision` and compared with the scan `scan`.
+fn view_as(
+    project: &Project,
+    view: &str,
+    baseline: &[Value],
+    revision: &str,
+    scan: &str,
+    complete: bool,
+) -> Vec<BTreeMap<String, Value>> {
     let baseline = project.input("baseline", &json!(baseline));
     let revision = format!("baseline_revision={revision}");
     let scan = format!("snapshot_scan={scan}");
-    let mut args = vec!["view", "verification-changes"];
+    let mut args = vec!["view", view];
     for input in [&baseline, &revision, "snapshot_revision=now", &scan] {
         args.extend(["--input", input]);
     }
@@ -715,7 +734,8 @@ fn evidence_that_is_missing_or_does_not_fit_is_unavailable() {
         ),
         (baseline[6..].to_vec(), &["baseline-missing"]),
         (edit("records", None), &["baseline-property"]),
-        (edit("format", Some("2")), &["baseline-format"]),
+        // 0.4.1-rc.1 called documents complete that it had not read, and counted identical tests once.
+        (edit("format", Some("1")), &["baseline-format"]),
         (edit("code", Some("incomplete")), &["baseline-code"]),
         (
             edit("documents", Some("incomplete")),
@@ -730,8 +750,10 @@ fn evidence_that_is_missing_or_does_not_fit_is_unavailable() {
         ("base", "other", true, "scan-differs"),
         ("base", "scan", false, "baseline-not-complete"),
     ] {
-        let rows = compare_as(&project, &baseline, revision, scan, complete);
-        assert_eq!(unavailable(&rows), [reason]);
+        for view in ["verification-changes", "test-changes"] {
+            let rows = view_as(&project, view, &baseline, revision, scan, complete);
+            assert_eq!(unavailable(&rows), [reason], "{view}");
+        }
     }
     assert_eq!(findings(&project, &baseline).len(), 1);
 }
@@ -797,4 +819,346 @@ fn every_page_together_is_the_export_and_an_empty_project_has_a_complete_one() {
     assert_eq!(findings(&project, &baseline).len(), 5);
     project.write(&replay());
     assert!(findings(&project, &empty).is_empty());
+}
+
+/// The place and reason that the only row of each view gives for a document that was not read, on
+/// the side `side`.
+#[track_caller]
+fn unread(project: &Project, baseline: &[Value], side: &str) -> (String, String, i64) {
+    let kind = if side == "before" {
+        "baseline-documents"
+    } else {
+        "candidate-documents"
+    };
+    let place = |rows: &[BTreeMap<String, Value>]| {
+        assert_eq!(unavailable(rows), [kind]);
+        let text = |column: &str| rows[0][column].as_str().unwrap().to_owned();
+        let line = rows[0][&format!("{side}_line")].as_i64().unwrap();
+        (text(side), text(&format!("{side}_path")), line)
+    };
+    let contracts = place(&compare(project, baseline));
+    let tests = view_as(project, "test-changes", baseline, "base", "scan", true);
+    assert_eq!(contracts, place(&tests));
+    contracts
+}
+
+// @mara verifies REQ-LEAN-COMPARISON-UNAVAILABLE
+// @mara verifies REQ-LEAN-VERIFICATION-SNAPSHOT
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+#[test]
+fn a_document_that_is_no_text_makes_the_comparison_unavailable_until_it_is_repaired() {
+    let project = increment();
+    let whole = export(&project, "100");
+    let items = "docs/items.mara.md";
+    let read = fs::read(project.path().join(items)).unwrap();
+    let lines = read.iter().filter(|&&byte| byte == b'\n').count() as i64;
+    let broken = [&read[..], b"\xff"].concat();
+    // A new document could hold a new obligation. An existing one would look deleted.
+    for (path, contents, line) in [
+        ("docs/new.mara.md", b"\xff".to_vec(), 1),
+        (items, broken, lines + 1),
+    ] {
+        fs::write(project.path().join(path), contents).unwrap();
+        let place = ("invalid-utf8".to_owned(), path.to_owned(), line);
+        assert_eq!(unread(&project, &whole, "after"), place);
+        let args = [
+            "query",
+            "execute",
+            "verification-snapshot",
+            "--input",
+            "snapshot_revision=base",
+            "--input",
+            "snapshot_scan=scan",
+        ];
+        let diagnostics = project.mara(&args).json["diagnostics"].clone();
+        assert_eq!(diagnostics.as_array().unwrap().len(), 1, "{diagnostics}");
+        assert_eq!(
+            (
+                &diagnostics[0]["code"],
+                &diagnostics[0]["path"],
+                &diagnostics[0]["line"]
+            ),
+            (&json!("invalid-utf8"), &json!(path), &json!(line))
+        );
+        let partial = export(&project, "100");
+        match path == items {
+            true => fs::write(project.path().join(items), &read).unwrap(),
+            false => fs::remove_file(project.path().join(path)).unwrap(),
+        }
+        assert_eq!(unread(&project, &partial, "before"), place);
+        assert!(findings(&project, &whole).is_empty());
+    }
+
+    // An error in the contents of a document that was read is validation's to report.
+    fs::write(
+        project.path().join("docs/new.mara.md"),
+        "# New\n\n[gone](#01M7D8DZ2663WP3A0399999999)\n",
+    )
+    .unwrap();
+    assert!(!project.validate().is_empty());
+    assert!(findings(&project, &whole).is_empty());
+    // Code is read as bytes, so a comment can hold any.
+    let mut writer = fs::read(project.path().join(WRITER)).unwrap();
+    writer.extend(b"// \xff\n");
+    fs::write(project.path().join(WRITER), writer).unwrap();
+    assert!(findings(&project, &whole).is_empty());
+    assert!(test_findings(&project, &whole).is_empty());
+}
+
+/// The findings of `test-changes`, which must be complete: each as `outcome change: before place
+/// (kept of before) -> after place (candidates)`.
+#[track_caller]
+fn test_findings(project: &Project, baseline: &[Value]) -> Vec<String> {
+    let rows = view_as(project, "test-changes", baseline, "base", "scan", true);
+    let (status, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row["change"] == "");
+    assert_eq!(status.len(), 1, "{status:#?}");
+    assert_eq!(status[0]["outcome"], "complete", "{status:#?}");
+    let tests = |rows: &[Value]| rows.iter().filter(|row| row[1] == "test").count();
+    assert_eq!(status[0]["before_count"], tests(baseline));
+    assert_eq!(status[0]["after_count"], tests(&export(project, "100")));
+    let place = |row: &BTreeMap<String, Value>, side: &str| {
+        let text = |column: &str| row[column].as_str().unwrap().to_owned();
+        let path = text(&format!("{side}_path"));
+        let path = path
+            .strip_prefix("crates/app/src/")
+            .unwrap_or(&path)
+            .to_owned();
+        let suite = text(&format!("{side}_suite"));
+        format!(
+            "{path}:{} {suite}/{}",
+            row[&format!("{side}_line")],
+            text(side)
+        )
+    };
+    let mut found: Vec<String> = (rows.iter())
+        .map(|row| {
+            if row["change"] == "test-shortfall" {
+                let (gone, new) = (&row["before_count"], &row["after_count"]);
+                let outcome = row["outcome"].as_str().unwrap();
+                let shared = place(row, "before");
+                return format!("{outcome} test-shortfall: {shared} ({gone} gone, {new} new)");
+            }
+            let after = match row["candidates"].as_i64().unwrap() {
+                0 => String::new(),
+                1 => format!(" -> {} ({})", place(row, "after"), row["after_count"]),
+                several => format!(" -> {several} like {}", place(row, "after")),
+            };
+            format!(
+                "{} {}: {} ({} of {}){after}",
+                row["outcome"].as_str().unwrap(),
+                row["change"].as_str().unwrap(),
+                place(row, "before"),
+                row["kept_count"],
+                row["before_count"],
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// `writer.rs` with an unlinked test beside the linked one of [`increment`].
+fn unlinked() -> (Project, String, Vec<Value>) {
+    let project = increment();
+    let writer = test("checkout_writer", &["verifies REQ-EDIT-REPLAY"]) + &test("rejects", &[]);
+    project.code(&[(WRITER, writer.clone())]);
+    let baseline = export(&project, "100");
+    assert!(test_findings(&project, &baseline).is_empty());
+    (project, writer, baseline)
+}
+
+// @mara verifies REQ-LEAN-TEST-CHANGES
+#[test]
+fn a_lost_test_that_no_contract_links_is_named() {
+    let (project, writer, baseline) = unlinked();
+    let removed = "loss test-removed: writer.rs:6 /rejects (0 of 1)";
+    let without = test("checkout_writer", &["verifies REQ-EDIT-REPLAY"]);
+    project.code(&[(WRITER, without.clone())]);
+    assert_eq!(test_findings(&project, &baseline), [removed]);
+    // The links are as they were.
+    assert!(findings(&project, &baseline).is_empty());
+
+    // Another test keeps the number of tests: in another file it is no candidate, in the same file
+    // it could be the old one under a new name.
+    let other = "crates/app/src/unrelated.rs";
+    project.code(&[(other, test("unrelated", &[]))]);
+    assert_eq!(test_findings(&project, &baseline), [removed]);
+    project.code(&[
+        (WRITER, without.clone() + &test("refuses", &[])),
+        (other, String::new()),
+    ]);
+    assert_eq!(
+        test_findings(&project, &baseline),
+        ["ambiguous test-unclear: writer.rs:6 /rejects (0 of 1) -> writer.rs:6 /refuses (1)"]
+    );
+    let several = without + &test("refuses", &[]) + &test("denies", &[]);
+    project.code(&[(WRITER, several)]);
+    assert_eq!(
+        test_findings(&project, &baseline),
+        ["ambiguous test-unclear: writer.rs:6 /rejects (0 of 1) -> 2 like writer.rs:0 /"]
+    );
+
+    // A shifted line, a new test and a test in a new body are no loss.
+    let shifted =
+        format!("//! Shifted.\n\n{writer}").replace("fn rejects() {}", "fn rejects() { run(); }");
+    project.code(&[(WRITER, shifted), (other, test("unrelated", &[]))]);
+    assert!(test_findings(&project, &baseline).is_empty());
+}
+
+// @mara verifies REQ-LEAN-TEST-CHANGES
+#[test]
+fn a_moved_test_is_reviewed_because_its_runner_may_not_find_it() {
+    let (project, writer, baseline) = unlinked();
+    // `archived.rs` is still scanned. Whether anything runs it, source does not say.
+    project.code(&[
+        (WRITER, String::new()),
+        ("crates/app/src/archived.rs", writer),
+    ]);
+    assert_eq!(
+        test_findings(&project, &baseline),
+        [
+            "review test-moved: writer.rs:3 /checkout_writer (0 of 1) -> archived.rs:3 /checkout_writer (1)",
+            "review test-moved: writer.rs:6 /rejects (0 of 1) -> archived.rs:6 /rejects (1)",
+        ]
+    );
+    // The link moved with its test, which is no loss of the contract.
+    assert!(findings(&project, &baseline).is_empty());
+
+    // Two places that it could have moved to, and one that two tests could have moved to.
+    project.code(&[
+        ("crates/app/src/archived.rs", test("rejects", &[])),
+        (
+            WRITER,
+            test("checkout_writer", &["verifies REQ-EDIT-REPLAY"]),
+        ),
+        ("crates/app/src/b.rs", test("rejects", &[])),
+    ]);
+    assert_eq!(
+        test_findings(&project, &baseline),
+        ["ambiguous test-unclear: writer.rs:6 /rejects (0 of 1) -> 2 like :0 /rejects"]
+    );
+    let two = export(&project, "100");
+    project.code(&[
+        ("crates/app/src/archived.rs", String::new()),
+        ("crates/app/src/b.rs", String::new()),
+        ("crates/app/src/c.rs", test("rejects", &[])),
+    ]);
+    assert_eq!(
+        test_findings(&project, &two),
+        [
+            "ambiguous test-unclear: archived.rs:2 /rejects (0 of 1) -> c.rs:2 /rejects (1)",
+            "ambiguous test-unclear: b.rs:2 /rejects (0 of 1) -> c.rs:2 /rejects (1)",
+            "loss test-shortfall: :0 /rejects (2 gone, 1 new)",
+        ]
+    );
+}
+
+/// A new test hides one lost test at most: when more are gone, the view also reports a loss.
+// @mara verifies REQ-LEAN-TEST-CHANGES
+#[test]
+fn a_new_test_does_not_hide_that_several_are_lost() {
+    let project = increment();
+    let tests = |names: &[&str]| -> String { names.iter().map(|name| test(name, &[])).collect() };
+    let losses = |project: &Project, baseline: &[Value]| -> Vec<String> {
+        let mut found = test_findings(project, baseline);
+        found.retain(|row| row.starts_with("loss"));
+        found
+    };
+    // By file: other names.
+    project.code(&[(WRITER, tests(&["a", "b", "c"]))]);
+    let baseline = export(&project, "100");
+    project.code(&[(WRITER, tests(&["d", "e"]))]);
+    let found = test_findings(&project, &baseline);
+    assert_eq!(found.len(), 4, "{found:#?}");
+    assert_eq!(
+        losses(&project, &baseline),
+        ["loss test-shortfall: writer.rs:0 / (3 gone, 2 new)"]
+    );
+    // As many new tests as lost ones could be all of them.
+    project.code(&[(WRITER, tests(&["d", "e", "f"]))]);
+    assert!(losses(&project, &baseline).is_empty());
+
+    // By name: identical tests, of which one is left in another file.
+    let one = "#[test] fn same() {}";
+    project.code(&[(WRITER, [one; 5].join("\n"))]);
+    let baseline = export(&project, "100");
+    let other = "crates/app/src/b.rs";
+    project.code(&[(WRITER, String::new()), (other, one.to_owned())]);
+    assert_eq!(
+        test_findings(&project, &baseline),
+        [
+            "ambiguous test-unclear: writer.rs:1 /same (0 of 5) -> b.rs:1 /same (1)",
+            "loss test-shortfall: :0 /same (5 gone, 1 new)",
+        ]
+    );
+    // One of five is left in the file, beside one new test.
+    project.code(&[
+        (WRITER, format!("{one}\n{}", tests(&["new"]))),
+        (other, String::new()),
+    ]);
+    assert_eq!(
+        losses(&project, &baseline),
+        ["loss test-shortfall: writer.rs:0 / (4 gone, 1 new)"]
+    );
+}
+
+/// A renamed module gives each test of it a new suite. Each keeps its own candidate.
+// @mara verifies REQ-LEAN-TEST-CHANGES
+#[test]
+fn a_renamed_suite_pairs_each_test_by_its_name() {
+    let project = increment();
+    let module = |name: &str| format!("mod {name} {{\n{}{}}}\n", test("a", &[]), test("b", &[]));
+    project.code(&[(WRITER, module("old"))]);
+    let baseline = export(&project, "100");
+    project.code(&[(WRITER, module("new"))]);
+    assert_eq!(
+        test_findings(&project, &baseline),
+        [
+            "ambiguous test-unclear: writer.rs:3 old/a (0 of 1) -> writer.rs:3 new/a (1)",
+            "ambiguous test-unclear: writer.rs:6 old/b (0 of 1) -> writer.rs:6 new/b (1)",
+        ]
+    );
+}
+
+/// Two tests with one name on one line, as for two platforms, are two tests of the export too.
+// @mara verifies REQ-LEAN-TEST-CHANGES
+// @mara verifies REQ-LEAN-VERIFICATION-SNAPSHOT
+#[test]
+fn fewer_identical_tests_are_a_loss_wherever_their_lines_are() {
+    let project = increment();
+    let one = "#[test] fn same() {}";
+    project.code(&[(WRITER, format!("{one} {one}\n"))]);
+    let baseline = export(&project, "100");
+    let occurrences: Vec<&Value> = (baseline.iter())
+        .filter(|row| row[1] == "test" && row[8] == WRITER)
+        .map(|row| &row[3])
+        .collect();
+    assert_eq!(occurrences, ["1", "2"]);
+    for unchanged in [format!("\n\n{one} {one}\n"), format!("{one}\n{one}\n")] {
+        project.code(&[(WRITER, unchanged)]);
+        assert!(test_findings(&project, &baseline).is_empty());
+    }
+    project.code(&[(WRITER, format!("{one}\n"))]);
+    let reduced = "writer.rs:1 /same (1 of 2)";
+    assert_eq!(
+        test_findings(&project, &baseline),
+        [format!("loss test-reduced: {reduced}")]
+    );
+    // A new test beside the one that is left keeps the number of tests in the file.
+    project.code(&[(WRITER, format!("{one}\n#[test] fn other() {{}}\n"))]);
+    assert_eq!(
+        test_findings(&project, &baseline),
+        [format!(
+            "ambiguous test-unclear: {reduced} -> writer.rs:2 /other (1)"
+        )]
+    );
+    // One of the two moved.
+    project.code(&[
+        (WRITER, format!("{one}\n")),
+        ("crates/app/src/b.rs", format!("{one}\n")),
+    ]);
+    assert_eq!(
+        test_findings(&project, &baseline),
+        [format!("review test-moved: {reduced} -> b.rs:1 /same (1)")]
+    );
 }

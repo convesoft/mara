@@ -42,8 +42,9 @@ pub fn write_facts(dir: &Path, facts: &Facts, inputs: &Inputs) -> io::Result<()>
     let relations = facts.relations.iter().chain(&inputs.relations);
     let no_code = CodeFacts::unread();
     let all_read = unread_documents(&[]);
-    let no_code = [&all_read, &no_code.links, &no_code.tests, &no_code.modules];
-    for relation in relations.chain([&inputs.source_complete]).chain(no_code) {
+    let no_code = no_code.relations();
+    let relations = relations.chain([&inputs.source_complete]);
+    for relation in relations.chain(&all_read).chain(no_code) {
         caller::write(&dir.join(file_name(&relation.name)), relation.json())?;
     }
     Ok(())

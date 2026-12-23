@@ -124,8 +124,10 @@ fn mara_dl_declares_the_version_two_fact_format() {
             ".decl folded(text: symbol, folded: symbol)",
             ".decl edge(rel: Rel, src: Mid, dst: Mid, path: Path, line: number)",
             ".decl unread_document(path: Path, line: number)",
+            ".decl unread_document_reason(path: Path, line: number, reason: symbol)",
             ".decl code_link(rel: Rel, dst: Mid, path: Path, line: number, marker_line: number, declaration: symbol)",
             ".decl test_declaration(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol)",
+            ".decl test_occurrence(path: Path, line: number, last_line: number, suite: symbol, name: symbol, case_names: symbol, occurrence: number)",
             ".decl test_module(path: Path, line: number, name: symbol, file: Path)",
             ".decl source_complete(source: symbol)",
         ]
