@@ -19,6 +19,7 @@ mod go;
 mod grammar;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;
+mod html;
 mod lean;
 mod markers;
 mod postgres;

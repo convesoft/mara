@@ -106,6 +106,37 @@ fn ends_a_marker_at_the_closing_delimiter_of_its_comment() {
 }
 
 #[test]
+fn ends_a_marker_at_the_end_of_its_html_comment() {
+    let html = b"<!-- @mara implements REQ-A -->\n<!--@mara implements REQ-B-->\r\n\
+                 <p>x</p> <!-- @mara implements REQ-C --><p>-->\n<!-- @mara implements REQ-D\n-->\n\
+                 <!-- a --><!-- @mara implements REQ-E --> <!-- @mara implements REQ-F -->\n";
+    let found = [
+        link(1, "REQ-A"),
+        link(2, "REQ-B"),
+        link(3, "REQ-C"),
+        link(4, "REQ-D"),
+        link(6, "REQ-E"),
+        link(6, "REQ-F"),
+    ];
+    assert_eq!(scan(html, &["<!--"]), found);
+    let malformed = b"<!-- @mara implements -->\n<!-- @mara implements REQ-A REQ-B -->\n\
+                      <!-- @mara implements REQ-A -- >\n";
+    assert_eq!(
+        scan(malformed, &["<!--"]),
+        [(1, None), (2, None), (3, None)]
+    );
+    let none =
+        b"<p title=\"<!-- @mara implements REQ-A -->\">\n<!-- see @mara implements REQ-A -->\n\
+                 <!-- a --> @mara implements REQ-A\n";
+    assert_eq!(scan(none, &["<!--"]), []);
+    // The delimiter of another language's comment ends no marker.
+    assert_eq!(
+        scan(b"// @mara implements REQ-A -->\n", &["//"]),
+        [(1, None)]
+    );
+}
+
+#[test]
 fn keys_markers_by_prefixes_and_contents() {
     let mut work = WorkCounts::default();
     let file = Hash::of_file(b"x", &mut work);

@@ -24,7 +24,7 @@ use crate::validation::{is_id, list};
 use crate::work::WorkCounts;
 
 /// The version of the scan, part of every [`MarkerKey`].
-pub const SCANNER_VERSION: u32 = 9;
+pub const SCANNER_VERSION: u32 = 10;
 /// The version of the code layer's key.
 const LAYER_VERSION: u32 = 2;
 
@@ -39,7 +39,8 @@ const MARA: &[u8] = b"@mara";
 /// The ends of comment starts whose comment can end within a line, each with what ends it and how
 /// many bytes of the start can belong to that end. `*` stands for `/**` and for the later lines of a
 /// block comment: `/**/` is a whole comment and `*/` ends one, but `/*/` does not.
-const CLOSERS: &[(&[u8], &[u8], usize)] = &[(b"/*", b"*/", 0), (b"*", b"*/", 1)];
+const CLOSERS: &[(&[u8], &[u8], usize)] =
+    &[(b"/*", b"*/", 0), (b"*", b"*/", 1), (b"<!--", b"-->", 0)];
 
 /// The key of one file's markers: scanner version, the language's comment prefixes, its grammar's
 /// checksum at the grammar level and the file's hash.
