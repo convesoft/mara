@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-// The orchestrator opts in with squash auto-merge. The App never enables it or merges a PR.
+// The configured account opts in with squash auto-merge. The App never enables it or merges a PR.
 function eligible(pr, repository, actorId) {
   return (
     pr.state === "open" &&
@@ -13,9 +13,9 @@ function eligible(pr, repository, actorId) {
 }
 
 export async function updateNext(request, repository, actorId, dryRun) {
-  if (!Number.isSafeInteger(actorId) || actorId <= 0) throw new Error("Missing orchestrator ID");
+  if (!Number.isSafeInteger(actorId) || actorId <= 0) throw new Error("Invalid MARA_UPDATER_ACTOR_ID");
 
-  // Keep the oldest eligible PR at the front until it lands or the orchestrator cancels it.
+  // Keep the oldest eligible PR at the front until it lands or auto-merge is disabled.
   for (let page = 1; ; page++) {
     const pulls = await request(
       `pulls?state=open&base=main&sort=created&direction=asc&per_page=100&page=${page}`,
