@@ -1,6 +1,6 @@
 ---
 title: Pin the PostgreSQL test query in the catalog
-status: todo
+status: in-progress
 type: task
 priority: high
 tags:
