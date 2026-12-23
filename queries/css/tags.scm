@@ -11,3 +11,5 @@
 (scope_statement "@scope" @name) @definition.at_rule
 (supports_statement "@supports" @name) @definition.at_rule
 (at_rule (at_keyword) @name) @definition.at_rule
+; A statement in a block whose condition the grammar does not read, as `@layer theme.dark;`.
+(postcss_statement (at_keyword) @name) @definition.at_rule

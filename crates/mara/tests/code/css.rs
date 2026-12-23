@@ -44,6 +44,8 @@ const SHEET: &str = r#"@charset "utf-8";
     }
   }
   ~
+  @layer theme.dark;
+  ~
 }
 ~
 
@@ -116,6 +118,7 @@ fn the_nearest_rule_or_at_rule_owns_a_marker() {
             Some("&:hover"),
             Some("@media"),
             Some(".title"),
+            Some("@layer"),
             // At the end of a block, the rule of the block.
             Some(card),
             // The marker below is about the same at-rule.
@@ -139,9 +142,11 @@ fn the_nearest_rule_or_at_rule_owns_a_marker() {
 #[test]
 fn get_returns_the_whole_rule_around_a_line() {
     let project = project();
-    let sheet = ".a {\n  .b {\n    color: red;\n  }\n}\n";
+    let sheet = "@charset \"utf-8\";\n.a {\n  .b {\n    color: red;\n  }\n}\n";
     project.write("styles/app.css", sheet);
-    let got = project.json(&["get", "styles/app.css:3"], 0);
+    let got = project.json(&["get", "styles/app.css:4"], 0);
     assert_eq!(got["node"]["declaration"], ".b");
     assert_eq!(got["content"], "  .b {\n    color: red;\n  }\n");
+    let first = project.json(&["get", "styles/app.css:1"], 0);
+    assert_eq!(first["node"]["declaration"], "@charset");
 }
