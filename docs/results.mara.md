@@ -80,6 +80,40 @@ Mara cannot place these cases, and they never count as a pass:
 
 A plugin that runs a failed test again without reporting it hides the failure. The case is then `pass`.
 
+## Match Bats cases to linked tests
+
+[Bats](https://bats-core.readthedocs.io/en/stable/) tests scripts of Bash and of POSIX sh. Bats itself runs in Bash, so start each script with its own shell, as `run sh greet.sh`.
+
+Run `mara code add shell --tests <commit>` to pin the [grammar](code.mara.md#shell-scripts) and Mara's test query. Name a commit of Mara's `main` that holds `queries/shell/tests.scm`. An existing `[code.languages.shell]` also needs a pattern for the tests, such as `test/**/*.bats`. Then run the tests and convert the report:
+
+```sh
+mkdir -p target && rm -f target/report.xml
+bats --report-formatter junit --output target -r test
+mara results read target/report.xml --reporter bats --base-path test \
+  --candidate "$(git rev-parse HEAD)" > target/cases.json
+```
+
+Query the rows as for nextest.
+
+- Give `--base-path` the first file or directory that you gave Bats. The report names files from there and does not say where that is. With another path, a case could count for a test of the same title in another file.
+- A case is identified by its file and title. Bats reports no line and refuses two equal titles in one file.
+- Check the exit status of Bats too. After a syntax error in one file, the report has no case at all.
+
+| Bats | [State](#read-the-states) |
+| --- | --- |
+| `skip` | `skipped` |
+| `setup_file` or `setup_suite` failed | `not_run` for each test after it. The failure is a case in `unmatched-cases` |
+| `teardown_file` failed | `fail` for the last test of the file |
+| Passed on a retry with `BATS_TEST_RETRIES` | `pass`. The report does not show the retry |
+
+Mara cannot place these cases, and the test is `not_run` or `not_a_test`:
+
+- A title that Bash expands or changes, with `$`, a backquote, a backslash or a double quote inside it. Bats reports the result, as `costs 5` for `"costs $price"`. Use a plain title for a linked test, also because an expanded title can be equal to the plain one of another test in the file.
+- A title of several words without quotes, and a test whose body starts without a space, as `{:;}`.
+- A test in code that the grammar cannot parse. Of 2,908 tests in public suites, this left out one.
+
+Put the marker on the line above the test. A marker inside a body belongs to the test only when the lines of the body are indented deeper than `@test`, its `}` is not, and no line of it holds the text `@test`. After a here-document without indentation, for example, it is `not_a_test`.
+
 ## Read the states
 
 `test-results` has a row for each case of each test that a `verifies` marker names, and one row for a marked test without a case.
@@ -105,7 +139,7 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | --- | --- |
 | `ambiguous` | The case fits several tests |
 | `no_declaration` | The file is known, but source declares no such test there. A macro or a function of another file can generate it, the binary can have a test harness of its own, a Vitest file or hook failed outside its tests, or pytest could not import a module |
-| `unknown_file` | The case is in no file of the project, or `cargo metadata` describes no such binary, as for a setup script |
+| `unknown_file` | The case is in no file of the project, `cargo metadata` describes no such binary, as for a setup script, or `setup_file` or `setup_suite` failed in Bats |
 
 ### When a case fits several tests
 
@@ -174,12 +208,13 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - To publish a fix, merge it to `main` first. Then name that commit in `crates/mara/src/cli/code/catalog.toml` and move the replaced checksum to `superseded` there. New pins take it, and existing ones become [outdated](code.mara.md#update-pins) with the next Mara. A project can take it at once with `--tests`.
 - A Rust test is a function with an attribute whose path ends in `test`, such as `#[test]` or `#[tokio::test]`, or in `rstest`, `test_case` or `test_matrix`. The last three generate cases in a module with the function's name.
 - A JavaScript or TypeScript test is a call of `test` or `it` with a title, also with Vitest's modifiers, such as `test.skip`, `it.skipIf(…)` and `test.each(…)`. `describe` and `suite` give the suites. A marker above the call belongs to it.
+- A Bats test is a block `@test "title" { … }` whose `@test` starts a line, or a function, with `()` or `function`, that has `# @test` after its opening brace. A marker above it belongs to it, and [most markers in its body](#match-bats-cases-to-linked-tests). `setup`, `teardown` and helper functions are no tests.
 - A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`. Mara cannot see that such a call shares the line of a test with a [computed title](#when-a-case-fits-several-tests), and would give its case to that test. Keep them on separate lines.
 - A JavaScript or TypeScript query pinned at commit `3238eb1` misses a title in parentheses or with a type, `await`, `new`, an assignment or a unary operator, as `test(name as string, …)`. On a shared line, the case of such a test can count for another one. Run [`mara code update`](code.mara.md#update-pins).
 - A Python test is a function or method whose name starts with `test`. It starts with its first decorator, and a marker above or below a decorator belongs to it. Fixtures, everything inside a function, and the methods of a class that is no test class are no tests. A test class has a name that starts with `Test`, or a base class, as `unittest.TestCase` tests have. The classes give the suites.
 - Mara does not read pytest's configuration, and shows a function as a test also when pytest does not collect its file or class. To mark tests of a class that others only inherit, give it a name that starts with `Test` and `__test__ = False`, and set `__test__ = True` in each subclass.
 - A JavaScript or TypeScript test's name is the text of a plain title. A title with an escape, a substitution or an expression keeps its source form, as `` `adds ${n}` ``.
-- The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. Mara adds `@test.derived` for a test whose cases can have other names, and `@test.excluded` for a node whose functions the runner does not collect. Tests, modules and suites own markers as the declarations of `tags.scm` do. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
+- The query uses the capture names of [Neotest](https://github.com/nvim-neotest/neotest): `@test.definition` and `@test.name` for a test, `@namespace.definition` and `@namespace.name` for a module or suite around it. Mara adds `@test.derived` for a test whose cases can have other names, and `@test.excluded` for a node whose functions the runner does not collect. Where a grammar does not know the runner's syntax and reads a test's first line, body and end side by side, `@test.open` in the test and `@test.close` at the end extend it over the body: the lines that are indented deeper than the test and do not hold the text of `@test.definition`, and the end at the indentation of the test. `(#set! test.name.quoted)` leaves out the quotes that `@test.name` captured. A pattern with `(#set! line.start)` counts only where its first capture is the first text of its line. Tests, modules and suites own markers as the declarations of `tags.scm` do. A [given repository](code.mara.md#grammar-assets) can add the same captures to its `tags.scm` for another language.
 - `@test.module.definition`, `@test.module.name` and `@test.module.path` capture a module that names its file. The Rust query finds `#[path = "…"] mod name;`. Mara follows it when the module is outside every inline module and the file is in the project. Below such a file, it follows inline modules and further modules with a `#[path]`.
 - A pattern with these captures and a predicate that Mara does not evaluate makes the grammar `unavailable-grammar`.
 - A pinned query that is not in the cache, does not match its pin or is no query of the pinned grammar makes the grammar `unavailable-grammar`.
@@ -190,12 +225,12 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 
 | Column | Holds |
 | --- | --- |
-| `run` | The run that the report names: nextest's UUID, or the start time of Vitest or pytest |
+| `run` | The run that the report names: nextest's UUID, the start time of Vitest or pytest, or the time that Bats gives the results of a file |
 | `candidate` | The value of `--candidate` |
-| `case` | The case as the runner names it: `<binary> <test>` for nextest, `<file>:<line> <suites> > <test>` for Vitest, and pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`. When the function is in another file than its case, `<module>.<class>::<test>` for pytest |
+| `case` | The case as the runner names it: `<binary> <test>` for nextest, `<file>:<line> <suites> > <test>` for Vitest, `<file> <title>` for Bats, and pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`. When the function is in another file than its case, `<module>.<class>::<test>` for pytest |
 | `attempt` | 1 for the first execution, then one more for each retry |
 | `result` | `pass`, `fail`, `error` or `skipped` |
-| `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is that of the test's call or of its first decorator, or 0 when the runner reports none, as nextest |
+| `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is that of the test's call or of its first decorator, or 0 when the runner reports none, as nextest and Bats |
 
 - A report or crate description over 64 MiB, or an XML report with a DTD, is refused. So is a Vitest report in which no test has a location.
 - A Vitest test that never ended, because its worker crashed, is `error`. One that passed after a retry has a `fail` before its `pass`, whatever the number of retries.
@@ -428,3 +463,21 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 - **Rejected** The plugins `pytest-json-report` and `pytest-reportlog`. Each project would install another package for values that the built-in report has.
 - **Rejected** The runner of `unittest`. It writes no report.
 - **Rejected** Finding pytest's root directory from the project's files. pytest takes it from its arguments and configuration files, and a wrong guess gives a result to a test in another file.
+
+---
+
+<a id="01MAHBJ8G25VZ5JQXB9VKNR2SX"></a>
+
+## Read Bats's JUnit report from the path that Bats was given
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-BATS-JUNIT-REPORT |
+| Status | Accepted |
+| Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
+
+- **Decision** Bats is the runner for Bash and POSIX sh. It tests a script from outside, so one suite covers both shells, and its own JUnit report needs no plugin.
+- **Decision** Require `--base-path`. The report names files from the first path that Bats was given and never names that path.
+- **Decision** Place a case by its file and title only. Mara does not compute a title that Bash expands, and shows such a test as `not_run`.
+- **Rejected** Finding the file by the end of its path. `test/a.bats` and `test/unit/a.bats` can hold equal titles, and a pass would count for the wrong one.
+- **Rejected** The TAP report. It has no file for a test that passed.
