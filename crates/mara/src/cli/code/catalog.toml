@@ -42,6 +42,14 @@ checksum = "blake3:3ede6a92ed13531db3f4cf1034f42bbfd6f77608861874a8facd21d650d9f
 extensions = ["lean"]
 comment_prefixes = ["--"]
 
+[languages.postgres]
+version = "19.0.0"
+wasm = "https://github.com/gmr/tree-sitter-postgres/releases/download/v19.0.0/tree-sitter-postgres.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/33ce828fada2d7429605b5a0db6d128e198c68ac/queries/postgres/tags.scm"]
+checksum = "blake3:ec2e307af6be376f22691536b4f30f19da41830514195ead40e7941bca1a8ec6"
+extensions = ["sql"]
+comment_prefixes = ["--", "*"]
+
 [languages.python]
 version = "0.25.0"
 wasm = "https://github.com/tree-sitter/tree-sitter-python/releases/download/v0.25.0/tree-sitter-python.wasm"

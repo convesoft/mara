@@ -26,6 +26,7 @@ Implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD and REQ-CODE-MARKER-LINKS.
 - `mara code add lean` pins tree-sitter-lean-lazy and Mara's tags query at `3905d2f`, the merge of mara-hpnvyv, and includes `**/*.lean`.
 - `docs/code.mara.md` lists the supported forms, what owns a marker and the limits.
 - Proof: `pnpm run checks` and the ignored test `adds_each_catalog_language_from_its_real_repository`. In a fresh lean project, `mara code add lean` fetched both files from GitHub, and a second run took them from the cache. `relation list` and `get` gave the owner of markers in a nested comment and above a theorem with the same name in another namespace. A marker in a documentation comment and one in a string gave no link. Without the cached grammar, the markers fell back to lines with `unavailable-grammar`.
+- The tests of `crates/mara/tests/template` wait up to 60 seconds for a grammar to load, as those of `tests/code` do. A debug build takes 7.2 seconds of CPU to load the bash grammar, so the Bats test passed the limit of 10 seconds in two of two full check runs on a busy machine.
 
 Mara items: REQ-ONLY-CODE-COMMANDS-DOWNLOAD, REQ-CODE-MARKER-LINKS, ADR-LEAN-LAZY-GRAMMAR, ADR-OWN-TAGS-QUERIES.
 

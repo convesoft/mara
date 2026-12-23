@@ -178,6 +178,8 @@ impl Project {
             .current_dir(self.path())
             .env_clear()
             .env("MARA_NO_DAEMON", "1")
+            // A debug build compiles a large grammar slowly when the machine is busy.
+            .env("MARA_TEST_GRAMMAR_LOAD_MS", "60000")
             .env("HOME", self.root().join("home"))
             .env("TMPDIR", self.root().join("tmp"))
             .output()
