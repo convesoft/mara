@@ -1045,7 +1045,7 @@ fn a_go_report_gives_a_row_for_each_attempt_and_test_file_of_the_package() {
     let math = &["math_test.go"][..];
     let store = &["store_test.go"][..];
     // The file that a build tag leaves out is not in the package.
-    let text = &["text_test.go", "export_test.go"][..];
+    let text = &["export_test.go", "text_test.go"][..];
     // It does not compile.
     add("broken", &["broken_test.go"], "", &["error"]);
     add("text", text, "TestWorks", &["pass"]);
@@ -1132,6 +1132,23 @@ fn a_go_test_that_never_ended_or_ran_again_keeps_each_attempt() {
     ]);
     assert_eq!(found(&crashed), attempts);
 
+    // Tests of one name in the two packages of a directory, side by side.
+    let mut parallel = vec![
+        ("start", "m/a", ""),
+        ("run", "m/a", "TestA"),
+        ("pause", "m/a", "TestA"),
+        ("run", "m/a", "TestA"),
+        ("pause", "m/a", "TestA"),
+        ("cont", "m/a", "TestA"),
+        ("pass", "m/a", "TestA"),
+    ];
+    let crashed = [&parallel[..], &[("fail", "m/a", "")]].concat();
+    let attempts = both(&["m/a TestA|1|pass", "m/a TestA|2|error"]);
+    assert_eq!(found(&crashed), attempts);
+    parallel.extend([("pass", "m/a", "TestA"), ("pass", "m/a", "")]);
+    let attempts = both(&["m/a TestA|1|pass", "m/a TestA|2|pass"]);
+    assert_eq!(found(&parallel), attempts);
+
     // Stopped between two tests, and before a package had any.
     let stopped = [
         ("start", "m/a", ""),
@@ -1144,6 +1161,18 @@ fn a_go_test_that_never_ended_or_ran_again_keeps_each_attempt() {
         vec!["m/b|1|error|".into()],
     ];
     assert_eq!(found(&stopped), rows.concat());
+    // The whole report of a second run follows in the same file.
+    let whole = [
+        ("start", "m/a", ""),
+        ("run", "m/a", "TestA"),
+        ("pass", "m/a", "TestA"),
+        ("pass", "m/a", ""),
+        ("start", "m/b", ""),
+        ("skip", "m/b", ""),
+    ];
+    let attempts = both(&["m/a TestA|1|pass", "m/a TestA|2|pass", "m/a|1|error"]);
+    let rows = [attempts, vec!["m/b|1|error|".into()]].concat();
+    assert_eq!(found(&[&stopped[..], &whole].concat()), rows);
 
     // No test: a package without tests, and benchmarks, whose end Go does not report. A failed one
     // leaves the failure of its package.
@@ -1161,8 +1190,10 @@ fn a_go_test_that_never_ended_or_ran_again_keeps_each_attempt() {
     let unknown = [
         ("run", "m/c", "TestC"),
         ("pass", "m/c", "TestC"),
+        ("pass", "m/c", ""),
         ("run", "command-line-arguments", "TestD"),
         ("skip", "command-line-arguments", "TestD"),
+        ("pass", "command-line-arguments", ""),
     ];
     let rows = [
         "m/c TestC|1|pass|",
@@ -1211,6 +1242,27 @@ fn a_go_report_or_package_list_that_cannot_be_read_whole_prints_no_rows() {
         let args = go_test(&["go-test.json"]);
         dir.refuses(&args, 1, "invalid-go-list", &["go-list.json", part]);
     }
+}
+
+/// One package for two builds, or two modules with one path: a case could be in a file of each, so
+/// that no build's pass counts for a test of another one alone.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_go_package_listed_twice_keeps_the_files_of_both() {
+    let dir = Dir::new();
+    let package = |files: &[&str]| {
+        json!({"Dir": dir.project(), "ImportPath": "m", "TestGoFiles": files}).to_string()
+    };
+    let list = package(&["a_test.go", "linux_test.go"]) + &package(&["a_test.go", "mac_test.go"]);
+    dir.write("go-list.json", &list);
+    let events = ["run", "pass"].map(|action| event(action, "m", "TestA"));
+    let report = events.concat() + &event("pass", "m", "");
+    dir.write("go-test.json", &report);
+    let rows = rows_of(&dir, &go_test(&["go-test.json"]));
+    let paths: Vec<&Value> = (rows.as_array().unwrap().iter())
+        .map(|row| &row[5])
+        .collect();
+    assert_eq!(paths, ["a_test.go", "linux_test.go", "mac_test.go"]);
 }
 
 #[test]

@@ -37,6 +37,7 @@ Mara items: REQ-TEST-DECLARATIONS, REQ-READ-TEST-REPORT, REQ-LEAN-TEST-RESULTS, 
 
 - Read the events of `go test -json` and require `go list -json` beside them, without gotestsum (ADR-GO-TEST-JSON).
 - Place a case in every test file of its package and require one declaration. A name that a package and its `_test` package both declare is `ambiguous`.
+- Keep the files of both when the package list names a package twice, as for two builds or two modules with one path. Replacing the first ones let a pass count for a test that never ran.
 - Give a subtest's result to its function. One skipped or failed subtest keeps the linked contract from passing.
 - Show a test that never ended as `error`, and a package failure that no test explains as a case named after the package.
 - Leave out benchmarks, because Go does not report the end of one that passed.

@@ -128,7 +128,7 @@ mara results read target/go-test.json --reporter go-test --go-list target/go-lis
 
 Query the rows as for nextest.
 
-- Give `go list` the packages, build tags and platform that you gave `go test`. For several modules, append the output of each run to the two files.
+- Give `go list` the packages, build tags and platform that you gave `go test`. For several modules or builds, append the output of each run to the two files.
 - A case is identified by its import path and test name. Go reports no file, so Mara looks for the function in the test files that `go list` gives for the package ([ADR-GO-TEST-JSON](#01MAHR20Z65VPV0WQ88Q93MCT4)).
 - `-count=1` runs every test. Go can otherwise repeat a cached result.
 - Check the exit status of `go test` too. A test that passed stays `pass` when its package fails afterwards, as in `TestMain`.
@@ -144,7 +144,7 @@ Query the rows as for nextest.
 
 Mara cannot place these cases, and they never count as a pass:
 
-- A test of one name in both a package and its `_test` package. Go reports both under one name, so they are `ambiguous`. Rename one.
+- A test of one name in both a package and its `_test` package, in files for different builds, or in two modules with one path. Go reports each under one name, so they are `ambiguous` when `go-list.json` names both files. Rename one.
 - A benchmark and an example without an output comment. Go does not report that they passed, and a marker on one is `not_a_test`.
 - A method of a testify suite is `not_a_test`. Its cases belong to the function that runs the suite, so put the marker there.
 
@@ -243,7 +243,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 - A Rust test is a function with an attribute whose path ends in `test`, such as `#[test]` or `#[tokio::test]`, or in `rstest`, `test_case` or `test_matrix`. The last three generate cases in a module with the function's name.
 - A JavaScript or TypeScript test is a call of `test` or `it` with a title, also with Vitest's modifiers, such as `test.skip`, `it.skipIf(…)` and `test.each(…)`. `describe` and `suite` give the suites. A marker above the call belongs to it.
 - A Bats test is a block `@test "title" { … }` whose `@test` starts a line, or a function, with `()` or `function`, that has `# @test` after its opening brace. A marker above it belongs to it, and [most markers in its body](#match-bats-cases-to-linked-tests). `setup`, `teardown` and helper functions are no tests.
-- A Go test is a function `Test…` whose only parameter is a `*testing.T`, `Fuzz…` with a `*testing.F`, or `Example…` without parameters and with a comment that starts with `Output:` or `Unordered output:`. No lowercase letter follows the prefix. `TestMain`, benchmarks, helpers and methods are no tests. Mara also shows such a function outside a `_test.go` file, as `not_run`.
+- A Go test is a function without results or type parameters: `Test…` whose only parameter is a `*testing.T`, `Fuzz…` with a `*testing.F`, or `Example…` without parameters and with a comment that starts with `Output:` or `Unordered output:`. No lowercase letter follows the prefix. `TestMain`, benchmarks, helpers and methods are no tests. Mara also shows such a function outside a `_test.go` file, as `not_run`.
 - A call of another function, such as one that `test.extend` returns, is `not_a_test`. Put the marker on a call of `test` or `it`. Mara cannot see that such a call shares the line of a test with a [computed title](#when-a-case-fits-several-tests), and would give its case to that test. Keep them on separate lines.
 - A JavaScript or TypeScript query pinned at commit `3238eb1` misses a title in parentheses or with a type, `await`, `new`, an assignment or a unary operator, as `test(name as string, …)`. On a shared line, the case of such a test can count for another one. Run [`mara code update`](code.mara.md#update-pins).
 - A Python test is a function or method whose name starts with `test`. It starts with its first decorator, and a marker above or below a decorator belongs to it. Fixtures, everything inside a function, and the methods of a class that is no test class are no tests. A test class has a name that starts with `Test`, or a base class, as `unittest.TestCase` tests have. The classes give the suites.

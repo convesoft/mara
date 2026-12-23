@@ -1,11 +1,17 @@
-; Tests of `go test`, with the names that cmd/go takes: no lowercase letter follows the prefix. The
-; parameter tells a test from `TestMain`, which takes a `*testing.M`. Its package can have another
-; name in the file, so only the type counts.
+; Tests of `go test`, with the names and signatures that cmd/go takes: no lowercase letter follows
+; the prefix, and there is one parameter, no result and no type parameter. The parameter tells a test
+; from `TestMain`, which takes a `*testing.M`. Its package can have another name in the file, so only
+; the type counts.
 ((function_declaration
   name: (identifier) @test.name
+  !type_parameters
+  !result
   parameters: (parameter_list
     .
     (parameter_declaration
+      .
+      name: (identifier)?
+      .
       type: (pointer_type
         [
           (type_identifier) @_type
@@ -17,9 +23,14 @@
 
 ((function_declaration
   name: (identifier) @test.name
+  !type_parameters
+  !result
   parameters: (parameter_list
     .
     (parameter_declaration
+      .
+      name: (identifier)?
+      .
       type: (pointer_type
         [
           (type_identifier) @_type
@@ -32,6 +43,8 @@
 ; Examples. `go test` only compiles one without a comment on its output.
 ((function_declaration
   name: (identifier) @test.name
+  !type_parameters
+  !result
   parameters: (parameter_list) @_parameters
   body: (block
     (comment) @_output)) @test.definition

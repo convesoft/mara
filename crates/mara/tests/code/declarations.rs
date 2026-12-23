@@ -466,6 +466,11 @@ func Testing(t *testing.T) {}
 func Testété(t *testing.T) {}
 func TestHelper(t *testing.T, want int) {}
 func TestValue(t testing.T) {}
+func TestServer(t *testing.T) *Server { return nil }
+func TestRoundTrip[T any](t *testing.T) {}
+func TestEqual(a, b *testing.T) {}
+func FuzzEqual(a, b *testing.F) {}
+func FuzzSeeds(f *testing.F) int { return 1 }
 func TestSeed(f *testing.F) {}
 func FuzzWrong(t *testing.T) {}
 func BenchmarkSave(b *testing.B) {}
@@ -477,6 +482,10 @@ func ExampleSilent() {
 }
 func ExampleOf(n int) {
 	// Output: a note
+}
+func ExampleValue() int {
+	// Output: a note
+	return 1
 }
 var TestVariable = func(t *testing.T) {}
 const text = `

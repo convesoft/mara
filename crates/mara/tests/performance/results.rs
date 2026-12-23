@@ -107,16 +107,18 @@ const GO_TEST: [&str; 8] = [
 fn go_test(root: &Path, size: usize) -> (String, String) {
     let (mut report, mut list) = (String::new(), String::new());
     for package in 0..20 * size {
-        let mut event = |action: &str, test: &str| {
+        let mut event = |action: &str, test: Option<String>| {
             let event = json!({
                 "Time": "run", "Action": action, "Package": format!("m/{package}"), "Test": test,
             });
             writeln!(report, "{event}").unwrap();
         };
         for cases in [0..CASES, 0..CASES / 10] {
+            event("start", None);
             for action in ["run", "pass"] {
-                (cases.clone()).for_each(|case| event(action, &format!("TestA/{case}")));
+                (cases.clone()).for_each(|case| event(action, Some(format!("TestA/{case}"))));
             }
+            event("pass", None);
         }
         let package = json!({
             "Dir": root.join(format!("go/{package}")), "ImportPath": format!("m/{package}"),
