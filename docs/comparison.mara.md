@@ -170,28 +170,33 @@ A link of the baseline is compared only with links of the same item and relation
 | `baseline-not-complete` | The request does not mark `baseline` complete |
 | `baseline-format` | The export has [another format version](#export-rows) than the rules. Export the baseline again |
 | `baseline-revision` | The export is not of `baseline_revision` |
-| `scan-differs` | The Mara release, `.mara/` or a `.gitignore` pattern is not the same on both sides, so the [scan hashes](#what-the-scan-hash-covers) differ |
+| `scan-differs` | The Mara release, `.mara/` or a `.gitignore` pattern is not the same on both sides, so the [scan hashes](#what-the-scan-hash-covers) differ. The rows below say what changed |
+| `scan-input-modified` | A version or setting has another value, as `code.languages.rust.include = ["src/**/*.rs"]`, or a file has other contents. For a file, `before` and `after` hold `schema`, `program` or `gitignore`, with the path beside them |
+| `scan-input-added`, `scan-input-removed` | Only the candidate or only the baseline has the version, setting or file. The columns of the other side are empty |
+| `scan-cause-unknown` | The baseline does not list its scan inputs, lost rows or has another format, so Mara names no change. Export the baseline again |
 | `baseline-code`, `candidate-code` | A code file could not be [scanned at its configured level](code.mara.md#operations-that-read-code) |
 | `baseline-documents`, `candidate-documents` | A document could not be read, as one that is not UTF-8. There is a row for each, with the diagnostic code in `before` or `after` and the document's path and line beside it. Repair it, then export or compare again |
 | `baseline-repeated-mid`, `candidate-repeated-mid` | Two items have the MID of the item named |
 | `candidate-property` | The request gives none or several values for `snapshot_revision` |
 
+If a tool added a `.gitignore` file, ignore its directory in the root `.gitignore` of both sides. For example, `python3 -m venv .venv` writes `.venv/.gitignore`, which Mara reads when a code pattern such as `**/*.mjs` reaches `.venv/`. For a change of `.mara/`, [compare both revisions under one version of it](#what-the-caller-decides).
+
 A page that fails ends the export: a cursor is refused when the project changed. Start the export again.
 
 ## What the scan hash covers
 
-The hash stands for what decides which items, links and tests Mara finds in the documents and code:
+The hash stands for the scan inputs. They decide which items, links and tests Mara finds in the documents and code:
 
 | Input | What counts |
 | --- | --- |
-| Mara | The release, and the versions of its document parser and code scanner |
-| `.mara/config.toml` | Every setting, with the pins of grammars and test queries. Comments and layout do not count |
+| Mara | The release, and the versions of its document parser, its code scanner and this hash |
+| `.mara/config.toml` | Every setting, with the pins of grammars and test queries. The order of the languages counts, because the first one that matches a file reads it. Comments and layout do not count |
 | The schema and each declared program | The path and the contents, comments included |
-| Each `.gitignore` file in a [directory that Mara lists](engine.mara.md#project-inputs) | The directory and the patterns in their order. Comments and blank lines do not count |
+| Each `.gitignore` file in a [directory that Mara lists](engine.mara.md#project-inputs) | The directory and the patterns in their order. Comments and blank lines do not count, and a file without patterns is no input |
 
 - The project's path, the revision that the caller names, and the documents and code do not count. The same `.mara/` and `.gitignore` files give the same hash in every checkout.
 - Each Mara release has another hash. Export the baseline with the release that compares it.
-- No request can supply the hash. A program reads it from [`scan_hash`](rules/index.mara.md#fact-bridge).
+- No request can supply the hash. A program reads it from [`scan_hash`, and the inputs from `scan_input`](rules/index.mara.md#fact-bridge).
 
 ## What the caller decides
 
@@ -219,8 +224,9 @@ Format 3 needs a Mara later than 0.4.1-rc.2, whose [`mara.dl`](rules/index.mara.
 | `test` | A [test in source](results.mara.md#test-declarations), linked or not: `own` or `derived` in `name`. `value` numbers the tests with the same line, suites and name from 1 |
 | `unread` | A document that could not be read, or a directory or `.gitignore` file that could hide one: the diagnostic code in `name`, and its path and line |
 | `relation` | A relation between two exported items: its name, and the MID of the target in `value` |
+| `snapshot-version`, `snapshot-setting`, `snapshot-file` | A [scan input](#what-the-scan-hash-covers). `name` holds what has the version, the setting's key, or `schema`, `program` or `gitignore`. `value` holds the value as TOML, or a hash of what counts of the file, and `path` the file |
 
-An export of a project without items and code has the six properties and `records` 0. It is a valid baseline.
+An export of a project without items and code has the six properties and the scan inputs. It is a valid baseline.
 
 ## Requirements
 
@@ -237,7 +243,7 @@ An export of a project without items and code has the six properties and `record
 | Derives from | [REQ-LEAN-ENFORCEMENT](project.mara.md#01M9R71EW5N84CVDX5ZA6DZG5S) |
 | Derives from | [REQ-LEAN-CHANGE-IMPACT](project.mara.md#01MAF4NS5NNA0VVWFHBA4XG0FM) |
 
-In a lean project, `verification-snapshot` returns every requirement, decision, goal and `verification-gap` risk, the relations between them, each code link and each test, identical ones too, as [rows](#export-rows). The rows also state the revision that the caller names, the [scan hash](#01MAJ7XR48A5434F1TYZW8X9JA) that Mara computes, the number of records, whether all documents and code were read, and why a document was not.
+In a lean project, `verification-snapshot` returns every requirement, decision, goal and `verification-gap` risk, the relations between them, each code link and each test, identical ones too, as [rows](#export-rows). The rows also state the revision that the caller names, the [scan hash](#01MAJ7XR48A5434F1TYZW8X9JA) that Mara computes with each input that it covers, the number of records, whether all documents and code were read, and why a document was not.
 
 ---
 
@@ -324,6 +330,21 @@ If the baseline is missing, truncated, not marked complete, of another revision,
 | Derives from | [REQ-LEAN-COMPARISON-UNAVAILABLE](#01MAFNKRYEVJZ9TZRXCX8EMCKQ) |
 
 Mara gives a program one hash of [what decides](#what-the-scan-hash-covers) which items, code links and tests it finds. A change to any of these inputs changes the hash. Another project path or an edit of documents, code or tests keeps it, and no request can supply it.
+
+---
+
+<a id="01MAJBPJJ7424TQ6Y8HKVCK8F9"></a>
+
+## Name each input that made two scans differ
+
+| Type | Requirement |
+| --- | --- |
+| ID | REQ-SCAN-CHANGES |
+| Status | Accepted |
+| Derives from | [REQ-LEAN-COMPARISON-UNAVAILABLE](#01MAFNKRYEVJZ9TZRXCX8EMCKQ) |
+| Derives from | [REQ-SCAN-HASH](#01MAJ7XR48A5434F1TYZW8X9JA) |
+
+When `verification-changes` or `test-changes` returns `scan-differs`, it also returns an `unavailable` [row](#read-why-a-comparison-is-unavailable) for each [scan input](#what-the-scan-hash-covers) that was added, removed or modified. The row holds the old and new values of a version or setting, or the path of a schema, program or `.gitignore` file. If the baseline does not hold all its scan inputs, one row says that the cause is unknown, and no row names an input.
 
 ---
 
@@ -424,3 +445,23 @@ Mara gives a program one hash of [what decides](#what-the-scan-hash-covers) whic
 - **Rejected** A fact named `snapshot_scan`. Projects of 0.4.1-rc.2 declare that relation, and Mara refuses a program that declares a relation of `mara.dl`.
 - **Rejected** The key of the document snapshot. It changes with each edit of a document.
 - **Rejected** The hash of the loaded grammars. A grammar that is missing on one machine already leaves the code incomplete.
+
+---
+
+<a id="01MAJBPJSHV6J4VRGQQGATK7WJ"></a>
+
+## Compute the scan hash from the inputs that the export lists
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-SCAN-INPUTS |
+| Status | Accepted |
+| Justifies | [REQ-SCAN-CHANGES](#01MAJBPJJ7424TQ6Y8HKVCK8F9) |
+| Justifies | [REQ-SCAN-HASH](#01MAJ7XR48A5434F1TYZW8X9JA) |
+
+- **Decision** The engine lists each scan input once, hashes that list and supplies both as facts. Two lists with different hashes therefore always differ in a row that explains the mismatch.
+- **Decision** Give a version or setting with its value, and a file with its path and a hash of what counts. A program can be long, and the caller has both revisions to compare it.
+- **Decision** Name no input when the baseline lacks the list, lost rows or has another format. Each missing row would look like an added input.
+- **Decision** Keep format 3 of the export. No release has written it. Development builds after 0.4.1-rc.2 wrote it without the list and with another hash, so their baselines give `scan-cause-unknown`.
+- **Rejected** A second function that lists the inputs beside the one that hashes them. A setting that only the hash covers would leave a mismatch without a cause.
+- **Rejected** A row for each pattern of a list. The order of patterns and languages counts too, and a changed order would add or remove none of them.

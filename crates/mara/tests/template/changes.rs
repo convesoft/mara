@@ -728,7 +728,11 @@ fn evidence_that_is_missing_or_does_not_fit_is_unavailable() {
         // 0.4.1-rc.1 called documents complete that it had not read, and counted identical tests once.
         (edit("format", Some("1")), &["baseline-format"]),
         (edit("scan", None), &["baseline-property"]),
-        (edit("scan", Some("other")), &["scan-differs"]),
+        // No input explains a hash that was edited.
+        (
+            edit("scan", Some("other")),
+            &["scan-cause-unknown", "scan-differs"],
+        ),
         (edit("code", Some("incomplete")), &["baseline-code"]),
         (
             edit("documents", Some("incomplete")),
@@ -784,7 +788,7 @@ fn a_file_that_cannot_be_read_on_either_side_makes_the_comparison_unavailable() 
 fn every_page_together_is_the_export_and_an_empty_project_has_a_complete_one() {
     let mut project = increment();
     let baseline = export(&project, "100");
-    assert_eq!(export(&project, "3"), baseline);
+    assert_eq!(export(&project, "40"), baseline);
     let records = baseline.iter().filter(|row| row[1] != "snapshot").count();
     assert_eq!(property(&baseline, "records"), records.to_string());
     // One page of several is no whole export.
@@ -797,9 +801,12 @@ fn every_page_together_is_the_export_and_an_empty_project_has_a_complete_one() {
     for file in [WRITER, READER, "crates/app/src/other.rs"] {
         fs::remove_file(project.path().join(file)).unwrap();
     }
-    let empty = export(&project, "2");
-    assert_eq!(empty.len(), 6, "{empty:?}");
-    assert_eq!(property(&empty, "records"), "0");
+    let empty = export(&project, "50");
+    // Besides its properties it holds only what decided the scan.
+    let (scan, rest): (Vec<_>, Vec<_>) = empty.iter().partition(|row| scan::is_scan_input(row));
+    assert_eq!(rest.len(), 6, "{rest:?}");
+    assert!(scan.len() > 50, "{scan:?}");
+    assert_eq!(property(&empty, "records"), scan.len().to_string());
     assert!(findings(&project, &empty).is_empty());
     // Everything is lost against the first export, and nothing against the empty one.
     assert_eq!(findings(&project, &baseline).len(), 5);

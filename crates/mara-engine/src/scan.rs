@@ -1,14 +1,16 @@
-//! The scan hash: one value for everything that decides which items, code links and tests Mara
-//! finds in a project, besides the project's documents and code.
+//! The scan inputs: everything that decides which items, code links and tests Mara finds in a
+//! project, besides the project's documents and code. The scan hash is one value for all of them.
 
 use std::collections::BTreeMap;
 
 use crate::code::SCANNER_VERSION;
 use crate::config::{
-    Config, Consumer, Entry, GrammarPin, Language, Named, PathSetting, Rules, TestsPin,
+    CHECKSUM_PREFIX, CONFIG_PATH, Config, Consumer, Entry, GrammarPin, Language, Named,
+    PathSetting, Rules, TestsPin,
 };
 use crate::document::PARSER_VERSION;
 use crate::hash::{Hash, KeyHasher};
+use crate::json;
 use crate::program::ProgramInput;
 
 /// The version of what the scan hash covers and how.
@@ -18,44 +20,103 @@ const SCAN_VERSION: u32 = 1;
 /// version of their own, and a hash is compared with one that another release wrote.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
+/// One thing that the scan hash covers. No two of a project have the same kind, name and path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScanInput {
+    pub kind: Kind,
+    /// What has the version, the dotted key of the setting, or what the file is: `schema`,
+    /// `program` or `gitignore`.
+    pub name: String,
+    /// The file that holds it, relative to the project root; empty for a version.
+    pub path: String,
+    /// The value as TOML; for a file, the hash of what counts of its contents.
+    pub value: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Version,
+    Setting,
+    File,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Version => "version",
+            Kind::Setting => "setting",
+            Kind::File => "file",
+        }
+    }
+}
+
 // @mara implements REQ-SCAN-HASH
-/// The scan hash of a project with the configuration `config`, the contents hash `schema` of its
+/// The hash of all `inputs` of a project ([`scan_inputs`]).
+pub fn scan_hash(inputs: &[ScanInput]) -> Hash {
+    let mut key = KeyHasher::new("mara scan", SCAN_VERSION);
+    for input in inputs {
+        let ScanInput {
+            kind,
+            name,
+            path,
+            value,
+        } = input;
+        for part in [kind.name(), name, path, value] {
+            key.bytes(part.as_bytes());
+        }
+    }
+    key.finish()
+}
+
+// @mara implements REQ-SCAN-CHANGES
+/// The scan inputs of a project with the configuration `config`, the contents hash `schema` of its
 /// schema, the declared `programs` by path, and `ignores`, the [`ignore_patterns`] of each
 /// `.gitignore` file that applies where an input can be, by the path of its directory.
 ///
 /// Every value is taken as Mara reads it, so that a comment of the configuration or a line that
 /// shifts a setting changes nothing, and every path is relative to the project root.
-pub fn scan_hash(
+pub fn scan_inputs(
     config: &Config,
     schema: Option<&Hash>,
     programs: &BTreeMap<String, ProgramInput>,
     ignores: &BTreeMap<String, Hash>,
-) -> Hash {
-    scan_hash_of(RELEASE, config, schema, programs, ignores)
-}
-
-fn scan_hash_of(
-    release: &str,
-    config: &Config,
-    schema: Option<&Hash>,
-    programs: &BTreeMap<String, ProgramInput>,
-    ignores: &BTreeMap<String, Hash>,
-) -> Hash {
-    let mut key = KeyHasher::new("mara scan", SCAN_VERSION);
-    key.bytes(release.as_bytes());
-    key.u32(PARSER_VERSION);
-    key.u32(SCANNER_VERSION);
-    add_config(&mut key, config);
-    key.optional(schema);
-    list(&mut key, programs, |key, (path, program)| {
-        key.bytes(path.as_bytes());
-        key.hash(&program.hash);
+) -> Vec<ScanInput> {
+    let mut inputs = Vec::new();
+    for (name, value) in [
+        ("mara", quoted(RELEASE)),
+        ("document_parser", PARSER_VERSION.to_string()),
+        ("code_scanner", SCANNER_VERSION.to_string()),
+        ("scan_hash", SCAN_VERSION.to_string()),
+    ] {
+        inputs.push(ScanInput {
+            kind: Kind::Version,
+            name: name.to_owned(),
+            path: String::new(),
+            value,
+        });
+    }
+    add_config(&mut inputs, config);
+    let schema = config.schema.iter().zip(schema);
+    let schema = schema.map(|(setting, hash)| ("schema", setting.path.clone(), hash));
+    let programs = programs
+        .iter()
+        .map(|(path, program)| ("program", path.clone(), &program.hash));
+    let ignores = ignores.iter().map(|(directory, patterns)| {
+        let path = match directory.as_str() {
+            "" => ".gitignore".to_owned(),
+            directory => format!("{directory}/.gitignore"),
+        };
+        ("gitignore", path, patterns)
     });
-    list(&mut key, ignores, |key, (directory, patterns)| {
-        key.bytes(directory.as_bytes());
-        key.hash(patterns);
-    });
-    key.finish()
+    for (name, path, hash) in schema.chain(programs).chain(ignores) {
+        inputs.push(ScanInput {
+            kind: Kind::File,
+            name: name.to_owned(),
+            path,
+            value: hash.to_string(),
+        });
+    }
+    inputs
 }
 
 /// The hash of the patterns of one `.gitignore` file, in the file's order; `None` without any.
@@ -68,32 +129,33 @@ pub fn ignore_patterns<'p>(patterns: impl IntoIterator<Item = &'p str>) -> Optio
 }
 
 // The patterns below name every field, so that a new setting does not compile until this says
-// whether it counts. Only the lines of settings do not.
+// whether it counts. Only the lines of settings do not. A default counts as the same value written
+// out, and an optional list that is absent as an empty one.
 
-fn add_config(key: &mut KeyHasher, config: &Config) {
+fn add_config(inputs: &mut Vec<ScanInput>, config: &Config) {
     let Config {
         schema,
         include,
         rules,
         code,
     } = config;
-    list(key, schema, add_path);
-    list(key, include, |key, include| list(key, include, add_path));
-    list(key, rules, add_rules);
-    list(key, code, add_language);
+    if let Some(PathSetting { path, line: _ }) = schema {
+        set(inputs, "schema", quoted(path));
+    }
+    if let Some(include) = include {
+        set(inputs, "documents.include", paths(include));
+    }
+    if let Some(rules) = rules {
+        add_rules(inputs, rules);
+    }
+    // The first language whose pattern matches a file reads it, so their order counts.
+    let languages = code.iter().map(|language| language.name.as_str());
+    set(inputs, "code.languages", array(languages));
+    code.iter()
+        .for_each(|language| add_language(inputs, language));
 }
 
-fn add_path(key: &mut KeyHasher, setting: &PathSetting) {
-    let PathSetting { path, line: _ } = setting;
-    key.bytes(path.as_bytes());
-}
-
-fn add_name(key: &mut KeyHasher, named: &Named) {
-    let Named { name, line: _ } = named;
-    key.bytes(name.as_bytes());
-}
-
-fn add_language(key: &mut KeyHasher, language: &Language) {
+fn add_language(inputs: &mut Vec<ScanInput>, language: &Language) {
     let Language {
         name,
         include,
@@ -102,92 +164,127 @@ fn add_language(key: &mut KeyHasher, language: &Language) {
         tests,
         keep_pins,
     } = language;
-    key.bytes(name.as_bytes());
-    list(key, include, add_path);
-    list(key, prefixes, |key, prefix| key.bytes(prefix.as_bytes()));
-    list(key, grammar, |key, pin| {
+    let mut set = |key: &str, value| set(inputs, &format!("code.languages.{name}.{key}"), value);
+    set("include", paths(include));
+    let prefixes = prefixes.iter().map(String::as_str);
+    set("comment_prefixes", array(prefixes));
+    if let Some(pin) = grammar {
         let GrammarPin {
             version,
             checksum,
             repository,
             line: _,
         } = pin;
-        key.bytes(version.as_bytes());
-        key.hash(checksum);
-        list(key, repository, |key, url| key.bytes(url.as_bytes()));
-    });
-    list(key, tests, |key, pin| {
+        set("grammar.version", quoted(version));
+        set("grammar.checksum", pinned(checksum));
+        if let Some(url) = repository {
+            set("grammar.repository", quoted(url));
+        }
+    }
+    if let Some(pin) = tests {
         let TestsPin {
             commit,
             checksum,
             line: _,
         } = pin;
-        key.bytes(commit.as_bytes());
-        key.hash(checksum);
-    });
-    key.u32(u32::from(*keep_pins));
+        set("tests.commit", quoted(commit));
+        set("tests.checksum", pinned(checksum));
+    }
+    set("keep_pins", keep_pins.to_string());
 }
 
-fn add_rules(key: &mut KeyHasher, rules: &Rules) {
+fn add_rules(inputs: &mut Vec<ScanInput>, rules: &Rules) {
     let Rules {
         programs,
         time_limit: _,
         line: _,
         entries,
     } = rules;
-    list(key, programs, add_path);
-    // The limit in effect: the default counts as the same number written out.
-    key.u32(rules.time_limit_seconds());
-    list(key, entries, add_entry);
+    set(inputs, "rules.programs", paths(programs));
+    let limit = rules.time_limit_seconds().to_string();
+    set(inputs, "rules.time_limit_seconds", limit);
+    entries.iter().for_each(|entry| add_entry(inputs, entry));
 }
 
-fn add_entry(key: &mut KeyHasher, entry: &Entry) {
+fn add_entry(inputs: &mut Vec<ScanInput>, entry: &Entry) {
     let Entry {
         kind,
         name,
         line: _,
         program,
         description,
-        inputs,
+        inputs: supplied,
         consumer,
     } = entry;
-    key.bytes(kind.name().as_bytes());
-    key.bytes(name.as_bytes());
-    add_path(key, program);
-    key.bytes(description.as_bytes());
-    list(key, inputs, add_name);
-    match consumer {
-        Consumer::Rows { relation } => add_name(key, relation),
+    let mut set = |key: &str, value| set(inputs, &format!("{}.{name}.{key}", kind.table()), value);
+    set("program", quoted(&program.path));
+    let default_description = match consumer {
+        Consumer::Rows { relation } => {
+            set("relation", quoted(&relation.name));
+            None
+        }
         Consumer::Invariant {
             relation,
             severity,
             message,
         } => {
-            add_name(key, relation);
-            key.bytes(severity.as_str().as_bytes());
-            key.bytes(message.as_bytes());
+            set("relation", quoted(&relation.name));
+            set("severity", quoted(severity.as_str()));
+            set("message", quoted(message));
+            Some(message)
         }
         Consumer::Gate {
             subjects,
             conditions,
             unavailable,
         } => {
-            for relations in [subjects, conditions, unavailable] {
-                list(key, relations, add_name);
+            set("subjects", names(subjects));
+            set("conditions", names(conditions));
+            if !unavailable.is_empty() {
+                set("unavailable", names(unavailable));
             }
+            None
         }
+    };
+    if Some(description) != default_description {
+        set("description", quoted(description));
+    }
+    if !supplied.is_empty() {
+        set("inputs", names(supplied));
     }
 }
 
-/// Adds the number of `items`, an absent value counting as none, then each by `add`.
-fn list<T>(
-    key: &mut KeyHasher,
-    items: impl IntoIterator<Item = T, IntoIter: Clone>,
-    mut add: impl FnMut(&mut KeyHasher, T),
-) {
-    let items = items.into_iter();
-    key.u32(items.clone().count() as u32);
-    items.for_each(|item| add(key, item));
+/// Adds the setting `name` of the configuration.
+fn set(inputs: &mut Vec<ScanInput>, name: &str, value: String) {
+    inputs.push(ScanInput {
+        kind: Kind::Setting,
+        name: name.to_owned(),
+        path: CONFIG_PATH.to_owned(),
+        value,
+    });
+}
+
+fn quoted(text: &str) -> String {
+    let mut value = String::new();
+    json::string(&mut value, text);
+    value
+}
+
+fn pinned(checksum: &Hash) -> String {
+    quoted(&format!("{CHECKSUM_PREFIX}{checksum}"))
+}
+
+fn array<'v>(values: impl IntoIterator<Item = &'v str>) -> String {
+    let values: Vec<String> = values.into_iter().map(quoted).collect();
+    format!("[{}]", values.join(", "))
+}
+
+fn paths(settings: &[PathSetting]) -> String {
+    array(settings.iter().map(|setting| setting.path.as_str()))
+}
+
+fn names(named: &[Named]) -> String {
+    array(named.iter().map(|named| named.name.as_str()))
 }
 
 #[cfg(test)]
@@ -230,65 +327,301 @@ conditions = ["unowned"]
 unavailable = ["unknown"]
 "##;
 
-    fn config_hash(text: &str) -> Hash {
+    fn config_inputs(text: &str) -> Vec<ScanInput> {
         let (config, diagnostics) = parse_config(text.as_bytes());
         assert_eq!(diagnostics, [], "{text}");
-        scan_hash(&config, None, &BTreeMap::new(), &BTreeMap::new())
+        scan_inputs(&config, None, &BTreeMap::new(), &BTreeMap::new())
+    }
+
+    /// Each input that `before` and `after` do not share, as `name: old value -> new value`.
+    fn changes(before: &[ScanInput], after: &[ScanInput]) -> Vec<String> {
+        let value = |inputs: &[ScanInput], one: &ScanInput| {
+            let same = |other: &&ScanInput| {
+                (other.kind, &other.name, &other.path) == (one.kind, &one.name, &one.path)
+            };
+            let found: Vec<_> = inputs.iter().filter(same).collect();
+            assert!(found.len() < 2, "{found:?}");
+            found.first().map(|input| input.value.clone())
+        };
+        let added = (after.iter()).filter(|input| value(before, input).is_none());
+        (before.iter().chain(added))
+            .filter_map(|input| {
+                let [old, new] = [before, after].map(|inputs| value(inputs, input));
+                let place = match input.kind {
+                    Kind::File => &input.path,
+                    _ => &input.name,
+                };
+                let [from, to] = [&old, &new].map(|value| value.as_deref().unwrap_or("none"));
+                (old != new).then(|| format!("{place}: {from} -> {to}"))
+            })
+            .collect()
     }
 
     // @mara verifies REQ-SCAN-HASH
+    // @mara verifies REQ-SCAN-CHANGES
     #[test]
-    fn every_setting_changes_the_hash_and_nothing_else_in_the_file_does() {
-        let base = config_hash(CONFIG);
-        for (setting, other) in [
-            (".mara/schema.toml", ".mara/other.toml"),
-            ("docs/**/*.mara.md", "docs/*.mara.md"),
-            ("languages.rust]", "languages.rust_2]"),
-            ("src/**/*.rs", "src/*.rs"),
-            ("[\"//\"]", "[\"//\", \"///\"]"),
-            ("0.24.2", "0.24.3"),
-            ("blake3:11", "blake3:01"),
-            ("1\" }", "1\", repository = \"https://example.com/g\" }"),
-            ("commit = \"22", "commit = \"02"),
-            ("blake3:33", "blake3:03"),
-            ("[\"#\"]\n", "[\"#\"]\nkeep_pins = true\n"),
-            (".mara/rules/*.dl", ".mara/rules/a.dl"),
+    fn every_setting_changes_the_hash_and_is_listed_with_its_value() {
+        let base = config_inputs(CONFIG);
+        let rust = "code.languages.rust";
+        let entry = |key: &str, old: &str, new: &str| format!("{key}: {old} -> {new}");
+        for (setting, other, expected) in [
+            (
+                ".mara/schema.toml",
+                ".mara/other.toml",
+                vec![entry(
+                    "schema",
+                    r#"".mara/schema.toml""#,
+                    r#"".mara/other.toml""#,
+                )],
+            ),
+            (
+                "docs/**/*.mara.md",
+                "docs/*.mara.md",
+                vec![entry(
+                    "documents.include",
+                    r#"["docs/**/*.mara.md"]"#,
+                    r#"["docs/*.mara.md"]"#,
+                )],
+            ),
+            (
+                "[\"src/**/*.rs\"]",
+                "[\"src/**/*.rs\", \"a\\\"b\"]",
+                vec![entry(
+                    &format!("{rust}.include"),
+                    r#"["src/**/*.rs"]"#,
+                    r#"["src/**/*.rs", "a\"b"]"#,
+                )],
+            ),
+            (
+                "[\"//\"]",
+                "[\"//\", \"///\"]",
+                vec![entry(
+                    &format!("{rust}.comment_prefixes"),
+                    r#"["//"]"#,
+                    r#"["//", "///"]"#,
+                )],
+            ),
+            (
+                "0.24.2",
+                "0.24.3",
+                vec![entry(
+                    &format!("{rust}.grammar.version"),
+                    r#""0.24.2""#,
+                    r#""0.24.3""#,
+                )],
+            ),
+            (
+                "1\" }",
+                "1\", repository = \"https://example.com/g\" }",
+                vec![entry(
+                    &format!("{rust}.grammar.repository"),
+                    "none",
+                    r#""https://example.com/g""#,
+                )],
+            ),
+            (
+                "[\"#\"]\n",
+                "[\"#\"]\nkeep_pins = true\n",
+                vec![entry("code.languages.shell.keep_pins", "false", "true")],
+            ),
+            (
+                ".mara/rules/*.dl",
+                ".mara/rules/a.dl",
+                vec![entry(
+                    "rules.programs",
+                    r#"[".mara/rules/*.dl"]"#,
+                    r#"[".mara/rules/a.dl"]"#,
+                )],
+            ),
             (
                 "rules/*.dl\"]\n",
                 "rules/*.dl\"]\ntime_limit_seconds = 11\n",
+                vec![entry("rules.time_limit_seconds", "10", "11")],
             ),
-            ("queries.owners", "queries.owned-by"),
-            ("[queries", "[views"),
             (
                 "/a.dl\"\nrelation = \"owner\"",
                 "/b.dl\"\nrelation = \"owner\"",
+                vec![entry(
+                    "queries.owners.program",
+                    r#"".mara/rules/a.dl""#,
+                    r#"".mara/rules/b.dl""#,
+                )],
             ),
-            ("relation = \"owner\"", "relation = \"holder\""),
-            ("\"Owners\"", "\"All owners\""),
-            ("[\"team\"]", "[\"group\"]"),
-            ("relation = \"unowned\"", "relation = \"orphan\""),
-            ("severity = \"error\"", "severity = \"warning\""),
-            ("\"No owner\"", "\"Without owner\""),
-            ("subjects = [\"owner\"]", "subjects = [\"holder\"]"),
-            ("conditions = [\"unowned\"]", "conditions = [\"orphan\"]"),
-            ("unavailable = [\"unknown\"]", "unavailable = []"),
+            (
+                "relation = \"owner\"",
+                "relation = \"holder\"",
+                vec![entry(
+                    "queries.owners.relation",
+                    r#""owner""#,
+                    r#""holder""#,
+                )],
+            ),
+            (
+                "\"Owners\"",
+                "\"All owners\"",
+                vec![entry(
+                    "queries.owners.description",
+                    r#""Owners""#,
+                    r#""All owners""#,
+                )],
+            ),
+            (
+                "inputs = [\"team\"]",
+                "",
+                vec![entry("queries.owners.inputs", r#"["team"]"#, "none")],
+            ),
+            (
+                "relation = \"unowned\"",
+                "relation = \"orphan\"",
+                vec![entry(
+                    "invariants.owned.relation",
+                    r#""unowned""#,
+                    r#""orphan""#,
+                )],
+            ),
+            (
+                "severity = \"error\"",
+                "severity = \"warning\"",
+                vec![entry(
+                    "invariants.owned.severity",
+                    r#""error""#,
+                    r#""warning""#,
+                )],
+            ),
+            // The default description is no setting of its own.
+            (
+                "\"No owner\"",
+                "\"Without owner\"",
+                vec![entry(
+                    "invariants.owned.message",
+                    r#""No owner""#,
+                    r#""Without owner""#,
+                )],
+            ),
+            (
+                "\"No owner\"",
+                "\"No owner\"\ndescription = \"Owned\"",
+                vec![entry("invariants.owned.description", "none", r#""Owned""#)],
+            ),
+            (
+                "subjects = [\"owner\"]",
+                "subjects = [\"holder\"]",
+                vec![entry(
+                    "gates.ready.subjects",
+                    r#"["owner"]"#,
+                    r#"["holder"]"#,
+                )],
+            ),
+            (
+                "conditions = [\"unowned\"]",
+                "conditions = [\"orphan\"]",
+                vec![entry(
+                    "gates.ready.conditions",
+                    r#"["unowned"]"#,
+                    r#"["orphan"]"#,
+                )],
+            ),
+            (
+                "unavailable = [\"unknown\"]",
+                "unavailable = []",
+                vec![entry("gates.ready.unavailable", r#"["unknown"]"#, "none")],
+            ),
         ] {
             assert!(CONFIG.contains(setting), "{setting}");
-            let changed = CONFIG.replacen(setting, other, 1);
-            assert_ne!(config_hash(&changed), base, "{setting} -> {other}");
+            let changed = config_inputs(&CONFIG.replacen(setting, other, 1));
+            assert_eq!(changes(&base, &changed), expected);
+            assert_ne!(
+                scan_hash(&changed),
+                scan_hash(&base),
+                "{setting} -> {other}"
+            );
         }
-        let commented = CONFIG.replace("[documents]", "# Which documents.\n\n[ documents ]");
-        assert_eq!(config_hash(&commented), base);
-        // The default written out is the same limit.
-        let explicit = CONFIG.replace("/*.dl\"]\n", "/*.dl\"]\ntime_limit_seconds = 10\n");
-        assert_eq!(config_hash(&explicit), base);
+    }
+
+    // @mara verifies REQ-SCAN-HASH
+    // @mara verifies REQ-SCAN-CHANGES
+    #[test]
+    fn a_pin_a_name_and_the_order_of_languages_change_the_hash_and_the_list() {
+        let base = config_inputs(CONFIG);
+        for (setting, other, names) in [
+            (
+                "blake3:11",
+                "blake3:01",
+                &["code.languages.rust.grammar.checksum"][..],
+            ),
+            (
+                "commit = \"22",
+                "commit = \"02",
+                &["code.languages.rust.tests.commit"],
+            ),
+            (
+                "blake3:33",
+                "blake3:03",
+                &["code.languages.rust.tests.checksum"],
+            ),
+            (
+                "languages.shell]",
+                "languages.bash]",
+                &["code.languages", "code.languages.shell.include"],
+            ),
+            (
+                "queries.owners",
+                "queries.owned-by",
+                &["queries.owners.program"],
+            ),
+            ("[queries", "[views", &["queries.owners.program"]),
+        ] {
+            assert!(CONFIG.contains(setting), "{setting}");
+            let changed = config_inputs(&CONFIG.replacen(setting, other, 1));
+            let found = changes(&base, &changed);
+            for name in names {
+                let named = |change: &String| change.starts_with(&format!("{name}: "));
+                assert!(found.iter().any(named), "{name}: {found:?}");
+            }
+            assert_ne!(
+                scan_hash(&changed),
+                scan_hash(&base),
+                "{setting} -> {other}"
+            );
+        }
+        let [start, end] = ["[code.languages.shell]", "[rules]"].map(|at| CONFIG.find(at).unwrap());
+        let (shell, rust) = (&CONFIG[start..end], "[code.languages.rust]");
+        let swapped = CONFIG
+            .replace(shell, "")
+            .replace(rust, &format!("{shell}{rust}"));
+        let swapped = config_inputs(&swapped);
+        assert_eq!(
+            changes(&base, &swapped),
+            [r#"code.languages: ["rust", "shell"] -> ["shell", "rust"]"#]
+        );
+        assert_ne!(scan_hash(&swapped), scan_hash(&base));
     }
 
     // @mara verifies REQ-SCAN-HASH
     #[test]
-    fn the_release_schema_programs_and_ignore_patterns_change_the_hash() {
+    fn layout_comments_and_a_default_written_out_change_nothing() {
+        let base = config_inputs(CONFIG);
+        for (text, other) in [
+            ("[documents]", "# Which documents.\n\n[ documents ]"),
+            ("/*.dl\"]\n", "/*.dl\"]\ntime_limit_seconds = 10\n"),
+            ("[\"#\"]\n", "[\"#\"]\nkeep_pins = false\n"),
+            ("\"No owner\"", "\"No owner\"\ndescription = \"No owner\""),
+        ] {
+            assert!(CONFIG.contains(text), "{text}");
+            assert_eq!(
+                config_inputs(&CONFIG.replacen(text, other, 1)),
+                base,
+                "{other}"
+            );
+        }
+    }
+
+    // @mara verifies REQ-SCAN-HASH
+    // @mara verifies REQ-SCAN-CHANGES
+    #[test]
+    fn the_versions_schema_programs_and_ignore_patterns_are_listed_and_change_the_hash() {
         let (config, _) = parse_config(CONFIG.as_bytes());
-        let hash = |release, schema: Option<&str>, program: [&str; 2], ignore: (&str, &[&str])| {
+        let list = |schema: Option<&str>, program: [&str; 2], ignore: (&str, &[&str])| {
             let schema = schema.map(|schema| Hash::of_bytes(schema.as_bytes()));
             let [path, contents] = program;
             let input = ProgramInput::from(contents.as_bytes().to_vec());
@@ -296,22 +629,58 @@ unavailable = ["unknown"]
             let (directory, patterns) = ignore;
             let patterns = ignore_patterns(patterns.iter().copied());
             let ignores = patterns.map(|patterns| (directory.to_owned(), patterns));
-            let ignores = ignores.into_iter().collect();
-            scan_hash_of(release, &config, schema.as_ref(), &programs, &ignores)
+            scan_inputs(
+                &config,
+                schema.as_ref(),
+                &programs,
+                &ignores.into_iter().collect(),
+            )
         };
-        let hashes = [
-            hash("1", Some("s"), ["a", "x"], ("", &["p", "q"])),
-            hash("2", Some("s"), ["a", "x"], ("", &["p", "q"])),
-            hash("1", Some("t"), ["a", "x"], ("", &["p", "q"])),
-            hash("1", None, ["a", "x"], ("", &["p", "q"])),
-            hash("1", Some("s"), ["a", "y"], ("", &["p", "q"])),
-            hash("1", Some("s"), ["b", "x"], ("", &["p", "q"])),
-            hash("1", Some("s"), ["a", "x"], ("src", &["p", "q"])),
+        let base = list(Some("s"), ["a", "x"], ("", &["p", "q"]));
+        let mut hashes = vec![scan_hash(&base)];
+        for (other, changed) in [
+            (
+                list(Some("t"), ["a", "x"], ("", &["p", "q"])),
+                &[".mara/schema.toml"][..],
+            ),
+            (
+                list(None, ["a", "x"], ("", &["p", "q"])),
+                &[".mara/schema.toml"],
+            ),
+            (list(Some("s"), ["a", "y"], ("", &["p", "q"])), &["a"]),
+            (list(Some("s"), ["b", "x"], ("", &["p", "q"])), &["a", "b"]),
+            (
+                list(Some("s"), ["a", "x"], ("src", &["p", "q"])),
+                &[".gitignore", "src/.gitignore"],
+            ),
             // The last pattern that matches decides, so their order counts.
-            hash("1", Some("s"), ["a", "x"], ("", &["q", "p"])),
-            hash("1", Some("s"), ["a", "x"], ("", &["pq"])),
-            hash("1", Some("s"), ["a", "x"], ("", &[])),
-        ];
+            (
+                list(Some("s"), ["a", "x"], ("", &["q", "p"])),
+                &[".gitignore"],
+            ),
+            (list(Some("s"), ["a", "x"], ("", &["pq"])), &[".gitignore"]),
+            (list(Some("s"), ["a", "x"], ("", &[])), &[".gitignore"]),
+        ] {
+            let found = changes(&base, &other);
+            let found: Vec<_> = (found.iter())
+                .map(|change| change.split(": ").next().unwrap())
+                .collect();
+            assert_eq!(found, changed);
+            hashes.push(scan_hash(&other));
+        }
+        // No test can run another release, parser, scanner or hash.
+        for (index, name) in ["mara", "document_parser", "code_scanner", "scan_hash"]
+            .iter()
+            .enumerate()
+        {
+            let mut other = base.clone();
+            assert_eq!(
+                (other[index].kind, other[index].name.as_str()),
+                (Kind::Version, *name)
+            );
+            other[index].value.push('1');
+            hashes.push(scan_hash(&other));
+        }
         for (index, hash) in hashes.iter().enumerate() {
             assert!(!hashes[..index].contains(hash), "case {index}");
         }

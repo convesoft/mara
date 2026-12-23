@@ -115,7 +115,7 @@ A gate request names the items to judge; an empty scope is refused. Mara judges 
 
 ## Fact bridge
 
-Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; programs include it with `.include "mara.dl"`. It declares only relations that every vocabulary has. Version 2 adds `content_revision`, `unread_document`, `test_declaration` and `test_module`, after 0.4.1-rc.1 also `unread_document_reason` and `test_occurrence`, and after 0.4.1-rc.2 `scan_hash`:
+Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; programs include it with `.include "mara.dl"`. It declares only relations that every vocabulary has. Version 2 adds `content_revision`, `unread_document`, `test_declaration` and `test_module`, after 0.4.1-rc.1 also `unread_document_reason` and `test_occurrence`, and after 0.4.1-rc.2 `scan_hash` and `scan_input`:
 
 ```souffle
 .once
@@ -143,6 +143,7 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 .decl test_module(path: Path, line: number, name: symbol, file: Path)
 .decl source_complete(source: symbol)
 .decl scan_hash(hash: symbol)
+.decl scan_input(kind: symbol, name: symbol, path: Path, value: symbol)
 ```
 
 - `mara.dl` only declares the relations. Mara generates the directives that read the facts ([Evaluation limits and errors](evaluation.mara.md#evaluation-limits-and-errors)).
@@ -161,7 +162,7 @@ Mara ships a versioned declarations file, `mara.dl`, that starts with `.once`; p
 - `code_link` holds a row for each link from a [file scanned at its configured level](../code.mara.md#operations-that-read-code) and each item whose ID its marker names: the marker's relation, the item's MID, the code location's path and line, the marker's line, and the owning declaration's name. At the basic level the location's line is the marker's and the name is empty, so the grammar level changes values, never columns.
 - A fallback scan supplies no rows, even for markers visible in `relation list`. In a successful scan, an invalid or unresolved marker gives no row. A disallowed target still gives one. `code_link` is empty in a run of a request that reads no code ([Operations that read code](../code.mara.md#operations-that-read-code)).
 - `test_declaration` holds a row for each [test in source](../results.mara.md#test-declarations): its path, first and last line, the modules or suites around it, its name, and `own` when its cases have that name or `derived` when they can have others. `test_module` holds a row for each module that names its file: the path and line of its declaration, its name and the file's path. `test_occurrence` holds the columns of `test_declaration` and a number, 1 for the first test of a line, suite and name and one more for each later one. Facts are sets, so two identical tests on one line are one row of `test_declaration` and two of `test_occurrence`. Only a program that names one of the three gets rows of them. A program that declares a relation of one of these names itself is refused.
-- `scan_hash` holds one row, the hash of [what decides which items, links and tests Mara finds](../comparison.mara.md#what-the-scan-hash-covers). An edit of a document or code file keeps it. Only a program that names it gets the row, and a program that declares a relation of this name itself is refused.
+- `scan_hash` holds one row, the hash of [what decides which items, links and tests Mara finds](../comparison.mara.md#what-the-scan-hash-covers). An edit of a document or code file keeps it. `scan_input` holds a row for each input that this hash covers: `version`, `setting` or `file`, its name, the path of the file that holds it, and its value as TOML, or a hash of what counts of the file. Only a program that names one of the two gets their rows, and a program that declares a relation of one of these names itself is refused.
 - The file's format version starts at 1 and changes only with a released contract change, never for internal iterations.
 
 ## Admitted program profile

@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use mara_engine::evaluation::Limit;
 use mara_engine::evaluation::{self, Exit, Fault, Limits, Rows};
 use mara_engine::facts::{
-    CodeFacts, Facts, InputError, Inputs, MARA_DL, Relation, Supplied, file_name, scan_hash,
+    CodeFacts, Facts, InputError, Inputs, MARA_DL, Relation, Supplied, file_name, scan_facts,
     unread_documents,
 };
 use mara_engine::hash::Hash;
@@ -36,7 +36,7 @@ use crate::caller;
 use crate::hooks::{self, Hook};
 
 /// Writes `mara.dl`, every fact relation of `facts`, every relation of `inputs`, and no unread
-/// document, no scan hash and empty code relations into `dir`, the evaluation's private directory,
+/// document, no scan inputs and empty code relations into `dir`, the evaluation's private directory,
 /// each relation to the file [`file_name`] names. Each relation renders its JSON only on first use.
 pub fn write_facts(dir: &Path, facts: &Facts, inputs: &Inputs) -> io::Result<()> {
     caller::write(&dir.join("mara.dl"), MARA_DL)?;
@@ -44,9 +44,9 @@ pub fn write_facts(dir: &Path, facts: &Facts, inputs: &Inputs) -> io::Result<()>
     let no_code = CodeFacts::unread();
     let all_read = unread_documents(&[]);
     let no_code = no_code.relations();
-    let no_scan_hash = scan_hash(None);
-    let relations = relations.chain([&inputs.source_complete, &no_scan_hash]);
-    for relation in relations.chain(&all_read).chain(no_code) {
+    let no_scan = scan_facts(None);
+    let relations = relations.chain([&inputs.source_complete]);
+    for relation in relations.chain(&no_scan).chain(&all_read).chain(no_code) {
         caller::write(&dir.join(file_name(&relation.name)), relation.json())?;
     }
     Ok(())

@@ -8,7 +8,7 @@ use mara_engine::config::CONFIG_PATH;
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::evaluation::{self, Fault, Limits, Roots, Rows};
 use mara_engine::facts::{
-    CodeFacts, InputError, MARA_DL, Relation, Supplied, check_inputs, scan_hash, unread_documents,
+    CodeFacts, InputError, MARA_DL, Relation, Supplied, check_inputs, scan_facts, unread_documents,
 };
 use mara_engine::hash::Hash;
 use mara_engine::program::{Column, Files};
@@ -130,10 +130,11 @@ fn consume_with<T>(
     };
     let mut inputs = vec![code.source_complete(&checked.source_complete)];
     inputs.extend(unread_documents(&generation.unread_documents()));
-    inputs.push(scan_hash(match planned.uses_scan_hash() {
-        true => generation.scan_hash(),
+    let scan = match planned.uses_scan() {
+        true => generation.scan_inputs(),
         false => None,
-    }));
+    };
+    inputs.extend(scan_facts(scan.as_deref()));
     inputs.extend(code.relations().map(Relation::clone));
     for input in planned.inputs() {
         let given = checked
