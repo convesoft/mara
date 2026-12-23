@@ -67,8 +67,8 @@ An operation reads code only when its result holds something from code.
 - It also fetches and pins Mara's [test query](results.mara.md#test-declarations) for the language, stored beside the grammars in `mara/tests/<language>/<commit>/<checksum>/tests.scm`. Its pin is `tests = { commit = "…", checksum = "blake3:…" }`, the BLAKE3 hash of the file, and needs a `grammar` pin. The checks, fetch rules and errors of this section hold for it too.
 - It verifies a checksum, stores the files in a per-user cache, and pins version and checksum in the project configuration.
 - A catalog entry carries the language, the release's version, the URL of its `.wasm` release file, the URLs of its tags queries, whose contents joined with a line feed are its `tags.scm`, the checksum of the two files, the extensions of the language's files and its comment prefixes. A language that `[code.languages]` does not declare is declared from its entry, with `include = ["**/*.<extension>", …]`, before the pin; without an entry it is `unknown-grammar`, also with a repository.
-- For a grammar whose release has no tags query, Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
-- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own.
+- For a grammar whose release has no tags query, or [an incomplete one](#01MAH8BZ6TB6WZTH8ZVZQC52G8), Mara has its own, `queries/<language>/tags.scm` in its repository. A catalog entry names it at a commit of `main`.
+- The built-in catalog holds [these languages](#built-in-languages). TypeScript's tags queries are its own and JavaScript's, as its `tree-sitter.json` lists them. Each `.wasm` URL is the grammar's tree-sitter GitHub release asset, and each `tags.scm` URL is `raw.githubusercontent.com` at the release's tag, or at a commit of Mara for a query of its own. [Apex](#apex-files) has no release on GitHub, so its `.wasm` URL names a commit.
 - A given repository serves `<url>/<language>/<version>/grammar.wasm` and `tags.scm`, the layout of the cache without the checksum. It is trusted on first use: `code add` pins the checksum of what it fetched, and the repository with it. Every later fetch and every load checks the files against the pin: a fetch that does not match fails with `checksum-mismatch` and leaves the cache and the configuration unchanged; a load is `unavailable-grammar`.
 - Two repositories are the same when they have the same form, which is what the pin holds and what `code add` compares and fetches from: the scheme and the host in lowercase, a final root `.` of the host dropped, an IPv6 address in its shortest form, the scheme's default port left out, and every `/` at the end removed; the rest of the path counts as written.
 - With a pin and without `--repository`, `code add <language>` fetches the pinned release from the pin's repository, or from the catalog when its entry has that version and checksum, else fails with `unknown-grammar`. A repository and version that the pin holds are checked against it; others are trusted on first use and replace the pin. Files already in the cache with the expected checksum are not fetched again.
@@ -91,6 +91,7 @@ An operation reads code only when its result holds something from code.
 
 | Language | Version | Extensions | Comment prefixes |
 | --- | --- | --- | --- |
+| [`apex`](#apex-files) | 3.0.2 | `cls`, `trigger`, `apex` | `//`, `*` |
 | [`go`](#go-files) | 0.25.0 | `go` | `//` |
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
 | [`postgres`](#sql-and-postgresql) | 19.0.0 | `sql` | `--`, `*` |
@@ -100,6 +101,26 @@ An operation reads code only when its result holds something from code.
 | [`shell`](#shell-scripts) | 0.25.1 | `sh`, `bash`, `bats` | `#` |
 | `typescript` | 0.23.2 | `ts`, `mts`, `cts` | `//`, `*` |
 | [`yaml`](#yaml-files) | 0.7.2 | `yml`, `yaml` | `#` |
+
+## Apex files
+
+`mara code add apex` indexes `**/*.cls`, `**/*.trigger` and `**/*.apex` with [tree-sitter-sfapex](https://github.com/aheber/tree-sitter-sfapex).
+
+```java
+// @mara implements REQ-LOGIN
+@AuraEnabled
+public static void login(String name) {}
+```
+
+| Marker above or inside | Owner |
+| --- | --- |
+| A class, interface, enum, method, constructor or trigger, also above or between its annotations | That declaration |
+| A property, a field, a `static` block or an enum constant | The type around it |
+| A statement | The method or trigger around it, or the file in an anonymous script |
+
+- Overloads share a name and differ by line. `get` shows their parameters.
+- To link a whole anonymous script, put the marker above its first statement.
+- In a `/* … */` comment, start the marker's line with `*`. `/* @mara … */` on one line is no marker.
 
 ## Go files
 
