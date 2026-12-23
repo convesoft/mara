@@ -20,6 +20,9 @@
 //   as the value which of the tests of its line, suite and declaration it is, from 1.
 // - `unread`: a document that could not be read, or a place that could hide one, without an item:
 //   the reason as the name.
+// - `snapshot-version`, `snapshot-setting`, `snapshot-file`: what the scan hash covers, without an
+//   item: the name of the version or setting, or what the file is, and its value or hash. They sort
+//   after `snapshot`, so that the first page tells how many records an export has.
 // - `relation`: a relation between two exported items: its name, and the target's MID as the value.
 .decl contract_type(type: symbol)
 contract_type("requirement").
@@ -56,6 +59,8 @@ snapshot_record(M, "relation", R, X, I, "", "", "", P, N, "", "") :-
 snapshot_record("", "test", C, to_string(O), "", "", "", "", P, N, S, D) :-
     test_occurrence(P, N, _, S, D, C, O).
 snapshot_record("", "unread", W, "", "", "", "", "", P, N, "", "") :- unread_document_reason(P, N, W).
+snapshot_record("", cat("snapshot-", K), N, V, "", "", "", "", P, 0, "", "") :-
+    scan_input(K, N, P, V).
 
 .decl snapshot_property(name: symbol, value: symbol)
 snapshot_property("format", "3").
@@ -124,6 +129,14 @@ verification_snapshot("", "snapshot", N, V, "", "", "", "", "", 0, "", "") :-
 
     .decl unread(reason: symbol, path: Path, line: number)
     unread(W, P, N) :- row(_, "unread", W, _, _, _, _, _, P, N, _, _).
+
+    // What the scan hash covers, and the text that shows it.
+    .decl scan_input(kind: symbol, name: symbol, path: Path, value: symbol, text: symbol)
+    scan_input(K, N, P, V, cat(N, cat(" = ", V))) :-
+        row(_, K, N, V, _, _, _, _, P, _, _, _),
+        (K = "snapshot-version"; K = "snapshot-setting").
+    scan_input("snapshot-file", N, P, V, N) :-
+        row(_, "snapshot-file", N, V, _, _, _, _, P, _, _, _).
 
     .decl relation(name: symbol, source: Mid, target: Mid, path: Path, line: number)
     relation(R, M, X, P, N) :-
@@ -262,8 +275,37 @@ unavailable("candidate-repeated-mid", "", I) :- cand.repeated(M), cand.known(M, 
 unread_evidence("baseline-documents", W, P, N, "", "", 0) :- base.unread(W, P, N).
 unread_evidence("candidate-documents", "", "", 0, W, P, N) :- cand.unread(W, P, N).
 
+// What differs between two scans. A baseline that may lack a row names no input, because each missing
+// one would look new.
+.decl scan_inputs_known(yes: symbol)
+scan_inputs_known("yes") :-
+    unavailable("scan-differs", _, _),
+    base.scan_input(_, _, _, _, _),
+    !unavailable("baseline-format", _, _),
+    !unavailable("baseline-property", _, _),
+    !unavailable("baseline-truncated", _, _).
+
+.decl scan_change(reason: symbol, before: symbol, before_path: Path, after: symbol, after_path: Path)
+scan_change("scan-input-added", "", "", T, P) :-
+    scan_inputs_known(_),
+    cand.scan_input(K, N, P, _, T),
+    !base.scan_input(K, N, P, _, _).
+scan_change("scan-input-removed", T, P, "", "") :-
+    scan_inputs_known(_),
+    base.scan_input(K, N, P, _, T),
+    !cand.scan_input(K, N, P, _, _).
+scan_change("scan-input-modified", T, P, U, P) :-
+    scan_inputs_known(_),
+    base.scan_input(K, N, P, V, T),
+    cand.scan_input(K, N, P, W, U),
+    V != W.
+
 .decl unavailable_evidence(reason: symbol, before: symbol, before_path: Path, before_line: number, after: symbol, after_path: Path, after_line: number)
 unavailable_evidence(R, V, P, N, W, Q, K) :- unread_evidence(R, V, P, N, W, Q, K).
+unavailable_evidence(R, V, P, 0, W, Q, 0) :- scan_change(R, V, P, W, Q).
+unavailable_evidence("scan-cause-unknown", "", "", 0, "", "", 0) :-
+    unavailable("scan-differs", _, _),
+    !scan_change(_, _, _, _, _).
 unavailable_evidence(R, V, "", 0, W, "", 0) :-
     unavailable(R, V, W),
     !unread_evidence(R, V, _, _, W, _, _).

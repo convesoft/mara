@@ -6,7 +6,7 @@ use mara_engine::config::EntryKind;
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::evaluation::{self, Fault, InvariantFinding, Limits, Roots};
 use mara_engine::facts::{
-    CodeFacts, MARA_DL, Relation, SNAPSHOT_RELATIONS, SOURCE_COMPLETE, scan_hash, unread_documents,
+    CodeFacts, MARA_DL, Relation, SNAPSHOT_RELATIONS, SOURCE_COMPLETE, scan_facts, unread_documents,
 };
 use mara_engine::hash::Hash;
 use mara_engine::program::Files;
@@ -108,10 +108,11 @@ pub fn invariants(
             true => &unread_places,
             false => &[],
         }));
-        supplied.push(scan_hash(match with_facts && planned.uses_scan_hash() {
-            true => generation.scan_hash(),
+        let scan = match with_facts && planned.uses_scan() {
+            true => generation.scan_inputs(),
             false => None,
-        }));
+        };
+        supplied.extend(scan_facts(scan.as_deref()));
         supplied.extend(code.relations().map(Relation::clone));
         supplied.extend(
             planned
