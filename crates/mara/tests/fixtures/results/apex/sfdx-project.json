@@ -1,0 +1,5 @@
+{
+  "packageDirectories": [{ "path": "force-app", "default": true }],
+  "namespace": "notes",
+  "sourceApiVersion": "68.0"
+}

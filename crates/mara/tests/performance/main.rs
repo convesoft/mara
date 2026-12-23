@@ -28,6 +28,7 @@ mod pause_points;
 mod prime;
 mod restore;
 mod results;
+mod results_apex;
 mod scaling;
 #[cfg(target_os = "linux")]
 mod warm;

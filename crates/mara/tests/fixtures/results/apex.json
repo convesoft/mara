@@ -1,0 +1,166 @@
+{
+  "summary": {
+    "failRate": "44%",
+    "failing": 4,
+    "hostname": "https://notes.scratch.my.salesforce.com",
+    "orgId": "00D000000000001EAA",
+    "outcome": "Failed",
+    "passRate": "56%",
+    "passing": 5,
+    "skipped": 0,
+    "testRunId": "7079M00002TN6Tu",
+    "testStartTime": "2026-12-23T18:17:42.000Z",
+    "testsRan": 9,
+    "userId": "005000000000001AAA",
+    "username": "test@example.com",
+    "commandTime": "88 ms",
+    "testExecutionTime": "73 ms",
+    "testTotalTime": "497 ms"
+  },
+  "tests": [
+    {
+      "Id": "07M9M00000rDZwLUAW",
+      "QueueItemId": "7099M000016tdhVQAQ",
+      "StackTrace": null,
+      "Message": null,
+      "AsyncApexJobId": "7079M00002TN6TuQAL",
+      "MethodName": "isCurrent",
+      "Outcome": "Pass",
+      "ApexClass": {
+        "Id": "01p9M00000V2J1ZQAV",
+        "Name": "RatesTest",
+        "NamespacePrefix": null
+      },
+      "RunTime": 35,
+      "FullName": "RatesTest.isCurrent"
+    },
+    {
+      "Id": "07M9M00000rDz92UAC",
+      "QueueItemId": "7099M000016tdhWQAQ",
+      "StackTrace": null,
+      "Message": null,
+      "AsyncApexJobId": "7079M00002TN6TuQAL",
+      "MethodName": "legacy",
+      "Outcome": "Pass",
+      "ApexClass": {
+        "Id": "01p9M00000V2J1XQAV",
+        "Name": "LoginTest",
+        "NamespacePrefix": null
+      },
+      "RunTime": 3,
+      "FullName": "LoginTest.legacy"
+    },
+    {
+      "Id": "07M9M00000rDz93UAC",
+      "QueueItemId": "7099M000016tdhWQAQ",
+      "StackTrace": "Class.LoginTest.rejectsAnUnknownUser: line 18, column 1",
+      "Message": "System.AssertException: Assertion Failed: An unknown user is refused.: Expected: denied, Actual: allowed",
+      "AsyncApexJobId": "7079M00002TN6TuQAL",
+      "MethodName": "rejectsAnUnknownUser",
+      "Outcome": "Fail",
+      "ApexClass": {
+        "Id": "01p9M00000V2J1XQAV",
+        "Name": "LoginTest",
+        "NamespacePrefix": null
+      },
+      "RunTime": 3,
+      "FullName": "LoginTest.rejectsAnUnknownUser"
+    },
+    {
+      "Id": "07M9M00000rDz94UAC",
+      "QueueItemId": "7099M000016tdhWQAQ",
+      "StackTrace": "Class.LoginTest.stopsOnAnException: line 30, column 1",
+      "Message": "System.NullPointerException: Attempt to de-reference a null object",
+      "AsyncApexJobId": "7079M00002TN6TuQAL",
+      "MethodName": "stopsOnAnException",
+      "Outcome": "Fail",
+      "ApexClass": {
+        "Id": "01p9M00000V2J1XQAV",
+        "Name": "LoginTest",
+        "NamespacePrefix": null
+      },
+      "RunTime": 3,
+      "FullName": "LoginTest.stopsOnAnException"
+    },
+    {
+      "Id": "07M9M00000rDz95UAC",
+      "QueueItemId": "7099M000016tdhWQAQ",
+      "StackTrace": null,
+      "Message": null,
+      "AsyncApexJobId": "7079M00002TN6TuQAL",
+      "MethodName": "works",
+      "Outcome": "Pass",
+      "ApexClass": {
+        "Id": "01p9M00000V2J1XQAV",
+        "Name": "LoginTest",
+        "NamespacePrefix": null
+      },
+      "RunTime": 12,
+      "FullName": "LoginTest.works"
+    },
+    {
+      "Id": "07M9M00000rE9V4UAK",
+      "QueueItemId": "7099M000016tdhYQAQ",
+      "StackTrace": null,
+      "Message": null,
+      "AsyncApexJobId": "7079M00002TN6TuQAL",
+      "MethodName": "works",
+      "Outcome": "Pass",
+      "ApexClass": {
+        "Id": "01p9M00000V2J1VQAV",
+        "Name": "AccountTest",
+        "NamespacePrefix": null
+      },
+      "RunTime": 17,
+      "FullName": "AccountTest.works"
+    },
+    {
+      "Id": "07M9M00000rEGWEUA4",
+      "QueueItemId": "7099M000016tdhXQAQ",
+      "StackTrace": "Class.BrokenSetupTest.prepare: line 5, column 1",
+      "Message": "System.DmlException: Insert failed. First exception on row 0; first error: REQUIRED_FIELD_MISSING, Required fields are missing: [Name]: [Name]",
+      "AsyncApexJobId": "7079M00002TN6TuQAL",
+      "MethodName": "neverRuns",
+      "Outcome": "Fail",
+      "ApexClass": {
+        "Id": "01p9M00000V2J1WQAV",
+        "Name": "BrokenSetupTest",
+        "NamespacePrefix": null
+      },
+      "RunTime": 0,
+      "FullName": "BrokenSetupTest.neverRuns"
+    }
+  ],
+  "setup": [
+    {
+      "Id": "07M9M00000rDz91UAC",
+      "StackTrace": null,
+      "Message": null,
+      "AsyncApexJobId": "7079M00002TN6TuQAL",
+      "MethodName": "prepare",
+      "ApexLogId": null,
+      "ApexClass": {
+        "Id": "01p9M00000V2J1XQAV",
+        "Name": "LoginTest",
+        "NamespacePrefix": null
+      },
+      "TestSetupTime": 251,
+      "FullName": "LoginTest.prepare"
+    },
+    {
+      "Id": "07M9M00000rEGWDUA4",
+      "StackTrace": "Class.BrokenSetupTest.prepare: line 5, column 1",
+      "Message": "System.DmlException: Insert failed. First exception on row 0; first error: REQUIRED_FIELD_MISSING, Required fields are missing: [Name]: [Name]",
+      "AsyncApexJobId": "7079M00002TN6TuQAL",
+      "MethodName": "prepare",
+      "ApexLogId": null,
+      "ApexClass": {
+        "Id": "01p9M00000V2J1WQAV",
+        "Name": "BrokenSetupTest",
+        "NamespacePrefix": null
+      },
+      "TestSetupTime": 173,
+      "FullName": "BrokenSetupTest.prepare"
+    }
+  ]
+}
