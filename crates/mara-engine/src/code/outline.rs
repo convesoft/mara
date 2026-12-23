@@ -128,8 +128,6 @@ pub struct Outline {
     first_text: Vec<usize>,
     /// Where each declaration's parent node starts.
     parent_starts: Vec<Option<usize>>,
-    /// The declarations that start with their attributes, by where the text after them starts.
-    attributed: HashMap<usize, usize>,
 }
 
 /// The offsets at which the lines of `contents` start; a last line without a line feed counts,
@@ -378,6 +376,8 @@ impl Outline {
         // parent are not visited again.
         let mut declarations = Vec::with_capacity(found.len());
         let mut parent_starts = Vec::with_capacity(found.len());
+        // The declarations that start with their attributes, as a decorated test and an annotated
+        // Apex method do, by where the text after those starts.
         let mut attributed = HashMap::new();
         let mut open: Vec<usize> = Vec::new();
         for (mut range, declaration) in found {
@@ -388,14 +388,14 @@ impl Outline {
                 open.pop();
             }
             let index = declarations.len();
-            // The outermost of those that start there, as where no attributes come first.
-            if let Some(below) = after_attributes(range.start).filter(|at| range.contains(at)) {
-                attributed.entry(below).or_insert(index);
-            }
             if let Some(&parent) = open.last() {
                 range.end = range.end.min(declarations[parent].range.end);
             }
             range.end = own_end(&comments, &range, column(range.start));
+            // The outermost of those that start there, as where no attributes come first.
+            if let Some(below) = after_attributes(range.start).filter(|at| range.contains(at)) {
+                attributed.entry(below).or_insert(index);
+            }
             declarations.push(Declaration {
                 name: declaration.name.clone(),
                 first_line: line_of(range.start),
@@ -416,7 +416,6 @@ impl Outline {
             runs,
             first_text,
             parent_starts,
-            attributed,
         };
         for index in 0..count {
             let range = outline.runs[index].range.clone();
@@ -426,8 +425,9 @@ impl Outline {
                 outline.owner(line)
             } else {
                 let next = next[index];
-                outline
-                    .preceded(next, line_of(next))
+                let attributed = || attributed.get(&next).copied().map(Owner::Declaration);
+                (outline.preceded(next, line_of(next)))
+                    .or_else(attributed)
                     .unwrap_or_else(|| outline.containing(range.start))
             };
             outline.runs[index].owner = owner;
@@ -435,13 +435,9 @@ impl Outline {
         outline
     }
 
-    /// The declaration that starts at `at`, on line `line`, or with the attributes before `at`, as
-    /// a decorated test and an annotated Apex method do, or whose parent node starts there and
-    /// which starts on the same line, as a function in an `export` statement does.
+    /// The declaration that starts at `at`, on line `line`, or whose parent node starts there
+    /// and which starts on the same line, as a function in an `export` statement does.
     fn preceded(&self, at: usize, line: usize) -> Option<Owner> {
-        if let Some(&index) = self.attributed.get(&at) {
-            return Some(Owner::Declaration(index));
-        }
         let index = (self.declarations).partition_point(|declaration| declaration.range.start < at);
         let declaration = self.declarations.get(index)?;
         let in_parent = self.parent_starts[index] == Some(at) && declaration.first_line == line;

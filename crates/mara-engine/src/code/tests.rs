@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use super::*;
 
 fn prefixes(list: &[&str]) -> Vec<String> {
@@ -305,6 +307,43 @@ fn a_declaration_that_starts_with_its_attributes_owns_the_markers_before_them() 
     let lines: Vec<Owner> = (1..=10).map(|line| scanned.owner(line)).collect();
     let owners = [0, 0, 0, 1, 1, 1, 1, 1, 2, 0].map(Owner::Declaration);
     assert_eq!(lines, owners);
+}
+
+/// The text after the attributes that start a declaration belongs to a declaration that starts or
+/// ends there as it does without the attributes.
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn attributes_that_start_a_declaration_claim_no_text_of_another() {
+    let owners = |text: &[u8], attribute: Range<usize>, declarations: &[Range<usize>]| {
+        let syntax = Syntax {
+            attributes: vec![attribute],
+            declarations: (declarations.iter())
+                .map(|range| declaration("d", range.clone(), None))
+                .collect(),
+            ..Syntax::default()
+        };
+        let mut work = WorkCounts::default();
+        let scanned = ScannedFile::scan_syntax(text, &prefixes(&["//"]), &syntax, &mut work);
+        (1..=text.split(|&byte| byte == b'\n').count() - 1)
+            .map(|line| scanned.owner(line))
+            .collect::<Vec<_>>()
+    };
+    let [outer, inner] = [0, 1].map(Owner::Declaration);
+    // A declaration below the attributes of the one around it.
+    assert_eq!(
+        owners(b"@a\nfn f() {}\n", 0..2, &[0..12, 3..12]),
+        [inner, inner]
+    );
+    // Two that start with the same attributes.
+    assert_eq!(
+        owners(b"@a\nbody\nrest\n", 0..2, &[0..12, 0..7]),
+        [outer, inner, outer]
+    );
+    // One whose parent ends before the text.
+    assert_eq!(
+        owners(b"a\n@b\nc\n", 2..4, &[0..4, 2..6]),
+        [outer, inner, Owner::File]
+    );
 }
 
 /// A grammar of a language that nests by indentation can put the comments after a declaration inside
