@@ -582,7 +582,11 @@ fn incomplete_or_unknown_arguments_are_rejected() {
         args.drain(at..at + count);
         refuses(&args, part);
     }
-    for other in [vitest(&["junit.xml"]), pytest(&["junit.xml"])] {
+    for other in [
+        vitest(&["junit.xml"]),
+        pytest(&["junit.xml"]),
+        pg_prove(&["target/tap"]),
+    ] {
         let args = [&other[..], &["--cargo-metadata", "metadata.json"]].concat();
         refuses(&args, "`--cargo-metadata`");
     }
@@ -1274,4 +1278,252 @@ fn a_go_report_needs_the_list_of_its_packages() {
     let vitest = [&vitest(&["a.json"])[..], &["--go-list", "go-list.json"]].concat();
     let parts = ["`--go-list`", "`go-test`", "`vitest`"];
     dir.refuses(&vitest, 2, "invalid-argument", &parts);
+}
+
+/// The TAP that `pg_prove` kept for `tests/fixtures/results/pg_prove`, below `target/tap`.
+fn write_tap(dir: &Dir) {
+    for script in [
+        "functions",
+        "invoice",
+        "names",
+        "schema",
+        "unit/invoice",
+        "unplanned",
+    ] {
+        let tap = fixture(&format!("pg_prove/tap/tests/{script}.sql"));
+        dir.write(&format!("target/tap/tests/{script}.sql"), &tap);
+    }
+}
+
+/// The arguments of `mara results read <directories>` of pg_prove for the candidate `c`.
+fn pg_prove<'a>(directories: &[&'a str]) -> Vec<&'a str> {
+    let options = ["--reporter", "pg_prove", "--candidate", "c"];
+    [&["results", "read"], directories, &options].concat()
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn the_tap_of_pg_prove_gives_a_row_for_each_case_with_its_script() {
+    let dir = Dir::new();
+    write_tap(&dir);
+    let row = |script: &str, number: u32, name: &str, result: &str| {
+        let case = format!("{script} {number} {name}");
+        let test = name.replace('\'', "''");
+        json!(["", "c", case.trim_end(), 1, result, script, 0, "", test])
+    };
+    let function = |number: u32, name: &str, result: &str| {
+        let case = format!("tests/functions.sql {number} {name}");
+        json!(["", "c", case, 1, result, "", 0, "runtests()", name])
+    };
+    let (invoice, unit) = ("tests/invoice.sql", "tests/unit/invoice.sql");
+    let (names, schema) = ("tests/names.sql", "tests/schema.sql");
+    let expected = json!([
+        function(1, "app.test_helper", "fail"),
+        // pgTAP passes both functions, whose only assertion did not run or failed.
+        function(2, "app.test_skip", "skipped"),
+        function(3, "app.test_stops", "fail"),
+        function(4, "app.test_tax", "fail"),
+        function(5, "app.test_todo", "fail"),
+        function(6, "app.test_total", "pass"),
+        row(invoice, 1, "Table invoice should exist", "pass"),
+        row(invoice, 2, "adds lines", "pass"),
+        row(invoice, 3, "adds tax", "fail"),
+        row(invoice, 4, "repeated", "pass"),
+        row(invoice, 5, "repeated", "fail"),
+        row(invoice, 6, "", "skipped"),
+        // A failure that pgTAP expects.
+        row(invoice, 7, "rounds", "fail"),
+        [
+            "",
+            "c",
+            "tests/invoice.sql 7 rounds",
+            1,
+            "fail",
+            invoice,
+            0,
+            "",
+            "rounds # TODO next release"
+        ],
+        row(invoice, 8, "customer's #1 total", "pass"),
+        row(invoice, 9, "total of 1", "pass"),
+        row(invoice, 10, "every total is positive", "pass"),
+        row(invoice, 11, "every total is positive", "pass"),
+        row(names, 1, "threw café: needs a name", "fail"),
+        row(names, 2, "needs a name", "pass"),
+        // `checks` under `todo('items')`, or a description of its own.
+        [
+            "",
+            "c",
+            "tests/names.sql 3 checks",
+            1,
+            "pass",
+            names,
+            0,
+            "",
+            "checks"
+        ],
+        [
+            "",
+            "c",
+            "tests/names.sql 3 checks",
+            1,
+            "pass",
+            names,
+            0,
+            "",
+            "checks # TODO items"
+        ],
+        [
+            "",
+            "c",
+            "tests/names.sql 4 trims",
+            1,
+            "pass",
+            names,
+            0,
+            "",
+            "trims "
+        ],
+        [
+            "",
+            "c",
+            "tests/names.sql 4 trims",
+            1,
+            "pass",
+            names,
+            0,
+            "",
+            "trims  # TODO later"
+        ],
+        // The script stopped before the other two that it planned.
+        ["", "c", names, 1, "error", names, 0, "", ""],
+        row(
+            schema,
+            1,
+            "Function public.total(bigint) should return numeric",
+            "fail"
+        ),
+        row(schema, 2, "numeric", "pass"),
+        row(schema, 3, "says why", "pass"),
+        row(unit, 1, "adds lines", "pass"),
+        // The script stopped before the other two that it planned.
+        ["", "c", unit, 1, "error", unit, 0, "", ""],
+        row("tests/unplanned.sql", 1, "needs no number", "pass"),
+    ]);
+    for directory in ["target/tap", "./target/tap/"] {
+        assert_eq!(rows_of(&dir, &pg_prove(&[directory])), expected);
+    }
+
+    // pg_prove ran in another directory, whose `tests` is not the project's.
+    let below = dir.project().join("target");
+    let read = dir.mara_in(&below, &pg_prove(&["tap"]));
+    let rows: Value = serde_json::from_str(&read.stdout).unwrap();
+    assert_eq!(rows[7][5], "target/tests/invoice.sql");
+    let read = dir.mara_in(
+        &dir.root,
+        &[
+            &pg_prove(&["project/target/tap"])[..],
+            &["--project", "project"],
+        ]
+        .concat(),
+    );
+    let rows: Value = serde_json::from_str(&read.stdout).unwrap();
+    assert_eq!(
+        (&rows[7][2], &rows[7][5]),
+        (&json!("tests/invoice.sql 2 adds lines"), &json!(""))
+    );
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_script_whose_tap_is_not_whole_gives_an_error() {
+    let dir = Dir::new();
+    let stopped = [("", "error")];
+    // The TAP, and the test and result of each case.
+    for (tap, cases) in [
+        // The script failed before its first line, as without a connection.
+        ("", &stopped[..]),
+        ("1..1\nok 1 - a\n", &[("a", "pass")]),
+        ("ok 1 - a\r\n1..1\r\n", &[("a", "pass")]),
+        ("ok\nnot ok\n1..2\n", &[("", "pass"), ("", "fail")]),
+        // Neither line is a case.
+        ("okay\n    ok 1 - a\n1..0\n", &[]),
+        ("ok 1 - a\n", &[("a", "pass"), stopped[0]]),
+        ("1..2\nok 1 - a\n", &[("a", "pass"), stopped[0]]),
+        (
+            "1..1\nok 1 - a\nok 2 - b\n",
+            &[("a", "pass"), ("b", "pass"), stopped[0]],
+        ),
+        ("1..1\n1..1\nok 1 - a\n", &[("a", "pass"), stopped[0]]),
+        (
+            "1..2\nok 1 - a\nok 1 - b\n",
+            &[("a", "pass"), ("b", "pass"), stopped[0]],
+        ),
+        (
+            "1..1\nok 1 - a\nBail out!  No table\n",
+            &[("a", "pass"), stopped[0]],
+        ),
+        ("1..0 # SKIP no server\n", &[("", "skipped")]),
+        (
+            "ok 1 - a # TODO b\n1..1\n",
+            &[("a", "pass"), ("a # TODO b", "pass")],
+        ),
+        (
+            "ok 1 - a # TODO & SKIP b\n1..1\n",
+            &[("a", "skipped"), ("a # TODO & SKIP b", "skipped")],
+        ),
+        (
+            "not ok 1 - a # skip b\n1..1\n",
+            &[("a", "skipped"), ("a # skip b", "skipped")],
+        ),
+        ("ok 1 # TODO b # SKIP c\n1..1\n", &[("", "skipped")]),
+        (
+            "ok 1 - a #1 # TODO b\n1..1\n",
+            &[("a #1", "pass"), ("a #1 # TODO b", "pass")],
+        ),
+        (
+            "ok 1 - # TODO a  # TODO b\n1..1\n",
+            &[
+                ("", "pass"),
+                ("# TODO a ", "pass"),
+                ("# TODO a  # TODO b", "pass"),
+            ],
+        ),
+        // These are no directives.
+        ("ok 1 - a #todos\n1..1\n", &[("a #todos", "pass")]),
+        ("ok 1 - a #skipped b\n1..1\n", &[("a #skipped b", "pass")]),
+        ("ok 1 - a \\# SKIP b\n1..1\n", &[("a \\# SKIP b", "pass")]),
+        // The worst result of a function's assertions is its own.
+        (
+            "# Subtest: a()\n    not ok 1 # TODO b\n    ok 2 # SKIP c\n    1..2\nok 1 - a\n1..1\n",
+            &[("a", "fail")],
+        ),
+        (
+            "# Subtest: a()\n    ok 1 # SKIP b\n    ok 2 - c\n    1..2\nok 1 - a\n1..1\n",
+            &[("a", "skipped")],
+        ),
+    ] {
+        dir.write("tap/a.sql", tap);
+        let rows = rows_of(&dir, &pg_prove(&["tap"]));
+        let found: Vec<(&str, &str)> = (rows.as_array().unwrap().iter())
+            .map(|row| (row[8].as_str().unwrap(), row[4].as_str().unwrap()))
+            .collect();
+        assert_eq!(found, cases, "{tap:?}");
+    }
+}
+
+#[test]
+fn pg_prove_needs_the_directory_of_its_tap() {
+    let dir = Dir::new();
+    write_tap(&dir);
+    let refuses = |report, code, parts: &[&str]| {
+        dir.refuses(&pg_prove(&["target/tap", report]), 1, code, parts);
+    };
+    refuses("gone", "io-error", &["gone"]);
+    refuses("target/tap/tests/invoice.sql", "io-error", &["invoice.sql"]);
+    fs::create_dir(dir.project().join("empty")).unwrap();
+    let variable = "PERL_TEST_HARNESS_DUMP_TAP";
+    refuses("empty", "invalid-report", &["empty: ", variable]);
+    fs::write(dir.project().join("empty/a.sql"), b"ok 1 - \xff\n").unwrap();
+    refuses("empty", "invalid-report", &["empty/a.sql: ", "UTF-8"]);
 }

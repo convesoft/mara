@@ -24,8 +24,8 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 ```
 
 - A file that patterns of two languages match belongs to the first language in the configuration. A document, or a temporary file of a write ([Write procedure](authoring/writes.mara.md#write-procedure)), is never a code file.
-- A marker is a comment whose text is the marker, on its own line or after code on the same line, as in 0.3.0: the comment start, then `@mara`, directly or after spaces or tabs, then a relation's forward name and an ID, each after spaces or tabs, and nothing after the ID but spaces, tabs and a carriage return. `@mara` later in a comment's text is no marker. The text of a comment that starts with `/*`, `/**` or `*` ends before the first `*/` on that line, at both levels.
-- At basic level a comment starts at the first of the language's comment prefixes on a line that stands at the line's start or after a space or tab, so `"// @mara …"` holds none. Where several prefixes start there, the longest one is the comment start, so `/// @mara …` is a marker when `///` is a prefix. A prefix that is also an operator, such as `*`, starts a comment after a space too, so `a * b; // @mara …` holds no marker. After a `*/` that ends a comment, the next comment on the line counts too. A prefix after a space inside a string literal is read as a comment start; only the grammar level tells strings apart.
+- A marker is a comment whose text is the marker, on its own line or after code on the same line, as in 0.3.0: the comment start, then `@mara`, directly or after spaces or tabs, then a relation's forward name and an ID, each after spaces or tabs, and nothing after the ID but spaces, tabs and a carriage return. `@mara` later in a comment's text is no marker. The text of a comment that starts with `/*`, `/**` or `*` ends before the first `*/` on that line, and the text of one that starts with `<!--` before the first `-->`, at both levels.
+- At basic level a comment starts at the first of the language's comment prefixes on a line that stands at the line's start or after a space or tab, so `"// @mara …"` holds none. Where several prefixes start there, the longest one is the comment start, so `/// @mara …` is a marker when `///` is a prefix. A prefix that is also an operator, such as `*`, starts a comment after a space too, so `a * b; // @mara …` holds no marker. After a `*/` or `-->` that ends a comment, the next comment on the line counts too. A prefix after a space inside a string literal is read as a comment start; only the grammar level tells strings apart.
 - A comment start followed by `@mara` and a space, a tab or the line's end, but not by one forward name that the schema declares and one word of the form of an ID ([Human-readable IDs](identity.mara.md#human-readable-ids)), is `invalid-marker`. A marker whose ID no item has is `unresolved-marker`, and one whose relation does not lead from `code` to the target's type is `disallowed-target` ([Built-in checks](validation.mara.md#built-in-checks)). Each is an error at the marker's path and line, without an item's ID or MID. A `disallowed-target` marker still links.
 - Code files are read as bytes, in lines that end at a line feed. A marker is ASCII, so the rest of a file need not be UTF-8.
 - At grammar level, declarations are the nodes that `tags.scm` captures as `@definition.*`, each named by its match's `@name` capture with each run of whitespace as one space, and comments are recognized by node kind (`comment`, `line_comment`, `block_comment`). A comment starts where its node starts, or on a later line of a block comment at a prefix that is the line's first text; text in a string is never a comment there, so a marker-like string is a marker at basic level only.
@@ -36,6 +36,28 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 - A code location is addressed as `<path>:<line>`, like a narrative unit ([Narrative units](retrieval.mara.md#narrative-units)). Its line is the marker's line at basic level, and at grammar level the owning declaration's first line, or 1 for the file. `relation list` adds the declaration name at grammar level. A code link's source is the marker's path and line.
 - `get` and `relation list` of `<path>:<line>` name that line at basic level and its owner at grammar level. `<path>` names the whole file.
 - `get` of a code location returns the owning declaration, from its first line to its last, or the whole file that owns it, at grammar level, and the file from that line at basic level.
+
+## Mark HTML elements
+
+Put the marker in a comment above the element:
+
+```html
+<!-- @mara implements REQ-APPROVAL -->
+<form action="/approve">…</form>
+```
+
+At grammar level every element is a declaration with the [name of its tag](#01MAHAAB8Y554CN0JQNNJ41YY5), here `form`. That includes void, `script` and `style` elements.
+
+| Marker | Owner |
+| --- | --- |
+| Above an element, also with other comments between | That element. Siblings with the same tag differ by their line |
+| After an element on the same line | The element that starts at the line's first text |
+| Above text | The innermost element around the comment |
+| Outside every element, with none after it | The file |
+
+- Write the marker on the line where `<!--` stands. A later line of the comment holds none.
+- At grammar level, text in an attribute value, a script or a style is no marker. At basic level it is one when `<!--` starts the line or follows a space or tab.
+- Known limitation: tree-sitter-html reads an attribute value that starts with `<!--` as a comment up to the next `-->`. If the value lacks its own `-->`, the markers up to that point are missed.
 
 ## Operations that read code
 
@@ -261,6 +283,7 @@ CREATE FUNCTION billing.total(invoice bigint) RETURNS numeric LANGUAGE sql AS $$
 
 - A quoted function body, such as `$$ … $$`, is a string, so a comment in it is no marker. Put the marker above `CREATE FUNCTION`. A `BEGIN ATOMIC` body is SQL, and its comments can hold markers.
 - Text that is not PostgreSQL's SQL can hide what follows it. A template such as `{{ schema }}.users` leaves its statement without an owner. A single quote in the data after `COPY … FROM stdin` or in a `psql` command such as `\echo it's` starts a string, which hides the markers up to the next quote. Keep markers out of such files. `relation list` shows whether Mara found one.
+- With Mara's test query, a pgTAP assertion owns its markers too. [Match pgTAP results](results.mara.md#match-pgtap-cases-to-linked-tests) to the tests that markers link.
 
 ## Update pins
 
@@ -407,6 +430,22 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 - **Decision** `@mara` comment markers, located by file and line or by a tree-sitter declaration.
 - **Rejected** SCIP indexers. `rust-analyzer scip` cost 14–20 s and about 3.3 GB on every read.
 - **Rejected** Indexing [declared rule programs](rules/index.mara.md#programs-and-their-consumers) for markers. `project init` copies template rules into each project. A marker that names a Mara requirement could become an unresolved link or point to an unrelated local item with the same ID.
+
+---
+
+<a id="01MAHAAB8Y554CN0JQNNJ41YY5"></a>
+
+### Name an HTML element by its tag
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-NAME-ELEMENTS-BY-TAG |
+| Status | Accepted |
+| Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
+
+- **Decision** Every element is a declaration with the name of its tag. Its line tells siblings with the same tag apart.
+- **Rejected** The `id` attribute as the name. Most elements have none, and templates compute many.
+- **Rejected** Only elements with an `id` as declarations. A marker above any other element would then belong to an element around it.
 
 ---
 

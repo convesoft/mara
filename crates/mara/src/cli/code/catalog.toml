@@ -32,6 +32,7 @@ tags = ["https://raw.githubusercontent.com/tree-sitter/tree-sitter-go/v0.25.0/qu
 checksum = "blake3:f57fbddf2fd0a7a00b6e771e9ace1a77d805661feb624fb3ddabc64b228599f9"
 extensions = ["go"]
 comment_prefixes = ["//"]
+tests = { commit = "39951c3de5968444fbdea3a29062b5b04b0bae27", checksum = "blake3:b2d6016d234a3d4416e055866114201f9aa45dff0207d2abef8432cc599bcbef" }
 
 [languages.javascript]
 version = "0.25.0"
