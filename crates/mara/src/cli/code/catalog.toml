@@ -40,6 +40,7 @@ tags = ["https://raw.githubusercontent.com/tree-sitter/tree-sitter-python/v0.25.
 checksum = "blake3:1d81988af0eb6a514956528292f42d2bb46655ac839f76c589a46360962abbd5"
 extensions = ["py"]
 comment_prefixes = ["#"]
+tests = { commit = "fdfadd6488bd62eced6d553121b434fa12254f58", checksum = "blake3:ed312cc02768d6c5c77c15cf93acd645c805cbaf8dca4c5ad595304d9b8c846b" }
 
 [languages.rust]
 version = "0.24.2"
