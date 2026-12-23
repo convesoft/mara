@@ -100,7 +100,12 @@ pub(super) fn links(
         .collect()
 }
 
-fn at(path: &str, line: u64, declaration: Option<&str>, source: u64) -> (String, u64, Value, u64) {
+pub(super) fn at(
+    path: &str,
+    line: u64,
+    declaration: Option<&str>,
+    source: u64,
+) -> (String, u64, Value, u64) {
     (path.to_owned(), line, json!(declaration), source)
 }
 

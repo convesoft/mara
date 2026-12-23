@@ -39,7 +39,7 @@ use crate::hooks::{self, Hook};
 pub const UNAVAILABLE_GRAMMAR: &str = "unavailable-grammar";
 /// The grammar's WebAssembly module in its cache directory.
 pub const WASM_FILE: &str = "grammar.wasm";
-/// The grammar's upstream `queries/tags.scm` in its cache directory.
+/// The grammar's upstream `queries/tags.scm`, or Mara's (ADR-OWN-TAGS-QUERIES), in its cache directory.
 pub const TAGS_FILE: &str = "tags.scm";
 /// Mara's test query (ADR-OWN-TEST-QUERIES) in its cache directory, added to the grammar's `tags.scm`.
 pub const TESTS_FILE: &str = "tests.scm";
