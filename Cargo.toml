@@ -62,6 +62,10 @@ globs = [
     "crates/mara/tests/hosts/**",
     "packages/mara-browser/**",
     "packages/mara-npm/**",
+    # What builds the browser's Soufflé module.
+    "scripts/build-souffle-wasm.sh",
+    "scripts/cached-souffle.sh",
+    "scripts/souffle-emscripten.patch",
 ]
 filterset = "binary_id(=mara::hosts)"
 
