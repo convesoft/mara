@@ -27,7 +27,7 @@ Scope: a reader has three stages. It decodes the report, normalizes it into case
 
 - [ ] `Case`, `Place`, `Outcome`, the path below the project root and the JSON helpers are in a module that names no runner
 - [ ] One table lists each runner with its name, help, option, error code and whether it reads files or directories. The help and the check of `--reporter`, the refusal of another runner's option, and the dispatch read it
-- [ ] The refusal of an unknown `--reporter` names every runner. Today it names `bats`, `nextest` and `pytest`, the three with an XML profile, and nothing else that a test can run names the runners. This changes one message, so get the maintainer's approval first (AGENTS.md, Owning an issue)
+- [ ] The refusal of an unknown `--reporter` names every runner. Today it names `bats`, `nextest` and `pytest`, the three with an XML profile, and nothing else that a test can run names the runners. This changes one message, and the maintainer approved it on 2026-12-24
 - [ ] The merge of attempts, the case for a failure outside tests, and the places of candidate files each exist once
 - [ ] `run`, `candidate`, `case`, `attempt` and `result` are written apart from the places, so that mara-n62j92 can reuse them for a result that is no test
 - [ ] ADR-REPORTER-PROFILES records the three stages, and rejects tree-sitter queries over reports: a capture is source text with its escapes and entities, the parser recovers from a report that was cut short, TAP and LSpec's console have no grammar, and `results read` would need pinned grammars. The maintainer agreed on 2026-12-24 to the stages and to decoders in Rust; show the new text of the decision in the pull request
