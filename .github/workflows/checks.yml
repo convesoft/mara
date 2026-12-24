@@ -47,7 +47,7 @@ jobs:
         if: &needs-setup >-
           inputs.suite == 'hosts' ||
           (inputs.suite == 'release' && steps.scope.outputs.scope != 'validate') ||
-          steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected'
+          steps.scope.outputs.scope == 'full'
 
       # Separate optimized dependencies from the debug cache. Lint-only
       # jobs can reuse the debug cache without downloading release builds.
@@ -79,7 +79,7 @@ jobs:
         id: souffle
         if: >-
           inputs.suite == 'hosts' || (inputs.suite == 'release' && steps.scope.outputs.release == 'true') ||
-          (inputs.suite == 'native' && (steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected'))
+          (inputs.suite == 'native' && steps.scope.outputs.scope == 'full')
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5
@@ -103,15 +103,15 @@ jobs:
         uses: ./.github/actions/emscripten
 
       - name: Restore the latest nightly baseline for this architecture
-        if: inputs.suite == 'hosts' && contains(fromJSON('["affected","packages","node","in-process"]'), steps.scope.outputs.scope)
+        if: inputs.suite == 'hosts' && contains(fromJSON('["affected","in-process"]'), steps.scope.outputs.scope)
         uses: actions/cache/restore@v6
         with:
           path: |
             target/affected/bin/cargo-affected
             target/affected/coverage.db
             target/affected/nx-rust-context.json
-          key: affected-v1-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}
-          restore-keys: affected-v1-${{ runner.arch }}-
+          key: affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: affected-v2-${{ runner.arch }}-
 
       - name: Install host prerequisites
         if: inputs.suite == 'hosts'
@@ -155,6 +155,19 @@ jobs:
             exit 0
           fi
 
+          # Coverage does not reach the code that runs inside Node or a browser, so changes to the
+          # packages and the addon run the host tests by path, beside the other affected tests.
+          if [[ "$SCOPE" == packages || "$SCOPE" == node ]]; then
+            NEXTEST_PROFILE=ci-units pnpm nx affected -t test --base="$BASE" --head=HEAD --skip-nx-cache --output-style=static
+            integrations='binary_id(=mara::hosts)'
+            if [[ "$SCOPE" == node ]]; then integrations='binary_id(=mara::hosts) & test(/^library_/)'; fi
+            cargo nextest run --locked --workspace --profile ci-functional -E "$integrations"
+            exit 0
+          fi
+
+          # The nightly baseline holds the coverage of every test under ci-affected, the CLI's
+          # integration tests with the `mara` they start among them. Without a usable baseline
+          # nx-rust runs the full suites of the affected projects under the same profile.
           if [[ -x target/affected/bin/cargo-affected && -s target/affected/coverage.db && -s target/affected/nx-rust-context.json ]]; then
             export PATH="$PWD/target/affected/bin:$PATH"
             export NX_RUST_TEST_MODE=affected
@@ -166,18 +179,14 @@ jobs:
           fi
           pnpm nx affected -t test --base="$BASE" --head=HEAD --skip-nx-cache --output-style=static
 
-          # The CLI runs outside the test process. Keep all integrations for shared edits.
-          integrations='package(=mara) & kind(test)'
-          case "$SCOPE" in
-            packages) integrations='binary_id(=mara::hosts)' ;;
-            node) integrations='binary_id(=mara::hosts) & test(/^library_/)' ;;
-          esac
-          cargo nextest run --locked --workspace --profile ci-functional -E "$integrations"
+          # The baseline leaves the performance binary out. Its debug run is short: keep it whole.
+          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'binary_id(=mara::performance)'
 
       # Use the same workspace features as the Nx test run. The native
       # selection needs neither Chromium nor the host build outputs.
+      # Only full runs are split: coverage selects the tests of an affected run on Hosts.
       - name: Native integration tests
-        if: inputs.suite == 'native' && (steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'affected')
+        if: inputs.suite == 'native' && steps.scope.outputs.scope == 'full'
         run: |
           pnpm nx run cargo-workspace:souffle --output-style=static
           cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()'

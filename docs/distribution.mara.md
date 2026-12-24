@@ -135,7 +135,7 @@ Each pull request and push to `main` runs [three jobs](../.github/workflows/chec
 | Job | Checks |
 | --- | --- |
 | Hosts | Always validate the project and check zban. Run the selected Nx tests, doctests and integration suites. |
-| Native | Run the complement of the `ci-functional` filter when both functional shards run. |
+| Native | Run the complement of the `ci-functional` filter on a full run, which alone is split across both functional shards. |
 | Release | Check formatting, lint and types for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
 
 Pushes to `main` run every check in the table for the entire workspace. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. For the other files, use this table.
@@ -144,16 +144,18 @@ Pushes to `main` run every check in the table for the entire workspace. On PRs, 
 | --- | --- |
 | One or more CLI suites under `crates/mara/tests/` | Run those binaries on Hosts. Include every consumer of a changed shared helper. Only the `hosts` binary needs Chromium. |
 | `crates/mara-in-process/tests/` | Select individual tests with nightly coverage. Keep the write pause test in a separate process because it changes the environment. |
-| `crates/mara-node/` | Affected Nx projects and the `library_` host tests, including browser parity |
-| npm or browser packages | Affected Nx projects and all host tests |
-| Other crate changes, shared fixtures, unknown helpers or mixed categories | Affected Nx projects and all CLI integrations on both shards |
+| `crates/mara-node/` | Affected Nx projects under `ci-units` and the `library_` host tests, including browser parity |
+| npm or browser packages | Affected Nx projects under `ci-units` and all host tests |
+| Other crate changes, shared fixtures, unknown helpers or mixed categories | On Hosts, the tests that nightly coverage selects in the affected Nx projects, CLI integrations among them, and the debug performance binary whole |
 | Any crate manifest or other path outside these categories | Full suites on both shards |
 
 For private test edits, check formatting and lint only in the owning crate. Changes to `mara` or `mara-engine` production code require both WebAssembly checks and the `ci` profile of the optimized performance binary. Changes to `mara-wasm` require the WebAssembly checks. Changes to performance tests, their helpers or shared fixtures require the optimized tests. Combine these checks for mixed changes. Run all checks for manifest changes and unrecognized paths.
 
-For affected projects, `ci-affected` selects individual Rust tests using [nightly coverage](../.github/workflows/coverage.yml). At 02:23 UTC each architecture builds cargo-affected at commit `c21ef98`, which no release holds yet, and collects a fresh baseline with `llvm-tools`. PRs restore the tool, coverage database and Nx context together. An older baseline includes intervening changes. Missing or incompatible coverage runs the selected projects' full suites for that profile. A local collection, `pnpm nx run cargo-workspace:coverage-baseline --fullCollect`, runs under the default profile: its target `coverage-artifacts` first links Soufflé and the Node addon beside the instrumented `mara` in `target/affected/build`.
+For affected projects, `ci-affected` selects individual Rust tests using [nightly coverage](../.github/workflows/coverage.yml). At 02:23 UTC, or when started by hand, each architecture builds cargo-affected at commit `c21ef98`, which no release holds yet, and collects a fresh baseline with `llvm-tools`. The baseline holds every test of `ci-affected`, which leaves out only the performance binary: the collection sets up Chromium, the grammars and Soufflé's WebAssembly module as Hosts does, builds registry dependencies without instrumentation, and records the coverage of the `mara` that the CLI tests start. PRs restore the tool, coverage database and Nx context together. An older baseline includes intervening changes. Missing or incompatible coverage runs the selected projects' full suites for that profile.
 
-Put tests that call the library directly in modules under `crates/mara-in-process/tests/library/`. An edit to a test binary's root selects the whole binary. A change to an input of the CLI also widens selection to all tests of crates that depend on it.
+Coverage misses two kinds of work, and a [rule](../Cargo.toml) in `[[workspace.metadata.affected.rule]]` selects the tests of each by path. Code that runs inside Node or a browser reports none, so a change to what those hosts are built from selects the host tests. A `mara` that a signal ends writes none, so a change to the code of `mara` selects the tests that end one so. Name a new test of that kind so that the rule's filter matches it. A local collection, `pnpm nx run cargo-workspace:coverage-baseline --fullCollect`, runs under the default profile: its target `coverage-artifacts` first links Soufflé and the Node addon beside the instrumented `mara` in `target/affected/build`.
+
+Put tests that call the library directly in modules under `crates/mara-in-process/tests/library/`. An edit to a test binary's root selects the whole binary.
 
 Keep new Mara CLI integration binaries on the hosts runner unless they can run with only native Soufflé and the Rust workspace. To rebalance the jobs, compare elapsed times including setup on both architectures and edit the `ci-functional` filter in [nextest.toml](../.config/nextest.toml).
 
