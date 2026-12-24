@@ -6,6 +6,8 @@ tags:
   - test-results
   - audit
 parent: mara-yp4pek
+blocked_by:
+  - mara-k4j58r
 related:
   - mara-z412bw
 created_at: 2026-12-24T08:30:05Z
@@ -26,7 +28,7 @@ The grammar table of `project_in` belongs to mara-z412bw.
 - [ ] One helper reads a runner's fixture and gives the states of the linked tests, and one judges several IDs in one process
 - [ ] One helper builds a row with any run and line
 - [ ] Each runner asserts the gate, a partial run and a stale candidate with its real report, or the test says why it cannot
-- [ ] The suite fails for a runner that `mara results read` names and that has no real report here
+- [ ] The suite fails for a runner that has no real report here. It takes the names from the refusal of an unknown `--reporter`, which names every runner after mara-k4j58r
 - [ ] The Apex tests are in `template/results.rs`
 - [ ] Every `@mara verifies` marker stays on a test that proves what it proved before
 

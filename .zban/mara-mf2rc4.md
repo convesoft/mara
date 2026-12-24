@@ -28,9 +28,9 @@ The cases follow the list of mara-n62j92: success, failure, missing or conflicti
 - [ ] One helper builds a runner's arguments by option name, and one builds a row
 - [ ] The project helper writes a runner's files only when asked, and one helper for rows runs in a given directory and checks the status
 - [ ] The runner table drives these cases: the rows of the real fixture; a malformed, missing, oversized and non-UTF-8 report; a malformed and a missing file of the runner's option; each other runner's option; a file outside the project; another working directory; a repeated case. A case that a runner cannot have is listed with its reason
-- [ ] The suite takes the names of the runners from `mara results read` itself, and fails for a runner without a row
+- [ ] The suite takes the names of the runners from the refusal of an unknown `--reporter`, which names every runner after mara-k4j58r, and fails for a runner without a row
 - [ ] The Apex tests are in the files of the other runners
 - [ ] The work counts and the growth check run from one table of name, arguments, file reads and rows, over one set of corpora
 - [ ] Every `@mara verifies` marker stays on a test that proves what it proved before
 
-Plain helpers and tables in the existing suites, no test framework. Verifies REQ-READ-TEST-REPORT and REQ-WORK-FOLLOWS-CHANGE.
+Plain helpers and tables in the existing suites, no test framework. Verifies REQ-READ-TEST-REPORT, REQ-WORK-FOLLOWS-CHANGE and REQ-NEAR-LINEAR-SCALING.
