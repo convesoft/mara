@@ -23,6 +23,8 @@ Findings on 2026-12-24 (mara-6j54k0), cargo-affected 0.4.1, nextest 0.9.152, @co
 
 - [ ] Decide the source of cargo-affected: wait for a release with #183, pin a commit, or fork it to add what upstream declined
 - [ ] With a build that has #183 and the two workarounds of mara-vxeweg (forward `LLVM_PROFILE_FILE` past `env_clear()`, link Soufflé into `target/affected/build/`), measure how many CLI integration tests are selected for one edit in `crates/mara-engine/src` and one in `crates/mara/src/cli`, against the full 92 s run
+- [ ] For the tests that kill `mara` on purpose, add one `[[workspace.metadata.affected.rule]]` with globs over the sources they exercise, and confirm with a real change that its tests reach the selection nx-rust runs. cargo-affected 0.4.1 ignores `test()` predicates in a rule and selects whole binaries (max-sixty/cargo-affected#161, fixed and unreleased); nx-rust reads `selected_tests` and has no rule support of its own
+- [ ] Change the cleanup in `crates/mara/tests/support/daemons.rs` to SIGTERM with a SIGKILL fallback, so that a daemon a test leaves running writes its profile
 - [ ] Decide what replaces the path rules of `integration-scope.sh`, if coverage can select the CLI suites
 - [ ] If selection stays, file the issues that make collection pass on this repository (the items of mara-vxeweg) and give worktrees a baseline
 - [ ] Record the outcome in ADR-NX-RUST-TASKS or ADR-CI-CHECKS, and register `test:affected` or state why not
