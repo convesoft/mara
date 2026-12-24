@@ -1,6 +1,6 @@
 ---
 title: Check browser scan freshness against the direct CLI
-status: todo
+status: in-progress
 type: task
 tags:
   - verification
