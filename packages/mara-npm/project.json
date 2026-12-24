@@ -38,6 +38,7 @@
         "{workspaceRoot}/scripts/build-souffle-wasm.sh",
         "{workspaceRoot}/scripts/cached-souffle.sh",
         "{workspaceRoot}/.github/workflows/release.yml",
+        "{workspaceRoot}/crates/mara/tests/code/add.rs",
         "{workspaceRoot}/.github/scripts/update-branches.mjs"
       ],
       "command": "vitest run --config packages/mara-npm/vitest.config.ts",
