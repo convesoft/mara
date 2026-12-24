@@ -1,6 +1,6 @@
 ---
 title: "Decide how Mara gets the test selection it needs: upstream issues, a fork of cargo-affected, or a new project"
-status: todo
+status: done
 type: task
 tags:
   - maintainer
@@ -8,6 +8,7 @@ related:
   - mara-jc2nb8
 discovered_from: mara-jc2nb8
 created_at: 2026-12-24T14:41:17Z
+closed_at: 2026-12-24T20:56:53Z
 ---
 
 Goal: the maintainer decides, for each change to cargo-affected that Mara's coverage collection would gain from, whether to propose it upstream, carry it in a fork, build it in a new project, or drop it.
@@ -30,7 +31,7 @@ Candidates, most valuable first:
 
 Not a candidate: rules, which work as Mara needs since #41.
 
-- [ ] Decide between upstream issues, a fork, a new project, or a mix, and for which candidates
+- [x] Decide between upstream issues, a fork, a new project, or a mix, and for which candidates
 - [ ] File a follow-up issue for each candidate that was decided, and for replacing the pinned commit in `.github/workflows/coverage.yml`, `docs/distribution.mara.md` and the mise pin once a release or a fork exists
 
 Added on 2026-12-24 after nx-rust 1.0.0-rc.5 was turned on (mara-fy3pm1, mara-m69fdh):
@@ -82,3 +83,9 @@ A further candidate for a new project, from the maintainer on 2026-12-24:
 13. Select by file: run the tests that execute the files given as arguments, as if those files had changed, in place of reading the change from git. It would give Rust a `test:files` command (`set-up-project-commands`), which nextest cannot, since nextest selects by test name and filter and not by file. The database already holds the mapping, because a test executes its own function. Checked in Mara's baseline at 38fa1d6: `crates/mara/tests/programs/interrupt.rs` declares two tests, and exactly those two, `interrupt::` in `mara::programs`, have rows for that file. Given a source file it answers which tests run it: 404 tests have rows for `crates/mara/src/cli/read.rs`, more than the 67 that a one-line edit there selects, since it selects for the whole file.
     - It needs a baseline. A test file written since the last collection has no rows; the fallback is to map the file to its module path through the crate's module tree and to emit a nextest filter on that prefix.
     - It returns the tests that touch a file, which for a file of shared test helpers is more than the tests declared in it.
+
+## Summary of Changes
+
+The maintainer decided on 2026-12-24: a new project, Ripple, with the crate `cargo-ripple` (a placeholder 0.0.0 is on crates.io) and a binary for Node for nx-rust. Its repository was created locally with this issue's record as `docs/background.mara.md`, and its issue `rpl-2p5mw3` decides which candidates belong to a first release. No follow-up issue per candidate was filed here, and the maintainer agreed to close with that task open: the candidates are now Ripple's. Replacing the pinned cargo-affected commit in `.github/workflows/coverage.yml`, `docs/distribution.mara.md` and the mise pin waits for a Ripple release and has no issue yet.
+
+Checks: `zban check`.
