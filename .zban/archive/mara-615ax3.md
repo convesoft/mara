@@ -19,7 +19,7 @@ cargo-affected's input rules map changed paths to tests: `[[workspace.metadata.a
 
 ## Summary of Changes
 
-One `[[workspace.metadata.affected.rule]]` in `Cargo.toml` selects `binary_id(=mara::hosts)` for a change under `crates/mara-engine/src`, `crates/mara/src`, `crates/mara-node`, `crates/mara-wasm`, `crates/mara/tests/hosts`, `packages/mara-browser` or `packages/mara-npm`, and for a change to the three scripts that build the browser's Soufflé module.
+One `[[workspace.metadata.affected.rule]]` in `Cargo.toml` selects `binary_id(=mara::hosts)` for a change under `crates/mara-engine/src`, `crates/mara/src`, `crates/mara-node`, `crates/mara-wasm`, `crates/mara/tests/hosts`, `packages/mara-browser` or `packages/mara-npm`, and for a change to the scripts and patches that build Soufflé (`scripts/*souffle*`), the browser's module among them.
 
 Checks, with cargo-affected at c21ef98, @convesoft/nx-rust 1.0.0-rc.4 and a baseline collected at the commit that holds the rule:
 - `cargo affected status` for a one-line edit in `crates/mara-engine/src/relink.rs` selects 50 tests: the 40 that coverage selects and the 10 of `mara::hosts`, 9 of them under `config_rule` alone.
