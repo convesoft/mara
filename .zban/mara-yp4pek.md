@@ -34,4 +34,11 @@ Each test issue proposes one runner. Discover tests, import a real report and pr
 
 Limit YAML, HTML and CSS to indexing. Track non-test evidence separately in mara-n62j92. An ordinary workflow step, a proof or a successful tool exit cannot establish that a linked test passed.
 
+The shared foundation comes before P3 and mara-jbpezf: mara-k4j58r, mara-mf2rc4, mara-vtprgq and mara-5yge47 for reports, mara-z412bw and mara-4pqr6m for indexing, mara-jkdzkt for copied queries and mara-wf8ty3 for the scanner version. A language issue adds to it and copies none of it.
+
+- An indexing issue adds a catalog entry, its queries, a row in the table of fixture grammars and a row in the table of indexing cases. Its own test file holds only what no other language has.
+- A test issue adds an entry in the runner table with a decoder and a placing, a profile where the report is XML, a row in the table of reader cases, a row for the lean views and a row in the runner table of `docs/results.mara.md`.
+- What the foundation lacks is added to the foundation, for every language. Review rejects a second copy of a helper, a stage or a documented fact.
+- The scanner version rises only while it still equals that of the last release.
+
 - [ ] For each merged test query, complete its follow-up under this epic to pin the published commit and checksum. Verify that a fresh project gets discovery and results without a `--tests` override.
