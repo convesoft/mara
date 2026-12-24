@@ -1434,6 +1434,7 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
     let results = json!([[need, "pass", -2147483648_i64]]);
     dir.write("results.json", &results.to_string());
     dir.write("wrong.json", &json!([[need, "pass", 1.5]]).to_string());
+    dir.write("candidates.json", r#"["abc"]"#);
     let mut p = Parity::new(dir);
     let gate = |extra: &[&'static str]| {
         let mut args = vec![
@@ -1490,6 +1491,9 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
         unavailable["gate"]["outcome"], "unavailable",
         "{unavailable}"
     );
+    let mut flat = gate(&[]);
+    flat[8] = "candidate=@candidates.json";
+    assert_eq!(p.expect(&flat, 1), unavailable);
     let failed = p.expect(&gate(&["--complete", "result"]), 1);
     assert_eq!(failed["gate"]["outcome"], "failed", "{failed}");
     let outcomes: Vec<&Value> = (failed["items"].as_array().unwrap().iter())
