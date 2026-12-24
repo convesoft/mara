@@ -86,6 +86,7 @@ The local checks are `pnpm run checks`; while working, `pnpm run checks:fast` le
 - Enable squash auto-merge only after independent review clears your change. If the branch already includes `main` and all required checks have passed, you may squash-merge it directly. Use the pull request title and description as the squash commit subject and body.
 - Do not restart local checks or independent review just because `main` advances or merges cleanly into the branch without other edits. Let any runs in progress finish.
 - Disable auto-merge before pushing edits or if required checks fail or the branch conflicts. Repeat full local checks and independent review after any edit, including a review fix or conflict resolution.
+- A pull request that changes only `.zban/` runs `zban check` in place of the local checks. It needs independent review only when it adds an issue or changes the scope of one.
 - Follow the pull request through merge. Never bypass required checks, force-push or push to `main`.
 - Nobody rewrites the history of `main`: `d7f0e73` and the alpha tags stay on it.
 
