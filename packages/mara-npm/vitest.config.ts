@@ -1,13 +1,11 @@
 import path from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
 
-// scripts/test-evidence.mjs names a report of its own, which no other run replaces. The `test` target
-// removes the same file first, from the root of the repository and also when the name is empty.
-const report = path.resolve(
-  import.meta.dirname,
-  "../..",
-  process.env.MARA_NPM_TEST_REPORT || "target/vitest/mara-npm.json",
-);
+// Only scripts/test-evidence.mjs sets the variable, to a file in a new directory. So no other run
+// replaces that report, and none is there to remove first, as the `test` target does for the usual one.
+const report =
+  process.env.MARA_NPM_TEST_REPORT ||
+  path.join(import.meta.dirname, "../../target/vitest/mara-npm.json");
 
 export default defineConfig({
   root: import.meta.dirname,
