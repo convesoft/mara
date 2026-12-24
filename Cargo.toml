@@ -50,6 +50,23 @@ cache = false
 [workspace.metadata.nx.project.targets.coverage-baseline]
 dependsOn = ["coverage-artifacts"]
 
+# cargo-affected selects tests by the coverage of a baseline. The host tests run Mara inside Node,
+# through the addon, and inside a browser, through the WebAssembly module, where that coverage does
+# not reach: this rule selects them for a change to what those hosts are built from.
+[[workspace.metadata.affected.rule]]
+globs = [
+    "crates/mara-engine/src/**",
+    "crates/mara/src/**",
+    "crates/mara-node/**",
+    "crates/mara-wasm/**",
+    "crates/mara/tests/hosts/**",
+    "packages/mara-browser/**",
+    "packages/mara-npm/**",
+    # The scripts and patches that build Soufflé, the browser's module among them.
+    "scripts/*souffle*",
+]
+filterset = "binary_id(=mara::hosts)"
+
 # `zban check` reads `.zban/`, archive included, and its result depends on the `zban` it runs: the
 # exact devDependency in `node_modules/.bin`, which Nx puts first on the command's PATH, else one on
 # PATH. The key runs that same `zban`, found the same way also when `nx` runs without `pnpm`: its
