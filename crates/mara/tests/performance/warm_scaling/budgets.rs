@@ -76,6 +76,9 @@ fn sample(daemon: &Daemon, project: &Project, args: &[&str], cold: bool) -> (Dur
     let out = Command::new("hyperfine")
         .current_dir(project.corpus.root())
         .env_clear()
+        // cargo-affected names the file for this test's coverage; without it an instrumented
+        // `mara` writes a profile into the directory it runs in.
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("XDG_RUNTIME_DIR", runtime)
         .env("TMPDIR", runtime)

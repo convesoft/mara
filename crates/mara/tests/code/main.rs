@@ -395,6 +395,9 @@ fn client(root: &Path, home: &Path, args: &[&str]) -> Command {
         .args(args)
         .current_dir(root)
         .env_clear()
+        // cargo-affected names the file for this test's coverage; without it an instrumented
+        // `mara` writes a profile into the directory it runs in.
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
         .env("TMPDIR", std::env::temp_dir())
         .env("HOME", home)
         .env(LOAD_MS.0, LOAD_MS.1);
@@ -642,6 +645,9 @@ impl Mcp {
             .arg("mcp")
             .current_dir(directory)
             .env_clear()
+            // cargo-affected names the file for this test's coverage; without it an instrumented
+            // `mara` writes a profile into the directory it runs in.
+            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
             .env("MARA_NO_DAEMON", "1")
             .env("TMPDIR", std::env::temp_dir())
             .env(LOAD_MS.0, LOAD_MS.1);

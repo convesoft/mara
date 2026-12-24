@@ -1,6 +1,6 @@
 ---
 title: Revisit how affected test selection runs locally and in CI
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer
@@ -21,10 +21,41 @@ Findings on 2026-12-24 (mara-6j54k0), cargo-affected 0.4.1, nextest 0.9.152, @co
 - The failing assertions print whole project trees. 1.86 GB of output in about 100 s ended the Nx process at Node's 2 GB heap. `target/` grew from 13 GB to 22 GB.
 - Upstream: max-sixty/cargo-affected#179 (coverage of Cargo-built executables that tests spawn) was fixed by #183 on 2026-12-03, and no release since 0.4.1 contains it. #181 (coverage of forcibly terminated subprocesses) was declined on 2026-12-08, so tests that kill a daemon stay outside coverage upstream.
 
-- [ ] Decide the source of cargo-affected: wait for a release with #183, pin a commit, or fork it to add what upstream declined
-- [ ] With a build that has #183 and the two workarounds of mara-vxeweg (forward `LLVM_PROFILE_FILE` past `env_clear()`, link Soufflé into `target/affected/build/`), measure how many CLI integration tests are selected for one edit in `crates/mara-engine/src` and one in `crates/mara/src/cli`, against the full 92 s run
+- [x] Decide the source of cargo-affected: wait for a release with #183, pin a commit, or fork it to add what upstream declined
+- [x] With a build that has #183 and the two workarounds of mara-vxeweg (forward `LLVM_PROFILE_FILE` past `env_clear()`, link Soufflé into `target/affected/build/`), measure how many CLI integration tests are selected for one edit in `crates/mara-engine/src` and one in `crates/mara/src/cli`, against the full 92 s run
 - [ ] For the tests that kill `mara` on purpose, add one `[[workspace.metadata.affected.rule]]` with globs over the sources they exercise, and confirm with a real change that its tests reach the selection nx-rust runs. cargo-affected 0.4.1 ignores `test()` predicates in a rule and selects whole binaries (max-sixty/cargo-affected#161, fixed and unreleased); nx-rust reads `selected_tests` and has no rule support of its own
-- [ ] Change the cleanup in `crates/mara/tests/support/daemons.rs` to SIGTERM with a SIGKILL fallback, so that a daemon a test leaves running writes its profile
+- [x] Change the cleanup in `crates/mara/tests/support/daemons.rs` to SIGTERM with a SIGKILL fallback, so that a daemon a test leaves running writes its profile
 - [ ] Decide what replaces the path rules of `integration-scope.sh`, if coverage can select the CLI suites
 - [ ] If selection stays, file the issues that make collection pass on this repository (the items of mara-vxeweg) and give worktrees a baseline
 - [ ] Record the outcome in ADR-NX-RUST-TASKS or ADR-CI-CHECKS, and register `test:affected` or state why not
+
+Findings on 2026-12-24 (this issue), cargo-affected at upstream commit c21ef98 (the maintainer chose a pinned commit), nextest 0.9.152, @convesoft/nx-rust 1.0.0-rc.3, 32 threads, 14 GB of memory:
+
+- Collection passes with three changes: tests forward `LLVM_PROFILE_FILE` past `env_clear()`; a link `target/affected/build/souffle-2.5 -> ../../souffle-2.5`; and a nextest profile `coverage` that leaves out `mara::hosts`, whose tests need the Node addon and browser bundle that the instrumented build directory lacks.
+- Memory: at the default 32 test threads systemd-oomd stopped the run after 128 s (7.1 GB of memory, 24.8 GB of swap, 827 processes, 6.5 GB of raw profiles). With `NEXTEST_TEST_THREADS=8` it passed in 344 s with 7.1 GB of memory and 1 GB of swap: 1,052 tests, 600,894 ranges, 9.1 GB under `target/affected`. cargo-affected instruments every crate through `RUSTFLAGS`, dependencies included. The run built with debug info; the nightly workflow does not.
+- Six tests have no coverage because their profiles are unreadable: five that interrupt `mara` on purpose, and `daemon::modes_hold_whatever_the_umask_and_a_lock_of_another_mode_is_refused`, for which `llvm-profdata` crashed. cargo-affected reports them as new and selects them on every run, so the rule of the task below may be unnecessary.
+- `cargo affected status` for a one-line edit: `mara-engine/src/relink.rs` (`rename`) selects 40 of 1,046 tests; `mara/src/cli/convert.rs` 35; `mara/src/cli/read.rs` (`search`) 49; `mara-engine/src/document.rs` (`DocumentKey::new`) 623.
+- Through `pnpm nx affected -t test` there is no gain yet. nx-rust adds every integration test of `mara` to cargo-affected's selection "because [the file] changed, which is an input of mara, whose binary its tests can start", and runs all tests of `docs-checks`, `mara-in-process`, `mara-node` and `mara-wasm` for the same reason: 691 tests of `mara` for the `convert.rs` and `relink.rs` edits. nx-rust also treats `NEXTEST_TEST_THREADS` as part of the baseline's context, so a baseline collected at 8 threads is used only by runs at 8 threads, which took 185 to 189 s against 81 to 87 s for the full suite at 32.
+- Still to do before selection can pay off: nx-rust must be able to trust coverage of started executables, and must not tie a baseline to the thread count; the Soufflé link needs a lasting form; the host tests need their own selection.
+
+More findings on 2026-12-24:
+
+- The 7.1 GB memory peak of every collection is Berth's `memory_high` of 7,316 MB for the command, not what the run needs: what exceeds it goes to swap. Swap peaks were 24.8 GB at 32 threads and 3.7, 1.0 and 2.1 GB in three runs at 8 threads.
+- Debug info is not needed. A collection with `CARGO_PROFILE_DEV_DEBUG=0` at 8 threads stored 600,892 ranges for the same 1,046 tests (600,894 with debug info). The instrumented `mara` shrank from 396 MB to 120 MB. Time and memory did not improve: 366 s against 344 s, and 2.1 GB of swap against 1.0 GB.
+- Dependencies hold most of the instrumentation. A `mara` built with coverage on workspace crates only (`RUSTC_WORKSPACE_WRAPPER` adding `-C instrument-coverage`, no debug info) has 74 KB of counters against 1,373 KB in cargo-affected's build, and is 92 MB against 120 MB. One `mara project validate` on this repository wrote a 375 KB profile in 5.0 s, against 7.9 MB in 9.5 s; an uninstrumented build takes 5.4 s. cargo-affected instruments every crate through `RUSTFLAGS` and has no setting for this.
+- Filed in convesoft/nx-rust: nxr-fx8mkg (coverage selects the tests of a crate whose binary tests can start) and nxr-za2amk (a baseline collected with another `NEXTEST_TEST_THREADS` is usable).
+
+Workspace-only coverage, measured on 2026-12-24 with a `RUSTC_WRAPPER` script that removes `-C instrument-coverage` for every crate whose manifest is outside the workspace (cargo-affected unchanged, instrumented build made from scratch, debug info on):
+
+- At 8 test threads: tests 168 s against 324 to 326 s with every crate instrumented, 17 min of CPU against 60, a swap peak of 10 MB against 1.0 to 3.7 GB, and at most 67 MB of raw profiles on disk (sampled every 15 s).
+- At the default 32 test threads it passes: tests 63 s, the collection 73 s, a swap peak of 17 MB, at most 281 MB of raw profiles (sampled every 5 s). With every crate instrumented the same run was stopped by systemd-oomd.
+- The four one-line edits select the same tests from both baselines, name by name: 40, 623, 35 and 49.
+- It stores 482,960 ranges against 600,889. Of the 117,942 ranges that only the full baseline has, all but 6 are in code that dependencies' build scripts generate under `target/affected/build/debug/build/` (cranelift), which no change in this repository can touch. The 6 others, and 13 that only the workspace-only baseline has, are in `crates/mara/src/watch.rs` and `inputs.rs` for tests of the daemon and of grammars; two workspace-only collections at 8 and 32 threads differ from each other by as many.
+- nx-rust records `RUSTC_WRAPPER` in the baseline's context, so a baseline collected with the wrapper is used only by test runs that set the same variable. A lasting form is cargo-affected instrumenting workspace crates only (through `RUSTC_WORKSPACE_WRAPPER`, behind a setting), or an option of nx-rust's `coverage-baseline`.
+
+A fix for cargo-affected to weigh in the fork decision (2026-12-24): make the profile files of its staging directory readable before it calls `llvm-profdata merge`.
+
+- `daemon::modes_hold_whatever_the_umask_and_a_lock_of_another_mode_is_refused` starts `mara` under `umask 0777`, so that child creates its profile with mode 000. `llvm-profdata merge` of Rust 1.100.0 aborts on a file it cannot open ("PLEASE submit a bug report", exit 132, in `loadInput` and `InstrProfError::take`) instead of reporting the permission error, and cargo-affected skips the test.
+- Reproduced outside a collection with the instrumented `mara`: `mara daemon start` under `umask 777` wrote a 7.9 MB profile of mode 000. Merging that file alone crashes; merging a profile of mode 644 succeeds; after `chmod 644` both merge. The content is intact, so with the fix the test gets its full coverage.
+- Without it the test has no coverage and runs on every selection. A workaround in the test would be a profile path of `/dev/null` for that one child, untried. The abort is a bug in LLVM's tool that could be reported there; a fix there would only turn the crash into a clean error.
+- Of the five other tests without coverage, `convert::stops::stopped_by_the_file_size_limit_at_each_file_then_rerun` is named for a file size limit, which would leave an empty profile, and the other four are named for interrupting `mara`. Those causes are read from the names, not from the tests.
