@@ -11,9 +11,10 @@
 #
 # A refresh re-collects the tests that the commits since the last one affect, or every test where
 # nx-rust finds that necessary. After commits that change no Rust code cargo-affected has nothing
-# to store and ends with an error, and nx-rust keeps the baseline and its record (1.0.0-rc.7): the
-# record then tells that failure from one that lost the baseline, after which every test is
-# collected. The commit of the last refresh is kept beside the baseline, since the database names
+# to store and ends with an error, and nx-rust keeps the baseline and its record (1.0.0-rc.7). The
+# script accepts that failure by the two messages that name it. After another failure it collects
+# every test if the record is gone, and otherwise fails, since the record also stays where no
+# collection started, as without a tool or while another collection holds the lock. The commit of the last refresh is kept beside the baseline, since the database names
 # only the commits at which coverage was stored. It runs with 8 test threads through Berth where
 # that is installed, so that other work on the machine goes on.
 set -euo pipefail
@@ -52,12 +53,19 @@ collect() {
 pnpm install --frozen-lockfile > /dev/null
 if [[ $force == true ]]; then
     collect --fullCollect
-elif ! collect; then
-    if [[ -s $record ]]; then
-        echo "refresh-coverage-baseline: nothing new to store; the baseline is kept"
-    else
-        echo "refresh-coverage-baseline: the refresh lost the baseline; collecting every test" >&2
-        collect --fullCollect
+else
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    if ! collect 2>&1 | tee "$log"; then
+        if [[ ! -s $record ]]; then
+            echo "refresh-coverage-baseline: the refresh lost the baseline; collecting every test" >&2
+            collect --fullCollect
+        elif grep -q 'refusing to overwrite stored coverage' "$log" && grep -q 'and stored nothing' "$log"; then
+            echo "refresh-coverage-baseline: nothing new to store; the baseline is kept"
+        else
+            echo "refresh-coverage-baseline: the refresh failed, as its output above says; the baseline is as it was" >&2
+            exit 1
+        fi
     fi
 fi
 git rev-parse HEAD > "$refreshed"
