@@ -29,3 +29,6 @@ Not done: no faulty-control run of one consequential behavior, and no new requir
 
 - Local submission check is `checks:fast`, approved by the maintainer in the session and recorded in ADR-CI-CHECKS.
 - `check:assumptions` is project validation plus `zban check`, the structural checks this repository already runs.
+
+- The workspace version moves to 0.4.1-rc.3 before that release, at the maintainer's request in the session; `docs/distribution.mara.md#release-workflow` records the effect on a live dispatch.
+- `.berth.toml` queues `pnpm test` as shared, like `checks:fast`.

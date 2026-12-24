@@ -13,7 +13,7 @@ Mara keeps goals, requirements, decisions and risks in Markdown and checks their
 
 ## Mara documents
 
-- Read and change `docs/` with the Mara MCP tools, or the `mara` CLI where a skill names a command.
+- Read and change `docs/` with the installed Mara: its MCP tools, or the `mara` CLI where a skill names a command. When your change to the rules, schema or engine makes the installed release disagree, `pnpm nx run mara:validate` decides, because it builds `mara` from your worktree.
 - Start at [the docs index](docs/index.mara.md). Keep durable knowledge in `docs/**/*.mara.md` and list each page in the index. README, AGENTS.md and issues link to it.
 - Keep unresolved matters as bullets under `## Open questions` on the topic page. Remove the bullet when you settle it.
 - This repository uses [lean](docs/project.mara.md#ground-a-change-in-a-lean-project). Keep the [schema](.mara/schema.toml), rules and [configuration](.mara/config.toml) aligned with the shipped lean template except for the configured code languages.
