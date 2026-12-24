@@ -556,3 +556,55 @@ fn a_removed_linked_test_is_a_loss_in_both_comparisons_under_one_scan() {
         ["loss test-removed: writer.rs:3 /checkout_writer (0 of 1)"]
     );
 }
+
+/// One command exports a project of more rows than a page holds, and both views take its file as it
+/// is.
+// @mara verifies REQ-OUTPUT-FILE
+// @mara verifies REQ-LEAN-VERIFICATION-SNAPSHOT
+#[test]
+fn the_output_file_of_an_export_is_a_complete_baseline() {
+    let project = increment();
+    let rows = export(&project, "100").len();
+    let tests: String = (rows..501).map(|n| test(&format!("t{n}"), &[])).collect();
+    append(&project, "crates/app/src/many.rs", &tests);
+    let paged = export(&project, "100");
+    assert_eq!(paged.len(), 501);
+
+    let file = project.root().join("saved.json");
+    let output = format!("--output={}", file.display());
+    let run = project.mara(&[
+        "query",
+        "execute",
+        "verification-snapshot",
+        "--input=snapshot_revision=base",
+        &output,
+    ]);
+    assert_eq!(
+        (run.status, &run.json["rows_written"]),
+        (0, &json!(501)),
+        "{run:#?}"
+    );
+    let saved: Vec<Value> = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved, paged);
+    let input = format!("--input=baseline=@{}", file.display());
+    for view in VIEWS {
+        let run = project.mara(&[
+            "query",
+            "view",
+            view,
+            &input,
+            "--complete=baseline",
+            "--input=baseline_revision=base",
+            "--input=snapshot_revision=now",
+        ]);
+        let rows = run.json["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{view}: {run:#?}");
+        assert!(
+            rows[0]["values"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("complete")),
+            "{run:#?}"
+        );
+    }
+}

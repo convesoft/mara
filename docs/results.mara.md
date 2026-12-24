@@ -16,7 +16,8 @@ rm -f target/nextest/default/junit.xml
 cargo nextest run --workspace --no-fail-fast
 cargo metadata --format-version 1 --no-deps > target/metadata.json
 mara results read target/nextest/default/junit.xml --reporter nextest \
-  --cargo-metadata target/metadata.json --candidate "$(git rev-parse HEAD)" > target/cases.json
+  --cargo-metadata target/metadata.json --candidate "$(git rev-parse HEAD)" \
+  --output target/cases.json
 mara query view test-results --input test_case=@target/cases.json \
   --input candidate="$(git rev-parse HEAD)" --complete test_case
 ```
@@ -38,7 +39,8 @@ rm -f target/vitest.json
 pnpm exec vitest run --includeTaskLocation --reporter=default \
   --reporter=json --outputFile.json=target/vitest.json
 mara results read target/vitest.json --reporter vitest \
-  --candidate "$(git rev-parse HEAD)" > target/cases.json
+  --candidate "$(git rev-parse HEAD)" \
+  --output target/cases.json
 ```
 
 Query the rows as for nextest. To give both reports in one request, join the two lists.
@@ -53,7 +55,8 @@ Run `mara code add python` to pin the grammar and Mara's [test query](#test-decl
 rm -f target/pytest.xml
 pytest --rootdir=. -o junit_family=xunit1 --junit-xml=target/pytest.xml
 mara results read target/pytest.xml --reporter pytest \
-  --candidate "$(git rev-parse HEAD)" > target/cases.json
+  --candidate "$(git rev-parse HEAD)" \
+  --output target/cases.json
 ```
 
 Query the rows as for nextest.
@@ -90,7 +93,8 @@ Run `mara code add shell` to pin the [grammar](code.mara.md#shell-scripts) and M
 mkdir -p target && rm -f target/report.xml
 bats --report-formatter junit --output target -r test
 mara results read target/report.xml --reporter bats --base-path test \
-  --candidate "$(git rev-parse HEAD)" > target/cases.json
+  --candidate "$(git rev-parse HEAD)" \
+  --output target/cases.json
 ```
 
 Query the rows as for nextest.
@@ -124,7 +128,8 @@ rm -rf target/apex
 sf apex run test --test-level RunLocalTests --wait 60 \
   --result-format json --output-dir target/apex
 mara results read target/apex/test-result-*.json --reporter apex \
-  --sfdx-project sfdx-project.json --candidate "$(git rev-parse HEAD)" > target/cases.json
+  --sfdx-project sfdx-project.json --candidate "$(git rev-parse HEAD)" \
+  --output target/cases.json
 ```
 
 Query the rows as for nextest.
@@ -154,7 +159,8 @@ mkdir -p target
 go test -json -count=1 ./... > target/go-test.json
 go list -json=Dir,ImportPath,TestGoFiles,XTestGoFiles ./... > target/go-list.json
 mara results read target/go-test.json --reporter go-test --go-list target/go-list.json \
-  --candidate "$(git rev-parse HEAD)" > target/cases.json
+  --candidate "$(git rev-parse HEAD)" \
+  --output target/cases.json
 ```
 
 Query the rows as for nextest.
@@ -187,7 +193,8 @@ Mara cannot place these cases, and they never count as a pass:
 rm -rf target/tap
 PERL_TEST_HARNESS_DUMP_TAP=target/tap pg_prove --recurse --ext .sql tests
 mara results read target/tap --reporter pg_prove \
-  --candidate "$(git rev-parse HEAD)" > target/cases.json
+  --candidate "$(git rev-parse HEAD)" \
+  --output target/cases.json
 ```
 
 Query the rows as for nextest. Put the marker above the assertion, or above the function that `runtests()` runs:
@@ -236,7 +243,8 @@ lake build tests
 .lake/build/bin/tests --color > target/lspec.txt
 mara results read target/lspec.txt --reporter lspec \
   --source Tests/Login.lean --source Tests/Notes.lean \
-  --candidate "$(git rev-parse HEAD)" > target/cases.json
+  --candidate "$(git rev-parse HEAD)" \
+  --output target/cases.json
 ```
 
 Query the rows as for nextest.
@@ -371,7 +379,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 
 ## Report rows
 
-`mara results read <report>...` prints a JSON list of `test_case` rows, which `--input test_case=@<file>` takes. It reads only the named files, or for `pg_prove` every file below the named directories, and writes none.
+`mara results read <report>...` prints a JSON list of `test_case` rows, which `--input test_case=@<file>` takes. It reads only the named files, or for `pg_prove` every file below the named directories. With `--output <file>` it writes the list to that file instead and leaves an existing one as it was when it fails ([REQ-OUTPUT-FILE](hosts.mara.md#01MAMZPKHZAHYTPSPR4G41QKMH)); without the option it writes none. The file holds the list also with `--format json`, whose stdout has the rows in an object.
 
 | Column | Holds |
 | --- | --- |

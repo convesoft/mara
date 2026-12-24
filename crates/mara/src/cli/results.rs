@@ -2,7 +2,7 @@
 //!
 //! It turns the reports of a test runner into the `test_case` rows that a query takes as an
 //! input. The client runs it itself: no daemon and no MCP tool serves it, and it reads the named
-//! files and no document, code or configuration.
+//! files and no document, code or configuration. It writes only the file of `--output`.
 
 mod apex;
 mod bats;
@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use mara_engine::json::{self, Object};
 use roxmltree::{Document, ParsingOptions};
 
+use super::output::{self, OUTPUT};
 use super::{
     Args, Argument, Context, FORMAT_VERSION, Failure, Kind, Operation, Opt, Response, Run, SUCCESS,
 };
@@ -45,6 +46,7 @@ pub const READ: Operation = Operation {
         SOURCE,
         SFDX_PROJECT,
         CANDIDATE,
+        OUTPUT,
     ],
     run: Run::Command(results_read),
 };
@@ -282,6 +284,12 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
             write_rows(case, candidate, &mut rows);
         }
     }
+    let list = format!("[{}]\n", rows.join(","));
+    if let Some(file) = args.value(OUTPUT.name) {
+        return output::save(context, file, rows.len(), &[], |out| {
+            out.write_all(list.as_bytes())
+        });
+    }
     let mut json = String::new();
     let mut object = Object::new(&mut json);
     object.number("format_version", FORMAT_VERSION);
@@ -289,7 +297,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     object.end();
     Ok(Response {
         json,
-        human: format!("[{}]\n", rows.join(",")),
+        human: list,
         status: SUCCESS,
     })
 }

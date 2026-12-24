@@ -84,7 +84,11 @@ pub fn args(
         let name = name.as_str();
         if let Some(index) = operation.arguments.iter().position(|a| a.name == name) {
             arguments[index] = Some(string(name, value)?);
-        } else if let Some(option) = operation.options.iter().find(|o| o.name == name) {
+        } else if let Some(option) = operation
+            .options
+            .iter()
+            .find(|o| o.name == name && o.kind != Kind::Output)
+        {
             if option.kind == Kind::Inputs {
                 args.supplied = inputs(name, value)?;
                 continue;

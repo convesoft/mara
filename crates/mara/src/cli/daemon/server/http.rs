@@ -456,6 +456,10 @@ fn operation(
             Some("input") => {
                 return Err("inputs are values of the request's `supplied`, not options".to_owned());
             }
+            // It would be a file of the daemon's too.
+            Some("output") => {
+                return Err("a browser names no output file: read the rows in pages".to_owned());
+            }
             _ => {}
         }
     }

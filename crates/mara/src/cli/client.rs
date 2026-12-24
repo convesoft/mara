@@ -35,11 +35,12 @@ use mara_engine::facts::Supplied;
 use mara_engine::work::WorkCounts;
 use serde_json::{Value, json};
 
+use super::output::OUTPUT;
 use super::{
     Args, Context, FORMAT, Failure, Kind, OPERATIONS, Operation, PROJECT, Reply, tool::Document,
 };
 
-/// The document operations that write: a daemon that stops lets them finish.
+/// The document operations that write project files: a daemon that stops lets them finish.
 const WRITES: &[&[&str]] = &[
     &["item", "create"],
     &["item", "update"],
@@ -414,8 +415,13 @@ pub fn answer(
     }))
 }
 
-/// Whether the operation request `request` names an operation that writes.
+/// Whether the operation request `request` writes: its operation does, or it names a file for its
+/// rows.
 pub fn writes(request: &Value) -> bool {
+    let mut options = request["options"].as_array().into_iter().flatten();
+    if options.any(|pair| pair[0] == OUTPUT.name) {
+        return true;
+    }
     let words: Vec<&str> = (request["words"].as_array().into_iter().flatten())
         .filter_map(Value::as_str)
         .collect();

@@ -143,10 +143,37 @@ fn restore(path: &Path, requested: u32, umask: Option<u32>) -> io::Result<()> {
     }
 }
 
+/// The client's umask to apply to what is created at `path`, if any is: a directory with a default
+/// access control list sets the modes of its new entries itself, and the kernel then ignores every
+/// umask, as it does in direct mode.
+#[cfg(not(target_arch = "wasm32"))]
+fn umask_at(path: &Path) -> Option<u32> {
+    umask().filter(|_| !has_default_acl(path.parent().unwrap_or(path)))
+}
+
+#[cfg(target_os = "linux")]
+fn has_default_acl(directory: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(directory) = std::ffi::CString::new(directory.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let name = c"system.posix_acl_default";
+    // SAFETY: both strings are NUL-terminated and outlive the call, and with a size of 0 the call
+    // writes nothing to the null buffer and returns the size of the value.
+    let size =
+        unsafe { libc::getxattr(directory.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
+    size > 0
+}
+
+#[cfg(all(not(target_os = "linux"), not(target_arch = "wasm32")))]
+fn has_default_acl(_: &Path) -> bool {
+    false
+}
+
 /// Creates the directory `path` with the mode direct mode would give it: 0777 less the umask.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn create_dir(path: &Path) -> io::Result<()> {
-    let umask = umask();
+    let umask = umask_at(path);
     let mode = 0o777 & !umask.unwrap_or(0);
     fs::DirBuilder::new().mode(mode).create(path)?;
     restore(path, 0o777, umask)
@@ -156,7 +183,7 @@ pub fn create_dir(path: &Path) -> io::Result<()> {
 /// give it: 0666 less the umask.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn create_new(path: &Path) -> io::Result<File> {
-    let umask = umask();
+    let umask = umask_at(path);
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -166,6 +193,16 @@ pub fn create_new(path: &Path) -> io::Result<File> {
         file.set_permissions(Permissions::from_mode(0o666 & !umask))?;
     }
     Ok(file)
+}
+
+/// Creates the file `path`, which must not exist, for writing, with a mode of at most 0600.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn create_private(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
 }
 
 /// Creates or truncates the file `path` and writes `contents`, as `fs::write` does in the

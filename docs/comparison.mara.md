@@ -9,7 +9,7 @@ Export the reviewed revision, then compare the project with it. This Bash script
 ```bash
 set -euo pipefail
 
-# Every row of a query or view of the project in directory $1, one JSON list a line.
+# Every row of a view of the project in directory $1, one JSON list a line.
 rows() {
   local project=$1 cursor= page
   shift
@@ -26,8 +26,8 @@ base=$(git merge-base origin/main HEAD)
 dir=$(mktemp -d)
 git worktree add --quiet --detach "$dir/base" "$base"
 trap 'git worktree remove --force "$dir/base"' EXIT
-rows "$dir/base" execute verification-snapshot --input snapshot_revision="$base" > "$dir/rows"
-jq -s . "$dir/rows" > "$dir/baseline.json"
+mara --project "$dir/base" query execute verification-snapshot \
+  --input snapshot_revision="$base" --output "$dir/baseline.json"
 rows . view verification-changes \
   --input baseline=@"$dir/baseline.json" --complete baseline --input baseline_revision="$base" \
   --input snapshot_revision="$(git describe --always --abbrev=40 --exclude='*' --dirty)" > "$dir/changes"

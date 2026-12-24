@@ -386,9 +386,8 @@ impl<'r> Target<'r> {
             }
             Current::File(basis, mode) => (basis, Some(mode)),
         };
-        let directory = self.directory();
-        let (temporary, mut handle) =
-            temporary_file(directory).map_err(|refusal| (refusal, None))?;
+        let (temporary, mut handle) = temporary_file(&self.absolute, mode.is_some())
+            .map_err(|error| (Refusal::Io(error), None))?;
         let removed = |refusal: Refusal| {
             // A directory of the target replaced by a link redirects the removal too
             // (ADR-WRITE-PATHS-AS-USED), so it confirms nothing.
@@ -459,21 +458,79 @@ impl<'r> Target<'r> {
     }
 }
 
-/// A new temporary file in `directory`. Its name is short whatever the target's, hidden, and
-/// does not end in `.mara.md`, so it is never read as an input.
-fn temporary_file(directory: &Path) -> Result<(PathBuf, File), Refusal> {
+/// A new temporary file beside `target`. Its name is short whatever the
+/// target's, hidden, and does not end in `.mara.md`, so it is never read as an input. When it
+/// `replaces` a file, only the user can open it until it gets that file's mode.
+fn temporary_file(target: &Path, replaces: bool) -> io::Result<(PathBuf, File)> {
+    let directory = target.parent().unwrap_or(Path::new("/"));
     let process = system::process_id();
     let mut attempt = 0;
     loop {
         let path = directory.join(format!("{TEMPORARY_PREFIX}{process}-{attempt}"));
-        match system::create_new(&path) {
+        let created = match replaces {
+            true => system::create_private(&path),
+            false => system::create_new(&path),
+        };
+        match created {
             Ok(file) => return Ok((path, file)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => {
                 attempt += 1;
             }
-            Err(error) => return Err(Refusal::Io(error)),
+            Err(error) => return Err(error),
         }
     }
+}
+
+/// Replaces the file at `path`, which need not be one of a project, with what `write` gives, through
+/// a temporary file beside it: whole on success, and as it was on failure. An existing file keeps
+/// its mode. A symbolic link stays, and the file it names is replaced. A file named as a
+/// temporary one is refused, because another write could be using it.
+pub fn replace_file(
+    path: &Path,
+    write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>,
+) -> io::Result<()> {
+    let (target, mode) = match fs::canonicalize(path) {
+        Ok(target) => {
+            let metadata = fs::metadata(&target)?;
+            if !metadata.is_file() {
+                return Err(io::Error::other("it is no regular file"));
+            }
+            (target, Some(metadata.permissions()))
+        }
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound && fs::symlink_metadata(path).is_err() =>
+        {
+            (path.to_owned(), None)
+        }
+        Err(error) => return Err(error),
+    };
+    if (target.file_name()).is_some_and(|name| {
+        name.as_encoded_bytes()
+            .starts_with(TEMPORARY_PREFIX.as_bytes())
+    }) {
+        let message = format!("a name that starts with `{TEMPORARY_PREFIX}` is a temporary file's");
+        return Err(io::Error::other(message));
+    }
+    let (temporary, file) = temporary_file(&target, mode.is_some())?;
+    let written = (|| {
+        let mut buffer = io::BufWriter::new(file);
+        write(&mut buffer)?;
+        let file = buffer
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)?;
+        if let Some(mode) = mode {
+            file.set_permissions(mode)?;
+        }
+        file.sync_all()?;
+        fs::rename(&temporary, &target)
+    })();
+    written.map_err(|error| match fs::remove_file(&temporary) {
+        Ok(()) => error,
+        Err(left) => io::Error::other(format!(
+            "{error}; the temporary file {} could not be removed ({left})",
+            temporary.display()
+        )),
+    })
 }
 
 /// Flushes a directory's entries, so that a rename survives a power loss in the edit's order.
@@ -489,4 +546,72 @@ pub fn new_mid() -> io::Result<String> {
     let mut random = [0; 10];
     system::random(&mut random)?;
     Ok(mara_engine::write::mid(millis, random))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // @mara verifies REQ-OUTPUT-FILE
+    /// A write that fails after some bytes leaves the file it would replace, no file at a new path
+    /// and no temporary file, and the next write succeeds.
+    #[test]
+    fn a_write_that_stops_midway_leaves_the_directory_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let (existing, new) = (dir.path().join("existing"), dir.path().join("new"));
+        fs::write(&existing, "old").unwrap();
+        for path in [&existing, &new] {
+            let error = replace_file(path, |out| {
+                // Past the buffer, so that the temporary file holds a part.
+                out.write_all(&[b'x'; 100_000])?;
+                Err(io::Error::other("no space"))
+            });
+            assert_eq!(error.unwrap_err().to_string(), "no space");
+        }
+        let names: Vec<_> = (fs::read_dir(dir.path()).unwrap())
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["existing"]);
+        assert_eq!(fs::read(&existing).unwrap(), b"old");
+        for path in [&existing, &new] {
+            replace_file(path, |out| out.write_all(b"new")).unwrap();
+            assert_eq!(fs::read(path).unwrap(), b"new");
+        }
+    }
+
+    // @mara verifies REQ-OUTPUT-FILE
+    /// No write takes the name of a temporary file, which another write could be using.
+    #[test]
+    fn a_file_named_as_a_temporary_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("{TEMPORARY_PREFIX}1-0"));
+        let write = |out: &mut dyn io::Write| out.write_all(b"new");
+        assert!(replace_file(&path, write).is_err());
+        assert!(!path.exists());
+        fs::write(&path, "another's").unwrap();
+        assert!(replace_file(&path, write).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"another's");
+    }
+
+    /// Nobody else can open the contents for a private file before they are in place.
+    #[cfg(unix)]
+    #[test]
+    fn the_temporary_file_of_a_private_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rows.json");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        let modes = || -> Vec<u32> {
+            (fs::read_dir(dir.path()).unwrap())
+                .map(|entry| entry.unwrap().metadata().unwrap().permissions().mode() & 0o777)
+                .collect()
+        };
+        replace_file(&path, |out| {
+            assert_eq!(modes(), [0o600, 0o600]);
+            out.write_all(b"new")
+        })
+        .unwrap();
+        assert_eq!(modes(), [0o600]);
+    }
 }

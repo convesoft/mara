@@ -176,6 +176,8 @@ fn every_document_operation_is_a_tool_with_its_arguments_and_options() {
         let mut declared: Vec<&str> = (usage.arguments.iter())
             .chain(usage.options.iter().map(|(name, _)| name))
             .map(String::as_str)
+            // A file of the CLI's caller (ADR-OUTPUT-CLI-ONLY).
+            .filter(|name| *name != "output")
             .chain(["project"])
             .collect();
         declared.sort_unstable();
@@ -193,6 +195,9 @@ fn every_document_operation_is_a_tool_with_its_arguments_and_options() {
             assert!(required.contains(&argument.as_str()), "{name} {argument}");
         }
         for (option, repeatable) in &usage.options {
+            if option == "output" {
+                continue;
+            }
             let property = &properties[option];
             assert!(property["description"].is_string(), "{name} {option}");
             // The inputs of a request: an object from each input's name to one value or to its

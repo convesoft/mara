@@ -73,6 +73,15 @@ pub fn create_new(path: &Path) -> io::Result<fs::File> {
     return fs::File::create_new(path);
 }
 
+/// Creates the file `path`, which must not exist, for writing: natively only the user can open it
+/// ([`crate::caller::create_private`]).
+pub fn create_private(path: &Path) -> io::Result<fs::File> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return crate::caller::create_private(path);
+    #[cfg(target_arch = "wasm32")]
+    return fs::File::create_new(path);
+}
+
 /// The `mara` executable of a host embedded in another program, which [`embed`] set.
 #[cfg(not(target_arch = "wasm32"))]
 static EMBEDDED: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
