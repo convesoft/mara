@@ -72,8 +72,10 @@ inputs = [
   { runtime = "node node_modules/typescript/bin/tsc --version 2>&1; true" },
   { externalDependencies = ["vitest"] },
   { env = "PLAYWRIGHT_BROWSERS_PATH" },
-  # ci-units excludes the browser tests. A fresh Chromium install has a new mtime on every runner.
-  { runtime = "node --version 2>&1; [ \"$NEXTEST_PROFILE\" = ci-units ] || node crates/mara/tests/hosts/node/support/browser.mts 2>&1; true" },
+  # A fresh Chromium install has a new mtime on every runner. ci-units excludes the browser tests,
+  # and under ci-affected the nightly baseline's record of these inputs must equal the pull
+  # request's, so neither reads the browser. CI runs both without Nx's cache.
+  { runtime = "node --version 2>&1; case \"$NEXTEST_PROFILE\" in ci-units|ci-affected) ;; *) node crates/mara/tests/hosts/node/support/browser.mts 2>&1 ;; esac; true" },
   "...",
   { env = "CI" },
   { env = "MARA_NO_DAEMON" },
