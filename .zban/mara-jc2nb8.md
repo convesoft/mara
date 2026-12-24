@@ -27,7 +27,7 @@ Findings on 2026-12-24 (mara-6j54k0), cargo-affected 0.4.1, nextest 0.9.152, @co
 - [x] Change the cleanup in `crates/mara/tests/support/daemons.rs` to SIGTERM with a SIGKILL fallback, so that a daemon a test leaves running writes its profile
 - [ ] Decide what replaces the path rules of `integration-scope.sh`, if coverage can select the CLI suites
 - [x] File the issues that make collection pass on this repository: mara-4s2591 (collection under the default profile) and mara-615ax3 (rule for the host tests)
-- [ ] If selection stays, give worktrees a baseline
+- [x] If selection stays, give worktrees a baseline (mara-m69fdh: copied from the main checkout, which the merging agent refreshes)
 - [ ] Record the outcome in ADR-NX-RUST-TASKS or ADR-CI-CHECKS, and register `test:affected` or state why not
 
 Findings on 2026-12-24 (this issue), cargo-affected at upstream commit c21ef98 (the maintainer chose a pinned commit), nextest 0.9.152, @convesoft/nx-rust 1.0.0-rc.3, 32 threads, 14 GB of memory:

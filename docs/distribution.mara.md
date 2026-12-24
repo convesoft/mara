@@ -153,7 +153,7 @@ For private test edits, check formatting and lint only in the owning crate. Chan
 
 For affected projects, `ci-affected` selects individual Rust tests using [nightly coverage](../.github/workflows/coverage.yml). At 02:23 UTC, or when started by hand, each architecture builds cargo-affected at commit `c21ef98`, which no release holds yet, and collects a fresh baseline with `llvm-tools`. The baseline holds every test of `ci-affected`, which leaves out only the performance binary: the collection sets up Chromium, the grammars and Soufflé's WebAssembly module as Hosts does, builds registry dependencies without instrumentation, and records the coverage of the `mara` that the CLI tests start. PRs restore the tool, coverage database and Nx context together. An older baseline includes intervening changes. Missing or incompatible coverage runs the selected projects' full suites for that profile.
 
-Coverage misses two kinds of work, and a [rule](../Cargo.toml) in `[[workspace.metadata.affected.rule]]` selects the tests of each by path. Code that runs inside Node or a browser reports none, so a change to what those hosts are built from selects the host tests. A `mara` that a signal ends writes none, so a change to the code of `mara` selects the tests that end one so. Name a new test of that kind so that the rule's filter matches it. A local collection, `pnpm nx run cargo-workspace:coverage-baseline --fullCollect`, runs under the default profile: its target `coverage-artifacts` first links Soufflé and the Node addon beside the instrumented `mara` in `target/affected/build`.
+Coverage misses two kinds of work, and a [rule](../Cargo.toml) in `[[workspace.metadata.affected.rule]]` selects the tests of each by path. Code that runs inside Node or a browser reports none, so a change to what those hosts are built from selects the host tests. A `mara` that a signal ends writes none, so a change to the code of `mara` selects the tests that end one so. Name a new test of that kind so that the rule's filter matches it.
 
 Put tests that call the library directly in modules under `crates/mara-in-process/tests/library/`. An edit to a test binary's root selects the whole binary.
 
@@ -197,6 +197,15 @@ Before publication, [measure wall time on omahawk](performance.mara.md#measure-w
 For a partial publication, rerun failed jobs in the same run with the original artifacts. The rerun keeps the chosen dry run, so do not rerun jobs of that dry run until the release is complete. Once new artifacts replace the recorded ones, the live run fails, and a partial publication can no longer continue. Existing npm versions must match by SHA-1, the tag by commit, and uploaded assets by SHA-256. A mismatch fails the run. The job preserves existing release notes and retries incomplete uploads.
 
 ## Requirements
+
+### Select tests locally
+
+`NX_RUST_TEST_MODE=affected pnpm nx affected -t test` runs the tests that coverage and the two rules select for the change of a worktree, against the baseline in its `target/affected`. Without a baseline it runs the whole suites of the affected projects. It needs cargo-affected at the commit that the nightly pins, and never stands for the full suites before submission.
+
+- After cloning, run `scripts/refresh-coverage-baseline.sh` once. It collects the baseline in the main checkout under the default profile: the target `coverage-artifacts` first links Soufflé and the Node addon beside the instrumented `mara` in `target/affected/build`. A worktree never collects.
+- A new worktree runs `scripts/copy-coverage-baseline.sh` in its setup, which copies the database and nx-rust's record of its context from the main checkout, or nothing when that has none. A baseline of an older commit stays valid: the changes since count as changes of the worktree, so selection only widens.
+- After a pull request merges, the agent that followed it runs `scripts/refresh-coverage-baseline.sh` again. It collects when the baseline is 10 or more commits behind `main`, or when a commit since changed `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`, and only if the main checkout is on a clean `main`, which it fast-forwards.
+- The collection is a full one with 8 test threads, through Berth where installed, so that other work on the machine goes on. It took 4 minutes on a 32-thread machine, against 90 s with all threads. A refresh of only the changed tests fails after a commit that changes no Rust code, because the six tests whose `mara` is stopped on purpose yield no coverage, and nx-rust then drops the baseline's record.
 
 ---
 

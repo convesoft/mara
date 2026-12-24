@@ -37,12 +37,12 @@ Run from the repository root with `NX_DAEMON=false NX_USE_LOCAL=true`. Each chec
 | Name | Runs | Duration | Tests run |
 | --- | --- | --- | --- |
 | `test` | The full suites of every project: `pnpm run test`. | 92 s | 1,062 nextest and 200 Vitest cases. The ignored `_64x` tests stay out. |
+| `test:affected` | The tests that a change can affect: `NX_RUST_TEST_MODE=affected pnpm nx affected -t test`. | 41 to 88 s | 45 to 571 of `mara`'s nextest cases in four measured edits, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `test`. |
 | `check` | Formatting, lint and types. | 17 s | None. |
 | `check:assumptions` | `mara project validate` on a fresh build, and `zban check`. | 16 s | None. |
 
 - `pnpm run checks:fast` runs the three together before submission, with `NEXTEST_PROFILE` unset. Run `pnpm install --frozen-lockfile` once in a fresh worktree.
 - `pnpm run checks` adds both `wasm32` checks and `mara:test:performance` for changes to performance-sensitive code. Required CI otherwise covers them ([ADR-CI-CHECKS](docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES)).
-- `NX_RUST_TEST_MODE=affected pnpm nx affected -t test` selects tests for a change against a baseline that `pnpm nx run cargo-workspace:coverage-baseline` collects in about 2 minutes. Without one it runs whole suites, so it has no registration (mara-jc2nb8).
 - `test` writes one JUnit report per crate to `target/nx-rust/junit/<crate>.xml`, and `mara:test:performance` writes its own below `configurations/performance/`. Pass them all to [`mara results read`](docs/results.mara.md).
 - A new machine needs the [test dependencies](docs/distribution.mara.md#continuous-integration). Cache the grammars with `mara code add rust`, then the same with `typescript`.
 - The checks copy Soufflé and its WebAssembly module from a [per-user cache](docs/distribution.mara.md#build-soufflé). Only a cache miss needs the Emscripten SDK, installed outside the checkout.
@@ -67,6 +67,7 @@ You may push your issue branch, open its pull request and enable squash auto-mer
 - Leave updates from `main` to the updater. A clean update restarts neither the local checks nor the review.
 - Disable auto-merge before you push an edit, and when required checks fail or the branch conflicts. After an edit, repeat steps 2 to 4 for the new head.
 - A pull request that changes only `.zban/` runs `zban check` in place of the local checks. It needs review only when it adds an issue or changes the scope of one.
+- After your pull request merges, run `scripts/refresh-coverage-baseline.sh`. It collects the [coverage baseline](docs/distribution.mara.md#select-tests-locally) in the main checkout when that is stale, and does nothing otherwise.
 - Never bypass required checks.
 
 ## Writing
