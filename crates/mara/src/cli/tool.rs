@@ -203,7 +203,7 @@ fn scalar(option: &Opt, value: &Value) -> Result<String, Failure> {
 
 /// The inputs that the parameter `name` passes: an object from each input's name to one value as a
 /// string, or to a list of rows. A string is always one value: MCP passes rows, not files. The
-/// rows are checked with the request's other inputs.
+/// rows, or the values of an input of one column, are checked with the request's other inputs.
 fn inputs(name: &str, value: &Value) -> Result<Vec<(String, Supplied)>, Failure> {
     let refuse = || {
         rejected(format!(

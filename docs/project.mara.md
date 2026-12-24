@@ -40,7 +40,7 @@ Inspect the paths and lines returned by `enforcement-links` to confirm that the 
 
 Use the lean views after [configuring code indexing](code.mara.md#index-code-comments). For an existing project, check `mara query list`. If the views are absent, initialize a separate directory and merge the new view entries and grounding rules into your project.
 
-Suppose `src/login.rs` implements `REQ-LOGIN` and `src/reset.rs` implements `REQ-RESET`. Two tests in `src/auth_tests.rs` verify login. One also verifies reset. Save `[["src/login.rs"], ["src/reset.rs"]]` as `paths.json`.
+Suppose `src/login.rs` implements `REQ-LOGIN` and `src/reset.rs` implements `REQ-RESET`. Two tests in `src/auth_tests.rs` verify login. One also verifies reset. Save `["src/login.rs", "src/reset.rs"]` as `paths.json`.
 
 ```sh
 mara query view affected-tests --input path=@paths.json --format json

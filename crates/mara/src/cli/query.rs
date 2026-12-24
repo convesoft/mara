@@ -119,7 +119,8 @@ const INPUT: Opt = Opt {
     value: "name=value",
     help: "An input the entry lists: on the command line `<name>=<value>` for one value or \
            `<name>=@<file>` for a JSON file of rows, relative to the working directory; in MCP \
-           an object from each input's name to one value or to its list of rows.",
+           an object from each input's name to one value or to its list of rows. A list for an \
+           input of one column can hold the values themselves.",
     repeatable: true,
     required: false,
     kind: Kind::Inputs,
