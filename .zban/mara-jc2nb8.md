@@ -23,10 +23,11 @@ Findings on 2026-12-24 (mara-6j54k0), cargo-affected 0.4.1, nextest 0.9.152, @co
 
 - [x] Decide the source of cargo-affected: wait for a release with #183, pin a commit, or fork it to add what upstream declined
 - [x] With a build that has #183 and the two workarounds of mara-vxeweg (forward `LLVM_PROFILE_FILE` past `env_clear()`, link Soufflé into `target/affected/build/`), measure how many CLI integration tests are selected for one edit in `crates/mara-engine/src` and one in `crates/mara/src/cli`, against the full 92 s run
-- [ ] For the tests that kill `mara` on purpose, add one `[[workspace.metadata.affected.rule]]` with globs over the sources they exercise, and confirm with a real change that its tests reach the selection nx-rust runs. cargo-affected 0.4.1 ignores `test()` predicates in a rule and selects whole binaries (max-sixty/cargo-affected#161, fixed and unreleased); nx-rust reads `selected_tests` and has no rule support of its own
+- [x] A rule for the tests that coverage cannot select. The tests that kill `mara` need none: they have no coverage, are reported as new and are selected on every run. The rule is for the host tests and mara-615ax3 tracks it
 - [x] Change the cleanup in `crates/mara/tests/support/daemons.rs` to SIGTERM with a SIGKILL fallback, so that a daemon a test leaves running writes its profile
 - [ ] Decide what replaces the path rules of `integration-scope.sh`, if coverage can select the CLI suites
-- [ ] If selection stays, file the issues that make collection pass on this repository (the items of mara-vxeweg) and give worktrees a baseline
+- [x] File the issues that make collection pass on this repository: mara-4s2591 (collection under the default profile) and mara-615ax3 (rule for the host tests)
+- [ ] If selection stays, give worktrees a baseline
 - [ ] Record the outcome in ADR-NX-RUST-TASKS or ADR-CI-CHECKS, and register `test:affected` or state why not
 
 Findings on 2026-12-24 (this issue), cargo-affected at upstream commit c21ef98 (the maintainer chose a pinned commit), nextest 0.9.152, @convesoft/nx-rust 1.0.0-rc.3, 32 threads, 14 GB of memory:
@@ -36,7 +37,7 @@ Findings on 2026-12-24 (this issue), cargo-affected at upstream commit c21ef98 (
 - Six tests have no coverage because their profiles are unreadable: five that interrupt `mara` on purpose, and `daemon::modes_hold_whatever_the_umask_and_a_lock_of_another_mode_is_refused`, for which `llvm-profdata` crashed. cargo-affected reports them as new and selects them on every run, so the rule of the task below may be unnecessary.
 - `cargo affected status` for a one-line edit: `mara-engine/src/relink.rs` (`rename`) selects 40 of 1,046 tests; `mara/src/cli/convert.rs` 35; `mara/src/cli/read.rs` (`search`) 49; `mara-engine/src/document.rs` (`DocumentKey::new`) 623.
 - Through `pnpm nx affected -t test` there is no gain yet. nx-rust adds every integration test of `mara` to cargo-affected's selection "because [the file] changed, which is an input of mara, whose binary its tests can start", and runs all tests of `docs-checks`, `mara-in-process`, `mara-node` and `mara-wasm` for the same reason: 691 tests of `mara` for the `convert.rs` and `relink.rs` edits. nx-rust also treats `NEXTEST_TEST_THREADS` as part of the baseline's context, so a baseline collected at 8 threads is used only by runs at 8 threads, which took 185 to 189 s against 81 to 87 s for the full suite at 32.
-- Still to do before selection can pay off: nx-rust must be able to trust coverage of started executables, and must not tie a baseline to the thread count; the Soufflé link needs a lasting form; the host tests need their own selection.
+- What remains before selection can pay off: release nx-rust with its three changes, turn the options on here, measure again through Nx, then decide. The nx-rust changes, the Soufflé link and the host tests' selection each have an owner (below).
 
 More findings on 2026-12-24:
 
@@ -59,3 +60,19 @@ A fix for cargo-affected to weigh in the fork decision (2026-12-24): make the pr
 - Reproduced outside a collection with the instrumented `mara`: `mara daemon start` under `umask 777` wrote a 7.9 MB profile of mode 000. Merging that file alone crashes; merging a profile of mode 644 succeeds; after `chmod 644` both merge. The content is intact, so with the fix the test gets its full coverage.
 - Without it the test has no coverage and runs on every selection. A workaround in the test would be a profile path of `/dev/null` for that one child, untried. The abort is a bug in LLVM's tool that could be reported there; a fix there would only turn the crash into a clean error.
 - Of the five other tests without coverage, `convert::stops::stopped_by_the_file_size_limit_at_each_file_then_rerun` is named for a file size limit, which would leave an empty profile, and the other four are named for interrupting `mara`. Those causes are read from the names, not from the tests.
+
+State on 2026-12-24 after the follow-up issues:
+
+- Copied binaries are followed. `daemon::each_build_has_its_own_daemon`, which runs only copies of `mara`, stored 125 ranges in 14 files of `crates/mara/src`, the same as the control `sigterm_ends_the_daemon_and_removes_its_socket`, which runs the original.
+- nx-rust is shipping three changes. convesoft/nx-rust#164 adds the option `executableCoverage` on `coverage-baseline`, off by default (nxr-fx8mkg). #163 leaves `NEXTEST_TEST_THREADS` and `NEXTEST_RETRIES` out of the baseline's context (nxr-za2amk). nxr-9bhdmb adds `skipDependencyCoverage`, which skips registry and git dependencies only and keeps those that depend on a local crate; it is narrower than the wrapper measured here and is not measured on Mara.
+- With `executableCoverage`, `docs-checks`, `mara-in-process`, `mara-node` and `mara-wasm` still run all their tests when `mara` changes.
+- After a change of the mise pin the baseline needs `--fullCollect`, because a version manager's shim hides the changed tool.
+- nx-rust runs every test of a crate while `Cargo.toml` differs from the baseline's commit, so a new or changed rule takes effect in affected runs after the next collection.
+- The nightly builds the pinned commit, still collects under `ci-affected`, and after mara-4s2591 runs `coverage-baseline` with `--excludeTaskDependencies`. If coverage is to select the CLI and host suites in CI, that flag goes and the job needs the Emscripten setup that the `hosts` job of `checks.yml` has.
+
+Input for the task on `integration-scope.sh`, not the decision. The maintainer asked whether the script can be dropped; the answer given was no, only shortened:
+
+- Coverage could take over the lines that map a changed path to CLI suites: a shared helper to its suites, `crates/mara/tests/<suite>/` to that suite, and the rest of `crates/mara/` and `crates/mara-engine/` to the `affected` scope. The host suite would come from the rule of mara-615ax3.
+- Job gating stays, because it happens before any test is selected: the `validate` scope for changes under `docs/` and `.zban/` only; `release` (optimized and performance tests); `wasm` (the `wasm32` checks); `browser` (browser and Emscripten setup); the `packages` and `node` scopes, whose Vitest suites coverage does not know; and the fallback to `full`.
+- Not checked: how `checks.yml` consumes each output of the script. Check that before removing anything.
+- A trade-off: the path rules are deterministic, while coverage needs a current nightly baseline. Without one nx-rust runs full suites, which is safe but slower than today's path-based subset.
