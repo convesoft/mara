@@ -48,15 +48,7 @@ jobs:
         if: steps.souffle-wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/emscripten
       - name: Install host prerequisites
-        run: |
-          pnpm exec playwright install --no-shell chromium &
-          browser=$!
-          grammar=0
-          for language in rust typescript; do
-            cargo run --locked --quiet --bin mara -- --no-daemon code add "$language" || grammar=$?
-          done
-          wait "$browser"
-          exit "$grammar"
+        uses: ./.github/actions/host-prerequisites
 
       - name: Collect coverage from a clean checkout
         run: |
