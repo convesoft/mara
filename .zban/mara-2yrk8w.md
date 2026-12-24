@@ -1,6 +1,6 @@
 ---
 title: Prove that interrupted edits preserve external changes after retry
-status: todo
+status: in-progress
 type: task
 priority: high
 tags:
