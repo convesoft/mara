@@ -1,13 +1,35 @@
-name: Nightly test coverage
+name: Test coverage
 
+# The baseline that pull requests select their tests from (docs/distribution.mara.md).
 on:
+  # Every test, from a build made from scratch.
   schedule:
     - cron: "23 2 * * *"
+  # After each merge, so that a pull request compares against a main at most a merge or two old.
+  # nx-rust decides whether it re-collects the affected tests or every test.
+  push:
+    branches: [main]
   # After a change to what the baseline holds, so that pull requests need not wait for the night.
   workflow_dispatch:
+    inputs:
+      full:
+        description: Collect every test, as the nightly run does
+        type: boolean
+        default: true
 
 permissions:
   contents: read
+
+# A newer merge replaces the refresh of an older one. The nightly run is never cancelled.
+concurrency:
+  group: coverage-${{ github.event_name == 'push' && 'push' || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # No release holds the coverage of started executables (max-sixty/cargo-affected#183) or rules
+  # that select single tests (#41), so this pins the commit that has both.
+  AFFECTED_REV: c21ef98769aa5b4d3b2d420293422c8a1e35c2b3
+  FULL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full) }}
 
 jobs:
   coverage:
@@ -50,27 +72,98 @@ jobs:
       - name: Install host prerequisites
         uses: ./.github/actions/host-prerequisites
 
-      - name: Collect coverage from a clean checkout
+      # A refresh starts from the newest baseline and from the instrumented builds of the
+      # dependencies. The nightly run restores neither, so that nothing stale outlives a night.
+      - name: Restore the newest baseline
+        if: env.FULL != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          # The paths a baseline is saved with, or no entry matches.
+          path: |
+            target/affected/bin/cargo-affected
+            target/affected/coverage.db
+            target/affected/nx-rust-context.json
+          key: affected-v2-${{ runner.arch }}-${{ github.sha }}-
+          restore-keys: affected-v2-${{ runner.arch }}-
+      - name: Restore the instrumented builds
+        id: builds
+        if: env.FULL != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/affected/build
+          key: affected-build-v1-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+      # After the baseline, whose copy of the tool may be of an earlier pin.
+      - name: Restore cargo-affected
+        id: tool
+        uses: actions/cache/restore@v6
+        with:
+          path: target/affected/bin/cargo-affected
+          key: cargo-affected-${{ matrix.os }}-${{ runner.arch }}-${{ env.AFFECTED_REV }}
+      - name: Build cargo-affected
+        if: steps.tool.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked --force --git https://github.com/max-sixty/cargo-affected \
+            --rev "$AFFECTED_REV" --root "$PWD/target/affected"
+      - if: steps.tool.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: target/affected/bin/cargo-affected
+          key: cargo-affected-${{ matrix.os }}-${{ runner.arch }}-${{ env.AFFECTED_REV }}
+
+      - name: Collect coverage
+        id: collect
         run: |
           rustup component add llvm-tools
-          # No release holds the coverage of started executables (max-sixty/cargo-affected#183)
-          # or rules that select single tests (#41), so this pins the commit that has both.
-          cargo install --locked --git https://github.com/max-sixty/cargo-affected \
-            --rev c21ef98769aa5b4d3b2d420293422c8a1e35c2b3 --root "$PWD/target/affected"
           export PATH="$PWD/target/affected/bin:$PATH"
-          pnpm nx run cargo-workspace:coverage-baseline --fullCollect --output-style=static
+          collect() { pnpm nx run cargo-workspace:coverage-baseline --output-style=static "$@"; }
+          record=target/affected/nx-rust-context.json
+          if [[ "$FULL" == true ]]; then
+            collect --fullCollect
+          elif ! collect 2>&1 | tee "$RUNNER_TEMP/collect.log"; then
+            # As scripts/refresh-coverage-baseline.sh: a merge that changes no test's coverage
+            # stores nothing, which cargo-affected reports as a failure with the baseline intact.
+            if [[ ! -s $record ]]; then
+              echo "the refresh lost the baseline; collecting every test" >&2
+              collect --fullCollect
+            elif grep -q 'refusing to overwrite stored coverage' "$RUNNER_TEMP/collect.log" \
+              && grep -q 'and stored nothing' "$RUNNER_TEMP/collect.log"; then
+              echo "nothing new to store; the baseline is kept"
+              echo "kept=true" >> "$GITHUB_OUTPUT"
+            else
+              exit 1
+            fi
+          fi
 
-      # Before publication, so that pull requests keep the previous baseline when this fails.
+      # Before publication, so that pull requests keep the previous baseline when this fails. The
+      # check needs every test collected at HEAD, which only a full collection gives.
       - name: Check which tests the baseline selects
+        if: env.FULL == 'true'
         run: |
           export PATH="$PWD/target/affected/bin:$PATH"
           scripts/check-coverage-selection.sh
 
-      # Publish the matching tool with the database so a PR never builds it.
-      - uses: actions/cache/save@v6
+      # Publish the matching tool with the database so a PR never builds it. The run's number
+      # keeps the key new when a refresh and the nightly run collect at the same commit.
+      - if: steps.collect.outputs.kept != 'true'
+        uses: actions/cache/save@v6
         with:
           path: |
             target/affected/bin/cargo-affected
             target/affected/coverage.db
             target/affected/nx-rust-context.json
-          key: affected-v2-${{ runner.arch }}-${{ github.sha }}
+          key: affected-v2-${{ runner.arch }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # Once per lockfile and toolchain: the builds of the workspace's own crates in it go stale,
+      # those of the dependencies do not.
+      - if: env.FULL != 'true' && steps.builds.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/affected/build
+          key: affected-build-v1-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
