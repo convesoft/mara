@@ -1,6 +1,6 @@
 ---
 title: Link the tests that prove writer locking and interrupted moves
-status: todo
+status: in-progress
 type: task
 tags:
   - verification
