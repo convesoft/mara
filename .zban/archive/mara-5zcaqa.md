@@ -52,3 +52,4 @@ mara query view test-changes \
 - Mara items: REQ-OUTPUT-FILE and ADR-OUTPUT-CLI-ONLY are new. REQ-BOUNDED-PAGES, REQ-LEAN-VERIFICATION-SNAPSHOT, ADR-BASELINE-EXPORT and REQ-READ-TEST-REPORT are unchanged.
 - Review found that the temporary file was readable by others while it replaced a private file. This is fixed for exports and project edits. Names that start with `.mara-tmp-` are refused, because one could be the temporary file of another write.
 - `mara daemon stop` cancels the evaluation of an export. The client then reports `daemon-lost`, and no file is written. Letting the evaluation finish was ruled out, because the stop would wait up to the time limit.
+- The daemon created files and directories without regard to a directory's default access control list, so a new export could be readable by others. It now applies no umask there, as the kernel does in direct mode. This covers everything that a request creates through the same helpers.

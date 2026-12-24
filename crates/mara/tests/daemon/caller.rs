@@ -410,3 +410,50 @@ fn an_output_file_through_the_daemon_is_the_clients() {
     assert_eq!(fs::read(&file).unwrap(), expected);
     assert_eq!(mode(&file), 0o600);
 }
+
+/// A directory's default access control list sets the mode of a new file through the daemon as in
+/// direct mode: no umask loosens it.
+// @mara verifies REQ-OUTPUT-FILE
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+#[cfg(target_os = "linux")]
+#[test]
+fn a_default_acl_sets_the_mode_of_a_file_through_the_daemon() {
+    use std::os::unix::ffi::OsStrExt;
+    let test = Test::new();
+    let pid = start_daemon(&test, 0o022, &[]);
+    let project = test.project_in("acl");
+    programs(&project);
+    let directory = project.join("private");
+    fs::create_dir(&directory).unwrap();
+    // Version 2, then the tag, permissions and unused ID of the owner (rwx), group and others
+    // (none).
+    let mut acl = 2u32.to_le_bytes().to_vec();
+    for (tag, permissions) in [(0x01u16, 7u16), (0x04, 0), (0x20, 0)] {
+        acl.extend(tag.to_le_bytes());
+        acl.extend(permissions.to_le_bytes());
+        acl.extend(u32::MAX.to_le_bytes());
+    }
+    let path = std::ffi::CString::new(directory.as_os_str().as_bytes()).unwrap();
+    let name = c"system.posix_acl_default";
+    // SAFETY: the strings are NUL-terminated, and they and the value outlive the call.
+    let set = unsafe {
+        libc::setxattr(
+            path.as_ptr(),
+            name.as_ptr(),
+            acl.as_ptr().cast(),
+            acl.len(),
+            0,
+        )
+    };
+    assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
+
+    let args = ["query", "execute", "ids", "--output", "rows.json"];
+    let file = directory.join("rows.json");
+    let direct = test.command_in(&directory, &mara(), &args, &[("MARA_NO_DAEMON", "1")]);
+    finish(spawn(&mut with_umask(direct, 0o022))).succeeded();
+    assert_eq!(mode(&file), 0o600);
+    fs::remove_file(&file).unwrap();
+    let served = test.command_in(&directory, &mara(), &args, &[]);
+    served_by(pid, with_umask(served, 0o022)).succeeded();
+    assert_eq!(mode(&file), 0o600);
+}
