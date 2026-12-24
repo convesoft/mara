@@ -37,10 +37,12 @@
         "{workspaceRoot}/scripts/build-souffle.sh",
         "{workspaceRoot}/scripts/build-souffle-wasm.sh",
         "{workspaceRoot}/scripts/cached-souffle.sh",
+        "{workspaceRoot}/scripts/test-evidence.mjs",
         "{workspaceRoot}/.github/workflows/release.yml",
+        "{workspaceRoot}/crates/mara/tests/code/add.rs",
         "{workspaceRoot}/.github/scripts/update-branches.mjs"
       ],
-      "command": "vitest run --config packages/mara-npm/vitest.config.ts",
+      "command": "test -n \"$MARA_NPM_TEST_REPORT\" || rm -f target/vitest/mara-npm.json && vitest run --config packages/mara-npm/vitest.config.ts",
       "cache": false
     },
     "typecheck": {
