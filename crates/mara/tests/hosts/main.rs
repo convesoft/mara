@@ -51,6 +51,8 @@ fn browser_work_counters() {
 // @mara verifies REQ-EXPLAIN-OUTCOMES
 // @mara verifies REQ-PROGRAM-FAULTS-REPORTED
 // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+// @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
+// @mara verifies REQ-SCAN-HASH
 #[test]
 fn browser_programs() {
     let host = Host::new();
