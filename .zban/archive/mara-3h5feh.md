@@ -40,3 +40,10 @@ All by the maintainer in the session.
 - `pnpm nx run mara:build`: exit 0, wrote `target/debug/mara`.
 - `mara query view affected-tests`, `file-grounding` and `grounding` return rows for `crates/mara/src/write.rs` and REQ-MINIMAL-REWRITE, in the forms the file names.
 - Each of the 20 link targets in the file exists, with its anchor.
+
+## Review
+
+The first review of pull request 286, by Codex `gpt-6.3-astra` at `high`, found two defects in AGENTS.md. Both are fixed.
+
+- The line on writing an item before its production code told the author to keep a changed item Draft, which lowers the acceptance of an Accepted item and breaks `links-to-accepted`. It now covers new items, keeps Draft only for a requirement and a decision with `Enforcement`, and says a changed Accepted item stays Accepted.
+- "Such a pull request" tied the `zban check` substitution to pull requests exempt from review. Every pull request that changes only `.zban/` runs `zban check` in place of the local checks, as before.

@@ -43,7 +43,7 @@ Build with `pnpm nx run mara:build`, which writes `target/debug/mara`.
 
 - Read and change `docs/` with the installed Mara: its MCP tools, or the `mara` CLI where a skill names a command. When your change to the rules, schema or engine makes the installed release disagree, `pnpm nx run mara:validate` decides, because it builds `mara` from your worktree.
 - Ground before editing: `mara query view file-grounding --input path=<file-or-dir/>` for a path, or `mara query view grounding --id <ID>` for a requirement or decision. Read each item with `mara get <ID>`. If a path returns nothing, widen to its parent directory, then use `mara search`.
-- Write a new or changed goal, requirement or decision before its production code. Keep it Draft until its checks land, then accept it.
+- Write a new goal, requirement or decision before its production code. Keep a requirement, and a decision with `Enforcement`, Draft until its checks land, then accept it. An Accepted item that you change stays Accepted.
 - Start at [the docs index](docs/index.mara.md). Keep durable knowledge in `docs/**/*.mara.md` and list each page in the index. README, AGENTS.md and issues link to it.
 - Keep unresolved matters as bullets under `## Open questions` on the topic page. Remove the bullet when you settle it.
 - This repository uses [lean](docs/project.mara.md#ground-a-change-in-a-lean-project). Keep the [schema](.mara/schema.toml), rules and [configuration](.mara/config.toml) aligned with the shipped lean template except for the configured code languages.
@@ -64,7 +64,7 @@ Build with `pnpm nx run mara:build`, which writes `target/debug/mara`.
 3. Get an independent review of the pushed head. Review against the issue, the Mara items it names and the real workflow. Report only defects with a concrete impact.
 4. When the review clears the change, enable squash auto-merge with the title and description as the commit subject and body. Required CI and the [branch updater](docs/distribution.mara.md#update-reviewed-branches) merge it.
 
-- Review: every pushed head gets an independent review, as in step 3. Exempt: a pull request that changes only `.zban/`, unless it adds an issue or changes the scope of one. Such a pull request runs `zban check` in place of the local checks.
+- Review: every pushed head gets an independent review, as in step 3. Exempt: a pull request that changes only `.zban/`, unless it adds an issue or changes the scope of one. Every pull request that changes only `.zban/`, reviewed or not, runs `zban check` in place of the local checks.
 - Sensitive paths, where any change gets `thermo-nuclear-review`: `.github/workflows/`, `.github/scripts/`, `packages/mara-npm/{bin,lib,scripts}/`, `crates/mara/src/write.rs`, `crates/mara/src/rules/sandbox*` and `crates/mara/src/grammar*`.
 - Leave updates from `main` to the updater. A clean update restarts neither the local checks nor the review.
 - Disable auto-merge before you push an edit, and when required checks fail or the branch conflicts. After an edit, repeat steps 2 to 4 for the new head.
