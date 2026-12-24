@@ -7,10 +7,11 @@
 # 1. An edit of one function of the engine must execute the tests that cargo-affected selects, no
 #    others, and with them every case below. The list is written by hand, not read from the rules in
 #    Cargo.toml, so that a renamed test or a changed filter shows up here.
-# 2. The same edit selects no test of mara-in-process. The whole suite of that crate must run when the
-#    baseline was collected in another context, here another TMPDIR, and when there is none.
+# 2. The same edit selects a part of mara-in-process at most. The whole suite of that crate must run
+#    when the baseline was collected in another context, here another TMPDIR, and when there is none.
 #
-# Collect the baseline at HEAD or a few commits before it, and under the NEXTEST_PROFILE of this run.
+# Collect the baseline at HEAD, under the NEXTEST_PROFILE of this run. With an older one the commits
+# since also select tests, which can hide a rule that does not match, so the check refuses it.
 set -euo pipefail
 
 # The tests that run Mara in Node or a browser, and those that end a `mara` by a signal.
@@ -72,22 +73,22 @@ same() {
 source=crates/mara-engine/src/relink.rs
 sed -i '/^pub fn rename(/a\    // An edit for the selection.' "$source"
 git diff --quiet && fail "$source has no function rename to edit"
-execute "$scratch/executed" affected -t test --base=HEAD
 cargo affected status --report-json "$scratch/report.json" --report-detail full -- --workspace --locked > "$scratch/log" 2>&1 ||
     { cat "$scratch/log" >&2; fail "cargo-affected gave no report"; }
-jq -e '.selection.summary | .mode == "selection" and .skipped > 0' "$scratch/report.json" > /dev/null ||
-    fail "cargo-affected did not narrow the tests: $(jq -c '[.cache.status, .selection.summary]' "$scratch/report.json")"
+jq -e '.cache.status == "hit-exact" and .selection.summary.skipped > 0' "$scratch/report.json" > /dev/null ||
+    fail "the check needs a baseline collected at HEAD that narrows the tests: $(jq -c '[.cache.status, .selection.summary]' "$scratch/report.json")"
 jq -r '.selection.selected_tests[] | "\(.binary_id) \(.test_name)"' "$scratch/report.json" | sort > "$scratch/selected"
+execute "$scratch/executed" affected -t test --base=HEAD
 same "$scratch/selected" "$scratch/executed" "the run executed other cases (>) than cargo-affected selected (<)"
 missing=$(comm -23 <(sort <<< "$expected") "$scratch/executed")
 [[ -z $missing ]] || fail "an edit of $source does not run these cases. Correct the rules in Cargo.toml, or this script after a rename:"$'\n'"$missing"
 note "an edit of $source ran $(wc -l < "$scratch/executed") cases, the $(wc -l <<< "$expected") expected ones among them"
 
-grep -q '^mara-in-process' "$scratch/executed" && fail "the edit of $source selects tests of mara-in-process, so it no longer tells a selection from the whole suite"
 cargo nextest list --workspace --locked -E 'package(=mara-in-process)' --message-format json 2> /dev/null |
     jq -r '."rust-suites"[] | ."binary-id" as $binary | .testcases | to_entries[]
         | select(.value."filter-match".status == "matches") | "\($binary) \(.key)"' | sort > "$scratch/suite"
-[[ -s $scratch/suite ]] || fail "nextest lists no test of mara-in-process"
+[[ -n $(comm -13 "$scratch/executed" "$scratch/suite") ]] ||
+    fail "the edit of $source already ran every listed test of mara-in-process, so the runs below would prove nothing"
 mkdir "$scratch/tmp"
 TMPDIR=$scratch/tmp execute "$scratch/incompatible" run mara-in-process:test
 same "$scratch/suite" "$scratch/incompatible" "with an incompatible baseline the run executed other cases (>) than the suite (<)"

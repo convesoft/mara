@@ -28,6 +28,8 @@ Checked on 2026-12-24 under `ci-affected`, each copy with a baseline collected a
 - A disposable copy with `stop_reports_a_daemon_that_ends_before_it_answers` renamed to `..._ends_early`, also in the script's list, and without `crates/mara-engine/src/**` in the host rule: exit 1. The check named the renamed test and nine host tests. `library_parity` still ran, because coverage reaches it.
 - `pnpm run checks:fast` exits 0. actionlint and shellcheck pass.
 
+After review the check refuses a baseline that was not collected at HEAD. With an older one, commits since then also select tests, so a correct run could fail and a wrong rule could pass. It also accepts selected cases of `mara-in-process`, as long as the edit does not already run that whole suite. The runs above gave the same results with the final script, and a baseline nine commits old was refused before any test ran.
+
 Limits: the nightly finds a wrong rule after the merge, not on the pull request. The check cannot find a new interruption test that nobody lists. The fallback runs cover one crate. The nightly job itself has not run with this step.
 
 Tried: running the fallback with `nx affected` for a test edit of `mara-in-process`. Nx also counts `mara` as affected, so it ran that whole suite too.
