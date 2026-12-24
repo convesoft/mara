@@ -37,8 +37,3 @@ filter = '''
 priority = 1
 test-group = "waiting"
 threads-required = 1
-
-# Coverage collection builds into target/affected/build, which holds no Node addon or browser
-# bundle, so the host tests cannot run there.
-[profile.coverage]
-default-filter = 'not binary_id(=mara::hosts)'
