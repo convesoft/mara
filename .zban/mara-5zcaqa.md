@@ -11,7 +11,7 @@ On Mara 0.4.1-rc.2, the Increment trial needed six pages for 501 rows. Mara reje
 
 In its default format, `mara results read` prints one JSON array of row values to stdout, and callers save it with `> cases.json` for reuse as `--input test_case=@cases.json` ([test results](../docs/results.mara.md)). A failed run then leaves an empty or truncated file where a good one was, and a later view reads it. `--output` gives `mara results read` the same atomic write as the two query commands.
 
-See [REQ-BOUNDED-PAGES](../docs/retrieval.mara.md#01M7BF6HC3AE196XHCMXGKJXFS), [REQ-LEAN-VERIFICATION-SNAPSHOT](../docs/comparison.mara.md#01MAFNKRYEY7TDZ1P74XDVT3JE) and [ADR-BASELINE-EXPORT](../docs/comparison.mara.md#01MAFNKRYEVF45WDC0SX4KVNMR).
+See [REQ-BOUNDED-PAGES](../docs/retrieval.mara.md#01M7BF6HC3AE196XHCMXGKJXFS), [REQ-LEAN-VERIFICATION-SNAPSHOT](../docs/comparison.mara.md#01MAFNKRYEY7TDZ1P74XDVT3JE) and [ADR-BASELINE-EXPORT](../docs/comparison.mara.md#01MAFNKRYEVF45WDC0SX4KVNMR). For `mara results read`, see [REQ-READ-TEST-REPORT](../docs/results.mara.md#01MAF9GSPE1MZA087RS4QKC7E4). The implementing change also updates the sentence under [Report rows](../docs/results.mara.md#report-rows) that says the command writes no file.
 
 ## Acceptance
 
