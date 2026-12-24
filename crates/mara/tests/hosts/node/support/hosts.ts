@@ -51,6 +51,14 @@ export function env(name: string): string {
 }
 
 export const testDir = env("MARA_HOSTS_DIR");
+
+/**
+ * `LLVM_PROFILE_FILE` where it is set: cargo-affected names the file for this test's coverage, and
+ * without it an instrumented `mara` writes a profile into the directory it runs in.
+ */
+export const profile: NodeJS.ProcessEnv = process.env.LLVM_PROFILE_FILE
+  ? { LLVM_PROFILE_FILE: process.env.LLVM_PROFILE_FILE }
+  : {};
 const fixturesDir = env("MARA_HOSTS_FIXTURES");
 const maraBin = env("MARA_BIN");
 const packageDir = env("MARA_BROWSER_PACKAGE");
@@ -175,7 +183,7 @@ export function cli(root: string, name: string, args: Arguments = {}): { status:
   try {
     stdout = execFileSync(maraBin, argv, {
       cwd: root,
-      env: { MARA_NO_DAEMON: "1", HOME: home, XDG_RUNTIME_DIR: runtime },
+      env: { ...profile, MARA_NO_DAEMON: "1", HOME: home, XDG_RUNTIME_DIR: runtime },
       encoding: "utf8",
     });
   } catch (caught) {
@@ -197,7 +205,7 @@ export function cliStats(root: string, name: string, args: Arguments = {}): Json
   const argv = ["--no-daemon", "--debug-stats", "--format", "json", ...cliArguments(name, args)];
   const ran = spawnSync(maraBin, argv, {
     cwd: root,
-    env: { MARA_NO_DAEMON: "1", HOME: join(testDir, "home"), XDG_RUNTIME_DIR: join(testDir, "run") },
+    env: { ...profile, MARA_NO_DAEMON: "1", HOME: join(testDir, "home"), XDG_RUNTIME_DIR: join(testDir, "run") },
     encoding: "utf8",
   });
   const line = ran.stderr.trim().split("\n").at(-1);

@@ -21,6 +21,7 @@ import {
   env,
   filesOf,
   pairMids,
+  profile,
   replaceMids,
   testDir,
   withoutGeneratedRevisions,
@@ -41,7 +42,7 @@ export function mcpDirect(root: string, name: string, args: Arguments): { status
   ];
   const ran = spawnSync(maraBin, ["mcp", "--no-daemon", "--project", root], {
     cwd: root,
-    env: { MARA_NO_DAEMON: "1", HOME: join(testDir, "home"), XDG_RUNTIME_DIR: join(testDir, "run") },
+    env: { ...profile, MARA_NO_DAEMON: "1", HOME: join(testDir, "home"), XDG_RUNTIME_DIR: join(testDir, "run") },
     input: lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
     encoding: "utf8",
   });
@@ -64,7 +65,7 @@ export function toolList(root: string): { name: string; inputSchema: Json }[] {
   ];
   const ran = spawnSync(maraBin, ["mcp", "--no-daemon", "--project", root], {
     cwd: root,
-    env: { MARA_NO_DAEMON: "1", HOME: join(testDir, "home"), XDG_RUNTIME_DIR: join(testDir, "run") },
+    env: { ...profile, MARA_NO_DAEMON: "1", HOME: join(testDir, "home"), XDG_RUNTIME_DIR: join(testDir, "run") },
     input: lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
     encoding: "utf8",
   });
