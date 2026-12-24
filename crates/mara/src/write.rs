@@ -483,7 +483,7 @@ fn temporary_file(target: &Path, replaces: bool) -> io::Result<(PathBuf, File)> 
 
 /// Replaces the file at `path`, which need not be one of a project, with what `write` gives, through
 /// a temporary file beside it: whole on success, and as it was on failure. An existing file keeps
-/// its permissions. A symbolic link stays, and the file it names is replaced. A file named as a
+/// its mode. A symbolic link stays, and the file it names is replaced. A file named as a
 /// temporary one is refused, because another write could be using it.
 pub fn replace_file(
     path: &Path,
