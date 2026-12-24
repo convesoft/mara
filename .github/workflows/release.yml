@@ -1,10 +1,11 @@
 # Builds, packs, verifies and publishes the npm packages of one commit (docs/distribution.mara.md
 # (Release workflow), ADR-DISPATCHED-RELEASE in docs/decisions.mara.md). It starts only by a manual
-# dispatch, and a dispatch is a dry run unless its input says otherwise. It runs no checks: CI runs
-# them on every commit of `main`, on the same build images. A live run publishes the packages of the
-# dry run on its commit when Prepare finds one, and otherwise builds, verifies and dry-runs its own.
-# The tag, the GitHub release and its notes come from `nx release changelog` with the `release` block
-# of nx.json. The Trusted Publisher entries of the packages name this file, release.yml.
+# dispatch, and a dispatch is a dry run unless its input says otherwise. CI runs the checks on every
+# commit of `main`, on the same build images. Only Dry run downloads the whole grammar catalog. A live
+# run publishes the packages of the dry run on its commit when Prepare finds one, and otherwise
+# builds, verifies and dry-runs its own. The tag, the GitHub release and its notes come from
+# `nx release changelog` with the `release` block of nx.json. The Trusted Publisher entries of the
+# packages name this file, release.yml.
 #
 # GitHub skips a job when any of its ancestors was skipped, unless its `if` calls a status function.
 # Publish, Registry check and Tag therefore call `cancelled()` and name the results that they need.
@@ -204,6 +205,13 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: .github/scripts/release-tag.sh --dry-run
+      # Downloads each grammar of the built-in catalog from its real repository, holds it to its pins
+      # and resolves a sample marker. A release build has no catalog override. nextest fails when the
+      # filter matches no ignored test.
+      - name: Check the grammar catalog against its real repositories
+        run: >-
+          cargo nextest run --locked --release --package mara --test code --run-ignored only
+          --no-tests fail -E 'test(=add::adds_each_catalog_language_from_its_real_repository)'
 
   publish:
     name: Publish
