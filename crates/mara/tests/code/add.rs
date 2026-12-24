@@ -875,8 +875,8 @@ fn the_catalog_lists_every_checksum_it_replaced() {
     assert!(replaced > 0, "the history of {PATH} is missing");
 }
 
-/// Each language of the built-in catalog, added from its real repository: run with `--ignored`
-/// before each release. It connects to the catalog's hosts.
+/// Each language of the built-in catalog, added from its real repository. The Dry run job of
+/// release.yml runs it before each release. It connects to the catalog's hosts.
 #[test]
 #[ignore = "fetches the catalog's grammars from their real repositories"]
 fn adds_each_catalog_language_from_its_real_repository() {
