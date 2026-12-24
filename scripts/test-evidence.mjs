@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+// Runs the test suites and gives their reports to Mara as the evidence of one candidate, as
+// docs/distribution.mara.md (Combine the local test reports) specifies.
+//
+//   test-evidence.mjs                every suite of `pnpm run test`
+//   test-evidence.mjs <project>...   only the suites of these Nx projects: partial evidence
+//
+// It writes the rows of `test-results`, `test-execution` and `unmatched-cases` to target/evidence/
+// and exits 1 if a suite failed or wrote no report, the source changed during the run, a linked
+// test did not hold, or a case fits no test in source and is not listed below.
+
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const evidence = path.join(root, "target", "evidence");
+const vitestSuite = "mara-npm";
+
+// Cases of a binary with a test harness of its own, which source declares nowhere as a test, by
+// the project that runs them. Each must be reported when its project ran.
+const harnessCases = { "mara-engine": ["mara-engine::diagnostic_memory diagnostic_memory"] };
+
+// States of a linked test that contradict its contract. `not_run`, `unavailable` and `skipped` are
+// missing evidence, which the summary shows without failing.
+const contradictions = ["fail", "error", "flaky", "ambiguous", "stale", "not_a_test"];
+
+const env = { ...process.env };
+// Another profile can leave out tests.
+delete env.NEXTEST_PROFILE;
+
+const capture = (command, args, more = {}) =>
+  execFileSync(command, args, {
+    cwd: root,
+    env: { ...env, ...more },
+    encoding: "utf8",
+    maxBuffer: 1 << 30,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+
+function stop(message, status = 1) {
+  console.error(`test-evidence: ${message}`);
+  process.exit(status);
+}
+
+/** The commit when the files are those of the commit, else that and the tree of the files. */
+function sourceName(scratch) {
+  const index = { GIT_INDEX_FILE: path.join(scratch, "index") };
+  capture("git", ["read-tree", "HEAD"], index);
+  capture("git", ["add", "--all"], index);
+  const tree = capture("git", ["write-tree"], index).trim();
+  const [commit, committed] = capture("git", ["rev-parse", "HEAD", "HEAD^{tree}"]).split("\n");
+  return tree === committed ? commit : `${commit}+tree.${tree}`;
+}
+
+const mara = (...args) =>
+  JSON.parse(
+    // The binary of this checkout, with the features that nextest builds (ADR-NX-RUST-TASKS). Its
+    // daemon keeps the rows of a query for the next page, which `--no-daemon` would evaluate again.
+    capture("cargo", ["run", "--locked", "--quiet", "--bin", "mara", "--", ...args]),
+  );
+
+/** Every row of a query or view, over all its pages. */
+function rowsOf(kind, name, inputs) {
+  const rows = [];
+  let cursor = null;
+  do {
+    const next = cursor === null ? [] : ["--cursor", cursor];
+    const page = mara(
+      "query",
+      kind,
+      name,
+      ...inputs,
+      "--limit",
+      "100",
+      "--format",
+      "json",
+      ...next,
+    );
+    rows.push(...page.rows.map((row) => row.values));
+    cursor = page.next_cursor;
+  } while (cursor !== null);
+  return rows;
+}
+
+const count = (states) =>
+  Object.entries(Object.groupBy(states, (state) => state))
+    .map(([state, all]) => `${all.length} ${state}`)
+    .sort()
+    .join(", ") || "none";
+
+function main(scratch) {
+  const metadata = capture("cargo", ["metadata", "--format-version", "1", "--no-deps"]);
+  const crates = JSON.parse(metadata).packages.map((crate) => crate.name);
+  const reports = new Map(
+    crates.map((crate) => [crate, path.join(root, "target", "nx-rust", "junit", `${crate}.xml`)]),
+  );
+  reports.set(vitestSuite, path.join(root, "target", "vitest", `${vitestSuite}.json`));
+
+  const named = process.argv.slice(2);
+  const unknown = named.filter((project) => !reports.has(project));
+  if (unknown.length > 0) {
+    stop(`no suite of ${unknown.join(", ")}: name some of ${[...reports.keys()].join(", ")}`, 2);
+  }
+  const suites = named.length > 0 ? [...new Set(named)] : [...reports.keys()];
+
+  // Neither evidence nor a report of an earlier run may stand for this one.
+  rmSync(evidence, { recursive: true, force: true });
+  for (const suite of suites) rmSync(reports.get(suite), { force: true });
+
+  const candidate = sourceName(scratch);
+  const selection = named.length > 0 ? [`--projects=${suites.join(",")}`] : [];
+  const run = spawnSync("pnpm", ["run", "test", ...selection], {
+    cwd: root,
+    env,
+    stdio: "inherit",
+  });
+  if (run.error) throw run.error;
+  const passed = run.status === 0;
+
+  const missing = suites.filter((suite) => !existsSync(reports.get(suite)));
+  if (missing.length > 0) stop(`no evidence: no report of ${missing.join(", ")}`);
+
+  capture(path.join(root, "scripts", "cached-souffle.sh"), ["native"]);
+  mkdirSync(evidence, { recursive: true });
+  const write = (name, value) =>
+    writeFileSync(path.join(evidence, name), `${JSON.stringify(value)}\n`);
+  writeFileSync(path.join(evidence, "metadata.json"), metadata);
+  const read = (reporter, ...args) =>
+    mara("results", "read", ...args, "--reporter", reporter, "--candidate", candidate);
+  const junit = suites.filter((suite) => suite !== vitestSuite).map((suite) => reports.get(suite));
+  const cases = [
+    ...(junit.length > 0
+      ? read("nextest", ...junit, "--cargo-metadata", path.join(evidence, "metadata.json"))
+      : []),
+    ...(suites.includes(vitestSuite) ? read("vitest", reports.get(vitestSuite)) : []),
+  ];
+  write("cases.json", cases);
+
+  // After a failed run a report can lack cases, as of an error that no Vitest test caught.
+  const complete = passed && named.length === 0;
+  const inputs = [
+    ...["--input", `test_case=@${path.join(evidence, "cases.json")}`],
+    ...["--input", `candidate=${candidate}`],
+    ...(complete ? ["--complete", "test_case"] : []),
+  ];
+  const results = rowsOf("view", "test-results", inputs);
+  const execution = rowsOf("view", "test-execution", inputs);
+  const unmatched = rowsOf("execute", "unmatched-cases", inputs);
+  // Mara compared the cases with the files as they are now.
+  if (sourceName(scratch) !== candidate) {
+    rmSync(evidence, { recursive: true, force: true });
+    stop("no evidence: the source changed during the run");
+  }
+  write("test-results.json", results);
+  write("test-execution.json", execution);
+  write("unmatched-cases.json", unmatched);
+  write("run.json", { candidate, suites, passed, complete });
+
+  const reported = new Set(cases.map((row) => row[2]));
+  const listed = suites.flatMap((suite) => harnessCases[suite] ?? []);
+  const problems = [
+    ...(passed ? [] : ["a suite failed, so its report can lack cases"]),
+    ...results
+      .filter((row) => contradictions.includes(row[6]))
+      .map(([, id, file, line, , , state]) => `${id}: ${state} ${file}:${line}`),
+    ...unmatched
+      .filter(([name]) => !listed.includes(name))
+      .map(([name, state]) => `unmatched case: ${state} ${name}`),
+    ...listed.filter((name) => !reported.has(name)).map((name) => `not reported: ${name}`),
+  ];
+  // A partial run leaves most linked tests `unavailable`, which the count below tells.
+  const counted = ["pass", "unavailable", ...contradictions];
+  const unproven = results.filter((row) => !counted.includes(row[6]));
+
+  console.log(`\nTest evidence of ${candidate}`);
+  console.log(
+    complete ? "Suites: all of `pnpm run test`" : `PARTIAL evidence, only of ${suites.join(", ")}`,
+  );
+  console.log(`Cases: ${reported.size} from ${suites.length} reports`);
+  console.log(`Linked tests (test-results): ${count(results.map((row) => row[6]))}`);
+  for (const [, id, file, line, , , state] of unproven) {
+    console.log(`  ${state} ${id} ${file}:${line}`);
+  }
+  console.log(
+    `All tests (test-execution): ${count(execution.filter((row) => row[0] !== "").map((row) => row[7]))}`,
+  );
+  for (const row of execution.filter((row) => row[0] === "")) console.log(`  missing: ${row[8]}`);
+  console.log(`Unmatched cases: ${unmatched.length}`);
+  for (const [name, state] of unmatched) {
+    console.log(`  ${state} ${name}${listed.includes(name) ? " (own test harness)" : ""}`);
+  }
+  console.log(`Rows: ${path.relative(root, evidence)}/`);
+  for (const problem of problems) console.error(`test-evidence: ${problem}`);
+  if (problems.length > 0) process.exitCode = 1;
+}
+
+const scratch = mkdtempSync(path.join(os.tmpdir(), "mara-evidence-"));
+process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
+main(scratch);

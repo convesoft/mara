@@ -36,14 +36,15 @@ Run from the repository root with `NX_DAEMON=false NX_USE_LOCAL=true`. Each chec
 
 | Name | Runs | Duration | Tests run |
 | --- | --- | --- | --- |
-| `test` | The full suites of every project: `pnpm run test`. | 92 s | 1,062 nextest and 200 Vitest cases. The ignored `_64x` tests stay out. |
+| `test` | The full suites of every project: `pnpm run test`. | 92 s | 1,062 nextest and 204 Vitest cases. The ignored `_64x` tests stay out. |
 | `test:affected` | The tests that a change can affect: `pnpm run test:affected`. Needs cargo-affected and a baseline. | 41 to 88 s | 55 and 67 of `mara`'s 777 nextest cases for two narrow edits, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `test`. |
+| `test:evidence` | `test`, then its reports as Mara evidence of the candidate: `pnpm run test:evidence`. | `test` and 26 s | Those of `test`, or of the projects you name. |
 | `check` | Formatting, lint and types. | 17 s | None. |
 | `check:assumptions` | `mara project validate` on a fresh build, and `zban check`. | 16 s | None. |
 
 - `pnpm run checks:fast` runs the three together before submission, with `NEXTEST_PROFILE` unset. Run `pnpm install --frozen-lockfile` once in a fresh worktree.
 - `pnpm run checks` adds both `wasm32` checks and `mara:test:performance` for changes to performance-sensitive code. Required CI otherwise covers them ([ADR-CI-CHECKS](docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES)).
-- `test` writes one JUnit report per crate to `target/nx-rust/junit/<crate>.xml`, and `mara:test:performance` writes its own below `configurations/performance/`. Pass them all to [`mara results read`](docs/results.mara.md).
+- `test` writes one JUnit report per crate to `target/nx-rust/junit/<crate>.xml` and Vitest's to `target/vitest/mara-npm.json`, and `mara:test:performance` writes its own below `configurations/performance/`. `test:evidence` [combines those of `test`](docs/distribution.mara.md#combine-the-local-test-reports). Read others with [`mara results read`](docs/results.mara.md).
 - A new machine needs the [test dependencies](docs/distribution.mara.md#continuous-integration). Cache the grammars with `mara code add rust`, then the same with `typescript`.
 - The checks copy Soufflé and its WebAssembly module from a [per-user cache](docs/distribution.mara.md#build-soufflé). Only a cache miss needs the Emscripten SDK, installed outside the checkout.
 - Berth hooks apply [the checkout rules](.berth.toml). Without hooks, use `berth --exclusive pnpm run checks` so the performance test runs alone.
