@@ -1,6 +1,6 @@
 ---
 title: Show that a broken data-preserving write fails its linked test
-status: todo
+status: in-progress
 type: task
 discovered_from: mara-kf2tkp
 created_at: 2026-12-24T10:21:39Z
