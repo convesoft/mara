@@ -50,6 +50,13 @@ cache = false
 [workspace.metadata.nx.project.targets.coverage-baseline]
 dependsOn = ["coverage-artifacts"]
 
+# The tests start the `mara` that the collection built and pass it `LLVM_PROFILE_FILE`, so coverage
+# selects among them (`executableCoverage`). No change in the repository touches a registry
+# dependency, so those are built without instrumentation (`skipDependencyCoverage`).
+[workspace.metadata.nx.project.targets.coverage-baseline.options]
+executableCoverage = true
+skipDependencyCoverage = true
+
 # cargo-affected selects tests by the coverage of a baseline. The host tests run Mara inside Node,
 # through the addon, and inside a browser, through the WebAssembly module, where that coverage does
 # not reach: this rule selects them for a change to what those hosts are built from.
