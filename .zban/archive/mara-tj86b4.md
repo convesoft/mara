@@ -14,7 +14,7 @@ Soufflé already has its own cache entry in the same job. The grammars can have 
 
 Keep the retry in CI. A retry inside `mara code add` would change behavior for users.
 
-See [Grammar assets](../docs/code.mara.md#grammar-assets), [Continuous integration](../docs/distribution.mara.md#continuous-integration) and [ADR-CI-CHECKS](../docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES).
+See [Grammar assets](../../docs/code.mara.md#grammar-assets), [Continuous integration](../../docs/distribution.mara.md#continuous-integration) and [ADR-CI-CHECKS](../../docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES).
 
 ## Acceptance
 
