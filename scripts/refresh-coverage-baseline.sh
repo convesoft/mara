@@ -4,15 +4,18 @@
 # cloning and after a pull request merges. It leaves the main checkout alone unless that is on
 # `main` with a clean tree, and then only fast-forwards it.
 #
-# A baseline is stale when it is 10 or more commits behind `main`, or when a commit since it changed
-# `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`: cargo-affected refuses a baseline of other
-# dependencies or another toolchain, and nx-rust runs every test of a crate whose manifest differs.
-# `--force` collects in any case.
+# A baseline is stale when its last refresh is 10 or more commits behind `main`, or when a commit
+# since changed `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`: cargo-affected refuses a
+# baseline of other dependencies or another toolchain, and nx-rust runs every test of a crate whose
+# manifest differs. `--force` collects every test again.
 #
-# The collection is a full one. A refresh of only the changed tests fails after a commit that
-# changes no Rust code, and nx-rust then drops the baseline's record, also with 1.0.0-rc.6
-# (mara-m69fdh, mara-969hnj). It runs with 8
-# test threads through Berth where that is installed, so that other work on the machine goes on.
+# A refresh re-collects the tests that the commits since the last one affect, or every test where
+# nx-rust finds that necessary. After commits that change no Rust code cargo-affected has nothing
+# to store and ends with an error, and nx-rust keeps the baseline and its record (1.0.0-rc.7): the
+# record then tells that failure from one that lost the baseline, after which every test is
+# collected. The commit of the last refresh is kept beside the baseline, since the database names
+# only the commits at which coverage was stored. It runs with 8 test threads through Berth where
+# that is installed, so that other work on the machine goes on.
 set -euo pipefail
 
 force=false
@@ -26,12 +29,13 @@ if [[ $(git branch --show-current) != main || -n $(git status --porcelain) ]]; t
 fi
 git pull --quiet --ff-only
 
-database=target/affected/coverage.db
-if [[ $force == false && -s $database && -s target/affected/nx-rust-context.json ]] && command -v sqlite3 > /dev/null; then
-    collected=$(sqlite3 "$database" 'select collect_sha from test_regions limit 1')
-    if [[ -n $collected ]] && git cat-file -e "$collected^{commit}" 2> /dev/null; then
-        behind=$(git rev-list --count "$collected..HEAD")
-        builds=$(git diff --name-only "$collected" HEAD -- Cargo.lock rust-toolchain.toml Cargo.toml 'crates/*/Cargo.toml')
+record=target/affected/nx-rust-context.json
+refreshed=target/affected/refreshed-commit
+if [[ $force == false && -s target/affected/coverage.db && -s $record && -s $refreshed ]]; then
+    last=$(< "$refreshed")
+    if git cat-file -e "$last^{commit}" 2> /dev/null; then
+        behind=$(git rev-list --count "$last..HEAD")
+        builds=$(git diff --name-only "$last" HEAD -- Cargo.lock rust-toolchain.toml Cargo.toml 'crates/*/Cargo.toml')
         if (( behind < 10 )) && [[ -z $builds ]]; then
             echo "refresh-coverage-baseline: the baseline is $behind commits behind main; kept"
             exit 0
@@ -41,6 +45,19 @@ fi
 
 queue=()
 if command -v berth > /dev/null; then queue=(berth); fi
+collect() {
+    NX_DAEMON=false NX_USE_LOCAL=true NEXTEST_TEST_THREADS=8 ${queue[@]+"${queue[@]}"} \
+        pnpm nx run cargo-workspace:coverage-baseline --output-style=static "$@"
+}
 pnpm install --frozen-lockfile > /dev/null
-NX_DAEMON=false NX_USE_LOCAL=true NEXTEST_TEST_THREADS=8 ${queue[@]+"${queue[@]}"} \
-    pnpm nx run cargo-workspace:coverage-baseline --fullCollect --output-style=static
+if [[ $force == true ]]; then
+    collect --fullCollect
+elif ! collect; then
+    if [[ -s $record ]]; then
+        echo "refresh-coverage-baseline: nothing new to store; the baseline is kept"
+    else
+        echo "refresh-coverage-baseline: the refresh lost the baseline; collecting every test" >&2
+        collect --fullCollect
+    fi
+fi
+git rev-parse HEAD > "$refreshed"
