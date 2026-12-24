@@ -1,0 +1,41 @@
+---
+title: Upgrade nx-rust to 1.0.0-rc.5 and let coverage select mara's tests
+status: done
+type: task
+discovered_from: mara-jc2nb8
+created_at: 2026-12-24T15:54:12Z
+closed_at: 2026-12-24T16:00:41Z
+---
+
+Goal: Mara uses `@convesoft/nx-rust` 1.0.0-rc.5 with the options that mara-jc2nb8 asked for turned on, and the effect on affected runs through Nx is measured.
+
+Context: rc.5 holds `executableCoverage` (convesoft/nx-rust#164), `skipDependencyCoverage` (#165), a baseline that no longer depends on `NEXTEST_TEST_THREADS` (#163) and a JUnit report per configuration of a test target (#168). With rc.4, an edit to `mara` or `mara-engine` ran every integration test of `mara` in affected mode: 691 to 701 tests in 185 to 198 s at 8 threads, against 81 to 87 s for the full suite at 32.
+
+- [x] Upgrade the plugin and the release-age exception
+- [x] Turn on `executableCoverage` and `skipDependencyCoverage` on `coverage-baseline`
+- [x] Collect a baseline at the default thread count and record time and memory
+- [x] Measure `nx affected -t test` for the four edits of mara-jc2nb8 against the full run
+- [x] Update AGENTS.md for whatever rc.5 changes in the reports or commands
+- [x] Record the numbers in mara-jc2nb8
+
+## Summary of Changes
+
+- `@convesoft/nx-rust` is 1.0.0-rc.5, and the release-age exception names that version.
+- `coverage-baseline` has `executableCoverage` and `skipDependencyCoverage` in the root `Cargo.toml`.
+- AGENTS.md says where `mara:test:performance` writes its JUnit report since rc.5.
+
+Measured on 2026-12-24 on a machine with 32 threads and 14 GB of memory, under Berth's `memory_high` of 7,316 MB, with cargo-affected at c21ef98 and the default thread count:
+
+- Full collection from an empty `target/affected`: 109 s, 25 min of CPU, a swap peak under 1 MB, 1,062 tests passed, 491,728 ranges for 1,056 tests. With rc.4 it took 391 to 433 s at 8 threads with 71 min of CPU and 4.6 GB of swap, and was stopped for memory at 32.
+- `pnpm nx affected -t test --skip-nx-cache` for a one-line edit, each including the rebuild of the edited crate and the 10 host tests that the rule adds:
+
+| Edit | Tests of `mara` | Other crates | nextest time for `mara` | Whole command |
+| --- | --- | --- | --- | --- |
+| `mara-engine/src/relink.rs`, `rename` | 47 | 3 of mara-engine | 24 s | 47 s |
+| `mara-engine/src/document.rs`, `DocumentKey::new` | 571 | 31 of mara-engine, 31 of mara-in-process | 65 s | 88 s |
+| `mara/src/cli/convert.rs` | 45 | none | 20 s | 44 s |
+| `mara/src/cli/read.rs`, `search` | 59 | none | 21 s | 41 s |
+
+With rc.4 the same kind of edit ran 691 to 701 tests of `mara` in 185 to 198 s at 8 threads. The full suite, `pnpm run test`, takes 81 to 87 s with warm builds and no edit to rebuild.
+
+Checks: `pnpm run checks:fast` exits 0.
