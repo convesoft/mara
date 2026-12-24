@@ -9,6 +9,7 @@ shared = [
   "cargo nextest run",
   "pnpm checks:fast",
   "pnpm test",
+  "pnpm test:affected",
   "scripts/build-souffle.sh",
   "scripts/build-souffle-wasm.sh",
   "scripts/cached-souffle.sh",

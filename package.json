@@ -5,7 +5,8 @@
   "scripts": {
     "checks": "NX_RUST_TEST_MODE=full nx run-many -t fmt-check lint typecheck test validate zban-check --output-style=static && nx run mara-engine:build:wasm32 --output-style=static && nx run mara-wasm:lint:wasm32 --output-style=static && nx run mara:test:performance --skip-nx-cache --output-style=static",
     "checks:fast": "NX_RUST_TEST_MODE=full nx run-many -t fmt-check lint typecheck test validate zban-check --output-style=static",
-    "test": "NX_RUST_TEST_MODE=full nx run-many -t test --output-style=static"
+    "test": "NX_RUST_TEST_MODE=full nx run-many -t test --output-style=static",
+    "test:affected": "NX_RUST_TEST_MODE=affected nx affected -t test --output-style=static"
   },
   "dependencies": {},
   "devDependencies": {
