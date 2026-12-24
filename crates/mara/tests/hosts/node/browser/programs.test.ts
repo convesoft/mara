@@ -57,6 +57,17 @@ function factsConfig() {
   return config;
 }
 
+const SCAN = `.include "mara.dl"
+.decl r_hash(hash: symbol)
+r_hash(h) :- scan_hash(h).
+.decl r_input(kind: symbol, name: symbol, path: Path, value: symbol)
+r_input(k, n, p, v) :- scan_input(k, n, p, v).
+`;
+
+const SCAN_ENTRIES = ["r_hash", "r_input"]
+  .map((name) => `\n[queries.${name}]\nprogram = ".mara/rules/p.dl"\nrelation = "${name}"\ndescription = "d"\n`)
+  .join("");
+
 /** Join `item`, `field` and `edge` and gate on a supplied input. */
 const JOIN = `.include "mara.dl"
 .decl joined(m: Mid, n: Mid, o: symbol)
@@ -186,6 +197,43 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     const failed = await workspace.request("query_execute", { name: "r_note", input: { note: "x" } });
     assert.equal(failed.error.code, "program-failed", JSON.stringify(failed));
     assert.equal(failed.error.diagnostics[0].code, "program-error", JSON.stringify(failed));
+  });
+
+  test("the scan hash and inputs follow an ignore rule that changes no item, and no document edit", async () => {
+    const workspace = await Compared.create(page, "programs");
+    await declare(workspace, SCAN, SCAN_ENTRIES);
+    const rows = async (name: string): Promise<string[][]> => {
+      const result = await workspace.request("query_execute", { name, limit: 100 });
+      assert.equal(result.error, undefined, JSON.stringify(result));
+      assert.equal(result.next_cursor, null, JSON.stringify(result));
+      return result.rows.map((row: Json) => row.values);
+    };
+    const scan = async () => {
+      const items = await workspace.request("item_list");
+      const hashes = await rows("r_hash");
+      assert.equal(hashes.length, 1, JSON.stringify(hashes));
+      return { items, hash: hashes[0][0], inputs: await rows("r_input") };
+    };
+    const original = await scan();
+
+    const document = workspace.supplied.files.get("docs/a.mara.md")!.toString("utf8");
+    await workspace.write("docs/a.mara.md", document.replace("### Héllo", "### Edited"));
+    const edited = await scan();
+    assert.notDeepEqual(edited.items, original.items);
+    assert.equal(edited.hash, original.hash);
+    assert.deepEqual(edited.inputs, original.inputs);
+
+    await workspace.write("docs/.gitignore", "absent.mara.md\n");
+    const ignoring = await scan();
+    assert.deepEqual(ignoring.items, edited.items);
+    assert.notEqual(ignoring.hash, original.hash);
+    const isRule = ([kind, name, path]: string[]) =>
+      kind === "file" && name === "gitignore" && path === "docs/.gitignore";
+    assert.equal(ignoring.inputs.filter(isRule).length, 1, JSON.stringify(ignoring.inputs));
+    assert.deepEqual(ignoring.inputs.filter((row) => !isRule(row)), original.inputs);
+
+    await workspace.remove("docs/.gitignore");
+    assert.deepEqual(await scan(), edited);
   });
 
   test("rows of invariants and gates are explained with the proofs of CLI direct mode", async () => {
