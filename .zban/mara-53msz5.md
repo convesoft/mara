@@ -1,6 +1,6 @@
 ---
 title: Check which tests run when coverage cannot see the code
-status: todo
+status: in-progress
 type: task
 priority: high
 tags:
