@@ -23,7 +23,7 @@ Findings on 2026-12-24 (mara-6j54k0), cargo-affected 0.4.1, nextest 0.9.152, @co
 
 - [x] Decide the source of cargo-affected: wait for a release with #183, pin a commit, or fork it to add what upstream declined
 - [x] With a build that has #183 and the two workarounds of mara-vxeweg (forward `LLVM_PROFILE_FILE` past `env_clear()`, link Soufflé into `target/affected/build/`), measure how many CLI integration tests are selected for one edit in `crates/mara-engine/src` and one in `crates/mara/src/cli`, against the full 92 s run
-- [x] A rule for the tests that coverage cannot select. The tests that kill `mara` need none: they have no coverage, are reported as new and are selected on every run. The rule is for the host tests and mara-615ax3 tracks it
+- [x] A rule for the tests that coverage cannot select. Two rules: mara-615ax3 added the one for the host tests, and mara-fy3pm1 the one for eight tests that end `mara` by a signal and still hold coverage of their other processes. Only a test with no coverage at all is reported as new and selected on every run
 - [x] Change the cleanup in `crates/mara/tests/support/daemons.rs` to SIGTERM with a SIGKILL fallback, so that a daemon a test leaves running writes its profile
 - [ ] Decide what replaces the path rules of `integration-scope.sh`, if coverage can select the CLI suites
 - [x] File the issues that make collection pass on this repository: mara-4s2591 (collection under the default profile) and mara-615ax3 (rule for the host tests)

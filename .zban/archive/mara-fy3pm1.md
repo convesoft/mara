@@ -39,3 +39,7 @@ Measured on 2026-12-24 on a machine with 32 threads and 14 GB of memory, under B
 With rc.4 the same kind of edit ran 691 to 701 tests of `mara` in 185 to 198 s at 8 threads. The full suite, `pnpm run test`, takes 81 to 87 s with warm builds and no edit to rebuild.
 
 Checks: `pnpm run checks:fast` exits 0.
+
+Added after the review of the pushed head: a `mara` that a signal ends writes no coverage, and eight tests that end one so keep the coverage of their other processes, so they are not reported as new and an edit to the code they check would leave them out. They are the two of `programs::interrupt` and six of `daemon` that kill the daemon. A second rule in `Cargo.toml` selects them for a change under `crates/mara/src` or `crates/mara-engine/src`. With it and a new baseline (collected in 91 s), the edit to `relink.rs` ran 55 tests of `mara` in 47 s and the edit to `read.rs` 67 tests in 43 s, the eight among them.
+
+The rule matches by test name, so a new test that ends `mara` by a signal has to be named to match or be added to it. Other tests of that kind (`code edits::stops_a_rename_at_each_code_file`, the stopped conversions, the interrupted fix and relinks) either have no coverage and are selected as new, or reach the same code again through a rerun.
