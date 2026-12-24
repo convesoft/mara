@@ -203,7 +203,10 @@ fn every_document_operation_is_a_tool_with_its_arguments_and_options() {
                 let value = &property["additionalProperties"]["anyOf"];
                 assert_eq!(
                     value,
-                    &json!([{"type": "string"}, {"type": "array", "items": {"type": "array"}}]),
+                    &json!([
+                        {"type": "string"},
+                        {"type": "array", "items": {"type": ["array", "string", "integer"]}},
+                    ]),
                     "{name} {option}"
                 );
                 continue;

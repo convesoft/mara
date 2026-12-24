@@ -204,6 +204,78 @@ fn reads_an_inline_value_as_one_row_of_one_column() {
     );
 }
 
+// @mara verifies REQ-EXTERNAL-RECORDS-AS-SUPPLIED
+#[test]
+fn reads_a_flat_list_as_the_rows_of_one_column() {
+    let check = |column, rows: serde_json::Value| {
+        let input = InputDecl {
+            name: "n".into(),
+            columns: vec![column],
+        };
+        check_inputs(&[input], vec![("n".into(), Supplied::Rows(rows))], &[])
+            .map(|inputs| inputs.relations[0].rows.clone())
+    };
+    for (column, flat, nested) in [
+        (
+            Column::Symbol,
+            json!(["a", "", "a"]),
+            json!([["a"], [""], ["a"]]),
+        ),
+        (
+            Column::Number,
+            json!([-2147483648, 2147483647]),
+            json!([[-2147483648], [2147483647]]),
+        ),
+    ] {
+        let rows = check(column, flat.clone()).unwrap();
+        assert_eq!(rows.len(), flat.as_array().unwrap().len());
+        assert_eq!(Ok(rows), check(column, nested));
+    }
+    assert_eq!(check(Column::Symbol, json!([])), Ok(Vec::new()));
+    for (column, rows, expected) in [
+        (
+            Column::Symbol,
+            json!(["a", 42]),
+            "row 2, column 1: the number `42`",
+        ),
+        (
+            Column::Symbol,
+            json!([["a"], [42]]),
+            "row 2, column 1: the number `42`",
+        ),
+        (Column::Symbol, json!([null]), "row 1, column 1: null"),
+        (
+            Column::Symbol,
+            json!(["a", ["b"]]),
+            "row 2, column 1: a list",
+        ),
+        (Column::Symbol, json!([["a"], "b"]), "row 2: a string"),
+        (Column::Symbol, json!([["a", "b"]]), "row 1: 2 columns"),
+        (Column::Symbol, json!([[]]), "row 1: 0 columns"),
+        (Column::Number, json!([1, "2"]), "row 2, column 1: a string"),
+        (Column::Number, json!([1.5]), "row 1, column 1: `1.5`"),
+        (
+            Column::Number,
+            json!([2147483648_i64]),
+            "row 1, column 1: `2147483648`",
+        ),
+    ] {
+        let error = check(column, rows.clone()).unwrap_err().to_string();
+        assert!(error.contains(expected), "{rows}: {error}");
+    }
+}
+
+#[test]
+fn refuses_a_flat_list_for_several_columns_even_of_their_number() {
+    for rows in [json!(["a", "pass", 1]), json!(["a"])] {
+        let error = check(rows).unwrap_err().to_string();
+        assert!(
+            error.contains("row 1: a string where a row is a list"),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn marks_each_complete_input_once() {
     let complete = ["result".to_owned(), "result".to_owned()];

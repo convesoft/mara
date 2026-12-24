@@ -84,6 +84,7 @@ A gate request names the items to judge; an empty scope is refused. Mara judges 
 
 - An input is a relation that a program declares and its consumer lists as an input, such as a candidate or verification results. `mara.dl` declares none ([Fact bridge](#fact-bridge)).
 - A request supplies each input its consumer lists: one value inline (`--input candidate=abc123`), or a JSON file holding a list of rows in the relation's column order (`--input verification_result=@results.json`). MCP's `input` is an object from each input's name to one value as a string or to its list of rows; a string there is always one value, never a file.
+- For an input of one column, the list can hold the values themselves: `["src/a.rs", "src/b.rs"]` supplies the same rows as `[["src/a.rs"], ["src/b.rs"]]`. One list uses one form. An input of several columns takes only a list of rows.
 - An inline value is one row of one column, written as a decimal integer for a number column. A file path is relative to the directory the command runs in.
 - A request that omits a listed input, supplies one its consumer does not list or supplies one twice, or marks one complete that its consumer does not list, is refused and names it.
 - Mara checks every supplied row before the run: the number of columns, a string for a symbol column, and an integer from −2,147,483,648 to 2,147,483,647 for a number column. A wrong row refuses the request and names its row and column, because Soufflé would read it as 0 or an empty string.

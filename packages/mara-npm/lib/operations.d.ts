@@ -193,8 +193,11 @@ export interface RelationWritten extends ItemWritten {
   line: number;
 }
 
-/** The inputs of a `query` request: a string or rows. An undefined input is omitted. */
-export type Inputs = { [input: string]: string | Json[][] | undefined };
+/**
+ * The inputs of a `query` request: a string, rows, or the values of an input of one column. An
+ * undefined input is omitted.
+ */
+export type Inputs = { [input: string]: string | Json[][] | (string | number)[] | undefined };
 
 /** The options of a paged read. */
 interface Paged {
