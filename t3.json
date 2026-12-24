@@ -1,0 +1,7 @@
+{
+  "scripts": [
+    { "name": "test", "command": "pnpm run test" },
+    { "name": "check", "command": "pnpm nx run-many -t fmt-check lint typecheck --output-style=static" },
+    { "name": "check:assumptions", "command": "pnpm nx run-many -t validate zban-check --output-style=static" }
+  ]
+}

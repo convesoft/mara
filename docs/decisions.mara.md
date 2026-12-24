@@ -198,7 +198,8 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | ID | ADR-CI-CHECKS |
 | Status | Accepted |
 
-- Validate the project and zban on both Linux architectures for every pull request and push to `main`. Require affected functional tests, lint, formatting, WebAssembly and optimized checks on pull requests. Run the full set on `main` and locally before submission.
+- Validate the project and zban on both Linux architectures for every pull request and push to `main`. Require affected functional tests, lint, formatting, WebAssembly and optimized checks on pull requests. Run the full set on `main`.
+- Before submission, run `pnpm run checks:fast` locally: formatting, lint, types, the full functional suites and validation. The required pull request checks already cover WebAssembly and optimized behavior for the changes that need them. Repeating them locally added a release build and an exclusive performance run to every push. CPU growth tests run nightly and in `pnpm run checks`, which remains for changes to performance-sensitive code.
 - Run two functional shards and the release checks concurrently on each architecture. Require all three results explicitly so that a skipped or cancelled job cannot satisfy branch protection.
 - For broad changes, balance whole test binaries using measured CI durations and the runner time each test reserves. Put lengthy native waits on the runner that needs no browser setup. A partition by test count can put the slowest tests on one runner.
 - For squash auto-merge, require the latest `main` and [update stale branches](distribution.mara.md#update-reviewed-branches) with a GitHub App. Its short-lived token lets the usual checks start without a manual approval or a stored private key. A merge queue would require another check even when the branch already includes `main`.

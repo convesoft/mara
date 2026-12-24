@@ -17,7 +17,7 @@ Use the seeded engineering corpus in `crates/mara/tests/performance`. Each clust
 
 - Check counters in disposable projects. Reset writes to identical inputs for every run. Include cold and warm reads, shared targets, and code scans. Conversion uses a fixed 0.3.0 input.
 - Run `pnpm nx run mara:test:performance --skip-nx-cache` alone for release CPU measurements. Compare adjacent sizes against [REQ-NEAR-LINEAR-SCALING](#01M7BF6H3K1M4HMG6CW2B85VQK). Never use a cached timing.
-- Leave `NEXTEST_PROFILE` unset for the full local checks. For the performance binary, the [release job](distribution.mara.md#continuous-integration) leaves out only tests ending in `_growth_per_doubling`. The nightly job runs that set with the same samples and limits, then runs the ignored `_64x` tests.
+- Leave `NEXTEST_PROFILE` unset for the local checks. For the performance binary, the [release job](distribution.mara.md#continuous-integration) leaves out only tests ending in `_growth_per_doubling`. The nightly job runs that set with the same samples and limits, then runs the ignored `_64x` tests.
 
 ### Keep a local run on one CPU class
 
