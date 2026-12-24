@@ -40,3 +40,21 @@ Added on 2026-12-24 after nx-rust 1.0.0-rc.5 was turned on (mara-fy3pm1, mara-m6
    - A second change would help on its own: `collect --diff` with nothing new to store could succeed when the stored coverage is intact.
 
 Candidate 5 is worth more than the recommendation above gives it. With `executableCoverage`, eight tests that end `mara` by a signal keep partial coverage, so an edit to the code they check would not select them. A rule in `Cargo.toml` selects them by name (mara-fy3pm1), and a new test of that kind has to be named to match. Coverage of forcibly terminated processes would make that rule unnecessary.
+
+Checked on 2026-12-24, for the decision:
+
+- License: `MIT OR Apache-2.0`, in `Cargo.toml` and in one `LICENSE` file that holds both texts, copyright 2026 Maximilian Roos. Both allow a fork to be changed and published. A fork keeps the copyright notice and the license text, and under Apache-2.0 marks the files it changes. The repository has no `NOTICE` file, contributor agreement or trademark statement.
+- crates.io has no scopes, and upstream owns the name `cargo-affected`. A fork needs a crate name of its own, such as `convesoft-cargo-affected`; its binary can keep the name `cargo-affected`, so `cargo affected` and nx-rust work unchanged.
+- Upstream has one open issue, a monthly tracking issue of its bot, and one open pull request, #172 of an outside contributor, open since 2026-11-25 and about something else. Its last release is 0.4.1 of 2026-09-23; its last push was on 2026-12-20. Replies to issues are written by an agent on the owner's behalf.
+- None of the candidates 1 to 4 and 6 has an issue or pull request upstream, open or closed. Candidate 5 was refused once, in issue #181. Pull request #173, which first carried continuous profiles, was closed as superseded: two of its three parts landed through #183 and #182, and the third went to #181.
+
+Candidates from nx-rust's tracker (`convesoft/nx-rust`, `.zban/`). None has an issue upstream, except as candidate 7 says:
+
+7. A Cargo workspace below the top of its git repository. 0.4.1 missed changes there, which an outside contributor reported in upstream's #167 and the unreleased #170 fixed by storing paths relative to the git root. What remains: a baseline can hold rows of both kinds, so that `collect --diff` leaves tests with old rows never selected (nxr-4bhgkd, nxr-hsds6e). #170 says that such a database selects too few tests until its next full collection, so upstream knows and accepts it. nx-rust sets `diff.relative`, reads the baseline to learn its path base and collects in full when the two mix.
+8. Exit statuses that tell errors apart. Every error of cargo-affected's own exits with 1, so only the message names the refusal "refusing to overwrite stored coverage", after which the stored data is intact (nxr-e3ae3s). nx-rust plans to compare the database before and after; that issue is in progress and nothing is merged.
+9. A `status` that does not write. It writes to the database through a `-wal` file while it runs, so a task that Nx hashes meanwhile sees a change and runs its full suite (nxr-4byqv8, cancelled as safe). nx-rust has no workaround for it: its guard runs the full suite, and the selection of such tasks is lost.
+10. A report of what the build supports. Whether a build follows the executables that tests start cannot be asked of it, and every commit since the release reports 0.4.1, so nx-rust infers it from the baseline's rows (nxr-fx8mkg). This goes with candidate 4.
+
+Also from nxr-hsds6e, a change of behaviour and not a defect: for a change to a function that no test reaches, builds after 0.4.1 select fewer tests than 0.4.1, by upstream's design. A fork inherits it.
+
+A fork would let nx-rust drop its workarounds for candidates 7 and 10, and spare it the one planned for candidate 8, as well as add the six above. Distinct exit statuses and a report of capabilities replace code in the plugin that guesses.
