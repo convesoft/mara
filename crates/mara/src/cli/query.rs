@@ -15,13 +15,14 @@ use mara_engine::code::CodeLinks;
 use mara_engine::config::{Consumer, Entry, EntryKind};
 use mara_engine::evaluation::explain::{Node, Target};
 use mara_engine::evaluation::{self, Outcome, Rows, compare_rows};
-use mara_engine::facts::{CodeFacts, InputError, Supplied, Value};
+use mara_engine::facts::{CodeFacts, InputError, Supplied, Value, write_row};
 use mara_engine::read::{
     self as engine_read, Documents, ExplainedRow, GateRequest, QueryRow, ReportRequest,
-    RowsRequest, gate_page, query_list, query_rows, report_page,
+    RowsRequest, gate_page, query_list, query_rows, report_page, selected_rows,
 };
 use mara_engine::snapshot::Snapshot;
 
+use super::output::{self, OUTPUT};
 use super::read::{failure, item_line, open, paging, respond, respond_keeping};
 use super::{
     Args, Argument, CURSOR, Context, FAILURE, Failure, Kind, LIMIT, Operation, Opt, Response, Run,
@@ -42,7 +43,7 @@ pub const EXECUTE: Operation = Operation {
     summary: "Runs a named query and returns the rows of its relation, or those about the items \
               given.",
     arguments: &[NAME],
-    options: &[ID, INPUT, COMPLETE, LIMIT, CURSOR],
+    options: &[ID, INPUT, COMPLETE, LIMIT, CURSOR, OUTPUT],
     run: Run::Document(execute),
 };
 
@@ -51,7 +52,7 @@ pub const VIEW: Operation = Operation {
     summary: "Runs a named view and returns the rows of its relation, or those about the items \
               given; the human form is a table.",
     arguments: &[NAME],
-    options: &[ID, INPUT, COMPLETE, LIMIT, CURSOR],
+    options: &[ID, INPUT, COMPLETE, LIMIT, CURSOR, OUTPUT],
     run: Run::Document(view),
 };
 
@@ -339,9 +340,21 @@ fn add_unread(generation: &mut Generation, unread: Vec<mara_engine::diagnostic::
     diagnostics.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
 }
 
-/// `query execute` and `query view` return the entry's rows, even when the relation is empty.
+/// `query execute` and `query view` return the entry's rows, even when the relation is empty:
+/// a page of them, or with `--output` every row, in the file it names.
 // @mara implements REQ-PROGRAM-FAULTS-REPORTED
 fn rows(context: &mut Context, args: &Args, kind: EntryKind) -> Result<Response, Failure> {
+    let output = args.value(OUTPUT.name);
+    if output.is_some()
+        && let Some(paged) = [LIMIT, CURSOR]
+            .iter()
+            .find(|option| args.value(option.name).is_some())
+    {
+        return Err(Failure::rejected(format!(
+            "`--{}` picks a page, and `--output` writes every row: leave one of them out",
+            paged.name
+        )));
+    }
     let mut request = prepare(context, args, &[kind])?;
     let consumed = evaluate(context, args, &mut request)?;
     let entry = request.entry();
@@ -350,6 +363,14 @@ fn rows(context: &mut Context, args: &Args, kind: EntryKind) -> Result<Response,
     };
     let rows = match consumed.outcome {
         Ok(rows) => rows,
+        // Only an export is told so: the daemon answers no read that it ended.
+        Err(problems) if (problems.iter()).any(|it| it.message.ends_with(rules::CANCELLED)) => {
+            let message = format!(
+                "the daemon stopped before it had evaluated `{}`; nothing was written",
+                entry.name
+            );
+            return Err(Failure::new("daemon-lost", message));
+        }
         Err(problems) => {
             let message = format!("failed to evaluate `{}`", entry.name);
             return Err(Failure {
@@ -380,6 +401,22 @@ fn rows(context: &mut Context, args: &Args, kind: EntryKind) -> Result<Response,
         evaluation: consumed.key.expect("an evaluation with rows has a key"),
         items: &request.items,
     };
+    if let Some(file) = output {
+        let rows = selected_rows(documents.snapshot, &rows_request);
+        return output::save(context, file, rows.len(), documents.diagnostics, |out| {
+            let mut text = String::from("[");
+            for (index, row) in rows.iter().enumerate() {
+                if index > 0 {
+                    text.push(',');
+                }
+                write_row(&mut text, row);
+                out.write_all(text.as_bytes())?;
+                text.clear();
+            }
+            text.push_str("]\n");
+            out.write_all(text.as_bytes())
+        });
+    }
     let page = query_rows(&documents, &rows_request, &paging(args, &cursor)).map_err(failure)?;
     let names: Vec<&str> = columns.iter().map(|column| column.name.as_str()).collect();
     let human = |out: &mut String| match kind {
