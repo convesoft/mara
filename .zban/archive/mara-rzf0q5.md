@@ -23,13 +23,15 @@ Mara items are REQ-READ-TEST-REPORT, REQ-LEAN-TEST-EXECUTION, REQ-LEAN-TEST-RESU
 
 Proof with the real suites and the Mara of this worktree:
 
-- **Full run.** 1,266 cases from 7 reports: 1,062 nextest and 204 Vitest. Linked tests: 554 pass and 31 not_run. All tests: 1,265 pass and 46 not_run. The tests not run are the packed installs and the ignored or release performance tests. The only unmatched case is `mara-engine::diagnostic_memory`, which stays in the output and must be reported.
+- **Full run.** 1,267 cases from 7 reports: 1,062 nextest and 205 Vitest. Linked tests: 554 pass and 31 not_run. All tests: 1,266 pass and 46 not_run. The tests not run are the packed installs and the ignored or release performance tests. The only unmatched case is `mara-engine::diagnostic_memory`, which stays in the output and must be reported.
 - **Partial run.** `test:evidence mara-npm` passes, says PARTIAL and leaves 552 linked tests of other suites unavailable.
 - **Failed run.** A temporary failing linked test in a disposable clone gave exit 1 and the state fail.
 - **Missing report.** A broken Vitest configuration after an earlier report gave exit 1, "no evidence", and no evidence directory.
 - **Stale rows.** The linked tests of `souffle-cache.test.ts` became stale for another candidate name and unavailable after a line was added to the file. None stayed pass.
-- **Regression tests.** Six cases in `packages/mara-npm/tests/test-evidence.test.ts` cover these paths with stand-ins for pnpm and cargo.
+- **Regression tests.** Seven cases in `packages/mara-npm/tests/test-evidence.test.ts` cover these paths with stand-ins for pnpm and cargo.
 - `pnpm run checks:fast` passes. The comparison with 339b587 is complete and shows no lost test or link.
+
+The first review found that a focused test run in the same checkout could replace a report before Mara read it. Vitest now writes to a file of the evidence run. The output of the run must name the run ID in each crate report. With 25 focused npm runs during the evidence run, all 205 cases remained. A replaced `mara-engine` report gave exit 1 and no evidence.
 
 Ruled out: reading each page with `--no-daemon`. Every page evaluated the rules again, which took 107 s for 21 pages. The daemon of the same build returned identical rows in 17 s.
 

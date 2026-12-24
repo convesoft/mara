@@ -36,7 +36,7 @@ Run from the repository root with `NX_DAEMON=false NX_USE_LOCAL=true`. Each chec
 
 | Name | Runs | Duration | Tests run |
 | --- | --- | --- | --- |
-| `test` | The full suites of every project: `pnpm run test`. | 92 s | 1,062 nextest and 204 Vitest cases. The ignored `_64x` tests stay out. |
+| `test` | The full suites of every project: `pnpm run test`. | 92 s | 1,062 nextest and 205 Vitest cases. The ignored `_64x` tests stay out. |
 | `test:affected` | The tests that a change can affect: `pnpm run test:affected`. Needs cargo-affected and a baseline. | 41 to 88 s | 55 and 67 of `mara`'s 777 nextest cases for two narrow edits, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `test`. |
 | `test:evidence` | `test`, then its reports as Mara evidence of the candidate: `pnpm run test:evidence`. | `test` and 26 s | Those of `test`, or of the projects you name. |
 | `check` | Formatting, lint and types. | 17 s | None. |

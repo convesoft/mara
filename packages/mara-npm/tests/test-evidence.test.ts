@@ -1,6 +1,7 @@
 // scripts/test-evidence.mjs (ADR-TEST-EVIDENCE) in a disposable repository, with stand-ins for
 // `pnpm`, whose suites write the reports of a plan, and for `cargo`, whose `mara` reads them as rows
-// and answers each query with the rows of the plan, two to a page.
+// and answers each query with the rows of the plan, two to a page. The report of a crate holds its rows
+// behind the ID of its run, as nextest writes it.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -21,6 +22,8 @@ interface Plan {
   // What `pnpm run test` writes, by path, before it exits with the status.
   writes: Record<string, unknown>;
   status: number;
+  // The run ID that the suites print, where another run wrote the report of the crate.
+  printed?: string;
   answers: Record<string, Row[]>;
 }
 
@@ -46,9 +49,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const plan = JSON.parse(fs.readFileSync(process.env.PLAN, "utf8"));
 fs.appendFileSync(process.env.CALLS, JSON.stringify(["pnpm", ...process.argv.slice(2)]) + "\\n");
-for (const [file, content] of Object.entries(plan.writes)) {
+console.log("Nextest run ID " + (plan.printed ?? "run-1") + " with nextest profile: default");
+for (const [name, content] of Object.entries(plan.writes)) {
+  const file = name === "${NPM}" ? process.env.MARA_NPM_TEST_REPORT : name;
+  const head = name.endsWith(".xml") ? '<testsuites name="nextest-run" uuid="run-1">\\n' : "";
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(content));
+  fs.writeFileSync(file, head + JSON.stringify(content));
 }
 process.exit(plan.status);
 `;
@@ -64,7 +70,7 @@ if (args[0] === "metadata") {
 const mara = args.slice(args.indexOf("--") + 1);
 fs.appendFileSync(process.env.CALLS, JSON.stringify(mara) + "\\n");
 if (mara[0] === "results") {
-  console.log(fs.readFileSync(mara[2], "utf8"));
+  console.log(fs.readFileSync(mara[2], "utf8").split("\\n").at(-1));
 } else {
   const rows = plan.answers[mara[2]];
   const at = mara.includes("--cursor") ? Number(mara[mara.indexOf("--cursor") + 1]) : 0;
@@ -163,6 +169,21 @@ test("the report of an earlier run never stands for a suite that wrote none", as
     assert.equal(fs.existsSync(evidence), false);
     assert.equal(result.calls.length, 1, "nothing was read");
   }
+});
+
+// @mara verifies ADR-TEST-EVIDENCE
+test("a report that another run left during this one is no evidence", async (t) => {
+  const { evidence, read, run } = project(t);
+  // A focused run of the npm tests writes its report to the usual place.
+  const focused = { ...passing.writes, "target/vitest/./mara-npm.json": [caseRow("focused")] };
+  assert.equal((await run({ ...passing, writes: focused })).status, 0);
+  assert.deepEqual(read("cases.json"), [caseRow(HARNESS), caseRow("adds")]);
+
+  const { status, stderr, calls } = await run({ ...passing, printed: "run-2" });
+  assert.equal(status, 1);
+  assert.match(stderr, /another run replaced the report of mara-engine/);
+  assert.equal(fs.existsSync(evidence), false);
+  assert.equal(calls.length, 1, "nothing was read");
 });
 
 // @mara verifies ADR-TEST-EVIDENCE

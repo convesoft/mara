@@ -6,17 +6,27 @@
 //   test-evidence.mjs <project>...   only the suites of these Nx projects: partial evidence
 //
 // It writes the rows of `test-results`, `test-execution` and `unmatched-cases` to target/evidence/
-// and exits 1 if a suite failed or wrote no report, the source changed during the run, a linked
+// and exits 1 if a suite failed or left no report of this run, the source changed during the run, a linked
 // test did not hold, or a case fits no test in source and is not listed below.
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const evidence = path.join(root, "target", "evidence");
+const target = path.join(root, "target");
+const evidence = path.join(target, "evidence");
 const vitestSuite = "mara-npm";
 
 // Cases of a binary with a test harness of its own, which source declares nowhere as a test, by
@@ -91,13 +101,31 @@ const count = (states) =>
     .sort()
     .join(", ") || "none";
 
-function main(scratch) {
+/** Runs the suites and gives their status and output, which it also prints. */
+async function runSuites(args, more) {
+  const child = spawn("pnpm", ["run", "test", ...args], {
+    cwd: root,
+    env: { ...env, ...more },
+    stdio: ["inherit", "pipe", "pipe"],
+  });
+  const output = [];
+  for (const stream of ["stdout", "stderr"]) {
+    child[stream].on("data", (chunk) => {
+      output.push(chunk);
+      process[stream].write(chunk);
+    });
+  }
+  const [status] = await once(child, "close");
+  return { passed: status === 0, output: Buffer.concat(output).toString() };
+}
+
+async function main(scratch) {
   const metadata = capture("cargo", ["metadata", "--format-version", "1", "--no-deps"]);
   const crates = JSON.parse(metadata).packages.map((crate) => crate.name);
   const reports = new Map(
-    crates.map((crate) => [crate, path.join(root, "target", "nx-rust", "junit", `${crate}.xml`)]),
+    crates.map((crate) => [crate, path.join(target, "nx-rust", "junit", `${crate}.xml`)]),
   );
-  reports.set(vitestSuite, path.join(root, "target", "vitest", `${vitestSuite}.json`));
+  reports.set(vitestSuite, path.join(scratch, `${vitestSuite}.json`));
 
   const named = process.argv.slice(2);
   const unknown = named.filter((project) => !reports.has(project));
@@ -112,28 +140,37 @@ function main(scratch) {
 
   const candidate = sourceName(scratch);
   const selection = named.length > 0 ? [`--projects=${suites.join(",")}`] : [];
-  const run = spawnSync("pnpm", ["run", "test", ...selection], {
-    cwd: root,
-    env,
-    stdio: "inherit",
+  const { passed, output } = await runSuites(selection, {
+    MARA_NPM_TEST_REPORT: reports.get(vitestSuite),
   });
-  if (run.error) throw run.error;
-  const passed = run.status === 0;
 
   const missing = suites.filter((suite) => !existsSync(reports.get(suite)));
   if (missing.length > 0) stop(`no evidence: no report of ${missing.join(", ")}`);
+  // Another run in this checkout can replace the report of a crate, whose path is fixed. nextest
+  // prints the ID of its run, also when Nx replays a cached one, and the report holds it.
+  const replaced = [];
+  for (const suite of suites.filter((suite) => suite !== vitestSuite)) {
+    const copy = path.join(scratch, `${suite}.xml`);
+    copyFileSync(reports.get(suite), copy);
+    reports.set(suite, copy);
+    const id = /<testsuites [^>]*\buuid="([^"]+)"/.exec(readFileSync(copy, "utf8"))?.[1];
+    if (id === undefined || !output.includes(id)) replaced.push(suite);
+  }
+  if (replaced.length > 0) {
+    stop(`no evidence: another run replaced the report of ${replaced.join(", ")}; run again`);
+  }
 
   capture(path.join(root, "scripts", "cached-souffle.sh"), ["native"]);
-  mkdirSync(evidence, { recursive: true });
-  const write = (name, value) =>
-    writeFileSync(path.join(evidence, name), `${JSON.stringify(value)}\n`);
-  writeFileSync(path.join(evidence, "metadata.json"), metadata);
+  const rows = path.join(scratch, "evidence");
+  mkdirSync(rows);
+  const write = (name, value) => writeFileSync(path.join(rows, name), `${JSON.stringify(value)}\n`);
+  writeFileSync(path.join(rows, "metadata.json"), metadata);
   const read = (reporter, ...args) =>
     mara("results", "read", ...args, "--reporter", reporter, "--candidate", candidate);
   const junit = suites.filter((suite) => suite !== vitestSuite).map((suite) => reports.get(suite));
   const cases = [
     ...(junit.length > 0
-      ? read("nextest", ...junit, "--cargo-metadata", path.join(evidence, "metadata.json"))
+      ? read("nextest", ...junit, "--cargo-metadata", path.join(rows, "metadata.json"))
       : []),
     ...(suites.includes(vitestSuite) ? read("vitest", reports.get(vitestSuite)) : []),
   ];
@@ -142,7 +179,7 @@ function main(scratch) {
   // After a failed run a report can lack cases, as of an error that no Vitest test caught.
   const complete = passed && named.length === 0;
   const inputs = [
-    ...["--input", `test_case=@${path.join(evidence, "cases.json")}`],
+    ...["--input", `test_case=@${path.join(rows, "cases.json")}`],
     ...["--input", `candidate=${candidate}`],
     ...(complete ? ["--complete", "test_case"] : []),
   ];
@@ -150,14 +187,13 @@ function main(scratch) {
   const execution = rowsOf("view", "test-execution", inputs);
   const unmatched = rowsOf("execute", "unmatched-cases", inputs);
   // Mara compared the cases with the files as they are now.
-  if (sourceName(scratch) !== candidate) {
-    rmSync(evidence, { recursive: true, force: true });
-    stop("no evidence: the source changed during the run");
-  }
+  if (sourceName(scratch) !== candidate) stop("no evidence: the source changed during the run");
   write("test-results.json", results);
   write("test-execution.json", execution);
   write("unmatched-cases.json", unmatched);
   write("run.json", { candidate, suites, passed, complete });
+  rmSync(evidence, { recursive: true, force: true });
+  renameSync(rows, evidence);
 
   const reported = new Set(cases.map((row) => row[2]));
   const listed = suites.flatMap((suite) => harnessCases[suite] ?? []);
@@ -197,6 +233,7 @@ function main(scratch) {
   if (problems.length > 0) process.exitCode = 1;
 }
 
-const scratch = mkdtempSync(path.join(os.tmpdir(), "mara-evidence-"));
+mkdirSync(target, { recursive: true });
+const scratch = mkdtempSync(path.join(target, "evidence-"));
 process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
-main(scratch);
+await main(scratch);

@@ -180,14 +180,15 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 
 `pnpm run test:evidence` runs the suites of `pnpm run test`, gives their reports to Mara for one candidate and prints what they prove. It writes the rows of [`test-results`, `test-execution` and `unmatched-cases`](results.mara.md#read-the-states) to `target/evidence/`. For partial evidence, name the Nx projects to run, as in `pnpm run test:evidence mara-npm`.
 
-The suites write these reports, and `test:evidence` removes them before it starts:
+`pnpm run test` writes these reports:
 
 | Suite | Report |
 | --- | --- |
 | Each crate | `target/nx-rust/junit/<crate>.xml` |
-| `mara-npm` | `target/vitest/mara-npm.json` |
+| `mara-npm` | `target/vitest/mara-npm.json`, or the file that `MARA_NPM_TEST_REPORT` names |
 
 - The candidate is the commit. With uncommitted changes, it is the commit and the Git tree of the files, as `<commit>+tree.<tree>`.
+- Another test run in the same checkout can replace the report of a crate. `test:evidence` then stops without evidence. Run it again.
 - The run fails when a suite fails, a linked test has the state `fail`, `error`, `flaky`, `ambiguous`, `stale` or `not_a_test`, or a case fits no test. It lists linked tests that are `not_run` or `skipped` and counts those that are `unavailable`, without failing.
 - The tests of the [installed packages](#release-workflow) need packed tarballs, so they are `not_run` here. Their own report, `dist/verify-install.json`, stays apart.
 - `mara-engine::diagnostic_memory` has its own test harness, so no test in source fits its case. The script names it as the one accepted unmatched case and fails if its suite ran without reporting it.
@@ -207,6 +208,7 @@ The suites write these reports, and `test:evidence` removes them before it start
 - Remove the reports, run the suites and read what they wrote in one command. A suite without a report then fails the command, and no earlier report can stand for it.
 - Mark the results complete only when every suite ran and passed. After a failure a report can lack cases, because Vitest leaves out an error that no test caught.
 - Name the candidate before the run and again after the queries. Discard the evidence when they differ.
+- Take only reports of this run. Give Vitest a report file of its own. The path of a crate's report is fixed, so require that the output of the run names the run ID in the report.
 - Accept a report that Nx restores from its cache. Nx restores it only for the same inputs.
 - **Rejected** Combining the reports of an earlier `pnpm run test`. No report names the source that it tested, so an old one would count for the new candidate.
 - **Rejected** Comparing the times of reports and files. A restored report has the time of its restoration, and a checkout changes the times of files.
