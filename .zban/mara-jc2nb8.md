@@ -1,6 +1,6 @@
 ---
 title: Revisit how affected test selection runs locally and in CI
-status: todo
+status: in-progress
 type: task
 tags:
   - maintainer

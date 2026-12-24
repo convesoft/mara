@@ -78,6 +78,9 @@ impl Daemon {
             .args(["--format", "json", "daemon", "status"])
             .current_dir(self.runtime.path())
             .env_clear()
+            // cargo-affected names the file for this test's coverage; without it an instrumented
+            // `mara` writes a profile into the directory it runs in.
+            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
             .env("XDG_RUNTIME_DIR", self.runtime.path())
             .env("TMPDIR", self.runtime.path())
             .stdin(Stdio::null())

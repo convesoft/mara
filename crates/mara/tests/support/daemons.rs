@@ -2,6 +2,7 @@
 //! `/proc`. Dropping [`Daemons`] kills only those processes, even on panic.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -70,12 +71,15 @@ impl Daemons {
         found
     }
 
-    /// Kills those that run with SIGKILL, until none has run for 500 ms, at most for 10 s: a
-    /// `daemon start` that a client of the test launched may show only after a first look.
+    /// Ends those that run, until none has run for 500 ms, at most for 10 s: a `daemon start`
+    /// that a client of the test launched may show only after a first look. Each gets SIGTERM,
+    /// so that an instrumented daemon exits and writes its coverage profile, and SIGKILL when it
+    /// still runs one second later, as a stopped daemon does.
     pub fn kill(&self) {
         WAITS.set(WAITS.get() + 1);
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut quiet_since: Option<Instant> = None;
+        let mut asked: HashMap<u32, Instant> = HashMap::new();
         loop {
             let running = self.running();
             let now = Instant::now();
@@ -91,8 +95,14 @@ impl Daemons {
                 quiet_since = None;
             }
             for pid in running {
+                let since = *asked.entry(pid).or_insert(now);
+                let signal = if now - since >= Duration::from_secs(1) {
+                    libc::SIGKILL
+                } else {
+                    libc::SIGTERM
+                };
                 // SAFETY: kill takes no pointer.
-                unsafe { libc::kill(pid.cast_signed(), libc::SIGKILL) };
+                unsafe { libc::kill(pid.cast_signed(), signal) };
             }
             thread::sleep(Duration::from_millis(20));
         }

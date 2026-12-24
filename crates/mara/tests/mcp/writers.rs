@@ -46,6 +46,9 @@ fn a_cli_write_and_an_mcp_create_at_once() {
             ])
             .current_dir(dir.root())
             .env_clear()
+            // cargo-affected names the file for this test's coverage; without it an instrumented
+            // `mara` writes a profile into the directory it runs in.
+            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
             .env("MARA_NO_DAEMON", "1")
             .env("TMPDIR", std::env::temp_dir())
             .stdin(Stdio::null())

@@ -49,6 +49,9 @@ pub fn usage() -> Vec<Usage> {
     let output = Command::new(env!("CARGO_BIN_EXE_mara"))
         .current_dir(std::env::temp_dir())
         .env_clear()
+        // cargo-affected names the file for this test's coverage; without it an instrumented
+        // `mara` writes a profile into the directory it runs in.
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
         .env("MARA_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .output()
