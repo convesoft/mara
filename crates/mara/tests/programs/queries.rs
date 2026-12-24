@@ -431,3 +431,180 @@ fn query_rows_are_paged() {
     let other = sandbox.mara(&["query", "view", "accepted-table", "--cursor", cursor]);
     assert_eq!(other.json["error"]["code"], "stale-cursor", "{other:#?}");
 }
+
+/// Every row of the relation `n`, 120 of them, and none of `none`.
+const MANY: &str = r#".include "mara.dl"
+.decl n(t: symbol, x: number)
+n(cat("a, ", to_string(x)), x) :- x = range(-60, 60).
+.decl none(t: symbol)
+none(t) :- n(t, x), x > 100.
+.decl id(m: Mid)
+id(m) :- item(m, _, _, _, _, _).
+"#;
+
+fn many() -> Sandbox {
+    let entry = |table: &str, name: &str, relation: &str| {
+        format!(
+            "\n[{table}.{name}]\nprogram = \".mara/rules/p.dl\"\nrelation = \"{relation}\"\n\
+             description = \"d\"\n"
+        )
+    };
+    let entries = [
+        entry("queries", "all", "n"),
+        entry("views", "all-table", "n"),
+        entry("queries", "empty", "none"),
+        entry("queries", "ids", "id"),
+        entry("queries", "absent", "nothing"),
+    ];
+    let sandbox = Sandbox::new();
+    sandbox.program("p.dl", MANY, &entries.concat());
+    sandbox
+}
+
+/// The names in the project's directory.
+fn names(sandbox: &Sandbox) -> Vec<String> {
+    let entries = std::fs::read_dir(sandbox.project()).unwrap();
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+// @mara verifies REQ-OUTPUT-FILE
+#[test]
+fn an_output_file_holds_the_values_of_every_page_in_order() {
+    let sandbox = many();
+    let read = |file: &str| -> Value {
+        let text = std::fs::read_to_string(sandbox.project().join(file)).unwrap();
+        assert!(text.ends_with("]\n"), "{text}");
+        serde_json::from_str(&text).unwrap()
+    };
+    for (operation, name) in [("execute", "all"), ("view", "all-table")] {
+        let first = sandbox.mara(&["query", operation, name, "--limit", "100"]);
+        let cursor = first.json["next_cursor"].as_str().unwrap().to_owned();
+        let second = sandbox.mara(&["query", operation, name, "--cursor", &cursor]);
+        let paged = [values(&first), values(&second)].concat();
+        assert_eq!(paged.len(), 120);
+
+        let run = sandbox.mara(&["query", operation, name, "--output", "all.json"]);
+        assert_eq!(run.status, 0, "{run:#?}");
+        assert_eq!(
+            run.json,
+            json!({
+                "format_version": 1, "output": "all.json", "rows_written": 120,
+                "diagnostics": [], "diagnostics_total": 0,
+            })
+        );
+        assert_eq!((run.runs(), run.spawns()), (1, 1));
+        assert_eq!(read("all.json"), json!(paged));
+    }
+    // An empty relation, over the longer file.
+    let run = sandbox.mara(&["query", "execute", "empty", "--output", "all.json"]);
+    assert_eq!((run.status, &run.json["rows_written"]), (0, &json!(0)));
+    assert_eq!(read("all.json"), json!([]));
+    // Only the rows about the items named.
+    let run = sandbox.mara(&[
+        "query",
+        "execute",
+        "ids",
+        "--id",
+        "REQ-B",
+        "--output=ids.json",
+    ]);
+    assert_eq!(run.status, 0, "{run:#?}");
+    assert_eq!(read("ids.json"), json!([[mid(2)]]));
+    assert_eq!(names(&sandbox), [".mara", "all.json", "docs", "ids.json"]);
+}
+
+/// What the file does not hold is on stdout: a document that was refused as a whole.
+// @mara verifies REQ-OUTPUT-FILE
+#[test]
+fn diagnostics_stay_out_of_the_output_file() {
+    let sandbox = many();
+    std::fs::write(sandbox.project().join("docs/b.mara.md"), b"# B\n\xff\n").unwrap();
+    let args = ["query", "execute", "empty", "--output", "rows.json"];
+    let run = sandbox.mara(&args);
+    assert_eq!(run.status, 0, "{run:#?}");
+    assert_eq!(run.with_code("invalid-utf8").len(), 1, "{run:#?}");
+    let human = sandbox.command(&args).output().unwrap();
+    let stdout = String::from_utf8(human.stdout).unwrap();
+    assert!(
+        stdout.starts_with("wrote 0 rows to rows.json\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("invalid-utf8"), "{stdout}");
+    let file = sandbox.project().join("rows.json");
+    assert_eq!(std::fs::read(file).unwrap(), b"[]\n");
+}
+
+// @mara verifies REQ-OUTPUT-FILE
+#[test]
+fn an_output_file_excludes_pages_and_other_operations() {
+    let sandbox = many();
+    let before = sandbox.files();
+    let cursor = sandbox.mara(&["query", "execute", "all"]).json["next_cursor"].clone();
+    for (operation, name) in [("execute", "all"), ("view", "all-table")] {
+        for page in [["--limit", "5"], ["--cursor", cursor.as_str().unwrap()]] {
+            let mut args = vec!["query", operation, name, "--output", "rows.json"];
+            args.extend(page);
+            let run = sandbox.mara(&args);
+            assert_eq!((run.status, run.runs()), (2, 0), "{run:#?}");
+            assert_eq!(run.json["error"]["code"], "invalid-argument");
+            let message = run.json["error"]["message"].as_str().unwrap();
+            assert!(message.contains(page[0]), "{message}");
+        }
+    }
+    for args in [
+        &["query", "gate", "g", "--output", "rows.json"][..],
+        &["query", "report", "g", "--output", "rows.json"],
+        &["query", "list", "--output", "rows.json"],
+        &["item", "list", "--output", "rows.json"],
+        &["query", "execute", "all", "--output", ""],
+    ] {
+        let run = sandbox.mara(args);
+        assert_eq!(run.status, 2, "{run:#?}");
+        assert_eq!(run.json["error"]["code"], "invalid-argument");
+    }
+    assert!(sandbox.files() == before, "a file changed");
+}
+
+// @mara verifies REQ-OUTPUT-FILE
+#[test]
+fn a_failed_request_leaves_the_output_file_as_it_was() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let sandbox = many();
+    sandbox.write("rows.json", "old");
+    std::fs::create_dir(sandbox.project().join("directory")).unwrap();
+    symlink("nowhere", sandbox.project().join("dangling")).unwrap();
+    let before = names(&sandbox);
+    for output in ["rows.json", "new.json"] {
+        for (name, code) in [("absent", "program-failed"), ("missing", "unknown-entry")] {
+            let run = sandbox.mara(&["query", "execute", name, "--output", output]);
+            assert_eq!(run.status, 1, "{run:#?}");
+            assert_eq!(run.json["error"]["code"], code);
+        }
+    }
+    for output in ["directory", "dangling", "no/such.json", "/dev/null"] {
+        let run = sandbox.mara(&["query", "execute", "all", "--output", output]);
+        assert_eq!(run.status, 1, "{run:#?}");
+        assert_eq!(run.json["error"]["code"], "io-error");
+        let message = run.json["error"]["message"].as_str().unwrap();
+        assert!(message.contains(output), "{message}");
+    }
+    let file = sandbox.project().join("rows.json");
+    assert_eq!(std::fs::read(&file).unwrap(), b"old");
+    assert_eq!(names(&sandbox), before);
+
+    // The same path then takes the rows, through a link that stays, and keeps its mode.
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let link = sandbox.project().join("link.json");
+    symlink("rows.json", &link).unwrap();
+    let run = sandbox.mara(&["query", "execute", "empty", "--output", "link.json"]);
+    assert_eq!(run.status, 0, "{run:#?}");
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(std::fs::read(&file).unwrap(), b"[]\n");
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}

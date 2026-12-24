@@ -379,3 +379,26 @@ fn stop_ends_a_running_evaluation_and_leaves_no_souffle() {
 fn stop_ends_a_running_report_and_leaves_no_souffle() {
     stop_ends_a_running_evaluation(&["query", "report", "slow-check", "--id", "REQ-ONE"]);
 }
+
+/// The daemon writes `--output` where the client is and with the modes of its umask.
+// @mara verifies REQ-OUTPUT-FILE
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+#[test]
+fn an_output_file_through_the_daemon_is_the_clients() {
+    let test = Test::new();
+    let pid = start_daemon(&test, 0o022, &[]);
+    let project = test.project_in("output");
+    programs(&project);
+    let directory = project.join("docs");
+    let args = ["query", "execute", "ids", "--output", "rows.json"];
+    let file = directory.join("rows.json");
+    let direct = test.command_in(&directory, &mara(), &args, &[("MARA_NO_DAEMON", "1")]);
+    let direct = finish(spawn(&mut with_umask(direct, 0o077))).succeeded();
+    let expected = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    let served = test.command_in(&directory, &mara(), &args, &[]);
+    let served = served_by(pid, with_umask(served, 0o077)).succeeded();
+    assert_eq!(served.stdout, direct.stdout);
+    assert_eq!(fs::read(&file).unwrap(), expected);
+    assert_eq!(mode(&file), 0o600);
+}

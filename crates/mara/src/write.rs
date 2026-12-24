@@ -388,7 +388,7 @@ impl<'r> Target<'r> {
         };
         let directory = self.directory();
         let (temporary, mut handle) =
-            temporary_file(directory).map_err(|refusal| (refusal, None))?;
+            temporary_file(directory).map_err(|error| (Refusal::Io(error), None))?;
         let removed = |refusal: Refusal| {
             // A directory of the target replaced by a link redirects the removal too
             // (ADR-WRITE-PATHS-AS-USED), so it confirms nothing.
@@ -461,7 +461,7 @@ impl<'r> Target<'r> {
 
 /// A new temporary file in `directory`. Its name is short whatever the target's, hidden, and
 /// does not end in `.mara.md`, so it is never read as an input.
-fn temporary_file(directory: &Path) -> Result<(PathBuf, File), Refusal> {
+fn temporary_file(directory: &Path) -> io::Result<(PathBuf, File)> {
     let process = system::process_id();
     let mut attempt = 0;
     loop {
@@ -471,9 +471,54 @@ fn temporary_file(directory: &Path) -> Result<(PathBuf, File), Refusal> {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => {
                 attempt += 1;
             }
-            Err(error) => return Err(Refusal::Io(error)),
+            Err(error) => return Err(error),
         }
     }
+}
+
+/// Replaces the file at `path`, which need not be one of a project, with what `write` gives, through
+/// a temporary file beside it: whole on success, and as it was on failure. An existing file keeps
+/// its permissions. A symbolic link stays, and the file it names is replaced.
+pub fn replace_file(
+    path: &Path,
+    write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>,
+) -> io::Result<()> {
+    let (target, mode) = match fs::canonicalize(path) {
+        Ok(target) => {
+            let metadata = fs::metadata(&target)?;
+            if !metadata.is_file() {
+                return Err(io::Error::other("it is no regular file"));
+            }
+            (target, Some(metadata.permissions()))
+        }
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound && fs::symlink_metadata(path).is_err() =>
+        {
+            (path.to_owned(), None)
+        }
+        Err(error) => return Err(error),
+    };
+    let directory = target.parent().unwrap_or(Path::new("/"));
+    let (temporary, file) = temporary_file(directory)?;
+    let written = (|| {
+        let mut buffer = io::BufWriter::new(file);
+        write(&mut buffer)?;
+        let file = buffer
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)?;
+        if let Some(mode) = mode {
+            file.set_permissions(mode)?;
+        }
+        file.sync_all()?;
+        fs::rename(&temporary, &target)
+    })();
+    written.map_err(|error| match fs::remove_file(&temporary) {
+        Ok(()) => error,
+        Err(left) => io::Error::other(format!(
+            "{error}; the temporary file {} could not be removed ({left})",
+            temporary.display()
+        )),
+    })
 }
 
 /// Flushes a directory's entries, so that a rename survives a power loss in the edit's order.
@@ -489,4 +534,36 @@ pub fn new_mid() -> io::Result<String> {
     let mut random = [0; 10];
     system::random(&mut random)?;
     Ok(mara_engine::write::mid(millis, random))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // @mara verifies REQ-OUTPUT-FILE
+    /// A write that fails after some bytes leaves the file it would replace, no file at a new path
+    /// and no temporary file, and the next write succeeds.
+    #[test]
+    fn a_write_that_stops_midway_leaves_the_directory_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let (existing, new) = (dir.path().join("existing"), dir.path().join("new"));
+        fs::write(&existing, "old").unwrap();
+        for path in [&existing, &new] {
+            let error = replace_file(path, |out| {
+                // Past the buffer, so that the temporary file holds a part.
+                out.write_all(&[b'x'; 100_000])?;
+                Err(io::Error::other("no space"))
+            });
+            assert_eq!(error.unwrap_err().to_string(), "no space");
+        }
+        let names: Vec<_> = (fs::read_dir(dir.path()).unwrap())
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["existing"]);
+        assert_eq!(fs::read(&existing).unwrap(), b"old");
+        for path in [&existing, &new] {
+            replace_file(path, |out| out.write_all(b"new")).unwrap();
+            assert_eq!(fs::read(path).unwrap(), b"new");
+        }
+    }
 }

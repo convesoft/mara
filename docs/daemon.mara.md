@@ -71,7 +71,7 @@ Run `mara daemon status` to see which projects this build has open. For a single
 | `supplied` | Only operations that declare [inputs](rules/index.mara.md#inputs-a-request-supplies) accept a nonempty list. Each pair holds a name and exactly one value, `[name, {"inline": text}]` or `[name, {"rows": [...]}]`. Omission means `[]` |
 | `json` | Whether `text` is the JSON form; `true` when left out |
 
-- The daemon runs the request as a native operation request whose working directory and project are the project's canonical root, with the umask and temporary directory of the `daemon start --http` that started it. A browser therefore names no file of the daemon's: no `--input <name>=@<file>`, and every path an option names is resolved from the root.
+- The daemon runs the request as a native operation request whose working directory and project are the project's canonical root, with the umask and temporary directory of the `daemon start --http` that started it. A browser therefore names no file of the daemon's: no `--input <name>=@<file>` and no `--output <file>`, and every path an option names is resolved from the root.
 - The checks run in this order. The first that fails answers, and nothing after it is checked, nor any file of a project read; bytes that the client sent past the failed part may be read and dropped. Refusals of the origin, the token and the project have the code `refused` and a message that names the check, never a value of the request.
 
 | Step | Check | Refusal |
