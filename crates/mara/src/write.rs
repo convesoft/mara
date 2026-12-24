@@ -458,7 +458,7 @@ impl<'r> Target<'r> {
     }
 }
 
-/// A new temporary file beside `target`, never `target` itself. Its name is short whatever the
+/// A new temporary file beside `target`. Its name is short whatever the
 /// target's, hidden, and does not end in `.mara.md`, so it is never read as an input. When it
 /// `replaces` a file, only the user can open it until it gets that file's mode.
 fn temporary_file(target: &Path, replaces: bool) -> io::Result<(PathBuf, File)> {
@@ -467,10 +467,6 @@ fn temporary_file(target: &Path, replaces: bool) -> io::Result<(PathBuf, File)> 
     let mut attempt = 0;
     loop {
         let path = directory.join(format!("{TEMPORARY_PREFIX}{process}-{attempt}"));
-        if path == target {
-            attempt += 1;
-            continue;
-        }
         let created = match replaces {
             true => system::create_private(&path),
             false => system::create_new(&path),
@@ -487,7 +483,8 @@ fn temporary_file(target: &Path, replaces: bool) -> io::Result<(PathBuf, File)> 
 
 /// Replaces the file at `path`, which need not be one of a project, with what `write` gives, through
 /// a temporary file beside it: whole on success, and as it was on failure. An existing file keeps
-/// its permissions. A symbolic link stays, and the file it names is replaced.
+/// its permissions. A symbolic link stays, and the file it names is replaced. A file named as a
+/// temporary one is refused, because another write could be using it.
 pub fn replace_file(
     path: &Path,
     write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>,
@@ -507,6 +504,13 @@ pub fn replace_file(
         }
         Err(error) => return Err(error),
     };
+    if (target.file_name()).is_some_and(|name| {
+        name.as_encoded_bytes()
+            .starts_with(TEMPORARY_PREFIX.as_bytes())
+    }) {
+        let message = format!("a name that starts with `{TEMPORARY_PREFIX}` is a temporary file's");
+        return Err(io::Error::other(message));
+    }
     let (temporary, file) = temporary_file(&target, mode.is_some())?;
     let written = (|| {
         let mut buffer = io::BufWriter::new(file);
@@ -576,19 +580,17 @@ mod tests {
     }
 
     // @mara verifies REQ-OUTPUT-FILE
-    /// A file whose name a temporary file could have is still absent while its contents are
-    /// written.
+    /// No write takes the name of a temporary file, which another write could be using.
     #[test]
-    fn a_file_named_as_a_temporary_one_appears_only_when_it_is_whole() {
+    fn a_file_named_as_a_temporary_one_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let name = format!("{TEMPORARY_PREFIX}{}-0", system::process_id());
-        let path = dir.path().join(name);
-        replace_file(&path, |out| {
-            assert!(!path.exists());
-            out.write_all(b"new")
-        })
-        .unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"new");
+        let path = dir.path().join(format!("{TEMPORARY_PREFIX}1-0"));
+        let write = |out: &mut dyn io::Write| out.write_all(b"new");
+        assert!(replace_file(&path, write).is_err());
+        assert!(!path.exists());
+        fs::write(&path, "another's").unwrap();
+        assert!(replace_file(&path, write).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"another's");
     }
 
     /// Nobody else can open the contents for a private file before they are in place.

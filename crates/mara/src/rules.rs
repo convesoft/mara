@@ -540,6 +540,9 @@ fn limit(_: &mut Command, _: Limits) {}
 #[cfg(unix)]
 const CORE_LIMIT_BYTES: u64 = 1;
 
+/// How the diagnostic of an evaluation that a stopping daemon ended ends.
+pub const CANCELLED: &str = "the daemon stops";
+
 /// Ending the evaluations of a daemon that stops: the daemon blocks the signals that [`interrupt`]
 /// takes, so it ends them through this flag instead.
 #[cfg(not(target_arch = "wasm32"))]
@@ -567,7 +570,7 @@ pub mod cancel {
     }
 
     pub(super) fn error() -> io::Error {
-        io::Error::new(io::ErrorKind::Interrupted, "the daemon stops")
+        io::Error::new(io::ErrorKind::Interrupted, super::CANCELLED)
     }
 
     pub(super) struct Running;

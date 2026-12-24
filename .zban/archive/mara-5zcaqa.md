@@ -50,5 +50,5 @@ mara query view test-changes \
 - `verification-snapshot --output` exported 2,458 rows in one command, and both comparison views reported `complete`. A test covers the export of 501 rows.
 - `pnpm run checks` passes, with both `wasm32` checks and the performance tests.
 - Mara items: REQ-OUTPUT-FILE and ADR-OUTPUT-CLI-ONLY are new. REQ-BOUNDED-PAGES, REQ-LEAN-VERIFICATION-SNAPSHOT, ADR-BASELINE-EXPORT and REQ-READ-TEST-REPORT are unchanged.
-- Review found that the temporary file was readable by others while it replaced a private file, and that it could take the name of the requested file. Both are fixed for exports, and the first also for project edits.
+- Review found that the temporary file was readable by others while it replaced a private file. This is fixed for exports and project edits. Names that start with `.mara-tmp-` are refused, because one could be the temporary file of another write.
 - `mara daemon stop` cancels the evaluation of an export. The client then reports `daemon-lost`, and no file is written. Letting the evaluation finish was ruled out, because the stop would wait up to the time limit.

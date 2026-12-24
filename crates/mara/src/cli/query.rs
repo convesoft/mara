@@ -362,6 +362,14 @@ fn rows(context: &mut Context, args: &Args, kind: EntryKind) -> Result<Response,
     };
     let rows = match consumed.outcome {
         Ok(rows) => rows,
+        // Only an export is told so: the daemon answers no read that it ended.
+        Err(problems) if (problems.iter()).any(|it| it.message.ends_with(rules::CANCELLED)) => {
+            let message = format!(
+                "the daemon stopped before it had evaluated `{}`; nothing was written",
+                entry.name
+            );
+            return Err(Failure::new("daemon-lost", message));
+        }
         Err(problems) => {
             let message = format!("failed to evaluate `{}`", entry.name);
             return Err(Failure {

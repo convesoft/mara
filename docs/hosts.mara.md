@@ -297,6 +297,6 @@ With `--output <file>`, `query execute`, `query view` and `results read` write e
 
 - **Decision** `--output` is an option of the CLI and no parameter of an MCP tool, the Node library or a browser. It names a file of the caller, as `--input <name>=@<file>` does, and `--format` is also the CLI's alone. The other hosts keep the operation's inputs and results.
 - **Decision** The operation writes the file where it runs, also in the daemon, with the directory and umask of the client. The answer holds no rows, so its size stays bounded.
-- **Decision** The write goes through a temporary file beside the target and a rename. A symbolic link stays, and the file it names is replaced. A target that is no regular file is refused.
+- **Decision** The write goes through a temporary file beside the target and a rename. A symbolic link stays, and the file it names is replaced. A target that is no regular file is refused, and so is a name that starts with `.mara-tmp-`, because another write could be using that temporary file.
 - **Rejected** An `output` parameter for MCP. Its `input` takes no file, so no call could use the result.
 - **Rejected** A client that writes the rows the daemon returns. A large export would exceed the 64 MiB that a daemon message can hold.
