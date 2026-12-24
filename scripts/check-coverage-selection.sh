@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Checks which tests an affected run executes for code that coverage does not reach. It works on a
+# private clone of HEAD with a copy of the baseline in target/affected, so it changes neither the
+# checkout nor the baseline. The clone starts from a copy of target/debug to save building the
+# dependencies again.
+#
+# 1. An edit of one function of the engine must execute the tests that cargo-affected selects, no
+#    others, and with them every case below. The list is written by hand, not read from the rules in
+#    Cargo.toml, so that a renamed test or a changed filter shows up here.
+# 2. The same edit selects a part of mara-in-process at most. The whole suite of that crate must run
+#    when the baseline was collected in another context, here another TMPDIR, and when there is none.
+#
+# Collect the baseline at HEAD, under the NEXTEST_PROFILE of this run. With an older one the commits
+# since also select tests, which can hide a rule that does not match, so the check refuses it.
+set -euo pipefail
+
+# The tests that run Mara in Node or a browser, and those that end a `mara` by a signal.
+expected='mara::daemon a_killed_daemon_leaves_a_socket_that_the_next_start_replaces
+mara::daemon client::a_read_whose_daemon_is_killed_fails_with_daemon_lost
+mara::daemon client::after_a_daemon_is_killed_the_next_read_runs_in_process_and_starts_another
+mara::daemon stop_reports_a_daemon_that_ends_before_it_answers
+mara::daemon writes::a_create_whose_daemon_is_killed_before_step_2_changes_nothing
+mara::daemon writes::a_move_whose_daemon_is_killed_at_its_second_file_is_left_interrupted_and_reported
+mara::hosts browser_corpus_programs
+mara::hosts browser_limits
+mara::hosts browser_programs
+mara::hosts browser_unavailable
+mara::hosts browser_work_counters
+mara::hosts browser_workspace
+mara::hosts library_daemon
+mara::hosts library_parity
+mara::hosts library_timing
+mara::hosts library_types
+mara::programs interrupt::a_signal_to_the_cli_ends_the_evaluation
+mara::programs interrupt::a_signal_to_the_mcp_server_ends_the_evaluation'
+
+note() { echo "check-coverage-selection: $*" >&2; }
+fail() { note "$*"; exit 1; }
+
+export LC_ALL=C NX_DAEMON=false NX_USE_LOCAL=true NX_RUST_TEST_MODE=affected
+here=$(git rev-parse --show-toplevel)
+for file in coverage.db nx-rust-context.json; do
+    [[ -s $here/target/affected/$file ]] || fail "target/affected/$file is missing"
+done
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+clone=$scratch/clone
+
+git clone --quiet --shared "$here" "$clone"
+mkdir -p "$clone/target/affected"
+cp "$here"/target/affected/{coverage.db,nx-rust-context.json} "$clone/target/affected/"
+for directory in debug souffle-2.5 souffle-2.5-wasm; do
+    if [[ -d $here/target/$directory ]]; then
+        cp -a --reflink=auto "$here/target/$directory" "$clone/target/"
+    fi
+done
+cd "$clone"
+pnpm install --frozen-lockfile > /dev/null
+
+# Runs tests with the Nx command after $1 and writes the cases of the JUnit reports to $1.
+execute() {
+    rm -rf target/nx-rust/junit
+    pnpm nx "${@:2}" --skip-nx-cache --output-style=static > "$scratch/log" 2>&1 ||
+        { cat "$scratch/log" >&2; fail "the affected run failed"; }
+    sed -nE 's/.*<testcase name="([^"]+)" classname="([^"]+)".*/\2 \1/p' target/nx-rust/junit/*.xml | sort > "$1"
+}
+
+# Fails with $3 and the differing cases unless the files $1 and $2 hold the same cases.
+same() {
+    diff "$1" "$2" >&2 || fail "$3"
+}
+
+source=crates/mara-engine/src/relink.rs
+sed -i '/^pub fn rename(/a\    // An edit for the selection.' "$source"
+git diff --quiet && fail "$source has no function rename to edit"
+cargo affected status --report-json "$scratch/report.json" --report-detail full -- --workspace --locked > "$scratch/log" 2>&1 ||
+    { cat "$scratch/log" >&2; fail "cargo-affected gave no report"; }
+jq -e '.cache.status == "hit-exact" and .selection.summary.skipped > 0' "$scratch/report.json" > /dev/null ||
+    fail "the check needs a baseline collected at HEAD that narrows the tests: $(jq -c '[.cache.status, .selection.summary]' "$scratch/report.json")"
+jq -r '.selection.selected_tests[] | "\(.binary_id) \(.test_name)"' "$scratch/report.json" | sort > "$scratch/selected"
+execute "$scratch/executed" affected -t test --base=HEAD
+same "$scratch/selected" "$scratch/executed" "the run executed other cases (>) than cargo-affected selected (<)"
+missing=$(comm -23 <(sort <<< "$expected") "$scratch/executed")
+[[ -z $missing ]] || fail "an edit of $source does not run these cases. Correct the rules in Cargo.toml, or this script after a rename:"$'\n'"$missing"
+note "an edit of $source ran $(wc -l < "$scratch/executed") cases, the $(wc -l <<< "$expected") expected ones among them"
+
+cargo nextest list --workspace --locked -E 'package(=mara-in-process)' --message-format json 2> /dev/null |
+    jq -r '."rust-suites"[] | ."binary-id" as $binary | .testcases | to_entries[]
+        | select(.value."filter-match".status == "matches") | "\($binary) \(.key)"' | sort > "$scratch/suite"
+[[ -n $(comm -13 "$scratch/executed" "$scratch/suite") ]] ||
+    fail "the edit of $source already ran every listed test of mara-in-process, so the runs below would prove nothing"
+mkdir "$scratch/tmp"
+TMPDIR=$scratch/tmp execute "$scratch/incompatible" run mara-in-process:test
+same "$scratch/suite" "$scratch/incompatible" "with an incompatible baseline the run executed other cases (>) than the suite (<)"
+rm -r target/affected
+execute "$scratch/absent" run mara-in-process:test
+same "$scratch/suite" "$scratch/absent" "without a baseline the run executed other cases (>) than the suite (<)"
+note "with an incompatible baseline and with none, the $(wc -l < "$scratch/suite") cases of mara-in-process ran"

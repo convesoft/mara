@@ -68,6 +68,12 @@ jobs:
           export PATH="$PWD/target/affected/bin:$PATH"
           pnpm nx run cargo-workspace:coverage-baseline --fullCollect --output-style=static
 
+      # Before publication, so that pull requests keep the previous baseline when this fails.
+      - name: Check which tests the baseline selects
+        run: |
+          export PATH="$PWD/target/affected/bin:$PATH"
+          scripts/check-coverage-selection.sh
+
       # Publish the matching tool with the database so a PR never builds it.
       - uses: actions/cache/save@v6
         with:

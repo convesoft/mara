@@ -13,6 +13,7 @@ shared = [
   "scripts/build-souffle.sh",
   "scripts/build-souffle-wasm.sh",
   "scripts/cached-souffle.sh",
+  "scripts/check-coverage-selection.sh",
   "nx {build,test,lint,check,typecheck,validate,souffle,souffle-wasm,run-many,affected}",
   "nx *:{build,test,lint,check,typecheck,validate,souffle,souffle-wasm}",
   "nx *:{build,test,lint,check,typecheck,validate,souffle,souffle-wasm}:*",
