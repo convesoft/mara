@@ -176,6 +176,45 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 - Read `target/affected/coverage.db` only through cargo-affected. Another reader can leave a `-wal` file beside it, and nx-rust then runs the full suites.
 - nx-rust uses a baseline only in the context of its collection, which holds `TMPDIR`, the versions of Node, nextest and the compiler, the Soufflé binary and the collector. Collect and test with the same `TMPDIR`. After an upgrade of one of the tools that changes none of the files above, run the script with `--force`, because it cannot see that the baseline no longer fits.
 
+### Combine the local test reports
+
+`pnpm run test:evidence` runs the suites of `pnpm run test`, gives their reports to Mara for one candidate and prints what they prove. It writes the rows of [`test-results`, `test-execution` and `unmatched-cases`](results.mara.md#read-the-states) to `target/evidence/`. For partial evidence, name the Nx projects to run, as in `pnpm run test:evidence mara-npm`.
+
+`pnpm run test` writes these reports:
+
+| Suite | Report |
+| --- | --- |
+| Each crate | `target/nx-rust/junit/<crate>.xml` |
+| `mara-npm` | `target/vitest/mara-npm.json` |
+
+- The candidate is the commit. With uncommitted changes, it is the commit and the Git tree of the files, as `<commit>+tree.<tree>`.
+- Another test run in the same checkout can replace the report of a crate. `test:evidence` then stops without evidence. Run it again.
+- The run fails when a suite fails, a linked test has the state `fail`, `error`, `flaky`, `ambiguous`, `stale` or `not_a_test`, or a case fits no test. It lists linked tests that are `not_run` or `skipped` and counts those that are `unavailable`, without failing.
+- The tests of the [installed packages](#release-workflow) need packed tarballs, so they are `not_run` here. Their own report, `dist/verify-install.json`, stays apart.
+- `mara-engine::diagnostic_memory` has its own test harness, so no test in source fits its case. The script names it as the one accepted unmatched case and fails if its suite ran without reporting it.
+
+---
+
+<a id="01MAMZV3PZGFRD2EB4M48QRVXR"></a>
+
+### Take test evidence only from its own run
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-TEST-EVIDENCE |
+| Status | Accepted |
+| Enforcement | Behavioral |
+
+- Remove the reports, run the suites and read what they wrote in one command. A suite without a report then fails the command, and no earlier report can stand for it.
+- Mark the results complete only when every suite ran and passed. After a failure a report can lack cases, because Vitest leaves out an error that no test caught.
+- Name the candidate before the run and again after the queries. Discard the evidence when they differ.
+- Take only reports of this run. Give Vitest a file in a new directory, which no other run writes or removes. The path of a crate's report is fixed, so require that the output of the run names the run ID in the report.
+- Run every suite without the Nx cache. When the same inputs ran twice, Nx can restore the report of one run with the output of the other, and the run IDs then differ.
+- **Rejected** Combining the reports of an earlier `pnpm run test`. No report names the source that it tested, so an old one would count for the new candidate.
+- **Rejected** Comparing the times of reports and files. A checkout changes the times of files, and a report that another run wrote is as recent.
+
+---
+
 ### Update reviewed branches
 
 The [branch updater](../.github/workflows/update-branches.yml) uses the private `convesoft-automation` GitHub App. Install it only on Mara with write access to contents and pull requests. The OIDC policy trusts this workflow on `main` for `push`, `pull_request_target` and `workflow_dispatch`. Keep the job on trusted code from `main`.

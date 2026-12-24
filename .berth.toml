@@ -10,6 +10,7 @@ shared = [
   "pnpm checks:fast",
   "pnpm test",
   "pnpm test:affected",
+  "pnpm test:evidence",
   "scripts/build-souffle.sh",
   "scripts/build-souffle-wasm.sh",
   "scripts/cached-souffle.sh",
