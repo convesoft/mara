@@ -8,6 +8,9 @@ tags:
   - lua
   - indexing
 parent: mara-yp4pek
+blocked_by:
+  - mara-4pqr6m
+  - mara-wf8ty3
 created_at: 2026-12-22T19:20:44Z
 ---
 
