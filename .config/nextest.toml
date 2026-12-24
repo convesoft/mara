@@ -10,11 +10,26 @@ success-output = "immediate"
 default-filter = 'not (binary_id(=mara::performance) & test(/_growth_per_doubling$/))'
 test-threads = 4
 
-# Coverage inside a test process cannot see the CLI it launches.
-# Run Mara's integration binaries separately on affected PRs.
-[profile.ci-affected]
+# Changes to the packages or the Node addon run the host tests by path. This profile runs the
+# other tests of the affected crates beside them.
+[profile.ci-units]
 default-filter = 'not (package(=mara) & kind(test))'
 test-threads = 4
+
+# The nightly baseline is collected under this profile and affected PRs select tests under it,
+# because nx-rust uses a baseline only for a run with the profile of its collection. It holds every
+# test but the performance binary, whose timings instrumentation would distort and which the hosts
+# job runs whole. The slots and the wait group are those of ci-functional.
+[profile.ci-affected]
+default-filter = 'not binary_id(=mara::performance)'
+test-threads = 24
+threads-required = 6
+
+[[profile.ci-affected.overrides]]
+filter = 'binary_id(=mara::daemon) | (binary_id(=mara::programs) & test(/^time_limit::/))'
+priority = 1
+test-group = "waiting"
+threads-required = 1
 
 # The hosts job runs this selection through Nx. The native job runs its
 # complement. Keep all other crates and new test binaries on the Nx side.
