@@ -37,7 +37,10 @@ jobs:
       - name: Collect coverage from a clean checkout
         run: |
           rustup component add llvm-tools
-          cargo install --locked cargo-affected --version 0.4.1 --root "$PWD/target/affected"
+          # No release holds the coverage of started executables (max-sixty/cargo-affected#183)
+          # or rules that select single tests (#41), so this pins the commit that has both.
+          cargo install --locked --git https://github.com/max-sixty/cargo-affected \
+            --rev c21ef98769aa5b4d3b2d420293422c8a1e35c2b3 --root "$PWD/target/affected"
           export PATH="$PWD/target/affected/bin:$PATH"
           pnpm nx run cargo-workspace:coverage-baseline --fullCollect --output-style=static
 
