@@ -551,8 +551,13 @@ fn connection(daemon: &Daemon, mut stream: UnixStream) {
         };
         // A stopping daemon ends its reads: one that ends meanwhile, its evaluation cancelled
         // perhaps, is not answered, and its client reports `daemon-lost`. Writes run to their
-        // end and are answered.
-        let ended = operation && !write && daemon.state().stopping;
+        // end and are answered, except an export that failed: its evaluation is cancelled too,
+        // and it wrote nothing.
+        let failed_export = || {
+            request.as_ref().is_ok_and(client::exports)
+                && answer.as_ref().is_ok_and(|answer| answer["failed"] == true)
+        };
+        let ended = operation && daemon.state().stopping && (!write || failed_export());
         let written = match &answer {
             Ok(_) if ended => Err(io::ErrorKind::Interrupted.into()),
             Ok(answer) => daemon::send_frame(&stream, answer.to_string().as_bytes()),

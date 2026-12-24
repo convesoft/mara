@@ -244,6 +244,7 @@ fn stop_ends_a_running_evaluation(args: &[&str]) {
     let run = finish(child);
     assert_eq!(run.status.code(), Some(1), "{run:?}");
     assert!(run.stderr.contains("daemon-lost"), "{run:?}");
+    assert!(!project.join("rows.json").exists());
 }
 
 /// A project with the programs of [`programs`], a time limit of 60 s and the invariant
@@ -372,6 +373,13 @@ fn stop_before_a_report_creates_its_directory_leaves_none() {
 #[test]
 fn stop_ends_a_running_evaluation_and_leaves_no_souffle() {
     stop_ends_a_running_evaluation(&["query", "execute", "slow"]);
+}
+
+/// So does the evaluation for a file of rows, which is then not written.
+// @mara verifies REQ-OUTPUT-FILE
+#[test]
+fn stop_ends_a_running_export_and_writes_no_file() {
+    stop_ends_a_running_evaluation(&["query", "execute", "slow", "--output", "rows.json"]);
 }
 
 /// The provenance run of `query report` ends the same way.

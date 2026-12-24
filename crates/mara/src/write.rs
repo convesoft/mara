@@ -386,9 +386,8 @@ impl<'r> Target<'r> {
             }
             Current::File(basis, mode) => (basis, Some(mode)),
         };
-        let directory = self.directory();
-        let (temporary, mut handle) =
-            temporary_file(directory).map_err(|error| (Refusal::Io(error), None))?;
+        let (temporary, mut handle) = temporary_file(&self.absolute, mode.is_some())
+            .map_err(|error| (Refusal::Io(error), None))?;
         let removed = |refusal: Refusal| {
             // A directory of the target replaced by a link redirects the removal too
             // (ADR-WRITE-PATHS-AS-USED), so it confirms nothing.
@@ -459,14 +458,24 @@ impl<'r> Target<'r> {
     }
 }
 
-/// A new temporary file in `directory`. Its name is short whatever the target's, hidden, and
-/// does not end in `.mara.md`, so it is never read as an input.
-fn temporary_file(directory: &Path) -> io::Result<(PathBuf, File)> {
+/// A new temporary file beside `target`, never `target` itself. Its name is short whatever the
+/// target's, hidden, and does not end in `.mara.md`, so it is never read as an input. When it
+/// `replaces` a file, only the user can open it until it gets that file's mode.
+fn temporary_file(target: &Path, replaces: bool) -> io::Result<(PathBuf, File)> {
+    let directory = target.parent().unwrap_or(Path::new("/"));
     let process = system::process_id();
     let mut attempt = 0;
     loop {
         let path = directory.join(format!("{TEMPORARY_PREFIX}{process}-{attempt}"));
-        match system::create_new(&path) {
+        if path == target {
+            attempt += 1;
+            continue;
+        }
+        let created = match replaces {
+            true => system::create_private(&path),
+            false => system::create_new(&path),
+        };
+        match created {
             Ok(file) => return Ok((path, file)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => {
                 attempt += 1;
@@ -498,8 +507,7 @@ pub fn replace_file(
         }
         Err(error) => return Err(error),
     };
-    let directory = target.parent().unwrap_or(Path::new("/"));
-    let (temporary, file) = temporary_file(directory)?;
+    let (temporary, file) = temporary_file(&target, mode.is_some())?;
     let written = (|| {
         let mut buffer = io::BufWriter::new(file);
         write(&mut buffer)?;
@@ -565,5 +573,43 @@ mod tests {
             replace_file(path, |out| out.write_all(b"new")).unwrap();
             assert_eq!(fs::read(path).unwrap(), b"new");
         }
+    }
+
+    // @mara verifies REQ-OUTPUT-FILE
+    /// A file whose name a temporary file could have is still absent while its contents are
+    /// written.
+    #[test]
+    fn a_file_named_as_a_temporary_one_appears_only_when_it_is_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("{TEMPORARY_PREFIX}{}-0", system::process_id());
+        let path = dir.path().join(name);
+        replace_file(&path, |out| {
+            assert!(!path.exists());
+            out.write_all(b"new")
+        })
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+    }
+
+    /// Nobody else can open the contents for a private file before they are in place.
+    #[cfg(unix)]
+    #[test]
+    fn the_temporary_file_of_a_private_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rows.json");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        let modes = || -> Vec<u32> {
+            (fs::read_dir(dir.path()).unwrap())
+                .map(|entry| entry.unwrap().metadata().unwrap().permissions().mode() & 0o777)
+                .collect()
+        };
+        replace_file(&path, |out| {
+            assert_eq!(modes(), [0o600, 0o600]);
+            out.write_all(b"new")
+        })
+        .unwrap();
+        assert_eq!(modes(), [0o600]);
     }
 }

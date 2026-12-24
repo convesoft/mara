@@ -168,6 +168,16 @@ pub fn create_new(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// Creates the file `path`, which must not exist, for writing, with a mode of at most 0600.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn create_private(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
 /// Creates or truncates the file `path` and writes `contents`, as `fs::write` does in the
 /// client's process: a created file gets 0666 less the umask, an existing one keeps its mode.
 /// Whether it is created is the open's own answer, so a file another process creates or removes

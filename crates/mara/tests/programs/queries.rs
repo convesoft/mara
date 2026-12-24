@@ -487,17 +487,18 @@ fn an_output_file_holds_the_values_of_every_page_in_order() {
         let paged = [values(&first), values(&second)].concat();
         assert_eq!(paged.len(), 120);
 
-        let run = sandbox.mara(&["query", operation, name, "--output", "all.json"]);
+        let file = format!("{name}.json");
+        let run = sandbox.mara(&["query", operation, name, "--output", &file]);
         assert_eq!(run.status, 0, "{run:#?}");
         assert_eq!(
             run.json,
             json!({
-                "format_version": 1, "output": "all.json", "rows_written": 120,
+                "format_version": 1, "output": file, "rows_written": 120,
                 "diagnostics": [], "diagnostics_total": 0,
             })
         );
         assert_eq!((run.runs(), run.spawns()), (1, 1));
-        assert_eq!(read("all.json"), json!(paged));
+        assert_eq!(read(&file), json!(paged));
     }
     // An empty relation, over the longer file.
     let run = sandbox.mara(&["query", "execute", "empty", "--output", "all.json"]);
@@ -514,7 +515,8 @@ fn an_output_file_holds_the_values_of_every_page_in_order() {
     ]);
     assert_eq!(run.status, 0, "{run:#?}");
     assert_eq!(read("ids.json"), json!([[mid(2)]]));
-    assert_eq!(names(&sandbox), [".mara", "all.json", "docs", "ids.json"]);
+    let expected = [".mara", "all-table.json", "all.json", "docs", "ids.json"];
+    assert_eq!(names(&sandbox), expected);
 }
 
 /// What the file does not hold is on stdout: a document that was refused as a whole.

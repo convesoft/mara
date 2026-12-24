@@ -415,11 +415,15 @@ pub fn answer(
     }))
 }
 
-/// Whether the operation request `request` writes: its operation does, or it names a file for its
-/// rows.
-pub fn writes(request: &Value) -> bool {
+/// Whether the operation request `request` names a file for its rows.
+pub fn exports(request: &Value) -> bool {
     let mut options = request["options"].as_array().into_iter().flatten();
-    if options.any(|pair| pair[0] == OUTPUT.name) {
+    options.any(|pair| pair[0] == OUTPUT.name)
+}
+
+/// Whether the operation request `request` writes: its operation does, or it [`exports`].
+pub fn writes(request: &Value) -> bool {
+    if exports(request) {
         return true;
     }
     let words: Vec<&str> = (request["words"].as_array().into_iter().flatten())
