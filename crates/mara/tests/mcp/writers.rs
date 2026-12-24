@@ -90,6 +90,7 @@ fn a_cli_write_and_an_mcp_create_at_once() {
 
 /// An MCP write started while the test holds the write lock as a Mara writer does changes
 /// nothing until the lock is released, then applies to the contents the test left.
+// @mara verifies REQ-WRITERS-SERIALIZED
 #[test]
 fn an_mcp_write_waits_for_the_write_lock() {
     let dir = engineering_project();

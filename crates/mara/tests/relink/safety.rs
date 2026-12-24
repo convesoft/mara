@@ -241,6 +241,7 @@ fn refuses_an_edit_whose_file_changed_before_its_first_write() {
 
 /// A write waits while another Mara writer holds the lock, then is computed on what that writer
 /// left.
+// @mara verifies REQ-WRITERS-SERIALIZED
 #[test]
 fn a_rename_waits_for_the_lock_and_applies_to_the_changed_file() {
     let project = Project::three_directories();
