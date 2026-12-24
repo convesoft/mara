@@ -8,6 +8,7 @@ shared = [
   "cargo {build,b,check,c,clippy,test,t,doc,d,rustc,run,r}",
   "cargo nextest run",
   "pnpm checks:fast",
+  "pnpm test",
   "scripts/build-souffle.sh",
   "scripts/build-souffle-wasm.sh",
   "scripts/cached-souffle.sh",

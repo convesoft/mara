@@ -175,7 +175,7 @@ On a push to `main` or a change to auto-merge, the updater considers the oldest 
 
 ## Release workflow
 
-Set the workspace version in `Cargo.toml` and update `Cargo.lock` in one commit. Use a clean checkout of that commit, including `docs/`. Pack only tracked regular docs with UTF-8 names and no line breaks. Extra files, even ignored files, or modified content fail the package check.
+Set the workspace version in `Cargo.toml` and update `Cargo.lock` in one commit. `main` may carry the next version before its release, so that a development build reports a version no published package has. Until that release, Prepare accepts a live dispatch on `main`, and only the approval of the `release` environment stops it from publishing. Use a clean checkout of that commit, including `docs/`. Pack only tracked regular docs with UTF-8 names and no line breaks. Extra files, even ignored files, or modified content fail the package check.
 
 ```sh
 pnpm nx run mara-npm:pack-dispatcher
