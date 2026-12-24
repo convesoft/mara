@@ -43,7 +43,7 @@ Run from the repository root with `NX_DAEMON=false NX_USE_LOCAL=true`. Each chec
 - `pnpm run checks:fast` runs the three together before submission, with `NEXTEST_PROFILE` unset. Run `pnpm install --frozen-lockfile` once in a fresh worktree.
 - `pnpm run checks` adds both `wasm32` checks and `mara:test:performance` for changes to performance-sensitive code. Required CI otherwise covers them ([ADR-CI-CHECKS](docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES)).
 - `pnpm nx affected -t test` selects tests for a change. It runs whole suites without the nightly coverage baseline, so it has no registration yet (mara-6j54k0).
-- nextest writes JUnit to `target/nextest/default/junit.xml` for [`mara results read`](docs/results.mara.md). Each crate's run replaces the file, so after `test` it holds only the last crate (mara-d9dqxh).
+- `test` writes one JUnit report per crate to `target/nx-rust/junit/<crate>.xml`. Pass them all to [`mara results read`](docs/results.mara.md).
 - A new machine needs the [test dependencies](docs/distribution.mara.md#continuous-integration). Cache the grammars with `mara code add rust`, then the same with `typescript`.
 - The checks copy Soufflé and its WebAssembly module from a [per-user cache](docs/distribution.mara.md#build-soufflé). Only a cache miss needs the Emscripten SDK, installed outside the checkout.
 - Berth hooks apply [the checkout rules](.berth.toml). Without hooks, use `berth --exclusive pnpm run checks` so the performance test runs alone.

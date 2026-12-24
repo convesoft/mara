@@ -1,8 +1,3 @@
-# `mara results read` matches this report to the tests that verify a requirement
-# (docs/results.mara.md). The path is below target/nextest/default.
-[profile.default.junit]
-path = "junit.xml"
-
 # Run last so reserving every thread for the timer does not interrupt the parallel tests.
 [[profile.default.overrides]]
 filter = 'binary_id(=mara::hosts) & test(=library_timing)'
