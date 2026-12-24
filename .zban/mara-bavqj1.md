@@ -32,3 +32,11 @@ Not a candidate: rules, which work as Mara needs since #41.
 
 - [ ] Decide between upstream issues, a fork, or both, and for which candidates
 - [ ] File a follow-up issue for each candidate that was decided, and for replacing the pinned commit in `.github/workflows/coverage.yml`, `docs/distribution.mara.md` and the mise pin once a release or a fork exists
+
+Added on 2026-12-24 after nx-rust 1.0.0-rc.5 was turned on (mara-fy3pm1, mara-m69fdh):
+
+6. Merge the profiles that can be read when one of a test's profiles is corrupt. A test that stops `mara` on purpose leaves a truncated profile of that process, `llvm-profdata merge` fails with "invalid instrumentation profile data" and "no profile can be merged", and the runner shim then skips the whole test: five tests have no coverage for that reason, with the umask case of candidate 2 the sixth. `llvm-profdata merge` has `--failure-mode=all`, which fails only when every input is bad. With it those tests would keep the coverage of the test process and of the processes that ended normally.
+   - The cost today is more than six tests that run on every selection. `cargo affected collect --diff` after a commit that changes no Rust code re-runs only those six, gets no ranges and stops with "coverage extraction yielded no ranges for any of the 6 completed tests ... refusing to overwrite stored coverage". nx-rust then drops its record of the baseline's context, and every affected run falls back to full suites until a full collection. So Mara refreshes its baseline with a full collection only.
+   - A second change would help on its own: `collect --diff` with nothing new to store could succeed when the stored coverage is intact.
+
+Candidate 5 is worth more than the recommendation above gives it. With `executableCoverage`, eight tests that end `mara` by a signal keep partial coverage, so an edit to the code they check would not select them. A rule in `Cargo.toml` selects them by name (mara-fy3pm1), and a new test of that kind has to be named to match. Coverage of forcibly terminated processes would make that rule unnecessary.
