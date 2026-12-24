@@ -1,5 +1,5 @@
 ---
-title: Set the scanner version to 7, one step from the last release
+title: Set the scanner version to 4, one step from the last stable release
 status: todo
 type: task
 priority: high
@@ -10,19 +10,22 @@ parent: mara-yp4pek
 created_at: 2026-12-24T08:30:38Z
 ---
 
-Goal: `SCANNER_VERSION` is one more than in the last release, and the code says when it rises.
+Goal: `SCANNER_VERSION` is one more than in the last stable release, and the code says when it rises.
 
-Context: the maintainer decided on 2026-12-24 that the version rises once between two releases.
-- `SCANNER_VERSION` (`crates/mara-engine/src/code.rs`) is 6 in `v0.4.1-rc.2`, the last release, and 11 at `6721d25`.
-- Five merges after that release each raised it: `3905d2f` to 7 (Lean declarations), `626d564` to 8 (Apex), `8ef235d` to 9 (CSS), `f1c786f` to 10 (HTML comments) and `94f76d0` to 11 (LSpec). No release holds 7 to 11.
-- It is part of the language key and of the marker key (`code.rs` near 57 and 72), which a session keeps in memory (`crates/mara/src/inputs.rs`), and of the scan hash as `code_scanner` (`crates/mara-engine/src/scan.rs` near 88).
-- No other version constant changed after `v0.4.1-rc.2`: the parser is 17, the code layer 2, `mara.dl` 2, reads 2, evaluation 2 and the snapshot 2.
+Context: the maintainer decided on 2026-12-24 that the version rises once between two stable releases, and that the numbers since `v0.4.0` are rolled back to fit.
+- `SCANNER_VERSION` (`crates/mara-engine/src/code.rs`) is 3 in `v0.4.0`, the last stable release. The prereleases `v0.4.1-rc.1` and `v0.4.1-rc.2` hold 5 and 6. `6721d25` holds 11, after eight merges since `v0.4.0` that each raised it.
+- Only equality reads it. It is part of the language key and of the marker key (`code.rs` near 57 and 72), which a session keeps in memory (`crates/mara/src/inputs.rs`), and of the scan hash as `code_scanner`, beside the release as `mara` (`crates/mara-engine/src/scan.rs` near 88). Nothing orders two versions, and nothing writes a key with it to disk.
+- A daemon serves only the executable with its own version, path, size and modification time (`crates/mara/src/daemon.rs` near 43).
+- So 4 can be used again. No stable release and no prerelease holds it, and a build of `main`, which names its release `0.4.1-rc.2`, then differs from the published `0.4.1-rc.2` with 6.
+- No other version constant needs it. Since `v0.4.0`, `mara.dl` rose once, from 1 to 2, and the parser, the code layer, reads, evaluation and the snapshot did not change.
 
-Do this before the next release. If a release holds 11 first, cancel this issue.
+What the rule gives up: after a prerelease, a change to what the scan gives leaves the version as it is. A build of `main` and the published prerelease of the same name then report the same `mara` and `code_scanner`, and a baseline of one passes for the other until the next release. ADR-SCAN-HASH already asks for a new baseline with each release.
 
-- [ ] `SCANNER_VERSION` is 7
-- [ ] Nothing that a build of `3905d2f` to `94f76d0` stored is taken for current: confirm that no key with this version is written to disk, and that a daemon of such a build does not serve the new binary. A baseline that such a build exported is already no evidence, since ADR-SCAN-HASH asks for a new baseline with each release
-- [ ] The comment at the constant, and a decision in `docs/code.mara.md` if the maintainer wants one, say that a change to what the scan gives raises the version only when it still equals that of the last release
-- [ ] The issues of mara-yp4pek that still add a language name the rule
+Do this before the next stable release. If one holds a higher number first, that number is the base, and this issue is cancelled.
+
+- [ ] `SCANNER_VERSION` is 4
+- [ ] The comment at the constant says that a change to what the scan gives raises the version only while it still equals that of the last stable release
+- [ ] A decision beside ADR-SCAN-HASH in `docs/comparison.mara.md` records the rule and what it gives up after a prerelease
+- [ ] AGENTS.md names the rule under Engineering
 
 Relates to ADR-SCAN-HASH in `docs/comparison.mara.md`.
