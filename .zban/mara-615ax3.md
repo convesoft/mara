@@ -1,6 +1,6 @@
 ---
 title: A change that only the host tests can catch selects them
-status: todo
+status: in-progress
 type: task
 discovered_from: mara-jc2nb8
 created_at: 2026-12-24T13:28:38Z
