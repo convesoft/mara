@@ -9,7 +9,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@convesoft/nx-rust": "1.0.0-rc.4",
+    "@convesoft/nx-rust": "1.0.0-rc.5",
     "@convesoft/zban": "1.0.0",
     "@nx/js": "24.0.6",
     "@nx/oxlint": "24.0.6",

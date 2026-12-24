@@ -375,7 +375,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 
 - Use Nx and `@convesoft/nx-rust` to order and cache Cargo, JS and WASM tasks per worktree. Run crate tests with nextest and doctests with Cargo. Cache Cargo dependencies separately for debug and optimized builds. Omit workspace binaries that a fresh checkout rebuilds. Run selected optimized tests uncached.
 - On pull requests, select projects with Nx and Rust tests with nx-rust. Collect coverage nightly per architecture to keep instrumentation off the push path. Run full suites on shared changes and on `main` because coverage can miss compile-time dependencies.
-- Select tests that call the Mara library directly by coverage in `mara-in-process`. Keep tests that start the CLI in `mara` and select whole suites by path because their coverage misses work in child processes. Run all CLI suites on shared code changes.
+- Select tests by coverage, those that start the CLI among them: since cargo-affected follows the executables that tests start and nx-rust 1.0.0-rc.5 trusts that coverage, a one-line change to the CLI runs about 50 of its 777 tests. Select by path what coverage misses, with rules beside the workspace manifest: the host tests, whose code runs inside Node or a browser, and the tests that end `mara` by a signal, which then writes no coverage. Keep path selection for a change confined to a CLI suite, to the packages or to the Node addon, where it is exact and needs no baseline. Run full suites when no baseline matches.
 - Run `mara:validate` with `--bin mara` so Cargo resolves the same workspace features as nextest. Selecting `--package mara` can replace the executable during a test and change which daemon serves it.
 
 ---

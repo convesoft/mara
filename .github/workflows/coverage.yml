@@ -3,6 +3,8 @@ name: Nightly test coverage
 on:
   schedule:
     - cron: "23 2 * * *"
+  # After a change to what the baseline holds, so that pull requests need not wait for the night.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,7 +16,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-22.04-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
@@ -34,6 +36,28 @@ jobs:
           key: souffle-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh', 'scripts/souffle-records.patch') }}
       - run: pnpm nx run cargo-workspace:souffle --output-style=static
 
+      # The host tests are part of the baseline: Soufflé's WebAssembly module, Chromium and the
+      # grammars, as the hosts job of checks.yml sets them up.
+      - name: Restore Soufflé's WebAssembly module
+        id: souffle-wasm
+        uses: actions/cache/restore@v6
+        with:
+          path: target/souffle-2.5-wasm
+          key: souffle-wasm-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle-wasm.sh', 'scripts/souffle-records.patch', 'scripts/souffle-emscripten.patch', 'scripts/souffle-wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
+      - name: Install the Emscripten SDK
+        if: steps.souffle-wasm.outputs.cache-hit != 'true'
+        uses: ./.github/actions/emscripten
+      - name: Install host prerequisites
+        run: |
+          pnpm exec playwright install --no-shell chromium &
+          browser=$!
+          grammar=0
+          for language in rust typescript; do
+            cargo run --locked --quiet --bin mara -- --no-daemon code add "$language" || grammar=$?
+          done
+          wait "$browser"
+          exit "$grammar"
+
       - name: Collect coverage from a clean checkout
         run: |
           rustup component add llvm-tools
@@ -42,9 +66,7 @@ jobs:
           cargo install --locked --git https://github.com/max-sixty/cargo-affected \
             --rev c21ef98769aa5b4d3b2d420293422c8a1e35c2b3 --root "$PWD/target/affected"
           export PATH="$PWD/target/affected/bin:$PATH"
-          # The profile ci-affected leaves out the tests that need the Node addon and the browser
-          # package, so the target that places them for a local collection is not run.
-          pnpm nx run cargo-workspace:coverage-baseline --fullCollect --excludeTaskDependencies --output-style=static
+          pnpm nx run cargo-workspace:coverage-baseline --fullCollect --output-style=static
 
       # Publish the matching tool with the database so a PR never builds it.
       - uses: actions/cache/save@v6
@@ -53,4 +75,4 @@ jobs:
             target/affected/bin/cargo-affected
             target/affected/coverage.db
             target/affected/nx-rust-context.json
-          key: affected-v1-${{ runner.arch }}-${{ github.sha }}
+          key: affected-v2-${{ runner.arch }}-${{ github.sha }}

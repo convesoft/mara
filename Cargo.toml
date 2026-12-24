@@ -50,6 +50,14 @@ cache = false
 [workspace.metadata.nx.project.targets.coverage-baseline]
 dependsOn = ["coverage-artifacts"]
 
+# The tests start the `mara` that the collection built and pass it `LLVM_PROFILE_FILE`, so coverage
+# selects among them (`executableCoverage`). A `mara` that a signal ends records nothing: the rule
+# below selects the tests that end one so. No change in the repository touches a registry
+# dependency, so those are built without instrumentation (`skipDependencyCoverage`).
+[workspace.metadata.nx.project.targets.coverage-baseline.options]
+executableCoverage = true
+skipDependencyCoverage = true
+
 # cargo-affected selects tests by the coverage of a baseline. The host tests run Mara inside Node,
 # through the addon, and inside a browser, through the WebAssembly module, where that coverage does
 # not reach: this rule selects them for a change to what those hosts are built from.
@@ -66,6 +74,14 @@ globs = [
     "scripts/*souffle*",
 ]
 filterset = "binary_id(=mara::hosts)"
+
+# A `mara` that a test ends with SIGKILL, or with a signal in the middle of an evaluation, writes no
+# coverage, while the test keeps the coverage of its other processes and so is not selected as new.
+# This rule selects those tests for a change to the code of `mara`. Name a new test of that kind so
+# that the filter matches it, or add its name here.
+[[workspace.metadata.affected.rule]]
+globs = ["crates/mara-engine/src/**", "crates/mara/src/**"]
+filterset = "(binary_id(=mara::programs) & test(/^interrupt::/)) | (binary_id(=mara::daemon) & test(/killed|ends_before_it_answers|stale_socket/))"
 
 # `zban check` reads `.zban/`, archive included, and its result depends on the `zban` it runs: the
 # exact devDependency in `node_modules/.bin`, which Nx puts first on the command's PATH, else one on

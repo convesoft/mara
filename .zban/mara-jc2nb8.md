@@ -23,7 +23,7 @@ Findings on 2026-12-24 (mara-6j54k0), cargo-affected 0.4.1, nextest 0.9.152, @co
 
 - [x] Decide the source of cargo-affected: wait for a release with #183, pin a commit, or fork it to add what upstream declined
 - [x] With a build that has #183 and the two workarounds of mara-vxeweg (forward `LLVM_PROFILE_FILE` past `env_clear()`, link Soufflé into `target/affected/build/`), measure how many CLI integration tests are selected for one edit in `crates/mara-engine/src` and one in `crates/mara/src/cli`, against the full 92 s run
-- [x] A rule for the tests that coverage cannot select. The tests that kill `mara` need none: they have no coverage, are reported as new and are selected on every run. The rule is for the host tests and mara-615ax3 tracks it
+- [x] A rule for the tests that coverage cannot select. Two rules: mara-615ax3 added the one for the host tests, and mara-fy3pm1 the one for eight tests that end `mara` by a signal and still hold coverage of their other processes. Only a test with no coverage at all is reported as new and selected on every run
 - [x] Change the cleanup in `crates/mara/tests/support/daemons.rs` to SIGTERM with a SIGKILL fallback, so that a daemon a test leaves running writes its profile
 - [ ] Decide what replaces the path rules of `integration-scope.sh`, if coverage can select the CLI suites
 - [x] File the issues that make collection pass on this repository: mara-4s2591 (collection under the default profile) and mara-615ax3 (rule for the host tests)
@@ -76,3 +76,10 @@ Input for the task on `integration-scope.sh`, not the decision. The maintainer a
 - Job gating stays, because it happens before any test is selected: the `validate` scope for changes under `docs/` and `.zban/` only; `release` (optimized and performance tests); `wasm` (the `wasm32` checks); `browser` (browser and Emscripten setup); the `packages` and `node` scopes, whose Vitest suites coverage does not know; and the fallback to `full`.
 - Not checked: how `checks.yml` consumes each output of the script. Check that before removing anything.
 - A trade-off: the path rules are deterministic, while coverage needs a current nightly baseline. Without one nx-rust runs full suites, which is safe but slower than today's path-based subset.
+
+Measured with nx-rust 1.0.0-rc.5 and both options on (2026-12-24, mara-fy3pm1, which holds the table):
+
+- A full collection takes 109 s at the default 32 test threads with 25 min of CPU and no swap, against 391 to 433 s at 8 threads before.
+- An affected run through Nx for a one-line edit takes 41 to 47 s for three narrow edits (45 to 59 tests of `mara`, the 10 host tests among them) and 88 s for an edit to `DocumentKey::new`, which 571 tests reach. Each includes the rebuild of the edited crate. The full suite takes 81 to 87 s with warm builds.
+- So selection now pays off for narrow edits, roughly halves the wait, and costs nothing for wide ones. The host tests are about half of a narrow run's test time.
+- Still the maintainer's: whether coverage replaces the CLI-suite path rules of `integration-scope.sh`, whether the nightly collects the CLI and host suites, how worktrees get a baseline, and the registration of `test:affected`.
