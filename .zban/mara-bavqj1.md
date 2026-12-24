@@ -1,5 +1,5 @@
 ---
-title: "Decide how Mara's changes to cargo-affected reach it: upstream issues or a fork"
+title: "Decide how Mara gets the test selection it needs: upstream issues, a fork of cargo-affected, or a new project"
 status: todo
 type: task
 tags:
@@ -10,7 +10,7 @@ discovered_from: mara-jc2nb8
 created_at: 2026-12-24T14:41:17Z
 ---
 
-Goal: the maintainer decides, for each change to cargo-affected that Mara's coverage collection would gain from, whether to propose it upstream, carry it in a fork, or drop it.
+Goal: the maintainer decides, for each change to cargo-affected that Mara's coverage collection would gain from, whether to propose it upstream, carry it in a fork, build it in a new project, or drop it.
 
 Context: Mara pins cargo-affected at upstream commit c21ef98 (max-sixty/cargo-affected, 2026-12-20), in `.github/workflows/coverage.yml` and in the maintainer's mise configuration, because no release since 0.4.1 holds the coverage of started executables (#183) or rules that select single tests (#41). The measurements are in mara-jc2nb8, taken on 2026-12-24 on a machine with 32 threads and 14 GB of memory. Every collection ran under Berth's `memory_high` of 7,316 MB, and what exceeds that limit goes to swap, so the swap peaks below show how far a run went past 7.1 GB, not what a machine without the limit would swap. This issue collects what they suggest changing in cargo-affected, so that an upstream issue or a fork can start from one page. Source references are to that commit.
 
@@ -30,7 +30,7 @@ Candidates, most valuable first:
 
 Not a candidate: rules, which work as Mara needs since #41.
 
-- [ ] Decide between upstream issues, a fork, or both, and for which candidates
+- [ ] Decide between upstream issues, a fork, a new project, or a mix, and for which candidates
 - [ ] File a follow-up issue for each candidate that was decided, and for replacing the pinned commit in `.github/workflows/coverage.yml`, `docs/distribution.mara.md` and the mise pin once a release or a fork exists
 
 Added on 2026-12-24 after nx-rust 1.0.0-rc.5 was turned on (mara-fy3pm1, mara-m69fdh):
@@ -58,3 +58,21 @@ Candidates from nx-rust's tracker (`convesoft/nx-rust`, `.zban/`). None has an i
 Also from nxr-hsds6e, a change of behaviour and not a defect: for a change to a function that no test reaches, builds after 0.4.1 select fewer tests than 0.4.1, by upstream's design. A fork inherits it.
 
 A fork would let nx-rust drop its workarounds for candidates 7 and 10, and spare it the one planned for candidate 8, as well as add the six above. Distinct exit statuses and a report of capabilities replace code in the plugin that guesses.
+
+## The maintainer's direction on 2026-12-24: probably a new project
+
+Not decided yet. The maintainer leans to a new project of their own in place of a fork, which takes the candidates above into account from the start and ships a binary for Node, so that nx-rust uses it without the workarounds. The earlier recommendation, upstream issues first, predates this.
+
+Two further candidates, taken from tools for other languages. Neither exists in cargo-affected, and neither was measured for Mara:
+
+11. Record the files that each test opens, and select a test when one of them changes. Go's test cache records the files and environment variables a test reads, and testtrim traces system calls for the same purpose. It would catch a changed fixture, and any other file a test reads directly, without a rule, which is its gain in safety. It would not replace Mara's rule for the host tests by itself: those tests open built outputs that git ignores, the Node addon, `mara.wasm`, `souffle.wasm` and the Soufflé binary, so a trace never names the Rust sources or the build scripts behind them. That rule goes only if the tool also maps a built output to its inputs, or traces the build. Open: that mapping, how to trace on each platform, and what tracing costs a collection.
+12. Store a hash of each function in place of line ranges, as pytest-testmon does. A baseline would age more slowly, since code that moves, or an insertion above it, would not shift the ranges of unchanged functions. A change that only reformats a function or edits a comment in it selects nothing only if the hash is of a normalised form, the tokens or the syntax tree without comments and whitespace; pytest-testmon hashes the syntax tree without positions. A hash of the text changes with every such edit.
+
+Notes for the design, from the discussion; the statements about other tools are from descriptions and general knowledge, not from running them:
+
+- Keep nextest as a requirement. Coverage counters belong to a process, so the coverage of one test needs that test alone in its process, which nextest gives and the standard runner does not. Without nextest the tool would have to start the test binary once per test and schedule and report itself, or ask for changes to the test code. nextest also gives a stable list of tests as JSON and the filter expressions that carry a selection and the rules. It runs no doctests; nx-rust runs those in full beside it.
+- nextest has no plugin interface. A tool builds on its target runner, of which one is active at a time and which cargo-affected's shim uses, on wrapper scripts, which can be applied by filter, on setup scripts and on its JSON output. Wrapper and setup scripts are both experimental, so their user has to opt in. A wrapper script of the user turns the target runner off for the tests it matches unless its `target-runner` option says otherwise, so a shim in the target runner can be bypassed without notice. `cargo nextest affected` is therefore not possible. No naming or trademark policy of the nextest project was found for a crate name such as `nextest-affected`; the crates with that prefix are the project's own, so ask its maintainers first.
+- nx-rust's workarounds go when the tool reports more, whatever calls it: what the build supports, a result that tells a refusal with intact data from a failure, the path base of a baseline, and a `status` that does not write (candidates 7 to 10). A binary for Node gives nx-rust that directly and costs a build per platform, as `mara-node` has; a command with versioned JSON output gives the same to other callers.
+- Static analysis is no replacement for coverage here. It needs no instrumented build, but it stops at a started process: most of Mara's tests start `mara`, so any change to it would select them all, the 691 to 701 tests that ran before coverage followed executables. With coverage, two narrow edits selected 55 and 67 tests, and one that most tests reach about 570. It also cannot see inputs that are not code, and precise versions need the compiler's internals on a nightly toolchain. It may serve tests without coverage, such as new ones.
+- Other tools found: cargo-difftests (LLVM coverage per test, with a client library in the tests), testtrim (coverage and git changes, for Rust by file), cargo-impact (builds on cargo-difftests and can emit a nextest filter), testless (static, by function), rustyRTS (a research proposal on the compiler's MIR). None was run, and none advertises following the executables that tests start.
+- Starting from cargo-affected's code is allowed by its license, also for a project with another name and design: instrumenting the build, attributing profiles through a runner shim, mapping changes to functions and keeping a database in step with commits are the hard parts either way.
