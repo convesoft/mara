@@ -23,7 +23,7 @@ Mara items are REQ-READ-TEST-REPORT, REQ-LEAN-TEST-EXECUTION, REQ-LEAN-TEST-RESU
 
 Proof with the real suites and the Mara of this worktree:
 
-- **Full run.** 1,267 cases from 7 reports: 1,062 nextest and 205 Vitest. Linked tests: 554 pass and 31 not_run. All tests: 1,266 pass and 46 not_run. The tests not run are the packed installs and the ignored or release performance tests. The only unmatched case is `mara-engine::diagnostic_memory`, which stays in the output and must be reported.
+- **Full run.** 1,267 cases from 7 reports: 1,062 nextest and 205 Vitest. Linked tests: 555 pass and 31 not_run. All tests: 1,266 pass and 46 not_run. The tests not run are the packed installs and the ignored or release performance tests. The only unmatched case is `mara-engine::diagnostic_memory`, which stays in the output and must be reported.
 - **Partial run.** `test:evidence mara-npm` passes, says PARTIAL and leaves 552 linked tests of other suites unavailable.
 - **Failed run.** A temporary failing linked test in a disposable clone gave exit 1 and the state fail.
 - **Missing report.** A broken Vitest configuration after an earlier report gave exit 1, "no evidence", and no evidence directory.
