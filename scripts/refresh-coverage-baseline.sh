@@ -10,7 +10,8 @@
 # `--force` collects in any case.
 #
 # The collection is a full one. A refresh of only the changed tests fails after a commit that
-# changes no Rust code, and nx-rust then drops the baseline's record (mara-m69fdh). It runs with 8
+# changes no Rust code, and nx-rust then drops the baseline's record, also with 1.0.0-rc.6
+# (mara-m69fdh, mara-969hnj). It runs with 8
 # test threads through Berth where that is installed, so that other work on the machine goes on.
 set -euo pipefail
 
