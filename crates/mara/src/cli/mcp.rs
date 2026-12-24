@@ -193,7 +193,7 @@ fn tool(operation: &Operation, project: bool) -> Tool {
                 "additionalProperties": {
                     "anyOf": [
                         {"type": "string"},
-                        {"type": "array", "items": {"type": "array"}},
+                        {"type": "array", "items": {"type": ["array", "string", "integer"]}},
                     ],
                 },
                 "description": option.help,

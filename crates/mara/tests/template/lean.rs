@@ -305,6 +305,16 @@ fn affected_tests_keep_each_contract_once_per_file_across_the_batch() {
             ["src/reset.rs"]
         ]),
     );
+    // Beside the nested rows, which `Project::input` keeps in `path.json`.
+    let file = project.root().join("flat.json");
+    let paths = [
+        "./src/auth/",
+        "src/auth/login.rs",
+        "src/reset.rs",
+        "src/reset.rs",
+    ];
+    fs::write(&file, serde_json::json!(paths).to_string()).unwrap();
+    let flat = format!("path=@{}", file.display());
     let reset = ["ADR-RESET", "ADR-RESET", "src/shared.rs"];
     // Project::rows collects a set, so check the raw row count too.
     let result = project.mara(&["query", "view", "affected-tests", "--input", &batch]);
@@ -318,6 +328,8 @@ fn affected_tests_keep_each_contract_once_per_file_across_the_batch() {
             ["REQ-PLAN", "REQ-PLAN", "src/more.rs"]
         ])
     );
+    let from_flat = project.mara(&["query", "view", "affected-tests", "--input", &flat]);
+    assert_eq!(from_flat.json, result.json);
     assert_eq!(
         project.rows(
             "view",
