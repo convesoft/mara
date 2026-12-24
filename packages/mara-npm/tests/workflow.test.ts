@@ -78,6 +78,27 @@ test("Dry run and Tag use the workspace changelog, including recovery", () => {
   assert.match(steps("tag"), /^ +run: \.github\/scripts\/release-tag\.sh$/m);
 });
 
+test("Dry run checks the grammar catalog against its real repositories and cannot pass without it", () => {
+  const job = steps("dry-run");
+  const catalog = job
+    .split(/^      - /m)
+    .filter((text) => text.includes("adds_each_catalog_language_from_its_real_repository"));
+  assert.equal(catalog.length, 1, "Dry run checks no grammar catalog");
+  // The whole step, so that no `if`, `continue-on-error`, `env` or `|| true` bypasses it.
+  assert.equal(
+    catalog[0].replace(/\s+/g, " ").trim(),
+    "name: Check the grammar catalog against its real repositories run: >- " +
+      "cargo nextest run --locked --release --package mara --test code --run-ignored only " +
+      "--no-tests fail -E 'test(=add::adds_each_catalog_language_from_its_real_repository)'",
+  );
+  assert.doesNotMatch(job, /continue-on-error/);
+  // Ignored, so that local and pull request tests fetch nothing.
+  assert.match(
+    fs.readFileSync(path.join(root, "crates", "mara", "tests", "code", "add.rs"), "utf8"),
+    /^#\[test\]\n#\[ignore = "[^"]*"\]\nfn adds_each_catalog_language_from_its_real_repository\(\)/m,
+  );
+});
+
 type JobResult = "success" | "failure" | "cancelled" | "skipped";
 
 interface Outcome {
