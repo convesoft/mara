@@ -35,6 +35,21 @@ command = "scripts/cached-souffle.sh wasm"
 outputs = ["{workspaceRoot}/target/souffle-2.5-wasm"]
 cache = false
 
+# `coverage-baseline` builds an instrumented `mara` into target/affected/build. `coverage-artifacts`
+# puts Soufflé and the Node addon where that `mara` and the host tests look for them; the browser
+# package is found by its path. Nx does not cache it: it only makes two links.
+[workspace.metadata.nx.project.targets.coverage-artifacts]
+command = "scripts/coverage-artifacts.sh"
+dependsOn = [
+    "souffle",
+    { projects = ["mara-node"], target = "build" },
+    { projects = ["mara-browser"], target = "build" },
+]
+cache = false
+
+[workspace.metadata.nx.project.targets.coverage-baseline]
+dependsOn = ["coverage-artifacts"]
+
 # `zban check` reads `.zban/`, archive included, and its result depends on the `zban` it runs: the
 # exact devDependency in `node_modules/.bin`, which Nx puts first on the command's PATH, else one on
 # PATH. The key runs that same `zban`, found the same way also when `nx` runs without `pnpm`: its

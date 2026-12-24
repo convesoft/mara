@@ -25,7 +25,7 @@ import {
   libraryManifest,
   platforms,
 } from "../../../../../../packages/mara-npm/scripts/packages.mjs";
-import { type Answer, type Json, env, testDir } from "./hosts.ts";
+import { type Answer, type Json, env, profile, testDir } from "./hosts.ts";
 
 const maraBin = env("MARA_BIN");
 const dispatcherDir = env("MARA_DISPATCHER");
@@ -129,6 +129,7 @@ export function pathWithoutMara() {
 /** The environment of a client of the test: its runtime directory and `HOME`, and `extra`. */
 export function clientEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const base = {
+    ...profile,
     PATH: process.env.PATH ?? "",
     HOME: home,
     XDG_RUNTIME_DIR: runtime,

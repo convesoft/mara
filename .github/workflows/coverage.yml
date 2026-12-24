@@ -42,7 +42,9 @@ jobs:
           cargo install --locked --git https://github.com/max-sixty/cargo-affected \
             --rev c21ef98769aa5b4d3b2d420293422c8a1e35c2b3 --root "$PWD/target/affected"
           export PATH="$PWD/target/affected/bin:$PATH"
-          pnpm nx run cargo-workspace:coverage-baseline --fullCollect --output-style=static
+          # The profile ci-affected leaves out the tests that need the Node addon and the browser
+          # package, so the target that places them for a local collection is not run.
+          pnpm nx run cargo-workspace:coverage-baseline --fullCollect --excludeTaskDependencies --output-style=static
 
       # Publish the matching tool with the database so a PR never builds it.
       - uses: actions/cache/save@v6
