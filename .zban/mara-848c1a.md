@@ -19,3 +19,12 @@ Known limit, measured on 2026-12-24 with nx-rust 1.0.0-rc.7: a diff collection r
 - [ ] A refresh started by hand from the branch passes on both architectures, with its duration recorded here
 - [ ] After the merge, the push run publishes a baseline and the next pull request restores it
 - [ ] When an nx-rust release collects in full where a diff collection cannot restore selection, upgrade and remove the limit from the docs
+
+Runs started by hand from the branch on 2026-12-24, both with `full=false` and both green:
+
+- Run 51685692347 (first head, baseline of `38fa1d6`, 16 commits behind): cargo-affected planned 708 tests, nextest ran 1,016. The collect step took 11 min on x64 and 6.7 min on arm, of which the tests were 507 s and 296 s, the workspace build 82 s and 50 s, and building cargo-affected 63 s and 35 s.
+- Run 51687622743 (second head, baseline of the run above, one commit later): cargo-affected planned 6 tests, nextest again ran 1,016. The collect step took 13.8 min on x64 and 9.2 min on arm. Many tests were skipped with "reading function map … No such file or directory", and 264 tests were stored. The oldest collection was still reported as 17 commits behind. cargo-affected came from its cache. The builds of the dependencies were 891 to 915 MB per architecture after `cargo clean --workspace`, 1.5 to 1.6 GB before.
+- So a refresh on a runner runs every test, takes longer than the nightly full collection (about 9.5 min), and may store an incomplete baseline. Locally the same target runs only the planned tests. The known differences are the `ci-affected` nextest profile and that the runner restores only the database and its record. Sent to the nx-rust thread on 2026-12-25.
+- The baselines of these runs are in the branch's cache scope, so no pull request restores them.
+
+The maintainer decided on 2026-12-25 to leave the pull request (#285) open and unmerged until nx-rust has an answer. An independent review of the first head found two defects, fixed in the second: the collect step ran without `pipefail`, so a failed collection would have been published, and the build cache named `target/affected/build` where the builds are in `target/affected/build-local`. The second head has not been reviewed.
