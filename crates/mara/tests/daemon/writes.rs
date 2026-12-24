@@ -170,6 +170,7 @@ fn a_create_whose_daemon_is_killed_before_step_2_changes_nothing() {
     assert_eq!(tree(&project), before);
 }
 
+// @mara verifies REQ-INTERRUPTED-EDIT-LOSES-NOTHING
 #[test]
 fn a_move_whose_daemon_is_killed_at_its_second_file_is_left_interrupted_and_reported() {
     let test = Test::new();
