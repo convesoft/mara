@@ -159,6 +159,8 @@ Before the nightly publishes a baseline, that check edits one engine function in
 
 Put tests that call the library directly in modules under `crates/mara-in-process/tests/library/`. An edit to a test binary's root selects the whole binary.
 
+The Hosts jobs and the nightly coverage share the [host prerequisites](../.github/actions/host-prerequisites/action.yml). They restore the pinned grammars from a cache entry keyed by the pins in `.mara/config.toml` and the built-in catalog, so a normal run downloads none. After a change to either file, a [script](../.github/scripts/add-grammars.sh) downloads them, tries a failed download again after 5, 20 and 60 s, and then fails the job with Mara's error. `mara code add` checks a restored grammar against its pin.
+
 Keep new Mara CLI integration binaries on the hosts runner unless they can run with only native Soufflé and the Rust workspace. To rebalance the jobs, compare elapsed times including setup on both architectures and edit the `ci-functional` filter in [nextest.toml](../.config/nextest.toml).
 
 At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.yml) checks CPU growth and 64× work counts on both architectures on `main`. To start the same advisory checks manually, run `gh workflow run performance.yml --ref main`. The jobs skip other refs. Each job summary shows failing operations and measured growth for scaling regressions. It links to changes since the last scheduled run that passed on both architectures.

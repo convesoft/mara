@@ -1,0 +1,39 @@
+# What the tests of the hosts and `mara project validate` need beside Soufflé: the pinned grammars
+# and Chromium. Shared by checks.yml and coverage.yml. Runs after the Cargo cache is restored.
+name: Set up the host prerequisites
+description: Puts the pinned grammars in Mara's per-user cache and installs Chromium.
+inputs:
+  browser:
+    description: Whether to install Chromium.
+    default: "true"
+runs:
+  using: composite
+  steps:
+    # The pins and the catalog name the grammars' versions and checksums, and `mara code add`
+    # checks a restored copy against them. The files are the same on every architecture.
+    - name: Restore the grammars
+      id: grammars
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/mara
+        key: grammars-${{ hashFiles('.mara/config.toml', 'crates/mara/src/cli/code/catalog.toml') }}
+    - name: Install the grammars and Chromium
+      shell: bash
+      env:
+        BROWSER: ${{ inputs.browser }}
+      run: |
+        if [[ "$BROWSER" == true ]]; then
+          pnpm exec playwright install --no-shell chromium &
+          browser=$!
+        fi
+        grammars=0
+        .github/scripts/add-grammars.sh || grammars=$?
+        if [[ -n "${browser:-}" ]]; then wait "$browser"; fi
+        exit "$grammars"
+    # Saved before the tests, so that their own grammars and failures do not matter to it.
+    - name: Save the grammars
+      if: steps.grammars.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/mara
+        key: ${{ steps.grammars.outputs.cache-primary-key }}
