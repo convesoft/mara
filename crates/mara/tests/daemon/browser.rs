@@ -744,7 +744,10 @@ fn malformed_operation_arguments_run_nothing() {
         query
             .clone()
             .field("supplied", json!([["x", {"rows": []}, "extra"]])),
-        query.field("options", json!([["input", "x=@file"]])),
+        query
+            .clone()
+            .field("options", json!([["input", "x=@file"]])),
+        query.field("options", json!([["output", "rows.json"]])),
     ];
     for request in requests {
         let response = browser.send(&request);

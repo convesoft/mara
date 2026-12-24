@@ -1793,3 +1793,38 @@ fn an_lspec_report_needs_the_files_of_its_tests() {
         );
     }
 }
+
+// @mara verifies REQ-OUTPUT-FILE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn an_output_file_equals_stdout_and_survives_an_unreadable_report() {
+    let dir = Dir::new();
+    let args = command(&["junit.xml"]);
+    let printed = dir.mara(&args).stdout;
+    let file = dir.project().join("cases.json");
+    let saving = [&args[..], &["--output", "cases.json"]].concat();
+    let count = rows_of(&dir, &args).as_array().unwrap().len();
+
+    let human = dir.mara(&saving);
+    let expected = format!("wrote {count} rows to cases.json\n");
+    assert_eq!((human.status, human.stdout), (0, expected));
+    assert_eq!(fs::read_to_string(&file).unwrap(), printed);
+    fs::remove_file(&file).unwrap();
+    let json = rows_of(&dir, &[&saving[..], &["--format", "json"]].concat());
+    assert_eq!(
+        (&json["output"], &json["rows_written"]),
+        (&json!("cases.json"), &json!(count))
+    );
+    assert_eq!(json.get("rows"), None, "{json}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), printed);
+
+    dir.write("broken.xml", "<testsuites>");
+    let entries = || fs::read_dir(dir.project()).unwrap().count();
+    let before = entries();
+    for output in ["cases.json", "new.json"] {
+        let args = [&command(&["broken.xml"])[..], &["--output", output]].concat();
+        dir.refuses(&args, 1, "invalid-report", &["broken.xml"]);
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), printed);
+    assert_eq!(entries(), before);
+}

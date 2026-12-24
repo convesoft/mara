@@ -12,10 +12,11 @@ use crate::facts::{Value, write_row};
 use crate::hash::Hash;
 use crate::json::Object;
 use crate::program::{Column, ColumnKind};
+use crate::snapshot::Snapshot;
 
 use super::node::ItemSummary;
 use super::page::{self, Envelope, Head, strings};
-use super::{Documents, Page, Paging, ReadError, result_key};
+use super::{Documents, FORMAT_VERSION, Page, Paging, ReadError, result_key};
 
 /// `query list`: every query, view, invariant and gate entry of `rules`, in the order of their
 /// tables, then by name. `layer` is the key of the configuration as read.
@@ -95,19 +96,8 @@ pub fn query_rows(
     paging: &Paging<'_>,
 ) -> Result<Page<QueryRow>, ReadError> {
     let snapshot = documents.snapshot;
-    let mids: BTreeSet<&str> = (request.items.iter())
-        .map(|&item| snapshot.item(item).mid.as_str())
-        .collect();
-    fn about(row: &[Value]) -> Option<&str> {
-        match row.first() {
-            Some(Value::Symbol(mid)) => Some(mid.as_str()),
-            _ => None,
-        }
-    }
-    let mut rows: Vec<&Vec<Value>> = (request.rows.iter())
-        .filter(|row| mids.is_empty() || about(row).is_some_and(|mid| mids.contains(mid)))
-        .collect();
-    rows.sort_by(|a, b| compare_rows(a, b));
+    let mids = named_mids(snapshot, request);
+    let rows = selected_rows(snapshot, request);
     let relation = match &request.entry.consumer {
         Consumer::Rows { relation } => relation,
         _ => unreachable!("a query or view reads the rows of one relation"),
@@ -173,6 +163,45 @@ pub fn query_rows(
             ),
         },
     )
+}
+
+/// Every row that the pages of [`query_rows`] hold, in their order.
+pub fn selected_rows<'a>(snapshot: &Snapshot, request: &RowsRequest<'a>) -> Vec<&'a Vec<Value>> {
+    let mids = named_mids(snapshot, request);
+    let mut rows: Vec<&Vec<Value>> = (request.rows.iter())
+        .filter(|row| mids.is_empty() || about(row).is_some_and(|mid| mids.contains(mid)))
+        .collect();
+    rows.sort_by(|a, b| compare_rows(a, b));
+    rows
+}
+
+/// The MIDs of the items that the request names.
+fn named_mids<'s>(snapshot: &'s Snapshot, request: &RowsRequest<'_>) -> BTreeSet<&'s str> {
+    (request.items.iter())
+        .map(|&item| snapshot.item(item).mid.as_str())
+        .collect()
+}
+
+/// The text of the first column, which is a MID when the row is about an item.
+fn about(row: &[Value]) -> Option<&str> {
+    match row.first() {
+        Some(Value::Symbol(mid)) => Some(mid.as_str()),
+        _ => None,
+    }
+}
+
+/// The result of a request that wrote its `rows` rows to the file `output`:
+/// `{"format_version", "output", "rows_written", "diagnostics", "diagnostics_total"}`, with the
+/// diagnostics that a page shows.
+pub fn output_json(output: &str, rows: usize, diagnostics: &[Diagnostic]) -> String {
+    let mut out = String::new();
+    let mut object = Object::new(&mut out);
+    object.number("format_version", FORMAT_VERSION);
+    object.string("output", output);
+    object.number("rows_written", rows as u64);
+    page::diagnostics(&mut object, diagnostics, 0);
+    object.end();
+    out
 }
 
 /// `{"name", "type"}`: `type` is `symbol` or `number`.
