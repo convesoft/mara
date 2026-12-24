@@ -176,8 +176,8 @@ importers:
   .:
     devDependencies:
       '@convesoft/nx-rust':
-        specifier: 1.0.0-rc.3
-        version: 1.0.0-rc.3(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))
+        specifier: 1.0.0-rc.4
+        version: 1.0.0-rc.4(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))
       '@convesoft/zban':
         specifier: 1.0.0
         version: 1.0.0
@@ -782,8 +782,8 @@ packages:
     resolution: {integrity: sha512-y7/yvZ2TPAnR9+jnc00klvNNLkJiXFFrQA/hlLCcxA9a2A4zQIOimyFQ9XfwYKiGD1fb5GY8vbKIIgO8d5Tb2A==}
     engines: {node: '>= 20.12.0'}
 
-  '@convesoft/nx-rust@1.0.0-rc.3':
-    resolution: {integrity: sha512-7JoUNUrxvYz/q1WxVkCyif5W9X5kFSD2ddqesdLy9o0U4aoqm3LOsOKOOSqFd/3PtGj56H17mmTDao9jUyvx4A==}
+  '@convesoft/nx-rust@1.0.0-rc.4':
+    resolution: {integrity: sha512-Ud2ax4gAO3V0T/cqb0S6eKnc/X4yKGet2WNdQecaDckh55funHbQOAOFYtQQLm7DA7uRsLqzE6cqOitY4n6JVQ==}
     peerDependencies:
       nx: ^24
 
@@ -3509,7 +3509,7 @@ snapshots:
       fast-wrap-ansi: 0.2.0
       sisteransi: 1.0.5
 
-  '@convesoft/nx-rust@1.0.0-rc.3(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))':
+  '@convesoft/nx-rust@1.0.0-rc.4(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))':
     dependencies:
       '@nx/devkit': 24.0.6(nx@24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))
       nx: 24.0.6(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(supports-color@7.2.0)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18))
