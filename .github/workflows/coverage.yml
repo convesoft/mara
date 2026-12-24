@@ -72,8 +72,9 @@ jobs:
       - name: Install host prerequisites
         uses: ./.github/actions/host-prerequisites
 
-      # A refresh starts from the newest baseline and from the instrumented builds of the
-      # dependencies. The nightly run restores neither, so that nothing stale outlives a night.
+      # A refresh starts from the newest baseline and from the builds of the dependencies, which
+      # nx-rust keeps in target/affected/build-local. The nightly run restores neither, so that
+      # nothing stale outlives a night.
       - name: Restore the newest baseline
         if: env.FULL != 'true'
         uses: actions/cache/restore@v6
@@ -85,7 +86,7 @@ jobs:
             target/affected/nx-rust-context.json
           key: affected-v2-${{ runner.arch }}-${{ github.sha }}-
           restore-keys: affected-v2-${{ runner.arch }}-
-      - name: Restore the instrumented builds
+      - name: Restore the builds of the dependencies
         id: builds
         if: env.FULL != 'true'
         uses: actions/cache/restore@v6
@@ -94,7 +95,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target/affected/build
+            target/affected/build-local
           key: affected-build-v1-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
       # After the baseline, whose copy of the tool may be of an earlier pin.
       - name: Restore cargo-affected
@@ -116,6 +117,8 @@ jobs:
 
       - name: Collect coverage
         id: collect
+        # Named, so that GitHub adds pipefail and a failed collection is not hidden by tee.
+        shell: bash
         run: |
           rustup component add llvm-tools
           export PATH="$PWD/target/affected/bin:$PATH"
@@ -156,8 +159,17 @@ jobs:
             target/affected/coverage.db
             target/affected/nx-rust-context.json
           key: affected-v2-${{ runner.arch }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-      # Once per lockfile and toolchain: the builds of the workspace's own crates in it go stale,
-      # those of the dependencies do not.
+      # Once per lockfile and toolchain. A fresh checkout rebuilds the workspace's own crates, so
+      # only the dependencies are worth keeping.
+      - name: Remove workspace artifacts before saving dependencies
+        if: env.FULL != 'true' && steps.builds.outputs.cache-hit != 'true'
+        env:
+          CARGO_TARGET_DIR: target/affected/build
+          CARGO_BUILD_BUILD_DIR: target/affected/build-local
+        run: |
+          du -sh target/affected/build-local
+          cargo clean --locked --workspace
+          du -sh target/affected/build-local
       - if: env.FULL != 'true' && steps.builds.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
@@ -165,5 +177,5 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target/affected/build
+            target/affected/build-local
           key: affected-build-v1-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
