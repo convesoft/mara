@@ -209,9 +209,9 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 - Mark the results complete only when every suite ran and passed. After a failure a report can lack cases, because Vitest leaves out an error that no test caught.
 - Name the candidate before the run and again after the queries. Discard the evidence when they differ.
 - Take only reports of this run. Give Vitest a report file of its own. The path of a crate's report is fixed, so require that the output of the run names the run ID in the report.
-- Accept a report that Nx restores from its cache. Nx restores it only for the same inputs.
+- Run every suite without the Nx cache. When the same inputs ran twice, Nx can restore the report of one run with the output of the other, and the run IDs then differ.
 - **Rejected** Combining the reports of an earlier `pnpm run test`. No report names the source that it tested, so an old one would count for the new candidate.
-- **Rejected** Comparing the times of reports and files. A restored report has the time of its restoration, and a checkout changes the times of files.
+- **Rejected** Comparing the times of reports and files. A checkout changes the times of files, and a report that another run wrote is as recent.
 
 ---
 

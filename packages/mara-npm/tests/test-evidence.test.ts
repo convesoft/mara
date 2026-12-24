@@ -135,7 +135,7 @@ test("one run combines the reports of every suite for one candidate", async (t) 
   const { commit, read, run } = project(t);
   const { status, output, calls } = await run(passing);
   assert.equal(status, 0, output);
-  assert.deepEqual(calls[0], ["pnpm", "run", "test"]);
+  assert.deepEqual(calls[0], ["pnpm", "run", "test", "--skip-nx-cache"]);
   assert.deepEqual(read("cases.json"), [caseRow(HARNESS), caseRow("adds")]);
   assert.deepEqual(read("test-results.json"), passing.answers["test-results"]);
   assert.deepEqual(read("run.json"), {
@@ -213,7 +213,7 @@ test("the run of some suites is partial and leaves out the other reports", async
     "mara-npm",
   );
   assert.equal(status, 0, output);
-  assert.deepEqual(calls[0], ["pnpm", "run", "test", "--projects=mara-npm"]);
+  assert.deepEqual(calls[0], ["pnpm", "run", "test", "--skip-nx-cache", "--projects=mara-npm"]);
   assert.deepEqual(read("cases.json"), [caseRow("adds")]);
   assert.equal(marksComplete(calls), false);
   assert.match(output, /PARTIAL evidence, only of mara-npm/);

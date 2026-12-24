@@ -140,14 +140,15 @@ async function main(scratch) {
 
   const candidate = sourceName(scratch);
   const selection = named.length > 0 ? [`--projects=${suites.join(",")}`] : [];
-  const { passed, output } = await runSuites(selection, {
+  // Nx can restore the report of one run with the output of another run of the same inputs.
+  const { passed, output } = await runSuites(["--skip-nx-cache", ...selection], {
     MARA_NPM_TEST_REPORT: reports.get(vitestSuite),
   });
 
   const missing = suites.filter((suite) => !existsSync(reports.get(suite)));
   if (missing.length > 0) stop(`no evidence: no report of ${missing.join(", ")}`);
   // Another run in this checkout can replace the report of a crate, whose path is fixed. nextest
-  // prints the ID of its run, also when Nx replays a cached one, and the report holds it.
+  // prints the ID of its run, and the report holds it.
   const replaced = [];
   for (const suite of suites.filter((suite) => suite !== vitestSuite)) {
     const copy = path.join(scratch, `${suite}.xml`);

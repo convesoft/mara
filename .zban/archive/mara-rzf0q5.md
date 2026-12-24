@@ -33,6 +33,8 @@ Proof with the real suites and the Mara of this worktree:
 
 The first review found that a focused test run in the same checkout could replace a report before Mara read it. Vitest now writes to a file of the evidence run. The output of the run must name the run ID in each crate report. With 25 focused npm runs during the evidence run, all 205 cases remained. A replaced `mara-engine` report gave exit 1 and no evidence.
 
+Ruled out: accepting suites from the Nx cache. After two runs of the same inputs, Nx restored the report of the first with the output of the second. The run IDs differed, and the evidence command refused a valid run until the source changed. It now passes `--skip-nx-cache`.
+
 Ruled out: reading each page with `--no-daemon`. Every page evaluated the rules again, which took 107 s for 21 pages. The daemon of the same build returned identical rows in 17 s.
 
 Mara items: ADR-TEST-EVIDENCE, REQ-READ-TEST-REPORT, REQ-LEAN-TEST-EXECUTION, REQ-LEAN-TEST-RESULTS, REQ-LEAN-TEST-GATE.
