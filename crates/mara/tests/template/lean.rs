@@ -305,10 +305,39 @@ fn affected_tests_keep_each_contract_once_per_file_across_the_batch() {
             ["src/reset.rs"]
         ]),
     );
+    // Beside the nested rows, which `Project::input` keeps in `path.json`.
+    let file = project.root().join("flat.json");
+    let paths = [
+        "./src/auth/",
+        "src/auth/login.rs",
+        "src/reset.rs",
+        "src/reset.rs",
+    ];
+    fs::write(&file, serde_json::json!(paths).to_string()).unwrap();
+    let flat = format!("path=@{}", file.display());
     let reset = ["ADR-RESET", "ADR-RESET", "src/shared.rs"];
     // Project::rows collects a set, so check the raw row count too.
     let result = project.mara(&["query", "view", "affected-tests", "--input", &batch]);
     assert_eq!(result.json["rows"].as_array().unwrap().len(), 4);
+    let file = project.root().join("affected-tests.json");
+    let output = format!("--output={}", file.display());
+    let saved = project.mara(&[
+        "query",
+        "view",
+        "affected-tests",
+        "--input",
+        &batch,
+        &output,
+    ]);
+    assert_eq!(saved.status, 0, "{saved:#?}");
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    let paged = result.json["rows"].as_array().unwrap().iter();
+    assert_eq!(
+        saved,
+        paged
+            .map(|row| row["values"].clone())
+            .collect::<serde_json::Value>()
+    );
     assert_eq!(
         project.rows("view", "affected-tests", &["--input", &batch]),
         rows(&[
@@ -318,6 +347,8 @@ fn affected_tests_keep_each_contract_once_per_file_across_the_batch() {
             ["REQ-PLAN", "REQ-PLAN", "src/more.rs"]
         ])
     );
+    let from_flat = project.mara(&["query", "view", "affected-tests", "--input", &flat]);
+    assert_eq!(from_flat.json, result.json);
     assert_eq!(
         project.rows(
             "view",

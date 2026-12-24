@@ -23,8 +23,9 @@ pub struct InputDecl {
 pub enum Supplied {
     /// One value, given inline (`--input candidate=abc123`): one row of one column.
     Inline(String),
-    /// A JSON list of rows, each a list of values in column order: read from a file
-    /// (`--input result=@results.json`) or passed by MCP.
+    /// A JSON list of rows, each a list of values in column order, or for an input of one column
+    /// also a flat list of its values: read from a file (`--input result=@results.json`) or passed
+    /// by MCP.
     Rows(serde_json::Value),
 }
 
@@ -115,8 +116,9 @@ pub fn check_inputs(
 /// The rows of `value` for `input`, or the first that does not fit: a row with another number
 /// of columns, a value other than a string in a symbol column, or a value other than an
 /// integer from −2,147,483,648 to 2,147,483,647 in a number column. An inline value is one row
-/// of one column; in a number column it is written as a decimal integer. Rows and columns
-/// count from 1.
+/// of one column; in a number column it is written as a decimal integer. An input of one column
+/// also takes a flat list, each value one row; its first entry decides the form of all. Rows and
+/// columns count from 1.
 fn check_rows(input: &InputDecl, value: Supplied) -> Result<Vec<Vec<Value>>, InputError> {
     let name = &input.name;
     let invalid = |at: String, problem: String| {
@@ -157,12 +159,17 @@ fn check_rows(input: &InputDecl, value: Supplied) -> Result<Vec<Vec<Value>>, Inp
             )));
         }
     };
+    let flat = input.columns.len() == 1 && rows.first().is_some_and(|row| !row.is_array());
     let mut checked = Vec::with_capacity(rows.len());
     for (index, row) in rows.into_iter().enumerate() {
         let at = index + 1;
-        let serde_json::Value::Array(values) = row else {
-            let problem = format!("{} where a row is a list of values", kind(&row));
-            return Err(invalid(format!("row {at}"), problem));
+        let values = match row {
+            value if flat => vec![value],
+            serde_json::Value::Array(values) => values,
+            other => {
+                let problem = format!("{} where a row is a list of values", kind(&other));
+                return Err(invalid(format!("row {at}"), problem));
+            }
         };
         if values.len() != input.columns.len() {
             return Err(width(at, values.len()));

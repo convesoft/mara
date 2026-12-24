@@ -184,6 +184,8 @@ fn tool(operation: &Operation, project: bool) -> Tool {
     }
     for option in operation.options {
         let schema = match option.kind {
+            // A file of the CLI's caller (ADR-OUTPUT-CLI-ONLY).
+            Kind::Output => continue,
             Kind::Text => parameter("string", option.repeatable, option.help),
             Kind::Integer => parameter("integer", option.repeatable, option.help),
             // No document operation has a flag.
@@ -193,7 +195,7 @@ fn tool(operation: &Operation, project: bool) -> Tool {
                 "additionalProperties": {
                     "anyOf": [
                         {"type": "string"},
-                        {"type": "array", "items": {"type": "array"}},
+                        {"type": "array", "items": {"type": ["array", "string", "integer"]}},
                     ],
                 },
                 "description": option.help,

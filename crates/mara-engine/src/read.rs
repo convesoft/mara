@@ -27,7 +27,7 @@ pub(crate) use node::{Named, resolve};
 pub use page::{DIAGNOSTIC_BYTES, shown_diagnostics};
 pub use query::{
     ExplainedRow, GateRequest, JudgedItem, QueryRow, ReportRequest, RowsRequest, gate_page,
-    query_list, query_rows, report_page,
+    output_json, query_list, query_rows, report_page, selected_rows,
 };
 pub use relations::{
     Connection, ConnectionKind, Direction, Location, Neighbour, RelationPage, relation_list,

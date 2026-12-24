@@ -26,6 +26,7 @@ mod guide;
 mod init;
 #[cfg(not(target_arch = "wasm32"))]
 mod mcp;
+mod output;
 mod query;
 mod read;
 mod relink;
@@ -219,6 +220,9 @@ pub enum Kind {
     /// `<name>=<value>` or `<name>=@<file>`, an input a request supplies: in MCP one object from
     /// each input's name to one value as a string or to a list of rows.
     Inputs,
+    /// A file that the operation writes its rows to, relative to the client's working directory.
+    /// Only the CLI has it: MCP lists no parameter for it, and a browser may not send it.
+    Output,
     /// No value: `--<name>` alone, kept as an empty value. Only `daemon start` has one, and it
     /// is no MCP tool.
     Flag,

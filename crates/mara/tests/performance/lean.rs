@@ -24,6 +24,14 @@ const EXPORT: &[&str] = &[
     "verification-snapshot",
     "--input=snapshot_revision=base",
 ];
+/// [`EXPORT`] with every row in a file.
+const SAVE: &[&str] = &[
+    "query",
+    "execute",
+    "verification-snapshot",
+    "--input=snapshot_revision=base",
+    "--output=saved.json",
+];
 const CHANGES: &[&str] = &[
     "query",
     "view",
@@ -145,7 +153,11 @@ fn evidence(size: usize) -> TempDir {
 }
 
 fn run(dir: &TempDir, args: &[&str]) -> cli::Run {
-    let args = [args, &["--limit=100", "--format=json"]].concat();
+    let limit: &[&str] = match args {
+        SAVE => &[],
+        _ => &["--limit=100"],
+    };
+    let args = [args, limit, &["--format=json"]].concat();
     cli::run_with(dir.path(), &args, &[("HOME", dir.path())], 0)
 }
 
@@ -156,12 +168,19 @@ fn evidence_views_read_each_file_once_and_run_one_program() {
     for size in [1, 4] {
         let project = evidence(size);
         let files = (size * FILES) as u64;
-        for (args, supplied) in [(EXPORT, 0), (CHANGES, 1), (LINKS, 1), (EXECUTION, 1)] {
+        for (args, supplied) in [
+            (EXPORT, 0),
+            (SAVE, 0),
+            (CHANGES, 1),
+            (LINKS, 1),
+            (EXECUTION, 1),
+        ] {
             let run = run(&project, args);
             let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
             assert_eq!(result["diagnostics"], json!([]), "{args:?}");
             let first = &result["rows"][0]["values"][0];
             match args {
+                SAVE => assert!(result["rows_written"].as_u64().unwrap() > files),
                 CHANGES => assert_eq!(first, "ambiguous"),
                 _ => assert!(first.is_string(), "{args:?}"),
             }
@@ -195,7 +214,7 @@ fn evidence_views_growth_per_doubling() {
         panic!("scaling tests require a release build");
     }
     let projects = PULL_REQUEST_SIZES.map(|size| (size, evidence(size)));
-    for args in [EXPORT, CHANGES, EXECUTION] {
+    for args in [EXPORT, SAVE, CHANGES, EXECUTION] {
         scaling::check_growth(&projects, &format!("mara {}", args.join(" ")), |_, dir| {
             run(dir, args);
         });
