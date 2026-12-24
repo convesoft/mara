@@ -78,7 +78,8 @@ filterset = "binary_id(=mara::hosts)"
 # A `mara` that a test ends with SIGKILL, or with a signal in the middle of an evaluation, writes no
 # coverage, while the test keeps the coverage of its other processes and so is not selected as new.
 # This rule selects those tests for a change to the code of `mara`. Name a new test of that kind so
-# that the filter matches it, or add its name here.
+# that the filter matches it, or add its name here. Then list it in
+# scripts/check-coverage-selection.sh, which checks both rules.
 [[workspace.metadata.affected.rule]]
 globs = ["crates/mara-engine/src/**", "crates/mara/src/**"]
 filterset = "(binary_id(=mara::programs) & test(/^interrupt::/)) | (binary_id(=mara::daemon) & test(/killed|ends_before_it_answers|stale_socket/))"
