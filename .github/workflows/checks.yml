@@ -115,19 +115,9 @@ jobs:
 
       - name: Install host prerequisites
         if: inputs.suite == 'hosts'
-        env:
-          BROWSER: ${{ steps.scope.outputs.browser }}
-        run: |
-          if [[ "$BROWSER" == true ]]; then
-            pnpm exec playwright install --no-shell chromium &
-            browser=$!
-          fi
-          grammar=0
-          for language in rust typescript; do
-            cargo run --locked --quiet --bin mara -- --no-daemon code add "$language" || grammar=$?
-          done
-          if [[ -n "${browser:-}" ]]; then wait "$browser"; fi
-          exit "$grammar"
+        uses: ./.github/actions/host-prerequisites
+        with:
+          browser: ${{ steps.scope.outputs.browser }}
 
       - name: Hosts, other crates and project validation
         if: inputs.suite == 'hosts'
