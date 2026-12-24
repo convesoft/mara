@@ -41,5 +41,5 @@ fi
 queue=()
 if command -v berth > /dev/null; then queue=(berth); fi
 pnpm install --frozen-lockfile > /dev/null
-NX_DAEMON=false NX_USE_LOCAL=true NEXTEST_TEST_THREADS=8 "${queue[@]}" \
+NX_DAEMON=false NX_USE_LOCAL=true NEXTEST_TEST_THREADS=8 ${queue[@]+"${queue[@]}"} \
     pnpm nx run cargo-workspace:coverage-baseline --fullCollect --output-style=static

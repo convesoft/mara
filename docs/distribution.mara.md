@@ -163,6 +163,16 @@ At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.
 
 Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, and cargo-nextest 0.9.152. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned grammars with `mara code add rust` and `mara code add typescript` before validation.
 
+### Select tests locally
+
+`NX_RUST_TEST_MODE=affected pnpm nx affected -t test` runs the tests that coverage and the two rules select for the change of a worktree, against the baseline in its `target/affected`. Without a baseline it runs the whole suites of the affected projects. It needs cargo-affected at the commit that the nightly pins, and never stands for the full suites before submission.
+
+- After cloning, run `scripts/refresh-coverage-baseline.sh` once. It collects the baseline in the main checkout under the default profile: the target `coverage-artifacts` first links Soufflé and the Node addon beside the instrumented `mara` in `target/affected/build`. A worktree never collects.
+- A new worktree runs `scripts/copy-coverage-baseline.sh` in its setup, which copies the database and nx-rust's record of its context from the main checkout, or nothing when that has none. A baseline of an older commit stays valid: the changes since count as changes of the worktree, so selection only widens.
+- After a pull request merges, the agent that followed it runs `scripts/refresh-coverage-baseline.sh` again. It collects when the baseline is 10 or more commits behind `main`, or when a commit since changed `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`, and only if the main checkout is on a clean `main`, which it fast-forwards.
+- The collection is a full one with 8 test threads, through Berth where installed, so that other work on the machine goes on. It took 4 minutes on a 32-thread machine, against 90 s with all threads. A refresh of only the changed tests fails after a commit that changes no Rust code, because the six tests whose `mara` is stopped on purpose yield no coverage, and nx-rust then drops the baseline's record.
+- nx-rust uses a baseline only in the context of its collection, which holds `TMPDIR`, the versions of Node, nextest and the compiler, the Soufflé binary and the collector. Collect and test with the same `TMPDIR`. After an upgrade of one of the tools that changes none of the files above, run the script with `--force`, because it cannot see that the baseline no longer fits.
+
 ### Update reviewed branches
 
 The [branch updater](../.github/workflows/update-branches.yml) uses the private `convesoft-automation` GitHub App. Install it only on Mara with write access to contents and pull requests. The OIDC policy trusts this workflow on `main` for `push`, `pull_request_target` and `workflow_dispatch`. Keep the job on trusted code from `main`.
@@ -197,15 +207,6 @@ Before publication, [measure wall time on omahawk](performance.mara.md#measure-w
 For a partial publication, rerun failed jobs in the same run with the original artifacts. The rerun keeps the chosen dry run, so do not rerun jobs of that dry run until the release is complete. Once new artifacts replace the recorded ones, the live run fails, and a partial publication can no longer continue. Existing npm versions must match by SHA-1, the tag by commit, and uploaded assets by SHA-256. A mismatch fails the run. The job preserves existing release notes and retries incomplete uploads.
 
 ## Requirements
-
-### Select tests locally
-
-`NX_RUST_TEST_MODE=affected pnpm nx affected -t test` runs the tests that coverage and the two rules select for the change of a worktree, against the baseline in its `target/affected`. Without a baseline it runs the whole suites of the affected projects. It needs cargo-affected at the commit that the nightly pins, and never stands for the full suites before submission.
-
-- After cloning, run `scripts/refresh-coverage-baseline.sh` once. It collects the baseline in the main checkout under the default profile: the target `coverage-artifacts` first links Soufflé and the Node addon beside the instrumented `mara` in `target/affected/build`. A worktree never collects.
-- A new worktree runs `scripts/copy-coverage-baseline.sh` in its setup, which copies the database and nx-rust's record of its context from the main checkout, or nothing when that has none. A baseline of an older commit stays valid: the changes since count as changes of the worktree, so selection only widens.
-- After a pull request merges, the agent that followed it runs `scripts/refresh-coverage-baseline.sh` again. It collects when the baseline is 10 or more commits behind `main`, or when a commit since changed `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`, and only if the main checkout is on a clean `main`, which it fast-forwards.
-- The collection is a full one with 8 test threads, through Berth where installed, so that other work on the machine goes on. It took 4 minutes on a 32-thread machine, against 90 s with all threads. A refresh of only the changed tests fails after a commit that changes no Rust code, because the six tests whose `mara` is stopped on purpose yield no coverage, and nx-rust then drops the baseline's record.
 
 ---
 
