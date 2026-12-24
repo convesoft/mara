@@ -2,6 +2,10 @@
 title: Add a TSX grammar and test query to the catalog
 status: todo
 type: feature
+blocked_by:
+  - mara-4pqr6m
+  - mara-wf8ty3
+  - mara-jkdzkt
 discovered_from: mara-erbfdb
 created_at: 2026-12-22T18:45:46Z
 ---
