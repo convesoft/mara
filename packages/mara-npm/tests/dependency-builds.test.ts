@@ -9,7 +9,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { type TestContext, test } from "vitest";
+import { type TestContext, test, vi } from "vitest";
 import { environment, temporaryDirectory } from "./support.ts";
 
 const script = (name: string) =>
@@ -23,9 +23,12 @@ function repository(t: TestContext) {
   const main = path.join(directory, "main");
   const calls = path.join(directory, "calls");
   const bin = path.join(directory, "bin");
+  const left = path.join(directory, "left");
   const env: NodeJS.ProcessEnv = {
     ...environment(directory),
     CALLS: calls,
+    LEFT: left,
+    TMPDIR: directory,
     PATH: `${bin}:${process.env.PATH}`,
   };
   const git = (cwd: string, ...args: string[]) =>
@@ -41,6 +44,7 @@ function repository(t: TestContext) {
   standIn(
     "pnpm",
     `echo "pnpm $1 $2 $3" >>"$CALLS"; [ "$1" = nx ] || exit 0
+eval "\${DURING:-}"
 mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >target/affected/nx-rust-context.json`,
   );
 
@@ -87,7 +91,73 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
     assert.equal(result.status, 0, result.stderr);
     return fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n") : [];
   };
-  return { debug, build, worktree, copy, refresh };
+  const refreshTogether = async (extra: NodeJS.ProcessEnv) => {
+    fs.rmSync(calls, { force: true });
+    const runs = [1, 2].map(() =>
+      spawn(script("refresh-coverage-baseline"), {
+        cwd: main,
+        env: { ...env, ...extra },
+        stdio: "ignore",
+      }),
+    );
+    const ends = await Promise.all(runs.map((run) => once(run, "close")));
+    assert.deepEqual(
+      ends.map(([status]) => status),
+      [0, 0],
+    );
+    return fs.readFileSync(calls, "utf8").trim().split("\n");
+  };
+  const lockState = (seconds: number) => {
+    const lock = path.join(main, ".git", "refresh-coverage-baseline.lock");
+    return spawnSync("flock", ["--wait", `${seconds}`, lock, "true"]).status === 0
+      ? "free"
+      : "held";
+  };
+  // Whether the lock is held after a refresh whose pull leaves a process, as a credential daemon.
+  const pullLeavesProcess = () => {
+    standIn(
+      "upload-pack",
+      'sleep 60 </dev/null >/dev/null 2>&1 & echo $! >"$LEFT"; exec git-upload-pack "$@"',
+    );
+    git(main, "config", "remote.origin.uploadpack", "upload-pack");
+    refresh();
+    const pid = Number(fs.readFileSync(left, "utf8"));
+    t.onTestFinished(() => void process.kill(pid));
+    return lockState(0);
+  };
+  // Whether the lock is held after a kill during the pull or the collection, and once that ended.
+  const killedDuring = async (step: "pull" | "collection") => {
+    const begun = path.join(directory, "begun");
+    const end = path.join(directory, "end");
+    t.onTestFinished(() => fs.writeFileSync(end, ""));
+    const wait = 'echo x >"$BEGUN"; until [ -e "$END" ]; do sleep 0.02; done';
+    if (step === "pull") {
+      standIn("upload-pack", `${wait}; exec git-upload-pack "$@"`);
+      git(main, "config", "remote.origin.uploadpack", "upload-pack");
+    }
+    const run = spawn(script("refresh-coverage-baseline"), {
+      cwd: main,
+      env: { ...env, BEGUN: begun, END: end, DURING: step === "collection" ? wait : "" },
+      stdio: "ignore",
+    });
+    await vi.waitFor(() => assert.ok(fs.existsSync(begun)), { timeout: 10_000, interval: 20 });
+    const exited = once(run, "exit");
+    run.kill("SIGKILL");
+    await exited;
+    const during = lockState(0);
+    fs.writeFileSync(end, "");
+    return [during, lockState(10)];
+  };
+  return {
+    debug,
+    build,
+    worktree,
+    copy,
+    refresh,
+    refreshTogether,
+    pullLeavesProcess,
+    killedDuring,
+  };
 }
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
@@ -145,18 +215,51 @@ test("a copy that fails leaves no build and does not fail the setup", (t) => {
 });
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
-test("a refresh builds the main checkout's tests with both feature selections", (t) => {
+test("a refresh builds the main checkout's tests once", (t) => {
   const { build, refresh } = repository(t);
   const all = [
     "pnpm install --frozen-lockfile ",
     "cargo nextest run --workspace --locked --no-run",
-    "cargo nextest run --package=mara --locked --no-run",
     "pnpm nx run cargo-workspace:coverage-baseline",
   ];
   // A build that fails leaves the baseline to be collected.
   assert.deepEqual(refresh({ CARGO_STATUS: "1" }), all);
   // The baseline is current and must stay, but there is no build to copy.
-  assert.deepEqual(refresh(), all.slice(1, 3));
+  assert.deepEqual(refresh(), all.slice(1, 2));
   build("serde");
   assert.deepEqual(refresh(), []);
 });
+
+const collection = "pnpm nx run cargo-workspace:coverage-baseline";
+
+test("a refresh during which main moves leaves the new commits to the next one", (t) => {
+  const { build, refresh } = repository(t);
+  build("serde");
+  const commit = "git -c user.name=t -c user.email=t@localhost commit --quiet --all --message x";
+  const moved = refresh({ DURING: `echo "# x" >>crates/mara/Cargo.toml; ${commit}` });
+  assert.ok(moved.includes(collection));
+  assert.ok(refresh().includes(collection));
+  assert.deepEqual(refresh(), []);
+});
+
+test("of two refreshes at once, the second waits and finds the baseline current", async (t) => {
+  const { build, refreshTogether } = repository(t);
+  build("serde");
+  const calls = await refreshTogether({ DURING: "sleep 0.5" });
+  assert.equal(calls.filter((call) => call === collection).length, 1);
+});
+
+test("a process that the pull leaves behind does not hold the lock", (t) => {
+  const { build, pullLeavesProcess } = repository(t);
+  build("serde");
+  assert.equal(pullLeavesProcess(), "free");
+});
+
+test.for(["pull", "collection"] as const)(
+  "the %s of a killed refresh keeps the next one waiting",
+  async (step, t) => {
+    const { build, killedDuring } = repository(t);
+    build("serde");
+    assert.deepEqual(await killedDuring(step), ["held", "free"]);
+  },
+);

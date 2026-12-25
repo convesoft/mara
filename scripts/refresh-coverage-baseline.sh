@@ -2,8 +2,8 @@
 # Collects the coverage baseline in the main checkout when it is missing or stale, and builds the
 # tests there, so that new worktrees copy a current baseline (scripts/copy-coverage-baseline.sh) and
 # compiled dependencies (scripts/copy-dependency-builds.sh). Run it from any worktree after
-# cloning and after a pull request merges. It leaves the main checkout alone unless that is on
-# `main` with a clean tree, and then only fast-forwards it.
+# cloning, when you begin an issue and after a pull request merges. It leaves the main checkout
+# alone unless that is on `main` with a clean tree, and then only fast-forwards it.
 #
 # A baseline is stale when its last refresh is 10 or more commits behind `main`, not counting those
 # that change only the issues in `.zban/`, which no test reads, or when a commit since changed
@@ -23,6 +23,11 @@
 # on the machine goes on.
 set -euo pipefail
 
+# One refresh at a time: another waits, then finds the work done. The commands that this starts
+# inherit the lock, so that a collection keeps it when this script is killed.
+exec {lock}> "$(git rev-parse --path-format=absolute --git-common-dir)/refresh-coverage-baseline.lock"
+flock "$lock"
+
 force=false
 if [[ ${1:-} == --force ]]; then force=true; fi
 
@@ -32,18 +37,21 @@ if [[ $(git branch --show-current) != main || -n $(git status --porcelain) ]]; t
     echo "refresh-coverage-baseline: $main is not on a clean main; nothing collected" >&2
     exit 0
 fi
-git pull --quiet --ff-only
+# Git can start a credential daemon, which would hold the lock for minutes, so Git does not get it.
+# The subshell keeps it until the pull ends, even when this script is killed: a second pull beside
+# the first can leave changes in the checkout. `&& :` stops Bash from replacing the subshell by Git.
+(git pull --quiet --ff-only {lock}>&- && :)
+# `main` can move while this runs, as when T3 Code pulls it. Recording the commit from before the
+# collection then makes the next refresh look at the commits since.
+start=$(git rev-parse HEAD)
 
 queue=()
 if command -v berth > /dev/null; then queue=(berth); fi
-# Builds the tests for the worktrees to copy. Cargo selects other features for the whole workspace
-# than for `mara` alone, which one test suite through Nx uses, so that each has builds of its own.
+# Builds the tests for the worktrees to copy. A command for one crate uses the same builds of the
+# dependencies (ADR-HAKARI-FEATURES).
 warm() {
-    local selection
-    for selection in --workspace --package=mara; do
-        ${queue[@]+"${queue[@]}"} cargo nextest run "$selection" --locked --no-run \
-            || echo "refresh-coverage-baseline: cannot build the tests with $selection; worktrees copy older builds" >&2
-    done
+    ${queue[@]+"${queue[@]}"} cargo nextest run --workspace --locked --no-run \
+        || echo "refresh-coverage-baseline: cannot build the tests; worktrees copy older builds" >&2
 }
 
 record=target/affected/nx-rust-context.json
@@ -94,4 +102,4 @@ else
         fi
     fi
 fi
-git rev-parse HEAD > "$refreshed"
+echo "$start" > "$refreshed"
