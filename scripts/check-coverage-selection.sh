@@ -36,6 +36,9 @@ mara::programs interrupt::a_signal_to_the_mcp_server_ends_the_evaluation'
 
 note() { echo "check-coverage-selection: $*" >&2; }
 fail() { note "$*"; exit 1; }
+# Notes the seconds since the last call, or since the start, as the time of the step $*.
+took() { note "$* took $((SECONDS - mark)) s"; mark=$SECONDS; }
+mark=$SECONDS
 
 export LC_ALL=C NX_DAEMON=false NX_USE_LOCAL=true NX_RUST_TEST_MODE=affected
 here=$(git rev-parse --show-toplevel)
@@ -55,13 +58,17 @@ for directory in debug souffle-2.5 souffle-2.5-wasm; do
     fi
 done
 cd "$clone"
+took "the clone with its copy of the builds"
 pnpm install --frozen-lockfile > /dev/null
+took "pnpm install"
 
 # Runs tests with the Nx command after $1 and writes the cases of the JUnit reports to $1.
 execute() {
     rm -rf target/nx-rust/junit
     pnpm nx "${@:2}" --skip-nx-cache --output-style=static > "$scratch/log" 2>&1 ||
         { cat "$scratch/log" >&2; fail "the affected run failed"; }
+    # Cargo's build times and nextest's summaries, which split the time of the run.
+    sed 's/\x1b\[[0-9;]*m//g' "$scratch/log" | grep -E 'Finished `|Summary \[' | sed 's/^ */  /' >&2 || true
     sed -nE 's/.*<testcase name="([^"]+)" classname="([^"]+)".*/\2 \1/p' target/nx-rust/junit/*.xml | sort > "$1"
 }
 
@@ -78,7 +85,9 @@ cargo affected status --report-json "$scratch/report.json" --report-detail full 
 jq -e '.cache.status == "hit-exact" and .selection.summary.skipped > 0' "$scratch/report.json" > /dev/null ||
     fail "the check needs a baseline collected at HEAD that narrows the tests: $(jq -c '[.cache.status, .selection.summary]' "$scratch/report.json")"
 jq -r '.selection.selected_tests[] | "\(.binary_id) \(.test_name)"' "$scratch/report.json" | sort > "$scratch/selected"
+took "cargo-affected's report"
 execute "$scratch/executed" affected -t test --base=HEAD
+took "the affected run"
 same "$scratch/selected" "$scratch/executed" "the run executed other cases (>) than cargo-affected selected (<)"
 missing=$(comm -23 <(sort <<< "$expected") "$scratch/executed")
 [[ -z $missing ]] || fail "an edit of $source does not run these cases. Correct the rules in Cargo.toml, or this script after a rename:"$'\n'"$missing"
@@ -90,9 +99,12 @@ cargo nextest list --workspace --locked -E 'package(=mara-in-process)' --message
 [[ -n $(comm -13 "$scratch/executed" "$scratch/suite") ]] ||
     fail "the edit of $source already ran every listed test of mara-in-process, so the runs below would prove nothing"
 mkdir "$scratch/tmp"
+took "listing the suite of mara-in-process"
 TMPDIR=$scratch/tmp execute "$scratch/incompatible" run mara-in-process:test
+took "the run with an incompatible baseline"
 same "$scratch/suite" "$scratch/incompatible" "with an incompatible baseline the run executed other cases (>) than the suite (<)"
 rm -r target/affected
 execute "$scratch/absent" run mara-in-process:test
+took "the run without a baseline"
 same "$scratch/suite" "$scratch/absent" "without a baseline the run executed other cases (>) than the suite (<)"
 note "with an incompatible baseline and with none, the $(wc -l < "$scratch/suite") cases of mara-in-process ran"
