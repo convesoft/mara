@@ -30,7 +30,7 @@ Cause: `create_dir` in `crates/mara/src/caller.rs:175-180` calls `restore` for a
 
 [The daemon](../docs/daemon.mara.md) says that a directory it creates gets the mode that it gets in direct mode.
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] A directory created through the daemon has the mode that direct mode gives it below a setgid directory
 - [ ] A daemon test compares both modes below a setgid directory

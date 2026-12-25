@@ -34,7 +34,7 @@ Cause: the `link-lost` rule at `crates/mara/templates/lean/rules/changes.dl:441`
 
 See REQ-LEAN-VERIFICATION-CHANGES in [compare revisions](../docs/comparison.mara.md).
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] The view reports the marker on line 3 as lost or unclear in the case above
 - [ ] Both copies of the rules stay identical, and a test covers one changed and one deleted marker in a file

@@ -83,7 +83,7 @@ Cause: a converted document has no `:::mara` blocks left. `resume_label_relation
 
 This breaks ADR-CONVERSION-RERUN, which says that no user data is lost, and the statement in [migration](../docs/migration.mara.md) that a rerun writes the files an uninterrupted run writes.
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`. The second check of the audit also ran the variant with the assertion in the body, which was not run again.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`. The second check of the audit also ran the variant with the assertion in the body, which was not run again.
 
 - [ ] A rerun after a stop at any file gives the files of an uninterrupted run, for inverse assertions in metadata and in a body, whichever document sorts first
 - [ ] `stops.rs` has a fixture whose inverse assertion is in the document that is written first

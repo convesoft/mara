@@ -73,7 +73,7 @@ Cause: `crates/mara/src/convert.rs:117-130` reads the old schema from its config
 
 See ADR-CONVERSION-RERUN and REQ-CONVERT-DIRECTIVE-CORPUS in [migration](../docs/migration.mara.md).
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`. The stop in the second case was simulated by deleting the file.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`. The stop in the second case was simulated by deleting the file.
 
 - [ ] The conversion never replaces a `.mara/schema.toml` that it did not write itself without saying so
 - [ ] A 0.3.0 schema stored as `.mara/schema.toml` converts, and a rerun after a stop at any file completes

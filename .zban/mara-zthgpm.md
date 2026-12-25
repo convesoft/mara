@@ -30,7 +30,7 @@ Cause: the `bare-id-value` message at `crates/mara-engine/src/validation/checks.
 
 [Validation](../docs/validation.mara.md) says that a message quotes at most 100 characters of a value.
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] The `bare-id-value` message quotes at most 100 characters of the value
 - [ ] `project validate` reports the row above and the other diagnostics of the project

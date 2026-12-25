@@ -36,7 +36,7 @@ Cause: the planner draws a random MID on every run (`crates/mara-engine/src/fix.
 
 REQ-INTERRUPTED-EDIT-LOSES-NOTHING in [the write procedure](../docs/authoring/writes.mara.md) lists what an interrupted edit may leave. A link to a MID that no item has is not in that list.
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] After a stop at any file, rerunning `project fix` leaves a project without a broken link
 - [ ] The interruption cases of `crates/mara/tests/fix.rs` cover a link to an item in a later file that has no anchor yet

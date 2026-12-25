@@ -35,7 +35,7 @@ Cause: the two `test-shortfall` rules count separately. The rule by name (`crate
 
 REQ-LEAN-TEST-CHANGES in [compare revisions](../docs/comparison.mara.md) says that a `loss` row must appear when more tests are missing than new ones could replace.
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This issue covers two of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] `test-changes` gives a `loss` row for the case above, and none when the new tests can replace every lost one
 - [ ] The template and `.mara/rules/changes.dl` stay identical, and a test covers a new test that matches by name and by file

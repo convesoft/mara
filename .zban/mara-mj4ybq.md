@@ -26,7 +26,7 @@ Cause: `refuse` in `repository` at `crates/mara-engine/src/config.rs:157` puts t
 
 See [the commands that download](../docs/code.mara.md).
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the lead of the audit and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] No refusal of a repository URL prints its user name or password, whichever check refuses it
 - [ ] A test covers a URL with credentials that breaks another rule as well

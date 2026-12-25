@@ -64,7 +64,7 @@ Cause: `meta` at `crates/mara/src/convert/scan.rs:173` returns nothing for a val
 
 See REQ-CONVERT-DIRECTIVE-CORPUS in [migration](../docs/migration.mara.md).
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`. The mention by the old MID was run only by the second check of the audit.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`. The mention by the old MID was run only by the second check of the audit.
 
 - [ ] A metadata line without a space after the second colon converts as 0.3.0 read it, for `:mid:`, `:title:`, fields and relations
 - [ ] A test covers a mention by the MID of such an item

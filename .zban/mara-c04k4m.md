@@ -78,7 +78,7 @@ Cause: `crates/mara/src/convert/discover.rs:88` skips such a name with `else { c
 
 See REQ-CONVERT-DIRECTIVE-CORPUS in [migration](../docs/migration.mara.md).
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] The conversion refuses a directory whose name is not UTF-8 with a diagnostic that says to rename it, and writes nothing
 - [ ] A test on Linux covers it

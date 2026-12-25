@@ -21,7 +21,7 @@ There is no command that shows it without a changed `mara`. The path through the
 
 See REQ-EVALUATION-TIME-LIMIT in [evaluation](../docs/rules/evaluation.mara.md).
 
-Checked: Traced through the code by the audit's second check, not reproduced. The files named are unchanged on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Traced through the code by the audit's second check, not reproduced. The files named are unchanged on `main` at `dd96849d`.
 
 - [ ] The tests fail when `mara` does not end well before the time limit of the evaluation after SIGTERM, SIGINT and SIGHUP, from the CLI and the MCP server
 - [ ] With `interrupt::pending()` taken out in a separate build, the tests fail

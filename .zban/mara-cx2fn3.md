@@ -19,7 +19,7 @@ The result is the outcome of another entry. An index out of range, or an entry o
 
 See REQ-NEVER-STALE in [the daemon](../docs/daemon.mara.md).
 
-Checked: Traced through the code by the audit's second check, not reproduced. The files named are unchanged on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Traced through the code by the audit's second check, not reproduced. The files named are unchanged on `main` at `dd96849d`.
 
 - [ ] A request resolves the name of its entry in the configuration that it evaluates
 - [ ] A test changes the order of the entries between the two steps, at a controlled point and not by timing

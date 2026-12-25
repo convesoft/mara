@@ -82,7 +82,7 @@ Cause: no rule of `crates/mara/templates/engineering/rules/readiness.dl` reads `
 
 REQ-TEMPLATE-GATES-PROVE-READINESS in [readiness](../docs/template/readiness.mara.md) says that a missing fact cannot prove readiness. An incomplete code scan already makes an item unavailable.
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`. The case without read permission was run only by the second check of the audit.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`. The case without read permission was run only by the second check of the audit.
 
 - [ ] The three engineering gates never pass while a document could not be read
 - [ ] A test covers a document that is not UTF-8 and one that cannot be opened, for each gate

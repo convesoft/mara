@@ -28,7 +28,7 @@ Cause: `remove` at `crates/mara-engine/src/write.rs:527` passes `span.end - 1` t
 
 See REQ-DELETE-ITEM and REQ-MOVE-ITEM in [authoring](../docs/authoring/index.mara.md).
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the lead of the audit and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] `item delete` and `item move` work for an item whose last character takes two, three or four bytes, with and without a newline at the end of the file
 - [ ] A CLI test covers both commands and compares the rest of the file

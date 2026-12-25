@@ -37,7 +37,7 @@ Cause: `place` at `crates/mara/templates/lean/rules/results.dl:30-32` puts a `ru
 
 See REQ-LEAN-TEST-RESULTS and REQ-LEAN-TEST-GATE.
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] A `runtests()` case counts only for a declaration of a PostgreSQL function, and is `unknown_file` when there is none
 - [ ] Both copies of the rule stay identical, and a test covers a test of the same name in another language

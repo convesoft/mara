@@ -35,7 +35,7 @@ Cause: the anchor `.` at `queries/javascript/tests.scm:9` requires the title to 
 
 See REQ-TEST-DECLARATIONS and REQ-LEAN-TEST-GATE in [test results](../docs/results.mara.md).
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This issue covers two of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] Both queries find a test, a table test and a suite with a comment before the title
 - [ ] The catalog, `.mara/config.toml` and `docs/results.mara.md` name the commit of the new queries

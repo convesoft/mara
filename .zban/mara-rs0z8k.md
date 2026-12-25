@@ -54,7 +54,7 @@ Cause: `relabel` at `crates/mara-engine/src/relink/links.rs:214` looks for the e
 
 See REQ-RENAME-ID and ADR-READ-BACK-EVERY-EDIT in [authoring](../docs/authoring/index.mara.md).
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the lead of the audit and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`.
 
 - [ ] The rename keeps the destination of such a link, or refuses the edit and changes no file
 - [ ] A CLI test covers a `]` in an HTML attribute of the link text

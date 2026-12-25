@@ -66,7 +66,7 @@ Cause: `patterns` at `crates/mara/src/convert/discover.rs:128` compiles the patt
 
 See REQ-CONVERT-DIRECTIVE-CORPUS in [migration](../docs/migration.mara.md).
 
-Checked: Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`. The pattern `docs//*.mara.md` was run only by the second check of the audit.
+Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a second time. This is one of the checked ones that held. Reproduced twice with `mara` 0.4.1-rc.3 in a disposable project: by the audit's second check and again when this issue was filed. The product code is the same at `11355cbd` and on `main` at `dd96849d`. The pattern `docs//*.mara.md` was run only by the second check of the audit.
 
 - [ ] The conversion reads such a pattern as 0.3.0 did, and the new configuration holds a pattern that 0.4 accepts
 - [ ] A test covers `./docs/*.mara.md` and `docs//*.mara.md`
