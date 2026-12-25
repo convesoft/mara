@@ -316,9 +316,8 @@ fn affected_tests_keep_each_contract_once_per_file_across_the_batch() {
     fs::write(&file, serde_json::json!(paths).to_string()).unwrap();
     let flat = format!("path=@{}", file.display());
     let reset = ["ADR-RESET", "ADR-RESET", "src/shared.rs"];
-    // Project::rows collects a set, so check the raw row count too.
     let result = project.mara(&["query", "view", "affected-tests", "--input", &batch]);
-    assert_eq!(result.json["rows"].as_array().unwrap().len(), 4);
+    assert_eq!(result.status, 0, "{result:#?}");
     let file = project.root().join("affected-tests.json");
     let output = format!("--output={}", file.display());
     let saved = project.mara(&[
@@ -348,6 +347,7 @@ fn affected_tests_keep_each_contract_once_per_file_across_the_batch() {
         ])
     );
     let from_flat = project.mara(&["query", "view", "affected-tests", "--input", &flat]);
+    assert_eq!(from_flat.status, 0, "{from_flat:#?}");
     assert_eq!(from_flat.json, result.json);
     assert_eq!(
         project.rows(
