@@ -1,0 +1,5 @@
+// @mara verifies REQ-API
+#[test]
+fn second_time() {
+    if std::env::var("NEXTEST_ATTEMPT").unwrap() == "1" { panic!("first") }
+}
