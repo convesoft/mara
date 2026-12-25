@@ -2,6 +2,9 @@
 
 #![cfg(unix)]
 
+#[path = "support/file_limit.rs"]
+mod file_limit;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -13,6 +16,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use mara_engine::document::is_mid;
 use serde_json::Value;
+
+use file_limit::limit_file_size;
 
 const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
 
@@ -1340,36 +1345,7 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
                 Stop::Killed | Stop::WriteFails => {
                     let mut command = project.command(&["project", "fix"]);
                     let ignore = matches!(stop, Stop::WriteFails);
-                    let limit = limit as libc::rlim_t;
-                    // SAFETY: the closure runs in the child before `exec` and calls only
-                    // `getrlimit`, `setrlimit` and `signal`, which are async-signal-safe.
-                    unsafe {
-                        command.pre_exec(move || {
-                            let rlimit = libc::rlimit {
-                                rlim_cur: limit,
-                                rlim_max: limit,
-                            };
-                            if libc::setrlimit(libc::RLIMIT_FSIZE, &rlimit) != 0 {
-                                return Err(std::io::Error::last_os_error());
-                            }
-                            // A soft core limit of 1 byte where the hard limit allows it: then a
-                            // piped `core_pattern` records no crash for SIGXFSZ.
-                            let mut core = libc::rlimit {
-                                rlim_cur: 0,
-                                rlim_max: 0,
-                            };
-                            if libc::getrlimit(libc::RLIMIT_CORE, &mut core) == 0
-                                && core.rlim_max >= 1
-                            {
-                                core.rlim_cur = 1;
-                                libc::setrlimit(libc::RLIMIT_CORE, &core);
-                            }
-                            if ignore {
-                                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
-                            }
-                            Ok(())
-                        });
-                    }
+                    limit_file_size(&mut command, limit, ignore);
                     Run::of(command.output().unwrap())
                 }
                 Stop::Changed | Stop::RenameFails => {
@@ -1440,6 +1416,24 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
             assert_eq!(project.diagnostics(), left, "{name}");
         }
     }
+}
+
+/// The limit kills a writer whose test process ignores `SIGXFSZ`, as some launchers make it.
+#[test]
+fn the_file_size_limit_kills_a_fix_that_inherits_an_ignored_signal() {
+    let project = Project::with(&three_directories());
+    let mut command = project.command(&["project", "fix"]);
+    // SAFETY: the closure runs in the child before `exec` and calls only `signal`, which is
+    // async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    limit_file_size(&mut command, 1, false);
+    let run = Run::of(command.output().unwrap());
+    assert_eq!(run.status.signal(), Some(libc::SIGXFSZ), "{run:?}");
 }
 
 /// A fix started while another writer holds the lock waits, then applies to what that writer left.
