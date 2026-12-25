@@ -29,7 +29,7 @@ const VERSIONS: [i64; 3] = [1, 2, 3];
 
 /// Reads the 0.3.0 configuration. What it leaves out joins `entries`. A configuration that is not
 /// TOML, or lacks a supported format version, a schema path below the project root or an include
-/// list of strings, is refused with diagnostics at its lines. The patterns are not checked here.
+/// list of strings, is refused with diagnostics at its lines.
 pub fn read(contents: &[u8], entries: &mut Vec<Entry>) -> Result<Legacy, Vec<Diagnostic>> {
     let line_of = |span: Range<usize>| {
         1 + contents[..span.start.min(contents.len())]
