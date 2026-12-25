@@ -27,7 +27,7 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
   scope=validate
   while IFS= read -r -d '' path; do
     case "$path" in
-      # No test, build or package reads the agent rules either.
+      # No test, build or package reads the agent rules.
       docs/*|.zban/*|AGENTS.md) ;;
       packages/mara-npm/*|packages/mara-browser/*) select_scope packages ;;
       crates/*/Cargo.toml) scope=full; break ;;

@@ -138,7 +138,7 @@ Each pull request and push to `main` runs [three jobs](../.github/workflows/chec
 | Native | Run the complement of the `ci-functional` filter on a full run, which alone is split across both functional shards. |
 | Release | Check formatting, lint and types for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
 
-Pushes to `main` run every check in the table for the entire workspace, except that a push that changes only `.zban/` needs only project validation and zban: no test, build or package reads the issues. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/`, and to `AGENTS.md`, need only project validation and zban: no test, build or package reads them. For the other files, use this table.
+Pushes to `main` run every check in the table for the entire workspace, except that a push that changes only `.zban/` needs only project validation and zban: no test, build or package reads the issues. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. So does a change to `AGENTS.md`, which no test, build or package reads. For the other files, use this table.
 
 | Changed files | Functional tests |
 | --- | --- |
