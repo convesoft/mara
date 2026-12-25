@@ -33,7 +33,7 @@ Continue with [the states](#read-the-states). See also [what Mara reads from eac
 - `cargo metadata` gives the crate root of each test binary, so the package name can differ from its directory. A test in modules can be declared in several places. For `math::tests::works` in the library of a crate below `app/`, they are module `math::tests` in `app/src/lib.rs`, module `tests` in `app/src/math.rs` and `app/src/math/mod.rs`, and `app/src/math/tests.rs` and `app/src/math/tests/mod.rs`.
 - A name that no Rust function can have, as a custom harness can give its cases, is a test of the crate root.
 - With `flaky-result = "fail"`, a case that passed on a retry is reported as `fail`, as nextest reports it.
-- The cases that `rstest` and `test-case` generate from a function count for that function. A case is `no_declaration` when another macro or a function of another file generates its test, or when a harness of its own names it. It is `unknown_file` when `cargo metadata` describes no such binary, as for a setup script.
+- The cases that `rstest` and `test-case` generate from a function count for that function. A case can be `no_declaration` when a macro or a function of another file generates a test that Mara does not recognize, or when a custom harness gives it a name that matches no declaration. It is `unknown_file` when `cargo metadata` describes no such binary, as for a setup script.
 
 ## Match Vitest cases to linked tests
 
@@ -50,7 +50,7 @@ mara results read target/vitest.json --reporter vitest \
 
 Query the rows as for nextest. To give both reports in one request, join the two lists. See [what Mara reads from each runner](#what-mara-reads-from-each-runner).
 
-`mara results read` refuses a report in which no test has a location. A test that a function of another file declares has the line of that function's call, so its case is `no_declaration`.
+`mara results read` refuses a report that has tests when none of them has a location. A test that a function of another file declares has the line of that function's call, so its case is `no_declaration`.
 
 Vitest prints an error that no test caught, exits with a failure and leaves it out of the JSON report. Check its exit status too.
 
@@ -305,7 +305,7 @@ Pass `--complete test_case` only when the rows hold every shard of a run without
 | --- | --- |
 | `ambiguous` | The case fits several tests |
 | `no_declaration` | The file is known, but source declares no such test there. The test can be generated, or the case can be a [failure outside tests](#what-mara-reads-from-each-runner) |
-| `unknown_file` | Neither the report nor what the runner's option supplies gives a file of the project that could declare the test. The case can also be a [failure outside tests](#what-mara-reads-from-each-runner) |
+| `unknown_file` | No declaration fits the case, and none of its rows has a path. The case can also be a [failure outside tests](#what-mara-reads-from-each-runner) |
 
 ### When a case fits several tests
 
@@ -412,8 +412,8 @@ The runner is the value of `--reporter`. An attempt is one result that Mara take
 | Runner | Report | Option | `run` | `case` | Line | Attempts | Failure outside tests |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [`nextest`](#match-nextest-cases-to-linked-tests) | JUnit XML | `--cargo-metadata`, the output of `cargo metadata` | nextest's UUID | `<binary> <test>` | None | The first execution and each retry | A setup script: `@setup-script:<name> <name>`, with nextest's result. One that passed is a case too |
-| [`pytest`](#match-pytest-cases-to-linked-tests) | JUnit XML in the `xunit1` form | None | The start time | pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`, or `<module>.<class>::<test>` when the function is in another file than its case | The first line of the function, with its decorators | Each time that the report repeats the case, for another run or for a cleanup that failed after the test did. A `pass` before another attempt becomes `fail`, because the report leaves out that failure | A module that could not be imported: `<file>`, `error`. A failure of pytest itself: `pytest::internal`, `error` |
-| [`vitest`](#match-vitest-cases-to-linked-tests) | JSON | None | The start time | `<file>:<line> <suites> > <test>` | The line of the test's call | One, or a `fail` and a `pass` for a test that passed after any number of retries. A test that never ended, because its worker crashed, is `error` | A file that did not load, or whose tests do not explain its failure: `<file>`, `error` |
+| [`pytest`](#match-pytest-cases-to-linked-tests) | JUnit XML in the `xunit1` form | None | The start time | pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`, or `<classname>::<test>` when the reported class name does not match the module of the file, as `web.test_notes::test_retries` or `web.test_notes.TestLocal::test_opens` for a function of another file | The first line of the function, with its decorators | Each time that the report repeats the case, for another run or for a cleanup that failed after the test did. A `pass` before another attempt becomes `fail`, because the report leaves out that failure | A module that could not be imported: `<file>`, `error`. A failure of pytest itself: `pytest::internal`, `error` |
+| [`vitest`](#match-vitest-cases-to-linked-tests) | JSON | None | The start time | `<file>:<line> <suites> > <test>` | The line of the test's call | One, or a `fail` and a `pass` for a test that passed after any number of retries. A test that never ended, because its worker crashed, is `error` | A file that did not load, or whose tests do not explain its failure, as when `afterAll` failed: `<file>`, `error` |
 | [`go-test`](#match-go-test-cases-to-linked-tests) | The events of `go test -json` | `--go-list`, the output of `go list -json` | The time of the first event that has one | `<import path> <test>` | None | Each start of the test. One that never ended is `error` | A package that failed or never ended, when no test failed or was cut off: `<import path>`, `error` |
 | [`bats`](#match-bats-cases-to-linked-tests) | JUnit XML | `--base-path`, the first path that Bats was given | The time that Bats gives the results of the file | `<file> <title>` | None | One. The report shows no retry | `setup_file` or `setup_suite`: `setup_suite <title>`, `fail` |
 | [`pg_prove`](#match-pgtap-cases-to-linked-tests) | A directory with the TAP of each script. Mara reads every file below it | None | Empty | `<script> <number> <description>` | None | One | A script that stopped, ran another number of assertions than it planned or numbered them wrongly: `<script>`, `error`. A script whose plan skips everything, as `1..0 # SKIP`, is the same case with `skipped` |

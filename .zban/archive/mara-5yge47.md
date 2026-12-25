@@ -48,3 +48,5 @@ Ruled out:
 The review found three false statements in the new text, now corrected: Mara reads no file of `--source` or `--base-path`, cases of `rstest` and `test-case` count for their function, and only a plan that skips everything gives a `skipped` script. The time of a Go run and the warning about a pytest case that runs twice are corrected too.
 
 The second review corrected three more statements: each `--source` has to be a file in the project, an attempt is a result that Mara takes from the report and not always one execution, and Mara refuses a pytest report whose cases all lack a file.
+
+The third review compared every cell and new sentence with the readers. It corrected when a nextest case is `no_declaration`, what `unknown_file` means, when Mara refuses a Vitest report without locations, the name of a pytest case whose function is in another file, and the example of a failed Vitest hook.
