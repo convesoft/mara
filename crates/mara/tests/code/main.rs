@@ -105,7 +105,7 @@ pub struct Project {
 impl Drop for Project {
     fn drop(&mut self) {
         if let Some(daemon) = self.daemon.get_mut().take() {
-            daemon.stop(&self.root(), self.home.path());
+            daemon.stop(self);
         }
     }
 }
@@ -203,18 +203,12 @@ impl Project {
     /// Runs `mara <args>` in the project root without a daemon, in the environment of [`client`]
     /// with `env` added.
     pub fn mara(&self, args: &[&str], env: &[(&str, &Path)]) -> Command {
-        let mut command = client(&self.root(), self.home.path(), args);
+        let mut command = client(self, args);
         command.env("MARA_NO_DAEMON", "1");
-        command.envs(self.catalog_env());
         for (name, value) in env {
             command.env(name, value);
         }
         command
-    }
-
-    /// The variable that names [`Project::catalog`].
-    fn catalog_env(&self) -> Option<(&'static str, &Path)> {
-        Some(("MARA_TEST_GRAMMAR_CATALOG", self.catalog.as_deref()?))
     }
 
     /// Runs `mara <args>` and requires exit status `status`.
@@ -328,19 +322,20 @@ impl Project {
     }
 }
 
-/// `mara <args>` in `root`, isolated from the test's environment but for what is set here. The
+/// `mara <args>` in the root of `project`, with its `HOME` and catalog, isolated from the test's environment but for what is set here. The
 /// test's `TMPDIR` receives the private directories of program runs.
-fn client(root: &Path, home: &Path, args: &[&str]) -> Command {
+fn client(project: &Project, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
     command
         .args(args)
-        .current_dir(root)
+        .current_dir(project.root())
         .env_clear()
         // cargo-affected names the file for this test's coverage; without it an instrumented
         // `mara` writes a profile into the directory it runs in.
         .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
         .env("TMPDIR", std::env::temp_dir())
-        .env("HOME", home)
+        .env("HOME", project.home.path())
+        .envs((project.catalog.as_ref()).map(|file| ("MARA_TEST_GRAMMAR_CATALOG", file)))
         .env(LOAD_MS.0, LOAD_MS.1);
     command
 }
@@ -379,7 +374,7 @@ struct Daemon {
 
 #[cfg(target_os = "linux")]
 impl Daemon {
-    /// Starts a daemon of `project`, with its `HOME` and catalog in the environment.
+    /// Starts a daemon of `project` in the environment of [`client`].
     fn start(project: &Project) -> Daemon {
         // Short enough for the socket path, with mode 0700.
         let runtime = tempfile::Builder::new()
@@ -389,10 +384,7 @@ impl Daemon {
             .expect("create a temporary directory");
         let daemons = daemons::Daemons::new(runtime.path(), None);
         let args = ["--format", "json", "daemon", "start"];
-        let started = Self::command(runtime.path(), &project.root(), project.home.path(), &args)
-            .envs(project.catalog_env())
-            .output()
-            .expect("run mara");
+        let started = Self::run(runtime.path(), project, &args);
         assert!(started.status.success(), "daemon start: {started:?}");
         let start: Value = serde_json::from_slice(&started.stdout).expect("a JSON start result");
         Daemon {
@@ -403,18 +395,11 @@ impl Daemon {
         }
     }
 
-    /// `mara <args>` in `root` as a client of the daemon.
-    fn command(runtime: &Path, root: &Path, home: &Path, args: &[&str]) -> Command {
-        let mut command = client(root, home, args);
+    /// Runs `mara <args>` in `project` as a client of the daemon.
+    fn run(runtime: &Path, project: &Project, args: &[&str]) -> Output {
+        let mut command = client(project, args);
         command.env("XDG_RUNTIME_DIR", runtime);
-        command.stdin(Stdio::null());
-        command
-    }
-
-    /// Runs [`Daemon::command`].
-    fn run(runtime: &Path, root: &Path, home: &Path, args: &[&str]) -> Output {
-        let mut command = Self::command(runtime, root, home, args);
-        command.output().expect("run mara")
+        command.stdin(Stdio::null()).output().expect("run mara")
     }
 
     /// Runs `all` through the daemon on the files `before`, as `project` held them before
@@ -423,14 +408,14 @@ impl Daemon {
     /// mode left as it was, its mtime included, as it was: for a read, every file.
     #[track_caller]
     fn compare(&mut self, project: &Project, all: &[&str], direct: &Output, before: &Files) {
-        let (root, home) = (project.root(), project.home.path());
+        let root = project.root();
         let expected = project.files();
         restore(&root, &expected, before);
         let start = project.tree();
         let runtime = self.runtime.path();
-        let daemon = Self::run(runtime, &root, home, all);
+        let daemon = Self::run(runtime, project, all);
         let args = ["--format", "json", "daemon", "status"];
-        let status = Self::run(runtime, &root, home, &args);
+        let status = Self::run(runtime, project, &args);
         let status: Value = serde_json::from_slice(&status.stdout).expect("a JSON status");
         assert_eq!(status["pid"], self.pid, "{all:?}: daemon changed: {status}");
         let served = status["served"].as_u64();
@@ -476,8 +461,8 @@ impl Daemon {
     }
 
     /// Stops the daemon, which then removes its socket, and waits once until none runs.
-    fn stop(self, root: &Path, home: &Path) {
-        let _ = Self::run(self.runtime.path(), root, home, &["daemon", "stop"]);
+    fn stop(self, project: &Project) {
+        let _ = Self::run(self.runtime.path(), project, &["daemon", "stop"]);
         drop(self.daemons);
     }
 }

@@ -469,8 +469,8 @@ fn at_the_grammar_level_a_code_link_leaf_is_at_the_marker() {
 }
 
 /// A program without code links loads no grammar; one with code links loads it once in its
-/// process, as the events that `MARA_TEST_GRAMMAR_EVENTS` records count it, and each request scans
-/// each code file once.
+/// process, as the events that `MARA_TEST_GRAMMAR_EVENTS` records in a debug build count it, and
+/// each request scans each code file once.
 #[test]
 fn a_process_loads_a_grammar_once_and_only_for_code_links() {
     let (project, cache, line) = grammar_project();
@@ -483,7 +483,9 @@ fn a_process_loads_a_grammar_once_and_only_for_code_links() {
     for _ in 0..2 {
         let links = mcp.call("query_execute", json!({"name": "r_link"}));
         assert_eq!(links["rows"].as_array().unwrap().len(), 3, "{links}");
-        assert_eq!(fs::read_to_string(&events).unwrap(), "load rust\n");
+        if cfg!(debug_assertions) {
+            assert_eq!(fs::read_to_string(&events).unwrap(), "load rust\n");
+        }
     }
     assert_eq!(rows(&project, "r_link").1["code_scans"], 1);
     assert_eq!(rows(&project, "p_item").1["code_scans"], 0);

@@ -705,9 +705,11 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
         // of its own or a commit.
         for url in &entry["tags"].as_array().unwrap()[1..] {
             let url = url.as_str().unwrap();
+            let file = url.strip_prefix("https://raw.githubusercontent.com/");
+            // `<owner>/<repository>/<revision>/<path>`.
+            let revision = file.and_then(|file| file.split('/').nth(2));
             assert!(
-                url.split('/')
-                    .any(|part| is_commit(part) || is_release(part)),
+                revision.is_some_and(|part| is_commit(part) || is_release(part)),
                 "{language}: {url}"
             );
             inherited += 1;

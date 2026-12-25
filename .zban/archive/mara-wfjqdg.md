@@ -50,3 +50,10 @@ Proof, on Linux arm64 against `cbeeddbe`:
 - `pnpm run checks:fast` passes. `mara` runs 781 tests before and after. `verification-changes` and `test-changes` give only their `complete` rows, 1280 tests on both sides. 0 markers lost or moved.
 
 Ruled out: breaks switched by an environment variable, because the suite clears the environment. A file in the `TMPDIR` of each run switched them.
+
+## After the first review
+
+- 07/f8: the clients of the project's daemon read the test catalog too, through the `client` helper that every run of the suite uses. With a client that connects before it asks the daemon, the first version passed and this one fails.
+- 03/f6: the revision of an inherited tags URL is read at its place, after the repository. A URL with `refs/heads/v0.23.1` passed the first version and fails this one.
+- 06/f1: the event file is read only in debug builds, because a release build records no events. There the test keeps its other checks. No release build was run.
+- The changed tests passed ten times in a row again, and `pnpm run checks:fast` passes again.
