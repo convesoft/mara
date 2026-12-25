@@ -84,7 +84,7 @@ export class Client {
     checkName(name, stats);
     const text = stringify(cloneArgs(args, stats), stats) ?? "null";
     const answer = JSON.parse(await addon().call(name, text, this.#project, cwd, noDaemon));
-    return unwrap(answer, answer.stats, stats);
+    return unwrap(answer.text, answer.failed, answer.stats, stats);
   }
 }
 

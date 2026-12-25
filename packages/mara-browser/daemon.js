@@ -199,7 +199,7 @@ export class DaemonClient {
     if (response.status !== 200) {
       throw failure(refusalCode(answer), answer.message, stats);
     }
-    return unwrap(answer, { format_version: 1, ...answer.work }, stats);
+    return unwrap(answer.text, answer.failed, { format_version: 1, ...answer.work }, stats);
   }
 }
 

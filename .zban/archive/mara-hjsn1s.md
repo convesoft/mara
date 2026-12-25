@@ -37,3 +37,5 @@ Proof, against the base `2d7e5df8`:
 - `verification-changes` and `test-changes` return only their `complete` rows, with 1,263 tests in the source on both sides. No `@mara` marker was lost or moved.
 
 Ruled out: `npm-01/f8`, for the changed error message above. No new test covers the null answer for absent bytes, because no page's call can reach it.
+
+The review found that an HTTP 200 answer of JSON `null` named `work` instead of `text` in its error. `unwrap` now takes `answer.text` as its first argument, which keeps the old order of reads. The comparison script covers that answer too, and a second one does the same for the Node library on a faked addon. Both give byte-identical output for the old and new code, and `pnpm run checks:fast` passes again with the same test counts.

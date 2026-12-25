@@ -25,10 +25,10 @@ export const NO_WORK = {
   program_runs: 0,
 };
 
-/** The result of `answer`, whose `text` is the printed JSON, with `work` when `stats` is asked for. */
-export function unwrap(answer, work, stats) {
-  const reply = JSON.parse(answer.text);
-  if (answer.failed) {
+/** The result that the printed JSON `text` holds, with `work` when `stats` is asked for. */
+export function unwrap(text, failed, work, stats) {
+  const reply = JSON.parse(text);
+  if (failed) {
     throw new MaraError(reply, stats ? work : undefined);
   }
   return stats ? { result: reply, stats: work } : reply;
