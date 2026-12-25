@@ -52,25 +52,18 @@ fn fixture() -> Project {
 }
 
 /// The files that the conversion of `project`, a copy of [`fixture`], writes, in its order: the
-/// report file, each document and the schema, and the configuration last.
+/// report file, each document in path order, the schema, and the configuration last.
 fn order(project: &Project) -> Vec<String> {
     let order = project.order();
-    let mut paths = order.clone();
-    paths.sort();
     let expected = [
-        ".mara/config.toml",
         ".mara/conversion-report.json",
-        ".mara/schema.toml",
         "one/a.mara.md",
         "three/c.mara.md",
         "two/b.mara.md",
+        ".mara/schema.toml",
+        ".mara/config.toml",
     ];
-    assert_eq!(paths, expected, "the pauses of a conversion");
-    assert_eq!(
-        (order[0].as_str(), order[5].as_str()),
-        (".mara/conversion-report.json", ".mara/config.toml"),
-        "{order:?}"
-    );
+    assert_eq!(order, expected, "the pauses of a conversion");
     order
 }
 

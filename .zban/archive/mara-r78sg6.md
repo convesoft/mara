@@ -60,7 +60,7 @@ The strengthened tests passed ten times in a row, except `reference_budgets`, wh
 
 Ruled out:
 
-- Requiring the order of the converted documents or the line of a test in `test-execution`. The documentation does not promise the first, and the second adds nothing to the case's path, name and state.
+- Requiring the line of a test in `test-execution`. It adds nothing to the case's path, name and state.
 - Keeping the signal in `Run` of `convert/main.rs`. Only one check needs it, so `limited` returns the command.
 
 The first review found three checks that the rewrite had weakened. They are restored, and each now fails under its own product change, which the first version of this change passed:
@@ -72,3 +72,5 @@ The first review found three checks that the rewrite had weakened. They are rest
 These three tests passed ten times in a row again.
 
 The second review found that the daemon's validation in the test of `22/f16` accepted a failed request that carries `unavailable-grammar`. It now goes through the same check as the other probes. With a daemon that refuses validations in that way, the test passed before and fails now, and it passed ten times in a row on unchanged code.
+
+The third review found that the check of `10/f11` ignored the order of the converted documents, which `docs/authoring/writes.mara.md` promises: path order. The check now compares the whole order. With a conversion that swaps its first two documents, the three tests of `convert/stops.rs` passed before and fail now, and they passed ten times in a row on unchanged code.
