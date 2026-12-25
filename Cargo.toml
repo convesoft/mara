@@ -8,6 +8,13 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/convesoft/mara"
 
+# A debug `mara` compiles each grammar's WebAssembly with Cranelift, which takes nine times the CPU
+# when Cranelift itself is not optimized, and most integration tests start one. Only registry
+# dependencies are optimized: they are built once per lockfile, and the workspace's own crates still
+# build fast. Raise the version in the keys of the Cargo caches in .github/workflows with this.
+[profile.dev.package."*"]
+opt-level = 1
+
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"
