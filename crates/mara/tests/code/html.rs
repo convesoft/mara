@@ -93,13 +93,18 @@ fn an_element_owns_the_comment_above_it() {
 
     // `get` of a marker's line and of the element's line give the same element.
     let lines: Vec<&str> = PAGE.split_inclusive('\n').collect();
-    let first = project.json(&["get", "templates/login.html:20"], 0);
-    let node = json!({"kind": "code", "path": PATH, "line": 21, "declaration": "li"});
-    assert_eq!(first["node"], node);
-    assert_eq!(first["content"], lines[20]);
-    let second = project.json(&["get", "templates/login.html:22"], 0);
-    assert_eq!(second["node"]["line"], 24);
-    assert_eq!(second["content"], lines[23..26].concat());
+    for (marker, first, last) in [(20, 21, 21), (22, 24, 26)] {
+        let node = json!({"kind": "code", "path": PATH, "line": first, "declaration": "li"});
+        for line in [marker, first] {
+            let got = project.json(&["get", &format!("{PATH}:{line}")], 0);
+            assert_eq!(got["node"], node, "line {line}");
+            assert_eq!(
+                got["content"],
+                lines[first - 1..last].concat(),
+                "line {line}"
+            );
+        }
+    }
     let form = project.json(&["get", "templates/login.html:34"], 0);
     assert_eq!(form["node"]["declaration"], "form");
     assert_eq!(form["content"], lines[32..34].concat());

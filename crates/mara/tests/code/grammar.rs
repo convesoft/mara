@@ -151,7 +151,8 @@ fn strings_hold_markers_only_at_the_basic_level() {
     let (project, ..) = with_grammars();
     assert_eq!(project.problems(), []);
     let raw = links(&project, "src/login.rs:13", "implements");
-    assert!(raw.iter().all(|(.., source)| *source != 13), "{raw:?}");
+    let login = |source| at("src/login.rs", 9, Some("login"), source);
+    assert_eq!(raw, [6, 10, 11].map(login), "line 13 is in a string");
 
     // Without the Rust grammar: the raw string's line links, and the string literal is
     // `invalid-marker`, as in the marker tests.
@@ -300,9 +301,15 @@ pub(super) fn falls_back(
     assert_eq!(called, relations);
     drop(mcp);
     assert_eq!(links(project, "REQ-AUDIT", "implemented_by"), audit);
-    assert_eq!(got["node"]["path"], file.0);
-    assert_eq!(got["node"]["line"], file.1);
-    assert_eq!(got["node"]["declaration"], Value::Null);
+    assert_eq!(
+        got["node"],
+        json!({"kind": "code", "path": file.0, "line": file.1, "declaration": null})
+    );
+    let text = project.read(file.0);
+    let rest: String = (text.split_inclusive('\n'))
+        .skip(file.1 as usize - 1)
+        .collect();
+    assert_eq!(got["content"], rest, "{}:{}", file.0, file.1);
 }
 
 /// [`falls_back`] of [`RUST`], while Python keeps its grammar.
@@ -348,7 +355,7 @@ fn a_damaged_grammar_falls_back_to_the_basic_level() {
 }
 
 /// The configuration line of the grammar pin of `language`.
-fn pin_line(project: &Project, language: &str) -> u64 {
+pub(super) fn pin_line(project: &Project, language: &str) -> u64 {
     let config = project.read(".mara/config.toml");
     let index = config
         .lines()
@@ -616,8 +623,8 @@ fn stays_dropped(mcp: &mut Mcp, wait: Duration, reasons: &[&str]) {
             assert!(message.contains(reason), "call {index}: {message}");
         }
         // The basic level: the raw string's line is a marker.
-        let links = answer["connections"].as_array().unwrap();
-        assert_eq!(links.len(), 2, "call {index}: {answer}");
+        let basic = [1, 4].map(|line| at("src/a.rs", line, None, line));
+        assert_eq!(code_links(&answer), basic, "call {index}");
         if index == 0 {
             assert!(elapsed >= wait, "{elapsed:?}");
         }
@@ -709,7 +716,7 @@ fn a_module_that_is_no_grammar_falls_back() {
 }
 
 /// The threads of the process `pid` that run a grammar, by thread ID.
-pub(super) fn grammar_threads(pid: u32) -> Vec<String> {
+fn grammar_threads(pid: u32) -> Vec<String> {
     let mut threads: Vec<String> = fs::read_dir(format!("/proc/{pid}/task"))
         .unwrap()
         .filter_map(|task| {

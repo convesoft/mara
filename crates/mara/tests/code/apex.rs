@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::declarations;
 use crate::grammar::{at, links};
@@ -108,7 +108,10 @@ fn owns_markers_in_classes_triggers_and_scripts() {
         assert_eq!(got["content"], lines[first - 1..last].concat());
     }
     let whole = get(format!("{script}:2"));
-    assert_eq!(whole["node"]["declaration"], Value::Null);
+    assert_eq!(
+        whole["node"],
+        json!({"kind": "code", "path": script, "line": 1, "declaration": null})
+    );
     assert_eq!(whole["content"], SCRIPT);
 }
 
@@ -143,23 +146,18 @@ fn each_apex_test_is_one_row_with_its_class_its_lines_and_its_markers() {
     let path = "force-app/classes/LoginTest.cls";
     let project = declarations::tested("apex", "**/*.cls", path, TESTS);
     let test = |first, last, name| declarations::at(path, first, last, "LoginTest", name);
-    assert_eq!(
-        declarations::found(&project),
-        [
-            test(6, 11, "works"),
-            test(12, 12, "inAnotherCase"),
-            test(13, 13, "last"),
-            test(15, 15, "legacy"),
-            test(16, 16, "legacyFirst"),
-            test(17, 17, "both"),
-        ]
-    );
+    let tests = [
+        test(6, 11, "works"),
+        test(12, 12, "inAnotherCase"),
+        test(13, 13, "last"),
+        test(15, 15, "legacy"),
+        test(16, 16, "legacyFirst"),
+        test(17, 17, "both"),
+    ];
+    assert_eq!(declarations::found(&project), tests);
     // One of them has both forms, and is one test all the same.
-    assert!(
-        declarations::execute(&project, "occurrences")
-            .iter()
-            .all(|row| row.2 == 1)
-    );
+    let first = tests.map(|(path, line, _, class, name)| (path, line, 1, class, name));
+    assert_eq!(declarations::execute(&project, "occurrences"), first);
     for (id, line, name, sources) in [
         ("REQ-LOGIN", 6, "works", &[5, 7, 9][..]),
         ("REQ-AUDIT", 15, "legacy", &[14]),

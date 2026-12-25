@@ -4,7 +4,8 @@
 use serde_json::json;
 
 use crate::Project;
-use crate::grammar::{at, links};
+use crate::grammar::{at, code_links, links};
+use crate::grammar_server::{GrammarServer, code_add};
 
 /// A GitHub Actions workflow with markers above jobs and steps, and marker-like text in scalars.
 const WORKFLOW: &str = r##"# @mara implements REQ-LOGIN
@@ -55,7 +56,9 @@ fn keys_and_named_items_own_the_markers_of_a_yaml_file() {
     let project = Project::new(&[]);
     project.write(CI, WORKFLOW);
     project.write(DEPLOY, SERVICES);
-    project.add_grammar("yaml");
+    let server = GrammarServer::of("yaml");
+    project.json(&code_add("yaml", &server.url()), 0);
+    let added = server.connections();
     assert_eq!(project.problems(), []);
     assert_eq!(
         links(&project, "REQ-LOGIN", "implemented_by"),
@@ -110,5 +113,19 @@ fn keys_and_named_items_own_the_markers_of_a_yaml_file() {
     }
     let step = project.json(&["relation", "list", &format!("{CI}:12")], 0);
     assert_eq!(step["node"]["declaration"], "Build the app");
-    assert_eq!(step["connections"].as_array().unwrap().len(), 1);
+    assert_eq!(code_links(&step), [at(CI, 13, Some("Build the app"), 12)]);
+    let link = &step["connections"][0];
+    assert_eq!(
+        (
+            &link["relation"],
+            &link["direction"],
+            &link["neighbour"]["id"]
+        ),
+        (
+            &json!("implements"),
+            &json!("outgoing"),
+            &json!("REQ-LOGIN-AUDIT")
+        )
+    );
+    assert_eq!(server.connections(), added, "only `code add` fetches");
 }

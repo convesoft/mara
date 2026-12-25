@@ -293,7 +293,7 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
         "unknown-grammar"
     );
     let result = add(&project, &file, &[]);
-    assert_eq!(result["repository"], Value::Null, "{result}");
+    assert_eq!(result.get("repository"), Some(&Value::Null), "{result}");
     let config = project.read(".mara/config.toml");
     let declared = format!(
         "\n[code]\nformat_version = 1\n\n[code.languages.rust]\ninclude = [\"**/*.rs\"]\n\
@@ -354,7 +354,7 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
     let mut project = Project::new(&["rust"]);
     let home = project.home();
     let result = add(&project, &plain, &[]);
-    assert_eq!(result["tests"], Value::Null, "{result}");
+    assert_eq!(result.get("tests"), Some(&Value::Null), "{result}");
     let only_grammar = project.read(".mara/config.toml");
 
     // A query that the catalog's checksum does not hold for is not pinned.
@@ -670,19 +670,24 @@ fn adds_a_grammar_with_several_tags_queries() {
 /// confirms that the real repositories serve those files.
 #[test]
 fn the_built_in_catalog_pins_the_fixture_grammars() {
+    let is_commit = |part: &str| part.len() == 40 && part.bytes().all(|b| b.is_ascii_hexdigit());
+    let is_release = |part: &str| {
+        let version: Vec<&str> = part.strip_prefix('v').unwrap_or("").split('.').collect();
+        version.len() == 3 && version.iter().all(|number| number.parse::<u32>().is_ok())
+    };
+    let mut inherited = 0;
     for (language, entry) in &entries() {
         let grammar = fixture(language);
         let version = grammar.version;
         assert_eq!(entry["version"].as_str(), Some(version), "{language}");
         let pinned = grammar.checksum();
         assert_eq!(entry["checksum"].as_str(), Some(&*pinned), "{language}");
-        let is_commit =
-            |part: &str| part.len() == 40 && part.bytes().all(|b| b.is_ascii_hexdigit());
         // One of Mara's own files at a commit, or a file of the grammar at its release or a commit.
         let serves = |url: &str, contents: &[u8]| {
             let own = url.strip_prefix("https://raw.githubusercontent.com/convesoft/mara/");
             match own.and_then(|own| own.split_once('/')) {
                 Some((commit, path)) => {
+                    assert!(is_commit(commit), "{language}: {url}");
                     assert!(committed(commit, path) == contents, "{language}: {url}")
                 }
                 None => {
@@ -695,8 +700,20 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
             }
         };
         serves(entry["wasm"].as_str().unwrap(), &grammar.wasm);
-        // The later tags queries are those of the grammars that this one extends.
         serves(entry["tags"][0].as_str().unwrap(), &grammar.tags);
+        // The later tags queries are those of the grammars that this one extends, each at a release
+        // of its own or a commit.
+        for url in &entry["tags"].as_array().unwrap()[1..] {
+            let url = url.as_str().unwrap();
+            let file = url.strip_prefix("https://raw.githubusercontent.com/");
+            // `<owner>/<repository>/<revision>/<path>`.
+            let revision = file.and_then(|file| file.split('/').nth(2));
+            assert!(
+                revision.is_some_and(|part| is_commit(part) || is_release(part)),
+                "{language}: {url}"
+            );
+            inherited += 1;
+        }
         if let Some(tests) = entry.get("tests") {
             let query = committed(
                 tests["commit"].as_str().unwrap(),
@@ -709,6 +726,7 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
             );
         }
     }
+    assert!(inherited > 0, "no language has a tags query of another");
 }
 
 /// `code update` knows an outdated pin only by the list of the catalog, so a checksum that a commit
@@ -770,7 +788,15 @@ fn adds_each_catalog_language_from_its_real_repository() {
         let result = project.json(&["code", "add", language], 0);
         assert_eq!(result["fetched"], true, "{language}: {result}");
         let pins_tests = entry.get("tests").is_some();
-        assert_eq!(result["tests"].is_object(), pins_tests, "{result}");
+        let tests = result.get("tests").expect("a `tests` key");
+        assert!(
+            if pins_tests {
+                tests.is_object()
+            } else {
+                tests.is_null()
+            },
+            "{language}: {result}"
+        );
         let found = links(&project, "REQ-LOGIN", "implemented_by");
         assert_eq!(found.len(), 1, "{language}: {found:?}");
         assert_eq!(

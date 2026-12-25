@@ -3,10 +3,11 @@
 
 use std::fs;
 
-use serde_json::Value;
+use serde_json::json;
 
 use crate::Project;
-use crate::grammar::{at, links};
+use crate::grammar::{at, falls_back, links, pin_line};
+use crate::grammar_server::{GrammarServer, code_add};
 
 /// A POSIX script with a check of the whole file, a function, and lookalikes in strings and
 /// here-documents.
@@ -62,7 +63,9 @@ fn shell_functions_own_their_markers() {
     project.write("scripts/audit.bash", BASH);
     project.write("bin/release", EXTENSIONLESS);
     project.write("bin/other", "# @mara nothing\n");
-    project.add_grammar("shell");
+    let server = GrammarServer::of("shell");
+    project.json(&code_add("shell", &server.url()), 0);
+    let added = server.connections();
     assert_eq!(project.problems(), []);
     let (smoke, bash) = ("scripts/smoke.sh", "scripts/audit.bash");
     assert_eq!(
@@ -93,18 +96,21 @@ fn shell_functions_own_their_markers() {
         "function both() (\n  : # @mara implements REQ-LOGIN-AUDIT\n)\n"
     );
     let whole = project.json(&["get", "scripts/smoke.sh:4"], 0);
-    assert_eq!(whole["node"]["declaration"], Value::Null);
+    assert_eq!(
+        whole["node"],
+        json!({"kind": "code", "path": smoke, "line": 1, "declaration": null})
+    );
     assert_eq!(whole["content"], SMOKE);
 
-    // Without the grammar, each kind of script still has its links, by line.
+    // Without the grammar, each kind of script still has its links, by line, and each read says why.
     fs::remove_dir_all(project.home().join(".cache/mara/grammars")).unwrap();
-    assert_eq!(
-        links(&project, "REQ-AUDIT", "implemented_by"),
-        [
-            at("bin/release", 2, None, 2),
-            at(bash, 2, None, 2),
-            at(bash, 11, None, 11),
-            at(smoke, 7, None, 7),
-        ]
-    );
+    let audit = [
+        at("bin/release", 2, None, 2),
+        at(bash, 2, None, 2),
+        at(bash, 11, None, 11),
+        at(smoke, 7, None, 7),
+    ];
+    let (pin, reason) = (pin_line(&project, "shell"), "is not in the grammar cache");
+    falls_back(&project, "shell", (smoke, 4), pin, reason, &audit);
+    assert_eq!(server.connections(), added, "only `code add` fetches");
 }
