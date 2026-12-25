@@ -32,6 +32,25 @@ The maintainer moved the organization to GitHub's Team plan on 2026-12-25, which
 
 ## Tasks
 
-- [ ] Spread a full run over the 14 jobs and give the npm tests, project validation, zban and the doctests one job each
-- [ ] Show with `cargo nextest list` that every test of the debug build still runs in exactly one job
+- [x] Spread a full run over the 14 jobs and give the npm tests, project validation, zban and the doctests one job each
+- [x] Show with `cargo nextest list` that every test of the debug build still runs in exactly one job
 - [ ] Measure five full runs per side
+
+## Built, not yet measured on GitHub
+
+Seven jobs on each architecture: `hosts-<arch>-1..2`, `native-<arch>-1..4` and `release-<arch>`. The first Hosts job validates the project and checks zban, the second runs the npm tests beside its host tests, and the first Native job runs the doctests.
+
+`cargo nextest list` with the commands of the workflow, compared with `main` at `10968159`:
+
+| Layout | Hosts | Native | Total |
+| --- | --- | --- | --- |
+| `main` | 377 | 243, 218, 228 | 1,066 |
+| This change | 5, 5 | 265, 285, 253, 253 | 1,066 |
+
+Both sets are the same and no test runs twice. The steps of both Hosts jobs and all four Native jobs, taken from the workflow, pass locally. From an empty build directory, Nx's build of `mara-wasm` waits for the lock of the early build and then compiles nothing. Hosts and Native build the same 386 files of registry dependencies, so the first Hosts job still saves a cache that fits the Native jobs. 20 edits of the workflows and the nextest filter each fail `ci-jobs.test.ts` or `ci-early-builds.test.ts`.
+
+Ruled out:
+
+- The npm tests after the host tests of the second Hosts job. On four cores the two take 37 s and 42 s, and beside each other 42 s.
+- The npm tests in the first Hosts job, which runs `library_timing` with its limit of 200 ms.
+- The nextest command of Hosts without `--test hosts`. It would compile every test binary of the workspace.
