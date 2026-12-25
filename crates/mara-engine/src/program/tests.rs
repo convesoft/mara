@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::diagnostic::line_starts;
 
 const DECLARATIONS_TEXT: &str = include_str!("../../tests/programs/trial/mara.dl");
 
@@ -41,7 +42,7 @@ fn admitted(text: &str) -> Program {
 fn refused_at_mark(text: &str) -> Refusal {
     let at = text.find('⟨').expect("a mark");
     let text = text.replacen('⟨', "", 1);
-    let expected = locate("p.dl", &text, &line_starts(&text), at);
+    let expected = locate("p.dl", &text, &line_starts(text.as_bytes()), at);
     match admit_text(&text) {
         Ok(_) => panic!("admitted:\n{text}"),
         Err(refusal) => {
@@ -391,6 +392,7 @@ fn texts_that_soufflé_could_read_differently_are_refused() {
         "⟨/*! inner doc */",
         ".decl r(x:number)\nr(1) :- ⟨/// doc\n true.",
         ".decl r(x:number)\n⟨/// doc at the end",
+        ".comp C { .decl r(x:number) ⟨/** doc at the end */ }",
         ".decl r(x:number) ⟨.once",
         ".decl r(x:number) .decl ⟨__r(x:number)",
         ".decl r(x:number)\nr(1) ⟨:: r(2).",
@@ -434,6 +436,52 @@ fn the_admitted_grammar_is_read_in_full() {
         "c.r(7).\n",
         ".decl q(x:number)\nq(x) :- c.r(x), x = y, c.r(y).\nq(x) :- t(x), x > 1.\nq(1).\n",
     ));
+}
+
+/// Each list in parentheses or brackets can be empty. After an element comes `,` or the closing
+/// delimiter, and after `,` another element.
+#[test]
+fn lists_take_a_comma_only_between_elements() {
+    let places = [
+        (".type T = [", "a:number", "]", ""),
+        (".decl s(", "a:number", ")", ""),
+        (
+            ".decl r(x:number)\nr(x + 1) :- r(x). .plan 0:(",
+            "1",
+            ")",
+            "",
+        ),
+        (".decl r(x:number)\nr(", "1", ")", "."),
+        (".decl r(x:number)\nr(1) :- nil = [", "1", "]", "."),
+    ];
+    for (before, element, close, after) in places {
+        for (list, message) in [
+            (
+                format!("{element} ⟨{element}{close}"),
+                "expected `,`, found",
+            ),
+            (format!("{element},⟨{close}{after}"), "expected a "),
+            (format!("⟨,{element}{close}{after}"), "expected a "),
+            (
+                format!("{element}⟨"),
+                "expected `,`, found the end of the file",
+            ),
+            (format!("{element},⟨"), ", found the end of the file"),
+            ("⟨".to_owned(), ", found the end of the file"),
+        ] {
+            let refusal = refused_at_mark(&format!("{before}{list}"));
+            let found = &refusal.message;
+            assert!(found.contains(message), "{before}{list}: {found}");
+        }
+    }
+    admitted(".type T = []\n.decl s()\ns().\n.decl r(x:T)\nr([]).");
+    for text in [
+        ".decl r(x:number)\nr ⟨:- true.",
+        ".decl r(x:symbol)\nr(cat⟨).",
+    ] {
+        let refusal = refused_at_mark(text);
+        assert!(refusal.message.starts_with("expected `(`, found"), "{text}");
+    }
 }
 
 #[test]
@@ -566,12 +614,12 @@ fn bounds_the_expansion_of_diamond_inheritance() {
 const DEPTH_REFUSAL: &str = "more than 100 levels deep";
 
 #[track_caller]
-fn refused_for_depth(text: &str) {
+fn refused_for_depth(program: &str, text: &str) {
     match admit_text(text) {
-        Ok(_) => panic!("admitted, {} bytes", text.len()),
+        Ok(_) => panic!("{program}: admitted"),
         Err(refusal) => assert!(
             refusal.message.contains(DEPTH_REFUSAL),
-            "{}",
+            "{program}: {}",
             refusal.message
         ),
     }
@@ -588,7 +636,8 @@ fn aggregate_targets(depth: usize) -> String {
 
 #[test]
 fn refuses_4000_aggregate_target_prefixes() {
-    refused_for_depth(&format!("{AGGREGATED}r({}1).", "sum ".repeat(4000)));
+    let text = format!("{AGGREGATED}r({}1).", "sum ".repeat(4000));
+    refused_for_depth("4000 prefixes", &text);
 }
 
 /// A construct's name, and the program that nests it a given depth deep.
@@ -686,15 +735,7 @@ fn every_nesting_construct_is_bounded() {
     ));
     for (name, program) in nested_constructs() {
         for depth in [150, 100_000] {
-            let text = program(depth);
-            match admit_text(&text) {
-                Ok(_) => panic!("{name} {depth} deep: admitted"),
-                Err(refusal) => assert!(
-                    refusal.message.contains(DEPTH_REFUSAL),
-                    "{name} {depth} deep: {}",
-                    refusal.message
-                ),
-            }
+            refused_for_depth(&format!("{name} {depth} deep"), &program(depth));
         }
         // Shallow nesting is admitted, or refused for another reason than its depth.
         if let Err(refusal) = admit_text(&program(3)) {

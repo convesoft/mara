@@ -148,7 +148,7 @@ fn glob_matches(glob: &str, name: &str) -> bool {
 }
 
 /// The length of the UTF-8 character that starts with `byte`.
-fn char_length(byte: u8) -> usize {
+pub(crate) fn char_length(byte: u8) -> usize {
     match byte {
         0xF0.. => 4,
         0xE0.. => 3,
@@ -220,6 +220,8 @@ mod tests {
         assert!(!patterns.matches("docs/ab.mara.md"));
         assert!(patterns.matches("éñ/xüy.mara.md"));
         assert!(patterns.matches("éa/ü.mara.md"));
+        assert!(patterns.matches("é€/€ü.mara.md"));
+        assert!(patterns.matches("é𝄞/𝄞ü.mara.md"));
         assert!(!patterns.matches("é/ü.mara.md"));
         assert!(!patterns.matches("éñ/xu.mara.md"));
         let stars = Patterns::new(["*a*a*b"]);

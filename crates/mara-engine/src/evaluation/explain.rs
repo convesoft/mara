@@ -1121,8 +1121,9 @@ mod tests {
         explainer.command().expect("a command");
         explainer.reply(&json!({"proof": proof, "rules": rules}));
         assert_eq!(explainer.command(), None);
-        explainer
-            .finish("unfinished")
+        let mut explanations = explainer.finish("unfinished");
+        assert_eq!(explanations.len(), 1);
+        explanations
             .remove(0)
             .map(|proof| Arc::unwrap_or_clone(proof).root)
     }
@@ -1295,8 +1296,6 @@ mod tests {
     #[test]
     fn an_aggregate_or_a_leaf_of_several_rows_is_not_explained() {
         let item = item_relation();
-        let mut explainer = Explainer::new(vocabulary(&[]), &[&item], vec![target("r", &["a"])]);
-        explainer.command();
         let proof = step(
             "r(\"a\")",
             "(R1)",
@@ -1306,10 +1305,8 @@ mod tests {
                 vec![leaf("t(\"a\", 2)"), leaf("2 = 2")],
             )],
         );
-        explainer.reply(&json!({"proof": proof, "rules": rules()}));
-        let [Err(reason)] = &explainer.finish("x")[..] else {
-            panic!("explained");
-        };
+        let wanted = target("r", &["a"]);
+        let reason = explain_one(vocabulary(&[]), &[&item], wanted, proof, rules()).unwrap_err();
         assert!(reason.contains("aggregate"), "{reason}");
         // Two rows that Soufflé prints alike.
         let quoted = Relation::new(
@@ -1320,13 +1317,9 @@ mod tests {
             ],
         );
         let rules = json!([{"rule-number": "(R1)", "rule": "r(m) :- \n   t(m,_)."}]);
-        let mut explainer = Explainer::new(vocabulary(&[]), &[&quoted], vec![target("r", &["x"])]);
-        explainer.command();
         let proof = step("r(\"x\")", "(R1)", vec![leaf("t(\"a\", \"b\", \"c\")")]);
-        explainer.reply(&json!({"proof": proof, "rules": rules}));
-        let [Err(reason)] = &explainer.finish("x")[..] else {
-            panic!("explained");
-        };
+        let wanted = target("r", &["x"]);
+        let reason = explain_one(vocabulary(&[]), &[&quoted], wanted, proof, rules).unwrap_err();
         assert!(reason.contains("several rows"), "{reason}");
     }
 

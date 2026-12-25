@@ -214,16 +214,20 @@ fn collected<'s>(
 ) -> (Vec<&'s NamedTest>, Vec<&'s NamedTest>) {
     let mut found: Vec<&NamedTest> = syntax.tests.iter().collect();
     found.sort_by_key(|test| cut(&test.test.range).start);
-    let mut excluded: Vec<Range<usize>> = syntax.excluded.iter().map(cut).collect();
-    excluded.sort_by_key(|range| range.start);
-    let (mut excluded, mut inside) = (excluded.into_iter().peekable(), 0);
-    found.into_iter().partition(|test| {
-        let start = cut(&test.test.range).start;
-        while let Some(node) = excluded.next_if(|node| node.start <= start) {
-            inside = inside.max(node.end);
+    let mut outside = outside(syntax.excluded.iter().map(cut).collect());
+    (found.into_iter()).partition(|test| outside(cut(&test.test.range).start))
+}
+
+/// Whether no range of `ranges` contains an offset, for offsets asked in ascending order.
+fn outside(mut ranges: Vec<Range<usize>>) -> impl FnMut(usize) -> bool {
+    ranges.sort_by_key(|range| range.start);
+    let (mut ranges, mut inside) = (ranges.into_iter().peekable(), 0);
+    move |start| {
+        while let Some(range) = ranges.next_if(|range| range.start <= start) {
+            inside = inside.max(range.end);
         }
         inside <= start
-    })
+    }
 }
 
 /// The modules of `syntax` by start that no namespace contains: inside one, the directory that a
@@ -239,15 +243,10 @@ fn modules(
         .collect();
     found.sort_by_key(|(range, _)| (range.start, range.end));
     found.dedup();
-    let mut spaces: Vec<Range<usize>> = syntax.namespaces.iter().map(|s| cut(&s.range)).collect();
-    spaces.sort_by_key(|range| range.start);
-    let (mut spaces, mut inside) = (spaces.into_iter().peekable(), 0);
+    let mut outside = outside(syntax.namespaces.iter().map(|s| cut(&s.range)).collect());
     let mut modules = Vec::new();
     for (range, named) in found {
-        while let Some(space) = spaces.next_if(|space| space.start <= range.start) {
-            inside = inside.max(space.end);
-        }
-        if inside <= range.start {
+        if outside(range.start) {
             modules.push(TestModule {
                 name: named.module.name.clone(),
                 file: named.file.clone(),

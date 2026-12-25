@@ -4,12 +4,10 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use toml::de::DeValue;
-
-use super::{PathSetting, path};
+use super::{PathSetting, path, paths};
 use crate::diagnostic::Severity;
 use crate::pattern::Patterns;
-use crate::toml_file::{Table, TomlFile, Value};
+use crate::toml_file::{Table, TomlFile, Value, integer};
 
 /// The keys of the configuration's top level.
 pub(super) const ROOT_KEYS: &[&str] = &[
@@ -162,24 +160,21 @@ pub(super) fn read(file: &mut TomlFile, root: &Table) -> Option<Rules> {
         EntryKind::Invariant,
         EntryKind::Gate,
     ];
-    let has_entries = tables.iter().any(|kind| root.contains_key(kind.table()));
     let mut rules = match root.get_key_value("rules") {
         Some((key, value)) => {
             let table = file.table("rules", value)?;
             read_rules(file, table, key.span())
         }
-        None if has_entries => {
+        None => {
             let first = tables
                 .iter()
-                .find_map(|kind| root.get_key_value(kind.table()))
-                .expect("an entry table exists");
+                .find_map(|kind| root.get_key_value(kind.table()))?;
             let message = "entries consume programs, and the configuration declares none: \
                            add `[rules]` with `programs`"
                 .to_owned();
             file.error("missing-key", first.0.span(), message);
             return None;
         }
-        None => return None,
     };
     let patterns = Patterns::new(rules.programs.iter().map(|pattern| pattern.path.as_str()));
     let mut names: BTreeMap<&str, usize> = BTreeMap::new();
@@ -229,27 +224,13 @@ fn read_rules(file: &mut TomlFile, table: &Table, at: Range<usize>) -> Rules {
     let line = file.line(at.start);
     file.unknown_keys(table, &["programs", "time_limit_seconds"], PLACE);
     let mut rules = Rules {
-        programs: Vec::new(),
+        programs: paths(file, table, "programs", at, PLACE).unwrap_or_default(),
         time_limit: None,
         line,
         entries: Vec::new(),
     };
-    if let Some(value) = file.required(table, "programs", at, PLACE)
-        && let Some(patterns) = file.array("programs", value)
-    {
-        rules.programs = patterns
-            .iter()
-            .filter_map(|pattern| path(file, "programs", pattern))
-            .collect();
-    }
     if let Some(value) = table.get("time_limit_seconds") {
-        let seconds = match value.get_ref() {
-            DeValue::Integer(integer) => {
-                i64::from_str_radix(integer.as_str(), integer.radix()).ok()
-            }
-            _ => None,
-        };
-        match seconds {
+        match integer(value) {
             Some(seconds @ 1..=MAX_TIME_LIMIT_SECONDS) => {
                 let line = file.line(value.span().start);
                 rules.time_limit = Some((seconds as u32, line));
@@ -497,6 +478,16 @@ mod tests {
         let (rules, diagnostics) = parse("[queries.q]\nprogram = \"p.dl\"\n");
         assert_eq!(codes(&diagnostics), [(1, "missing-key")]);
         assert_eq!(rules, None);
+        // The first table in the order of the kinds, not of the file.
+        let (rules, diagnostics) = parse("[gates.g]\n[views.v]\n");
+        assert_eq!(codes(&diagnostics), [(2, "missing-key")]);
+        assert_eq!(rules, None);
+        for (value, seconds) in [("0x1F", 31), ("0o17", 15), ("0b11", 3), ("1_0", 10)] {
+            let text = format!("[rules]\nprograms = []\ntime_limit_seconds = {value}\n");
+            let (rules, diagnostics) = parse(&text);
+            assert_eq!(diagnostics, [], "{value}");
+            assert_eq!(rules.unwrap().time_limit_seconds(), seconds, "{value}");
+        }
         let (_, diagnostics) = parse("[rules]\ntime_limit_seconds = 3601\n");
         assert_eq!(
             codes(&diagnostics),
