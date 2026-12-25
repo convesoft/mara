@@ -23,8 +23,11 @@ use crate::snapshot::Snapshot;
 use crate::validation::{is_id, list};
 use crate::work::WorkCounts;
 
-/// The version of the scan, part of every [`MarkerKey`].
-pub const SCANNER_VERSION: u32 = 11;
+/// The version of the scan, part of every [`MarkerKey`] and of the scan hash.
+///
+/// A change to what the scan gives raises it by one only while it still equals that of the last
+/// stable release, so it rises at most once between two stable releases.
+pub const SCANNER_VERSION: u32 = 4;
 /// The version of the code layer's key.
 const LAYER_VERSION: u32 = 2;
 
