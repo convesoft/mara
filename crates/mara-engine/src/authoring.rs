@@ -141,16 +141,7 @@ impl Written {
             object.key("target").push_str(&relation.target.json());
             object.number("line", relation.line as u64);
         }
-        let paths: Vec<String> = self
-            .files
-            .iter()
-            .map(|file| {
-                let mut path = String::new();
-                crate::json::string(&mut path, &file.path);
-                path
-            })
-            .collect();
-        object.array("files", paths.iter().map(String::as_str));
+        object.strings("files", self.files.iter().map(|file| &file.path));
         object.end();
         out
     }

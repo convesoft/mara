@@ -79,7 +79,8 @@ impl ItemSummary {
         object.string("title", &self.title);
     }
 
-    pub(crate) fn json(&self) -> String {
+    /// The JSON form of the item in every result that names one.
+    pub fn json(&self) -> String {
         let mut out = String::new();
         let mut object = Object::new(&mut out);
         self.write(&mut object);

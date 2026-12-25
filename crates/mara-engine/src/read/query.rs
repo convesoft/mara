@@ -15,7 +15,7 @@ use crate::program::{Column, ColumnKind};
 use crate::snapshot::Snapshot;
 
 use super::node::ItemSummary;
-use super::page::{self, Envelope, Head, strings};
+use super::page::{self, Envelope, Head};
 use super::{Documents, FORMAT_VERSION, Page, Paging, ReadError, result_key};
 
 /// `query list`: every query, view, invariant and gate entry of `rules`, in the order of their
@@ -45,11 +45,7 @@ pub fn query_list<'r>(
             object.string("name", &entry.name);
             object.string("kind", entry.kind.name());
             object.string("description", &entry.description);
-            strings(
-                &mut object,
-                "inputs",
-                entry.inputs.iter().map(|input| input.name.as_str()),
-            );
+            object.strings("inputs", entry.inputs.iter().map(|input| &input.name));
             object.end();
             (entry, out)
         },

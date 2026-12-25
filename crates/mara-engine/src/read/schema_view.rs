@@ -7,7 +7,7 @@ use crate::json::Object;
 use crate::paging::PAGE_BYTES;
 use crate::schema::{FieldKind, RelationDecl, Schema, TypeDecl};
 
-use super::page::{self, Envelope, strings};
+use super::page::{self, Envelope};
 use super::{Page, Paging, READ_VERSION, ReadError, TOO_LARGE, result_key};
 
 /// The schema a read runs on, with the key of its layer ([`schema_layer`]) and its path.
@@ -102,7 +102,7 @@ impl Declaration<'_> {
                             }
                             FieldKind::Enum(values) => {
                                 object.string("kind", "enum");
-                                strings(&mut object, "values", values.iter().map(String::as_str));
+                                object.strings("values", values);
                             }
                         }
                         object.bool("required", field.required);
@@ -113,14 +113,14 @@ impl Declaration<'_> {
                     .collect();
                 object.optional_string("id_prefix", declaration.id_prefix.as_deref());
                 object.string("description", &declaration.description);
-                strings(&mut object, "statuses", statuses.iter().map(String::as_str));
+                object.strings("statuses", *statuses);
                 object.array("fields", fields.iter().map(String::as_str));
             }
             Declaration::Relation { declaration, .. } => {
                 let mut targets = String::new();
                 let mut by_source = Object::new(&mut targets);
                 for (source, types) in &declaration.targets {
-                    strings(&mut by_source, source, types.iter().map(String::as_str));
+                    by_source.strings(source, types);
                 }
                 by_source.end();
                 object.optional_string("inverse", declaration.inverse.as_deref());

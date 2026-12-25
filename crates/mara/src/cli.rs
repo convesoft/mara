@@ -325,19 +325,17 @@ pub fn project_path(text: &str) -> Result<String, String> {
 /// The snapshot index of the one item whose ID or MID is `reference`: `unknown-item` when no
 /// item has it, `ambiguous-item`, with their places, when several have it.
 pub fn resolve_item(snapshot: &Snapshot, reference: &str) -> Result<usize, Failure> {
-    let mut items = match is_mid(reference) {
+    let items = match is_mid(reference) {
         true => snapshot.items_with_mid(reference),
         false => snapshot.items_with_id(reference),
-    }
-    .to_vec();
-    items.dedup();
-    match items[..] {
-        [item] => Ok(item),
+    };
+    match items {
+        &[item] => Ok(item),
         [] => {
             let message = format!("no item has the ID or MID `{reference}`");
             Err(Failure::new("unknown-item", message))
         }
-        ref several => {
+        several => {
             let places = several.iter().map(|&item| {
                 let path = &snapshot.documents()[snapshot.items()[item].document].path;
                 format!("`{path}:{}`", snapshot.item(item).line)
@@ -558,22 +556,13 @@ impl Failure {
 
     /// `{"format_version":1,"error":{"code","message","diagnostics"}}`.
     fn json(&self) -> String {
-        let records: Vec<String> = self
-            .diagnostics
-            .iter()
-            .map(|diagnostic| {
-                let mut record = String::new();
-                diagnostic.write_json(&mut record);
-                record
-            })
-            .collect();
         let mut out = String::new();
         let mut object = Object::new(&mut out);
         object.number("format_version", FORMAT_VERSION);
         let mut error = Object::new(object.key("error"));
         error.string("code", self.code);
         error.string("message", &self.message);
-        error.array("diagnostics", records.iter().map(String::as_str));
+        write_diagnostics(&mut error, &self.diagnostics);
         error.end();
         object.end();
         out
@@ -587,6 +576,17 @@ impl Failure {
         }
         out
     }
+}
+
+/// Appends the member `diagnostics`: every one of `diagnostics`, where a page of the engine shows
+/// only as many as fit.
+fn write_diagnostics(object: &mut Object<'_>, diagnostics: &[Diagnostic]) {
+    let records = diagnostics.iter().map(|diagnostic| {
+        let mut record = String::new();
+        diagnostic.write_json(&mut record);
+        record
+    });
+    object.array("diagnostics", records);
 }
 
 impl From<WriteError> for Failure {

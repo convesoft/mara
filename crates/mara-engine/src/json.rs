@@ -60,6 +60,16 @@ impl<'o> Object<'o> {
         out.push(']');
     }
 
+    /// Appends `values` as an array of JSON strings.
+    pub fn strings(&mut self, name: &str, values: impl IntoIterator<Item: AsRef<str>>) {
+        let quoted = values.into_iter().map(|value| {
+            let mut out = String::new();
+            string(&mut out, value.as_ref());
+            out
+        });
+        self.array(name, quoted);
+    }
+
     pub fn end(self) {
         self.out.push('}');
     }

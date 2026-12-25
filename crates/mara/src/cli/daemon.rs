@@ -308,14 +308,6 @@ fn status(_: &mut Context, _: &Args) -> Result<Response, Failure> {
             text
         }
     };
-    let sessions: Vec<String> = (found.iter())
-        .flat_map(|running| &running.sessions)
-        .map(|root| {
-            let mut out = String::new();
-            mara_engine::json::string(&mut out, root);
-            out
-        })
-        .collect();
     let paths = runtime.as_ref().ok().map(|runtime| {
         (
             runtime.socket.display().to_string(),
@@ -331,7 +323,10 @@ fn status(_: &mut Context, _: &Args) -> Result<Response, Failure> {
         "pid",
         found.as_ref().map(|running| running.pid),
     );
-    object.array("sessions", sessions.iter().map(String::as_str));
+    object.strings(
+        "sessions",
+        found.iter().flat_map(|running| &running.sessions),
+    );
     null_or_number(
         &mut object,
         "served",
