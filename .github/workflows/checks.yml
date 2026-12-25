@@ -128,6 +128,22 @@ jobs:
             affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
             affected-v2-${{ runner.arch }}-
 
+      # The two longest builds start here and run beside the steps before the checks that need
+      # them. Each condition is that of a later command that runs the same build, so that command
+      # waits for the build and finds it done, and no step saves a cache while one still runs.
+      # A failure here costs only the time: the later command builds again and reports it.
+      - name: Start the WebAssembly build of the browser package
+        if: inputs.suite == 'hosts' && steps.scope.outputs.scope == 'full'
+        run: >-
+          nohup cargo build --locked --release --target wasm32-unknown-unknown --package mara-wasm
+          > "$RUNNER_TEMP/early-build.log" 2>&1 < /dev/null &
+
+      - name: Start the optimized build of the performance tests
+        if: inputs.suite == 'release' && steps.scope.outputs.release == 'true'
+        run: >-
+          nohup cargo nextest run --locked --release --package mara --test performance --profile ci --no-run
+          > "$RUNNER_TEMP/early-build.log" 2>&1 < /dev/null &
+
       - name: Install host prerequisites
         if: inputs.suite == 'hosts'
         uses: ./.github/actions/host-prerequisites
