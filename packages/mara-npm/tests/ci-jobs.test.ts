@@ -181,3 +181,44 @@ test("the steps of a full run have work in every job of their suite", () => {
     "inputs.suite == 'native' && steps.scope.outputs.scope == 'full'",
   );
 });
+
+// The restores and the setup action run beside each other. Without the wait, or with a step of
+// theirs left out of it, a check could start before its tools are there, and an output that a later
+// step reads would be empty. A step that is not in the background makes the others wait for it.
+test("the restores and the setup run beside each other until one step waits for all of them", () => {
+  const steps = checksWorkflow.split(/\n(?= {6}- )/).slice(1);
+  const background = steps.filter((block) => field(block, 8, "background") === "true");
+  const ids = ["toolchain", "setup", "cargo", "souffle", "souffle-wasm"];
+  assert.deepEqual(background.map((block) => field(block, 8, "id")), ids);
+  const wait = steps.findIndex((block) => field(block, 8, "wait"));
+  assert.equal(field(steps[wait], 8, "wait"), `[${ids.join(", ")}]`);
+  // Between the first of them and the wait stands only the choice of the cache's name, and no
+  // step before the wait reads an output of one that still runs.
+  const first = steps.indexOf(background[0]);
+  assert.deepEqual(
+    steps.slice(first, wait).filter((block) => !background.includes(block)),
+    [named("Choose Cargo cache")],
+  );
+  for (const id of ids)
+    assert.ok(!steps.slice(0, wait).some((block) => block.includes(`steps.${id}.`)), id);
+  // The restore of the toolchain runs beside the setup action, so the action must not install it.
+  assert.equal(field(background[1], 6, "uses"), "./.github/actions/setup");
+  assert.equal(field(background[1], 10, "rust"), '"false"');
+  assert.deepEqual(
+    steps.slice(wait + 1, wait + 3).map((block) => field(block, 6, "name")),
+    ["Remove a toolchain that was not restored whole", "Install the Rust toolchain"],
+  );
+  assert.equal(field(steps[wait + 2], 8, "if"), "*needs-setup");
+  assert.equal(field(steps[wait + 2], 8, "run"), "rustup toolchain install");
+});
+
+// The release passes no input, so the action itself has to install the toolchain by default.
+test("the setup action installs the Rust toolchain unless its caller does", () => {
+  const action = fs.readFileSync(path.join(root, ".github/actions/setup/action.yml"), "utf8");
+  assert.match(action, /^ {2}rust:\n {4}description: .+\n {4}default: "true"$/m);
+  assert.match(
+    action,
+    /^ {4}- if: inputs\.rust == 'true'\n {6}shell: bash\n {6}run: rustup toolchain install$/m,
+  );
+  assert.doesNotMatch(read("release.yml"), /^ *rust: /m);
+});
