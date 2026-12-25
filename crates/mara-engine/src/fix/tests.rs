@@ -38,19 +38,29 @@ fn finds_the_destination_of_an_inline_link_as_written() {
         // Written otherwise than the parser reads it.
         (format!("[t](a\\.mara.md#{mid})"), None),
         (format!("[t](a.mara.md#{mid}x)"), None),
-        (format!("[t][a.mara.md#{mid}]"), None),
     ];
+    let references = |source: &str| {
+        crate::document::parse(source.as_bytes(), &mut Default::default()).references
+    };
     for (source, expected) in cases {
-        let parsed = crate::document::parse(source.as_bytes(), &mut Default::default());
-        let found = parsed.references.first().and_then(|reference| {
-            inline_destination(&source, reference.inline_close?, &destination)
-        });
-        let found = found.map(|range| {
+        let close = references(&source)[0].inline_close;
+        let close = close.unwrap_or_else(|| panic!("no inline link: {source:?}"));
+        let found = inline_destination(&source, close, &destination).map(|range| {
             assert_eq!(&source[range.clone()], destination, "{source:?}");
             &source[range.start..range.start + "a.mara.md#".len()]
         });
         assert_eq!(found, expected, "{source:?}");
     }
+    // A reference link writes no destination, also when its label reads like one.
+    let source = format!("[t][{destination}]");
+    assert_eq!(references(&source), []);
+    let defined = format!("{source}\n\n[{destination}]: {destination}\n");
+    let [reference] = &references(&defined)[..] else {
+        panic!("one reference: {defined:?}");
+    };
+    assert_eq!(reference.destination, destination);
+    assert!(reference.definition.is_some());
+    assert_eq!(reference.inline_close, None);
 }
 
 #[test]

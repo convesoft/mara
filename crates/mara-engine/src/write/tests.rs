@@ -224,11 +224,13 @@ fn inserts_an_item_as_its_own_region_and_never_starts_a_file_with_a_break() {
     let narrative = "# Page\n\nIntro.\n";
     let one = format!("# Page\n\n---\n\n{}\n", written(A, "Old", "\n"));
     let crlf = one.replace('\n', "\r\n");
-    let cases: Vec<(&str, String, usize, Vec<&str>)> = vec![
-        ("empty", String::new(), 0, vec!["New"]),
+    // The contents, the byte to insert at, where the item then goes, and the items after it.
+    let cases: Vec<(&str, String, usize, usize, Vec<&str>)> = vec![
+        ("empty", String::new(), 0, 0, vec!["New"]),
         (
             "narrative, at its end",
             narrative.into(),
+            narrative.len(),
             narrative.len(),
             vec!["New"],
         ),
@@ -236,34 +238,63 @@ fn inserts_an_item_as_its_own_region_and_never_starts_a_file_with_a_break() {
             "narrative, no final newline",
             "Intro.".into(),
             6,
+            6,
             vec!["New"],
         ),
-        ("narrative, at its start", narrative.into(), 0, vec!["New"]),
-        ("after an item", one.clone(), one.len(), vec!["Old", "New"]),
+        (
+            "narrative, at its start",
+            narrative.into(),
+            0,
+            0,
+            vec!["New"],
+        ),
+        (
+            "after an item",
+            one.clone(),
+            one.len(),
+            one.len(),
+            vec!["Old", "New"],
+        ),
         (
             "before an item, after its break",
             one.clone(),
             12,
+            12,
             vec!["New", "Old"],
         ),
-        ("before the break of an item", one, 8, vec!["New", "Old"]),
+        ("before the break of an item", one, 8, 8, vec!["New", "Old"]),
         (
             "CRLF, after an item",
             crlf.clone(),
             crlf.len(),
+            crlf.len(),
             vec!["Old", "New"],
         ),
-        ("byte order mark", "\u{feff}Intro.\n".into(), 0, vec!["New"]),
+        (
+            "byte order mark",
+            "\u{feff}Intro.\n".into(),
+            0,
+            3,
+            vec!["New"],
+        ),
         (
             "front matter",
             "---\ntitle: x\n---\nIntro.\n".into(),
             0,
+            17,
             vec!["New"],
         ),
-        ("front matter, empty", "---\n---\n".into(), 0, vec!["New"]),
+        (
+            "front matter, empty",
+            "---\n---\n".into(),
+            0,
+            8,
+            vec!["New"],
+        ),
         (
             "front matter, no final newline",
             "---\nx: 1\n---".into(),
+            12,
             12,
             vec!["New"],
         ),
@@ -271,18 +302,30 @@ fn inserts_an_item_as_its_own_region_and_never_starts_a_file_with_a_break() {
             "front matter, blanks without final newline",
             "---\nx: 1\n---\n  ".into(),
             15,
+            15,
             vec!["New"],
         ),
-        ("byte order mark alone", "\u{feff}".into(), 3, vec!["New"]),
+        (
+            "byte order mark alone",
+            "\u{feff}".into(),
+            3,
+            3,
+            vec!["New"],
+        ),
         (
             "a dangling break",
             "Intro.\n\n---\n".into(),
             12,
+            12,
             vec!["New"],
         ),
     ];
-    for (name, contents, at, expected) in cases {
-        let eol = line_ending(&contents);
+    for (name, contents, at, start, expected) in cases {
+        let eol = if contents.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         let splice = insert(&contents, at, &new(eol));
         let text = spliced(&contents, &splice);
         let document = parsed(&text);
@@ -299,11 +342,13 @@ fn inserts_an_item_as_its_own_region_and_never_starts_a_file_with_a_break() {
             !added.contains("---\n\n---") && !added.contains("\n\n\n"),
             "{name}: {text:?}"
         );
-        if eol == "\r\n" {
-            assert!(!text.replace("\r\n", "").contains('\n'), "{name}: {text:?}");
-        }
-        // Only bytes are added, at the line start given or after the front matter.
-        assert!(splice.range.is_empty(), "{name}");
+        assert!(
+            !text.replace(eol, "").contains(['\r', '\n']),
+            "{name}: {text:?}"
+        );
+        // Only bytes are added, at the line start given or after the byte order mark and front
+        // matter.
+        assert_eq!(splice.range, start..start, "{name}");
         assert_eq!(text.len(), contents.len() + splice.text.len(), "{name}");
     }
 }
@@ -315,70 +360,73 @@ fn removes_an_item_with_one_break_and_never_leaves_a_break_first() {
     let c = written("01M7D8DZ39AMW9NPW9NA17D4S4", "Third", "\n");
     let three = format!("# Page\n\n---\n\n{a}\n\n---\n\n{b}\n\n---\n\n{c}\n");
     let first = format!("{a}\n\n---\n\n{b}\n");
+    // The contents, the item to remove, the items that stay and the text after it.
     let cases = [
         (
             "first of three",
             three.clone(),
             0,
             vec!["Second", "Third"],
-            "# Page\n",
+            format!("# Page\n\n---\n\n{b}\n\n---\n\n{c}\n"),
         ),
         (
             "middle",
             three.clone(),
             1,
             vec!["First", "Third"],
-            "# Page\n",
+            format!("# Page\n\n---\n\n{a}\n\n---\n\n{c}\n"),
         ),
         (
             "last",
             three.clone(),
             2,
             vec!["First", "Second"],
-            "# Page\n",
+            format!("# Page\n\n---\n\n{a}\n\n---\n\n{b}\n"),
         ),
         (
             "first in the file",
             first.clone(),
             0,
             vec!["Second"],
-            "<a id=",
+            format!("{b}\n"),
         ),
-        ("last after a first", first, 1, vec!["First"], "<a id="),
-        ("only", format!("{a}\n"), 0, vec![], ""),
+        (
+            "last after a first",
+            first,
+            1,
+            vec!["First"],
+            format!("{a}\n"),
+        ),
+        ("only", format!("{a}\n"), 0, vec![], String::new()),
         (
             "no final newline",
             format!("Intro.\n\n---\n\n{a}"),
             0,
             vec![],
-            "Intro.",
+            "Intro.\n".to_owned(),
         ),
         (
             "after front matter",
             format!("---\nx: 1\n---\n\n{a}\n\n---\n\n{b}\n"),
             0,
             vec!["Second"],
-            "---\nx: 1\n---\n\n<a id=",
+            format!("---\nx: 1\n---\n\n{b}\n"),
         ),
         (
             "CRLF",
             three.replace('\n', "\r\n"),
             1,
             vec!["First", "Third"],
-            "# Page\r\n",
+            format!("# Page\n\n---\n\n{a}\n\n---\n\n{c}\n").replace('\n', "\r\n"),
         ),
     ];
-    for (name, contents, index, expected, start) in cases {
+    for (name, contents, index, expected, left) in cases {
         let span = parsed(&contents).items[index].span.clone();
         let text = spliced(&contents, &remove(&contents, span));
         let document = parsed(&text);
         assert_eq!(problems(&document), [], "{name}: {text:?}");
         assert_eq!(titles(&document), expected, "{name}: {text:?}");
-        assert!(text.starts_with(start), "{name}: {text:?}");
-        assert!(
-            !text.contains("---\n\n---") && !text.ends_with("\n\n"),
-            "{name}: {text:?}"
-        );
+        assert_eq!(text, left, "{name}");
     }
 }
 
@@ -806,6 +854,7 @@ fn inserts_at_every_line_and_removes_every_item() {
         ];
         for contents in endings {
             let document = parsed(&contents);
+            assert_eq!(titles(&document), ["First", "Second"]);
             for item in &document.items {
                 let removed = try_edit(&contents, &[remove(&contents, item.span.clone())]);
                 assert!(removed.is_ok(), "{}: {removed:?}", item.title);
@@ -813,6 +862,7 @@ fn inserts_at_every_line_and_removes_every_item() {
             let eol = line_ending(&contents);
             let starts =
                 std::iter::once(0).chain(contents.match_indices(eol).map(|(at, _)| at + eol.len()));
+            let mut tried = 0;
             for (line, at) in starts.enumerate().take(continues.len()) {
                 if document
                     .items
@@ -821,6 +871,7 @@ fn inserts_at_every_line_and_removes_every_item() {
                 {
                     continue;
                 }
+                tried += 1;
                 let new = written("01M7D8DZ39AMW9NPW9NA17D4S4", "New", eol);
                 let result = try_edit(&contents, &[insert(&contents, at, &new)]);
                 let shown = contents[at..].lines().next().unwrap_or_default();
@@ -837,6 +888,9 @@ fn inserts_at_every_line_and_removes_every_item() {
                     );
                 }
             }
+            // Every line but those of the items after their first.
+            let inside = a.lines().count() + b.lines().count() - 2;
+            assert_eq!(tried, continues.len() - inside, "lines tried: {contents:?}");
         }
     }
 }

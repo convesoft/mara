@@ -101,12 +101,13 @@ fn reports_identity_problems_at_the_later_item_and_to_each_item() {
     );
     // Each item that shares a MID or an ID has the problem in its own findings.
     let findings = check(&snapshot, &mut WorkCounts::default());
-    let first: Vec<_> = findings
+    let mut first: Vec<_> = findings
         .iter()
         .filter(|finding| finding.item == Some(0))
         .map(|finding| (&*finding.diagnostic.code, finding.primary))
         .collect();
-    assert_eq!(first, [("duplicate-mid", false), ("duplicate-id", false)]);
+    first.sort();
+    assert_eq!(first, [("duplicate-id", false), ("duplicate-mid", false)]);
     assert!(findings[..].iter().all(|f| f.diagnostic.mid.is_some()));
 }
 
@@ -160,7 +161,11 @@ fn reports_link_problems() {
         "{}",
         bare.diagnostic.message
     );
-    let narrative = found(&snapshot).pop().unwrap();
+    let narrative = (found(&snapshot).into_iter())
+        .find(|(path, line, code, _)| {
+            (&**path, *line, *code) == ("docs/b.mara.md", 1, "broken-link")
+        })
+        .unwrap();
     assert_eq!(narrative.3, None, "a narrative link concerns no item");
 }
 
@@ -241,14 +246,16 @@ fn without_a_schema_checks_identity_and_links_only() {
         A,
         "Anything",
         &format!("| Whatever | x |\n| Refines | [X](#{MISSING}) |\n"),
-    );
+    ) + &format!("A mention of [none](#{MISSING}).\n");
     let snapshot = snapshot(&[("a.mara.md", a)], None);
-    // No schema: no relation edges, no type or key checks; the missing ID and Status remain.
+    // No schema: no relation edges, no type or key checks; the missing ID and Status and the
+    // broken mention remain.
     assert_eq!(
         codes(&snapshot),
         [
             at("a.mara.md", 1, "missing-row"),
-            at("a.mara.md", 1, "missing-row")
+            at("a.mara.md", 1, "missing-row"),
+            at("a.mara.md", 11, "broken-link")
         ]
     );
 }

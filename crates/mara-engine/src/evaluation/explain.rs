@@ -1307,7 +1307,10 @@ mod tests {
         );
         let wanted = target("r", &["a"]);
         let reason = explain_one(vocabulary(&[]), &[&item], wanted, proof, rules()).unwrap_err();
-        assert!(reason.contains("aggregate"), "{reason}");
+        assert!(
+            reason.contains("the proof passes an aggregate in a rule of `s`"),
+            "{reason}"
+        );
         // Two rows that Soufflé prints alike.
         let quoted = Relation::new(
             "t",
@@ -1337,6 +1340,7 @@ mod tests {
         let mut explainer = Explainer::new(vocabulary(&[]), &[], targets);
         assert_eq!(explainer.command(), None);
         let explanations = explainer.finish("x");
+        assert_eq!(explanations.len(), 4, "{explanations:?}");
         assert!(
             explanations
                 .iter()
