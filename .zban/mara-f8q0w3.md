@@ -42,7 +42,7 @@ So a check that reads the sources is ruled out. Also ruled out:
 
 - [x] Let the Native and Release jobs each report the tests that their build has and that they run, and let the required check compare the two
 - [x] Show that each of the four edits above fails that comparison
-- [ ] Measure the Native shards on five full runs per side
+- [x] Measure the Native shards on five full runs per side
 
 ## Built
 
@@ -65,3 +65,34 @@ The pull requests 355, 356 and 357 of the three measurement runs are closed and 
 
 - Artifacts for the reports. Job outputs carry them without an upload or a download, and a full run needs about 22 KB for each architecture.
 - Taking a missing report as a run that is not full. Each job states its scope instead, so that a job which lost its report fails the check.
+
+## Measurements
+
+Five reruns per side on 2026-12-25, from 19:23 to 19:53 UTC, alternated one at a time. No rerun was dropped. Both sides merge `main` at `44758743`. The baseline is that commit with a change that makes its run full (pull request 366, closed). Wall time is from the request to the end of the required checks. Medians, with ranges in brackets.
+
+| Seconds | `main`, run 51835260500, attempts 2 to 6 | `3c954f86`, run 51835265867, attempts 2 to 6 |
+| --- | --- | --- |
+| Wall time | 157 (149 to 161) | 157 (152 to 188) |
+| Longest job | 139 (132 to 141) | 135 (134 to 169) |
+| Runner time of all jobs | 1,492 (1,457 to 1,541) | 1,425 (1,396 to 1,460) |
+| `native-x64-1` | 132 (128 to 136) | 104 (99 to 120) |
+| `native-x64-4` | 125 (84 to 141) | 91 (77 to 109) |
+| `hosts-x64-2` | 124 (111 to 141) | 134 (123 to 135) |
+| From the last job to the end of the required checks | 8 (8 to 11) | 12 (10 to 14) |
+| One required check job, from start to end | 2.5 | 5 |
+
+The wall times in order are 149, 158, 155, 161, 157 and 188, 175, 152, 156, 157.
+
+Verdict: no gain in wall time. The Native jobs are shorter, the longest of them by 28 s, and its two ranges do not overlap. A Hosts job then ends last, on x64 in four of the five reruns and on arm64 in one, and this change does not touch Hosts. On `main` a Native job on x64 ended last in three reruns and a Hosts job on x64 in two. The comparison adds about 2.5 s to each required check, a sparse checkout and one Node process. Runner time falls by 67 s, or 4.5%.
+
+So the change shortens a run only once the Hosts jobs are shorter than the Native jobs. With the shorter setup of mara-56m1gg a Native job on x64 ended last in all five reruns, by 3 to 26 s over the next kind of job, 8 s in the median. That margin less the 2.5 s of the comparison is what this change can then gain (inferred, not measured together).
+
+## Fix round after the reviews of `3c954f86`
+
+Two independent reviews cleared that head. The code quality review named three points, all fixed in `108e1428`:
+
+- The comparison took the suite of a job from its name, so a renamed Native job dropped out of it. `checks.yml` now passes the suite on as an output, and a job of no known suite fails the check.
+- The Release job listed its tests on every run. It now reports only on a full run.
+- ADR-CI-CHECKS, `docs/distribution.mara.md` and the header of `ci-jobs.test.ts` said that Native runs every other test of the debug build. They now name the performance tests that Release runs.
+
+Proof: the four workflow test files pass, 31 tests. Seven edits that undo one part each fail one test: the name deciding again, an unknown suite passing, the output missing, the output read from a job output that does not exist, Release reporting always, Release reporting on other runs, and `SCOPE` read from another output. `pnpm run checks:fast` exits 0 at `108e1428`.
