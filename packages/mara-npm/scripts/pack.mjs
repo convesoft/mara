@@ -29,6 +29,7 @@ import {
   blobContents,
   browserFiles,
   dispatcherContents,
+  dispatcherFiles,
   dispatcherName,
   dispatcherScript,
   hostPlatform,
@@ -182,14 +183,7 @@ function packDispatcher(souffleWasm, outDir) {
     // Each file, and the folder `docs`, not each page, which npm would read as a pattern
     // (ADR-BUNDLED-DOCS).
     files: [
-      "bin/mara.cjs",
-      ...Object.keys(libraryFiles),
-      ...Object.keys(browserFiles),
-      "README.md",
-      "LICENSE-MIT",
-      "LICENSE-APACHE",
-      "LICENSE-SOUFFLE",
-      "THIRD-PARTY-LICENSES",
+      ...Object.keys(dispatcherFiles).filter((file) => file !== "package.json"),
       "docs",
     ],
   };

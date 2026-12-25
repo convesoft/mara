@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { buffer as readBody } from "node:stream/consumers";
-import type { TestContext } from "vitest";
+import { type TestContext, afterAll, beforeAll } from "vitest";
 import { releasePackages, root } from "../scripts/packages.mjs";
 
 const scripts = path.join(root, ".github", "scripts");
@@ -159,13 +159,26 @@ export function pack(directory: string, name: string, { printed }: { printed?: s
 }
 
 // A directory holding a tarball of every package of the version, named as `npm pack` names it.
-export function tarballDirectory(directory: string) {
+function tarballDirectory(directory: string) {
   const tarballs = path.join(directory, "tarballs");
   fs.mkdirSync(tarballs, { recursive: true });
   for (const entry of packages) {
     fs.writeFileSync(path.join(tarballs, entry.tarball), pack(directory, entry.name));
   }
   return tarballs;
+}
+
+// The tarball directory that the tests of one file share, packed before them and removed after
+// them. The path is known once the tests run.
+export function suiteTarballs() {
+  let shared: string;
+  let tarballs: string;
+  beforeAll(() => {
+    shared = fs.mkdtempSync(path.join(os.tmpdir(), "mara-release-"));
+    tarballs = tarballDirectory(shared);
+  });
+  afterAll(() => fs.rmSync(shared, { recursive: true, force: true }));
+  return () => tarballs;
 }
 
 function listen(server: http.Server): Promise<number> {
@@ -440,9 +453,6 @@ export async function startGitHub(t: TestContext) {
     const url = new URL(request.url ?? "", "http://api.github.localhost");
     log.push(`${request.method} ${url.host}${url.pathname}`);
     let match: RegExpMatchArray | null;
-    if (request.method === "POST" && url.pathname === "/graphql") {
-      return json(response, 404, { message: "Not Found" });
-    }
     if ((match = url.pathname.match(/^\/repos\/o\/r\/actions\/(.+)$/))) {
       const failure = failures.get(match[1]);
       if (failure !== undefined) {

@@ -4,12 +4,11 @@
 // behind the ID of its run, as nextest writes it.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type TestContext, test } from "vitest";
-import { environment, run, temporaryDirectory } from "./support.ts";
+import { environment, git, run, temporaryDirectory } from "./support.ts";
 
 const SCRIPT = fileURLToPath(new URL("../../../scripts/test-evidence.mjs", import.meta.url));
 const ENGINE = "target/nx-rust/junit/mara-engine.xml";
@@ -100,14 +99,12 @@ function project(t: TestContext) {
     PLAN: path.join(directory, "plan.json"),
     CALLS: path.join(directory, "calls"),
   };
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
-  git("init", "--quiet");
-  git("add", "--all");
-  git("commit", "--quiet", "--message", "first");
+  git(root, env, "init", "--quiet");
+  git(root, env, "add", "--all");
+  git(root, env, "commit", "--quiet", "--message", "first");
   const evidence = path.join(root, "target", "evidence");
   return {
-    commit: git("rev-parse", "HEAD"),
+    commit: git(root, env, "rev-parse", "HEAD"),
     write: (file: string, text: string) => write(path.join(root, file), text),
     evidence,
     read: (name: string) => JSON.parse(fs.readFileSync(path.join(evidence, name), "utf8")),

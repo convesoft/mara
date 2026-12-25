@@ -3,9 +3,8 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { type TestContext, afterAll, beforeAll, test } from "vitest";
+import { type TestContext, test } from "vitest";
 import {
   type Registry,
   type ReleasePackage,
@@ -17,20 +16,13 @@ import {
   run,
   sha1,
   startRegistry,
-  tarballDirectory,
+  suiteTarballs,
   temporaryDirectory,
   version,
 } from "./support.ts";
 
-let shared: string;
-let tarballs: string;
-const bytes = (entry: ReleasePackage) => fs.readFileSync(path.join(tarballs, entry.tarball));
-
-beforeAll(() => {
-  shared = fs.mkdtempSync(path.join(os.tmpdir(), "mara-release-"));
-  tarballs = tarballDirectory(shared);
-});
-afterAll(() => fs.rmSync(shared, { recursive: true, force: true }));
+const tarballs = suiteTarballs();
+const bytes = (entry: ReleasePackage) => fs.readFileSync(path.join(tarballs(), entry.tarball));
 
 async function publish(
   t: TestContext,
@@ -52,7 +44,7 @@ async function publish(
     ...extra,
   });
   const env = login ? npmLogin(base, registry) : { ...base, NPM_REGISTRY: registry.url };
-  const result = await run("release-publish.sh", [tarballs, ...args], { cwd: directory, env });
+  const result = await run("release-publish.sh", [tarballs(), ...args], { cwd: directory, env });
   return { registry, result };
 }
 
