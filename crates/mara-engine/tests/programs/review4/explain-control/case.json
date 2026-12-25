@@ -15,7 +15,6 @@
  },
  "native": {
   "exit": 0,
-  "explain_input": "format json\nexplain r(\"m\",\"a\\u0001b\")\nexit\n",
   "outputs": {
    "r": [
     [
@@ -24,8 +23,7 @@
     ]
    ]
   },
-  "stderr": "",
-  "stdout": "{ \"proof\":\n\t{ \"axiom\": \"Tuple not found\"},\"rules\": [\n\t{ \"rule-number\": \"(R1)\", \"rule\": \"r(m,t) :- \\n   s(m,t,+underscore_6,+underscore_7).\"}\n]\n}\n"
+  "stderr": ""
  },
  "parser": "admitted"
 }

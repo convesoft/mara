@@ -3,8 +3,8 @@
 //! compile errors (`trial-errors/`).
 //!
 //! Each probe's `case.json` holds the relations its wrapper read and wrote, which are the
-//! boundary, what the probe recorded natively, and `parser`: `"admitted"`, or the line and
-//! column where the parser refuses it.
+//! boundary, and `parser`: `"admitted"`, or the line and column where the parser refuses it. An
+//! admitted probe also holds its inputs and what it recorded natively. A refused one may omit them.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -100,8 +100,7 @@ fn probes_are_admitted_or_refused_where_expected() {
                 mismatches.push(format!(
                     "{name}: expected {expected}, got {actual} ({message})"
                 ));
-            }
-            if actual == "admitted" {
+            } else if actual == "admitted" {
                 admitted += 1;
                 // Every admitted probe compiled: Soufflé's compile diagnostics start with
                 // `Error:`, and a compile error ends the run before any output.

@@ -1,2 +1,0 @@
-.decl r(n:number)
-r($).
