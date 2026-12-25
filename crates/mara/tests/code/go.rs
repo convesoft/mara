@@ -1,10 +1,10 @@
-//! Markers owned by the declarations of Go files, with the fixture grammar installed or added by
-//! `code add`, in a project that already scans Go at the basic level.
+//! Markers owned by the declarations of Go files, with the fixture grammar added by `code add`, in a
+//! project that already scans Go at the basic level.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::Project;
-use crate::grammar::{at, links, unavailable};
+use crate::grammar::{at, links};
 
 /// A Go file with each form that owns a marker, the forms that own none, and a raw string.
 const SESSION: &str = r#"// Package session signs users in.
@@ -135,31 +135,4 @@ fn go_types_functions_and_methods_own_their_markers() {
             );
         }
     }
-}
-
-// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
-#[test]
-fn a_missing_go_grammar_falls_back_to_the_basic_level() {
-    let mut project = basic();
-    let (directory, pin) = project.install_grammar("go");
-    std::fs::remove_dir_all(directory).unwrap();
-    let relations = project.json(&["relation", "list", "REQ-AUDIT"], 0);
-    let problems = unavailable(&relations);
-    assert_eq!(problems.len(), 1, "{relations}");
-    assert_eq!(
-        (problems[0].0.as_str(), problems[0].1),
-        (".mara/config.toml", pin)
-    );
-    assert!(problems[0].2.contains("`mara code add go`"), "{problems:?}");
-    // Each marker is at its own line, the one in the raw string too.
-    let found = links(&project, "REQ-AUDIT", "implemented_by");
-    let raw = line("\tconst text") + 1;
-    let expected: Vec<_> = SESSION
-        .lines()
-        .zip(1..)
-        .filter(|(text, _)| text.ends_with("// @mara implements REQ-AUDIT"))
-        .map(|(_, line)| ("internal/session.go".to_owned(), line, Value::Null, line))
-        .collect();
-    assert!(expected.iter().any(|(_, line, ..)| *line == raw));
-    assert_eq!(found, expected);
 }

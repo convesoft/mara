@@ -1,11 +1,9 @@
 //! Markers in Lean 4 source with tree-sitter-lean-lazy and Mara's tags query, through the CLI and
 //! `mara mcp`.
 
-use std::fs;
+use serde_json::json;
 
-use serde_json::{Value, json};
-
-use crate::grammar::{at, links, unavailable};
+use crate::grammar::{at, links};
 use crate::{Project, documents, unchanged};
 
 const PATH: &str = "Proofs/Login.lean";
@@ -84,14 +82,6 @@ example : 1 + 1 = 2 := rfl
 end Audit.Trail
 "##;
 
-/// A project with [`SOURCE`] whose configuration declares Lean at the basic level.
-fn basic() -> Project {
-    let project = Project::new(&[]);
-    project.declare("lean", &["**/*.lean"]);
-    project.write(PATH, SOURCE);
-    project
-}
-
 /// The line of the `n`th line that is `text`, from 1.
 fn line(text: &str, n: usize) -> u64 {
     let mut found = (1..).zip(SOURCE.lines()).filter(|(_, line)| *line == text);
@@ -101,7 +91,9 @@ fn line(text: &str, n: usize) -> u64 {
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn a_lean_declaration_owns_the_markers_above_and_inside_it() {
-    let mut project = basic();
+    let mut project = Project::new(&[]);
+    project.declare("lean", &["**/*.lean"]);
+    project.write(PATH, SOURCE);
     project.install_grammar("lean");
     let before = documents(&project.tree());
     assert_eq!(project.problems(), []);
@@ -169,24 +161,4 @@ fn a_lean_declaration_owns_the_markers_above_and_inside_it() {
     );
     drop(mcp);
     unchanged(&before, &documents(&project.tree()), "reading code");
-}
-
-// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
-#[test]
-fn lean_falls_back_to_lines_without_its_grammar() {
-    let mut project = basic();
-    let (cached, _) = project.install_grammar("lean");
-    fs::remove_dir_all(&cached).unwrap();
-    let relations = project.json(&["relation", "list", "REQ-LOGIN-AUDIT"], 0);
-    let missing = unavailable(&relations);
-    assert_eq!(missing.len(), 1, "{relations}");
-    assert!(missing[0].2.contains("`mara code add lean`"), "{missing:?}");
-    let inside = line("  -- @mara implements REQ-LOGIN-AUDIT", 1);
-    let lines: Vec<(u64, Value)> = links(&project, "REQ-LOGIN-AUDIT", "implemented_by")
-        .into_iter()
-        .map(|(_, line, declaration, _)| (line, declaration))
-        .collect();
-    let second = line("private partial def check : Nat → Bool", 1);
-    let expected = [inside, second - 1, second + 5].map(|line| (line, Value::Null));
-    assert_eq!(lines, expected);
 }

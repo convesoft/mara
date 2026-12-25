@@ -8,11 +8,14 @@ use crate::grammar::{links, unavailable};
 use crate::grammars::fixture;
 use crate::{Project, documents};
 
-/// Copies `test_declaration`, with the tests whose cases can have other names again in `derived`,
+/// Copies `test_declaration`, with the tests again in `derived` if their cases can have other names
+/// and in `own` if not,
 /// `test_module` with its line twice, and `test_occurrence` with the occurrence in place of the last line.
 const PROGRAM: &str = ".include \"mara.dl\"\n\
     .decl found(path: Path, line: number, last_line: number, suite: symbol, name: symbol)\n\
     found(p, l, z, s, n) :- test_declaration(p, l, z, s, n, _).\n\
+    .decl own(path: Path, line: number, last_line: number, suite: symbol, name: symbol)\n\
+    own(p, l, z, s, n) :- test_declaration(p, l, z, s, n, \"own\").\n\
     .decl derived(path: Path, line: number, last_line: number, suite: symbol, name: symbol)\n\
     derived(p, l, z, s, n) :- test_declaration(p, l, z, s, n, \"derived\").\n\
     .decl modules(path: Path, line: number, last_line: number, name: symbol, file: symbol)\n\
@@ -71,9 +74,20 @@ pub fn project(languages: &[&str]) -> Project {
              description = \"Tests\"\n"
         )
     };
-    let config =
-        config + &query("found") + &query("derived") + &query("modules") + &query("occurrences");
-    project.write(".mara/config.toml", config);
+    let queries = ["found", "own", "derived", "modules", "occurrences"].map(query);
+    project.write(".mara/config.toml", config + &queries.concat());
+    project
+}
+
+/// A [`project`] with `source` at `path`, which declares `language` for the files `include`, with the
+/// fixture grammar and Mara's test query. The grammar alone finds no test.
+pub fn tested(language: &str, include: &str, path: &str, source: &str) -> Project {
+    let mut project = project(&[]);
+    project.declare(language, &[include]);
+    project.write(path, source);
+    project.install_grammar(language);
+    assert_eq!(found(&project), [], "{language}");
+    project.install_tests(language);
     project
 }
 
@@ -84,7 +98,11 @@ pub fn found(project: &Project) -> Vec<(String, u64, u64, String, String)> {
 
 /// The rows of the query `name`, in order.
 pub fn execute(project: &Project, name: &str) -> Vec<(String, u64, u64, String, String)> {
-    let result = project.json(&["query", "execute", name, "--limit", "100"], 0);
+    rows(&project.json(&["query", "execute", name, "--limit", "100"], 0))
+}
+
+/// The rows that `result` of a query of [`PROGRAM`] holds, in order.
+pub fn rows(result: &Value) -> Vec<(String, u64, u64, String, String)> {
     let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
     let mut rows: Vec<_> = (result["rows"].as_array().unwrap().iter())
         .map(|row| {
@@ -274,8 +292,7 @@ fn each_vitest_test_is_one_row_with_its_suites_and_lines() {
         ("javascript", "web/a.test.js"),
         ("typescript", "web/a.test.ts"),
     ] {
-        let project = javascript(language, "web/**");
-        project.write(path, VITEST);
+        let project = tested(language, "web/**", path, VITEST);
         let derived = [
             at(path, 9, 15, "", "far %i"),
             at(path, 16, 19, "", "table $a"),
@@ -387,9 +404,8 @@ fn shell() -> Project {
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn each_bats_test_is_one_row_with_the_lines_of_its_body_and_its_markers() {
-    let project = shell();
     let path = "test/login.bats";
-    project.write(path, BATS);
+    let project = tested("shell", "test/**", path, BATS);
     let derived = [
         // A here-document at the start of a line looks like the end of the body.
         at(path, 17, 17, "", "\"costs $price\""),
@@ -486,13 +502,8 @@ func TestQuoted(t *testing.T) {}
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn each_go_test_is_one_row_with_its_lines_and_its_markers() {
-    let mut project = project(&[]);
-    project.declare("go", &["**/*.go"]);
-    project.install_grammar("go");
     let path = "notes/notes_test.go";
-    project.write(path, GO);
-    assert_eq!(found(&project), []);
-    project.install_tests("go");
+    let project = tested("go", "**/*.go", path, GO);
     assert_eq!(
         found(&project),
         [
@@ -737,12 +748,8 @@ test_name = helper
 // @mara verifies REQ-TEST-DECLARATIONS
 #[test]
 fn each_pytest_test_is_one_row_with_its_classes_and_lines() {
-    let mut project = project(&["python"]);
-    project.install_grammar("python");
     let path = "scripts/test_notes.py";
-    project.write(path, PYTEST);
-    assert_eq!(found(&project), []);
-    project.install_tests("python");
+    let project = tested("python", "scripts/**/*.py", path, PYTEST);
     assert_eq!(
         found(&project),
         [
@@ -1011,12 +1018,8 @@ theorem in_a_type : test "typed" true = 1 := rfl
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn each_lspec_test_is_one_row_with_its_groups_and_markers() {
-    let mut project = project(&[]);
-    project.declare("lean", &["Tests/**"]);
-    project.install_grammar("lean");
-    project.install_tests("lean");
     let path = "Tests/Login.lean";
-    project.write(path, LSPEC);
+    let project = tested("lean", "Tests/**", path, LSPEC);
     let derived = [
         at(path, 18, 18, "Login::as a guest", r#"xit "says \"no\"""#),
         at(path, 21, 21, "", "it s!\"counts {n}\""),

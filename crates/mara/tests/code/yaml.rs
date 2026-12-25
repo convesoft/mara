@@ -1,13 +1,10 @@
 //! Markers in YAML files, owned by the keys and named items that `queries/yaml/tags.scm` finds with
 //! the released grammar, which `code add` pins.
 
-use std::fs;
-
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::Project;
-use crate::grammar::{at, links, unavailable};
-use crate::grammars::declaration;
+use crate::grammar::{at, links};
 
 /// A GitHub Actions workflow with markers above jobs and steps, and marker-like text in scalars.
 const WORKFLOW: &str = r##"# @mara implements REQ-LOGIN
@@ -51,25 +48,14 @@ const SERVICES: &str = "# @mara implements REQ-LOGIN\nmetadata:\n  name: web\n--
 const CI: &str = ".github/workflows/ci.yml";
 const DEPLOY: &str = "deploy/services.yaml";
 
-/// The files that `code add yaml` declares.
-const FILES: &[&str] = &["**/*.yml", "**/*.yaml"];
-
-/// A project with both files.
-fn project() -> Project {
-    let project = Project::new(&[]);
-    project.write(CI, WORKFLOW);
-    project.write(DEPLOY, SERVICES);
-    project
-}
-
 // @mara verifies REQ-CODE-MARKER-LINKS
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 fn keys_and_named_items_own_the_markers_of_a_yaml_file() {
-    let project = project();
+    let project = Project::new(&[]);
+    project.write(CI, WORKFLOW);
+    project.write(DEPLOY, SERVICES);
     project.add_grammar("yaml");
-    let config = project.read(".mara/config.toml");
-    assert!(config.contains(&declaration("yaml", FILES)), "{config}");
     assert_eq!(project.problems(), []);
     assert_eq!(
         links(&project, "REQ-LOGIN", "implemented_by"),
@@ -125,27 +111,4 @@ fn keys_and_named_items_own_the_markers_of_a_yaml_file() {
     let step = project.json(&["relation", "list", &format!("{CI}:12")], 0);
     assert_eq!(step["node"]["declaration"], "Build the app");
     assert_eq!(step["connections"].as_array().unwrap().len(), 1);
-}
-
-// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
-#[test]
-fn a_missing_yaml_grammar_falls_back_to_the_basic_level() {
-    let mut project = project();
-    project.declare("yaml", FILES);
-    let (cached, line) = project.install_grammar("yaml");
-    fs::remove_dir_all(cached).unwrap();
-    let validated = project.json(&["project", "validate"], 1);
-    let found = unavailable(&validated);
-    assert_eq!(found.len(), 1, "{validated}");
-    assert_eq!((&*found[0].0, found[0].1), (".mara/config.toml", line));
-    assert!(found[0].2.contains("`mara code add yaml`"), "{found:?}");
-    // Only the grammar tells the shell comment of a block scalar from a comment of the file.
-    assert_eq!(
-        links(&project, "REQ-LOGIN-AUDIT", "implemented_by"),
-        [at(CI, 12, None, 12), at(CI, 20, None, 20)]
-    );
-    let login = links(&project, "REQ-LOGIN", "implemented_by");
-    assert!(login.contains(&at(CI, 15, None, 15)), "{login:?}");
-    let got = project.json(&["get", &format!("{CI}:21")], 0);
-    assert_eq!(got["node"]["declaration"], Value::Null);
 }

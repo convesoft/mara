@@ -1,18 +1,13 @@
 //! Markers in Apex classes, triggers and anonymous scripts, owned by the declarations that
 //! `queries/apex/tags.scm` finds with the published grammar, which `code add` pins.
 
-use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use crate::declarations;
-use crate::grammar::{at, links, unavailable};
-use crate::grammars::declaration;
+use crate::grammar::{at, links};
 use crate::{LOAD_MS, Project};
-
-/// The files that `code add apex` declares.
-const FILES: &[&str] = &["**/*.cls", "**/*.trigger", "**/*.apex"];
 
 /// Markers above annotated and overloaded declarations, and marker-like text in strings.
 const CLASS: &str = r"// @mara implements REQ-LOGIN
@@ -75,8 +70,6 @@ fn project() -> Project {
 fn owns_markers_in_classes_triggers_and_scripts() {
     let project = project();
     project.add_grammar("apex");
-    let config = project.read(".mara/config.toml");
-    assert!(config.contains(&declaration("apex", FILES)), "{config}");
     assert_eq!(project.problems(), []);
     let class = "force-app/classes/Login.cls";
     let trigger = "force-app/triggers/Login.trigger";
@@ -125,25 +118,6 @@ fn owns_markers_in_classes_triggers_and_scripts() {
     assert_eq!(whole["content"], SCRIPT);
 }
 
-// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
-#[test]
-fn apex_falls_back_without_its_grammar() {
-    let mut project = project();
-    project.declare("apex", FILES);
-    let (grammar, line) = project.install_grammar("apex");
-    fs::remove_dir_all(grammar).unwrap();
-    let result = project.json(&["relation", "list", "REQ-AUDIT"], 0);
-    let found = unavailable(&result);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!((&*found[0].0, found[0].1), (".mara/config.toml", line));
-    assert!(found[0].2.contains("`mara code add apex`"), "{found:?}");
-    let class = "force-app/classes/Login.cls";
-    assert_eq!(
-        links(&project, "REQ-AUDIT", "implemented_by"),
-        [at(class, 19, None, 19), at(class, 28, None, 28)]
-    );
-}
-
 /// Each way to write an Apex test, and methods that only look like one.
 const TESTS: &str = r"// @mara verifies REQ-LOGIN-AUDIT
 @IsTest
@@ -172,13 +146,8 @@ private class LoginTest {
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn each_apex_test_is_one_row_with_its_class_its_lines_and_its_markers() {
-    let mut project = declarations::project(&[]);
-    project.declare("apex", FILES);
-    project.install_grammar("apex");
     let path = "force-app/classes/LoginTest.cls";
-    project.write(path, TESTS);
-    assert_eq!(declarations::found(&project), []);
-    project.install_tests("apex");
+    let project = declarations::tested("apex", "**/*.cls", path, TESTS);
     let test = |first, last, name| declarations::at(path, first, last, "LoginTest", name);
     assert_eq!(
         declarations::found(&project),

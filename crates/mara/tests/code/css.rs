@@ -1,15 +1,7 @@
 //! CSS at the grammar level, with the official grammar and Mara's own tags query.
 
-use std::fs;
-use std::path::Path;
-
-use serde_json::Value;
-
-use crate::catalog::Catalog;
-use crate::grammar::{at, links, unavailable};
-use crate::grammar_server::GrammarServer;
-use crate::grammars::fixture;
-use crate::{Project, unchanged};
+use crate::Project;
+use crate::grammar::{at, links};
 
 /// A project that reads `styles/**/*.css` with the CSS grammar and the catalog's comment prefixes.
 fn project() -> Project {
@@ -190,79 +182,4 @@ fn a_marker_ends_with_its_comment_and_a_rename_changes_only_its_id() {
     project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 0);
     assert_eq!(project.read(path), FORMS.replace("{ID}", "REQ-SIGN-IN"));
     assert_eq!(links(&project, "REQ-SIGN-IN", "implemented_by"), owned);
-}
-
-// @mara verifies REQ-CODE-MARKER-LINKS
-// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
-#[test]
-fn without_its_grammar_css_is_read_by_line() {
-    let mut project = project();
-    project.write(
-        "styles/app.css",
-        "/* @mara implements REQ-LOGIN */\n.a { color: red; } /* @mara implements REQ-LOGIN */\n",
-    );
-    fs::remove_dir_all(project.home().join(".cache/mara/grammars/css")).unwrap();
-    assert_eq!(
-        links(&project, "REQ-LOGIN", "implemented_by"),
-        [
-            at("styles/app.css", 1, None, 1),
-            at("styles/app.css", 2, None, 2),
-        ]
-    );
-    let validated = project.json(&["project", "validate"], 1);
-    let problems = unavailable(&validated);
-    assert_eq!(problems.len(), 1, "{validated}");
-    assert!(problems[0].2.contains("`mara code add css`"), "{validated}");
-    let before = project.tree();
-    let refused = project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 1);
-    assert_eq!(refused["error"]["code"], "unavailable-grammar");
-    unchanged(&before, &project.tree(), "a refused rename");
-}
-
-/// The entry that Mara ships, with only the hosts of its URLs replaced by the test's server.
-// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
-#[test]
-#[cfg_attr(
-    not(debug_assertions),
-    ignore = "needs the catalog hook of debug builds"
-)]
-fn code_add_declares_css_from_the_shipped_catalog() {
-    let server = GrammarServer::start();
-    let file = Catalog::shipped(&server, &["css"]).write();
-    let css = fixture("css");
-    let mut project = Project::bare();
-    project.run(&["project", "init"], 0);
-    project.write(
-        "docs/req.mara.md",
-        format!(
-            "# Requirements\n\n{}",
-            crate::item(1, "Requirement", "REQ-LOGIN", "", "Users log in.")
-        ),
-    );
-    project.write(
-        "web/login.css",
-        "/* @mara implements REQ-LOGIN */\n.login {}\n",
-    );
-    let env: [(&str, &Path); 1] = [("MARA_TEST_GRAMMAR_CATALOG", file.path())];
-    let added = project
-        .mara(&["--format", "json", "code", "add", "css"], &env)
-        .output()
-        .unwrap();
-    assert_eq!(added.status.code(), Some(0), "{added:?}");
-    let result: Value = serde_json::from_slice(&added.stdout).unwrap();
-    assert_eq!(
-        (&result["fetched"], &result["tests"]),
-        (&true.into(), &Value::Null)
-    );
-    let declared = format!(
-        "\n[code.languages.css]\ninclude = [\"**/*.css\"]\n\
-         comment_prefixes = [\"/*\", \"/**\", \"*\"]\n{}\n",
-        css.pin()
-    );
-    let config = project.read(".mara/config.toml");
-    assert!(config.ends_with(&declared), "{config}");
-    assert_eq!(crate::add::cached(&project.home()).len(), 2);
-    let owner = at("web/login.css", 2, Some(".login"), 1);
-    assert_eq!(links(&project, "REQ-LOGIN", "implemented_by"), [owner]);
-    assert_eq!(server.connections(), 2, "only `code add` fetches");
 }

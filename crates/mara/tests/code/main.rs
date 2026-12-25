@@ -23,6 +23,7 @@ mod grammar_server;
 #[path = "../support/grammars.rs"]
 mod grammars;
 mod html;
+mod languages;
 mod lean;
 mod markers;
 mod postgres;

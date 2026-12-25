@@ -270,36 +270,43 @@ fn audit_without_rust() -> [(String, u64, Value, u64); 5] {
     ]
 }
 
-/// Requires that every operation that reads code reports one `unavailable-grammar` at `line`
-/// of the configuration whose message holds `reason`, and gives Rust markers file-and-line
-/// endpoints while Python keeps its grammar.
-fn falls_back(project: &Project, line: u64, reason: &str) {
+/// Requires that every operation that reads code reports one `unavailable-grammar` of `language` at
+/// the line `pin` of the configuration, whose message holds `reason`, that REQ-AUDIT has the links
+/// `audit`, and that `get` of the line `file` gives the file from there.
+pub(super) fn falls_back(
+    project: &Project,
+    language: &str,
+    file: (&str, u64),
+    pin: u64,
+    reason: &str,
+    audit: &[(String, u64, Value, u64)],
+) {
     let validated = project.json(&["project", "validate"], 1);
     let relations = project.json(&["relation", "list", "REQ-AUDIT"], 0);
-    let got = project.json(&["get", "src/login.rs:12"], 0);
+    let got = project.json(&["get", &format!("{}:{}", file.0, file.1)], 0);
     for result in [&validated, &relations, &got] {
         let found = unavailable(result);
         assert_eq!(found.len(), 1, "{result}");
         let (path, at, message) = &found[0];
-        assert_eq!(
-            (path.as_str(), *at),
-            (".mara/config.toml", line),
-            "{result}"
-        );
+        assert_eq!((path.as_str(), *at), (".mara/config.toml", pin), "{result}");
         assert!(message.contains(reason), "{message}");
-        assert!(message.contains("rust"), "{message}");
+        let command = format!("`mara code add {language}`");
+        assert!(message.contains(&command), "{message}");
     }
     let mut mcp = project.mcp();
     let called = mcp.call("relation_list", json!({"node": "REQ-AUDIT"}));
     assert_eq!(called, relations);
     drop(mcp);
-    assert_eq!(
-        links(project, "REQ-AUDIT", "implemented_by"),
-        audit_without_rust()
-    );
-    // At the basic level `get` gives the file from the line.
-    assert_eq!(got["node"]["line"], 12);
+    assert_eq!(links(project, "REQ-AUDIT", "implemented_by"), audit);
+    assert_eq!(got["node"]["path"], file.0);
+    assert_eq!(got["node"]["line"], file.1);
     assert_eq!(got["node"]["declaration"], Value::Null);
+}
+
+/// [`falls_back`] of [`RUST`], while Python keeps its grammar.
+fn rust_falls_back(project: &Project, pin: u64, reason: &str) {
+    let audit = audit_without_rust();
+    falls_back(project, "rust", ("src/login.rs", 12), pin, reason, &audit);
 }
 
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
@@ -313,10 +320,7 @@ fn a_grammar_missing_from_the_cache_falls_back_to_the_basic_level() {
     // The project's daemon loads the grammar before it goes.
     project.json(&["relation", "list", "REQ-AUDIT"], 0);
     fs::remove_dir_all(&rust).unwrap();
-    falls_back(&project, line, "is not in the grammar cache");
-    let validated = project.json(&["project", "validate"], 1);
-    let message = &unavailable(&validated)[0].2;
-    assert!(message.contains("`mara code add rust`"), "{message}");
+    rust_falls_back(&project, line, "is not in the grammar cache");
 }
 
 #[test]
@@ -342,11 +346,11 @@ fn a_damaged_grammar_falls_back_to_the_basic_level() {
         ".mara/config.toml",
         config.replace(old, &checksum.to_string()),
     );
-    falls_back(&project, line, "cannot be loaded");
+    rust_falls_back(&project, line, "cannot be loaded");
 
     // A cached file that does not match its pin is not loaded.
     fs::write(moved.join(mara::grammar::WASM_FILE), &wasm).unwrap();
-    falls_back(&project, line, "does not match its pin");
+    rust_falls_back(&project, line, "does not match its pin");
 }
 
 /// The configuration line of the grammar pin of `language`.
@@ -444,7 +448,9 @@ const INLINE: &str = "fn example() {}// @mara implements REQ-LOGIN\n";
 const RENAME: &[&str] = &["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"];
 const DELETE: &[&str] = &["item", "delete", "REQ-LOGIN"];
 
-fn refused(result: &Value, reason: &str) {
+/// Requires that `result` is an edit refused because of one `unavailable-grammar` of `language`, whose
+/// message holds `reason`.
+pub(super) fn refused(result: &Value, language: &str, reason: &str) {
     let error = &result["error"];
     assert_eq!(error["code"], "unavailable-grammar", "{result}");
     assert!(error["message"].as_str().unwrap().contains("--no-daemon"));
@@ -452,7 +458,7 @@ fn refused(result: &Value, reason: &str) {
     assert_eq!(found.len(), 1, "{result}");
     let message = &found[0].2;
     assert!(
-        message.contains("rust") && message.contains(reason),
+        message.contains(language) && message.contains(reason),
         "{message}"
     );
 }
@@ -488,7 +494,7 @@ fn edits_require_the_pinned_grammar_even_when_the_basic_scan_finds_nothing() {
                 (DELETE, "item_delete", json!({"item": "REQ-LOGIN"})),
             ] {
                 let result = project.json(args, 1);
-                refused(&result, reason);
+                refused(&result, "rust", reason);
                 unchanged(&before, &project.tree(), reason);
                 assert_eq!(mcp.call(tool, input), result);
                 unchanged(&before, &project.tree(), tool);
@@ -503,7 +509,7 @@ fn edits_require_the_pinned_grammar_even_when_the_basic_scan_finds_nothing() {
                 .unwrap();
             assert_eq!(output.status.code(), Some(1), "{output:?}");
             let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-            refused(&result, "did not finish");
+            refused(&result, "rust", "did not finish");
             unchanged(&before, &project.tree(), "parse timeout");
         }
         let targeted = project.json(DELETE, 1);
@@ -530,7 +536,11 @@ fn an_unused_pin_does_not_block_edits_of_deliberately_basic_code() {
     let (rust, _) = project.install_grammar("rust");
     fs::remove_dir_all(rust).unwrap();
     let before = project.tree();
-    refused(&project.json(RENAME, 1), "is not in the grammar cache");
+    refused(
+        &project.json(RENAME, 1),
+        "rust",
+        "is not in the grammar cache",
+    );
     unchanged(&before, &project.tree(), "new pin");
     project.write(".mara/config.toml", basic);
     project.json(RENAME, 0);
@@ -586,7 +596,8 @@ fn a_grammar_dropped_during_a_request_leaves_its_language_at_the_basic_level() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    refused(&serde_json::from_slice(&output.stdout).unwrap(), "src/z.rs");
+    let result = serde_json::from_slice(&output.stdout).unwrap();
+    refused(&result, "rust", "src/z.rs");
     unchanged(&before, &project.tree(), "stalled rename");
     project.json(RENAME, 0);
     assert_eq!(
@@ -620,7 +631,7 @@ fn a_dropped_grammar_stays_dropped_in_its_process() {
     project.write("src/a.rs", INLINE);
     let before = project.tree();
     let answer = mcp.call("item_delete", json!({"item": "REQ-LOGIN"}));
-    refused(&answer, "no longer used in this process");
+    refused(&answer, "rust", "no longer used in this process");
     unchanged(&before, &project.tree(), "dropped grammar");
     assert_eq!(project.json(DELETE, 1)["error"]["code"], "targeted-item");
     unchanged(&before, &project.tree(), "fresh process");
@@ -718,7 +729,7 @@ fn a_module_that_is_no_grammar_falls_back() {
     grammar.wasm = module;
     let (_, line) = grammar.install(&project.root(), &project.home());
     project.install_grammar("python");
-    falls_back(&project, line, "is no tree-sitter grammar");
+    rust_falls_back(&project, line, "is no tree-sitter grammar");
 }
 
 /// The threads of the process `pid` that run a grammar, by thread ID.
