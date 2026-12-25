@@ -156,8 +156,8 @@ fn changed_comment_prefixes_scan_only_that_languages_files() {
     let changes: [(&str, &str, &str, u64); 2] = [
         (
             "Rust",
+            "comment_prefixes = [\"//\", \"///\", \"*\"]",
             "comment_prefixes = [\"//\"]",
-            "comment_prefixes = [\"//\", \"///\"]",
             warm.corpus.code_contents as u64,
         ),
         (

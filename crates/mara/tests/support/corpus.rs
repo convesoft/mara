@@ -13,6 +13,8 @@ use std::sync::LazyLock;
 
 use tempfile::TempDir;
 
+use crate::grammars::declare;
+
 /// Clusters per unit of size: 1× is 200 items.
 const CLUSTERS_PER_SIZE: usize = 8;
 /// Items per cluster.
@@ -59,16 +61,8 @@ pub const PROGRAMS: u64 = 3;
 pub const VALIDATION_RUNS: u64 = 2;
 /// The programs `item validate` runs: `knowledge.dl`, which holds the invariants.
 pub const ITEM_VALIDATION_RUNS: u64 = 1;
-/// What the corpus's and the hub's configuration add to [`CONFIG`]: Rust at the basic level, so
-/// that their code files carry links.
-const CODE: &str = r#"
-[code]
-format_version = 1
-
-[code.languages.rust]
-include = ["src/**/*.rs", "tests/**/*.rs"]
-comment_prefixes = ["//"]
-"#;
+/// The Rust files that the corpus and the hub declare at the basic level, so that they carry links.
+const CODE: &[&str] = &["src/**/*.rs", "tests/**/*.rs"];
 /// The engineering vocabulary: the `engineering` template's schema.
 const SCHEMA: &str = include_str!("../../templates/engineering/schema.toml");
 const GITIGNORE: &str = "/target/\n/docs/generated/\n";
@@ -700,14 +694,12 @@ fn ids<'a>(items: &'a [Item], base: usize, locals: &[usize]) -> Vec<&'a str> {
 /// Configuration, schema, `.gitignore`, and files that are not inputs: a README, a document
 /// outside the include patterns, a document that `.gitignore` excludes, and build output.
 fn write_project_files(root: &Path, size: usize, seed: u64, rng: &mut Rng, items: usize) {
-    let entries = TEMPLATE_CONFIG
-        .strip_prefix(CONFIG)
-        .expect("the template's configuration starts with the documented example");
-    write(
-        root,
-        ".mara/config.toml",
-        format!("{CONFIG}{CODE}{entries}").as_bytes(),
+    assert!(
+        TEMPLATE_CONFIG.starts_with(CONFIG),
+        "the template's configuration starts with the documented example"
     );
+    write(root, ".mara/config.toml", TEMPLATE_CONFIG.as_bytes());
+    declare(root, "rust", CODE);
     for (name, program) in TEMPLATE_PROGRAMS {
         write(root, &format!(".mara/rules/{name}"), program.as_bytes());
     }
@@ -948,11 +940,8 @@ impl Hub {
             .expect("create a temporary directory for the hub");
         let root = dir.path();
         let sources = size * Self::PER_SIZE;
-        write(
-            root,
-            ".mara/config.toml",
-            format!("{CONFIG}{CODE}").as_bytes(),
-        );
+        write(root, ".mara/config.toml", CONFIG.as_bytes());
+        declare(root, "rust", CODE);
         let code_files = size * Self::CODE_PER_SIZE;
         for file in 0..code_files {
             let mut code = String::new();

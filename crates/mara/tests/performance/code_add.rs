@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::cli::Code;
 use crate::corpus::{CANDIDATE, Corpus};
 use crate::grammar_server::{GrammarServer, code_add};
-use crate::grammars::{cache_tests, checksum, fixture, pin, tests_pin};
+use crate::grammars::{cache_tests, checksum, fixture, grammar_pin, pin, tests_pin};
 use crate::restore::Written;
 use crate::{PULL_REQUEST_SIZES, SEED, cli, mcp, restore, scaling};
 
@@ -219,9 +219,9 @@ fn no_other_operation_connects_to_another_machine() {
     let config_path = corpus.root().join(".mara/config.toml");
     let config = fs::read_to_string(&config_path).unwrap();
     assert_eq!(config.matches("[code.languages.").count(), 1, "{config}");
-    let grammar = fixture("rust").pin();
-    let repository = format!(", repository = \"{}\" }}", server.url());
-    pin(corpus.root(), "rust", &grammar.replace(" }", &repository));
+    let rust = fixture("rust");
+    let line = grammar_pin(rust.version, &rust.checksum(), Some(&server.url()));
+    pin(corpus.root(), "rust", &line);
     // The cache the binary reads on Linux without `XDG_CACHE_HOME`.
     let home = temporary("mara-home-");
     let cache = home.path().join(".cache/mara/grammars");

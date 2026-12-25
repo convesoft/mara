@@ -94,7 +94,7 @@ fn outdated_pins_are_named_and_replaced_for_one_language_or_all() {
     let old_query = tests_pin(OLD, &old_tests());
     let new_query = |language: &str| tests_pin(NEW, &checksum(&test_query(language)));
     let current = |language: &str| fixture(language).pin();
-    let old_grammar = grammar_pin("0.0.1", &old_grammar());
+    let old_grammar = grammar_pin("0.0.1", &old_grammar(), None);
     let mut project = project(&[
         ("rust", format!("{old_grammar} # why\n{old_query}")),
         ("python", current("python")),
@@ -191,13 +191,12 @@ fn a_kept_unknown_or_given_pin_is_left_without_a_warning() {
     let (server, file) = catalog(&["rust", "python", "typescript", "javascript"]);
     let old = format!(
         "{}\n{}",
-        grammar_pin("0.0.1", &old_grammar()),
+        grammar_pin("0.0.1", &old_grammar(), None),
         tests_pin(OLD, &old_tests())
     );
     let given = format!(
-        "grammar = {{ version = \"0.0.1\", checksum = \"{}\", repository = \"{}\" }}\n{}",
-        old_grammar(),
-        server.url(),
+        "{}\n{}",
+        grammar_pin("0.0.1", &old_grammar(), Some(&server.url())),
         tests_pin(OLD, &old_tests())
     );
     let later = checksum(b"a later file");
@@ -209,7 +208,7 @@ fn a_kept_unknown_or_given_pin_is_left_without_a_warning() {
             "typescript",
             format!(
                 "{}\n{}",
-                grammar_pin("9.0.0", &later),
+                grammar_pin("9.0.0", &later, None),
                 tests_pin(OLD, &old_tests())
             ),
         ),

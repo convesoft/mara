@@ -93,7 +93,7 @@ impl Grammar {
 
     /// The configuration line that pins the files.
     pub fn pin(&self) -> String {
-        grammar_pin(self.version, &self.checksum())
+        grammar_pin(self.version, &self.checksum(), None)
     }
 
     /// The directory of the files in the per-user cache below `home`.
@@ -159,9 +159,10 @@ pub fn install_tests(root: &Path, home: &Path, language: &str) -> PathBuf {
     cache_tests(home, language, COMMIT, &query)
 }
 
-/// The configuration line that pins a grammar.
-pub fn grammar_pin(version: &str, checksum: &str) -> String {
-    format!("grammar = {{ version = \"{version}\", checksum = \"{checksum}\" }}")
+/// The configuration line that pins a grammar, of the catalog or of the `repository` given.
+pub fn grammar_pin(version: &str, checksum: &str, repository: Option<&str>) -> String {
+    let repository = repository.map_or(String::new(), |url| format!(", repository = \"{url}\""));
+    format!("grammar = {{ version = \"{version}\", checksum = \"{checksum}\"{repository} }}")
 }
 
 /// The configuration line that pins a test query.

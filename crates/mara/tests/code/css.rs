@@ -228,7 +228,7 @@ fn without_its_grammar_css_is_read_by_line() {
 )]
 fn code_add_declares_css_from_the_shipped_catalog() {
     let server = GrammarServer::start();
-    let file = Catalog::new(&server, &["css"]).write();
+    let file = Catalog::shipped(&server, &["css"]).write();
     let css = fixture("css");
     let mut project = Project::bare();
     project.run(&["project", "init"], 0);

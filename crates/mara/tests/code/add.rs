@@ -15,7 +15,9 @@ use socket2::{Domain, Socket, Type};
 use crate::catalog::{Catalog, tests_path};
 use crate::grammar::{at, links};
 use crate::grammar_server::{GrammarServer, code_add};
-use crate::grammars::{checksum, fixture, test_query, tests_pin, version};
+use crate::grammars::{
+    checksum, declaration, fixture, grammar_pin, test_query, tests_pin, version,
+};
 use crate::{Project, Tree, paused, unchanged};
 
 const MARKED: &str = "// @mara implements REQ-LOGIN\npub fn login() {}\n";
@@ -90,7 +92,8 @@ fn adds_a_grammar_from_a_given_repository_and_holds_it_to_its_pin() {
     let config = project.read(".mara/config.toml");
     let pin = format!(
         "[code.languages.rust]\ninclude = [\"src/**/*.rs\"]\ncomment_prefixes = [\"//\", \"///\", \"*\"]\n\
-         grammar = {{ version = \"{version}\", checksum = \"{checksum}\", repository = \"{url}\" }}\n"
+         {}\n",
+        grammar_pin(version, &checksum, Some(&url))
     );
     assert!(config.contains(&pin), "{config}");
     let after = project.tree();
@@ -156,6 +159,22 @@ fn adds_a_grammar_from_a_given_repository_and_holds_it_to_its_pin() {
     );
     assert_eq!(project.code_links("REQ-LOGIN"), ["src/lib.rs:1"]);
     assert_eq!(server.connections(), connections, "a read fetches nothing");
+}
+
+/// A language that the configuration lacks, added beside others: their declarations stay as they are
+/// written.
+#[test]
+fn adds_a_missing_language_beside_declared_ones() {
+    let project = Project::new(&["rust", "python"]);
+    let before = project.read(".mara/config.toml");
+    let added = project.add_grammar("yaml");
+    assert_eq!(added["pinned"], true, "{added}");
+    let yaml = fixture("yaml");
+    let repository = added["repository"].as_str();
+    let declared = declaration("yaml", &["**/*.yml", "**/*.yaml"])
+        + &grammar_pin(yaml.version, &yaml.checksum(), repository);
+    let config = project.read(".mara/config.toml");
+    assert_eq!(config, format!("{before}{declared}\n"));
 }
 
 #[test]
@@ -819,8 +838,7 @@ fn adds_each_catalog_language_from_its_real_repository() {
             ),
             other => panic!("add a marked sample of {other} to this test"),
         };
-        let mut project = Project::new(&["typescript"]);
-        project.home();
+        let project = Project::new(&[]);
         project.write(path, sample);
         let result = project.json(&["code", "add", language], 0);
         assert_eq!(result["fetched"], true, "{language}: {result}");

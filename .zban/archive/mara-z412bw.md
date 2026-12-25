@@ -32,15 +32,21 @@ Plain helpers in `crates/mara/tests/support/`, no test framework. Changes no pro
 
 ## Summary of Changes
 
-`support/grammars.rs` holds the table of fixture grammars (language, version, module, tags query, comment prefixes) and the one helper for each step: declare a language, cache a grammar, pin it, install its test query. `code`, `daemon`, `hosts`, `performance` and `template` use it. `support/grammar_server.rs` serves a row and gives its `code add` arguments. In the `code` suite, `catalog.rs` writes every test catalog from the shipped entries, `grammar::code_links` is the one reader of code links, and `Project::new` takes the languages that the test names. `integration-scope.sh` selects those five suites for the new helper file.
+`support/grammars.rs` holds the table of fixture grammars (language, version, module, tags query, comment prefixes) and the one helper for each step: declare a language, cache a grammar, pin it, install its test query. `code`, `daemon`, `hosts`, `performance` and `template` use it. `support/grammar_server.rs` serves a row and gives its `code add` arguments. In the `code` suite, `catalog.rs` writes every test catalog from the shipped entries (`Catalog::shipped` replaces only their hosts, `Catalog::new` also drops the test queries and replaced checksums), `grammar::code_links` is the one reader of code links, and `Project::new` takes the languages that the test names. `integration-scope.sh` selects those five suites for the new helper file.
 
-Proof: `pnpm run checks` exit 0 (789 nextest cases of `mara`, 51 performance cases). `cargo nextest list -p mara --run-ignored all` gives the same 816 lines before and after, and each `@mara` marker is on the same test. The ignored tests, among them the one that downloads from other machines, were not run.
+Proof: each of the four commands of `pnpm run checks`, run on its own, exit 0 (790 nextest cases of `mara`, 51 performance cases). Every test name from before is kept, `adds_a_missing_language_beside_declared_ones` is new, and each `@mara` marker is on the same test.
+
+Two checks that the first version of this change lost are back, each proven with a temporary source edit:
+- `code_add_declares_css_from_the_shipped_catalog` reads the whole shipped entry. A duplicated tags URL in `catalog.toml` fails it with `checksum-mismatch`.
+- `adds_a_missing_language_beside_declared_ones` compares the whole configuration after `code add yaml` beside Rust and Python. A second `[code]` table written by `pin.rs` fails it, and no other test of the `code` suite. The ignored tests, among them the one that downloads from other machines, were not run.
 
 Inputs that differ, with the same assertions:
-- Rust fixtures that declared only `//`, or `//` and `///`, now have the table's `//`, `///` and `*`. The case in `template/changes/scan.rs` that changes the prefixes therefore removes two in place of adding one.
+- Rust fixtures that declared only `//`, or `//` and `///`, now have the table's `//`, `///` and `*`, the corpus of `support/corpus.rs` included. The cases in `template/changes/scan.rs` and `performance/warm_code.rs` that change the prefixes therefore remove two in place of adding one. No expected work count or limit changed.
+- The corpus declares Rust at the end of its configuration, not before the template's programs.
 - `update.rs` uses Mara's Python test query in place of a stand-in.
 - Test catalogs have the shipped URL paths, extensions and prefixes.
+- The tests of `code add` for YAML, Apex and PostgreSQL start without a declared language.
 
-Left as they are: `daemon/fresh.rs`, `daemon/parity.rs`, `reads/relations.rs`, `programs/inputs.rs` and `support/corpus.rs` declare Rust at the basic level and use no fixture grammar.
+Left as they are: `daemon/fresh.rs`, `daemon/parity.rs`, `reads/relations.rs` and `programs/inputs.rs` declare Rust at the basic level and use no fixture grammar.
 
 Ruled out: comment prefixes per suite, which would keep a second place to edit; an `extensions` column, because the shipped catalog has them; the link reader and the catalog writer in `support/`, because only the `code` suite uses them.
