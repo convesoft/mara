@@ -56,10 +56,6 @@ fn documents(snapshot: &Snapshot) -> Documents<'_> {
     }
 }
 
-fn first_page() -> Paging<'static> {
-    Paging::default()
-}
-
 #[test]
 fn counts_edits_as_optimal_string_alignment() {
     let chars = |text: &str| -> Vec<char> { text.chars().collect() };
@@ -286,7 +282,7 @@ fn words_that_share_a_hash_slow_only_their_lookups_and_still_match_by_the_rule()
             .map(String::as_str)
             .filter(|word| within(&chars(query), &chars(word), 2))
             .collect();
-        let page = search(&documents, query, &Filters::default(), &first_page()).unwrap();
+        let page = search(&documents, query, &Filters::default(), &Paging::default()).unwrap();
         let mut found: Vec<&str> = page
             .records
             .iter()
@@ -498,10 +494,11 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
             let mut expected: BTreeSet<String> = words(&rendered(&parsed, range.clone())).collect();
             expected.extend(fixed.iter().map(|w| (*w).to_owned()));
             let mut postings: BTreeMap<String, Vec<(Zone, usize)>> = BTreeMap::new();
-            for (word, list) in snapshot_words(&snapshot) {
+            for word in &snapshot.documents()[0].file.document.words {
+                let list = snapshot.postings(&word.text);
                 for posting in list.iter().filter(|p| p.node == node) {
                     postings
-                        .entry(word.clone())
+                        .entry(word.text.clone())
                         .or_default()
                         .push((posting.zone, posting.at as usize));
                 }
@@ -576,19 +573,6 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
             }
         }
     }
-}
-
-/// Every search word of `snapshot` with its postings.
-fn snapshot_words(snapshot: &Snapshot) -> Vec<(String, Vec<crate::document::Posting>)> {
-    let mut all = Vec::new();
-    for document in snapshot.documents() {
-        for word in &document.file.document.words {
-            all.push((word.text.clone(), snapshot.postings(&word.text).to_vec()));
-        }
-    }
-    all.sort_by(|a, b| a.0.cmp(&b.0));
-    all.dedup_by(|a, b| a.0 == b.0);
-    all
 }
 
 /// The path and line of `node`.
@@ -731,8 +715,8 @@ fn no_read_panics_on_random_markdown() {
             }
         };
         walk("");
-        for (word, _) in snapshot_words(&snapshot).into_iter().take(25) {
-            walk(&word);
+        for word in snapshot.documents()[0].file.document.words.iter().take(25) {
+            walk(&word.text);
         }
         let mut nodes: Vec<String> = vec!["docs/f.mara.md".to_owned()];
         nodes.extend((0..snapshot.items().len()).map(|item| snapshot.item(item).mid.clone()));
@@ -742,9 +726,9 @@ fn no_read_panics_on_random_markdown() {
         );
         for node in &nodes {
             let _ = get(&documents, node, None);
-            let _ = relation_list(&documents, None, node, &[], &first_page());
+            let _ = relation_list(&documents, None, node, &[], &Paging::default());
         }
-        let _ = item_list(&documents, &Filters::default(), &first_page());
+        let _ = item_list(&documents, &Filters::default(), &Paging::default());
     }
 }
 
@@ -787,9 +771,7 @@ fn multi_line_code_spans(text: &str) -> std::collections::BTreeMap<usize, Vec<St
 
 #[test]
 fn a_word_in_a_code_span_over_lines_has_the_span_s_start() {
-    // The reviewer's inputs: a code span over two lines in a block quote and a list item. By
-    // the maintainer's decision the word has the position of the code span's start, the
-    // backtick at byte 2, and its excerpt is line 1.
+    // The code span starts at its backtick, at byte 2.
     for input in ["> `\n> needle `", "- `\n  needle `", "> `a\n>  needle`"] {
         for nl in ["\n", "\r\n", "\r"] {
             let text = input.replace('\n', nl);
@@ -798,7 +780,13 @@ fn a_word_in_a_code_span_over_lines_has_the_span_s_start() {
             assert_eq!(postings.len(), 1, "{text:?}");
             assert_eq!(postings[0].at, 2, "{text:?}");
             let documents = documents(&snapshot);
-            let page = search(&documents, "needle", &Filters::default(), &first_page()).unwrap();
+            let page = search(
+                &documents,
+                "needle",
+                &Filters::default(),
+                &Paging::default(),
+            )
+            .unwrap();
             assert_eq!(page.records[0].excerpt.line, 1, "{text:?}");
         }
     }

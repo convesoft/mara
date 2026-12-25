@@ -32,7 +32,6 @@ pub struct DocumentEdit {
 /// Why a move or rename is refused before anything is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelinkError {
-    /// The failure code returned to the caller.
     pub code: &'static str,
     pub message: String,
     /// The problems in project files that caused it.
@@ -176,7 +175,7 @@ pub fn move_item(
     let mid = named_mid(snapshot, reference)?;
     check_inbound(snapshot)?;
     let target = snapshot.document(destination);
-    let copies = snapshot.items_with_mid(&mid);
+    let copies = snapshot.items_with_mid(mid);
     let in_destination = |item: usize| Some(snapshot.items()[item].document) == target;
     let (item, present) = match *copies {
         [item] => (item, None),
@@ -184,13 +183,13 @@ pub fn move_item(
             true => (b, Some(a)),
             false => (a, Some(b)),
         },
-        _ => return Err(ambiguous(snapshot, copies, "MID", &mid)),
+        _ => return Err(ambiguous(snapshot, copies, "MID", mid)),
     };
     let (moved, references) = moved_text(snapshot, item, destination)?;
     if let Some(copy) = present
         && item_text(snapshot, copy)? != moved
     {
-        let mut error = ambiguous(snapshot, copies, "MID", &mid);
+        let mut error = ambiguous(snapshot, copies, "MID", mid);
         error.message.push_str(
             "; the copy in the destination differs from what this move would write there, so \
              it is not one that an interrupted move left",
@@ -225,7 +224,7 @@ pub fn move_item(
     // Every link to the item outside the copy that goes names the destination.
     let mut inbound = BTreeSet::new();
     let mut retargeted: BTreeMap<usize, Vec<(&Edge, String)>> = BTreeMap::new();
-    for edge in snapshot.incoming(&mid) {
+    for edge in snapshot.incoming(mid) {
         let link = snapshot.link(edge);
         let inside = span.start <= link.span.start && link.span.end <= span.end;
         if (removed && edge.document == source && inside)
@@ -251,7 +250,7 @@ pub fn move_item(
     if let Some(index) = target {
         let inside = removal_range.as_ref().filter(|_| index == source);
         if let Some(links) = retargeted.remove(&index) {
-            first.extend(retarget(snapshot, index, &links, inside)?);
+            first.extend(retarget(snapshot, index, links, inside)?);
         }
         if index == source {
             first.extend(removal.clone());
@@ -261,13 +260,13 @@ pub fn move_item(
     if target != Some(source) {
         let mut second: Vec<Splice> = removal.into_iter().collect();
         if let Some(links) = retargeted.remove(&source) {
-            second.extend(retarget(snapshot, source, &links, removal_range.as_ref())?);
+            second.extend(retarget(snapshot, source, links, removal_range.as_ref())?);
         }
         edits.push(finish(&snapshot.documents()[source].path, second)?);
     }
     for (document, links) in retargeted {
         let path = &snapshot.documents()[document].path;
-        edits.push(finish(path, retarget(snapshot, document, &links, None)?)?);
+        edits.push(finish(path, retarget(snapshot, document, links, None)?)?);
     }
     edits.retain(|edit| !edit.splices.is_empty());
     let plan = Move {
@@ -277,7 +276,7 @@ pub fn move_item(
         inbound,
     };
     if present.is_some() {
-        plan.check_destination(destination_document, &mid)?;
+        plan.check_destination(destination_document, mid)?;
     }
     Ok(plan)
 }
@@ -306,9 +305,9 @@ pub struct Rename {
 pub fn rename(snapshot: &Snapshot, reference: &str, new_id: &str) -> Result<Rename, RelinkError> {
     let mid = named_mid(snapshot, reference)?;
     check_inbound(snapshot)?;
-    let item = match *snapshot.items_with_mid(&mid) {
+    let item = match *snapshot.items_with_mid(mid) {
         [item] => item,
-        ref copies => return Err(ambiguous(snapshot, copies, "MID", &mid)),
+        ref copies => return Err(ambiguous(snapshot, copies, "MID", mid)),
     };
     let parsed = snapshot.item(item);
     let Some(old_id) = parsed.value("id") else {
@@ -354,7 +353,7 @@ pub fn rename(snapshot: &Snapshot, reference: &str, new_id: &str) -> Result<Rena
     let mut documents: BTreeMap<usize, (bool, Vec<Splice>)> = BTreeMap::new();
     // Incoming edges are in path order, so one borrowed string covers each document.
     let mut current = None;
-    for edge in snapshot.incoming(&mid) {
+    for edge in snapshot.incoming(mid) {
         let link = snapshot.link(edge);
         let relation = snapshot.relation(edge).is_some();
         let rewritten = match relation {
@@ -422,7 +421,7 @@ pub fn rename(snapshot: &Snapshot, reference: &str, new_id: &str) -> Result<Rena
 }
 
 /// The MID of the item or items that `reference`, an ID or a MID, names.
-fn named_mid(snapshot: &Snapshot, reference: &str) -> Result<String, RelinkError> {
+fn named_mid<'s>(snapshot: &'s Snapshot, reference: &str) -> Result<&'s str, RelinkError> {
     let (kind, items) = match is_mid(reference) {
         true => ("MID", snapshot.items_with_mid(reference)),
         false => ("ID", snapshot.items_with_id(reference)),
@@ -435,7 +434,7 @@ fn named_mid(snapshot: &Snapshot, reference: &str) -> Result<String, RelinkError
     if items.iter().any(|&item| &snapshot.item(item).mid != mid) {
         return Err(ambiguous(snapshot, items, kind, reference));
     }
-    Ok(mid.clone())
+    Ok(mid)
 }
 
 fn ambiguous(snapshot: &Snapshot, items: &[usize], kind: &str, value: &str) -> RelinkError {
@@ -454,7 +453,6 @@ fn place(snapshot: &Snapshot, item: usize) -> String {
     format!("{path}:{}", snapshot.item(item).line)
 }
 
-/// The contents of the document at `document` as text.
 fn text(snapshot: &Snapshot, document: usize) -> Result<&str, RelinkError> {
     let document = &snapshot.documents()[document];
     #[cfg(test)]
@@ -657,7 +655,7 @@ fn reference_at(document: &Document, at: usize) -> Option<&Reference> {
 fn retarget(
     snapshot: &Snapshot,
     document: usize,
-    links: &[(&Edge, String)],
+    links: Vec<(&Edge, String)>,
     removal: Option<&Range<usize>>,
 ) -> Result<Vec<Splice>, RelinkError> {
     let entry = &snapshot.documents()[document];
@@ -678,7 +676,7 @@ fn retarget(
                     .ok_or_else(unlocatable)?;
                 splices.push(Splice {
                     range,
-                    text: path.clone(),
+                    text: path,
                     expect: Expect::Bytes,
                 });
             }
@@ -690,12 +688,12 @@ fn retarget(
             (EdgeSource::Row(row), Some(item)) => {
                 let row = &snapshot.item(item).rows[row];
                 let value =
-                    in_value(contents, &row.value_span, &range, path).ok_or_else(unlocatable)?;
+                    in_value(contents, &row.value_span, &range, &path).ok_or_else(unlocatable)?;
                 set_value(row, &value)
             }
             _ => Splice {
                 range,
-                text: path.clone(),
+                text: path,
                 expect: Expect::Bytes,
             },
         });

@@ -471,7 +471,6 @@ pub fn insert(contents: &str, at: usize, item: &str) -> Splice {
         if !head.ends_with(['\n', '\r']) {
             text.push_str(eol);
         }
-        // A blank line already follows the last line before the item.
         if last.end == at {
             text.push_str(eol);
         }
@@ -715,15 +714,12 @@ pub fn remove_row(contents: &str, item: &Item, row: &Row) -> Option<Splice> {
 /// and a trailing one aside.
 fn cells(row: &str) -> usize {
     let row = row.trim_matches([' ', '\t']);
-    let row = row.strip_prefix('|').unwrap_or(row);
+    let row = row.strip_prefix('|').unwrap_or(row).trim_end();
     let bytes = row.as_bytes();
-    let pipes: Vec<usize> = (0..bytes.len())
-        .filter(|&at| bytes[at] == b'|' && (at == 0 || bytes[at - 1] != b'\\'))
-        .collect();
-    let trailing = pipes
-        .last()
-        .is_some_and(|&at| row[at + 1..].trim().is_empty());
-    pipes.len() + 1 - usize::from(trailing)
+    // A pipe that ends the row starts no cell.
+    let pipes = (0..bytes.len().saturating_sub(1))
+        .filter(|&at| bytes[at] == b'|' && (at == 0 || bytes[at - 1] != b'\\'));
+    pipes.count() + 1
 }
 
 /// Replaces the value of `row` by the cell `value`: from [`cell`], [`label`] or [`link`].
@@ -755,8 +751,7 @@ fn is_break(line: &str) -> bool {
     let Some(mark) = marks.next().filter(|c| matches!(c, '-' | '*' | '_')) else {
         return false;
     };
-    let rest: Vec<char> = marks.collect();
-    rest.len() >= 2 && rest.iter().all(|&c| c == mark)
+    marks.next() == Some(mark) && marks.next() == Some(mark) && marks.all(|c| c == mark)
 }
 
 /// The lines of a document around a place in it, from its first Markdown byte, `floor`, on,

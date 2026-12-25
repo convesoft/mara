@@ -30,9 +30,6 @@ pub(crate) fn within(a: &[char], b: &[char], max: usize) -> bool {
             current[j] = cell.min(far);
             best = best.min(current[j]);
         }
-        if high < m {
-            current[high + 1] = far;
-        }
         if best > max {
             return false;
         }
