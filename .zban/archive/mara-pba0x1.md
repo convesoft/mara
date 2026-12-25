@@ -1,0 +1,24 @@
+---
+title: Refresh every machine's main checkout with one dependency build
+status: done
+type: task
+related:
+  - mara-md3q99
+  - mara-nmckpr
+created_at: 2026-12-25T13:19:26Z
+closed_at: 2026-12-25T13:23:48Z
+---
+
+Goal: the main checkout of every machine keeps builds and a coverage baseline for new worktrees, without building the same crates twice.
+
+Context: agreed with the maintainer on 2026-12-25. Only the agent that merges runs `scripts/refresh-coverage-baseline.sh`, on its own machine, so two other machines had neither. Since ADR-HAKARI-FEATURES, the script's second build, of `mara` alone, compiles nothing after the build of the workspace. Changes ADR-COPY-DEPENDENCY-BUILDS.
+
+- [x] Build the tests once in the refresh
+- [x] Tell agents to start the refresh when they begin an issue
+
+## Summary of Changes
+
+- `scripts/refresh-coverage-baseline.sh` builds the tests once, for the workspace. In a refresh of the real main checkout at 11355cbd, the second build compiled no crate.
+- `AGENTS.md` and `docs/distribution.mara.md` tell an agent to start the refresh when it begins an issue. It does nothing when the main checkout is current.
+- Proof: `pnpm run checks:fast` exits 0, with the changed test of the refresh.
+- Ruled out: refreshing other machines from the one that merges, because an agent cannot assume access to them.

@@ -19,6 +19,7 @@ Build with `pnpm nx run mara:build`, which writes `target/debug/mara`. Run one t
 | `check:assumptions` | `mara project validate` on a fresh build, and `zban check`. | 16 s | None. | None. |
 
 - `pnpm run checks:fast` runs `test`, `check` and `check:assumptions` together before submission, with `NEXTEST_PROFILE` unset. Run `pnpm install --frozen-lockfile` once in a fresh worktree.
+- When you begin an issue, start `scripts/refresh-coverage-baseline.sh` in the background. Merges from other machines leave this machine's main checkout stale. It does nothing when that is current.
 - A new machine needs the [test dependencies](docs/distribution.mara.md#continuous-integration). Cache the grammars with `mara code add rust`, then the same with `typescript`.
 - The checks copy Soufflé and its WebAssembly module from a [per-user cache](docs/distribution.mara.md#build-soufflé). Only a cache miss needs the Emscripten SDK, installed outside the checkout.
 - Berth hooks apply [the checkout rules](.berth.toml). Without hooks, use `berth --exclusive pnpm run checks` so the performance test runs alone.

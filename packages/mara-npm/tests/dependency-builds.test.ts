@@ -145,18 +145,17 @@ test("a copy that fails leaves no build and does not fail the setup", (t) => {
 });
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
-test("a refresh builds the main checkout's tests with both feature selections", (t) => {
+test("a refresh builds the main checkout's tests once", (t) => {
   const { build, refresh } = repository(t);
   const all = [
     "pnpm install --frozen-lockfile ",
     "cargo nextest run --workspace --locked --no-run",
-    "cargo nextest run --package=mara --locked --no-run",
     "pnpm nx run cargo-workspace:coverage-baseline",
   ];
   // A build that fails leaves the baseline to be collected.
   assert.deepEqual(refresh({ CARGO_STATUS: "1" }), all);
   // The baseline is current and must stay, but there is no build to copy.
-  assert.deepEqual(refresh(), all.slice(1, 3));
+  assert.deepEqual(refresh(), all.slice(1, 2));
   build("serde");
   assert.deepEqual(refresh(), []);
 });
