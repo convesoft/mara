@@ -1,8 +1,9 @@
 ---
 title: Run the native release builds beside the dispatcher build
-status: in-progress
+status: done
 type: task
 created_at: 2026-12-25T14:15:34Z
+closed_at: 2026-12-25T15:05:43Z
 ---
 
 ## Goal
@@ -42,7 +43,7 @@ Not an option: a cache for either Soufflé build. The release restores no cache 
 
 - [x] Maintainer decides
 - [x] Split the install verification into its own job
-- [ ] Prove it with a dry run
+- [x] Prove it with a dry run
 
 ## Design
 
@@ -51,3 +52,25 @@ Not an option: a cache for either Soufflé build. The release restores no cache 
 - Verify install needs both. It downloads the two packages, verifies the installation, records the checksums and uploads `npm-<os>` with the same content as before.
 - Dry run needs Verify install. `release-find-dry-run.sh` reads the Verify install jobs, which now upload `npm-<os>`.
 - Ruled out: uploading the checksums alone from Verify install and the native package as `npm-<os>` from Build. An unverified package would then carry a name of the verified ones, and the scripts would need a new artifact name.
+
+## Summary of Changes
+
+Build and Pack dispatcher both start after Prepare. The new job Verify install waits for both, verifies the installation of the two packages and uploads `npm-<os>` as Build did before. Changes ADR-DISPATCHED-RELEASE in place.
+
+Proof: dry run [51802200863](https://github.com/convesoft/mara/actions/runs/51802200863) of this change with the unpublished version `0.4.1-rc.99` passed every job through Dry run and skipped Publish, Registry check and Tag. `pnpm run checks:fast` exits 0 on `c7234069`.
+
+| Run | Shape | Start to end of Dry run | Pack dispatcher | Build x64 | Verify install x64 |
+| --- | --- | --- | --- | --- | --- |
+| [51795785151](https://github.com/convesoft/mara/actions/runs/51795785151) on `main`, the same day | Build after Pack dispatcher | 18 min 13 s | 208 s | 605 s | within Build |
+| 51802200863 | Side by side | 15 min 20 s | 345 s | 569 s | 76 s |
+
+That is one run per side. The saving is the time of Pack dispatcher less the new job with its wait for a runner, about 85 s. Pack dispatcher took 201 to 377 s in the 12 runs since it began to build Soufflé's WebAssembly module on 2026-11-25, so a release saves 2 to 5 minutes. The earlier figure of 11 min 51 s was the median of 30 days, half of them before that build.
+
+The two Verify install jobs add about 2.5 minutes of runner time to a release.
+
+Ruled out:
+
+- Uploading the checksums alone from Verify install and the native package as `npm-<os>` from Build. An unverified package would carry the name of the verified ones.
+- A cache for either Soufflé build. The release restores none by decision (ADR-SOUFFLE-USER-CACHE).
+
+Not done: Build still builds Soufflé and the workspace on one runner, 535 s on x64 in the dry run. Whether two jobs would build them faster is not measured.
