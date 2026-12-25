@@ -37,6 +37,7 @@
 
 use std::cell::RefCell;
 
+use mara::cli::tool::rejected;
 use mara::cli::workspace::Workspace;
 use mara::cli::{Failure, Reply};
 use mara::debug_stats;
@@ -99,10 +100,7 @@ fn unframe(frame: &[u8]) -> Result<(Map<String, Value>, &[u8]), String> {
     let malformed = || "the call is no frame of a JSON header and files".to_owned();
     let (length, rest) = frame.split_first_chunk::<4>().ok_or_else(malformed)?;
     let length = u32::from_le_bytes(*length) as usize;
-    if rest.len() < length {
-        return Err(malformed());
-    }
-    let (header, files) = rest.split_at(length);
+    let (header, files) = rest.split_at_checked(length).ok_or_else(malformed)?;
     match serde_json::from_slice(header) {
         Ok(Value::Object(header)) => Ok((header, files)),
         _ => Err(malformed()),
@@ -357,12 +355,4 @@ fn refused(failure: Failure) -> Vec<u8> {
         ),
         &[],
     )
-}
-
-/// A call whose arguments are refused, as an operation's are: `invalid-argument`, status 2.
-fn rejected(message: String) -> Failure {
-    Failure {
-        status: mara::cli::REJECTED,
-        ..Failure::new("invalid-argument", message)
-    }
 }

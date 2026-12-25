@@ -254,3 +254,43 @@ fn the_key_covers_facts_program_inputs_outputs_and_limits() {
         )
     );
 }
+
+#[test]
+fn quotes_whole_characters_up_to_the_limit() {
+    let limit = "x".repeat(QUOTED_BYTES);
+    for text in ["", "`a`\n\t\"\\", &limit] {
+        assert_eq!(quote(text), text);
+    }
+    assert_eq!(quote(&format!("{limit}y")), format!("{limit}…"));
+    for character in ["é", "€", "😀"] {
+        for kept in QUOTED_BYTES - character.len() + 1..QUOTED_BYTES {
+            let start = &limit[..kept];
+            assert_eq!(quote(&format!("{start}{character}")), format!("{start}…"));
+        }
+    }
+}
+
+#[test]
+fn rows_are_ordered_column_by_column() {
+    let symbol = |text: &str| Value::Symbol(text.to_owned());
+    let ordered = [
+        vec![],
+        vec![symbol("")],
+        vec![symbol("10")],
+        vec![symbol("10"), symbol("a")],
+        vec![symbol("10"), Value::Number(-1)],
+        vec![symbol("9")],
+        vec![symbol("B")],
+        vec![symbol("a")],
+        vec![symbol("é")],
+        vec![Value::Number(i32::MIN)],
+        vec![Value::Number(-1)],
+        vec![Value::Number(9)],
+        vec![Value::Number(10)],
+    ];
+    for (i, a) in ordered.iter().enumerate() {
+        for (j, b) in ordered.iter().enumerate() {
+            assert_eq!(compare_rows(a, b), i.cmp(&j), "{a:?} {b:?}");
+        }
+    }
+}

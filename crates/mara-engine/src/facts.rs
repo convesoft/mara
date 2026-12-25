@@ -99,8 +99,9 @@ pub fn file_name(relation: &str) -> String {
     format!("{relation}.json")
 }
 
-/// A value of a column: Soufflé's `symbol` or `number`, a signed 32-bit integer.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// A value of a column: Soufflé's `symbol` or `number`, a signed 32-bit integer. The derived order
+/// is that of [`compare_rows`](crate::evaluation::compare_rows): a symbol comes before a number.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Value {
     Symbol(String),
     Number(i32),
