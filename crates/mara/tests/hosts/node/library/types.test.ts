@@ -3,41 +3,17 @@
 // type-check, each line marked `@ts-expect-error` is an error, and no argument or result type
 // holds `any` within the 24 levels that `types.ts` follows.
 
-import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "vitest";
 import { fileURLToPath } from "node:url";
 
-import { env, testDir } from "../support/hosts.ts";
-import { install } from "../support/library.ts";
-
-const tsc = env("MARA_TSC");
+import { testDir } from "../support/hosts.ts";
+import { install, typecheck } from "../support/library.ts";
 
 test("the library's types check every operation and hold no any", () => {
   const dir = mkdtempSync(join(testDir, "types-"));
   install(dir, { binary: false });
   copyFileSync(fileURLToPath(new URL("./types.ts", import.meta.url)), join(dir, "types.ts"));
-  // The module stands alone: no configuration of the repository applies.
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
-  const checked = spawnSync(
-    process.execPath,
-    [
-      tsc,
-      "--strict",
-      "--noEmit",
-      "--module",
-      "nodenext",
-      "--moduleResolution",
-      "nodenext",
-      "--target",
-      "es2023",
-      "types.ts",
-    ],
-    { cwd: dir, encoding: "utf8" },
-  );
-  assert.equal(checked.error, undefined, `TypeScript's compiler at ${tsc}: ${checked.error}`);
-  assert.equal(`${checked.stdout}${checked.stderr}`, "");
-  assert.equal(checked.status, 0);
+  typecheck(dir, "types.ts");
 });
