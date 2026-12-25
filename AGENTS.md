@@ -8,7 +8,7 @@ Mara keeps goals, requirements, decisions and risks in Markdown and checks their
 
 Run from the repository root with `NX_DAEMON=false NX_USE_LOCAL=true`. Each check is an Nx target ([ADR-NX-RUST-TASKS](docs/decisions.mara.md#01M8094G2DV9JZ35C8VRMFPWYV)) and must exit 0. Register every command for a skill in [t3.json](t3.json) with `/set-up-project-commands`. Durations are uncached runs on a 32-thread machine with warm builds.
 
-Build with `pnpm nx run mara:build`, which writes `target/debug/mara`.
+Build with `pnpm nx run mara:build`, which writes `target/debug/mara`. Run one suite with `cargo nextest run --workspace --test <suite>`. With `-p mara`, Cargo selects other features and compiles `mara` again, and in a new worktree 43 dependencies with it.
 
 | Name | Tools and environment | Duration | Tests run | Report format and path if any |
 | --- | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ Build with `pnpm nx run mara:build`, which writes `target/debug/mara`.
 - Merge `main` into your branch only to resolve a conflict or to use a change from it. A clean update restarts neither the local checks nor the review.
 - Disable auto-merge before you push an edit, and when required checks fail or the branch conflicts. After an edit, repeat steps 2 to 4 for the new head.
 - After your pull request merges, follow the CI run of its commit on `main`. If it fails, fix or revert the cause through a pull request before you start other work.
-- Then run `scripts/refresh-coverage-baseline.sh`. It collects the [coverage baseline](docs/distribution.mara.md#select-tests-locally) in the main checkout when that is stale, and does nothing otherwise.
+- Then start `scripts/refresh-coverage-baseline.sh` in the background, and check its result when it ends. It collects the [coverage baseline](docs/distribution.mara.md#select-tests-locally) in the main checkout when that is stale, and does nothing otherwise.
 - Temporary files: never hard-code `/tmp`. Use `$TMPDIR` when it is writable and disk-backed, otherwise `$HOME/.tmp` with mode `0700`. Create scratch directories with `mktemp -d "$TMPDIR/agent.XXXXXXXX"`, prefer `$XDG_RUNTIME_DIR` for Unix sockets and remove your own files when done.
 
 ## Delegation
