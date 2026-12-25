@@ -3,6 +3,7 @@
 //! waits as long as the daemon says that the request still runs, and fails with `daemon-lost`
 //! after 15 s of silence, never running the request again.
 
+use std::io::Write;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -28,9 +29,9 @@ impl Stopped {
 impl Drop for Stopped {
     fn drop(&mut self) {
         if let Err(error) = send_signal(self.0, libc::SIGCONT) {
-            // A second panic would abort the run and hide the first.
+            // A second panic, which `eprintln!` can cause too, would abort the run.
             if thread::panicking() {
-                eprintln!("{error}");
+                let _ = writeln!(std::io::stderr(), "{error}");
             } else {
                 panic!("{error}");
             }

@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -99,7 +99,12 @@ impl Daemons {
             let running = match self.scan() {
                 Ok(running) => running,
                 Err(error) if thread::panicking() => {
-                    eprintln!("the daemons of {:?} may still run: {error}", self.base);
+                    // `eprintln!` would panic if stderr is closed.
+                    let _ = writeln!(
+                        io::stderr(),
+                        "the daemons of {:?} may still run: {error}",
+                        self.base
+                    );
                     return;
                 }
                 Err(error) => panic!("{error}"),
