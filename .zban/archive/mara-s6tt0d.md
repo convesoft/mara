@@ -74,3 +74,11 @@ The breakages of these tests were repeated on the new version, and so were the t
 - `npm-07/f7`: the step of the native build that checks GCC and packs is compared as a whole. The version before accepted the check inside a condition that skips it on arm64.
 
 All breakages of `workflow.test.ts` were repeated on the new version, with the two of the review, and so were its ten runs and the local checks.
+
+## Changes after the fourth review
+
+- `npm-07/f7`: the checks of the release steps read the workflow as YAML, with `readYamlFile` of Nx, from which this test already imports. This replaces the regular expressions, which each review found a new way past: this time a folded continuation line and a quoted `if`. It also corrects what is ruled out above: no new dependency is needed for a parser.
+- The matrix of a job may hold only `os`, so that an `exclude` cannot leave out a platform.
+- The other tests of the file read the raw text again, as on `main`. Without its comment lines, a comment inside a folded command went unseen.
+
+All breakages of `workflow.test.ts` were repeated on the new version, with the three of the review and an `exclude`, and so were its ten runs and the local checks.
