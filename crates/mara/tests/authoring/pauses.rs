@@ -7,7 +7,6 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -84,8 +83,6 @@ fn run_paused(project: &Project, args: &[&str], mut at: impl FnMut(&str, usize))
         .unwrap();
     let mut child = crate::command(&project.root(), args)
         .env("MARA_TEST_PAUSE", pauses.path())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .expect("start mara");
     let paused = pauses.path().join("paused");

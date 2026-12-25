@@ -2,13 +2,18 @@
 
 //! Check template selection, write order and conflicts through the CLI in disposable projects.
 
+#[path = "support/command.rs"]
+mod command;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::time::SystemTime;
 
 use serde_json::{Value, json};
+
+use command::mara;
 
 /// The schema and the configuration of every template.
 const SCHEMA: &str = ".mara/schema.toml";
@@ -58,26 +63,9 @@ impl Dir {
     }
 
     fn run(&self, args: &[&str]) -> Run {
-        let child = command(&self.root, args).spawn().expect("start mara");
+        let child = mara(&self.root).args(args).spawn().expect("start mara");
         Run::of(child, args)
     }
-}
-
-/// `mara <args>` in `directory` with an empty environment, so it reaches no user configuration.
-fn command(directory: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
-    command
-        .args(args)
-        .current_dir(directory)
-        .env_clear()
-        // cargo-affected names the file for this test's coverage; without it an instrumented
-        // `mara` writes a profile into the directory it runs in.
-        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-        .env("MARA_NO_DAEMON", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    command
 }
 
 /// One finished `mara` process.
@@ -563,7 +551,8 @@ fn paused(dir: &Dir, mut at: impl FnMut(&str, usize)) -> (Run, Vec<String>) {
         .tempdir()
         .unwrap();
     let args = ["project", "init", "--format", "json"];
-    let mut child = command(&dir.root, &args)
+    let mut child = mara(&dir.root)
+        .args(args)
         .env("MARA_TEST_PAUSE", pauses.path())
         .spawn()
         .expect("start mara");
