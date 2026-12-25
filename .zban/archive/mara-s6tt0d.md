@@ -97,3 +97,9 @@ All breakages of `workflow.test.ts` were repeated on the new version, with the t
 - The native build's step may be renamed, as before.
 
 All breakages of `workflow.test.ts` were repeated on the new version, with those of the review, and so were its ten runs and the local checks.
+
+## Changes after the seventh review
+
+- `npm-07/f7`: an earlier step may not name a checked target or script command anywhere, so that a variable cannot hide it. An action of a marketplace must have a version, and any major version passes.
+
+All breakages of `workflow.test.ts` were repeated on the new version, with the two of the review, and so were its ten runs and the local checks.

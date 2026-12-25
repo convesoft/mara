@@ -61,21 +61,21 @@ function stepsOf(job: string, variables?: Record<string, string>) {
   return jobs[job].steps;
 }
 
-// What a step does: all its keys but its labels, without the version of an action of a marketplace.
+// What a step does: all its keys but its labels, with any version of an action of a marketplace.
 function effect({ id: _id, name: _name, ...step }: Step) {
-  return step.uses ? { ...step, uses: step.uses.replace(/^(?!\.\/)(.+)@v\d+$/, "$1") } : step;
+  return step.uses ? { ...step, uses: step.uses.replace(/^(?!\.\/)(.+)@v\d+$/, "$1@v*") } : step;
 }
 
 // The place among `all`, the steps of a job or an action, of the one that does what `expected` does
 // and nothing else, so that no `if`, `continue-on-error`, `shell` or other input changes it. No
-// earlier step may run its target of this package or its command of a script.
+// earlier step may name its target of this package or its command of a script, not even in `env`.
 function stepAt(all: Step[], expected: Step) {
   const at = all.findIndex((step) => isDeepStrictEqual(effect(step), effect(expected)));
   assert.ok(at >= 0, `no step is ${JSON.stringify(effect(expected))}`);
   const command = expected.run?.match(/mara-npm:[\w-]+|\.github\/scripts\/\S+ \w+/)?.[0];
   if (command) {
-    const first = all.findIndex(({ run }) => run?.includes(command));
-    assert.equal(first, at, `an earlier step runs ${command}`);
+    const first = all.findIndex((step) => JSON.stringify(effect(step)).includes(command));
+    assert.equal(first, at, `an earlier step names ${command}`);
   }
   return at;
 }
@@ -295,7 +295,7 @@ test("Verify install checks the packages of both builds, then records and upload
 
   const all = stepsOf("verify-install");
   const download = (name: string) =>
-    stepAt(all, { uses: "actions/download-artifact", with: { name, path: "dist/npm" } });
+    stepAt(all, { uses: "actions/download-artifact@v8", with: { name, path: "dist/npm" } });
   const order = [
     download("npm-dispatcher"),
     download("native-${{ matrix.os }}"),
@@ -308,7 +308,7 @@ test("Verify install checks the packages of both builds, then records and upload
       env: { PACKAGES: "${{ needs.prepare.outputs.packages }}", OS: "${{ matrix.os }}" },
     }),
     stepAt(all, {
-      uses: "actions/upload-artifact",
+      uses: "actions/upload-artifact@v7",
       with: {
         name: "npm-${{ matrix.os }}",
         path: "${{ runner.temp }}/out/",
@@ -382,7 +382,7 @@ test("Publish and Tag take the tarballs of the dry run that Prepare found, with 
   // Both steps, so that the second reads the directory that the first fills.
   assert.deepEqual(action.runs.steps.map(effect), [
     {
-      uses: "actions/download-artifact",
+      uses: "actions/download-artifact@v*",
       with: {
         // Without the token the download ignores `run-id`.
         "github-token": "${{ inputs.run-id && github.token }}",
