@@ -69,8 +69,7 @@ impl Patterns {
 
     /// Whether a pattern matches the path that led to `at`.
     pub fn is_match(&self, at: &Positions) -> bool {
-        at.0.iter()
-            .any(|&(pattern, index)| index == self.patterns[pattern].len())
+        self.first_match(at).is_some()
     }
 
     /// Whether one of the patterns at the indices `patterns` matches the path that led to `at`.

@@ -8,12 +8,17 @@ use super::*;
 const DECLARATIONS_TEXT: &str = include_str!("../../tests/programs/trial/mara.dl");
 
 fn admit_files(files: &[(&str, &str)]) -> Result<Program, Refusal> {
+    admit_with(DECLARATIONS_TEXT, files)
+}
+
+/// Admits the first of `files` with `declarations` as Mara's declarations.
+fn admit_with(declarations: &str, files: &[(&str, &str)]) -> Result<Program, Refusal> {
     let programs: BTreeMap<String, Vec<u8>> = files
         .iter()
         .map(|(path, text)| ((*path).to_owned(), text.as_bytes().to_vec()))
         .collect();
     let inputs = Files {
-        declarations: DECLARATIONS_TEXT.as_bytes(),
+        declarations: declarations.as_bytes(),
         programs: &programs,
     };
     admit(files[0].0, &inputs)
@@ -779,15 +784,7 @@ fn facts_and_string_constants_are_read_as_written() {
 #[test]
 fn names_finds_code_link_wherever_a_clause_of_the_program_names_it() {
     let admit_with_mara = |files: &[(&str, &str)]| {
-        let programs: BTreeMap<String, Vec<u8>> = files
-            .iter()
-            .map(|(path, text)| ((*path).to_owned(), text.as_bytes().to_vec()))
-            .collect();
-        let files = Files {
-            declarations: crate::facts::MARA_DL.as_bytes(),
-            programs: &programs,
-        };
-        admit("p.dl", &files).unwrap_or_else(|refusal| panic!("{refusal:?}"))
+        admit_with(crate::facts::MARA_DL, files).unwrap_or_else(|refusal| panic!("{refusal:?}"))
     };
     let head = ".include \"mara.dl\"\n.decl r(m: Mid)\n";
     let uses = [

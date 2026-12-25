@@ -430,6 +430,24 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 
 ---
 
+<a id="01MAQ6TEC3K0DJX05RZMZB11DF"></a>
+
+## Share test code between suites through support modules
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-TEST-SUPPORT-MODULES |
+| Status | Accepted |
+| Enforcement | Behavioral |
+
+- Keep the code that two or more suites of `mara` share in `crates/mara/tests/support/`. Each file there holds what one group of suites uses. Each suite includes the file by its path, as a string literal that ends in the file's path from `crates/mara/tests/`, such as `support/grammars.rs`.
+- CI derives the suites to run for a changed support file from those includes. It runs the affected tests and the optimized tests for a support file that no suite includes, that another support file may include, or that the change deletes or renames.
+- **Rejected** A crate for test support. Each edit would rebuild every suite, and CI could not tell which suites use the change.
+- **Rejected** One support module for all suites. Each edit would select every suite, and each suite would warn about the items it does not use.
+- **Rejected** A table of the suites kept by hand. Every new support file would edit a sensitive CI script.
+
+---
+
 <a id="01MAPY762W6E9ZKN809V9YW3RK"></a>
 
 ## Fail the lint on a clone of a value that is never used again

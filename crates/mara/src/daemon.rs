@@ -555,33 +555,30 @@ fn private_directory(path: &Path) -> Result<bool, String> {
         Err("is a symbolic link".to_owned())
     } else if !metadata.is_dir() {
         Err("is no directory".to_owned())
-    } else if metadata.uid() != user() {
-        Err(format!(
-            "belongs to user {}, not to this user",
-            metadata.uid()
-        ))
-    } else if metadata.mode() & 0o7777 != 0o700 {
-        Err(format!(
-            "has mode {:04o}, not 0700",
-            metadata.mode() & 0o7777
-        ))
     } else {
-        Ok(true)
+        private(&metadata, 0o700).map(|()| true)
     }
 }
 
 /// Why a file is no socket of this user with mode 0600.
 fn private_socket(metadata: &fs::Metadata) -> Result<(), String> {
-    let mode = metadata.mode() & 0o7777;
     if !metadata.file_type().is_socket() {
         Err("is no socket".to_owned())
-    } else if metadata.uid() != user() {
+    } else {
+        private(metadata, 0o600)
+    }
+}
+
+/// Why a file does not belong to this user with mode exactly `expected`, special bits included.
+fn private(metadata: &fs::Metadata, expected: u32) -> Result<(), String> {
+    let mode = metadata.mode() & 0o7777;
+    if metadata.uid() != user() {
         Err(format!(
             "belongs to user {}, not to this user",
             metadata.uid()
         ))
-    } else if mode != 0o600 {
-        Err(format!("has mode {mode:04o}, not 0600"))
+    } else if mode != expected {
+        Err(format!("has mode {mode:04o}, not {expected:04o}"))
     } else {
         Ok(())
     }

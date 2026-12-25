@@ -405,15 +405,19 @@ pub fn answer(
         }
         None => work,
     };
-    let counts: serde_json::Map<String, Value> = (work.fields().into_iter())
-        .map(|(name, value)| (name.to_owned(), Value::from(value)))
-        .collect();
-    Ok(json!({
+    Ok(reply_json(&reply, &work))
+}
+
+/// The answer to an operation request without the version and process that the sender adds:
+/// `reply`, and the `work` it took.
+pub fn reply_json(reply: &Reply, work: &WorkCounts) -> Value {
+    let counts: Value = work.fields().into_iter().collect();
+    json!({
         "text": reply.text,
         "failed": reply.failed,
         "status": reply.status,
         "work": counts,
-    }))
+    })
 }
 
 /// Whether the operation request `request` writes: its operation does, or it names a file for its

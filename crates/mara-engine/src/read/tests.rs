@@ -608,12 +608,7 @@ pub(crate) fn breaks(text: &str) -> usize {
 
 /// The `n`th test MID: a canonical uppercase ULID.
 fn mid(n: u32) -> String {
-    const CROCKFORD: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    let mut text = String::from("01M7D8DZ2663WP3A03");
-    for shift in (0..8).rev() {
-        text.push(CROCKFORD[((n >> (shift * 4)) & 0xF) as usize] as char);
-    }
-    text
+    format!("01M7D8DZ2663WP3A03{n:08X}")
 }
 
 #[test]
