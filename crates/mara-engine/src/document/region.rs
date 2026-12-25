@@ -1057,18 +1057,18 @@ impl<'t> Reader<'t> {
             source: (mid, mid + item.mid.len()),
             exact: true,
         }];
-        let rows = |id: bool| -> Vec<Words<'_>> {
-            let rows = item.rows.iter().zip(item.values);
-            rows.filter(|(row, _)| (row.name == "id") == id)
-                .map(|(_, value)| value.words())
-                .collect()
-        };
         let mut ids = vec![Words {
             text: item.mid,
             start: 0,
             marks: &anchor,
         }];
-        ids.extend(rows(true));
+        let mut metadata = Vec::new();
+        for (row, value) in item.rows.iter().zip(item.values) {
+            match row.name == "id" {
+                true => ids.push(value.words()),
+                false => metadata.push(value.words()),
+            }
+        }
         let (mut headings, mut other) = (Vec::new(), Vec::new());
         other.extend(item.lead);
         for block in item.body {
@@ -1084,7 +1084,7 @@ impl<'t> Reader<'t> {
                 (Zone::Id, ids),
                 (Zone::Title, vec![item.heading.plain.words()]),
                 (Zone::Heading, headings),
-                (Zone::Metadata, rows(false)),
+                (Zone::Metadata, metadata),
                 (Zone::Body, other),
             ],
         );

@@ -132,17 +132,12 @@ pub fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 
 /// Each maximal run of letters and digits in `text`, with its byte offset, as written.
 pub fn word_spans(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    let mut chars = text.char_indices().peekable();
+    let mut chars = text.char_indices();
     std::iter::from_fn(move || {
         let (start, _) = chars.find(|(_, c)| c.is_alphanumeric())?;
-        let mut end = text.len();
-        while let Some(&(at, c)) = chars.peek() {
-            if !c.is_alphanumeric() {
-                end = at;
-                break;
-            }
-            chars.next();
-        }
+        let end = chars
+            .find(|(_, c)| !c.is_alphanumeric())
+            .map_or(text.len(), |(at, _)| at);
         Some((start, &text[start..end]))
     })
 }

@@ -245,7 +245,7 @@ pub(super) fn resolve(
         .collect();
     program.sort_by_key(|&(_, source, _)| sources[source].path != DECLARATIONS);
     resolver.expand(0, program, &mut Vec::new())?;
-    for body in resolver.bodies.clone() {
+    for body in std::mem::take(&mut resolver.bodies) {
         resolver.flatten(body)?;
     }
     let kinds = resolver.kinds()?;
