@@ -381,27 +381,43 @@ outer(m) :- middle(m), title(m, _).
     });
     assert!(states_need, "{proof:#}");
     let absent = json!({"absent": "edge(_,m,_,_,_)"});
-    for (start, negated) in [("+?exists_any()", 1), ("flag()", 0)] {
-        let steps = below(start);
-        assert_eq!(steps.len(), 1, "{start}: {proof:#}");
-        let (absences, facts): (Vec<&Value>, Vec<&Value>) =
-            steps[0].iter().partition(|leaf| ***leaf == absent);
-        assert_eq!(
-            (absences.len(), facts.len()),
-            (negated, 1),
-            "{start}: {proof:#}"
-        );
-    }
+    // Whether `leaf` is a row of one of `relations` about one of `items`, at the item's line.
+    let about = |leaf: &Value, relations: &[&str], items: &[u32]| {
+        relations
+            .iter()
+            .any(|relation| leaf["relation"] == *relation)
+            && leaf["path"] == DOCUMENT
+            && (items.iter())
+                .any(|&n| leaf["values"][0] == mid(n) && leaf["line"] == anchor_line(n))
+    };
+    // `any` holds for an item that is the source of no edge, which REQ-A is.
+    let any = below("+?exists_any()");
+    let [any] = &any[..] else {
+        panic!("{proof:#}");
+    };
+    assert_eq!(any.len(), 2, "{proof:#}");
+    assert!(any.contains(&&absent), "{proof:#}");
+    let row = any
+        .iter()
+        .any(|leaf| about(leaf, &["title", "revision"], &[2, 3]));
+    assert!(row, "{proof:#}");
+    let flag = below("flag()");
+    let [flag] = &flag[..] else {
+        panic!("{proof:#}");
+    };
+    let [row] = flag[..] else {
+        panic!("{proof:#}");
+    };
+    assert!(
+        about(row, &["title"], &[1, 2, 3]) || *row == edge_leaf(),
+        "{proof:#}"
+    );
     // Every fact is at the line of its row.
     for leaf in leaves(proof) {
-        let of_an_item = (1..=3).any(|n| {
-            ["item", "title", "revision"].contains(&leaf["relation"].as_str().unwrap_or_default())
-                && leaf["values"][0] == mid(n)
-                && leaf["path"] == DOCUMENT
-                && leaf["line"] == anchor_line(n)
-        });
         assert!(
-            of_an_item || *leaf == edge_leaf() || *leaf == absent,
+            about(leaf, &["item", "title", "revision"], &[1, 2, 3])
+                || *leaf == edge_leaf()
+                || *leaf == absent,
             "{leaf}: {proof:#}"
         );
     }

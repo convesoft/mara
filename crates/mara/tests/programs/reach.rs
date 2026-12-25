@@ -225,7 +225,7 @@ fn file_and_include_names_are_refused() {
 #[test]
 fn a_value_with_a_newline_and_a_tab_is_one_row() {
     let reach = Reach::new();
-    let program = ".include \"mara.dl\"\n.decl v(x: symbol)\nv(\"a\\nb\\tc\").\n\
+    let program = ".decl v(x: symbol)\nv(\"a\\nb\\tc\").\n.include \"mara.dl\"\n\
                    .decl bad(m: Mid, x: symbol)\n\
                    bad(m, x) :- item(m, _, _, \"accepted\", _, _), v(x), x = \"a\\nb\\tc\", \
                    1 = count : v(_).\n";
