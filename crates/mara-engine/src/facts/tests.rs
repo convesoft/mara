@@ -89,12 +89,17 @@ fn derives_each_relation_with_schema_names() {
         rows(facts, "revision")[0],
         "the path of a link to a MID counts only for the revision"
     );
+    let sorted = |name: &str| {
+        let mut rows = rows(facts, name).to_vec();
+        rows.sort();
+        rows
+    };
     assert_eq!(
-        rows(facts, "field"),
+        sorted("field"),
         [
-            vec![s(A), s("priority"), s("very_high")],
             vec![s(A), s("owner"), s("Ann")],
             vec![s(A), s("owner"), s("Bob")],
+            vec![s(A), s("priority"), s("very_high")],
             vec![s(B), s("owner"), s("Ann")],
         ]
     );
@@ -104,10 +109,8 @@ fn derives_each_relation_with_schema_names() {
         [vec![s("satisfies"), s(A), s(B), path, line]],
         "a mention is no edge"
     );
-    let mut folded = rows(facts, "folded").to_vec();
-    folded.sort();
     assert_eq!(
-        folded,
+        sorted("folded"),
         [
             ["Alpha", "alpha"],
             ["Ann", "ann"],
