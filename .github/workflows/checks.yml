@@ -38,7 +38,7 @@ jobs:
           SHARD: ${{ inputs.shard }}
           SHARDS: ${{ inputs.shards }}
         run: |
-          [[ "$SUITE" =~ ^(hosts|native|release)$ ]]
+          [[ "$SUITE" =~ ^(hosts|native|units|release)$ ]]
           [[ "$SHARD" =~ ^[1-9]$ && "$SHARDS" =~ ^[1-9]$ ]] && (( SHARD <= SHARDS ))
 
       # Full history and tags: the conversion tests and the key of `mara:test` read `v0.3.0`.
@@ -90,7 +90,7 @@ jobs:
         id: souffle
         if: >-
           inputs.suite == 'hosts' || (inputs.suite == 'release' && steps.scope.outputs.release == 'true') ||
-          (inputs.suite == 'native' && steps.scope.outputs.scope == 'full')
+          (contains(fromJSON('["native","units"]'), inputs.suite) && steps.scope.outputs.scope == 'full')
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5
@@ -128,11 +128,12 @@ jobs:
             affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
             affected-v2-${{ runner.arch }}-
 
+      # The other projects' tests need the grammars but no browser.
       - name: Install host prerequisites
-        if: inputs.suite == 'hosts'
+        if: inputs.suite == 'hosts' || (inputs.suite == 'units' && steps.scope.outputs.scope == 'full')
         uses: ./.github/actions/host-prerequisites
         with:
-          browser: ${{ steps.scope.outputs.browser }}
+          browser: ${{ inputs.suite == 'hosts' && steps.scope.outputs.browser }}
 
       - name: Hosts, other crates and project validation
         if: inputs.suite == 'hosts'
@@ -143,8 +144,9 @@ jobs:
           BROWSER: ${{ steps.scope.outputs.browser }}
           NX_RUST_TEST_MODE: full
         run: |
+          # Of a full run Hosts keeps what needs its builds and Chromium. Units and Native run the rest.
           if [[ "$SCOPE" == full ]]; then
-            NEXTEST_PROFILE=ci-functional pnpm nx run-many -t test validate zban-check --skip-nx-cache --output-style=static
+            NEXTEST_PROFILE=ci-functional pnpm nx run-many -t test validate zban-check -p mara cargo-workspace --skip-nx-cache --output-style=static
             exit 0
           fi
           pnpm nx run-many -t validate zban-check --skip-nx-cache --output-style=static
@@ -199,6 +201,17 @@ jobs:
         run: |
           pnpm nx run cargo-workspace:souffle --output-style=static
           cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()' --partition "hash:$SHARD/$SHARDS"
+
+      # The Nx tests of every project but `mara`: the other crates with their doctests, and the
+      # packages. Only full runs are split.
+      - name: Tests of the other projects
+        if: inputs.suite == 'units' && steps.scope.outputs.scope == 'full'
+        env:
+          NEXTEST_PROFILE: ci-functional
+          NX_RUST_TEST_MODE: full
+        run: |
+          pnpm nx run cargo-workspace:souffle --output-style=static
+          pnpm nx run-many -t test --exclude mara --skip-nx-cache --output-style=static
 
       - name: Check formatting, lint and types
         if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate'

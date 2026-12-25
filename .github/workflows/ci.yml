@@ -35,6 +35,12 @@ jobs:
       shard: ${{ matrix.shard }}
       shards: ${{ strategy.job-total }}
 
+  units-x64:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04
+      suite: units
+
   release-x64:
     uses: ./.github/workflows/checks.yml
     with:
@@ -43,14 +49,14 @@ jobs:
 
   checks-x64:
     name: Checks (ubuntu-22.04)
-    needs: [hosts-x64, native-x64, release-x64]
+    needs: [hosts-x64, native-x64, units-x64, release-x64]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require all three jobs
+      - name: Require every job
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success'
+        run: test "$RESULTS" = 'success success success success'
 
   hosts-arm:
     uses: ./.github/workflows/checks.yml
@@ -67,6 +73,12 @@ jobs:
       shard: ${{ matrix.shard }}
       shards: ${{ strategy.job-total }}
 
+  units-arm:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04-arm
+      suite: units
+
   release-arm:
     uses: ./.github/workflows/checks.yml
     with:
@@ -75,11 +87,11 @@ jobs:
 
   checks-arm:
     name: Checks (ubuntu-22.04-arm)
-    needs: [hosts-arm, native-arm, release-arm]
+    needs: [hosts-arm, native-arm, units-arm, release-arm]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require all three jobs
+      - name: Require every job
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success'
+        run: test "$RESULTS" = 'success success success success'
