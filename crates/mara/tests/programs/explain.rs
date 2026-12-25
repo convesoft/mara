@@ -51,6 +51,32 @@ fn only_proof(run: &Run) -> &Value {
     proof
 }
 
+/// The document of [`Sandbox::new`].
+const DOCUMENT: &str = "docs/a.mara.md";
+
+/// The line of the anchor of the `n`th item of [`DOCUMENT`].
+fn anchor_line(n: u32) -> u64 {
+    [5, 20, 33][n as usize - 1]
+}
+
+/// The leaf of the `item` row of the `n`th item of [`DOCUMENT`].
+fn item_leaf(n: u32) -> Value {
+    let (kind, id, status) = [
+        ("requirement", "REQ-A", "accepted"),
+        ("requirement", "REQ-B", "draft"),
+        ("need", "NEED-ONE", "accepted"),
+    ][n as usize - 1];
+    let line = anchor_line(n);
+    json!({"relation": "item", "values": [mid(n), kind, id, status, DOCUMENT, line],
+           "path": DOCUMENT, "line": line})
+}
+
+/// The leaf of the `edge` row of `REQ-A`, which satisfies `NEED-ONE`.
+fn edge_leaf() -> Value {
+    json!({"relation": "edge", "values": ["satisfies", mid(1), mid(3), DOCUMENT, 14],
+           "path": DOCUMENT, "line": 14})
+}
+
 const JOIN: &str = r#".include "mara.dl"
 .decl joined(m: Mid, n: Mid, o: symbol)
 joined(m, n, o) :- item(m, "requirement", _, "accepted", _, _), field(m, "owner", o),
@@ -213,45 +239,24 @@ connected(m) :- linked(m, x), x != m, item(x, "requirement", _, _, _, _).
         .concat();
     let sandbox = Sandbox::new();
     sandbox.program("p.dl", program, &entries);
-    for (name, id) in [
-        ("lonely", "REQ-A"),
-        ("unlinked", "REQ-B"),
-        ("placed", "NEED-ONE"),
-        ("component", "NEED-ONE"),
-        ("connected", "NEED-ONE"),
+    // A negated literal without a wildcard as Soufflé prints it, one with wildcards as the rule
+    // writes it: Soufflé prints arbitrary values for wildcards.
+    let incoming = json!({"absent": format!("incoming(\"{}\")", mid(1))});
+    let edge = json!({"absent": "edge(_,m,_,_,_)"});
+    for (name, id, expected) in [
+        ("lonely", "REQ-A", vec![item_leaf(1), incoming]),
+        ("unlinked", "REQ-B", vec![item_leaf(2), edge]),
+        // The record rests on the row that the rule also names.
+        ("placed", "NEED-ONE", vec![item_leaf(3), item_leaf(3)]),
+        ("component", "NEED-ONE", vec![item_leaf(3)]),
+        // The eqrel step derived by symmetry rests on the `Satisfies` row of REQ-A.
+        ("connected", "NEED-ONE", vec![edge_leaf(), item_leaf(1)]),
     ] {
         let run = report(&sandbox, name, id, &[]);
         let proof = only_proof(&run);
         assert_eq!(proof["relation"], name, "{run:#?}");
-        let leaves = leaves(proof);
-        for leaf in &leaves {
-            assert!(
-                leaf.get("path").is_some() || leaf.get("absent").is_some(),
-                "{name}: {proof:#}"
-            );
-        }
-        // A negated literal without a wildcard as Soufflé prints it, one with wildcards as the
-        // rule writes it: Soufflé prints arbitrary values for wildcards.
-        let absent = match name {
-            "lonely" => Some(format!("incoming(\"{}\")", mid(1))),
-            "unlinked" => Some("edge(_,m,_,_,_)".to_owned()),
-            _ => None,
-        };
-        if let Some(absent) = absent {
-            let found = leaves.iter().filter(|leaf| leaf.get("absent").is_some());
-            assert_eq!(
-                found.collect::<Vec<_>>(),
-                [&&json!({"absent": absent})],
-                "{name}"
-            );
-        }
-        // The eqrel step derived by symmetry rests on the `Satisfies` row of REQ-A.
-        if name == "connected" {
-            let edges = leaves.iter().filter(|leaf| leaf["relation"] == "edge");
-            let edges: Vec<_> = edges.collect();
-            assert_eq!(edges.len(), 1, "{run:#?}");
-            assert_eq!(edges[0]["values"][1], mid(1));
-        }
+        let expected: Vec<&Value> = expected.iter().collect();
+        assert_eq!(leaves(proof), expected, "{name}: {proof:#}");
     }
     let placed = sandbox
         .command(&["query", "report", "placed", "--id", "NEED-ONE"])
@@ -357,17 +362,47 @@ outer(m) :- middle(m), title(m, _).
     );
     let run = report(&sandbox, "outer", "REQ-A", &[]);
     let proof = only_proof(&run);
-    let atoms: Vec<&str> = (nodes(proof).into_iter())
-        .filter_map(|node| node["atom"].as_str())
-        .collect();
-    for start in ["+disconnected", "+?exists_any()", "flag()"] {
-        let named = atoms.iter().any(|atom| atom.starts_with(start));
-        assert!(named, "{start}: {proof:#}");
+    // The leaves below each step whose atom starts with `start`.
+    let below = |start: &str| -> Vec<Vec<&Value>> {
+        (nodes(proof).into_iter())
+            .filter(|node| node["atom"].as_str().is_some_and(|a| a.starts_with(start)))
+            .map(leaves)
+            .collect()
+    };
+    // The need of `state` is one row. `any(_)` and `flag()` hold for several rows, of which
+    // Soufflé picks one.
+    let title = json!({"relation": "title", "values": [mid(3), "One"],
+                       "path": DOCUMENT, "line": anchor_line(3)});
+    let need = [item_leaf(3), title];
+    let disconnected = below("+disconnected");
+    let states_need = disconnected.iter().any(|leaves| {
+        let mut facts = need.iter();
+        leaves.len() == need.len() && facts.all(|fact| leaves.contains(&fact))
+    });
+    assert!(states_need, "{proof:#}");
+    let absent = json!({"absent": "edge(_,m,_,_,_)"});
+    for (start, negated) in [("+?exists_any()", 1), ("flag()", 0)] {
+        let steps = below(start);
+        assert_eq!(steps.len(), 1, "{start}: {proof:#}");
+        let (absences, facts): (Vec<&Value>, Vec<&Value>) =
+            steps[0].iter().partition(|leaf| ***leaf == absent);
+        assert_eq!(
+            (absences.len(), facts.len()),
+            (negated, 1),
+            "{start}: {proof:#}"
+        );
     }
+    // Every fact is at the line of its row.
     for leaf in leaves(proof) {
+        let of_an_item = (1..=3).any(|n| {
+            ["item", "title", "revision"].contains(&leaf["relation"].as_str().unwrap_or_default())
+                && leaf["values"][0] == mid(n)
+                && leaf["path"] == DOCUMENT
+                && leaf["line"] == anchor_line(n)
+        });
         assert!(
-            leaf.get("path").is_some() || leaf.get("absent").is_some(),
-            "{proof:#}"
+            of_an_item || *leaf == edge_leaf() || *leaf == absent,
+            "{leaf}: {proof:#}"
         );
     }
 }
@@ -482,7 +517,20 @@ titled(m, t) :- title(m, t), item(m, "requirement", _, "draft", _, _).
     );
     assert_eq!(run.json["report"]["outcome"], "failed");
     let rows = run.json["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 5, "{run:#?}");
+    let mut found: Vec<String> = (rows.iter())
+        .map(|row| format!("{} {}", row["relation"], row["values"]))
+        .collect();
+    found.sort();
+    let mut expected = [
+        ("condition", json!("a\nb")),
+        ("condition", json!("a\\nb")),
+        ("condition", json!("q\"x")),
+        ("condition", json!("plain")),
+        ("low", json!(-1)),
+    ]
+    .map(|(relation, value)| format!("\"{relation}\" {}", json!([mid(1), value])));
+    expected.sort();
+    assert_eq!(found, expected, "{run:#?}");
     for row in rows {
         match row["values"][1].as_str() {
             Some("plain") => {
@@ -664,10 +712,9 @@ fn a_leaf_about_a_shared_mid_is_not_placed() {
     // An item leaf carries its own path and line.
     let run = report(&sandbox, "listed", "REQ-B", &[]);
     let proof = only_proof(&run);
-    let get = sandbox.mara(&["get", "docs/a.mara.md"]);
-    let line = leaves(proof)[0]["line"].as_u64().unwrap();
-    assert!(line > 5, "{proof:#} {get:#?}");
-    assert_eq!(leaves(proof)[0]["values"][2], "REQ-B");
+    let mut expected = item_leaf(2);
+    expected["values"][0] = json!(mid(1));
+    assert_eq!(leaves(proof), [&expected], "{proof:#}");
 }
 
 /// A relation the program states by facts, as the `engineering` template's `relation_class`:

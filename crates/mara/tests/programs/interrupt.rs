@@ -4,7 +4,7 @@
 
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
-use std::process::{Child, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::Sandbox;
@@ -19,13 +19,30 @@ fn wait_for(what: &str, condition: impl Fn() -> bool) {
     }
 }
 
+/// How `mara` ended, at most 10 s after `signal`: only its time limit of 30 s ends an evaluation
+/// that ignores the signal. Kills a `mara` that is still running then.
+fn ended(mara: &mut Child, signal: i32) -> ExitStatus {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = mara.try_wait().unwrap() {
+            return status;
+        }
+        if started.elapsed() >= Duration::from_secs(10) {
+            mara.kill().unwrap();
+            mara.wait().unwrap();
+            panic!("mara outlived signal {signal}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Sends `signal` to `mara` once Soufflé evaluates, then checks how both end.
 fn interrupt(sandbox: &Sandbox, mut mara: Child, signal: i32) {
     let tmp = sandbox.tmp();
     wait_for("Soufflé never started", || process_in(&tmp).is_some());
     // SAFETY: `kill` sends a signal to the test's own child.
     assert_eq!(unsafe { libc::kill(mara.id() as i32, signal) }, 0);
-    let status = mara.wait().unwrap();
+    let status = ended(&mut mara, signal);
     assert_eq!(status.signal(), Some(signal), "{status:?}");
     wait_for("Soufflé outlived mara", || {
         process_in(&sandbox.root()).is_none()

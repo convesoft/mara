@@ -55,10 +55,7 @@ fn selects_from_a_subdirectory_and_with_the_project_option() {
     from("proj/docs/deep/er", &["project", "validate"]);
     from("", &["--project", "proj", "project", "validate"]);
     let absolute = dir.path("proj").display().to_string();
-    from(
-        "proj/docs",
-        &["project", "validate", "--project", &absolute],
-    );
+    from("", &["project", "validate", "--project", &absolute]);
 
     // `--project` names the root itself; it is not searched from. The problem lies in no
     // project, so it has no location.
@@ -85,10 +82,7 @@ fn an_unreadable_mara_directory_is_located_at_its_configuration() {
     let readable = fs::read_dir(&mara).is_ok();
     let run = json(&dir.path("docs"), &["project", "validate"]);
     fs::set_permissions(&mara, fs::Permissions::from_mode(0o755)).unwrap();
-    if readable {
-        // Permissions do not apply, as for root.
-        return;
-    }
+    assert!(!readable, "this case needs a user without CAP_DAC_OVERRIDE");
     let error = &run.json()["error"];
     assert_eq!((run.status, error["code"].clone()), (1, "io-error".into()));
     assert_eq!(

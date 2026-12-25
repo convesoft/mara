@@ -11,7 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{QUERY, Run, Sandbox, both_severities};
+use serde_json::{Value, json};
+
+use crate::{QUERY, Run, Sandbox, both_severities, mid};
 
 const SECRET: &str = "SECRET-MARKER-7f3a";
 const LIBRARY: &str = "LIBRARY-MARKER-91c2";
@@ -223,13 +225,19 @@ fn file_and_include_names_are_refused() {
 #[test]
 fn a_value_with_a_newline_and_a_tab_is_one_row() {
     let reach = Reach::new();
-    let program = format!(
-        ".decl v(x: symbol)\nv(\"a\\nb\\tc\").\n{}",
-        admitted(", v(x), x = \"a\\nb\\tc\", 1 = count : v(_)")
-    );
-    let run = reach.validate(&program, &[]);
+    let program = ".include \"mara.dl\"\n.decl v(x: symbol)\nv(\"a\\nb\\tc\").\n\
+                   .decl bad(m: Mid, x: symbol)\n\
+                   bad(m, x) :- item(m, _, _, \"accepted\", _, _), v(x), x = \"a\\nb\\tc\", \
+                   1 = count : v(_).\n";
+    let run = reach.validate(program, &[]);
     assert_eq!(run.with_code("as-error").len(), 2, "{run:#?}");
     assert_eq!(run.with_code("as-warning").len(), 2);
+    let query = reach.sandbox.mara(&QUERY);
+    let rows = query.json["rows"].as_array().unwrap().iter();
+    let mut values: Vec<&Value> = rows.map(|row| &row["values"]).collect();
+    values.sort_by_key(|values| values.to_string());
+    let expected = [1, 3].map(|n| json!([mid(n), "a\nb\tc"]));
+    assert_eq!(values, expected.each_ref(), "{query:#?}");
 }
 
 #[test]

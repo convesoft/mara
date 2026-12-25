@@ -562,8 +562,8 @@ fn an_output_file_excludes_pages_and_other_operations() {
         }
     }
     for args in [
-        &["query", "gate", "g", "--output", "rows.json"][..],
-        &["query", "report", "g", "--output", "rows.json"],
+        &["query", "gate", "g", "--id=REQ-A", "--output=f"][..],
+        &["query", "report", "g", "--id=REQ-A", "--output=f"],
         &["query", "list", "--output", "rows.json"],
         &["item", "list", "--output", "rows.json"],
         &["query", "execute", "all", "--output", ""],
@@ -571,6 +571,8 @@ fn an_output_file_excludes_pages_and_other_operations() {
         let run = sandbox.mara(args);
         assert_eq!(run.status, 2, "{run:#?}");
         assert_eq!(run.json["error"]["code"], "invalid-argument");
+        let message = run.json["error"]["message"].as_str().unwrap();
+        assert!(message.contains("`--output`"), "{message}");
     }
     assert!(sandbox.files() == before, "a file changed");
 }
