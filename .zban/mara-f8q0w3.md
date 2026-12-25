@@ -113,3 +113,32 @@ Next: before #360 this change shortened no run, because a Hosts job ended last. 
 ## Review of the merge and of the two test fixes
 
 An independent review of `b3e5bb9c` found no defect that the merge with #360 brought, and none in the workflow, the script or the required checks. The Native and Release steps have their tools below the wait, the three job outputs remain, and both sets of workflow tests hold. It confirmed that each of the two edits passed the 46 tests before the fix and fails one after it. It corrected the sentence above on what this change needs, and named two assertions that fail on a harmless edit: a description folded with `>-`, and a reworded diagnostic. Both are accepted, since the tests pin the text of the workflow and of the messages.
+
+## Measurement after #360, alone and with the split Hosts tests
+
+All on 2026-12-25, reruns of full runs of pull requests that merge the same commit of `main`. Medians in seconds, with ranges.
+
+First series, 21:44 to 22:11 UTC, `main` at `414fced3`, five reruns per side:
+
+| | `main` (#394) | This change | Split Hosts tests (#393) | Both (#395) |
+| --- | --- | --- | --- | --- |
+| Wall time | 154 (127 to 155) | 138 (129 to 153) | 141 (128 to 146) | 132 (123 to 148) |
+| End of the last Native job on x64 | 122 (112 to 136) | 108 (94 to 109) | 133 (99 to 134) | 110 (96 to 116) |
+| End of the last Hosts job on x64 | 142 (116 to 146) | 125 (99 to 141) | 121 (97 to 137) | 112 (79 to 124) |
+| Runner time | 1,345 | 1,256 | 1,299 | 1,219 |
+
+Second series, 22:21 to 23:06 UTC, `main` at `4895a02a`, ten reruns per side as simultaneous pairs, the candidate with this change and #393 after its fix rounds:
+
+| | `main` (#394) | Both (#395) |
+| --- | --- | --- |
+| Wall time | 143.5 (127 to 154) | 149 (127 to 156) |
+| End of the last Native job on x64 | 129.5 (114 to 137) | 105 (95 to 114) |
+| End of the last Hosts job on x64 | 116.5 (89 to 146) | 135 (106 to 145) |
+| End of the last Release job on x64 | 111 (82 to 133) | 104.5 (86 to 120) |
+| Runner time | 1,330.5 (1,278 to 1,421) | 1,244 (1,228 to 1,321) |
+
+What holds in both series: the Native jobs on x64 end 14 to 25 s earlier with this change, and a run uses about 6.5% less runner time. What does not hold: a shorter run. In the first series this change does not touch a Hosts job, yet its Hosts jobs ended 17 s earlier than those of `main`. The x64 runners differ in speed by a factor of two, which the builds of `hosts-x64-2` show with 11 to 30 s for the same work. Five reruns do not average that out. In the second series a Hosts job ended last in eight of ten reruns of the candidate.
+
+So this change shortens a run only when no Hosts job ends after the Native jobs. The npm tests bound the last Hosts job, and `tests/pack.test.ts` bounds the npm tests with 35.5 s of 36.9 s. A follow-up splits that file, and the three changes are measured together.
+
+Ruled out as a claim: the 154 s against 132 s of the first series. It was the draw of the runners.
