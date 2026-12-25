@@ -2,6 +2,8 @@
 
 #![cfg(unix)]
 
+#[path = "support/command.rs"]
+mod command;
 #[path = "support/file_limit.rs"]
 mod file_limit;
 
@@ -10,13 +12,14 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use mara_engine::document::is_mid;
 use serde_json::Value;
 
+use command::mara;
 use file_limit::limit_file_size;
 
 const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
@@ -124,19 +127,8 @@ impl Project {
 
     /// `mara --format <format> <args>` in the project, with an empty environment.
     fn command_as(&self, format: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
-        command
-            .args(["--format", format])
-            .args(args)
-            .current_dir(&self.root)
-            .env_clear()
-            // cargo-affected names the file for this test's coverage; without it an instrumented
-            // `mara` writes a profile into the directory it runs in.
-            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-            .env("MARA_NO_DAEMON", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut command = mara(&self.root);
+        command.args(["--format", format]).args(args);
         command
     }
 

@@ -3,6 +3,8 @@
 
 #![cfg(unix)]
 
+#[path = "../support/command.rs"]
+mod command;
 mod corpus;
 #[path = "../support/file_limit.rs"]
 mod file_limit;
@@ -23,6 +25,8 @@ use std::time::{Duration, Instant, SystemTime};
 use mara_engine::document::{self, Document};
 use mara_engine::work::WorkCounts;
 use serde_json::Value;
+
+use command::mara;
 
 /// A project in its own temporary directory, removed on drop.
 pub struct Project {
@@ -202,20 +206,8 @@ impl Project {
 
     /// `mara --format json <args>` in the root, with an empty environment.
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
-        command
-            .arg("--format")
-            .arg("json")
-            .args(args)
-            .current_dir(&self.root)
-            .env_clear()
-            // cargo-affected names the file for this test's coverage; without it an instrumented
-            // `mara` writes a profile into the directory it runs in.
-            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-            .env("MARA_NO_DAEMON", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut command = mara(&self.root);
+        command.args(["--format", "json"]).args(args);
         command
     }
 
