@@ -22,14 +22,14 @@ Audit units `merge--mara-tests-hosts` and `handed--merge-mara-tests-hosts`, 24 f
 - [x] `support/programs.ts`: the long program, the only program fault and the check of the query, view and gate that a fault stops
 - [x] `support/library.ts`: the comparison of files, the run of `tsc` and the sending of a request to a client
 - [x] `support/lockstep.ts`: the exchange with `mara mcp`
-- [x] `limits.test.ts`: the two repeated evaluations, and Vitest's own wait
+- [x] `limits.test.ts`: the two repeated evaluations
 - [x] `support/hosts.ts` and `node.rs`: what Node, Chromium and `Host::fixture` already do
 - [x] Each Vitest case runs and passes as before
 - [x] A broken check in each support file fails a named test
 
 ## Summary of Changes
 
-All 24 findings are merged, which removes 147 lines net outside `.zban/`. No Mara item changes, no `@mara` marker moves, and no limit, timeout or retry count changes.
+23 of the 24 findings are merged, which removes 141 lines net outside `.zban/`. No Mara item changes, no `@mara` marker moves, and no limit, timeout or retry count changes.
 
 How the copies differed:
 
@@ -55,5 +55,7 @@ Proof, on Linux against the base `5d494869`:
 - On Node 26.15.1, `closeAllConnections` ended a request without an answer, a half-sent request and a connection without a request.
 
 Audit bugs in these files, kept as they are: `mara-tests-19/b2`, `node-host-tests-01/b3`, `node-host-tests-02/b1` to `b4`, `node-host-tests-03/b1` and `b2`, and `node-host-tests-04/b1`.
+
+Skipped: `node-host-tests-01/f2`, which replaces `until` in `limits.test.ts` with `vi.waitUntil`. The review found that `vi.waitUntil` rejects at its deadline without a last check, so a worker that closes just before the deadline would fail a test that passes today.
 
 Ruled out: a callback that assigns the page to a variable of each suite. It keeps the tests' lines as they are, but each suite would still declare its variables and their types.

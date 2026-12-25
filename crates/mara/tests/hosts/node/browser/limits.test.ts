@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, test, vi } from "vitest";
+import { setTimeout as sleep } from "node:timers/promises";
+import { describe, test } from "vitest";
 
 import {
   type Json,
@@ -26,6 +27,15 @@ import { Compared } from "../support/workspace.ts";
  * compare results, not the limit, whose default of 10 s of wall time a busy machine can exceed.
  */
 const CHAIN_LIMIT = 60;
+
+/** Waits until `holds()` is true, at most `ms`. */
+async function until(holds: () => boolean, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!holds() && Date.now() < end) {
+    await sleep(20);
+  }
+  return holds();
+}
 
 /** Unexported edits of `workspace`: an item that Mara writes and a document that the caller writes. */
 async function edit(workspace: Compared) {
@@ -75,11 +85,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     await stopsAtTheLimit(workspace);
     const souffle = suite.page.souffleWorkers();
     assert.equal(souffle.length, 1, JSON.stringify(souffle));
-    await vi.waitUntil(() => souffle[0].closed, {
-      interval: 20,
-      timeout: 10_000,
-      message: "Soufflé's worker was not terminated",
-    });
+    assert.ok(await until(() => souffle[0].closed), "Soufflé's worker was not terminated");
     assert.deepEqual(await workspace.export(), before);
     await workspace.request("item_list");
     // A program that ends: another Soufflé worker evaluates it.
