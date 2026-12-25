@@ -7,6 +7,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 
 use serde_json::json;
 
+use crate::grammar::links;
 use crate::{Project, item, paused, unchanged};
 
 /// Each code file of the rename, with `{ID}` where a marker names REQ-LOGIN: before
@@ -58,7 +59,7 @@ fn with_id(template: &[u8], id: &str) -> Vec<u8> {
 /// [`Project::new`] with the code of [`CODE`], files that are no input with markers naming
 /// REQ-LOGIN, and DES-SESSION, which satisfies REQ-LOGIN and mentions it by its ID.
 fn renamed() -> Project {
-    let project = Project::new();
+    let project = Project::new(&["rust", "python", "typescript"]);
     for (path, template) in CODE {
         project.write(path, with_id(template, "REQ-LOGIN"));
     }
@@ -166,26 +167,8 @@ const RAW: &[u8] = b"/// Docs.\npub fn example() -> &'static str {\n    r#\"\n//
 /// The code links of `id`, as `<path>:<line>` of each marker, the source, in path and line
 /// order.
 fn sources(project: &Project, id: &str) -> Vec<String> {
-    let args = [
-        "relation",
-        "list",
-        id,
-        "--relation",
-        "implemented_by",
-        "--limit",
-        "100",
-    ];
-    let result = project.json(&args, 0);
-    let connections = result["connections"].as_array().unwrap();
-    let mut sources: Vec<String> = connections
-        .iter()
-        .map(|c| {
-            format!(
-                "{}:{}",
-                c["source"]["path"].as_str().unwrap(),
-                c["source"]["line"]
-            )
-        })
+    let mut sources: Vec<String> = (links(project, id, "implemented_by").into_iter())
+        .map(|(path, .., source)| format!("{path}:{source}"))
         .collect();
     sources.sort();
     sources
@@ -305,7 +288,7 @@ fn refuses_a_rename_while_a_code_file_cannot_be_read() {
 // @mara verifies REQ-DELETE-ITEM
 #[test]
 fn refuses_to_delete_an_item_that_a_marker_names() {
-    let project = Project::new();
+    let project = Project::new(&["rust"]);
     project.write(
         "src/audit.rs",
         "fn audit() {}\n// @mara implements REQ-AUDIT\n",
@@ -332,7 +315,7 @@ fn refuses_to_delete_an_item_that_a_marker_names() {
 /// `docs/design.mara.md`, which has no mention: the rename writes the two code files, then the
 /// `ID` row's document, then the design's link text.
 fn two_code_files() -> Project {
-    let project = Project::new();
+    let project = Project::new(&["rust"]);
     project.write("src/a.rs", "// @mara implements REQ-LOGIN\nfn a() {}\n");
     project.write("src/b.rs", "fn b() {} // @mara implements REQ-LOGIN\n");
     let design = item(
@@ -588,7 +571,7 @@ impl Project {
 /// target's type is allowed (REQ-DELETE-ITEM).
 #[test]
 fn refuses_to_delete_an_item_that_any_marker_names() {
-    let project = Project::new();
+    let project = Project::new(&["rust"]);
     project.write("src/typo.rs", "// @mara implemnts REQ-LOGIN\n");
     project.write(
         "src/need.rs",
@@ -653,7 +636,7 @@ fn refuses_to_delete_while_code_cannot_be_read() {
     ];
     for (case, hide, restore) in cases {
         for mcp in [false, true] {
-            let project = Project::new();
+            let project = Project::new(&["rust"]);
             project.write("src/a.rs", "// @mara implements REQ-LOGIN\n");
             let hidden = hide(&project);
             let before = project.tree();

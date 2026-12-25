@@ -198,26 +198,7 @@ pub fn install_rust_grammar(root: &std::path::Path) -> tempfile::TempDir {
         .prefix("mara-home-")
         .tempdir()
         .expect("create a temporary directory");
-    let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars/rust");
-    let wasm = fs::read(fixtures.join("tree-sitter-rust.wasm")).unwrap();
-    let tags = fs::read(fixtures.join("tags.scm")).unwrap();
-    let checksum = mara::grammar::checksum(&wasm, &tags);
-    let cache = home.path().join(".cache/mara/grammars/rust/0.24.2");
-    let cache = cache.join(checksum.to_string());
-    fs::create_dir_all(&cache).unwrap();
-    fs::write(cache.join(mara::grammar::WASM_FILE), wasm).unwrap();
-    fs::write(cache.join(mara::grammar::TAGS_FILE), tags).unwrap();
-    let config_path = root.join(".mara/config.toml");
-    let config = fs::read_to_string(&config_path).unwrap();
-    let pin = format!("grammar = {{ version = \"0.24.2\", checksum = \"blake3:{checksum}\" }}\n");
-    let header = "[code.languages.rust]\n";
-    assert!(config.contains(header), "no Rust in {config}");
-    fs::write(
-        &config_path,
-        config.replacen(header, &format!("{header}{pin}"), 1),
-    )
-    .unwrap();
+    crate::grammars::fixture("rust").install(root, home.path());
     home
 }
 

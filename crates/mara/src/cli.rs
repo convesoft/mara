@@ -194,6 +194,7 @@ impl Argument {
 }
 
 /// An option with a value: `--<name> <value>` or `--<name>=<value>`.
+#[derive(Clone, Copy)]
 pub struct Opt {
     pub name: &'static str,
     /// What the value is, as the usage names it.

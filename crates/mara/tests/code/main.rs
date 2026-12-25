@@ -8,6 +8,7 @@
 
 mod add;
 mod apex;
+mod catalog;
 mod css;
 #[cfg(target_os = "linux")]
 #[path = "../support/daemons.rs"]
@@ -19,6 +20,8 @@ mod go;
 mod grammar;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;
+#[path = "../support/grammars.rs"]
+mod grammars;
 mod html;
 mod lean;
 mod markers;
@@ -39,23 +42,17 @@ use std::time::SystemTime;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-/// Rust, Python and TypeScript at the basic level.
-pub const CODE: &str = r##"
-[code]
-format_version = 1
+use grammar_server::{GrammarServer, code_add};
 
-[code.languages.rust]
-include = ["src/**/*.rs"]
-comment_prefixes = ["//", "///", "*"]
-
-[code.languages.python]
-include = ["scripts/**/*.py"]
-comment_prefixes = ["#"]
-
-[code.languages.typescript]
-include = ["web/**/*.ts"]
-comment_prefixes = ["//", "*"]
-"##;
+/// Where a project of these tests keeps its files of `language`.
+fn files(language: &str) -> &'static str {
+    match language {
+        "rust" => "src/**/*.rs",
+        "python" => "scripts/**/*.py",
+        "typescript" => "web/**/*.ts",
+        _ => panic!("declare the files of {language} in its test"),
+    }
+}
 
 /// The MID of item `n`.
 pub fn mid(n: u32) -> String {
@@ -106,27 +103,16 @@ impl Drop for Project {
     }
 }
 
-/// The commit that a test pins a test query to, which no test fetches.
-const COMMIT: &str = "0000000000000000000000000000000000000000";
-
-/// Mara's test query of `language` in `queries/`.
-pub fn test_query(language: &str) -> Vec<u8> {
-    let queries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../queries");
-    fs::read(queries.join(language).join("tests.scm")).unwrap()
-}
-
 impl Project {
-    /// A project initialized from `engineering`, its configuration declaring [`CODE`], with
-    /// REQ-LOGIN, REQ-AUDIT, REQ-LOGIN-AUDIT and NEED-ACCESS in `docs/req.mara.md`.
-    #[allow(
-        clippy::new_without_default,
-        reason = "each test project is a new directory"
-    )]
-    pub fn new() -> Project {
+    /// A project initialized from `engineering`, with REQ-LOGIN, REQ-AUDIT, REQ-LOGIN-AUDIT
+    /// and NEED-ACCESS in `docs/req.mara.md`. Its configuration declares `languages` at the basic
+    /// level for their [`files`].
+    pub fn new(languages: &[&str]) -> Project {
         let project = Project::bare();
         project.run(&["project", "init", "--template", "engineering"], 0);
-        let config = project.read(".mara/config.toml");
-        project.write(".mara/config.toml", format!("{config}{CODE}"));
+        for language in languages {
+            project.declare(language, &[files(language)]);
+        }
         let items = [
             item(1, "Requirement", "REQ-LOGIN", "", "Users log in."),
             item(2, "Requirement", "REQ-AUDIT", "", "Log-ins are audited."),
@@ -161,55 +147,27 @@ impl Project {
         self.home.path().to_owned()
     }
 
-    /// Installs the fixture grammar of `language` in the per-user cache, as `code add` stores it,
-    /// and pins it in the configuration's `[code.languages.<language>]`. Returns the cache
-    /// directory and the configuration line of the pin.
-    pub fn install_grammar(&mut self, language: &str) -> (PathBuf, u64) {
-        let (wasm, tags, version) = grammar_server::fixture(language);
-        let checksum = mara::grammar::checksum(&wasm, &tags);
-        let directory = self
-            .home()
-            .join(".cache/mara/grammars")
-            .join(language)
-            .join(version)
-            .join(checksum.to_string());
-        fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join(mara::grammar::WASM_FILE), wasm).unwrap();
-        fs::write(directory.join(mara::grammar::TAGS_FILE), tags).unwrap();
-        let config = self.read(".mara/config.toml");
-        let header = format!("[code.languages.{language}]\n");
-        let at = config.find(&header).expect("the language is declared") + header.len();
-        let pin =
-            format!("grammar = {{ version = \"{version}\", checksum = \"blake3:{checksum}\" }}\n");
-        self.write(
-            ".mara/config.toml",
-            format!("{}{pin}{}", &config[..at], &config[at..]),
-        );
-        let line = config[..at].lines().count() as u64 + 1;
-        (directory, line)
+    /// Declares `language` for the files `include` at the basic level.
+    pub fn declare(&self, language: &str, include: &[&str]) {
+        grammars::declare(&self.root(), language, include);
     }
 
-    /// Installs Mara's test query of `language` beside its installed grammar, as `code add` stores
-    /// it, and pins it. Returns its file in the cache.
+    /// Installs the fixture grammar of the declared `language` in the per-user cache, as `code add`
+    /// stores it, and pins it. Returns the cache directory and the configuration line of the pin.
+    pub fn install_grammar(&mut self, language: &str) -> (PathBuf, u64) {
+        grammars::fixture(language).install(&self.root(), &self.home())
+    }
+
+    /// Installs Mara's test query of the declared `language` beside its grammar and pins it. Returns
+    /// its file in the cache.
     pub fn install_tests(&mut self, language: &str) -> PathBuf {
-        let tests = test_query(language);
-        let checksum = mara_engine::hash::Hash::of_bytes(&tests);
-        let directory = self
-            .home()
-            .join(format!(".cache/mara/tests/{language}/{COMMIT}/{checksum}"));
-        fs::create_dir_all(&directory).unwrap();
-        let file = directory.join(mara::grammar::TESTS_FILE);
-        fs::write(&file, tests).unwrap();
-        let config = self.read(".mara/config.toml");
-        let header = format!("[code.languages.{language}]\n");
-        let at = config.find(&header).expect("the language is declared") + header.len();
-        let pin =
-            format!("tests = {{ commit = \"{COMMIT}\", checksum = \"blake3:{checksum}\" }}\n");
-        self.write(
-            ".mara/config.toml",
-            format!("{}{pin}{}", &config[..at], &config[at..]),
-        );
-        file
+        grammars::install_tests(&self.root(), &self.home(), language)
+    }
+
+    /// The result of `code add` of the fixture grammar of `language` from a repository that serves it.
+    pub fn add_grammar(&self, language: &str) -> Value {
+        let server = GrammarServer::of(language);
+        self.json(&code_add(language, &server.url()), 0)
     }
 
     pub fn root(&self) -> PathBuf {
@@ -307,27 +265,13 @@ impl Project {
         problems
     }
 
-    /// The code locations of the `implemented_by` connections of `node`, as `<path>:<line>`,
-    /// after requiring that each one's source is its location.
+    /// The code locations of the `implemented_by` connections of `node` at the basic level, as
+    /// `<path>:<line>`, after requiring that each one's source is its location.
     pub fn code_links(&self, node: &str) -> Vec<String> {
-        let args = ["relation", "list", node, "--relation", "implemented_by"];
-        let result = self.json(&[&args[..], &["--limit", "100"]].concat(), 0);
-        let connections = result["connections"].as_array().unwrap();
-        connections
-            .iter()
-            .map(|connection| {
-                let neighbour = &connection["neighbour"];
-                assert_eq!(neighbour["kind"], "code", "{connection}");
-                assert_eq!(neighbour["declaration"], Value::Null, "{connection}");
-                assert_eq!(connection["direction"], "incoming");
-                assert_eq!(connection["kind"], "relation");
-                assert_eq!(connection["source"]["path"], neighbour["path"]);
-                assert_eq!(connection["source"]["line"], neighbour["line"]);
-                format!(
-                    "{}:{}",
-                    neighbour["path"].as_str().unwrap(),
-                    neighbour["line"]
-                )
+        (grammar::links(self, node, "implemented_by").into_iter())
+            .map(|(path, line, declaration, source)| {
+                assert_eq!((declaration, source), (Value::Null, line), "{path}");
+                format!("{path}:{line}")
             })
             .collect()
     }
@@ -535,7 +479,7 @@ impl Daemon {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_stopped_daemon_is_waited_for_once() {
-    let project = Project::new();
+    let project = Project::new(&[]);
     project.json(&["project", "validate"], 0);
     assert!(project.daemon.borrow().is_some(), "no daemon served it");
     let before = daemons::waits();
