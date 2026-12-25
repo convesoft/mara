@@ -151,10 +151,10 @@ fn a_directory_that_cannot_be_searched_stops_the_search() {
     let locked = dir.mkdir("outer/locked/.mara");
     let start = dir.mkdir("outer/locked/docs");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    let readable = fs::read_dir(&locked).is_ok();
+    let searchable = fs::metadata(locked.join(".")).is_ok();
     let result = select(&start, None);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
-    if readable {
+    if searchable {
         // Permissions do not apply, as for root; the search reaches the outer project.
         assert_eq!(result.unwrap(), outer);
         return;

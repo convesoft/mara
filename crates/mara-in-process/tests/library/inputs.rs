@@ -604,8 +604,8 @@ fn a_document_name_that_is_not_utf8_is_reported() {
     project.write("docs/a.mara.md", &document(1, ""));
     let name = OsStr::from_bytes(b"\xff.mara.md");
     match fs::write(project.path("docs").join(name), document(2, "")) {
-        // The filesystem accepts only UTF-8 names, as on macOS.
-        Err(error) if error.raw_os_error() == Some(libc::EILSEQ) => return,
+        // The filesystem accepts only UTF-8 names, as on macOS and on ext4 with strict encoding.
+        Err(error) if matches!(error.raw_os_error(), Some(libc::EILSEQ | libc::EINVAL)) => return,
         written => written.unwrap(),
     }
     let mut inputs = Inputs::new(project.root.clone());

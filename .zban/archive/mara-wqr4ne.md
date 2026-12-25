@@ -27,7 +27,7 @@ They cover REQ-WORK-FOLLOWS-CHANGE, REQ-ONE-PROJECT-PER-OPERATION, REQ-REFUSED-E
 ## Summary of Changes
 
 - `small-crates-01/f4`: compare the listed directories, compare the diagnostics of an unchanged project with those of the first request, and check the hash of a schema that is the configuration or a `.gitignore`.
-- `small-crates-01/f5`: where permissions do not apply, every document must be an input. Only `EILSEQ` excuses a file system that refuses the name that is not UTF-8.
+- `small-crates-01/f5`: where permissions do not apply, every document must be an input. Only `EILSEQ` and `EINVAL` excuse a file system that refuses the name that is not UTF-8.
 - `small-crates-01/f6`: where permissions do not apply, check the documents, the work and every diagnostic, and go on to the case at the project root.
 - `small-crates-02/f4`: where permissions do not apply, selection must reach the outer project.
 - `small-crates-02/f8`: a held lock must refuse with `WouldBlock`, and the written item must have its `refines` relation to REQ-AAA.
