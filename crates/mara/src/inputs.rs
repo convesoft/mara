@@ -313,9 +313,9 @@ impl Inputs {
         project
     }
 
-    /// The basis of the document or code file at `path` for an edit: the contents of the document
-    /// in the last snapshot, else of the code file in the last scan, which may be of an earlier
-    /// request. `None` when neither holds `path`.
+    /// The basis of the document or code file at `path` for an edit: the contents that these inputs
+    /// record for it. The record of a code file may be of an earlier request's scan. `None` when
+    /// they record neither at `path`.
     pub fn basis(&self, path: &str) -> Option<Basis> {
         let version = match self.state.inventory.documents.get(path) {
             Some(tracked) => Version::of(tracked),

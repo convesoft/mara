@@ -24,8 +24,9 @@ use std::path::{Path, PathBuf};
 pub struct Caller {
     /// The client's umask.
     pub umask: u32,
-    /// The client's temporary directory: `TMPDIR`, or `/tmp` when it is unset. A relative one is
-    /// made absolute when it is sent to a daemon or a daemon is started with it.
+    /// The client's temporary directory ([`std::env::temp_dir`]): `TMPDIR`, or the system's own
+    /// when it is unset. A relative one is made absolute when it is sent to a daemon or a daemon
+    /// is started with it.
     pub temp_dir: PathBuf,
 }
 
