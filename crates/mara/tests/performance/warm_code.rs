@@ -231,7 +231,7 @@ fn a_rename_that_rewrites_markers_scans_only_the_code_it_wrote() {
     let written = Written::learn(warm.root(), || work = warm.run(&rename));
     assert!(written.code_files() > 1, "the rename rewrote markers");
     assert_counts(&work, &[("code_scans", 0)], "the rename");
-    let distinct = written.distinct_code();
+    let distinct = written.distinct(".rs");
     let work = warm.run(VALIDATE);
     assert_counts(
         &work,

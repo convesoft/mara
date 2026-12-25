@@ -10,16 +10,14 @@
 
 use std::cell::Cell;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use mara_engine::work::WorkCounts;
 
-use crate::corpus::Corpus;
-use crate::daemons::Daemons;
-use crate::{PULL_REQUEST_SIZES, SEED, cli, cpu_time, scaling};
+use crate::daemon::Runtime;
+use crate::{cpu_time, idle_period, scaling};
 
 mod budgets;
 
@@ -30,9 +28,7 @@ const IDLE_WAIT: Duration = Duration::from_secs(30);
 
 /// A daemon serving the corpora, in a runtime directory of the test.
 struct Daemon {
-    /// Kills the daemon when the test ends, before the runtime directory goes.
-    daemons: Daemons,
-    runtime: tempfile::TempDir,
+    runtime: Runtime,
     pid: u32,
     /// The count of served requests before the timed run, outside the timed span.
     served: Cell<Option<u64>>,
@@ -40,55 +36,24 @@ struct Daemon {
 
 impl Daemon {
     fn start() -> Daemon {
-        // Short enough for the socket path; mode 0700, as "Lifecycle" requires.
-        let runtime = tempfile::Builder::new()
-            .prefix("mara-scale-")
-            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-            .tempdir()
-            .expect("create a temporary directory");
-        let daemons = Daemons::new(runtime.path(), None);
-        let env = [
-            ("XDG_RUNTIME_DIR", runtime.path()),
-            ("TMPDIR", runtime.path()),
-        ];
-        cli::run_with(runtime.path(), &["daemon", "start"], &env, 0);
-        let running = daemons.running();
+        let runtime = Runtime::new();
+        runtime.run(runtime.dir.path(), &["daemon", "start"]);
+        let running = runtime.daemons.running();
         assert_eq!(running.len(), 1, "daemons of the test: {running:?}");
         let pid = running[0];
         Daemon {
-            daemons,
             runtime,
             pid,
             served: Cell::new(None),
         }
     }
 
-    /// `mara <args>` in `root`, sent to the daemon: the work it reports.
-    fn run(&self, root: &Path, args: &[&str]) -> WorkCounts {
-        let env = [
-            ("XDG_RUNTIME_DIR", self.runtime.path()),
-            ("TMPDIR", self.runtime.path()),
-        ];
-        cli::run_with(root, args, &env, 0).work
-    }
-
     /// How many operation requests the daemon has answered, as `mara daemon status` reports;
     /// its CPU time counts in no run.
     fn count_served(&self) -> u64 {
-        let output = Command::new(env!("CARGO_BIN_EXE_mara"))
-            .args(["--format", "json", "daemon", "status"])
-            .current_dir(self.runtime.path())
-            .env_clear()
-            // cargo-affected names the file for this test's coverage; without it an instrumented
-            // `mara` writes a profile into the directory it runs in.
-            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-            .env("XDG_RUNTIME_DIR", self.runtime.path())
-            .env("TMPDIR", self.runtime.path())
-            .stdin(Stdio::null())
-            .output()
-            .expect("run mara daemon status");
-        assert!(output.status.success(), "{output:?}");
-        let status: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let args = ["--format", "json", "daemon", "status"];
+        let status = idle_period::mara(self.runtime.dir.path(), &args, &[]);
+        let status: serde_json::Value = serde_json::from_str(&status).unwrap();
         assert_eq!(status["pid"], self.pid, "the test daemon changed");
         status["served"]
             .as_u64()
@@ -159,10 +124,7 @@ fn warm_daemon_growth_per_doubling() {
     if cfg!(debug_assertions) {
         panic!("scaling tests require a release build");
     }
-    let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| (size, Corpus::generate(size, SEED)))
-        .collect();
+    let corpora = scaling::corpora();
     // Every file settled before the first request, which opens each session.
     crate::restore::settle(std::time::SystemTime::now());
     let daemon = Daemon::start();
@@ -175,7 +137,7 @@ fn warm_daemon_growth_per_doubling() {
         let name = format!("mara {} again, through the daemon", args.join(" "));
         // Once on each corpus first, so that every run is the same request again.
         for (_, corpus) in &corpora {
-            daemon.run(corpus.root(), args);
+            daemon.runtime.run(corpus.root(), args);
         }
         // The priming reads need one idle check. Each timed read then waits for
         // the daemon to be idle before the next sample.
@@ -187,7 +149,7 @@ fn warm_daemon_growth_per_doubling() {
             |_, corpus| {
                 daemon.timed(|| {
                     // The same read request again, inputs unchanged.
-                    let work = daemon.run(corpus.root(), args);
+                    let work = daemon.runtime.run(corpus.root(), args);
                     assert_eq!(work, WorkCounts::default(), "{name}");
                 });
             },
@@ -214,7 +176,7 @@ fn warm_daemon_growth_per_doubling() {
                 daemon.served_one();
                 let (path, contents) = &documents[at];
                 fs::write(path, contents).unwrap();
-                daemon.run(corpora[at].1.root(), args);
+                daemon.runtime.run(corpora[at].1.root(), args);
                 daemon.idle();
                 daemon.served.set(Some(daemon.count_served()));
             },
@@ -224,7 +186,7 @@ fn warm_daemon_growth_per_doubling() {
                     let (path, contents) = &documents[at];
                     let edited = format!("{contents}\nEdited in run {}.\n", edits.get());
                     fs::write(path, edited).unwrap();
-                    let work = daemon.run(corpus.root(), args);
+                    let work = daemon.runtime.run(corpus.root(), args);
                     check_edit(work, &name);
                 });
             },

@@ -1,10 +1,10 @@
 //! Runs the real `mara` binary with `--debug-stats`, and lists the operation cases that the
 //! counter and scaling tests run.
 
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
-use std::thread;
+use std::process::{Child, Command, Output, Stdio};
+use std::thread::{self, JoinHandle};
 
 use mara_engine::work::WorkCounts;
 use serde_json::{Map, Value};
@@ -262,50 +262,76 @@ pub fn run_any(
     args: &[impl AsRef<std::ffi::OsStr>],
     env: &[(&str, &Path)],
 ) -> Run {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mara"))
-        .arg("--debug-stats")
-        .args(args)
-        .current_dir(directory)
-        .env_clear()
-        // cargo-affected names the file for this test's coverage; without it an instrumented
-        // `mara` writes a profile into the directory it runs in.
-        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-        .envs(
-            (!env.iter().any(|(name, _)| *name == "XDG_RUNTIME_DIR"))
-                .then_some(("MARA_NO_DAEMON", Path::new("1"))),
-        )
-        .envs(env.iter().copied())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start mara");
-    let mut stderr = child.stderr.take().expect("piped stderr");
-    let errors = thread::spawn(move || {
-        let mut buffer = Vec::new();
-        stderr.read_to_end(&mut buffer).map(|_| buffer)
-    });
+    let mut process = Process::start(directory, args, env, Stdio::null());
     let mut stdout = Vec::new();
-    let mut stdout_pipe = child.stdout.take().expect("piped stdout");
+    let mut stdout_pipe = process.child.stdout.take().expect("piped stdout");
     stdout_pipe
         .read_to_end(&mut stdout)
         .expect("read the stdout of mara");
-    let stderr = errors
-        .join()
-        .expect("read the stderr of mara")
-        .expect("read the stderr of mara");
-    let output = Output {
-        status: cpu_time::wait(child),
-        stdout,
-        stderr,
-    };
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let line = stderr
-        .lines()
-        .last()
-        .unwrap_or_else(|| panic!("mara {:?} wrote no stats line; {output:?}", shown(args)));
-    let work = parse(line).unwrap_or_else(|problem| panic!("stats line {line:?}: {problem}"));
-    Run { output, work }
+    process.finish(stdout, args)
+}
+
+/// A started `mara --debug-stats` whose stderr a thread reads.
+pub struct Process {
+    pub child: Child,
+    errors: JoinHandle<io::Result<Vec<u8>>>,
+}
+
+impl Process {
+    /// Starts `mara --debug-stats <args>` in the environment of [`run_with`], with stdout piped.
+    pub fn start(
+        directory: &Path,
+        args: &[impl AsRef<std::ffi::OsStr>],
+        env: &[(&str, &Path)],
+        stdin: Stdio,
+    ) -> Process {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_mara"))
+            .arg("--debug-stats")
+            .args(args)
+            .current_dir(directory)
+            .env_clear()
+            // cargo-affected names the file for this test's coverage; without it an instrumented
+            // `mara` writes a profile into the directory it runs in.
+            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
+            .envs(
+                (!env.iter().any(|(name, _)| *name == "XDG_RUNTIME_DIR"))
+                    .then_some(("MARA_NO_DAEMON", Path::new("1"))),
+            )
+            .envs(env.iter().copied())
+            .stdin(stdin)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start mara");
+        let mut stderr = child.stderr.take().expect("piped stderr");
+        let errors = thread::spawn(move || {
+            let mut buffer = Vec::new();
+            stderr.read_to_end(&mut buffer).map(|_| buffer)
+        });
+        Process { child, errors }
+    }
+
+    /// Waits for the process, which wrote `stdout`, and reads the stats line it writes last on
+    /// stderr. Its CPU time counts in [`cpu_time::now`].
+    pub fn finish(self, stdout: Vec<u8>, args: &[impl AsRef<std::ffi::OsStr>]) -> Run {
+        let stderr = self
+            .errors
+            .join()
+            .expect("read the stderr of mara")
+            .expect("read the stderr of mara");
+        let output = Output {
+            status: cpu_time::wait(self.child),
+            stdout,
+            stderr,
+        };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let line = stderr
+            .lines()
+            .last()
+            .unwrap_or_else(|| panic!("mara {:?} wrote no stats line; {output:?}", shown(args)));
+        let work = parse(line).unwrap_or_else(|problem| panic!("stats line {line:?}: {problem}"));
+        Run { output, work }
+    }
 }
 
 fn shown(args: &[impl AsRef<std::ffi::OsStr>]) -> Vec<String> {

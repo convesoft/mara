@@ -61,29 +61,17 @@ impl Written {
         }
     }
 
-    /// The number of distinct contents the run wrote into documents, which it parses.
-    pub fn distinct_documents(&self) -> u64 {
+    /// The number of distinct contents the run wrote into files whose path ends in `suffix`.
+    pub fn distinct(&self, suffix: &str) -> u64 {
         let written = self.files.iter().zip(&self.contents);
-        let documents =
-            written.filter(|((path, _), _)| path.to_string_lossy().ends_with(".mara.md"));
-        documents
-            .map(|(_, bytes)| bytes)
-            .collect::<BTreeSet<_>>()
-            .len() as u64
+        let named = written.filter(|((path, _), _)| path.to_string_lossy().ends_with(suffix));
+        named.map(|(_, bytes)| bytes).collect::<BTreeSet<_>>().len() as u64
     }
 
     /// The number of code files the run wrote.
     pub fn code_files(&self) -> u64 {
         let paths = self.files.iter().map(|(path, _)| path.to_string_lossy());
         paths.filter(|path| path.ends_with(".rs")).count() as u64
-    }
-
-    /// The number of distinct contents the run wrote into code files.
-    #[cfg(debug_assertions)]
-    pub fn distinct_code(&self) -> u64 {
-        let written = self.files.iter().zip(&self.contents);
-        let code = written.filter(|((path, _), _)| path.to_string_lossy().ends_with(".rs"));
-        code.map(|(_, bytes)| bytes).collect::<BTreeSet<_>>().len() as u64
     }
 }
 

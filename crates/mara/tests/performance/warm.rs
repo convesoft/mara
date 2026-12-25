@@ -421,7 +421,7 @@ fn a_write_parses_each_distinct_content_it_writes_and_no_other_file() {
         let mut work = WorkCounts::default();
         let written = Written::learn(warm.root(), || work = warm.run(&args));
         let expected = [
-            ("parses", written.distinct_documents()),
+            ("parses", written.distinct(".mara.md")),
             ("snapshot_builds", 1),
         ];
         assert_counts(&work, &expected, &format!("mara {args:?}"));

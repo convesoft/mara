@@ -32,7 +32,7 @@ impl Runtime {
     }
 
     /// `mara <args>` in `directory` with this runtime directory: the work it reports.
-    fn run(&self, directory: &Path, args: &[&str]) -> WorkCounts {
+    pub(crate) fn run(&self, directory: &Path, args: &[&str]) -> WorkCounts {
         let env = [
             ("XDG_RUNTIME_DIR", self.dir.path()),
             ("TMPDIR", self.dir.path()),
@@ -82,10 +82,7 @@ fn daemon_growth_per_doubling() {
         panic!("scaling tests require a release build");
     }
     let runtime = Runtime::new();
-    let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| (size, Corpus::generate(size, SEED)))
-        .collect();
+    let corpora = scaling::corpora();
     scaling::check_growth(
         &corpora,
         "mara daemon status, start and stop",
