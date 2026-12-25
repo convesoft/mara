@@ -34,9 +34,9 @@ See REQ-FIRST-CALL-IN-PROCESS, REQ-PROGRAM-FAULTS-REPORTED, ADR-SOUFFLE-AS-PROCE
 ## Summary of Changes
 
 - Pull request #128 (`d78167ac`) removed the race in the test. `leave_stale_socket` now waits until the killed daemon's socket refuses connections.
-- `crates/mara/src/cli/client.rs` runs a request in process only before its frame is written in full. After that, a lost daemon gives `daemon-lost` and nothing is replayed, as `docs/daemon.mara.md#lifecycle` says. `a_read_whose_daemon_is_killed_fails_with_daemon_lost` tests it.
+- `crates/mara/src/cli/client.rs` runs a request in process only when its frame was not written in full or the daemon answers that it refused it and ran nothing. Otherwise a lost daemon gives `daemon-lost` and nothing is replayed, as `docs/daemon.mara.md#lifecycle` says. `a_read_whose_daemon_is_killed_fails_with_daemon_lost` tests it.
 
-Proof: read the code and tests on `07792623`. No issue in the archive records a later failure of the test. It was not run again under load for this closure.
+Proof: `cargo nextest run --locked -p mara -E 'binary_id(=mara::daemon) & (test(after_a_daemon_is_killed_the_next_read) | test(a_read_whose_daemon_is_killed_fails_with_daemon_lost))'` passes, 2 of 2, once and without load. No issue in the archive records a later failure of the test.
 
 Dropped with the maintainer's agreement on 2026-12-25, so the two tasks of mara-q5zvee stay unchecked:
 

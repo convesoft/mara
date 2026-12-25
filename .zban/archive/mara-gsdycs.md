@@ -25,10 +25,12 @@ Context: `docs/migration.mara.md#conversion-mapping`; code in `crates/mara/src/c
 From the review of mara-wjy3sh, rated exotic or sent to the backlog by the orchestrator:
 
 - [ ] A YAML merge key `<<` in the 0.3.0 schema is not applied, so the properties it would bring in (for example `required` and `repeatable` of a field written `{<<: *text}`) are left out. Each merge key is reported with what to do, and `docs/migration.mara.md#conversion-mapping` states the limit. Apply merges as 0.3.0 (`serde-saphyr`) did
-- [ ] A mention inside a Markdown link label, such as `[details of [[REQ-B]]](https://example.com)`, becomes nested link syntax and breaks the outer link without a report entry (`documents.rs`, where tokens become links). Keep such a token as text and report it, or write a link that does not nest
+- [x] A mention inside a Markdown link label, such as `[details of [[REQ-B]]](https://example.com)`, becomes nested link syntax and breaks the outer link without a report entry (`documents.rs`, where tokens become links). Keep such a token as text and report it, or write a link that does not nest
 
 See REQ-CONVERT-DIRECTIVE-CORPUS.
 
 ## Reasons for Cancelling
 
-The maintainer agreed on 2026-12-25. None of these constructs occurs in the 0.3.0 documents, templates or converter fixtures, and conversion is a one-time operation. The gaps remain, and some of them convert wrongly without a report entry. Reopen for the construct in question if a real 0.3.0 project contains one.
+The maintainer agreed on 2026-12-25. The mention inside a link label was fixed by `4d1a460a`: conversion keeps the token as text and reports it. The YAML merge key is still not applied, but it is reported, and `crates/mara/tests/convert/mapping.rs` tests that. The other six tasks were not rechecked and count as open. Some of them convert wrongly without a report entry. As the context above says, none of the constructs occurs in the 0.3.0 documents or templates, and conversion is a one-time operation. Reopen for the construct in question if a real 0.3.0 project contains one.
+
+Proof: `cargo nextest run --locked -p mara -E 'binary_id(=mara::convert) & (test(a_setext_underline_in_an_item_cannot_close_front_matter) | test(reads_the_yaml_booleans_0_3_0_read_and_reports_what_it_cannot_read))'` passes.

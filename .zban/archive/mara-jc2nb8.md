@@ -89,6 +89,8 @@ Measured with nx-rust 1.0.0-rc.5 and both options on (2026-12-24, mara-fy3pm1, w
 ## Summary of Changes
 
 - Decided by the maintainer on 2026-12-25: nothing replaces the path rules of `integration-scope.sh`. They stay, because they also decide which jobs run. ADR-NX-RUST-TASKS already says so for a change confined to a CLI suite, the packages or the Node addon, so it is unchanged.
-- CI selects from the nightly baseline. In run 51764355739 of pull request #290, which changed `crates/mara/src/cli/code/catalog.rs`, the x64 hosts job had the scope `affected`, restored the baseline of `d37143bc` and ran 26 tests of `mara` that cargo-affected selected. The arm64 log was not read.
+- CI selects from the restored coverage baseline. Since #285 a push to `main` refreshes it as well as the nightly run, and this one came from the push run 51761449781. In run 51764355739 of pull request #290, which changed `crates/mara/src/cli/code/catalog.rs`, the x64 hosts job had the scope `affected`, restored the baseline of `d37143bc` and ran 26 tests of `mara` that cargo-affected selected. The arm64 log was not read.
 
 The other tasks landed in mara-4s2591, mara-615ax3, mara-fy3pm1 and mara-m69fdh. Ruled out: dropping the script, since it gates jobs before any test is selected.
+
+Proof: `gh run view --job 160026681589 --log | grep -E "Cache restored from key: affected|cargo-affected selected"` prints the restored key, which ends in 51761449781-1, and the 26 selected tests.
