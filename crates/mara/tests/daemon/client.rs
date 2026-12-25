@@ -1,9 +1,8 @@
 //! Check CLI startup and compare daemon reads with direct mode, including paths relative to the
 //! client's directory.
 
-use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -276,13 +275,33 @@ fn after_a_daemon_is_killed_the_next_read_runs_in_process_and_starts_another() {
     assert_direct(&test.served_by(pid, &project, READ), &direct);
 }
 
+/// Two copies of the binary under test in the directory of `test`, two builds, both with
+/// modification time `modified`.
+pub(crate) fn two_builds(test: &Test, modified: SystemTime) -> [PathBuf; 2] {
+    ["one/mara", "two/mara"].map(|name| {
+        let path = test.path().join(name);
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        copy_binary(&path, modified);
+        path
+    })
+}
+
+/// Requires that the daemons of `test` are those of `expected`, in any order.
+#[track_caller]
+pub(crate) fn assert_daemons(test: &Test, mut expected: [u32; 3]) {
+    let mut daemons = test.daemons();
+    daemons.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(daemons, expected);
+}
+
 #[test]
 fn each_copy_of_the_binary_starts_its_own_daemon() {
     let test = Test::new();
     let project = test.project();
     let direct = test.direct(&project, READ);
     let now = SystemTime::now();
-    let [one, two] = test.two_builds(now);
+    let [one, two] = two_builds(&test, now);
     // The first call of a build: no daemon of that build runs, so none served it.
     let first_call = |binary: &Path| {
         let run = crate::finish(crate::spawn(&mut test.command_in(
@@ -301,8 +320,7 @@ fn each_copy_of_the_binary_starts_its_own_daemon() {
     let third = first_call(&two);
     assert!(third != first && third != second);
     assert_eq!(test.status_of(&one)["pid"], first);
-    let daemons = BTreeSet::from_iter(test.daemons());
-    assert_eq!(daemons, BTreeSet::from([first, second, third]));
+    assert_daemons(&test, [first, second, third]);
 }
 
 /// The process ID of the daemon of `binary`'s build, once one answers.

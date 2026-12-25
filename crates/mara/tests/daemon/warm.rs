@@ -14,14 +14,14 @@
 use std::fs;
 use std::path::Path;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 
 use crate::derived::{self, Case, Reports, decided, until_settled};
 use crate::fresh::project;
 use crate::reads::wait_for_pause;
-use crate::{Test, stats};
+use crate::{Test, WAIT, stats};
 
 const LIST: &[&str] = &["--format", "json", "item", "list"];
 
@@ -130,7 +130,9 @@ fn no_derivation_runs_between_a_writes_first_rename_and_its_hand_over() {
         let mut client = test.spawn_in(&root, &args);
         // Before step 2, then in step 3 of each file: the destination, then the source.
         for expected in ["", to.as_str(), from.as_str()] {
-            assert_eq!(wait_for_pause(&paused, &mut client), expected);
+            let deadline = Instant::now() + WAIT;
+            let at = wait_for_pause(&paused, &mut client, deadline);
+            assert_eq!(at, expected);
             if expected == from {
                 thread::sleep(Duration::from_millis(500));
                 let during = reports.all().split_off(seen);

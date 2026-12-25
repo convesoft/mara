@@ -12,7 +12,6 @@
 
 #![cfg(target_os = "linux")]
 
-use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -215,17 +214,6 @@ impl Test {
     /// The daemons of the test that run.
     fn daemons(&self) -> Vec<u32> {
         self.daemons.running()
-    }
-
-    /// Two copies of the binary under test in the test's directory, two builds, both with
-    /// modification time `modified`.
-    fn two_builds(&self, modified: SystemTime) -> [PathBuf; 2] {
-        ["one/mara", "two/mara"].map(|name| {
-            let path = self.path().join(name);
-            fs::create_dir(path.parent().unwrap()).unwrap();
-            copy_binary(&path, modified);
-            path
-        })
     }
 
     /// Waits until the test has no daemon but `except`.
@@ -696,7 +684,7 @@ fn sigterm_ends_the_daemon_and_removes_its_socket() {
 fn each_build_has_its_own_daemon() {
     let test = Test::new();
     let now = SystemTime::now();
-    let [one, two] = test.two_builds(now);
+    let [one, two] = client::two_builds(&test, now);
     let (_, first) = test.start_of(&one, &[]);
     let (_, second) = test.start_of(&two, &[]);
     assert_ne!(first, second);
@@ -710,8 +698,7 @@ fn each_build_has_its_own_daemon() {
     assert!(started && third != first && third != second);
     assert_eq!(test.status_of(&two)["pid"], third);
     assert_eq!(test.status_of(&one)["pid"], first);
-    let daemons = BTreeSet::from_iter(test.daemons());
-    assert_eq!(daemons, BTreeSet::from([first, second, third]));
+    client::assert_daemons(&test, [first, second, third]);
 }
 
 #[test]
@@ -946,7 +933,15 @@ fn a_start_that_fails_after_binding_leaves_no_socket() {
 
 /// The build key of the binary under test, which a request to its daemon carries.
 fn build_key() -> String {
-    mara::daemon::Build::of_file(mara()).unwrap().key()
+    let executable = fs::canonicalize(mara()).unwrap();
+    let metadata = fs::metadata(&executable).unwrap();
+    mara::daemon::Build {
+        version: env!("CARGO_PKG_VERSION"),
+        executable,
+        size: metadata.size(),
+        modified: (metadata.mtime(), metadata.mtime_nsec()),
+    }
+    .key()
 }
 
 /// The daemon answers `stop` before it exits, so its client never finds the connection closed

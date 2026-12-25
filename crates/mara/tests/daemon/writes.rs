@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::fresh::item;
 use crate::reads::wait_for_pause;
-use crate::{Run, Test, create, finish, signal};
+use crate::{Run, Test, WAIT, create, finish, signal};
 
 /// A daemon of the test whose writer waits at each pause point, and the directory of its
 /// pauses.
@@ -35,7 +35,8 @@ impl Paused {
 
     /// Waits until the writer pauses, while `client` runs: what `paused` holds.
     fn wait(&self, client: &mut Child) -> String {
-        wait_for_pause(&self.pauses.join("paused"), client)
+        let deadline = Instant::now() + WAIT;
+        wait_for_pause(&self.pauses.join("paused"), client, deadline)
     }
 
     /// Lets the writer go on from its pause.

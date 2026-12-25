@@ -70,3 +70,13 @@ Proof, on Linux against the base `679f1268`:
 | `stats` | `mcp::a_server_sends_calls_to_the_daemon_that_the_cli_started` |
 
 Ruled out: all shared helpers in `main.rs`, as some findings proposed. The file would pass 1,000 lines, and the modules of this suite already import helpers from each other.
+
+## Changes after the first review
+
+The review of `b2887fc9` found three cases in which a merged test was weaker. All three are fixed, and 26 of the 29 findings remain applied.
+
+- `mara-tests-15/f7` is now skipped too. `build_key` builds its key apart from `Build::of_file` again, so that the socket tests still notice wrong metadata in the daemon's own key.
+- `wait_for_pause` takes the deadline of its caller. `reads.rs` uses that deadline again later.
+- `client.rs` holds `two_builds` and `assert_daemons`, which compares sorted lists as both copies did. With its check inverted, `each_build_has_its_own_daemon` and `client::each_copy_of_the_binary_starts_its_own_daemon` failed.
+
+This replaces what the summary above says of `build_key` and `Test::two_builds`.

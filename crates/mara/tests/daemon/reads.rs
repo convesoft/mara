@@ -196,11 +196,10 @@ fn reads_from_one_mcp_session_are_answered_while_its_validation_runs() {
     let _ = session.server.child.wait();
 }
 
-/// Waits until a writer pauses at the file `paused` of its `MARA_TEST_PAUSE` directory, while
-/// `client` runs: what the file holds.
+/// Waits until a writer pauses at the file `paused` of its `MARA_TEST_PAUSE` directory, until
+/// `deadline` and while `client` runs: what the file holds.
 #[track_caller]
-pub(crate) fn wait_for_pause(paused: &Path, client: &mut Child) -> String {
-    let deadline = Instant::now() + WAIT;
+pub(crate) fn wait_for_pause(paused: &Path, client: &mut Child, deadline: Instant) -> String {
     loop {
         if let Ok(contents) = fs::read_to_string(paused) {
             return contents;
@@ -230,7 +229,7 @@ fn a_read_is_answered_while_a_write_waits_before_its_step_2() {
     let mut client = test.spawn_in(&root, &create("Four kiwi"));
     let paused = pauses.join("paused");
     let deadline = Instant::now() + WAIT;
-    let at = wait_for_pause(&paused, &mut client);
+    let at = wait_for_pause(&paused, &mut client, deadline);
     assert_eq!(at, "", "the create waits before step 2");
     // Only the daemon's writer pauses: the client's environment names no pauses.
     let served_before = test.served();
