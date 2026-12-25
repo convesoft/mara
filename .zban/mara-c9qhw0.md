@@ -1,6 +1,6 @@
 ---
-title: Shorten Hosts, the slowest job of a full CI run, without more jobs
-status: todo
+title: Shorten a full CI run by spreading it over 14 jobs
+status: in-progress
 type: task
 discovered_from: mara-xfx1cp
 created_at: 2026-12-25T15:37:09Z
@@ -28,9 +28,10 @@ Not tried: the Native jobs compile every test binary of the workspace already, b
 
 If all five jobs of an architecture took the same time, each would take about 133 s on x64, from the sum of the medians above. So the most that moving work between 10 jobs can reach is a wall time of about 155 s (inferred).
 
-GitHub's Team plan allows 60 concurrent jobs for $4 per user a month. With it the 14 jobs are an option.
+The maintainer moved the organization to GitHub's Team plan on 2026-12-25, which allows 60 concurrent jobs, and approved 14 jobs for a run. Each architecture gets two Hosts jobs, four Native jobs and one Release job, and the unit tests of every crate move from Hosts to the Native jobs.
 
 ## Tasks
 
-- [ ] Measure the unit-test part of the Hosts job and what each Native job would gain
-- [ ] Move it, show with `cargo nextest list` that every test of the Hosts and Native jobs still runs in exactly one of them, and measure five full runs per side
+- [ ] Spread a full run over the 14 jobs and give the npm tests, project validation, zban and the doctests one job each
+- [ ] Show with `cargo nextest list` that every test of the debug build still runs in exactly one job
+- [ ] Measure five full runs per side
