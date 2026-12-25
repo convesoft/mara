@@ -1,6 +1,6 @@
 // The jobs of CI (.github/workflows/ci.yml). Each architecture's required check waits for every
-// job of that architecture, so that a new job cannot be left out of it, and the jobs that share a
-// set of tests cover every part of it once.
+// job of that architecture, so that a new job cannot be left out of it, and the native shards
+// cover every part of their tests once.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -44,12 +44,12 @@ for (const [os, names] of checks) {
     assert.equal(field(gate, "run"), `test "$RESULTS" = '${names.map(() => "success").join(" ")}'`);
   });
 
-  test(`the suites of ${os} are the four of checks.yml, and each split covers its parts once`, () => {
+  test(`the suites of ${os} are the three of checks.yml, and the native shards cover every part once`, () => {
     const suites = names.map((name) => field(jobs.get(name)!, "suite"));
-    assert.deepEqual(suites.toSorted(), ["hosts", "native", "release", "units"]);
+    assert.deepEqual(suites.toSorted(), ["hosts", "native", "release"]);
     for (const name of names) {
       const block = jobs.get(name)!;
-      if (!["hosts", "native"].includes(field(block, "suite")!)) {
+      if (field(block, "suite") !== "native") {
         assert.ok(!block.includes("matrix:"), `${name} runs once`);
         continue;
       }

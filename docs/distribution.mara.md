@@ -130,12 +130,12 @@ Each script checks `build.sha256` in its output directory before reuse. A missin
 
 ## Continuous integration
 
-Each pull request and push to `main` runs [three jobs](../.github/workflows/checks.yml) in parallel on each of `ubuntu-22.04` and `ubuntu-22.04-arm`. Each architecture's required check passes only when all three jobs succeed. A newer run cancels a previous run of the same pull request. CI publishes nothing.
+Each pull request and push to `main` runs [five jobs](../.github/workflows/checks.yml) in parallel on each of `ubuntu-22.04` and `ubuntu-22.04-arm`: Hosts, three Native shards and Release. Each architecture's required check passes only when all of them succeed, and a [test](../packages/mara-npm/tests/ci-jobs.test.ts) fails when a job is missing from the check. A newer run cancels a previous run of the same pull request. CI publishes nothing.
 
 | Job | Checks |
 | --- | --- |
 | Hosts | Always validate the project and check zban. Run the selected Nx tests, doctests and integration suites. |
-| Native | Run the complement of the `ci-functional` filter on a full run, which alone is split across both functional shards. |
+| Native | On a full run, run the complement of the `ci-functional` filter. Each shard runs the tests whose names hash to it. No other run uses these jobs. |
 | Release | Check formatting, lint and types for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
 
 Pushes to `main` run every check in the table for the entire workspace, except that a push that changes only `.zban/` needs only project validation and zban: no test, build or package reads the issues. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. For the other files, use this table.
@@ -147,7 +147,7 @@ Pushes to `main` run every check in the table for the entire workspace, except t
 | `crates/mara-node/` | Affected Nx projects under `ci-units` and the `library_` host tests, including browser parity |
 | npm or browser packages | Affected Nx projects under `ci-units` and all host tests |
 | Other crate changes, shared fixtures, unknown helpers or mixed categories | On Hosts, the tests that nightly coverage selects in the affected Nx projects, CLI integrations among them, and the debug performance binary whole |
-| Any crate manifest or other path outside these categories | Full suites on both shards |
+| Any crate manifest or other path outside these categories | Full suites on Hosts and the Native shards |
 
 For private test edits, check formatting and lint only in the owning crate. Changes to `mara` or `mara-engine` production code require both WebAssembly checks and the `ci` profile of the optimized performance binary. Changes to `mara-wasm` require the WebAssembly checks. Changes to performance tests, their helpers or shared fixtures require the optimized tests. Combine these checks for mixed changes. Run all checks for manifest changes and unrecognized paths.
 
@@ -163,7 +163,7 @@ Put tests that call the library directly in modules under `crates/mara-in-proces
 
 The Hosts jobs and the nightly coverage share the [host prerequisites](../.github/actions/host-prerequisites/action.yml). They restore the pinned grammars from a cache entry keyed by the pins in `.mara/config.toml` and the built-in catalog, so a normal run downloads none. After a change to either file, a [script](../.github/scripts/add-grammars.sh) downloads them, tries a failed download again after 5, 20 and 60 s, and then fails the job with Mara's error. A run that restored the grammars skips the script, which would build `mara` only to confirm them: Mara checks a grammar against its pin each time it loads one, so a damaged copy fails `mara project validate` in the Hosts jobs.
 
-Keep new Mara CLI integration binaries on the hosts runner unless they can run with only native Soufflé and the Rust workspace. To rebalance the jobs, compare elapsed times including setup on both architectures and edit the `ci-functional` filter in [nextest.toml](../.config/nextest.toml).
+A full run keeps on Hosts only the CLI integration binary that needs the builds of the hosts and Chromium. A new CLI integration binary runs in the Native shards, which have only native Soufflé and the Rust workspace. If it needs more, add it to the `ci-functional` filter in [nextest.toml](../.config/nextest.toml). When the slowest Native shard takes longer than Hosts on either architecture, add a shard to both `native` matrices in [ci.yml](../.github/workflows/ci.yml). A full run starts 10 jobs, so two of them fit the 20 concurrent jobs of the organization's plan. The jobs of a third wait.
 
 At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.yml) checks CPU growth and 64× work counts on both architectures on `main`. To start the same advisory checks manually, run `gh workflow run performance.yml --ref main`. The jobs skip other refs. Each job summary shows failing operations and measured growth for scaling regressions. It links to changes since the last scheduled run that passed on both architectures.
 

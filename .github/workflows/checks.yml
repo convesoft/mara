@@ -9,8 +9,7 @@ on:
       suite:
         required: true
         type: string
-      # Which part of its tests this job runs in a full run, and of how many. Hosts and Native
-      # read them.
+      # Which part of the native tests this job runs, and of how many. Only Native reads them.
       shard:
         type: number
         default: 1
@@ -39,7 +38,7 @@ jobs:
           SHARD: ${{ inputs.shard }}
           SHARDS: ${{ inputs.shards }}
         run: |
-          [[ "$SUITE" =~ ^(hosts|native|units|release)$ ]]
+          [[ "$SUITE" =~ ^(hosts|native|release)$ ]]
           [[ "$SHARD" =~ ^[1-9]$ && "$SHARDS" =~ ^[1-9]$ ]] && (( SHARD <= SHARDS ))
 
       # Full history and tags: the conversion tests and the key of `mara:test` read `v0.3.0`.
@@ -54,17 +53,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: .github/scripts/integration-scope.sh
 
-      # The first Hosts job has work in every scope. Another one only shares the host tests of a
-      # full run.
-      - name: Decide whether this Hosts job has work
-        id: job
-        if: inputs.suite == 'hosts' && (inputs.shard == 1 || steps.scope.outputs.scope == 'full')
-        run: echo "hosts=true" >> "$GITHUB_OUTPUT"
-
       # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
       - uses: ./.github/actions/setup
         if: &needs-setup >-
-          steps.job.outputs.hosts == 'true' ||
+          inputs.suite == 'hosts' ||
           (inputs.suite == 'release' && steps.scope.outputs.scope != 'validate') ||
           steps.scope.outputs.scope == 'full'
 
@@ -97,8 +89,8 @@ jobs:
       - name: Restore Soufflé
         id: souffle
         if: >-
-          steps.job.outputs.hosts == 'true' || (inputs.suite == 'release' && steps.scope.outputs.release == 'true') ||
-          (contains(fromJSON('["native","units"]'), inputs.suite) && steps.scope.outputs.scope == 'full')
+          inputs.suite == 'hosts' || (inputs.suite == 'release' && steps.scope.outputs.release == 'true') ||
+          (inputs.suite == 'native' && steps.scope.outputs.scope == 'full')
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5
@@ -108,7 +100,7 @@ jobs:
       # keeps an existing module that passes its smoke run. The script pins the Emscripten SDK, and
       # the patches, the smoke run and the output-size guard that the smoke run checks are its inputs.
       - name: Restore Soufflé's WebAssembly module
-        if: steps.job.outputs.hosts == 'true' && steps.scope.outputs.browser == 'true'
+        if: inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true'
         id: souffle-wasm
         uses: actions/cache/restore@v6
         with:
@@ -118,11 +110,11 @@ jobs:
       # The Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, only to build
       # the module.
       - name: Install the Emscripten SDK
-        if: steps.job.outputs.hosts == 'true' && steps.scope.outputs.browser == 'true' && steps.souffle-wasm.outputs.cache-hit != 'true'
+        if: inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true' && steps.souffle-wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/emscripten
 
       - name: Restore the newest baseline for this architecture
-        if: steps.job.outputs.hosts == 'true' && contains(fromJSON('["affected","in-process"]'), steps.scope.outputs.scope)
+        if: inputs.suite == 'hosts' && contains(fromJSON('["affected","in-process"]'), steps.scope.outputs.scope)
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -137,33 +129,26 @@ jobs:
             affected-v2-${{ runner.arch }}-
 
       - name: Install host prerequisites
-        if: steps.job.outputs.hosts == 'true'
+        if: inputs.suite == 'hosts'
         uses: ./.github/actions/host-prerequisites
         with:
           browser: ${{ steps.scope.outputs.browser }}
 
       - name: Hosts, other crates and project validation
-        if: steps.job.outputs.hosts == 'true'
+        if: inputs.suite == 'hosts'
         env:
           SCOPE: ${{ steps.scope.outputs.scope }}
           BASE: ${{ github.event.pull_request.base.sha }}
           SUITES: ${{ steps.scope.outputs.suites }}
           BROWSER: ${{ steps.scope.outputs.browser }}
-          SHARD: ${{ inputs.shard }}
-          SHARDS: ${{ inputs.shards }}
           NX_RUST_TEST_MODE: full
         run: |
+          if [[ "$SCOPE" == full ]]; then
+            NEXTEST_PROFILE=ci-functional pnpm nx run-many -t test validate zban-check --skip-nx-cache --output-style=static
+            exit 0
+          fi
           pnpm nx run-many -t validate zban-check --skip-nx-cache --output-style=static
           if [[ "$SCOPE" == validate ]]; then exit 0; fi
-
-          # Of a full run Hosts keeps the binary that needs its builds and Chromium, and Units and
-          # Native run every other test. The Hosts jobs share the binary by the position of each
-          # test in its list, because a hash of ten names leaves the four longest in one job.
-          partition=()
-          if [[ "$SCOPE" == full ]]; then
-            SCOPE=suites SUITES=hosts
-            partition=(--partition "count:$SHARD/$SHARDS")
-          fi
           if [[ "$SCOPE" == suites ]]; then
             if [[ "$BROWSER" == true ]]; then
               pnpm nx run-many -t build -p mara-browser mara-node --output-style=static
@@ -171,7 +156,7 @@ jobs:
             read -ra names <<< "$SUITES"
             targets=()
             for name in "${names[@]}"; do targets+=(--test "$name"); done
-            cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter "${targets[@]}" -E 'package(=mara)' "${partition[@]}"
+            cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter "${targets[@]}" -E 'package(=mara)'
             exit 0
           fi
 
@@ -215,18 +200,6 @@ jobs:
           pnpm nx run cargo-workspace:souffle --output-style=static
           cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()' --partition "hash:$SHARD/$SHARDS"
 
-      # Every test but the integration tests of the CLI: the unit tests and doctests of each
-      # crate and the tests of the packages. None of them needs the builds that `mara:test`
-      # depends on for the host tests, so Nx runs no dependency. Only full runs are split.
-      - name: Unit tests, doctests and package tests
-        if: inputs.suite == 'units' && steps.scope.outputs.scope == 'full'
-        env:
-          NEXTEST_PROFILE: ci-units
-          NX_RUST_TEST_MODE: full
-        run: |
-          pnpm nx run cargo-workspace:souffle --output-style=static
-          pnpm nx run-many -t test --excludeTaskDependencies --skip-nx-cache --output-style=static
-
       - name: Check formatting, lint and types
         if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate'
         env:
@@ -261,7 +234,7 @@ jobs:
       - name: Remove workspace artifacts before saving dependencies
         if: &save-cargo >-
           steps.cargo.outputs.cache-hit != 'true' &&
-          ((steps.job.outputs.hosts == 'true' && inputs.shard == 1 && steps.scope.outputs.browser == 'true') ||
+          ((inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true') ||
           (inputs.suite == 'release' && steps.scope.outputs.release == 'true'))
         run: |
           cargo clean --locked --workspace
@@ -278,14 +251,14 @@ jobs:
 
       # Saved also when a check failed, so that the next run does not build it again.
       - name: Save Soufflé
-        if: always() && steps.job.outputs.hosts == 'true' && steps.souffle.outputs.cache-hit != 'true' && hashFiles('target/souffle-2.5/souffle') != ''
+        if: always() && inputs.suite == 'hosts' && steps.souffle.outputs.cache-hit != 'true' && hashFiles('target/souffle-2.5/souffle') != ''
         uses: actions/cache/save@v6
         with:
           path: target/souffle-2.5
           key: ${{ steps.souffle.outputs.cache-primary-key }}
 
       - name: Save Soufflé's WebAssembly module
-        if: always() && steps.job.outputs.hosts == 'true' && steps.souffle-wasm.outputs.cache-hit != 'true' && hashFiles('target/souffle-2.5-wasm/souffle.wasm') != ''
+        if: always() && inputs.suite == 'hosts' && steps.souffle-wasm.outputs.cache-hit != 'true' && hashFiles('target/souffle-2.5-wasm/souffle.wasm') != ''
         uses: actions/cache/save@v6
         with:
           path: target/souffle-2.5-wasm
