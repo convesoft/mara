@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use mara_engine::document::{self, Document, ReferenceKind};
+use mara_engine::validation::is_id;
 use mara_engine::work::WorkCounts;
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 
@@ -117,12 +118,9 @@ pub fn scan(text: &str) -> Scan {
         let opening = index;
         let mut metadata = Vec::new();
         while let Some(line) = lines.get(index)
-            && let Some(meta) = meta(line_text(line))
+            && let Some(meta) = meta(line_text(line), index + 1)
         {
-            metadata.push(Meta {
-                line: index + 1,
-                ..meta
-            });
+            metadata.push(meta);
             index += 1;
         }
         let body_start = lines.get(index).map_or(text.len(), |line| line.start);
@@ -157,8 +155,8 @@ pub fn scan(text: &str) -> Scan {
     scan
 }
 
-/// A `:key: value` line, its line number unset.
-fn meta(line: &str) -> Option<Meta> {
+/// The `:key: value` line `line`, whose number is `number`.
+fn meta(line: &str, number: usize) -> Option<Meta> {
     let rest = line.strip_prefix(':')?;
     let colon = rest.find(':')?;
     let key = &rest[..colon];
@@ -176,7 +174,7 @@ fn meta(line: &str) -> Option<Meta> {
     Some(Meta {
         key: key.to_owned(),
         value: value.trim_matches([' ', '\t']).to_owned(),
-        line: 0,
+        line: number,
     })
 }
 
@@ -373,23 +371,6 @@ fn is_relation_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-}
-
-/// Whether `text` has the form of an ID: `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+`.
-pub fn is_id(text: &str) -> bool {
-    let mut parts = text.split('-');
-    let first = parts.next().unwrap_or_default();
-    let upper = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
-    };
-    let rest: Vec<&str> = parts.collect();
-    upper(first)
-        && first.as_bytes()[0].is_ascii_uppercase()
-        && !rest.is_empty()
-        && rest.iter().all(|part| upper(part))
 }
 
 #[cfg(test)]

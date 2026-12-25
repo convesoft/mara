@@ -313,8 +313,9 @@ impl Inputs {
         project
     }
 
-    /// The basis of the document at `path` for an edit: the contents that the last snapshot
-    /// holds, as that request read them. `None` when it holds no document at `path`.
+    /// The basis of the document or code file at `path` for an edit: the contents that these inputs
+    /// record for it. The record of a code file may be of an earlier request's scan. `None` when
+    /// they record neither at `path`.
     pub fn basis(&self, path: &str) -> Option<Basis> {
         let version = match self.state.inventory.documents.get(path) {
             Some(tracked) => Version::of(tracked),
@@ -359,7 +360,7 @@ impl Inputs {
             Ok(Check::Kept(tracked)) => tracked,
             Ok(Check::Read(mut read)) => {
                 let contents = Arc::from(std::mem::take(&mut read.contents));
-                read.with(contents)
+                read.with_value(contents)
             }
             Err(error) => {
                 let message = format!("cannot read {path}: {error}");
@@ -476,29 +477,21 @@ impl Inputs {
         let project = self.project(now, work);
         let config = &project.config;
         let patterns = |paths: &mut dyn Iterator<Item = &mara_engine::config::PathSetting>| {
-            Patterns::new(
-                paths
-                    .map(|pattern| pattern.path.as_str())
-                    .collect::<Vec<_>>(),
-            )
+            Patterns::new(paths.map(|pattern| pattern.path.as_str()))
         };
         let documents = patterns(&mut config.include.iter().flatten());
         let programs = patterns(&mut config.rules.iter().flat_map(|rules| &rules.programs));
-        let code = patterns(&mut config.code.iter().flat_map(|language| &language.include));
+        let mut problems = Vec::new();
+        let code = Code::new(config, CodeReads::List, Arc::default(), &mut problems);
         // A path with another role, which the walk below does not tell.
         let name = path.rsplit('/').next().unwrap_or(path);
         let excluded = (name.ends_with(".mara.md") && documents.matches(path))
             || programs.matches(path)
             || name.starts_with(TEMPORARY_PREFIX);
-        if excluded || !code.matches(path) {
+        if excluded || !code.patterns.matches(path) {
             self.forget_code_file(path);
             return (None, Vec::new());
         }
-        let config = Config {
-            include: None,
-            rules: None,
-            ..config.clone()
-        };
         // The directories on the way to the path, the root first.
         let directories: Vec<&str> = std::iter::once("")
             .chain(path.match_indices('/').map(|(end, _)| &path[..end]))
@@ -524,9 +517,9 @@ impl Inputs {
             None => records(&self.state.ancestors),
         };
         let previous = records(&self.state.inventory);
-        let mut problems = Vec::new();
-        let code = Code::new(&config, CodeReads::List, Arc::default(), &mut problems);
         let mut reads = Reads::default();
+        // The walk lists code only: no document and no program.
+        let config = Config::default();
         let mut walk = Walk::new(&self.root, &config, code, previous, now, work, &mut reads);
         walk.only = Some(path);
         walk.kept = Some(&kept);
@@ -871,14 +864,6 @@ struct Scanned {
     gone: Vec<String>,
 }
 
-impl std::ops::Index<&str> for Scanned {
-    type Output = Tracked<Scan>;
-
-    fn index(&self, path: &str) -> &Tracked<Scan> {
-        &self.files[path]
-    }
-}
-
 /// Reads, hashes and scans the code files that `generation` listed, against `previous`, the
 /// code files as last read, reusing by key the scan of any of them, also of one no longer
 /// listed: the code files after the scan, the layer and the scan's diagnostics
@@ -1013,17 +998,16 @@ fn refresh_ancestors(ancestors: &mut Inventory, next: &Inventory, all: bool) {
         }
         return;
     }
-    directories.retain(|directory, kept| {
+    for (directory, kept) in directories {
         let Some(listing) = next.directories.get(directory) else {
-            return true;
+            continue;
         };
         *kept = listing.clone();
         match next.gitignores.get(directory) {
             Some(read) => gitignores.insert(directory.clone(), read.clone()),
             None => gitignores.remove(directory),
         };
-        true
-    });
+    }
 }
 
 /// Whether `a` and `b` are the same check of a code file, with the same scan.
@@ -1053,7 +1037,6 @@ struct Code {
     /// The language of each pattern.
     languages: Vec<usize>,
     keys: Vec<LanguageKey>,
-    prefixes: Vec<Vec<String>>,
     /// The languages, in the configuration's order, and the grammar that scans each one's files
     /// at the grammar level.
     configured: Vec<Language>,
@@ -1129,7 +1112,6 @@ impl Code {
             patterns: Patterns::new(patterns),
             languages,
             keys,
-            prefixes: config.code.iter().map(|l| l.prefixes.clone()).collect(),
             scanned,
             previous,
             configured: config.code.clone(),
@@ -1367,8 +1349,8 @@ impl<'w> Walk<'w> {
                 continue;
             }
             let documents = 0..self.document_patterns;
-            let document = entry.name.ends_with(".mara.md")
-                && self.patterns.is_match_among(&next, documents.clone());
+            let document =
+                entry.name.ends_with(".mara.md") && self.patterns.is_match_among(&next, documents);
             let programs = self.document_patterns..usize::MAX;
             let program = self.patterns.is_match_among(&next, programs);
             // A temporary file that an interrupted write left is never a code file.
@@ -1440,7 +1422,7 @@ impl<'w> Walk<'w> {
             Ok(Check::Kept(tracked)) => tracked,
             Ok(Check::Read(read)) => {
                 let (key, file) = self.scan(&path, language, read.hash, &read.contents);
-                read.with(Scan { key, file })
+                read.with_value(Scan { key, file })
             }
             Err(error) => {
                 let message = format!("cannot read {path}: {error}");
@@ -1493,7 +1475,9 @@ impl<'w> Walk<'w> {
                         scanned: Arc::clone(&file),
                         pinned: true,
                     };
-                    self.code.next.insert(path, read.with(Scan { key, file }));
+                    self.code
+                        .next
+                        .insert(path, read.with_value(Scan { key, file }));
                     index += 1;
                 }
                 Ok(Check::Kept(_)) => unreachable!("a check without a previous value reads"),
@@ -1524,7 +1508,7 @@ impl<'w> Walk<'w> {
             if let Some(file) = self.code.scanned.get(&key) {
                 return (key, Arc::clone(file));
             }
-            let prefixes = &self.code.prefixes[language];
+            let prefixes = &self.code.configured[language].prefixes;
             let file = match &self.code.grammars[language] {
                 None => ScannedFile::scan(contents, prefixes, self.work),
                 Some(grammar) => match grammar.parse(contents, path) {
@@ -1589,7 +1573,7 @@ impl<'w> Walk<'w> {
                         gitignore_lines(&read.contents).filter_map(|(_, line)| line.ok()),
                     ),
                 });
-                read.with(compiled)
+                read.with_value(compiled)
             }
             Err(error) => {
                 let message = format!("cannot read {path}, {consequence}: {error}");
@@ -1628,7 +1612,7 @@ impl<'w> Walk<'w> {
                         file
                     }
                 };
-                read.with(file)
+                read.with_value(file)
             }
             Err(error) => {
                 let message = format!("cannot read {path}: {error}");
@@ -1653,7 +1637,7 @@ impl<'w> Walk<'w> {
             Ok(Check::Kept(tracked)) => tracked,
             Ok(Check::Read(mut read)) => {
                 let input = ProgramInput::new(std::mem::take(&mut read.contents), read.hash);
-                read.with(input)
+                read.with_value(input)
             }
             Err(error) => {
                 let message = format!("cannot read {path}: {error}");
@@ -1824,7 +1808,7 @@ mod tests {
         let listed = view.generation(now, &mut work, CodeReads::List);
         let previous = lock(&session).state.code.clone();
         let (code, _, _) = scan(&root, &listed, previous, now, &mut work);
-        assert_ne!(code["src/lib.rs"].hash, read_a, "the scan read B");
+        assert_ne!(code.files["src/lib.rs"].hash, read_a, "the scan read B");
         fs::write(&lib, "// @mara implements REQ-CC\n").unwrap();
         give_back(&session, &root, &code);
         assert_eq!(hash(&session), read_a, "the overtaken scan of B was kept");
@@ -1950,15 +1934,15 @@ mod tests {
     /// files, in the contents `get` kept and in the grammar-level scans `get` kept.
     fn kept(session: &Mutex<Inputs>) -> [Vec<String>; 3] {
         let session = lock(session);
-        let sorted = |paths: Vec<&String>| {
-            let mut paths: Vec<String> = paths.into_iter().cloned().collect();
+        fn sorted<'a>(paths: impl Iterator<Item = &'a String>) -> Vec<String> {
+            let mut paths: Vec<String> = paths.cloned().collect();
             paths.sort();
             paths
-        };
+        }
         [
-            sorted(session.state.code.keys().collect()),
-            sorted(session.state.code_contents.keys().collect()),
-            sorted(session.state.code_scans.keys().collect()),
+            sorted(session.state.code.keys()),
+            sorted(session.state.code_contents.keys()),
+            sorted(session.state.code_scans.keys()),
         ]
     }
 

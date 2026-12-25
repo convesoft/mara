@@ -188,6 +188,24 @@ pub(crate) fn reads_in(case: Case, what: &str) -> u64 {
     }
 }
 
+/// One read of an unsettled input in `work`: the request's own, or that of a derivation that
+/// checked the input 2 s or more after its change. An earlier derivation reads nothing.
+#[track_caller]
+fn assert_read_once_to_settle(case: Case, work: &WorkCounts, what: &str) {
+    match case {
+        Case::None => {}
+        Case::Early(derived) => assert_eq!(derived.file_reads, 0, "{what}: {derived:?}"),
+        Case::Late(derived) => assert_eq!(derived.file_reads, 1, "{what}: {derived:?}"),
+    }
+    let expected = [
+        ("file_reads", 1),
+        ("hashes", 1),
+        ("parses", 0),
+        ("snapshot_builds", 0),
+    ];
+    assert_counts(work, &expected, what);
+}
+
 #[test]
 fn the_same_read_request_again_does_no_work() {
     let warm = Warm::start();
@@ -259,18 +277,8 @@ fn an_input_read_before_it_settled_is_read_again_and_nothing_else() {
         let (work, before) = warm.reports.around(seen, || warm.run(LIST))?;
         // A derivation after that request's check reads the input only to settle it, 2 s or
         // more after the change, and then the request reads it no more.
-        match Case::of(&before, changed) {
-            Case::None => {}
-            Case::Early(derived) => assert_eq!(derived.file_reads, 0, "{derived:?}"),
-            Case::Late(derived) => assert_eq!(derived.file_reads, 1, "{derived:?}"),
-        }
-        let expected = [
-            ("file_reads", 1),
-            ("hashes", 1),
-            ("parses", 0),
-            ("snapshot_builds", 0),
-        ];
-        assert_counts(&work, &expected, "the request 2 s later");
+        let case = Case::of(&before, changed);
+        assert_read_once_to_settle(case, &work, "the request 2 s later");
         Ok(())
     });
 }
@@ -413,7 +421,7 @@ fn a_write_parses_each_distinct_content_it_writes_and_no_other_file() {
         let mut work = WorkCounts::default();
         let written = Written::learn(warm.root(), || work = warm.run(&args));
         let expected = [
-            ("parses", written.distinct_documents()),
+            ("parses", written.distinct(".mara.md")),
             ("snapshot_builds", 1),
         ];
         assert_counts(&work, &expected, &format!("mara {args:?}"));
@@ -533,31 +541,11 @@ fn the_request_after_a_write_reads_the_written_file_again() {
                 until_settled(changed);
             }
             let (work, before) = warm.reports.around(seen, || warm.run(LIST))?;
-            match Case::of(&before, changed) {
-                Case::None => {}
-                Case::Early(derived) => {
-                    assert_eq!(
-                        derived.file_reads, 0,
-                        "{what}: the watcher read {derived:?}"
-                    );
-                }
-                Case::Late(derived) => {
-                    assert_eq!(
-                        derived.file_reads, 1,
-                        "{what}: the watcher read {derived:?}"
-                    );
-                }
-            }
+            let case = Case::of(&before, changed);
             if later {
-                assert_ne!(Case::of(&before, changed), Case::None, "{what}");
+                assert_ne!(case, Case::None, "{what}");
             }
-            let expected = [
-                ("file_reads", 1),
-                ("hashes", 1),
-                ("parses", 0),
-                ("snapshot_builds", 0),
-            ];
-            assert_counts(&work, &expected, &what);
+            assert_read_once_to_settle(case, &work, &what);
             Ok(())
         });
     }

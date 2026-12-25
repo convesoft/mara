@@ -2,6 +2,7 @@
 //! arguments as one JSON object. `mara mcp` and the browser workspace (`workspace.rs`, in the
 //! WebAssembly build) call operations so, and check the arguments as the CLI checks its own.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use mara_engine::facts::Supplied;
@@ -83,7 +84,7 @@ pub fn args(
     for (name, value) in given.iter().filter(|(_, value)| !value.is_null()) {
         let name = name.as_str();
         if let Some(index) = operation.arguments.iter().position(|a| a.name == name) {
-            arguments[index] = Some(string(name, value)?);
+            arguments[index] = Some(string(name, value)?.to_owned());
         } else if let Some(option) = operation
             .options
             .iter()
@@ -94,7 +95,7 @@ pub fn args(
                 continue;
             }
             let values = match (option.repeatable, value) {
-                (true, Value::Array(values)) => values.iter().collect(),
+                (true, Value::Array(values)) => values.as_slice(),
                 (true, _) => {
                     let kind = match option.kind {
                         Kind::Integer => "integers",
@@ -102,7 +103,7 @@ pub fn args(
                     };
                     return Err(rejected(format!("`{name}` is an array of {kind}")));
                 }
-                (false, value) => vec![value],
+                (false, value) => std::slice::from_ref(value),
             };
             for value in values {
                 let value = scalar(option, value)?;
@@ -183,21 +184,21 @@ pub fn call(
 }
 
 /// A string parameter's value.
-fn string(name: &str, value: &Value) -> Result<String, Failure> {
+fn string<'v>(name: &str, value: &'v Value) -> Result<&'v str, Failure> {
     match value {
-        Value::String(text) => Ok(text.clone()),
+        Value::String(text) => Ok(text),
         _ => Err(rejected(format!("`{name}` is a string"))),
     }
 }
 
 /// One value of `option`, as the CLI would have read it.
-fn scalar(option: &Opt, value: &Value) -> Result<String, Failure> {
+fn scalar<'v>(option: &Opt, value: &'v Value) -> Result<Cow<'v, str>, Failure> {
     match (option.kind, value) {
         (Kind::Integer, Value::Number(number)) if number.is_i64() || number.is_u64() => {
-            Ok(number.to_string())
+            Ok(number.to_string().into())
         }
         (Kind::Integer, _) => Err(rejected(format!("`{}` is a whole number", option.name))),
-        (_, value) => string(option.name, value),
+        (_, value) => string(option.name, value).map(Cow::Borrowed),
     }
 }
 
@@ -226,7 +227,7 @@ fn inputs(name: &str, value: &Value) -> Result<Vec<(String, Supplied)>, Failure>
 }
 
 /// Rejected arguments: nothing ran.
-pub(super) fn rejected(message: String) -> Failure {
+pub fn rejected(message: String) -> Failure {
     Failure {
         status: REJECTED,
         ..Failure::new("invalid-argument", message)

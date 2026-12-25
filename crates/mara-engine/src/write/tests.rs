@@ -256,12 +256,7 @@ fn inserts_an_item_as_its_own_region_and_never_starts_a_file_with_a_break() {
             12,
             vec!["New", "Old"],
         ),
-        (
-            "before the break of an item",
-            one.clone(),
-            8,
-            vec!["New", "Old"],
-        ),
+        ("before the break of an item", one, 8, vec!["New", "Old"]),
         (
             "CRLF, after an item",
             crlf.clone(),
@@ -359,13 +354,7 @@ fn removes_an_item_with_one_break_and_never_leaves_a_break_first() {
             vec!["Second"],
             "<a id=",
         ),
-        (
-            "last after a first",
-            first.clone(),
-            1,
-            vec!["First"],
-            "<a id=",
-        ),
+        ("last after a first", first, 1, vec!["First"], "<a id="),
         ("only", format!("{a}\n"), 0, vec![], ""),
         (
             "no final newline",
@@ -432,12 +421,12 @@ fn edits_rows_in_place_with_the_table_line_endings() {
         contents.replace(&format!("| Refines | [REQ-B](#{B}) |\r\n"), "")
     );
     // The last row of a file without a final line ending: the file still ends without one.
-    let last = contents[..contents.find("\r\n\r\nBody.").unwrap()].to_owned();
-    let document = parsed(&last);
+    let last = &contents[..contents.find("\r\n\r\nBody.").unwrap()];
+    let document = parsed(last);
     let rows = &document.items[0].rows;
     let text = spliced(
-        &last,
-        &remove_row(&last, &document.items[0], &rows[2]).unwrap(),
+        last,
+        &remove_row(last, &document.items[0], &rows[2]).unwrap(),
     );
     assert_eq!(
         text,
@@ -1260,7 +1249,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "an item between two paragraphs whose definition makes plain text links",
-            undefined.clone(),
+            undefined,
             Box::new(|text: &str| {
                 vec![insert(
                     text,
@@ -1276,7 +1265,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "an insertion and the removal of the item holding the definition",
-            split.clone(),
+            split,
             Box::new(|text: &str| {
                 let document = parsed(text);
                 vec![
@@ -1292,7 +1281,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "a definition's label changed inside the item",
-            labelled.clone(),
+            labelled,
             Box::new(|text: &str| {
                 vec![bytes(text, at(text, "[s]:") + 1, at(text, "[s]:") + 2, "r")]
             }),
@@ -1300,13 +1289,13 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "a narrative heading whose link loses its definition",
-            titled.clone(),
+            titled,
             Box::new(|text: &str| vec![bytes(text, at(text, "[h]:"), text.len(), "")]),
             &["`[Heading][h]`", "would no longer be a link"],
         ),
         (
             "an image whose definition changes",
-            images.clone(),
+            images,
             Box::new(|text: &str| {
                 vec![bytes(
                     text,
@@ -1322,7 +1311,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "a footnote reference whose footnote an inserted item shadows",
-            notes.clone(),
+            notes,
             Box::new(|text: &str| {
                 vec![insert(
                     text,
@@ -1334,13 +1323,13 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "a link to a web page whose definition changes",
-            other.clone(),
+            other,
             Box::new(|text: &str| vec![bytes(text, at(text, "one."), at(text, "one.") + 3, "two")]),
             &["`[site][w]`", "would lead to `https://two.example`"],
         ),
         (
             "two paragraphs joined by changing only the blank line between them",
-            paragraphs.clone(),
+            paragraphs,
             Box::new(|text: &str| {
                 vec![bytes(
                     text,

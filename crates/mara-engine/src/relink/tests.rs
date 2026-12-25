@@ -62,16 +62,14 @@ fn applied(files: &Files, edits: &[DocumentEdit]) -> (Files, Vec<String>) {
     let snapshot = snapshot(files);
     let mut read_back = ReadBack::default();
     let mut out = files.clone();
+    let empty = ParsedFile::default();
     for edit in edits {
         let old = match snapshot.document(&edit.path) {
-            Some(index) => ParsedFile {
-                contents: snapshot.documents()[index].file.contents.clone(),
-                document: snapshot.documents()[index].file.document.clone(),
-            },
-            None => ParsedFile::default(),
+            Some(index) => &snapshot.documents()[index].file,
+            None => &empty,
         };
         let new = read_back
-            .edit(&old, &edit.splices, &mut WorkCounts::default())
+            .edit(old, &edit.splices, &mut WorkCounts::default())
             .unwrap_or_else(|misread| panic!("{} does not read back: {misread:?}", edit.path));
         out.insert(
             edit.path.clone(),
@@ -163,7 +161,7 @@ fn completes_a_move_that_left_the_item_in_both_documents() {
     assert_eq!(order, ["one/a.mara.md", "two/z.mara.md"]);
     assert_eq!(after, complete);
     // A copy that differs from what the move writes is no interrupted move's.
-    let mut changed = stopped.clone();
+    let mut changed = stopped;
     let text = changed["three/d.mara.md"].replace("X mentions", "X notes");
     changed.insert("three/d.mara.md".to_owned(), text);
     let error = move_item(&snapshot(&changed), X, "three/d.mara.md", None).unwrap_err();

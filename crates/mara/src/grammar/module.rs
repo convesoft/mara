@@ -52,16 +52,16 @@ pub fn language(wasm: &[u8], name: &str) -> Result<String, String> {
 
 /// What the check needs of a module.
 #[derive(Default)]
-struct Module {
+struct Module<'a> {
     types: Vec<FunctionType>,
     /// The type index of each function, imported ones first.
     functions: Vec<u32>,
     /// Each export's name, kind and index.
-    exports: Vec<(String, u8, u32)>,
+    exports: Vec<(&'a str, u8, u32)>,
 }
 
-impl Module {
-    fn read(wasm: &[u8]) -> Option<Module> {
+impl<'a> Module<'a> {
+    fn read(wasm: &'a [u8]) -> Option<Module<'a>> {
         let mut bytes = Reader(wasm.strip_prefix(b"\0asm\x01\0\0\0")?);
         let mut module = Module::default();
         while !bytes.0.is_empty() {
@@ -109,7 +109,7 @@ impl Module {
 
     /// The type of the function exported as `name`.
     fn function(&self, name: &str) -> Option<&FunctionType> {
-        let (_, kind, index) = self.exports.iter().find(|(export, ..)| export == name)?;
+        let (_, kind, index) = self.exports.iter().find(|(export, ..)| *export == name)?;
         if *kind != 0 {
             return None;
         }
@@ -122,18 +122,11 @@ struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
     fn byte(&mut self) -> Option<u8> {
-        let (&first, rest) = self.0.split_first()?;
-        self.0 = rest;
-        Some(first)
+        self.0.split_off_first().copied()
     }
 
     fn take(&mut self, length: usize) -> Option<&'a [u8]> {
-        if length > self.0.len() {
-            return None;
-        }
-        let (taken, rest) = self.0.split_at(length);
-        self.0 = rest;
-        Some(taken)
+        self.0.split_off(..length)
     }
 
     /// An unsigned LEB128 number of at most 64 bits.
@@ -162,9 +155,9 @@ impl<'a> Reader<'a> {
         Some(items)
     }
 
-    fn name(&mut self) -> Option<String> {
+    fn name(&mut self) -> Option<&'a str> {
         let length = self.u32()? as usize;
-        String::from_utf8(self.take(length)?.to_vec()).ok()
+        std::str::from_utf8(self.take(length)?).ok()
     }
 
     /// A number, vector or reference type of one byte.
@@ -273,7 +266,6 @@ mod tests {
         assert!(language(&scanner, "x").is_err());
         let nul = module(&[returns], &[0], &[("tree_sitter_x\0y", 0)]);
         assert!(language(&nul, "z").is_err());
-        // The module of the review: the language function returns nothing.
         let no_result = module(&[empty], &[0], &[("tree_sitter_x", 0)]);
         assert!(language(&no_result, "x").is_err());
         let initializer = module(
@@ -284,5 +276,19 @@ mod tests {
         assert!(language(&initializer, "x").is_err());
         assert!(language(b"\0asm\x01\0\0", "x").is_err());
         assert!(language(&fine[..fine.len() - 1], "x").is_err());
+        // Each section ends before a byte or a run of bytes that the reader needs.
+        for sections in [
+            &[7][..],               // no size
+            &[7, 1],                // a size past the end
+            &[1, 0],                // no count of types
+            &[7, 3, 1, 5, b'x'],    // a name past the end of its section
+            &[7, 4, 1, 1, b'x', 0], // no index of the export
+        ] {
+            let wasm = [b"\0asm\x01\0\0\0", sections].concat();
+            assert_eq!(
+                language(&wasm, "x"),
+                Err("its module cannot be read".to_owned())
+            );
+        }
     }
 }

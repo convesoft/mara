@@ -3,18 +3,17 @@
 //! increment the daemon's served count before validation finishes.
 
 use std::collections::HashMap;
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
-use std::sync::mpsc;
-use std::thread;
+use std::process::Child;
 use std::time::{Duration, Instant};
+use std::{fs, iter, thread};
 
 use serde_json::{Value, json};
 
+use crate::caller::running_evaluation;
 use crate::fresh::{LONG, project, runs};
-use crate::{RUN_WAIT, Test, WAIT, finish, mara};
+use crate::mcp::Server;
+use crate::{RUN_WAIT, Test, WAIT, create, finish};
 
 /// The reads of the cases, as CLI calls and as tool calls.
 const READS: [(&[&str], &str, &str); 3] = [
@@ -49,13 +48,6 @@ fn long_project(test: &Test) -> (PathBuf, u32) {
     (root, pid)
 }
 
-/// How many operation requests the daemon has answered, as `mara daemon status` reports.
-fn served(test: &Test) -> u64 {
-    test.status()["served"]
-        .as_u64()
-        .expect("a count of served requests")
-}
-
 /// The parent of the process `pid`.
 fn parent(pid: u32) -> Option<u32> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -67,32 +59,12 @@ fn parent(pid: u32) -> Option<u32> {
 /// The `souffle` process that the daemon `daemon` runs with its working directory in
 /// `temporary`, once one runs.
 fn souffle_of(daemon: u32, temporary: &Path) -> u32 {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        for process in fs::read_dir("/proc").unwrap().flatten() {
-            let Some(pid) = process.file_name().to_str().and_then(|n| n.parse().ok()) else {
-                continue;
-            };
-            let (Ok(exe), Ok(cwd)) = (
-                fs::read_link(process.path().join("exe")),
-                fs::read_link(process.path().join("cwd")),
-            ) else {
-                continue;
-            };
-            let souffle = exe.file_name().is_some_and(|name| name == "souffle");
-            if souffle && cwd.starts_with(temporary) {
-                let mut ancestor = parent(pid);
-                while let Some(up) = ancestor.filter(|&up| up > 1) {
-                    if up == daemon {
-                        return pid;
-                    }
-                    ancestor = parent(up);
-                }
-            }
-        }
-        assert!(Instant::now() < deadline, "the daemon ran no souffle");
-        thread::sleep(Duration::from_millis(10));
-    }
+    let of_daemon = |pid| {
+        let mut ancestors =
+            iter::successors(parent(pid), |&up| parent(up)).take_while(|&up| up > 1);
+        ancestors.any(|up| up == daemon)
+    };
+    running_evaluation(temporary, of_daemon).1
 }
 
 /// Stops the daemon, which ends the validation and its `souffle`.
@@ -116,10 +88,10 @@ fn reads_from_the_cli_are_answered_while_a_validation_runs() {
     let mut validation = test.spawn_in(&root, &["--format", "json", "project", "validate"]);
     let souffle = souffle_of(daemon, test.path());
     for ((args, ..), direct) in READS.iter().zip(&direct) {
-        let before = served(&test);
+        let before = test.served();
         let read = test.run_in(&root, args, &[]);
         assert_eq!(
-            served(&test),
+            test.served(),
             before + 1,
             "{args:?} was not served by the daemon"
         );
@@ -137,60 +109,29 @@ fn reads_from_the_cli_are_answered_while_a_validation_runs() {
 
 /// One `mara mcp` session of the test, whose calls are sent without waiting for earlier ones.
 struct Session {
-    child: Child,
-    stdin: ChildStdin,
-    lines: mpsc::Receiver<String>,
+    server: Server,
     /// Responses received for calls other than the one waited for, by ID.
     received: HashMap<u64, Value>,
-    next: u64,
 }
 
 impl Session {
     fn start(test: &Test, directory: &Path) -> Session {
-        let mut command = test.command_in(directory, &mara(), &["mcp"], &[]);
-        let mut child = crate::spawn(command.stdin(Stdio::piped()));
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (sender, lines) = mpsc::channel();
-        thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if sender.send(line).is_err() {
-                    return;
-                }
-            }
-        });
-        let mut session = Session {
-            child,
-            stdin,
-            lines,
+        Session {
+            server: Server::with_args(test, directory, &["mcp"], &[], 0),
             received: HashMap::new(),
-            next: 0,
-        };
-        let initialize = json!({
-            "protocolVersion": "2025-11-25", "capabilities": {},
-            "clientInfo": {"name": "mara-tests", "version": "1"},
-        });
-        let id = session.send("initialize", initialize);
-        session.response(id);
-        session.line(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
-        session
+        }
     }
 
-    fn line(&mut self, message: &Value) {
-        writeln!(self.stdin, "{message}").unwrap();
-        self.stdin.flush().unwrap();
-    }
-
-    /// Sends a request: its ID.
-    fn send(&mut self, method: &str, params: Value) -> u64 {
-        let id = self.next;
-        self.next += 1;
-        self.line(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-        id
-    }
-
+    /// Sends a call of `tool`: its ID.
     fn call(&mut self, tool: &str, arguments: Value) -> u64 {
-        self.send("tools/call", json!({"name": tool, "arguments": arguments}))
+        let params = json!({"name": tool, "arguments": arguments});
+        self.server.send("tools/call", params)
+    }
+
+    fn record(&mut self, response: Value) {
+        if let Some(number) = response["id"].as_u64() {
+            self.received.insert(number, response);
+        }
     }
 
     /// The response to the request `id`.
@@ -201,11 +142,8 @@ impl Session {
                 return response;
             }
             let wait = deadline.saturating_duration_since(Instant::now());
-            let line = (self.lines.recv_timeout(wait)).expect("a response from mara mcp");
-            let response: Value = serde_json::from_str(&line).unwrap();
-            if let Some(number) = response["id"].as_u64() {
-                self.received.insert(number, response);
-            }
+            let response = (self.server.receive(wait)).expect("a response from mara mcp");
+            self.record(response);
         }
     }
 
@@ -219,11 +157,8 @@ impl Session {
 
     /// Whether the response to `id` has come.
     fn answered(&mut self, id: u64) -> bool {
-        while let Ok(line) = self.lines.try_recv() {
-            let response: Value = serde_json::from_str(&line).unwrap();
-            if let Some(number) = response["id"].as_u64() {
-                self.received.insert(number, response);
-            }
+        while let Some(response) = self.server.receive(Duration::ZERO) {
+            self.record(response);
         }
         self.received.contains_key(&id)
     }
@@ -241,11 +176,11 @@ fn reads_from_one_mcp_session_are_answered_while_its_validation_runs() {
     let validation = session.call("project_validate", json!({}));
     let souffle = souffle_of(daemon, test.path());
     for ((_, tool, arguments), direct) in READS.iter().zip(&direct) {
-        let before = served(&test);
+        let before = test.served();
         let id = session.call(tool, serde_json::from_str(arguments).unwrap());
         let text = session.text(id);
         assert_eq!(
-            served(&test),
+            test.served(),
             before + 1,
             "{tool} was not served by the daemon"
         );
@@ -257,8 +192,28 @@ fn reads_from_one_mcp_session_are_answered_while_its_validation_runs() {
         assert_eq!(&text, direct, "{tool}");
     }
     stop(&test, souffle);
-    drop(session.stdin);
-    let _ = session.child.wait();
+    // Closes the session's stdin first.
+    let _ = session.server.child.wait();
+}
+
+/// Waits until a writer pauses at the file `paused` of its `MARA_TEST_PAUSE` directory, until
+/// `deadline` and while `client` runs: what the file holds.
+#[track_caller]
+pub(crate) fn wait_for_pause(paused: &Path, client: &mut Child, deadline: Instant) -> String {
+    loop {
+        if let Ok(contents) = fs::read_to_string(paused) {
+            return contents;
+        }
+        assert!(
+            client.try_wait().unwrap().is_none(),
+            "the client ended before the daemon's writer paused"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "the daemon's writer did not pause"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -271,35 +226,16 @@ fn a_read_is_answered_while_a_write_waits_before_its_step_2() {
     test.wait_for_session(&root);
     let list: &[&str] = &["--format", "json", "item", "list"];
     let before = test.direct(&root, list);
-    let create = [
-        "item",
-        "create",
-        "requirement",
-        "docs/reqs.mara.md",
-        "--title",
-        "Four kiwi",
-        "--field",
-        "status=draft",
-        "--body",
-        "Text.",
-    ];
-    let mut client = test.spawn_in(&root, &create);
+    let mut client = test.spawn_in(&root, &create("Four kiwi"));
     let paused = pauses.join("paused");
     let deadline = Instant::now() + WAIT;
-    let at = loop {
-        if let Ok(at) = fs::read_to_string(&paused) {
-            break at;
-        }
-        assert!(client.try_wait().unwrap().is_none(), "the create ended");
-        assert!(Instant::now() < deadline, "the writer did not pause");
-        thread::sleep(Duration::from_millis(5));
-    };
+    let at = wait_for_pause(&paused, &mut client, deadline);
     assert_eq!(at, "", "the create waits before step 2");
     // Only the daemon's writer pauses: the client's environment names no pauses.
-    let served_before = served(&test);
+    let served_before = test.served();
     let read = test.run_in(&root, list, &[]);
     assert_eq!(
-        served(&test),
+        test.served(),
         served_before + 1,
         "the read was not served by the daemon"
     );

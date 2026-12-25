@@ -19,7 +19,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -30,6 +29,7 @@ import {
   blobContents,
   browserFiles,
   dispatcherContents,
+  dispatcherFiles,
   dispatcherName,
   dispatcherScript,
   hostPlatform,
@@ -42,6 +42,7 @@ import {
   tarballProblems,
   workspace,
 } from "./packages.mjs";
+import { targetDirectoryProblem } from "./target-directory.mjs";
 import { hostTriple, thirdPartyLicenses } from "./third-party-licenses.mjs";
 
 const { version, repository, targetDirectory } = workspace();
@@ -140,28 +141,12 @@ function built(file, what, target) {
   return file;
 }
 
-// A path with its symbolic links resolved, or as it is where it does not exist.
-function real(file) {
-  try {
-    return realpathSync(file);
-  } catch {
-    return path.resolve(file);
-  }
-}
-
 // The engine's WebAssembly module, which must export the functions that the browser's worker calls
-// (ADR-RAW-WASM-MODULE). `mara-wasm:build` declares the module at `target/` of the workspace, where
-// Nx restores a cached build, so the module is read only where Cargo writes there too: elsewhere,
-// through `CARGO_TARGET_DIR` or `build.target-dir`, the module in Cargo's directory may be older than
-// the build that Nx restored (mara-6z7bjs), as `packages/mara-browser/copy-module.mjs` refuses too.
+// (ADR-RAW-WASM-MODULE).
 function engineModule() {
-  const expected = path.join(root, "target");
-  if (real(targetDirectory) !== real(expected)) {
-    throw new Error(
-      `Cargo writes to ${targetDirectory}, not ${expected}, where mara-wasm:build leaves the ` +
-        "module that Nx stores, so the package could get a module that this build did not write. " +
-        "Pack the dispatcher without CARGO_TARGET_DIR or build.target-dir (mara-6z7bjs).",
-    );
+  const problem = targetDirectoryProblem(root, targetDirectory, "Pack the dispatcher");
+  if (problem !== undefined) {
+    throw new Error(problem);
   }
   const file = built(
     path.join(targetDirectory, "wasm32-unknown-unknown", "release", "mara_wasm.wasm"),
@@ -198,14 +183,7 @@ function packDispatcher(souffleWasm, outDir) {
     // Each file, and the folder `docs`, not each page, which npm would read as a pattern
     // (ADR-BUNDLED-DOCS).
     files: [
-      "bin/mara.cjs",
-      ...Object.keys(libraryFiles),
-      ...Object.keys(browserFiles),
-      "README.md",
-      "LICENSE-MIT",
-      "LICENSE-APACHE",
-      "LICENSE-SOUFFLE",
-      "THIRD-PARTY-LICENSES",
+      ...Object.keys(dispatcherFiles).filter((file) => file !== "package.json"),
       "docs",
     ],
   };

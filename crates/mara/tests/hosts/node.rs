@@ -1,6 +1,6 @@
 //! The setup of the Node and browser cases: a temporary directory for the test, the fixtures that
 //! a module compares against, and one run of a module by Vitest, after which no process
-//! that names the directory may run.
+//! that names the directory may run, except Vitest's own watchdog.
 //!
 //! The module gets, in its environment:
 //!
@@ -78,18 +78,13 @@ impl Host {
             }
         }
         let text = serde_json::to_string_pretty(&hashes).expect("hashes are JSON");
-        fs::write(
-            self.path()
-                .join("fixtures")
-                .join(format!("{name}.hashes.json")),
-            text,
-        )
-        .expect("write the hashes");
+        fs::write(self.fixture(&format!("{name}.hashes.json")), text).expect("write the hashes");
     }
 
     /// Runs the module `module` of `node/` with Vitest, which must pass and fails when the module
     /// has no test. Then no process whose command line or environment names the test's directory
     /// may run, Vitest's workers included: any that does is sent `SIGTERM` and fails the test.
+    /// Only [Vitest's watchdog](is_vitest_watchdog) may still be ending.
     pub fn run(&self, module: &str) {
         let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/hosts/node");
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -130,7 +125,8 @@ impl Host {
             String::from_utf8_lossy(&output.stderr)
         );
         println!("{printed}");
-        let left = naming(self.path());
+        let mut left = naming(self.path());
+        left.retain(|(_, command)| !is_vitest_watchdog(command));
         // They name the test's directory, so the test started them: ended, then reported.
         for (pid, _) in &left {
             // SAFETY: `kill` takes no pointer.
@@ -169,6 +165,13 @@ fn node_version() {
         "the Node and browser cases need Node {major}.{minor}.0 or later, not {}",
         version.trim()
     );
+}
+
+/// Whether `command` is the process that Vitest starts to kill its workers if its main process dies.
+/// It ends itself once the main process has closed their channel, which can be after that process
+/// has ended. Until it has set its title, its command line names its script.
+fn is_vitest_watchdog(command: &str) -> bool {
+    command.starts_with("vitest-watchdog") || command.contains("/vitest/dist/workers/watchdog.js")
 }
 
 /// The processes, other than this one, whose command line or environment holds `path`, each

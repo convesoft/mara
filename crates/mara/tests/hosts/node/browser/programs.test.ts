@@ -2,45 +2,20 @@
 // must make the outcome unavailable.
 
 import assert from "node:assert/strict";
-import type { Browser } from "playwright";
-import { afterAll, beforeAll, describe, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { describe, test } from "vitest";
 
 import {
   type Arguments,
   type Json,
-  type Page,
-  type Server,
+  browserSuite,
   cliStats,
-  launchBrowser,
-  openPage,
-  requireSouffle,
-  startServer,
 } from "../support/hosts.ts";
-import { PROGRAMS_LINE, admitted, bothSeverities, declare, invariant, mid } from "../support/programs.ts";
+import { PROGRAMS_LINE, admitted, bothSeverities, declare, entriesFail, invariant, mid, onlyFault } from "../support/programs.ts";
 import { Compared } from "../support/workspace.ts";
 
 /** Copy each fact relation into one that starts with an item's MID. */
-const FACTS = `.include "mara.dl"
-.decl note(text: symbol)
-
-.decl r_item(mid: Mid, type: Type, id: Id, status: Status, path: Path, line: number)
-r_item(m, t, i, s, p, l) :- item(m, t, i, s, p, l).
-.decl r_title(mid: Mid, text: symbol)
-r_title(m, t) :- title(m, t).
-.decl r_revision(mid: Mid, hash: symbol)
-r_revision(m, h) :- revision(m, h).
-.decl r_field(mid: Mid, key: symbol, value: symbol)
-r_field(m, k, v) :- field(m, k, v).
-.decl r_edge(src: Mid, rel: Rel, dst: Mid, path: Path, line: number)
-r_edge(s, r, d, p, l) :- edge(r, s, d, p, l).
-.decl r_folded(mid: Mid, text: symbol, folded: symbol)
-r_folded(m, t, f) :- title(m, t), folded(t, f).
-r_folded(m, v, f) :- field(m, _, v), folded(v, f).
-.decl r_complete(mid: Mid, source: symbol)
-r_complete(m, s) :- item(m, _, _, _, _, _), source_complete(s).
-.decl r_note(mid: Mid, text: symbol)
-r_note(m, t) :- item(m, _, _, _, _, _), note(t).
-`;
+const FACTS = readFileSync(new URL("../../../support/facts.dl", import.meta.url), "utf8");
 
 const FACT_RELATIONS = ["r_item", "r_title", "r_revision", "r_field", "r_edge", "r_folded", "r_complete", "r_note"];
 
@@ -162,25 +137,10 @@ function explained(report: Json) {
 }
 
 describe("programs in a browser workspace give the rows and proofs of CLI direct mode", { timeout: 600_000 }, () => {
-  let server: Server;
-  let browser: Browser;
-  let page: Page;
-
-  beforeAll(async () => {
-    requireSouffle();
-    server = await startServer();
-    browser = await launchBrowser();
-    page = await openPage(browser, server);
-  });
-
-  afterAll(async () => {
-    await page?.close();
-    await browser?.close();
-    await server?.close();
-  });
+  const suite = browserSuite({ souffle: true });
 
   test("each fact relation and a supplied input read back through a query", async () => {
-    const workspace = await Compared.create(page, "facts");
+    const workspace = await Compared.create(suite.page, "facts");
     await workspace.write(".mara/rules/facts.dl", FACTS);
     await workspace.write(".mara/config.toml", factsConfig());
     const note = [["line\nbreak\ttab"]];
@@ -200,7 +160,7 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
   });
 
   test("the scan hash and inputs follow an ignore rule that changes no item, and no document edit", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     await declare(workspace, SCAN, SCAN_ENTRIES);
     const rows = async (name: string): Promise<string[][]> => {
       const result = await workspace.request("query_execute", { name, limit: 100 });
@@ -237,7 +197,7 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
   });
 
   test("rows of invariants and gates are explained with the proofs of CLI direct mode", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     await declare(workspace, JOIN, JOIN_ENTRIES);
     const failing = { name: "release", id: "REQ-A", input: { result: [[mid(1), "fail"]] } };
     const gate = { ...failing, id: ["REQ-A"] };
@@ -295,7 +255,7 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
   });
 
   test("record identity follows types and visible encounters within each root proof", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     const text = 'quoted ", record #99, " here, record #1 (é)';
     const document = workspace.supplied.files.get("docs/a.mara.md")!.toString("utf8");
     await workspace.write("docs/a.mara.md", document.replace("### Héllo", `### ${text}`));
@@ -331,7 +291,7 @@ records(m,n) :- mixed(m,n,_,_,_,_,_,_,_).
   });
 
   test("hidden negation tuples and subproof references consume no record labels", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     const program = `.include "mara.dl"
 .type R = [x: number]
 .decl seen(r: R, m: Mid)
@@ -360,7 +320,7 @@ result(m) :- !seen([99],_), branch(m), !seen([100],m), visible(m,_), !seen([102]
   });
 
   test("a subproof reference to a relation that Soufflé makes is expanded", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     // As in lean's rule for `not_run`, `candidate(_)` shares no variable with the other atoms, so
     // Soufflé moves it to the relation `+disconnected<n>()`, here past its depth limit.
     const program = `.include "mara.dl"
@@ -391,7 +351,7 @@ subject(m) :- item(m,"requirement",_,_,_,_).
   });
 
   test("the escaped proof includes its final record labels at the 32 KiB boundary", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     // Pack twenty records before the first visible one so the raw handle takes more digits.
     await declare(workspace, `.include "mara.dl"
 .type R = [x: number]
@@ -417,7 +377,7 @@ result(m) :- item(m,_, "REQ-A",_,_,_), item(b,_, "REQ-B",_,_,_), title(b,_), !se
   });
 
   test("record proofs stop above 1,000 steps before checking byte size", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     // 1 root + 9 groups of (1 + 10 branches of (1 + 10 leaves)) = 1,000.
     const ten = Array.from({ length: 10 }, (_, n) => n);
     const nine = ten.slice(1);
@@ -441,7 +401,7 @@ result(m) :- ${nine.map((i) => `g${i}(m,_)`).join(", ")}`;
   });
 
   test("a gate supports 22 columns and its provenance supports 20", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     const entries = `
 [gates.width]
 program = ".mara/rules/p.dl"
@@ -498,7 +458,7 @@ wide(m, ${numbers.join(", ")}) :- subject(m).
   });
 
   test("provenance explains 19 body literals and faults before producing rows at 20", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     const schema = workspace.supplied.files.get(".mara/schema.toml")!.toString("utf8");
     await workspace.write(".mara/schema.toml", `${schema}\n[types.need.fields.tags]\nkind = "text"\nrepeatable = true\n`);
     const tags = Array.from({ length: 64 }, (_, n) => `tag-${n}`);
@@ -541,7 +501,7 @@ incoming(m, s) :- edge(_, s, m, _, _), item(s, _, _, _, _, 5), title(s, t), fold
   });
 
   test("an ancestry closure over a chain of 8 links is expanded", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     const schema = workspace.supplied.files.get(".mara/schema.toml")!.toString("utf8");
     await workspace.write(
       ".mara/schema.toml",
@@ -572,7 +532,7 @@ deep(a, b) :- above(a, b), item(a, _, "C0", _, _, _), item(b, _, "C8", _, _, _).
   });
 
   test("a failed conversion reports the executing rule and makes every outcome unavailable", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     const program = `.include "mara.dl"
 .decl bad(m: Mid)
 bad(m) :- item(m, _, _, "draft", _, _), to_number("7") > 0.
@@ -601,7 +561,7 @@ bad(m) :- field(m, "owner", v), to_number(v) > 0.
   });
 
   test("each runtime fault without a rule location makes the outcome unavailable", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     const copies = Array(128).fill("t").join(", ");
     for (const [what, program, reason] of [
       ["substr past the end", '.include "mara.dl"\n.decl bad(m: Mid)\nbad(m) :- title(m, t), substr(t, 100, 1) = "x".\n', /substr/],
@@ -619,22 +579,11 @@ bad(m) :- field(m, "owner", v), to_number(v) > 0.
     ] as const) {
       await declare(workspace, program, bothSeverities("p.dl", "bad"));
       const validated = await workspace.browser("project_validate");
-      const result = validated.result;
-      assert.equal(result?.valid, false, `${what}: ${JSON.stringify(validated)}`);
-      const faults = result.diagnostics.filter((d: Json) => d.code === "program-fault");
-      assert.equal(faults.length, 1, `${what}: ${JSON.stringify(result)}`);
-      const [fault] = faults;
+      const fault = onlyFault(validated, what);
       assert.deepEqual([fault.path, fault.line], [".mara/config.toml", PROGRAMS_LINE], `${what}: ${JSON.stringify(fault)}`);
       assert.match(fault.message, reason, what);
-      assert.equal(result.diagnostics.filter((d: Json) => d.code.startsWith("as-")).length, 0, what);
-      for (const name of ["query_execute", "query_view"]) {
-        const failed = await workspace.browser(name, { name: name === "query_view" ? "as-view" : "as-query" });
-        assert.equal(failed.error?.code, "program-failed", `${what}: ${JSON.stringify(failed)}`);
-        assert.deepEqual(failed.error.reply.error.diagnostics, [fault], what);
-      }
-      const gate = (await workspace.browser("query_gate", { name: "as-gate", id: ["REQ-A", "NEED-ONE"] })).result;
-      assert.equal(gate?.gate.outcome, "unavailable", `${what}: ${JSON.stringify(gate)}`);
-      assert.deepEqual(gate.items.map((item: Json) => item.outcome), ["unavailable", "unavailable"], what);
+      assert.equal(validated.result.diagnostics.filter((d: Json) => d.code.startsWith("as-")).length, 0, what);
+      await entriesFail(workspace, fault, what);
     }
     // Lenient text functions are no fault: the rows of CLI direct mode.
     await declare(
@@ -649,14 +598,14 @@ bad(m) :- field(m, "owner", v), to_number(v) > 0.
   });
 
   test("two declared programs with the same text are two runs, as in CLI direct mode", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     for (const name of ["a.dl", "b.dl"]) {
       await workspace.write(`.mara/rules/${name}`, ".decl ready(n: number)\nready(1).\n");
     }
     await workspace.request("project_validate");
     const ours = await workspace.browser("project_validate", {}, { debugStats: true });
     assert.equal(ours.stats.program_runs, 0, "the second validation reads the kept outcomes");
-    const fresh = await Compared.create(page, "programs");
+    const fresh = await Compared.create(suite.page, "programs");
     for (const name of ["a.dl", "b.dl"]) {
       await fresh.write(`.mara/rules/${name}`, ".decl ready(n: number)\nready(1).\n");
     }
@@ -666,7 +615,7 @@ bad(m) :- field(m, "owner", v), to_number(v) > 0.
   });
 
   test("integer arithmetic at the limits of 32 bits gives the rows of CLI direct mode", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     const checks =
       ", 2147483647 + 2 = -2147483647, -2147483648 - 2 = 2147483646, 2147483647 * 2 = -2, " +
       "-2147483648 * 2 = 0, 1 bshl 31 = -2147483648, -2147483648 bshr 31 = -1, " +

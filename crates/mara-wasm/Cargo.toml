@@ -18,6 +18,10 @@ crate-type = ["cdylib", "rlib"]
 [lints.cargo]
 unused_dependencies = "allow"
 
+# As in the workspace's lints, which a crate with a `[lints]` table of its own cannot inherit.
+[lints.clippy]
+redundant_clone = "warn"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 mara = { path = "../mara" }
 mara-engine = { path = "../mara-engine" }
@@ -27,11 +31,7 @@ serde_json = "1.0.154"
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 # `build` builds the module, in release, so that the target that copies it into the package can
-# depend on it: Nx's `dependsOn` cannot name a configuration. The plugin declares a `cdylib`'s
-# outputs as the native library files, so the module itself is added to them.
-[package.metadata.nx.targets.build]
-outputs = ["...", "{workspaceRoot}/target/wasm32-unknown-unknown/release/mara_wasm.wasm"]
-
+# depend on it: Nx's `dependsOn` cannot name a configuration.
 [package.metadata.nx.targets.build.options]
 targetTriple = "wasm32-unknown-unknown"
 profile = "release"

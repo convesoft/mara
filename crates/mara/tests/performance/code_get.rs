@@ -15,7 +15,7 @@ use crate::work_counters::install_rust_grammar;
 use crate::{SEED, cli};
 
 /// A code location inside a function body of the corpus's first code file, and the file.
-fn addresses(corpus: &Corpus) -> (String, &str) {
+pub fn addresses(corpus: &Corpus) -> (String, &str) {
     let path = &corpus.code_files[0];
     let code = fs::read_to_string(corpus.root().join(path)).unwrap();
     let inside = code
@@ -168,63 +168,89 @@ fn cold_get_of_a_document_reads_no_code() {
     }
 }
 
+/// A daemon's session on a 1× corpus with [`code_tree_with_a_problem`], which holds the snapshot.
+#[cfg(target_os = "linux")]
+struct Session<'s> {
+    corpus: &'s Corpus,
+    grammar: bool,
+    env: [(&'static str, &'s Path); 3],
+}
+
+#[cfg(target_os = "linux")]
+impl Session<'_> {
+    /// Runs `check` in a new session at the basic and at the grammar level, each through a daemon
+    /// that the test starts and stops, once the inputs are settled.
+    fn at_each_level(check: impl Fn(&Session)) {
+        let runtime = crate::daemon::Runtime::new();
+        let directory = runtime.dir.path();
+        for grammar in [false, true] {
+            let corpus = Corpus::generate(1, SEED);
+            code_tree_with_a_problem(&corpus);
+            let home = level(&corpus, grammar);
+            let home = home.as_ref().map_or(directory, |home| home.path());
+            let session = Session {
+                corpus: &corpus,
+                grammar,
+                env: [
+                    ("XDG_RUNTIME_DIR", directory),
+                    ("TMPDIR", directory),
+                    ("HOME", home),
+                ],
+            };
+            crate::restore::settle(std::time::SystemTime::now());
+            session.run(&["daemon", "start"], 0);
+            // The session holds the snapshot.
+            let get = ["get", &corpus.first_id];
+            session.run(&get, 0);
+            assert_eq!(session.run(&get, 0).work, WorkCounts::default());
+            check(&session);
+            session.run(&["daemon", "stop"], 0);
+        }
+        assert!(
+            runtime.daemons.running().is_empty(),
+            "a daemon runs after `stop`"
+        );
+    }
+
+    fn run(&self, args: &[&str], status: i32) -> cli::Run {
+        cli::run_with(self.corpus.root(), args, &self.env, status)
+    }
+
+    /// How many requests the daemon has served.
+    fn served(&self) -> u64 {
+        let status = self.run(&["--format", "json", "daemon", "status"], 0);
+        let status: Value = serde_json::from_slice(&status.output.stdout).unwrap();
+        status["served"].as_u64().expect("a running daemon's count")
+    }
+
+    /// The work and result of a `get` that the daemon serves, without diagnostics.
+    fn get(&self, address: &str, status: i32) -> (WorkCounts, Value) {
+        let before = self.served();
+        let run = self.run(&["--format", "json", "get", address], status);
+        assert_eq!(self.served(), before + 1, "the daemon served get {address}");
+        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
+        assert_eq!(diagnostics(&result), &Value::Array(Vec::new()), "{result}");
+        (run.work, result)
+    }
+}
+
 /// [`cold_get_of_a_document_reads_no_code`] through a daemon the test starts, at both levels:
 /// once the session holds the snapshot and the inputs are settled, each `get` that the daemon
 /// serves reads nothing, and none reports a diagnostic of the code tree.
 #[cfg(target_os = "linux")]
 #[test]
 fn warm_get_of_a_document_reads_no_code() {
-    use std::os::unix::fs::PermissionsExt;
-    use std::time::SystemTime;
-
-    use crate::daemons::Daemons;
-    use crate::restore::settle;
-
-    // Short enough for the socket path.
-    let runtime = tempfile::Builder::new()
-        .prefix("mara-run-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .expect("create a temporary directory");
-    let daemons = Daemons::new(runtime.path(), None);
-    for grammar in [false, true] {
-        let corpus = Corpus::generate(1, SEED);
-        code_tree_with_a_problem(&corpus);
-        let home = level(&corpus, grammar);
-        let home = home.as_ref().map_or(runtime.path(), |home| home.path());
-        let env = [
-            ("XDG_RUNTIME_DIR", runtime.path()),
-            ("TMPDIR", runtime.path()),
-            ("HOME", home),
-        ];
-        let run = |args: &[&str]| cli::run_any(corpus.root(), args, &env);
-        let served = || {
-            let status = run(&["--format", "json", "daemon", "status"]);
-            let status: Value = serde_json::from_slice(&status.output.stdout).unwrap();
-            status["served"].as_u64().expect("a running daemon's count")
-        };
-        settle(SystemTime::now());
-        run(&["daemon", "start"]);
-        // The session holds the snapshot.
-        run(&["get", &corpus.first_id]);
-        assert_eq!(run(&["get", &corpus.first_id]).work, WorkCounts::default());
-        for (address, succeeds) in document_addresses(&corpus) {
-            let before = served();
-            let run = run(&["--format", "json", "get", &address]);
-            assert_eq!(served(), before + 1, "the daemon served get {address}");
+    Session::at_each_level(|session| {
+        let grammar = session.grammar;
+        for (address, succeeds) in document_addresses(session.corpus) {
+            let (work, _) = session.get(&address, i32::from(!succeeds));
             assert_eq!(
-                run.output.status.code(),
-                Some(i32::from(!succeeds)),
-                "get {address}, grammar {grammar}"
+                work,
+                WorkCounts::default(),
+                "warm get {address}, grammar {grammar}"
             );
-            let message = format!("warm get {address}, grammar {grammar}");
-            assert_eq!(run.work, WorkCounts::default(), "{message}");
-            let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
-            assert_eq!(diagnostics(&result), &Value::Array(Vec::new()), "{result}");
         }
-        run(&["daemon", "stop"]);
-    }
-    assert!(daemons.running().is_empty(), "a daemon runs after `stop`");
+    });
 }
 
 /// [`cold_get_of_code_reads_no_document`] through a daemon the test starts, at both levels, in
@@ -236,51 +262,12 @@ fn warm_get_of_a_document_reads_no_code() {
 #[cfg(target_os = "linux")]
 #[test]
 fn warm_get_of_code_reads_no_document() {
-    use std::os::unix::fs::PermissionsExt;
-    use std::time::SystemTime;
-
-    use crate::daemons::Daemons;
-    use crate::restore::settle;
-
-    // Short enough for the socket path.
-    let runtime = tempfile::Builder::new()
-        .prefix("mara-run-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .expect("create a temporary directory");
-    let daemons = Daemons::new(runtime.path(), None);
-    for grammar in [false, true] {
-        let corpus = Corpus::generate(1, SEED);
-        code_tree_with_a_problem(&corpus);
-        let home = level(&corpus, grammar);
-        let home = home.as_ref().map_or(runtime.path(), |home| home.path());
-        let env = [
-            ("XDG_RUNTIME_DIR", runtime.path()),
-            ("TMPDIR", runtime.path()),
-            ("HOME", home),
-        ];
-        let run = |args: &[&str]| cli::run_with(corpus.root(), args, &env, 0);
-        let served = || {
-            let status = run(&["--format", "json", "daemon", "status"]);
-            let status: Value = serde_json::from_slice(&status.output.stdout).unwrap();
-            status["served"].as_u64().expect("a running daemon's count")
-        };
-        let get = |address: &str| {
-            let before = served();
-            let run = run(&["--format", "json", "get", address]);
-            assert_eq!(served(), before + 1, "the daemon served get {address}");
-            let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
-            assert_eq!(diagnostics(&result), &Value::Array(Vec::new()), "{result}");
-            (run.work, result)
-        };
-        settle(SystemTime::now());
-        run(&["daemon", "start"]);
-        // The session holds the snapshot.
-        run(&["get", &corpus.first_id]);
-        assert_eq!(run(&["get", &corpus.first_id]).work, WorkCounts::default());
-
-        let (line, file) = addresses(&corpus);
-        let (work, _) = get(&line);
+    Session::at_each_level(|session| {
+        let Session {
+            corpus, grammar, ..
+        } = *session;
+        let (line, file) = addresses(corpus);
+        let (work, _) = session.get(&line, 0);
         // The `.gitignore` of the code file's directory and the code file.
         let first = WorkCounts {
             file_reads: 2,
@@ -291,7 +278,7 @@ fn warm_get_of_code_reads_no_document() {
         assert_eq!(work, first, "warm get {line}, grammar {grammar}");
         // The same request again: the session keeps the listings and `.gitignore` files on the
         // way to the file, its contents and its scan.
-        let (work, _) = get(&line);
+        let (work, _) = session.get(&line, 0);
         assert_eq!(
             work,
             WorkCounts::default(),
@@ -299,9 +286,9 @@ fn warm_get_of_code_reads_no_document() {
         );
         // A listing of the code files, then a request that reads documents only and drops the
         // code directories from the inventory: the session still keeps what `get` checks.
-        cli::run_any(corpus.root(), &["project", "validate"], &env);
-        run(&["item", "list"]);
-        let (work, _) = get(&line);
+        cli::run_any(corpus.root(), &["project", "validate"], &session.env);
+        session.run(&["item", "list"], 0);
+        let (work, _) = session.get(&line, 0);
         assert_eq!(
             work,
             WorkCounts::default(),
@@ -313,7 +300,7 @@ fn warm_get_of_code_reads_no_document() {
         let mut code = fs::read_to_string(&absolute).unwrap();
         code.push_str("// changed after the session opened\n");
         fs::write(&absolute, &code).unwrap();
-        let (work, result) = get(file);
+        let (work, result) = session.get(file, 0);
         let expected = WorkCounts {
             file_reads: 1,
             hashes: 1,
@@ -333,9 +320,7 @@ fn warm_get_of_code_reads_no_document() {
         );
 
         // The session kept its snapshot.
-        let work = run(&["get", &corpus.first_id]).work;
+        let work = session.run(&["get", &corpus.first_id], 0).work;
         assert_eq!((work.parses, work.snapshot_builds), (0, 0), "{work:?}");
-        run(&["daemon", "stop"]);
-    }
-    assert!(daemons.running().is_empty(), "a daemon runs after `stop`");
+    });
 }

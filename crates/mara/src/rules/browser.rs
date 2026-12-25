@@ -34,7 +34,7 @@ use super::{Left, Run};
 pub const MODULE: &str = "souffle.wasm";
 
 /// The most bytes of what Soufflé prints on either stream that the module reads: 64 KiB, as
-/// natively, and in provenance mode one more than [`REPLY_BYTES`] of its replies.
+/// natively, and in provenance mode [`REPLY_BYTES`] of its replies.
 pub const PRINTED_BYTES: usize = 64 << 10;
 
 /// A run for the worker to make.
@@ -115,7 +115,7 @@ pub fn pending() -> Vec<Pending> {
 pub fn supply(id: Hash, ran: Ran) {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let commands = state.commands.get(&id).cloned().unwrap_or_default();
+        let commands = state.commands.remove(&id).unwrap_or_default();
         let round = Rc::new(Round {
             ran,
             commands,
@@ -188,7 +188,7 @@ fn record(id: Hash, files: Vec<(String, Vec<u8>)>, commands: Option<Vec<String>>
             stdin,
             limits,
             stdout_bytes: match provenance {
-                true => REPLY_BYTES + 1,
+                true => REPLY_BYTES,
                 false => PRINTED_BYTES,
             },
         });

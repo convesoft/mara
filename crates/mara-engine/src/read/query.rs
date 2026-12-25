@@ -15,7 +15,7 @@ use crate::program::{Column, ColumnKind};
 use crate::snapshot::Snapshot;
 
 use super::node::ItemSummary;
-use super::page::{self, Envelope, Head, strings};
+use super::page::{self, Envelope, Head};
 use super::{Documents, FORMAT_VERSION, Page, Paging, ReadError, result_key};
 
 /// `query list`: every query, view, invariant and gate entry of `rules`, in the order of their
@@ -45,11 +45,7 @@ pub fn query_list<'r>(
             object.string("name", &entry.name);
             object.string("kind", entry.kind.name());
             object.string("description", &entry.description);
-            strings(
-                &mut object,
-                "inputs",
-                entry.inputs.iter().map(|input| input.name.as_str()),
-            );
+            object.strings("inputs", entry.inputs.iter().map(|input| &input.name));
             object.end();
             (entry, out)
         },
@@ -97,7 +93,7 @@ pub fn query_rows(
 ) -> Result<Page<QueryRow>, ReadError> {
     let snapshot = documents.snapshot;
     let mids = named_mids(snapshot, request);
-    let rows = selected_rows(snapshot, request);
+    let rows = rows_about(request, &mids);
     let relation = match &request.entry.consumer {
         Consumer::Rows { relation } => relation,
         _ => unreachable!("a query or view reads the rows of one relation"),
@@ -164,7 +160,12 @@ pub fn query_rows(
 
 /// Every row that the pages of [`query_rows`] hold, in their order.
 pub fn selected_rows<'a>(snapshot: &Snapshot, request: &RowsRequest<'a>) -> Vec<&'a Vec<Value>> {
-    let mids = named_mids(snapshot, request);
+    rows_about(request, &named_mids(snapshot, request))
+}
+
+/// The rows about the items with `mids`, or every row if there are none, in the order of their
+/// values.
+fn rows_about<'a>(request: &RowsRequest<'a>, mids: &BTreeSet<&str>) -> Vec<&'a Vec<Value>> {
     let mut rows: Vec<&Vec<Value>> = (request.rows.iter())
         .filter(|row| mids.is_empty() || about(row).is_some_and(|mid| mids.contains(mid)))
         .collect();

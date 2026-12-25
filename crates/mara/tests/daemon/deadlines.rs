@@ -68,19 +68,7 @@ fn a_request_that_runs_longer_than_the_silence_bound_is_answered() {
     let pauses = test.path().join("pauses");
     std::fs::create_dir(&pauses).unwrap();
     test.start_in(&project, &[("MARA_TEST_PAUSE", pauses.to_str().unwrap())]);
-    let create = [
-        "item",
-        "create",
-        "requirement",
-        "docs/reqs.mara.md",
-        "--title",
-        "Late",
-        "--field",
-        "status=draft",
-        "--body",
-        "Text.",
-    ];
-    let mut client = test.spawn_in(&project, &create);
+    let mut client = test.spawn_in(&project, &crate::create("Late"));
     let paused = pauses.join("paused");
     let started = Instant::now();
     while started.elapsed() < SILENCE + Duration::from_secs(3) {

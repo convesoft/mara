@@ -3,15 +3,14 @@
 //! set keeps the session it opened past that period. That the binary does not hold the variable's
 //! name is the one check of `pause_points.rs`.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crate::daemons::Daemons;
+use crate::daemon::Runtime;
 
 /// `mara` with `args` in a runtime directory of its own, with nothing else in its environment.
-fn mara(runtime: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+pub fn mara(runtime: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_mara"))
         .args(args)
         .current_dir(runtime)
@@ -39,15 +38,8 @@ fn a_release_build_has_no_test_idle_period() {
     if cfg!(debug_assertions) {
         panic!("the test idle period is absent from a release build only");
     }
-    // A short path, mode 0700: a runtime directory as "Lifecycle" requires.
-    let runtime = tempfile::Builder::new()
-        .prefix("mara-idle-")
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .expect("create a temporary directory");
-    // Kills the daemon of the test, also when the test fails.
-    let daemons = Daemons::new(runtime.path(), None);
-    let runtime = runtime.path();
+    let Runtime { daemons, dir } = &Runtime::new();
+    let runtime = dir.path();
     // A project, whose session the daemon opens as it starts.
     let project = runtime.join("p");
     std::fs::create_dir_all(project.join(".mara")).unwrap();

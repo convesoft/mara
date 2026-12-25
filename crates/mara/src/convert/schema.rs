@@ -6,13 +6,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use mara_engine::diagnostic::Diagnostic;
-use mara_engine::document::label_name;
 use mara_engine::schema::CODE_SOURCE;
 use mara_engine::write::label;
 
 use super::report::Entry;
 use super::toml_string;
 use super::yaml::{Node, Value};
+
+/// The schema name that a 0.3.0 value becomes, read as a label.
+pub use mara_engine::document::label_name as name_of;
+pub use mara_engine::schema::is_name;
 
 /// The name of the 0.3.0 field that holds an item's status.
 pub const STATUS: &str = "status";
@@ -171,23 +174,6 @@ fn key(name: &str) -> String {
     } else {
         toml_string(name)
     }
-}
-
-/// Whether `name` is a schema name: lowercase ASCII letters and digits in parts joined by single
-/// `_` or `-`.
-pub fn is_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.split(['_', '-']).all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        })
-}
-
-/// The schema name that a 0.3.0 value becomes, read as a label.
-pub fn name_of(value: &str) -> String {
-    label_name(value)
 }
 
 /// Reads the 0.3.0 schema at `path`, already parsed. What the converted schema leaves out joins
@@ -370,18 +356,18 @@ pub fn read(
         let same_type = reader.flag(node, "same_flavour", &place);
         let code_source = reader.flag(node, "code_source", &place);
         let mut allowed: Vec<(String, Vec<String>)> = Vec::new();
-        for source in &sources {
+        for source in sources {
             let to: Vec<String> = match same_type {
-                true if targets.contains(source) => vec![source.clone()],
+                true if targets.contains(&source) => vec![source.clone()],
                 true => continue,
                 false => targets.clone(),
             };
-            if !to.is_empty() && !allowed.iter().any(|(other, _)| other == source) {
-                allowed.push((source.clone(), to));
+            if !to.is_empty() && !allowed.iter().any(|(other, _)| *other == source) {
+                allowed.push((source, to));
             }
         }
         if code_source && !targets.is_empty() && !same_type {
-            allowed.push((CODE_SOURCE.to_owned(), targets.clone()));
+            allowed.push((CODE_SOURCE.to_owned(), targets));
         }
         let acyclic = reader.acyclic(node, &place);
         if allowed.is_empty() {

@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 
 use serde_json::json;
 
+use crate::file_limit::limit_file_size;
 use crate::grammar::links;
 use crate::{Project, item, paused, unchanged};
 
@@ -448,41 +449,15 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
         Stop::Killed | Stop::TemporaryFails => {
             let mut command = project.mara(&RENAME, &[]);
             let ignore = stop == Stop::TemporaryFails;
-            let limit = limit as libc::rlim_t;
-            // SAFETY: the closure runs in the child before `exec` and calls only
-            // `getrlimit`, `setrlimit` and `signal`, which are async-signal-safe.
-            unsafe {
-                command.pre_exec(move || {
-                    let size = libc::rlimit {
-                        rlim_cur: limit,
-                        rlim_max: limit,
-                    };
-                    if libc::setrlimit(libc::RLIMIT_FSIZE, &size) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    // A soft core limit of 1 byte where the hard limit allows it: then a piped
-                    // `core_pattern` records no crash for SIGXFSZ.
-                    let mut core = libc::rlimit {
-                        rlim_cur: 0,
-                        rlim_max: 0,
-                    };
-                    if libc::getrlimit(libc::RLIMIT_CORE, &mut core) == 0 && core.rlim_max >= 1 {
-                        core.rlim_cur = 1;
-                        libc::setrlimit(libc::RLIMIT_CORE, &core);
-                    }
-                    let action = if ignore { libc::SIG_IGN } else { libc::SIG_DFL };
-                    libc::signal(libc::SIGXFSZ, action);
-                    Ok(())
-                });
-            }
+            limit_file_size(&mut command, limit, ignore);
             command.output().expect("run mara")
         }
         Stop::Changed => {
-            let text = padded.clone() + "// Changed by another program.\n";
-            changed = Some(text.clone().into_bytes());
+            let text = padded + "// Changed by another program.\n";
+            let text: &[u8] = changed.insert(text.into_bytes());
             paused(&project, &RENAME, |held| {
                 if held == file {
-                    project.write(file, &text);
+                    project.write(file, text);
                 }
             })
             .0
@@ -536,11 +511,11 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
     }
     for (at, path) in ORDER.iter().enumerate() {
         let expected = match at {
-            _ if at < index => new[path].clone(),
-            _ if at == index => changed.clone().unwrap_or_else(|| old[path].clone()),
-            _ => old[path].clone(),
+            _ if at < index => &new[path],
+            _ if at == index => changed.as_ref().unwrap_or(&old[path]),
+            _ => &old[path],
         };
-        assert!(project.bytes(path) == expected, "{case}: {path}");
+        assert!(project.bytes(path) == *expected, "{case}: {path}");
     }
     // Before the rerun, the markers already written name the new ID and do not resolve yet.
     let problems = project.problems();

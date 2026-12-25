@@ -2,17 +2,25 @@
 
 #![cfg(unix)]
 
+#[path = "support/command.rs"]
+mod command;
+#[path = "support/file_limit.rs"]
+mod file_limit;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use mara_engine::document::is_mid;
 use serde_json::Value;
+
+use command::mara;
+use file_limit::limit_file_size;
 
 const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
 
@@ -119,19 +127,8 @@ impl Project {
 
     /// `mara --format <format> <args>` in the project, with an empty environment.
     fn command_as(&self, format: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
-        command
-            .args(["--format", format])
-            .args(args)
-            .current_dir(&self.root)
-            .env_clear()
-            // cargo-affected names the file for this test's coverage; without it an instrumented
-            // `mara` writes a profile into the directory it runs in.
-            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-            .env("MARA_NO_DAEMON", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut command = mara(&self.root);
+        command.args(["--format", format]).args(args);
         command
     }
 
@@ -424,7 +421,7 @@ fn separates_an_item_with_a_malformed_or_missing_id() {
             "## Passkeys\n\n{rows}{id_row}| Status | Draft |\n\nUsers sign in with passkeys.\n"
         );
         let before = format!("# Auth\n\n---\n\n{}{section}", old_item());
-        let project = Project::with(&[(path, before.clone())]);
+        let project = Project::with(&[(path, before)]);
         let line = 15;
         let expected = [
             at("missing-separator", path, line),
@@ -461,7 +458,7 @@ fn separates_an_item_after_custom_html_and_adds_no_anchor() {
     let section = "<a id=\"passkeys\"></a>\n\n## Passkeys\n\n| Type | Requirement |\n| --- | --- |\n\
                    | ID | REQ-PASSKEYS |\n| Status | Draft |\n\nUsers sign in with passkeys.\n";
     let before = format!("# Auth\n\n---\n\n{}\n{section}", old_item());
-    let project = Project::with(&[(path, before.clone())]);
+    let project = Project::with(&[(path, before)]);
     let expected = [
         at("missing-separator", path, 16),
         at("incomplete-item", path, 16),
@@ -1340,36 +1337,7 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
                 Stop::Killed | Stop::WriteFails => {
                     let mut command = project.command(&["project", "fix"]);
                     let ignore = matches!(stop, Stop::WriteFails);
-                    let limit = limit as libc::rlim_t;
-                    // SAFETY: the closure runs in the child before `exec` and calls only
-                    // `getrlimit`, `setrlimit` and `signal`, which are async-signal-safe.
-                    unsafe {
-                        command.pre_exec(move || {
-                            let rlimit = libc::rlimit {
-                                rlim_cur: limit,
-                                rlim_max: limit,
-                            };
-                            if libc::setrlimit(libc::RLIMIT_FSIZE, &rlimit) != 0 {
-                                return Err(std::io::Error::last_os_error());
-                            }
-                            // A soft core limit of 1 byte where the hard limit allows it: then a
-                            // piped `core_pattern` records no crash for SIGXFSZ.
-                            let mut core = libc::rlimit {
-                                rlim_cur: 0,
-                                rlim_max: 0,
-                            };
-                            if libc::getrlimit(libc::RLIMIT_CORE, &mut core) == 0
-                                && core.rlim_max >= 1
-                            {
-                                core.rlim_cur = 1;
-                                libc::setrlimit(libc::RLIMIT_CORE, &core);
-                            }
-                            if ignore {
-                                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
-                            }
-                            Ok(())
-                        });
-                    }
+                    limit_file_size(&mut command, limit, ignore);
                     Run::of(command.output().unwrap())
                 }
                 Stop::Changed | Stop::RenameFails => {
@@ -1440,6 +1408,24 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
             assert_eq!(project.diagnostics(), left, "{name}");
         }
     }
+}
+
+/// The limit kills a writer whose test process ignores `SIGXFSZ`, as some launchers make it.
+#[test]
+fn the_file_size_limit_kills_a_fix_that_inherits_an_ignored_signal() {
+    let project = Project::with(&three_directories());
+    let mut command = project.command(&["project", "fix"]);
+    // SAFETY: the closure runs in the child before `exec` and calls only `signal`, which is
+    // async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    limit_file_size(&mut command, 1, false);
+    let run = Run::of(command.output().unwrap());
+    assert_eq!(run.status.signal(), Some(libc::SIGXFSZ), "{run:?}");
 }
 
 /// A fix started while another writer holds the lock waits, then applies to what that writer left.

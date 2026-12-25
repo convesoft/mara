@@ -26,6 +26,7 @@ use mara_engine::evaluation::explain::{EXIT, START};
 use mara_engine::evaluation::explain::{Explainer, Explanation, Target, Vocabulary};
 use mara_engine::evaluation::{self, Exit, Fault, Limit, Rows};
 use mara_engine::facts::Relation;
+#[cfg(not(target_arch = "wasm32"))]
 use mara_engine::work::WorkCounts;
 
 use super::{Left, Run, read_rows};
@@ -81,15 +82,8 @@ pub fn explain(
     console.finish(exit)
 }
 
-/// The run in provenance mode of a browser workspace ([`super::browser::explain`]).
 #[cfg(target_arch = "wasm32")]
-pub fn explain(
-    run: &Run,
-    select: &mut dyn FnMut(&Rows) -> Vec<Target>,
-    work: &mut WorkCounts,
-) -> Result<Explained, Fault> {
-    super::browser::explain(run, select, work)
-}
+pub use super::browser::explain;
 
 /// What a console receives from Soufflé's standard output.
 pub(super) enum Reply {
@@ -491,7 +485,7 @@ impl Provenance<'_, '_> {
                         "provenance mode aborted: {}",
                         match after.trim() {
                             "" => "Soufflé failed without a message".to_owned(),
-                            text => quote(text),
+                            text => evaluation::quote(text),
                         }
                     ),
                     (None, false, Some(reason)) => reason,
@@ -523,18 +517,6 @@ fn aborted(exit: Exit, after: &str) -> bool {
 /// not [`aborted`], as a successful run does.
 fn settled(filled: bool, exit: Exit, after: &str) -> bool {
     filled && exit.limit.is_none() && !aborted(exit, after)
-}
-
-/// At most [`evaluation::QUOTED_BYTES`] of `text`.
-fn quote(text: &str) -> String {
-    let mut end = text.len().min(evaluation::QUOTED_BYTES);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    match end < text.len() {
-        true => format!("{}…", &text[..end]),
-        false => text.to_owned(),
-    }
 }
 
 #[cfg(test)]

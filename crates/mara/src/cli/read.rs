@@ -1,6 +1,5 @@
 //! `search`, `get`, `relation list`, `item list`, `schema list` and `schema get`
-//! (`docs/retrieval.mara.md`, `docs/retrieval.mara.md` and REQ-SCHEMA-INSPECTION in
-//! `docs/project.mara.md`).
+//! (`docs/retrieval.mara.md` and REQ-SCHEMA-INSPECTION in `docs/project.mara.md`).
 //!
 //! Each refuses a project whose configuration or schema has an error, with those diagnostics.
 
@@ -83,14 +82,12 @@ pub const SCHEMA_GET: Operation = Operation {
     run: Run::Document(schema_get),
 };
 
-/// `<node>`: what `get` and `relation list` read.
 const NODE: Argument = Argument {
     name: "node",
     help: "An item's ID or MID, `<path>:<line>` of an item, a narrative unit or a line of code, \
            or the `<path>` of a document or code file.",
 };
 
-/// `--type <name>`: items of this type. Repeatable.
 const TYPE: Opt = Opt {
     name: "type",
     value: "name",
@@ -101,7 +98,6 @@ const TYPE: Opt = Opt {
     check: |_| Ok(()),
 };
 
-/// `--field <key>=<value>`: items with this row. Repeatable.
 const FIELD: Opt = Opt {
     name: "field",
     value: "key=value",
@@ -115,8 +111,6 @@ const FIELD: Opt = Opt {
     },
 };
 
-/// `--relation <name>`: connections of this relation, by its forward or inverse name.
-/// Repeatable.
 const RELATION: Opt = Opt {
     name: "relation",
     value: "name",
@@ -128,7 +122,6 @@ const RELATION: Opt = Opt {
     check: |_| Ok(()),
 };
 
-/// `--id <id-or-mid>`: the items with this `ID` value or MID. Repeatable.
 const ID: Opt = Opt {
     name: "id",
     value: "id-or-mid",
@@ -258,7 +251,7 @@ fn item_list(context: &mut Context, args: &Args) -> Result<Response, Failure> {
             }
         };
         Ok(respond(
-            page.json.clone(),
+            page.json,
             human,
             documents.diagnostics,
             page.next_cursor,
@@ -277,25 +270,22 @@ fn relation_list(context: &mut Context, args: &Args) -> Result<Response, Failure
         snapshot: &generation.snapshot,
         diagnostics: &generation.diagnostics,
     };
-    let documents = &documents;
-    let listed = (|| {
-        let address = args.argument(0);
-        let paging = paging(args, &cursor);
-        let page = read::relation_list(documents, Some(&code), address, &names, &paging)?;
-        let human = |out: &mut String| {
-            let _ = writeln!(out, "{}", node_line(&page.node));
-            for connection in &page.page.records {
-                connection_line(out, connection);
-            }
-        };
-        Ok(respond(
-            page.page.json.clone(),
-            human,
-            documents.diagnostics,
-            page.page.next_cursor,
-        ))
-    })();
-    listed.map_err(failure)
+    let address = args.argument(0);
+    let paging = paging(args, &cursor);
+    let page =
+        read::relation_list(&documents, Some(&code), address, &names, &paging).map_err(failure)?;
+    let human = |out: &mut String| {
+        let _ = writeln!(out, "{}", node_line(&page.node));
+        for connection in &page.page.records {
+            connection_line(out, connection);
+        }
+    };
+    Ok(respond(
+        page.page.json,
+        human,
+        documents.diagnostics,
+        page.page.next_cursor,
+    ))
 }
 
 /// The path that `address` names when it may name a code file: neither an ID nor a MID, with
@@ -334,14 +324,7 @@ fn get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
             failure.diagnostics.extend(listed);
             failure
         })?;
-        let human = |out: &mut String| portion_lines(out, &portion);
-        let next = portion.next_cursor;
-        return Ok(respond(
-            portion.json.clone(),
-            human,
-            documents.diagnostics,
-            next,
-        ));
+        return Ok(respond_portion(portion, documents.diagnostics));
     };
     let (hash, contents) =
         inputs
@@ -371,9 +354,7 @@ fn get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         &diagnostics,
     )
     .map_err(failure)?;
-    let human = |out: &mut String| portion_lines(out, &portion);
-    let next = portion.next_cursor;
-    Ok(respond(portion.json.clone(), human, &diagnostics, next))
+    Ok(respond_portion(portion, &diagnostics))
 }
 
 fn schema_list(context: &mut Context, args: &Args) -> Result<Response, Failure> {
@@ -381,7 +362,7 @@ fn schema_list(context: &mut Context, args: &Args) -> Result<Response, Failure> 
     with_schema(context, |layer| {
         let page = read::schema_list(layer, &paging(args, &cursor))?;
         let human = |out: &mut String| page.records.iter().for_each(|d| declaration_line(out, d));
-        Ok(respond(page.json.clone(), human, &[], page.next_cursor))
+        Ok(respond(page.json, human, &[], page.next_cursor))
     })
 }
 
@@ -390,7 +371,7 @@ fn schema_get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     with_schema(context, |layer| {
         let page = read::schema_get(layer, args.argument(0), &paging(args, &cursor))?;
         let human = |out: &mut String| page.records.iter().for_each(|d| declaration(out, d));
-        Ok(respond(page.json.clone(), human, &[], page.next_cursor))
+        Ok(respond(page.json, human, &[], page.next_cursor))
     })
 }
 
@@ -438,7 +419,7 @@ pub(super) fn respond_keeping(
     }
 }
 
-/// How a node reads in one line, starting with `<path>:<line>: `.
+/// How a node reads in one line, starting with `<path>:<line>: ` when it has a line.
 fn node_line(node: &NodeSummary) -> String {
     match node {
         NodeSummary::Item(item) => item_line(item),
@@ -501,30 +482,34 @@ fn connection_line(out: &mut String, connection: &Connection) {
     );
 }
 
-fn portion_lines(out: &mut String, portion: &Portion) {
-    let _ = writeln!(out, "{}", node_line(&portion.node));
-    if let NodeSummary::Item(item) = &portion.node {
-        let _ = writeln!(out, "MID: {}", item.mid);
-    }
-    if let Some(revision) = &portion.revision {
-        let _ = writeln!(out, "revision: {revision}");
-    }
-    let path = portion.node.location().0;
-    for row in &portion.rows {
-        let more = if row.partial {
-            " (continued on the next page)"
-        } else {
-            ""
-        };
-        let _ = writeln!(out, "{path}:{}: {}: {}{more}", row.line, row.key, row.value);
-    }
-    if !portion.content.is_empty() {
-        out.push('\n');
-        out.push_str(&portion.content);
-        if !portion.content.ends_with(['\n', '\r']) {
-            out.push('\n');
+/// The result of `get`: one page of a node.
+fn respond_portion(portion: Portion, diagnostics: &[Diagnostic]) -> Response {
+    let human = |out: &mut String| {
+        let _ = writeln!(out, "{}", node_line(&portion.node));
+        if let NodeSummary::Item(item) = &portion.node {
+            let _ = writeln!(out, "MID: {}", item.mid);
         }
-    }
+        if let Some(revision) = &portion.revision {
+            let _ = writeln!(out, "revision: {revision}");
+        }
+        let path = portion.node.location().0;
+        for row in &portion.rows {
+            let more = if row.partial {
+                " (continued on the next page)"
+            } else {
+                ""
+            };
+            let _ = writeln!(out, "{path}:{}: {}: {}{more}", row.line, row.key, row.value);
+        }
+        if !portion.content.is_empty() {
+            out.push('\n');
+            out.push_str(&portion.content);
+            if !portion.content.ends_with(['\n', '\r']) {
+                out.push('\n');
+            }
+        }
+    };
+    respond(portion.json, human, diagnostics, portion.next_cursor)
 }
 
 /// One declaration in one line, as `schema list` shows it.

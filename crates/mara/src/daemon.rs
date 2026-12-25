@@ -163,7 +163,7 @@ impl Runtime {
             Ok(()) => fs::set_permissions(&self.directory, fs::Permissions::from_mode(0o700))?,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => {
-                return Err(annotate(error, "cannot create", &self.directory));
+                return Err(annotate(&error, "cannot create", &self.directory));
             }
         }
         self.check().map(drop)
@@ -201,7 +201,6 @@ impl Runtime {
                 Err(error) => match fs::symlink_metadata(&self.lock) {
                     Ok(metadata) if error.kind() == io::ErrorKind::PermissionDenied => metadata,
                     _ => {
-                        let error = io::Error::new(error.kind(), error.to_string());
                         return Err(annotate(error, "cannot open the daemon lock", &self.lock));
                     }
                 },
@@ -229,7 +228,7 @@ impl Runtime {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&staged)
-            .map_err(|error| annotate(error, "cannot create the daemon lock", &staged))?;
+            .map_err(|error| annotate(&error, "cannot create the daemon lock", &staged))?;
         let linked = file
             .set_permissions(fs::Permissions::from_mode(0o600))
             .and_then(|()| match fs::hard_link(&staged, &self.lock) {
@@ -237,7 +236,7 @@ impl Runtime {
                 linked => linked,
             });
         let _ = fs::remove_file(&staged);
-        linked.map_err(|error| annotate(error, "cannot create the daemon lock", &self.lock))
+        linked.map_err(|error| annotate(&error, "cannot create the daemon lock", &self.lock))
     }
 
     /// A name for a new lock before it is linked into place, which no other call of any live
@@ -259,13 +258,13 @@ impl Runtime {
         let bound = UnixListener::bind(&self.socket);
         // SAFETY: as above.
         unsafe { libc::umask(umask) };
-        let listener = bound.map_err(|error| annotate(error, "cannot listen on", &self.socket))?;
+        let listener = bound.map_err(|error| annotate(&error, "cannot listen on", &self.socket))?;
         let checked = fs::set_permissions(&self.socket, fs::Permissions::from_mode(0o600))
             .and_then(|()| fs::symlink_metadata(&self.socket))
             .and_then(|metadata| private_socket(&metadata).map_err(io::Error::other));
         if let Err(error) = checked {
             let _ = fs::remove_file(&self.socket);
-            return Err(annotate(error, "cannot restrict", &self.socket));
+            return Err(annotate(&error, "cannot restrict", &self.socket));
         }
         Ok(listener)
     }
@@ -293,7 +292,7 @@ impl Runtime {
                 io::Error::other(format!("`{}` {reason}; remove it", self.socket.display()))
             })?,
             Err(error) if not_found(&error) => return Ok(None),
-            Err(error) => return Err(annotate(error, "cannot examine", &self.socket)),
+            Err(error) => return Err(annotate(&error, "cannot examine", &self.socket)),
         }
         match connect_within(&self.socket, CONNECT_TIMEOUT) {
             Ok(stream) => {
@@ -308,7 +307,7 @@ impl Runtime {
             Err(error) if not_found(&error) || error.kind() == io::ErrorKind::ConnectionRefused => {
                 Ok(None)
             }
-            Err(error) => Err(annotate(error, "cannot connect to", &self.socket)),
+            Err(error) => Err(annotate(&error, "cannot connect to", &self.socket)),
         }
     }
 }
@@ -556,33 +555,30 @@ fn private_directory(path: &Path) -> Result<bool, String> {
         Err("is a symbolic link".to_owned())
     } else if !metadata.is_dir() {
         Err("is no directory".to_owned())
-    } else if metadata.uid() != user() {
-        Err(format!(
-            "belongs to user {}, not to this user",
-            metadata.uid()
-        ))
-    } else if metadata.mode() & 0o7777 != 0o700 {
-        Err(format!(
-            "has mode {:04o}, not 0700",
-            metadata.mode() & 0o7777
-        ))
     } else {
-        Ok(true)
+        private(&metadata, 0o700).map(|()| true)
     }
 }
 
 /// Why a file is no socket of this user with mode 0600.
 fn private_socket(metadata: &fs::Metadata) -> Result<(), String> {
-    let mode = metadata.mode() & 0o7777;
     if !metadata.file_type().is_socket() {
         Err("is no socket".to_owned())
-    } else if metadata.uid() != user() {
+    } else {
+        private(metadata, 0o600)
+    }
+}
+
+/// Why a file does not belong to this user with mode exactly `expected`, special bits included.
+fn private(metadata: &fs::Metadata, expected: u32) -> Result<(), String> {
+    let mode = metadata.mode() & 0o7777;
+    if metadata.uid() != user() {
         Err(format!(
             "belongs to user {}, not to this user",
             metadata.uid()
         ))
-    } else if mode != 0o600 {
-        Err(format!("has mode {mode:04o}, not 0600"))
+    } else if mode != expected {
+        Err(format!("has mode {mode:04o}, not {expected:04o}"))
     } else {
         Ok(())
     }
@@ -593,7 +589,7 @@ fn not_found(error: &io::Error) -> bool {
 }
 
 /// `error` with what was done and the path it concerns.
-fn annotate(error: io::Error, what: &str, path: &Path) -> io::Error {
+fn annotate(error: &io::Error, what: &str, path: &Path) -> io::Error {
     io::Error::new(
         error.kind(),
         format!("{what} `{}`: {error}", path.display()),
@@ -662,7 +658,6 @@ mod tests {
                 thread.join().unwrap().unwrap();
             }
         });
-        // Only the lock is left, of mode 0600.
         let names: Vec<_> = fs::read_dir(&runtime.directory)
             .unwrap()
             .map(|entry| entry.unwrap().file_name())

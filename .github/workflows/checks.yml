@@ -77,11 +77,15 @@ jobs:
         if: inputs.suite == 'hosts' && (inputs.shard == 1 || steps.scope.outputs.scope == 'full')
         run: echo "hosts=true" >> "$GITHUB_OUTPUT"
 
+      # The restores and the setup action need nothing from each other, so they run side by side
+      # until the step that waits for them.
+      #
       # The pinned Rust toolchain, which setup otherwise downloads on every job. Its directories
       # start with the version, and those of the image's own toolchain do not. The setup action
       # itself restores nothing, because the release shares it.
       - name: Restore the Rust toolchain
         id: toolchain
+        background: true
         if: &needs-setup >-
           steps.job.outputs.hosts == 'true' ||
           (inputs.suite == 'release' && steps.scope.outputs.scope != 'validate') ||
@@ -93,23 +97,14 @@ jobs:
             ~/.rustup/update-hashes/[0-9]*
           key: rust-toolchain-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
 
-      # A restore that fails halfway reports a miss and can leave files that rustup would take for
-      # an installed toolchain. Setup then installs it anew.
-      - name: Remove a toolchain that was not restored whole
-        if: steps.toolchain.outcome == 'success' && steps.toolchain.outputs.cache-hit != 'true'
-        run: rm -rf ~/.rustup/toolchains/[0-9]* ~/.rustup/update-hashes/[0-9]*
-
-      # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
+      # The tools, cargo-nextest included, and the dependencies, as the release sets them up. The
+      # Rust toolchain is still being restored, so a step below installs it.
       - uses: ./.github/actions/setup
+        id: setup
+        background: true
         if: *needs-setup
-
-      # One job of each architecture saves it, before the checks, so that a failure does not matter.
-      - name: Save the Rust toolchain
-        if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate' && steps.toolchain.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
         with:
-          path: *toolchain-paths
-          key: ${{ steps.toolchain.outputs.cache-primary-key }}
+          rust: "false"
 
       # Separate optimized dependencies from the debug cache. Lint-only
       # jobs can reuse the debug cache without downloading release builds.
@@ -123,6 +118,7 @@ jobs:
 
       - name: Restore Cargo's build directories and registry
         id: cargo
+        background: true
         if: *needs-setup
         uses: actions/cache/restore@v6
         with:
@@ -139,6 +135,7 @@ jobs:
       # passes its checks, so a binary of an older script must not be restored.
       - name: Restore Soufflé
         id: souffle
+        background: true
         if: >-
           steps.job.outputs.hosts == 'true' || (inputs.suite == 'release' && steps.scope.outputs.release == 'true') ||
           (inputs.suite == 'native' && steps.scope.outputs.scope == 'full')
@@ -153,18 +150,14 @@ jobs:
       - name: Restore Soufflé's WebAssembly module
         if: steps.job.outputs.hosts == 'true' && steps.scope.outputs.browser == 'true'
         id: souffle-wasm
+        background: true
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5-wasm
           key: souffle-wasm-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle-wasm.sh', 'scripts/souffle-records.patch', 'scripts/souffle-emscripten.patch', 'scripts/souffle-wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
 
-      # The Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, only to build
-      # the module.
-      - name: Install the Emscripten SDK
-        if: steps.job.outputs.hosts == 'true' && steps.scope.outputs.browser == 'true' && steps.souffle-wasm.outputs.cache-hit != 'true'
-        uses: ./.github/actions/emscripten
-
       - name: Restore the newest baseline for this architecture
+        background: true
         if: steps.job.outputs.hosts == 'true' && contains(fromJSON('["affected","in-process"]'), steps.scope.outputs.scope)
         uses: actions/cache/restore@v6
         with:
@@ -178,6 +171,35 @@ jobs:
           restore-keys: |
             affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
             affected-v2-${{ runner.arch }}-
+
+      # Waits for every background step above and fails the job when one of them failed. Their
+      # outputs and the tools exist only from here on.
+      - name: Wait for the restores and the setup
+        wait-all:
+
+      # A restore that fails halfway reports a miss and can leave files that rustup would take for
+      # an installed toolchain. The next step then installs it anew.
+      - name: Remove a toolchain that was not restored whole
+        if: steps.toolchain.outcome == 'success' && steps.toolchain.outputs.cache-hit != 'true'
+        run: rm -rf ~/.rustup/toolchains/[0-9]* ~/.rustup/update-hashes/[0-9]*
+
+      - name: Install the Rust toolchain
+        if: *needs-setup
+        run: rustup toolchain install
+
+      # One job of each architecture saves it, before the checks, so that a failure does not matter.
+      - name: Save the Rust toolchain
+        if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate' && steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: *toolchain-paths
+          key: ${{ steps.toolchain.outputs.cache-primary-key }}
+
+      # The Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, only to build
+      # the module.
+      - name: Install the Emscripten SDK
+        if: steps.job.outputs.hosts == 'true' && steps.scope.outputs.browser == 'true' && steps.souffle-wasm.outputs.cache-hit != 'true'
+        uses: ./.github/actions/emscripten
 
       # The two longest builds start here and run beside the steps before the checks that need
       # them. Each condition is that of a later command that runs the same build, so that command

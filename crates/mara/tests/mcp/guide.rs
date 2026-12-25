@@ -8,16 +8,11 @@ use serde_json::json;
 
 use crate::{Dir, Server, cli};
 
-/// The heading that opens the full guide in both renderings.
-const HEADING: &str = "# Mara workflow\n";
-/// Its sections, in order.
-const SECTIONS: [&str; 5] = [
-    "## Find and read",
-    "## Author",
-    "## Repair after hand edits",
-    "## Link code",
-    "## Validate",
-];
+#[path = "../support/guide.rs"]
+mod shared;
+
+use shared::{HEADING, full_guide};
+
 /// The tools the full guide leaves to the notes.
 const NOTE_TOOLS: [&str; 2] = ["project_init", "project_convert"];
 /// The most characters of the instructions.
@@ -108,16 +103,6 @@ fn prime(directory: &Path, options: &[&str]) -> String {
     run.json()["text"].as_str().unwrap().to_owned()
 }
 
-fn full_guide(seen: &Seen) {
-    let text = &seen.instructions;
-    assert!(text.starts_with(HEADING), "{text}");
-    let mut at = 0;
-    for section in SECTIONS {
-        let found = text[at..].find(&format!("\n{section}\n"));
-        at += found.unwrap_or_else(|| panic!("no section {section:?} in order:\n{text}"));
-    }
-}
-
 // @mara verifies REQ-AGENT-GUIDE
 #[test]
 fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() {
@@ -131,7 +116,7 @@ fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() 
         (&unbound, false, prime(&root, &[])),
         (&bound, true, prime(&outside.root(), &["--project", named])),
     ] {
-        full_guide(seen);
+        full_guide(&seen.instructions);
         seen.check_names(&prime, bound);
         for rule in [
             "Update and delete also accept `<path>:<line>`, as do the source and target",

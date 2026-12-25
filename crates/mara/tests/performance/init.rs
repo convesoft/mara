@@ -49,10 +49,7 @@ fn project_init_growth_per_doubling() {
     if cfg!(debug_assertions) {
         panic!("scaling tests require a release build");
     }
-    let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| (size, Corpus::generate(size, SEED)))
-        .collect();
+    let corpora = scaling::corpora();
     let targets = targets();
     let mut runs = 0;
     scaling::check_growth(&corpora, "mara project init", |_, corpus| {

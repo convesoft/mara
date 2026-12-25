@@ -6,44 +6,23 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Browser } from "playwright";
-import { afterAll, beforeAll, describe, test } from "vitest";
+import { describe, test } from "vitest";
 
 import {
   type Arguments,
   type Json,
-  type Page,
-  type Server,
+  browserSuite,
   cli,
   env,
-  launchBrowser,
-  openPage,
-  requireSouffle,
-  startServer,
 } from "../support/hosts.ts";
 import { Compared } from "../support/workspace.ts";
 
 describe("a browser workspace evaluates the engineering template as CLI direct mode", { timeout: 600_000 }, () => {
-  let server: Server;
-  let browser: Browser;
-  let page: Page;
+  const suite = browserSuite({ souffle: true });
   const described = JSON.parse(readFileSync(join(env("MARA_HOSTS_FIXTURES"), "corpus.json"), "utf8"));
 
-  beforeAll(async () => {
-    requireSouffle();
-    server = await startServer();
-    browser = await launchBrowser();
-    page = await openPage(browser, server);
-  });
-
-  afterAll(async () => {
-    await page?.close();
-    await browser?.close();
-    await server?.close();
-  });
-
   test("every query and view, the gate with the corpus's inputs and the report of its failing row", async () => {
-    const workspace = await Compared.create(page, "corpus");
+    const workspace = await Compared.create(suite.page, "corpus");
     const results = JSON.parse(workspace.supplied.files.get(described.results)!.toString("utf8"));
     const supplied: Arguments = {
       candidate: described.candidate,
@@ -83,7 +62,7 @@ describe("a browser workspace evaluates the engineering template as CLI direct m
   });
 
   test("a validation needs all shards to pass, but one failure settles it", async () => {
-    const workspace = await Compared.create(page, "corpus");
+    const workspace = await Compared.create(suite.page, "corpus");
     const listed = await workspace.request("item_list", { type: ["validation"], limit: 1 });
     const id = listed.items[0].id;
     const stamps = await workspace.request("query_execute", { name: "result-stamps", id: [id] });

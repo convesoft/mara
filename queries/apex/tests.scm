@@ -12,6 +12,5 @@
     (modifier (testMethod)))
   name: (identifier) @test.name) @test.definition
 
-; Classes around tests.
 (class_declaration
   name: (identifier) @namespace.name) @namespace.definition

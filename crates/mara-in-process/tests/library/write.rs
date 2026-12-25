@@ -5,14 +5,15 @@
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use super::fixture::TempDir;
 use super::stat::visibly;
 use mara::inputs::Inputs;
 use mara::write::{self, Basis, FileWrite, WriteError, WriteLock};
@@ -28,35 +29,12 @@ const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[doc
 
 const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\"]\n\n[types.requirement]\nid_prefix = \"REQ-\"\ndescription = \"A requirement.\"\n\n[relations.refines]\ninverse = \"refined_by\"\ndescription = \"Refines.\"\ntargets = { requirement = [\"requirement\"] }\n";
 
-/// A project in its own temporary directory, removed on drop.
-struct Project {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
+/// A project with the configuration and schema above and nothing else.
+fn new_project() -> TempDir {
+    TempDir::project("mara-write-", CONFIG, SCHEMA)
 }
 
-impl Project {
-    fn new() -> Project {
-        let dir = tempfile::Builder::new()
-            .prefix("mara-write-")
-            .tempdir()
-            .expect("create a temporary directory");
-        let root = fs::canonicalize(dir.path()).unwrap();
-        let project = Project { _dir: dir, root };
-        project.write(".mara/config.toml", CONFIG);
-        project.write(".mara/schema.toml", SCHEMA);
-        project
-    }
-
-    fn path(&self, relative: &str) -> PathBuf {
-        self.root.join(relative)
-    }
-
-    fn write(&self, relative: &str, contents: &str) {
-        let path = self.path(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
-    }
-
+impl TempDir {
     fn read(&self, relative: &str) -> String {
         fs::read_to_string(self.path(relative)).unwrap()
     }
@@ -139,7 +117,7 @@ fn create(path: &str, contents: &str) -> FileWrite {
     }
 }
 
-fn apply(project: &Project, files: &[FileWrite]) -> (Result<(), WriteError>, WorkCounts) {
+fn apply(project: &TempDir, files: &[FileWrite]) -> (Result<(), WriteError>, WorkCounts) {
     let lock = WriteLock::take(&project.root).unwrap();
     let mut work = WorkCounts::default();
     (write::apply(&lock, files, &mut work), work)
@@ -153,7 +131,7 @@ fn refused(result: Result<(), WriteError>) -> WriteError {
 
 #[test]
 fn replaces_each_file_and_keeps_its_mode_and_every_other_file() {
-    let project = Project::new();
+    let project = new_project();
     project.write("docs/a.mara.md", &document("REQ-AAA"));
     project.write("docs/b/b.mara.md", &document("REQ-BBB"));
     project.write("docs/c.mara.md", &document("REQ-CCC"));
@@ -197,7 +175,7 @@ fn replaces_each_file_and_keeps_its_mode_and_every_other_file() {
 
 #[test]
 fn refuses_an_edit_whose_file_changed_and_writes_nothing() {
-    let project = Project::new();
+    let project = new_project();
     project.write("docs/a.mara.md", &document("REQ-AAA"));
     project.write("docs/b.mara.md", &document("REQ-BBB"));
     let inputs = project.inputs(settled());
@@ -249,7 +227,7 @@ fn refuses_an_edit_whose_file_changed_and_writes_nothing() {
 
 #[test]
 fn checks_read_a_file_again_only_when_the_two_second_rule_says_so() {
-    let project = Project::new();
+    let project = new_project();
     project.write("docs/a.mara.md", &document("REQ-AAA"));
 
     // Read by a request right after it changed: each check reads and hashes it again.
@@ -276,7 +254,7 @@ fn checks_read_a_file_again_only_when_the_two_second_rule_says_so() {
 
 #[test]
 fn reads_a_basis_for_a_file_outside_the_snapshot() {
-    let project = Project::new();
+    let project = new_project();
     project.write(".mara/report.json", "{}\n");
     let lock = WriteLock::take(&project.root).unwrap();
     let mut work = WorkCounts::default();
@@ -304,7 +282,7 @@ fn reads_a_basis_for_a_file_outside_the_snapshot() {
 
 #[test]
 fn follows_no_symbolic_link() {
-    let project = Project::new();
+    let project = new_project();
     let outside = tempfile::tempdir().unwrap();
     fs::write(outside.path().join("target.mara.md"), "outside\n").unwrap();
     symlink(
@@ -350,7 +328,7 @@ fn follows_no_symbolic_link() {
 
 #[test]
 fn a_writer_waits_while_another_holds_the_lock() {
-    let project = Project::new();
+    let project = new_project();
     // The lock as every Mara writer takes it: an exclusive advisory lock on `.mara`.
     let held = File::open(project.path(".mara")).unwrap();
     held.lock().unwrap();
@@ -374,11 +352,10 @@ fn a_writer_waits_while_another_holds_the_lock() {
     // Dropping a lock releases it.
     drop(WriteLock::take(&project.root).unwrap());
     let lock = WriteLock::take(&project.root).unwrap();
+    let again = File::open(project.path(".mara")).unwrap().try_lock();
     assert!(
-        File::open(project.path(".mara"))
-            .unwrap()
-            .try_lock()
-            .is_err()
+        matches!(again, Err(TryLockError::WouldBlock)),
+        "the lock is not held: {again:?}"
     );
     drop(lock);
 }
@@ -387,7 +364,7 @@ fn a_writer_waits_while_another_holds_the_lock() {
 /// loads in the next snapshot and the project stays valid.
 #[test]
 fn a_written_item_loads_and_the_project_stays_valid() {
-    let project = Project::new();
+    let project = new_project();
     project.write("docs/a.mara.md", &document("REQ-AAA"));
     let mut inputs = Inputs::new(project.root.clone());
     let lock = WriteLock::take(&project.root).unwrap();
@@ -433,7 +410,22 @@ fn a_written_item_loads_and_the_project_stays_valid() {
         settled() + Duration::from_secs(10),
         &mut WorkCounts::default(),
     );
-    assert_eq!(generation.snapshot.items().len(), 2);
+    let snapshot = &generation.snapshot;
+    assert_eq!(snapshot.items().len(), 2);
+    let &[new] = snapshot.items_with_id("REQ-NEW") else {
+        panic!("one item has the ID REQ-NEW");
+    };
+    let relations: Vec<_> = snapshot
+        .outgoing(new)
+        .iter()
+        .map(|edge| {
+            (
+                snapshot.relation(edge),
+                snapshot.link(edge).fragment.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(relations, [(Some("refines"), Some(target.as_str()))]);
     let mut work = WorkCounts::default();
     let findings = validation::check(&generation.snapshot, &mut work);
     let diagnostics: Vec<_> = findings
@@ -446,7 +438,7 @@ fn a_written_item_loads_and_the_project_stays_valid() {
 /// Writing clears the set-user-ID and set-group-ID bits, so the mode is set after the contents.
 #[test]
 fn keeps_special_permission_bits() {
-    let project = Project::new();
+    let project = new_project();
     let modes = [0o6755, 0o4700, 0o2750, 0o1644];
     let paths: Vec<String> = (0..modes.len())
         .map(|n| format!("docs/m{n}.mara.md"))
@@ -472,7 +464,7 @@ fn keeps_special_permission_bits() {
 /// names go is written.
 #[test]
 fn writes_a_file_whose_name_is_as_long_as_names_go() {
-    let project = Project::new();
+    let project = new_project();
     let name = format!("{}.mara.md", "n".repeat(255 - ".mara.md".len()));
     let path = format!("docs/{name}");
     project.write(&path, &document("REQ-LONG"));
@@ -496,7 +488,7 @@ fn writes_a_file_whose_name_is_as_long_as_names_go() {
 /// by the read-back before the renames, and nothing after them.
 #[test]
 fn a_cold_write_counts_one_more_parse_per_distinct_content_written() {
-    let project = Project::new();
+    let project = new_project();
     let page = |id: &str| {
         format!(
             "# Shared page\n\n---\n\n{}",

@@ -194,7 +194,15 @@ fn gate_sandbox() -> Sandbox {
                  subjects = [\"subject\"]\nconditions = [\"condition\"]\n\
                  unavailable = [\"unknown\"]\n";
     sandbox.program("gate.dl", &program, entry);
-    let d = item(4, "Requirement", "REQ-D", "Draft", "Delta", &[]);
+    let d = item(
+        4,
+        "Requirement",
+        "REQ-D",
+        "Draft",
+        "Delta",
+        &[],
+        "The body.",
+    );
     sandbox.write("docs/b.mara.md", &format!("# B\n\n---\n\n{d}"));
     sandbox
 }

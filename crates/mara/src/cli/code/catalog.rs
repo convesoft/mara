@@ -50,7 +50,6 @@ pub enum Pins {
     Outdated { grammar: bool, tests: bool },
 }
 
-/// The catalog.
 pub struct Catalog {
     pub entries: Vec<Entry>,
     /// Where Mara's test queries are: `<tests>/<commit>/queries/<language>/tests.scm`.
@@ -169,7 +168,6 @@ fn check(entry: &Entry) -> Result<(), String> {
 }
 
 impl Catalog {
-    /// The entry of `language`, if the catalog has one.
     pub fn find(&self, language: &str) -> Option<&Entry> {
         (self.entries.iter()).find(|entry| entry.language == language)
     }

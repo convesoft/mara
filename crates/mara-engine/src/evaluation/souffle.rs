@@ -153,15 +153,12 @@ fn rename(program: &Program, text: &str) -> String {
     text
 }
 
-/// At most [`QUOTED_BYTES`] of `text`.
-fn quote(text: &str) -> String {
+/// At most [`QUOTED_BYTES`] of `text`, with `…` after a cut.
+pub fn quote(text: &str) -> String {
     if text.len() <= QUOTED_BYTES {
         return text.to_owned();
     }
-    let mut end = QUOTED_BYTES;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(QUOTED_BYTES);
     format!("{}…", &text[..end])
 }
 

@@ -21,7 +21,7 @@ use std::io::{self, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -92,7 +92,7 @@ pub fn request(
         Sent::Lost { pid, why } => Reply::new(Err(lost(operation, pid, &why)), json),
         Sent::Not { start } => {
             if start && let Ok(cwd) = context.cwd() {
-                start_daemon(cwd.to_owned(), context.project.clone());
+                start_daemon(cwd, context.project.as_deref());
             }
             Reply::new(run(context, args), json)
         }
@@ -175,7 +175,8 @@ fn dispatch(operation: &Operation, context: &Context, args: &Args, json: bool) -
         .as_u64()
         .and_then(|pid| u32::try_from(pid).ok());
     if answer["error"].is_string() {
-        // Refused before it ran anything: stopping, or another build.
+        // Refused before it ran anything: stopping, another build, or a request that the daemon
+        // cannot read or does not serve.
         return not;
     }
     match reply(&answer) {
@@ -314,7 +315,7 @@ fn lost(operation: &Operation, pid: Option<u32>, why: &str) -> Failure {
 /// client's standard streams and process group, in the client's directory and with its
 /// `--project`. A failure to start it is no failure of the request, which runs in-process all the
 /// same. An embedded host starts none once its executable's file is another build.
-fn start_daemon(cwd: PathBuf, project: Option<PathBuf>) {
+fn start_daemon(cwd: &Path, project: Option<&Path>) {
     let Ok(executable) = mara::system::executable() else {
         return;
     };
@@ -330,7 +331,7 @@ fn start_daemon(cwd: PathBuf, project: Option<PathBuf>) {
     }
     command
         .args(["daemon", "start"])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -389,12 +390,12 @@ pub fn answer(
         cwd: Ok(cwd),
         direct: true,
         caller: caller.clone(),
-        session: entered.as_ref().map(|(session, _)| Arc::clone(session)),
+        session: entered.as_ref().map(|session| Arc::clone(session)),
     };
     // Files and directories get the client's modes, and evaluations its temporary directory.
     let reply = caller::serve(caller, || Reply::new(run(&mut context, &args), json));
     let work = match &entered {
-        Some((session, _)) => {
+        Some(session) => {
             session.add(&work);
             // The directories of its inputs may have changed: they are watched from now on.
             if let Some(watcher) = watcher {
@@ -404,15 +405,19 @@ pub fn answer(
         }
         None => work,
     };
-    let counts: serde_json::Map<String, Value> = (work.fields().into_iter())
-        .map(|(name, value)| (name.to_owned(), Value::from(value)))
-        .collect();
-    Ok(json!({
+    Ok(reply_json(&reply, &work))
+}
+
+/// The answer to an operation request without the version and process that the sender adds:
+/// `reply`, and the `work` it took.
+pub fn reply_json(reply: &Reply, work: &WorkCounts) -> Value {
+    let counts: Value = work.fields().into_iter().collect();
+    json!({
         "text": reply.text,
         "failed": reply.failed,
         "status": reply.status,
         "work": counts,
-    }))
+    })
 }
 
 /// Whether the operation request `request` writes: its operation does, or it names a file for its
@@ -443,20 +448,17 @@ fn served(request: &Value) -> Result<(&'static Operation, Document), String> {
 /// The arguments of the request, checked again as the client checked them, so that no request
 /// reaches an operation with arguments it does not take.
 fn args(operation: &Operation, request: &Value) -> Result<Args, String> {
-    let strings = |name: &str| -> Result<Vec<&str>, String> {
-        (request[name]
-            .as_array()
-            .ok_or(format!("`{name}` is no array"))?)
-        .iter()
-        .map(|value| value.as_str().ok_or(format!("`{name}` holds no strings")))
-        .collect()
-    };
     let mut args = Args::default();
-    let arguments = strings("arguments")?;
-    if arguments.len() != operation.arguments.len() {
+    for value in request["arguments"]
+        .as_array()
+        .ok_or("`arguments` is no array")?
+    {
+        let value = value.as_str().ok_or("`arguments` holds no strings")?;
+        args.arguments.push(value.to_owned());
+    }
+    if args.arguments.len() != operation.arguments.len() {
         return Err("the request has another number of arguments".to_owned());
     }
-    args.arguments = arguments.into_iter().map(str::to_owned).collect();
     for pair in request["options"]
         .as_array()
         .ok_or("`options` is no array")?
