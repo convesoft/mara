@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use runners::{
-    Malformed, NOTES, RUNNERS, Runner, apex, bats_rows, describe, event, lspec, nextest,
+    MalformedOption, NOTES, RUNNERS, Runner, apex, bats_rows, describe, event, lspec, nextest,
     nextest_rows, pg_prove_rows, pytest, row, runner,
 };
 
@@ -165,15 +165,15 @@ impl Runner {
         self.option.as_ref().map_or("", |option| option.value)
     }
 
-    /// Writes a report with `contents`, and gives its argument and its name in messages.
-    fn report(&self, dir: &Dir, contents: impl AsRef<[u8]>) -> (&'static str, &'static str) {
+    /// Writes a report with `contents` for the argument `report`, and gives its name in messages.
+    fn report(&self, dir: &Dir, report: &str, contents: impl AsRef<[u8]>) -> String {
         let file = if self.in_directory {
-            "other/a.sql"
+            format!("{report}/a.sql")
         } else {
-            "other"
+            report.to_owned()
         };
-        dir.write(file, contents);
-        ("other", file)
+        dir.write(&file, contents);
+        file
     }
 
     /// Requires that the real reports with `report` after them are refused, so that the rows of
@@ -203,7 +203,7 @@ fn a_real_report_gives_a_row_for_each_attempt_and_place() {
         let list = read.stdout.strip_suffix('\n').expect("a final newline");
         assert!(list.starts_with('[') && list.ends_with(']'), "{list}");
         let rows: Value = serde_json::from_str(list).unwrap();
-        assert_eq!(rows, Value::Array((runner.rows)()), "{name}");
+        assert_eq!(rows, Value::Array((runner.rows)("")), "{name}");
 
         let enveloped = dir.rows(&[&args[..], &["--format", "json"]].concat());
         let expected = json!({"format_version": 1, "rows": rows});
@@ -241,7 +241,7 @@ fn a_real_report_is_read_from_another_directory() {
         let reports: Vec<&str> = reports.iter().map(String::as_str).collect();
         let value = above(&runner.value());
         let rows = dir.rows_in(&below, &runner.command(&reports, &value));
-        let expected = Value::Array((runner.rows_below)());
+        let expected = Value::Array((runner.rows)("below/"));
         assert_eq!(rows, expected, "{}", runner.name);
     }
 }
@@ -255,10 +255,11 @@ fn a_test_outside_the_project_keeps_its_rows_without_a_path() {
         };
         let dir = Dir::with(runner);
         (outside.write)(&dir);
-        let project = dir.project();
-        let project = ["--project", project.to_str().unwrap()];
-        let args = runner.command(outside.reports, outside.option);
-        let rows = dir.rows_in(&dir.root.join(outside.cwd), &[&args[..], &project].concat());
+        let mut args = runner.command(outside.reports, outside.option);
+        if outside.cwd != "project" {
+            args.extend(["--project", "project"]);
+        }
+        let rows = dir.rows_in(&dir.root.join(outside.cwd), &args);
         assert_eq!(rows, Value::Array((outside.rows)()), "{}", runner.name);
     }
 }
@@ -268,9 +269,12 @@ fn a_test_outside_the_project_keeps_its_rows_without_a_path() {
 fn a_repeated_case_keeps_every_result() {
     for runner in &RUNNERS {
         let dir = Dir::with(runner);
-        let (contents, expected) = (runner.repeated)();
-        let (report, _) = runner.report(&dir, contents);
-        let rows = dir.rows(&runner.command(&[report], runner.value()));
+        let (reports, expected) = (runner.repeated)();
+        let names = &["other", "another"][..reports.len()];
+        for (name, contents) in names.iter().zip(reports) {
+            runner.report(&dir, name, contents);
+        }
+        let rows = dir.rows(&runner.command(names, runner.value()));
         assert_eq!(rows, Value::Array(expected), "{}", runner.name);
     }
 }
@@ -283,15 +287,14 @@ fn a_malformed_report_prints_no_rows() {
             continue;
         };
         let dir = Dir::with(runner);
-        let Malformed { whole, broken } = malformed();
-        let (report, file) = runner.report(&dir, whole);
-        let rows = dir.rows(&runner.command(&[report], runner.value()));
-        assert_ne!(rows, json!([]), "{}", runner.name);
-        let prefix = format!("{file}: ");
-        for (contents, parts) in broken {
-            runner.report(&dir, contents);
+        let malformed = malformed();
+        let prefix = runner.report(&dir, "other", malformed.whole) + ": ";
+        let rows = dir.rows(&runner.command(&["other"], runner.value()));
+        assert_eq!(rows, Value::Array(malformed.rows), "{}", runner.name);
+        for (contents, parts) in malformed.broken {
+            runner.report(&dir, "other", contents);
             let parts = [&[&*prefix], parts].concat();
-            runner.refuses(&dir, report, "invalid-report", &parts);
+            runner.refuses(&dir, "other", "invalid-report", &parts);
         }
     }
 }
@@ -308,15 +311,15 @@ fn a_report_that_is_missing_too_large_or_not_utf8_prints_no_rows() {
         let at = whole.find(not_utf8.text).unwrap();
         let mut contents = whole.into_bytes();
         contents[at] = 0xff;
-        let (report, file) = runner.report(&dir, contents);
+        let file = runner.report(&dir, "other", contents);
         let parts = [&*format!("{file}: "), not_utf8.why];
-        runner.refuses(&dir, report, "invalid-report", &parts);
+        runner.refuses(&dir, "other", "invalid-report", &parts);
 
         // Sparse, so that it takes no space on the disk.
-        let large = fs::File::create(dir.project().join(file)).unwrap();
+        let large = fs::File::create(dir.project().join(&file)).unwrap();
         large.set_len(64 * 1024 * 1024 + 1).unwrap();
         let read = format!("cannot read {file}: ");
-        runner.refuses(&dir, report, "io-error", &[&read, "64 MiB"]);
+        runner.refuses(&dir, "other", "io-error", &[&read, "64 MiB"]);
     }
 }
 
@@ -331,16 +334,17 @@ fn a_missing_or_malformed_file_of_the_option_prints_no_rows() {
         let gone = runner.command(runner.reports, "gone");
         dir.refuses(&gone, 1, "io-error", &["cannot read ", "gone: "]);
 
-        let Ok(malformed) = &option.malformed else {
+        let Ok(MalformedOption { code, files }) = &option.malformed else {
             continue;
         };
         let args = runner.command(runner.reports, option.value);
-        let Malformed { whole, broken } = (malformed.files)();
-        dir.write(option.value, whole);
-        dir.rows(&args);
-        for (contents, parts) in broken {
+        let malformed = files();
+        dir.write(option.value, malformed.whole);
+        let rows = dir.rows(&args);
+        assert_eq!(rows, Value::Array(malformed.rows), "{}", runner.name);
+        for (contents, parts) in malformed.broken {
             dir.write(option.value, contents);
-            dir.refuses(&args, 1, malformed.code, &[&[option.value], parts].concat());
+            dir.refuses(&args, 1, code, &[&[option.value], parts].concat());
         }
     }
 }
@@ -629,8 +633,10 @@ fn a_bats_report_is_read_with_each_form_of_its_base_path() {
     let bats = runner("bats");
     let dir = Dir::with(bats);
     let expected = Value::Array(bats_rows("test/"));
+    // Without a `..`, the directory of a reported file need not exist either.
+    fs::remove_dir(dir.project().join("test/posix")).unwrap();
     // Bats names files from the directory that it was given, or from that of the file.
-    for base in ["./test/", "test/slug.bats"] {
+    for base in ["test", "./test/", "test/slug.bats"] {
         assert_eq!(dir.rows(&bats.command(&["bats.xml"], base)), expected);
     }
     let below = dir.project().join("test");
@@ -913,7 +919,7 @@ fn an_lspec_case_has_a_row_for_each_source() {
     let lspec = runner("lspec");
     let dir = Dir::with(lspec);
     dir.write("Tests/Other.lean", "");
-    let expected = (lspec.rows)();
+    let expected = (lspec.rows)("");
     // A file that is given twice is one place.
     let below = dir.project().join("Tests");
     let sources = ["Notes.lean", "../Tests/Notes.lean"].map(|source| ("--source", source));

@@ -3,6 +3,7 @@
 //! `main.rs` checks for every runner. The reports are of nextest 0.9.152, Vitest, pytest 9.2.0,
 //! Go 1.27.5, Bats, pg_prove, LSpec 3 and the Salesforce CLI 2.162.7.
 
+use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -21,15 +22,16 @@ pub struct Runner {
     /// Whether a report is a directory with a file for each script.
     pub in_directory: bool,
     pub option: Has<RunnerOption>,
-    /// The rows of the real reports for the candidate `c`.
-    pub rows: fn() -> Vec<Value>,
-    /// The same when `mara` runs in the directory `below` of the project.
-    pub rows_below: fn() -> Vec<Value>,
+    /// The rows of the real reports for the candidate `c`. The argument goes before each path that
+    /// the runner names from the working directory: that directory from the project root, with `/`
+    /// after it, or nothing for the root itself.
+    pub rows: fn(&str) -> Vec<Value>,
     pub malformed: Has<fn() -> Malformed>,
     pub not_utf8: NotUtf8,
     pub outside: Has<Outside>,
-    /// A report with a case that passes, then the same case again, which fails, and its rows.
-    pub repeated: fn() -> (String, Vec<Value>),
+    /// Reports with a case that passes, then the same case again, which fails, and their rows. There
+    /// is one report if the runner can repeat a case in it.
+    pub repeated: fn() -> (Vec<String>, Vec<Value>),
 }
 
 /// The option that only this runner has, and needs.
@@ -52,7 +54,10 @@ pub struct MalformedOption {
 pub struct Malformed {
     /// The file that `broken` changes. `mara` reads it.
     pub whole: String,
-    /// Each refused file with parts of the reason.
+    /// What `mara` prints for `whole`: the rows of that report, or those of the real reports with
+    /// that file of the option.
+    pub rows: Vec<Value>,
+    /// Each refused file with parts of the message, which names a report `other`.
     pub broken: Vec<(String, &'static [&'static str])>,
 }
 
@@ -99,8 +104,7 @@ pub static RUNNERS: [Runner; 8] = [
                 files: malformed_metadata,
             }),
         }),
-        rows: || nextest_rows("crates/app"),
-        rows_below: || nextest_rows("crates/app"),
+        rows: |_| nextest_rows("crates/app"),
         malformed: Ok(malformed_nextest),
         not_utf8: NotUtf8 {
             fixture: "nextest.xml",
@@ -129,7 +133,7 @@ pub static RUNNERS: [Runner; 8] = [
                     ("", "works"),
                 )
             });
-            (report, rows.into())
+            (vec![report], rows.into())
         },
     },
     Runner {
@@ -138,8 +142,7 @@ pub static RUNNERS: [Runner; 8] = [
         reports: &["pytest.xml"],
         in_directory: false,
         option: Err(NO_OPTION),
-        rows: || pytest_rows("web", "web"),
-        rows_below: || pytest_rows("web", "web"),
+        rows: |_| pytest_rows("web", "web"),
         malformed: Ok(malformed_pytest),
         not_utf8: NotUtf8 {
             fixture: "pytest.xml",
@@ -167,7 +170,7 @@ pub static RUNNERS: [Runner; 8] = [
                 let result = (attempt, "fail");
                 row("r", "a.py::test_b", result, ("a.py", 1), ("", "test_b"))
             });
-            (report, rows.into())
+            (vec![report], rows.into())
         },
     },
     Runner {
@@ -176,8 +179,7 @@ pub static RUNNERS: [Runner; 8] = [
         reports: &["vitest.json"],
         in_directory: false,
         option: Err(NO_OPTION),
-        rows: || vitest_rows("web"),
-        rows_below: || vitest_rows("web"),
+        rows: |_| vitest_rows("web"),
         malformed: Ok(malformed_vitest),
         not_utf8: NotUtf8 {
             fixture: "vitest.json",
@@ -202,7 +204,7 @@ pub static RUNNERS: [Runner; 8] = [
                 let case = "/a.test.ts:1 works";
                 row("1", case, (1, result), ("", 1), ("", "works"))
             });
-            (vitest(&tests).to_string(), rows.into())
+            (vec![vitest(&tests).to_string()], rows.into())
         },
     },
     Runner {
@@ -222,8 +224,7 @@ pub static RUNNERS: [Runner; 8] = [
                 files: malformed_go_list,
             }),
         }),
-        rows: go_rows,
-        rows_below: go_rows,
+        rows: |_| go_rows(),
         malformed: Ok(malformed_go),
         not_utf8: NotUtf8 {
             fixture: "go-test.json",
@@ -251,7 +252,10 @@ pub static RUNNERS: [Runner; 8] = [
                     ("", "TestA"),
                 )
             });
-            (events.concat() + &event("fail", package, ""), rows.into())
+            (
+                vec![events.concat() + &event("fail", package, "")],
+                rows.into(),
+            )
         },
     },
     Runner {
@@ -259,7 +263,8 @@ pub static RUNNERS: [Runner; 8] = [
         write: |dir| {
             dir.write("bats.xml", fixture("bats.xml"));
             dir.write("test/slug.bats", "");
-            dir.write("test/posix/greet.bats", "");
+            // A reported file need not exist. Its directory must when the base path has a `..`.
+            fs::create_dir_all(dir.project().join("test/posix")).unwrap();
         },
         reports: &["bats.xml"],
         in_directory: false,
@@ -269,8 +274,7 @@ pub static RUNNERS: [Runner; 8] = [
             value: "test",
             malformed: Err("Mara asks only whether the path is a directory, and reads no file"),
         }),
-        rows: || bats_rows("test/"),
-        rows_below: || bats_rows("test/"),
+        rows: |_| bats_rows("test/"),
         malformed: Ok(malformed_bats),
         not_utf8: NotUtf8 {
             fixture: "bats.xml",
@@ -295,7 +299,7 @@ pub static RUNNERS: [Runner; 8] = [
                 let (case, place) = ("test/slug.bats works", ("test/slug.bats", 0));
                 row("r", case, (1, result), place, ("", "works"))
             });
-            (report, rows.into())
+            (vec![report], rows.into())
         },
     },
     Runner {
@@ -316,9 +320,8 @@ pub static RUNNERS: [Runner; 8] = [
         reports: &["target/tap"],
         in_directory: true,
         option: Err(NO_OPTION),
-        rows: || pg_prove_rows("tests"),
         // The TAP names each script from the directory where pg_prove ran, which is this one.
-        rows_below: || pg_prove_rows("below/tests"),
+        rows: |cwd| pg_prove_rows(&format!("{cwd}tests")),
         malformed: Err(
             "any text is TAP, and a script whose TAP is not whole has a case with the result \
              `error`: a_script_whose_tap_is_not_whole_gives_an_error",
@@ -336,10 +339,14 @@ pub static RUNNERS: [Runner; 8] = [
             rows: || without_paths(pg_prove_rows("tests")),
         }),
         repeated: || {
-            // Its number makes each assertion a case of its own.
-            let rows = [("a.sql 1 same", "pass"), ("a.sql 2 same", "fail")]
-                .map(|(case, result)| row("", case, (1, result), ("a.sql", 0), ("", "same")));
-            ("1..2\nok 1 - same\nnot ok 2 - same\n".into(), rows.into())
+            // Its number makes an assertion the only one of its name in a script, but two
+            // directories can each hold a script of one name.
+            let reports = ["1..1\nok 1 - same\n", "1..1\nnot ok 1 - same\n"];
+            let rows = ["pass", "fail"].map(|result| {
+                let place = ("a.sql", 0);
+                row("", "a.sql 1 same", (1, result), place, ("", "same"))
+            });
+            (reports.map(String::from).into(), rows.into())
         },
     },
     Runner {
@@ -356,8 +363,7 @@ pub static RUNNERS: [Runner; 8] = [
             value: NOTES,
             malformed: Err("Mara takes the path of the file, and does not read it"),
         }),
-        rows: lspec_rows,
-        rows_below: lspec_rows,
+        rows: |_| lspec_rows(),
         malformed: Ok(malformed_lspec),
         not_utf8: NotUtf8 {
             fixture: "lspec.txt",
@@ -372,7 +378,10 @@ pub static RUNNERS: [Runner; 8] = [
             let lines = "  <pass>a<time>\n  <fail>a: diff<off><time>";
             let rows = [(1, "pass"), (2, "fail")]
                 .map(|result| row("5", "A/a", result, (NOTES, 0), ("A", "a")));
-            (lspec(lines, "1 passed, 1 failed, 0 skipped"), rows.into())
+            (
+                vec![lspec(lines, "1 passed, 1 failed, 0 skipped")],
+                rows.into(),
+            )
         },
     },
     Runner {
@@ -394,8 +403,7 @@ pub static RUNNERS: [Runner; 8] = [
                 files: malformed_salesforce,
             }),
         }),
-        rows: apex_rows,
-        rows_below: apex_rows,
+        rows: |_| apex_rows(),
         malformed: Ok(malformed_apex),
         not_utf8: NotUtf8 {
             fixture: "apex.json",
@@ -418,7 +426,7 @@ pub static RUNNERS: [Runner; 8] = [
                 let place = ("LoginTest", "works");
                 row("r", "LoginTest.works", (1, result), (path, 0), place)
             });
-            (apex(&tests).to_string(), rows.into())
+            (vec![apex(&tests).to_string()], rows.into())
         },
     },
 ];
@@ -544,22 +552,39 @@ fn malformed_nextest() -> Malformed {
         (dtd, &["DTD"]),
         (
             whole.replace(" name=\"works\"", ""),
-            &["line 4: ", "`name`"],
+            &["other: line 4: ", "`name`"],
         ),
         (
             whole.replace(" classname=\"notes-app\"", ""),
-            &["line 4: ", "`classname`"],
+            &["other: line 4: ", "`classname`"],
         ),
-        (whole.replace("\"works\"", "\"\""), &["line 4: ", "`name`"]),
+        (
+            whole.replace("\"works\"", "\"\""),
+            &["other: line 4: ", "`name`"],
+        ),
         (
             whole.replace(" uuid=\"r\"", ""),
-            &["line 4: ", "`testsuites`", "`uuid`"],
+            &["other: line 4: ", "`testsuites`", "`uuid`"],
         ),
-        ("<html/>".into(), &["line 1: ", "`html`", "`testsuites`"]),
+        (
+            "<html/>".into(),
+            &["other: line 1: ", "`html`", "`testsuites`"],
+        ),
     ];
-    Malformed { whole, broken }
+    Malformed {
+        whole,
+        rows: vec![row(
+            "r",
+            "notes-app works",
+            (1, "pass"),
+            ("crates/app/src/lib.rs", 0),
+            ("", "works"),
+        )],
+        broken,
+    }
 }
 
+/// The fixture describes a workspace outside the project.
 fn malformed_metadata() -> Malformed {
     let whole = fixture("metadata.json");
     let broken = vec![
@@ -568,7 +593,11 @@ fn malformed_metadata() -> Malformed {
         ("{\"workspace_members\": []}".into(), &["`packages`"]),
         (whole.replace("src_path", "path"), &["`src_path`"]),
     ];
-    Malformed { whole, broken }
+    Malformed {
+        whole,
+        rows: nextest_rows_outside(),
+        broken,
+    }
 }
 
 /// A pytest report of the run `r` that holds `cases`.
@@ -641,7 +670,17 @@ fn malformed_pytest() -> Malformed {
         (whole.replace("timestamp", "time"), &["`timestamp`"]),
         ("{}".into(), &[]),
     ];
-    Malformed { whole, broken }
+    Malformed {
+        whole,
+        rows: vec![row(
+            "r",
+            "a.py::test_b",
+            (1, "pass"),
+            ("a.py", 1),
+            ("", "test_b"),
+        )],
+        broken,
+    }
 }
 
 /// Writes Vitest's report as it is for the fixture's project at `root`.
@@ -736,6 +775,13 @@ fn malformed_vitest() -> Malformed {
     ];
     Malformed {
         whole: whole.to_string(),
+        rows: vec![row(
+            "1",
+            "/a.test.ts:1 works",
+            (1, "pass"),
+            ("", 1),
+            ("", "works"),
+        )],
         broken,
     }
 }
@@ -812,9 +858,18 @@ fn malformed_go() -> Malformed {
         (untimed.into(), &["`Time`"]),
         (String::new(), &["`Time`"]),
     ];
-    Malformed { whole, broken }
+    Malformed {
+        whole,
+        rows: vec![
+            // The list of the packages has no `m/a`, and the report no end of it.
+            row("t", "m/a TestA", (1, "pass"), ("", 0), ("", "TestA")),
+            row("t", "m/a", (1, "error"), ("", 0), ("", "")),
+        ],
+        broken,
+    }
 }
 
+/// The fixture lists packages outside the project.
 fn malformed_go_list() -> Malformed {
     let whole = fixture("go-list.json");
     let broken = vec![
@@ -828,7 +883,11 @@ fn malformed_go_list() -> Malformed {
         ),
         (whole.replace("\"math_test.go\"", "1"), &["test file"]),
     ];
-    Malformed { whole, broken }
+    Malformed {
+        whole,
+        rows: without_paths(go_rows()),
+        broken,
+    }
 }
 
 /// The rows of Bats's report, whose files Mara names after `directory`.
@@ -869,9 +928,16 @@ fn malformed_bats() -> Malformed {
             whole.replace("timestamp=", "time-of-day="),
             &["`testsuite`", "`timestamp`"],
         ),
-        ("<html/>".into(), &["line 1: ", "`html`", "`testsuites`"]),
+        (
+            "<html/>".into(),
+            &["other: line 1: ", "`html`", "`testsuites`"],
+        ),
     ];
-    Malformed { whole, broken }
+    Malformed {
+        whole,
+        rows: bats_rows("test/"),
+        broken,
+    }
 }
 
 /// The rows of the TAP of pg_prove with its scripts in `directory`.
@@ -1026,7 +1092,11 @@ fn malformed_lspec() -> Malformed {
             &["lists at its end"],
         ),
     ];
-    Malformed { whole, broken }
+    Malformed {
+        whole,
+        rows: lspec_rows(),
+        broken,
+    }
 }
 
 const APEX_REPORTS: [&str; 3] = ["apex.json", "apex-compile.json", "apex-namespace.json"];
@@ -1120,7 +1190,13 @@ fn malformed_apex() -> Malformed {
             &["`NamespacePrefix`"],
         ),
     ];
-    Malformed { whole, broken }
+    // `apex.json` is the first of the real reports, with seven tests.
+    let rows = apex_rows()[..7].to_vec();
+    Malformed {
+        whole,
+        rows,
+        broken,
+    }
 }
 
 fn malformed_salesforce() -> Malformed {
@@ -1139,6 +1215,7 @@ fn malformed_salesforce() -> Malformed {
     ];
     Malformed {
         whole: fixture("apex/sfdx-project.json"),
+        rows: apex_rows(),
         broken,
     }
 }

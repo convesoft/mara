@@ -58,3 +58,18 @@ Ruled out:
 
 - One test for each runner and case through a macro. The assertions name the runner, and plain loops need no framework.
 - One rule for the rows read from another directory. The TAP of pg_prove names scripts from the working directory, so the table states these rows for each runner.
+
+After the first review, the table proves again what the tests before it proved:
+
+- Each malformed report and file of an option has a valid control with written rows, where only "not empty" was required before.
+- The Bats row writes no `greet.bats`, only its directory, which a base path with `..` needs. `a_bats_report_is_read_with_each_form_of_its_base_path` removes the directory too.
+- The repeated case of pg_prove is one name with opposite results in two directories that each hold `a.sql`. `repeated` gives several reports for it.
+- The file and line of a nextest or Bats refusal are checked in one piece, and pg_prove is read with a relative `--project`.
+- `rows` takes the prefix of the working directory, in place of a second callback.
+
+Proof: with a temporary defect in a reader for each of these checks, since reverted, the restored check failed. They were an extra row for a report of one case (pytest, Vitest), a Bats path only for a file or directory that exists, only the first pg_prove result of a name, a word between file and line, and an ignored relative `--project`.
+
+Ruled out after the review:
+
+- `--reporter=<name>` in the performance table. `several_reports_give_their_rows_in_order_from_any_directory` has that form.
+- A file of its own for the expected rows. A runner's entry and its rows would be in two files, and a new runner would need edits in both.
