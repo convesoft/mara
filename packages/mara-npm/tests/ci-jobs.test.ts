@@ -98,8 +98,8 @@ test("the native tests run the part that their job names", () => {
 });
 
 // The first filter leaves to the Release job every test of the performance binary that its build
-// has. The binary's own test compares the names in it with the modules of the debug build
-// (crates/mara/tests/performance/builds.rs).
+// has. The binary's own test compares the names in it with the modules that its sources gate on a
+// debug build (crates/mara/tests/performance/builds.rs).
 test("a full run runs each performance test in one build", () => {
   const { command: native } = stepOf("Native integration tests");
   assert.equal(

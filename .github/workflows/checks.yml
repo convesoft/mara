@@ -193,7 +193,8 @@ jobs:
       # A test's name alone decides its shard, so each test runs in exactly one of them.
       # On a full run the Release job runs the performance binary from the optimized build, so the
       # shards run only its modules that no optimized build has. A test of that binary compares
-      # their names here with its sources (crates/mara/tests/performance/builds.rs).
+      # their names here with the text of its sources and says what it cannot see
+      # (crates/mara/tests/performance/builds.rs).
       - name: Native integration tests
         if: inputs.suite == 'native' && steps.scope.outputs.scope == 'full'
         env:

@@ -50,3 +50,9 @@ Ruled out:
 - A nextest profile for the shards. It would restate the complement of `ci-functional`, which could then lose a new binary.
 - The check of the debug-only modules in `ci-jobs.test.ts`. A pull request that changes only performance tests does not run it.
 - Comparing the lists of both builds in CI. No job builds both.
+
+### After the review
+
+- The guard now takes each module's name from its `mod` declaration, with any `#[path]`, and rejects every `cfg_attr` on `debug_assertions` that adds `ignore`, except the plain `cfg_attr(debug_assertions, ignore)` of the tests that need the optimized build. Before, a renamed module and a longer `cfg_attr` condition passed it.
+- The guard reads the text of the sources. It cannot see a test or a condition that a macro generates.
+- `checks.yml` is an input of `mara:test`, and `nextest.toml` one of `mara-npm:test`.
