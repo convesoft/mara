@@ -1,8 +1,9 @@
 ---
 title: Skip building mara for the grammars when CI restored them
-status: in-progress
+status: done
 type: task
 created_at: 2026-12-25T08:50:47Z
+closed_at: 2026-12-25T09:41:29Z
 ---
 
 ## Goal
@@ -21,4 +22,12 @@ A CI job that restores the pinned grammars from the cache does not build a debug
 
 - [x] Run `add-grammars.sh` only when the grammars were not restored
 - [x] Say so in the action and in the distribution page
-- [ ] Confirm on a runner that a job with restored grammars passes its host tests without the step's build, and record the step's duration
+- [x] Confirm on a runner that a job with restored grammars passes its host tests without the step's build, and record the step's duration
+
+## Summary of Changes
+
+- `.github/actions/host-prerequisites` runs `add-grammars.sh` only when the grammar cache was not restored. The distribution page says so and names what a damaged copy fails. Merged in pull request #288.
+
+Proof: CI run 51758572632 of that pull request. In the Hosts job on x64 the log shows "Cache hit for: grammars-…", `RESTORED: true`, no `code add` output, and later "valid: 0 errors, 0 warnings" from `mara project validate`. The step took 8 s on x64 and 6 s on arm there, and 6 to 7 s in coverage run 51761449781 on `main`, against 58 s before. `pnpm run checks:fast` exited 0 before the push.
+
+Ruled out: a pnpm store cache (the install takes 2 s) and a Chromium cache (the download takes 9 s, about what a restore costs). Not examined: whether the coverage workflow needs the grammars at all, since no test reads the per-user cache.
