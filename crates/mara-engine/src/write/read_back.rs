@@ -13,7 +13,7 @@ use std::ops::Range;
 use pulldown_cmark::{Event, Tag};
 
 use super::{Expect, Misread, RowChange, Splice};
-use crate::document::{Item, Reference, ReferenceKind, Row, front_matter};
+use crate::document::{Item, LineIndex, Reference, ReferenceKind, Row, front_matter};
 use crate::fix::{ChangeKind, LinkChange};
 use crate::snapshot::ParsedFile;
 
@@ -39,8 +39,8 @@ struct Reading<'r> {
     ends: Vec<usize>,
     /// The shift of every offset after the first `n` splices, for each `n`.
     shifts: Vec<isize>,
-    /// Where each line of the old contents starts.
-    lines: Vec<usize>,
+    /// The lines of the old contents.
+    lines: LineIndex,
     /// The spans of the old items that the edit removes, in order.
     removed: Vec<Range<usize>>,
 }
@@ -59,13 +59,6 @@ impl<'r> Reading<'r> {
             ends.push(start + splice.text.len());
             shifts.push(shift + splice.text.len() as isize - splice.range.len() as isize);
         }
-        let bytes = &old.contents;
-        let mut lines = vec![0];
-        for (at, &byte) in bytes.iter().enumerate() {
-            if byte == b'\n' || (byte == b'\r' && bytes.get(at + 1) != Some(&b'\n')) {
-                lines.push(at + 1);
-            }
-        }
         Reading {
             old,
             new,
@@ -73,14 +66,14 @@ impl<'r> Reading<'r> {
             starts,
             ends,
             shifts,
-            lines,
+            lines: LineIndex::new(&old.contents),
             removed: Vec::new(),
         }
     }
 
     fn check(mut self, links: Option<&[LinkChange]>) -> Checked {
         // Report the ending itself before the region checks report a missing item.
-        super::check_html(&self.new.document, |at| self.inside_written(at))?;
+        super::check_html(&self.new.document, |at| self.writer(at).is_some())?;
         if markdown_start(&self.old.contents) != markdown_start(&self.new.contents) {
             return misread(
                 1,
@@ -105,7 +98,7 @@ impl<'r> Reading<'r> {
 
     /// The old line of the old `offset`.
     fn line(&self, offset: usize) -> usize {
-        self.lines.partition_point(|&start| start <= offset)
+        self.lines.line(offset)
     }
 
     /// The new offset of the old `offset`, which no splice replaces; text inserted at it comes
@@ -127,11 +120,10 @@ impl<'r> Reading<'r> {
     /// The old line of the new `offset`: that of the splice whose text holds it, or of the old
     /// byte it was.
     fn old_line(&self, offset: usize) -> usize {
-        if self.inside_written(offset) {
-            let after = self.starts.partition_point(|&start| start <= offset);
-            return self.line(self.splices[after - 1].range.start);
+        match self.writer(offset) {
+            Some(index) => self.line(self.splices[index].range.start),
+            None => self.line(self.unmap(offset)),
         }
-        self.line(self.unmap(offset))
     }
 
     /// Whether a splice changes the old bytes `span`: replaces any of them or inserts strictly
@@ -157,10 +149,12 @@ impl<'r> Reading<'r> {
             .is_some_and(|splice| splice.range.start <= span.end)
     }
 
-    /// Whether the new byte `offset` is one that a splice writes.
-    fn inside_written(&self, offset: usize) -> bool {
+    /// The index of the splice that writes the new byte `offset`, if one does.
+    fn writer(&self, offset: usize) -> Option<usize> {
         let after = self.starts.partition_point(|&start| start <= offset);
-        after > 0 && offset < self.ends[after - 1]
+        after
+            .checked_sub(1)
+            .filter(|&index| offset < self.ends[index])
     }
 
     /// Whether the new bytes `span` hold text that a splice writes, or a place inside them where
@@ -651,11 +645,10 @@ impl<'r> Reading<'r> {
 
     /// An identical copy in another splice is a different target.
     fn same_definition_start(&self, old: usize, new: usize) -> bool {
-        if !self.inside_written(new) {
-            return self.unmap(new) == old;
+        match self.writer(new) {
+            Some(index) => self.splices[index].range.contains(&old),
+            None => self.unmap(new) == old,
         }
-        let index = self.starts.partition_point(|&start| start <= new) - 1;
-        self.splices[index].range.contains(&old)
     }
 
     /// Every link, image and footnote reference whose bytes the edit leaves alone reads as
@@ -750,14 +743,13 @@ impl<'r> Reading<'r> {
             if !checked.insert(old.start) {
                 continue;
             }
-            if !self.inside_written(new.start) {
+            let Some(index) = self.writer(new.start) else {
                 if self.unmap(new.start) != old.start {
                     return false;
                 }
                 continue;
-            }
+            };
             // A copy inserted elsewhere is a different target, even with identical Markdown.
-            let index = self.starts.partition_point(|&start| start <= new.start) - 1;
             let splice = &self.splices[index];
             if !splice.range.contains(&old.start)
                 || old.end > splice.range.end
@@ -992,7 +984,7 @@ fn holder(items: &[Item], at: usize) -> Option<&Item> {
 
 /// The bytes of an item's anchor.
 fn anchor(item: &Item) -> Range<usize> {
-    item.span.start..item.span.start + format!("<a id=\"{}\"></a>", item.mid).len()
+    item.span.start..item.span.start + super::anchor(&item.mid).len()
 }
 
 /// Every metadata row of `items`, with its item, in source order.

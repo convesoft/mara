@@ -10,7 +10,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use crate::document::{
-    Anchorless, Document, Item, ReferenceKind, Row, is_mid, label_name, lines, url_path_and_suffix,
+    Anchorless, Document, Item, ReferenceKind, Row, is_blank, is_mid, label_name, line_count,
+    lines, url_path_and_suffix,
 };
 use crate::json::Object;
 use crate::read::DIAGNOSTIC_BYTES;
@@ -692,11 +693,6 @@ fn merge(contents: &str, mut edits: Vec<Edit>) -> (Vec<Splice>, Vec<Repair>, Vec
     (splices, repairs, links)
 }
 
-/// Whether `line`, with its line ending, holds only spaces and tabs.
-fn is_blank(line: &str) -> bool {
-    line.trim_matches([' ', '\t', '\n', '\r']).is_empty()
-}
-
 /// Where the line that holds byte `at` ends, after its line ending: `None` when it has none.
 fn line_end(contents: &str, at: usize) -> Option<usize> {
     let rest = &contents[at..];
@@ -721,13 +717,6 @@ fn previous_line_blank(contents: &str, start: usize) -> bool {
         .unwrap_or(before);
     let line = &before[before.rfind(['\n', '\r']).map_or(0, |at| at + 1)..];
     is_blank(line)
-}
-
-/// The line endings in `text`: LF, CRLF or a lone CR each.
-fn line_count(text: &str) -> usize {
-    lines(text)
-        .filter(|line| line.ends_with(['\n', '\r']))
-        .count()
 }
 
 /// The level of the setext heading whose underline is `line`: 1 for `=`, 2 for `-`.

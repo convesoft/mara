@@ -163,17 +163,18 @@ fn label_end(bytes: &[u8], operation: Operation) -> Option<usize> {
                 continue;
             }
             b'`' if operation == Operation::Relink => {
-                let run = bytes[at..].iter().take_while(|&&byte| byte == b'`').count();
+                let run_at = |start: usize| {
+                    let rest = bytes[start..].iter();
+                    rest.take_while(|&&byte| byte == b'`').count()
+                };
+                let run = run_at(at);
                 at += run;
                 // A code span ends at the next run of as many backticks; without one, the
                 // backticks are text.
                 let mut scan = at;
                 while scan < bytes.len() {
                     if bytes[scan] == b'`' {
-                        let next = bytes[scan..]
-                            .iter()
-                            .take_while(|&&byte| byte == b'`')
-                            .count();
+                        let next = run_at(scan);
                         if next == run {
                             at = scan + next;
                             break;
