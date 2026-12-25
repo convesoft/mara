@@ -5,6 +5,8 @@
 #![cfg(unix)]
 
 mod apex;
+#[path = "../support/reporters.rs"]
+mod reporters;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -597,16 +599,17 @@ fn incomplete_or_unknown_arguments_are_rejected() {
         let args = [&other[..], &["--source", "Tests/Notes.lean"]].concat();
         refuses(&args, "`--source` is an option for `lspec`");
     }
+    let known = [
+        "nextest", "pytest", "vitest", "go-test", "bats", "pg_prove", "lspec", "apex",
+    ];
+    assert_eq!(reporters::reporters(), known);
+    let known = known.map(|name| format!("`{name}`")).join(", ");
     // `junit` is a base of other profiles, not a reporter.
     for reporter in ["jest", "junit"] {
         let mut args = whole.clone();
         args[4] = reporter;
-        dir.refuses(
-            &args,
-            2,
-            "invalid-argument",
-            &["--reporter", reporter, "`nextest`, `pytest`"],
-        );
+        let parts = ["--reporter", reporter, &known];
+        dir.refuses(&args, 2, "invalid-argument", &parts);
     }
     let mut args = whole.clone();
     args[8] = "";
