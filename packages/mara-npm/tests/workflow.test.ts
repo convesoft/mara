@@ -71,14 +71,14 @@ function effect({ id: _id, name: _name, ...step }: Step) {
 
 // The place among `all`, the steps of a job or an action, of the one that does what `expected` does
 // and nothing else, so that no `if`, `continue-on-error`, `shell` or other input changes it. No
-// earlier step may name its target of this package or its command of a script, not even in `env`.
+// earlier step may name its target of this package, not even in `env`.
 function stepAt(all: Step[], expected: Step) {
   const at = all.findIndex((step) => isDeepStrictEqual(effect(step), effect(expected)));
   assert.ok(at >= 0, `no step is ${JSON.stringify(effect(expected))}`);
-  const command = expected.run?.match(/mara-npm:[\w-]+|\.github\/scripts\/\S+ \w+/)?.[0];
-  if (command) {
-    const first = all.findIndex((step) => JSON.stringify(effect(step)).includes(command));
-    assert.equal(first, at, `an earlier step names ${command}`);
+  const target = expected.run?.match(/mara-npm:[\w-]+/)?.[0];
+  if (target) {
+    const first = all.findIndex((step) => JSON.stringify(effect(step)).includes(target));
+    assert.equal(first, at, `an earlier step names ${target}`);
   }
   return at;
 }
@@ -296,35 +296,38 @@ test("Verify install checks the packages of both builds, then records and upload
   assert.ok(upload("verify-install", "npm-${{ matrix.os }}", "${{ runner.temp }}/out/"));
   assert.deepEqual(matrix("verify-install"), matrix("build"));
 
-  const all = stepsOf("verify-install");
-  const download = (name: string) =>
-    stepAt(all, { uses: "actions/download-artifact@v8", with: { name, path: "dist/npm" } });
-  const order = [
+  // Every step, so that none before the verification or the record changes what they read.
+  const download = (name: string): Step => ({
+    uses: "actions/download-artifact@v8",
+    with: { name, path: "dist/npm" },
+  });
+  const expected: Step[] = [
+    {
+      uses: "actions/checkout@v7",
+      with: { ref: "${{ needs.prepare.outputs.sha }}", "persist-credentials": false },
+    },
+    { uses: "./.github/actions/setup" },
     download("npm-dispatcher"),
     download("native-${{ matrix.os }}"),
-    stepAt(all, {
+    { run: "pnpm exec playwright install --with-deps --no-shell chromium" },
+    {
       run: "pnpm nx run mara-npm:verify-install --output-style=static",
       env: { NX_DAEMON: "false" },
-    }),
-    stepAt(all, {
+    },
+    {
       run: '.github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"',
       env: { PACKAGES: "${{ needs.prepare.outputs.packages }}", OS: "${{ matrix.os }}" },
-    }),
-    stepAt(all, {
+    },
+    {
       uses: "actions/upload-artifact@v7",
       with: {
         name: "npm-${{ matrix.os }}",
         path: "${{ runner.temp }}/out/",
         "if-no-files-found": "error",
       },
-    }),
+    },
   ];
-  assert.deepEqual(
-    order,
-    order.toSorted((a, b) => a - b),
-  );
-  const uploads = all.filter(({ uses }) => uses?.startsWith("actions/upload-artifact@"));
-  assert.equal(uploads.length, 1, "Verify install uploads something else");
+  assert.deepEqual(stepsOf("verify-install").map(effect), expected.map(effect));
   // Dry run, Publish and Tag download `npm-*`, which holds only what Verify install recorded and
   // the dispatcher that it checked.
   assert.doesNotMatch(steps("build"), /^ {10}name: npm-/m);

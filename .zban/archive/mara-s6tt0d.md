@@ -109,3 +109,9 @@ All breakages of `workflow.test.ts` were repeated on the new version, with the t
 - `npm-07/f7`: the version of an action must be a number. The version before took its own placeholder `@v*` for one when the workflow held it.
 
 All breakages of `workflow.test.ts` were repeated on the new version, with the one of the review, and so were its ten runs and the local checks.
+
+## Changes after the ninth review
+
+- `npm-07/f7`: all steps of Verify install are compared as one list, in place of separate checks of their order and of the upload. A malformed extra download before the checked ones passed the version before, which the test on `main` refused.
+
+All breakages of `workflow.test.ts` were repeated on the new version, with the one of the review, and so were its ten runs and the local checks.
