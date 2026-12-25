@@ -19,6 +19,9 @@ on:
         default: 1
     # What the required check of ci.yml compares between the jobs.
     outputs:
+      suite:
+        description: The suite of this job, which says whether the check expects its report.
+        value: ${{ inputs.suite }}
       scope:
         description: The scope that integration-scope.sh chose.
         value: ${{ jobs.run.outputs.scope }}
@@ -321,16 +324,21 @@ jobs:
           pnpm nx run mara-engine:build:wasm32 --output-style=static
           pnpm nx run mara-wasm:lint:wasm32 --output-style=static
 
-      # Report the binary's tests in the optimized build, as the Native jobs do for the debug build.
+      # On a full run, report the binary's tests in the optimized build, as the Native jobs do for
+      # the debug build. No other run compares the reports.
       - name: Check optimized behavior and deterministic work counts
         id: optimized
         if: inputs.suite == 'release' && steps.scope.outputs.release == 'true'
+        env:
+          SCOPE: ${{ steps.scope.outputs.scope }}
         run: |
           pnpm nx run cargo-workspace:souffle --output-style=static
           tests=(--locked --release --package mara --test performance --profile ci)
           cargo nextest run "${tests[@]}"
-          cargo nextest list "${tests[@]}" --message-format json > "$RUNNER_TEMP/tests.json"
-          node .github/scripts/performance-tests.mjs report "$RUNNER_TEMP/tests.json" >> "$GITHUB_OUTPUT"
+          if [[ "$SCOPE" == full ]]; then
+            cargo nextest list "${tests[@]}" --message-format json > "$RUNNER_TEMP/tests.json"
+            node .github/scripts/performance-tests.mjs report "$RUNNER_TEMP/tests.json" >> "$GITHUB_OUTPUT"
+          fi
 
       # A fresh checkout rebuilds the workspace crates. Keep third-party
       # dependencies and omit the workspace binaries and their test executables. Every Hosts job

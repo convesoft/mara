@@ -61,10 +61,13 @@ function compare(needs) {
     return [];
   }
 
+  // Each job states its suite, so that no name decides which jobs owe a report. Hosts owes none.
   const reports = { native: [], release: [] };
   for (const [job, { outputs }] of jobs) {
-    const suite = job.split("-")[0];
-    if (suite in reports) reports[suite].push({ job, ...parse(job, outputs.performance) });
+    const { suite } = outputs;
+    if (Object.hasOwn(reports, suite))
+      reports[suite].push({ job, ...parse(job, outputs.performance) });
+    else if (suite !== "hosts") throw new Error(`${job} states the unknown suite "${suite ?? ""}"`);
   }
   for (const [suite, { length }] of Object.entries(reports))
     if (length === 0) throw new Error(`no ${suite} job reports its tests`);

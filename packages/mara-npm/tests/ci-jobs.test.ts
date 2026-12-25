@@ -1,7 +1,8 @@
 // The jobs of CI (.github/workflows/ci.yml). Each architecture's required check waits for every
 // job of that architecture by name, so that a new job cannot be left out of it. The Hosts jobs and
 // the Native jobs each cover every part of their tests once, and together every test of the debug
-// build. Each other check of a full run has one job.
+// build except the performance tests that the Release job runs from the optimized build. Each other
+// check of a full run has one job.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -162,11 +163,15 @@ test("the Release job runs the optimized performance tests, and every job report
     field(optimized, 8, "if"),
     "inputs.suite == 'release' && steps.scope.outputs.release == 'true'",
   );
+  // Only the required check of a full run reads the report.
+  assert.equal(field(optimized, 10, "SCOPE"), "${{ steps.scope.outputs.scope }}");
   assert.deepEqual(commands(script(optimized)), [
     "          pnpm nx run cargo-workspace:souffle --output-style=static",
     "          tests=(--locked --release --package mara --test performance --profile ci)",
     '          cargo nextest run "${tests[@]}"',
-    ...reported,
+    '          if [[ "$SCOPE" == full ]]; then',
+    ...reported.map((line) => `  ${line}`),
+    "          fi",
   ]);
   assert.equal(field(optimized, 8, "id"), "optimized");
   assert.equal(field(named("Native tests"), 8, "id"), "native");
@@ -179,6 +184,8 @@ test("the Release job runs the optimized performance tests, and every job report
   );
   for (const name of ["scope", "performance"])
     assert.ok(checksWorkflow.includes(`        value: \${{ jobs.run.outputs.${name} }}\n`));
+  // The check reads which jobs owe a report from the suite that each was started with.
+  assert.ok(checksWorkflow.includes("        value: ${{ inputs.suite }}\n"));
 });
 
 test("a full run reaches the tests of every Hosts job, and one job has each check that is not split", () => {

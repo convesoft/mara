@@ -76,14 +76,15 @@ async function fullRun(t: TestContext, edit: { native?: Tests; release?: Tests }
     },
   };
   const needs: Record<string, Job> = {
-    "hosts-x64-1": { result: "success", outputs: { scope: "full" } },
+    "hosts-x64-1": { result: "success", outputs: { suite: "hosts", scope: "full" } },
   };
   for (const [job, tests] of Object.entries(lists)) {
     const { status, stdout } = await report(t, list(tests));
     assert.equal(status, 0);
     const performance = stdout.match(/^performance=(.+)\n$/)?.[1];
     assert.ok(performance, "the report is one step output");
-    needs[job] = { result: "success", outputs: { scope: "full", performance } };
+    const suite = job === "release-x64" ? "release" : "native";
+    needs[job] = { result: "success", outputs: { suite, scope: "full", performance } };
   }
   return needs;
 }
@@ -139,6 +140,28 @@ test("a full run fails when a job reports no tests or an empty list", async (t) 
     }
     const others = Object.entries(needs).filter(([name]) => name !== job);
     assert.notEqual((await compare(t, Object.fromEntries(others))).status, 0, `without ${job}`);
+  }
+});
+
+test("the suite that a job states decides whether it owes a report, not its name", async (t) => {
+  const needs = await fullRun(t, { release: { "warm_code::edit": "runs" } });
+  const { "native-x64-2": native, ...others } = needs;
+  // Under another name the job still reports for Native, so the comparison still reads it.
+  const renamed = await compare(t, { ...others, "debug-x64-2": native });
+  assert.equal(renamed.status, 1);
+  assert.equal(
+    renamed.stderr.split("\n")[0],
+    "warm_code::edit runs in debug-x64-2 and release-x64",
+  );
+  // A job of no known suite could hide a report, so it fails the check.
+  for (const suite of ["debug", "", undefined]) {
+    const outputs = { ...native.outputs, suite } as Record<string, string>;
+    const { status, output } = await compare(t, {
+      ...needs,
+      "native-x64-2": { ...native, outputs },
+    });
+    assert.notEqual(status, 0, `the suite ${suite}`);
+    assert.match(output, /native-x64-2 states the unknown suite/);
   }
 });
 
