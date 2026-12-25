@@ -52,14 +52,6 @@ impl Project {
         fs::write(&path, contents).unwrap();
     }
 
-    fn remove(&self, relative: &str) {
-        fs::remove_file(self.path(relative)).unwrap();
-    }
-
-    fn rename(&self, from: &str, to: &str) {
-        fs::rename(self.path(from), self.path(to)).unwrap();
-    }
-
     #[cfg(unix)]
     fn link(&self, target: &Path, relative: &str) {
         let path = self.path(relative);
@@ -273,10 +265,10 @@ fn undeclared_ignored_and_git_files_cause_no_work() {
     assert!(Arc::ptr_eq(&first.snapshot, &second.snapshot));
 }
 
-/// The review's reproduction of the 2 s rule ("Project inputs", the warm work counts),
-/// with the clock injected instead of waited for: a request right after the files were written
-/// hashes them within 2 s of their change, so the next one, 2.1 s later, hashes each once more but
-/// parses and builds nothing; a third hashes nothing.
+/// The 2 s rule ("Project inputs", the warm work counts), with the clock injected instead of
+/// waited for: a request right after the files were written hashes them within 2 s of their
+/// change, so the next one, 2.1 s later, hashes each once more but parses and builds nothing; a
+/// third hashes nothing.
 #[test]
 fn an_input_hashed_within_2_s_of_its_change_is_hashed_once_more() {
     let project = mixed();
@@ -376,7 +368,11 @@ fn a_moved_document_is_read_but_not_parsed_again() {
     request(&mut inputs, clock.next());
     visibly(&project.path("docs"), || {
         visibly(&project.path("docs/sub"), || {
-            project.rename("docs/a.mara.md", "docs/sub/moved.mara.md");
+            fs::rename(
+                project.path("docs/a.mara.md"),
+                project.path("docs/sub/moved.mara.md"),
+            )
+            .unwrap();
         });
     });
     let (generation, work) = request(&mut inputs, clock.next());
@@ -405,7 +401,7 @@ fn an_added_document_is_parsed_and_a_removed_one_dropped() {
     assert_eq!(work, counts(1, 1, 1, 1));
     assert_eq!(generation.snapshot.items_with_mid(&mid(11)).len(), 1);
     visibly(&project.path("docs"), || {
-        project.remove("docs/local.mara.md")
+        fs::remove_file(project.path("docs/local.mara.md")).unwrap();
     });
     let (generation, work) = request(&mut inputs, clock.next());
     assert_eq!(work, counts(0, 0, 0, 1));
@@ -809,9 +805,9 @@ fn gitignore_escapes_and_double_stars_filter_as_in_git() {
     assert_eq!(paths(&generation), git_documents(&project));
 }
 
-/// The review's reproduction of a `.gitignore` the crate cannot compile, and a pattern it
-/// refuses: each is reported at its line, with the crate's reason, and nothing in the
-/// `.gitignore`'s directory or below is an input, whatever Git makes of it.
+/// A `.gitignore` the crate cannot compile, and a pattern it refuses: each is reported at its
+/// line, with the crate's reason, and nothing in the `.gitignore`'s directory or below is an
+/// input, whatever Git makes of it.
 #[test]
 fn a_gitignore_the_crate_cannot_compile_keeps_its_directory_out() {
     let project = Project::new();
@@ -872,9 +868,9 @@ fn a_gitignore_the_crate_cannot_compile_keeps_its_directory_out() {
     assert_eq!(generation.diagnostics.len(), 2);
 }
 
-/// The review's reproduction: a pattern byte that is not UTF-8. The crate takes patterns only as
-/// text, so Mara does not apply the file, never a lossily decoded pattern; Git applies it, and
-/// the byte matches no UTF-8 name.
+/// A pattern byte that is not UTF-8. The crate takes patterns only as text, so Mara does not
+/// apply the file, never a lossily decoded pattern; Git applies it, and the byte matches no
+/// UTF-8 name.
 #[test]
 fn a_gitignore_line_that_is_not_utf8_keeps_its_directory_out() {
     let project = Project::new();
@@ -910,7 +906,7 @@ fn a_gitignore_that_cannot_be_applied_keeps_its_directory_out() {
         project.write(&format!("{directory}/b.mara.md"), &document(2, ""));
         project.write(&format!("{directory}/sub/c.mara.md"), &document(3, ""));
     }
-    // The review's reproduction is a pipe at the root; it is never opened, so nothing blocks.
+    // The pipe is never opened, so nothing blocks.
     let status = Command::new("mkfifo")
         .arg(project.path("pipe/.gitignore"))
         .status()
@@ -972,8 +968,8 @@ fn a_gitignore_that_cannot_be_applied_keeps_its_directory_out() {
     );
 }
 
-/// The review's reproduction: a file that is both the schema and a document is read and hashed
-/// once in a request; so is a schema that is the configuration or a `.gitignore`.
+/// A file that is both the schema and a document is read and hashed once in a request; so is a
+/// schema that is the configuration or a `.gitignore`.
 #[test]
 fn a_file_with_two_roles_is_read_once_per_request() {
     let project = Project::new();

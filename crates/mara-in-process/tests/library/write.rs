@@ -331,8 +331,7 @@ fn follows_no_symbolic_link() {
         );
     }
     assert_eq!(project.tree(), before);
-    let outside_files: Vec<_> = fs::read_dir(outside.path()).unwrap().collect();
-    assert_eq!(outside_files.len(), 1);
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
     assert_eq!(
         fs::read_to_string(outside.path().join("target.mara.md")).unwrap(),
         "outside\n"
@@ -444,8 +443,7 @@ fn a_written_item_loads_and_the_project_stays_valid() {
     assert_eq!(diagnostics, []);
 }
 
-/// Review round 1, finding 6: writing clears the set-user-ID and set-group-ID bits, so the mode
-/// is set after the contents.
+/// Writing clears the set-user-ID and set-group-ID bits, so the mode is set after the contents.
 #[test]
 fn keeps_special_permission_bits() {
     let project = Project::new();
@@ -470,8 +468,8 @@ fn keeps_special_permission_bits() {
     }
 }
 
-/// Review round 1, finding 8: a temporary file's name does not grow with the target's, so a
-/// file whose name is as long as names go is written.
+/// A temporary file's name does not grow with the target's, so a file whose name is as long as
+/// names go is written.
 #[test]
 fn writes_a_file_whose_name_is_as_long_as_names_go() {
     let project = Project::new();

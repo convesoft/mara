@@ -42,7 +42,6 @@ export declare class Workspace implements Client {
 /** Starts a workspace of `files` in a dedicated worker of its own. */
 export declare function createWorkspace(files: Iterable<SuppliedFile>): Promise<Workspace>;
 
-/** The options of a client of the daemon's listener. */
 export interface DaemonOptions {
   /** The listener's origin, such as `http://127.0.0.1:<port>` with the port that `mara daemon start --http` printed. */
   url: string;

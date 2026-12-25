@@ -5,10 +5,8 @@
 // Emscripten SDK routing every write of the program through that property; the smoke run of
 // scripts/build-souffle-wasm.sh checks that it does.
 
-/** Thrown into the module where the system would end Soufflé's process natively. */
 export class Stopped extends Error {}
 
-/** Bounds each file that the instance whose filesystem is `FS` writes under `directory`. */
 export function limitWrites(FS, directory, bound, stop) {
   const write = FS.write;
   FS.write = (stream, buffer, offset, length, position, canOwn) => {

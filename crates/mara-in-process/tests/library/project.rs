@@ -31,11 +31,10 @@ impl TempDir {
         self.0.join(relative)
     }
 
-    fn write(&self, relative: &str, contents: &str) -> PathBuf {
+    fn write(&self, relative: &str, contents: &str) {
         let path = self.path(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, contents).unwrap();
-        path
+        fs::write(path, contents).unwrap();
     }
 
     fn mkdir(&self, relative: &str) -> PathBuf {
@@ -55,7 +54,6 @@ const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[doc
 
 const SCHEMA: &str = "format_version = 1\nstatuses = [\"open\", \"closed\"]\n\n[types.finding]\nid_prefix = \"FND-\"\ndescription = \"Something found.\"\n";
 
-/// Writes a project with the configuration and schema above at `relative`.
 fn project(dir: &TempDir, relative: &str) -> PathBuf {
     dir.write(&format!("{relative}/.mara/config.toml"), CONFIG);
     dir.write(&format!("{relative}/.mara/schema.toml"), SCHEMA);
@@ -295,13 +293,8 @@ fn reports_a_missing_schema_at_the_line_that_names_it() {
 #[test]
 fn reports_an_unreadable_configuration() {
     let dir = TempDir::new();
-    let root = dir
-        .mkdir("p/.mara/config.toml")
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_owned();
+    dir.mkdir("p/.mara/config.toml");
+    let root = dir.path("p");
     assert_eq!(select(&root, None).unwrap(), root);
     let (project, reads) = load_counting(root);
     assert_eq!(reads, 0, "a read that fails is no file read");

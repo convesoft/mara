@@ -27,16 +27,15 @@
 //! ([`mara::rules::browser`]), each `{"id", "arguments", "files": [{"path", "at", "length"}],
 //! "stdin": {"at", "length"} or null, "time_limit_ms", "output_bytes", "stdout_bytes",
 //! "stderr_bytes"}`. The worker makes them and answers with `ran`, one per run: `{"id", "status",
-//! "limit", "fault", "stdout": {"at", "length"}, "stdout_length", "stderr": {"at", "length"},
-//! "stderr_at_stdout", "outputs": [{"path", "at", "length"}]}`, `status` the exit status of
-//! `main` or null, `limit` `"time"`, `"memory"`, `"output"` or null, `fault` a message or null.
-//! The module then runs the same request again, until it answers its result, whose stats count
-//! the work of every pass. Any other call forgets a request that waits.
+//! "limit", "fault", "stdout": {"at", "length"} or null, "stdout_length", "stderr": {"at",
+//! "length"} or null, "stderr_at_stdout", "outputs": [{"path", "at", "length"}]}`, `status` the
+//! exit status of `main` or null, `limit` `"time"`, `"memory"`, `"output"` or null, `fault` a
+//! message or null. The module then runs the same request again, until it answers its result,
+//! whose stats count the work of every pass. Any other call forgets a request that waits.
 
 #![cfg(target_arch = "wasm32")]
 
 use std::cell::RefCell;
-use std::fmt::Write as _;
 
 use mara::cli::workspace::Workspace;
 use mara::cli::{Failure, Reply};
@@ -77,7 +76,7 @@ pub unsafe extern "C" fn mara_call(frame: *mut u8, length: usize) {
     let frame: Box<[u8]> =
         unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(frame, length)) };
     let answer = match unframe(&frame) {
-        Ok((header, files)) => answer(&header, files),
+        Ok((header, files)) => answer(header, files),
         Err(message) => refused(rejected(message)),
     };
     ANSWER.with(|stored| *stored.borrow_mut() = answer);
@@ -110,7 +109,6 @@ fn unframe(frame: &[u8]) -> Result<(Map<String, Value>, &[u8]), String> {
     }
 }
 
-/// A frame of `header` and `files`.
 fn frame(header: &str, files: &[u8]) -> Vec<u8> {
     let length = u32::try_from(header.len()).expect("a header is less than 4 GiB");
     let mut frame = Vec::with_capacity(4 + header.len() + files.len());
@@ -120,7 +118,8 @@ fn frame(header: &str, files: &[u8]) -> Vec<u8> {
     frame
 }
 
-fn answer(header: &Map<String, Value>, files: &[u8]) -> Vec<u8> {
+fn answer(mut header: Map<String, Value>, files: &[u8]) -> Vec<u8> {
+    let arguments = header.remove("arguments").unwrap_or(Value::Null);
     let text = |name: &str| header.get(name).and_then(Value::as_str);
     let bytes = |at: &Map<String, Value>| -> Result<Vec<u8>, String> {
         let number = |name: &str| {
@@ -160,7 +159,6 @@ fn answer(header: &Map<String, Value>, files: &[u8]) -> Vec<u8> {
         })(),
         Some("run") => with_workspace(|workspace| {
             let name = text("name").ok_or_else(|| rejected("`name` is no string".to_owned()))?;
-            let arguments = header.get("arguments").cloned().unwrap_or(Value::Null);
             Ok(pass(
                 workspace,
                 name.to_owned(),
@@ -183,7 +181,7 @@ fn answer(header: &Map<String, Value>, files: &[u8]) -> Vec<u8> {
         }),
         Some("write") => with_workspace(|workspace| {
             let path = text("path").ok_or_else(|| rejected("`path` is no string".to_owned()))?;
-            workspace.write(path, bytes(header).map_err(rejected)?)?;
+            workspace.write(path, bytes(&header).map_err(rejected)?)?;
             Ok(done())
         }),
         Some("remove") => with_workspace(|workspace| {
@@ -315,9 +313,7 @@ fn done() -> Vec<u8> {
 
 /// The answer of a run: its reply as is, beside the stats line's object.
 fn ran(reply: &Reply, work: &WorkCounts) -> Vec<u8> {
-    let mut header = String::new();
-    let _ = write!(
-        header,
+    let header = format!(
         r#"{{"failed":{},"status":{},"stats":{},"reply":{}}}"#,
         reply.failed,
         reply.status,

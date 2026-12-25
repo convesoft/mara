@@ -282,10 +282,10 @@ fn pauses_where_the_write_procedure_says_and_its_checks_hold() {
     assert_eq!(error.temporary.as_ref(), Some(&left[1]));
     assert!(error.message.contains(&left[1]), "{}", error.message);
 
-    // Review round 1, finding 1: when Mara cannot confirm that it removed the temporary file of
-    // a refused first file, the message does not say that nothing was written. Its removal
-    // fails, its directory is gone, or its directory became a symbolic link, here to a
-    // directory that holds a file of the same name (ADR-WRITE-PATHS-AS-USED).
+    // When Mara cannot confirm that it removed the temporary file of a refused first file, the
+    // message does not say that nothing was written. Its removal fails, its directory is gone,
+    // or its directory became a symbolic link, here to a directory that holds a file of the
+    // same name (ADR-WRITE-PATHS-AS-USED).
     let outside = tempfile::Builder::new()
         .prefix("mara-outside-")
         .tempdir()

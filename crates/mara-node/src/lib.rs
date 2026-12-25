@@ -15,7 +15,7 @@ use mara_engine::work::WorkCounts;
 use napi::bindgen_prelude::AsyncTask;
 use napi::{Env, Error, Result, Task};
 use napi_derive::napi;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// One call: a document operation's tool name, its arguments as JSON text, the client's project
 /// and whether it runs in direct mode.
@@ -86,15 +86,13 @@ fn answer(call: &Call) -> Result<String> {
         call.direct,
         &mut work,
     );
-    let stats: Value = serde_json::from_str(&mara::debug_stats::line(&work))
-        .map_err(|error| Error::from_reason(format!("the stats are no JSON: {error}")))?;
-    Ok(json!({
-        "text": reply.text,
-        "failed": reply.failed,
-        "status": reply.status,
-        "stats": stats,
-    })
-    .to_string())
+    Ok(format!(
+        r#"{{"text":{},"failed":{},"status":{},"stats":{}}}"#,
+        Value::from(reply.text),
+        reply.failed,
+        reply.status,
+        mara::debug_stats::line(&work)
+    ))
 }
 
 /// The `mara` executable of this addon's build: `mara` in the directory of the addon's own

@@ -16,9 +16,9 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs")
 }
 
-/// The `.dl` files of `dir`, by name.
-fn programs(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    fs::read_dir(dir)
+/// The declarations of `dir`, or the trial's where it has none, and its other `.dl` files by name.
+fn programs(dir: &Path) -> (Vec<u8>, BTreeMap<String, Vec<u8>>) {
+    let mut programs: BTreeMap<_, _> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "dl"))
@@ -26,25 +26,23 @@ fn programs(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             let name = path.file_name().unwrap().to_str().unwrap().to_owned();
             (name, fs::read(&path).unwrap())
         })
-        .collect()
+        .collect();
+    let declarations = programs
+        .remove(program::DECLARATIONS)
+        .unwrap_or_else(|| fs::read(fixtures().join("trial/mara.dl")).unwrap());
+    (declarations, programs)
 }
 
 /// `"admitted"`, or `"path:line:column"` where the program or a boundary relation is refused,
 /// with the refusal's message.
 fn verdict(
     root: &str,
-    programs: &BTreeMap<String, Vec<u8>>,
-    boundary: &[String],
+    (declarations, programs): &(Vec<u8>, BTreeMap<String, Vec<u8>>),
+    boundary: &[&str],
 ) -> (String, String) {
-    let declarations = programs
-        .get(program::DECLARATIONS)
-        .cloned()
-        .unwrap_or_else(|| fs::read(fixtures().join("trial/mara.dl")).unwrap());
-    let mut declared = programs.clone();
-    declared.remove(program::DECLARATIONS);
     let files = Files {
-        declarations: &declarations,
-        programs: &declared,
+        declarations,
+        programs,
     };
     let refused = |refusal: program::Refusal| {
         let location = refusal.location;
@@ -67,15 +65,10 @@ fn verdict(
     ("admitted".to_owned(), String::new())
 }
 
-fn strings(value: &serde_json::Value) -> Vec<String> {
+fn strings(value: &serde_json::Value) -> Vec<&str> {
     value
         .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .map(|item| item.as_str().unwrap().to_owned())
-                .collect()
-        })
+        .map(|items| items.iter().map(|item| item.as_str().unwrap()).collect())
         .unwrap_or_default()
 }
 
@@ -133,8 +126,7 @@ fn rewritten_trial_programs_are_admitted() {
         ),
     ];
     for (root, boundary) in cases {
-        let boundary: Vec<String> = boundary.iter().map(|name| (*name).to_owned()).collect();
-        assert_eq!(verdict(root, &programs, &boundary).0, "admitted", "{root}");
+        assert_eq!(verdict(root, &programs, boundary).0, "admitted", "{root}");
     }
 }
 
