@@ -11,9 +11,7 @@ fn renames_an_id_wherever_it_is_a_handle() {
     let project = Project::three_directories();
     let incoming = |project: &Project| {
         let result = project.json(&["relation", "list", X], 0);
-        let connections = result["connections"].as_array().unwrap().clone();
-        let incoming = connections
-            .into_iter()
+        let incoming = (result["connections"].as_array().unwrap().iter())
             .filter(|connection| connection["direction"] == "incoming");
         incoming
             .map(|connection| connection["source"].clone())

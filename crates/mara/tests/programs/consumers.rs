@@ -13,11 +13,8 @@ none(m) :- item(m, _, _, "retired", _, _).
 /// The line of the anchor of the item with MID `mid(n)` in `docs/a.mara.md`.
 fn anchor_line(sandbox: &Sandbox, n: u32) -> u64 {
     let text = std::fs::read_to_string(sandbox.project().join("docs/a.mara.md")).unwrap();
-    let anchor = format!("<a id=\"{}\">", mid(n));
-    text.lines()
-        .position(|line| line == format!("{anchor}</a>"))
-        .unwrap() as u64
-        + 1
+    let anchor = format!("<a id=\"{}\"></a>", mid(n));
+    text.lines().position(|line| line == anchor).unwrap() as u64 + 1
 }
 
 // @mara verifies REQ-PROJECT-AUTHORED-LOGIC

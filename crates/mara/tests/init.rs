@@ -57,7 +57,6 @@ impl Dir {
         fs::read_to_string(self.root.join(relative)).unwrap()
     }
 
-    /// Runs `mara <args>` in the directory.
     fn run(&self, args: &[&str]) -> Run {
         let child = command(&self.root, args).spawn().expect("start mara");
         Run::of(child, args)
@@ -214,7 +213,6 @@ fn writes_each_template_in_order_into_the_working_or_a_named_directory() {
             expected.extend(files.iter().map(|file| format!("{target}{file}")));
             expected.sort();
             assert_eq!(changed(&before, &tree(&dir.root)), expected, "{named:?}");
-            // Each file matches the shipped template byte for byte.
             for (file, contents) in files.iter().zip(shipped) {
                 assert_eq!(dir.read(&format!("{target}{file}")), *contents, "{file}");
             }
@@ -224,7 +222,6 @@ fn writes_each_template_in_order_into_the_working_or_a_named_directory() {
             assert_eq!(run.json()["diagnostics"], json!([]), "{named:?}");
         }
     }
-    // The human form lists the same files.
     let dir = Dir::new();
     let run = dir.run(&["project", "init"]).status(0);
     let lines: String = LEAN
@@ -413,7 +410,6 @@ fn refuses_to_overwrite_and_changes_nothing() {
             assert!(message.contains("mara project convert"), "{message}");
         }
     }
-    // A named directory that is a file; an undeclared option and an unknown template.
     for (args, status, code) in [
         (&["project", "init", "--project", "file"][..], 1, "io-error"),
         (
@@ -440,10 +436,10 @@ fn refuses_to_overwrite_and_changes_nothing() {
         let mut args = args.to_vec();
         args.extend(["--format", "json"]);
         let run = dir.run(&args).status(status);
-        assert_eq!(run.json()["error"]["code"], code, "{args:?}");
+        let json = run.json();
+        assert_eq!(json["error"]["code"], code, "{args:?}");
         if args.contains(&"other") {
-            let error = run.json();
-            let message = error["error"]["message"].as_str().unwrap();
+            let message = json["error"]["message"].as_str().unwrap();
             for name in ["lean", "engineering", "empty", "other"] {
                 assert!(message.contains(name), "{message}");
             }

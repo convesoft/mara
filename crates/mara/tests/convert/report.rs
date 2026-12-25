@@ -139,7 +139,7 @@ fn a_rerun_keeps_every_recorded_entry_and_adds_the_moved_ones() {
 
 /// A MID that the conversion generates is in the report file before any document is written,
 /// so that a rerun after a stop gives the item the same MID and the links that converted
-/// documents already hold keep resolving (review finding 1).
+/// documents already hold keep resolving.
 #[test]
 fn a_rerun_gives_an_item_the_mid_that_the_stopped_run_gave_it() {
     let project = Project::empty();
@@ -162,10 +162,11 @@ fn a_rerun_gives_an_item_the_mid_that_the_stopped_run_gave_it() {
     let reference = project.copy();
     reference.convert();
     stop_at(&project, "docs/b.mara.md");
-    let generated = project.items("docs/a.mara.md").items[0].rows[3]
+    let converted = project.items("docs/a.mara.md");
+    let generated = converted.items[0].rows[3]
         .link
-        .clone()
-        .and_then(|link| link.fragment)
+        .as_ref()
+        .and_then(|link| link.fragment.as_deref())
         .expect("the converted A links to B");
     project.convert();
     assert_eq!(project.items("docs/b.mara.md").items[0].mid, generated);
@@ -177,11 +178,12 @@ fn a_rerun_gives_an_item_the_mid_that_the_stopped_run_gave_it() {
     );
     // Apart from the generated MID, the files are those of an uninterrupted conversion.
     let generic = |project: &Project| {
-        let mid = project.items("docs/b.mara.md").items[0].mid.clone();
+        let document = project.items("docs/b.mara.md");
+        let mid = document.items[0].mid.as_str();
         project
             .tree()
             .into_iter()
-            .map(|(path, bytes)| (path, String::from_utf8(bytes).unwrap().replace(&mid, "MID")))
+            .map(|(path, bytes)| (path, String::from_utf8(bytes).unwrap().replace(mid, "MID")))
             .collect::<Vec<_>>()
     };
     assert_eq!(generic(&project), generic(&reference));

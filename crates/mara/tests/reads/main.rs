@@ -106,11 +106,6 @@ impl Project {
     pub fn run(&self, args: &[&str]) -> Run {
         run_in(&self.root(), args)
     }
-
-    /// Runs `mara --debug-stats <args>` in `relative`, below the project root.
-    pub fn run_in(&self, relative: &str, args: &[&str]) -> Run {
-        run_in(&self.path(relative), args)
-    }
 }
 
 /// One finished `mara` process.

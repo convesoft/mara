@@ -80,9 +80,9 @@ fn only(project: &Project, before: &Tree, expected: &[(&str, String)]) {
     let mut written: Vec<&str> = expected.iter().map(|(path, _)| *path).collect();
     written.sort();
     assert_eq!(changed(before, &after), written);
-    for (path, (bytes, mtime)) in before {
+    for (path, entry) in before {
         if !written.contains(&path.as_str()) {
-            assert_eq!(after[path], (bytes.clone(), *mtime), "{path}");
+            assert_eq!(&after[path], entry, "{path}");
         }
     }
     for (path, mode_before) in [("one/a.mara.md", 0o600), ("two/b.mara.md", 0o644)] {
@@ -151,28 +151,22 @@ fn refuses_requests_that_cannot_run_and_writes_nothing() {
         &crate::item("01M7D8DZ4A2C6WS0NP9J4TQ1VH", "REQ-TWICE", "", ""),
     );
     let tree = project.tree();
-    for (request, extra, code, status) in [
-        ("unknown", ["REQ-NONE"].as_slice(), "unknown-item", 1),
-        (
-            "undeclared",
-            ["REQ-MOVED", "--bogus", "x"].as_slice(),
-            "invalid-argument",
-            2,
-        ),
-    ] {
-        for words in [&["item", "move"][..], &["item", "rename"]] {
-            let mut args = words.to_vec();
-            args.extend(extra);
-            args.push(if words[1] == "move" {
-                "two/b.mara.md"
-            } else {
-                "REQ-NEW"
-            });
-            if request == "undeclared" {
-                args.retain(|arg| !["--bogus", "x"].contains(arg));
-                args.extend(["--bogus", "x"]);
-            }
-            let result = project.json(&args, status);
+    for (operation, to) in [("move", "two/b.mara.md"), ("rename", "REQ-NEW")] {
+        for (request, args, code, status) in [
+            (
+                "unknown",
+                &["item", operation, "REQ-NONE", to][..],
+                "unknown-item",
+                1,
+            ),
+            (
+                "undeclared",
+                &["item", operation, "REQ-MOVED", to, "--bogus", "x"],
+                "invalid-argument",
+                2,
+            ),
+        ] {
+            let result = project.json(args, status);
             assert_eq!(result["error"]["code"], code, "{args:?}: {result}");
             unchanged(&tree, &project.tree(), request);
         }
@@ -271,7 +265,6 @@ fn a_rename_waits_for_the_lock_and_applies_to_the_changed_file() {
     );
 }
 
-/// Problems outside what a move or rename edits stay as they were.
 #[test]
 fn leaves_the_problems_it_does_not_edit() {
     for args in [MOVE, RENAME] {
@@ -294,7 +287,7 @@ fn leaves_the_problems_it_does_not_edit() {
         for code in ["stale-link-path", "bare-id-value", "missing-separator"] {
             assert!(codes.contains(&code), "{code} in {before:?}");
         }
-        let four = project.tree()["four/d.mara.md"].clone();
+        let four = project.tree().remove("four/d.mara.md").unwrap();
         project.json(args, 0);
         assert_eq!(project.any_problems(), before, "{args:?}");
         assert_eq!(project.tree()["four/d.mara.md"], four, "{args:?}");
