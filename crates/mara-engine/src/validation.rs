@@ -6,12 +6,15 @@ mod checks;
 mod tests;
 
 pub use checks::{check, is_id};
-pub(crate) use checks::{quote, resolve};
+pub(crate) use checks::{components, quote, resolve, resolve_below_root};
+
+use std::fmt::Display;
 
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::hash::{Hash, KeyHasher};
 use crate::json::Object;
 use crate::paging::{self, Cursor};
+use crate::write::label;
 
 /// The version of what validation derives, part of every result key.
 pub const VALIDATION_VERSION: u32 = 1;
@@ -40,6 +43,22 @@ pub fn list(names: impl IntoIterator<Item = String>, count: usize) -> String {
         listed.push(format!("and {} more", count - NAMED));
     }
     listed.join(", ")
+}
+
+/// `names`, each in backticks, as [`list`] lists them.
+pub(crate) fn names(
+    names: impl IntoIterator<Item: Display, IntoIter: ExactSizeIterator>,
+) -> String {
+    let names = names.into_iter();
+    let count = names.len();
+    list(names.map(|name| format!("`{name}`")), count)
+}
+
+/// The labels of `names`, each in backticks, as [`list`] lists them.
+pub(crate) fn labels<'n>(
+    names: impl IntoIterator<Item = &'n String, IntoIter: ExactSizeIterator>,
+) -> String {
+    self::names(names.into_iter().map(|name| label(name)))
 }
 
 /// The key of a validation result: the request, as the operation and its arguments that select
@@ -190,7 +209,7 @@ impl Page<'_> {
 }
 
 /// Whether `path` is `scope` or below it.
-fn within(path: &str, scope: &str) -> bool {
+pub(crate) fn within(path: &str, scope: &str) -> bool {
     path.strip_prefix(scope)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }

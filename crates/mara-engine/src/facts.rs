@@ -18,6 +18,7 @@ use crate::document::label_name;
 use crate::scan::{ScanInput, scan_hash};
 use crate::schema::FieldKind;
 use crate::snapshot::{EdgeSource, Snapshot};
+use crate::validation::resolve_below_root;
 
 pub use inputs::{Column, InputDecl, InputError, Inputs, Supplied, check_inputs};
 
@@ -204,7 +205,7 @@ pub(crate) fn derive(snapshot: &Snapshot) -> Facts {
     for (index, entry) in snapshot.items().iter().enumerate() {
         let item = snapshot.item(index);
         let path = &snapshot.documents()[entry.document].path;
-        let kind = label_name(item.value("type").unwrap_or_default());
+        let kind = item.kind();
         let status = item.value("status").map(label_name).unwrap_or_default();
         items.push(vec![
             symbol(&item.mid),
@@ -331,16 +332,7 @@ fn beside(source: &str, file: &str) -> Option<String> {
     if file.starts_with('/') {
         return None;
     }
-    let mut parts: Vec<&str> = source.split('/').collect();
-    parts.pop();
-    for part in file.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => drop(parts.pop()?),
-            part => parts.push(part),
-        }
-    }
-    Some(parts.join("/"))
+    resolve_below_root(source, file)
 }
 
 impl CodeFacts {

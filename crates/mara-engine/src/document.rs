@@ -179,6 +179,11 @@ impl Item {
             .find(|row| row.name == name)
             .map(|row| row.value.as_str())
     }
+
+    /// The schema name of the item's type, from its first `Type` row; empty when it has none.
+    pub(crate) fn kind(&self) -> String {
+        self.value("type").map(label_name).unwrap_or_default()
+    }
 }
 
 /// A region that would be an item but for its MID anchor: a heading first, then a metadata

@@ -455,7 +455,7 @@ impl<'s> Planner<'s> {
             let &[target] = snapshot.items_with_mid(mid) else {
                 continue;
             };
-            let to = self.path(target);
+            let to = snapshot.item_path(target);
             let id = self.ids[target];
             let mut repairs = Vec::new();
             if resolve(from, url_path_and_suffix(&old.path).0).as_deref() != Some(to) {
@@ -490,7 +490,7 @@ impl<'s> Planner<'s> {
         let &[target] = snapshot.items_with_mid(mid) else {
             return;
         };
-        let (from, to) = (page.path, self.path(target));
+        let (from, to) = (page.path, snapshot.item_path(target));
         let (old_path, query) = url_path_and_suffix(&old.path);
         if resolve(from, old_path).as_deref() == Some(to) {
             return;
@@ -578,16 +578,10 @@ impl<'s> Planner<'s> {
         let snapshot = self.snapshot;
         let anchored = self.anchored.get(id).map_or(&[][..], Vec::as_slice);
         match (snapshot.items_with_id(id), anchored) {
-            (&[item], []) => Some((self.path(item), &snapshot.item(item).mid)),
+            (&[item], []) => Some((snapshot.item_path(item), &snapshot.item(item).mid)),
             ([], [(path, mid)]) => Some((path, mid)),
             _ => None,
         }
-    }
-
-    /// The path of the document of the snapshot item `index`.
-    fn path(&self, index: usize) -> &'s str {
-        let snapshot = self.snapshot;
-        &snapshot.documents()[snapshot.items()[index].document].path
     }
 }
 

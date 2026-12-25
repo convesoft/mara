@@ -20,7 +20,7 @@ use crate::diagnostic::Diagnostic;
 use crate::hash::{Hash, KeyHasher};
 use crate::schema::CODE_SOURCE;
 use crate::snapshot::Snapshot;
-use crate::validation::{is_id, list};
+use crate::validation::{self, is_id};
 use crate::work::WorkCounts;
 
 /// The version of the scan, part of every [`MarkerKey`] and of the scan hash.
@@ -526,7 +526,9 @@ impl CodeLinks {
                 }
                 let allowed = relation.targets.get(CODE_SOURCE);
                 let disallowed = items.iter().find_map(|&item| {
-                    let kind = types.entry(item).or_insert_with(|| type_of(snapshot, item));
+                    let kind = types
+                        .entry(item)
+                        .or_insert_with(|| snapshot.item(item).kind());
                     (!allowed.is_some_and(|types| types.contains(kind))).then(|| kind.clone())
                 });
                 if let Some(kind) = disallowed {
@@ -610,16 +612,11 @@ impl CodeLinks {
     }
 }
 
-/// The type name of the item at snapshot index `item`.
-fn type_of(snapshot: &Snapshot, item: usize) -> String {
-    crate::document::label_name(snapshot.item(item).value("type").unwrap_or_default())
-}
-
 /// `names`, each in backticks, or `none`.
 fn names(names: &[impl std::fmt::Display]) -> String {
     match names {
         [] => "none".to_owned(),
-        names => list(names.iter().map(|name| format!("`{name}`")), names.len()),
+        names => validation::names(names),
     }
 }
 

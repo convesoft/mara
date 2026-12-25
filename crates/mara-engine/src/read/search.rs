@@ -132,12 +132,7 @@ impl<'s> Matcher<'s> {
     fn path(&self, document: usize) -> bool {
         let path = self.snapshot.documents()[document].path.as_str();
         self.paths.is_empty()
-            || self.paths.iter().any(|filter| {
-                path == *filter
-                    || path
-                        .strip_prefix(filter)
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
+            || (self.paths.iter()).any(|filter| crate::validation::within(path, filter))
     }
 
     fn item(&self, index: usize) -> bool {
@@ -146,7 +141,7 @@ impl<'s> Matcher<'s> {
         if !self.path(snapshot.items()[index].document) {
             return false;
         }
-        let type_name = item.value("type").map(label_name).unwrap_or_default();
+        let type_name = item.kind();
         if !self.types.is_empty() && !self.types.contains(&type_name) {
             return false;
         }

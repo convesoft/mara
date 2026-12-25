@@ -5,10 +5,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::{Finding, list};
+use super::{Finding, labels, list, names};
 use crate::diagnostic::Diagnostic;
 use crate::document::{Link, Row, is_mid, label_name, url_path_and_suffix};
-use crate::schema::{FieldKind, RelationDecl, Schema, TypeDecl};
+use crate::schema::{FieldKind, RelationDecl, Schema, TypeDecl, is_id_stem};
 use crate::snapshot::{Edge, Snapshot};
 use crate::work::WorkCounts;
 use crate::write::{label, link, relative};
@@ -127,17 +127,10 @@ fn collect_facts<'s>(snapshot: &'s Snapshot, work: &mut WorkCounts) -> Vec<Facts
     (0..snapshot.items().len())
         .map(|index| {
             work.check_steps += 1;
-            let (mut kind, mut id) = (None, None);
-            for row in &snapshot.item(index).rows {
-                match row.name.as_str() {
-                    "type" if kind.is_none() => kind = Some(row.value.as_str()),
-                    "id" if id.is_none() => id = Some(row.value.as_str()),
-                    _ => {}
-                }
-            }
+            let item = snapshot.item(index);
             Facts {
-                kind: label_name(kind.unwrap_or_default()),
-                id,
+                kind: item.kind(),
+                id: item.value("id"),
             }
         })
         .collect()
@@ -376,7 +369,10 @@ impl<'s, 'w> Checker<'s, 'w> {
         if row.link.is_none() && is_id(&row.value) {
             let replacement = match self.snapshot.items_with_id(&row.value) {
                 &[target] => {
-                    let (from, to) = (self.path(index), self.path(target));
+                    let (from, to) = (
+                        self.snapshot.item_path(index),
+                        self.snapshot.item_path(target),
+                    );
                     let mid = &self.snapshot.item(target).mid;
                     format!(": write `{}`", link(&row.value, mid, from, to))
                 }
@@ -420,7 +416,7 @@ impl<'s, 'w> Checker<'s, 'w> {
             // A repeated MID is reported at its items.
             _ => return,
         };
-        let to = self.path(target);
+        let to = snapshot.item_path(target);
         let (path, query) = url_path_and_suffix(&link.path);
         if resolve(from, path).as_deref() != Some(to) {
             let written = match path {
@@ -561,12 +557,6 @@ impl<'s, 'w> Checker<'s, 'w> {
         }
     }
 
-    /// The path of the document that holds the item at `index`.
-    fn path(&self, index: usize) -> &'s str {
-        let snapshot = self.snapshot;
-        &snapshot.documents()[snapshot.items()[index].document].path
-    }
-
     /// The item at `index` by its ID, or by its MID when it has no ID.
     fn name(&self, index: usize) -> String {
         match self.facts[index].id {
@@ -578,7 +568,11 @@ impl<'s, 'w> Checker<'s, 'w> {
     /// The item at `index` by its name and location.
     fn describe(&self, index: usize) -> String {
         let line = self.snapshot.item(index).line;
-        format!("{} at {}:{line}", self.name(index), self.path(index))
+        format!(
+            "{} at {}:{line}",
+            self.name(index),
+            self.snapshot.item_path(index)
+        )
     }
 
     fn error(&mut self, item: usize, line: usize, code: &'static str, message: String) {
@@ -593,7 +587,7 @@ impl<'s, 'w> Checker<'s, 'w> {
         message: String,
         primary: bool,
     ) {
-        let diagnostic = Diagnostic::error(code, self.path(item), line, message);
+        let diagnostic = Diagnostic::error(code, self.snapshot.item_path(item), line, message);
         self.push(diagnostic, Some(item), primary);
     }
 
@@ -635,30 +629,7 @@ fn shared(holders: &[usize], index: usize) -> Option<(usize, bool)> {
 
 /// Whether `text` has the form of an ID: `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+`.
 pub fn is_id(text: &str) -> bool {
-    let part = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
-    };
-    text.split_once('-').is_some_and(|(head, rest)| {
-        head.starts_with(|c: char| c.is_ascii_uppercase())
-            && part(head)
-            && rest.split('-').all(part)
-    })
-}
-
-/// The labels of `names`, each in backticks, as [`list`] lists them.
-fn labels(names: &[String]) -> String {
-    list(
-        names.iter().map(|name| format!("`{}`", label(name))),
-        names.len(),
-    )
-}
-
-/// `names`, each in backticks, as [`list`] lists them.
-fn names(names: &[String]) -> String {
-    list(names.iter().map(|name| format!("`{name}`")), names.len())
+    text.contains('-') && is_id_stem(text)
 }
 
 /// At most [`QUOTED`] characters of `text`, with `…` when it is longer.
@@ -680,14 +651,19 @@ pub(crate) fn resolve(from: &str, path: &str) -> Option<String> {
         return None;
     }
     let decoded = percent_decode(path)?;
+    resolve_below_root(from, &decoded)
+}
+
+/// The project path that `path` names from the directory of the file at `from`, both read
+/// literally: a `/` at the start of `path` counts for nothing, so callers refuse an absolute
+/// path first. `None` when a `..` leaves the project root, even if a later part comes back.
+pub(crate) fn resolve_below_root(from: &str, path: &str) -> Option<String> {
     let mut parts: Vec<&str> = from.split('/').collect();
     parts.pop();
-    for part in decoded.split('/') {
+    for part in path.split('/') {
         match part {
             "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
+            ".." => drop(parts.pop()?),
             part => parts.push(part),
         }
     }
@@ -723,7 +699,7 @@ fn percent_decode(path: &str) -> Option<String> {
 
 /// The strongly connected component of each node of the graph `adjacency`, by Tarjan's
 /// algorithm without recursion: linear in nodes plus edges.
-fn components(adjacency: &[Vec<usize>]) -> Vec<usize> {
+pub(crate) fn components(adjacency: &[Vec<usize>]) -> Vec<usize> {
     const UNSEEN: usize = usize::MAX;
     let count = adjacency.len();
     let mut index = vec![UNSEEN; count];

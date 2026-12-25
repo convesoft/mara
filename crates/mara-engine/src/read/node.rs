@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use crate::code::{Owner, ScannedFile};
 use crate::diagnostic::Diagnostic;
-use crate::document::{Node, Row, is_mid, label_name};
+use crate::document::{Item, Node, Row, is_mid};
 use crate::hash::Hash;
 use crate::json::Object;
 use crate::paging::{Cursor, PAGE_BYTES};
@@ -57,15 +57,19 @@ pub enum NodeSummary {
 
 impl ItemSummary {
     pub fn of(snapshot: &Snapshot, item: usize) -> ItemSummary {
-        let entry = &snapshot.items()[item];
-        let parsed = snapshot.item(item);
+        ItemSummary::parsed(snapshot.item_path(item), snapshot.item(item))
+    }
+
+    /// What a result says of `item` in the document at `path`, which can be a parse that no
+    /// snapshot holds yet.
+    pub(crate) fn parsed(path: &str, item: &Item) -> ItemSummary {
         ItemSummary {
-            path: snapshot.documents()[entry.document].path.clone(),
-            line: parsed.line,
-            id: parsed.value("id").map(str::to_owned),
-            mid: parsed.mid.clone(),
-            type_name: parsed.value("type").map(label_name).unwrap_or_default(),
-            title: parsed.title.clone(),
+            path: path.to_owned(),
+            line: item.line,
+            id: item.value("id").map(str::to_owned),
+            mid: item.mid.clone(),
+            type_name: item.kind(),
+            title: item.title.clone(),
         }
     }
 
