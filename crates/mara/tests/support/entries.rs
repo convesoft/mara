@@ -1,12 +1,13 @@
 //! What a project tree holds, so that a suite can require that a command leaves it as it was.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, FileType};
 use std::path::Path;
 use std::time::SystemTime;
 
-/// Names, bytes and modification times of every entry below `root`.
-pub fn tree(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, SystemTime)> {
+/// Names, types, bytes and modification times of every entry below `root`. The type is the entry's
+/// own, and the bytes of a symbolic link are those of its target.
+pub fn tree(root: &Path) -> BTreeMap<String, (FileType, Vec<u8>, SystemTime)> {
     let mut entries = BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
@@ -21,11 +22,12 @@ pub fn tree(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, SystemTime)> {
                 .to_string();
             let bytes = if metadata.is_dir() {
                 pending.push(entry.path());
-                None
+                Vec::new()
             } else {
-                Some(fs::read(entry.path()).unwrap())
+                fs::read(entry.path()).unwrap()
             };
-            entries.insert(name, (bytes, metadata.modified().unwrap()));
+            let modified = metadata.modified().unwrap();
+            entries.insert(name, (metadata.file_type(), bytes, modified));
         }
     }
     entries

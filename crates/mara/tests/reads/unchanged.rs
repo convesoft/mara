@@ -1,12 +1,30 @@
 //! Read-only checks for the read operations: on a broken project, no read, failing ones included,
 //! creates, deletes or modifies a file.
 
+use std::fs;
+
 use crate::{Project, item, link, mid};
 
 #[path = "../support/entries.rs"]
 mod entries;
 
 use entries::tree;
+
+#[test]
+fn the_tree_tells_a_directory_an_empty_file_and_a_link_to_one_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("directory")).unwrap();
+    fs::write(dir.path().join("file"), "").unwrap();
+    std::os::unix::fs::symlink("file", dir.path().join("link")).unwrap();
+    let tree = tree(dir.path());
+    let entry = |name: &str| {
+        let (kind, bytes, _) = &tree[name];
+        (kind, bytes)
+    };
+    assert_ne!(entry("directory"), entry("file"));
+    assert_ne!(entry("file"), entry("link"));
+    assert_ne!(entry("link"), entry("directory"));
+}
 
 // @mara verifies REQ-READS-NEVER-WRITE
 #[test]
