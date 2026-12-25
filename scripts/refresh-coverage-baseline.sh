@@ -11,12 +11,14 @@
 #
 # A refresh re-collects the tests that the commits since the last one affect, or every test where
 # nx-rust finds that necessary. After commits that change no Rust code cargo-affected has nothing
-# to store and ends with an error, and nx-rust keeps the baseline and its record. The
-# script accepts that failure by the two messages that name it. After another failure it collects
-# every test if the record is gone, and otherwise fails, since the record also stays where no
-# collection started, as without a tool or while another collection holds the lock. The commit of the last refresh is kept beside the baseline, since the database names
-# only the commits at which coverage was stored. It runs with 8 test threads through Berth where
-# that is installed, so that other work on the machine goes on.
+# to store and ends with an error, and nx-rust keeps the baseline and its record. The script accepts
+# that failure by the two messages that name it, and only if every test that ran passed, since
+# cargo-affected reports the same when a test failed. After another failure it collects every test
+# if the record is gone, and otherwise fails, since the record also stays where no collection
+# started, as without a tool or while another collection holds the lock. The commit of the last
+# refresh is kept beside the baseline, since the database names only the commits at which coverage
+# was stored. It runs with 8 test threads through Berth where that is installed, so that other work
+# on the machine goes on.
 set -euo pipefail
 
 force=false
@@ -50,6 +52,14 @@ collect() {
     NX_DAEMON=false NX_USE_LOCAL=true NEXTEST_TEST_THREADS=8 ${queue[@]+"${queue[@]}"} \
         pnpm nx run cargo-workspace:coverage-baseline --output-style=static "$@"
 }
+# Whether nextest's last summary in the log counts as many passed tests as tests run, as in
+# .github/workflows/coverage.yml.
+all_passed() {
+    local summary
+    summary=$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E 'Summary \[' | tail -n 1)
+    [[ $summary =~ ([0-9]+)\ tests?\ run:\ ([0-9]+)\ passed ]] \
+        && [[ ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]]
+}
 pnpm install --frozen-lockfile > /dev/null
 if [[ $force == true ]]; then
     collect --fullCollect
@@ -60,7 +70,8 @@ else
         if [[ ! -s $record ]]; then
             echo "refresh-coverage-baseline: the refresh lost the baseline; collecting every test" >&2
             collect --fullCollect
-        elif grep -q 'refusing to overwrite stored coverage' "$log" && grep -q 'and stored nothing' "$log"; then
+        elif grep -q 'refusing to overwrite stored coverage' "$log" \
+            && grep -q 'and stored nothing' "$log" && all_passed; then
             echo "refresh-coverage-baseline: nothing new to store; the baseline is kept"
         else
             echo "refresh-coverage-baseline: the refresh failed, as its output above says; the baseline is as it was" >&2
