@@ -7,12 +7,13 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 
-// A path with its symbolic links resolved, or only made absolute where it does not exist.
+// A path with its symbolic links resolved, or as it is where it does not exist. It is not normalized:
+// a `..` after a symbolic link leads elsewhere than the text of the path says.
 function real(file) {
   try {
     return realpathSync(file);
   } catch {
-    return path.resolve(file);
+    return file;
   }
 }
 
