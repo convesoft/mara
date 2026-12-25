@@ -44,3 +44,12 @@ Run 51754206249, started by hand on the rc.8 head `2612256` with `full=false`, g
 Run 51755920906, started by hand one commit later (`62d8a13`, which changes only this issue), green on both architectures. It restored the baseline of the run above and nx-rust chose the diff collection: "whose oldest collection is 1 commit behind HEAD". cargo-affected planned 6 tests, the ones whose `mara` is stopped on purpose, and nextest ran those 6 in 8 s with 1,011 skipped, where rc.7 ran 1,016. They yielded no coverage, cargo-affected refused to store nothing, and the step reported "nothing new to store; the baseline is kept" and saved no new cache entry. The collect step took 75 s on x64 and 116 s on arm.
 
 Not checked on a runner: a refresh after a change to Rust code that re-collects and stores some tests, and the push trigger itself, which only runs on `main`.
+
+An independent review of head `9045d03` (2026-12-25) found four defects, fixed in the next head:
+
+- A collection of every test that nx-rust chose, or that followed a lost baseline, was published without the selection check, as run 51754206249 showed. The check now runs after every collection of every test.
+- An older run that published last became the newest baseline, and the rerun of an old refresh could cancel a newer one. A refresh now publishes only while its commit is the tip of `main`, and a rerun has its own concurrency group. The nightly and hand-started runs always publish.
+- The kept path accepted cargo-affected's two messages even when a selected test had failed, because the pinned cargo-affected reports empty coverage before nextest's exit status. It now also needs nextest's summary to count as many passed tests as tests run. The local script has the same gap, filed as `mara-10vndt`.
+- The docs promised a baseline at most a merge or two old. They now describe what delays it.
+
+The review could not verify on a runner: that a pull request restores what a push run saved, and a refresh that re-collects and stores some tests.

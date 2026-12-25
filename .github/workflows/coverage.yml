@@ -5,8 +5,8 @@ on:
   # Every test, from a build made from scratch.
   schedule:
     - cron: "23 2 * * *"
-  # After each merge, so that a pull request compares against a main at most a merge or two old.
-  # nx-rust decides whether it re-collects the affected tests or every test.
+  # After each merge, so that a pull request compares against a recent main. nx-rust decides
+  # whether it re-collects the affected tests or every test.
   push:
     branches: [main]
   # After a change to what the baseline holds, so that pull requests need not wait for the night.
@@ -20,9 +20,10 @@ on:
 permissions:
   contents: read
 
-# A newer merge replaces the refresh of an older one. The nightly run is never cancelled.
+# A newer merge replaces the refresh of an older one. The nightly run is never cancelled, and
+# the rerun of an old refresh cancels no newer one.
 concurrency:
-  group: coverage-${{ github.event_name == 'push' && 'push' || github.run_id }}
+  group: coverage-${{ github.event_name == 'push' && github.run_attempt == 1 && 'push' || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -124,34 +125,66 @@ jobs:
           export PATH="$PWD/target/affected/bin:$PATH"
           collect() { pnpm nx run cargo-workspace:coverage-baseline --output-style=static "$@"; }
           record=target/affected/nx-rust-context.json
+          log=$RUNNER_TEMP/collect.log
+          # Whether nextest's last summary in the log counts as many passed tests as tests run.
+          all_passed() {
+            local summary
+            summary=$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E 'Summary \[' | tail -n 1)
+            [[ $summary =~ ([0-9]+)\ tests?\ run:\ ([0-9]+)\ passed ]] \
+              && [[ ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]]
+          }
           if [[ "$FULL" == true ]]; then
             collect --fullCollect
-          elif ! collect 2>&1 | tee "$RUNNER_TEMP/collect.log"; then
-            # As scripts/refresh-coverage-baseline.sh: a merge that changes no test's coverage
-            # stores nothing, which cargo-affected reports as a failure with the baseline intact.
-            if [[ ! -s $record ]]; then
-              echo "the refresh lost the baseline; collecting every test" >&2
-              collect --fullCollect
-            elif grep -q 'refusing to overwrite stored coverage' "$RUNNER_TEMP/collect.log" \
-              && grep -q 'and stored nothing' "$RUNNER_TEMP/collect.log"; then
-              echo "nothing new to store; the baseline is kept"
-              echo "kept=true" >> "$GITHUB_OUTPUT"
-            else
-              exit 1
+            echo "full=true" >> "$GITHUB_OUTPUT"
+          elif collect 2>&1 | tee "$log"; then
+            # nx-rust collects every test by itself where re-collecting the affected ones would
+            # leave whole crates to run, and says so.
+            if grep -q 'collects the coverage of every test' "$log"; then
+              echo "full=true" >> "$GITHUB_OUTPUT"
             fi
+          elif [[ ! -s $record ]]; then
+            echo "the refresh lost the baseline; collecting every test" >&2
+            collect --fullCollect
+            echo "full=true" >> "$GITHUB_OUTPUT"
+          # As scripts/refresh-coverage-baseline.sh: a merge that changes no test's coverage stores
+          # nothing, which cargo-affected reports as a failure with the baseline intact. It reports
+          # the same when a test failed, so every test that ran must also have passed.
+          elif grep -q 'refusing to overwrite stored coverage' "$log" \
+            && grep -q 'and stored nothing' "$log" && all_passed; then
+            echo "nothing new to store; the baseline is kept"
+            echo "kept=true" >> "$GITHUB_OUTPUT"
+          else
+            exit 1
           fi
 
       # Before publication, so that pull requests keep the previous baseline when this fails. The
-      # check needs every test collected at HEAD, which only a full collection gives.
+      # check needs every test collected at HEAD, which only a full collection gives: the one
+      # asked for, the one nx-rust chose, or the one after a lost baseline.
       - name: Check which tests the baseline selects
-        if: env.FULL == 'true'
+        if: steps.collect.outputs.full == 'true'
         run: |
           export PATH="$PWD/target/affected/bin:$PATH"
           scripts/check-coverage-selection.sh
 
+      # A pull request whose base has no baseline takes the newest one. So the refresh of a merge
+      # that is no longer the tip of main, as a rerun or a slow run can be, publishes nothing: the
+      # refresh of the tip does. The nightly and hand-started runs always publish.
+      - name: Decide whether to publish
+        id: publish
+        if: steps.collect.outputs.kept != 'true'
+        shell: bash
+        run: |
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            tip=$(git ls-remote origin refs/heads/main | cut -f1)
+            if [[ $tip != "$GITHUB_SHA" ]]; then
+              echo "main is at ${tip:-an unknown commit}, not at $GITHUB_SHA; this baseline is not published"
+              exit 0
+            fi
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
       # Publish the matching tool with the database so a PR never builds it. The run's number
       # keeps the key new when a refresh and the nightly run collect at the same commit.
-      - if: steps.collect.outputs.kept != 'true'
+      - if: steps.publish.outputs.go == 'true'
         uses: actions/cache/save@v6
         with:
           path: |
