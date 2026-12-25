@@ -292,4 +292,50 @@ mod tests {
         assert!(tags("[]").is_err());
         assert!(tags("[\"https://example.com/a\", \"http://example.com/b\"]").is_err());
     }
+
+    /// Each query is fetched as one file, so the JavaScript one and its copies cannot share their
+    /// patterns. Give each copy the sentence about the other queries in its head comment and the
+    /// titles that only its grammar has. Every other line is JavaScript's.
+    #[test]
+    fn copies_of_the_javascript_test_query_add_only_their_own_titles() {
+        let read = |language: &str| {
+            let queries = concat!(env!("CARGO_MANIFEST_DIR"), "/../../queries");
+            std::fs::read_to_string(format!("{queries}/{language}/tests.scm")).unwrap()
+        };
+        let javascript = read("javascript");
+        let note = "The TypeScript query has\n\
+                    ; the same patterns, with more expressions as titles.\n";
+        assert!(javascript.contains(note), "queries/javascript: {note}");
+        let copies: &[(&str, &str, &[&str])] = &[(
+            "typescript",
+            "The JavaScript query has\n\
+             ; the same patterns, without the expressions that only TypeScript has.\n",
+            &[
+                "(as_expression)",
+                "(non_null_expression)",
+                "(satisfies_expression)",
+                "(type_assertion)",
+            ],
+        )];
+        for &(language, own_note, own_titles) in copies {
+            for title in own_titles {
+                assert!(!javascript.contains(title), "queries/javascript: {title}");
+            }
+            // The own titles end each list of expressions.
+            let end = "\n      ] @";
+            let titles: String = own_titles
+                .iter()
+                .map(|title| format!("\n        {title}"))
+                .collect();
+            let expected = javascript
+                .replace(note, own_note)
+                .replace(end, &(titles + end));
+            let query = read(language);
+            for (line, (found, expected)) in query.split('\n').zip(expected.split('\n')).enumerate()
+            {
+                assert_eq!(found, expected, "queries/{language}/tests.scm:{}", line + 1);
+            }
+            assert_eq!(query.len(), expected.len(), "queries/{language}/tests.scm");
+        }
+    }
 }
