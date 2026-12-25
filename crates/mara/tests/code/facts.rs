@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
 
-use crate::grammar::{grammar_threads, stalling, unavailable};
+use crate::grammar::{stalling, unavailable};
 use crate::{Project, diagnostics, mid, needs_file_permissions};
 
 /// Uses code links: `r_link` copies `code_link`, `r_complete` copies `source_complete` for each
@@ -469,22 +469,24 @@ fn at_the_grammar_level_a_code_link_leaf_is_at_the_marker() {
 }
 
 /// A program without code links loads no grammar; one with code links loads it once in its
-/// process, and each request scans each code file once.
+/// process, as the events that `MARA_TEST_GRAMMAR_EVENTS` records in a debug build count it, and
+/// each request scans each code file once.
 #[test]
 fn a_process_loads_a_grammar_once_and_only_for_code_links() {
     let (project, cache, line) = grammar_project();
-    let mut mcp = project.mcp();
+    let directory = tempfile::tempdir().unwrap();
+    let events = directory.path().join("events");
+    let mut mcp = project.mcp_with(&[("MARA_TEST_GRAMMAR_EVENTS", directory.path())]);
     let plain = mcp.call("query_execute", json!({"name": "p_item"}));
     assert!(plain["rows"].is_array(), "{plain}");
-    assert_eq!(grammar_threads(mcp.pid()), Vec::<String>::new());
-    let mut threads = Vec::new();
+    assert!(!events.exists(), "a program without code links loads none");
     for _ in 0..2 {
         let links = mcp.call("query_execute", json!({"name": "r_link"}));
         assert_eq!(links["rows"].as_array().unwrap().len(), 3, "{links}");
-        threads.push(grammar_threads(mcp.pid()));
+        if cfg!(debug_assertions) {
+            assert_eq!(fs::read_to_string(&events).unwrap(), "load rust\n");
+        }
     }
-    assert_eq!(threads[0].len(), 1, "{threads:?}");
-    assert_eq!(threads[1], threads[0]);
     assert_eq!(rows(&project, "r_link").1["code_scans"], 1);
     assert_eq!(rows(&project, "p_item").1["code_scans"], 0);
 
@@ -505,7 +507,11 @@ fn dropping_a_grammar_withdraws_earlier_links_of_its_language_for_the_process() 
     project.write(MARKERS[1].0, MARKERS[1].1);
     project.write("src/z.rs", "// stall here\nfn z() {}\n");
     let mut mcp = project.mcp_with(&stalling("stall here"));
-    for _ in 0..2 {
+    // The last request finds no file that stalls, so a grammar loaded again would give its links.
+    for stalls in [true, true, false] {
+        if !stalls {
+            project.write("src/z.rs", "fn z() {}\n");
+        }
         let result = mcp.call("query_execute", json!({"name":"r_link"}));
         assert_eq!(unavailable(&result).len(), 1, "{result}");
         assert_eq!(result["rows"].as_array().unwrap().len(), 1, "{result}");
@@ -680,9 +686,7 @@ fn check_readiness(project: &Project, result: &str, outcome: &str, relation: &st
             assert_eq!(row["relation"], relation);
             let children = row["proof"]["children"].as_array().unwrap();
             assert!(
-                children.iter().any(|node| node["absent"]
-                    .as_str()
-                    .is_some_and(|atom| atom.contains("source_complete"))),
+                (children.iter()).any(|node| node["absent"] == r#"source_complete("code")"#),
                 "{report}"
             );
         }
@@ -742,7 +746,9 @@ fn a_file_timeout_makes_both_gates_unavailable_over_mcp() {
             let problems = unavailable(&gate);
             assert_eq!(problems.len(), 1);
             assert!(
-                problems[0].2.contains("could not parse src/lib.rs"),
+                problems[0]
+                    .2
+                    .contains("could not parse src/lib.rs: it did not finish"),
                 "{gate}"
             );
         }
