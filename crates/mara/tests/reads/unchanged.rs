@@ -65,7 +65,6 @@ fn no_read_changes_a_file_of_a_broken_project() {
         &[],
         "Holds word.",
     );
-    // CRLF line endings throughout.
     let text = format!(
         "# Broken\n\nNarrative word.\n\n---\n\n{missing_anchor}\n---\n\n{broken}\n---\n\n{target}"
     )

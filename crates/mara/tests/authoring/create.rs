@@ -65,23 +65,22 @@ fn creates_a_complete_item_that_get_returns() {
         let got = project.run(&["get", expected]).ok().json();
         assert_eq!(got["node"]["mid"], created["mid"]);
         assert_eq!(got["node"]["line"], created["line"]);
-        let rows: Vec<(String, String)> = got["rows"]
+        let rows: Vec<(&str, &str)> = got["rows"]
             .as_array()
             .unwrap()
             .iter()
             .map(|row| {
-                let text = |key: &str| row[key].as_str().unwrap().to_owned();
+                let text = |key: &str| row[key].as_str().unwrap();
                 (text("key"), text("value"))
             })
             .collect();
-        let row = |key: &str, value: &str| (key.to_owned(), value.to_owned());
         assert_eq!(
             rows,
             [
-                row("Type", "Requirement"),
-                row("ID", expected),
-                row("Status", "Accepted"),
-                row("Priority", "High")
+                ("Type", "Requirement"),
+                ("ID", expected),
+                ("Status", "Accepted"),
+                ("Priority", "High")
             ]
         );
         assert!(
@@ -101,7 +100,7 @@ fn ends_the_document_without_a_position() {
     project.write("docs/reqs.mara.md", &before);
     let run = project.run(&create("docs/reqs.mara.md", "Last", &[])).ok();
     let after = project.read("docs/reqs.mara.md");
-    let created = run.json()["item"].clone();
+    let created = &run.json()["item"];
     let mid = created["mid"].as_str().unwrap();
     let expected = format!(
         "{before}\n---\n\n<a id=\"{mid}\"></a>\n\n## Last\n\n| Type | Requirement |\n| --- | --- |\n\
@@ -134,7 +133,7 @@ fn starts_at_the_line_given_and_merges_with_no_neighbour() {
             .run(&create("docs/reqs.mara.md", "Inserted", &["--line", &at]))
             .ok();
         let after = project.read("docs/reqs.mara.md");
-        let created = run.json()["item"].clone();
+        let created = &run.json()["item"];
         let mid = created["mid"].as_str().unwrap();
         // What was before the line stays before the item, and what was at the line follows it.
         let start: usize = before.lines().take(line - 1).map(|l| l.len() + 1).sum();

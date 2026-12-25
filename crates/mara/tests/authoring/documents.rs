@@ -9,10 +9,10 @@ use crate::{Project, document, item, link, mid, run_in};
 /// resolves it, names the file that holds the anchor of its MID. Returns how many links there
 /// are.
 fn links_resolve(files: &[(String, String)]) -> usize {
-    let mut holder: HashMap<String, &str> = HashMap::new();
+    let mut holder: HashMap<&str, &str> = HashMap::new();
     for (path, text) in files {
         for (start, _) in text.match_indices("<a id=\"") {
-            holder.insert(text[start + 7..start + 33].to_owned(), path);
+            holder.insert(&text[start + 7..start + 33], path);
         }
     }
     let mut links = 0;
@@ -126,14 +126,14 @@ fn an_updated_item_resolves_by_its_mid() {
             .contains(&format!("<a id=\"{}\"></a>", mid(1)))
     );
     let listed = project.run(&["relation", "list", &mid(1)]).ok().json();
-    let incoming: Vec<(String, u64)> = listed["connections"]
+    let incoming: Vec<(&str, u64)> = listed["connections"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|c| c["direction"] == "incoming")
         .map(|c| {
             (
-                c["kind"].as_str().unwrap().to_owned(),
+                c["kind"].as_str().unwrap(),
                 c["source"]["line"].as_u64().unwrap(),
             )
         })
@@ -142,8 +142,8 @@ fn an_updated_item_resolves_by_its_mid() {
     assert_eq!(
         incoming,
         [
-            ("relation".to_owned(), line("| Refines")),
-            ("mention".to_owned(), line("Mentions"))
+            ("relation", line("| Refines")),
+            ("mention", line("Mentions"))
         ]
     );
     assert_eq!(project.read("docs/b.mara.md"), other);

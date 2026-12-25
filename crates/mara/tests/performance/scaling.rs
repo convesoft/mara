@@ -8,8 +8,9 @@ use std::time::{Duration, SystemTime};
 
 use mara::inputs::Inputs;
 use mara_engine::work::WorkCounts;
+use tempfile::TempDir;
 
-use crate::corpus::{Corpus, Hub, Shape, Stress};
+use crate::corpus::{Corpus, Hub, Shape, stress_project};
 use crate::restore::Written;
 use crate::work_counters::{RENAME, hub_relations, hub_writes, matching_mentions};
 use crate::{PULL_REQUEST_SIZES, SEED, cli, cpu_time, mcp};
@@ -335,14 +336,14 @@ fn per_row_growth_per_doubling() {
         panic!("scaling tests require a release build");
     }
     for shape in Shape::ALL {
-        let projects: Vec<(usize, Stress)> = PULL_REQUEST_SIZES
+        let projects: Vec<(usize, TempDir)> = PULL_REQUEST_SIZES
             .iter()
-            .map(|&size| (size, Stress::generate(shape, size)))
+            .map(|&size| (size, stress_project(shape, size)))
             .collect();
         let name = format!("mara project validate on {shape:?}");
         check_growth(&projects, &name, |_, project| {
             let args = ["project", "validate", "--limit", "1"];
-            cli::run(project.root(), &args, shape.status());
+            cli::run(project.path(), &args, shape.status());
         });
     }
 }

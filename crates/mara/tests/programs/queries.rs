@@ -128,7 +128,6 @@ fn a_query_naming_items_gets_only_their_rows() {
         "query", "execute", "accepted", "--id", "REQ-A", "--id", "NEED-ONE",
     ]);
     assert_eq!(values(&run).len(), 2);
-    // An item that no item has refuses the request before any run.
     let run = sandbox.mara(&["query", "execute", "accepted", "--id", "REQ-NONE"]);
     assert_eq!(run.json["error"]["code"], "unknown-item", "{run:#?}");
     assert_eq!(run.runs(), 0);
@@ -318,7 +317,6 @@ fn an_entry_that_does_not_fit_its_program_fails_the_request_that_evaluates_it() 
     assert_eq!(run.json["gate"]["outcome"], "unavailable");
     assert_eq!(run.json["items"][0]["outcome"], "unavailable");
     assert_eq!(run.json["diagnostics"][0]["code"], "undeclared-relation");
-    // The query that fits still runs, and reads still work.
     assert_eq!(
         values(&sandbox.mara(&["query", "execute", "accepted"])).len(),
         2
@@ -400,14 +398,12 @@ fn a_gate_keeps_a_fault_diagnostic_of_any_size() {
         )
     );
     assert!(shown[0]["message"].as_str().unwrap().contains(&comment));
-    // The human form shows it too.
     let output = sandbox.command(&args).output().unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(
         text.contains("error[program-error]") && text.contains(&comment),
         "{text}"
     );
-    // The query keeps it in its failure.
     let run = sandbox.mara(&["query", "execute", "accepted"]);
     assert_eq!(run.json["error"]["code"], "program-failed", "{run:#?}");
     let message = run.json["error"]["diagnostics"][0]["message"]
@@ -482,8 +478,8 @@ fn an_output_file_holds_the_values_of_every_page_in_order() {
     };
     for (operation, name) in [("execute", "all"), ("view", "all-table")] {
         let first = sandbox.mara(&["query", operation, name, "--limit", "100"]);
-        let cursor = first.json["next_cursor"].as_str().unwrap().to_owned();
-        let second = sandbox.mara(&["query", operation, name, "--cursor", &cursor]);
+        let cursor = first.json["next_cursor"].as_str().unwrap();
+        let second = sandbox.mara(&["query", operation, name, "--cursor", cursor]);
         let paged = [values(&first), values(&second)].concat();
         assert_eq!(paged.len(), 120);
 
@@ -545,7 +541,7 @@ fn diagnostics_stay_out_of_the_output_file() {
 fn an_output_file_excludes_pages_and_other_operations() {
     let sandbox = many();
     let before = sandbox.files();
-    let cursor = sandbox.mara(&["query", "execute", "all"]).json["next_cursor"].clone();
+    let cursor = &sandbox.mara(&["query", "execute", "all"]).json["next_cursor"];
     for (operation, name) in [("execute", "all"), ("view", "all-table")] {
         for page in [["--limit", "5"], ["--cursor", cursor.as_str().unwrap()]] {
             let mut args = vec!["query", operation, name, "--output", "rows.json"];

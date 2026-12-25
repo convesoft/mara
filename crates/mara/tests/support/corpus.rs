@@ -149,7 +149,6 @@ impl Corpus {
         for cluster in 0..clusters {
             add_cluster(cluster, seed, &mut items, &mut documents);
         }
-        let mut written = Vec::new();
         let mut code_files = Vec::new();
         let mut code_contents = std::collections::HashSet::new();
         for (index, document) in documents.iter().enumerate() {
@@ -158,7 +157,6 @@ impl Corpus {
                 &document.path,
                 render(index, &documents, &items).as_bytes(),
             );
-            written.push(document.path.clone());
         }
         let targeted: std::collections::HashSet<usize> = items
             .iter()
@@ -176,21 +174,20 @@ impl Corpus {
             // No marker names it either, so that `item delete` removes it.
             for (path, contents) in code_files_of(cluster, seed, &items, untargeted) {
                 write(root, &path, contents.as_bytes());
-                written.push(path.clone());
                 code_files.push(path);
                 code_contents.insert(contents);
             }
         }
         let mut rng = Rng::new(seed, u64::MAX);
         write_project_files(root, size, seed, &mut rng, items.len());
-        write_git_directory(root, &mut rng, &written);
+        write_git_directory(root, &mut rng, documents.len() + code_files.len());
         // The current revision of each item: the hash of its region.
         let mut revisions = std::collections::HashMap::new();
         for document in &documents {
             let bytes = fs::read(root.join(&document.path)).expect("read a generated document");
             let mut work = mara_engine::work::WorkCounts::default();
             for parsed in mara_engine::document::parse(&bytes, &mut work).items {
-                let revision = mara_engine::hash::Hash::of_bytes(&bytes[parsed.span.clone()]);
+                let revision = mara_engine::hash::Hash::of_bytes(&bytes[parsed.span]);
                 revisions.insert(parsed.mid, revision.to_string());
             }
         }
@@ -727,8 +724,8 @@ fn write_project_files(root: &Path, size: usize, seed: u64, rng: &mut Rng, items
     );
 }
 
-/// A `.git` directory with one loose object per generated file, never an input.
-fn write_git_directory(root: &Path, rng: &mut Rng, files: &[String]) {
+/// A `.git` directory with one loose object for each of `files` generated files, never an input.
+fn write_git_directory(root: &Path, rng: &mut Rng, files: usize) {
     write(root, ".git/HEAD", b"ref: refs/heads/main\n");
     write(
         root,
@@ -741,8 +738,8 @@ fn write_git_directory(root: &Path, rng: &mut Rng, files: &[String]) {
         ".git/refs/heads/main",
         (hex(rng, 20) + "\n").as_bytes(),
     );
-    write(root, ".git/index", &bytes(rng, 64 * files.len()));
-    for _ in files {
+    write(root, ".git/index", &bytes(rng, 64 * files));
+    for _ in 0..files {
         let name = hex(rng, 20);
         let length = rng.between(64, 512);
         let path = format!(".git/objects/{}/{}", &name[..2], &name[2..]);
@@ -770,7 +767,7 @@ const STRESS_SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\"]\n\n\
 
 /// A shape that one item-and-edge check step does not measure: very many rows, holders or
 /// findings where a check could do work per row, per holder or per finding. Each has its own
-/// project ([`Stress`]), and the scaling test times `project validate` on it.
+/// project ([`stress_project`]), and the scaling test times `project validate` on it.
 #[derive(Clone, Copy, Debug)]
 pub enum Shape {
     /// One item repeats its `ID` row.
@@ -819,88 +816,76 @@ impl Shape {
     }
 }
 
-/// The project of one [`Shape`].
-pub struct Stress {
-    dir: TempDir,
-}
-
-impl Stress {
-    /// The project of `shape` at `size`: 1000 × size rows or findings of one item, or 500 × size
-    /// items, which take longer to parse, in documents of at most 100.
-    pub fn generate(shape: Shape, size: usize) -> Stress {
-        let dir = tempfile::Builder::new()
-            .prefix("mara-stress-")
-            .tempdir()
-            .expect("create a temporary directory for the stress project");
-        let root = dir.path();
-        write(root, ".mara/config.toml", CONFIG.as_bytes());
-        write(root, ".mara/schema.toml", STRESS_SCHEMA.as_bytes());
-        let count = match shape {
-            Shape::ManyTargets | Shape::SharedId | Shape::SharedMid => size * Hub::PER_SIZE / 2,
-            _ => size * Hub::PER_SIZE,
-        };
-        let mid = |number: usize| format!("01M70000{number:018}");
-        let item = |mid: &str, id: &str, rows: &str, body: &str| {
-            format!(
-                "\n---\n\n<a id=\"{mid}\"></a>\n\n### Item {id}\n\n| Type | Requirement |\n\
-                 | --- | --- |\n| ID | {id} |\n| Status | Draft |\n{rows}\n{body}\n"
-            )
-        };
-        let rows = |row: &dyn Fn(usize) -> String| (0..count).map(row).collect::<String>();
-        let subject = |rows: String, body: &str| item(&mid(0), "REQ-A", &rows, body);
-        let target = |number: usize| item(&mid(number), &format!("REQ-T{number}"), "", "Target.");
-        let items: Vec<String> = match shape {
-            Shape::RepeatedId => vec![subject(rows(&|_| "| ID | REQ-A |\n".into()), "A.")],
-            Shape::RepeatedType => {
-                vec![subject(rows(&|_| "| Type | Requirement |\n".into()), "A.")]
-            }
-            Shape::RepeatedStatus => vec![subject(rows(&|_| "| Status | Draft |\n".into()), "A.")],
-            Shape::RepeatedEnum => {
-                vec![subject(
-                    rows(&|n| format!("| Priority | Value-{n} |\n")),
-                    "A.",
-                )]
-            }
-            Shape::RepeatedRelation => {
-                let link = format!("| Refines | [REQ-T1](#{}) |\n", mid(1));
-                vec![subject(rows(&|_| link.clone()), "A."), target(1)]
-            }
-            Shape::ManyTargets => {
-                // Target `n` is item `n`, in document `n / PER_DOCUMENT`.
-                let link = |n: usize| {
-                    let (n, document) = (n + 1, (n + 1) / Hub::PER_DOCUMENT);
-                    format!(
-                        "| Refines | [REQ-T{n}](p{document:06}.mara.md#{}) |\n",
-                        mid(n)
-                    )
-                };
-                let mut items = vec![subject(rows(&link), "A.")];
-                items.extend((1..=count).map(target));
-                items
-            }
-            Shape::UndeclaredKeys => vec![subject(rows(&|n| format!("| Key {n} | x |\n")), "A.")],
-            Shape::SharedId => (0..count)
-                .map(|n| item(&mid(n), "REQ-SAME", "", "One of many."))
-                .collect(),
-            Shape::SharedMid => (0..count)
-                .map(|n| item(&mid(0), &format!("REQ-M{n}"), "", "One of many."))
-                .collect(),
-            Shape::FindingsOnOneLine => {
-                let links = rows(&|n| format!("[gone](#{}) ", mid(n + 1)));
-                vec![subject(String::new(), &links)]
-            }
-        };
-        for (index, chunk) in items.chunks(Hub::PER_DOCUMENT).enumerate() {
-            let text = format!("# Part {index}\n{}", chunk.concat());
-            write(root, &format!("docs/p{index:06}.mara.md"), text.as_bytes());
+/// The project of `shape` at `size`: 1000 × size rows or findings of one item, or 500 × size
+/// items, which take longer to parse, in documents of at most 100.
+pub fn stress_project(shape: Shape, size: usize) -> TempDir {
+    let dir = tempfile::Builder::new()
+        .prefix("mara-stress-")
+        .tempdir()
+        .expect("create a temporary directory for the stress project");
+    let root = dir.path();
+    write(root, ".mara/config.toml", CONFIG.as_bytes());
+    write(root, ".mara/schema.toml", STRESS_SCHEMA.as_bytes());
+    let count = match shape {
+        Shape::ManyTargets | Shape::SharedId | Shape::SharedMid => size * Hub::PER_SIZE / 2,
+        _ => size * Hub::PER_SIZE,
+    };
+    let mid = |number: usize| format!("01M70000{number:018}");
+    let item = |mid: &str, id: &str, rows: &str, body: &str| {
+        format!(
+            "\n---\n\n<a id=\"{mid}\"></a>\n\n### Item {id}\n\n| Type | Requirement |\n\
+             | --- | --- |\n| ID | {id} |\n| Status | Draft |\n{rows}\n{body}\n"
+        )
+    };
+    let rows = |row: &dyn Fn(usize) -> String| (0..count).map(row).collect::<String>();
+    let subject = |rows: String, body: &str| item(&mid(0), "REQ-A", &rows, body);
+    let target = |number: usize| item(&mid(number), &format!("REQ-T{number}"), "", "Target.");
+    let items: Vec<String> = match shape {
+        Shape::RepeatedId => vec![subject(rows(&|_| "| ID | REQ-A |\n".into()), "A.")],
+        Shape::RepeatedType => {
+            vec![subject(rows(&|_| "| Type | Requirement |\n".into()), "A.")]
         }
-        Stress { dir }
+        Shape::RepeatedStatus => vec![subject(rows(&|_| "| Status | Draft |\n".into()), "A.")],
+        Shape::RepeatedEnum => {
+            vec![subject(
+                rows(&|n| format!("| Priority | Value-{n} |\n")),
+                "A.",
+            )]
+        }
+        Shape::RepeatedRelation => {
+            let link = format!("| Refines | [REQ-T1](#{}) |\n", mid(1));
+            vec![subject(rows(&|_| link.clone()), "A."), target(1)]
+        }
+        Shape::ManyTargets => {
+            // Target `n` is item `n`, in document `n / PER_DOCUMENT`.
+            let link = |n: usize| {
+                let (n, document) = (n + 1, (n + 1) / Hub::PER_DOCUMENT);
+                format!(
+                    "| Refines | [REQ-T{n}](p{document:06}.mara.md#{}) |\n",
+                    mid(n)
+                )
+            };
+            let mut items = vec![subject(rows(&link), "A.")];
+            items.extend((1..=count).map(target));
+            items
+        }
+        Shape::UndeclaredKeys => vec![subject(rows(&|n| format!("| Key {n} | x |\n")), "A.")],
+        Shape::SharedId => (0..count)
+            .map(|n| item(&mid(n), "REQ-SAME", "", "One of many."))
+            .collect(),
+        Shape::SharedMid => (0..count)
+            .map(|n| item(&mid(0), &format!("REQ-M{n}"), "", "One of many."))
+            .collect(),
+        Shape::FindingsOnOneLine => {
+            let links = rows(&|n| format!("[gone](#{}) ", mid(n + 1)));
+            vec![subject(String::new(), &links)]
+        }
+    };
+    for (index, chunk) in items.chunks(Hub::PER_DOCUMENT).enumerate() {
+        let text = format!("# Part {index}\n{}", chunk.concat());
+        write(root, &format!("docs/p{index:06}.mara.md"), text.as_bytes());
     }
-
-    /// The project root.
-    pub fn root(&self) -> &Path {
-        self.dir.path()
-    }
+    dir
 }
 
 /// A project in which every item but one links to that one, whose `Type` and `ID` rows follow as

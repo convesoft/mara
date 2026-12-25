@@ -535,7 +535,7 @@ fn the_excerpt_shows_the_words_that_search_matched() {
         ]),
     );
     let excerpt = |query: &str| -> (String, String) {
-        let results = search(&project, &[query])["results"].clone();
+        let results = &search(&project, &[query])["results"];
         let hit = &results[0];
         (
             hit["id"].as_str().unwrap().to_owned(),
@@ -600,7 +600,7 @@ fn every_excerpt_is_the_line_of_its_word_in_every_zone() {
         ),
     ];
     let mut contexts: Vec<(&str, String, bool)> =
-        single.iter().map(|(c, t)| (*c, t.clone(), false)).collect();
+        single.into_iter().map(|(c, t)| (c, t, false)).collect();
     contexts.extend(multiple.iter().map(|(c, t)| (*c, (*t).to_owned(), true)));
     let zones = [
         "title",
@@ -672,8 +672,7 @@ fn every_excerpt_is_the_line_of_its_word_in_every_zone() {
             if context == "a code span over two lines" {
                 // By the maintainer's decision, a word in a code span over several lines has the
                 // position of the code span's start, so its excerpt is the line where the span
-                // starts and may not hold the word; this includes the case after a merged
-                // anchor that started the fourth review.
+                // starts and may not hold the word.
                 let span_at = text[..needle_at].rfind('`').unwrap();
                 let line = 1 + text[..span_at].matches('\n').count();
                 assert_eq!(excerpt["line"], line, "{case}: {shown:?}");

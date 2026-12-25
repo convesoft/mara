@@ -11,7 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 fn document(eol: &str, crlf: bool) -> String {
     let (tag, base) = if crlf { ("C", 0) } else { ("L", 10) };
     let mid = |n: u32| mid(base + n);
-    let lines: Vec<String> = [
+    let mut text = [
         "# Notes  ",
         "",
         "Some *emphasis* and _more_.  ",
@@ -56,10 +56,7 @@ fn document(eol: &str, crlf: bool) -> String {
         "",
         "Gamma __body__.",
     ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-    let mut text = lines.join(eol);
+    .join(eol);
     if crlf {
         text = format!("\u{feff}---{eol}title: Notes{eol}---{eol}{text}");
     } else {
@@ -345,13 +342,12 @@ fn ten_creates_at_once_all_land_in_the_document() {
                 .stderr(std::process::Stdio::piped())
                 .spawn()
                 .expect("start mara");
-            (args.map(str::to_owned), child)
+            (args, child)
         })
         .collect();
     let text = |project: &Project| project.read("docs/reqs.mara.md");
     let mut created = 0;
     for (args, child) in children {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let run = finish(&args, child.wait_with_output().unwrap());
         match run.status {
             0 => {

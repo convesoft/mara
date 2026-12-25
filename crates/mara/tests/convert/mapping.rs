@@ -276,18 +276,11 @@ targets = { code = ["requirement"] }
 
     let entries = run.entries();
     assert_eq!(report(&project), entries);
-    let place = |path: &str, line: u64| -> Vec<&str> {
-        entries
-            .iter()
-            .filter(|(p, l, _)| p == path && *l == line)
-            .map(|(_, _, message)| message.as_str())
-            .collect()
-    };
     let has = |path: &str, line: u64, text: &str| {
         assert!(
-            place(path, line)
+            entries
                 .iter()
-                .any(|message| message.contains(text)),
+                .any(|(p, l, message)| p == path && *l == line && message.contains(text)),
             "no entry at {path}:{line} with {text:?}: {entries:#?}"
         );
     };
@@ -503,7 +496,7 @@ impl Project {
 }
 
 /// The booleans 0.3.0 read, in any spelling it took; a value that cannot be read as what its
-/// key needs, and a YAML merge key, are reported (review findings 3 and 4).
+/// key needs, and a YAML merge key, are reported.
 #[test]
 fn reads_the_yaml_booleans_0_3_0_read_and_reports_what_it_cannot_read() {
     let project = fixture();
@@ -548,7 +541,7 @@ fn reads_the_yaml_booleans_0_3_0_read_and_reports_what_it_cannot_read() {
 }
 
 /// A field that the flavour declares is no relation, even when another flavour's relation has
-/// its name as its inverse (review finding 2).
+/// its name as its inverse.
 #[test]
 fn reads_a_declared_field_as_a_field_before_a_relation_of_its_name() {
     let project = fixture();

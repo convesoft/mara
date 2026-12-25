@@ -1,6 +1,7 @@
-//! Each fact relation copied into a relation that starts with an item's MID, the relation of a
-//! configured query, read through `query execute` and compared with what `get` and `relation list`
-//! give.
+//! The facts of items and edges, copied into relations that start with an item's MID, each the
+//! relation of a configured query, and read through `query execute`. Those of the project are
+//! compared with what `get` and `relation list` give, the input rows and the complete sources with
+//! what the request supplies.
 
 use serde_json::{Value, json};
 
@@ -57,7 +58,7 @@ fn run(project: &Project, complete: &[&str]) -> Outputs {
         let result = project.mara(&args);
         assert_eq!(result["next_cursor"], Value::Null, "{relation}: one page");
         let rows = (result["rows"].as_array().unwrap().iter())
-            .map(|row| serde_json::from_value(row["values"].clone()).unwrap())
+            .map(|row| row["values"].as_array().unwrap().clone())
             .collect();
         out.insert(relation.to_owned(), rows);
     }
@@ -101,7 +102,7 @@ fn expected(project: &Project) -> Outputs {
         let rows = page["rows"].as_array().unwrap();
         let value = |key: &str| {
             let row = rows.iter().find(|row| row["key"] == key).unwrap();
-            row["value"].as_str().unwrap().to_owned()
+            row["value"].as_str().unwrap()
         };
         let title = node["title"].as_str().unwrap();
         add(
@@ -110,7 +111,7 @@ fn expected(project: &Project) -> Outputs {
                 s(&mid),
                 node["type"].clone(),
                 node["id"].clone(),
-                s(&name(&value("Status"))),
+                s(&name(value("Status"))),
                 node["path"].clone(),
                 node["line"].clone(),
             ],

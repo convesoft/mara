@@ -39,7 +39,6 @@ pub struct GrammarServer {
 
 impl GrammarServer {
     /// A server on `127.0.0.1` at a free port, serving nothing yet.
-    #[allow(clippy::new_without_default, reason = "each server binds a new port")]
     pub fn start() -> GrammarServer {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
         let port = listener.local_addr().unwrap().port();
@@ -136,8 +135,8 @@ fn answer(mut stream: TcpStream, files: &Mutex<HashMap<String, Vec<u8>>>) {
         }
     }
     let head = String::from_utf8_lossy(&head);
-    let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
-    let found = files.lock().unwrap().get(&path).cloned();
+    let path = head.split(' ').nth(1).unwrap_or_default();
+    let found = files.lock().unwrap().get(path).cloned();
     let (status, body) = match found {
         Some(body) => ("200 OK", body),
         None => ("404 Not Found", b"not found".to_vec()),

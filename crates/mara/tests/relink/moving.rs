@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::{Project, W, X, Y, Z, item, unchanged};
+use crate::{Project, X, Y, Z, item, unchanged};
 
 /// The connections of `relation list`: kind, relation, direction and neighbour.
 fn connections(project: &Project, node: &str) -> Vec<Value> {
@@ -31,7 +31,10 @@ fn moves_an_item_to_a_document_in_another_directory_with_every_link() {
     let project = Project::three_directories();
     assert_eq!(project.problems(), []);
     let before = connections(&project, X);
-    let rows = project.json(&["get", X], 0)["rows"].clone();
+    let rows = project.json(&["get", X], 0)["rows"]
+        .as_array()
+        .unwrap()
+        .len();
 
     let result = project.json(&["item", "move", "REQ-MOVED", "two/b.mara.md"], 0);
     assert_eq!(result["item"]["path"], "two/b.mara.md");
@@ -77,10 +80,7 @@ fn moves_an_item_to_a_document_in_another_directory_with_every_link() {
     // `get` and `relation list` of the MID: the item at its new location, every connection.
     let got = project.json(&["get", X], 0);
     assert_eq!(got["node"]["path"], "two/b.mara.md");
-    assert_eq!(
-        got["rows"].as_array().unwrap().len(),
-        rows.as_array().unwrap().len()
-    );
+    assert_eq!(got["rows"].as_array().unwrap().len(), rows);
     assert_eq!(connections(&project, X), before);
     // No document that the move wrote starts with `---`.
     for path in ["one/a.mara.md", "two/b.mara.md", "three/c.mara.md"] {
@@ -270,7 +270,6 @@ fn refuses_a_move_that_would_leave_a_definition_behind() {
     // Moving the item that the definition does not concern works.
     project.json(&["item", "move", "REQ-DEST", "one/a.mara.md"], 0);
     assert_eq!(project.problems(), []);
-    let _ = W;
 }
 
 // @mara verifies REQ-MOVE-ITEM

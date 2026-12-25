@@ -156,14 +156,14 @@ fn stopped_by_a_file_changed_at_its_pause_point_then_rerun() {
     let new = uninterrupted(&base_project);
     for at in 1..order.len() {
         let project = base_project.copy();
-        let path = order[at].clone();
-        let changed = match base.get(&path) {
+        let path = order[at].as_str();
+        let changed = match base.get(path) {
             Some(bytes) => format!("{}\nChanged by the test.\n", String::from_utf8_lossy(bytes)),
             None => "changed by the test\n".to_owned(),
         };
         let run = project.paused(project.command(&["project", "convert"]), |paused, _| {
             if paused == path {
-                project.write(&path, &changed);
+                project.write(path, &changed);
             }
             Step::Go
         });
@@ -185,20 +185,23 @@ fn stopped_by_a_file_changed_at_its_pause_point_then_rerun() {
         }
         assert_eq!(project.temporary_files(), Vec::<String>::new());
         // The rerun converts the project as the other program left it.
-        let expected = match base.contains_key(&path) {
+        let edited;
+        let expected = match base.contains_key(path) {
             true => {
                 let reference = base_project.copy();
-                reference.write(&path, &changed);
-                uninterrupted(&reference)
+                reference.write(path, &changed);
+                reference.convert();
+                edited = reference.tree();
+                &edited
             }
-            false => new.clone(),
+            false => &new,
         };
         if path == ".mara/config.toml" {
-            fs::remove_file(project.path(&path)).unwrap();
+            fs::remove_file(project.path(path)).unwrap();
         }
         assert!(project.is_legacy(), "stopped at {path}");
         project.convert();
-        assert_eq!(project.tree(), expected, "rerun after a stop at {path}");
+        assert_eq!(&project.tree(), expected, "rerun after a stop at {path}");
     }
 }
 
@@ -216,8 +219,8 @@ fn stopped_by_a_failed_rename_at_each_file_then_rerun() {
     let new = uninterrupted(&base_project);
     for at in 0..order.len() {
         let project = base_project.copy();
-        let path = order[at].clone();
-        let directory = project.path(&path).parent().unwrap().to_owned();
+        let path = order[at].as_str();
+        let directory = project.path(path).parent().unwrap().to_owned();
         let mode =
             |mode| fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
         let run = project.paused(project.command(&["project", "convert"]), |paused, _| {

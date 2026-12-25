@@ -275,22 +275,15 @@ fn an_ancestry_closure_over_eight_links_is_expanded() {
     sandbox.write(".mara/schema.toml", &schema);
     let chain: Vec<String> = (0..9)
         .map(|n| {
-            let rows = match n {
-                8 => Vec::new(),
-                _ => vec![(
-                    "Decomposes".to_owned(),
-                    format!("[C{}](#{})", n + 1, mid(20 + n + 1)),
-                )],
-            };
-            let rows: Vec<(&str, &str)> =
-                rows.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let link = (n < 8).then(|| format!("[C{}](#{})", n + 1, mid(20 + n + 1)));
+            let row = link.as_deref().map(|target| ("Decomposes", target));
             item(
                 20 + n,
                 "Requirement",
                 &format!("C{n}"),
                 "Draft",
                 &format!("Step {n}"),
-                &rows,
+                row.as_slice(),
             )
         })
         .collect();

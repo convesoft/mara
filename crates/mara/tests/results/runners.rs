@@ -431,7 +431,6 @@ pub static RUNNERS: [Runner; 8] = [
     },
 ];
 
-/// The runner `name`.
 pub fn runner(name: &str) -> &'static Runner {
     RUNNERS.iter().find(|runner| runner.name == name).unwrap()
 }
@@ -1000,7 +999,6 @@ pub fn pg_prove_rows(directory: &str) -> Vec<Value> {
 /// The source of the tests of LSpec's report.
 pub const NOTES: &str = "Tests/Notes.lean";
 
-/// The rows of LSpec's report.
 fn lspec_rows() -> Vec<Value> {
     let row = |groups: &[&str], test: &str, attempt: u32, result: &str| {
         let case = [groups, &[test]].concat().join("/");
@@ -1191,7 +1189,7 @@ fn malformed_apex() -> Malformed {
         ),
     ];
     // `apex.json` is the first of the real reports, with seven tests.
-    let rows = apex_rows()[..7].to_vec();
+    let rows = apex_rows().drain(..7).collect();
     Malformed {
         whole,
         rows,

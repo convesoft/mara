@@ -176,7 +176,7 @@ fn a_library_beside_the_program_is_not_loaded() {
     let reach = Reach::new();
     let project = reach.sandbox.project();
     let lib = reach.sandbox.root().join("lib");
-    let places = [project.join(".mara/rules"), project.clone()];
+    let places = [project.join(".mara/rules"), project];
     for place in &places {
         fs::create_dir_all(place).unwrap();
         fs::copy(reach.library(), place.join("libfunctors.so")).unwrap();
@@ -220,7 +220,6 @@ fn file_and_include_names_are_refused() {
     ));
 }
 
-/// A value holding a newline and a tab stays one value.
 #[test]
 fn a_value_with_a_newline_and_a_tab_is_one_row() {
     let reach = Reach::new();

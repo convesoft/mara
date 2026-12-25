@@ -55,11 +55,9 @@ impl Run {
 
     /// The paths and lines of a failure's diagnostics.
     pub fn diagnostics(&self) -> Vec<(String, u64, String)> {
-        let diagnostics = self.json["error"]["diagnostics"]
+        self.json["error"]["diagnostics"]
             .as_array()
-            .cloned()
-            .unwrap_or_default();
-        diagnostics
+            .map_or(&[][..], Vec::as_slice)
             .iter()
             .map(|d| {
                 (

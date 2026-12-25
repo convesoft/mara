@@ -220,13 +220,12 @@ fn every_kind_of_node_that_get_reads_lists_its_connections() {
         line_of(&project, "docs/a.mara.md", "## Narrative")
     );
     for node in ["REQ-A", unit.as_str(), "docs/a.mara.md"] {
-        let kind =
-            project.run(&["get", node, "--format", "json"]).ok().json()["node"]["kind"].clone();
+        let got = project.run(&["get", node, "--format", "json"]).ok().json();
         let listed = project
             .run(&["relation", "list", node, "--format", "json"])
             .ok()
             .json();
-        assert_eq!(listed["node"]["kind"], kind, "{node}");
+        assert_eq!(listed["node"]["kind"], got["node"]["kind"], "{node}");
     }
     assert_eq!(
         connections(&project, &["docs/b.mara.md", "--relation", "satisfies"]).len(),

@@ -90,9 +90,9 @@ fn a_client_without_the_initialize_handshake_gets_the_same_tools_and_results() {
         );
     }
     let listed = modern.request("tools/list", json!({"_meta": meta}));
-    let tools = listed["result"]["tools"].as_array().unwrap().clone();
+    let tools = listed["result"]["tools"].as_array().unwrap();
     let mut legacy = Server::start(&dir.root(), &[]);
-    assert_eq!(tools, legacy.tools());
+    assert_eq!(tools, &legacy.tools());
     for (tool, arguments) in [
         ("item_list", json!({})),
         ("get", json!({"node": "REQ-COLD-READ-TIME"})),
@@ -109,7 +109,8 @@ fn a_client_without_the_initialize_handshake_gets_the_same_tools_and_results() {
     assert!(legacy.finish().0.success());
 }
 
-/// The protocol errors this server makes: an unknown tool, and `ping` at any time.
+/// The protocol errors this server makes, for an unknown tool and malformed arguments. `ping`
+/// shows that the session still works after them.
 #[test]
 fn an_unknown_tool_is_a_protocol_error() {
     let dir = Dir::new();

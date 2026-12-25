@@ -139,7 +139,7 @@ fn a_line_names_the_item_or_unit_that_holds_it_and_a_path_the_document() {
 #[test]
 fn the_revision_changes_only_with_the_item() {
     let project = example();
-    let revision = |project: &Project| get(project, "REQ-ALPHA")["node"]["revision"].clone();
+    let revision = |project: &Project| get(project, "REQ-ALPHA")["node"]["revision"].take();
     let before = revision(&project);
     let text = project.read("docs/a.mara.md");
     project.write(

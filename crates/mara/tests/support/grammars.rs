@@ -184,7 +184,7 @@ pub fn pin(root: &Path, language: &str, line: &str) -> u64 {
 }
 
 /// The table that declares `language` for the files `include`, with the grammar's comment prefixes:
-/// what `code add` writes, without the pins.
+/// what `code add` writes, without the pins and, for Rust, with the prefix that [`GRAMMARS`] adds.
 pub fn declaration(language: &str, include: &[&str]) -> String {
     let (.., prefixes) = row(language);
     format!(
