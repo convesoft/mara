@@ -25,13 +25,12 @@ An audit found five duplicates in `inputs.rs`, `write.rs` and `project.rs`. No p
 The copies in `inputs.rs` and `write.rs` were equal except for the prefix and the constants, which are now arguments. The copy in `project.rs` made its directory by hand. The `tempfile` side won, with these differences:
 
 - The random part of the directory name comes from `tempfile`, no longer from the process ID, the clock and a counter.
-- On Unix the directory has mode 0700, no longer the mode that the umask gives.
 - An existing directory of the same name is never reused.
 
-Proof at b34a1e14, against the base 2d7e5df8:
+Proof at 14d454f4, against the base 2d7e5df8:
 
 - `pnpm run checks:fast` passed. The same 51 `mara-in-process` tests ran before and after, by name.
 - `verification-changes` and `test-changes` returned only their `complete` row, with 1,263 tests on both sides. No `@mara` marker was lost or moved.
-- Outside `.zban/` the change removes 33 lines net.
+- Outside `.zban/` the change removes 32 lines net.
 
 Ruled out: `tests/write_pauses.rs` keeps its own fixture. It is another test binary, and no finding names it.
