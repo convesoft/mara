@@ -119,7 +119,9 @@ function keptLicence(crate) {
 
 // The crates that Cargo builds for the workspace members `packageNames` on `triple`: their normal
 // and build dependencies, transitively, without workspace members. `cargo metadata` resolves the
-// features of the whole workspace, so the set holds every crate of the builds and may hold more.
+// features of the whole workspace, so the set may hold more crates than a build. For wasm32 it leaves
+// out the build dependencies that `workspace-hack` declares for the Linux hosts: Cargo compiles
+// them, but its build script is empty, so nothing of them ships (ADR-HAKARI-FEATURES).
 // Fetch the workspace dependencies for the target during build setup so packing works offline.
 function buildCrates(root, packageNames, triple) {
   const metadata = JSON.parse(

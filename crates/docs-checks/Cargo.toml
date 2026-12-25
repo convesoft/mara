@@ -14,6 +14,9 @@ mara-engine = { path = "../mara-engine" }
 serde_json = "1.0.154"
 tempfile = "3.27"
 
+[dependencies]
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
 # The tests read the shipped templates and create projects under TMPDIR.
 [package.metadata.nx.targets.test]
 inputs = [

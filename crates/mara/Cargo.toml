@@ -16,6 +16,7 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 serde_json = "1.0.154"
 # The pin that `code add` writes is encoded by `display`, whose values need `serde`.
 toml = { version = "1.1.8", default-features = false, features = ["std", "parse", "display", "serde"] }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 # What only the native hosts do, which the browser workspace's WebAssembly build of the library
 # leaves out.

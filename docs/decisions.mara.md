@@ -382,6 +382,26 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 
 ---
 
+<a id="01MAPKFG6AVSPGZWDGFA906C2W"></a>
+
+## Unify third-party features with cargo-hakari
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-HAKARI-FEATURES |
+| Status | Accepted |
+
+- Every crate depends on the generated `crates/workspace-hack`, which selects the features that the whole workspace needs of each third-party crate. A command for one crate then uses the builds of a workspace command. Before, `napi` alone made `cargo nextest run -p mara` compile 43 third-party crates again.
+- nx-rust uses it because `.config/hakari.toml` exists. Its task `hakari-check` fails when the crate is stale. Then run `cargo hakari generate` and `cargo hakari manage-deps`.
+- The keys of the Cargo caches in CI include the manifest of `crates/workspace-hack`, because a change of features there can leave `Cargo.lock` as it is. CI downloads cargo-hakari as a prebuilt binary without a cache, as it does cargo-nextest.
+- Keep `unify-target-host = "none"`. The default adds the features of build scripts to what ships. The build script of tree-sitter uses `serde_json` with `preserve_order`, which changed the order of keys in the tools that `mara mcp` lists.
+- Leave `wasm32-unknown-unknown` out of the platforms. The browser module then keeps its own small set of features.
+- Never exclude a crate in `.config/hakari.toml`. An exclusion makes nx-rust fall back to its strategy `workspace-build` with only a warning, and `hakari-check` then never runs.
+- Cargo's `unused_dependencies` lint stays on, except in `workspace-hack`, which uses none of its dependencies, and in `mara-wasm`, which is empty on the host. A crate that the lint reports for `workspace-hack` imports it with `use workspace_hack as _;`.
+- **Rejected** Cargo's `resolver.feature-unification`. It needs a nightly toolchain.
+
+---
+
 <a id="01MAFFPBSYYDY7H4Q41Z1S8RHP"></a>
 
 ## Test JavaScript with Vitest in TypeScript
