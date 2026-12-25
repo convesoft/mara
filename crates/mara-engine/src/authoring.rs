@@ -1,3 +1,4 @@
+// Measurement only.
 //! The single-file authoring operations over a snapshot: `item create`, `item update`, `item
 //! delete`, `relation add` and `relation remove` (`docs/authoring/index.mara.md`).
 //!
