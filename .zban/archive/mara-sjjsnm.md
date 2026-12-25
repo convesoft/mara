@@ -1,6 +1,6 @@
 ---
 title: Check the writer’s read-back guarantees for inserted and untouched text
-status: todo
+status: cancelled
 type: bug
 priority: deferred
 tags:
@@ -11,6 +11,7 @@ related:
   - mara-jnvzxr
 discovered_from: mara-6ex559
 created_at: 2026-11-15T14:49:59Z
+closed_at: 2026-12-25T12:36:18Z
 ---
 
 Goal: the writer's read-back guard refuses every edit after which bytes the edit did not write read differently, refuses no valid edit, and does near-linear work.
@@ -84,3 +85,13 @@ Keep D1, D2, D4, D5 and the corresponding authoring guidance and decision work d
 - No public operation reproduced D1’s zero-byte no-op or D2’s partial-block edit that opens an unclosed HTML comment.
 - D4 needs many insertions or removals in one document. Only conversion takes that path and ADR-NO-CONVERTER-SCALING excludes it from the scaling contract.
 - D5’s debug wall-clock test missed a planted regression, but no false failure has been demonstrated. Release CPU growth tests cover the actual write operations under ADR-SCALING-CPU-TIME.
+
+## Reasons for Cancelling
+
+The maintainer agreed on 2026-12-25. The cases reproduced through the CLI moved to mara-7nfqsg, mara-pj6sve and mara-954mmz. The rest is not fixed:
+
+- D1 and D2 remain gaps in the guard. The triage above found no public operation that reaches them.
+- D4 needs many insertions or removals in one document. Only conversion does that, and ADR-NO-CONVERTER-SCALING exempts it.
+- D5 has shown no false failure. Release CPU growth tests cover the write operations.
+
+Reopen if an operation starts to emit zero-length or partial-block splices, or if the timing test fails without a fault.
