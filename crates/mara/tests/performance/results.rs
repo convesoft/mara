@@ -162,8 +162,8 @@ fn tap(root: &Path, size: usize) {
 }
 
 /// The report of `go test -json` for [`groups`] packages below `root`, each of [`CASES`] cases
-/// that run side by side, every tenth of them twice, and the list of the packages, each with two
-/// test files.
+/// that run side by side, the first tenth of them twice, and the list of the packages, each with
+/// two test files.
 fn go_test(root: &Path, size: usize) -> (String, String) {
     let (mut report, mut list) = (String::new(), String::new());
     for package in 0..groups(size) {

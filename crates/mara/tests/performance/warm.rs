@@ -38,8 +38,8 @@ pub(crate) struct Warm {
     pub(crate) reports: Reports,
     pub(crate) corpus: Corpus,
     runtime: tempfile::TempDir,
-    /// The `HOME` of every run, the daemon's included: a private directory, or the one the test
-    /// gives ([`Warm::with_home`]), which holds the per-user grammar cache.
+    /// The `HOME` of every run, the daemon's included: a private directory, which holds the
+    /// per-user grammar cache.
     home: tempfile::TempDir,
 }
 
@@ -64,12 +64,6 @@ impl Warm {
                 .tempdir()
                 .expect("create a temporary directory"),
         }
-    }
-
-    /// Gives every later run `home` as its `HOME`; before the daemon starts, so that it finds
-    /// the grammar cache there too.
-    pub(crate) fn with_home(&mut self, home: tempfile::TempDir) {
-        self.home = home;
     }
 
     /// [`Warm::new`] with a daemon started in the corpus, whose session has validated the
@@ -130,8 +124,6 @@ pub(crate) fn assert_counts(work: &WorkCounts, expected: &[(&str, u64)], what: &
             "parses" => work.parses,
             "snapshot_builds" => work.snapshot_builds,
             "code_scans" => work.code_scans,
-            "subprocess_spawns" => work.subprocess_spawns,
-            "check_steps" => work.check_steps,
             "program_runs" => work.program_runs,
             _ => panic!("no counter {name}"),
         };
@@ -152,11 +144,10 @@ pub(crate) const UNCHANGED: [(&str, u64); 4] = [
 
 /// The arguments of each case of `cli::cases` that reads and does not write, with its exit
 /// status.
-fn reads(corpus: &Corpus) -> Vec<(Vec<String>, i32)> {
+fn reads(corpus: &Corpus) -> impl Iterator<Item = (Vec<String>, i32)> {
     (cli::cases(corpus).into_iter())
         .filter(|case| case.reads != Reads::Writes)
         .map(|case| (case.args, case.status))
-        .collect()
 }
 
 /// A document of the first cluster, which every test edits.
@@ -516,7 +507,7 @@ fn a_first_write_that_gives_a_file_the_contents_of_another_input_parses_nothing(
 #[test]
 fn the_request_after_a_write_reads_the_written_file_again() {
     let warm = Warm::start();
-    let id = warm.corpus.ids[0].0.clone();
+    let id = &warm.corpus.ids[0].0;
     let path = document(&warm.corpus);
     let mut changed = SystemTime::now();
     let mut run = 0;
@@ -526,7 +517,7 @@ fn the_request_after_a_write_reads_the_written_file_again() {
             run += 1;
             warm.settled(changed);
             let title = format!("Updated in run {run}");
-            let update = ["item", "update", &id, "--title", &title];
+            let update = ["item", "update", id, "--title", &title];
             let seen = warm.reports.seen();
             let write = warm.run(&update);
             let expected = WorkCounts {
@@ -664,16 +655,13 @@ fn a_gate_with_other_inputs_runs_its_program() {
 #[test]
 fn changes_that_are_no_inputs_invalidate_nothing() {
     let warm = Warm::start();
-    let root = warm.root().to_owned();
+    let root = warm.root();
     let write = |path: &str, contents: &str| {
         let path = root.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
     };
-    let directory = Path::new(&warm.corpus.ids[0].1)
-        .parent()
-        .unwrap()
-        .to_owned();
+    let directory = Path::new(&warm.corpus.ids[0].1).parent().unwrap();
     let notes = directory.join("notes.txt");
     let notes = notes.to_str().unwrap();
     warm.run(LIST);
@@ -870,7 +858,7 @@ fn a_report_of_other_rows_or_inputs_runs_its_program() {
         );
         assert_eq!(&again, expected, "mara {args:?} again");
     }
-    let mut paged = args.clone();
+    let mut paged = args;
     paged.extend(["--limit", "1"]);
     let work = warm.run_in(warm.root(), &paged, status);
     assert_counts(
