@@ -6,7 +6,8 @@ use std::fs;
 use serde_json::{Value, json};
 
 use crate::{
-    CliRun, Dir, Server, Usage, cli, engineering_project, mcp_request, no_work, pair_mids, usage,
+    CliRun, Dir, GATE_PROGRAM, QUERY_ENTRIES, Server, Usage, cli, engineering_project, gate_args,
+    mcp_request, no_work, pair_mids, same_files, usage,
 };
 
 /// A project, the MCP server started in it, and what turns a CLI request into its tool call.
@@ -47,12 +48,7 @@ impl Parity {
             run.json().get("error").is_some(),
             "{args:?}: {call:?}"
         );
-        if mcp_files != cli_files {
-            let differ: Vec<&String> = (cli_files.keys().chain(mcp_files.keys()))
-                .filter(|path| cli_files.get(*path) != mcp_files.get(*path))
-                .collect();
-            panic!("{args:?}: the files differ: {differ:?}");
-        }
+        same_files(&cli_files, &mcp_files, args, "MCP");
         self.dir.restore(&cli_files);
         run
     }
@@ -1294,62 +1290,12 @@ fn undeclared_or_malformed_arguments_are_rejected_before_anything_runs() {
     assert!(server.finish().0.success());
 }
 
-/// The program of [`the_query_operations_through_mcp_as_through_the_cli`]: every item is a
-/// subject; an item fails with a `fail` result, or without one when the results are complete,
-/// and is unavailable without one otherwise.
-const GATE_PROGRAM: &str = r#".include "mara.dl"
-.decl listed(m: Mid, id: Id, status: Status)
-listed(m, i, s) :- item(m, _, i, s, _, _).
-.decl candidate(c: symbol)
-.decl result(m: Mid, outcome: symbol, run: number)
-.decl subject(m: Mid)
-subject(m) :- item(m, _, _, _, _, _), candidate(_).
-.decl has(m: Mid)
-has(m) :- result(m, _, _).
-.decl failed(m: Mid, outcome: symbol)
-failed(m, o) :- subject(m), result(m, o, _), o = "fail".
-failed(m, "missing") :- subject(m), !has(m), source_complete("result").
-.decl missing(m: Mid)
-missing(m) :- subject(m), !has(m), !source_complete("result").
-"#;
-
-const QUERY_ENTRIES: &str = r#"
-[rules]
-programs = [".mara/rules/*.dl"]
-
-[queries.listed]
-program = ".mara/rules/gate.dl"
-relation = "listed"
-description = "Every item with its ID and status"
-
-[views.listed-view]
-program = ".mara/rules/gate.dl"
-relation = "listed"
-description = "The same rows as a table"
-
-[gates.passed]
-program = ".mara/rules/gate.dl"
-description = "Named items pass"
-subjects = ["subject"]
-conditions = ["failed"]
-unavailable = ["missing"]
-inputs = ["candidate", "result"]
-
-[queries.broken]
-program = ".mara/rules/broken.dl"
-relation = "bad"
-description = "A program that does not compile"
-
+/// The view of the program that does not compile, which only this suite runs.
+const BROKEN_VIEW: &str = r#"
 [views.broken-view]
 program = ".mara/rules/broken.dl"
 relation = "bad"
 description = "The same rows as a table"
-
-[gates.broken-gate]
-program = ".mara/rules/broken.dl"
-description = "A gate over it"
-subjects = ["bad"]
-conditions = ["bad"]
 "#;
 
 // @mara verifies ADR-RESERVE-CODE-SOURCE
@@ -1423,7 +1369,10 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
     // The template's configuration without its own entries, then these.
     let template = dir.read(".mara/config.toml");
     let example = &template[..template.find("\n[rules]\n").expect("the template's rules") + 1];
-    dir.write(".mara/config.toml", &(example.to_owned() + QUERY_ENTRIES));
+    dir.write(
+        ".mara/config.toml",
+        &[example, QUERY_ENTRIES, BROKEN_VIEW].concat(),
+    );
     dir.write(".mara/rules/gate.dl", GATE_PROGRAM);
     dir.write(
         ".mara/rules/broken.dl",
@@ -1435,23 +1384,7 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
     dir.write("wrong.json", &json!([[need, "pass", 1.5]]).to_string());
     dir.write("candidates.json", r#"["abc"]"#);
     let mut p = Parity::new(dir);
-    let gate = |extra: &[&'static str]| {
-        let mut args = vec![
-            "query",
-            "gate",
-            "passed",
-            "--id",
-            "NEED-FAST-ANSWERS",
-            "--id",
-            "REQ-COLD-READ-TIME",
-            "--input",
-            "candidate=abc",
-            "--input",
-            "result=@results.json",
-        ];
-        args.extend(extra);
-        args
-    };
+    let gate = |extra: &[&'static str]| gate_args("REQ-COLD-READ-TIME", extra);
 
     let list = p.expect(&["query", "list"], 0);
     let names: Vec<&str> = (list["entries"].as_array().unwrap().iter())
