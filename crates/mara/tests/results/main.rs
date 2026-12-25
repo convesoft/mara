@@ -16,6 +16,7 @@ use mara_engine::facts::{Column, InputDecl, Supplied, check_inputs};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use reporters::report_fixture as fixture;
 use runners::{
     MalformedOption, NOTES, RUNNERS, Runner, apex, bats_rows, describe, event, lspec, nextest,
     nextest_rows, pg_prove_rows, pytest, row, runner,
@@ -125,11 +126,6 @@ impl Dir {
             assert!(message.contains(part), "{args:?}: no {part:?}: {json}");
         }
     }
-}
-
-fn fixture(name: &str) -> String {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
-    fs::read_to_string(directory.join(name)).unwrap()
 }
 
 /// The arguments of `mara results read <reports>` of `reporter` for the candidate `c`, with the

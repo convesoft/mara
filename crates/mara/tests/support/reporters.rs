@@ -1,6 +1,8 @@
 //! The runners whose reports `mara results read` takes, as `mara` itself names them, so that a suite
-//! can require a case for each of them.
+//! can require a case for each of them, and the real reports of those runners.
 
+use std::fs;
+use std::path::Path;
 use std::process::Command;
 
 /// The name of every runner, from the refusal of an unknown `--reporter`. `mara` refuses it before
@@ -27,4 +29,11 @@ pub fn reporters() -> Vec<String> {
     (names.split(", "))
         .map(|name| unquoted(name).unwrap_or_else(|| panic!("no name {name:?}: {refusal:?}")))
         .collect()
+}
+
+/// The text of `name` in `fixtures/results`.
+pub fn report_fixture(name: &str) -> String {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
+    let path = fixtures.join(name);
+    fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }

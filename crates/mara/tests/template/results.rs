@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::grammars::{declare, fixture, install_tests};
-use crate::reporters::reporters;
+use crate::reporters::{report_fixture, reporters};
 use crate::{Project, accepted, retired, rows};
 
 /// A lean project with the fixture Rust grammar and Mara's test query cached and pinned for `crates/**/*.rs`.
@@ -660,13 +660,6 @@ fn every_runner_has_a_test_of_its_real_report() {
     let mut runners = reporters();
     runners.sort();
     assert_eq!(runners, REAL_REPORTS.map(|(runner, _)| runner));
-}
-
-/// The text of `name` in `fixtures/results`.
-fn report_fixture(name: &str) -> String {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
-    let path = fixtures.join(name);
-    fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 /// The `files` of the directory `from` in `fixtures/results`, each with its path in a project that
