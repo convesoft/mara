@@ -1,12 +1,12 @@
-//! `results read` through the real CLI in disposable projects, on a real report of nextest
-//! 0.9.152, of Vitest, of pytest 9.2.0, of Go 1.27.5 and of LSpec 3 (`tests/fixtures/results`)
-//! and on small ones written here.
+//! `results read` through the real CLI in disposable projects: the cases that every runner in
+//! `runners.rs` shares, on its real reports, then those of a single runner on small reports written
+//! here.
 
 #![cfg(unix)]
 
-mod apex;
 #[path = "../support/reporters.rs"]
 mod reporters;
+mod runners;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,12 +16,12 @@ use mara_engine::facts::{Column, InputDecl, Supplied, check_inputs};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-/// The run of the report fixture.
-const RUN: &str = "08612fa9-b62e-445a-9555-c3b704dba191";
+use runners::{
+    MalformedOption, NOTES, RUNNERS, Runner, apex, bats_rows, describe, event, lspec, nextest,
+    nextest_rows, pg_prove_rows, pytest, row, runner,
+};
 
-/// A disposable directory with an empty lean project in `project` and a `HOME` of its own. The
-/// project holds the fixture's report as `junit.xml` and the description of its crates, with their
-/// workspace at the project root, as `metadata.json`.
+/// A disposable directory with an empty lean project in `project` and a `HOME` of its own.
 struct Dir {
     _dir: TempDir,
     root: PathBuf,
@@ -48,8 +48,13 @@ impl Dir {
         let dir = Dir { _dir: dir, root };
         let init = dir.mara(&["project", "init", "--template", "lean"]);
         assert_eq!(init.status, 0, "{init:?}");
-        dir.write("junit.xml", &fixture("nextest.xml"));
-        dir.describe(&dir.project());
+        dir
+    }
+
+    /// A directory whose project has the real reports of `runner` and what its option names.
+    fn with(runner: &Runner) -> Dir {
+        let dir = Dir::new();
+        (runner.write)(&dir);
         dir
     }
 
@@ -57,16 +62,10 @@ impl Dir {
         self.root.join("project")
     }
 
-    fn write(&self, relative: &str, contents: &str) {
+    fn write(&self, relative: &str, contents: impl AsRef<[u8]>) {
         let path = self.project().join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
-    }
-
-    /// Writes `metadata.json` as Cargo prints it for the fixture's workspace at `workspace`.
-    fn describe(&self, workspace: &Path) {
-        let metadata = fixture("metadata.json").replace("/workspace", workspace.to_str().unwrap());
-        self.write("metadata.json", &metadata);
     }
 
     /// Runs `mara <args>` in the project.
@@ -94,34 +93,39 @@ impl Dir {
         }
     }
 
-    /// The rows of `mara results read <reports>` for the candidate `c`.
-    fn rows(&self, reports: &[&str]) -> Value {
-        rows_of(self, &command(reports))
+    /// The rows that `mara <args>` prints in the project.
+    fn rows(&self, args: &[&str]) -> Value {
+        self.rows_in(&self.project(), args)
+    }
+
+    fn rows_in(&self, directory: &Path, args: &[&str]) -> Value {
+        let read = self.mara_in(directory, args);
+        let ended = (read.status, read.stderr.as_str());
+        assert_eq!(ended, (0, ""), "{args:?}: {read:?}");
+        serde_json::from_str(&read.stdout).expect("stdout is JSON")
     }
 
     /// Requires that `args` fail with `status`, `code` and a message holding each of `parts`, and
     /// print no rows in either form.
     fn refuses(&self, args: &[&str], status: i32, code: &str, parts: &[&str]) {
         let human = self.mara(args);
-        assert_eq!((human.status, human.stdout.as_str()), (status, ""));
+        let ended = (human.status, human.stdout.as_str());
+        assert_eq!(ended, (status, ""), "{args:?}: {human:?}");
         let json = self.mara(&[args, &["--format", "json"]].concat());
-        assert_eq!((json.status, json.stderr.as_str()), (status, ""));
+        let ended = (json.status, json.stderr.as_str());
+        assert_eq!(ended, (status, ""), "{args:?}: {json:?}");
         let json: Value = serde_json::from_str(&json.stdout).unwrap();
-        assert_eq!(json["error"]["code"], code, "{json}");
+        assert_eq!(json["error"]["code"], code, "{args:?}: {json}");
         assert_eq!(json.get("rows"), None, "{json}");
         for part in parts {
-            assert!(human.stderr.contains(part), "no {part:?}: {human:?}");
+            assert!(
+                human.stderr.contains(part),
+                "{args:?}: no {part:?}: {human:?}"
+            );
             let message = json["error"]["message"].as_str().unwrap();
-            assert!(message.contains(part), "no {part:?}: {json}");
+            assert!(message.contains(part), "{args:?}: no {part:?}: {json}");
         }
     }
-}
-
-/// The rows that `mara <args>` prints.
-fn rows_of(dir: &Dir, args: &[&str]) -> Value {
-    let read = dir.mara(args);
-    assert_eq!((read.status, read.stderr.as_str()), (0, ""), "{read:?}");
-    serde_json::from_str(&read.stdout).expect("stdout is JSON")
 }
 
 fn fixture(name: &str) -> String {
@@ -129,208 +133,281 @@ fn fixture(name: &str) -> String {
     fs::read_to_string(directory.join(name)).unwrap()
 }
 
-/// The arguments of `mara results read <reports>` for the candidate `c`.
-fn command<'a>(reports: &[&'a str]) -> Vec<&'a str> {
-    let options = [
-        "--reporter",
-        "nextest",
-        "--cargo-metadata",
-        "metadata.json",
-        "--candidate",
-        "c",
-    ];
-    [&["results", "read"], reports, &options].concat()
-}
-
-/// A nextest report of the run `r` that holds `cases`.
-fn report(cases: &str) -> String {
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"nextest-run\" uuid=\"r\">\n\
-         <testsuite name=\"s\">\n{cases}\n</testsuite>\n</testsuites>\n"
-    )
-}
-
-/// The arguments of `mara results read <reports>` for Vitest and the candidate `c`.
-fn vitest<'a>(reports: &[&'a str]) -> Vec<&'a str> {
-    let options = ["--reporter", "vitest", "--candidate", "c"];
-    [&["results", "read"], reports, &options].concat()
-}
-
-/// The rows of the fixture's report for the candidate `c`, its crate in `app` of the project.
-fn fixture_rows(app: &str) -> Value {
-    let row = |case: &str, attempt: u32, result: &str, file: &str, suite: &str, test: &str| {
-        let path = format!("{app}/{file}");
-        json!([RUN, "c", case, attempt, result, path, 0, suite, test])
-    };
-    let (flaky, fails) = (
-        "notes-app::api flaky::second_time",
-        "notes-app math::tests::fails",
-    );
-    let mut rows = vec![
-        row(
-            "notes-app::bin/notes-app works",
-            1,
-            "pass",
-            "src/main.rs",
-            "",
-            "works",
-        ),
-        row(
-            "notes-app::api works",
-            1,
-            "pass",
-            "tests/api/main.rs",
-            "",
-            "works",
-        ),
-        row(
-            flaky,
-            1,
-            "fail",
-            "tests/api/main.rs",
-            "flaky",
-            "second_time",
-        ),
-        row(flaky, 1, "fail", "tests/api/flaky.rs", "", "second_time"),
-        row(
-            flaky,
-            1,
-            "fail",
-            "tests/api/flaky/mod.rs",
-            "",
-            "second_time",
-        ),
-        row(
-            flaky,
-            2,
-            "pass",
-            "tests/api/main.rs",
-            "flaky",
-            "second_time",
-        ),
-        row(flaky, 2, "pass", "tests/api/flaky.rs", "", "second_time"),
-        row(
-            flaky,
-            2,
-            "pass",
-            "tests/api/flaky/mod.rs",
-            "",
-            "second_time",
-        ),
-    ];
-    let works = "notes-app math::tests::works";
-    rows.extend([
-        row(works, 1, "pass", "src/lib.rs", "math::tests", "works"),
-        row(works, 1, "pass", "src/math.rs", "tests", "works"),
-        row(works, 1, "pass", "src/math/mod.rs", "tests", "works"),
-        row(works, 1, "pass", "src/math/tests.rs", "", "works"),
-        row(works, 1, "pass", "src/math/tests/mod.rs", "", "works"),
-        row(
-            "notes-app tests::works",
-            1,
-            "pass",
-            "src/lib.rs",
-            "tests",
-            "works",
-        ),
-        row(
-            "notes-app tests::works",
-            1,
-            "pass",
-            "src/tests.rs",
-            "",
-            "works",
-        ),
-        row(
-            "notes-app tests::works",
-            1,
-            "pass",
-            "src/tests/mod.rs",
-            "",
-            "works",
-        ),
-    ]);
-    for attempt in 1..=3 {
-        rows.extend([
-            row(fails, attempt, "fail", "src/lib.rs", "math::tests", "fails"),
-            row(fails, attempt, "fail", "src/math.rs", "tests", "fails"),
-            row(fails, attempt, "fail", "src/math/mod.rs", "tests", "fails"),
-            row(fails, attempt, "fail", "src/math/tests.rs", "", "fails"),
-            row(fails, attempt, "fail", "src/math/tests/mod.rs", "", "fails"),
-        ]);
+/// The arguments of `mara results read <reports>` of `reporter` for the candidate `c`, with the
+/// `options` of the runner, each a name and its value.
+fn command<'a>(
+    reporter: &'a str,
+    reports: &[&'a str],
+    options: &[(&'a str, &'a str)],
+) -> Vec<&'a str> {
+    let mut args = [&["results", "read"], reports].concat();
+    for (name, value) in [&[("--reporter", reporter), ("--candidate", "c")], options].concat() {
+        args.extend([name, value]);
     }
-    Value::Array(rows)
+    args
+}
+
+/// `args` without the option `name` and its value.
+fn without<'a>(args: &[&'a str], name: &str) -> Vec<&'a str> {
+    let at = args.iter().position(|arg| *arg == name).unwrap();
+    [&args[..at], &args[at + 2..]].concat()
+}
+
+impl Runner {
+    /// The arguments that read `reports` with `value` for the option of this runner, if it has one.
+    fn command<'a>(&self, reports: &[&'a str], value: &'a str) -> Vec<&'a str> {
+        let option = self.option.as_ref().ok().map(|option| (option.name, value));
+        command(self.name, reports, option.as_slice())
+    }
+
+    /// The value of its option for the real reports.
+    fn value(&self) -> &'static str {
+        self.option.as_ref().map_or("", |option| option.value)
+    }
+
+    /// Writes a report with `contents` for the argument `report`, and gives its name in messages.
+    fn report(&self, dir: &Dir, report: &str, contents: impl AsRef<[u8]>) -> String {
+        let file = if self.in_directory {
+            format!("{report}/a.sql")
+        } else {
+            report.to_owned()
+        };
+        dir.write(&file, contents);
+        file
+    }
+
+    /// Requires that the real reports with `report` after them are refused, so that the rows of
+    /// the good ones are not printed.
+    fn refuses(&self, dir: &Dir, report: &str, code: &str, parts: &[&str]) {
+        let reports = [self.reports, &[report]].concat();
+        dir.refuses(&self.command(&reports, self.value()), 1, code, parts);
+    }
+}
+
+#[test]
+fn every_runner_is_in_the_table() {
+    let names: Vec<&str> = RUNNERS.iter().map(|runner| runner.name).collect();
+    assert_eq!(names, reporters::reporters());
+}
+
+/// The rows are a list that `--input test_case=@<file>` takes, and `--format json` has the same.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_real_report_gives_a_row_for_each_attempt_and_place() {
+    for runner in &RUNNERS {
+        let name = runner.name;
+        let dir = Dir::with(runner);
+        let args = runner.command(runner.reports, runner.value());
+        let read = dir.mara(&args);
+        assert_eq!((read.status, read.stderr.as_str()), (0, ""), "{read:?}");
+        let list = read.stdout.strip_suffix('\n').expect("a final newline");
+        assert!(list.starts_with('[') && list.ends_with(']'), "{list}");
+        let rows: Value = serde_json::from_str(list).unwrap();
+        assert_eq!(rows, Value::Array((runner.rows)("")), "{name}");
+
+        let enveloped = dir.rows(&[&args[..], &["--format", "json"]].concat());
+        let expected = json!({"format_version": 1, "rows": rows});
+        assert_eq!(enveloped, expected, "{name}");
+
+        let (symbol, number) = (Column::Symbol, Column::Number);
+        let columns = [
+            vec![symbol; 3],
+            vec![number],
+            vec![symbol; 2],
+            vec![number],
+            vec![symbol; 2],
+        ]
+        .concat();
+        let input = InputDecl {
+            name: "test_case".to_owned(),
+            columns,
+        };
+        let supplied = vec![("test_case".to_owned(), Supplied::Rows(rows))];
+        let checked = check_inputs(&[input], supplied, &[]);
+        assert!(checked.is_ok(), "{name}: {checked:?}");
+    }
+}
+
+/// Files are named from the working directory, and places from the project root.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_real_report_is_read_from_another_directory() {
+    for runner in &RUNNERS {
+        let dir = Dir::with(runner);
+        let below = dir.project().join("below");
+        fs::create_dir(&below).unwrap();
+        let above = |path: &&str| format!("../{path}");
+        let reports: Vec<String> = runner.reports.iter().map(above).collect();
+        let reports: Vec<&str> = reports.iter().map(String::as_str).collect();
+        let value = above(&runner.value());
+        let rows = dir.rows_in(&below, &runner.command(&reports, &value));
+        let expected = Value::Array((runner.rows)("below/"));
+        assert_eq!(rows, expected, "{}", runner.name);
+    }
 }
 
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
-fn a_nextest_report_gives_a_row_for_each_attempt_and_place() {
-    let dir = Dir::new();
-    let read = dir.mara(&command(&["junit.xml"]));
-    assert_eq!((read.status, read.stderr.as_str()), (0, ""), "{read:?}");
-    let list = read.stdout.strip_suffix('\n').expect("a final newline");
-    assert!(list.starts_with('[') && list.ends_with(']'), "{list}");
-    let rows: Value = serde_json::from_str(list).unwrap();
-    assert_eq!(rows, fixture_rows("crates/app"));
+fn a_test_outside_the_project_keeps_its_rows_without_a_path() {
+    for runner in &RUNNERS {
+        let Ok(outside) = &runner.outside else {
+            continue;
+        };
+        let dir = Dir::with(runner);
+        (outside.write)(&dir);
+        let mut args = runner.command(outside.reports, outside.option);
+        if outside.cwd != "project" {
+            args.extend(["--project", "project"]);
+        }
+        let rows = dir.rows_in(&dir.root.join(outside.cwd), &args);
+        assert_eq!(rows, Value::Array((outside.rows)()), "{}", runner.name);
+    }
+}
 
-    let enveloped = dir.mara(&[&command(&["junit.xml"])[..], &["--format", "json"]].concat());
-    let enveloped: Value = serde_json::from_str(&enveloped.stdout).unwrap();
-    assert_eq!(enveloped, json!({"format_version": 1, "rows": rows}));
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_repeated_case_keeps_every_result() {
+    for runner in &RUNNERS {
+        let dir = Dir::with(runner);
+        let (reports, expected) = (runner.repeated)();
+        let names = &["other", "another"][..reports.len()];
+        for (name, contents) in names.iter().zip(reports) {
+            runner.report(&dir, name, contents);
+        }
+        let rows = dir.rows(&runner.command(names, runner.value()));
+        assert_eq!(rows, Value::Array(expected), "{}", runner.name);
+    }
+}
 
-    // What `--input test_case=@<file>` checks.
-    let (symbol, number) = (Column::Symbol, Column::Number);
-    let columns = [
-        vec![symbol; 3],
-        vec![number],
-        vec![symbol; 2],
-        vec![number],
-        vec![symbol; 2],
-    ]
-    .concat();
-    let input = InputDecl {
-        name: "test_case".to_owned(),
-        columns,
-    };
-    let supplied = vec![("test_case".to_owned(), Supplied::Rows(rows))];
-    let checked = check_inputs(&[input], supplied, &[]);
-    assert!(checked.is_ok(), "{checked:?}");
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_malformed_report_prints_no_rows() {
+    for runner in &RUNNERS {
+        let Ok(malformed) = runner.malformed else {
+            continue;
+        };
+        let dir = Dir::with(runner);
+        let malformed = malformed();
+        let prefix = runner.report(&dir, "other", malformed.whole) + ": ";
+        let rows = dir.rows(&runner.command(&["other"], runner.value()));
+        assert_eq!(rows, Value::Array(malformed.rows), "{}", runner.name);
+        for (contents, parts) in malformed.broken {
+            runner.report(&dir, "other", contents);
+            let parts = [&[&*prefix], parts].concat();
+            runner.refuses(&dir, "other", "invalid-report", &parts);
+        }
+    }
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_report_that_is_missing_too_large_or_not_utf8_prints_no_rows() {
+    for runner in &RUNNERS {
+        let dir = Dir::with(runner);
+        runner.refuses(&dir, "gone", "io-error", &["cannot read gone: "]);
+
+        let not_utf8 = &runner.not_utf8;
+        let whole = fixture(not_utf8.fixture);
+        let at = whole.find(not_utf8.text).unwrap();
+        let mut contents = whole.into_bytes();
+        contents[at] = 0xff;
+        let file = runner.report(&dir, "other", contents);
+        let parts = [&*format!("{file}: "), not_utf8.why];
+        runner.refuses(&dir, "other", "invalid-report", &parts);
+
+        // Sparse, so that it takes no space on the disk.
+        let large = fs::File::create(dir.project().join(&file)).unwrap();
+        large.set_len(64 * 1024 * 1024 + 1).unwrap();
+        let read = format!("cannot read {file}: ");
+        runner.refuses(&dir, "other", "io-error", &[&read, "64 MiB"]);
+    }
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_missing_or_malformed_file_of_the_option_prints_no_rows() {
+    for runner in &RUNNERS {
+        let Ok(option) = &runner.option else {
+            continue;
+        };
+        let dir = Dir::with(runner);
+        let gone = runner.command(runner.reports, "gone");
+        dir.refuses(&gone, 1, "io-error", &["cannot read ", "gone: "]);
+
+        let Ok(MalformedOption { code, files }) = &option.malformed else {
+            continue;
+        };
+        let args = runner.command(runner.reports, option.value);
+        let malformed = files();
+        dir.write(option.value, malformed.whole);
+        let rows = dir.rows(&args);
+        assert_eq!(rows, Value::Array(malformed.rows), "{}", runner.name);
+        for (contents, parts) in malformed.broken {
+            dir.write(option.value, contents);
+            dir.refuses(&args, 1, code, &[&[option.value], parts].concat());
+        }
+    }
+}
+
+#[test]
+fn a_runner_needs_its_own_option_and_refuses_that_of_another() {
+    for runner in &RUNNERS {
+        let dir = Dir::with(runner);
+        if let Ok(option) = &runner.option {
+            let args = command(runner.name, runner.reports, &[]);
+            let needs = format!("`{} <{}>`", option.name, option.takes);
+            dir.refuses(&args, 2, "invalid-argument", &[&needs]);
+        }
+        let args = runner.command(runner.reports, runner.value());
+        for other in RUNNERS.iter().filter(|other| other.name != runner.name) {
+            let Ok(option) = &other.option else {
+                continue;
+            };
+            let args = [&args[..], &[option.name, option.value]].concat();
+            let why = format!(
+                "`{}` is an option for `{}`, not for `{}`",
+                option.name, other.name, runner.name
+            );
+            dir.refuses(&args, 2, "invalid-argument", &[&why]);
+        }
+    }
+}
+
+/// The arguments that read the nextest `reports`.
+fn nextest_command<'a>(reports: &[&'a str]) -> Vec<&'a str> {
+    runner("nextest").command(reports, "metadata.json")
 }
 
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
 fn several_reports_give_their_rows_in_order_from_any_directory() {
-    let dir = Dir::new();
+    let dir = Dir::with(runner("nextest"));
     dir.write(
         "shards/2.xml",
-        &report(
+        nextest(
             "<testcase name=\"works\" classname=\"notes-app::api\"><error/><rerunError/>\
              <rerunFailure/></testcase>\n\
              <testcase name=\"later\" classname=\"notes-app::api\"><skipped/></testcase>",
         ),
     );
-    let mut expected = fixture_rows("crates/app");
-    let place = "crates/app/tests/api/main.rs";
+    let mut expected = nextest_rows("crates/app");
+    let mut add = |case: &str, attempt: u32, result: &str, test: &str| {
+        let place = ("crates/app/tests/api/main.rs", 0);
+        expected.push(row("r", case, (attempt, result), place, ("", test)));
+    };
     let works = "notes-app::api works";
-    expected.as_array_mut().unwrap().extend([
-        json!(["r", "c", works, 1, "error", place, 0, "", "works"]),
-        json!(["r", "c", works, 2, "error", place, 0, "", "works"]),
-        json!(["r", "c", works, 3, "fail", place, 0, "", "works"]),
-        json!([
-            "r",
-            "c",
-            "notes-app::api later",
-            1,
-            "skipped",
-            place,
-            0,
-            "",
-            "later"
-        ]),
-    ]);
-    assert_eq!(dir.rows(&["junit.xml", "shards/2.xml"]), expected);
+    add(works, 1, "error", "works");
+    add(works, 2, "error", "works");
+    add(works, 3, "fail", "works");
+    add("notes-app::api later", 1, "skipped", "later");
+    let expected = Value::Array(expected);
+    assert_eq!(
+        dir.rows(&nextest_command(&["junit.xml", "shards/2.xml"])),
+        expected
+    );
 
     // Files are named from the working directory, places from the project root.
-    let read = dir.mara_in(
+    let rows = dir.rows_in(
         &dir.project().join("shards"),
         &[
             "results",
@@ -342,8 +419,6 @@ fn several_reports_give_their_rows_in_order_from_any_directory() {
             "--candidate=c",
         ],
     );
-    assert_eq!(read.status, 0, "{read:?}");
-    let rows: Value = serde_json::from_str(&read.stdout).unwrap();
     assert_eq!(rows, expected);
 }
 
@@ -352,41 +427,24 @@ fn several_reports_give_their_rows_in_order_from_any_directory() {
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
 fn a_case_without_a_known_crate_or_test_name_keeps_its_row() {
-    let dir = Dir::new();
+    let dir = Dir::with(runner("nextest"));
     dir.write(
         "junit.xml",
-        &report(
+        nextest(
             "<testcase name=\"tests::works\" classname=\"other\"><failure/></testcase>\n\
              <testcase name=\"db\" classname=\"@setup-script:db\"/>\n\
              <testcase name=\"ui/../a &quot;b&quot;.rs\" classname=\"notes-app::api\"/>",
         ),
     );
+    let (missing, custom) = ("other tests::works", "ui/../a \"b\".rs");
+    let case = format!("notes-app::api {custom}");
+    let place = ("crates/app/tests/api/main.rs", 0);
     let expected = json!([
-        [
-            "r",
-            "c",
-            "other tests::works",
-            1,
-            "fail",
-            "",
-            0,
-            "tests",
-            "works"
-        ],
-        ["r", "c", "@setup-script:db db", 1, "pass", "", 0, "", "db"],
-        [
-            "r",
-            "c",
-            "notes-app::api ui/../a \"b\".rs",
-            1,
-            "pass",
-            "crates/app/tests/api/main.rs",
-            0,
-            "",
-            "ui/../a \"b\".rs"
-        ],
+        row("r", missing, (1, "fail"), ("", 0), ("tests", "works")),
+        row("r", "@setup-script:db db", (1, "pass"), ("", 0), ("", "db")),
+        row("r", &case, (1, "pass"), place, ("", custom)),
     ]);
-    assert_eq!(dir.rows(&["junit.xml"]), expected);
+    assert_eq!(dir.rows(&nextest_command(&["junit.xml"])), expected);
 }
 
 /// Library-like and proc-macro targets are named by their package, and every other kind by the
@@ -394,7 +452,7 @@ fn a_case_without_a_known_crate_or_test_name_keeps_its_row() {
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
 fn every_kind_of_target_gives_its_crate_root() {
-    let dir = Dir::new();
+    let dir = Dir::with(runner("nextest"));
     let target = |kinds: &[&str], name: &str, path: &str| {
         let path = dir.project().join(path);
         json!({"kind": kinds, "name": name, "src_path": path})
@@ -413,11 +471,11 @@ fn every_kind_of_target_gives_its_crate_root() {
             package("dependency", &[target(&["lib"], "dependency", "vendor/lib.rs")]),
         ],
     });
-    dir.write("metadata.json", &metadata.to_string());
+    dir.write("metadata.json", metadata.to_string());
     let case = |binary| format!("<testcase name=\"r#async::t\" classname=\"{binary}\"/>\n");
     let binaries = ["ffi", "derive", "tool::example/demo", "tool::bench/speed"];
     let cases: String = binaries.into_iter().map(case).collect();
-    dir.write("junit.xml", &report(&(cases + &case("dependency"))));
+    dir.write("junit.xml", nextest(&(cases + &case("dependency"))));
 
     let mut expected = Vec::new();
     for (binary, root, module) in [
@@ -427,384 +485,71 @@ fn every_kind_of_target_gives_its_crate_root() {
         (binaries[3], "tool/benches/speed.rs", "tool/benches/async"),
     ] {
         let case = format!("{binary} r#async::t");
-        expected.extend([
-            json!(["r", "c", case, 1, "pass", root, 0, "r#async", "t"]),
-            json!([
-                "r",
-                "c",
-                case,
-                1,
-                "pass",
-                format!("{module}.rs"),
-                0,
-                "",
-                "t"
-            ]),
-            json!([
-                "r",
-                "c",
-                case,
-                1,
-                "pass",
-                format!("{module}/mod.rs"),
-                0,
-                "",
-                "t"
-            ]),
-        ]);
+        for (path, suite) in [
+            (root, "r#async"),
+            (&format!("{module}.rs"), ""),
+            (&format!("{module}/mod.rs"), ""),
+        ] {
+            expected.push(row("r", &case, (1, "pass"), (path, 0), (suite, "t")));
+        }
     }
-    expected.push(json!([
-        "r",
-        "c",
-        "dependency r#async::t",
-        1,
-        "pass",
-        "",
-        0,
-        "r#async",
-        "t"
-    ]));
-    assert_eq!(dir.rows(&["junit.xml"]), Value::Array(expected));
+    let dependency = "dependency r#async::t";
+    expected.push(row("r", dependency, (1, "pass"), ("", 0), ("r#async", "t")));
+    assert_eq!(
+        dir.rows(&nextest_command(&["junit.xml"])),
+        Value::Array(expected)
+    );
 }
 
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
 fn crate_roots_are_found_from_the_canonical_project_root() {
-    let dir = Dir::new();
+    let dir = Dir::with(runner("nextest"));
     // The workspace as Cargo names it when it runs through a link to the project.
     let link = dir.root.join("link");
     std::os::unix::fs::symlink(dir.project(), &link).unwrap();
-    dir.describe(&link);
-    assert_eq!(dir.rows(&["junit.xml"]), fixture_rows("crates/app"));
+    describe(&dir, &link);
+    assert_eq!(
+        dir.rows(&nextest_command(&["junit.xml"])),
+        Value::Array(nextest_rows("crates/app"))
+    );
 
     // A target's `path` with `..`, which Cargo keeps.
     fs::create_dir_all(dir.project().join("shared/crates/app/src")).unwrap();
     fs::create_dir_all(dir.project().join("shared/crates/app/tests/api")).unwrap();
     fs::create_dir(dir.project().join("member")).unwrap();
-    dir.describe(&dir.project().join("member/../shared"));
-    assert_eq!(dir.rows(&["junit.xml"]), fixture_rows("shared/crates/app"));
-
-    // A workspace beside the project, whose name starts with the project's.
-    dir.describe(&dir.root.join("project-2"));
-    let rows = dir.rows(&["junit.xml"]);
-    let rows = rows.as_array().unwrap();
-    assert_eq!(rows.len(), 9, "one for each attempt: {rows:?}");
-    for row in rows {
-        assert_eq!(row[5], "", "{row}");
-        assert_ne!(row[8], "", "{row}");
-    }
-}
-
-/// Each bad report comes after a good one, whose rows are not printed.
-// @mara verifies REQ-READ-TEST-REPORT
-#[test]
-fn a_report_that_cannot_be_read_whole_prints_no_rows() {
-    let dir = Dir::new();
-    let truncated = fixture("nextest.xml").replace("</testsuites>", "");
-    let dtd = format!(
-        "<!DOCTYPE testsuites [<!ENTITY a \"works\">]>\n{}",
-        report("<testcase name=\"&a;\" classname=\"notes-app\"/>")
-            .replace("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n", "")
+    describe(&dir, &dir.project().join("member/../shared"));
+    assert_eq!(
+        dir.rows(&nextest_command(&["junit.xml"])),
+        Value::Array(nextest_rows("shared/crates/app"))
     );
-    let no_name = report("<testcase classname=\"notes-app\"/>");
-    let no_binary = report("<testcase name=\"works\"/>");
-    let empty_name = report("<testcase name=\"\" classname=\"notes-app\"/>");
-    let no_run = report("<testcase name=\"a\" classname=\"b\"/>").replace(" uuid=\"r\"", "");
-    for (contents, parts) in [
-        (truncated.as_str(), &["bad.xml: "][..]),
-        ("", &["bad.xml: "]),
-        (&dtd, &["bad.xml: ", "DTD"]),
-        (&no_name, &["bad.xml: line 4: ", "`name`"]),
-        (&no_binary, &["bad.xml: line 4: ", "`classname`"]),
-        (&empty_name, &["bad.xml: line 4: ", "`name`"]),
-        (&no_run, &["bad.xml: line 4: ", "`testsuites`", "`uuid`"]),
-        ("<html/>", &["bad.xml: line 1: ", "`html`", "`testsuites`"]),
-    ] {
-        dir.write("bad.xml", contents);
-        dir.refuses(
-            &command(&["junit.xml", "bad.xml"]),
-            1,
-            "invalid-report",
-            parts,
-        );
-    }
-    fs::write(
-        dir.project().join("bad.xml"),
-        b"<testsuites uuid=\"\xff\"/>",
-    )
-    .unwrap();
-    let args = command(&["junit.xml", "bad.xml"]);
-    dir.refuses(&args, 1, "invalid-report", &["bad.xml: ", "UTF-8"]);
-    dir.refuses(
-        &command(&["junit.xml", "gone.xml"]),
-        1,
-        "io-error",
-        &["gone.xml"],
-    );
-
-    // Sparse, so that it takes no space on the disk.
-    let large = fs::File::create(dir.project().join("large.xml")).unwrap();
-    large.set_len(64 * 1024 * 1024 + 1).unwrap();
-    let args = command(&["junit.xml", "large.xml"]);
-    dir.refuses(&args, 1, "io-error", &["large.xml", "64 MiB"]);
-}
-
-// @mara verifies REQ-READ-TEST-REPORT
-#[test]
-fn a_crate_description_that_cannot_be_read_prints_no_rows() {
-    let dir = Dir::new();
-    let no_path = fixture("metadata.json").replace("src_path", "path");
-    for (contents, part) in [
-        ("error: no Cargo.toml", "JSON"),
-        ("[]", "`workspace_members`"),
-        ("{\"workspace_members\": []}", "`packages`"),
-        (&no_path, "`src_path`"),
-    ] {
-        dir.write("metadata.json", contents);
-        let parts = ["metadata.json", part];
-        dir.refuses(
-            &command(&["junit.xml"]),
-            1,
-            "invalid-cargo-metadata",
-            &parts,
-        );
-    }
-    fs::remove_file(dir.project().join("metadata.json")).unwrap();
-    dir.refuses(&command(&["junit.xml"]), 1, "io-error", &["metadata.json"]);
 }
 
 #[test]
 fn incomplete_or_unknown_arguments_are_rejected() {
-    let dir = Dir::new();
-    let whole = command(&["junit.xml"]);
+    let dir = Dir::with(runner("nextest"));
+    let whole = nextest_command(&["junit.xml"]);
     let refuses = |args: &[&str], part| dir.refuses(args, 2, "invalid-argument", &[part]);
-    // The report, then each option with its value.
-    for (at, count, part) in [
-        (2, 1, "<report>..."),
-        (3, 2, "--reporter"),
-        (5, 2, "--cargo-metadata"),
-        (7, 2, "--candidate"),
-    ] {
-        let mut args = whole.clone();
-        args.drain(at..at + count);
-        refuses(&args, part);
+    refuses(&nextest_command(&[]), "<report>...");
+    for option in ["--reporter", "--candidate"] {
+        refuses(&without(&whole, option), option);
     }
-    for other in [
-        vitest(&["junit.xml"]),
-        pytest(&["junit.xml"]),
-        pg_prove(&["target/tap"]),
-    ] {
-        let args = [&other[..], &["--cargo-metadata", "metadata.json"]].concat();
-        refuses(&args, "`--cargo-metadata`");
-        let args = [&other[..], &["--source", "Tests/Notes.lean"]].concat();
-        refuses(&args, "`--source` is an option for `lspec`");
-    }
-    let known = [
-        "nextest", "pytest", "vitest", "go-test", "bats", "pg_prove", "lspec", "apex",
-    ];
-    assert_eq!(reporters::reporters(), known);
-    let known = known.map(|name| format!("`{name}`")).join(", ");
+    let known = RUNNERS
+        .each_ref()
+        .map(|runner| format!("`{}`", runner.name));
+    let known = known.join(", ");
     // `junit` is a base of other profiles, not a reporter.
     for reporter in ["jest", "junit"] {
-        let mut args = whole.clone();
-        args[4] = reporter;
+        let args = [
+            &without(&whole, "--reporter")[..],
+            &["--reporter", reporter],
+        ]
+        .concat();
         let parts = ["--reporter", reporter, &known];
         dir.refuses(&args, 2, "invalid-argument", &parts);
     }
-    let mut args = whole.clone();
-    args[8] = "";
+    let args = [&without(&whole, "--candidate")[..], &["--candidate", ""]].concat();
     refuses(&args, "--candidate");
-}
-
-/// The run of the Vitest report fixture, whose sources are in `tests/fixtures/results/vitest`.
-const VITEST_RUN: &str = "1797964860051";
-
-// @mara verifies REQ-READ-TEST-REPORT
-#[test]
-fn a_vitest_report_gives_a_row_for_each_attempt_with_the_line_of_the_test() {
-    let dir = Dir::new();
-    let report = |root: &Path| fixture("vitest.json").replace("/workspace", root.to_str().unwrap());
-    dir.write("vitest.json", &report(&dir.project()));
-    let row = |file: &str, line: u32, attempt: u32, result: &str, suites: &[&str], test: &str| {
-        let path = format!("web/{file}.test.ts");
-        let titles = [suites, &[test]].concat().join(" > ");
-        let case = match line {
-            0 => path.clone(),
-            line => format!("{path}:{line} {titles}"),
-        };
-        let suite = suites.join("::");
-        json!([
-            VITEST_RUN, "c", case, attempt, result, path, line, suite, test
-        ])
-    };
-    let expected = json!([
-        // A file that did not load.
-        row("broken", 0, 1, "error", &[], ""),
-        // Tests whose worker was killed.
-        row("crash", 4, 1, "error", &[], "before the crash"),
-        row("crash", 5, 1, "error", &[], "crashes"),
-        row("notes", 5, 1, "pass", &[], "saves a note"),
-        row("notes", 8, 1, "pass", &[], "adds 1"),
-        row("notes", 8, 1, "fail", &[], "adds 2"),
-        row("notes", 18, 1, "pass", &["search"], "finds a title"),
-        row("notes", 18, 1, "pass", &["search"], "finds a body"),
-        row("notes", 21, 1, "pass", &["search"], "saves a note"),
-        // Passed on a retry.
-        row("notes", 26, 1, "fail", &[], "syncs"),
-        row("notes", 26, 2, "pass", &[], "syncs"),
-        row("notes", 32, 1, "skipped", &[], "prints"),
-        row("notes", 37, 1, "pass", &[], "shares"),
-        // The call of the function that declares it in another file.
-        row("notes", 41, 1, "pass", &[], "exports"),
-        row("notes", 47, 1, "pass", &["cleanup"], "closes"),
-        row("teardown", 8, 1, "pass", &["cleanup"], "closes"),
-        // Its `afterAll` failed.
-        row("teardown", 0, 1, "error", &[], ""),
-    ]);
-    assert_eq!(rows_of(&dir, &vitest(&["vitest.json"])), expected);
-
-    // Outside the project.
-    dir.write("vitest.json", &report(&dir.root.join("other")));
-    let rows = rows_of(&dir, &vitest(&["vitest.json"]));
-    let rows = rows.as_array().unwrap();
-    assert_eq!(rows.len(), 17);
-    for row in rows {
-        assert_eq!(row[5], "", "{row}");
-        assert!(row[2].as_str().unwrap().contains("/other/web/"), "{row}");
-    }
-}
-
-// @mara verifies REQ-READ-TEST-REPORT
-#[test]
-fn a_vitest_report_that_cannot_be_read_whole_prints_no_rows() {
-    let dir = Dir::new();
-    dir.write("vitest.json", &fixture("vitest.json"));
-    let test = json!({
-        "ancestorTitles": [], "title": "works", "status": "passed", "failureMessages": [],
-        "location": {"line": 1, "column": 1},
-    });
-    let report = |test: &Value| {
-        json!({
-            "startTime": 1,
-            "testResults": [{
-                "name": "/a.test.ts", "status": "passed", "message": "", "assertionResults": [test],
-            }],
-        })
-    };
-    let without = |key: &str| {
-        let mut test = test.clone();
-        test.as_object_mut().unwrap().remove(key);
-        report(&test).to_string()
-    };
-    let mut unknown = test.clone();
-    unknown["status"] = json!("focused");
-    let mut no_run = report(&test);
-    no_run.as_object_mut().unwrap().remove("startTime");
-    dir.write("bad.json", &report(&test).to_string());
-    assert_eq!(
-        rows_of(&dir, &vitest(&["bad.json"]))
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    for (contents, part) in [
-        ("<testsuites/>".to_owned(), "JSON"),
-        ("{\"startTime\": 1}".to_owned(), "`testResults`"),
-        (no_run.to_string(), "`startTime`"),
-        (without("title"), "`title`"),
-        (without("status"), "`status`"),
-        (without("ancestorTitles"), "`ancestorTitles`"),
-        (without("failureMessages"), "`failureMessages`"),
-        (without("location"), "`--includeTaskLocation`"),
-        (report(&unknown).to_string(), "`focused`"),
-    ] {
-        dir.write("bad.json", &contents);
-        let args = vitest(&["vitest.json", "bad.json"]);
-        dir.refuses(&args, 1, "invalid-report", &["bad.json: ", part]);
-    }
-}
-
-/// The arguments of `mara results read <reports>` for pytest and the candidate `c`.
-fn pytest<'a>(reports: &[&'a str]) -> Vec<&'a str> {
-    let options = ["--reporter", "pytest", "--candidate", "c"];
-    [&["results", "read"], reports, &options].concat()
-}
-
-/// A pytest report of the run `r` that holds `cases`.
-fn pytest_report(cases: &str) -> String {
-    format!(
-        "<testsuites name=\"pytest tests\"><testsuite name=\"pytest\" timestamp=\"r\">{cases}\
-         </testsuite></testsuites>"
-    )
-}
-
-/// The run of the pytest report fixture, whose sources are in `tests/fixtures/results/pytest`.
-const PYTEST_RUN: &str = "2026-12-23T12:19:56.019700+01:00";
-
-// @mara verifies REQ-READ-TEST-REPORT
-#[test]
-fn a_pytest_report_gives_a_row_for_each_attempt_with_the_line_of_the_test() {
-    let dir = Dir::new();
-    dir.write("pytest.xml", &fixture("pytest.xml"));
-    let row = |case: &str, attempt: u32, result: &str, at: (&str, u32), suite: &str, test: &str| {
-        let (path, line) = at;
-        json!([
-            PYTEST_RUN, "c", case, attempt, result, path, line, suite, test
-        ])
-    };
-    let mut expected = vec![
-        // A module that pytest could not import has no test.
-        row(
-            "web/test_broken.py",
-            1,
-            "error",
-            ("web/test_broken.py", 0),
-            "",
-            "",
-        ),
-    ];
-    let notes = "web/test_notes.py";
-    let mut own = |line: u32, attempt: u32, result: &str, classes: &str, test: &str| {
-        let case = match classes {
-            "" => format!("{notes}::{test}"),
-            classes => format!("{notes}::{classes}::{test}"),
-        };
-        let test = test.split('[').next().unwrap();
-        expected.push(row(&case, attempt, result, (notes, line), classes, test));
-    };
-    own(28, 1, "pass", "", "test_saves");
-    own(33, 1, "pass", "", "test_adds[a]");
-    own(33, 1, "pass", "", "test_adds[[b]::c]");
-    own(33, 1, "fail", "", "test_adds[]");
-    own(45, 1, "pass", "TestSearch", "test_finds[a]");
-    own(45, 1, "pass", "TestSearch", "test_finds[b]");
-    own(51, 1, "fail", "TestSearch::TestTitles", "test_finds");
-    own(60, 1, "pass", "TestLocal", "test_finds");
-    own(71, 1, "pass", "Notes", "test_prints");
-    own(76, 1, "skipped", "", "test_prints");
-    own(82, 1, "skipped", "", "test_exports");
-    // The report holds no result for the attempt that failed.
-    own(88, 1, "fail", "", "test_syncs");
-    own(88, 2, "pass", "", "test_syncs");
-    own(95, 1, "error", "", "test_closes");
-    // The function that the decorator returned.
-    own(106, 1, "pass", "", "test_ignores");
-    own(124, 1, "pass", "", "test_twice");
-    // Functions of another file than the one that pytest collected.
-    for (index, class, line, result, test) in [
-        (8, "web.test_notes.TestLocal", 10, "pass", "test_opens"),
-        (10, "web.test_notes.TestRemote", 10, "fail", "test_opens"),
-        (17, "web.test_notes", 16, "pass", "test_retries"),
-    ] {
-        let case = format!("{class}::{test}");
-        let at = ("web/shared.py", line);
-        expected.insert(index, row(&case, 1, result, at, class, test));
-    }
-    assert_eq!(
-        rows_of(&dir, &pytest(&["pytest.xml"])),
-        Value::Array(expected)
-    );
 }
 
 // @mara verifies REQ-READ-TEST-REPORT
@@ -827,8 +572,9 @@ fn a_pytest_case_keeps_its_row_without_a_file_or_a_line() {
         "<testcase classname=\"a\" name=\"test_g\" file=\"a.py\"><error/></testcase>",
         "<testcase classname=\"a\" name=\"test_h\" file=\"a.py\"><skipped/><error/></testcase>",
     ];
-    dir.write("pytest.xml", &pytest_report(&cases.concat()));
-    let rows = rows_of(&dir, &pytest(&["pytest.xml"]));
+    let args = command("pytest", &["pytest.xml"], &[]);
+    dir.write("pytest.xml", pytest(&cases.concat()));
+    let rows = dir.rows(&args);
     let found: Vec<Vec<Value>> = (rows.as_array().unwrap().iter())
         .map(|row| row.as_array().unwrap()[2..].to_vec())
         .collect();
@@ -875,134 +621,31 @@ fn a_pytest_case_keeps_its_row_without_a_file_or_a_line() {
         ["a.py::test_h", 1, "error", "a.py", 0, "", "test_h"],
     ]);
     assert_eq!(json!(found), expected);
+
+    // Without a case, the run had no tests.
+    dir.write("pytest.xml", pytest(""));
+    assert_eq!(dir.rows(&args), json!([]));
 }
 
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
-fn a_pytest_report_that_cannot_be_read_whole_prints_no_rows() {
-    let dir = Dir::new();
-    dir.write("pytest.xml", &fixture("pytest.xml"));
-    let case = |attributes: &str| pytest_report(&format!("<testcase {attributes}/>"));
-    let whole = "classname=\"a\" name=\"test_b\" file=\"a.py\" line=\"0\"";
-    dir.write("bad.xml", &case(whole));
-    let row = json!(["r", "c", "a.py::test_b", 1, "pass", "a.py", 1, "", "test_b"]);
-    assert_eq!(rows_of(&dir, &pytest(&["bad.xml"])), json!([row]));
-    dir.write("bad.xml", &pytest_report(""));
-    assert_eq!(rows_of(&dir, &pytest(&["bad.xml"])), json!([]));
-    for (contents, part) in [
-        // The form that pytest writes by default.
-        (
-            case("classname=\"a\" name=\"test_b\""),
-            "`-o junit_family=xunit1`",
-        ),
-        (case(&whole.replace("name=\"test_b\"", "")), "`name`"),
-        (case(&whole.replace("\"0\"", "\"first\"")), "`first`"),
-        (case(&whole.replace("\"0\"", "\"-1\"")), "`-1`"),
-        (case(whole).replace("timestamp", "time"), "`timestamp`"),
-        ("{}".to_owned(), "bad.xml"),
-    ] {
-        dir.write("bad.xml", &contents);
-        let args = pytest(&["pytest.xml", "bad.xml"]);
-        dir.refuses(&args, 1, "invalid-report", &["bad.xml: ", part]);
-    }
-}
-
-/// The arguments of `mara results read <reports>` of Bats, given `base` first, for the candidate
-/// `c`.
-fn bats<'a>(reports: &[&'a str], base: &'a str) -> Vec<&'a str> {
-    let options = [
-        "--reporter",
-        "bats",
-        "--base-path",
-        base,
-        "--candidate",
-        "c",
-    ];
-    [&["results", "read"], reports, &options].concat()
-}
-
-// @mara verifies REQ-READ-TEST-REPORT
-#[test]
-fn a_bats_report_gives_a_row_for_each_case_with_its_file() {
-    const RUN: &str = "2026-12-23T11:45:05";
-    let dir = Dir::new();
-    dir.write("bats.xml", &fixture("bats.xml"));
-    dir.write("test/slug.bats", "");
-    let row = |path: &str, name: &str, result: &str| {
-        let case = format!("{path} {name}");
-        json!([RUN, "c", case, 1, result, path, 0, "", name])
-    };
-    let slug = "test/slug.bats";
-    let expected = json!([
-        // No test, but the `setup_file` of a file whose tests did not run.
-        [
-            RUN,
-            "c",
-            "setup_suite setup_file failed",
-            1,
-            "fail",
-            "",
-            0,
-            "",
-            "setup_file failed"
-        ],
-        row("test/posix/greet.bats", "works", "pass"),
-        row("test/posix/greet.bats", "doesn't greet nobody", "pass"),
-        row(slug, "works", "pass"),
-        row(slug, "fails & says why", "fail"),
-        row(slug, "explains missing words", "fail"),
-        row(slug, "skipped here", "skipped"),
-        row(slug, "with /workspace/test/slug.bats", "pass"),
-        row(slug, "lists_nothing", "pass"),
-        row(slug, "passes on the second try", "pass"),
-    ]);
+fn a_bats_report_is_read_with_each_form_of_its_base_path() {
+    let bats = runner("bats");
+    let dir = Dir::with(bats);
+    let expected = Value::Array(bats_rows("test/"));
+    // Without a `..`, the directory of a reported file need not exist either.
+    fs::remove_dir(dir.project().join("test/posix")).unwrap();
     // Bats names files from the directory that it was given, or from that of the file.
     for base in ["test", "./test/", "test/slug.bats"] {
-        assert_eq!(rows_of(&dir, &bats(&["bats.xml"], base)), expected);
+        assert_eq!(dir.rows(&bats.command(&["bats.xml"], base)), expected);
     }
     let below = dir.project().join("test");
-    let args = bats(&["../bats.xml"], ".");
-    let read = dir.mara_in(&below, &args);
-    assert_eq!(
-        serde_json::from_str::<Value>(&read.stdout).unwrap(),
-        expected
-    );
+    let args = bats.command(&["../bats.xml"], ".");
+    assert_eq!(dir.rows_in(&below, &args), expected);
 
-    // Outside the project.
-    let rows = rows_of(&dir, &bats(&["bats.xml"], "../home"));
-    assert_eq!(rows[3][2], "slug.bats works");
-    for row in rows.as_array().unwrap() {
-        assert_eq!(row[5], "", "{row}");
-    }
-}
-
-#[test]
-fn a_bats_report_needs_the_path_that_bats_was_given() {
-    let dir = Dir::new();
-    dir.write("bats.xml", &fixture("bats.xml"));
-    let mut without = bats(&["bats.xml"], "test");
-    without.drain(5..7);
-    dir.refuses(&without, 2, "invalid-argument", &["--base-path"]);
-    let nextest = [&command(&["junit.xml"])[..], &["--base-path", "test"]].concat();
-    let parts = ["`--base-path`", "`bats`", "`nextest`"];
-    dir.refuses(&nextest, 2, "invalid-argument", &parts);
-    dir.refuses(&bats(&["bats.xml"], "gone"), 1, "io-error", &["gone"]);
     // As from a shell variable that is not set.
-    let empty = bats(&["bats.xml"], "");
+    let empty = bats.command(&["bats.xml"], "");
     dir.refuses(&empty, 2, "invalid-argument", &["--base-path"]);
-}
-
-/// The arguments of `mara results read <reports>` of `go test -json` for the candidate `c`.
-fn go_test<'a>(reports: &[&'a str]) -> Vec<&'a str> {
-    let options = [
-        "--reporter",
-        "go-test",
-        "--go-list",
-        "go-list.json",
-        "--candidate",
-        "c",
-    ];
-    [&["results", "read"], reports, &options].concat()
 }
 
 /// Writes `go-list.json` for the package `a`, which has test files of both of its packages, the
@@ -1018,72 +661,7 @@ fn go_list(dir: &Dir) {
         json!({"Dir": dir.root.join("c"), "ImportPath": "m/c", "TestGoFiles": ["c_test.go"]}),
     ];
     let list = packages.map(|package| format!("{package:#}\n"));
-    dir.write("go-list.json", &list.concat());
-}
-
-/// The event `action` of `package` and, unless it is empty, `test`, as `go test -json` writes it.
-fn event(action: &str, package: &str, test: &str) -> String {
-    let mut event = json!({"Time": "t", "Action": action, "Package": package});
-    if !test.is_empty() {
-        event["Test"] = json!(test);
-    }
-    format!("{event}\n")
-}
-
-/// The run of the Go report fixture, whose sources are in `tests/fixtures/results/go`: the time of
-/// the first event that has one.
-const GO_RUN: &str = "2026-12-23T12:17:15.026298499+01:00";
-
-// @mara verifies REQ-READ-TEST-REPORT
-#[test]
-fn a_go_report_gives_a_row_for_each_attempt_and_test_file_of_the_package() {
-    let dir = Dir::new();
-    let module = dir.project().join("app");
-    let list = fixture("go-list.json").replace("/workspace", module.to_str().unwrap());
-    dir.write("go-list.json", &list);
-    dir.write("go-test.json", &fixture("go-test.json"));
-    let mut expected = Vec::new();
-    let mut add = |package: &str, files: &[&str], name: &str, results: &[&str]| {
-        let case = format!("example.com/notes/{package} {name}");
-        let test = name.split('/').next().unwrap();
-        for (result, attempt) in results.iter().zip(1..) {
-            for file in files {
-                let path = format!("app/{package}/{file}");
-                let case = case.trim_end();
-                expected.push(json!([
-                    GO_RUN, "c", case, attempt, result, path, 0, "", test
-                ]));
-            }
-        }
-    };
-    let math = &["math_test.go"][..];
-    let store = &["store_test.go"][..];
-    // The file that a build tag leaves out is not in the package.
-    let text = &["export_test.go", "text_test.go"][..];
-    // It does not compile.
-    add("broken", &["broken_test.go"], "", &["error"]);
-    add("text", text, "TestWorks", &["pass"]);
-    add("math", math, "TestWorks", &["pass"]);
-    add("math", math, "TestAdds", &["fail"]);
-    add("math", math, "TestAdds/small", &["pass"]);
-    add("math", math, "TestAdds/too_large", &["fail"]);
-    add("text", text, "TestWorks/first", &["pass"]);
-    add("text", text, "TestWorks/first/deep", &["pass"]);
-    add("text", text, "TestWorks/second/part", &["pass"]);
-    add("text", text, "TestPrints", &["pass"]);
-    add("text", text, "TestPrints/on_paper", &["skipped"]);
-    // One in each of the two packages of the directory.
-    add("text", text, "TestBoth", &["pass", "pass"]);
-    add("text", text, "FuzzParse", &["pass"]);
-    add("text", text, "FuzzParse/seed#0", &["pass"]);
-    add("text", text, "Example", &["pass"]);
-    add("store", store, "TestWorks", &["pass"]);
-    // Its `TestMain` failed after the tests.
-    add("store", store, "", &["error"]);
-    assert_eq!(
-        rows_of(&dir, &go_test(&["go-test.json"])),
-        Value::Array(expected)
-    );
+    dir.write("go-list.json", list.concat());
 }
 
 // @mara verifies REQ-READ-TEST-REPORT
@@ -1096,8 +674,8 @@ fn a_go_test_that_never_ended_or_ran_again_keeps_each_attempt() {
         let events = events
             .iter()
             .map(|(action, package, test)| event(action, package, test));
-        dir.write("go-test.json", &events.collect::<String>());
-        let rows = rows_of(&dir, &go_test(&["go-test.json"]));
+        dir.write("go-test.json", events.collect::<String>());
+        let rows = dir.rows(&runner("go-test").command(&["go-test.json"], "go-list.json"));
         let rows = rows.as_array().unwrap().iter();
         rows.map(|row| {
             let text = |column: usize| row[column].as_str().unwrap();
@@ -1216,48 +794,6 @@ fn a_go_test_that_never_ended_or_ran_again_keeps_each_attempt() {
     assert_eq!(found(&unknown), rows);
 }
 
-// @mara verifies REQ-READ-TEST-REPORT
-#[test]
-fn a_go_report_or_package_list_that_cannot_be_read_whole_prints_no_rows() {
-    let dir = Dir::new();
-    go_list(&dir);
-    let whole = event("run", "m/a", "TestA") + &event("pass", "m/a", "TestA");
-    dir.write("go-test.json", &whole);
-    let untimed = "{\"Action\":\"build-fail\",\"ImportPath\":\"m/a\"}\n";
-    for (contents, part) in [
-        // Without `-json`, and a line that another command wrote.
-        ("ok  \tm/a\t0.1s\n".to_owned(), "JSON"),
-        (whole.clone() + "FAIL\n", "JSON"),
-        // Cut off.
-        (whole[..whole.len() - 4].to_owned(), "JSON"),
-        (whole.clone() + "1\n", "`Action`"),
-        (whole.replace("Action", "Act"), "`Action`"),
-        (untimed.to_owned(), "`Time`"),
-        (String::new(), "`Time`"),
-    ] {
-        dir.write("bad.json", &contents);
-        let args = go_test(&["go-test.json", "bad.json"]);
-        dir.refuses(&args, 1, "invalid-report", &["bad.json: ", part]);
-    }
-
-    let list = fs::read_to_string(dir.project().join("go-list.json")).unwrap();
-    for (contents, part) in [
-        ("m/a\n".to_owned(), "JSON"),
-        (String::new(), "no package"),
-        (list.replace("\"Dir\"", "\"Directory\""), "`Dir`"),
-        (list.replace("ImportPath", "Path"), "`ImportPath`"),
-        (
-            list.replace("[\n    \"a_test.go\"\n  ]", "1"),
-            "`TestGoFiles`",
-        ),
-        (list.replace("\"a_test.go\"", "1"), "test file"),
-    ] {
-        dir.write("go-list.json", &contents);
-        let args = go_test(&["go-test.json"]);
-        dir.refuses(&args, 1, "invalid-go-list", &["go-list.json", part]);
-    }
-}
-
 /// One package for two builds, or two modules with one path: a case could be in a file of each, so
 /// that no build's pass counts for a test of another one alone.
 // @mara verifies REQ-READ-TEST-REPORT
@@ -1272,176 +808,20 @@ fn a_go_package_listed_twice_keeps_the_files_of_both() {
     let events = ["run", "pass"].map(|action| event(action, "m", "TestA"));
     let report = events.concat() + &event("pass", "m", "");
     dir.write("go-test.json", &report);
-    let rows = rows_of(&dir, &go_test(&["go-test.json"]));
+    let rows = dir.rows(&runner("go-test").command(&["go-test.json"], "go-list.json"));
     let paths: Vec<&Value> = (rows.as_array().unwrap().iter())
         .map(|row| &row[5])
         .collect();
     assert_eq!(paths, ["a_test.go", "linux_test.go", "mac_test.go"]);
 }
 
-#[test]
-fn a_go_report_needs_the_list_of_its_packages() {
-    let dir = Dir::new();
-    let mut without = go_test(&["go-test.json"]);
-    without.drain(5..7);
-    dir.refuses(&without, 2, "invalid-argument", &["--go-list"]);
-    let vitest = [&vitest(&["a.json"])[..], &["--go-list", "go-list.json"]].concat();
-    let parts = ["`--go-list`", "`go-test`", "`vitest`"];
-    dir.refuses(&vitest, 2, "invalid-argument", &parts);
-}
-
-/// The TAP that `pg_prove` kept for `tests/fixtures/results/pg_prove`, below `target/tap`.
-fn write_tap(dir: &Dir) {
-    for script in [
-        "functions",
-        "invoice",
-        "names",
-        "schema",
-        "unit/invoice",
-        "unplanned",
-    ] {
-        let tap = fixture(&format!("pg_prove/tap/tests/{script}.sql"));
-        dir.write(&format!("target/tap/tests/{script}.sql"), &tap);
-    }
-}
-
-/// The arguments of `mara results read <directories>` of pg_prove for the candidate `c`.
-fn pg_prove<'a>(directories: &[&'a str]) -> Vec<&'a str> {
-    let options = ["--reporter", "pg_prove", "--candidate", "c"];
-    [&["results", "read"], directories, &options].concat()
-}
-
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
-fn the_tap_of_pg_prove_gives_a_row_for_each_case_with_its_script() {
-    let dir = Dir::new();
-    write_tap(&dir);
-    let row = |script: &str, number: u32, name: &str, result: &str| {
-        let case = format!("{script} {number} {name}");
-        let test = name.replace('\'', "''");
-        json!(["", "c", case.trim_end(), 1, result, script, 0, "", test])
-    };
-    let function = |number: u32, name: &str, result: &str| {
-        let case = format!("tests/functions.sql {number} {name}");
-        json!(["", "c", case, 1, result, "", 0, "runtests()", name])
-    };
-    let (invoice, unit) = ("tests/invoice.sql", "tests/unit/invoice.sql");
-    let (names, schema) = ("tests/names.sql", "tests/schema.sql");
-    let expected = json!([
-        function(1, "app.test_helper", "fail"),
-        // pgTAP passes both functions, whose only assertion did not run or failed.
-        function(2, "app.test_skip", "skipped"),
-        function(3, "app.test_stops", "fail"),
-        function(4, "app.test_tax", "fail"),
-        function(5, "app.test_todo", "fail"),
-        function(6, "app.test_total", "pass"),
-        row(invoice, 1, "Table invoice should exist", "pass"),
-        row(invoice, 2, "adds lines", "pass"),
-        row(invoice, 3, "adds tax", "fail"),
-        row(invoice, 4, "repeated", "pass"),
-        row(invoice, 5, "repeated", "fail"),
-        row(invoice, 6, "", "skipped"),
-        // A failure that pgTAP expects.
-        row(invoice, 7, "rounds", "fail"),
-        [
-            "",
-            "c",
-            "tests/invoice.sql 7 rounds",
-            1,
-            "fail",
-            invoice,
-            0,
-            "",
-            "rounds # TODO next release"
-        ],
-        row(invoice, 8, "customer's #1 total", "pass"),
-        row(invoice, 9, "total of 1", "pass"),
-        row(invoice, 10, "every total is positive", "pass"),
-        row(invoice, 11, "every total is positive", "pass"),
-        row(names, 1, "threw café: needs a name", "fail"),
-        row(names, 2, "needs a name", "pass"),
-        // `checks` under `todo('items')`, or a description of its own.
-        [
-            "",
-            "c",
-            "tests/names.sql 3 checks",
-            1,
-            "pass",
-            names,
-            0,
-            "",
-            "checks"
-        ],
-        [
-            "",
-            "c",
-            "tests/names.sql 3 checks",
-            1,
-            "pass",
-            names,
-            0,
-            "",
-            "checks # TODO items"
-        ],
-        [
-            "",
-            "c",
-            "tests/names.sql 4 trims",
-            1,
-            "pass",
-            names,
-            0,
-            "",
-            "trims "
-        ],
-        [
-            "",
-            "c",
-            "tests/names.sql 4 trims",
-            1,
-            "pass",
-            names,
-            0,
-            "",
-            "trims  # TODO later"
-        ],
-        // The script stopped before the other two that it planned.
-        ["", "c", names, 1, "error", names, 0, "", ""],
-        row(
-            schema,
-            1,
-            "Function public.total(bigint) should return numeric",
-            "fail"
-        ),
-        row(schema, 2, "numeric", "pass"),
-        row(schema, 3, "says why", "pass"),
-        row(unit, 1, "adds lines", "pass"),
-        // The script stopped before the other two that it planned.
-        ["", "c", unit, 1, "error", unit, 0, "", ""],
-        row("tests/unplanned.sql", 1, "needs no number", "pass"),
-    ]);
-    for directory in ["target/tap", "./target/tap/"] {
-        assert_eq!(rows_of(&dir, &pg_prove(&[directory])), expected);
-    }
-
-    // pg_prove ran in another directory, whose `tests` is not the project's.
-    let below = dir.project().join("target");
-    let read = dir.mara_in(&below, &pg_prove(&["tap"]));
-    let rows: Value = serde_json::from_str(&read.stdout).unwrap();
-    assert_eq!(rows[7][5], "target/tests/invoice.sql");
-    let read = dir.mara_in(
-        &dir.root,
-        &[
-            &pg_prove(&["project/target/tap"])[..],
-            &["--project", "project"],
-        ]
-        .concat(),
-    );
-    let rows: Value = serde_json::from_str(&read.stdout).unwrap();
-    assert_eq!(
-        (&rows[7][2], &rows[7][5]),
-        (&json!("tests/invoice.sql 2 adds lines"), &json!(""))
-    );
+fn a_tap_directory_can_be_given_in_another_form() {
+    let pg_prove = runner("pg_prove");
+    let dir = Dir::with(pg_prove);
+    let rows = dir.rows(&pg_prove.command(&["./target/tap/"], ""));
+    assert_eq!(rows, Value::Array(pg_prove_rows("tests")));
 }
 
 // @mara verifies REQ-READ-TEST-REPORT
@@ -1514,7 +894,7 @@ fn a_script_whose_tap_is_not_whole_gives_an_error() {
         ),
     ] {
         dir.write("tap/a.sql", tap);
-        let rows = rows_of(&dir, &pg_prove(&["tap"]));
+        let rows = dir.rows(&command("pg_prove", &["tap"], &[]));
         let found: Vec<(&str, &str)> = (rows.as_array().unwrap().iter())
             .map(|row| (row[8].as_str().unwrap(), row[4].as_str().unwrap()))
             .collect();
@@ -1524,79 +904,30 @@ fn a_script_whose_tap_is_not_whole_gives_an_error() {
 
 #[test]
 fn pg_prove_needs_the_directory_of_its_tap() {
-    let dir = Dir::new();
-    write_tap(&dir);
-    let refuses = |report, code, parts: &[&str]| {
-        dir.refuses(&pg_prove(&["target/tap", report]), 1, code, parts);
-    };
-    refuses("gone", "io-error", &["gone"]);
-    refuses("target/tap/tests/invoice.sql", "io-error", &["invoice.sql"]);
+    let pg_prove = runner("pg_prove");
+    let dir = Dir::with(pg_prove);
+    let script = "target/tap/tests/invoice.sql";
+    pg_prove.refuses(&dir, script, "io-error", &["invoice.sql"]);
     fs::create_dir(dir.project().join("empty")).unwrap();
-    let variable = "PERL_TEST_HARNESS_DUMP_TAP";
-    refuses("empty", "invalid-report", &["empty: ", variable]);
-    fs::write(dir.project().join("empty/a.sql"), b"ok 1 - \xff\n").unwrap();
-    refuses("empty", "invalid-report", &["empty/a.sql: ", "UTF-8"]);
-}
-
-/// The arguments of `mara results read <reports>` of LSpec for the candidate `c`, with `sources`.
-fn lspec<'a>(reports: &[&'a str], sources: &[&'a str]) -> Vec<&'a str> {
-    let options = ["--reporter", "lspec", "--candidate", "c"];
-    let sources = sources.iter().flat_map(|source| ["--source", source]);
-    [&["results", "read"], reports, &options]
-        .concat()
-        .into_iter()
-        .chain(sources)
-        .collect()
+    let parts = ["empty: ", "PERL_TEST_HARNESS_DUMP_TAP"];
+    pg_prove.refuses(&dir, "empty", "invalid-report", &parts);
 }
 
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
-fn an_lspec_report_gives_a_row_for_each_run_of_a_test_in_each_source() {
-    const NOTES: &str = "Tests/Notes.lean";
-    let dir = Dir::new();
-    dir.write("lspec.txt", &fixture("lspec.txt"));
-    dir.write(NOTES, "");
+fn an_lspec_case_has_a_row_for_each_source() {
+    let lspec = runner("lspec");
+    let dir = Dir::with(lspec);
     dir.write("Tests/Other.lean", "");
-    let row = |groups: &[&str], test: &str, attempt: u32, result: &str| {
-        let case = [groups, &[test]].concat().join("/");
-        let suite = groups.join("::");
-        json!(["5", "c", case, attempt, result, NOTES, 0, suite, test])
-    };
-    let (save, delete) = (&["Notes", "save"], &["Notes", "delete"]);
-    let expected = [
-        row(save, "keeps the text", 1, "pass"),
-        row(save, "counts: one", 1, "pass"),
-        row(save, "keeps the order", 1, "pass"),
-        // The colon is part of the title, and the message has two lines.
-        row(save, "fails: with a colon", 1, "fail"),
-        row(delete, "keeps the text", 1, "fail"),
-        row(delete, "later", 1, "skipped"),
-        row(delete, "pends", 1, "skipped"),
-        row(delete, "is small", 1, "fail"),
-        row(&["Repeated"], "same", 1, "pass"),
-        row(&["Repeated"], "same", 2, "pass"),
-        row(&["Repeated"], "in a loop", 1, "pass"),
-        row(&["Repeated"], "in a loop", 2, "fail"),
-        row(&[], "outside every group", 1, "pass"),
-        row(&["Computed"], "case 1", 1, "pass"),
-        row(&["Computed"], "case 2", 1, "pass"),
-        row(&["Computed"], "case 3", 1, "pass"),
-        row(&["Escaped"], "say \"hello\"", 1, "pass"),
-        row(&["Reused"], "in another group", 1, "pass"),
-    ];
-    assert_eq!(
-        rows_of(&dir, &lspec(&["lspec.txt"], &[NOTES])),
-        json!(expected)
-    );
+    let expected = (lspec.rows)("");
     // A file that is given twice is one place.
     let below = dir.project().join("Tests");
-    let twice = lspec(&["../lspec.txt"], &["Notes.lean", "../Tests/Notes.lean"]);
-    let read = dir.mara_in(&below, &twice);
-    let rows: Value = serde_json::from_str(&read.stdout).unwrap();
-    assert_eq!(rows, json!(expected));
+    let sources = ["Notes.lean", "../Tests/Notes.lean"].map(|source| ("--source", source));
+    let twice = command("lspec", &["../lspec.txt"], &sources);
+    assert_eq!(dir.rows_in(&below, &twice), json!(expected));
 
-    let both = lspec(&["lspec.txt"], &[NOTES, "Tests/Other.lean"]);
-    let rows = rows_of(&dir, &both);
+    let sources = [NOTES, "Tests/Other.lean"].map(|source| ("--source", source));
+    let rows = dir.rows(&command("lspec", &["lspec.txt"], &sources));
     let places: Vec<&Value> = rows.as_array().unwrap().iter().map(|row| &row[5]).collect();
     assert_eq!(places.len(), 2 * expected.len());
     assert_eq!(places[..2], [NOTES, "Tests/Other.lean"]);
@@ -1609,10 +940,10 @@ fn an_lspec_report_gives_a_row_for_each_run_of_a_test_in_each_source() {
 fn an_lspec_report_with_unusual_names_is_read_whole() {
     const EDGES: &str = "Tests/Edges.lean";
     let dir = Dir::new();
-    dir.write("lspec.txt", &fixture("lspec-edges.txt"));
+    dir.write("lspec.txt", fixture("lspec-edges.txt"));
     dir.write(EDGES, "");
     let row = |case: &str, result: &str, path: &str, suite: &str, test: &str| {
-        json!(["5", "c", case, 1, result, path, 0, suite, test])
+        row("5", case, (1, result), (path, 0), (suite, test))
     };
     let server = "resource: test server";
     let expected = json!([
@@ -1646,7 +977,8 @@ fn an_lspec_report_with_unusual_names_is_read_whole() {
         ),
         row("two\nlines/waits", "skipped", EDGES, "two\nlines", "waits"),
     ]);
-    assert_eq!(rows_of(&dir, &lspec(&["lspec.txt"], &[EDGES])), expected);
+    let args = runner("lspec").command(&["lspec.txt"], EDGES);
+    assert_eq!(dir.rows(&args), expected);
 }
 
 /// The text of a test can hold what LSpec writes itself, which would add groups and tests.
@@ -1654,30 +986,11 @@ fn an_lspec_report_with_unusual_names_is_read_whole() {
 #[test]
 fn an_lspec_report_with_colors_in_its_text_is_refused() {
     let dir = Dir::new();
-    dir.write("Tests/Notes.lean", "");
-    let report = |lines: &str, counts: &str| {
-        let color = lines
-            .replace("<pass>", "\x1b[32m✓\x1b[0m ")
-            .replace("<fail>", "\x1b[31m×\x1b[0m \x1b[31m")
-            .replace("<skip>", "\x1b[33m○\x1b[0m ")
-            .replace("<bold>", "\x1b[1m")
-            .replace("<off>", "\x1b[0m")
-            .replace("<time>", " \x1b[2m(0 ms)\x1b[0m");
-        let failing = "\n\x1b[1;31m---- Failing tests ----\x1b[0m\n\x1b[31m× A/a\x1b[0m\n  diff\n";
-        let failing = if lines.contains("<fail>") {
-            failing
-        } else {
-            ""
-        };
-        format!(
-            "\x1b[1mA\x1b[0m\n{color}\n{failing}\n\x1b[1;31m{counts}\x1b[0m \x1b[2m(2 total, 0 ms, \
-             threads=1, seed=5)\x1b[0m\n"
-        )
-    };
+    dir.write(NOTES, "");
     let colors = "holds terminal colors";
     let line = "a line that LSpec does not write there";
     let one_failed = "1 passed, 1 failed, 0 skipped";
-    let args = lspec(&["report.txt"], &["Tests/Notes.lean"]);
+    let args = runner("lspec").command(&["report.txt"], NOTES);
     for (lines, counts, part) in [
         // A message.
         (
@@ -1714,106 +1027,106 @@ fn an_lspec_report_with_colors_in_its_text_is_refused() {
             colors,
         ),
     ] {
-        dir.write("report.txt", &report(lines, counts));
+        dir.write("report.txt", lspec(lines, counts));
         dir.refuses(&args, 1, "invalid-report", &["report.txt: ", part]);
     }
     // What describes a failed test is deeper than it, so its colors change nothing.
     let details =
         "  <fail>a: diff<off><time>\n      <bold>B<off>\n      <pass>x<time>\n  <pass>b<time>";
-    dir.write("report.txt", &report(details, one_failed));
-    let rows = rows_of(&dir, &args);
+    dir.write("report.txt", lspec(details, one_failed));
+    let rows = dir.rows(&args);
     let cases: Vec<&Value> = rows.as_array().unwrap().iter().map(|row| &row[2]).collect();
     assert_eq!(cases, ["A/a", "A/b"]);
 }
 
-/// Without colors, or cut short, the report cannot tell each test from the text around it.
-// @mara verifies REQ-READ-TEST-REPORT
 #[test]
-fn an_lspec_report_without_colors_or_its_end_is_refused() {
-    let dir = Dir::new();
-    dir.write("Tests/Notes.lean", "");
-    let whole = fixture("lspec.txt");
-    let mut plain = String::new();
-    for (index, part) in whole.split('\x1b').enumerate() {
-        plain.push_str(if index == 0 {
-            part
-        } else {
-            part.split_once('m').unwrap().1
-        });
-    }
-    let summary = whole.lines().last().unwrap();
-    let end = "the last line of an LSpec run in color";
-    for (report, part) in [
-        (plain, end),
-        (String::new(), end),
-        (whole.replace(summary, ""), end),
-        // Another run that did not end.
-        (
-            whole.clone() + &whole[..whole.find("    \x1b[32m✓\x1b[0m counts").unwrap()],
-            end,
-        ),
-        (whole.clone() + "\x1b[1mNotes\x1b[0m\n", end),
-        (
-            whole[..whole.find("a colon").unwrap()].to_owned(),
-            "it ends in the name of a test",
-        ),
-        // The output of the tests took a line, or added one that looks like a test.
-        (
-            whole.replace("\x1b[32m✓\x1b[0m counts", "\x1b[32m✓\x1b[0 counts"),
-            "a line that LSpec does not write there",
-        ),
-        (
-            whole.replace(" passed, ", "0 passed, "),
-            "its last line counts",
-        ),
-        (
-            whole.replace("× Notes/save", "× Notes/open"),
-            "lists at its end",
-        ),
-    ] {
-        dir.write("bad.txt", &report);
-        let args = lspec(&["bad.txt"], &["Tests/Notes.lean"]);
-        dir.refuses(&args, 1, "invalid-report", &["bad.txt: ", part]);
+fn an_lspec_report_needs_files_of_the_project() {
+    let lspec = runner("lspec");
+    let dir = Dir::with(lspec);
+    fs::write(dir.root.join("Outside.lean"), "").unwrap();
+    for outside in ["../Outside.lean", ".mara", ""] {
+        let args = lspec.command(&["lspec.txt"], outside);
+        dir.refuses(&args, 2, "invalid-argument", &["is no file in the project"]);
     }
 }
 
+// @mara verifies REQ-READ-TEST-REPORT
 #[test]
-fn an_lspec_report_needs_the_files_of_its_tests() {
+fn an_apex_case_has_a_row_for_each_file_that_could_declare_its_class() {
     let dir = Dir::new();
-    dir.write("lspec.txt", &fixture("lspec.txt"));
-    fs::write(dir.root.join("Outside.lean"), "").unwrap();
-    let refuses = |sources: &[&str], status, code, part| {
-        dir.refuses(&lspec(&["lspec.txt"], sources), status, code, &[part]);
-    };
-    refuses(&[], 2, "invalid-argument", "`--source <file>`");
-    refuses(&["Gone.lean"], 1, "io-error", "Gone.lean");
-    for outside in ["../Outside.lean", ".mara", ""] {
-        refuses(
-            &[outside],
-            2,
-            "invalid-argument",
-            "is no file in the project",
-        );
+    let project = json!({
+        "packageDirectories": [{"path": "core"}, {"path": "./extra/"}, {"path": "core/nested"}],
+        "namespace": "notes",
+    });
+    dir.write("app/sfdx-project.json", project.to_string());
+    for file in [
+        "core/a/OnceTest.cls",
+        "core/a/OnceTest.cls-meta.xml",
+        "core/nested/TwiceTest.cls",
+        "extra/b/c/TwiceTest.cls",
+        "extra/othercasetest.cls",
+        "elsewhere/OutsideTest.cls",
+    ] {
+        dir.write(&format!("app/{file}"), "");
     }
+    let none = Value::Null;
+    let tests = [
+        (none.clone(), "OnceTest", "a", "Pass"),
+        (json!("Notes"), "OnceTest", "a", "Skip"),
+        // A managed package can hold a class of the same name.
+        (json!("other"), "OnceTest", "a", "Pass"),
+        (none.clone(), "TwiceTest", "a", "Pass"),
+        (none.clone(), "OtherCaseTest", "a", "Fail"),
+        // Only in the org, or in no package directory.
+        (none.clone(), "GoneTest", "a", "Pass"),
+        (none, "OutsideTest", "a", "Pass"),
+    ];
+    dir.write("apex.json", apex(&tests).to_string());
+    let row = |case: &str, result: &str, path: &str, class: &str| {
+        row("r", case, (1, result), (path, 0), (class, "a"))
+    };
+    let once = "app/core/a/OnceTest.cls";
+    let (first, second) = (
+        "app/core/nested/TwiceTest.cls",
+        "app/extra/b/c/TwiceTest.cls",
+    );
+    assert_eq!(
+        dir.rows(&runner("apex").command(&["apex.json"], "app/sfdx-project.json")),
+        json!([
+            row("OnceTest.a", "pass", once, "OnceTest"),
+            row("Notes.OnceTest.a", "skipped", once, "OnceTest"),
+            row("other.OnceTest.a", "pass", "", "OnceTest"),
+            row("TwiceTest.a", "pass", first, "TwiceTest"),
+            row("TwiceTest.a", "pass", second, "TwiceTest"),
+            row(
+                "OtherCaseTest.a",
+                "fail",
+                "app/extra/othercasetest.cls",
+                "OtherCaseTest"
+            ),
+            row("GoneTest.a", "pass", "", "GoneTest"),
+            row("OutsideTest.a", "pass", "", "OutsideTest"),
+        ])
+    );
 }
 
 // @mara verifies REQ-OUTPUT-FILE
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
 fn an_output_file_equals_stdout_and_survives_an_unreadable_report() {
-    let dir = Dir::new();
-    let args = command(&["junit.xml"]);
+    let dir = Dir::with(runner("nextest"));
+    let args = nextest_command(&["junit.xml"]);
     let printed = dir.mara(&args).stdout;
     let file = dir.project().join("cases.json");
     let saving = [&args[..], &["--output", "cases.json"]].concat();
-    let count = rows_of(&dir, &args).as_array().unwrap().len();
+    let count = dir.rows(&args).as_array().unwrap().len();
 
     let human = dir.mara(&saving);
     let expected = format!("wrote {count} rows to cases.json\n");
     assert_eq!((human.status, human.stdout), (0, expected));
     assert_eq!(fs::read_to_string(&file).unwrap(), printed);
     fs::remove_file(&file).unwrap();
-    let json = rows_of(&dir, &[&saving[..], &["--format", "json"]].concat());
+    let json = dir.rows(&[&saving[..], &["--format", "json"]].concat());
     assert_eq!(
         (&json["output"], &json["rows_written"]),
         (&json!("cases.json"), &json!(count))
@@ -1825,7 +1138,7 @@ fn an_output_file_equals_stdout_and_survives_an_unreadable_report() {
     let entries = || fs::read_dir(dir.project()).unwrap().count();
     let before = entries();
     for output in ["cases.json", "new.json"] {
-        let args = [&command(&["broken.xml"])[..], &["--output", output]].concat();
+        let args = [&nextest_command(&["broken.xml"])[..], &["--output", output]].concat();
         dir.refuses(&args, 1, "invalid-report", &["broken.xml"]);
     }
     assert_eq!(fs::read_to_string(&file).unwrap(), printed);
