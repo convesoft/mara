@@ -523,7 +523,7 @@ pub fn needs_file_permissions() {
         // SAFETY: `geteuid` has no preconditions.
         unsafe { libc::geteuid() },
         0,
-        "this test needs a user without CAP_DAC_OVERRIDE"
+        "this case needs a user without CAP_DAC_OVERRIDE"
     );
 }
 

@@ -25,11 +25,11 @@ All 14 findings are merged, inside the six files of the unit. No file of `tests/
 
 How the copies differed:
 
-- `grammar::stays_dropped` holds the three timed calls of the two dropped-grammar tests. Its least wait and the reasons in the message are parameters. The load test also required two connections in each answer. The parse test passes that check too, so it now makes it. The threads are compared before the parse test's deletion and no longer after it. They are the same recorded samples.
-- `edits::renames_only_markers` takes the files as they were before the first read, so a read that changes one still fails the grammar test. The checks of `src/raw.rs`, of the owners and of the link lists stay in their tests.
-- `needs_file_permissions` in `main.rs` serves both tests of `facts.rs` and the one of `edits.rs`. The panic message of `edits.rs` no longer names the rename-fails case.
+- `grammar::stays_dropped` holds the three timed calls of the two dropped-grammar tests. Its least wait and the reasons in the message are parameters. The load test also required two connections in each answer. The parse test passes that check too, so it now makes it. The threads are compared before the parse test's deletion and no longer after it. They are the same recorded samples. The panic for a wrong number of connections now names the call.
+- `edits::renames_only_markers` takes the files as they were before the first read, so a read that changes one still fails the grammar test. That test names `src/raw.rs` as one more file to keep. `edits::mcp_renames_alike` compares with `mara mcp` after the last link read, as both copies did, so a link read that changes a code file still fails both tests.
+- `needs_file_permissions` in `main.rs` serves both tests of `facts.rs` and the one of `edits.rs`. The panic message of `edits.rs` now says "this case" and no longer names the rename-fails case. The message of `facts.rs` is unchanged.
 - `diagnostics` in `main.rs` keeps the panic of `Project::problems` that shows the result. `item_validate` had a plain unwrap.
-- `grammar::unavailable` also requires a text message, which the copy in `facts.rs` did not read.
+- `grammar::unavailable` also requires a text message, which the copy in `facts.rs` did not read. So `facts::fallback_links_are_visible_only_to_readers` is stricter too.
 
 The two findings that remove infrastructure:
 
@@ -38,11 +38,13 @@ The two findings that remove infrastructure:
 
 Proof, on Linux arm64 against the base `0c72cf8a`:
 
-- A temporary log recorded the arguments, directory and variables of each command that `Project::mara` builds, the output of the runs in `run`, `problems`, `add` and `item_validate`, and for each of the 46 `mara mcp` servers its command line, directory and whole environment from `/proc`, each message and its exit status. After replacing ports, random names and the hash of one cursor, the logs of 95 tests hold the same 700 commands and 258 messages before and after. The two rename tests order them differently, because the second project is now created after the last check of the first. `languages::each_language_of_the_catalog_is_added_owns_markers_and_falls_back` runs threads, and its order also differs between two runs of the base.
+- A temporary log recorded the arguments, directory and variables of each command that `Project::mara` builds, the output of the runs in `run`, `problems`, `add` and `item_validate`, and for each of the 46 `mara mcp` servers its command line, directory and whole environment from `/proc`, each message and its exit status. After replacing ports, random names and the hash of one cursor, the logs of 95 tests hold the same 700 commands and 258 messages before and after. The order is the same in all but one test. `languages::each_language_of_the_catalog_is_added_owns_markers_and_falls_back` runs threads, and its order differs between two runs of the base.
 - Each shared helper was broken in turn, in the modules `add`, `declarations`, `edits`, `facts` and `grammar`:
   - `add` expects another status: 2 tests of `add` fail
   - `with_tests` installs no test query: 7 of `declarations`, 3 of them for Bats
-  - `renames_only_markers` expects another ID, or another result of `mara mcp`: both rename tests
+  - `renames_only_markers` expects another ID, or `mcp_renames_alike` another result: both rename tests
+  - a code file changes after the last link read: both rename tests
+  - `src/raw.rs` is written again after the rename: the rename test with grammars
   - `grammar_row` gives another line: 3 of `facts`, `each_code_link_is_a_row_with_what_relation_list_gives` among them
   - `unavailable` finds nothing: 16, `facts::fallback_links_are_visible_only_to_readers` among them
   - `stalling` names an absent text: 4 of `facts` and `grammar`
@@ -52,6 +54,8 @@ Proof, on Linux arm64 against the base `0c72cf8a`:
   - `diagnostics` gives another line: 4, `facts::item_validate_reports_the_problems_of_the_code_it_read` among them
 - `pnpm run checks:fast` passes. `mara` runs the same 781 tests by name as the base.
 - `verification-changes` and `test-changes` return only their `complete` row, with 1,276 tests in source before and after. No marker is lost or moved.
+
+The first review found that one helper for the rename and `mara mcp` moved the comparison before the last link reads, which lost a case. The helper is now two.
 
 Ruled out: a callback for the checks of `stays_dropped`, because a list of reasons covers both tests. A support file for the user check, because the other suites that repeat it are outside this unit.
 

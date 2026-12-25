@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::ExitStatusExt;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::file_limit::limit_file_size;
 use crate::grammar::links;
@@ -102,10 +102,10 @@ const MARKERS: [&str; 8] = [
 ];
 
 /// Renames REQ-LOGIN in `project`, whose files were `before`, and requires that this rewrites the
-/// markers of [`CODE`] and leaves the files that are no input. Requires the same files and the CLI's
-/// JSON result of `mara mcp` in another project of `build`, which it returns.
+/// markers of [`CODE`] and leaves `kept` and the files that are no input. Returns the CLI's JSON
+/// result.
 #[track_caller]
-fn renames_only_markers(project: &Project, before: &Tree, build: impl Fn() -> Project) -> Project {
+fn renames_only_markers(project: &Project, before: &Tree, kept: &[&str]) -> Value {
     let result = project.json(&RENAME, 0);
     assert_eq!(
         result["files"],
@@ -139,32 +139,40 @@ fn renames_only_markers(project: &Project, before: &Tree, build: impl Fn() -> Pr
         "src/nested/inner.rs",
         "src/link.rs",
         "extern/real.rs",
-    ] {
-        assert_eq!(before[path], after[path], "{path}");
+    ]
+    .iter()
+    .chain(kept)
+    {
+        assert_eq!(before[*path], after[*path], "{path}");
     }
     assert_eq!(project.problems(), []);
+    result
+}
 
-    let other = build();
+/// Renames REQ-LOGIN in `other` through `mara mcp` and requires the CLI's `result` and the code that
+/// `project` holds.
+#[track_caller]
+fn mcp_renames_alike(other: &Project, project: &Project, result: &Value) {
     let mut mcp = other.mcp();
     let answer = mcp.call(
         "item_rename",
         json!({"id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN"}),
     );
     drop(mcp);
-    assert_eq!(answer, result);
+    assert_eq!(answer, *result);
     for (path, _) in CODE {
         assert!(other.bytes(path) == project.bytes(path), "{path}");
     }
-    other
 }
 
 #[test]
 fn renames_markers_and_nothing_else_in_code() {
     let project = renamed();
     assert_eq!(project.problems(), []);
-    renames_only_markers(&project, &project.tree(), renamed);
+    let result = renames_only_markers(&project, &project.tree(), &[]);
     assert_eq!(project.code_links("REQ-SIGN-IN"), MARKERS);
     assert_eq!(project.code_links("REQ-LOGIN-AUDIT"), ["src/one/a.rs:7"]);
+    mcp_renames_alike(&renamed(), &project, &result);
 }
 
 /// Rust raw strings holding code examples with marker-like lines that name REQ-LOGIN: no
@@ -202,9 +210,10 @@ fn renames_markers_and_nothing_else_with_grammars() {
     assert_eq!(owners["node"]["declaration"], "login");
     assert_eq!(owners["connections"].as_array().unwrap().len(), 2);
 
-    let other = renames_only_markers(&project, &before, installed);
-    assert_eq!(before["src/raw.rs"], project.tree()["src/raw.rs"]);
+    let result = renames_only_markers(&project, &before, &["src/raw.rs"]);
     assert_eq!(sources(&project, "REQ-SIGN-IN"), MARKERS);
+    let other = installed();
+    mcp_renames_alike(&other, &project, &result);
     assert!(other.bytes("src/raw.rs") == RAW);
 }
 
