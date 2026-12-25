@@ -40,6 +40,28 @@ So a check that reads the sources is ruled out. Also ruled out:
 
 ## Tasks
 
-- [ ] Let the Native and Release jobs each report the tests that their build has and that they run, and let the required check compare the two
-- [ ] Show that each of the four edits above fails that comparison
+- [x] Let the Native and Release jobs each report the tests that their build has and that they run, and let the required check compare the two
+- [x] Show that each of the four edits above fails that comparison
 - [ ] Measure the Native shards on five full runs per side
+
+## Built
+
+On a full run the Native jobs run only the modules `warm` and `warm_code` of `mara::performance`. Each Native and Release job lists its tests after the run, with the arguments of the run, and passes a report on as a job output:
+
+`{"runs": [...], "leaves": [...], "ignored": [...]}`
+
+Each required check compares the reports with `.github/scripts/performance-tests.mjs compare`. It fails unless exactly one job runs each test, and when a report is missing or empty, or the jobs state no common scope. Exempt are tests that every build ignores and the `_growth_per_doubling` tests that the Release job leaves out for the nightly run. On a run that is not full it compares only the scopes.
+
+## Proof
+
+- `cargo nextest list` with the commands of the workflow, x64. Before: Hosts 5 and 5, Native 265, 285, 253 and 253, Release 31, with 28 tests in two jobs. After: Native 259, 279, 247 and 243, the others unchanged, no test in two jobs. Both layouts hold the same 1,069 tests.
+- The four edits, each built in both profiles in a disposable worktree and passed through the real `report` and `compare`. The unedited build exits 0. Each edit exits 1 and names the lost tests: 9 of `code_warm` for the `#[path]` module, `cold_counts` for the longer `cfg_attr`, 2 of `corpus::tests` for the inner `#![cfg(debug_assertions)]`, and `hub_counts` for the comment before the `cfg_attr`.
+- On GitHub at `1a4c1813`: the full run 51832800856 passes, and its x64 Native and Release jobs ran 259, 279, 247, 243 and 31 tests, as listed. In run 51832773926, with the fourth edit, all 14 jobs pass and both required checks fail with "work_counters::hub_counts runs in no job". Run 51832780339 (scope `validate`) and run 51832777229 (scope `suites`, with the Release tests) pass.
+- `pnpm run checks:fast` exits 0 at `1a4c1813`. actionlint reports only the known `queue` key in `release.yml`.
+
+The pull requests 355, 356 and 357 of the three measurement runs are closed and their branches deleted.
+
+## Ruled out while building
+
+- Artifacts for the reports. Job outputs carry them without an upload or a download, and a full run needs less than 20 KB for each architecture.
+- Taking a missing report as a run that is not full. Each job states its scope instead, so that a job which lost its report fails the check.
