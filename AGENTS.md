@@ -8,7 +8,7 @@ Mara keeps goals, requirements, decisions and risks in Markdown and checks their
 
 Run from the repository root with `NX_DAEMON=false NX_USE_LOCAL=true`. Each check is an Nx target ([ADR-NX-RUST-TASKS](docs/decisions.mara.md#01M8094G2DV9JZ35C8VRMFPWYV)) and must exit 0. Register every command for a skill in [t3.json](t3.json) with `/set-up-project-commands`. Durations are uncached runs on a 32-thread machine with warm builds.
 
-Build with `pnpm nx run mara:build`, which writes `target/debug/mara`. Run one suite of `mara` with `cargo nextest run --workspace --test <suite> -E 'package(=mara)'`. With `-p mara` instead, Cargo selects other features and compiles `mara` again, and in a new worktree 43 dependencies with it. Before the suite `hosts`, run `pnpm nx run-many -t build -p mara-browser mara-node`. The suite `performance` has checks that only `mara:test:performance` runs.
+Build with `pnpm nx run mara:build`, which writes `target/debug/mara`. Run one test suite with `pnpm nx run mara:test --test <suite>`, which first builds what that suite needs.
 
 | Name | Tools and environment | Duration | Tests run | Report format and path if any |
 | --- | --- | --- | --- | --- |
