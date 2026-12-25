@@ -1,0 +1,6 @@
+// @mara verifies REQ-MATH
+#[test]
+fn works() {}
+// @mara verifies REQ-MATH
+#[test]
+fn fails() { panic!("no") }

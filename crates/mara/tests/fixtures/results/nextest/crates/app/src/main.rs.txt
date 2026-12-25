@@ -1,0 +1,4 @@
+fn main() {}
+// @mara verifies REQ-BIN
+#[test]
+fn works() {}

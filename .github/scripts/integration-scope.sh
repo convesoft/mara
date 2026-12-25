@@ -37,7 +37,7 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
       crates/mara/tests/support/daemons.rs) select_suites code daemon performance ;;
       crates/mara/tests/support/derived.rs) select_suites daemon performance ;;
       crates/mara/tests/support/grammar_server.rs) select_suites code performance ;;
-      crates/mara/tests/support/reporters.rs) select_suites results ;;
+      crates/mara/tests/support/reporters.rs) select_suites results template ;;
       crates/mara/tests/support/corpus.rs|crates/mara/tests/support/legacy_project.rs)
         select_suites hosts performance ;;
       crates/mara/tests/support/*|crates/mara/tests/fixtures/*) scope=affected; release=true ;;

@@ -1,0 +1,4 @@
+mod flaky;
+// @mara verifies REQ-API
+#[test]
+fn works() {}

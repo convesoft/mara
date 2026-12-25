@@ -1,0 +1,11 @@
+pub mod math;
+#[cfg(test)]
+mod tests {
+    // @mara verifies REQ-LIB
+    #[test]
+    fn works() {}
+    // @mara verifies REQ-LIB
+    #[test]
+    #[ignore = "slow"]
+    fn ignored() {}
+}
