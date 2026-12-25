@@ -114,14 +114,20 @@ fn rejects_any_other_argument_beside_the_version_flag() {
         &["--format", "json", "--version"],
     ] {
         let output = dir.run(args, 2);
-        assert_eq!(
-            output.stdout.is_empty(),
-            !args.contains(&"json"),
-            "{args:?}"
-        );
-        let text =
-            String::from_utf8_lossy(&output.stderr) + String::from_utf8_lossy(&output.stdout);
-        assert!(text.contains("invalid-argument"), "{args:?}: {text}");
-        assert!(text.contains("`mara --version` takes"), "{args:?}: {text}");
+        let message = "`mara --version` takes no value and no other argument";
+        if args.contains(&"json") {
+            assert_eq!(output.stderr, b"", "{args:?}");
+            let json: Value = serde_json::from_slice(&output.stdout)
+                .unwrap_or_else(|e| panic!("{args:?}: {e}: {output:?}"));
+            let error = &json["error"];
+            assert_eq!(error["code"], "invalid-argument", "{args:?}: {json}");
+            let found = error["message"].as_str().unwrap();
+            assert!(found.starts_with(message), "{args:?}: {found}");
+        } else {
+            assert_eq!(output.stdout, b"", "{args:?}");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            let expected = format!("mara: error[invalid-argument]: {message}");
+            assert!(stderr.starts_with(&expected), "{args:?}: {stderr}");
+        }
     }
 }

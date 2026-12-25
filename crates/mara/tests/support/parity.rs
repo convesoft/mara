@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use mara_engine::document::is_mid;
 use serde_json::Value;
 
 /// Files and directories below a root: each file with its bytes, each directory with a
@@ -46,7 +47,7 @@ pub fn anchors(files: &Files) -> BTreeMap<(String, usize), String> {
                 .trim()
                 .strip_prefix("<a id=\"")
                 .and_then(|rest| rest.strip_suffix("\"></a>"));
-            if let Some(mid) = mid.filter(|mid| mid.len() == 26) {
+            if let Some(mid) = mid.filter(|mid| is_mid(mid)) {
                 out.insert((path.clone(), index + 1), mid.to_owned());
             }
         }
@@ -58,8 +59,8 @@ pub fn anchors(files: &Files) -> BTreeMap<(String, usize), String> {
 /// generated replaced by the one that the run which left `expected` generated at the same path
 /// and line. Both runs must have generated MIDs at the same places, and the places must pair
 /// them one to one: each MID of the run with one MID of `expected`, and no two with the same. A
-/// MID that both runs wrote, such as one a conversion keeps, pairs with itself. `request` names
-/// the request in a failure.
+/// MID that `before` holds, in an anchor or in the `:mid:` line of a 0.3.0 item, was not generated
+/// and stays as the run wrote it. `request` names the request in a failure.
 #[track_caller]
 pub fn pair_mids(
     request: &[&str],
@@ -68,7 +69,14 @@ pub fn pair_mids(
     text: &str,
     files: Files,
 ) -> (String, Files) {
-    let known: BTreeSet<String> = anchors(before).into_values().collect();
+    let legacy = (before.values())
+        .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+        .flat_map(str::lines)
+        .filter_map(|line| line.trim().strip_prefix(":mid:"))
+        .map(str::trim)
+        .filter(|mid| is_mid(mid))
+        .map(str::to_owned);
+    let known: BTreeSet<String> = anchors(before).into_values().chain(legacy).collect();
     let generated = |files: &Files| -> BTreeMap<(String, usize), String> {
         (anchors(files).into_iter())
             .filter(|(_, mid)| !known.contains(mid))
