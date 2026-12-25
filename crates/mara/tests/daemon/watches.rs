@@ -64,7 +64,8 @@ fn wait_for_watches(pid: u32, inodes: &[u64], not: &[u64]) {
 /// Copies the files of `from`, a directory without subdirectories, into a new directory `to`.
 fn copy_directory(from: &Path, to: &Path) {
     fs::create_dir(to).unwrap();
-    for entry in fs::read_dir(from).unwrap().flatten() {
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap_or_else(|error| panic!("list {from:?}: {error}"));
         fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
     }
 }

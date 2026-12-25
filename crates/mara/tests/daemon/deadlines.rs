@@ -9,7 +9,7 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::{Test, finish, mara, nothing, signal, stats};
+use crate::{Test, finish, mara, nothing, send_signal, signal, stats};
 
 const READ: &[&str] = &["--debug-stats", "--format", "json", "item", "list"];
 /// The client's silence bound.
@@ -27,7 +27,14 @@ impl Stopped {
 
 impl Drop for Stopped {
     fn drop(&mut self) {
-        signal(self.0, libc::SIGCONT);
+        if let Err(error) = send_signal(self.0, libc::SIGCONT) {
+            // A second panic would abort the run and hide the first.
+            if thread::panicking() {
+                eprintln!("{error}");
+            } else {
+                panic!("{error}");
+            }
+        }
     }
 }
 

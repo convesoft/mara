@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -38,19 +39,28 @@ impl Daemons {
     }
 
     /// The process IDs of those that run.
+    #[allow(dead_code, reason = "the code tests only kill the daemons")]
     pub fn running(&self) -> Vec<u32> {
+        self.scan().unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// [`Daemons::running`], or which read of `/proc` failed and why. A process that ended since
+    /// it was listed, or that this one may not inspect, is none of them.
+    fn scan(&self) -> Result<Vec<u32>, String> {
         let entry = [&b"XDG_RUNTIME_DIR="[..], self.base.as_os_str().as_bytes()].concat();
         let binary = Path::new(env!("CARGO_BIN_EXE_mara"));
-        let Ok(processes) = fs::read_dir("/proc") else {
-            return Vec::new();
-        };
+        let list = |error| format!("list /proc: {error}");
         let mut found = Vec::new();
-        for process in processes.flatten() {
+        for process in fs::read_dir("/proc").map_err(list)? {
+            let process = process.map_err(list)?;
             let Some(pid) = process.file_name().to_str().and_then(|n| n.parse().ok()) else {
                 continue;
             };
-            let Ok(executable) = fs::read_link(process.path().join("exe")) else {
-                continue;
+            let path = process.path().join("exe");
+            let executable = match fs::read_link(&path) {
+                Ok(executable) => executable,
+                Err(error) if ended_or_refused(&error) => continue,
+                Err(error) => return Err(format!("read {path:?}: {error}")),
             };
             let executable = executable.as_os_str().as_bytes();
             let executable = executable.strip_suffix(b" (deleted)").unwrap_or(executable);
@@ -61,27 +71,39 @@ impl Daemons {
                 continue;
             }
             // Empty once the process has exited.
-            let Ok(environment) = fs::read(process.path().join("environ")) else {
-                continue;
+            let path = process.path().join("environ");
+            let environment = match fs::read(&path) {
+                Ok(environment) => environment,
+                Err(error) if ended_or_refused(&error) => continue,
+                Err(error) => return Err(format!("read {path:?}: {error}")),
             };
             if environment.split(|&byte| byte == 0).any(|e| e == entry) {
                 found.push(pid);
             }
         }
-        found
+        Ok(found)
     }
 
     /// Ends those that run, until none has run for 500 ms, at most for 10 s: a `daemon start`
     /// that a client of the test launched may show only after a first look. Each gets SIGTERM,
     /// so that an instrumented daemon exits and writes its coverage profile, and SIGKILL when it
-    /// still runs one second later, as a stopped daemon does.
+    /// still runs one second later, as a stopped daemon does. A failed scan ends the wait: it
+    /// panics, or is only printed during another panic, which a second one would turn into an
+    /// abort.
     pub fn kill(&self) {
         WAITS.set(WAITS.get() + 1);
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut quiet_since: Option<Instant> = None;
         let mut asked: HashMap<u32, Instant> = HashMap::new();
         loop {
-            let running = self.running();
+            let running = match self.scan() {
+                Ok(running) => running,
+                Err(error) if thread::panicking() => {
+                    eprintln!("the daemons of {:?} may still run: {error}", self.base);
+                    return;
+                }
+                Err(error) => panic!("{error}"),
+            };
             let now = Instant::now();
             if now >= deadline {
                 return;
@@ -107,6 +129,16 @@ impl Daemons {
             thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+/// Whether a read below `/proc/<pid>` failed because the process ended, which gives `ENOENT`,
+/// `ESRCH` or, between the two, `EACCES`, or because it belongs to another user or hides its
+/// memory, which gives `EACCES`.
+fn ended_or_refused(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    ) || error.raw_os_error() == Some(libc::ESRCH)
 }
 
 impl Drop for Daemons {

@@ -1,6 +1,7 @@
 //! The pause points of the debug binary, at which a test changes files under a running `mara`.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -29,7 +30,10 @@ pub fn paused(mut command: Command, mut at: impl FnMut(&str, usize)) -> (Output,
                 seen.push(held);
                 fs::remove_file(&paused).unwrap();
             }
-            Err(_) => std::thread::sleep(Duration::from_millis(2)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => panic!("read {paused:?}: {error}"),
         }
     }
     (

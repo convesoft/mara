@@ -1,6 +1,7 @@
 //! Grammar loads in the daemon, which every request and project it serves shares.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::thread;
@@ -71,7 +72,13 @@ const LIMIT: Duration = Duration::from_secs(120);
 /// How many times the daemon recorded `event` in the directory `events`
 /// (`MARA_TEST_GRAMMAR_EVENTS`).
 fn count(events: &Path, event: &str) -> usize {
-    let recorded = fs::read_to_string(events.join("events")).unwrap_or_default();
+    let path = events.join("events");
+    let recorded = match fs::read_to_string(&path) {
+        Ok(recorded) => recorded,
+        // The daemon creates it with its first event.
+        Err(error) if error.kind() == ErrorKind::NotFound => return 0,
+        Err(error) => panic!("read {path:?}: {error}"),
+    };
     recorded.lines().filter(|line| *line == event).count()
 }
 
