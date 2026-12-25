@@ -62,11 +62,13 @@ signal-hook = { version = "0.3.18", default-features = false }
 # cache and keyed by the path, size and modification time that
 # `tests/hosts/node/support/browser.mts` prints, and the `node` on `PATH`; the Node library's
 # files in `packages/mara-npm`, the addon `libmara_node.so` that `mara-node:build` builds, and
-# TypeScript's compiler and Vitest of the workspace's `node_modules`, keyed by their versions.
+# TypeScript's compiler and Vitest of the workspace's `node_modules`, keyed by their versions. A
+# performance test compares the filter of the Native shards in `checks.yml` with its sources.
 [package.metadata.nx.targets.test]
 inputs = [
   "{workspaceRoot}/queries/**/*",
   "{workspaceRoot}/scripts/souffle-records.patch",
+  "{workspaceRoot}/.github/workflows/checks.yml",
   "{workspaceRoot}/packages/mara-browser/**/*",
   "{workspaceRoot}/packages/mara-npm/**/*",
   { dependentTasksOutputFiles = "**/*.{wasm,js,so}" },
