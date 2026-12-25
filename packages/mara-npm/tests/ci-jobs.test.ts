@@ -221,8 +221,11 @@ test("the restores and the setup run beside each other until one step waits for 
       .map((block) => field(block, 8, "name")),
     ["Choose Cargo cache"],
   );
-  for (const id of background.map((block) => field(block, 8, "id")))
-    if (id) assert.ok(!above.some((block) => block.includes(`steps.${id}.`)), `reads ${id}`);
+  // An expression can name a step as `steps.<id>` or as `steps['<id>']`.
+  for (const id of background.map((block) => field(block, 8, "id"))) {
+    const reads = new RegExp(`\\bsteps(?:\\.${id}\\.|\\[['"]${id}['"]\\])`);
+    if (id) assert.ok(!above.some((block) => reads.test(block)), `reads ${id}`);
+  }
 
   // The restore of the toolchain runs beside the setup action, so the action must not install it.
   assert.equal(field(setups[0], 10, "rust"), '"false"');
@@ -271,7 +274,8 @@ for (const [name, version] of [
     const bin = path.join(directory, "bin");
     const log = path.join(directory, "curl.log");
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh\necho "$@" > '${log}'\nexit 22\n`, {
+    // The step runs in `directory`, so the stub needs no path, which could hold a quote.
+    fs.writeFileSync(path.join(bin, "curl"), '#!/bin/sh\necho "$@" > curl.log\nexit 22\n', {
       mode: 0o755,
     });
     const manifest = JSON.stringify({ packageManager: `pnpm@${version}` });

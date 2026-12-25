@@ -124,3 +124,16 @@ Proof:
 - `pnpm run checks:fast` exits 0.
 - actionlint 1.7.12 reports seven findings in `checks.yml`: `background` six times, one of them new with the baseline restore, and the step with `wait-all`, reported before for `wait`. The one for `queue` in `release.yml` is older.
 - The two draft pull requests for the measurements (#373 and #374) are closed and their branches deleted. They added no cache entry.
+
+## Review of the fix round, and the release dry run
+
+An independent review of `f8de465a` found no defect in the workflow or the release and confirmed that the four points are closed. It restored the coverage baseline one after the other and beside the other steps against a matching local baseline, and both selected the same tests for two sample edits, 7 and 58. It named two gaps in `ci-jobs.test.ts`, both fixed in the commit after `f8de465a`:
+
+- A step above the wait that reads an output as `steps['toolchain']` passed the test, which looked only for `steps.toolchain.`. The test now finds both spellings. Proof: the setup step with its condition on that output, written with single quotes, with double quotes and with a dot, fails one test each time.
+- The stub of `curl` wrote its log to an absolute path between single quotes, so an apostrophe in `TMPDIR` broke the two tests that run the step's script. The stub writes to a relative path. Proof: the 13 tests pass with `TMPDIR` set to a directory named `it's`.
+
+`pnpm run checks:fast` exits 0 with these two changes.
+
+The release dry run 51840694487 passed on `e7f5dd06`, which is `f8de465a` with the version set to the unpublished 0.4.1-rc.99: Prepare, both builds, Pack dispatcher, both installation checks and Dry run succeeded, and Publish, Registry check and Tag were skipped, as a dry run skips them. In the x64 build the action installed the Rust toolchain itself, the pnpm archive matched its checksum, and pnpm reported 12.21.0. A first dry run on `f8de465a` (51840533649) stopped in Prepare because the tag `v0.4.1-rc.3` exists, before any job used the action. The branch of the dry run is deleted.
+
+Left as it is: the tests read the workflow as text, so an edit that the rules do not name can still pass them.
