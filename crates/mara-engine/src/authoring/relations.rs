@@ -2,7 +2,7 @@
 
 use super::{
     EditError, INVERSE_RELATION, MISSING_RELATION, RelationRow, Written, WrittenFile, describe,
-    document_text, kind, read_back, resolve_item, schema, summary,
+    document_text, moved, read_back, resolve_item, schema,
 };
 use crate::document::{Item, Row, label_name};
 use crate::read::ItemSummary;
@@ -31,29 +31,21 @@ pub fn relation_add(
         resolve_item(snapshot, target)?,
     );
     let (source_item, target_item) = (snapshot.item(from), snapshot.item(to));
-    let (source_kind, target_kind) = (kind(source_item), kind(target_item));
+    let (source_kind, target_kind) = (source_item.kind(), target_item.kind());
     let declaration = &schema.relations[&name];
     let Some(allowed) = declaration.targets.get(&source_kind) else {
-        let sources: Vec<String> = declaration
-            .targets
-            .keys()
-            .map(|name| format!("`{name}`"))
-            .collect();
-        let count = sources.len();
         return Err(EditError::invalid(format!(
             "relation `{name}` does not lead from type `{source_kind}`, the type of {}: it leads \
              from {}",
             describe(snapshot, from),
-            validation::list(sources, count)
+            validation::names(declaration.targets.keys())
         )));
     };
     if !allowed.contains(&target_kind) {
-        let targets: Vec<String> = allowed.iter().map(|name| format!("`{name}`")).collect();
-        let count = targets.len();
         return Err(EditError::invalid(format!(
             "relation `{name}` leads from type `{source_kind}` only to {}, and {} has type \
              `{target_kind}`",
-            validation::list(targets, count),
+            validation::names(allowed),
             describe(snapshot, to)
         )));
     }
@@ -108,7 +100,7 @@ pub fn relation_remove(
     let (source_item, target_item) = (snapshot.item(from), snapshot.item(to));
     // A row of a type that is no source of the relation is a field or an undeclared key, never
     // this relation.
-    let source_kind = kind(source_item);
+    let source_kind = source_item.kind();
     if schema.relation_from(&source_kind, &name).is_none() {
         return Err(EditError::invalid(format!(
             "relation `{name}` does not lead from type `{source_kind}`, the type of {}, so it has \
@@ -240,7 +232,7 @@ fn edit(
     };
     let target = summary_after(snapshot, to, &document.path, &new, splices);
     Ok(Written {
-        item: summary(&document.path, new_source),
+        item: ItemSummary::parsed(&document.path, new_source),
         relation: Some(RelationRow { name, target, line }),
         files: vec![WrittenFile {
             path: document.path.clone(),
@@ -272,17 +264,11 @@ fn forward(schema: &Schema, relation: &str, request: [&str; 3]) -> Result<String
             ),
         ));
     }
-    let names: Vec<String> = schema
-        .relations
-        .keys()
-        .map(|name| format!("`{name}`"))
-        .collect();
-    let count = names.len();
     Err(EditError::new(
         "unknown-declaration",
         format!(
             "the schema declares no relation `{relation}`: {}",
-            validation::list(names, count)
+            validation::names(schema.relations.keys())
         ),
     ))
 }
@@ -293,16 +279,6 @@ fn links_to(row: &Row, name: &str, mid: &str) -> bool {
             .link
             .as_ref()
             .is_some_and(|link| link.fragment.as_deref() == Some(mid))
-}
-
-/// Where the old offset `offset`, which no splice replaces, is after `splices`.
-fn moved(offset: usize, splices: &[Splice]) -> usize {
-    let shift: isize = splices
-        .iter()
-        .filter(|splice| splice.range.end <= offset)
-        .map(|splice| splice.text.len() as isize - splice.range.len() as isize)
-        .sum();
-    offset.saturating_add_signed(shift)
 }
 
 /// The item of `new` that `item` of the old document became after `splices`.
@@ -328,7 +304,7 @@ fn summary_after(
         return ItemSummary::of(snapshot, index);
     }
     match after(new, snapshot.item(index), splices) {
-        Some(item) => summary(path, item),
+        Some(item) => ItemSummary::parsed(path, item),
         None => ItemSummary::of(snapshot, index),
     }
 }

@@ -1,16 +1,11 @@
 //! Check fact rows and input validation. The integration tests in `crates/mara/tests/facts` pass
 //! them through Soufflé.
 
-use std::sync::Arc;
-
 use serde_json::json;
 
 use super::*;
-use crate::document::DocumentKey;
-use crate::hash::Hash;
-use crate::schema::parse_schema;
-use crate::snapshot::{DocumentInput, ParsedFile, SnapshotInputs};
-use crate::work::WorkCounts;
+use crate::snapshot::tests;
+use crate::validation::resolve;
 
 const A: &str = "01M7D8DZ2663WP3A037SR2HJH2";
 const B: &str = "01M7D8DZ2RBHGQBYAV7V3789H7";
@@ -23,15 +18,8 @@ const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\", \"in_review\"]\
     targets = { requirement = [\"requirement\"] }\n";
 
 fn snapshot(text: &str) -> Snapshot {
-    let (schema, diagnostics) = parse_schema(".mara/schema.toml", SCHEMA.as_bytes());
-    assert_eq!(diagnostics, []);
-    let mut work = WorkCounts::default();
-    let input = DocumentInput {
-        path: "docs/a.mara.md".into(),
-        key: DocumentKey::new(Hash::of_file(text.as_bytes(), &mut work)),
-        file: Arc::new(ParsedFile::parse(text.as_bytes().to_vec(), &mut work)),
-    };
-    SnapshotInputs::new(vec![input], schema.map(Arc::new), None, None).build(&mut work)
+    let documents = [("docs/a.mara.md", text.to_owned())];
+    tests::snapshot(&documents, Some(tests::schema(SCHEMA)))
 }
 
 fn s(text: &str) -> Value {
@@ -287,4 +275,64 @@ fn marks_each_complete_input_once() {
     let inputs = check_inputs(&listed(), supplied, &complete).unwrap();
     assert_eq!(inputs.source_complete.rows, [vec![s("result")]]);
     assert_eq!(inputs.source_complete.name, "source_complete");
+}
+
+/// The directory `docs/x` of the linking file, and each path with what it names: read literally,
+/// as a link and as the file of a module. Only a link has escapes and an empty path, and a path
+/// that is absolute names nothing for either.
+#[test]
+fn relative_paths_never_leave_the_project() {
+    let same = |path, target| (path, target, target, target);
+    let cases = [
+        ("", Some("docs/x"), Some("docs/x/a"), Some("docs/x")),
+        same(".", Some("docs/x")),
+        same("..", Some("docs")),
+        same("../..", Some("")),
+        same("../../..", None),
+        same("../../../docs/x/b", None),
+        same("a/..", Some("docs/x")),
+        same("a/../..", Some("docs")),
+        same("a/../../../..", None),
+        ("/b", Some("docs/x/b"), None, None),
+        ("//b", Some("docs/x/b"), None, None),
+        ("/../../../b", None, None, None),
+        same("b/", Some("docs/x/b")),
+        same("../", Some("docs")),
+        same("b//c", Some("docs/x/b/c")),
+        same("..//..//..", None),
+        (
+            "%2e%2e/b",
+            Some("docs/x/%2e%2e/b"),
+            Some("docs/b"),
+            Some("docs/x/%2e%2e/b"),
+        ),
+        (
+            "%2e%2e/%2E./../b",
+            Some("docs/x/%2e%2e/b"),
+            None,
+            Some("docs/x/%2e%2e/b"),
+        ),
+        (
+            "..%2f..%2f../b",
+            Some("docs/x/..%2f..%2f../b"),
+            None,
+            Some("docs/x/..%2f..%2f../b"),
+        ),
+        (
+            "%2fb",
+            Some("docs/x/%2fb"),
+            Some("docs/x/b"),
+            Some("docs/x/%2fb"),
+        ),
+        same("..\\..\\b", Some("docs/x/..\\..\\b")),
+        same("...", Some("docs/x/...")),
+        same("..b/.c/d..", Some("docs/x/..b/.c/d..")),
+        same(".. /b", Some("docs/x/.. /b")),
+    ];
+    for (path, literal, link, module) in cases {
+        let from = "docs/x/a";
+        assert_eq!(resolve_below_root(from, path).as_deref(), literal, "{path}");
+        assert_eq!(resolve(from, path).as_deref(), link, "link {path}");
+        assert_eq!(beside(from, path).as_deref(), module, "module {path}");
+    }
 }

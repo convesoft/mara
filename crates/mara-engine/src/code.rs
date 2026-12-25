@@ -526,7 +526,9 @@ impl CodeLinks {
                 }
                 let allowed = relation.targets.get(CODE_SOURCE);
                 let disallowed = items.iter().find_map(|&item| {
-                    let kind = types.entry(item).or_insert_with(|| type_of(snapshot, item));
+                    let kind = types
+                        .entry(item)
+                        .or_insert_with(|| snapshot.item(item).kind());
                     (!allowed.is_some_and(|types| types.contains(kind))).then(|| kind.clone())
                 });
                 if let Some(kind) = disallowed {
@@ -608,11 +610,6 @@ impl CodeLinks {
         let end = self.links.partition_point(|link| link.file <= file);
         &self.links[start..end]
     }
-}
-
-/// The type name of the item at snapshot index `item`.
-fn type_of(snapshot: &Snapshot, item: usize) -> String {
-    crate::document::label_name(snapshot.item(item).value("type").unwrap_or_default())
 }
 
 /// `names`, each in backticks, or `none`.
