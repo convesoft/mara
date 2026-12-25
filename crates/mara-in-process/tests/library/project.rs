@@ -3,50 +3,20 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
+use super::fixture::TempDir;
 use mara::project::{Project, SelectError, load, select};
 use mara_engine::work::WorkCounts;
 
-/// A directory under `std::env::temp_dir()`, removed when dropped.
-struct TempDir(PathBuf);
+fn temp_dir() -> TempDir {
+    TempDir::new("mara-project-test-")
+}
 
 impl TempDir {
-    fn new() -> Self {
-        static COUNT: AtomicUsize = AtomicUsize::new(0);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "mara-project-test-{}-{nanos}-{}",
-            std::process::id(),
-            COUNT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self(fs::canonicalize(path).unwrap())
-    }
-
-    fn path(&self, relative: &str) -> PathBuf {
-        self.0.join(relative)
-    }
-
-    fn write(&self, relative: &str, contents: &str) {
-        let path = self.path(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
-    }
-
     fn mkdir(&self, relative: &str) -> PathBuf {
         let path = self.path(relative);
         fs::create_dir_all(&path).unwrap();
         path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -64,7 +34,7 @@ fn project(dir: &TempDir, relative: &str) -> PathBuf {
 /// A temporary directory holding an outer project at `outer/` and an inner one at
 /// `outer/inner/`. The outer include pattern matches the inner documents.
 fn nested() -> (TempDir, PathBuf, PathBuf) {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let outer = project(&dir, "outer");
     let inner = project(&dir, "outer/inner");
     (dir, outer, inner)
@@ -150,7 +120,7 @@ fn a_config_file_outside_mara_makes_no_project() {
 
 #[test]
 fn a_converted_project_keeps_its_old_configuration_and_is_a_project() {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let root = project(&dir, "converted");
     dir.write("converted/.mara/project.toml", "format_version = 3\n");
     assert_eq!(select(&root, None).unwrap(), root);
@@ -158,9 +128,9 @@ fn a_converted_project_keeps_its_old_configuration_and_is_a_project() {
 
 #[test]
 fn fails_outside_every_project() {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let start = dir.mkdir("plain/sub");
-    if let Some(above) = dir.0.ancestors().find(|ancestor| {
+    if let Some(above) = dir.root.ancestors().find(|ancestor| {
         ancestor.join(".mara/config.toml").exists() || ancestor.join(".mara/project.toml").exists()
     }) {
         panic!(
@@ -242,7 +212,7 @@ fn a_nested_project_reads_only_its_own_configuration_and_schema() {
 
 #[test]
 fn reports_problems_of_both_files_by_path_and_line() {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let root = dir.path("p");
     dir.write(
         "p/.mara/config.toml",
@@ -272,7 +242,7 @@ fn reports_problems_of_both_files_by_path_and_line() {
 
 #[test]
 fn reports_a_missing_schema_at_the_line_that_names_it() {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let root = project(&dir, "p");
     fs::remove_file(root.join(".mara/schema.toml")).unwrap();
     let (project, reads) = load_counting(root);
@@ -292,7 +262,7 @@ fn reports_a_missing_schema_at_the_line_that_names_it() {
 
 #[test]
 fn reports_an_unreadable_configuration() {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     dir.mkdir("p/.mara/config.toml");
     let root = dir.path("p");
     assert_eq!(select(&root, None).unwrap(), root);
@@ -359,7 +329,7 @@ fn a_nested_project_never_supplies_the_schema() {
 #[test]
 fn a_mara_directory_that_is_a_symbolic_link_is_refused() {
     use std::os::unix::fs::symlink;
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let store = project(&dir, "store").join(".mara");
     let linked = dir.mkdir("linked");
     symlink(&store, linked.join(".mara")).unwrap();
@@ -368,7 +338,10 @@ fn a_mara_directory_that_is_a_symbolic_link_is_refused() {
         assert_eq!(error.code(), "symbolic-link", "{error}");
         assert!(error.to_string().contains("linked/.mara"), "{error}");
     }
-    assert_eq!(select_error(&dir.0, Some(&linked)).code(), "symbolic-link");
+    assert_eq!(
+        select_error(&dir.root, Some(&linked)).code(),
+        "symbolic-link"
+    );
     assert_refused(linked, 1, "symbolic-link", ".mara is a symbolic link");
 
     // In a nested project the search stops there, so the outer project is not used instead.
