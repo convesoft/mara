@@ -82,10 +82,9 @@ impl Patterns {
 
     /// The index of the first pattern that matches the path that led to `at`.
     pub fn first_match(&self, at: &Positions) -> Option<usize> {
-        at.0.iter()
-            .filter(|&&(pattern, index)| index == self.patterns[pattern].len())
-            .map(|&(pattern, _)| pattern)
-            .min()
+        at.0.iter().find_map(|&(pattern, index)| {
+            (index == self.patterns[pattern].len()).then_some(pattern)
+        })
     }
 
     /// Whether a pattern can match a path below the one that led to `at`.

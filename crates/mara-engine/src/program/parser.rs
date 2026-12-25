@@ -173,12 +173,12 @@ impl Parser<'_> {
         self.tokens[self.next].at
     }
 
-    fn advance(&mut self) -> Token {
-        let token = self.tokens[self.next].clone();
-        if self.next + 1 < self.tokens.len() {
+    fn advance(&mut self) -> &Token {
+        let index = self.next;
+        if index + 1 < self.tokens.len() {
             self.next += 1;
         }
-        token
+        &self.tokens[index]
     }
 
     fn unexpected(&self, expected: &str) -> Fault {
@@ -324,10 +324,11 @@ impl Parser<'_> {
                 Kind::Directive("decl") => Some(Item::Relation(self.relation_decl()?)),
                 Kind::Directive("comp") => Some(Item::Component(self.component()?)),
                 Kind::Directive("init") => Some(Item::Init(self.init()?)),
+                // Soufflé checks that the base declares the relation `overridable`.
                 Kind::Directive("override") if !top => {
                     self.advance();
                     self.name("a relation")?;
-                    Some(Item::Override)
+                    continue;
                 }
                 Kind::Ident(_) => Some(Item::Clause(self.clause()?)),
                 Kind::Directive(_) if doc.is_none() => return Err(self.unexpected("")),
@@ -458,13 +459,11 @@ impl Parser<'_> {
             names,
             attributes,
             inline: false,
-            overridable: false,
         };
         while let Kind::Ident(word) = self.peek() {
             match word.as_str() {
                 "inline" => decl.inline = true,
-                "overridable" => decl.overridable = true,
-                "no_inline" | "brie" | "btree" | "eqrel" => {}
+                "overridable" | "no_inline" | "brie" | "btree" | "eqrel" => {}
                 "input" | "output" | "printsize" => {
                     return Err(Fault::at(
                         self.at() as usize,
@@ -697,9 +696,10 @@ impl Parser<'_> {
             if is_comparison(self.peek()) {
                 let left = into_value(operand, at)?;
                 let operator = self.advance();
-                let ordered = !matches!(operator.kind, Kind::Punct(Punct::Eq | Punct::Ne));
+                let ordered = (!matches!(operator.kind, Kind::Punct(Punct::Eq | Punct::Ne)))
+                    .then_some(operator.at);
                 let right = self.value()?;
-                Piece::Term(Term::Compare(left, right, ordered.then_some(operator.at)))
+                Piece::Term(Term::Compare(left, right, ordered))
             } else {
                 match operand {
                     Operand::Atom(atom) => Piece::Term(Term::Atom(atom)),

@@ -72,11 +72,11 @@ pub fn create(
         &id,
         request.id.is_none(),
     )?;
-    if !snapshot.items_with_mid(request.mid).is_empty() {
+    if let Some(&other) = snapshot.items_with_mid(request.mid).first() {
         return Err(EditError::invalid(format!(
             "MID {} is already the MID of {}",
             request.mid,
-            describe(snapshot, snapshot.items_with_mid(request.mid)[0])
+            describe(snapshot, other)
         )));
     }
     let fields = field_values(schema, &kind, declared, request.fields)?;
@@ -140,12 +140,8 @@ pub fn create(
     )?;
     let written = own_item(path, &new, start, None, 0)?;
     let new_item = &new.document.items[written];
-    let read: Vec<(String, String)> = new_item
-        .rows
-        .iter()
-        .map(|row| (row.name.clone(), row.value.clone()))
-        .collect();
-    if read != expected {
+    let read = new_item.rows.iter().map(|row| (&row.name, &row.value));
+    if !read.eq(expected.iter().map(|(name, value)| (name, value))) {
         return Err(EditError::new(
             write::UNREADABLE_EDIT,
             format!("{path}: the item's rows would not read back as written; nothing is written"),

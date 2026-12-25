@@ -130,7 +130,7 @@ fn check_rows(input: &InputDecl, value: Supplied) -> Result<Vec<Vec<Value>>, Inp
             format!("row {row}"),
             format!(
                 "{count} column{} where `{name}` has {columns}",
-                plural(count)
+                if count == 1 { "" } else { "s" }
             ),
         )
     };
@@ -202,10 +202,6 @@ fn check_rows(input: &InputDecl, value: Supplied) -> Result<Vec<Vec<Value>>, Inp
 
 fn not_a_number(text: &str) -> String {
     format!("`{text}` is not an integer from -2147483648 to 2147483647")
-}
-
-fn plural(count: usize) -> &'static str {
-    if count == 1 { "" } else { "s" }
 }
 
 /// What a JSON value is, for a message.

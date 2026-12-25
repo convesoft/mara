@@ -171,8 +171,8 @@ pub struct Facts {
     pub relations: Vec<Relation>,
 }
 
-/// The NFC, lowercased form of `text`: search's normalization ([`crate::document::words`]),
-/// without splitting words.
+/// The NFC, lowercased form of `text`. Search's words ([`crate::document::words`]) are lowercased
+/// but not composed.
 pub fn fold(text: &str) -> String {
     text.to_lowercase().nfc().collect()
 }
@@ -209,16 +209,19 @@ pub(crate) fn derive(snapshot: &Snapshot) -> Facts {
             symbol(&item.mid),
             symbol(&kind),
             symbol(item.value("id").unwrap_or_default()),
-            symbol(&status),
+            Value::Symbol(status),
             symbol(path),
             line(item.line),
         ]);
         titles.push(vec![symbol(&item.mid), symbol(&item.title)]);
         fold_once(&item.title, &mut folded);
-        revisions.push(vec![symbol(&item.mid), symbol(&snapshot.revision(index))]);
+        revisions.push(vec![
+            symbol(&item.mid),
+            Value::Symbol(snapshot.revision(index)),
+        ]);
         content_revisions.push(vec![
             symbol(&item.mid),
-            symbol(&snapshot.content_revision(index)),
+            Value::Symbol(snapshot.content_revision(index)),
         ]);
         let declared = snapshot
             .schema()
@@ -296,9 +299,10 @@ pub fn unread_documents(diagnostics: &[Diagnostic]) -> [Relation; 2] {
 pub fn scan_facts(inputs: Option<&[ScanInput]>) -> [Relation; 2] {
     let hash = inputs.map(|inputs| vec![Value::Symbol(scan_hash(inputs).to_string())]);
     let row = |input: &ScanInput| {
-        [input.kind.name(), &input.name, &input.path, &input.value]
-            .map(|text| Value::Symbol(text.to_owned()))
-            .to_vec()
+        Vec::from(
+            [input.kind.name(), &input.name, &input.path, &input.value]
+                .map(|text| Value::Symbol(text.to_owned())),
+        )
     };
     let inputs = inputs.unwrap_or_default();
     [

@@ -297,9 +297,8 @@ impl Outline {
             .iter()
             .map(|&start| {
                 let line = &contents[start..];
-                let end = line.iter().position(|&b| b == b'\n').unwrap_or(line.len());
-                let text = line[..end].iter().position(|&b| !matches!(b, b' ' | b'\t'));
-                start + text.unwrap_or(end)
+                let text = line.iter().position(|&b| !matches!(b, b' ' | b'\t'));
+                start + text.unwrap_or(line.len())
             })
             .collect();
         let line_of = |at: usize| starts.partition_point(|&start| start <= at).max(1);
@@ -328,8 +327,8 @@ impl Outline {
         runs.sort_by_key(|run| (run.range.start, std::cmp::Reverse(run.range.end)));
         runs.dedup_by(|later, earlier| later.range == earlier.range);
         // Where the text after each run continues: the first byte that is no blank space and
-        // in no comment or attribute. Resolved from the last run back, each run once, so that
-        // a long run of comments costs linear work.
+        // in no comment or attribute. Resolved from the last run back, so that each run reuses
+        // the result of the run that follows it.
         let count = runs.len();
         let mut next = vec![0; count];
         for index in (0..count).rev() {

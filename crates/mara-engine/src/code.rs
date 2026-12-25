@@ -156,7 +156,7 @@ impl ScannedFile {
         }
         let feeds = contents.iter().filter(|&&byte| byte == b'\n').count();
         let lines = feeds + usize::from(!contents.is_empty() && !contents.ends_with(b"\n"));
-        ScannedFile::new(contents, markers, lines, None, None)
+        ScannedFile::new(contents, markers, lines, None)
     }
 
     /// [`ScannedFile::scan`] of a file that its language's grammar could not scan, for the
@@ -226,7 +226,7 @@ impl ScannedFile {
                 }
             }
         }
-        ScannedFile::new(contents, markers, starts.len(), Some(outline), None)
+        ScannedFile::new(contents, markers, starts.len(), Some(outline))
     }
 
     fn new(
@@ -234,7 +234,6 @@ impl ScannedFile {
         markers: Vec<Marker>,
         lines: usize,
         outline: Option<Outline>,
-        fallback: Option<String>,
     ) -> ScannedFile {
         let contents = (!markers.is_empty()).then(|| Arc::from(contents));
         ScannedFile {
@@ -242,7 +241,7 @@ impl ScannedFile {
             contents,
             lines,
             outline,
-            fallback,
+            fallback: None,
         }
     }
 
@@ -255,7 +254,6 @@ impl ScannedFile {
         }
     }
 
-    /// The code location of `owner`.
     pub fn location(&self, owner: Owner) -> Location<'_> {
         let declaration = match (owner, &self.outline) {
             (Owner::Declaration(index), Some(outline)) => outline.declarations.get(index),
@@ -528,20 +526,16 @@ impl CodeLinks {
                     continue;
                 }
                 let allowed = relation.targets.get(CODE_SOURCE);
-                let disallowed: Vec<String> = items
-                    .iter()
-                    .map(|&item| {
-                        let kind = types.entry(item).or_insert_with(|| type_of(snapshot, item));
-                        kind.clone()
-                    })
-                    .filter(|kind| !allowed.is_some_and(|types| types.contains(kind)))
-                    .collect();
-                if let Some(kind) = disallowed.first() {
+                let disallowed = items.iter().find_map(|&item| {
+                    let kind = types.entry(item).or_insert_with(|| type_of(snapshot, item));
+                    (!allowed.is_some_and(|types| types.contains(kind))).then(|| kind.clone())
+                });
+                if let Some(kind) = disallowed {
                     let message = match allowed {
                         Some(types) => format!(
                             "`{}` leads from code to {}, not to `{kind}` `{}`",
                             link.relation,
-                            names(&types.iter().map(String::as_str).collect::<Vec<_>>()),
+                            names(types),
                             link.id
                         ),
                         None => format!(
@@ -605,7 +599,6 @@ impl CodeLinks {
         &self.layer.files()[link.file].path
     }
 
-    /// The code location of `link`.
     pub fn location(&self, link: &CodeLink) -> Location<'_> {
         self.layer.files()[link.file].scanned.location(link.owner)
     }
@@ -624,7 +617,7 @@ fn type_of(snapshot: &Snapshot, item: usize) -> String {
 }
 
 /// `names`, each in backticks, or `none`.
-fn names(names: &[&str]) -> String {
+fn names(names: &[impl std::fmt::Display]) -> String {
     match names {
         [] => "none".to_owned(),
         names => list(names.iter().map(|name| format!("`{name}`")), names.len()),

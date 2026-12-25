@@ -213,7 +213,7 @@ fn reads_a_flat_list_as_the_rows_of_one_column() {
             columns: vec![column],
         };
         check_inputs(&[input], vec![("n".into(), Supplied::Rows(rows))], &[])
-            .map(|inputs| inputs.relations[0].rows.clone())
+            .map(|mut inputs| inputs.relations.remove(0).rows)
     };
     for (column, flat, nested) in [
         (
@@ -227,8 +227,9 @@ fn reads_a_flat_list_as_the_rows_of_one_column() {
             json!([[-2147483648], [2147483647]]),
         ),
     ] {
-        let rows = check(column, flat.clone()).unwrap();
-        assert_eq!(rows.len(), flat.as_array().unwrap().len());
+        let count = flat.as_array().unwrap().len();
+        let rows = check(column, flat).unwrap();
+        assert_eq!(rows.len(), count);
         assert_eq!(Ok(rows), check(column, nested));
     }
     assert_eq!(check(Column::Symbol, json!([])), Ok(Vec::new()));

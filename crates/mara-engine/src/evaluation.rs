@@ -136,7 +136,7 @@ impl Fault {
     /// The error diagnostics of the fault in `program`, declared at line `declared_at` of the
     /// configuration: at the project path and line of the file concerned, else at that line.
     pub fn diagnostics(&self, program: &Program, declared_at: usize) -> Vec<Diagnostic> {
-        let at_declaration = |message: String| {
+        let at_declaration = |message: &str| {
             let message = format!("{}: {message}", program.files[0]);
             Diagnostic::error(
                 "program-fault",
@@ -156,7 +156,7 @@ impl Fault {
                     Some((file, line)) if program.files[*file] != DECLARATIONS => {
                         Diagnostic::error("program-fault", &program.files[*file], *line, message)
                     }
-                    _ => at_declaration(message),
+                    _ => at_declaration(&message),
                 }]
             }
             Fault::Limit(limit, limits) => {
@@ -174,12 +174,12 @@ impl Fault {
                         limits.output_bytes >> 20
                     ),
                 };
-                vec![at_declaration(message)]
+                vec![at_declaration(&message)]
             }
-            Fault::Output { relation, problem } => vec![at_declaration(format!(
+            Fault::Output { relation, problem } => vec![at_declaration(&format!(
                 "the output of `{relation}` cannot be read: {problem}"
             ))],
-            Fault::Host(problem) => vec![at_declaration(problem.clone())],
+            Fault::Host(problem) => vec![at_declaration(problem)],
         }
     }
 }
@@ -192,8 +192,8 @@ impl Message {
     pub fn diagnostic(&self, program: &Program, declared_at: usize) -> Diagnostic {
         let code = "program-error";
         let text = match self.severity {
-            Severity::Error => self.text.clone(),
-            Severity::Warning => format!("Soufflé warns: {}", self.text),
+            Severity::Error => Cow::Borrowed(self.text.as_str()),
+            Severity::Warning => Cow::Owned(format!("Soufflé warns: {}", self.text)),
         };
         let place = self
             .file

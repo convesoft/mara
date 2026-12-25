@@ -25,7 +25,7 @@ impl Severity {
 /// One problem at one line of one file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
-    /// Stable kebab-case name of the problem: borrowed for a built-in check, owned for an
+    /// Stable name of the problem: borrowed and kebab-case for a built-in check, owned for an
     /// invariant's name, which a configuration sets and which goes with the diagnostic.
     pub code: Cow<'static, str>,
     pub severity: Severity,

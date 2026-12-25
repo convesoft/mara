@@ -12,12 +12,12 @@ fn scan(text: &[u8], list: &[&str]) -> Vec<(usize, Option<(String, String)>)> {
     let file = ScannedFile::scan(text, &prefixes(list), &mut work);
     assert_eq!(work.code_scans, 1);
     file.markers
-        .iter()
+        .into_iter()
         .map(|marker| {
-            let link = marker.link.as_ref().map(|link| {
+            let link = marker.link.map(|link| {
                 let at = link.id_start;
                 assert_eq!(&text[at..at + link.id.len()], link.id.as_bytes());
-                (link.relation.clone(), link.id.clone())
+                (link.relation, link.id)
             });
             (marker.line, link)
         })
@@ -202,8 +202,8 @@ fn renames_only_the_bytes_of_the_old_id_in_markers() {
     );
 }
 
-/// The range of the `n`th occurrence of `needle` in `text`, from its start to `end`'s end after
-/// it.
+/// The range of `text` from the start of the first `needle` to the end of the first `end` at or
+/// after that start.
 fn span(text: &[u8], needle: &str, end: &str) -> std::ops::Range<usize> {
     let start = find(text, needle.as_bytes()).unwrap();
     let length = find(&text[start..], end.as_bytes()).unwrap() + end.len();
@@ -223,20 +223,12 @@ fn declaration(
 }
 
 /// Each marker of `scanned` as (line, ID, location line, declaration).
-fn owned(scanned: &ScannedFile) -> Vec<(usize, String, usize, Option<String>)> {
+fn owned(scanned: &ScannedFile) -> Vec<(usize, &str, usize, Option<&str>)> {
     (scanned.markers.iter())
         .map(|marker| {
             let location = scanned.location(marker.owner);
-            let id = marker
-                .link
-                .as_ref()
-                .map_or("?".to_owned(), |l| l.id.clone());
-            (
-                marker.line,
-                id,
-                location.line,
-                location.declaration.map(str::to_owned),
-            )
+            let id = marker.link.as_ref().map_or("?", |l| l.id.as_str());
+            (marker.line, id, location.line, location.declaration)
         })
         .collect()
 }
@@ -279,24 +271,21 @@ fn owns_markers_by_the_declaration_they_precede_or_stand_in() {
     let mut work = WorkCounts::default();
     let scanned = ScannedFile::scan_syntax(text, &prefixes(&["//", "*"]), &syntax, &mut work);
     assert_eq!(work.code_scans, 1);
-    let at = |line, id: &str, location, name: Option<&str>| {
-        (line, id.to_owned(), location, name.map(str::to_owned))
-    };
     assert_eq!(
         owned(&scanned),
         [
             // The function of the `export` statement on the next line.
-            at(1, "REQ-A", 2, Some("f")),
-            at(2, "REQ-WRAP", 2, Some("f")),
-            at(3, "REQ-B", 2, Some("f")),
+            (1, "REQ-A", 2, Some("f")),
+            (2, "REQ-WRAP", 2, Some("f")),
+            (3, "REQ-B", 2, Some("f")),
             // The attributed struct owns the line inside the module.
-            at(6, "REQ-C", 6, Some("S")),
+            (6, "REQ-C", 6, Some("S")),
             // A block comment's later line, then an attribute and a blank line before `h`.
-            at(9, "REQ-D", 13, Some("h")),
-            at(10, "REQ-RUN", 13, Some("h")),
+            (9, "REQ-D", 13, Some("h")),
+            (10, "REQ-RUN", 13, Some("h")),
             // Before a statement that is no declaration, and at the end of the file.
-            at(14, "REQ-E", 1, None),
-            at(16, "REQ-F", 1, None),
+            (14, "REQ-E", 1, None),
+            (16, "REQ-F", 1, None),
         ]
     );
     let lines: Vec<Owner> = (1..=16).map(|line| scanned.owner(line)).collect();
@@ -358,16 +347,13 @@ fn a_declaration_that_starts_with_its_attributes_owns_the_markers_before_them() 
     };
     let mut work = WorkCounts::default();
     let scanned = ScannedFile::scan_syntax(text, &prefixes(&["//"]), &syntax, &mut work);
-    let at = |line, id: &str, location, name: &str| {
-        (line, id.to_owned(), location, Some(name.to_owned()))
-    };
     assert_eq!(
         owned(&scanned),
         [
-            at(1, "REQ-A", 2, "C"),
-            at(4, "REQ-B", 5, "f"),
+            (1, "REQ-A", 2, Some("C")),
+            (4, "REQ-B", 5, Some("f")),
             // Between two attributes of the declaration.
-            at(6, "REQ-C", 5, "f"),
+            (6, "REQ-C", 5, Some("f")),
         ]
     );
     let lines: Vec<Owner> = (1..=10).map(|line| scanned.owner(line)).collect();
@@ -512,15 +498,15 @@ fn reads_markers_only_in_comment_nodes_at_the_grammar_level() {
     };
     let mut work = WorkCounts::default();
     let scanned = ScannedFile::scan_syntax(text, &prefixes(&["//", "///"]), &syntax, &mut work);
-    let found: Vec<(usize, Option<String>)> = (scanned.markers.iter())
-        .map(|marker| (marker.line, marker.link.as_ref().map(|l| l.id.clone())))
+    let found: Vec<(usize, Option<&str>)> = (scanned.markers.iter())
+        .map(|marker| (marker.line, marker.link.as_ref().map(|l| l.id.as_str())))
         .collect();
     // The string holds none; `/*` is no prefix; an invalid marker is one.
-    assert_eq!(found, [(3, None), (4, Some("REQ-C".to_owned()))]);
+    assert_eq!(found, [(3, None), (4, Some("REQ-C"))]);
     let renamed = scanned.markers[1].link.as_ref().unwrap();
     assert_eq!(&text[renamed.id_start..renamed.id_start + 5], b"REQ-C");
-    // At the basic level the string's prefix after a space is no comment start, as its quote
-    // precedes it, and the location is the marker's line.
+    // At the basic level the string's prefix is no comment start, as a quote directly precedes
+    // it, and the location is the marker's line.
     let basic = ScannedFile::scan(text, &prefixes(&["//", "///"]), &mut work);
     assert_eq!(basic.markers.len(), 2);
     assert_eq!(basic.location(basic.owner(4)).line, 4);

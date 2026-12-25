@@ -12,18 +12,11 @@ fn admit_files(files: &[(&str, &str)]) -> Result<Program, Refusal> {
         .iter()
         .map(|(path, text)| ((*path).to_owned(), text.as_bytes().to_vec()))
         .collect();
-    let files = Files {
+    let inputs = Files {
         declarations: DECLARATIONS_TEXT.as_bytes(),
         programs: &programs,
     };
-    admit(files_root(&programs), &files)
-}
-
-fn files_root(programs: &BTreeMap<String, Vec<u8>>) -> &str {
-    programs
-        .keys()
-        .find(|path| path.ends_with("p.dl"))
-        .expect("a root p.dl")
+    admit(files[0].0, &inputs)
 }
 
 fn admit_text(text: &str) -> Result<Program, Refusal> {
@@ -400,8 +393,7 @@ fn texts_that_soufflé_could_read_differently_are_refused() {
     ] {
         refused_at_mark(text);
     }
-    let refusal = admit_files(&[("p.dl", "")]).map(|_| ());
-    assert!(refusal.is_ok());
+    admitted("");
     let programs = BTreeMap::from([("p.dl".to_owned(), b".decl r(x:symbol)\n\xff".to_vec())]);
     let files = Files {
         declarations: DECLARATIONS_TEXT.as_bytes(),

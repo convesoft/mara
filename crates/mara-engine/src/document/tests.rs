@@ -511,8 +511,8 @@ fn measures_every_kind_of_link_in_full() {
 
 #[test]
 fn reports_anchor_lines_inside_html_blocks() {
-    // The reviewer's inputs: attribute contents are no anchor; an anchor line is one, after a
-    // `script` element or an attribute that looks like one.
+    // Attribute contents are no anchor; an anchor line is one, after a `script` element or an
+    // attribute that looks like one.
     let anchor = format!("<a id=\"{A}\"></a>");
     for (text, expected) in [
         (format!("<div title='{anchor}'>\n</div>"), vec![]),
@@ -558,7 +558,7 @@ fn reports_an_end_tag_that_the_parser_misses() {
     let anchor = format!("<a id=\"{A}\"></a>");
     let tail = "\n\n## T\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-T |\n\
                 | Status | Accepted |\n\nBody.";
-    // The reviewer's input: the block swallows the rest, and nothing in it is reported.
+    // The block swallows the rest, and nothing in it is reported.
     let text = format!("<script>\ntext\n</SCRIPT>\n\n***\n\n{anchor}{tail}");
     let document = parse_text(&text);
     assert_eq!(problems(&document), [(3, "html-end-tag-case")]);
@@ -687,7 +687,6 @@ fn reports_every_independent_problem_of_a_region() {
     }
 }
 
-/// The reviewer's anchor and item tail.
 const MID: &str = "01M7D8DZ2RBHGQBYAV7V3789H6";
 const TAIL: &str = "\n\n## T\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-T |\n\
                     | Status | Accepted |\n\nBody.";
@@ -897,7 +896,6 @@ fn without_spans(mut document: Document) -> Document {
 
 #[test]
 fn code_never_supplies_an_anchor_with_any_line_ending() {
-    // The reviewer's input is the lone-CR form of the first case.
     let anchor = format!("<a id=\"{MID}\"></a>");
     for text in [
         format!("```\n{anchor}\n```"),
@@ -1034,15 +1032,7 @@ fn keeps_each_word_once_per_item_and_zone_in_byte_order() {
             ),
         ]
     );
-    let all: Vec<&str> = document
-        .words
-        .iter()
-        .map(|word| word.text.as_str())
-        .collect();
-    let mut sorted = all.clone();
-    sorted.sort_unstable();
-    sorted.dedup();
-    assert_eq!(all, sorted);
+    assert!(document.words.is_sorted_by(|a, b| a.text < b.text));
 }
 
 /// The index of the item of `posting`.
@@ -1077,12 +1067,11 @@ fn every_block_boundary_separates_words() {
                 ```\ncode1\ncode2\n```\n\n- outer1\n  - inner1\n- outer2\n\n| c1 | c2 |\n| --- | --- |\n\
                 | c3 | c4 |\n\nhtml1<br>html2\n\nem*ph*asis co`de`span li[n](x)k\n\n1. ord1\n2. ord2\n";
     let document = parse_text(&item_with("T", "", body));
-    let mut expected = vec![
+    let expected = [
         "after1", "c1", "c2", "c3", "c4", "code1", "code2", "codespan", "emphasis", "hard1",
         "html1", "html2", "inner1", "link", "ord1", "ord2", "outer1", "outer2", "p1", "p2",
         "quote1", "quote2", "soft1", "soft2",
     ];
-    expected.sort_unstable();
     assert_eq!(zone_words(&document, Zone::Body), expected);
     // A heading in the body ranks as a heading (REQ-SEARCH-RANKING).
     assert_eq!(zone_words(&document, Zone::Heading), ["head1"]);
@@ -1090,7 +1079,6 @@ fn every_block_boundary_separates_words() {
 
 #[test]
 fn no_destination_or_html_is_indexed() {
-    // The review's reproduction: a link inside other metadata text.
     let rows = "| Description | See [label](https://secret.example/hidden) now |\n\
                 | Owner | [Whole](https://whole.example/x) |\n| Note | a <b>bold</b> c |\n";
     let body = "![alt words](https://img.example/pic.png) and [ref text][r], [r] and\n\
@@ -1208,7 +1196,6 @@ fn every_boundary_separates_words_in_every_place() {
     }
 }
 
-/// The review's reproduction: an unspaced HTML tag in a metadata value.
 #[test]
 fn an_html_tag_in_a_metadata_value_separates_words() {
     let document = parse_text(&item_with(
@@ -1259,7 +1246,7 @@ fn splits_the_narrative_into_units_at_headings_and_region_boundaries() {
     assert_eq!(mentions, [0..1, 1..1, 1..2, 2..2, 2..2]);
     assert_eq!(document.mentions.len(), 2);
     let unit_words = |zone: Zone| -> Vec<&str> {
-        let mut found: Vec<&str> = document
+        document
             .words
             .iter()
             .filter(|word| {
@@ -1268,9 +1255,7 @@ fn splits_the_narrative_into_units_at_headings_and_region_boundaries() {
                     .any(|p| p.zone == zone && matches!(p.node, Node::Unit(_)))
             })
             .map(|word| word.text.as_str())
-            .collect();
-        found.sort_unstable();
-        found
+            .collect()
     };
     assert_eq!(
         unit_words(Zone::Heading),

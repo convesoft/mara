@@ -25,7 +25,6 @@ pub const FORMAT_VERSION: u64 = 1;
 /// One problem that a fix repairs, where it was before the fix.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repair {
-    /// The code of the problem.
     pub code: &'static str,
     /// The document, relative to the project root.
     pub path: String,
@@ -120,8 +119,6 @@ fn records(repairs: &[Repair]) -> Vec<String> {
 /// anchors that fix adds.
 struct Planner<'s> {
     snapshot: &'s Snapshot,
-    /// The schema name of each item's first `Type` value.
-    kinds: Vec<String>,
     /// Each item's first `ID` value.
     ids: Vec<Option<&'s str>>,
     /// The new MID of each region that lacks only its anchor, by document, in source order.
@@ -142,7 +139,6 @@ struct Edit {
 }
 
 impl Edit {
-    /// An edit that replaces `range` by `text`.
     fn replace(range: Range<usize>, text: String, repair: Repair) -> Edit {
         Edit {
             replacements: vec![(range.clone(), text)],
@@ -206,10 +202,9 @@ impl<'s> Planner<'s> {
         new_mid: &mut dyn FnMut() -> Result<String, E>,
     ) -> Result<Planner<'s>, E> {
         let count = snapshot.items().len();
-        let (mut kinds, mut ids) = (Vec::with_capacity(count), Vec::with_capacity(count));
+        let mut ids = Vec::with_capacity(count);
         for index in 0..count {
             let rows = &snapshot.item(index).rows;
-            kinds.push(kind(rows));
             ids.push(first(rows, "id").map(|row| row.value.as_str()));
         }
         let mut used = HashSet::new();
@@ -234,7 +229,6 @@ impl<'s> Planner<'s> {
         }
         Ok(Planner {
             snapshot,
-            kinds,
             ids,
             anchors,
             anchored,
@@ -288,8 +282,9 @@ impl<'s> Planner<'s> {
             }
         }
         for item in document.items.clone() {
+            let rows = &snapshot.item(item).rows;
             self.formatting(&mut page, snapshot.item(item), &flagged);
-            self.relations(&mut page, &self.kinds[item], &snapshot.item(item).rows);
+            self.relations(&mut page, &kind(rows), rows);
             for edge in snapshot.outgoing(item) {
                 self.mention(&mut page, edge);
             }
