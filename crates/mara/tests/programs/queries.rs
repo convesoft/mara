@@ -563,7 +563,9 @@ fn an_output_file_excludes_pages_and_other_operations() {
     }
     for args in [
         &["query", "gate", "g", "--id=REQ-A", "--output=f"][..],
+        &["query", "gate", "g", "--id=REQ-A", "--output", "f"],
         &["query", "report", "g", "--id=REQ-A", "--output=f"],
+        &["query", "report", "g", "--id=REQ-A", "--output", "f"],
         &["query", "list", "--output", "rows.json"],
         &["item", "list", "--output", "rows.json"],
         &["query", "execute", "all", "--output", ""],

@@ -71,6 +71,22 @@ fn item_leaf(n: u32) -> Value {
            "path": DOCUMENT, "line": line})
 }
 
+/// The leaf of the `title` row of the `n`th item of [`DOCUMENT`].
+fn title_leaf(n: u32) -> Value {
+    let title = ["Alpha", "Héllo", "One"][n as usize - 1];
+    json!({"relation": "title", "values": [mid(n), title],
+           "path": DOCUMENT, "line": anchor_line(n)})
+}
+
+/// The leaf of the `revision` row of the `n`th item of [`DOCUMENT`], with the hash that `get`
+/// gives.
+fn revision_leaf(sandbox: &Sandbox, n: u32) -> Value {
+    let revision = &sandbox.mara(&["get", &mid(n)]).json["node"]["revision"];
+    assert!(revision.is_string(), "{revision}");
+    json!({"relation": "revision", "values": [mid(n), revision],
+           "path": DOCUMENT, "line": anchor_line(n)})
+}
+
 /// The leaf of the `edge` row of `REQ-A`, which satisfies `NEED-ONE`.
 fn edge_leaf() -> Value {
     json!({"relation": "edge", "values": ["satisfies", mid(1), mid(3), DOCUMENT, 14],
@@ -371,9 +387,7 @@ outer(m) :- middle(m), title(m, _).
     };
     // The need of `state` is one row. `any(_)` and `flag()` hold for several rows, of which
     // Soufflé picks one.
-    let title = json!({"relation": "title", "values": [mid(3), "One"],
-                       "path": DOCUMENT, "line": anchor_line(3)});
-    let need = [item_leaf(3), title];
+    let need = [item_leaf(3), title_leaf(3)];
     let disconnected = below("+disconnected");
     let states_need = disconnected.iter().any(|leaves| {
         let mut facts = need.iter();
@@ -381,15 +395,8 @@ outer(m) :- middle(m), title(m, _).
     });
     assert!(states_need, "{proof:#}");
     let absent = json!({"absent": "edge(_,m,_,_,_)"});
-    // Whether `leaf` is a row of one of `relations` about one of `items`, at the item's line.
-    let about = |leaf: &Value, relations: &[&str], items: &[u32]| {
-        relations
-            .iter()
-            .any(|relation| leaf["relation"] == *relation)
-            && leaf["path"] == DOCUMENT
-            && (items.iter())
-                .any(|&n| leaf["values"][0] == mid(n) && leaf["line"] == anchor_line(n))
-    };
+    let titles = [1, 2, 3].map(title_leaf);
+    let revisions = [1, 2, 3].map(|n| revision_leaf(&sandbox, n));
     // `any` holds for an item that is the source of no edge, which REQ-A is.
     let any = below("+?exists_any()");
     let [any] = &any[..] else {
@@ -397,10 +404,8 @@ outer(m) :- middle(m), title(m, _).
     };
     assert_eq!(any.len(), 2, "{proof:#}");
     assert!(any.contains(&&absent), "{proof:#}");
-    let row = any
-        .iter()
-        .any(|leaf| about(leaf, &["title", "revision"], &[2, 3]));
-    assert!(row, "{proof:#}");
+    let mut rows = titles[1..].iter().chain(&revisions[1..]);
+    assert!(rows.any(|row| any.contains(&row)), "{proof:#}");
     let flag = below("flag()");
     let [flag] = &flag[..] else {
         panic!("{proof:#}");
@@ -408,16 +413,15 @@ outer(m) :- middle(m), title(m, _).
     let [row] = flag[..] else {
         panic!("{proof:#}");
     };
-    assert!(
-        about(row, &["title"], &[1, 2, 3]) || *row == edge_leaf(),
-        "{proof:#}"
-    );
-    // Every fact is at the line of its row.
+    assert!(titles.contains(row) || *row == edge_leaf(), "{proof:#}");
+    // Every fact is a row of the project, at its line.
+    let items = [1, 2, 3].map(item_leaf);
     for leaf in leaves(proof) {
+        let fact = [&items, &titles, &revisions]
+            .iter()
+            .any(|rows| rows.contains(leaf));
         assert!(
-            about(leaf, &["item", "title", "revision"], &[1, 2, 3])
-                || *leaf == edge_leaf()
-                || *leaf == absent,
+            fact || *leaf == edge_leaf() || *leaf == absent,
             "{leaf}: {proof:#}"
         );
     }

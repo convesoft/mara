@@ -55,7 +55,9 @@ fn selects_from_a_subdirectory_and_with_the_project_option() {
     from("proj/docs/deep/er", &["project", "validate"]);
     from("", &["--project", "proj", "project", "validate"]);
     let absolute = dir.path("proj").display().to_string();
-    from("", &["project", "validate", "--project", &absolute]);
+    for directory in ["", "proj/docs"] {
+        from(directory, &["project", "validate", "--project", &absolute]);
+    }
 
     // `--project` names the root itself; it is not searched from. The problem lies in no
     // project, so it has no location.
