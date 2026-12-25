@@ -59,7 +59,20 @@ for (const [os, names] of checks) {
       field(gate, 8, "run"),
       `test "$RESULTS" = '${names.map(() => "success").join(" ")}'`,
     );
-    assert.equal(gate.match(/^ {6}- /gm)?.length, 1, "the check has this one step");
+    // The steps after it compare the tests that the jobs report (performance-tests.test.ts).
+    assert.equal(
+      gate.slice(gate.indexOf("      - uses:")).trimEnd(),
+      `      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Require one job for each performance test
+        env:
+          NEEDS: \${{ toJSON(needs) }}
+        run: node .github/scripts/performance-tests.mjs compare`,
+    );
+    assert.equal(gate.match(/^ {6}- /gm)?.length, 3, "the check has these three steps");
+    assert.equal(gate.match(/\bif:/g)?.length, 1, "no step has a condition");
+    assert.doesNotMatch(gate, /continue-on-error/);
   });
 
   test(`${os} runs every part of Hosts and Native once and Release, each as a job of its own`, () => {
@@ -121,14 +134,51 @@ function hostsTests() {
   return `            cargo nextest run --locked --workspace --profile ci-functional ${binaries.join(" ")} --partition "count:$SHARD/$SHARDS" || hosts=$?`;
 }
 
+// The last lines of a step that runs performance tests: list them with the arguments of the run.
+const reported = [
+  '          cargo nextest list "${tests[@]}" --message-format json > "$RUNNER_TEMP/tests.json"',
+  '          node .github/scripts/performance-tests.mjs report "$RUNNER_TEMP/tests.json" >> "$GITHUB_OUTPUT"',
+];
+
 test("the Hosts jobs share the binaries of the default filter and the Native jobs run the others", () => {
   assert.deepEqual(full().match(/^ *cargo nextest run .*$/gm), [hostsTests()]);
   // The whole script, so that no line ends it before the tests.
   assert.deepEqual(commands(script(step("Native tests"))), [
     "          pnpm nx run cargo-workspace:souffle --output-style=static",
-    `          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()' --partition "hash:$SHARD/$SHARDS"`,
+    "          tests=(",
+    "            --locked --workspace --profile ci-functional --ignore-default-filter",
+    "            -E 'not default() & not (binary_id(=mara::performance) & not test(/^(warm|warm_code)::/))'",
+    '            --partition "hash:$SHARD/$SHARDS"',
+    "          )",
+    '          cargo nextest run "${tests[@]}"',
     "          if (( SHARD == 1 )); then cargo test --locked --workspace --doc; fi",
+    ...reported,
   ]);
+});
+
+test("the Release job runs the optimized performance tests, and every job reports what it ran", () => {
+  const optimized = named("Check optimized behavior and deterministic work counts");
+  assert.equal(
+    field(optimized, 8, "if"),
+    "inputs.suite == 'release' && steps.scope.outputs.release == 'true'",
+  );
+  assert.deepEqual(commands(script(optimized)), [
+    "          pnpm nx run cargo-workspace:souffle --output-style=static",
+    "          tests=(--locked --release --package mara --test performance --profile ci)",
+    '          cargo nextest run "${tests[@]}"',
+    ...reported,
+  ]);
+  assert.equal(field(optimized, 8, "id"), "optimized");
+  assert.equal(field(named("Native tests"), 8, "id"), "native");
+  // The outputs of the job, which the workflow hands on to the required check.
+  assert.ok(
+    checksWorkflow.includes(`    outputs:
+      scope: \${{ steps.scope.outputs.scope }}
+      performance: \${{ steps.native.outputs.performance || steps.optimized.outputs.performance }}
+`),
+  );
+  for (const name of ["scope", "performance"])
+    assert.ok(checksWorkflow.includes(`        value: \${{ jobs.run.outputs.${name} }}\n`));
 });
 
 test("a full run reaches the tests of every Hosts job, and one job has each check that is not split", () => {

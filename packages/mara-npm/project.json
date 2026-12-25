@@ -41,6 +41,7 @@
         "{workspaceRoot}/scripts/refresh-coverage-baseline.sh",
         "{workspaceRoot}/scripts/test-evidence.mjs",
         "{workspaceRoot}/.github/scripts/integration-scope.sh",
+        "{workspaceRoot}/.github/scripts/performance-tests.mjs",
         "{workspaceRoot}/.github/workflows/*.yml",
         "{workspaceRoot}/.config/nextest.toml",
         "{workspaceRoot}/crates/mara/tests/code/add.rs"

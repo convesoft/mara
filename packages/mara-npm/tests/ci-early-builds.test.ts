@@ -34,7 +34,11 @@ test("Release starts the optimized build of the command that runs the performanc
   assert.equal(condition(early), condition(check));
   const command = background(early);
   assert.ok(command.endsWith(" --no-run"), "the early command builds and runs no test");
-  assert.ok(check.includes(`          ${command.slice(0, -" --no-run".length)}\n`));
+  const tests = command.slice("cargo nextest run ".length, -" --no-run".length);
+  assert.equal(command, `cargo nextest run ${tests} --no-run`);
+  assert.ok(
+    check.includes(`          tests=(${tests})\n          cargo nextest run "\${tests[@]}"\n`),
+  );
 });
 
 test("Each Hosts job starts the WebAssembly build only for the run in which it builds the hosts", () => {

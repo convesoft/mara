@@ -17,6 +17,16 @@ on:
       shards:
         type: number
         default: 1
+    # What the required check of ci.yml compares between the jobs.
+    outputs:
+      scope:
+        description: The scope that integration-scope.sh chose.
+        value: ${{ jobs.run.outputs.scope }}
+      performance:
+        description: >-
+          The tests of the performance binary in this job's build and those it runs, as
+          performance-tests.mjs reports them. Empty in a job that did not run them.
+        value: ${{ jobs.run.outputs.performance }}
 
 permissions:
   contents: read
@@ -25,6 +35,9 @@ jobs:
   run:
     runs-on: ${{ inputs.os }}
     timeout-minutes: 60
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      performance: ${{ steps.native.outputs.performance || steps.optimized.outputs.performance }}
     env:
       # Keep debug assertions and test hooks. Omit symbols and incremental state
       # from the binaries and build cache on disposable runners.
@@ -264,15 +277,26 @@ jobs:
       # Only full runs are split: coverage selects the tests of an affected run on Hosts.
       # A test's name alone decides its shard, so each test runs in exactly one of them.
       # The doctests, which nextest does not run, go to the first job. None exists today.
+      # The Release job of a full run runs the performance binary from the optimized build. These
+      # jobs run only the modules that build lacks, and report the binary's tests in the debug
+      # build, so that the required check fails when a test runs in neither or in both.
       - name: Native tests
+        id: native
         if: inputs.suite == 'native' && steps.scope.outputs.scope == 'full'
         env:
           SHARD: ${{ inputs.shard }}
           SHARDS: ${{ inputs.shards }}
         run: |
           pnpm nx run cargo-workspace:souffle --output-style=static
-          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()' --partition "hash:$SHARD/$SHARDS"
+          tests=(
+            --locked --workspace --profile ci-functional --ignore-default-filter
+            -E 'not default() & not (binary_id(=mara::performance) & not test(/^(warm|warm_code)::/))'
+            --partition "hash:$SHARD/$SHARDS"
+          )
+          cargo nextest run "${tests[@]}"
           if (( SHARD == 1 )); then cargo test --locked --workspace --doc; fi
+          cargo nextest list "${tests[@]}" --message-format json > "$RUNNER_TEMP/tests.json"
+          node .github/scripts/performance-tests.mjs report "$RUNNER_TEMP/tests.json" >> "$GITHUB_OUTPUT"
 
       - name: Check formatting, lint and types
         if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate'
@@ -297,11 +321,16 @@ jobs:
           pnpm nx run mara-engine:build:wasm32 --output-style=static
           pnpm nx run mara-wasm:lint:wasm32 --output-style=static
 
+      # Report the binary's tests in the optimized build, as the Native jobs do for the debug build.
       - name: Check optimized behavior and deterministic work counts
+        id: optimized
         if: inputs.suite == 'release' && steps.scope.outputs.release == 'true'
         run: |
           pnpm nx run cargo-workspace:souffle --output-style=static
-          cargo nextest run --locked --release --package mara --test performance --profile ci
+          tests=(--locked --release --package mara --test performance --profile ci)
+          cargo nextest run "${tests[@]}"
+          cargo nextest list "${tests[@]}" --message-format json > "$RUNNER_TEMP/tests.json"
+          node .github/scripts/performance-tests.mjs report "$RUNNER_TEMP/tests.json" >> "$GITHUB_OUTPUT"
 
       # A fresh checkout rebuilds the workspace crates. Keep third-party
       # dependencies and omit the workspace binaries and their test executables. Every Hosts job

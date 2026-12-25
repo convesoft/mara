@@ -136,7 +136,7 @@ Each pull request and push to `main` runs [seven jobs](../.github/workflows/chec
 | --- | --- |
 | Hosts, first | Always validate the project and check zban. On a full run, also run the first part of the tests in the `ci-functional` filter. On any other run, run the selected Nx tests, doctests and integration suites. |
 | Hosts, second | On a full run, run the second part of the tests in the `ci-functional` filter and the npm tests. On any other run, work out the scope and end. |
-| Native, four jobs | On a full run, run the complement of the `ci-functional` filter, the unit tests of every crate included. Each job runs the tests whose names hash to it, and the first also runs the doctests of the workspace. None exists today. On any other run, work out the scope and end, within 6 s for half of the jobs. |
+| Native, four jobs | On a full run, run the complement of the `ci-functional` filter, the unit tests of every crate included, but of the performance binary only the tests that the optimized build lacks. Each job runs the tests whose names hash to it, and the first also runs the doctests of the workspace. None exists today. On any other run, work out the scope and end, within 6 s for half of the jobs. |
 | Release | Check formatting, lint and types for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
 
 Pushes to `main` run every check in the table for the entire workspace, except that a push that changes only `.zban/` needs only project validation and zban: no test, build or package reads the issues. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. So does a change to `AGENTS.md`, which no test, build or package reads. For the other files, use this table.
@@ -165,6 +165,13 @@ Put tests that call the library directly in modules under `crates/mara-in-proces
 The Hosts jobs and the nightly coverage share the [host prerequisites](../.github/actions/host-prerequisites/action.yml). They restore the pinned grammars from a cache entry keyed by the pins in `.mara/config.toml` and the built-in catalog, so a normal run downloads none. After a change to either file, a [script](../.github/scripts/add-grammars.sh) downloads them, tries a failed download again after 5, 20 and 60 s, and then fails the job with Mara's error. A run that restored the grammars skips the script, which would build `mara` only to confirm them: Mara checks a grammar against its pin each time it loads one, so a damaged copy fails `mara project validate` in the Hosts jobs.
 
 A full run keeps on Hosts only the CLI integration binary that needs the builds of the hosts and Chromium. Every other test runs in the Native jobs, which have only native Soufflé and the Rust workspace, so a new test binary joins them. If it needs more, add it to the `ci-functional` filter in [nextest.toml](../.config/nextest.toml) and to the nextest command of the Hosts jobs, which builds only the binaries it names. Each Hosts job builds the hosts and native Soufflé before its tests, which install both, so a run passes when the cache holds no Soufflé.
+
+A full run executes each test of the performance binary in one build. Release runs the tests of the optimized build, and the Native jobs run the modules `warm` and `warm_code`, which only a debug build has. After its tests, each of these jobs lists them again with the same arguments and [reports](../.github/scripts/performance-tests.mjs) which tests of the binary its build has and which it runs. The required check compares the reports and names each test that runs in no job or in more than one:
+
+- If a new test exists only in debug builds, put it in one of the two modules or add its module to the filter of the step "Native tests" in [checks.yml](../.github/workflows/checks.yml).
+- If a test should run in no build, mark it `#[ignore]` for every build. The check also accepts a test ending in `_growth_per_doubling` that the Release job leaves out, because the nightly run measures it.
+
+Every job also reports the scope that suite selection gave it. The check fails when one is missing or they differ, and compares the tests only on a full run. On any other run, Hosts runs the debug performance binary whole whenever that run needs it.
 
 To shorten a full run, add a shard of the kind whose jobs are the slowest, on both architectures:
 

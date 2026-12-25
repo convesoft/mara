@@ -16,7 +16,9 @@ concurrency:
 
 # Keep the two branch protection names. Check each outcome explicitly so
 # cancellation or a skipped shard cannot satisfy a required check. Each Hosts and Native shard is a
-# job of its own name for that reason: a matrix reports one result for all its jobs.
+# job of its own name for that reason: a matrix reports one result for all its jobs. A full run
+# splits the performance tests between two builds, so each required check also compares the tests
+# that the jobs report.
 jobs:
   hosts-x64-1:
     uses: ./.github/workflows/checks.yml
@@ -82,6 +84,13 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: test "$RESULTS" = 'success success success success success success success'
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Require one job for each performance test
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node .github/scripts/performance-tests.mjs compare
 
   hosts-arm-1:
     uses: ./.github/workflows/checks.yml
@@ -147,3 +156,10 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: test "$RESULTS" = 'success success success success success success success'
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Require one job for each performance test
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node .github/scripts/performance-tests.mjs compare

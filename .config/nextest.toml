@@ -33,7 +33,8 @@ threads-required = 1
 
 # The default filter holds what the Hosts jobs of a full run execute: the integration binary of the
 # CLI that needs the builds of the hosts and Chromium. The Native jobs run its complement, every
-# other test of the workspace, so a new binary joins them without an entry here. Add a binary that
+# other test of the workspace, so a new binary joins them without an entry here. Of the performance
+# binary they run only the modules that the optimized build of the Release job lacks. Add a binary that
 # needs the setup of Hosts to this filter and to the command of the Hosts jobs in checks.yml, which
 # builds only the binaries it names. packages/mara-npm/tests/ci-jobs.test.ts compares the two.
 [profile.ci-functional]
