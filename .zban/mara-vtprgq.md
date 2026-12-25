@@ -1,6 +1,6 @@
 ---
 title: Check the lean views and gate for each runner through one helper
-status: todo
+status: in-progress
 type: task
 tags:
   - test-results
