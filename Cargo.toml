@@ -12,6 +12,12 @@ repository = "https://github.com/convesoft/mara"
 inherits = "release"
 debug = "line-tables-only"
 
+# Panics and backtraces still name files and lines. A debugger shows no variables: for that, build
+# with CARGO_PROFILE_DEV_DEBUG=2. Each worktree has its own target directory, and full debug
+# information more than doubled it. CI builds without any.
+[profile.dev]
+debug = "line-tables-only"
+
 # Every `test` task runs its crate's tests with cargo-nextest, then its doctests; a task that names
 # one test target runs only that target (ADR-NX-RUST-TASKS).
 [workspace.metadata.nx]
