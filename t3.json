@@ -7,7 +7,7 @@
     { "name": "check:assumptions", "command": "pnpm nx run-many -t validate zban-check --output-style=static" },
     {
       "name": "Set up a worktree",
-      "command": "pnpm install --frozen-lockfile && NX_DAEMON=false NX_USE_LOCAL=true pnpm nx run-many -p cargo-workspace -t souffle souffle-wasm --output-style=static && scripts/copy-coverage-baseline.sh",
+      "command": "pnpm install --frozen-lockfile && NX_DAEMON=false NX_USE_LOCAL=true pnpm nx run-many -p cargo-workspace -t souffle souffle-wasm --output-style=static && scripts/copy-coverage-baseline.sh && scripts/copy-dependency-builds.sh",
       "icon": "configure",
       "runOnWorktreeCreate": true,
       "async": false

@@ -171,6 +171,29 @@ Debug builds optimize registry dependencies at level 1, as the [workspace manife
 
 Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, and cargo-nextest 0.9.152. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned grammars with `mara code add rust` and `mara code add typescript` before validation.
 
+---
+
+<a id="01MAPHD14JPNFQ9R6H0CZJSTJN"></a>
+
+### Copy compiled dependencies between worktrees
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-COPY-DEPENDENCY-BUILDS |
+| Status | Accepted |
+
+- The setup of a new worktree runs `scripts/copy-dependency-builds.sh`, which copies the debug builds of the third-party crates from the main checkout. The first build then compiles only the workspace crates.
+- `scripts/refresh-coverage-baseline.sh` builds the tests in the main checkout whenever it refreshes the baseline, and also when that has no debug build. A missing build never causes a collection, which can lose a current baseline. It builds them for the whole workspace and for `mara` alone, because Cargo selects other features for each and `mara:test --test <suite>` uses the second.
+- Copy without comparing lockfiles. Cargo checks every copied build and compiles again what does not fit.
+- Hold Cargo's build lock on the main checkout while copying. Skip the copy when Cargo is building there, because it could hold half of a crate, or when the lock is missing or unreadable.
+- When the copy fails, say so and let Cargo build the dependencies. The setup must not depend on it.
+- Omit the workspace crates. Their sources are newer in the new worktree, so Cargo would build them again.
+- **Rejected** Copying from any worktree. A crate can keep an absolute path to the place that compiled it, and a worktree is deleted after its merge. The choice between worktrees also needs rules that one source does not.
+- **Rejected** One target directory for all worktrees. Its lock makes concurrent agents wait for each other, and their builds of `mara` replace each other.
+- **Rejected** A per-user cache as for Soufflé. It needs a step that saves and one that prunes several gigabytes, and the main checkout already holds the same files.
+
+---
+
 ### Select tests locally
 
 `pnpm run test:affected`, which is `nx affected -t test` with `NX_RUST_TEST_MODE=affected`, runs the tests that coverage and the two rules select for the change of a worktree, against the baseline in its `target/affected`. Without a baseline it runs the whole suites of the affected projects. It needs cargo-affected at the commit that the nightly pins, and never stands for the full suites before submission.
