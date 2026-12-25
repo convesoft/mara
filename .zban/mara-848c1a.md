@@ -16,9 +16,10 @@ Known limit, measured on 2026-12-24 with nx-rust 1.0.0-rc.7: a diff collection r
 - [x] The tool is cached by its pinned commit and the instrumented builds by lockfile and toolchain
 - [x] `checks.yml` restores the newest baseline of the base commit, then the newest of any
 - [x] `docs/distribution.mara.md` describes the refresh and its limit
-- [ ] A refresh started by hand from the branch passes on both architectures, with its duration recorded here
+- [x] A refresh started by hand from the branch passes on both architectures, with its duration recorded here
 - [ ] After the merge, the push run publishes a baseline and the next pull request restores it
-- [ ] When an nx-rust release collects in full where a diff collection cannot restore selection, upgrade and remove the limit from the docs
+- [x] When an nx-rust release collects in full where a diff collection cannot restore selection, upgrade and remove the limit from the docs
+- [ ] With that release, a refresh started by hand on a runner runs only the tests it plans
 
 Runs started by hand from the branch on 2026-12-24, both with `full=false` and both green:
 
@@ -28,3 +29,12 @@ Runs started by hand from the branch on 2026-12-24, both with `full=false` and b
 - The baselines of these runs are in the branch's cache scope, so no pull request restores them.
 
 The maintainer decided on 2026-12-25 to leave the pull request (#285) open and unmerged until nx-rust has an answer. An independent review of the first head found two defects, fixed in the second: the collect step ran without `pipefail`, so a failed collection would have been published, and the build cache named `target/affected/build` where the builds are in `target/affected/build-local`. The second head has not been reviewed.
+
+nx-rust 1.0.0-rc.8, released on 2026-12-25, answers both problems, so the branch upgrades to it and the docs no longer state the limit:
+
+- nx-rust #171: the baseline target collects every test where a diff collection would leave whole crates to run, and names the files.
+- nx-rust #173: under a named profile the planned tests reach `collect --diff` as a filter, so the `default-filter` of `ci-affected` no longer replaces the selection. This was the cause of the runs above that ran every test.
+- nx-rust #172: a change of comment lines alone in the root `Cargo.toml` does not widen a run.
+- nx-rust #175: a deleted integration test file no longer fails the affected test tasks.
+
+`pnpm run checks:fast` exits 0 with rc.8.
