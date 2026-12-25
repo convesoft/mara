@@ -4,10 +4,11 @@
 # cloning and after a pull request merges. It leaves the main checkout alone unless that is on
 # `main` with a clean tree, and then only fast-forwards it.
 #
-# A baseline is stale when its last refresh is 10 or more commits behind `main`, or when a commit
-# since changed `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`: cargo-affected refuses a
-# baseline of other dependencies or another toolchain, and nx-rust runs every test of a crate whose
-# manifest differs. `--force` collects every test again.
+# A baseline is stale when its last refresh is 10 or more commits behind `main`, not counting those
+# that change only the issues in `.zban/`, which no test reads, or when a commit since changed
+# `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`: cargo-affected refuses a baseline of other
+# dependencies or another toolchain, and nx-rust runs every test of a crate whose manifest differs.
+# `--force` collects every test again.
 #
 # A refresh re-collects the tests that the commits since the last one affect, or every test where
 # nx-rust finds that necessary. After commits that change no Rust code cargo-affected has nothing
@@ -37,7 +38,7 @@ refreshed=target/affected/refreshed-commit
 if [[ $force == false && -s target/affected/coverage.db && -s $record && -s $refreshed ]]; then
     last=$(< "$refreshed")
     if git cat-file -e "$last^{commit}" 2> /dev/null; then
-        behind=$(git rev-list --count "$last..HEAD")
+        behind=$(git rev-list --count "$last..HEAD" -- . ':(exclude).zban')
         builds=$(git diff --name-only "$last" HEAD -- Cargo.lock rust-toolchain.toml Cargo.toml 'crates/*/Cargo.toml')
         if (( behind < 10 )) && [[ -z $builds ]]; then
             echo "refresh-coverage-baseline: the baseline is $behind commits behind main; kept"
