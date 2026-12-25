@@ -1,5 +1,6 @@
-//! Compare daemon responses and changed files with CLI direct mode on a second project. Pair
-//! generated MIDs across runs. Check that the daemon's served count rises once per request.
+//! Compare daemon responses and changed files with CLI direct mode on the same project, restored
+//! between runs. Pair generated MIDs across runs. Check that the daemon's served count rises once
+//! per request sent to it, and not for one that the client or the MCP server rejects.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -353,7 +354,6 @@ fn the_daemon_answers_each_document_operation_as_direct_mode() {
     c.expect(&["schema", "list"], 0);
     c.expect(&["schema", "get", "requirement"], 0);
     c.expect(&["schema", "validate"], 0);
-    // A document begun by hand with a heading and a sentence.
     c.write(
         "docs/reqs.mara.md",
         "# Requirements\n\nPerformance obligations.\n",
@@ -431,10 +431,11 @@ fn the_daemon_answers_each_document_operation_as_direct_mode() {
         .collect();
     assert_eq!(codes, [&json!("unresolved-marker")], "{validated}");
     let linked = c.expect(&["relation", "list", "REQ-COLD-READ-TIME"], 0);
-    let neighbours: Vec<&Value> = (linked["connections"].as_array().unwrap().iter())
-        .map(|connection| &connection["neighbour"]["kind"])
-        .collect();
-    assert!(neighbours.contains(&&json!("code")), "{linked}");
+    let mut connections = linked["connections"].as_array().unwrap().iter();
+    assert!(
+        connections.any(|connection| connection["neighbour"]["kind"] == "code"),
+        "{linked}"
+    );
     c.expect(
         &[
             "relation",
@@ -585,7 +586,6 @@ fn the_daemon_answers_each_document_operation_as_direct_mode() {
     }
     c.expect(&["relation", "list", "docs/hand.mara.md"], 0);
 
-    // Requests that fail.
     c.refused(&["get", "REQ-NOPE"], "unknown-item");
     c.refused(&["get", "docs/none.mara.md:3"], "unknown-node");
     c.refused(&["schema", "get", "nothing"], "unknown-declaration");

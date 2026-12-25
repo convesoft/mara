@@ -43,7 +43,6 @@ pub(crate) fn item(n: u32, id: &str, title: &str) -> String {
     )
 }
 
-/// A document of `items`.
 fn document(items: &[(u32, &str, &str)]) -> String {
     let items: Vec<String> = (items.iter())
         .map(|&(n, id, title)| item(n, id, title))
@@ -84,7 +83,6 @@ pub(crate) fn project(test: &Test, name: &str) -> PathBuf {
     fs::canonicalize(root).unwrap()
 }
 
-/// The reads of the first cases.
 const READS: &[&[&str]] = &[
     &["--format", "json", "item", "list"],
     &["--format", "json", "search", "apple"],
@@ -265,7 +263,6 @@ fn a_replaced_documents_directory_is_seen_by_the_next_request() {
     });
 }
 
-/// A program file, a file a request supplies as an input, and a code file, each edited.
 // @mara verifies REQ-NEVER-STALE
 #[test]
 fn an_edited_program_input_or_code_file_is_seen_by_the_next_request() {
@@ -332,7 +329,6 @@ pub(crate) fn souffle_in(temporary: &Path) -> u32 {
     }
 }
 
-/// Whether the process `pid` runs.
 pub(crate) fn runs(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
 }
