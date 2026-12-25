@@ -4,11 +4,14 @@
 
 #[path = "support/command.rs"]
 mod command;
+#[cfg(debug_assertions)]
+#[path = "support/pauses.rs"]
+mod pauses;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Child;
+use std::process::Output;
 use std::time::SystemTime;
 
 use serde_json::{Value, json};
@@ -63,8 +66,8 @@ impl Dir {
     }
 
     fn run(&self, args: &[&str]) -> Run {
-        let child = mara(&self.root).args(args).spawn().expect("start mara");
-        Run::of(child, args)
+        let output = mara(&self.root).args(args).output().expect("run mara");
+        Run::of(output, args)
     }
 }
 
@@ -78,8 +81,7 @@ struct Run {
 }
 
 impl Run {
-    fn of(child: Child, args: &[&str]) -> Run {
-        let output = child.wait_with_output().expect("wait for mara");
+    fn of(output: Output, args: &[&str]) -> Run {
         Run {
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             status: output.status.code().expect("mara exits"),
@@ -540,35 +542,12 @@ fn refuses_a_file_created_while_it_waits_and_leaves_nothing_behind() {
     }
 }
 
-/// Runs `project init --format json` in `dir` with the pause points on. At each pause, calls
-/// `at` with the contents of `paused` and the number of earlier pauses, then removes `paused`.
+/// Runs `project init --format json` in `dir` with the pause points on, as [`pauses::paused`] does.
 #[cfg(debug_assertions)]
-fn paused(dir: &Dir, mut at: impl FnMut(&str, usize)) -> (Run, Vec<String>) {
-    use std::time::{Duration, Instant};
-
-    let pauses = tempfile::Builder::new()
-        .prefix("mara-init-pause-")
-        .tempdir()
-        .unwrap();
+fn paused(dir: &Dir, at: impl FnMut(&str, usize)) -> (Run, Vec<String>) {
     let args = ["project", "init", "--format", "json"];
-    let mut child = mara(&dir.root)
-        .args(args)
-        .env("MARA_TEST_PAUSE", pauses.path())
-        .spawn()
-        .expect("start mara");
-    let paused = pauses.path().join("paused");
-    let mut seen = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while child.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "mara neither pauses nor ends");
-        match fs::read_to_string(&paused) {
-            Ok(contents) => {
-                at(&contents, seen.len());
-                seen.push(contents);
-                fs::remove_file(&paused).unwrap();
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(2)),
-        }
-    }
-    (Run::of(child, &args), seen)
+    let mut command = mara(&dir.root);
+    command.args(args);
+    let (output, seen) = pauses::paused(command, at);
+    (Run::of(output, &args), seen)
 }
