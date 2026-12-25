@@ -191,6 +191,9 @@ jobs:
       # selection needs neither Chromium nor the host build outputs.
       # Only full runs are split: coverage selects the tests of an affected run on Hosts.
       # A test's name alone decides its shard, so each test runs in exactly one of them.
+      # On a full run the Release job runs the performance binary from the optimized build, so the
+      # shards run only its modules that no optimized build has. A test of that binary compares
+      # their names here with its sources (crates/mara/tests/performance/builds.rs).
       - name: Native integration tests
         if: inputs.suite == 'native' && steps.scope.outputs.scope == 'full'
         env:
@@ -198,7 +201,7 @@ jobs:
           SHARDS: ${{ inputs.shards }}
         run: |
           pnpm nx run cargo-workspace:souffle --output-style=static
-          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()' --partition "hash:$SHARD/$SHARDS"
+          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default() & not (binary_id(=mara::performance) & not test(/^(warm|warm_code)::/))' --partition "hash:$SHARD/$SHARDS"
 
       - name: Check formatting, lint and types
         if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate'

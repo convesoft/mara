@@ -34,7 +34,8 @@ threads-required = 1
 # The hosts job runs this selection through Nx: every crate's unit tests and the one integration
 # binary of the CLI that needs the builds of the hosts and Chromium. The native shards run its
 # complement, the other integration binaries of the CLI, so a new one joins them without an entry
-# here. Add a binary that needs the hosts job's setup to this filter.
+# here. Of the performance binary they run only the modules that the Release job's optimized build
+# lacks. Add a binary that needs the hosts job's setup to this filter.
 [profile.ci-functional]
 default-filter = 'not (package(=mara) & kind(test)) | binary_id(=mara::hosts)'
 # Six slots per core. Even at the wait group limit, two cores remain available.
