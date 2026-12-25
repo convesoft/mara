@@ -24,7 +24,7 @@ The unit is `merge:mara-tests/performance` of the slop audit, 19 findings in 13 
 The duplicates are gone, 88 lines net. Each merge, and where two copies differed:
 
 - **Starting and finishing `mara`.** `cli::run_any` and `mcp::session` share `cli::Process`. The environment, the thread that reads stderr and the wait that counts CPU time are the same. A session that writes no stats line now fails with the arguments and the output, as the CLI's run did, not with an empty line. The panics of both say `mara`.
-- **Corpora.** Six tests call `scaling::corpora`. Same sizes, order and seed, a new corpus per call.
+- **Corpora.** Seven more tests call `scaling::corpora`, which replaces six copies of its loop. Same sizes, order and seed, a new corpus per call.
 - **Warm `get`.** Both tests in `code_get.rs` run in one `Session` fixture. The document test ignored the exit status of its setup requests (`daemon start`, `daemon status`, two `get`, `daemon stop`). They must now exit 0, as in the code test. The code test still ignores the status of its `project validate`. No new test covers this, because it is a stricter assertion inside a test fixture.
 - **Daemon of the scaling test.** It uses `daemon::Runtime` and asks for the status with `idle_period::mara`. The prefix of its directory changes from `mara-scale-` to `mara-run-`.
 - **Small helpers.** `cpu_time::read`, `Written::distinct`, `code_get::addresses` and `code_add::temporary` each replace a copy. `scaling.rs` judges the medians that its failure message prints.
@@ -33,7 +33,7 @@ Skipped: `mara-tests-25/f7`. The second `HOME` and the optional argument are alr
 
 Proof:
 
-- A temporary log of every request that the suite's CLI runner, MCP sessions and status requests sent. Debug build: 675 before and 675 after, with equal arguments, exit statuses and work counts. Release build: the number of timed rounds varies by run, so the distinct requests of each test were compared. 486 were equal. One more came from `code_add_growth_per_doubling`, 2 of its 184 or more runs with 1 file read instead of 3. The log of the corpora had delayed that run until the configuration was 2 s old. Without that log its 21 runs all read 3.
+- A temporary log of every request that the suite's CLI runner, MCP sessions and status requests sent. Debug build: 675 before and 675 after, with equal arguments, exit statuses and work counts. Release build: the number of timed rounds varies by run, so the distinct requests of each test were compared. 486 were equal. One more came from `code_add_growth_per_doubling`, where 2 of 186 runs read 1 file instead of 3. The log of the corpora had delayed that run until the configuration was 2 s old. Without that log its 21 runs all read 3.
 - A temporary hash of every generated corpus, by test: 98 in the debug build and 94 in the release build, all equal.
 - `pnpm run checks:fast` passed, with the same 1,066 nextest cases by name and 248 npm tests. Both `wasm32` checks passed. `berth --exclusive pnpm nx run mara:test:performance` passed, 49 cases as before.
 - `verification-changes` and `test-changes` returned only their `complete` row. No marker was lost or moved.
