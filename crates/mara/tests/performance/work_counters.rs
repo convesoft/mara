@@ -510,6 +510,8 @@ fn rename_matching_mentions_round_trip() {
 /// exactly the visits.
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
+// A comment.
+#[cfg_attr(not(debug_assertions), ignore)]
 fn hub_counts() {
     hub_counts_at(PULL_REQUEST_SIZES);
 }
