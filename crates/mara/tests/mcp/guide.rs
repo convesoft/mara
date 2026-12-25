@@ -13,6 +13,34 @@ use shared::{HEADING, full_guide};
 
 /// The tools the full guide leaves to the notes.
 const NOTE_TOOLS: [&str; 2] = ["project_init", "project_convert"];
+/// The code spans of the guide and the notes that name no tool, parameter or option, the same in
+/// `mara prime` and the instructions: REQ-AGENT-GUIDE in `docs/agents.mara.md`.
+const PROSE: [&str; 24] = [
+    "---",
+    ".mara/config.toml",
+    ".mara/project.toml",
+    ":::mara",
+    "<path>:<line>",
+    "@mara <relation> <ID>",
+    "REQ-SIGN-IN",
+    "[<ID>](#<MID>)",
+    "[code.languages.<name>]",
+    "code",
+    "diagnostics",
+    "empty",
+    "engineering",
+    "error",
+    "format_version",
+    "include",
+    "invalid-marker",
+    "invalid-project",
+    "key=value",
+    "lean",
+    "message",
+    "status",
+    "status=draft",
+    "unresolved-marker",
+];
 /// The most characters of the instructions.
 const LIMIT: usize = 3_800;
 
@@ -59,13 +87,20 @@ impl Seen {
     }
 
     /// Requires every tool and parameter that the instructions name to be listed: each code
-    /// span absent from `prime` names a tool or parameter, except the MCP result flag.
+    /// span names a tool or parameter, except the MCP result flag and, where `prime` holds it
+    /// too, one of [`PROSE`] or the fenced example. A name such as `--title` that both hold is
+    /// thus still an error: the guide's one template must write it for each surface.
     fn check_names(&self, prime: &str, bound: bool) {
         let listed: BTreeSet<String> = (self.tools.iter())
             .flat_map(|(name, parameters)| parameters.iter().chain([name]))
             .cloned()
             .collect();
-        let mut names: BTreeSet<String> = &spans(&self.instructions) - &spans(prime);
+        let mut shared = spans(prime);
+        // A fence splits into empty spans and one with the lines of its block.
+        shared.retain(|span| {
+            PROSE.contains(&span.as_str()) || span.is_empty() || span.contains('\n')
+        });
+        let mut names: BTreeSet<String> = &spans(&self.instructions) - &shared;
         names.remove("isError");
         if bound {
             // The bound server says that its tools take no `project`, and lists none.
@@ -147,10 +182,18 @@ fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() 
         );
     }
     // Only the sentence on the project differs between the bound and the unbound server.
-    let differing: Vec<_> = (unbound.instructions.lines())
-        .filter(|line| !bound.instructions.lines().any(|other| other == *line))
+    let own_root = "`project` overrides the root found from the server's working directory.";
+    let one_project = "This server uses one project. Its tools take no `project`.";
+    for (seen, sentence) in [(&unbound, own_root), (&bound, one_project)] {
+        let on_project: Vec<&str> = (seen.instructions.lines())
+            .filter(|line| [own_root, one_project].contains(line))
+            .collect();
+        assert_eq!(on_project, [sentence], "{}", seen.instructions);
+    }
+    let expected: Vec<&str> = (unbound.instructions.lines())
+        .map(|line| if line == own_root { one_project } else { line })
         .collect();
-    assert_eq!(differing.len(), 1, "{differing:?}");
+    assert_eq!(bound.instructions.lines().collect::<Vec<_>>(), expected);
     // Found from a subdirectory, the same instructions.
     dir.write("docs/sub/a.mara.md", "Narrative.\n");
     let below = Seen::of(&root.join("docs/sub"), &[]);

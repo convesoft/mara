@@ -1,8 +1,8 @@
 //! The MCP lifecycle, as clients with the `initialize` handshake speak it, and the tool list.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::{Dir, Server, usage};
+use crate::{Dir, Server, tool_result, usage};
 
 /// The CLI operations that are no tools: `code add`, `code update`, `results read`, the daemon's control, the
 /// server itself and the agent guide.
@@ -17,33 +17,42 @@ const NOT_TOOLS: [&str; 8] = [
     "prime",
 ];
 
-/// The document operations exposed as MCP tools.
-const TOOLS: [&str; 24] = [
+/// The document operations exposed as MCP tools, sorted.
+pub const TOOLS: [&str; 24] = [
+    "get",
+    "item_create",
+    "item_delete",
+    "item_list",
+    "item_move",
+    "item_rename",
+    "item_update",
+    "item_validate",
+    "project_convert",
+    "project_fix",
     "project_init",
     "project_validate",
-    "project_fix",
-    "project_convert",
+    "query_execute",
+    "query_gate",
+    "query_list",
+    "query_report",
+    "query_view",
+    "relation_add",
+    "relation_list",
+    "relation_remove",
     "schema_get",
     "schema_list",
     "schema_validate",
-    "item_create",
-    "item_update",
-    "item_move",
-    "item_rename",
-    "item_delete",
-    "item_list",
-    "item_validate",
-    "relation_add",
-    "relation_remove",
-    "relation_list",
     "search",
-    "get",
-    "query_list",
-    "query_execute",
-    "query_view",
-    "query_gate",
-    "query_report",
 ];
+
+/// The names of `tools`, sorted.
+pub fn tool_names(tools: &[Value]) -> Vec<&str> {
+    let mut names: Vec<&str> = (tools.iter())
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
+}
 
 #[test]
 fn initialize_answers_with_the_requested_version_or_the_latest() {
@@ -99,11 +108,14 @@ fn a_client_without_the_initialize_handshake_gets_the_same_tools_and_results() {
         ("get", json!({"node": "REQ-NOPE"})),
     ] {
         let params = json!({"name": tool, "arguments": arguments, "_meta": meta});
-        let response = modern.request("tools/call", params);
+        let mut response = modern.request("tools/call", params);
+        // This revision marks a finished result, and says nothing else that the others do not.
+        let marker = response["result"]
+            .as_object_mut()
+            .and_then(|result| result.remove("resultType"));
+        assert_eq!(marker, Some(json!("complete")), "{response}");
         let call = legacy.call(tool, arguments);
-        let content = &response["result"]["content"][0];
-        assert_eq!(content["text"], call.text.as_str(), "{response}");
-        assert_eq!(response["result"]["isError"], call.is_error, "{response}");
+        assert_eq!(tool_result(&response), (call.text, call.is_error));
     }
     assert!(modern.finish().0.success());
     assert!(legacy.finish().0.success());
@@ -143,14 +155,7 @@ fn every_document_operation_is_a_tool_with_its_arguments_and_options() {
     let dir = Dir::new();
     let mut server = Server::start(&dir.root(), &[]);
     let tools = server.tools();
-    let mut names: Vec<&str> = tools
-        .iter()
-        .map(|tool| tool["name"].as_str().unwrap())
-        .collect();
-    names.sort_unstable();
-    let mut expected = TOOLS.to_vec();
-    expected.sort_unstable();
-    assert_eq!(names, expected);
+    assert_eq!(tool_names(&tools), TOOLS);
     let usages = usage();
     let served: Vec<_> = usages
         .iter()
@@ -241,7 +246,9 @@ fn every_document_operation_is_a_tool_with_its_arguments_and_options() {
     assert!(server.finish().0.success());
     // Bound to a project, no tool takes one.
     let mut bound = Server::start(&dir.root(), &["--project", "."]);
-    for tool in bound.tools() {
+    let tools = bound.tools();
+    assert_eq!(tool_names(&tools), TOOLS);
+    for tool in tools {
         assert!(
             tool["inputSchema"]["properties"].get("project").is_none(),
             "{tool}"

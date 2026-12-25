@@ -246,14 +246,13 @@ fn the_engineering_programs_compile_and_are_listed() {
         .run(&["query", "list", "--limit", "100", "--format", "json"])
         .status(0)
         .json();
-    assert_eq!(listed["next_cursor"], Value::Null);
+    assert_eq!(listed.get("next_cursor"), Some(&Value::Null), "{listed}");
     let mut entries: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for entry in listed["entries"].as_array().unwrap() {
         let kind = entry["kind"].as_str().unwrap();
-        entries
-            .entry(kind)
-            .or_default()
-            .insert(entry["name"].as_str().unwrap());
+        let name = entry["name"].as_str().unwrap();
+        let new = entries.entry(kind).or_default().insert(name);
+        assert!(new, "{kind} {name} is listed twice");
     }
     let set = |names: &[&'static str]| names.iter().copied().collect::<BTreeSet<_>>();
     assert_eq!(
@@ -284,7 +283,24 @@ fn the_engineering_programs_compile_and_are_listed() {
         entries["gate"],
         set(&["implementation-ready", "verified", "release-ready"])
     );
-    assert_eq!(entries["invariant"].len(), 13, "{entries:?}");
+    assert_eq!(
+        entries["invariant"],
+        set(&[
+            "requirement-has-basis",
+            "requirement-verified",
+            "design-has-basis",
+            "risk-assessed",
+            "risk-threatens",
+            "verification-has-method",
+            "verification-has-target",
+            "validation-has-method",
+            "validation-has-target",
+            "term-unique",
+            "term-aliases",
+            "links-to-accepted",
+            "supersedes-retired",
+        ])
+    );
     assert_eq!(entries.len(), 4, "{entries:?}");
 }
 
@@ -477,6 +493,7 @@ fn refuses_a_file_created_while_it_waits_and_leaves_nothing_behind() {
             assert_eq!(error["code"], "changed-file", "{error}");
             assert_eq!(error["diagnostics"][0]["path"], file, "{error}");
             assert_eq!(seen, [""]);
+            assert_eq!(dir.read(file), "the other program's contents", "{file}");
             let mut expected = vec![file.to_owned()];
             if file.starts_with(".mara/rules/") {
                 expected.insert(0, ".mara/rules".into());
@@ -528,7 +545,7 @@ fn refuses_a_file_created_while_it_waits_and_leaves_nothing_behind() {
         }
         let before = tree(&dir.root);
         let mara = dir.root.join(".mara");
-        let (run, _) = paused(&dir, |_, index| {
+        let (run, seen) = paused(&dir, |_, index| {
             if index == 0 {
                 fs::set_permissions(&mara, fs::Permissions::from_mode(0o555)).unwrap();
             }
@@ -538,6 +555,7 @@ fn refuses_a_file_created_while_it_waits_and_leaves_nothing_behind() {
         }
         let error = run.status(1).json()["error"].clone();
         assert_eq!(error["code"], "io-error", "{error}");
+        assert_eq!(seen, [""], "{error}");
         assert_eq!(changed(&before, &tree(&dir.root)), [] as [&str; 0]);
     }
 }
