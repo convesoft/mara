@@ -12,13 +12,13 @@ const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\"]\n\n\
     [relations.satisfies]\ninverse = \"satisfied_by\"\ndescription = \"Satisfies.\"\n\
     targets = { requirement = [\"requirement\"] }\n";
 
-fn schema() -> Arc<Schema> {
-    let (schema, diagnostics) = parse_schema(".mara/schema.toml", SCHEMA.as_bytes());
+fn schema(text: &str) -> Arc<Schema> {
+    let (schema, diagnostics) = parse_schema(".mara/schema.toml", text.as_bytes());
     assert_eq!(diagnostics, []);
     Arc::new(schema.expect("the schema loads"))
 }
 
-fn input(path: &str, text: &str) -> DocumentInput {
+pub(crate) fn input(path: &str, text: &str) -> DocumentInput {
     let mut work = WorkCounts::default();
     let hash = Hash::of_file(text.as_bytes(), &mut work);
     DocumentInput {
@@ -77,7 +77,7 @@ fn example() -> Snapshot {
             input("docs/b.mara.md", &document_b()),
             input("docs/a.mara.md", &document_a()),
         ],
-        Some(schema()),
+        Some(schema(SCHEMA)),
     )
 }
 
@@ -109,24 +109,19 @@ fn holds_documents_by_path_and_items_in_source_order() {
 
 #[test]
 fn a_row_is_a_relation_edge_only_where_the_items_type_is_a_source() {
-    let schema = format!(
+    let extended = format!(
         "{SCHEMA}\n[types.note]\nid_prefix = \"NOTE-\"\ndescription = \"A note.\"\n\n\
          [types.note.fields.satisfies]\nkind = \"text\"\n\n\
          [relations.implements]\ninverse = \"implemented_by\"\ndescription = \"Code.\"\n\
          targets = {{ code = [\"requirement\"] }}\n"
     );
-    let (schema, diagnostics) = parse_schema(".mara/schema.toml", schema.as_bytes());
-    assert_eq!(diagnostics, []);
     let link = format!("| Satisfies | [REQ-BETA](#{B}) |\n| Implements | [REQ-BETA](#{B}) |\n");
     let typed = |mid: &str, kind: &str| {
         item(mid, "Typed", &link, "")
             .replace("| Type | Requirement |", &format!("| Type | {kind} |"))
     };
     let text = [typed(A, "Requirement"), typed(B, "Note"), typed(C, "Code")].join("\n---\n\n");
-    let snapshot = build(
-        vec![input("a.mara.md", &text)],
-        Some(Arc::new(schema.unwrap())),
-    );
+    let snapshot = build(vec![input("a.mara.md", &text)], Some(schema(&extended)));
     let relations: Vec<Vec<Option<&str>>> = (0..3)
         .map(|item| {
             let outgoing = snapshot.outgoing(item).iter();
@@ -281,7 +276,7 @@ fn keeps_narrative_units_and_the_unit_of_each_narrative_mention() {
 fn counts_one_build_and_no_parse() {
     let documents = vec![input("docs/a.mara.md", &document_a())];
     let mut work = WorkCounts::default();
-    SnapshotInputs::new(documents, Some(schema()), None, None).build(&mut work);
+    SnapshotInputs::new(documents, Some(schema(SCHEMA)), None, None).build(&mut work);
     assert_eq!(
         work,
         WorkCounts {

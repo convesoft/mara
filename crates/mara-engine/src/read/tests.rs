@@ -2,14 +2,15 @@
 
 use std::sync::Arc;
 
+use pulldown_cmark::Options;
+
 use super::distance::within;
 use super::*;
-use crate::document::DocumentKey;
-use crate::hash::Hash;
 use crate::paging::PAGE_BYTES;
 use crate::schema::{Schema, parse_schema};
+use crate::snapshot::SnapshotInputs;
 use crate::snapshot::edits_allowed;
-use crate::snapshot::{DocumentInput, ParsedFile, SnapshotInputs};
+use crate::snapshot::tests::input;
 use crate::work::WorkCounts;
 
 const A: &str = "01M7D8DZ2663WP3A037SR2HJH2";
@@ -37,14 +38,7 @@ fn item(mid: &str, id: &str, title: &str, rows: &str, body: &str) -> String {
 fn snapshot(documents: &[(&str, String)]) -> Snapshot {
     let inputs = documents
         .iter()
-        .map(|(path, text)| {
-            let mut work = WorkCounts::default();
-            DocumentInput {
-                path: (*path).to_owned(),
-                key: DocumentKey::new(Hash::of_file(text.as_bytes(), &mut work)),
-                file: Arc::new(ParsedFile::parse(text.as_bytes().to_vec(), &mut work)),
-            }
-        })
+        .map(|(path, text)| input(path, text))
         .collect();
     SnapshotInputs::new(inputs, Some(schema()), None, None).build(&mut WorkCounts::default())
 }
@@ -295,14 +289,16 @@ fn words_that_share_a_hash_slow_only_their_lookups_and_still_match_by_the_rule()
     }
 }
 
+/// The Markdown that these tests have `pulldown-cmark` read.
+const OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_FOOTNOTES)
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS);
+
 /// What `pulldown-cmark` renders of `range` of `text`, with a space where the parser ends a
 /// word: a break, inline HTML and the edges of a block.
 fn rendered(text: &str, range: std::ops::Range<usize>) -> String {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS;
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
     let inline = |tag: &Tag<'_>| {
         matches!(
             tag,
@@ -320,7 +316,7 @@ fn rendered(text: &str, range: std::ops::Range<usize>) -> String {
         )
     };
     let mut out = String::new();
-    for (event, span) in Parser::new_ext(text, options).into_offset_iter() {
+    for (event, span) in Parser::new_ext(text, OPTIONS).into_offset_iter() {
         if span.start < range.start || span.end > range.end {
             continue;
         }
@@ -467,7 +463,7 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
         };
         let snapshot = snapshot(&[("docs/c.mara.md", text.clone())]);
         let documents = documents(&snapshot);
-        let line_of = |at: usize| 1 + crate::read::tests::breaks(&text[..at]);
+        let line_of = |at: usize| 1 + text[..at].matches(nl).count();
         // The start of each code span over several lines, with the words the parser rendered of
         // it: a word in one has that position.
         let code_starts = multi_line_code_spans(&parsed);
@@ -596,16 +592,6 @@ fn node_location(snapshot: &Snapshot, node: crate::document::Node) -> (String, u
     }
 }
 
-/// The line breaks in `text`: LF, CRLF or a lone CR.
-pub(crate) fn breaks(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    (0..bytes.len())
-        .filter(|&at| {
-            bytes[at] == b'\n' || (bytes[at] == b'\r' && bytes.get(at + 1) != Some(&b'\n'))
-        })
-        .count()
-}
-
 /// The `n`th test MID: a canonical uppercase ULID.
 fn mid(n: u32) -> String {
     format!("01M7D8DZ2663WP3A03{n:08X}")
@@ -730,13 +716,9 @@ fn no_read_panics_on_random_markdown() {
 /// The start of each code span of `text` that runs over several lines, with the words of what
 /// `pulldown-cmark` rendered of it, the first of each word starting in it included.
 fn multi_line_code_spans(text: &str) -> std::collections::BTreeMap<usize, Vec<String>> {
-    use pulldown_cmark::{Event, Options, Parser};
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS;
+    use pulldown_cmark::{Event, Parser};
     let mut starts = std::collections::BTreeMap::new();
-    let mut events = Parser::new_ext(text, options).into_offset_iter().peekable();
+    let mut events = Parser::new_ext(text, OPTIONS).into_offset_iter().peekable();
     let mut before = String::new();
     while let Some((event, span)) = events.next() {
         match event {

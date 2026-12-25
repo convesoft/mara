@@ -6,7 +6,7 @@
 mod html;
 mod region;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
