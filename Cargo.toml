@@ -8,6 +8,11 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/convesoft/mara"
 
+# Tests and local checks run a debug `mara`, which compiles grammars with wasmtime. Unoptimized,
+# that takes about ten times as long.
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"

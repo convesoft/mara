@@ -71,7 +71,7 @@ jobs:
             target/debug
             target/release
             target/wasm32-unknown-unknown
-          key: ${{ steps.cache.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: ${{ steps.cache.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
           restore-keys: ${{ steps.cache.outputs.prefix }}
       # Soufflé comes only from its own entry: scripts/build-souffle.sh keeps an existing binary that
       # passes its checks, so a binary of an older script must not be restored.
