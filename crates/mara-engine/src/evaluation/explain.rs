@@ -1121,8 +1121,9 @@ mod tests {
         explainer.command().expect("a command");
         explainer.reply(&json!({"proof": proof, "rules": rules}));
         assert_eq!(explainer.command(), None);
-        explainer
-            .finish("unfinished")
+        let mut explanations = explainer.finish("unfinished");
+        assert_eq!(explanations.len(), 1);
+        explanations
             .remove(0)
             .map(|proof| Arc::unwrap_or_clone(proof).root)
     }

@@ -403,7 +403,6 @@ fn attributes_that_start_a_declaration_claim_no_text_of_another() {
 #[test]
 fn excluded_nodes_hide_tests_and_namespaces_hide_modules() {
     let text = b"0123456789";
-    let ranges = vec![6..8, 1..5, 2..3];
     let starts = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
     let named = |start: usize| Named {
         name: start.to_string(),
@@ -416,13 +415,13 @@ fn excluded_nodes_hide_tests_and_namespaces_hide_modules() {
                 derived: false,
             })
             .collect(),
-        excluded: ranges.clone(),
-        namespaces: (ranges.into_iter())
+        excluded: vec![6..8, 1..5, 2..3],
+        namespaces: [4..8, 0..3, 1..2]
             .map(|range| Named {
                 name: "n".to_owned(),
                 range,
             })
-            .collect(),
+            .into(),
         modules: starts
             .map(|start| NamedModule {
                 module: named(start),
@@ -440,7 +439,7 @@ fn excluded_nodes_hide_tests_and_namespaces_hide_modules() {
         .map(|module| &*module.name)
         .collect();
     assert_eq!(tests, ["0", "5", "8", "9"]);
-    assert_eq!(modules, ["0", "5", "8", "9"]);
+    assert_eq!(modules, ["3", "8", "9"]);
 }
 
 /// A grammar of a language that nests by indentation can put the comments after a declaration inside
