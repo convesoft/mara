@@ -6,9 +6,11 @@ on:
   schedule:
     - cron: "23 2 * * *"
   # After each merge, so that a pull request compares against a recent main. nx-rust decides
-  # whether it re-collects the affected tests or every test.
+  # whether it re-collects the affected tests or every test. No test reads the issues, so a merge
+  # of issues alone neither starts a refresh nor cancels the one of the code before it.
   push:
     branches: [main]
+    paths-ignore: [".zban/**"]
   # After a change to what the baseline holds, so that pull requests need not wait for the night.
   workflow_dispatch:
     inputs:
@@ -167,8 +169,8 @@ jobs:
           scripts/check-coverage-selection.sh
 
       # A pull request whose base has no baseline takes the newest one. So the refresh of a merge
-      # that is no longer the tip of main, as a slow run can be, publishes nothing: the refresh of
-      # the tip does. Neither does the rerun of any run on main, which keeps its old commit. The
+      # whose code is no longer that of the tip of main, as a slow run can be, publishes nothing: the
+      # refresh of the newer code does. Commits of issues alone do not count, as they start none. Neither does the rerun of any run on main, which keeps its old commit. The
       # first attempt of a nightly or hand-started run always publishes.
       - name: Decide whether to publish
         id: publish
@@ -177,9 +179,9 @@ jobs:
         run: |
           if [[ $GITHUB_EVENT_NAME == push ]] \
             || [[ $GITHUB_RUN_ATTEMPT -gt 1 && $GITHUB_REF == refs/heads/main ]]; then
-            tip=$(git ls-remote origin refs/heads/main | cut -f1)
-            if [[ $tip != "$GITHUB_SHA" ]]; then
-              echo "main is at ${tip:-an unknown commit}, not at $GITHUB_SHA; this baseline is not published"
+            git fetch --quiet origin refs/heads/main
+            if ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- . ':(exclude).zban'; then
+              echo "main is at $(git rev-parse FETCH_HEAD), with other code than $GITHUB_SHA; this baseline is not published"
               exit 0
             fi
           fi
