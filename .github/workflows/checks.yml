@@ -9,6 +9,13 @@ on:
       suite:
         required: true
         type: string
+      # Which part of the native tests this job runs, and of how many. Only Native reads them.
+      shard:
+        type: number
+        default: 1
+      shards:
+        type: number
+        default: 1
 
 permissions:
   contents: read
@@ -25,10 +32,14 @@ jobs:
       NX_DAEMON: "false"
       NX_USE_LOCAL: "true"
     steps:
-      - name: Reject an unknown suite before any check can be skipped
+      - name: Reject an unknown suite or shard before any check can be skipped
         env:
           SUITE: ${{ inputs.suite }}
-        run: '[[ "$SUITE" =~ ^(hosts|native|release)$ ]]'
+          SHARD: ${{ inputs.shard }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          [[ "$SUITE" =~ ^(hosts|native|release)$ ]]
+          [[ "$SHARD" =~ ^[1-9]$ && "$SHARDS" =~ ^[1-9]$ ]] && (( SHARD <= SHARDS ))
 
       # Full history and tags: the conversion tests and the key of `mara:test` read `v0.3.0`.
       - uses: actions/checkout@v7
@@ -179,11 +190,15 @@ jobs:
       # Use the same workspace features as the Nx test run. The native
       # selection needs neither Chromium nor the host build outputs.
       # Only full runs are split: coverage selects the tests of an affected run on Hosts.
+      # A test's name alone decides its shard, so each test runs in exactly one of them.
       - name: Native integration tests
         if: inputs.suite == 'native' && steps.scope.outputs.scope == 'full'
+        env:
+          SHARD: ${{ inputs.shard }}
+          SHARDS: ${{ inputs.shards }}
         run: |
           pnpm nx run cargo-workspace:souffle --output-style=static
-          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()'
+          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()' --partition "hash:$SHARD/$SHARDS"
 
       - name: Check formatting, lint and types
         if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate'
