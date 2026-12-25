@@ -42,6 +42,8 @@
         "{workspaceRoot}/scripts/test-evidence.mjs",
         "{workspaceRoot}/.github/scripts/integration-scope.sh",
         "{workspaceRoot}/.github/workflows/*.yml",
+        "{workspaceRoot}/.github/actions/setup/action.yml",
+        "{workspaceRoot}/package.json",
         "{workspaceRoot}/.config/nextest.toml",
         "{workspaceRoot}/crates/mara/tests/code/add.rs"
       ],

@@ -4,10 +4,12 @@
 // build. Each other check of a full run has one job.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "vitest";
 import { root } from "../scripts/packages.mjs";
+import { environment, temporaryDirectory } from "./support.ts";
 
 const read = (name: string) =>
   fs.readFileSync(path.join(root, ".github", "workflows", name), "utf8");
@@ -24,10 +26,10 @@ const jobs = new Map(
   ].map((match) => [match[1], match[2]] as const),
 );
 // The value of a key at one depth of a job's block: 4 spaces for the job's own keys, 6 for the
-// inputs under `with`, 8 for a step's keys and 10 for a step's variables. A key at another depth,
-// such as an `if` of a step, is another key.
+// inputs under `with`, 8 for a step's keys and 10 for a step's variables. The first key of a step
+// follows the dash of the list. A key at another depth, such as an `if` of a step, is another key.
 const field = (block: string, indent: number, name: string) =>
-  block.match(new RegExp(`^ {${indent}}(?:- )?${name}: (.+)$`, "m"))?.[1];
+  block.match(new RegExp(`^(?: {${indent}}| {${indent - 2}}- )${name}: (.+)$`, "m"))?.[1];
 const input = (block: string, name: string) => field(block, 6, name);
 // The jobs that run checks.yml, by the runner image they pass to it.
 const checks = new Map<string, string[]>();
@@ -182,43 +184,124 @@ test("the steps of a full run have work in every job of their suite", () => {
   );
 });
 
-// The restores and the setup action run beside each other. Without the wait, or with a step of
-// theirs left out of it, a check could start before its tools are there, and an output that a later
-// step reads would be empty. A step that is not in the background makes the others wait for it.
+// The restores and the setup action run beside each other. Without the wait a check could start
+// before its tools are there, and an output that a later step reads would be empty. A step that is
+// not in the background makes the others wait for it.
 test("the restores and the setup run beside each other until one step waits for all of them", () => {
-  const steps = checksWorkflow.split(/\n(?= {6}- )/).slice(1);
-  const background = steps.filter((block) => field(block, 8, "background") === "true");
-  const ids = ["toolchain", "setup", "cargo", "souffle", "souffle-wasm"];
-  assert.deepEqual(background.map((block) => field(block, 8, "id")), ids);
-  const wait = steps.findIndex((block) => field(block, 8, "wait"));
-  assert.equal(field(steps[wait], 8, "wait"), `[${ids.join(", ")}]`);
+  // Without the comments, which can name a step's outputs.
+  const steps = checksWorkflow
+    .replace(/^ *#.*\n/gm, "")
+    .split(/\n(?= {6}- )/)
+    .slice(1);
+  const background = steps.filter((block) => field(block, 8, "background") !== undefined);
+  for (const block of background) assert.equal(field(block, 8, "background"), "true", block);
+  const setups = steps.filter((block) => field(block, 8, "uses") === "./.github/actions/setup");
+  assert.equal(setups.length, 1, "one step runs the setup action");
+  const restores = steps.filter((block) =>
+    /^actions\/cache(\/restore)?@/.test(field(block, 8, "uses") ?? ""),
+  );
+  assert.notEqual(restores.length, 0, "the job restores caches");
+  for (const block of [...setups, ...restores])
+    assert.ok(background.includes(block), `not a background step:\n${block}`);
+
+  // One step waits, for all of them, so none of them can be left out of it.
+  const waits = steps.filter((block) => /^(?: {8}| {6}- )wait(?:-all)?:/m.test(block));
+  assert.equal(waits.length, 1, "one step waits");
+  assert.match(waits[0], /^(?: {8}| {6}- )wait-all:$/m);
+  const wait = steps.indexOf(waits[0]);
+  const above = steps.slice(0, wait);
+  for (const block of background)
+    assert.ok(above.includes(block), `a background step below the wait:\n${block}`);
   // Between the first of them and the wait stands only the choice of the cache's name, and no
   // step before the wait reads an output of one that still runs.
-  const first = steps.indexOf(background[0]);
   assert.deepEqual(
-    steps.slice(first, wait).filter((block) => !background.includes(block)),
-    [named("Choose Cargo cache")],
+    above
+      .slice(above.indexOf(background[0]))
+      .filter((block) => !background.includes(block))
+      .map((block) => field(block, 8, "name")),
+    ["Choose Cargo cache"],
   );
-  for (const id of ids)
-    assert.ok(!steps.slice(0, wait).some((block) => block.includes(`steps.${id}.`)), id);
+  for (const id of background.map((block) => field(block, 8, "id")))
+    if (id) assert.ok(!above.some((block) => block.includes(`steps.${id}.`)), `reads ${id}`);
+
   // The restore of the toolchain runs beside the setup action, so the action must not install it.
-  assert.equal(field(background[1], 6, "uses"), "./.github/actions/setup");
-  assert.equal(field(background[1], 10, "rust"), '"false"');
+  assert.equal(field(setups[0], 10, "rust"), '"false"');
   assert.deepEqual(
-    steps.slice(wait + 1, wait + 3).map((block) => field(block, 6, "name")),
+    steps.slice(wait + 1, wait + 3).map((block) => field(block, 8, "name")),
     ["Remove a toolchain that was not restored whole", "Install the Rust toolchain"],
   );
   assert.equal(field(steps[wait + 2], 8, "if"), "*needs-setup");
   assert.equal(field(steps[wait + 2], 8, "run"), "rustup toolchain install");
 });
 
+const setupAction = fs.readFileSync(path.join(root, ".github/actions/setup/action.yml"), "utf8");
+
 // The release passes no input, so the action itself has to install the toolchain by default.
 test("the setup action installs the Rust toolchain unless its caller does", () => {
-  const action = fs.readFileSync(path.join(root, ".github/actions/setup/action.yml"), "utf8");
-  assert.match(action, /^ {2}rust:\n {4}description: .+\n {4}default: "true"$/m);
+  assert.match(setupAction, /^ {2}rust:\n {4}description: .+\n {4}default: "true"$/m);
   assert.match(
-    action,
+    setupAction,
     /^ {4}- if: inputs\.rust == 'true'\n {6}shell: bash\n {6}run: rustup toolchain install$/m,
   );
   assert.doesNotMatch(read("release.yml"), /^ *rust: /m);
 });
+
+// The step of the setup action that installs pnpm, with the version that its checksums belong to.
+const pnpmStep =
+  setupAction.match(/^ {4}- name: Install pnpm\n(?: {6}.*\n)+/m)?.[0] ??
+  assert.fail("the setup action has no step Install pnpm");
+const pinned = field(pnpmStep, 8, "PNPM_VERSION") ?? assert.fail("the step pins no pnpm version");
+
+test("the setup action pins the pnpm that package.json names", () => {
+  const { packageManager } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  assert.equal(
+    packageManager,
+    `pnpm@${pinned}`,
+    "after a change of packageManager, put the version and both checksums in .github/actions/setup/action.yml",
+  );
+});
+
+// Runs the step's script with a curl that downloads nothing and only records its arguments.
+for (const [name, version] of [
+  ["downloads the pinned pnpm", pinned],
+  ["names the file to change when package.json has another pnpm", `${pinned}-other`],
+] as const) {
+  test(`the setup action ${name}`, (t) => {
+    const directory = temporaryDirectory(t);
+    const bin = path.join(directory, "bin");
+    const log = path.join(directory, "curl.log");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh\necho "$@" > '${log}'\nexit 22\n`, {
+      mode: 0o755,
+    });
+    const manifest = JSON.stringify({ packageManager: `pnpm@${version}` });
+    fs.writeFileSync(path.join(directory, "package.json"), manifest);
+    const script = pnpmStep.split("      run: |\n")[1].replace(/^ {8}/gm, "");
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+      cwd: directory,
+      env: environment(directory, {
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        RUNNER_ARCH: "X64",
+        PNPM_VERSION: pinned,
+        SHA256_X64: "none",
+        SHA256_ARM64: "none",
+      }),
+      encoding: "utf8",
+    });
+    if (version === pinned) {
+      assert.equal(result.status, 22, result.stderr);
+      assert.ok(fs.readFileSync(log, "utf8").includes(`/exe.linux-x64-${pinned}.tgz`));
+    } else {
+      assert.equal(result.status, 1, result.stderr);
+      assert.ok(!fs.existsSync(log), "nothing is downloaded");
+      for (const part of [
+        version,
+        ".github/actions/setup/action.yml",
+        "PNPM_VERSION",
+        "SHA256_X64",
+        "SHA256_ARM64",
+      ])
+        assert.ok(result.stderr.includes(part), `the message names ${part}: ${result.stderr}`);
+    }
+  });
+}

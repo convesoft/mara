@@ -140,9 +140,26 @@ jobs:
           path: target/souffle-2.5-wasm
           key: souffle-wasm-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle-wasm.sh', 'scripts/souffle-records.patch', 'scripts/souffle-emscripten.patch', 'scripts/souffle-wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
 
-      # Fails the job when the setup failed. Their outputs and the tools exist only from here on.
+      - name: Restore the newest baseline for this architecture
+        background: true
+        if: steps.job.outputs.hosts == 'true' && contains(fromJSON('["affected","in-process"]'), steps.scope.outputs.scope)
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            target/affected/bin/cargo-affected
+            target/affected/coverage.db
+            target/affected/nx-rust-context.json
+          # No key matches exactly: each baseline's key ends in the number of its run. The newest
+          # of the base commit comes first, then the newest of any commit.
+          key: affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
+          restore-keys: |
+            affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
+            affected-v2-${{ runner.arch }}-
+
+      # Waits for every background step above and fails the job when one of them failed. Their
+      # outputs and the tools exist only from here on.
       - name: Wait for the restores and the setup
-        wait: [toolchain, setup, cargo, souffle, souffle-wasm]
+        wait-all:
 
       # A restore that fails halfway reports a miss and can leave files that rustup would take for
       # an installed toolchain. The next step then installs it anew.
@@ -167,21 +184,6 @@ jobs:
       - name: Install the Emscripten SDK
         if: steps.job.outputs.hosts == 'true' && steps.scope.outputs.browser == 'true' && steps.souffle-wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/emscripten
-
-      - name: Restore the newest baseline for this architecture
-        if: steps.job.outputs.hosts == 'true' && contains(fromJSON('["affected","in-process"]'), steps.scope.outputs.scope)
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            target/affected/bin/cargo-affected
-            target/affected/coverage.db
-            target/affected/nx-rust-context.json
-          # No key matches exactly: each baseline's key ends in the number of its run. The newest
-          # of the base commit comes first, then the newest of any commit.
-          key: affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
-          restore-keys: |
-            affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
-            affected-v2-${{ runner.arch }}-
 
       # The two longest builds start here and run beside the steps before the checks that need
       # them. Each condition is that of a later command that runs the same build, so that command
