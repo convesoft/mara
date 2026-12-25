@@ -851,7 +851,7 @@ impl Resolver<'_> {
                 }
             }
         }
-        let components = tarjan(&edges);
+        let components = crate::validation::components(&edges);
         nodes
             .into_iter()
             .map(|(name, node)| (name, components[node]))
@@ -957,57 +957,6 @@ fn dependencies(definition: &Definition) -> &[Ref] {
         Definition::Union(members) => members,
         Definition::Record(_) => &[],
     }
-}
-
-/// The strongly connected component of each node, by Tarjan's algorithm without recursion.
-fn tarjan(edges: &[Vec<usize>]) -> Vec<usize> {
-    const UNSEEN: usize = usize::MAX;
-    let count = edges.len();
-    let (mut index, mut low, mut component) =
-        (vec![UNSEEN; count], vec![0; count], vec![UNSEEN; count]);
-    let (mut on_stack, mut stack, mut next, mut components) =
-        (vec![false; count], Vec::new(), 0, 0);
-    for start in 0..count {
-        if index[start] != UNSEEN {
-            continue;
-        }
-        let mut calls = vec![(start, 0)];
-        while let Some(&(node, edge)) = calls.last() {
-            if edge == 0 && index[node] == UNSEEN {
-                index[node] = next;
-                low[node] = next;
-                next += 1;
-                stack.push(node);
-                on_stack[node] = true;
-            }
-            if let Some(&to) = edges[node].get(edge) {
-                if let Some(call) = calls.last_mut() {
-                    call.1 += 1;
-                }
-                if index[to] == UNSEEN {
-                    calls.push((to, 0));
-                } else if on_stack[to] {
-                    low[node] = low[node].min(index[to]);
-                }
-                continue;
-            }
-            calls.pop();
-            if let Some(&(parent, _)) = calls.last() {
-                low[parent] = low[parent].min(low[node]);
-            }
-            if low[node] == index[node] {
-                while let Some(member) = stack.pop() {
-                    on_stack[member] = false;
-                    component[member] = components;
-                    if member == node {
-                        break;
-                    }
-                }
-                components += 1;
-            }
-        }
-    }
-    component
 }
 
 /// Checks the aggregates of one clause: `min` and `max` aggregate only numbers.

@@ -3,10 +3,11 @@
 use std::collections::HashMap;
 
 use super::{
-    EditError, Written, WrittenFile, body, body_text, document_text, field_values, heading, kind,
-    own_item, problems_of, read_back, resolve_item, schema, summary, unknown_field,
+    EditError, Written, WrittenFile, body, document_text, field_values, heading, moved, own_item,
+    problems_of, read_back, resolve_item, schema, unknown_field,
 };
 use crate::document::{Item, label_name};
+use crate::read::ItemSummary;
 use crate::schema::{Schema, TypeDecl};
 use crate::snapshot::Snapshot;
 use crate::work::WorkCounts;
@@ -72,7 +73,7 @@ pub fn update(
     }
 
     if !request.fields.is_empty() || !request.clear.is_empty() {
-        let kind = kind(item);
+        let kind = item.kind();
         let declared = schema.types.get(&kind).ok_or_else(|| {
             EditError::invalid(format!(
                 "the schema declares no type `{kind}`, the type of this item, so Mara cannot \
@@ -84,16 +85,11 @@ pub fn update(
         table_end = edit_rows(text, item, &groups, &cleared, &mut splices)?;
     }
 
-    let table_shift: isize = splices
-        .iter()
-        .filter(|splice| splice.range.end <= table_end)
-        .map(|splice| splice.text.len() as isize - splice.range.len() as isize)
-        .sum();
-    let expected_end = table_end.saturating_add_signed(table_shift);
+    let expected_end = moved(table_end, &splices);
     let mut body_at = None;
     if let Some(given) = request.body {
         let eol = write::line_ending(text);
-        let new_body = body_text(body(given)?, eol);
+        let new_body = write::body_text(body(given)?, eol);
         let splice = match item.body.is_empty() {
             true => Splice {
                 range: table_end..table_end,
@@ -143,18 +139,14 @@ pub fn update(
         )));
     }
     let body_end = body_at.map(|at| {
-        let shift: isize = splices[..at]
-            .iter()
-            .map(|splice| splice.text.len() as isize - splice.range.len() as isize)
-            .sum();
-        let start = splices[at].range.start.saturating_add_signed(shift);
-        start + splices[at].text.len()
+        // No splice overlaps another, so each one before it ends at or before its start.
+        moved(splices[at].range.start, &splices[..at]) + splices[at].text.len()
     });
     let old_problems = problems_of(path, file, item);
     let new = read_back(&mut ReadBack::knowing(snapshot), path, file, &splices, work)?;
     // Every change comes after the anchor, which stays where it is.
     let found = own_item(path, &new, item.span.start, body_end, old_problems)?;
-    let written = summary(path, &new.document.items[found]);
+    let written = ItemSummary::parsed(path, &new.document.items[found]);
     let files = match *new.contents == *file.contents {
         true => Vec::new(),
         false => {
@@ -222,14 +214,10 @@ fn cleared(
     let mut names = Vec::with_capacity(clear.len());
     for given in clear {
         let name = label_name(given.trim());
-        let shown = write::label(&name);
+        let shown = write::key(&name);
         if matches!(name.as_str(), "type" | "id" | "status") {
             return Err(EditError::invalid(format!(
-                "`{}` cannot be cleared: every item has one",
-                match name.as_str() {
-                    "id" => "ID",
-                    _ => &shown,
-                }
+                "`{shown}` cannot be cleared: every item has one"
             )));
         }
         if fields.iter().any(|(set, _)| *set == name) {

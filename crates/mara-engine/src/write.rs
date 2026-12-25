@@ -298,7 +298,7 @@ pub fn row(name: &str, value: &str) -> String {
     format!("| {} | {value} |", key(name))
 }
 
-fn key(name: &str) -> String {
+pub(crate) fn key(name: &str) -> String {
     match name {
         "id" => "ID".to_owned(),
         name => label(name),
@@ -306,7 +306,7 @@ fn key(name: &str) -> String {
 }
 
 /// A cell's value as the parser reads it: `\|` as `|`.
-fn read_value(cell: &str) -> String {
+pub(crate) fn read_value(cell: &str) -> String {
     cell.replace("\\|", "|")
 }
 
@@ -399,15 +399,21 @@ pub fn item(
         heading(level, title)?
     );
     text.push_str(&table(rows, eol));
-    let body: Vec<&str> = lines(body.trim_end_matches(['\n', '\r']))
-        .map(|line| line.trim_end_matches(['\n', '\r']))
-        .collect();
+    let body = body_text(body, eol);
     if !body.is_empty() {
         text.push_str(eol);
         text.push_str(eol);
-        text.push_str(&body.join(eol));
+        text.push_str(&body);
     }
     Ok(text)
+}
+
+/// `body` with the line endings of `eol` and no line ending after its last line.
+pub(crate) fn body_text(body: &str, eol: &str) -> String {
+    let lines: Vec<&str> = lines(body.trim_end_matches(['\n', '\r']))
+        .map(|line| line.trim_end_matches(['\n', '\r']))
+        .collect();
+    lines.join(eol)
 }
 
 /// The start of the requested line or, by default, the end of the document.

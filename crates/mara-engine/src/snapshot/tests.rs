@@ -12,7 +12,7 @@ const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\"]\n\n\
     [relations.satisfies]\ninverse = \"satisfied_by\"\ndescription = \"Satisfies.\"\n\
     targets = { requirement = [\"requirement\"] }\n";
 
-fn schema(text: &str) -> Arc<Schema> {
+pub(crate) fn schema(text: &str) -> Arc<Schema> {
     let (schema, diagnostics) = parse_schema(".mara/schema.toml", text.as_bytes());
     assert_eq!(diagnostics, []);
     Arc::new(schema.expect("the schema loads"))
@@ -65,6 +65,15 @@ fn document_b() -> String {
         "Repeats an ID.",
     );
     format!("{b}\n---\n\n{c}")
+}
+
+/// The snapshot of `documents`, each a path and its text.
+pub(crate) fn snapshot(documents: &[(&str, String)], schema: Option<Arc<Schema>>) -> Snapshot {
+    let inputs = documents
+        .iter()
+        .map(|(path, text)| input(path, text))
+        .collect();
+    build(inputs, schema)
 }
 
 fn build(documents: Vec<DocumentInput>, schema: Option<Arc<Schema>>) -> Snapshot {

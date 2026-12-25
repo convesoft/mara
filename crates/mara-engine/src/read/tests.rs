@@ -1,17 +1,12 @@
 //! Tests of the read operations below every host.
 
-use std::sync::Arc;
-
 use pulldown_cmark::Options;
 
 use super::distance::within;
 use super::*;
 use crate::paging::PAGE_BYTES;
-use crate::schema::{Schema, parse_schema};
-use crate::snapshot::SnapshotInputs;
 use crate::snapshot::edits_allowed;
-use crate::snapshot::tests::input;
-use crate::work::WorkCounts;
+use crate::snapshot::tests;
 
 const A: &str = "01M7D8DZ2663WP3A037SR2HJH2";
 
@@ -22,12 +17,6 @@ const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\", \"accepted\"]\n
     [relations.satisfies]\ninverse = \"satisfied_by\"\ndescription = \"Satisfies.\"\n\
     targets = { requirement = [\"requirement\"], code = [\"requirement\"] }\nacyclic = true\n";
 
-fn schema() -> Arc<Schema> {
-    let (schema, diagnostics) = parse_schema(".mara/schema.toml", SCHEMA.as_bytes());
-    assert_eq!(diagnostics, []);
-    Arc::new(schema.expect("the schema loads"))
-}
-
 fn item(mid: &str, id: &str, title: &str, rows: &str, body: &str) -> String {
     format!(
         "<a id=\"{mid}\"></a>\n\n### {title}\n\n| Type | Requirement |\n| --- | --- |\n\
@@ -36,11 +25,7 @@ fn item(mid: &str, id: &str, title: &str, rows: &str, body: &str) -> String {
 }
 
 fn snapshot(documents: &[(&str, String)]) -> Snapshot {
-    let inputs = documents
-        .iter()
-        .map(|(path, text)| input(path, text))
-        .collect();
-    SnapshotInputs::new(inputs, Some(schema()), None, None).build(&mut WorkCounts::default())
+    tests::snapshot(documents, Some(tests::schema(SCHEMA)))
 }
 
 fn documents(snapshot: &Snapshot) -> Documents<'_> {

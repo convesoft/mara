@@ -16,7 +16,7 @@ use std::sync::{Arc, OnceLock};
 use crate::diagnostic::Diagnostic;
 use crate::document::{
     self, Document, DocumentKey, Item, Link, Node, Posting, ReferenceKind, Unit, Zone, has_scheme,
-    is_mid, label_name, url_path_and_suffix,
+    is_mid, url_path_and_suffix,
 };
 use crate::facts::{self, Facts};
 use crate::hash::{Hash, KeyHasher};
@@ -262,6 +262,11 @@ impl Snapshot {
         &self.documents[entry.document].file.document.items[entry.index]
     }
 
+    /// The path of the document that holds the item at `index` of [`Snapshot::items`].
+    pub(crate) fn item_path(&self, index: usize) -> &str {
+        &self.documents[self.items[index].document].path
+    }
+
     /// The narrative units, in path order, then source order.
     pub fn units(&self) -> &[UnitEntry] {
         &self.units
@@ -452,7 +457,7 @@ impl Snapshot {
                 add(&mut self.ids, &row.value, at);
             }
             let start = self.edges.len();
-            let kind = label_name(item.value("type").unwrap_or_default());
+            let kind = item.kind();
             for (row, value) in item.rows.iter().enumerate() {
                 let relation = self
                     .schema
