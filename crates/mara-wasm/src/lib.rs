@@ -267,9 +267,10 @@ fn supplied(run: &Value, bytes: &Bytes) -> Result<(Hash, Ran), String> {
         .and_then(Value::as_str)
         .and_then(Hash::from_hex);
     let id = id.ok_or("a run has no `id`")?;
+    // A count past `usize`, 32 bits here, stays past every bound.
     let number = |name: &str| {
         let number = run.get(name).and_then(Value::as_u64);
-        number.and_then(|number| usize::try_from(number).ok())
+        number.map(|number| usize::try_from(number).unwrap_or(usize::MAX))
     };
     let part = |name: &str| match run.get(name) {
         Some(Value::Object(at)) => bytes(at),
