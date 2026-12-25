@@ -108,4 +108,8 @@ Proof: the output renamed to `group` fails one test, and a script that skips a j
 
 `main` is merged in for #360, which moved the setup of each job into background steps. The merge had no conflict.
 
-Next: this change shortens a run only with shorter Hosts jobs. The split of the two long Hosts tests follows in its own issue, and the two are measured together.
+Next: before #360 this change shortened no run, because a Hosts job ended last. With #360 a Native job on x64 ended last in all five measured reruns, so this change may now gain up to that margin, 8 s in the median, less the 2.5 s of the comparison (inferred, not measured). Shorter Hosts jobs would add to that. The split of the two long Hosts tests follows in its own issue, and the two are measured together against `main`.
+
+## Review of the merge and of the two test fixes
+
+An independent review of `b3e5bb9c` found no defect that the merge with #360 brought, and none in the workflow, the script or the required checks. The Native and Release steps have their tools below the wait, the three job outputs remain, and both sets of workflow tests hold. It confirmed that each of the two edits passed the 46 tests before the fix and fails one after it. It corrected the sentence above on what this change needs, and named two assertions that fail on a harmless edit: a description folded with `>-`, and a reworded diagnostic. Both are accepted, since the tests pin the text of the workflow and of the messages.
