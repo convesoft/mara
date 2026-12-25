@@ -27,7 +27,7 @@ fn a_real_apex_report_gives_each_contract_the_results_of_its_own_tests() {
         "REQ-RATES",
         "REQ-SETUP",
     ];
-    let mut project = project_in("apex", "3.0.2", "**/*.cls");
+    let mut project = project_in("apex", "**/*.cls");
     project.write(&CONTRACTS.map(accepted));
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
     let sources = TESTS.map(|class| {

@@ -4,43 +4,25 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-/// The fixture grammars: language, version, and the `.wasm` file's name in its directory.
-pub const GRAMMARS: &[(&str, &str, &str)] = &[
-    ("apex", "3.0.2", "tree-sitter-apex.wasm"),
-    ("css", "0.25.0", "tree-sitter-css.wasm"),
-    ("go", "0.25.0", "tree-sitter-go.wasm"),
-    ("rust", "0.24.2", "tree-sitter-rust.wasm"),
-    ("python", "0.25.0", "tree-sitter-python.wasm"),
-    ("html", "0.23.2", "tree-sitter-html.wasm"),
-    ("javascript", "0.25.0", "tree-sitter-javascript.wasm"),
-    ("typescript", "0.23.2", "tree-sitter-typescript.wasm"),
-    ("shell", "0.25.1", "tree-sitter-bash.wasm"),
-    ("yaml", "0.7.2", "tree-sitter-yaml.wasm"),
-    ("lean", "0.1.0-f5ff94e", "tree-sitter-lean-lazy.wasm"),
-    ("postgres", "19.0.0", "tree-sitter-postgres.wasm"),
-];
+use crate::grammars::{Grammar, fixture, version};
 
-/// The `.wasm` and `tags.scm` of the fixture grammar of `language`, and its version. The tags query
-/// is Mara's own in `queries/` where the grammar's release has none.
-pub fn fixture(language: &str) -> (Vec<u8>, Vec<u8>, &'static str) {
-    let (_, version, wasm) = GRAMMARS
-        .iter()
-        .find(|(name, ..)| *name == language)
-        .expect("a fixture grammar");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let directory = root.join("tests/fixtures/grammars").join(language);
-    let wasm = std::fs::read(directory.join(wasm)).unwrap();
-    let own = root.join("../../queries").join(language).join("tags.scm");
-    let tags = std::fs::read(directory.join("tags.scm"))
-        .or_else(|_| std::fs::read(own))
-        .unwrap();
-    (wasm, tags, version)
+/// The arguments of `code add` that add the fixture's version of `language` from the repository `url`.
+pub fn code_add<'a>(language: &'a str, url: &'a str) -> [&'a str; 7] {
+    let version = version(language);
+    [
+        "code",
+        "add",
+        language,
+        "--repository",
+        url,
+        "--version",
+        version,
+    ]
 }
 
 /// A running server, stopped on drop.
@@ -86,6 +68,13 @@ impl GrammarServer {
         }
     }
 
+    /// A server that serves the fixture grammar of `language`.
+    pub fn of(language: &str) -> GrammarServer {
+        let server = GrammarServer::start();
+        server.serve_grammar(fixture(language));
+        server
+    }
+
     /// The repository's URL, without a final `/`.
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
@@ -96,10 +85,11 @@ impl GrammarServer {
         self.files.lock().unwrap().insert(path.to_owned(), contents);
     }
 
-    /// Serves `wasm` and `tags` in the layout of a given repository.
-    pub fn serve_grammar(&self, language: &str, version: &str, wasm: Vec<u8>, tags: Vec<u8>) {
-        self.serve(&format!("/{language}/{version}/grammar.wasm"), wasm);
-        self.serve(&format!("/{language}/{version}/tags.scm"), tags);
+    /// Serves `grammar` in the layout of a given repository.
+    pub fn serve_grammar(&self, grammar: Grammar) {
+        let base = format!("/{}/{}", grammar.language, grammar.version);
+        self.serve(&format!("{base}/grammar.wasm"), grammar.wasm);
+        self.serve(&format!("{base}/tags.scm"), grammar.tags);
     }
 
     /// The connections made so far, its own aside.

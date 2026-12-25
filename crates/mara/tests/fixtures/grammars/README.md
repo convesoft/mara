@@ -1,6 +1,6 @@
 # Grammar fixtures
 
-Files of tree-sitter grammars for the [grammar tests](../../code/grammar.rs). Each `.wasm` is the unchanged release asset, except Apex's, which its project publishes without a release, and Lean's, which Mara builds because that grammar has no release. Each `tags.scm` is `queries/tags.scm` from the release's `tree-sitter-<language>.tar.gz`. A directory without a `tags.scm` is of a grammar that has none or lacks declarations, and the tests take [Mara's own](../../../../../queries). Each directory keeps the grammar's licence as `LICENSE`: BSD-3-Clause for PostgreSQL, MIT for the others.
+Files of tree-sitter grammars for the [grammar tests](../../code/grammar.rs). Each `.wasm` is the unchanged release asset, except Apex's, which its project publishes without a release, and Lean's, which Mara builds because that grammar has no release. Each `tags.scm` is `queries/tags.scm` from the release's `tree-sitter-<language>.tar.gz`. A directory without a `tags.scm` is of a grammar that has none or lacks declarations, and the tests take [Mara's own](../../../../../queries). [The table of fixture grammars](../../support/grammars.rs) gives each one's version, file, tags query and comment prefixes. Each directory keeps the grammar's licence as `LICENSE`: BSD-3-Clause for PostgreSQL, MIT for the others.
 
 | File | Source | SHA-256 |
 | --- | --- | --- |

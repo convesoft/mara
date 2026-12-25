@@ -10,26 +10,10 @@ use serde_json::{Map, Value, json};
 
 use crate::cli::Code;
 use crate::corpus::{CANDIDATE, Corpus};
-use crate::grammar_server::{GrammarServer, fixture};
+use crate::grammar_server::{GrammarServer, code_add};
+use crate::grammars::{cache_tests, checksum, fixture, grammar_pin, pin, tests_pin};
 use crate::restore::Written;
 use crate::{PULL_REQUEST_SIZES, SEED, cli, mcp, restore, scaling};
-
-/// A server with the fixture Rust grammar, and its `code add` arguments.
-fn repository() -> (GrammarServer, Vec<String>) {
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    server.serve_grammar("rust", version, wasm, tags);
-    let args = [
-        "code",
-        "add",
-        "rust",
-        "--repository",
-        &server.url(),
-        "--version",
-        version,
-    ];
-    (server, args.map(str::to_owned).to_vec())
-}
 
 fn temporary(prefix: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -45,7 +29,7 @@ fn configuration(root: &Path) -> PathBuf {
 
 /// Runs `code add` with `args` in `root` and a new `HOME`, requires that it pinned the grammar
 /// in the configuration, which held `original`, and returns its counts.
-fn pinned_by(root: &Path, args: &[String], original: &[u8]) -> WorkCounts {
+fn pinned_by(root: &Path, args: &[&str], original: &[u8]) -> WorkCounts {
     let home = temporary("mara-home-");
     let run = cli::run_with(root, args, &[("HOME", home.path())], 0);
     let config = fs::read(configuration(root)).unwrap();
@@ -62,7 +46,9 @@ fn pinned_by(root: &Path, args: &[String], original: &[u8]) -> WorkCounts {
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn code_add_counts() {
-    let (server, args) = repository();
+    let server = GrammarServer::of("rust");
+    let url = server.url();
+    let args = code_add("rust", &url);
     let corpora: Vec<(usize, Corpus, Vec<u8>)> = PULL_REQUEST_SIZES
         .iter()
         .map(|&size| {
@@ -113,7 +99,9 @@ fn code_add_growth_per_doubling() {
         .iter()
         .map(|&size| (size, Corpus::generate(size, SEED)))
         .collect();
-    let (_server, args) = repository();
+    let server = GrammarServer::of("rust");
+    let url = server.url();
+    let args = code_add("rust", &url);
     let home = temporary("mara-home-");
     let env = [("HOME", home.path())];
     scaling::check_writes(
@@ -134,42 +122,24 @@ fn outdated(corpora: &[(usize, Corpus)]) -> tempfile::TempDir {
         toml::from_str(include_str!("../../src/cli/code/catalog.toml")).unwrap();
     let entry = &catalog["languages"]["rust"];
     let text = |value: &toml::Value| value.as_str().unwrap().to_owned();
-    let hex = |value: &toml::Value| text(value).replace("blake3:", "");
     let commit = text(&entry["tests"]["commit"]);
-    let (wasm, tags, version) = fixture("rust");
     let home = temporary("mara-home-");
-    let cache = home.path().join(".cache/mara");
-    let grammar = cache.join(format!(
-        "grammars/rust/{version}/{}",
-        hex(&entry["checksum"])
-    ));
-    fs::create_dir_all(&grammar).unwrap();
-    fs::write(grammar.join("grammar.wasm"), wasm).unwrap();
-    fs::write(grammar.join("tags.scm"), tags).unwrap();
+    let rust = fixture("rust");
+    assert_eq!(rust.checksum(), text(&entry["checksum"]));
+    rust.cache(home.path());
     let query = std::process::Command::new("git")
         .args(["show", &format!("{commit}:queries/rust/tests.scm")])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .unwrap();
     assert!(query.status.success(), "{query:?}");
-    let tests = cache.join(format!(
-        "tests/rust/{commit}/{}",
-        hex(&entry["tests"]["checksum"])
-    ));
-    fs::create_dir_all(&tests).unwrap();
-    fs::write(tests.join("tests.scm"), query.stdout).unwrap();
-    let header = "[code.languages.rust]\n";
-    let pins = format!(
-        "{header}grammar = {{ version = \"{version}\", checksum = \"{}\" }}\n\
-         tests = {{ commit = \"{}\", checksum = \"{}\" }}\n",
-        text(&entry["checksum"]),
-        "1a".repeat(20),
-        text(&entry["superseded"][0])
-    );
+    let tests = checksum(&query.stdout);
+    assert_eq!(tests, text(&entry["tests"]["checksum"]));
+    cache_tests(home.path(), "rust", &commit, &query.stdout);
+    let old = tests_pin(&"1a".repeat(20), &text(&entry["superseded"][0]));
     for (_, corpus) in corpora {
-        let path = configuration(corpus.root());
-        let config = fs::read_to_string(&path).unwrap();
-        fs::write(&path, config.replacen(header, &pins, 1)).unwrap();
+        pin(corpus.root(), "rust", &old);
+        pin(corpus.root(), "rust", &rust.pin());
     }
     home
 }
@@ -246,22 +216,12 @@ struct Probe {
 fn no_other_operation_connects_to_another_machine() {
     let corpus = Corpus::generate(1, SEED);
     let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    let checksum = mara::grammar::checksum(&wasm, &tags);
     let config_path = corpus.root().join(".mara/config.toml");
     let config = fs::read_to_string(&config_path).unwrap();
-    let header = "[code.languages.rust]\n";
     assert_eq!(config.matches("[code.languages.").count(), 1, "{config}");
-    let pin = format!(
-        "grammar = {{ version = \"{version}\", checksum = \"blake3:{checksum}\", repository = \
-         \"{}\" }}\n",
-        server.url()
-    );
-    fs::write(
-        &config_path,
-        config.replacen(header, &format!("{header}{pin}"), 1),
-    )
-    .unwrap();
+    let rust = fixture("rust");
+    let line = grammar_pin(rust.version, &rust.checksum(), Some(&server.url()));
+    pin(corpus.root(), "rust", &line);
     // The cache the binary reads on Linux without `XDG_CACHE_HOME`.
     let home = temporary("mara-home-");
     let cache = home.path().join(".cache/mara/grammars");

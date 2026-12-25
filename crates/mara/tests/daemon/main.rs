@@ -35,6 +35,8 @@ mod client;
 mod deadlines;
 mod fresh;
 mod grammar;
+#[path = "../support/grammars.rs"]
+mod grammars;
 mod mcp;
 mod parity;
 mod reads;

@@ -1,37 +1,19 @@
 //! `code update` and the warning of `project validate` through the real CLI, with a test catalog and
 //! a loopback server, and `HOME` inside the test's temporary directory.
 
-use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 
-use mara_engine::hash::Hash;
 use serde_json::{Value, json};
 
 use crate::add::{cached, failure};
-use crate::grammar_server::{GrammarServer, fixture};
-use crate::{Project, test_query, unchanged};
+use crate::catalog::{Catalog, tests_path};
+use crate::grammar_server::GrammarServer;
+use crate::grammars::{checksum, fixture, grammar_pin, test_query, tests_pin, version};
+use crate::{Project, unchanged};
 
 /// Commits of the test queries: the catalog's, and an earlier one.
 const NEW: &str = "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b";
 const OLD: &str = "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a";
-
-fn checksum(contents: &[u8]) -> String {
-    format!("blake3:{}", Hash::of_bytes(contents))
-}
-
-fn grammar_checksum(language: &str) -> String {
-    let (wasm, tags, _) = fixture(language);
-    format!("blake3:{}", mara::grammar::checksum(&wasm, &tags))
-}
-
-/// Mara's test query of `language`, or a stand-in for Python, which has none.
-fn query(language: &str) -> Vec<u8> {
-    match language {
-        "python" => b"; a query".to_vec(),
-        _ => test_query(language),
-    }
-}
 
 /// The checksums of a grammar and a test query of an earlier catalog.
 fn old_grammar() -> String {
@@ -45,55 +27,25 @@ fn old_tests() -> String {
 /// them and lists the earlier ones.
 fn catalog(languages: &[&str]) -> (GrammarServer, tempfile::NamedTempFile) {
     let server = GrammarServer::start();
-    let url = server.url();
-    let mut text = format!("tests = \"{url}\"\n");
+    let mut catalog = Catalog::new(&server, languages);
     for language in languages {
-        let (wasm, tags, version) = fixture(language);
-        server.serve_grammar(language, version, wasm, tags);
-        let query = query(language);
-        let tests = checksum(&query);
-        server.serve(&format!("/{NEW}/queries/{language}/tests.scm"), query);
-        write!(
-            text,
-            "[languages.{language}]\nversion = \"{version}\"\n\
-             wasm = \"{url}/{language}/{version}/grammar.wasm\"\n\
-             tags = [\"{url}/{language}/{version}/tags.scm\"]\nchecksum = \"{}\"\n\
-             extensions = [\"x\"]\ncomment_prefixes = [\"//\"]\n\
-             tests = {{ commit = \"{NEW}\", checksum = \"{tests}\" }}\n\
-             superseded = [\"{}\", \"{}\"]\n",
-            grammar_checksum(language),
-            old_grammar(),
-            old_tests()
-        )
-        .unwrap();
+        let query = test_query(language);
+        catalog.set_tests(language, NEW, &checksum(&query));
+        catalog.set(language, "superseded", vec![old_grammar(), old_tests()]);
+        server.serve(&tests_path(language, NEW), query);
     }
-    let file = tempfile::NamedTempFile::new().unwrap();
-    fs::write(file.path(), text).unwrap();
-    (server, file)
-}
-
-fn grammar(version: &str, checksum: &str) -> String {
-    format!("grammar = {{ version = \"{version}\", checksum = \"{checksum}\" }}")
-}
-
-fn tests(commit: &str, checksum: &str) -> String {
-    format!("tests = {{ commit = \"{commit}\", checksum = \"{checksum}\" }}")
+    (server, catalog.write())
 }
 
 /// A project that declares each language with the lines given.
 fn project(languages: &[(&str, String)]) -> Project {
     let project = Project::bare();
     project.run(&["project", "init"], 0);
-    let mut config = project.read(".mara/config.toml") + "\n[code]\nformat_version = 1\n";
     for (language, lines) in languages {
-        write!(
-            config,
-            "\n[code.languages.{language}]\ninclude = [\"{language}/**\"]\n\
-             comment_prefixes = [\"//\"]\n{lines}\n"
-        )
-        .unwrap();
+        project.declare(language, &[&format!("{language}/**")]);
+        let config = project.read(".mara/config.toml");
+        project.write(".mara/config.toml", format!("{config}{lines}\n"));
     }
-    project.write(".mara/config.toml", config);
     project
 }
 
@@ -139,11 +91,10 @@ fn states(result: &Value) -> Vec<(&str, &str)> {
 )]
 fn outdated_pins_are_named_and_replaced_for_one_language_or_all() {
     let (server, file) = catalog(&["rust", "python", "typescript"]);
-    let version = |language: &str| fixture(language).2;
-    let old_query = tests(OLD, &old_tests());
-    let new_query = |language: &str| tests(NEW, &checksum(&test_query(language)));
-    let current = |language: &str| grammar(version(language), &grammar_checksum(language));
-    let old_grammar = grammar("0.0.1", &old_grammar());
+    let old_query = tests_pin(OLD, &old_tests());
+    let new_query = |language: &str| tests_pin(NEW, &checksum(&test_query(language)));
+    let current = |language: &str| fixture(language).pin();
+    let old_grammar = grammar_pin("0.0.1", &old_grammar(), None);
     let mut project = project(&[
         ("rust", format!("{old_grammar} # why\n{old_query}")),
         ("python", current("python")),
@@ -240,31 +191,33 @@ fn a_kept_unknown_or_given_pin_is_left_without_a_warning() {
     let (server, file) = catalog(&["rust", "python", "typescript", "javascript"]);
     let old = format!(
         "{}\n{}",
-        grammar("0.0.1", &old_grammar()),
-        tests(OLD, &old_tests())
+        grammar_pin("0.0.1", &old_grammar(), None),
+        tests_pin(OLD, &old_tests())
     );
     let given = format!(
-        "grammar = {{ version = \"0.0.1\", checksum = \"{}\", repository = \"{}\" }}\n{}",
-        old_grammar(),
-        server.url(),
-        tests(OLD, &old_tests())
+        "{}\n{}",
+        grammar_pin("0.0.1", &old_grammar(), Some(&server.url())),
+        tests_pin(OLD, &old_tests())
     );
     let later = checksum(b"a later file");
-    let (_, _, version) = fixture("javascript");
     let project = project(&[
         ("rust", format!("{old}\nkeep_pins = true")),
         ("python", given),
         // An outdated query beside a grammar that the catalog does not know.
         (
             "typescript",
-            format!("{}\n{}", grammar("9.0.0", &later), tests(OLD, &old_tests())),
+            format!(
+                "{}\n{}",
+                grammar_pin("9.0.0", &later, None),
+                tests_pin(OLD, &old_tests())
+            ),
         ),
         (
             "javascript",
             format!(
                 "{}\n{}",
-                grammar(version, &grammar_checksum("javascript")),
-                tests(OLD, &later)
+                fixture("javascript").pin(),
+                tests_pin(OLD, &later)
             ),
         ),
         ("go", String::new()),
@@ -306,15 +259,14 @@ fn a_kept_unknown_or_given_pin_is_left_without_a_warning() {
 fn an_update_that_fails_leaves_every_pin() {
     let (server, file) = catalog(&["rust", "typescript"]);
     let lines = |language: &str| {
-        let (_, _, version) = fixture(language);
-        let grammar = grammar(version, &grammar_checksum(language));
-        format!("{grammar}\n{}", tests(OLD, &old_tests()))
+        let grammar = fixture(language).pin();
+        format!("{grammar}\n{}", tests_pin(OLD, &old_tests()))
     };
     let mut project = project(&[("rust", lines("rust")), ("typescript", lines("typescript"))]);
     let home = project.home();
     let before = project.tree();
     let env = [("MARA_TEST_GRAMMAR_CATALOG", file.path())];
-    let path = format!("/{NEW}/queries/typescript/tests.scm");
+    let path = tests_path("typescript", NEW);
 
     // The second file is not what the catalog says.
     server.serve(&path, b"; other".to_vec());
@@ -348,7 +300,7 @@ fn an_update_that_fails_leaves_every_pin() {
     );
     project.write(
         ".mara/config.toml",
-        config.replace(&tests(NEW, &new), &table),
+        config.replace(&tests_pin(NEW, &new), &table),
     );
     let connections = server.connections();
     let code = failure(&project, &["code", "update"], &env, 1);
@@ -361,9 +313,8 @@ fn an_update_that_fails_leaves_every_pin() {
 #[test]
 fn the_shipped_catalog_names_the_query_that_misses_titles() {
     let old = "blake3:e92236818d82d6ccaa24a74f75a8c38675e1919f87fbcc20021a6700a4e4f231";
-    let (_, _, version) = fixture("typescript");
-    let grammar = grammar(version, &grammar_checksum("typescript"));
-    let project = project(&[("typescript", format!("{grammar}\n{}", tests(OLD, old)))]);
+    let grammar = fixture("typescript").pin();
+    let project = project(&[("typescript", format!("{grammar}\n{}", tests_pin(OLD, old)))]);
     let config = project.read(".mara/config.toml");
     let line = 1 + config
         .lines()

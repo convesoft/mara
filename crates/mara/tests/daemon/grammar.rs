@@ -8,26 +8,22 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::grammars::{Grammar, declare, fixture};
 use crate::{Test, finish};
 
 /// A project in `name/` of the test's directory with an invariant over code links and the grammar
 /// of grammar tests for `language`, `rust` or `python`, pinned and in the per-user cache of
 /// `home/` in the test's directory: its root and `HOME`.
 pub(crate) fn grammar_project(test: &Test, name: &str, language: &str) -> (PathBuf, String) {
-    grammar_project_with(test, name, language, None)
+    grammar_project_with(test, name, fixture(language))
 }
 
-/// [`grammar_project`] with `tags` in place of the fixture's `tags.scm`, pinned with them.
-fn grammar_project_with(
-    test: &Test,
-    name: &str,
-    language: &str,
-    tags: Option<&[u8]>,
-) -> (PathBuf, String) {
-    let (version, extension, prefix) = match language {
-        "rust" => ("0.24.2", "rs", "//"),
-        "python" => ("0.25.0", "py", "#"),
-        _ => panic!("no fixture grammar for {language}"),
+/// [`grammar_project`] with `grammar`, of `rust` or `python`.
+fn grammar_project_with(test: &Test, name: &str, grammar: Grammar) -> (PathBuf, String) {
+    let (extension, source) = match grammar.language {
+        "rust" => ("rs", "// @mara implements REQ-ONE\npub fn one() {}\n"),
+        "python" => ("py", "# @mara implements REQ-ONE\ndef one():\n    pass\n"),
+        other => panic!("no code of {other} for the project"),
     };
     let project = test.project_in(name);
     let schema = format!(
@@ -38,23 +34,6 @@ fn grammar_project_with(
     );
     fs::write(project.join(".mara/schema.toml"), schema).unwrap();
     let home = test.path().join("home");
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/grammars")
-        .join(language);
-    let wasm = fs::read(fixtures.join(format!("tree-sitter-{language}.wasm"))).unwrap();
-    let tags = tags.map_or_else(
-        || fs::read(fixtures.join("tags.scm")).unwrap(),
-        <[u8]>::to_vec,
-    );
-    let checksum = mara::grammar::checksum(&wasm, &tags);
-    let cache = home
-        .join(".cache/mara/grammars")
-        .join(language)
-        .join(version)
-        .join(checksum.to_string());
-    fs::create_dir_all(&cache).unwrap();
-    fs::write(cache.join(mara::grammar::WASM_FILE), wasm).unwrap();
-    fs::write(cache.join(mara::grammar::TAGS_FILE), tags).unwrap();
     fs::create_dir_all(project.join(".mara/rules")).unwrap();
     fs::write(
         project.join(".mara/rules/code.dl"),
@@ -64,18 +43,14 @@ fn grammar_project_with(
     let config = format!(
         "{}\n[rules]\nprograms = [\".mara/rules/*.dl\"]\n\n[invariants.implemented]\n\
          program = \".mara/rules/code.dl\"\nrelation = \"linked\"\nseverity = \"warning\"\n\
-         message = \"Code implements this requirement\"\n\n[code]\nformat_version = 1\n\n\
-         [code.languages.{language}]\ninclude = [\"src/**/*.{extension}\"]\n\
-         comment_prefixes = [\"{prefix}\"]\n\
-         grammar = {{ version = \"{version}\", checksum = \"blake3:{checksum}\" }}\n",
+         message = \"Code implements this requirement\"\n",
         crate::CONFIG
     );
     fs::write(project.join(".mara/config.toml"), config).unwrap();
+    let include = format!("src/**/*.{extension}");
+    declare(&project, grammar.language, &[&include]);
+    grammar.install(&project, &home);
     fs::create_dir(project.join("src")).unwrap();
-    let source = match language {
-        "rust" => "// @mara implements REQ-ONE\npub fn one() {}\n",
-        _ => "# @mara implements REQ-ONE\ndef one():\n    pass\n",
-    };
     fs::write(project.join(format!("src/lib.{extension}")), source).unwrap();
     (project, home.to_str().unwrap().to_owned())
 }
@@ -121,8 +96,12 @@ fn unavailable(result: &Value) -> Vec<String> {
 #[test]
 fn a_grammar_load_holds_up_only_requests_for_its_grammar() {
     let test = Test::new();
-    let (first, home) = grammar_project_with(&test, "first", "rust", Some(BROKEN_TAGS));
-    let (second, _) = grammar_project_with(&test, "second", "rust", Some(BROKEN_TAGS));
+    let broken = || Grammar {
+        tags: BROKEN_TAGS.to_vec(),
+        ..fixture("rust")
+    };
+    let (first, home) = grammar_project_with(&test, "first", broken());
+    let (second, _) = grammar_project_with(&test, "second", broken());
     let (other, _) = grammar_project(&test, "other", "python");
     let events = test.path().join("events");
     fs::create_dir(&events).unwrap();
@@ -213,13 +192,7 @@ fn the_daemon_loads_a_grammar_again_only_when_its_files_change() {
     assert_eq!(count(&events, "load rust"), 1, "loads of unchanged files");
 
     // The cached `.wasm` rewritten with the same bytes and another mtime: its stats change.
-    let cache = Path::new(&home).join(".cache/mara/grammars/rust/0.24.2");
-    let directory = fs::read_dir(&cache)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+    let directory = fixture("rust").directory(Path::new(&home));
     let wasm = directory.join(mara::grammar::WASM_FILE);
     let file = fs::File::options().write(true).open(&wasm).unwrap();
     let modified = file.metadata().unwrap().modified().unwrap();

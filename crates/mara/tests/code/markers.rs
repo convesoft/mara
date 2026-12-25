@@ -9,7 +9,7 @@ use crate::{Project, documents, unchanged};
 
 /// Markers as developers write them, each naming REQ-LOGIN, and their locations.
 fn written() -> Project {
-    let project = Project::new();
+    let project = Project::new(&["rust", "python", "typescript"]);
     project.write(
         "src/login.rs",
         "//! Signing in.\n\n// @mara implements REQ-LOGIN\npub fn login() {\n    \
@@ -173,7 +173,7 @@ fn links_markers_as_developers_write_them() {
 
 #[test]
 fn reports_markers_that_do_not_resolve() {
-    let project = Project::new();
+    let project = Project::new(&["rust"]);
     project.write(
         "src/invalid.rs",
         "// @mara implements\n// @mara implements REQ-LOGIN REQ-AUDIT\n\
@@ -236,7 +236,7 @@ fn reports_markers_that_do_not_resolve() {
 
 #[test]
 fn ignores_what_is_no_marker_or_no_input() {
-    let project = Project::new();
+    let project = Project::new(&["rust"]);
     project.write(
         "src/words.rs",
         "// see @mara implements REQ-LOGIN\nlet s = \"// @mara implements REQ-LOGIN\";\n",
@@ -258,7 +258,7 @@ fn ignores_what_is_no_marker_or_no_input() {
 /// `.gitignore` on the way to it that Mara cannot apply, fails as not found and says why.
 #[test]
 fn get_of_code_hidden_by_a_problem_reports_it() {
-    let project = Project::new();
+    let project = Project::new(&["rust"]);
     project.write("src/.gitignore", "[z-a].rs\n");
     project.write("src/lib.rs", "// @mara implements REQ-LOGIN\nfn lib() {}\n");
     for address in ["src/lib.rs", "src/lib.rs:2"] {
@@ -281,7 +281,7 @@ fn get_of_code_hidden_by_a_problem_reports_it() {
 
 #[test]
 fn links_copies_and_repeated_ids_to_each() {
-    let project = Project::new();
+    let project = Project::new(&["rust"]);
     let marker = "fn a() {}\n// @mara implements REQ-LOGIN\n";
     project.write("src/one/copy.rs", marker);
     project.write("src/two/copy.rs", marker);
@@ -382,7 +382,7 @@ fn a_code_table_without_languages_declares_none() {
 /// A code file whose name ends in `.mara.md`, outside the document patterns, is read as code.
 #[test]
 fn a_code_file_may_end_in_mara_md() {
-    let project = Project::new();
+    let project = Project::new(&["rust"]);
     let config = project.read(".mara/config.toml");
     project.write(
         ".mara/config.toml",

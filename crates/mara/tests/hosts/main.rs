@@ -8,6 +8,8 @@
 #[path = "../support/corpus.rs"]
 mod corpus;
 mod fixtures;
+#[path = "../support/grammars.rs"]
+mod grammars;
 #[path = "../support/legacy_project.rs"]
 mod legacy_project;
 mod node;

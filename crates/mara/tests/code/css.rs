@@ -5,17 +5,16 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::catalog::Catalog;
 use crate::grammar::{at, links, unavailable};
-use crate::grammar_server::{GrammarServer, fixture};
+use crate::grammar_server::GrammarServer;
+use crate::grammars::fixture;
 use crate::{Project, unchanged};
 
 /// A project that reads `styles/**/*.css` with the CSS grammar and the catalog's comment prefixes.
 fn project() -> Project {
-    let mut project = Project::new();
-    let config = project.read(".mara/config.toml");
-    let css = "\n[code.languages.css]\ninclude = [\"styles/**/*.css\"]\n\
-               comment_prefixes = [\"/*\", \"/**\", \"*\"]\n";
-    project.write(".mara/config.toml", config + css);
+    let mut project = Project::new(&[]);
+    project.declare("css", &["styles/**/*.css"]);
     project.install_grammar("css");
     project
 }
@@ -100,16 +99,9 @@ fn the_nearest_rule_or_at_rule_owns_a_marker() {
     let project = project();
     let marker = "/*\n * @mara implements REQ-LOGIN\n */";
     project.write("styles/app.css", SHEET.replace('~', marker));
-    let args = [
-        "relation",
-        "list",
-        "REQ-LOGIN",
-        "--relation",
-        "implemented_by",
-    ];
-    let result = project.json(&[&args[..], &["--limit", "100"]].concat(), 0);
-    let owners: Vec<Option<&str>> = (result["connections"].as_array().unwrap().iter())
-        .map(|connection| connection["neighbour"]["declaration"].as_str())
+    let owners = links(&project, "REQ-LOGIN", "implemented_by");
+    let owners: Vec<Option<&str>> = (owners.iter())
+        .map(|(_, _, declaration, _)| declaration.as_str())
         .collect();
     let card = ".card, a[href=\"}\"] > .title::after";
     assert_eq!(
@@ -236,19 +228,9 @@ fn without_its_grammar_css_is_read_by_line() {
 )]
 fn code_add_declares_css_from_the_shipped_catalog() {
     let server = GrammarServer::start();
-    let mut text = include_str!("../../src/cli/code/catalog.toml").to_owned();
-    let catalog: toml::Table = toml::from_str(&text).unwrap();
-    let entry = &catalog["languages"]["css"];
-    let (wasm, tags, version) = fixture("css");
-    for (url, contents) in [(&entry["wasm"], &wasm), (&entry["tags"][0], &tags)] {
-        let url = url.as_str().unwrap();
-        let (host, path) = url.split_at(url[8..].find('/').unwrap() + 8);
-        server.serve(path, contents.clone());
-        text = text.replace(host, &server.url());
-    }
+    let file = Catalog::shipped(&server, &["css"]).write();
+    let css = fixture("css");
     let mut project = Project::bare();
-    let file = tempfile::NamedTempFile::new().unwrap();
-    fs::write(file.path(), text).unwrap();
     project.run(&["project", "init"], 0);
     project.write(
         "docs/req.mara.md",
@@ -272,11 +254,10 @@ fn code_add_declares_css_from_the_shipped_catalog() {
         (&result["fetched"], &result["tests"]),
         (&true.into(), &Value::Null)
     );
-    let checksum = entry["checksum"].as_str().unwrap();
     let declared = format!(
         "\n[code.languages.css]\ninclude = [\"**/*.css\"]\n\
-         comment_prefixes = [\"/*\", \"/**\", \"*\"]\n\
-         grammar = {{ version = \"{version}\", checksum = \"{checksum}\" }}\n"
+         comment_prefixes = [\"/*\", \"/**\", \"*\"]\n{}\n",
+        css.pin()
     );
     let config = project.read(".mara/config.toml");
     assert!(config.ends_with(&declared), "{config}");

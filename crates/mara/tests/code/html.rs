@@ -1,5 +1,5 @@
-//! Markers in HTML comments with tree-sitter-html and Mara's tags query, through the CLI, the
-//! daemon and `mara mcp`.
+//! Markers in HTML comments with tree-sitter-html and Mara's tags query, through the CLI and
+//! the daemon.
 
 use std::fs;
 
@@ -52,11 +52,8 @@ const PAGE: &str = r#"<!DOCTYPE html>
 
 /// A project with [`PAGE`] whose configuration declares HTML at the basic level.
 fn basic() -> Project {
-    let project = Project::new();
-    let declared =
-        "\n[code.languages.html]\ninclude = [\"**/*.html\"]\ncomment_prefixes = [\"<!--\"]\n";
-    let config = project.read(".mara/config.toml") + declared;
-    project.write(".mara/config.toml", config);
+    let project = Project::new(&[]);
+    project.declare("html", &["**/*.html"]);
     project.write(PATH, PAGE);
     project
 }

@@ -7,57 +7,24 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::grammars::{declare, fixture, install_tests};
 use crate::{Project, accepted, retired, rows};
 
 mod apex;
 
-/// The commit that the test query is pinned to, which nothing fetches.
-const COMMIT: &str = "0000000000000000000000000000000000000000";
-
 /// A lean project with the fixture Rust grammar and Mara's test query cached and pinned for `crates/**/*.rs`.
 pub fn project() -> Project {
-    project_in("rust", "0.24.2", "crates/**/*.rs")
+    project_in("rust", "crates/**/*.rs")
 }
 
-/// A lean project with the fixture grammar `version` of `language` and Mara's test query cached and
-/// pinned for the files `include`.
-fn project_in(language: &str, version: &str, include: &str) -> Project {
+/// A lean project with the fixture grammar of `language` and Mara's test query cached and pinned for the
+/// files `include`.
+fn project_in(language: &str, include: &str) -> Project {
     let project = Project::from_template("lean");
-    let (grammar, prefix) = match language {
-        "shell" => ("bash", "#"),
-        "python" => (language, "#"),
-        "lean" => ("lean-lazy", "--"),
-        "postgres" => (language, "--"),
-        _ => (language, "//"),
-    };
-    let queries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../queries");
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars");
-    let fixtures = fixtures.join(language);
-    let wasm = fs::read(fixtures.join(format!("tree-sitter-{grammar}.wasm"))).unwrap();
-    // A grammar without a tags query has Mara's own.
-    let tags = fs::read(fixtures.join("tags.scm"))
-        .or_else(|_| fs::read(queries.join(language).join("tags.scm")))
-        .unwrap();
-    let checksum = mara::grammar::checksum(&wasm, &tags);
-    let cache = project.root().join("home/.cache/mara");
-    let grammar = cache.join(format!("grammars/{language}/{version}/{checksum}"));
-    fs::create_dir_all(&grammar).unwrap();
-    fs::write(grammar.join(mara::grammar::WASM_FILE), wasm).unwrap();
-    fs::write(grammar.join(mara::grammar::TAGS_FILE), tags).unwrap();
-    let tests = fs::read(queries.join(language).join("tests.scm")).unwrap();
-    let tests_checksum = mara_engine::hash::Hash::of_bytes(&tests);
-    let query = cache.join(format!("tests/{language}/{COMMIT}/{tests_checksum}"));
-    fs::create_dir_all(&query).unwrap();
-    fs::write(query.join(mara::grammar::TESTS_FILE), tests).unwrap();
-    let path = project.path().join(".mara/config.toml");
-    let config = fs::read_to_string(&path).unwrap();
-    let code = format!(
-        "\n[code]\nformat_version = 1\n\n[code.languages.{language}]\ninclude = [\"{include}\"]\n\
-         comment_prefixes = [\"{prefix}\"]\n\
-         grammar = {{ version = \"{version}\", checksum = \"blake3:{checksum}\" }}\n\
-         tests = {{ commit = \"{COMMIT}\", checksum = \"blake3:{tests_checksum}\" }}\n"
-    );
-    fs::write(path, config + &code).unwrap();
+    let (root, home) = (project.path(), project.root().join("home"));
+    declare(&root, language, &[include]);
+    fixture(language).install(&root, &home);
+    install_tests(&root, &home, language);
     project
 }
 
@@ -783,7 +750,7 @@ fn a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests() {
         "shared",
         "teardown.test",
     ];
-    let mut project = project_in("typescript", "0.23.2", "web/**/*.ts");
+    let mut project = project_in("typescript", "web/**/*.ts");
     let contracts = [
         "REQ-PLAIN",
         "REQ-TABLE",
@@ -939,7 +906,7 @@ fn a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests() {
 fn a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests() {
     const FILES: [&str; 3] = ["shared.py", "test_broken.py", "test_notes.py"];
     const NOTES: &str = "web/test_notes.py";
-    let mut project = project_in("python", "0.25.0", "web/**/*.py");
+    let mut project = project_in("python", "web/**/*.py");
     let contracts = [
         "REQ-SHARED",
         "REQ-BROKEN",
@@ -1079,7 +1046,7 @@ fn a_real_bats_report_gives_each_contract_the_results_of_its_own_tests() {
         (GREET, "@test \"works\"", "REQ-GREET"),
         (BROKEN, "@test \"never runs\"", "REQ-BROKEN"),
     ];
-    let mut project = project_in("shell", "0.25.1", "test/**/*.bats");
+    let mut project = project_in("shell", "test/**/*.bats");
     project.write(&linked.map(|(_, _, contract)| accepted(contract)));
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
     let code = [SLUG, GREET, BROKEN].map(|path| {
@@ -1208,7 +1175,7 @@ fn a_real_go_report_gives_each_contract_the_results_of_its_own_tests() {
         "REQ-TABLE",
         "REQ-TAGGED",
     ];
-    let mut project = project_in("go", "0.25.0", "app/**/*.go");
+    let mut project = project_in("go", "app/**/*.go");
     project.write(&CONTRACTS.map(accepted));
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
     let code = FILES.map(|file| {
@@ -1351,7 +1318,7 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
         (FUNCTIONS, "CREATE FUNCTION app.test_skip", "REQ-OFFLINE"),
         (FUNCTIONS, "CREATE FUNCTION app.setup", "REQ-SETUP"),
     ];
-    let mut project = project_in("postgres", "19.0.0", "**/*.sql");
+    let mut project = project_in("postgres", "**/*.sql");
     project.write(&linked.map(|(_, _, contract)| accepted(contract)));
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results/pg_prove");
     let code = [INVOICE, NAMES, SCHEMA, UNIT, FUNCTIONS].map(|path| {
@@ -1551,7 +1518,7 @@ fn an_lspec_case_gives_no_result_to_a_test_with_a_name_like_its_own() {
         "REQ-TITLE|title|title|pass",
     ];
     let contracts = expected.map(|row| row.split_once('|').unwrap().0);
-    let mut project = project_in("lean", "0.1.0-f5ff94e", "Tests/**/*.lean");
+    let mut project = project_in("lean", "Tests/**/*.lean");
     project.write(&contracts.map(accepted));
     project.code(&[(EDGES, source.clone())]);
     let cases = lspec_cases(&project, "lspec-edges.txt", EDGES, "now");
@@ -1593,7 +1560,7 @@ fn a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests() {
     ];
     let contracts = expected.map(|row| row.split_once('|').unwrap().0);
     expected.sort_unstable();
-    let mut project = project_in("lean", "0.1.0-f5ff94e", "Tests/**/*.lean");
+    let mut project = project_in("lean", "Tests/**/*.lean");
     project.write(&contracts.map(accepted));
     project.code(&[(NOTES, source.clone())]);
     let read = |candidate: &str| lspec_cases(&project, "lspec.txt", NOTES, candidate);
@@ -1637,7 +1604,7 @@ const SMOKE: &str = "web/smoke.test.ts";
 
 /// A TypeScript project with `source` in [`SMOKE`] and the requirement REQ-ALPHA.
 fn smoke(source: &str) -> Project {
-    let mut project = project_in("typescript", "0.23.2", "web/**/*.ts");
+    let mut project = project_in("typescript", "web/**/*.ts");
     project.write(&[accepted("REQ-ALPHA")]);
     project.code(&[(SMOKE, source.to_owned())]);
     project
