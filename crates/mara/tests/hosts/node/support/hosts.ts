@@ -4,16 +4,28 @@
 // that `env` reads.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  rmdirSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
-import type { AddressInfo, Socket } from "node:net";
-import { extname, join, relative, sep } from "node:path";
+import type { AddressInfo } from "node:net";
+import { dirname, extname, join, relative, sep } from "node:path";
 import type { Browser } from "playwright";
+import { afterAll, beforeAll } from "vitest";
 
 import { browserFiles } from "../../../../../../packages/mara-npm/scripts/packages.mjs";
+import { launchBrowser } from "./browser.mts";
 
-export { launchBrowser } from "./browser.mts";
+export { launchBrowser };
 
 /** JSON that a host answered, whose shape the assertions check. */
 export type Json = any;
@@ -33,6 +45,19 @@ export interface Change {
 
 /** What a call returned: `result`, or `error` with the reply. */
 export type Answer = Json;
+
+/** The work of a call that ran nothing: every counter 0. */
+export const NO_WORK = {
+  format_version: 1,
+  file_reads: 0,
+  hashes: 0,
+  parses: 0,
+  snapshot_builds: 0,
+  code_scans: 0,
+  subprocess_spawns: 0,
+  check_steps: 0,
+  program_runs: 0,
+};
 
 declare global {
   interface Window {
@@ -81,6 +106,20 @@ export function filesOf(root: string): Files {
   };
   walk(root);
   return new Map([...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+/**
+ * Removes the file at `path`, relative to `root`, with each directory below `root` that it leaves
+ * empty, as in a Git checkout.
+ */
+export function removeFile(root: string, path: string) {
+  rmSync(join(root, path));
+  for (let directory = dirname(path); directory !== "."; directory = dirname(directory)) {
+    if (readdirSync(join(root, directory)).length > 0) {
+      break;
+    }
+    rmdirSync(join(root, directory));
+  }
 }
 
 /** The fixture `name`: its root, its files but `.git`, and their BLAKE3 hashes, if it has them. */
@@ -148,9 +187,8 @@ function inputArguments(input: Arguments) {
 
 /** The CLI's arguments for the MCP tool call `name` with `args`. */
 function cliArguments(name: string, args: Arguments) {
-  const words = name === "search" || name === "get" ? [name] : name.split("_");
   const positional = POSITIONAL[name] ?? [];
-  const out = [...words, ...positional.map((argument) => String(args[argument]))];
+  const out = [...name.split("_"), ...positional.map((argument) => String(args[argument]))];
   for (const [option, value] of Object.entries(args)) {
     if (positional.includes(option) || value === null || value === undefined) {
       continue;
@@ -364,12 +402,6 @@ export async function startServer() {
     }
     response.writeHead(404).end();
   });
-  // Connections are closed with the server, so that `close` ends.
-  const sockets = new Set<Socket>();
-  server.on("connection", (socket) => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return {
@@ -378,10 +410,9 @@ export async function startServer() {
     answer: (path: string, handler: ((response: ServerResponse) => void) | null) => (handler ? handlers.set(path, handler) : handlers.delete(path)),
     close: () =>
       new Promise<unknown>((resolve) => {
-        for (const socket of sockets) {
-          socket.destroy();
-        }
         server.close(resolve);
+        // Requests that no handler answered hold their connections open.
+        server.closeAllConnections();
       }),
   };
 }
@@ -433,6 +464,36 @@ export async function openPage(browser: Browser, server: Server) {
 export type Server = Awaited<ReturnType<typeof startServer>>;
 export type Page = Awaited<ReturnType<typeof openPage>>;
 
+/** What `browserSuite` opened. */
+export interface BrowserSuite {
+  server: Server;
+  browser: Browser;
+  page: Page;
+}
+
+/**
+ * Opens a server, Chromium and a page before the tests of the `describe` that calls it, and closes
+ * them after the tests. The members of the returned object are set once the tests run. With
+ * `souffle`, the package must hold Soufflé's module.
+ */
+export function browserSuite({ souffle = false } = {}): BrowserSuite {
+  const suite: Partial<BrowserSuite> = {};
+  beforeAll(async () => {
+    if (souffle) {
+      requireSouffle();
+    }
+    suite.server = await startServer();
+    suite.browser = await launchBrowser();
+    suite.page = await openPage(suite.browser, suite.server);
+  });
+  afterAll(async () => {
+    await suite.page?.close();
+    await suite.browser?.close();
+    await suite.server?.close();
+  });
+  return suite as BrowserSuite;
+}
+
 /** Bytes as base64, for a call of the page's harness. */
 export function encode(files: Files) {
   return [...files].map(([path, bytes]) => ({ path, contents: bytes.toString("base64") }));
@@ -465,14 +526,6 @@ for (const name of ["Module", "Instance"]) {
     },
   });
 }
-const decode = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-const encode = (bytes) => {
-  let text = "";
-  for (let at = 0; at < bytes.length; at += 0x8000) {
-    text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  }
-  return btoa(text);
-};
 const failure = (error) => ({
   error: { name: error.name, code: error.code, message: error.message, reply: error.reply, stats: error.stats },
 });
@@ -493,7 +546,7 @@ try {
     create: (files) =>
       call(async () => {
         workspace?.close();
-        const buffers = files.map(({ path, contents }) => ({ path, contents: decode(contents) }));
+        const buffers = files.map(({ path, contents }) => ({ path, contents: Uint8Array.fromBase64(contents) }));
         supplied.push(...buffers.map(({ contents }) => ({ buffer: contents, copy: contents.slice() })));
         workspace = await createWorkspace(buffers);
         return {};
@@ -513,14 +566,14 @@ try {
       }
       return call(() => promise.then((result) => (options?.debugStats ? result : { result })));
     },
-    write: (path, contents) => call(() => workspace.write(path, decode(contents)).then(() => ({}))),
+    write: (path, contents) => call(() => workspace.write(path, Uint8Array.fromBase64(contents)).then(() => ({}))),
     remove: (path) => call(() => workspace.remove(path).then(() => ({}))),
     export: () =>
       call(async () => ({
         changes: (await workspace.export()).map(({ path, contents, base }) => ({
           path,
           base,
-          contents: contents === null ? null : encode(contents),
+          contents: contents === null ? null : contents.toBase64(),
         })),
       })),
     // A call with a BigInt argument, which no JSON holds.
@@ -531,7 +584,7 @@ try {
       call(async () => {
         const frame = document.createElement("iframe");
         document.body.append(frame);
-        const bytes = new frame.contentWindow.Uint8Array(decode(contents));
+        const bytes = new frame.contentWindow.Uint8Array(Uint8Array.fromBase64(contents));
         await workspace.write(path, bytes);
         await workspace.write(path + ".copy", bytes.buffer);
         frame.remove();
@@ -541,7 +594,7 @@ try {
     secondCreate: (files) =>
       new Promise((resolve) => {
         const worker = new Worker("/package/worker.js", { type: "module" });
-        const supplied = files.map(({ path, contents }) => ({ path, contents: decode(contents) }));
+        const supplied = files.map(({ path, contents }) => ({ path, contents: Uint8Array.fromBase64(contents) }));
         const answers = [];
         worker.onmessage = ({ data }) => {
           answers.push(data.answer ?? data);

@@ -8,32 +8,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Browser } from "playwright";
-import { afterAll, beforeAll, describe, test } from "vitest";
+import { describe, test } from "vitest";
 
 import {
-  type Answer,
   type Json,
   type Page,
-  type Server,
+  browserSuite,
   cli,
   cliStats,
   env,
-  launchBrowser,
   openPage,
-  requireSouffle,
-  startServer,
 } from "../support/hosts.ts";
-import { PROGRAMS_LINE, admitted, bothSeverities, config, declare } from "../support/programs.ts";
+import { LONG, PROGRAMS_LINE, admitted, bothSeverities, config, declare, onlyFault } from "../support/programs.ts";
 import { Compared } from "../support/workspace.ts";
-
-/**
- * Long program: a `count` over the four-fold product of a `range` of 1,000 numbers, hours of work
- * in little memory.
- */
-const LONG =
-  '.include "mara.dl"\n.decl n(x: number)\nn(x) :- x = range(0, 1000).\n.decl bad(m: Mid, c: number)\n' +
-  "bad(m, c) :- item(m, _, _, _, _, _), c = count : { n(w), n(x), n(y), n(z), w + x + y + z < 0 }.\n";
 
 /**
  * Seconds for the long chains of joins, which end after about 3 s on an idle machine. Their tests
@@ -62,44 +49,41 @@ async function edit(workspace: Compared) {
   await workspace.write("docs/notes.mara.md", "# Notes\n\nWritten by the caller.\n");
 }
 
-/** The only program fault of `validated`, a `project validate` of the workspace that failed. */
-function onlyFault(validated: Answer): Json {
-  assert.equal(validated.result?.valid, false, JSON.stringify(validated));
-  const faults = validated.result.diagnostics.filter((d: Json) => d.code === "program-fault");
-  assert.equal(faults.length, 1, JSON.stringify(validated));
-  return faults[0];
+/** `project validate` of `workspace` must stop at the time limit of 1 s, its only fault. */
+async function stopsAtTheLimit(workspace: Compared) {
+  const started = Date.now();
+  const fault = onlyFault(await workspace.browser("project_validate"));
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 1000 && elapsed < 10_000, `${elapsed} ms`);
+  assert.deepEqual([fault.path, fault.line], [".mara/config.toml", PROGRAMS_LINE]);
+  assert.match(fault.message, /time limit of 1 s/);
+}
+
+/**
+ * A workspace on `page` with unexported edits and a program whose only fault has a message that
+ * matches `expected`, and its change set before that evaluation.
+ */
+async function faulted(page: Page, expected: RegExp) {
+  const workspace = await Compared.create(page, "programs");
+  await edit(workspace);
+  await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
+  const before = await workspace.export();
+  const fault = onlyFault(await workspace.browser("project_validate"));
+  assert.deepEqual([fault.path, fault.line], [".mara/config.toml", PROGRAMS_LINE]);
+  assert.match(fault.message, expected);
+  return { workspace, before };
 }
 
 describe("an evaluation stopped in Soufflé's worker loses nothing of the workspace", { timeout: 300_000 }, () => {
-  let server: Server;
-  let browser: Browser;
-  let page: Page;
-
-  beforeAll(async () => {
-    requireSouffle();
-    server = await startServer();
-    browser = await launchBrowser();
-    page = await openPage(browser, server);
-  });
-
-  afterAll(async () => {
-    await page?.close();
-    await browser?.close();
-    await server?.close();
-  });
+  const suite = browserSuite({ souffle: true });
 
   test("at the time limit Soufflé's worker is terminated, the edits are kept and the next requests work", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     await edit(workspace);
     await declare(workspace, LONG, bothSeverities("p.dl", "bad"), { timeLimit: 1 });
     const before = await workspace.export();
-    const started = Date.now();
-    const fault = onlyFault(await workspace.browser("project_validate"));
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed >= 1000 && elapsed < 10_000, `${elapsed} ms`);
-    assert.deepEqual([fault.path, fault.line], [".mara/config.toml", PROGRAMS_LINE]);
-    assert.match(fault.message, /time limit of 1 s/);
-    const souffle = page.souffleWorkers();
+    await stopsAtTheLimit(workspace);
+    const souffle = suite.page.souffleWorkers();
     assert.equal(souffle.length, 1, JSON.stringify(souffle));
     assert.ok(await until(() => souffle[0].closed), "Soufflé's worker was not terminated");
     assert.deepEqual(await workspace.export(), before);
@@ -108,15 +92,15 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
     const validated = await workspace.request("project_validate");
     assert.equal(validated.diagnostics.filter((d: Json) => d.code === "as-error").length, 2, JSON.stringify(validated));
-    assert.equal(page.souffleWorkers().length, 2);
+    assert.equal(suite.page.souffleWorkers().length, 2);
     await workspace.sameFiles();
   });
 
   for (const shape of ["connected", "disconnected"]) {
     test(`a ${shape} chain of joins returns the CLI rows in one run and keeps the edits`, async () => {
-      const workspace = await Compared.create(page, "programs");
+      const workspace = await Compared.create(suite.page, "programs");
       await edit(workspace);
-      const workers = page.souffleWorkers().length;
+      const workers = suite.page.souffleWorkers().length;
       const args = { name: "as-query" };
       const rule = shape === "connected" ? "bad(x0) :- " : 'bad(m) :- item(m, _, _, "accepted", _, _), ';
       const count = shape === "connected" ? 800 : 1000;
@@ -144,13 +128,13 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
       await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
       const next = await workspace.request("query_execute", args);
       assert.equal(next.rows.length, 2);
-      assert.deepEqual(page.souffleWorkers().slice(workers).map((worker) => worker.closed), [false]);
+      assert.deepEqual(suite.page.souffleWorkers().slice(workers).map((worker) => worker.closed), [false]);
       await workspace.sameFiles();
     });
   }
 
   test("a thousand numeric joins produce both validation diagnostics and keep the edit", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     await workspace.request("item_update", { item: "NEED-ONE", field: ["status=draft"] });
     const hops = Array.from({ length: 1000 }, (_, i) => `hop(x${i}, x${i + 1})`);
     const program =
@@ -171,7 +155,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
   });
 
   test("a successful disconnected join stops its scan before the next conversion", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     // The second tuple faults if the first lookup did not end the scan.
     const program = (first: string) =>
       admitted(", pick(i, v), lookup(i, x), to_number(v) = x") +
@@ -186,12 +170,12 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
   });
 
   test("a conversion fault keeps edits and the same worker evaluates the corrected field", async () => {
-    const workspace = await Compared.create(page, "programs");
+    const workspace = await Compared.create(suite.page, "programs");
     await edit(workspace);
     const program = '.include "mara.dl"\n.decl bad(m: Mid)\nbad(m) :- field(m, "owner", v), to_number(v) > 0.\n';
     await declare(workspace, program, bothSeverities("p.dl", "bad"));
     const before = await workspace.export();
-    const workers = page.souffleWorkers().length;
+    const workers = suite.page.souffleWorkers().length;
     const validated = await workspace.browser("project_validate", {}, { debugStats: true });
     const fault = onlyFault(validated);
     assert.deepEqual([fault.path, fault.line], [".mara/rules/p.dl", 3]);
@@ -204,7 +188,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     await workspace.request("item_update", { item: "REQ-A", field: ["owner=0"] });
     const corrected = await workspace.request("project_validate");
     assert.equal(corrected.valid, true, JSON.stringify(corrected));
-    const started = page.souffleWorkers().slice(workers);
+    const started = suite.page.souffleWorkers().slice(workers);
     assert.deepEqual(
       started.map((state) => state.closed),
       [false],
@@ -219,7 +203,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
   ] as const) {
     test(`Soufflé instantiation fails with ${failure} and the next evaluation works`, async () => {
       // Fail only the first instantiation in the real worker. The next run uses the same compiled module.
-      server.answer("/package/souffle-worker.js", (response) => {
+      suite.server.answer("/package/souffle-worker.js", (response) => {
         response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
         response.write(`
           const instantiate = WebAssembly.instantiate;
@@ -230,20 +214,14 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
         `);
         response.end(readFileSync(join(env("MARA_BROWSER_PACKAGE"), "souffle-worker.js")));
       });
-      const fresh = await openPage(browser, server);
+      const fresh = await openPage(suite.browser, suite.server);
       try {
-        const workspace = await Compared.create(fresh, "programs");
-        await edit(workspace);
-        await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
-        const before = await workspace.export();
-        const fault = onlyFault(await workspace.browser("project_validate"));
-        assert.deepEqual([fault.path, fault.line], [".mara/config.toml", PROGRAMS_LINE]);
-        assert.match(fault.message, expected);
+        const { workspace, before } = await faulted(fresh, expected);
         assert.deepEqual(await workspace.export(), before);
         await workspace.request("project_validate");
         await workspace.sameFiles();
       } finally {
-        server.answer("/package/souffle-worker.js", null);
+        suite.server.answer("/package/souffle-worker.js", null);
         await fresh.close();
       }
     });
@@ -251,57 +229,46 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
 
   test("a load of Soufflé's module that does not end stops at the time limit; the workspace goes on", async () => {
     // The server never answers the module: its worker waits for it.
-    server.answer("/package/souffle.wasm", () => {});
-    const fresh = await openPage(browser, server);
+    suite.server.answer("/package/souffle.wasm", () => {});
+    const fresh = await openPage(suite.browser, suite.server);
     try {
       const workspace = await Compared.create(fresh, "programs");
       await edit(workspace);
       const entries = bothSeverities("p.dl", "bad");
       await declare(workspace, admitted(""), entries, { timeLimit: 1 });
       const before = await workspace.export();
-      const started = Date.now();
-      const fault = onlyFault(await workspace.browser("project_validate"));
-      const elapsed = Date.now() - started;
-      assert.ok(elapsed >= 1000 && elapsed < 10_000, `${elapsed} ms`);
-      assert.deepEqual([fault.path, fault.line], [".mara/config.toml", PROGRAMS_LINE]);
-      assert.match(fault.message, /time limit of 1 s/);
+      await stopsAtTheLimit(workspace);
       assert.deepEqual(await workspace.export(), before);
-      server.answer("/package/souffle.wasm", null);
+      suite.server.answer("/package/souffle.wasm", null);
       // The recovery request must download and compile the module on a cold worker.
       await workspace.write(".mara/config.toml", config(entries));
       const validated = await workspace.request("project_validate");
       assert.equal(validated.diagnostics.filter((d: Json) => d.code === "as-error").length, 2, JSON.stringify(validated));
       await workspace.sameFiles();
     } finally {
-      server.answer("/package/souffle.wasm", null);
+      suite.server.answer("/package/souffle.wasm", null);
       await fresh.close();
     }
   });
 
   test("a Soufflé worker that cannot be started is a fault of each run; the workspace goes on", async () => {
     // The workspace's worker may start no worker: its own policy forbids them.
-    server.answer("/package/worker.js", (response) => {
+    suite.server.answer("/package/worker.js", (response) => {
       response.writeHead(200, {
         "content-type": "text/javascript; charset=utf-8",
         "content-security-policy": "worker-src 'none'",
       });
       response.end(readFileSync(join(env("MARA_BROWSER_PACKAGE"), "worker.js")));
     });
-    const fresh = await openPage(browser, server);
+    const fresh = await openPage(suite.browser, suite.server);
     try {
-      const workspace = await Compared.create(fresh, "programs");
-      await edit(workspace);
-      await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));
-      const before = await workspace.export();
-      const fault = onlyFault(await workspace.browser("project_validate"));
-      assert.deepEqual([fault.path, fault.line], [".mara/config.toml", PROGRAMS_LINE]);
-      assert.match(fault.message, /Soufflé's worker/);
+      const { workspace, before } = await faulted(fresh, /Soufflé's worker/);
       const failed = await workspace.browser("query_execute", { name: "as-query" });
       assert.equal(failed.error?.code, "program-failed", JSON.stringify(failed));
       assert.deepEqual(await workspace.export(), before);
       await workspace.request("item_list");
     } finally {
-      server.answer("/package/worker.js", null);
+      suite.server.answer("/package/worker.js", null);
       await fresh.close();
     }
   });

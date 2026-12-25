@@ -19,12 +19,7 @@ import {
   stopDaemons,
   waitFor,
 } from "../support/library.ts";
-import { config, invariant } from "../support/programs.ts";
-
-/** long program, as `browser/limits.test.ts` runs it. */
-const LONG =
-  '.include "mara.dl"\n.decl n(x: number)\nn(x) :- x = range(0, 1000).\n.decl bad(m: Mid, c: number)\n' +
-  "bad(m, c) :- item(m, _, _, _, _, _), c = count : { n(w), n(x), n(y), n(z), w + x + y + z < 0 }.\n";
+import { LONG, config, invariant } from "../support/programs.ts";
 
 /** When a timed call started, returned, ran its timer's callbacks and settled. */
 interface Times {

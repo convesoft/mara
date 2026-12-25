@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, renameSync, rmSync, rmdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import {
@@ -22,6 +22,7 @@ import {
   filesOf,
   pairMids,
   profile,
+  removeFile,
   replaceMids,
   testDir,
   withoutGeneratedRevisions,
@@ -29,16 +30,12 @@ import {
 
 const maraBin = env("MARA_BIN");
 
-/**
- * The MCP tool call `name` with `args` to `mara mcp --no-daemon` bound to `root`: what it returns,
- * as `{ json }`. The baseline of an argument that a client rejects, whose message names the
- * parameter as MCP does.
- */
-export function mcpDirect(root: string, name: string, args: Arguments): { json: Json } {
+/** The result of `request`, sent to `mara mcp --no-daemon` bound to `root` after the handshake. */
+function mcpResult(root: string, request: { method: string; params?: Json }): Json {
   const lines = [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
     { jsonrpc: "2.0", method: "notifications/initialized" },
-    { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } },
+    { jsonrpc: "2.0", id: 2, ...request },
   ];
   const ran = spawnSync(maraBin, ["mcp", "--no-daemon", "--project", root], {
     cwd: root,
@@ -52,28 +49,22 @@ export function mcpDirect(root: string, name: string, args: Arguments): { json: 
     .map((line) => JSON.parse(line))
     .find((message) => message.id === 2);
   assert.ok(response?.result, `mara mcp answered ${ran.stdout}${ran.stderr}`);
-  return { json: JSON.parse(response.result.content[0].text) };
+  return response.result;
+}
+
+/**
+ * The MCP tool call `name` with `args` to `mara mcp --no-daemon` bound to `root`: what it returns,
+ * as `{ json }`. The baseline of an argument that a client rejects, whose message names the
+ * parameter as MCP does.
+ */
+export function mcpDirect(root: string, name: string, args: Arguments): { json: Json } {
+  const result = mcpResult(root, { method: "tools/call", params: { name, arguments: args } });
+  return { json: JSON.parse(result.content[0].text) };
 }
 
 /** The tool list of `mara mcp`, each tool with its input schema. */
 export function toolList(root: string): { name: string; inputSchema: Json }[] {
-  const lines = [
-    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
-    { jsonrpc: "2.0", method: "notifications/initialized" },
-    { jsonrpc: "2.0", id: 2, method: "tools/list" },
-  ];
-  const ran = spawnSync(maraBin, ["mcp", "--no-daemon", "--project", root], {
-    cwd: root,
-    env: { ...profile, MARA_NO_DAEMON: "1", HOME: join(testDir, "home"), XDG_RUNTIME_DIR: join(testDir, "run") },
-    input: lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
-    encoding: "utf8",
-  });
-  const response = ran.stdout
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line))
-    .find((message) => message.id === 2);
-  return response.result.tools;
+  return mcpResult(root, { method: "tools/list" }).tools;
 }
 
 /** One host of the comparison. */
@@ -91,14 +82,7 @@ export function restore(root: string, files: Files) {
   const now = filesOf(root);
   for (const path of now.keys()) {
     if (!files.has(path)) {
-      rmSync(join(root, path));
-      // A directory goes with its last file, as in a Git checkout.
-      for (let directory = dirname(join(root, path)); directory !== root; directory = dirname(directory)) {
-        if (readdirSync(directory).length > 0) {
-          break;
-        }
-        rmdirSync(directory);
-      }
+      removeFile(root, path);
     }
   }
   for (const [path, bytes] of files) {

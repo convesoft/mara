@@ -13,10 +13,10 @@ import { CODE_ENTRIES, CODE_PROGRAM } from "../support/programs.ts";
 import { agentWork } from "../support/agent-work.ts";
 import {
   type Arguments,
-  type Files,
   type Json,
   type Page,
   type Server,
+  NO_WORK,
   cli,
   copy,
   encode,
@@ -38,6 +38,8 @@ import {
   startClient,
   status,
   stopDaemons,
+  typecheck,
+  unchanged,
   waitFor,
 } from "../support/library.ts";
 import {
@@ -68,19 +70,6 @@ const maraBin = env("MARA_BIN");
 
 const served = (name: string) => !browserTools[name].inProcess;
 
-/** The work of a call that ran nothing. */
-const NO_WORK = {
-  format_version: 1,
-  file_reads: 0,
-  hashes: 0,
-  parses: 0,
-  snapshot_builds: 0,
-  code_scans: 0,
-  subprocess_spawns: 0,
-  check_steps: 0,
-  program_runs: 0,
-};
-
 function emptyDir(name: string) {
   const parent = join(testDir, "empty");
   mkdirSync(parent, { recursive: true });
@@ -91,15 +80,6 @@ function emptyDir(name: string) {
 function once<T>(make: () => T) {
   let made: T | undefined;
   return () => (made ??= make());
-}
-
-/** The files of `root` must be `before`, byte for byte. */
-function unchanged(root: string, before: Files) {
-  const after = filesOf(root);
-  assert.deepEqual([...after.keys()], [...before.keys()]);
-  for (const [path, bytes] of after) {
-    assert.ok(bytes.equals(before.get(path)!), path);
-  }
 }
 
 /**
@@ -377,15 +357,8 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     const dir = emptyDir("printed");
     const { dispatcher } = install(dir, { binary: false, addon: false });
     assert.ok(dispatcher);
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
     writeFileSync(join(dir, "printed.ts"), printedModule(printed));
-    const checked = spawnSync(
-      process.execPath,
-      [env("MARA_TSC"), "--strict", "--noEmit", "--module", "nodenext", "--moduleResolution", "nodenext", "--target", "es2023", "printed.ts"],
-      { cwd: dir, encoding: "utf8" },
-    );
-    assert.equal(`${checked.stdout}${checked.stderr}`, "");
-    assert.equal(checked.status, 0);
+    typecheck(dir, "printed.ts");
   }
 
   test("the browser's daemon client declares the parameters of mara mcp's tools", () => {

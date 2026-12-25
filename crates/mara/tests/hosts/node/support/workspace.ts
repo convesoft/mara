@@ -3,7 +3,7 @@
 // the caller, and its files are the expected bytes.
 
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import {
@@ -21,6 +21,7 @@ import {
   filesOf,
   fixture,
   pairMids,
+  removeFile,
   replaceMids,
   withoutGeneratedRevisions,
 } from "./hosts.ts";
@@ -111,13 +112,7 @@ export class Compared {
    */
   async remove(path: string) {
     assert.deepEqual(await this.page.harness("remove", path), {});
-    rmSync(join(this.root, path));
-    for (let directory = dirname(path); directory !== "."; directory = dirname(directory)) {
-      if (readdirSync(join(this.root, directory)).length > 0) {
-        break;
-      }
-      rmdirSync(join(this.root, directory));
-    }
+    removeFile(this.root, path);
   }
 
   /** Checks that the workspace's files are the copy's, once their generated MIDs are paired. */

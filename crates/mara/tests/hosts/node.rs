@@ -78,13 +78,7 @@ impl Host {
             }
         }
         let text = serde_json::to_string_pretty(&hashes).expect("hashes are JSON");
-        fs::write(
-            self.path()
-                .join("fixtures")
-                .join(format!("{name}.hashes.json")),
-            text,
-        )
-        .expect("write the hashes");
+        fs::write(self.fixture(&format!("{name}.hashes.json")), text).expect("write the hashes");
     }
 
     /// Runs the module `module` of `node/` with Vitest, which must pass and fails when the module

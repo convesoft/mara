@@ -40,6 +40,7 @@ import {
   startClient,
   status,
   stopDaemons,
+  unchanged,
   waitFor,
 } from "../support/library.ts";
 
@@ -336,11 +337,7 @@ describe.runIf(pausePoints)("a Node write whose daemon is killed fails with daem
       rmSync(paused, { force: true });
     }
     await waitFor("no daemon", () => (daemonsOfTest().length === 0 ? true : undefined));
-    const after = filesOf(root);
-    assert.deepEqual([...after.keys()], [...before.keys()]);
-    for (const [path, bytes] of after) {
-      assert.ok(bytes.equals(before.get(path)!), path);
-    }
+    unchanged(root, before);
   });
 
   test("a move killed at its second file is left interrupted and reported", async () => {

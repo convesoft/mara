@@ -2,10 +2,21 @@
 // cases: the configuration of the fixture `programs` with entries, the consumers of one relation,
 // and the caller's writes that declare a program.
 
+import assert from "node:assert/strict";
+
+import type { Answer, Json } from "./hosts.ts";
 import type { Compared } from "./workspace.ts";
 
 /** The configuration line of `[rules] programs`, where a fault without a line is reported. */
 export const PROGRAMS_LINE = 9;
+
+/**
+ * Long program: a `count` over the four-fold product of a `range` of 1,000 numbers, hours of work
+ * in little memory.
+ */
+export const LONG =
+  '.include "mara.dl"\n.decl n(x: number)\nn(x) :- x = range(0, 1000).\n.decl bad(m: Mid, c: number)\n' +
+  "bad(m, c) :- item(m, _, _, _, _, _), c = count : { n(w), n(x), n(y), n(z), w + x + y + z < 0 }.\n";
 
 /** A program that reads code links, through which an operation reads code only for it. */
 export const CODE_PROGRAM = `.include "mara.dl"
@@ -77,4 +88,30 @@ export async function declare(
 ) {
   await workspace.write(".mara/rules/p.dl", text);
   await workspace.write(".mara/config.toml", config(entries, timeLimit));
+}
+
+/** The only program fault of `validated`, a `project validate` of the workspace that failed. */
+export function onlyFault(validated: Answer, what = "project validate"): Json {
+  assert.equal(validated.result?.valid, false, `${what}: ${JSON.stringify(validated)}`);
+  const faults = validated.result.diagnostics.filter((d: Json) => d.code === "program-fault");
+  assert.equal(faults.length, 1, `${what}: ${JSON.stringify(validated)}`);
+  return faults[0];
+}
+
+/**
+ * The query and the view of `bothSeverities` must fail in `workspace` with only `fault`, and the
+ * gate must be unavailable.
+ */
+export async function entriesFail(workspace: Compared, fault: Json, what: string) {
+  for (const [name, entry] of [
+    ["query_execute", "as-query"],
+    ["query_view", "as-view"],
+  ]) {
+    const failed = await workspace.browser(name, { name: entry });
+    assert.equal(failed.error?.code, "program-failed", `${what}: ${JSON.stringify(failed)}`);
+    assert.deepEqual(failed.error.reply.error.diagnostics, [fault], what);
+  }
+  const gate = (await workspace.browser("query_gate", { name: "as-gate", id: ["REQ-A", "NEED-ONE"] })).result;
+  assert.equal(gate?.gate.outcome, "unavailable", `${what}: ${JSON.stringify(gate)}`);
+  assert.deepEqual(gate.items.map((item: Json) => item.outcome), ["unavailable", "unavailable"], what);
 }
