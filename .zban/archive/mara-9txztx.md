@@ -1,9 +1,10 @@
 ---
 title: Shorten the selection check that follows a full coverage refresh
-status: in-progress
+status: done
 type: task
 discovered_from: mara-848c1a
 created_at: 2026-12-25T10:29:53Z
+closed_at: 2026-12-25T11:38:22Z
 ---
 
 Goal: `scripts/check-coverage-selection.sh` takes clearly less than the 206 s it took on x64 after the first full refresh on `main`, with the same assertions and in the same runs as today.
@@ -33,10 +34,40 @@ Also ruled out: removing the check, because nothing else reports a rule that no 
 
 ## Tasks
 
-- [ ] Measure where the 195 s go, on a runner or with timestamps added to the script's notes, on both architectures.
-- [ ] Remove the largest avoidable part without weakening an assertion. If it is the build in the clone, reuse the builds of the job.
-- [ ] Prove on a runner: a full collection runs the check with the same notes as in run 51761449781 ("ran 52 cases, the 18 expected ones among them" and the `mara-in-process` line, with the counts of that day), and record the new duration here.
+- [x] Measure where the 195 s go, on a runner or with timestamps added to the script's notes, on both architectures.
+- [x] Remove the largest avoidable part without weakening an assertion. None was found: see the summary.
+- [x] Prove on a runner: a full collection runs the check with the same notes as in run 51761449781 ("ran 52 cases, the 18 expected ones among them" and the `mara-in-process` line, with the counts of that day), and record the new duration here.
 
 ## Not in scope
 
 - The rule for tests that end a `mara` by a signal, and coverage of the Node addon: see `mara-ryb5rz`.
+
+## Summary of Changes
+
+The goal was not met, because the check has no large avoidable part. The 206 s were mostly a slow runner. The script now notes how long each step takes, and nothing else changed.
+
+Measured on two full collections started by hand on the branch, one run per architecture each:
+
+| Step | x64, run 51775300298 | arm | x64, run 51777064252 | arm |
+| --- | --- | --- | --- | --- |
+| Clone and `pnpm install` | 1 s | 2 s | 1 s | 2 s |
+| cargo-affected's report, which builds the test binaries | 16 s | 33 s | 20 s | 38 s |
+| Affected run | 90 s | 113 s | 98 s | 118 s |
+| of that: release build of the WebAssembly module | 21 s | 23 s | 20 s | 21 s |
+| of that: the 49 selected tests | 60 s | 74 s | 68 s | 79 s |
+| The two runs of `mara-in-process` | 6 s | 9 s | 7 s | 9 s |
+| Whole check | 113 s | 157 s | 126 s | 168 s |
+
+- The limiter is the run of the selected tests, 53 to 54 % of the check on x64. The check asserts which tests run, so that part stays.
+- The x64 runners of these runs collected the 1,013 tests in 340 s and 376 s. The runner of run 51761449781, where the check took 206 s, needed 677 s for 1,016. So the difference to 206 s is the runner, not the check.
+- Both runs printed the same notes as run 51761449781: "ran 52 cases, the 18 expected ones among them" and "the 51 cases of mara-in-process ran".
+
+Proof: `gh workflow run coverage.yml --ref perf/mara-9txztx-selection-check -f full=true`, runs 51775300298 and 51777064252, both green on both architectures. Locally `pnpm run checks:fast`.
+
+Tried and ruled out:
+
+- The lead in this issue, that the clone builds the test binaries from scratch since #288: that build is the 16 to 38 s of cargo-affected's report, and the test profile is then fresh in 0.06 s.
+- Starting the clone with a copy of `target/wasm32-unknown-unknown` as well, to reuse the release builds of the module's dependencies (commit `e25ae213`, reverted): the release build took 20 s and 21 s with the copy against 21 s and 23 s without. Whether Cargo rebuilt the dependencies anyway or the three crates that depend on the edited file take that long on four cores was not examined, since at most those seconds are at stake.
+- Not tried: running fewer of the selected tests, which would weaken the assertion.
+
+Mara items: ADR-CI-CHECKS, ADR-NX-RUST-TASKS, unchanged.
