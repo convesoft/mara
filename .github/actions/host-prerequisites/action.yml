@@ -1,5 +1,5 @@
 # What the tests of the hosts and `mara project validate` need beside Soufflé: the pinned grammars
-# and Chromium. Shared by checks.yml and coverage.yml. Runs after the Cargo cache is restored.
+# and Chromium. Shared by checks.yml and coverage.yml.
 name: Set up the host prerequisites
 description: Puts the pinned grammars in Mara's per-user cache and installs Chromium.
 inputs:
