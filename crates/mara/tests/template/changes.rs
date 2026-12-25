@@ -30,7 +30,7 @@ fn pages(project: &Project, limit: &str, args: &[&str]) -> Vec<BTreeMap<String, 
         }
         let run = project.mara(&command);
         assert_eq!(run.status, 0, "{run:#?}");
-        let columns = run.json["query"]["columns"].as_array().unwrap().clone();
+        let columns = run.json["query"]["columns"].as_array().unwrap();
         for row in run.json["rows"].as_array().unwrap() {
             let values = row["values"].as_array().unwrap();
             let named = columns.iter().zip(values);
@@ -149,7 +149,7 @@ fn findings(project: &Project, baseline: &[Value]) -> Vec<String> {
     found
 }
 
-/// The one row whose `change` is `change`.
+/// The one row whose `change` is `change` and whose `id` is `id`.
 #[track_caller]
 fn only<'a>(
     rows: &'a [BTreeMap<String, Value>],
@@ -422,7 +422,7 @@ fn without_a_grammar_only_the_same_line_is_the_same_link() {
 fn a_deleted_or_retired_contract_keeps_its_baseline_identity() {
     let mut project = increment();
     let baseline = export(&project, "100");
-    let mid = project.mara(&["get", "REQ-OTHER"]).json["node"]["mid"].clone();
+    let mid = &project.mara(&["get", "REQ-OTHER"]).json["node"]["mid"];
     project.write(&replay()[..2]);
     fs::remove_file(project.path().join("crates/app/src/other.rs")).unwrap();
     assert!(project.validate().is_empty());
@@ -430,7 +430,7 @@ fn a_deleted_or_retired_contract_keeps_its_baseline_identity() {
     assert_eq!(rows.len(), 3, "{rows:#?}");
     for change in ["contract-removed", "link-lost"] {
         let row = only(&rows, change, "REQ-OTHER");
-        assert_eq!(row["item"], mid);
+        assert_eq!(&row["item"], mid);
         assert_eq!(row["outcome"], "loss");
         assert_eq!(row["after_path"], "");
     }
@@ -861,7 +861,7 @@ fn a_document_that_is_no_text_makes_the_comparison_unavailable_until_it_is_repai
             "--input",
             "snapshot_revision=base",
         ];
-        let diagnostics = project.mara(&args).json["diagnostics"].clone();
+        let diagnostics = &project.mara(&args).json["diagnostics"];
         assert_eq!(diagnostics.as_array().unwrap().len(), 1, "{diagnostics}");
         assert_eq!(
             (
@@ -908,12 +908,9 @@ fn test_findings(project: &Project, baseline: &[Value]) -> Vec<String> {
     assert_eq!(status[0]["before_count"], tests(baseline));
     assert_eq!(status[0]["after_count"], tests(&export(project, "100")));
     let place = |row: &BTreeMap<String, Value>, side: &str| {
-        let text = |column: &str| row[column].as_str().unwrap().to_owned();
+        let text = |column: &str| row[column].as_str().unwrap();
         let path = text(&format!("{side}_path"));
-        let path = path
-            .strip_prefix("crates/app/src/")
-            .unwrap_or(&path)
-            .to_owned();
+        let path = path.strip_prefix("crates/app/src/").unwrap_or(path);
         let suite = text(&format!("{side}_suite"));
         format!(
             "{path}:{} {suite}/{}",
