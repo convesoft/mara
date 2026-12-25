@@ -15,6 +15,7 @@ use super::yaml::{Node, Value};
 
 /// The schema name that a 0.3.0 value becomes, read as a label.
 pub use mara_engine::document::label_name as name_of;
+pub use mara_engine::schema::is_name;
 
 /// The name of the 0.3.0 field that holds an item's status.
 pub const STATUS: &str = "status";
@@ -173,18 +174,6 @@ fn key(name: &str) -> String {
     } else {
         toml_string(name)
     }
-}
-
-/// Whether `name` is a schema name: lowercase ASCII letters and digits in parts joined by single
-/// `_` or `-`.
-pub fn is_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.split(['_', '-']).all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        })
 }
 
 /// Reads the 0.3.0 schema at `path`, already parsed. What the converted schema leaves out joins
