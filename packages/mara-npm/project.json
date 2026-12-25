@@ -37,6 +37,7 @@
         "{workspaceRoot}/scripts/build-souffle.sh",
         "{workspaceRoot}/scripts/build-souffle-wasm.sh",
         "{workspaceRoot}/scripts/cached-souffle.sh",
+        "{workspaceRoot}/scripts/copy-dependency-builds.sh",
         "{workspaceRoot}/scripts/test-evidence.mjs",
         "{workspaceRoot}/.github/workflows/release.yml",
         "{workspaceRoot}/crates/mara/tests/code/add.rs"
