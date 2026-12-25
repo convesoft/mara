@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -86,7 +87,8 @@ impl Project {
                     walk(root, &path, out);
                 } else {
                     let relative = path.strip_prefix(root).unwrap().to_string_lossy().into();
-                    let bytes = fs::read(&path).unwrap_or_default();
+                    let bytes = fs::read(&path)
+                        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
                     out.insert(relative, (bytes, metadata.modified().unwrap()));
                 }
             }
@@ -125,7 +127,11 @@ impl Project {
                     seen.push(contents);
                     fs::remove_file(&paused).unwrap();
                 }
-                Err(_) => thread::sleep(Duration::from_millis(2)),
+                // `paused` exists only while the writer waits at a pause.
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                Err(error) => panic!("read {}: {error}", paused.display()),
             }
         }
         (writer.join().unwrap(), seen)

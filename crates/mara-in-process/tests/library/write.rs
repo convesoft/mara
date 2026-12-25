@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File, TryLockError};
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -34,6 +34,14 @@ fn new_project() -> TempDir {
     TempDir::project("mara-write-", CONFIG, SCHEMA)
 }
 
+/// An entry of a project's tree. A symbolic link is recorded by its target, never followed.
+#[derive(Debug, PartialEq)]
+enum Entry {
+    Directory,
+    File(Vec<u8>, SystemTime),
+    Link(PathBuf, SystemTime),
+}
+
 impl TempDir {
     fn read(&self, relative: &str) -> String {
         fs::read_to_string(self.path(relative)).unwrap()
@@ -51,13 +59,9 @@ impl TempDir {
         fs::set_permissions(self.path(relative), fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    /// Every entry below the root: a directory as `None`, a file with its bytes and mtime.
-    fn tree(&self) -> BTreeMap<String, Option<(Vec<u8>, SystemTime)>> {
-        fn walk(
-            root: &Path,
-            directory: &Path,
-            out: &mut BTreeMap<String, Option<(Vec<u8>, SystemTime)>>,
-        ) {
+    /// Every entry below the root.
+    fn tree(&self) -> BTreeMap<String, Entry> {
+        fn walk(root: &Path, directory: &Path, out: &mut BTreeMap<String, Entry>) {
             for entry in fs::read_dir(directory).unwrap() {
                 let path = entry.unwrap().path();
                 let relative = path
@@ -67,12 +71,19 @@ impl TempDir {
                     .into_owned();
                 let metadata = fs::symlink_metadata(&path).unwrap();
                 if metadata.is_dir() {
-                    out.insert(relative, None);
+                    out.insert(relative, Entry::Directory);
                     walk(root, &path, out);
-                } else {
-                    let bytes = fs::read(&path).unwrap_or_default();
-                    out.insert(relative, Some((bytes, metadata.modified().unwrap())));
+                    continue;
                 }
+                let modified = metadata.modified().unwrap();
+                let entry = if metadata.is_symlink() {
+                    Entry::Link(fs::read_link(&path).unwrap(), modified)
+                } else {
+                    let bytes = fs::read(&path)
+                        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+                    Entry::File(bytes, modified)
+                };
+                out.insert(relative, entry);
             }
         }
         let mut out = BTreeMap::new();
