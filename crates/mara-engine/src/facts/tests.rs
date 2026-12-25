@@ -46,9 +46,15 @@ fn derives_each_relation_with_schema_names() {
     );
     let snapshot = snapshot(&text);
     let facts = snapshot.facts();
+    // No contract gives the order of the rows.
+    let sorted = |name: &str| {
+        let mut rows = rows(facts, name).to_vec();
+        rows.sort();
+        rows
+    };
     let path = s("docs/a.mara.md");
     assert_eq!(
-        rows(facts, "item"),
+        sorted("item"),
         [
             vec![
                 s(A),
@@ -77,7 +83,7 @@ fn derives_each_relation_with_schema_names() {
         ]
     );
     assert_eq!(
-        rows(facts, "title"),
+        sorted("title"),
         [
             vec![s(A), s("Alpha")],
             vec![s(B), s("Beta")],
@@ -85,7 +91,7 @@ fn derives_each_relation_with_schema_names() {
         ]
     );
     assert_eq!(
-        rows(facts, "revision"),
+        sorted("revision"),
         [
             vec![s(A), s(&snapshot.revision(0))],
             vec![s(B), s(&snapshot.revision(1))],
@@ -93,7 +99,7 @@ fn derives_each_relation_with_schema_names() {
         ]
     );
     assert_eq!(
-        rows(facts, "content_revision"),
+        sorted("content_revision"),
         [
             vec![s(A), s(&snapshot.content_revision(0))],
             vec![s(B), s(&snapshot.content_revision(1))],
@@ -101,15 +107,10 @@ fn derives_each_relation_with_schema_names() {
         ]
     );
     assert_ne!(
-        rows(facts, "content_revision")[0],
-        rows(facts, "revision")[0],
+        sorted("content_revision")[0],
+        sorted("revision")[0],
         "the path of a link to a MID counts only for the revision"
     );
-    let sorted = |name: &str| {
-        let mut rows = rows(facts, name).to_vec();
-        rows.sort();
-        rows
-    };
     assert_eq!(
         sorted("field"),
         [
@@ -121,7 +122,7 @@ fn derives_each_relation_with_schema_names() {
     );
     let line = Value::Number(13);
     assert_eq!(
-        rows(facts, "edge"),
+        sorted("edge"),
         [vec![s("satisfies"), s(A), s(B), path, line]],
         "a mention is no edge"
     );
