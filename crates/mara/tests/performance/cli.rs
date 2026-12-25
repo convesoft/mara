@@ -229,13 +229,15 @@ pub struct Run {
 }
 
 /// Runs `mara --debug-stats <args>` in `directory` with an empty environment but for
-/// `MARA_NO_DAEMON=1`, so it reaches no user configuration or daemon and starts none. Requires exit status `status`, then reads the stats line that
-/// the process writes last on stderr. The process's CPU time counts in [`cpu_time::now`].
+/// `MARA_NO_DAEMON=1` and, in a coverage run, `LLVM_PROFILE_FILE`, so it reaches no user
+/// configuration or daemon and starts none. Requires exit status `status`, then reads the stats
+/// line that the process writes last on stderr. The process's CPU time counts in
+/// [`cpu_time::now`].
 pub fn run(directory: &Path, args: &[impl AsRef<std::ffi::OsStr>], status: i32) -> Run {
     run_with(directory, args, &[], status)
 }
 
-/// [`run`] with the environment holding only `env`, and `MARA_NO_DAEMON=1` unless `env` names a
+/// [`run`] with `env` added to the environment, and without `MARA_NO_DAEMON=1` if `env` names a
 /// runtime directory of the test as `XDG_RUNTIME_DIR`.
 pub fn run_with(
     directory: &Path,

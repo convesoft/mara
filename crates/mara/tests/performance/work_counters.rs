@@ -87,10 +87,11 @@ fn cold_counts_at(size: usize) {
         "rejected argument at {size}×"
     );
     let stderr = String::from_utf8_lossy(&run.output.stderr);
-    let lines: Vec<&str> = stderr.lines().collect();
     assert!(
-        lines[..lines.len() - 1]
-            .iter()
+        stderr
+            .lines()
+            .rev()
+            .skip(1)
             .any(|line| line.contains("--no-such-option")),
         "no diagnostic before the stats line: {stderr:?}"
     );
@@ -616,7 +617,6 @@ pub fn hub_relations() -> [&'static str; 3] {
     ["relation", "list", "REQ-HUB"]
 }
 
-/// The rename and the move of the hub item.
 pub fn hub_writes() -> [[&'static str; 4]; 2] {
     [
         ["item", "rename", "REQ-HUB", "REQ-HUB-RENAMED"],
