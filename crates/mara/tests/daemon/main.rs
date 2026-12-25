@@ -238,21 +238,25 @@ impl Test {
         let (_, pid) = self.start();
         let (socket, _) = self.paths_of(&mara());
         signal(pid, libc::SIGKILL);
+        self.wait_for_stale(&socket);
+        pid
+    }
+
+    /// Waits until no daemon of the test runs and `socket`, which a killed one left, refuses a
+    /// connection: /proc can lose the executable before the kernel closes the listening socket.
+    fn wait_for_stale(&self, socket: &Path) {
         self.wait_for_no_daemon(&[]);
-        // /proc can lose the executable before the kernel closes the listening socket.
         let deadline = Instant::now() + WAIT;
         loop {
-            match std::os::unix::net::UnixStream::connect(&socket) {
-                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => return pid,
+            match std::os::unix::net::UnixStream::connect(socket) {
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => return,
                 Err(error) => panic!("expected a stale socket at {socket:?}: {error}"),
-                Ok(_) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "{socket:?} still accepts connections"
-                    );
-                    thread::sleep(Duration::from_millis(5));
-                }
+                Ok(_) => assert!(
+                    Instant::now() < deadline,
+                    "{socket:?} still accepts connections"
+                ),
             }
+            thread::sleep(Duration::from_millis(5));
         }
     }
 
