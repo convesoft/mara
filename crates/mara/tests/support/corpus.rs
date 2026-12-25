@@ -11,6 +11,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use mara_engine::write::relative;
 use tempfile::TempDir;
 
 use crate::grammars::declare;
@@ -29,7 +30,7 @@ const MID_TIME: u64 = 1_794_000_000_000;
 
 /// The configuration example of "Project configuration". It declares no code language and no
 /// program.
-const CONFIG: &str = r#"format_version = 1
+pub const CONFIG: &str = r#"format_version = 1
 schema = ".mara/schema.toml"
 
 [documents]
@@ -571,11 +572,8 @@ fn render(index: usize, documents: &[Document], items: &[Item]) -> String {
 fn render_item(out: &mut String, from: usize, documents: &[Document], item: &Item, items: &[Item]) {
     let link = |target: usize| {
         let target = &items[target];
-        format!(
-            "{}#{}",
-            link_path(documents, from, target.document),
-            target.mid
-        )
+        let path = relative(&documents[from].path, &documents[target.document].path);
+        format!("{path}#{}", target.mid)
     };
     let _ = writeln!(out, "<a id=\"{}\"></a>\n\n### {}\n", item.mid, item.title);
     let _ = writeln!(out, "| Type | {} |\n| --- | --- |", item.kind.names().0);
@@ -591,30 +589,6 @@ fn render_item(out: &mut String, from: usize, documents: &[Document], item: &Ite
         let text = items[mention].title.to_lowercase();
         let _ = writeln!(out, "\nSee [{text}]({}).", link(mention));
     }
-}
-
-/// The path of document `to` relative to document `from`; empty within one file.
-fn link_path(documents: &[Document], from: usize, to: usize) -> String {
-    if from == to {
-        return String::new();
-    }
-    let split = |document: &Document| {
-        let (directory, file) = document
-            .path
-            .rsplit_once('/')
-            .expect("documents are in a directory");
-        (directory.to_string(), file.to_string())
-    };
-    let ((from_directory, _), (to_directory, file)) =
-        (split(&documents[from]), split(&documents[to]));
-    if from_directory == to_directory {
-        return file;
-    }
-    let area = to_directory
-        .rsplit_once('/')
-        .expect("documents are in an area")
-        .1;
-    format!("../{area}/{file}")
 }
 
 /// The Rust files of one cluster: functions and tests carrying `@mara implements` markers.
@@ -716,7 +690,7 @@ fn write_project_files(root: &Path, size: usize, seed: u64, rng: &mut Rng, items
         );
         write(root, path, document.as_bytes());
     }
-    write(root, "target/debug/app", &bytes(rng, 4096));
+    write(root, "target/debug/app", bytes(rng, 4096));
     write(
         root,
         "target/debug/app.d",
@@ -738,16 +712,17 @@ fn write_git_directory(root: &Path, rng: &mut Rng, files: usize) {
         ".git/refs/heads/main",
         (hex(rng, 20) + "\n").as_bytes(),
     );
-    write(root, ".git/index", &bytes(rng, 64 * files));
+    write(root, ".git/index", bytes(rng, 64 * files));
     for _ in 0..files {
         let name = hex(rng, 20);
         let length = rng.between(64, 512);
         let path = format!(".git/objects/{}/{}", &name[..2], &name[2..]);
-        write(root, &path, &bytes(rng, length));
+        write(root, &path, bytes(rng, length));
     }
 }
 
-fn write(root: &Path, path: &str, contents: &[u8]) {
+/// Writes `contents` to `path` below `root`, creating its directory.
+pub fn write(root: &Path, path: &str, contents: impl AsRef<[u8]>) {
     let path = root.join(path);
     let parent = path
         .parent()
@@ -1095,13 +1070,11 @@ fn chain_shape(items: &[Item]) -> (usize, usize) {
     )
 }
 
-/// A canonical ULID: 48 bits of `time` and 80 random bits, in Crockford base32.
+/// The MID of `time` and 80 random bits.
 fn mid(time: u64, rng: &mut Rng) -> String {
-    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let random = (u128::from(rng.next()) << 16) | u128::from(rng.next() & 0xFFFF);
-    let value = (u128::from(time) << 80) | random;
-    let digit = |position: u32| ALPHABET[((value >> (5 * position)) & 31) as usize] as char;
-    (0..26).rev().map(digit).collect()
+    let [_, _, _, _, _, _, random @ ..] = random.to_be_bytes();
+    mara_engine::write::mid(time, random)
 }
 
 fn hex(rng: &mut Rng, length: usize) -> String {
@@ -1116,10 +1089,10 @@ fn bytes(rng: &mut Rng, length: usize) -> Vec<u8> {
 }
 
 /// SplitMix64: a fixed algorithm, so a seed gives the same corpus on every toolchain.
-struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64, stream: u64) -> Rng {
+    pub fn new(seed: u64, stream: u64) -> Rng {
         Rng(seed ^ stream.wrapping_mul(0xD1B5_4A32_D192_ED03))
     }
 
@@ -1131,11 +1104,11 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    fn below(&mut self, bound: usize) -> usize {
+    pub fn below(&mut self, bound: usize) -> usize {
         (self.next() % bound as u64) as usize
     }
 
-    fn between(&mut self, low: usize, high: usize) -> usize {
+    pub fn between(&mut self, low: usize, high: usize) -> usize {
         low + self.below(high - low + 1)
     }
 
