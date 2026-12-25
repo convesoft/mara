@@ -35,7 +35,7 @@ threads-required = 1
 # complement. Keep all other crates and new test binaries on the Nx side.
 # Group the long native waits together to offset browser setup on the other runner.
 [profile.ci-functional]
-default-filter = 'not binary_id(/^mara::(daemon|performance|code|programs|template)$/)'
+default-filter = 'not (package(=mara) & kind(test)) | binary_id(=mara::hosts)'
 # Six slots per core. Even at the wait group limit, two cores remain available.
 test-threads = 24
 threads-required = 6

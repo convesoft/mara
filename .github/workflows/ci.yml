@@ -24,10 +24,16 @@ jobs:
       suite: hosts
 
   native-x64:
+    strategy: &native-shards
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04
       suite: native
+      shard: ${{ matrix.shard }}
+      shards: ${{ strategy.job-total }}
 
   release-x64:
     uses: ./.github/workflows/checks.yml
@@ -53,10 +59,13 @@ jobs:
       suite: hosts
 
   native-arm:
+    strategy: *native-shards
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04-arm
       suite: native
+      shard: ${{ matrix.shard }}
+      shards: ${{ strategy.job-total }}
 
   release-arm:
     uses: ./.github/workflows/checks.yml
