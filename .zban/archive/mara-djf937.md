@@ -29,7 +29,7 @@ How the copies differed:
 - `edits::renames_only_markers` takes the files as they were before the first read, so a read that changes one still fails the grammar test. That test names `src/raw.rs` as one more file to keep. `edits::mcp_renames_alike` compares with `mara mcp` after the last link read, as both copies did, so a link read that changes a code file still fails both tests.
 - `needs_file_permissions` in `main.rs` serves both tests of `facts.rs` and the one of `edits.rs`. The panic message of `edits.rs` now says "this case" and no longer names the rename-fails case. The message of `facts.rs` is unchanged.
 - `diagnostics` in `main.rs` keeps the panic of `Project::problems` that shows the result. `item_validate` had a plain unwrap.
-- `grammar::unavailable` also requires a text message, which the copy in `facts.rs` did not read. So `facts::fallback_links_are_visible_only_to_readers` is stricter too.
+- `grammar::unavailable` also requires a text message, which the copy in `facts.rs` did not read. So `facts::fallback_links_are_visible_only_to_readers` is stricter too. A diagnostic with a missing path or line still fails that test, but the panic no longer shows the whole result.
 
 The two findings that remove infrastructure:
 
