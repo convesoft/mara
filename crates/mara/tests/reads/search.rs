@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::nodes::get;
 use crate::{Project, document, item, line_of, link, mid, names};
 
 fn search(project: &Project, args: &[&str]) -> Value {
@@ -470,10 +471,7 @@ fn text_after_a_merged_anchor_is_searchable_in_its_item() {
     project.write("docs/a.mara.md", &merged);
     let results = &search(&project, &["before"])["results"];
     assert_eq!(names(results), ["docs/a.mara.md:1"]);
-    let unit = project
-        .run(&["get", "docs/a.mara.md:1", "--format", "json"])
-        .ok()
-        .json();
+    let unit = get(&project, "docs/a.mara.md:1");
     assert_eq!(unit["node"]["kind"], "narrative");
     assert_eq!(unit["content"], "before");
     // The text after the anchor starts the item's body: search, the excerpt and `get` show it.
@@ -481,10 +479,7 @@ fn text_after_a_merged_anchor_is_searchable_in_its_item() {
     assert_eq!(names(results), ["REQ-MERGED"]);
     let excerpt = results[0]["excerpt"]["text"].as_str().unwrap();
     assert!(excerpt.contains("afterword"), "{excerpt}");
-    let read = project
-        .run(&["get", "REQ-MERGED", "--format", "json"])
-        .ok()
-        .json();
+    let read = get(&project, "REQ-MERGED");
     let content = read["content"].as_str().unwrap();
     assert!(
         content.starts_with("afterword") && content.ends_with("Body text."),

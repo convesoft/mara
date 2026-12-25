@@ -6,7 +6,8 @@ use std::fs;
 use mara_engine::document::Item;
 use mara_engine::write::label;
 
-use crate::{Project, Step, entries, report};
+use crate::report::stop_at;
+use crate::{Project, entries, report};
 
 /// The relation names of the 0.3.0 schema of this repository.
 const RELATIONS: [&str; 16] = [
@@ -253,14 +254,7 @@ fn a_conversion_of_the_corpus_stopped_anywhere_completes_when_rerun() {
     // after each document: the files before it are replaced.
     for stop in 0..=documents + 1 {
         let project = base.copy();
-        let killed = project.paused(project.command(&["project", "convert"]), |path, _| {
-            match path == order[stop] {
-                true => Step::Kill,
-                false => Step::Go,
-            }
-        });
-        assert!(killed.is_none(), "stopped at {}", order[stop]);
-        assert!(project.is_legacy(), "stopped at {}", order[stop]);
+        stop_at(&project, &order[stop]);
         match stop {
             0 => {
                 assert!(!project.exists(".mara/conversion-report.json"));

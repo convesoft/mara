@@ -805,7 +805,7 @@ pub fn stress_project(shape: Shape, size: usize) -> TempDir {
         Shape::ManyTargets | Shape::SharedId | Shape::SharedMid => size * Hub::PER_SIZE / 2,
         _ => size * Hub::PER_SIZE,
     };
-    let mid = |number: usize| format!("01M70000{number:018}");
+    let mid = Hub::mid;
     let item = |mid: &str, id: &str, rows: &str, body: &str| {
         format!(
             "\n---\n\n<a id=\"{mid}\"></a>\n\n### Item {id}\n\n| Type | Requirement |\n\

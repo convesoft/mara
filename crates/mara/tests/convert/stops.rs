@@ -145,19 +145,9 @@ fn stopped_by_a_file_changed_at_its_pause_point_then_rerun() {
         let run = run.unwrap();
         assert_eq!((run.status, run.code()), (1, "changed-file"), "{run:?}");
         assert_eq!(run.diagnostics()[0].0, path);
-        let tree = project.tree();
-        for (index, other) in order.iter().enumerate() {
-            let expected = match index {
-                index if index < at => new.get(other).cloned(),
-                index if index == at => Some(changed.clone().into_bytes()),
-                _ => base.get(other).cloned(),
-            };
-            assert_eq!(
-                tree.get(other),
-                expected.as_ref(),
-                "{other}, stopped at {path}"
-            );
-        }
+        let mut stopped = base.clone();
+        stopped.insert(path.to_owned(), changed.clone().into_bytes());
+        assert_stopped_at(&project, &stopped, &new, &order, at);
         assert_eq!(project.temporary_files(), Vec::<String>::new());
         // The rerun converts the project as the other program left it.
         let edited;

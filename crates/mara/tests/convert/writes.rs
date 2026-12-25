@@ -10,7 +10,7 @@ use crate::{Project, Step, changed};
 const MID_C: &str = "01M7FX0C000000000000000001";
 const MID_L: &str = "01M7FX0C000000000000000002";
 
-const SCHEMA: &str = "format_version: 3\nflavours:\n  requirement:\n    description: An obligation.\n    use_when: [x]\n    avoid_when: []\n    distinguish_from: {}\n    id_prefix: REQ-\n    body: required\n    fields:\n      status: {type: enum, values: [draft]}\nrelations:\n  depends_on:\n    description: Needs.\n    source: [requirement]\n    target: [requirement]\n    inverse: required_by\n";
+pub const SCHEMA: &str = "format_version: 3\nflavours:\n  requirement:\n    description: An obligation.\n    use_when: [x]\n    avoid_when: []\n    distinguish_from: {}\n    id_prefix: REQ-\n    body: required\n    fields:\n      status: {type: enum, values: [draft]}\nrelations:\n  depends_on:\n    description: Needs.\n    source: [requirement]\n    target: [requirement]\n    inverse: required_by\n";
 
 const CONFIG: &str = "format_version = 3\n\n[project]\nname = \"bytes\"\nschema = \".mara/schema.yaml\"\n\n[content]\ninclude = [\"docs/*.mara.md\"]\n";
 
@@ -112,9 +112,6 @@ fn assert_links(text: &str, expected: &[(&str, &str, &str)]) {
 // @mara verifies ADR-CONVERSION-REPORT-FILE
 #[test]
 fn keeps_markdown_links_and_reports_omitted_mentions_even_after_a_stop() {
-    let project = Project::empty();
-    project.write(".mara/project.toml", CONFIG);
-    project.write(".mara/schema.yaml", SCHEMA);
     let path = "docs/c.mara.md";
     let next = "docs/l.mara.md";
     let narrative = format!(
@@ -128,15 +125,7 @@ fn keeps_markdown_links_and_reports_omitted_mentions_even_after_a_stop() {
          [`[[REQ-L]]`](code) and ![alt [[REQ-L]]](image.png).\n\n\
          ```\n[example [[depends_on:REQ-L]]](url)\n```"
     );
-    project.write(path, format!(
-        "{narrative}\n:::mara requirement REQ-C\n:mid: {MID_C}\n:title: C\n:status: draft\n\n{body}\n:::\n"
-    ));
-    project.write(
-        next,
-        format!(
-            ":::mara requirement REQ-L\n:mid: {MID_L}\n:title: L\n:status: draft\n\nBody.\n:::\n"
-        ),
-    );
+    let project = links_project(&format!("{narrative}\n"), &format!("\n{body}"), "");
     let interrupted = project.copy();
     let run = project.convert();
     let converted = project.read(path);
@@ -258,8 +247,9 @@ fn converted_c() -> String {
     )
 }
 
-/// Put the first body and narrative lines directly against the legacy delimiters.
-fn convert_links(before: &str, body: &str, after: &str) -> (Project, Vec<(u64, String)>) {
+/// REQ-C in `docs/c.mara.md`, between `before` and `after`, and REQ-L in `docs/l.mara.md`. The
+/// first body and narrative lines are directly against the legacy delimiters.
+fn links_project(before: &str, body: &str, after: &str) -> Project {
     let project = Project::empty();
     project.write(".mara/project.toml", CONFIG);
     project.write(".mara/schema.yaml", SCHEMA);
@@ -272,6 +262,12 @@ fn convert_links(before: &str, body: &str, after: &str) -> (Project, Vec<(u64, S
             ":::mara requirement REQ-L\n:mid: {MID_L}\n:title: L\n:status: draft\n\nBody.\n:::\n"
         ),
     );
+    project
+}
+
+/// Converts [`links_project`] and returns the entries of `docs/c.mara.md`.
+fn convert_links(before: &str, body: &str, after: &str) -> (Project, Vec<(u64, String)>) {
+    let project = links_project(before, body, after);
     let run = project.convert();
     assert_eq!(crate::report(&project), run.entries());
     assert_eq!(project.mara(&["project", "validate"]).status, 0);
@@ -286,6 +282,19 @@ fn convert_links(before: &str, body: &str, after: &str) -> (Project, Vec<(u64, S
         })
         .collect();
     (project, entries)
+}
+
+/// The only link of `converted` is the guide's, whose label keeps the mention of REQ-L as text, and
+/// the only entry reports that mention at `line`.
+#[track_caller]
+fn assert_mention_kept_in_guide_link(converted: &str, entries: &[(u64, String)], line: u64) {
+    assert_links(
+        converted,
+        &[("https://example.com/guide", "Guide", "details of [[REQ-L]]")],
+    );
+    let message = "Mara kept `[[REQ-L]]` as text in `REQ-C` because Markdown cannot nest links. \
+                   Move the token outside the link label to add a mention link.";
+    assert_eq!(entries, [(line, message.to_owned())]);
 }
 
 // @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
@@ -318,14 +327,8 @@ fn legacy_delimiters_separate_markdown_blocks_but_share_definitions() {
             converted,
             format!("{prefix}{}\n{body}\n{suffix}", converted_c())
         );
-        assert_links(
-            &converted,
-            &[("https://example.com/guide", "Guide", "details of [[REQ-L]]")],
-        );
+        assert_mention_kept_in_guide_link(&converted, &entries, line);
         assert_eq!(project.items("docs/c.mara.md").items[0].rows.len(), 3);
-        let message = "Mara kept `[[REQ-L]]` as text in `REQ-C` because Markdown cannot nest links. \
-                       Move the token outside the link label to add a mention link.";
-        assert_eq!(entries, [(line, message.to_owned())]);
     }
 }
 
@@ -379,13 +382,7 @@ fn a_setext_underline_in_an_item_cannot_close_front_matter() {
         converted,
         format!("---\n\n{}\n{prose}\n\n## Subheading\n", converted_c())
     );
-    assert_links(
-        &converted,
-        &[("https://example.com/guide", "Guide", "details of [[REQ-L]]")],
-    );
-    let message = "Mara kept `[[REQ-L]]` as text in `REQ-C` because Markdown cannot nest links. \
-                   Move the token outside the link label to add a mention link.";
-    assert_eq!(entries, [(7, message.to_owned())]);
+    assert_mention_kept_in_guide_link(&converted, &entries, 7);
 }
 
 // @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS

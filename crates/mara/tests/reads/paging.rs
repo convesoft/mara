@@ -5,7 +5,7 @@ use std::fs;
 
 use serde_json::Value;
 
-use crate::{CONFIG, Project, SCHEMA, document, item, link, mid};
+use crate::{CONFIG, Project, SCHEMA, document, item, line_of, link, mid};
 
 const PAGE_BYTES: usize = 65_536;
 /// Requirements that each hold `pageword` and satisfy NEED-HUB.
@@ -260,11 +260,7 @@ fn a_record_larger_than_a_page_fails_with_a_diagnostic_naming_it() {
             ),
         ]),
     );
-    let link_line = 1 + project
-        .read("docs/a.mara.md")
-        .lines()
-        .position(|l| l.starts_with("| Refines"))
-        .unwrap();
+    let link_line = line_of(&project, "docs/a.mara.md", "| Refines");
     let cases: [(&[&str], String); 3] = [
         (
             &["item", "list"],

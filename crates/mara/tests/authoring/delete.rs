@@ -35,8 +35,7 @@ fn removes_an_item_that_only_it_targets() {
     );
     assert_eq!(project.read("docs/needs.mara.md"), needs);
     for name in ["REQ-GONE".to_owned(), mid(1)] {
-        let run = project.run(&["get", &name]);
-        assert_eq!(run.json()["error"]["code"], "unknown-item", "{run:#?}");
+        project.run(&["get", &name]).refused("unknown-item");
     }
     project.valid();
 }

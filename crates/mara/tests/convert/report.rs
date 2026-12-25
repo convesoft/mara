@@ -4,12 +4,13 @@
 use std::os::unix::fs::symlink;
 
 use crate::mapping::{DESIGNS, REQUIREMENTS, fixture};
+use crate::writes::SCHEMA;
 use crate::{Project, Step, report};
 
 const REPORT: &str = ".mara/conversion-report.json";
 
 /// Converts `project` until the pause of `path`, then kills the process.
-fn stop_at(project: &Project, path: &str) {
+pub fn stop_at(project: &Project, path: &str) {
     let killed = project.paused(
         project.command(&["project", "convert"]),
         |paused, _| match paused == path {
@@ -18,7 +19,7 @@ fn stop_at(project: &Project, path: &str) {
         },
     );
     assert!(killed.is_none(), "stopped at {path}");
-    assert!(project.is_legacy());
+    assert!(project.is_legacy(), "stopped at {path}");
 }
 
 #[test]
@@ -147,10 +148,7 @@ fn a_rerun_gives_an_item_the_mid_that_the_stopped_run_gave_it() {
         ".mara/project.toml",
         "format_version = 3\n\n[project]\nname = \"mids\"\nschema = \".mara/schema.yaml\"\n\n[content]\ninclude = [\"docs/*.mara.md\"]\n",
     );
-    project.write(
-        ".mara/schema.yaml",
-        "format_version: 3\nflavours:\n  requirement:\n    description: An obligation.\n    use_when: [x]\n    avoid_when: []\n    distinguish_from: {}\n    id_prefix: REQ-\n    body: required\n    fields:\n      status: {type: enum, values: [draft]}\nrelations:\n  depends_on:\n    description: Needs.\n    source: [requirement]\n    target: [requirement]\n    inverse: required_by\n",
-    );
+    project.write(".mara/schema.yaml", SCHEMA);
     project.write(
         "docs/a.mara.md",
         "# A\n\n:::mara requirement REQ-A\n:mid: 01M7FX0G000000000000000001\n:title: A\n:status: draft\n:depends_on: REQ-B\n\nNames [[REQ-B]].\n:::\n",
