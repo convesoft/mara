@@ -12,7 +12,7 @@ Build with `pnpm nx run mara:build`, which writes `target/debug/mara`.
 
 | Name | Tools and environment | Duration | Tests run | Report format and path if any |
 | --- | --- | --- | --- | --- |
-| `test` | `pnpm run test`: the full suites of every project. | 92 s | 1,062 nextest and 204 Vitest cases. The ignored `_64x` tests stay out. | JUnit per crate in `target/nx-rust/junit/<crate>.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
+| `test` | `pnpm run test`: the full suites of every project. | 92 s | 1,062 nextest and 209 Vitest cases. The ignored `_64x` tests stay out. | JUnit per crate in `target/nx-rust/junit/<crate>.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
 | `test:affected` | `pnpm run test:affected`: the tests that a change can affect. Needs cargo-affected and a baseline. | 41 to 88 s | 55 and 67 of `mara`'s 777 nextest cases for two narrow edits, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `test`. | Those of `test`, for the suites that ran. |
 | `test:evidence` | `pnpm run test:evidence`: `test`, then its reports as Mara evidence of the candidate. | `test` and 26 s | Those of `test`, or of the projects you name. | Rows of the result views as JSON in `target/evidence/`, [combined from those of `test`](docs/distribution.mara.md#combine-the-local-test-reports). |
 | `check` | Formatting, lint and types. | 17 s | None. | None. |
