@@ -63,5 +63,5 @@ The pull requests 355, 356 and 357 of the three measurement runs are closed and 
 
 ## Ruled out while building
 
-- Artifacts for the reports. Job outputs carry them without an upload or a download, and a full run needs less than 20 KB for each architecture.
+- Artifacts for the reports. Job outputs carry them without an upload or a download, and a full run needs about 22 KB for each architecture.
 - Taking a missing report as a run that is not full. Each job states its scope instead, so that a job which lost its report fails the check.
