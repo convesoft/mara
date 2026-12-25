@@ -27,14 +27,14 @@ function steps(job: string) {
   return block[1];
 }
 
-// The place among the steps of `block`, a job or an action, of the one that has the line, a command
-// without its `run: ` or an action of a marketplace without its version, and these lines under
-// `with`. The step must run whenever the job does, and its failure must fail the job.
+// The place among the steps of `block`, a job or an action, of the one that has the line, such as
+// its whole `run`, or its `uses` without the version of an action of a marketplace, and these lines
+// under `with`. The step must run whenever the job does, and its failure must fail the job.
 function stepAt(block: string, line: string, ...inputs: string[]) {
   const all = block.split(/^ +- /m).slice(1);
   const at = all.findIndex((step) => {
     const linesOf = (text: string) => text.split("\n").map((each) => each.trim());
-    const found = linesOf(step).map((each) => each.replace(/^run: |(?<=^uses: \S+)@v\d+$/g, ""));
+    const found = linesOf(step).map((each) => each.replace(/(?<=^uses: \S+)@v\d+$/, ""));
     const given = linesOf(step.match(/^( +)with:\n((?:\1 +.*\n)*)/m)?.[2] ?? "");
     return found.includes(line) && inputs.every((input) => given.includes(input));
   });
@@ -64,16 +64,16 @@ for (const job of ["build", "verify-install", "registry-check"]) {
 }
 
 test("release builds resolve the full notice inventory before offline packing", () => {
-  for (const [job, triple, target] of [
-    ["pack-dispatcher", "wasm32-unknown-unknown", "pack-dispatcher"],
-    ["build", '"$(rustc --print host-tuple)"', "pack-native:release"],
+  for (const [job, triple, pack] of [
+    ["pack-dispatcher", "wasm32-unknown-unknown", "run: pnpm nx run mara-npm:pack-dispatcher"],
+    ["build", '"$(rustc --print host-tuple)"', "pnpm nx run mara-npm:pack-native:release"],
   ]) {
     const script = steps(job);
     const resolve = stepAt(
       script,
-      `cargo metadata --format-version 1 --locked --filter-platform ${triple} > /dev/null`,
+      `run: cargo metadata --format-version 1 --locked --filter-platform ${triple} > /dev/null`,
     );
-    const packing = stepAt(script, `pnpm nx run mara-npm:${target} --output-style=static`);
+    const packing = stepAt(script, `${pack} --output-style=static`);
     assert.ok(resolve < packing, job);
   }
 });
@@ -90,6 +90,8 @@ test("both native builds check the release compilers before packing", () => {
   assert.match(check, /^ +for compiler in "\$CC" "\$CXX"; do$/m);
   assert.match(check, /^ +"\$compiler" -v .*grep '\^gcc version 11\\\.' \|\| \{$/m);
   assert.match(check, /^ +exit 1$/m);
+  // At the outer level of the script, under no condition.
+  assert.match(step, /^ {10}pnpm nx run mara-npm:pack-native:release --output-style=static$/m);
 });
 
 test("Dry run and Tag use the workspace changelog, including recovery", () => {
@@ -253,8 +255,11 @@ test("Verify install checks the packages of both builds, then records and upload
   const order = [
     stepAt(block, download, "name: npm-dispatcher", "path: dist/npm"),
     stepAt(block, download, "name: native-${{ matrix.os }}", "path: dist/npm"),
-    stepAt(block, "pnpm nx run mara-npm:verify-install --output-style=static"),
-    stepAt(block, '.github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"'),
+    stepAt(block, "run: pnpm nx run mara-npm:verify-install --output-style=static"),
+    stepAt(
+      block,
+      'run: .github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"',
+    ),
     stepAt(block, "uses: actions/upload-artifact"),
   ];
   assert.deepEqual(
@@ -407,7 +412,7 @@ test("workspace notes credit authors without looking up or printing commit email
 test("Pack dispatcher installs the Emscripten SDK before it packs", () => {
   const block = steps("pack-dispatcher");
   const sdk = stepAt(block, "uses: ./.github/actions/emscripten");
-  const packing = stepAt(block, "pnpm nx run mara-npm:pack-dispatcher --output-style=static");
+  const packing = stepAt(block, "run: pnpm nx run mara-npm:pack-dispatcher --output-style=static");
   assert.ok(sdk < packing, "the SDK is installed after the packing");
 });
 
@@ -417,10 +422,13 @@ for (const [job, options] of [
 ]) {
   test(`${job} installs Chromium before the install verification`, () => {
     const block = steps(job);
-    const browser = stepAt(block, "pnpm exec playwright install --with-deps --no-shell chromium");
+    const browser = stepAt(
+      block,
+      "run: pnpm exec playwright install --with-deps --no-shell chromium",
+    );
     const verification = stepAt(
       block,
-      `pnpm nx run mara-npm:verify-install ${options}--output-style=static`,
+      `run: pnpm nx run mara-npm:verify-install ${options}--output-style=static`,
     );
     assert.ok(browser < verification, `${job} installs it too late`);
   });

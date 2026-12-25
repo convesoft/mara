@@ -63,3 +63,7 @@ Ruled out: a YAML parser for the workflow tests, because the package has none an
 - `npm-04/f1`: the two platform labels are written out. A dispatcher that gives arm64 the label of x64 passed the first version and now fails.
 
 The breakages of these tests were repeated on the new version, and so were the ten runs and the local checks.
+
+## Changes after the second review
+
+- `npm-07/f7`: a command counts only as the whole `run` of its step. The version before accepted it inside a condition of a longer script, which the test on `main` refused. The native build packs in a longer script, so that command must be at the script's outer level.
