@@ -65,11 +65,15 @@ fn verdict(
     ("admitted".to_owned(), String::new())
 }
 
-fn strings(value: &serde_json::Value) -> Vec<&str> {
+/// The boundary relations in `json`, the `case.json` of the probe `name`.
+fn boundary<'a>(name: &str, json: &'a serde_json::Value) -> Vec<&'a str> {
+    let value = &json["boundary"];
     value
         .as_array()
-        .map(|items| items.iter().map(|item| item.as_str().unwrap()).collect())
-        .unwrap_or_default()
+        .and_then(|items| items.iter().map(|item| item.as_str()).collect())
+        .unwrap_or_else(|| {
+            panic!("{name}/case.json: `boundary` is missing or not an array of strings: {value}")
+        })
 }
 
 #[test]
@@ -87,7 +91,7 @@ fn probes_are_admitted_or_refused_where_expected() {
             let json: serde_json::Value =
                 serde_json::from_slice(&fs::read(case.join("case.json")).unwrap()).unwrap();
             let (actual, message) =
-                verdict("program.dl", &programs(&case), &strings(&json["boundary"]));
+                verdict("program.dl", &programs(&case), &boundary(&name, &json));
             let expected = json["parser"].as_str().unwrap_or("<missing>");
             if actual != expected {
                 mismatches.push(format!(
