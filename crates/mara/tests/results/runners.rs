@@ -91,7 +91,7 @@ pub static RUNNERS: [Runner; 8] = [
         name: "nextest",
         write: |dir| {
             dir.write("junit.xml", fixture("nextest.xml"));
-            describe(dir, &dir.project());
+            write_for(dir, "metadata.json", &dir.project());
         },
         reports: &["junit.xml"],
         in_directory: false,
@@ -113,7 +113,7 @@ pub static RUNNERS: [Runner; 8] = [
         },
         outside: Ok(Outside {
             // A workspace beside the project, whose name starts with the project's.
-            write: |dir| describe(dir, &dir.root.join("project-2")),
+            write: |dir| write_for(dir, "metadata.json", &dir.root.join("project-2")),
             cwd: "project",
             reports: &["junit.xml"],
             option: "metadata.json",
@@ -175,7 +175,7 @@ pub static RUNNERS: [Runner; 8] = [
     },
     Runner {
         name: "vitest",
-        write: |dir| write_vitest(dir, &dir.project()),
+        write: |dir| write_for(dir, "vitest.json", &dir.project()),
         reports: &["vitest.json"],
         in_directory: false,
         option: Err(NO_OPTION),
@@ -188,7 +188,7 @@ pub static RUNNERS: [Runner; 8] = [
         },
         outside: Ok(Outside {
             // With the root that the fixture names.
-            write: |dir| write_vitest(dir, Path::new("/workspace")),
+            write: |dir| write_for(dir, "vitest.json", Path::new("/workspace")),
             cwd: "project",
             reports: &["vitest.json"],
             option: "",
@@ -210,7 +210,7 @@ pub static RUNNERS: [Runner; 8] = [
     Runner {
         name: "go-test",
         write: |dir| {
-            write_go_list(dir, &dir.project().join("app"));
+            write_for(dir, "go-list.json", &dir.project().join("app"));
             dir.write("go-test.json", fixture("go-test.json"));
         },
         reports: &["go-test.json"],
@@ -232,7 +232,7 @@ pub static RUNNERS: [Runner; 8] = [
             why: "invalid unicode",
         },
         outside: Ok(Outside {
-            write: |dir| write_go_list(dir, &dir.root.join("project-2")),
+            write: |dir| write_for(dir, "go-list.json", &dir.root.join("project-2")),
             cwd: "project",
             reports: &["go-test.json"],
             option: "go-list.json",
@@ -456,10 +456,10 @@ fn without_paths(mut rows: Vec<Value>) -> Vec<Value> {
     rows
 }
 
-/// Writes `metadata.json` as Cargo prints it for the fixture's workspace at `workspace`.
-pub fn describe(dir: &Dir, workspace: &Path) {
-    let metadata = fixture("metadata.json").replace("/workspace", workspace.to_str().unwrap());
-    dir.write("metadata.json", &metadata);
+/// Writes the fixture `name`, which a tool printed for `/workspace`, as it prints it for `root`.
+pub fn write_for(dir: &Dir, name: &str, root: &Path) {
+    let text = fixture(name).replace("/workspace", root.to_str().unwrap());
+    dir.write(name, &text);
 }
 
 /// A nextest report of the run `r` that holds `cases`.
@@ -682,12 +682,6 @@ fn malformed_pytest() -> Malformed {
     }
 }
 
-/// Writes Vitest's report as it is for the fixture's project at `root`.
-fn write_vitest(dir: &Dir, root: &Path) {
-    let report = fixture("vitest.json").replace("/workspace", root.to_str().unwrap());
-    dir.write("vitest.json", &report);
-}
-
 /// A Vitest report of the run `1` that holds `tests` of one file.
 fn vitest(tests: &[Value]) -> Value {
     json!({
@@ -783,12 +777,6 @@ fn malformed_vitest() -> Malformed {
         )],
         broken,
     }
-}
-
-/// Writes `go-list.json` as Go prints it for the fixture's module at `module`.
-fn write_go_list(dir: &Dir, module: &Path) {
-    let list = fixture("go-list.json").replace("/workspace", module.to_str().unwrap());
-    dir.write("go-list.json", &list);
 }
 
 /// The event `action` of `package` and, unless it is empty, `test`, as `go test -json` writes it.

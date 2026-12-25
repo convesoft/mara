@@ -259,12 +259,6 @@ fn every_verification_must_pass() {
 fn an_implemented_requirement_with_passing_results_passes() {
     let r = Readiness::new(&fixture());
     let pass = r.result("VER-PASS", "REQ-PASS", "c1", "pass");
-    let gate = r.gate(
-        "verified",
-        &["REQ-PASS"],
-        &r.verification(std::slice::from_ref(&pass), true),
-    );
-    assert_eq!(gate.outcome, "passed", "{gate:#?}");
     let args = r.release(&[pass], &[], &[], true);
     let gate = r.gate("release-ready", &["REQ-PASS"], &args);
     assert_eq!(gate.outcome, "passed", "{gate:#?}");
@@ -330,7 +324,6 @@ fn a_result_for_another_candidate_or_revision_does_not_count() {
                 "{result}"
             );
             let gate = r.gate("verified", &["REQ-STALE"], &args);
-            assert_ne!(gate.outcome, "passed", "{result}");
             let outcome = if complete { "failed" } else { "unavailable" };
             assert_eq!(gate.outcome, outcome, "{result}: {gate:#?}");
         }

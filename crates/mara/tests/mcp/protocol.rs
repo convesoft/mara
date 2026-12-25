@@ -152,17 +152,13 @@ fn every_document_operation_is_a_tool_with_its_arguments_and_options() {
     expected.sort_unstable();
     assert_eq!(names, expected);
     let usages = usage();
-    let served: Vec<String> = usages
+    let served: Vec<_> = usages
         .iter()
         .filter(|usage| !NOT_TOOLS.contains(&usage.words.join(" ").as_str()))
-        .map(|usage| usage.words.join("_"))
+        .map(|usage| (usage.words.join("_"), usage))
         .collect();
     assert_eq!(served.len(), TOOLS.len(), "{served:?}");
-    for usage in usages
-        .iter()
-        .filter(|usage| !NOT_TOOLS.contains(&usage.words.join(" ").as_str()))
-    {
-        let name = usage.words.join("_");
+    for (name, usage) in served {
         let tool = tools
             .iter()
             .find(|tool| tool["name"] == name.as_str())

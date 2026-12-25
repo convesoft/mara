@@ -41,12 +41,7 @@ struct Seed {
 
 /// A problem reported where `seeded` starts and removed by replacing it with `fixed`.
 fn seed(path: &'static str, code: &'static str, seeded: &str, fixed: &str) -> Seed {
-    Seed {
-        code,
-        path,
-        marker: seeded.to_owned(),
-        fixes: vec![(path, seeded.to_owned(), fixed.to_owned())],
-    }
+    seed_at(path, code, seeded, &[(path, seeded, fixed)])
 }
 
 /// A problem reported where `marker` starts and removed by `fixes`.

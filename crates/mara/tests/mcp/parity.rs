@@ -168,13 +168,17 @@ fn create_and_move_before_the_first_anchor() {
 }
 
 fn create_guide<'a>(path: &'a str, body: &'a str) -> [&'a str; 10] {
+    create_goal(path, "Guide", body)
+}
+
+fn create_goal<'a>(path: &'a str, title: &'a str, body: &'a str) -> [&'a str; 10] {
     [
         "item",
         "create",
         "goal",
         path,
         "--title",
-        "Guide",
+        title,
         "--field",
         "status=draft",
         "--body",
@@ -228,9 +232,7 @@ fn ambiguous_html_cannot_enter_or_replace_a_body() {
         let body = body.replace('\n', eol);
         refused_html(&mut p, &create_guide(path, &body), path, 12, end);
         p.expect(&create_guide(path, "Details."), 0);
-        let mut other = create_guide(path, "Other body.");
-        other[5] = "Other";
-        p.expect(&other, 0);
+        p.expect(&create_goal(path, "Other", "Other body."), 0);
         let page = p.dir.read(path).replace('\n', eol);
         p.dir.write(path, &page);
         refused_html(&mut p, &update_guide(&body), path, 12, end);
@@ -416,13 +418,13 @@ fn edits_preserve_the_first_footnote_of_untouched_text() {
         path,
         &format!("{reference}\n\n---\n\n{item}\n---\n\n{first}\n"),
     );
-    let before = p.dir.files();
-    let failure = p.expect(&update_guide("Details.\n\n[^SS]: First."), 1);
-    assert_eq!(failure["error"]["code"], "unreadable-edit");
+    let failure = p.refused(
+        &update_guide("Details.\n\n[^SS]: First."),
+        "unreadable-edit",
+    );
     let message = failure["error"]["message"].as_str().unwrap();
     assert!(message.contains("definition `[^SS]`"), "{message}");
     assert!(message.contains("shadow the one at line"), "{message}");
-    assert_eq!(p.dir.files(), before);
 
     let page = format!("{reference}\n\n{first}\n\n---\n\n{item}");
     p.dir.write(path, &page);
@@ -559,7 +561,6 @@ fn body_boundaries_and_retries_preserve_the_page() {
                 }
                 args
             };
-            let update = |body| ["item", "update", "GOAL-GUIDE", "--body", body];
             let mut page = "# Page  \n".to_owned();
             if before {
                 page.push_str(&format!("\n---\n\n{following}"));
@@ -572,7 +573,7 @@ fn body_boundaries_and_retries_preserve_the_page() {
             p.expect(&create("A."), 0);
             let created = p.dir.files();
             for body in unsafe_bodies {
-                p.refused(&update(body), "unreadable-edit");
+                p.refused(&update_guide(body), "unreadable-edit");
             }
 
             for body in [
@@ -584,7 +585,7 @@ fn body_boundaries_and_retries_preserve_the_page() {
                 "> Quote\n>\n> ***",
                 "```\n---\n```",
             ] {
-                let args = update(body);
+                let args = update_guide(body);
                 p.dir.restore(&original);
                 p.expect(&create(body), 0);
                 assert!(p.dir.read(path).contains(&body.replace('\n', eol)));
@@ -731,25 +732,11 @@ fn create_and_move_leave_a_draft_repairable() {
     p.expect(&["project", "init"], 0);
     let a = "docs/a.mara.md";
     let b = "docs/b.mara.md";
-    let create = |path, title| {
-        [
-            "item",
-            "create",
-            "goal",
-            path,
-            "--title",
-            title,
-            "--field",
-            "status=draft",
-            "--body",
-            "Details.",
-        ]
-    };
-    let created = p.expect(&create(b, "Two"), 0);
+    let created = p.expect(&create_goal(b, "Two", "Details."), 0);
     p.dir
         .write(a, &format!("{DRAFT}\n---\n\n## Notes\n\nOrdinary text.\n"));
     let before = p.dir.files();
-    let create_three = create(a, "Three");
+    let create_three = create_goal(a, "Three", "Details.");
     let move_two = ["item", "move", "GOAL-TWO", a];
     let operations = [(&create_three[..], "GOAL-THREE"), (&move_two, "GOAL-TWO")];
     for (operation, _) in operations {
@@ -1039,26 +1026,15 @@ fn an_agent_works_through_mcp_as_through_the_cli() {
         ],
         "invalid-position",
     );
-    p.expect(
-        &[
-            "relation",
-            "remove",
-            "REQ-HAND-WRITTEN",
-            "satisfies",
-            "NEED-FAST-ANSWERS",
-        ],
-        0,
-    );
-    p.refused(
-        &[
-            "relation",
-            "remove",
-            "REQ-HAND-WRITTEN",
-            "satisfies",
-            "NEED-FAST-ANSWERS",
-        ],
-        "missing-relation",
-    );
+    let remove = [
+        "relation",
+        "remove",
+        "REQ-HAND-WRITTEN",
+        "satisfies",
+        "NEED-FAST-ANSWERS",
+    ];
+    p.expect(&remove, 0);
+    p.refused(&remove, "missing-relation");
     p.expect(&["item", "delete", "REQ-HAND-WRITTEN"], 0);
     p.refused(&["project", "convert"], "not-a-legacy-project");
     p.refused(&["project", "init"], "existing-file");
