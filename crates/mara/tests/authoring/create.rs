@@ -275,7 +275,8 @@ fn refuses_what_the_schema_or_the_identity_rules_do_not_allow() {
         assert!(run.message().contains(part), "no {part:?} in {run:#?}");
     }
     project.unchanged(&tree, &format!("{args:?}"));
-    // This title proposes an ID that no item has, so that each request has only the named fault.
+    // Each request with the title of an item, and with one that proposes an ID that no item has:
+    // then the request has only the named fault.
     for (extra, code, kind, fault) in [
         (
             vec!["--field", "status=draft", "--id", "REQ-ONE"],
@@ -352,11 +353,16 @@ fn refuses_what_the_schema_or_the_identity_rules_do_not_allow() {
             "the schema declares no type `risk`",
         ),
     ] {
-        let mut args = base(kind, "Unused");
-        args.extend(extra.iter().copied());
-        let run = project.run(&args).refused(code);
-        assert!(run.message().contains(fault), "no {fault:?} in {run:#?}");
-        project.unchanged(&tree, &format!("{args:?}"));
+        for title in ["One", "Unused"] {
+            let mut args = base(kind, title);
+            args.extend(extra.iter().copied());
+            let run = project.run(&args).refused(code);
+            assert!(
+                title == "One" || run.message().contains(fault),
+                "no {fault:?} in {run:#?}"
+            );
+            project.unchanged(&tree, &format!("{args:?}"));
+        }
     }
     // A title the writer cannot write, a missing title or body, and a key that is no field.
     for args in [
