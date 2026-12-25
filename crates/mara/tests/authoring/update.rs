@@ -40,7 +40,7 @@ fn updates(args: &[&str], replacements: &[(&str, &str)]) {
     let mut command = vec!["item", "update", "REQ-UPDATED"];
     command.extend(args);
     let run = project.run(&command).ok();
-    let mut expected = before.clone();
+    let mut expected = before;
     for (old, new) in replacements {
         assert!(expected.contains(old), "{old:?}");
         expected = expected.replacen(old, new, 1);
@@ -50,7 +50,7 @@ fn updates(args: &[&str], replacements: &[(&str, &str)]) {
     assert_eq!(run.json()["files"][0], PATH);
     let mut after = project.tree();
     after.remove(PATH);
-    let mut unchanged = tree.clone();
+    let mut unchanged = tree;
     unchanged.remove(PATH);
     assert_eq!(after, unchanged, "{args:?} changed another file");
     project.valid();

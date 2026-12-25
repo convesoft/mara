@@ -445,3 +445,20 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - **Rejected** A crate for test support. Each edit would rebuild every suite, and CI could not tell which suites use the change.
 - **Rejected** One support module for all suites. Each edit would select every suite, and each suite would warn about the items it does not use.
 - **Rejected** A table of the suites kept by hand. Every new support file would edit a sensitive CI script.
+
+---
+
+<a id="01MAPY762W6E9ZKN809V9YW3RK"></a>
+
+## Fail the lint on a clone of a value that is never used again
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-REDUNDANT-CLONE-LINT |
+| Status | Accepted |
+
+- Turn on `clippy::redundant_clone` for every crate with code. Clippy leaves it off by default because it can miss a clone or report a needed one. On this repository's code, removing every reported clone compiled and passed the tests.
+- Set the lint to `warn` in the root `Cargo.toml`. The `lint` target fails on every warning, so a plain `cargo clippy` reports the clone without failing.
+- Every crate inherits the workspace's lints, except two. `mara-wasm` repeats the lint because Cargo refuses a lint level of its own beside the inherited ones. `workspace-hack` has no code and stays without it. The `lint` target also fails on a new crate without a `[lints]` table.
+- `mara-wasm` is empty on the host. Only `mara-wasm:lint:wasm32` lints its code.
+- **Rejected** the other Clippy lints for needless clones and conversions that are off by default. Most of their reports asked for a change of style or for worse code.

@@ -113,10 +113,7 @@ pub fn create(
         .map_err(|message| EditError::new(INVALID_POSITION, message))?;
     let level = level(&old, at);
     let mut rows = vec![write::row("type", &label(&kind)), write::row("id", &id)];
-    let mut expected = vec![
-        ("type".to_owned(), label(&kind)),
-        ("id".to_owned(), id.clone()),
-    ];
+    let mut expected = vec![("type".to_owned(), label(&kind)), ("id".to_owned(), id)];
     for (name, values) in &fields {
         for value in values {
             rows.push(write::row(name, value));

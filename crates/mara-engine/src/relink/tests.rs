@@ -163,7 +163,7 @@ fn completes_a_move_that_left_the_item_in_both_documents() {
     assert_eq!(order, ["one/a.mara.md", "two/z.mara.md"]);
     assert_eq!(after, complete);
     // A copy that differs from what the move writes is no interrupted move's.
-    let mut changed = stopped.clone();
+    let mut changed = stopped;
     let text = changed["three/d.mara.md"].replace("X mentions", "X notes");
     changed.insert("three/d.mara.md".to_owned(), text);
     let error = move_item(&snapshot(&changed), X, "three/d.mara.md", None).unwrap_err();

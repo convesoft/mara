@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[lints]
+workspace = true
+
 # Tests only. No package depends on this crate.
 [dev-dependencies]
 mara = { path = "../mara" }

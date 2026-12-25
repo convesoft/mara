@@ -149,7 +149,7 @@ const MIXED_INPUTS: u64 = 8;
 #[test]
 fn a_cold_request_reads_and_hashes_each_input_once() {
     let project = mixed();
-    let mut inputs = Inputs::new(project.root.clone());
+    let mut inputs = Inputs::new(project.root);
     let (generation, work) = request(&mut inputs, Clock::new().next());
     assert_eq!(paths(&generation), MIXED_DOCUMENTS);
     assert_eq!(printed(&generation), [] as [String; 0]);
@@ -258,7 +258,7 @@ fn undeclared_ignored_and_git_files_cause_no_work() {
 #[test]
 fn an_input_hashed_within_2_s_of_its_change_is_hashed_once_more() {
     let project = mixed();
-    let mut inputs = Inputs::new(project.root.clone());
+    let mut inputs = Inputs::new(project.root);
     let now = SystemTime::now();
     let (first, work) = request(&mut inputs, now);
     assert_eq!(work, counts(MIXED_INPUTS, MIXED_INPUTS, 4, 1));
@@ -274,7 +274,7 @@ fn an_input_hashed_within_2_s_of_its_change_is_hashed_once_more() {
 fn a_check_that_began_before_a_change_is_repeated_once() {
     let now = SystemTime::now();
     let project = mixed();
-    let mut inputs = Inputs::new(project.root.clone());
+    let mut inputs = Inputs::new(project.root);
     request(&mut inputs, now);
     let (_, work) = request(&mut inputs, now + Duration::from_secs(10));
     assert_eq!(work, counts(MIXED_INPUTS, MIXED_INPUTS, 0, 0));
@@ -292,7 +292,7 @@ fn identical_documents_are_parsed_once_and_kept_per_path() {
     let text = document(1, "").replace("\nBody 1.\n", "\n");
     project.write("a.mara.md", &text);
     project.write("b.mara.md", &text);
-    let mut inputs = Inputs::new(project.root.clone());
+    let mut inputs = Inputs::new(project.root);
     let (generation, work) = request(&mut inputs, Clock::new().next());
     assert_eq!(work, counts(4, 4, 1, 1));
     let snapshot = &generation.snapshot;
@@ -452,7 +452,7 @@ fn only_directories_that_can_hold_a_match_are_listed() {
     project.write("src/c.mara.md", &document(3, ""));
     // A `.gitignore` where no document can be is no input.
     project.write("src/.gitignore", "*\n");
-    let mut inputs = Inputs::new(project.root.clone());
+    let mut inputs = Inputs::new(project.root);
     let (generation, work) = request(&mut inputs, Clock::new().next());
     assert_eq!(paths(&generation), ["docs/a.mara.md"]);
     assert_eq!(work, counts(3, 3, 1, 1));
@@ -515,7 +515,7 @@ fn symbolic_links_are_never_followed() {
     project.write("sub/c.mara.md", &document(3, ""));
     project.link(&project.path("inner/.mara"), "sub/.mara");
 
-    let mut inputs = Inputs::new(project.root.clone());
+    let mut inputs = Inputs::new(project.root);
     let (generation, work) = request(&mut inputs, Clock::new().next());
     assert_eq!(paths(&generation), ["docs/a.mara.md"]);
     assert_eq!(work, counts(3, 3, 1, 1), "nothing behind a link is read");
@@ -608,7 +608,7 @@ fn a_document_name_that_is_not_utf8_is_reported() {
         Err(error) if matches!(error.raw_os_error(), Some(libc::EILSEQ | libc::EINVAL)) => return,
         written => written.unwrap(),
     }
-    let mut inputs = Inputs::new(project.root.clone());
+    let mut inputs = Inputs::new(project.root);
     let (generation, work) = request(&mut inputs, Clock::new().next());
     assert_eq!(paths(&generation), ["docs/a.mara.md"]);
     assert_eq!(work, counts(3, 3, 1, 1));
@@ -648,7 +648,7 @@ fn a_project_with_configuration_errors_still_gets_a_snapshot() {
 #[test]
 fn loading_twice_in_one_request_reads_once() {
     let project = mixed();
-    let mut inputs = Inputs::new(project.root.clone());
+    let mut inputs = Inputs::new(project.root);
     let now = SystemTime::now();
     let mut work = WorkCounts::default();
     let loaded = inputs.project(now, &mut work);
@@ -947,7 +947,7 @@ fn a_gitignore_that_cannot_be_applied_keeps_its_directory_out() {
     let root = new_project();
     root.write("a.mara.md", &document(1, ""));
     mkfifo(&root.path(".gitignore"));
-    let mut inputs = Inputs::new(root.root.clone());
+    let mut inputs = Inputs::new(root.root);
     let (generation, work) = request(&mut inputs, Clock::new().next());
     assert_eq!(paths(&generation), [] as [&str; 0]);
     assert_eq!(work, counts(2, 2, 0, 1));

@@ -8,6 +8,11 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/convesoft/mara"
 
+# Clippy leaves this lint off by default, and `.env.lint` turns its warnings into failures
+# (ADR-REDUNDANT-CLONE-LINT). `mara-wasm` repeats it, because it has a lint level of its own.
+[workspace.lints.clippy]
+redundant_clone = "warn"
+
 # A debug `mara` compiles each grammar's WebAssembly with Cranelift, which takes nine times the CPU
 # when Cranelift itself is not optimized, and most integration tests start one. Only registry
 # dependencies are optimized: they are built once per lockfile, and the workspace's own crates still

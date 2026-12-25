@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[lints]
+workspace = true
+
 # These tests call the library directly. Keep write_pauses in its own process
 # because it sets a process-wide hook.
 [dev-dependencies]

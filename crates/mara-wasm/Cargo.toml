@@ -18,6 +18,10 @@ crate-type = ["cdylib", "rlib"]
 [lints.cargo]
 unused_dependencies = "allow"
 
+# As in the workspace's lints, which a crate with a `[lints]` table of its own cannot inherit.
+[lints.clippy]
+redundant_clone = "warn"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 mara = { path = "../mara" }
 mara-engine = { path = "../mara-engine" }
