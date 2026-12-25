@@ -15,6 +15,9 @@ import { environment, temporaryDirectory } from "./support.ts";
 const script = (name: string) =>
   fileURLToPath(new URL(`../../../scripts/${name}.sh`, import.meta.url));
 
+const notRoot = () =>
+  assert.notEqual(process.geteuid?.(), 0, "root reads files of mode 0: run this test as a user");
+
 function repository(t: TestContext) {
   const directory = fs.realpathSync(temporaryDirectory(t));
   const main = path.join(directory, "main");
@@ -105,6 +108,7 @@ test("a worktree that has a debug build keeps it", (t) => {
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
 test("nothing is copied while Cargo builds in the main checkout or without its lock", async (t) => {
+  notRoot();
   const { debug, build, worktree, copy } = repository(t);
   build("serde");
   const lock = path.join(debug, ".cargo-build-lock");
@@ -127,9 +131,14 @@ test("nothing is copied while Cargo builds in the main checkout or without its l
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
 test("a copy that fails leaves no build and does not fail the setup", (t) => {
+  notRoot();
   const { debug, build, worktree, copy } = repository(t);
   build("serde", "wasmtime");
   fs.chmodSync(path.join(debug, "build", "wasmtime", "out"), 0);
+  // The copy keeps this mode, which stops the removal of what it has copied.
+  fs.writeFileSync(path.join(debug, "build", "wasmtime", "a"), "built in main");
+  fs.chmodSync(path.join(debug, "build", "wasmtime"), 0o555);
+  t.onTestFinished(() => fs.chmodSync(path.join(debug, "build", "wasmtime"), 0o755));
   const root = worktree("new");
   assert.deepEqual(copy(root), []);
   assert.deepEqual(fs.readdirSync(path.join(root, "target")), []);

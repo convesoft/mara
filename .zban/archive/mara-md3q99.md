@@ -37,3 +37,5 @@ The main checkout is now the only source, and `scripts/refresh-coverage-baseline
 Proof: `pnpm run checks:fast`, exit 0, on `main` at 75c393dc merged into this branch.
 
 After the second review: a missing build in the main checkout only builds and never starts a collection, which could lose a current baseline when the tests do not compile. An unreadable lock no longer fails the setup. A test covers each.
+
+After the third review: a failed copy cleans up read-only directories and never fails the setup, which a test covers. The tests that remove permissions say that they cannot run as root, as the Rust tests of that kind do.

@@ -23,7 +23,12 @@ if ! exec {lock}< "$from/.cargo-build-lock" || ! flock --shared --nonblock "$loc
 fi
 
 new=''
-trap '[[ -z $new ]] || rm -rf "$new"' EXIT
+# Cleans up what it can: a failure here must not fail the setup either.
+clean() {
+    [[ -n $new && -e $new ]] || return 0
+    chmod -R u+rwX "$new" && rm -rf "$new" || note "cannot remove $new"
+}
+trap clean EXIT
 copy() {
     local package
     mkdir -p "$here/target" && new=$(mktemp -d "$here/target/debug.XXXXXX") || return 1
