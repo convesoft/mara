@@ -1,10 +1,11 @@
 ---
 title: Build and CI scripts carry no stale comment or needless JSON round trip
-status: in-progress
+status: done
 type: task
 tags:
   - slop-audit
 created_at: 2026-12-25T16:10:09Z
+closed_at: 2026-12-25T18:14:42Z
 ---
 
 An audit of the repository at `11355cbd` found three stale comments and one needless conversion in the build and CI scripts. This applies the ones that still hold. Every script and workflow does what it did before.
@@ -17,9 +18,9 @@ The fourth finding, the comment on the warm build in `scripts/refresh-coverage-b
 
 The audit also reported bugs in `npm-registry.sh`: a 404 with two JSON documents reads as absence, and `"dist-tags": false` reads as no dist-tags. This changes neither.
 
-## Progress
+## Summary of Changes
 
-The three edits are made on `003f3f8a`. They wait for changes to CI that another session is landing. After that they are placed again on the new `main` and checked again before this issue closes.
+Two headers are corrected, and `release-prepare.sh` no longer passes its JSON through `jq -c`. The checks ran on the edits at `003f3f8a`. The CI changes that `main` got since, up to `2a419e92`, touch none of the three files. No Mara item changed. No approach was ruled out.
 
 - `pnpm run checks:fast --skip-nx-cache` exits 0 with 779, 287 and 214 tests, as many as before the edits.
 - `verification-changes` and `test-changes` against `003f3f8a` return only their `complete` row.
