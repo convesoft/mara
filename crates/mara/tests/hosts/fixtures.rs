@@ -7,6 +7,7 @@ use std::process::Command;
 
 use crate::grammars::{declare, fixture, pin};
 use crate::node::Host;
+use crate::rule_projects;
 
 /// A schema with two types and a relation between them, and the relation of code markers.
 const SCHEMA: &str = r#"format_version = 1
@@ -173,166 +174,23 @@ pub fn legacy(host: &Host) {
     }
 }
 
-/// The `n`th MID of the programs' and facts' fixtures, as `tests/programs` and `tests/facts`
-/// number them.
-fn mid(n: u32) -> String {
-    format!("01M7D8DZ2663WP3A03000000{n:02}")
-}
-
-/// An item of those fixtures: its anchor, heading, metadata table and body.
-fn item(
-    n: u32,
-    kind: &str,
-    id: &str,
-    status: &str,
-    title: &str,
-    rows: &[(&str, String)],
-) -> String {
-    let mut text = format!(
-        "<a id=\"{}\"></a>\n\n### {title}\n\n| Type | {kind} |\n| --- | --- |\n| ID | {id} |\n\
-         | Status | {status} |\n",
-        mid(n)
-    );
-    for (key, value) in rows {
-        text.push_str(&format!("| {key} | {value} |\n"));
-    }
-    text.push_str("\nThe body.\n");
-    text
-}
-
-/// The project of the rule tests (`tests/programs`): documents below `docs/`, programs
-/// below `.mara/rules/`, and in `docs/a.mara.md` `REQ-A` (MID 1, accepted, owner `abc`, satisfying
-/// `NEED-ONE`), `REQ-B` (MID 2, draft, titled `Héllo`) and `NEED-ONE` (MID 3, accepted). The
-/// browser cases write their programs and entries into it.
+/// The project of the rule tests (`tests/programs`). The browser cases write their programs and
+/// entries into it.
 pub fn programs(host: &Host) {
     let root = host.fixture("programs");
-    write(&root, ".mara/schema.toml", PROGRAMS_SCHEMA);
-    write(&root, ".mara/config.toml", &programs_config(""));
-    let items = [
-        item(
-            1,
-            "Requirement",
-            "REQ-A",
-            "Accepted",
-            "Alpha",
-            &[
-                ("Owner", "abc".to_owned()),
-                ("Satisfies", format!("[NEED-ONE](#{})", mid(3))),
-            ],
-        ),
-        item(2, "Requirement", "REQ-B", "Draft", "Héllo", &[]),
-        item(3, "Need", "NEED-ONE", "Accepted", "One", &[]),
-    ];
-    let text = format!("# A\n\n---\n\n{}", items.join("\n---\n\n"));
-    write(&root, "docs/a.mara.md", &text);
+    for (path, contents) in rule_projects::programs::files() {
+        write(&root, path, &contents);
+    }
 }
 
-/// The schema of [`programs`].
-const PROGRAMS_SCHEMA: &str = r#"format_version = 1
-statuses = ["draft", "accepted"]
-
-[types.requirement]
-id_prefix = "REQ-"
-description = "An obligation."
-
-[types.requirement.fields.owner]
-kind = "text"
-
-[types.need]
-id_prefix = "NEED-"
-description = "A need."
-
-[relations.satisfies]
-inverse = "satisfied_by"
-description = "The source fulfils the target."
-targets = { requirement = ["need"] }
-"#;
-
-/// The configuration of [`programs`] followed by `entries`.
-fn programs_config(entries: &str) -> String {
-    format!(
-        "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\n\
-         include = [\"docs/**/*.mara.md\"]\n\n[rules]\nprograms = [\".mara/rules/**/*.dl\"]\n\
-         {entries}"
-    )
-}
-
-/// The project of fact tests (`tests/facts`): two requirements with fields and relation rows in
-/// `docs/a.mara.md`, a title `ÉCOLE` with a combining accent and a title and a field value with a
-/// tab, a quote, a backslash and non-ASCII text; a need and a requirement without fields in
-/// `docs/b.mara.md`.
+/// The project of the fact tests (`tests/facts`), with its configuration.
 pub fn facts(host: &Host) {
     let root = host.fixture("facts");
-    let config = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\n\
-                  format_version = 1\ninclude = [\"**/*.mara.md\"]\n";
-    write(&root, ".mara/config.toml", config);
-    write(&root, ".mara/schema.toml", FACTS_SCHEMA);
-    let link = |path: &str, n: u32| format!("[x]({path}#{})", mid(n));
-    let mentioned = |text: String| {
-        text.replace(
-            "\nThe body.\n",
-            &format!("\nMentions [one](b.mara.md#{}).\n", mid(3)),
-        )
-    };
-    let a = [
-        item(
-            1,
-            "Requirement",
-            "REQ-A",
-            "Accepted",
-            "E\u{301}COLE",
-            &[
-                ("Priority", "Very High".to_owned()),
-                ("Owner", "a\tb \"q\" back\\slash \u{fc}".to_owned()),
-                ("Satisfies", link("b.mara.md", 3)),
-            ],
-        ),
-        item(
-            2,
-            "Requirement",
-            "REQ-B",
-            "Draft",
-            "Tab\there \"q\" back\\\\slash \u{fc}",
-            &[("Owner", "Ann".to_owned()), ("Refines", link("", 1))],
-        ),
-    ];
-    let b = [
-        item(3, "Need", "NEED-ONE", "Accepted", "One", &[]),
-        item(4, "Requirement", "REQ-C", "Draft", "Without result", &[]),
-    ];
-    write(&root, "docs/a.mara.md", &a.map(mentioned).join("\n---\n\n"));
-    write(&root, "docs/b.mara.md", &b.map(mentioned).join("\n---\n\n"));
+    write(&root, ".mara/config.toml", rule_projects::facts::CONFIG);
+    for (path, contents) in rule_projects::facts::files() {
+        write(&root, path, &contents);
+    }
 }
-
-const FACTS_SCHEMA: &str = r#"format_version = 1
-statuses = ["draft", "accepted"]
-
-[types.requirement]
-id_prefix = "REQ-"
-description = "An obligation."
-
-[types.requirement.fields.priority]
-kind = "enum"
-values = ["very_high", "low"]
-
-[types.requirement.fields.owner]
-kind = "text"
-repeatable = true
-
-[types.need]
-id_prefix = "NEED-"
-description = "A need."
-
-[relations.satisfies]
-inverse = "satisfied_by"
-description = "The source fulfils the target."
-targets = { requirement = ["need"] }
-
-[relations.refines]
-inverse = "refined_by"
-description = "The source details the target."
-targets = { requirement = ["requirement"] }
-"#;
 
 /// Copies the files below `from` to `to`.
 pub fn copy(from: &Path, to: &Path) {

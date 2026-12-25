@@ -13,6 +13,8 @@ mod grammars;
 #[path = "../support/legacy_project.rs"]
 mod legacy_project;
 mod node;
+#[path = "../support/rule_projects.rs"]
+mod rule_projects;
 
 use node::Host;
 
