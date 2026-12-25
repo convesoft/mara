@@ -65,7 +65,7 @@ fn validation(response: &Value) {
 /// Hyperfine 2 takes a command line even without a shell. Only the executable path can
 /// contain spaces or quotes. All other words are fixed options or a generated item ID.
 fn sample(daemon: &Daemon, project: &Project, args: &[&str], cold: bool) -> (Duration, WorkCounts) {
-    let runtime = daemon.runtime.path();
+    let runtime = daemon.runtime.dir.path();
     let report = runtime.join("sample.json");
     let binary = env!("CARGO_BIN_EXE_mara").replace('\'', "'\\''");
     let mode = if cold { "--no-daemon" } else { "" };
@@ -141,7 +141,7 @@ fn souffle(pid: u32) -> Option<String> {
 
 fn during_validation(daemon: &Daemon, project: &Project) -> Duration {
     let before = daemon.count_served();
-    let runtime = daemon.runtime.path();
+    let runtime = daemon.runtime.dir.path();
     let env = [("XDG_RUNTIME_DIR", runtime), ("TMPDIR", runtime)];
     thread::scope(|scope| {
         let running = scope.spawn(|| {
@@ -224,7 +224,7 @@ fn reference_budgets() {
     restore::settle(SystemTime::now());
     let daemon = Daemon::start();
     for p in [&project, &large] {
-        daemon.run(p.corpus.root(), &p.get());
+        daemon.runtime.run(p.corpus.root(), &p.get());
     }
     assert_eq!(daemon.count_served(), 2);
     let [
@@ -259,8 +259,10 @@ fn reference_budgets() {
         restore::settle(SystemTime::now());
         overlap[round] = during_validation(&daemon, &project);
     }
-    daemon.run(daemon.runtime.path(), &["daemon", "stop"]);
-    assert!(daemon.daemons.running().is_empty());
+    daemon
+        .runtime
+        .run(daemon.runtime.dir.path(), &["daemon", "stop"]);
+    assert!(daemon.runtime.daemons.running().is_empty());
     let cases = [
         ("cold", cold, Some(200)),
         ("warm", warm, Some(WARM_MS)),

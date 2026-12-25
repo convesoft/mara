@@ -15,7 +15,7 @@ use crate::grammars::{cache_tests, checksum, fixture, grammar_pin, pin, tests_pi
 use crate::restore::Written;
 use crate::{PULL_REQUEST_SIZES, SEED, cli, mcp, restore, scaling};
 
-fn temporary(prefix: &str) -> tempfile::TempDir {
+pub fn temporary(prefix: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(prefix)
         .tempdir()
@@ -95,10 +95,7 @@ fn code_add_growth_per_doubling() {
     if cfg!(debug_assertions) {
         panic!("scaling tests require a release build");
     }
-    let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| (size, Corpus::generate(size, SEED)))
-        .collect();
+    let corpora = scaling::corpora();
     let server = GrammarServer::of("rust");
     let url = server.url();
     let args = code_add("rust", &url);
@@ -144,17 +141,11 @@ fn outdated(corpora: &[(usize, Corpus)]) -> tempfile::TempDir {
     home
 }
 
-fn update_corpora() -> Vec<(usize, Corpus)> {
-    (PULL_REQUEST_SIZES.iter())
-        .map(|&size| (size, Corpus::generate(size, SEED)))
-        .collect()
-}
-
 /// As `code add`: the configuration read and hashed once, and no document or code file.
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn code_update_counts() {
-    let corpora = update_corpora();
+    let corpora = scaling::corpora();
     let home = outdated(&corpora);
     restore::settle(SystemTime::now());
     let expected = WorkCounts {
@@ -182,7 +173,7 @@ fn code_update_growth_per_doubling() {
     if cfg!(debug_assertions) {
         panic!("scaling tests require a release build");
     }
-    let corpora = update_corpora();
+    let corpora = scaling::corpora();
     let home = outdated(&corpora);
     let env = [("HOME", home.path())];
     scaling::check_writes(
