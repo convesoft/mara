@@ -13,7 +13,7 @@
 // the workspace: at a run's time limit this worker terminates it and starts another for the next
 // run.
 
-import { checkArgs, stringify } from "./errors.js";
+import { checkArgs, fetchModule, stringify } from "./errors.js";
 
 const moduleUrl = new URL("./mara.wasm", import.meta.url);
 const encoder = new TextEncoder();
@@ -30,17 +30,7 @@ const imports = {
 };
 
 const loaded = (async () => {
-  let response;
-  try {
-    response = await fetch(moduleUrl);
-  } catch (error) {
-    throw new Error(`cannot load Mara's WebAssembly module ${moduleUrl}: ${error.message}`);
-  }
-  if (!response.ok) {
-    throw new Error(
-      `cannot load Mara's WebAssembly module ${moduleUrl}: HTTP status ${response.status}`,
-    );
-  }
+  const response = await fetchModule("Mara", moduleUrl);
   const bytes = await response.arrayBuffer();
   try {
     const { instance } = await WebAssembly.instantiate(bytes, imports);
@@ -144,8 +134,9 @@ function make(run, bytes) {
   });
 }
 
-// The call `ran` that supplies what each of `made` left.
-function ran(made) {
+// The files of one frame: `place` appends a file's bytes to `files` and returns where the header
+// names them, or null for no bytes.
+function frameFiles() {
   const files = [];
   let at = 0;
   const place = (bytes) => {
@@ -157,6 +148,12 @@ function ran(made) {
     at += bytes.length;
     return placed;
   };
+  return { files, place };
+}
+
+// The call `ran` that supplies what each of `made` left.
+function ran(made) {
+  const { files, place } = frameFiles();
   const runs = made.map((run) => ({
     id: run.id,
     status: run.status ?? null,
@@ -199,14 +196,7 @@ function call(exports, text, files) {
 
 // The header and files of a page's call.
 function request(message) {
-  const files = [];
-  let at = 0;
-  const place = (bytes) => {
-    files.push(bytes);
-    const placed = { at, length: bytes.length };
-    at += bytes.length;
-    return placed;
-  };
+  const { files, place } = frameFiles();
   switch (message.call) {
     case "create":
       return {

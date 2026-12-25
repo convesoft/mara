@@ -21,7 +21,7 @@ pub fn cases(report: &Report) -> Result<Vec<Case>, String> {
         let mut explained = false;
         for test in list(file, "assertionResults").map_err(it)? {
             let title = text(test, "title").map_err(it)?;
-            let suites = (list(test, "ancestorTitles").map_err(it)?.iter())
+            let mut titles = (list(test, "ancestorTitles").map_err(it)?.iter())
                 .map(|suite| suite.as_str().ok_or("it has a suite without a title"))
                 .collect::<Result<Vec<_>, _>>()?;
             let status = text(test, "status").map_err(it)?;
@@ -42,7 +42,7 @@ pub fn cases(report: &Report) -> Result<Vec<Case>, String> {
                 .and_then(|line| i32::try_from(line).ok())
                 .unwrap_or(0);
             located |= line > 0;
-            let mut titles = suites.clone();
+            let suite = titles.join("::");
             titles.push(title);
             let at = match line {
                 0 => String::new(),
@@ -50,7 +50,7 @@ pub fn cases(report: &Report) -> Result<Vec<Case>, String> {
             };
             let place = Place {
                 line,
-                suite: suites.join("::"),
+                suite,
                 test: title.to_owned(),
                 ..Place::default()
             };
@@ -64,7 +64,7 @@ pub fn cases(report: &Report) -> Result<Vec<Case>, String> {
         // A file that did not load, or a hook outside its tests that failed.
         let message = file["message"].as_str().unwrap_or_default();
         if text(file, "status").map_err(it)? == "failed" && !(explained && message.is_empty()) {
-            cases.push(Case::failed(run.clone(), shown.to_owned(), path.clone()));
+            cases.push(Case::failed(run.clone(), shown.to_owned(), path));
         }
     }
     let tests = cases.iter().any(|case| !case.places[0].test.is_empty());

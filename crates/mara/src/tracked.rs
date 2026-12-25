@@ -142,10 +142,6 @@ impl<T> Tracked<T> {
 }
 
 impl Read {
-    pub(crate) fn with<T>(self, value: T) -> Tracked<T> {
-        self.with_value(value)
-    }
-
     /// This check of these contents, with `value`, keeping the contents.
     pub(crate) fn with_value<T>(&self, value: T) -> Tracked<T> {
         Tracked {
@@ -260,7 +256,7 @@ pub(crate) fn check<T>(
         contents,
     };
     Ok(match previous {
-        Some(previous) if previous.hash == hash => Check::Kept(read.with(previous.value)),
+        Some(previous) if previous.hash == hash => Check::Kept(read.with_value(previous.value)),
         _ => Check::Read(read),
     })
 }

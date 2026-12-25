@@ -2,9 +2,10 @@
 // client whose operations are typed in `operations.d.ts`, which `nx run mara-browser:build` copies
 // from the Node library.
 
-import type { Client, Diagnostic, FailureReply, Stats } from "./operations.js";
+import type { Client } from "./operations.js";
 
 export type * from "./operations.js";
+export { MaraError } from "./operations.js";
 
 /** A file supplied to a workspace: its path relative to the project root, and its bytes. */
 export interface SuppliedFile {
@@ -19,14 +20,6 @@ export interface Change {
   contents: Uint8Array | null;
   /** The lowercase hexadecimal BLAKE3 hash of the supplied bytes; `null` for a file not supplied. */
   base: string | null;
-}
-
-/** A failed request. `stats` is set when the call asked for debug stats. */
-export declare class MaraError extends Error {
-  readonly code: string;
-  readonly diagnostics: Diagnostic[];
-  readonly reply: FailureReply;
-  readonly stats?: Stats;
 }
 
 export declare class Workspace implements Client {

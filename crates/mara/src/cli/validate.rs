@@ -102,13 +102,12 @@ fn project_validate(context: &mut Context, args: &Args) -> Result<Response, Fail
         .collect();
     paths.sort_unstable();
     paths.dedup();
-    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
     let mut diagnostics = generation.project.diagnostics.clone();
     diagnostics.extend(super::catalog::outdated(&generation.project.config));
     diagnostics.extend(generation.diagnostics.iter().cloned());
     diagnostics.extend(invariants.diagnostics);
     let mut request = vec!["project validate"];
-    request.extend(&paths);
+    request.extend(paths.iter().map(String::as_str));
     let mut keys = input_keys(&generation, &invariants.keys);
     keys.push(Some(code.key()));
     let key = result_key(&request, &keys, &diagnostics);
@@ -121,7 +120,7 @@ fn project_validate(context: &mut Context, args: &Args) -> Result<Response, Fail
             .map(|finding| finding.diagnostic),
     );
     diagnostics.extend(code.problems);
-    respond(Report::new(diagnostics, key), &paths, args)
+    respond(Report::new(diagnostics, key), &request[1..], args)
 }
 
 // @mara implements REQ-REPORT-EVERY-PROBLEM

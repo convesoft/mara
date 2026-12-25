@@ -20,7 +20,6 @@ pub const PROJECT_CONVERT: Operation = Operation {
     run: Run::InProcess(project_convert),
 };
 
-/// `--status <status>`: the status of each item that has none.
 const STATUS: Opt = Opt {
     name: "status",
     value: "status",
@@ -41,8 +40,7 @@ const STATUS: Opt = Opt {
 const NOT_LEGACY: &str = "not-a-legacy-project";
 
 fn project_convert(context: &mut Context, args: &Args) -> Result<Response, Failure> {
-    let start = context.cwd()?.to_owned();
-    let (root, kind) = project::find(&start, context.project.as_deref())?;
+    let (root, kind) = project::find(context.cwd()?, context.project.as_deref())?;
     if kind == Root::Project {
         let message = format!(
             "{} is a project of this Mara ({CONFIG_PATH}), so there is nothing to convert",

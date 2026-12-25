@@ -9,6 +9,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { buffer as readBody } from "node:stream/consumers";
 import type { TestContext } from "vitest";
 import { releasePackages, root } from "../scripts/packages.mjs";
 
@@ -165,15 +166,6 @@ export function tarballDirectory(directory: string) {
     fs.writeFileSync(path.join(tarballs, entry.tarball), pack(directory, entry.name));
   }
   return tarballs;
-}
-
-function readBody(request: http.IncomingMessage): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk) => chunks.push(chunk));
-    request.on("end", () => resolve(Buffer.concat(chunks)));
-    request.on("error", reject);
-  });
 }
 
 function listen(server: http.Server): Promise<number> {
