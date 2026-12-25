@@ -74,3 +74,5 @@ These three tests passed ten times in a row again.
 The second review found that the daemon's validation in the test of `22/f16` accepted a failed request that carries `unavailable-grammar`. It now goes through the same check as the other probes. With a daemon that refuses validations in that way, the test passed before and fails now, and it passed ten times in a row on unchanged code.
 
 The third review found that the check of `10/f11` ignored the order of the converted documents, which `docs/authoring/writes.mara.md` promises: path order. The check now compares the whole order. With a conversion that swaps its first two documents, the three tests of `convert/stops.rs` passed before and fail now, and they passed ten times in a row on unchanged code.
+
+The fourth review found that the test of `22/f14` counted a probe of a new daemon operation as covered but skipped it. The base refused every daemon operation it did not know. The test now skips only the four operations that it probes apart. With a usage and a probe that name `daemon inspect`, which does not exist, the test passed before and fails now, and it passed ten times in a row on unchanged code.

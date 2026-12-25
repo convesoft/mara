@@ -233,18 +233,17 @@ fn no_other_operation_connects_to_another_machine() {
         .filter(|words| !["code add", "code update"].contains(&words.as_str()))
         .collect();
     let probes = probes(&corpus, outside.path(), &operations);
+    // The daemon's cycle and the tools of `mcp` follow the loop over the other operations.
+    let probed_apart = ["daemon status", "daemon start", "daemon stop", "mcp"];
     let listed: BTreeSet<&str> = operations.iter().map(String::as_str).collect();
     let probed: BTreeSet<&str> = (probes.iter().map(|(words, _)| words.as_str()))
-        .chain(["daemon status", "daemon start", "daemon stop", "mcp"])
+        .chain(probed_apart)
         .collect();
     assert_eq!(listed, probed, "the usage lists the operations probed here");
     let env = [("HOME", home.path())];
     for words in &operations {
-        if words == "mcp" {
-            continue; // Its tools follow.
-        }
-        if words.starts_with("daemon ") {
-            continue; // The daemon's cycle follows.
+        if probed_apart.contains(&words.as_str()) {
+            continue;
         }
         for (_, probe) in probes.iter().filter(|(w, _)| w == words) {
             let mut args = vec!["--format".to_owned(), "json".to_owned()];
