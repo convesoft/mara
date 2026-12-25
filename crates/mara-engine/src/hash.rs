@@ -28,11 +28,11 @@ impl Hash {
 
     /// The hash whose lowercase hexadecimal form ([`fmt::Display`]) is `text`.
     pub fn from_hex(text: &str) -> Option<Hash> {
+        let hash = blake3::Hash::from_hex(text).ok()?;
         // BLAKE3 reads uppercase digits too.
         if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
             return None;
         }
-        let hash = blake3::Hash::from_hex(text).ok()?;
         Some(Hash(*hash.as_bytes()))
     }
 }
