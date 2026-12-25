@@ -1461,11 +1461,7 @@ impl<'w> Walk<'w> {
             }
             let path = file.path.clone();
             let absolute = self.root.join(&path);
-            let checked = fs::symlink_metadata(&absolute).and_then(|metadata| {
-                let (now, work, reads) = (self.now, &mut *self.work, &mut *self.reads);
-                tracked::check::<Scan>(&absolute, &metadata, None, now, work, reads, false)
-            });
-            match checked {
+            match self.check::<Scan>(&absolute, None) {
                 Ok(Check::Read(read)) => {
                     let (key, file) = self.scan(&path, language, read.hash, &read.contents);
                     self.code.files[index] = CodeFile {
@@ -1693,7 +1689,7 @@ fn above(path: &str, to: &str) -> bool {
 }
 
 /// `name` in the directory at `directory`, the project root when empty.
-fn join(directory: &str, name: &str) -> String {
+pub(crate) fn join(directory: &str, name: &str) -> String {
     if directory.is_empty() {
         name.to_owned()
     } else {
@@ -1785,27 +1781,18 @@ mod tests {
     fn a_scan_that_a_change_overtook_is_not_kept() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        fs::create_dir_all(root.join(".mara")).unwrap();
-        fs::create_dir_all(root.join("src")).unwrap();
-        let config = format!(
-            "{CONFIG}\n[code]\nformat_version = 1\n\n[code.languages.rust]\n\
-             include = [\"src/**/*.rs\"]\ncomment_prefixes = [\"//\"]\n"
-        );
-        fs::write(root.join(".mara/config.toml"), config).unwrap();
+        let session = code_project(root, &[]);
         let lib = root.join("src/lib.rs");
         fs::write(&lib, "// @mara implements REQ-A\n").unwrap();
-        let session = Arc::new(Mutex::new(Inputs::new(root.to_owned())));
         let root = lock(&session).root.clone();
         let mut work = WorkCounts::default();
         let now = SystemTime::now();
         let hash = |session: &Mutex<Inputs>| lock(session).state.code["src/lib.rs"].hash;
-        let first = Inputs::shared(Arc::clone(&session), Arc::default(), Arc::default())
-            .generation(now, &mut work, CodeReads::Scan);
+        let first = view(&session).generation(now, &mut work, CodeReads::Scan);
         let read_a = hash(&session);
         // A request scans B without the lock; B is replaced by C before it gives back.
         fs::write(&lib, "// @mara implements REQ-B\n").unwrap();
-        let mut view = Inputs::shared(Arc::clone(&session), Arc::default(), Arc::default());
-        let listed = view.generation(now, &mut work, CodeReads::List);
+        let listed = view(&session).generation(now, &mut work, CodeReads::List);
         let previous = lock(&session).state.code.clone();
         let (code, _, _) = scan(&root, &listed, previous, now, &mut work);
         assert_ne!(code.files["src/lib.rs"].hash, read_a, "the scan read B");
@@ -1813,11 +1800,7 @@ mod tests {
         give_back(&session, &root, &code);
         assert_eq!(hash(&session), read_a, "the overtaken scan of B was kept");
         // The next request reads C.
-        let next = Inputs::shared(Arc::clone(&session), Arc::default(), Arc::default()).generation(
-            now,
-            &mut work,
-            CodeReads::Scan,
-        );
+        let next = view(&session).generation(now, &mut work, CodeReads::Scan);
         let markers = |generation: &Generation| format!("{:?}", generation.code.as_ref().unwrap());
         assert!(markers(&next).contains("REQ-CC"), "{}", markers(&next));
         assert!(markers(&first).contains("REQ-A"));
@@ -2108,8 +2091,7 @@ mod tests {
         let session = Arc::new(Mutex::new(Inputs::new(root.to_owned())));
         let mut work = WorkCounts::default();
         let mut documents = |now: SystemTime| {
-            let generation = Inputs::shared(Arc::clone(&session), Arc::default(), Arc::default())
-                .snapshot(now, &mut work);
+            let generation = view(&session).snapshot(now, &mut work);
             generation.snapshot.documents().len()
         };
         let now = SystemTime::now();

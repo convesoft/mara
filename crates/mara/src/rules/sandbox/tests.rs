@@ -19,6 +19,7 @@ use mara_engine::evaluation::{Fault, Limits, Rows};
 use mara_engine::facts::MARA_DL;
 use mara_engine::program::{Files, Program, admit};
 use mara_engine::work::WorkCounts;
+use tempfile::TempDir;
 
 use super::super::{Run, evaluate, explain, prepare, run_in};
 use super::ABI_CAP;
@@ -149,8 +150,13 @@ fn limits() -> Limits {
 }
 
 /// Evaluates `program` with `souffle` on Landlock ABI `abi`, its private directory prepared
-/// as Mara does, then `planted` appended to the wrapper.
-fn evaluate_planted(souffle: &Path, abi: Option<i32>, planted: &str) -> Result<Rows, Fault> {
+/// as Mara does, then `planted` appended to the wrapper. Returns that directory too, which is
+/// removed when dropped.
+fn evaluate_planted(
+    souffle: &Path,
+    abi: Option<i32>,
+    planted: &str,
+) -> (Result<Rows, Fault>, TempDir) {
     let program = program();
     let run = Run {
         souffle,
@@ -167,7 +173,7 @@ fn evaluate_planted(souffle: &Path, abi: Option<i32>, planted: &str) -> Result<R
     ABI_CAP.with(|cap| cap.set(abi));
     let result = run_in(&run, dir.path(), &mut WorkCounts::default());
     ABI_CAP.with(|cap| cap.set(None));
-    result
+    (result, dir)
 }
 
 /// Requires a runtime fault that does not quote the secret.
@@ -184,7 +190,7 @@ fn stopped(case: &str, result: &Result<Rows, Fault>) {
 #[test]
 fn a_normal_evaluation_returns_its_rows() {
     for abi in ABIS {
-        let rows = evaluate_planted(&souffle(), abi, "").expect("rows");
+        let rows = evaluate_planted(&souffle(), abi, "").0.expect("rows");
         let r = &rows.relations["r"];
         assert_eq!(format!("{r:?}"), "[[Number(1)]]", "{abi:?}");
     }
@@ -218,11 +224,11 @@ fn planted_directives_cannot_read_or_write_outside() {
     ];
     for abi in ABIS {
         let case = format!("{abi:?} {read}");
-        stopped(&case, &evaluate_planted(&souffle(), abi, &read));
+        stopped(&case, &evaluate_planted(&souffle(), abi, &read).0);
         outside.untouched(&case);
         for planted in &writes {
             let case = format!("{abi:?} {planted}");
-            let rows = evaluate_planted(&souffle(), abi, planted).expect(&case);
+            let rows = evaluate_planted(&souffle(), abi, planted).0.expect(&case);
             assert_eq!(
                 format!("{:?}", rows.relations["r"]),
                 "[[Number(1)]]",
@@ -237,27 +243,11 @@ fn planted_directives_cannot_read_or_write_outside() {
 /// skipped, while the same output in `out/` is written.
 #[test]
 fn planted_outputs_are_written_only_in_out() {
-    let program = program();
-    let souffle = souffle();
-    let run = Run {
-        souffle: &souffle,
-        program: &program,
-        relations: &[],
-        outputs: &["r"],
-        limits: limits(),
-    };
+    let planted = ".decl w(x: symbol)\nw(\"x\").\n\
+                   .output w(IO=file, filename=\"w.csv\")\n\
+                   .output w(IO=file, filename=\"out/w.csv\")\n";
     for abi in ABIS {
-        let dir = tempfile::Builder::new().prefix("p").tempdir().unwrap();
-        prepare(dir.path(), &run).unwrap();
-        let wrapper = dir.path().join(mara_engine::evaluation::WRAPPER);
-        let text = fs::read_to_string(&wrapper).unwrap();
-        let planted = ".decl w(x: symbol)\nw(\"x\").\n\
-                       .output w(IO=file, filename=\"w.csv\")\n\
-                       .output w(IO=file, filename=\"out/w.csv\")\n";
-        fs::write(&wrapper, format!("{text}{planted}")).unwrap();
-        ABI_CAP.with(|cap| cap.set(abi));
-        let result = run_in(&run, dir.path(), &mut WorkCounts::default());
-        ABI_CAP.with(|cap| cap.set(None));
+        let (result, dir) = evaluate_planted(&souffle(), abi, planted);
         assert!(result.is_ok(), "{abi:?}: {result:?}");
         assert!(!dir.path().join("w.csv").exists(), "{abi:?}");
         assert!(dir.path().join("out/w.csv").exists(), "{abi:?}");

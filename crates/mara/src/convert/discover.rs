@@ -12,7 +12,7 @@ use mara_engine::config::LEGACY_CONFIG_PATH;
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::work::WorkCounts;
 
-use crate::inputs::{compile_gitignore, ignored};
+use crate::inputs::{compile_gitignore, ignored, join};
 use crate::project::recognize;
 use crate::write::{Basis, WriteLock};
 
@@ -55,15 +55,11 @@ pub fn documents(
             }
         };
         entries.sort_by(|a, b| a.0.cmp(&b.0));
-        let join = |name: &str| match directory.as_str() {
-            "" => name.to_owned(),
-            directory => format!("{directory}/{name}"),
-        };
         if entries
             .iter()
             .any(|(name, kind)| name == ".gitignore" && kind.is_file())
         {
-            let path = join(".gitignore");
+            let path = join(&directory, ".gitignore");
             match Basis::read(lock, &path, work) {
                 Ok((Some(contents), _)) => match compile_gitignore(&contents) {
                     Ok(gitignore) => ignores.push((directory.clone(), Arc::new(gitignore))),
@@ -89,7 +85,7 @@ pub fn documents(
             if name == ".git" || kind.is_symlink() {
                 continue;
             }
-            let path = join(name);
+            let path = join(&directory, name);
             if kind.is_dir() {
                 if ignored(&ignores, &path, true) {
                     continue;

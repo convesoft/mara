@@ -470,29 +470,19 @@ fn wait_until_stopping(daemon: &Daemon) {
                 watcher.forget(session);
             }
         }
-        let deadline = if daemon.sessions.opened() {
-            match next {
-                Some(next) => next,
-                None if state.active == 0 && !listening => {
-                    state.stopping = true;
-                    return;
-                }
-                // A request runs, whose end wakes this thread, or the listener for browsers
-                // keeps the daemon up.
-                None => now + daemon.idle,
+        let next = match daemon.sessions.opened() {
+            true => next,
+            false => Some(state.last_request + daemon.idle).filter(|&due| due > now),
+        };
+        let deadline = match next {
+            Some(next) => next,
+            None if state.active == 0 && !listening => {
+                state.stopping = true;
+                return;
             }
-        } else {
-            let deadline = state.last_request + daemon.idle;
-            match deadline <= now {
-                true if state.active == 0 && !listening => {
-                    state.stopping = true;
-                    return;
-                }
-                // A request runs, whose end wakes this thread, or the listener for browsers
-                // keeps the daemon up.
-                true => now + daemon.idle,
-                false => deadline,
-            }
+            // A request runs, whose end wakes this thread, or the listener for browsers
+            // keeps the daemon up.
+            None => now + daemon.idle,
         };
         let (next_state, _) = daemon
             .changed

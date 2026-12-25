@@ -11,6 +11,7 @@ use toml::de::{DeTable, DeValue};
 
 use super::report::Entry;
 use super::toml_string;
+use crate::cli::project_path;
 
 /// The schema that the converted configuration names, as `project init` writes it.
 pub const SCHEMA_PATH: &str = ".mara/schema.toml";
@@ -178,7 +179,7 @@ pub fn read(contents: &[u8], entries: &mut Vec<Entry>) -> Result<Legacy, Vec<Dia
             format!("{LEGACY_CONFIG_PATH} names no schema in `project.schema`"),
         ));
     };
-    let Some(normalized) = relative(&path) else {
+    let Ok(normalized) = project_path(&path) else {
         return Err(error(
             "invalid-value",
             schema_line,
@@ -220,23 +221,6 @@ fn left_out(line: usize, what: &str) -> Entry {
         line,
         format!("{what} is left out: a 0.4.0 configuration has no such setting"),
     )
-}
-
-/// `path` relative to the project root, without empty and `.` parts; `None` when it is absolute
-/// or has a `..` part.
-fn relative(path: &str) -> Option<String> {
-    if path.starts_with('/') {
-        return None;
-    }
-    let mut parts = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => return None,
-            part => parts.push(part),
-        }
-    }
-    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// The converted configuration: the example of "Project configuration" with the 0.3.0 include
