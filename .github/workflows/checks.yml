@@ -53,12 +53,33 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: .github/scripts/integration-scope.sh
 
-      # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
-      - uses: ./.github/actions/setup
+      # The pinned Rust toolchain, which setup otherwise downloads on every job. Its directories
+      # start with the version, and those of the image's own toolchain do not. The setup action
+      # itself restores nothing, because the release shares it.
+      - name: Restore the Rust toolchain
+        id: toolchain
         if: &needs-setup >-
           inputs.suite == 'hosts' ||
           (inputs.suite == 'release' && steps.scope.outputs.scope != 'validate') ||
           steps.scope.outputs.scope == 'full'
+        uses: actions/cache/restore@v6
+        with:
+          path: &toolchain-paths |
+            ~/.rustup/toolchains/[0-9]*
+            ~/.rustup/update-hashes/[0-9]*
+          key: rust-toolchain-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+
+      # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
+      - uses: ./.github/actions/setup
+        if: *needs-setup
+
+      # One job of each architecture saves it, before the checks, so that a failure does not matter.
+      - name: Save the Rust toolchain
+        if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate' && steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: *toolchain-paths
+          key: ${{ steps.toolchain.outputs.cache-primary-key }}
 
       # Separate optimized dependencies from the debug cache. Lint-only
       # jobs can reuse the debug cache without downloading release builds.
