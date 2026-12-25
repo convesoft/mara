@@ -381,7 +381,6 @@ pub fn get(
 /// line, from its first line to its last, or the file. `key` is the key of what the result depends
 /// on: the file's hash, and its grammar at the grammar level. The content comes in pages as
 /// [`get`] gives them.
-#[allow(clippy::too_many_arguments)]
 pub fn get_code(
     path: &str,
     line: Option<usize>,
