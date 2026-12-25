@@ -75,6 +75,14 @@ impl Diagnostic {
     }
 }
 
+/// The offsets where the lines of `text` start, the one after a final line feed included.
+pub(crate) fn line_starts(text: &[u8]) -> Vec<usize> {
+    let newlines = (text.iter().enumerate()).filter(|&(_, &byte)| byte == b'\n');
+    std::iter::once(0)
+        .chain(newlines.map(|(at, _)| at + 1))
+        .collect()
+}
+
 #[cfg(test)]
 impl Diagnostic {
     /// The code of a built-in check, which is static. Panics on an invariant's name.

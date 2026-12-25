@@ -376,7 +376,7 @@ fn attributes_that_start_a_declaration_claim_no_text_of_another() {
         };
         let mut work = WorkCounts::default();
         let scanned = ScannedFile::scan_syntax(text, &prefixes(&["//"]), &syntax, &mut work);
-        (1..=text.split(|&byte| byte == b'\n').count() - 1)
+        (1..=scanned.lines)
             .map(|line| scanned.owner(line))
             .collect::<Vec<_>>()
     };
@@ -396,6 +396,51 @@ fn attributes_that_start_a_declaration_claim_no_text_of_another() {
         owners(b"a\n@b\nc\n", 2..4, &[0..4, 2..6]),
         [outer, inner, Owner::File]
     );
+}
+
+/// An excluded node hides the tests that start in it, and a namespace the modules, also where a
+/// shorter range inside it has ended. What starts where a range ends is outside it.
+#[test]
+fn excluded_nodes_hide_tests_and_namespaces_hide_modules() {
+    let text = b"0123456789";
+    let ranges = vec![6..8, 1..5, 2..3];
+    let starts = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    let named = |start: usize| Named {
+        name: start.to_string(),
+        range: start..start + 1,
+    };
+    let syntax = Syntax {
+        tests: (starts.iter().rev())
+            .map(|&start| NamedTest {
+                test: named(start),
+                derived: false,
+            })
+            .collect(),
+        excluded: ranges.clone(),
+        namespaces: (ranges.into_iter())
+            .map(|range| Named {
+                name: "n".to_owned(),
+                range,
+            })
+            .collect(),
+        modules: starts
+            .map(|start| NamedModule {
+                module: named(start),
+                file: "f".to_owned(),
+            })
+            .into(),
+        ..Syntax::default()
+    };
+    let mut work = WorkCounts::default();
+    let outline = ScannedFile::scan_syntax(text, &[], &syntax, &mut work)
+        .outline
+        .unwrap();
+    let tests: Vec<&str> = (outline.tests.iter()).map(|test| &*test.name).collect();
+    let modules: Vec<&str> = (outline.modules.iter())
+        .map(|module| &*module.name)
+        .collect();
+    assert_eq!(tests, ["0", "5", "8", "9"]);
+    assert_eq!(modules, ["0", "5", "8", "9"]);
 }
 
 /// A grammar of a language that nests by indentation can put the comments after a declaration inside
