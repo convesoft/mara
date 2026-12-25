@@ -104,7 +104,7 @@ fn stop_everywhere(operation: &Operation) {
     for (index, file) in operation.order.iter().enumerate() {
         // An uninterrupted run gives the order and every file's new contents.
         let learned = padded(file);
-        let (output, pauses) = paused(&learned, operation.args, |_, _| {});
+        let (output, pauses) = paused(learned.mara(operation.args), |_, _| {});
         assert!(output.status.success(), "{output:?}");
         assert_eq!(pauses[0], "", "the pause before step 2 holds nothing");
         assert_eq!(pauses[1..], operation.order, "the write order");
@@ -145,14 +145,14 @@ fn stopped(operation: &Operation, index: usize, stop: Stop, limit: usize, new: &
     let mut changed = None;
     let output = match stop {
         Stop::Killed | Stop::TemporaryFails => {
-            let mut command = project.mara(operation.args, &[]);
+            let mut command = project.mara(operation.args);
             let ignore = stop == Stop::TemporaryFails;
             limit_file_size(&mut command, limit, ignore);
             command.output().expect("run mara")
         }
         Stop::Changed => {
             let text = project.read(file) + EXTERNAL;
-            let output = paused(&project, operation.args, |held, _| {
+            let output = paused(project.mara(operation.args), |held, _| {
                 if held == file {
                     project.write(file, &text);
                 }
@@ -170,7 +170,7 @@ fn stopped(operation: &Operation, index: usize, stop: Stop, limit: usize, new: &
             let directory = project.path(file).parent().unwrap().to_owned();
             let set =
                 |mode| fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
-            let output = paused(&project, operation.args, |held, _| {
+            let output = paused(project.mara(operation.args), |held, _| {
                 if held == file {
                     set(mode);
                 }

@@ -198,7 +198,7 @@ fn refused_after_change(args: &[&str], path: &str, pause: usize) {
     let project = Project::three_directories();
     let before = project.tree();
     let changed_text = project.read(path) + "\nChanged by another program.\n";
-    let (output, pauses) = paused(&project, args, |_, index| {
+    let (output, pauses) = paused(project.mara(args), |_, index| {
         if index == pause {
             project.write(path, &changed_text);
         }
@@ -241,7 +241,7 @@ fn a_rename_waits_for_the_lock_and_applies_to_the_changed_file() {
     let project = Project::three_directories();
     let lock = WriteLock::take(&project.root()).unwrap();
     let before = project.tree();
-    let mut child = (project.mara(RENAME, &[]))
+    let mut child = (project.mara(RENAME))
         .stdout(std::process::Stdio::null())
         .spawn()
         .unwrap();

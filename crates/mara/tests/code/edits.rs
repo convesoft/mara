@@ -348,7 +348,7 @@ fn refuses_a_rename_whose_code_file_changed_before_writing() {
         let project = two_code_files();
         let text = project.read(changed) + "// Changed by another program.\n";
         let before = project.tree_without(changed);
-        let (output, pauses) = paused(&project, &RENAME, |held| match at_check {
+        let (output, pauses) = paused(project.mara(&RENAME, &[]), |held, _| match at_check {
             false if held.is_empty() => project.write(changed, &text),
             true if held == changed => project.write(changed, &text),
             _ => {}
@@ -383,7 +383,7 @@ fn stops_a_rename_at_each_code_file() {
         "the rename-fails case needs a user without CAP_DAC_OVERRIDE"
     );
     let learned = two_code_files();
-    let (output, pauses) = paused(&learned, &RENAME, |_| {});
+    let (output, pauses) = paused(learned.mara(&RENAME, &[]), |_, _| {});
     assert!(output.status.success(), "{output:?}");
     assert_eq!(pauses[1..], ORDER, "the write order");
     let new: BTreeMap<&str, Vec<u8>> = ORDER.iter().map(|p| (*p, learned.bytes(p))).collect();
@@ -405,7 +405,7 @@ fn stops_a_rename_at_each_code_file() {
     let project = two_code_files();
     let design = ORDER[3];
     let text = project.read(design) + "\nChanged by another program.\n";
-    let (output, _) = paused(&project, &RENAME, |held| {
+    let (output, _) = paused(project.mara(&RENAME, &[]), |held, _| {
         if held == design {
             project.write(design, &text);
         }
@@ -455,7 +455,7 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
         Stop::Changed => {
             let text = padded + "// Changed by another program.\n";
             let text: &[u8] = changed.insert(text.into_bytes());
-            paused(&project, &RENAME, |held| {
+            paused(project.mara(&RENAME, &[]), |held, _| {
                 if held == file {
                     project.write(file, text);
                 }
@@ -466,7 +466,7 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
             let directory = project.path(file).parent().unwrap().to_owned();
             let set =
                 |mode| fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
-            let output = paused(&project, &RENAME, |held| {
+            let output = paused(project.mara(&RENAME, &[]), |held, _| {
                 if held == file {
                     set(0o555);
                 }
