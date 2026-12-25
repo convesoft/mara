@@ -57,7 +57,7 @@ For `33/f11`, both tests ran without the exact comparison of the moved text, whi
 Every case the old assertions failed on still fails. Where an assertion moved or a value changed:
 
 - `31/f3`: the cursor of another request is refused before the edit instead of after it. Then only the request differs.
-- `01/f1`: `REQ-lower` replaces `req-lower`, which the prefix check refused. `NEED-X` still covers the prefix.
+- `01/f1`: `REQ-lower` replaces `req-lower`, which the prefix check refused. `NEED-X` still covers the prefix. The review found that a fresh title loses the collision of an ID proposed from the title, so a request of its own keeps the title `One`. It fails when the product gives such a collision another code.
 - `20/f1`: a span outside `prime` is still refused. A span in both is now refused too, unless it is in the written list `PROSE` or is the fenced example.
 - `22/f2`: a sessionless result has the field `resultType`, which the old test left out, as it did the block's type and any further block or field.
 

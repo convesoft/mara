@@ -267,7 +267,15 @@ fn refuses_what_the_schema_or_the_identity_rules_do_not_allow() {
             "Text.",
         ]
     };
-    // The title proposes an ID that no item has, so that each request has only the named fault.
+    // The ID proposed from the title is that of another item: the refusal says how to give one.
+    let mut args = base("requirement", "One");
+    args.extend(["--field", "status=draft"]);
+    let run = project.run(&args).refused("invalid-item");
+    for part in ["ID `REQ-ONE` is already the ID of", "give one with `--id`"] {
+        assert!(run.message().contains(part), "no {part:?} in {run:#?}");
+    }
+    project.unchanged(&tree, &format!("{args:?}"));
+    // This title proposes an ID that no item has, so that each request has only the named fault.
     for (extra, code, kind, fault) in [
         (
             vec!["--field", "status=draft", "--id", "REQ-ONE"],
