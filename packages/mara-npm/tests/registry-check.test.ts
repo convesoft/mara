@@ -46,7 +46,7 @@ async function distTags(
 const baseline: Record<string, DistTags> = Object.fromEntries(
   packages.map((entry, index): [string, DistTags] => [
     entry.name,
-    index === 0 ? {} : { latest: "0.3.0", next: "0.0.0" },
+    index === 0 ? {} : { latest: "0.3.0", next: "0.0.0", old: "0.2.0" },
   ]),
 );
 
@@ -95,7 +95,7 @@ function writeBaseline(file: string) {
 function published(registry: Registry, { changed }: { changed?: string } = {}) {
   for (const [name, tags] of Object.entries(baseline)) {
     // Another order of the keys than the baseline's: the comparison is by JSON value.
-    const after: DistTags = { next: version, ...tags };
+    const after: DistTags = Object.fromEntries(Object.entries(tags).reverse());
     after.next = version;
     if (name === changed) {
       after.latest = "9.9.9";
@@ -160,18 +160,37 @@ test("check fails at once on a registry error", async (t) => {
   assert.doesNotMatch(result.stdout, /::error::next of/);
 });
 
+interface NpxOptions {
+  answers?: RegistryAnswer[];
+  // How many runs of the dispatcher fail, as one does whose native package npm did not serve yet.
+  failures?: number;
+  waitSeconds?: string;
+}
+
+// `ran` has each run of the dispatcher: its arguments, and whether the run before it had the same
+// working directory.
 async function npxCheck(
   t: TestContext,
   printed: string,
-  { answers = [], waitSeconds = "60" }: { answers?: RegistryAnswer[]; waitSeconds?: string } = {},
+  { answers = [], failures = 0, waitSeconds = "60" }: NpxOptions = {},
 ) {
   const directory = temporaryDirectory(t);
+  const log = path.join(directory, "ran");
+  fs.writeFileSync(log, "");
+  const program = `const fs = require("node:fs");
+const log = ${JSON.stringify(log)};
+const args = process.argv.slice(2);
+fs.appendFileSync(log, JSON.stringify({ args, reused: fs.existsSync("left") }) + "\\n");
+fs.writeFileSync("left", "");
+if (fs.readFileSync(log, "utf8").trim().split("\\n").length <= ${failures}) process.exit(1);
+console.log(args.join(" ") === "--version" ? ${JSON.stringify(printed)} : "another command");
+`;
   const registry = await startRegistry(t);
   const dispatcher = others.at(-1)!.name;
   registry.add(
     dispatcher,
     { version, bin: { mara: "bin/mara.cjs" } },
-    pack(directory, dispatcher, { printed }),
+    pack(directory, dispatcher, { program }),
   );
   registry.answer(dispatcher, ...answers);
   const env = environment(directory, {
@@ -180,7 +199,8 @@ async function npxCheck(
     RELEASE_WAIT_SECONDS: waitSeconds,
   });
   const result = await run("release-npx-check.sh", [], { cwd: directory, env });
-  return { registry, result };
+  const ran = fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
+  return { registry, result, ran: ran.map((line) => JSON.parse(line)) };
 }
 
 test("npx runs the dispatcher of the version from the registry", async (t) => {
@@ -194,11 +214,18 @@ test("npx runs the dispatcher of the version from the registry", async (t) => {
 });
 
 test("npx is tried again, in an empty directory and cache, while the registry lacks the version", async (t) => {
-  const { result } = await npxCheck(t, `mara ${version}`, {
+  const { registry, result, ran } = await npxCheck(t, `mara ${version}`, {
     answers: Array.from({ length: 5 }, () => ({ status: 404, body: { error: "Not found" } })),
+    failures: 1,
   });
   assert.equal(result.status, 0, result.output);
   assert.match(result.stdout, /^(printed: nothing\n)+mara 0\.0\.1\n$/);
+  assert.deepEqual(ran, [
+    { args: ["--version"], reused: false },
+    { args: ["--version"], reused: false },
+  ]);
+  const downloads = registry.log.filter((line) => line.endsWith(".tgz")).length;
+  assert.equal(downloads, 2, "with an empty cache, each run needs a download of its own");
 });
 
 test("npx that prints another version fails once the time is up", async (t) => {

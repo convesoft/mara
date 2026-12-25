@@ -134,7 +134,9 @@ test("one run combines the reports of every suite for one candidate", async (t) 
   assert.equal(status, 0, output);
   assert.deepEqual(calls[0], ["pnpm", "run", "test", "--skip-nx-cache"]);
   assert.deepEqual(read("cases.json"), [caseRow(HARNESS), caseRow("adds")]);
-  assert.deepEqual(read("test-results.json"), passing.answers["test-results"]);
+  for (const [name, rows] of Object.entries(passing.answers)) {
+    assert.deepEqual(read(`${name}.json`), rows);
+  }
   assert.deepEqual(read("run.json"), {
     candidate: commit,
     suites: ["mara-engine", "mara-npm"],
@@ -146,7 +148,16 @@ test("one run combines the reports of every suite for one candidate", async (t) 
     reads.map((call) => call[call.indexOf("--candidate") + 1]),
     [commit, commit],
   );
-  for (const call of calls.filter((call) => call[0] === "query")) {
+  const queries = calls.slice(1).filter((call) => call[0] !== "results");
+  assert.deepEqual(
+    new Set(queries.map((call) => call.slice(0, 3).join(" "))),
+    new Set([
+      "query view test-results",
+      "query view test-execution",
+      "query execute unmatched-cases",
+    ]),
+  );
+  for (const call of queries) {
     assert.ok(call.includes(`candidate=${commit}`) && call.includes("--complete"), `${call}`);
   }
   assert.match(output, /2 pass/);
@@ -157,14 +168,19 @@ test("one run combines the reports of every suite for one candidate", async (t) 
 // @mara verifies ADR-TEST-EVIDENCE
 test("the report of an earlier run never stands for a suite that wrote none", async (t) => {
   const { evidence, run } = project(t);
-  assert.equal((await run(passing)).status, 0);
-  for (const status of [0, 1]) {
-    const { [NPM]: _, ...writes } = passing.writes;
-    const result = await run({ ...passing, writes, status });
-    assert.equal(result.status, 1, result.output);
-    assert.match(result.stderr, /no evidence: no report of mara-npm/);
-    assert.equal(fs.existsSync(evidence), false);
-    assert.equal(result.calls.length, 1, "nothing was read");
+  const { [ENGINE]: engine, [NPM]: npm } = passing.writes;
+  for (const [missing, writes] of [
+    ["mara-npm", { [ENGINE]: engine }],
+    ["mara-engine", { [NPM]: npm }],
+  ] as const) {
+    for (const status of [0, 1]) {
+      assert.equal((await run(passing)).status, 0);
+      const result = await run({ ...passing, writes, status });
+      assert.equal(result.status, 1, result.output);
+      assert.match(result.stderr, new RegExp(`no evidence: no report of ${missing}$`, "m"));
+      assert.equal(fs.existsSync(evidence), false);
+      assert.equal(result.calls.length, 1, "nothing was read");
+    }
   }
 });
 

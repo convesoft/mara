@@ -76,7 +76,12 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
     });
     assert.equal(result.status, 0, result.stderr);
     const from = path.join(root, "target", "debug", "build");
-    return fs.existsSync(from) ? fs.readdirSync(from).sort() : [];
+    const names = fs.existsSync(from) ? fs.readdirSync(from) : [];
+    const builds = names.map((name) => [
+      name,
+      fs.readFileSync(path.join(from, name, "out"), "utf8"),
+    ]);
+    return { builds: Object.fromEntries(builds), said: result.stderr };
   };
   const refresh = (extra: NodeJS.ProcessEnv = {}) => {
     fs.rmSync(calls, { force: true });
@@ -161,7 +166,10 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
 test("a new worktree copies the main checkout's dependencies and no workspace crate", (t) => {
   const { build, worktree, copy } = repository(t);
   build("serde", "wasmtime", "mara");
-  assert.deepEqual(copy(worktree("new")), ["serde", "wasmtime"]);
+  assert.deepEqual(copy(worktree("new")).builds, {
+    serde: "built in main",
+    wasmtime: "built in main",
+  });
 });
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
@@ -169,8 +177,10 @@ test("a worktree that has a debug build keeps it", (t) => {
   const { build, worktree, copy } = repository(t);
   build("serde", "wasmtime");
   const own = worktree("own");
-  fs.mkdirSync(path.join(own, "target", "debug", "build", "serde"), { recursive: true });
-  assert.deepEqual(copy(own), ["serde"]);
+  const serde = path.join(own, "target", "debug", "build", "serde");
+  fs.mkdirSync(serde, { recursive: true });
+  fs.writeFileSync(path.join(serde, "out"), "built here");
+  assert.deepEqual(copy(own), { builds: { serde: "built here" }, said: "" });
 });
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
@@ -185,15 +195,15 @@ test("nothing is copied while Cargo builds in the main checkout or without its l
   t.onTestFinished(() => void holder.kill());
   await once(holder.stdout, "data");
   const root = worktree("new");
-  assert.deepEqual(copy(root), []);
+  assert.deepEqual(copy(root).builds, {});
   holder.stdin.end();
   await once(holder, "close");
   fs.rmSync(lock);
-  assert.deepEqual(copy(root), []);
+  assert.deepEqual(copy(root).builds, {});
   fs.writeFileSync(lock, "", { mode: 0 });
-  assert.deepEqual(copy(root), []);
+  assert.deepEqual(copy(root).builds, {});
   fs.chmodSync(lock, 0o644);
-  assert.deepEqual(copy(root), ["serde"]);
+  assert.deepEqual(copy(root).builds, { serde: "built in main" });
 });
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
@@ -207,7 +217,9 @@ test("a copy that fails leaves no build and does not fail the setup", (t) => {
   fs.chmodSync(path.join(debug, "build", "wasmtime"), 0o555);
   t.onTestFinished(() => fs.chmodSync(path.join(debug, "build", "wasmtime"), 0o755));
   const root = worktree("new");
-  assert.deepEqual(copy(root), []);
+  const { builds, said } = copy(root);
+  assert.deepEqual(builds, {});
+  assert.match(said, /cannot copy the dependencies that .* built; Cargo will build them/);
   assert.deepEqual(fs.readdirSync(path.join(root, "target")), []);
 });
 

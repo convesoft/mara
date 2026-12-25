@@ -61,13 +61,15 @@ async function find(t: TestContext, setUp: (github: GitHub) => void) {
 const none = { dry_run_id: "", dry_run_artifacts: "" };
 
 test("a live run reuses the newest dry run on its commit and prints its link", async (t) => {
+  // Neither the first nor the last of the list, so that its place does not choose it.
   const { result, outputs: found } = await find(t, (github) => {
-    github.run("release.yml", dryRun(8));
     github.run("release.yml", dryRun(7));
+    github.run("release.yml", dryRun(9));
+    github.run("release.yml", dryRun(8));
   });
   assert.equal(result.status, 0, result.output);
-  assert.deepEqual(found, { dry_run_id: "8", dry_run_artifacts: "80,81,82" });
-  assert.ok(result.stdout.includes(`the dry run ${url(8)} built and verified`), result.output);
+  assert.deepEqual(found, { dry_run_id: "9", dry_run_artifacts: "90,91,92" });
+  assert.ok(result.stdout.includes(`the dry run ${url(9)} built and verified`), result.output);
 });
 
 for (const [label, change] of [
@@ -121,12 +123,12 @@ test("a newer run that does not qualify leaves an older dry run in place", async
 });
 
 test("of two artifacts of one name, the one with the highest ID is taken", async (t) => {
+  const again = (id: number) => ({ id, name: "npm-ubuntu-22.04", expired: false });
   const { result, outputs: found } = await find(t, (github) =>
     github.run(
       "release.yml",
-      dryRun(7, {
-        artifacts: [...dryRun(7).artifacts, { id: 99, name: "npm-ubuntu-22.04", expired: false }],
-      }),
+      // The highest ID is neither the first nor the last of its name.
+      dryRun(7, { artifacts: [...dryRun(7).artifacts, again(99), again(50)] }),
     ),
   );
   assert.equal(result.status, 0, result.output);

@@ -7,7 +7,10 @@ import { resolveChangelogRenderer } from "nx/src/command-line/release/utils/reso
 import type { NxJsonConfiguration } from "nx/src/config/nx-json";
 import { platforms, root } from "../scripts/packages.mjs";
 
-const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "release.yml"), "utf8");
+// A file of `.github` without its comment lines, so that no check finds what a comment disables.
+const read = (...names: string[]) =>
+  fs.readFileSync(path.join(root, ".github", ...names), "utf8").replace(/^ *#.*\n/gm, "");
+const workflow = read("workflows", "release.yml");
 
 // The platform that a GitHub-hosted runner image builds for, by its name.
 function platformOf(image: string) {
@@ -24,6 +27,22 @@ function steps(job: string) {
   return block[1];
 }
 
+// The place among the steps of `block`, a job or an action, of the one that has all of these lines,
+// a command without its `run: ` and an action of a marketplace without its version. The step must run
+// whenever the job does, and its failure must fail the job.
+function stepAt(block: string, ...lines: string[]) {
+  const all = block.split(/^ +- /m).slice(1);
+  const at = all.findIndex((step) => {
+    const found = step
+      .split("\n")
+      .map((line) => line.trim().replace(/^run: |(?<=^uses: \S+)@v\d+$/g, ""));
+    return lines.every((line) => found.includes(line));
+  });
+  assert.ok(at >= 0, `no step has ${lines.join(" and ")}`);
+  assert.doesNotMatch(all[at], /^ *(?:if|continue-on-error):/m);
+  return at;
+}
+
 // The `os` entries of a job's matrix.
 function matrix(job: string) {
   const entries = steps(job).match(/^ {8}os: \[([^\]]*)\]$/m);
@@ -33,6 +52,7 @@ function matrix(job: string) {
 
 for (const job of ["build", "verify-install", "registry-check"]) {
   test(`the matrix of ${job} has a runner for every native package`, () => {
+    assert.match(steps(job), /^ {4}runs-on: \$\{\{ matrix\.os \}\}$/m);
     const covered = matrix(job).map(platformOf);
     for (const platform of platforms) {
       assert.ok(
@@ -49,10 +69,12 @@ test("release builds resolve the full notice inventory before offline packing", 
     ["build", '"$(rustc --print host-tuple)"', "pack-native:release"],
   ]) {
     const script = steps(job);
-    const resolve = script.indexOf(
-      `- run: cargo metadata --format-version 1 --locked --filter-platform ${triple} > /dev/null`,
+    const resolve = stepAt(
+      script,
+      `cargo metadata --format-version 1 --locked --filter-platform ${triple} > /dev/null`,
     );
-    assert.ok(resolve >= 0 && resolve < script.indexOf(`pnpm nx run mara-npm:${target}`), job);
+    const packing = stepAt(script, `pnpm nx run mara-npm:${target} --output-style=static`);
+    assert.ok(resolve < packing, job);
   }
 });
 
@@ -65,9 +87,9 @@ test("both native builds check the release compilers before packing", () => {
   assert.match(step, /^ +CC: gcc-11$/m);
   assert.match(step, /^ +CXX: g\+\+-11$/m);
   const check = step.slice(0, step.indexOf("pnpm nx run mara-npm:pack-native:release"));
-  assert.match(check, /for compiler in "\$CC" "\$CXX"/);
-  assert.match(check, /"\$compiler" -v .*grep '\^gcc version 11\\\.'/);
-  assert.match(check, /exit 1/);
+  assert.match(check, /^ +for compiler in "\$CC" "\$CXX"; do$/m);
+  assert.match(check, /^ +"\$compiler" -v .*grep '\^gcc version 11\\\.' \|\| \{$/m);
+  assert.match(check, /^ +exit 1$/m);
 });
 
 test("Dry run and Tag use the workspace changelog, including recovery", () => {
@@ -227,14 +249,14 @@ test("Verify install checks the packages of both builds, then records and upload
   assert.deepEqual(matrix("verify-install"), matrix("build"));
 
   const block = steps("verify-install");
+  const download = "uses: actions/download-artifact";
   const order = [
-    "name: npm-dispatcher\n          path: dist/npm\n",
-    "name: native-${{ matrix.os }}\n          path: dist/npm\n",
-    "run: pnpm nx run mara-npm:verify-install --output-style=static\n",
-    'run: .github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"\n',
-    "uses: actions/upload-artifact@v7\n",
-  ].map((text) => block.indexOf(text));
-  assert.ok(!order.includes(-1), "Verify install lacks a step");
+    [download, "name: npm-dispatcher", "path: dist/npm"],
+    [download, "name: native-${{ matrix.os }}", "path: dist/npm"],
+    ["pnpm nx run mara-npm:verify-install --output-style=static"],
+    ['.github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"'],
+    ["uses: actions/upload-artifact"],
+  ].map((lines) => stepAt(block, ...lines));
   assert.deepEqual(
     order,
     order.toSorted((a, b) => a - b),
@@ -271,13 +293,22 @@ for (const [job, before] of [
 test("Publish and Tag take the tarballs of the dry run that Prepare found, with read access", () => {
   for (const job of ["publish", "tag"]) {
     const block = steps(job);
-    assert.match(block, /^ +run-id: \$\{\{ needs\.prepare\.outputs\.dry_run_id \}\}$/m);
-    assert.match(
+    stepAt(
       block,
-      /^ +artifact-ids: \$\{\{ needs\.prepare\.outputs\.dry_run_artifacts \}\}$/m,
+      "uses: ./.github/actions/release-tarballs",
+      "run-id: ${{ needs.prepare.outputs.dry_run_id }}",
+      "artifact-ids: ${{ needs.prepare.outputs.dry_run_artifacts }}",
     );
     assert.match(block, /^ {6}actions: read$/m);
   }
+  // Without the token the download ignores `run-id`.
+  stepAt(
+    read("actions", "release-tarballs", "action.yml"),
+    "uses: actions/download-artifact",
+    "github-token: ${{ inputs.run-id && github.token }}",
+    "run-id: ${{ inputs.run-id }}",
+    "artifact-ids: ${{ inputs.artifact-ids }}",
+  );
 });
 
 test("a live run's Prepare looks for the dry run and hands on what it found", () => {
@@ -375,20 +406,23 @@ test("workspace notes credit authors without looking up or printing commit email
 
 test("Pack dispatcher installs the Emscripten SDK before it packs", () => {
   const block = steps("pack-dispatcher");
-  const sdk = block.indexOf("uses: ./.github/actions/emscripten");
-  assert.ok(sdk !== -1, "Pack dispatcher installs no Emscripten SDK");
-  assert.ok(
-    sdk < block.indexOf("mara-npm:pack-dispatcher"),
-    "the SDK is installed after the packing",
-  );
+  const sdk = stepAt(block, "uses: ./.github/actions/emscripten");
+  const packing = stepAt(block, "pnpm nx run mara-npm:pack-dispatcher --output-style=static");
+  assert.ok(sdk < packing, "the SDK is installed after the packing");
 });
 
-for (const job of ["verify-install", "registry-check"]) {
+for (const [job, options] of [
+  ["verify-install", ""],
+  ["registry-check", '"--registry=$VERSION" '],
+]) {
   test(`${job} installs Chromium before the install verification`, () => {
     const block = steps(job);
-    const browser = block.indexOf("playwright install --with-deps --no-shell chromium");
-    assert.ok(browser !== -1, `${job} installs no Chromium`);
-    assert.ok(browser < block.indexOf("mara-npm:verify-install"), `${job} installs it too late`);
+    const browser = stepAt(block, "pnpm exec playwright install --with-deps --no-shell chromium");
+    const verification = stepAt(
+      block,
+      `pnpm nx run mara-npm:verify-install ${options}--output-style=static`,
+    );
+    assert.ok(browser < verification, `${job} installs it too late`);
   });
 }
 

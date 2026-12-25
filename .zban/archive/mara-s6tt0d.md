@@ -1,0 +1,57 @@
+---
+title: Make the npm package's tests fail when the behavior they name breaks
+status: done
+type: task
+tags:
+  - slop-audit
+created_at: 2026-12-25T19:18:14Z
+closed_at: 2026-12-25T20:12:02Z
+---
+
+## Goal
+
+The tests of the npm package that pass today even when the behavior they name is broken fail when it breaks.
+
+## Context
+
+An audit of the repository found 18 tests or groups of tests in 13 files under `packages/mara-npm/tests` whose assertions miss the regression that their title names. The code under test is mostly `.github/scripts/*.sh`, `scripts/*.sh`, `scripts/test-evidence.mjs`, `packages/mara-npm/scripts` and `packages/mara-npm/bin`.
+
+This issue changes test files only. It implements no Mara item. The tests keep their `@mara verifies` markers for ADR-COPY-DEPENDENCY-BUILDS, ADR-SOUFFLE-USER-CACHE, ADR-TEST-EVIDENCE, REQ-RUN-WITHOUT-TOOLCHAIN and REQ-CLI-MCP-PARITY.
+
+## Tasks
+
+- [x] Strengthen the tests named by the 18 findings, or record why one is skipped
+- [x] For each, run the old and the new test on a deliberately broken script: the old one passes and the new one fails
+- [x] Run each strengthened test ten times in a row on the unchanged scripts
+- [x] Compare the verification links and tests with the base, and run the local checks
+
+## Summary of Changes
+
+All 18 findings are applied. No test was added or removed.
+
+- `npm-03/f4`: compare the copied files and what the script says. A worktree with its own build keeps its file and the script says nothing.
+- `npm-03/f9`: the packages after the one left out still have their dry run, and a registry error is reported for the package that met it.
+- `npm-03/f10`: the winning run and artifact are neither first nor last in GitHub's list.
+- `npm-04/f1`: every host must return the `requirement-has-basis` violation as a result, not as an error, and the CLI must exit 1. The dispatcher's messages must name the version, how to reinstall and the supported platforms.
+- `npm-05/f1`: each file that the manifest exports, types included, is in the tarball.
+- `npm-05/f2`: the packages of a release are written out in the test.
+- `npm-05/f4`: each native package is read three times between its publication and that of the dispatcher, where the first two reads do not show it.
+- `npm-05/f5`: two unchanged dist-tags come back in the opposite order.
+- `npm-05/f6`: the packed test program checks its arguments and records its runs. The first one fails, as without a native package, so that the retry has something it could wrongly reuse.
+- `npm-05/f7`: check the exit status of `dist-tags` for an unknown package.
+- `npm-06/f1`, `f2`: the stand-ins require of a build what the real build scripts do, and the smoke run must be what fails.
+- `npm-06/f9`, `f10`, `f11`: the log keeps the boundaries of Nx's arguments, the remote tag is still there after a recovery, a re-run finds the release, and the release ID comes from the stub.
+- `npm-07/f2`, `f4`: require the three queries by kind and name, compare all three saved result files, and leave out the crate's report as well as the npm one.
+- `npm-07/f7`: comment lines no longer count. The steps are found by whole lines and must be unconditional. The runner of each matrix job and the inputs of the shared download step are checked.
+
+`npm-05/f6` needed a small fixture change: `pack` in `support.ts` takes the source of the packed program instead of the text it prints.
+
+## Proof
+
+- 36 breakages of the scripts, the workflow or the test's own input, each with the old and the new test. In 34 the old test passed and the new one failed. The other two are correct behavior that the old tests of `npm-06/f10` refused, a quiet `git tag -d` and other release IDs, and the new tests accept them.
+- `npm-04/f1` was proven on packages built from changed source and installed by `mara-npm:verify-install`, in four builds: the dispatcher's messages, clients that reject the result, an exit status 0 with `isError` over MCP, and another rule in the JSON form.
+- `npm-06/f2` guards against an error of the test's own `sha256sum`, so that error was injected into copies of the old and the new test.
+- Ten runs in a row of the 12 other files and of `verify-install` passed, except its three GLIBC cases. Those fail on this machine before and after the change, because its glibc is newer than that of the release image.
+- `pnpm run checks:fast` passes: 248 npm tests before and after. `verification-changes` and `test-changes` report only `complete`, with 1,266 tests on both sides. No marker was lost or moved.
+
+Ruled out: a YAML parser for the workflow tests, because the package has none and this change adds no dependency.

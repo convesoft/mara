@@ -1,6 +1,6 @@
 // The per-user cache of scripts/cached-souffle.sh (ADR-SOUFFLE-USER-CACHE), with stand-ins for the
-// two build scripts: each checks, reuses and stamps its output as the real one does, writes text
-// for Soufflé and fails without its toolchain.
+// two build scripts: each requires of a build what the real one does before it reuses it, stamps its
+// output, writes text for Soufflé and fails without its toolchain.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -13,18 +13,33 @@ import { type Result, environment, run, temporaryDirectory } from "./support.ts"
 const SCRIPT = fileURLToPath(new URL("../../../scripts/cached-souffle.sh", import.meta.url));
 
 const KINDS = {
-  native: { script: "build-souffle.sh", out: "souffle-2.5", main: "souffle" },
-  wasm: { script: "build-souffle-wasm.sh", out: "souffle-2.5-wasm", main: "souffle.wasm" },
+  native: {
+    script: "build-souffle.sh",
+    out: "souffle-2.5",
+    main: "souffle",
+    reusable: "-x $out/souffle",
+    finish: 'chmod +x "$out/souffle"',
+  },
+  wasm: {
+    script: "build-souffle-wasm.sh",
+    out: "souffle-2.5-wasm",
+    main: "souffle.wasm",
+    reusable:
+      "-f $out/souffle.js && -f $out/souffle.wasm && -f $out/souffle-emscripten.patch.sha256 " +
+      '&& $(<"$out/souffle-emscripten.patch.sha256") == "$patch"',
+    finish: 'touch "$out/souffle.js"; echo "$patch" >"$out/souffle-emscripten.patch.sha256"',
+  },
 };
 
 type Kind = keyof typeof KINDS;
 
-const standIn = ({ out, main }: (typeof KINDS)[Kind]) => `#!/usr/bin/env bash
+const standIn = ({ out, main, reusable, finish }: (typeof KINDS)[Kind]) => `#!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/target/${out}"
 build=$(cat "$0" "$root/scripts/souffle-records.patch" | sha256sum | cut -d ' ' -f 1)
-if [[ -f $out/${main} && -f $out/build.sha256 && $(<"$out/build.sha256") == "$build" ]]; then
+patch=$(sha256sum <"$root/scripts/souffle-emscripten.patch" | cut -d ' ' -f 1)
+if [[ ${reusable} && -f $out/build.sha256 && $(<"$out/build.sha256") == "$build" ]]; then
     grep -q works "$out/${main}" && echo reused && exit 0
     echo "smoke run failed" >&2
     exit 1
@@ -32,8 +47,8 @@ fi
 [[ -n \${TOOLCHAIN:-} ]] || { echo "no toolchain" >&2; exit 1; }
 mkdir -p "$out"
 echo "works, built in $root" >"$out/${main}"
-touch "$out/LICENSE" "$out/souffle.js"
-sha256sum <"$root/scripts/souffle-emscripten.patch" | cut -d ' ' -f 1 >"$out/souffle-emscripten.patch.sha256"
+touch "$out/LICENSE"
+${finish}
 echo "$build" >"$out/build.sha256"
 echo built
 `;
@@ -158,9 +173,12 @@ for (const kind of ["native", "wasm"] as const) {
       .split("\n")
       .map((line) => line.slice(66));
     const sums = spawnSync("sha256sum", names, { cwd: entry, encoding: "utf8" });
+    assert.equal(sums.status, 0, sums.stderr);
     fs.writeFileSync(path.join(entry, "SHA256SUMS"), sums.stdout);
     const second = worktree("second");
-    assert.equal(second.run(kind, false).status, 1);
+    const refused = second.run(kind, false);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /smoke run failed/);
     assert.ok(!fs.existsSync(path.join(second.output(kind), KINDS[kind].main)));
     passes(second.run(kind, true), "built");
     passes(worktree("third").run(kind, false), "reused");
