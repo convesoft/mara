@@ -16,8 +16,28 @@ runs:
     - if: inputs.rust == 'true'
       shell: bash
       run: rustup toolchain install
-    # Installs the pnpm version that `packageManager` in package.json names.
-    - uses: pnpm/action-setup@v6
+    # The pnpm that `packageManager` in package.json names: its npm package for the runner's
+    # architecture, checked against its pinned SHA-256. pnpm/action-setup installs another version
+    # first and updates it, which takes about 4 s more. A new version changes both checksums.
+    - name: Install pnpm
+      shell: bash
+      env:
+        SHA256_X64: 5e853227a4fa387a95cf6f61400a83d1fc7e3164943c00e275f8756b75939de2
+        SHA256_ARM64: 0726f98c09f0f0fe6fb91e376c4d3e7793a544c1f1ec3e20baaeb2bb91c47e1f
+      run: |
+        case "$RUNNER_ARCH" in
+          X64) arch=x64 sha256=$SHA256_X64 ;;
+          ARM64) arch=arm64 sha256=$SHA256_ARM64 ;;
+          *) echo "no pinned pnpm for $RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        version=$(jq -r '.packageManager | ltrimstr("pnpm@")' package.json)
+        archive="$RUNNER_TEMP/pnpm.tgz"
+        curl -fsSL -o "$archive" "https://registry.npmjs.org/@pnpm/exe.linux-$arch/-/exe.linux-$arch-$version.tgz"
+        echo "$sha256  $archive" | sha256sum -c -
+        mkdir -p "$RUNNER_TEMP/pnpm"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/pnpm" --strip-components=1 package/pnpm
+        echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/pnpm/pnpm" --version
     # Node 26, the oldest major that "Packages" supports. Both images have every tool that
     # scripts/build-souffle.sh names, so no build tool is installed.
     - uses: actions/setup-node@v7
