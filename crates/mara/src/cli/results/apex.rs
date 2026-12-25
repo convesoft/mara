@@ -72,9 +72,10 @@ pub fn cases(report: &Report, classes: &Classes) -> Result<Vec<Case>, String> {
     let report = json(&report.bytes).map_err(it)?;
     let summary = &report["summary"];
     // A synchronous run has no ID.
-    let run = match summary["testRunId"].as_str() {
-        None | Some("") => text(summary, "testStartTime").map_err(it)?,
-        Some(run) => run,
+    let run = match &summary["testRunId"] {
+        Value::String(run) if !run.is_empty() => run,
+        Value::Null | Value::String(_) => text(summary, "testStartTime").map_err(it)?,
+        _ => return Err("it has a `testRunId` that is no text".to_owned()),
     };
     let mut cases = Vec::new();
     for test in list(&report, "tests").map_err(it)? {
