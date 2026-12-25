@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use crate::grammars::{declare, fixture, pin};
 use crate::node::Host;
 
 /// A schema with two types and a relation between them, and the relation of code markers.
@@ -80,13 +81,6 @@ pub fn workspace(host: &Host) {
     host.hash("workspace");
 }
 
-/// The fixture grammars, as pinned by the grammar tests (`tests/fixtures/grammars`): the language, the
-/// version and the module's file.
-const GRAMMARS: [(&str, &str, &str); 2] = [
-    ("rust", "0.24.2", "tree-sitter-rust.wasm"),
-    ("python", "0.25.0", "tree-sitter-python.wasm"),
-];
-
 /// The Rust file of grammar tests (`tests/code/grammar.rs`): markers before declarations, inside
 /// and after code, in each kind of comment, and marker-like lines in strings.
 const RUST: &str = r##"//! Signing in.
@@ -140,23 +134,10 @@ pub fn grammars(host: &Host) {
     fs::create_dir_all(&root).unwrap();
     mara(host, &root, &["project", "init", "--template", "empty"]);
     write(&root, ".mara/schema.toml", SCHEMA);
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars");
-    let mut config = fs::read_to_string(root.join(".mara/config.toml")).unwrap();
-    config.push_str("\n[code]\nformat_version = 1\n");
-    for (language, version, wasm) in GRAMMARS {
-        let wasm = fs::read(fixtures.join(language).join(wasm)).unwrap();
-        let tags = fs::read(fixtures.join(language).join("tags.scm")).unwrap();
-        let checksum = mara::grammar::checksum(&wasm, &tags);
-        let (include, prefixes) = match language {
-            "rust" => (r#"["src/**/*.rs"]"#, r#"["//", "///", "*"]"#),
-            _ => (r#"["scripts/**/*.py"]"#, r##"["#"]"##),
-        };
-        config.push_str(&format!(
-            "\n[code.languages.{language}]\ninclude = {include}\ncomment_prefixes = \
-             {prefixes}\ngrammar = {{ version = \"{version}\", checksum = \"blake3:{checksum}\" }}\n"
-        ));
+    for (language, include) in [("rust", "src/**/*.rs"), ("python", "scripts/**/*.py")] {
+        declare(&root, language, &[include]);
+        pin(&root, language, &fixture(language).pin());
     }
-    write(&root, ".mara/config.toml", &config);
     for (title, body) in [
         ("Login", "Users log in."),
         ("Audit", "Log-ins are audited."),

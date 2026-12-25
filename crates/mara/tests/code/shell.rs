@@ -6,15 +6,11 @@ use std::fs;
 use serde_json::Value;
 
 use crate::Project;
-use crate::grammar::{links, unavailable};
-use crate::grammar_server::{GrammarServer, fixture};
+use crate::grammar::{at, links, unavailable};
+use crate::grammars::declaration;
 
-/// As a project declares it that links its scripts at the basic level.
-const SHELL: &str = r##"
-[code.languages.shell]
-include = ["scripts/**/*.sh", "scripts/**/*.bash", "bin/release"]
-comment_prefixes = ["#"]
-"##;
+/// The files of a project that links its scripts at the basic level.
+const FILES: &[&str] = &["scripts/**/*.sh", "scripts/**/*.bash", "bin/release"];
 
 /// A POSIX script with a check of the whole file, a function, and lookalikes in strings and
 /// here-documents.
@@ -59,9 +55,8 @@ function both() (
 const EXTENSIONLESS: &str = "#!/bin/sh\n# @mara implements REQ-AUDIT\nrelease() { :; }\nrelease\n";
 
 fn project() -> Project {
-    let project = Project::new();
-    let config = project.read(".mara/config.toml");
-    project.write(".mara/config.toml", config + SHELL);
+    let project = Project::new(&[]);
+    project.declare("shell", FILES);
     project.write("scripts/smoke.sh", SMOKE);
     project.write("scripts/audit.bash", BASH);
     project.write("bin/release", EXTENSIONLESS);
@@ -69,40 +64,22 @@ fn project() -> Project {
     project
 }
 
-/// The path, line, declaration and marker line of each code link of `id`.
-fn owners(project: &Project, id: &str) -> Vec<(String, u64, Option<String>, u64)> {
-    (links(project, id, "implemented_by").into_iter())
-        .map(|(path, line, name, source)| (path, line, name.as_str().map(str::to_owned), source))
-        .collect()
-}
-
-fn at(
-    path: &str,
-    line: u64,
-    name: Option<&str>,
-    source: u64,
-) -> (String, u64, Option<String>, u64) {
-    (path.to_owned(), line, name.map(str::to_owned), source)
-}
-
 // @mara verifies REQ-CODE-MARKER-LINKS
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 fn shell_functions_own_their_markers() {
     let project = project();
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("shell");
-    server.serve_grammar("shell", version, wasm, tags);
-    let url = server.url();
-    let from = ["--repository", &url, "--version", version];
-    project.json(&[&["code", "add", "shell"], &from[..]].concat(), 0);
-    let declared = &SHELL[..SHELL.len() - 1];
-    assert!(project.read(".mara/config.toml").contains(declared));
+    project.add_grammar("shell");
+    let config = project.read(".mara/config.toml");
+    assert!(config.contains(&declaration("shell", FILES)), "{config}");
     assert_eq!(project.problems(), []);
     let (smoke, bash) = ("scripts/smoke.sh", "scripts/audit.bash");
-    assert_eq!(owners(&project, "REQ-LOGIN"), [at(smoke, 1, None, 2)]);
     assert_eq!(
-        owners(&project, "REQ-AUDIT"),
+        links(&project, "REQ-LOGIN", "implemented_by"),
+        [at(smoke, 1, None, 2)]
+    );
+    assert_eq!(
+        links(&project, "REQ-AUDIT", "implemented_by"),
         [
             at("bin/release", 3, Some("release"), 2),
             at(bash, 3, Some("audit::log-in"), 2),
@@ -111,7 +88,7 @@ fn shell_functions_own_their_markers() {
         ]
     );
     assert_eq!(
-        owners(&project, "REQ-LOGIN-AUDIT"),
+        links(&project, "REQ-LOGIN-AUDIT", "implemented_by"),
         [
             at(bash, 8, Some("inner"), 7),
             at(bash, 12, Some("both"), 13),
@@ -141,13 +118,13 @@ fn shell_falls_back_without_its_grammar() {
     assert_eq!((&*found[0].0, found[0].1), (".mara/config.toml", line));
     assert!(found[0].2.contains("`mara code add shell`"), "{found:?}");
     // The basic level names lines, and reads the here-document's line as a comment.
-    let login = owners(&project, "REQ-LOGIN");
+    let login = links(&project, "REQ-LOGIN", "implemented_by");
     assert!(
         login.contains(&at("scripts/smoke.sh", 13, None, 13)),
         "{login:?}"
     );
     assert_eq!(
-        owners(&project, "REQ-AUDIT"),
+        links(&project, "REQ-AUDIT", "implemented_by"),
         [
             at("bin/release", 2, None, 2),
             at("scripts/audit.bash", 2, None, 2),

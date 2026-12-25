@@ -12,20 +12,13 @@ use std::time::Duration;
 use serde_json::Value;
 use socket2::{Domain, Socket, Type};
 
-use crate::grammar_server::{GrammarServer, fixture};
+use crate::catalog::{Catalog, tests_path};
+use crate::grammar::{at, links};
+use crate::grammar_server::{GrammarServer, code_add};
+use crate::grammars::{checksum, fixture, test_query, tests_pin, version};
 use crate::{Project, Tree, paused, unchanged};
 
 const MARKED: &str = "// @mara implements REQ-LOGIN\npub fn login() {}\n";
-
-/// The cache directory of the fixture grammar of `language` below `home`.
-fn cache_dir(home: &Path, language: &str) -> PathBuf {
-    let (wasm, tags, version) = fixture(language);
-    let checksum = mara::grammar::checksum(&wasm, &tags);
-    home.join(".cache/mara/grammars")
-        .join(language)
-        .join(version)
-        .join(checksum.to_string())
-}
 
 /// Every file below `home`'s grammar cache.
 pub fn cached(home: &Path) -> Vec<PathBuf> {
@@ -45,23 +38,6 @@ pub fn cached(home: &Path) -> Vec<PathBuf> {
     walk(&home.join(".cache"), &mut out);
     out.sort();
     out
-}
-
-/// The `implemented_by` code endpoints of `node`: path, line and declaration.
-fn endpoints(project: &Project, node: &str) -> Vec<(String, u64, Value)> {
-    let args = ["relation", "list", node, "--relation", "implemented_by"];
-    let result = project.json(&args, 0);
-    (result["connections"].as_array().unwrap().iter())
-        .map(|connection| {
-            let code = &connection["neighbour"];
-            let path = code["path"].as_str().unwrap().to_owned();
-            (
-                path,
-                code["line"].as_u64().unwrap(),
-                code["declaration"].clone(),
-            )
-        })
-        .collect()
 }
 
 /// The tree without the configuration.
@@ -87,26 +63,17 @@ pub fn failure(project: &Project, args: &[&str], env: &[(&str, &Path)], status: 
 
 #[test]
 fn adds_a_grammar_from_a_given_repository_and_holds_it_to_its_pin() {
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    server.serve_grammar("rust", version, wasm.clone(), tags.clone());
+    let server = GrammarServer::of("rust");
     let url = server.url();
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust"]);
     let home = project.home();
     project.write("src/lib.rs", MARKED);
     let before = project.tree();
 
-    let add = [
-        "code",
-        "add",
-        "rust",
-        "--repository",
-        &url,
-        "--version",
-        version,
-    ];
+    let add = code_add("rust", &url);
     let result = project.json(&add, 0);
-    let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
+    let rust = fixture("rust");
+    let (version, checksum) = (rust.version, rust.checksum());
     assert_eq!(result["checksum"], checksum.as_str(), "{result}");
     assert_eq!(result["repository"], url.as_str());
     assert_eq!(
@@ -114,9 +81,11 @@ fn adds_a_grammar_from_a_given_repository_and_holds_it_to_its_pin() {
         (&Value::Bool(true), &Value::Bool(true))
     );
     assert_eq!(server.connections(), 2, "one connection per file");
-    let directory = cache_dir(&home, "rust");
-    assert_eq!(fs::read(directory.join("grammar.wasm")).unwrap(), wasm);
-    assert_eq!(fs::read(directory.join("tags.scm")).unwrap(), tags);
+    let directory = rust.directory(&home);
+    let wasm = fs::read(directory.join("grammar.wasm")).unwrap();
+    assert_eq!(wasm, rust.wasm);
+    let tags = fs::read(directory.join("tags.scm")).unwrap();
+    assert_eq!(tags, rust.tags);
     assert_eq!(cached(&home).len(), 2, "no temporary file is left");
     let config = project.read(".mara/config.toml");
     let pin = format!(
@@ -131,8 +100,8 @@ fn adds_a_grammar_from_a_given_repository_and_holds_it_to_its_pin() {
         "code add",
     );
     assert_eq!(
-        endpoints(&project, "REQ-LOGIN"),
-        [("src/lib.rs".to_owned(), 2, Value::from("login"))],
+        links(&project, "REQ-LOGIN", "implemented_by"),
+        [at("src/lib.rs", 2, Some("login"), 1)],
         "the marker has a declaration endpoint"
     );
 
@@ -146,13 +115,13 @@ fn adds_a_grammar_from_a_given_repository_and_holds_it_to_its_pin() {
     unchanged(&after, &project.tree(), "code add of a cached pin");
 
     // A copy of the project with an empty cache, the server now serving other bytes.
-    let mut copy = Project::new();
+    let mut copy = Project::new(&["rust"]);
     copy.write(".mara/config.toml", &config);
     copy.write("src/lib.rs", MARKED);
     let copy_home = copy.home();
-    let mut changed = tags.clone();
-    changed.extend_from_slice(b"\n; changed\n");
-    server.serve_grammar("rust", version, wasm.clone(), changed);
+    let mut changed = fixture("rust");
+    changed.tags.extend_from_slice(b"\n; changed\n");
+    server.serve_grammar(changed);
     let copied = copy.tree();
     let output = copy.mara(&["code", "add", "rust"], &[]).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -193,7 +162,7 @@ fn adds_a_grammar_from_a_given_repository_and_holds_it_to_its_pin() {
 fn rejects_other_repositories_before_a_connection() {
     let server = GrammarServer::start();
     let port = server.url().rsplit(':').next().unwrap().to_owned();
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust"]);
     let home = project.home();
     let before = project.tree();
     for url in [
@@ -203,15 +172,7 @@ fn rejects_other_repositories_before_a_connection() {
         format!("http://localhost:{port}"),
         format!("ftp://127.0.0.1:{port}"),
     ] {
-        let args = [
-            "code",
-            "add",
-            "rust",
-            "--repository",
-            &url,
-            "--version",
-            "0.24.2",
-        ];
+        let args = code_add("rust", &url);
         assert_eq!(
             failure(&project, &args, &[], 2),
             "invalid-argument",
@@ -221,7 +182,7 @@ fn rejects_other_repositories_before_a_connection() {
     let url = server.url();
     for args in [
         &["code", "add", "rust", "--repository", &url][..],
-        &["code", "add", "rust", "--version", "0.24.2"],
+        &["code", "add", "rust", "--version", version("rust")],
         &["code", "add", "Rust"],
     ] {
         assert_eq!(
@@ -275,33 +236,13 @@ fn the_server_counts_every_connection_before_one_from_a_reused_port() {
     assert_eq!(server.connections(), 1);
 }
 
-/// A catalog of the server's URLs for `language`, with `checksum` and without a test query, in a
-/// file of the test.
-fn catalog(server: &GrammarServer, language: &str, checksum: &str) -> tempfile::NamedTempFile {
-    let (_, _, version) = fixture(language);
-    let base = format!("{}/{language}/{version}", server.url());
-    let text = format!(
-        "tests = \"{}\"\n\
-         [languages.{language}]\nversion = \"{version}\"\nwasm = \"{base}/grammar.wasm\"\n\
-         tags = [\"{base}/tags.scm\"]\nchecksum = \"{checksum}\"\nextensions = [\"rs\"]\n\
-         comment_prefixes = [\"//\", \"///\"]\n",
-        server.url()
-    );
-    let mut file = tempfile::NamedTempFile::new().unwrap();
-    std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
-    file
-}
-
 #[test]
 #[cfg_attr(
     not(debug_assertions),
     ignore = "needs the catalog hook of debug builds"
 )]
 fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    server.serve_grammar("rust", version, wasm.clone(), tags.clone());
-    let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
+    let server = GrammarServer::of("rust");
     let mut project = Project::bare();
     project.run(&["project", "init"], 0);
     let home = project.home();
@@ -314,7 +255,10 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
     );
     unchanged(&before, &project.tree(), "a language the catalog lacks");
 
-    let wrong = catalog(&server, "rust", &format!("blake3:{}", "ab".repeat(32)));
+    let shipped = Catalog::new(&server, &["rust"]);
+    let mut wrong = Catalog::new(&server, &["rust"]);
+    wrong.set("rust", "checksum", format!("blake3:{}", "ab".repeat(32)));
+    let wrong = wrong.write();
     let env = [("MARA_TEST_GRAMMAR_CATALOG", wrong.path())];
     assert_eq!(
         failure(&project, &["code", "add", "rust"], &env, 1),
@@ -323,7 +267,7 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
     assert_eq!(cached(&home), Vec::<PathBuf>::new());
     unchanged(&before, &project.tree(), "a catalog checksum mismatch");
 
-    let file = catalog(&server, "rust", &checksum);
+    let file = shipped.write();
     let env = [("MARA_TEST_GRAMMAR_CATALOG", file.path())];
     assert_eq!(
         failure(&project, &["code", "add", "python"], &env, 1),
@@ -339,8 +283,8 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
     let config = project.read(".mara/config.toml");
     let declared = format!(
         "\n[code]\nformat_version = 1\n\n[code.languages.rust]\ninclude = [\"**/*.rs\"]\n\
-         comment_prefixes = [\"//\", \"///\"]\ngrammar = {{ version = \"{version}\", checksum = \
-         \"{checksum}\" }}\n"
+         comment_prefixes = [\"//\", \"///\"]\n{}\n",
+        fixture("rust").pin()
     );
     assert!(config.ends_with(&declared), "{config}");
     assert!(config.starts_with(&String::from_utf8(before[".mara/config.toml"].0.clone()).unwrap()));
@@ -353,8 +297,8 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
         ),
     );
     assert_eq!(
-        endpoints(&project, "REQ-LOGIN"),
-        [("src/lib.rs".to_owned(), 2, Value::from("login"))]
+        links(&project, "REQ-LOGIN", "implemented_by"),
+        [at("src/lib.rs", 2, Some("login"), 1)]
     );
 }
 
@@ -367,26 +311,20 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
     ignore = "needs the catalog hook of debug builds"
 )]
 fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin() {
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    server.serve_grammar("rust", version, wasm.clone(), tags.clone());
-    let first = crate::test_query("rust");
+    let server = GrammarServer::of("rust");
+    let first = test_query("rust");
     let second = [&first[..], b"; fixed\n"].concat();
-    let checksum = |tests: &[u8]| format!("blake3:{}", mara_engine::hash::Hash::of_bytes(tests));
     let (old, new) = ("1a".repeat(20), "2b".repeat(20));
-    let path = |commit: &str| format!("/{commit}/queries/rust/tests.scm");
+    let path = |commit: &str| tests_path("rust", commit);
     server.serve(&path(&old), first.clone());
     server.serve(&path(&new), second.clone());
-    let grammar = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
-    let plain = catalog(&server, "rust", &grammar);
+    let plain = Catalog::new(&server, &["rust"]).write();
     let with_tests = |checksum: &str| {
-        let mut file = tempfile::NamedTempFile::new().unwrap();
-        let text = fs::read_to_string(plain.path()).unwrap();
-        let pin = format!("tests = {{ commit = \"{old}\", checksum = \"{checksum}\" }}\n");
-        std::io::Write::write_all(&mut file, (text + &pin).as_bytes()).unwrap();
-        file
+        let mut catalog = Catalog::new(&server, &["rust"]);
+        catalog.set_tests("rust", &old, checksum);
+        catalog.write()
     };
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust"]);
     let home = project.home();
     let add = |project: &Project, catalog: &tempfile::NamedTempFile, args: &[&str]| -> Value {
         let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
@@ -423,12 +361,7 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
     assert_eq!(result["tests"], tests(&old, &first, true), "{result}");
     assert_eq!(result["pinned"], true, "{result}");
     assert_eq!(server.connections(), connections + 1);
-    let line = |commit: &str, tests: &[u8]| {
-        format!(
-            "tests = {{ commit = \"{commit}\", checksum = \"{}\" }}\n",
-            checksum(tests)
-        )
-    };
+    let line = |commit: &str, tests: &[u8]| tests_pin(commit, &checksum(tests)) + "\n";
     let config = project.read(".mara/config.toml");
     assert_eq!(config.replace(&line(&old, &first), ""), only_grammar);
     let again = add(&project, &catalog, &[]);
@@ -487,21 +420,13 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
     ignore = "needs the catalog hook of debug builds"
 )]
 fn a_pinned_grammar_in_another_form_is_fetched_without_a_test_query() {
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    server.serve_grammar("rust", version, wasm.clone(), tags.clone());
+    let server = GrammarServer::of("rust");
     let commit = "1a".repeat(20);
-    let query = crate::test_query("rust");
-    server.serve(&format!("/{commit}/queries/rust/tests.scm"), query.clone());
-    let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
-    let plain = catalog(&server, "rust", &checksum);
-    let pin = format!(
-        "tests = {{ commit = \"{commit}\", checksum = \"blake3:{}\" }}\n",
-        mara_engine::hash::Hash::of_bytes(&query)
-    );
-    let mut catalog = tempfile::NamedTempFile::new().unwrap();
-    let text = fs::read_to_string(plain.path()).unwrap() + &pin;
-    std::io::Write::write_all(&mut catalog, text.as_bytes()).unwrap();
+    let query = test_query("rust");
+    server.serve(&tests_path("rust", &commit), query.clone());
+    let mut catalog = Catalog::new(&server, &["rust"]);
+    catalog.set_tests("rust", &commit, &checksum(&query));
+    let catalog = catalog.write();
     let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
 
     let mut project = Project::bare();
@@ -510,8 +435,9 @@ fn a_pinned_grammar_in_another_form_is_fetched_without_a_test_query() {
     let config = format!(
         "{}\n[code]\nformat_version = 1\n\n[code.languages]\nrust.include = [\"src/**/*.rs\"]\n\
          rust.comment_prefixes = [\"//\"]\n\
-         rust.grammar = {{ version = \"{version}\", checksum = \"{checksum}\" }}\n",
-        project.read(".mara/config.toml")
+         rust.{}\n",
+        project.read(".mara/config.toml"),
+        fixture("rust").pin()
     );
     project.write(".mara/config.toml", &config);
     assert_eq!(
@@ -542,25 +468,15 @@ fn a_pinned_grammar_in_another_form_is_fetched_without_a_test_query() {
     ignore = "needs the pause points of debug builds"
 )]
 fn refuses_a_configuration_changed_at_the_pause_before_step_2() {
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    server.serve_grammar("rust", version, wasm, tags);
+    let server = GrammarServer::of("rust");
     let url = server.url();
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust"]);
     let home = project.home();
     let theirs = format!(
         "{}\n# changed by another program\n",
         project.read(".mara/config.toml")
     );
-    let args = [
-        "code",
-        "add",
-        "rust",
-        "--repository",
-        &url,
-        "--version",
-        version,
-    ];
+    let args = code_add("rust", &url);
     let (output, pauses) = paused(&project, &args, |held| {
         if held.is_empty() {
             project.write(".mara/config.toml", &theirs);
@@ -573,45 +489,31 @@ fn refuses_a_configuration_changed_at_the_pause_before_step_2() {
     assert_eq!(project.read(".mara/config.toml"), theirs);
     // The project's files are as the other program left them; the per-user cache keeps the
     // verified files, which the message names.
-    let directory = cache_dir(&home, "rust");
+    let rust = fixture("rust");
+    let directory = rust.directory(&home);
     assert!(
         stderr.contains(&directory.display().to_string()),
         "{stderr}"
     );
     assert!(!stderr.contains("nothing was written"), "{stderr}");
-    let (wasm, tags, _) = fixture("rust");
-    assert_eq!(fs::read(directory.join("grammar.wasm")).unwrap(), wasm);
-    assert_eq!(fs::read(directory.join("tags.scm")).unwrap(), tags);
+    let wasm = fs::read(directory.join("grammar.wasm")).unwrap();
+    assert_eq!(wasm, rust.wasm);
+    let tags = fs::read(directory.join("tags.scm")).unwrap();
+    assert_eq!(tags, rust.tags);
     assert_eq!(cached(&home).len(), 2);
 }
 
 #[test]
 fn holds_every_spelling_of_the_pinned_repository_to_its_pin() {
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    server.serve_grammar("rust", version, wasm.clone(), tags.clone());
+    let server = GrammarServer::of("rust");
     let url = server.url();
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust"]);
     let home = project.home();
-    project.json(
-        &[
-            "code",
-            "add",
-            "rust",
-            "--repository",
-            &url,
-            "--version",
-            version,
-        ],
-        0,
-    );
+    project.json(&code_add("rust", &url), 0);
     fs::remove_dir_all(home.join(".cache")).unwrap();
-    server.serve_grammar(
-        "rust",
-        version,
-        wasm,
-        [tags.as_slice(), b"\n; changed\n"].concat(),
-    );
+    let mut changed = fixture("rust");
+    changed.tags.extend_from_slice(b"\n; changed\n");
+    server.serve_grammar(changed);
     let before = project.tree();
     let upper = url.replacen("http://", "HTTP://", 1);
     for spelled in [
@@ -620,15 +522,7 @@ fn holds_every_spelling_of_the_pinned_repository_to_its_pin() {
         upper.clone(),
         format!("{upper}/"),
     ] {
-        let args = [
-            "code",
-            "add",
-            "rust",
-            "--repository",
-            &spelled,
-            "--version",
-            version,
-        ];
+        let args = code_add("rust", &spelled);
         assert_eq!(
             failure(&project, &args, &[], 1),
             "checksum-mismatch",
@@ -641,9 +535,7 @@ fn holds_every_spelling_of_the_pinned_repository_to_its_pin() {
 
 #[test]
 fn refuses_before_a_connection_a_pin_it_cannot_write_in_place() {
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    server.serve_grammar("rust", version, wasm, tags);
+    let server = GrammarServer::of("rust");
     let url = server.url();
     let mut project = Project::bare();
     project.run(&["project", "init"], 0);
@@ -657,15 +549,7 @@ fn refuses_before_a_connection_a_pin_it_cannot_write_in_place() {
         ),
     );
     let before = project.tree();
-    let args = [
-        "code",
-        "add",
-        "rust",
-        "--repository",
-        &url,
-        "--version",
-        version,
-    ];
+    let args = code_add("rust", &url);
     assert_eq!(failure(&project, &args, &[], 1), "unreadable-edit");
     assert_eq!(server.connections(), 0);
     assert_eq!(cached(&home), Vec::<PathBuf>::new());
@@ -679,22 +563,15 @@ fn refuses_before_a_connection_a_pin_it_cannot_write_in_place() {
 #[test]
 fn refuses_a_file_that_is_no_valid_module_and_an_unusable_proxy() {
     let server = GrammarServer::start();
-    let (_, tags, version) = fixture("rust");
+    let mut invalid = fixture("rust");
     // The magic and the version of WebAssembly, then a section that is cut short.
-    server.serve_grammar("rust", version, b"\0asm\x01\0\0\0\x01\x05ab".to_vec(), tags);
+    invalid.wasm = b"\0asm\x01\0\0\0\x01\x05ab".to_vec();
+    server.serve_grammar(invalid);
     let url = server.url();
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust"]);
     let home = project.home();
     let before = project.tree();
-    let args = [
-        "code",
-        "add",
-        "rust",
-        "--repository",
-        &url,
-        "--version",
-        version,
-    ];
+    let args = code_add("rust", &url);
     assert_eq!(failure(&project, &args, &[], 1), "fetch-failed");
     assert_eq!(cached(&home), Vec::<PathBuf>::new());
     unchanged(&before, &project.tree(), "an invalid module");
@@ -737,26 +614,17 @@ fn refuses_a_file_that_is_no_valid_module_and_an_unusable_proxy() {
 )]
 fn adds_a_grammar_with_several_tags_queries() {
     let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("typescript");
-    let text = String::from_utf8(tags.clone()).unwrap();
+    let text = String::from_utf8(fixture("typescript").tags).unwrap();
     let (own, base) = text.split_once("\n\n(\n  (comment)* @doc").unwrap();
     let base = format!("(\n  (comment)* @doc{base}");
-    server.serve_grammar(
-        "typescript",
-        version,
-        wasm.clone(),
-        format!("{own}\n").into(),
-    );
+    server.serve("/own/tags.scm", format!("{own}\n").into());
     server.serve("/base/tags.scm", base.into());
-    let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
-    let one = catalog(&server, "typescript", &checksum);
-    let two = fs::read_to_string(one.path()).unwrap().replace(
-        "/tags.scm\"]",
-        &format!("/tags.scm\", \"{}/base/tags.scm\"]", server.url()),
-    );
-    fs::write(one.path(), two.replace("[\"rs\"]", "[\"ts\"]")).unwrap();
-    let project = Project::new();
-    let env = [("MARA_TEST_GRAMMAR_CATALOG", one.path())];
+    let mut catalog = Catalog::new(&server, &["typescript"]);
+    let urls = ["own", "base"].map(|part| format!("{}/{part}/tags.scm", server.url()));
+    catalog.set("typescript", "tags", urls.to_vec());
+    let catalog = catalog.write();
+    let project = Project::new(&["typescript"]);
+    let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
     let added = project
         .mara(&["code", "add", "typescript"], &env)
         .output()
@@ -767,10 +635,13 @@ fn adds_a_grammar_with_several_tags_queries() {
         "// @mara implements REQ-LOGIN\nexport function login(): void {}\n\
          // @mara implements REQ-LOGIN\nexport interface Session {}\n",
     );
-    let at = |line: u64, name: &str| ("web/login.ts".to_owned(), line, Value::from(name));
+    let path = "web/login.ts";
     assert_eq!(
-        endpoints(&project, "REQ-LOGIN"),
-        [at(2, "login"), at(4, "Session")]
+        links(&project, "REQ-LOGIN", "implemented_by"),
+        [
+            at(path, 2, Some("login"), 1),
+            at(path, 4, Some("Session"), 3)
+        ]
     );
 }
 
@@ -783,10 +654,11 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
         toml::from_str(include_str!("../../src/cli/code/catalog.toml")).unwrap();
     let languages = catalog["languages"].as_table().unwrap();
     for (language, entry) in languages {
-        let (wasm, tags, version) = fixture(language);
-        let checksum = format!("blake3:{}", mara::grammar::checksum(&wasm, &tags));
+        let grammar = fixture(language);
+        let version = grammar.version;
         assert_eq!(entry["version"].as_str(), Some(version), "{language}");
-        assert_eq!(entry["checksum"].as_str(), Some(&*checksum), "{language}");
+        let pinned = grammar.checksum();
+        assert_eq!(entry["checksum"].as_str(), Some(&*pinned), "{language}");
         let shown = |commit: &str, path: &str| {
             let show = std::process::Command::new("git")
                 .args(["show", &format!("{commit}:{path}")])
@@ -814,16 +686,19 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
                 }
             }
         };
-        serves(entry["wasm"].as_str().unwrap(), &wasm);
+        serves(entry["wasm"].as_str().unwrap(), &grammar.wasm);
         // The later tags queries are those of the grammars that this one extends.
-        serves(entry["tags"][0].as_str().unwrap(), &tags);
+        serves(entry["tags"][0].as_str().unwrap(), &grammar.tags);
         if let Some(tests) = entry.get("tests") {
             let query = shown(
                 tests["commit"].as_str().unwrap(),
                 &format!("queries/{language}/tests.scm"),
             );
-            let checksum = format!("blake3:{}", mara_engine::hash::Hash::of_bytes(&query));
-            assert_eq!(tests["checksum"].as_str(), Some(&*checksum), "{language}");
+            assert_eq!(
+                tests["checksum"].as_str(),
+                Some(&*checksum(&query)),
+                "{language}"
+            );
         }
     }
 }
@@ -944,14 +819,14 @@ fn adds_each_catalog_language_from_its_real_repository() {
             ),
             other => panic!("add a marked sample of {other} to this test"),
         };
-        let mut project = Project::new();
+        let mut project = Project::new(&["typescript"]);
         project.home();
         project.write(path, sample);
         let result = project.json(&["code", "add", language], 0);
         assert_eq!(result["fetched"], true, "{language}: {result}");
         let pins_tests = entries["languages"][language].get("tests").is_some();
         assert_eq!(result["tests"].is_object(), pins_tests, "{result}");
-        let found = endpoints(&project, "REQ-LOGIN");
+        let found = links(&project, "REQ-LOGIN", "implemented_by");
         assert_eq!(found.len(), 1, "{language}: {found:?}");
         assert_eq!(
             found[0].2,

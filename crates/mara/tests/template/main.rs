@@ -9,6 +9,8 @@
 
 mod changes;
 mod code;
+#[path = "../support/grammars.rs"]
+mod grammars;
 mod invariants;
 mod lean;
 mod readiness;
@@ -21,10 +23,6 @@ use std::process::Command;
 
 use serde_json::Value;
 use tempfile::TempDir;
-
-/// Rust at the basic level.
-const RUST: &str = "\n[code]\nformat_version = 1\n\n[code.languages.rust]\n\
-                    include = [\"src/**/*.rs\"]\ncomment_prefixes = [\"//\"]\n";
 
 /// One item of a test document, its type given by its ID's prefix.
 #[derive(Clone, Debug)]
@@ -200,7 +198,7 @@ impl Project {
         let path = self.path().join(".mara/config.toml");
         let config = fs::read_to_string(&path).unwrap();
         if !config.lines().any(|line| line == "[code]") {
-            fs::write(&path, format!("{config}{RUST}")).unwrap();
+            grammars::declare(&self.path(), "rust", &["src/**/*.rs"]);
         }
         for (relative, contents) in files {
             let file = self.path().join(relative);

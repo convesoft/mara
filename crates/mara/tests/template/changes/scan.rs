@@ -11,6 +11,7 @@ use super::{
     REPLAY, VIEWS, WRITER, export, findings, increment, property, replay, test, test_findings,
     unavailable, view_as,
 };
+use crate::grammars::{declare, version};
 use crate::{Project, accepted};
 
 const CONFIG: &str = ".mara/config.toml";
@@ -236,22 +237,22 @@ fn a_changed_setting_or_pin_makes_both_comparisons_unavailable() {
         ),
         (
             "comment prefixes",
-            |p| replace(p, CONFIG, "[\"//\"]", "[\"//\", \"///\"]"),
+            |p| replace(p, CONFIG, "[\"//\", \"///\", \"*\"]", "[\"//\"]"),
             vec![modified(
                 &rust("comment_prefixes"),
+                "[\"//\", \"///\", \"*\"]",
                 "[\"//\"]",
-                "[\"//\", \"///\"]",
             )],
         ),
         (
             "grammar version",
             |p| {
                 repin(p, "grammars", "0.24.3", mara::grammar::TAGS_FILE, "");
-                replace(p, CONFIG, "0.24.2", "0.24.3");
+                replace(p, CONFIG, version("rust"), "0.24.3");
             },
             vec![modified(
                 &rust("grammar.version"),
-                "\"0.24.2\"",
+                &format!("\"{}\"", version("rust")),
                 "\"0.24.3\"",
             )],
         ),
@@ -373,10 +374,8 @@ fn a_changed_ignore_pattern_makes_both_comparisons_unavailable() {
 /// A project whose JavaScript patterns reach every directory, as those of `code add javascript` do.
 fn with_javascript() -> Project {
     let project = increment();
-    let language = "\n[code.languages.javascript]\n\
-                    include = [\"**/*.js\", \"**/*.mjs\", \"**/*.cjs\", \"**/*.jsx\"]\n\
-                    comment_prefixes = [\"//\"]\n";
-    append(&project, CONFIG, language);
+    let include = ["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx"];
+    declare(&project.path(), "javascript", &include);
     append(&project, "src/app.js", "// @mara implements REQ-OTHER\n");
     project
 }

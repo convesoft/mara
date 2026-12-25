@@ -86,11 +86,8 @@ end Audit.Trail
 
 /// A project with [`SOURCE`] whose configuration declares Lean at the basic level.
 fn basic() -> Project {
-    let project = Project::new();
-    let declared =
-        "\n[code.languages.lean]\ninclude = [\"**/*.lean\"]\ncomment_prefixes = [\"--\"]\n";
-    let config = project.read(".mara/config.toml") + declared;
-    project.write(".mara/config.toml", config);
+    let project = Project::new(&[]);
+    project.declare("lean", &["**/*.lean"]);
     project.write(PATH, SOURCE);
     project
 }

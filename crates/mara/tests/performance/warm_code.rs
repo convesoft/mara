@@ -9,7 +9,8 @@ use std::time::SystemTime;
 use mara_engine::work::WorkCounts;
 
 use crate::derived::{self, Case, decided};
-use crate::grammar_server::{GrammarServer, fixture};
+use crate::grammar_server::{GrammarServer, code_add};
+use crate::grammars::declare;
 use crate::restore::{self, Written};
 use crate::warm::{
     Change, LIST, UNCHANGED, VALIDATE, Warm, assert_counts, document, edit_in_place, reads_in,
@@ -126,18 +127,12 @@ fn a_document_edited_then_relation_list_scans_no_code() {
     });
 }
 
-/// Python, declared beside the corpus's Rust, with two scripts of distinct contents.
-const PYTHON: &str = "\n[code.languages.python]\ninclude = [\"scripts/**/*.py\"]\n\
-                      comment_prefixes = [\"#\"]\n";
-
-/// [`start`] on a corpus that declares [`PYTHON`] too, with `home` as the `HOME` of every run
-/// when given.
+/// [`start`] on a corpus that declares Python beside its Rust, with two scripts of distinct contents,
+/// and `home` as the `HOME` of every run when given.
 fn start_with_python(home: Option<tempfile::TempDir>) -> Warm {
     let mut warm = Warm::new();
     gitignore_in_code(&warm);
-    let config = warm.root().join(".mara/config.toml");
-    let declared = fs::read_to_string(&config).unwrap() + PYTHON;
-    fs::write(&config, declared).unwrap();
+    declare(warm.root(), "python", &["scripts/**/*.py"]);
     fs::create_dir(warm.root().join("scripts")).unwrap();
     for name in ["one", "two"] {
         let script = format!("def {name}():\n    return 1\n");
@@ -195,20 +190,8 @@ fn a_grammar_added_by_code_add_scans_only_that_languages_files() {
         .tempdir()
         .expect("create a temporary directory");
     let warm = start_with_python(Some(home));
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("rust");
-    server.serve_grammar("rust", version, wasm, tags);
-    let url = server.url();
-    let add = [
-        "code",
-        "add",
-        "rust",
-        "--repository",
-        url.as_str(),
-        "--version",
-        version,
-    ];
-    warm.run(&add);
+    let server = GrammarServer::of("rust");
+    warm.run(&code_add("rust", &server.url()));
     let work = warm.run(VALIDATE);
     let expected = [
         ("code_scans", warm.corpus.code_contents as u64),

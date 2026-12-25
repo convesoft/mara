@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use serde_json::{Value, json};
 
 use crate::grammar::{grammar_threads, unavailable};
-use crate::{CODE, Project, mid};
+use crate::{Project, mid};
 
 /// Uses code links: `r_link` copies `code_link`, `r_complete` copies `source_complete` for each
 /// item.
@@ -58,7 +58,7 @@ const MARKERS: [(&str, &str); 2] = [
 /// A marker fixture with [`LINKS`] and [`PLAIN`] declared, a query on each of their
 /// relations, and [`MARKERS`].
 fn project() -> Project {
-    let project = Project::new();
+    let project = Project::new(&["rust", "python"]);
     project.write(".mara/rules/links.dl", LINKS);
     project.write(".mara/rules/plain.dl", PLAIN);
     let mut config = project.read(".mara/config.toml");
@@ -166,7 +166,10 @@ fn code_is_complete_when_every_code_file_was_read() {
     assert_eq!(rows(&project, "r_complete").0, complete("code"));
 
     // A project that declares no code language has read all of its code, and has no link.
-    let config = project.read(".mara/config.toml").replace(CODE, "");
+    let config = project.read(".mara/config.toml");
+    let (before, code) = config.split_once("\n[code]").unwrap();
+    let (_, queries) = code.split_once("\n[queries.").unwrap();
+    let config = format!("{before}\n[queries.{queries}");
     project.write(".mara/config.toml", config);
     assert_eq!(rows(&project, "r_complete").0, complete("code"));
     assert_eq!(rows(&project, "r_link").0, BTreeSet::new());
@@ -308,9 +311,7 @@ const INLINE: &str = "// REQ-ONE stays in prose.\n\n\
 fn inline_project() -> Project {
     let mut project = Project::bare();
     project.run(&["project", "init", "--template", "lean"], 0);
-    let config = project
-        .read(".mara/config.toml")
-        .replace("[documents]", &format!("{CODE}\n[documents]"));
+    let config = project.read(".mara/config.toml");
     project.write(
         ".mara/config.toml",
         format!(
@@ -324,6 +325,7 @@ fn inline_project() -> Project {
         crate::item(1, "Requirement", "REQ-ONE", "", "One."),
     );
     project.write("src/lib.rs", INLINE);
+    project.declare("rust", &["src/**/*.rs"]);
     project.install_grammar("rust");
     project
 }
@@ -545,6 +547,7 @@ fn dropping_a_grammar_withdraws_earlier_links_of_its_language_for_the_process() 
 fn basic_and_fallback_files_can_share_a_scan_but_only_basic_files_give_facts() {
     let (project, cache, _) = grammar_project();
     fs::remove_dir_all(cache).unwrap();
+    project.declare("typescript", &["web/**/*.ts"]);
     let config = project
         .read(".mara/config.toml")
         .replace(r#"["//", "*"]"#, r#"["//", "///", "*"]"#);
@@ -631,7 +634,7 @@ const COMMENT: &str = "fn sample() {}// @mara implements REQ-ONE\n";
 
 /// A valid requirement with one verification and a complete result for the current revisions.
 fn readiness_project() -> Project {
-    let project = Project::new();
+    let project = Project::new(&["rust"]);
     let items = [
         crate::item(1, "Goal", "GOAL-ONE", "", "One."),
         crate::item(
@@ -728,6 +731,7 @@ fn check_readiness(project: &Project, result: &str, outcome: &str, relation: &st
 #[test]
 fn readiness_distinguishes_a_missing_implementation_from_an_incomplete_scan() {
     let mut project = readiness_project();
+    project.declare("typescript", &["web/**/*.ts"]);
     let (cache, _) = project.install_grammar("rust");
     let missing = cache.with_file_name("missing");
     for (text, outcome, relation) in [

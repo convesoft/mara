@@ -5,7 +5,8 @@ use std::fs;
 
 use serde_json::{Value, json};
 
-use crate::grammar_server::{GrammarServer, fixture};
+use crate::grammar::code_links;
+use crate::grammars::declaration;
 use crate::{Mcp, Project};
 
 const MIGRATION: &str = r#"\set ON_ERROR_STOP on
@@ -149,21 +150,18 @@ const FILE: &[&str] = &[
     "DO $$ BEGIN NULL; END $$",
 ];
 
-/// The code links of REQ-LOGIN or REQ-AUDIT in `path`: the location's line and declaration, and the
-/// marker's line.
-fn links(mcp: &mut Mcp, id: &str, path: &str) -> Vec<(u64, Option<String>, u64)> {
+/// The files that `code add postgres` declares.
+const FILES: &[&str] = &["**/*.sql"];
+
+/// The links of `id` in `path`: the location's line and declaration, and the marker's line.
+fn links(mcp: &mut Mcp, id: &str, path: &str) -> Vec<(u64, Value, u64)> {
     let mut found = Vec::new();
     let mut page = json!({"node": id, "limit": 100});
     loop {
         let result = mcp.call("relation_list", page.clone());
-        for connection in result["connections"].as_array().unwrap() {
-            let code = &connection["neighbour"];
-            if code["path"] == path {
-                found.push((
-                    code["line"].as_u64().unwrap(),
-                    code["declaration"].as_str().map(str::to_owned),
-                    connection["source"]["line"].as_u64().unwrap(),
-                ));
+        for (at, line, declaration, source) in code_links(&result) {
+            if at == path {
+                found.push((line, declaration, source));
             }
         }
         if result["next_cursor"].is_null() {
@@ -173,23 +171,18 @@ fn links(mcp: &mut Mcp, id: &str, path: &str) -> Vec<(u64, Option<String>, u64)>
     }
 }
 
-fn at(line: u64, declaration: Option<&str>, source: u64) -> (u64, Option<String>, u64) {
-    (line, declaration.map(str::to_owned), source)
+fn at(line: u64, declaration: Option<&str>, source: u64) -> (u64, Value, u64) {
+    (line, json!(declaration), source)
 }
 
 // @mara verifies REQ-CODE-MARKER-LINKS
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 fn a_statement_owns_its_markers_and_quoted_text_holds_none() {
-    let mut project = Project::new();
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("postgres");
-    server.serve_grammar("postgres", version, wasm, tags);
-    let from = ["--repository", &server.url(), "--version", version];
-    project.json(&[&["code", "add", "postgres"], &from[..]].concat(), 0);
-    let declared = "\n[code.languages.postgres]\ninclude = [\"**/*.sql\"]\n\
-                    comment_prefixes = [\"--\", \"*\"]\n";
-    assert!(project.read(".mara/config.toml").contains(declared));
+    let mut project = Project::new(&[]);
+    project.add_grammar("postgres");
+    let config = project.read(".mara/config.toml");
+    assert!(config.contains(&declaration("postgres", FILES)), "{config}");
 
     let migration = "db/migrations/001_invoice.sql";
     project.write(migration, MIGRATION);
@@ -475,16 +468,16 @@ const XUNIT: &[(&str, bool)] = &[
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn pgtap_assertions_and_test_functions_are_tests_that_own_their_markers() {
-    let mut project = Project::new();
+    let mut project = Project::new(&[]);
     let program = ".include \"mara.dl\"\n\
                    .decl found(path: Path, line: number, last: number, name: symbol, own: symbol)\n\
                    found(p, l, z, n, d) :- test_declaration(p, l, z, \"\", n, d).\n";
     project.write(".mara/rules/tests.dl", program);
     let config = project.read(".mara/config.toml")
         + "\n[queries.found]\nprogram = \".mara/rules/tests.dl\"\nrelation = \"found\"\n\
-           description = \"Tests\"\n\n[code.languages.postgres]\ninclude = [\"**/*.sql\"]\n\
-           comment_prefixes = [\"--\", \"*\"]\n";
+           description = \"Tests\"\n";
     project.write(".mara/config.toml", config);
+    project.declare("postgres", FILES);
     project.install_grammar("postgres");
     project.install_tests("postgres");
 

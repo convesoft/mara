@@ -306,10 +306,9 @@ impl Documented {
         std::fs::create_dir_all(root.join(".mara")).unwrap();
         std::fs::create_dir_all(root.join("src")).unwrap();
         let config = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\n\
-                      format_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n\n[code]\n\
-                      format_version = 1\n\n[code.languages.rust]\ninclude = [\"src/**/*.rs\"]\n\
-                      comment_prefixes = [\"//\", \"///\"]\n";
+                      format_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
         std::fs::write(root.join(".mara/config.toml"), config).unwrap();
+        crate::grammars::declare(root, "rust", &["src/**/*.rs"]);
         let schema = "format_version = 1\nstatuses = [\"draft\"]\n\n[types.requirement]\n\
                       id_prefix = \"REQ-\"\ndescription = \"A requirement.\"\n";
         std::fs::write(root.join(".mara/schema.toml"), schema).unwrap();
