@@ -1,6 +1,6 @@
 ---
 title: Set the scanner version to 4, one step from the last stable release
-status: todo
+status: done
 type: task
 priority: high
 tags:
@@ -8,6 +8,7 @@ tags:
   - audit
 parent: mara-yp4pek
 created_at: 2026-12-24T08:30:38Z
+closed_at: 2026-12-25T09:36:54Z
 ---
 
 Goal: `SCANNER_VERSION` is one more than in the last stable release, and the code says when it rises.
@@ -23,9 +24,30 @@ What the rule gives up: after its one rise, a change to what the scan gives leav
 
 Do this before the next stable release. If one holds a higher number first, that number is the base, and this issue is cancelled.
 
-- [ ] `SCANNER_VERSION` is 4
-- [ ] The comment at the constant says that a change to what the scan gives raises the version only while it still equals that of the last stable release
-- [ ] A decision beside ADR-SCAN-HASH in `docs/comparison.mara.md` records the rule and what it gives up
-- [ ] AGENTS.md names the rule under Repo invariants & sharp edges
+- [x] `SCANNER_VERSION` is 4
+- [x] The comment at the constant says that a change to what the scan gives raises the version only while it still equals that of the last stable release
+- [x] A decision beside ADR-SCAN-HASH in `docs/comparison.mara.md` records the rule and what it gives up
+- [x] AGENTS.md names the rule under Repo invariants & sharp edges
 
 Relates to ADR-SCAN-HASH in `docs/comparison.mara.md`.
+
+## Summary of Changes
+
+- `SCANNER_VERSION` goes from 11 to 4, and its comment says when it rises.
+- ADR-SCANNER-VERSION in `docs/comparison.mara.md` records the rule and what it gives up. It has no `Enforcement`, because no check compares the constant with the last stable release.
+- AGENTS.md names the rule in one line and links to the decision.
+
+## Checks
+
+- `pnpm run checks:fast`: exit 0, with 789 of 789 tests of `mara` passed and `mara project validate` valid at 0 errors.
+- `git tag` and `gh release list` on 2026-12-25: `v0.4.0` is the last stable release, and its `code.rs` holds 3.
+- A search of `crates/`, `packages/`, `docs/`, `scripts/` and `.github/` found no test, fixture or snapshot with the old number. The keys that contain the version stay in the memory of a session.
+
+## Ruled out
+
+- A check that enforces the rule. The issue does not ask for one.
+- A change to ADR-SCAN-HASH. Its request for a new baseline with each release still holds.
+
+## Review of the first head
+
+The review found that the context above is wrong in one point: a key with the version does outlive its process, inside the page cursor of a result that reads code, such as `project validate`. A build that uses a number again can resume such a cursor of an older build that scanned differently. ADR-SCANNER-VERSION now records this cost, and the version stays 4 as the maintainer decided. Ruled out: a build identity in each cursor, because only a caller that changes the build between two pages is affected.
