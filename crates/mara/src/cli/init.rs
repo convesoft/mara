@@ -11,7 +11,7 @@ use mara::project::{self, SelectError};
 use mara::write::{self, Basis, FileWrite, WriteLock};
 use mara_engine::config::{CONFIG_PATH, Root};
 use mara_engine::diagnostic::Diagnostic;
-use mara_engine::json::{self, Object};
+use mara_engine::json::Object;
 use mara_engine::validation;
 
 use super::{Args, Context, FORMAT_VERSION, Failure, Kind, Operation, Opt, Response, Run, SUCCESS};
@@ -288,18 +288,10 @@ fn remove_empty(created: &[PathBuf]) {
 
 /// `{"format_version":1,"created":[...]}`, and one `created <path>` line per file.
 fn respond(paths: &[&str]) -> Response {
-    let names: Vec<String> = paths
-        .iter()
-        .map(|path| {
-            let mut name = String::new();
-            json::string(&mut name, path);
-            name
-        })
-        .collect();
     let mut out = String::new();
     let mut object = Object::new(&mut out);
     object.number("format_version", FORMAT_VERSION);
-    object.array("created", names.iter().map(String::as_str));
+    object.strings("created", paths);
     object.end();
     let human = paths
         .iter()
