@@ -87,7 +87,7 @@ function scalar(name, kind, value, stats) {
 function request(name, args, project, stats) {
   checkName(name, stats);
   const rejected = (message) => invalidArgument(message, stats);
-  const words = name === "search" || name === "get" ? [name] : name.split("_");
+  const words = name.split("_");
   const base = { version: PROTOCOL_VERSION, request: "operation", project, words, json: true };
   const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
   if (tool === undefined) {
@@ -113,10 +113,7 @@ function request(name, args, project, stats) {
     const index = tool.arguments.indexOf(parameter);
     const kind = Object.hasOwn(tool.options, parameter) ? tool.options[parameter] : undefined;
     if (index !== -1) {
-      if (typeof value !== "string") {
-        throw rejected(`\`${parameter}\` is a string`);
-      }
-      positional[index] = value;
+      positional[index] = scalar(parameter, "string", value, stats);
     } else if (kind === "inputs") {
       const refuse = () =>
         rejected(

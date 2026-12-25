@@ -120,11 +120,7 @@ fn answer(mut header: Map<String, Value>, files: &[u8]) -> Vec<u8> {
     let arguments = header.remove("arguments").unwrap_or(Value::Null);
     let text = |name: &str| header.get(name).and_then(Value::as_str);
     let bytes = |at: &Map<String, Value>| -> Result<Vec<u8>, String> {
-        let number = |name: &str| {
-            let number = at.get(name).and_then(Value::as_u64)?;
-            usize::try_from(number).ok()
-        };
-        match (number("at"), number("length")) {
+        match (number(at, "at"), number(at, "length")) {
             (Some(at), Some(length))
                 if at.checked_add(length).is_some_and(|end| end <= files.len()) =>
             {
@@ -253,6 +249,13 @@ fn waits(pending: &[Pending]) -> Vec<u8> {
     frame(&json!({ "pending": runs }).to_string(), &files)
 }
 
+/// The whole number `name` of a JSON object: one past `usize`, 32 bits here, stays past every
+/// bound.
+fn number(object: &Map<String, Value>, name: &str) -> Option<usize> {
+    let number = object.get(name).and_then(Value::as_u64)?;
+    Some(usize::try_from(number).unwrap_or(usize::MAX))
+}
+
 /// Takes the bytes that a JSON object names by `at` and `length` from a call's frame.
 type Bytes<'a> = dyn Fn(&Map<String, Value>) -> Result<Vec<u8>, String> + 'a;
 
@@ -265,11 +268,6 @@ fn supplied(run: &Value, bytes: &Bytes) -> Result<(Hash, Ran), String> {
         .and_then(Value::as_str)
         .and_then(Hash::from_hex);
     let id = id.ok_or("a run has no `id`")?;
-    // A count past `usize`, 32 bits here, stays past every bound.
-    let number = |name: &str| {
-        let number = run.get(name).and_then(Value::as_u64);
-        number.map(|number| usize::try_from(number).unwrap_or(usize::MAX))
-    };
     let part = |name: &str| match run.get(name) {
         Some(Value::Object(at)) => bytes(at),
         _ => Ok(Vec::new()),
@@ -297,8 +295,8 @@ fn supplied(run: &Value, bytes: &Bytes) -> Result<(Hash, Ran), String> {
             _ => None,
         },
         fault: run.get("fault").and_then(Value::as_str).map(str::to_owned),
-        stdout_length: number("stdout_length").unwrap_or(stdout.len()),
-        stderr_at_stdout: number("stderr_at_stdout").unwrap_or(stderr.len()),
+        stdout_length: number(run, "stdout_length").unwrap_or(stdout.len()),
+        stderr_at_stdout: number(run, "stderr_at_stdout").unwrap_or(stderr.len()),
         stdout,
         stderr,
         outputs,
