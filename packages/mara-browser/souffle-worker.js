@@ -5,6 +5,7 @@
 // an in-memory filesystem, writes the run's files into its private directory `/run`, runs `main`
 // with the run's arguments and standard input, and posts what the run left.
 
+import { fetchModule } from "./errors.js";
 import { Stopped, limitWrites } from "./output-limit.js";
 
 const glueUrl = new URL("./souffle.js", import.meta.url);
@@ -19,17 +20,7 @@ const loaded = (async () => {
   } catch (error) {
     throw new Error(`cannot load Soufflé's module ${glueUrl}: ${error.message}`);
   }
-  let response;
-  try {
-    response = await fetch(moduleUrl);
-  } catch (error) {
-    throw new Error(`cannot load Soufflé's WebAssembly module ${moduleUrl}: ${error.message}`);
-  }
-  if (!response.ok) {
-    throw new Error(
-      `cannot load Soufflé's WebAssembly module ${moduleUrl}: HTTP status ${response.status}`,
-    );
-  }
+  const response = await fetchModule("Soufflé", moduleUrl);
   try {
     const compiled = await WebAssembly.compile(await response.arrayBuffer());
     return { factory, compiled };
