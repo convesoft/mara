@@ -43,4 +43,4 @@ The maintainer chose the recommended option on 2026-12-25: `mara-9txztx` closes 
 
 Not taken: keeping it open for the release build of the WebAssembly module, about 20 s on x64 at most, and changing what the check runs, which would weaken it.
 
-Checks: `zban check`.
+Proof: `pnpm exec zban check`, which reported "No problems found."
