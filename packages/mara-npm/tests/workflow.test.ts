@@ -50,8 +50,108 @@ function steps(job: string) {
   return block[1];
 }
 
-// The parsed steps of a job that passes them nothing but the shell of the workflow and this `env`,
-// and that fails when one of them fails.
+const setUp: Step[] = [
+  {
+    uses: "actions/checkout@v7",
+    with: { ref: "${{ needs.prepare.outputs.sha }}", "persist-credentials": false },
+  },
+  { uses: "./.github/actions/setup" },
+];
+const emscripten: Step = { uses: "./.github/actions/emscripten" };
+const chromium: Step = { run: "pnpm exec playwright install --with-deps --no-shell chromium" };
+const inventory = (triple: string): Step => ({
+  run: `cargo metadata --format-version 1 --locked --filter-platform ${triple} > /dev/null`,
+});
+const packDispatcher: Step = {
+  run: "pnpm nx run mara-npm:pack-dispatcher --output-style=static",
+  env: { NX_DAEMON: "false" },
+};
+const packNative: Step = {
+  run: `for compiler in "$CC" "$CXX"; do
+  "$compiler" -v 2>&1 | grep '^gcc version 11\\.' || {
+    echo "Expected GCC 11 for $compiler. Review the bundled runtime notices." >&2
+    exit 1
+  }
+done
+pnpm nx run mara-npm:pack-native:release --output-style=static
+`,
+  env: { CC: "gcc-11", CXX: "g++-11", NX_DAEMON: "false" },
+};
+const verifyPacked: Step = {
+  run: "pnpm nx run mara-npm:verify-install --output-style=static",
+  env: { NX_DAEMON: "false" },
+};
+const verifyPublished: Step = {
+  run: 'pnpm nx run mara-npm:verify-install "--registry=$VERSION" --output-style=static',
+  env: { NX_DAEMON: "false", VERSION: "${{ needs.prepare.outputs.version }}" },
+};
+const upload = (name: string, files: string): Step => ({
+  uses: "actions/upload-artifact@v7",
+  with: { name, path: files, "if-no-files-found": "error" },
+});
+const download = (name: string, to: string): Step => ({
+  uses: "actions/download-artifact@v8",
+  with: { name, path: to },
+});
+
+// All steps of the jobs that build and verify the packages, so that no other step, wherever it
+// takes its command from, runs before one of them or changes what it reads.
+const expectedSteps: Record<string, Step[]> = {
+  "pack-dispatcher": [
+    ...setUp,
+    emscripten,
+    inventory("wasm32-unknown-unknown"),
+    packDispatcher,
+    upload("npm-dispatcher", "dist/npm/*.tgz"),
+  ],
+  build: [
+    ...setUp,
+    inventory('"$(rustc --print host-tuple)"'),
+    packNative,
+    upload("native-${{ matrix.os }}", "dist/npm/*.tgz"),
+  ],
+  "verify-install": [
+    ...setUp,
+    download("npm-dispatcher", "dist/npm"),
+    download("native-${{ matrix.os }}", "dist/npm"),
+    chromium,
+    verifyPacked,
+    {
+      run: '.github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"',
+      env: { PACKAGES: "${{ needs.prepare.outputs.packages }}", OS: "${{ matrix.os }}" },
+    },
+    upload("npm-${{ matrix.os }}", "${{ runner.temp }}/out/"),
+  ],
+  "registry-check": [
+    ...setUp,
+    {
+      run: ".github/scripts/release-npx-check.sh",
+      env: { VERSION: "${{ needs.prepare.outputs.version }}" },
+    },
+    chromium,
+    verifyPublished,
+    download("dist-tags-before", "${{ runner.temp }}/dist-tags"),
+    {
+      run: '.github/scripts/release-dist-tags.sh check "$RUNNER_TEMP/dist-tags/dist-tags-before.json"',
+      env: {
+        PACKAGES: "${{ needs.prepare.outputs.packages }}",
+        VERSION: "${{ needs.prepare.outputs.version }}",
+        DIST_TAG: "${{ needs.prepare.outputs.dist_tag }}",
+      },
+    },
+  ],
+};
+
+// What a step does: all its keys but its labels. An action of a marketplace may have any major
+// version, except the upload, which must match the download of another job. That is no string here,
+// so that no reference in the workflow is taken for it.
+function effect({ id: _id, name: _name, ...step }: Step) {
+  const action = step.uses?.match(/^(?!\.\/|actions\/upload-artifact@)(.+)@v\d+$/)?.[1];
+  return action ? { ...step, uses: { anyMajorOf: action } } : step;
+}
+
+// The parsed steps of a job, which must be the expected ones where they are listed. The job passes
+// them nothing but the shell of the workflow and this `env`, and fails when one of them fails.
 function stepsOf(job: string, variables?: Record<string, string>) {
   assert.deepEqual({ defaults, env }, { defaults: { run: { shell: "bash" } }, env: undefined });
   const known =
@@ -59,27 +159,18 @@ function stepsOf(job: string, variables?: Record<string, string>) {
   const others = Object.keys(jobs[job]).filter((key) => !known.test(key));
   assert.deepEqual(others, [], `the job ${job} has keys that can change its steps`);
   assert.deepEqual(jobs[job].env, variables, `the job ${job} sets other variables`);
-  return jobs[job].steps;
+  const all = jobs[job].steps;
+  if (job in expectedSteps) {
+    assert.deepEqual(all.map(effect), expectedSteps[job].map(effect));
+  }
+  return all;
 }
 
-// What a step does: all its keys but its labels. An action of a marketplace may have any major
-// version, which is no string here, so that no reference in the workflow is taken for it.
-function effect({ id: _id, name: _name, ...step }: Step) {
-  const action = step.uses?.match(/^(?!\.\/)(.+)@v\d+$/)?.[1];
-  return action ? { ...step, uses: { anyMajorOf: action } } : step;
-}
-
-// The place among `all`, the steps of a job or an action, of the one that does what `expected` does
-// and nothing else, so that no `if`, `continue-on-error`, `shell` or other input changes it. No
-// earlier step may name its target of this package, not even in `env`.
+// The place among `all`, the steps of a job, of the one that does what `expected` does and nothing
+// else, so that no `if`, `continue-on-error`, `shell` or other input changes it.
 function stepAt(all: Step[], expected: Step) {
   const at = all.findIndex((step) => isDeepStrictEqual(effect(step), effect(expected)));
   assert.ok(at >= 0, `no step is ${JSON.stringify(effect(expected))}`);
-  const target = expected.run?.match(/mara-npm:[\w-]+/)?.[0];
-  if (target) {
-    const first = all.findIndex((step) => JSON.stringify(effect(step)).includes(target));
-    assert.equal(first, at, `an earlier step names ${target}`);
-  }
   return at;
 }
 
@@ -104,40 +195,20 @@ for (const job of ["build", "verify-install", "registry-check"]) {
   });
 }
 
-// The whole step, so that nothing skips the check of the compilers on one of the platforms.
-const packNative = {
-  run: `for compiler in "$CC" "$CXX"; do
-  "$compiler" -v 2>&1 | grep '^gcc version 11\\.' || {
-    echo "Expected GCC 11 for $compiler. Review the bundled runtime notices." >&2
-    exit 1
-  }
-done
-pnpm nx run mara-npm:pack-native:release --output-style=static
-`,
-  env: { CC: "gcc-11", CXX: "g++-11", NX_DAEMON: "false" },
-};
-const packDispatcher = {
-  run: "pnpm nx run mara-npm:pack-dispatcher --output-style=static",
-  env: { NX_DAEMON: "false" },
-};
-
 test("release builds resolve the full notice inventory before offline packing", () => {
   for (const [job, triple, pack] of [
     ["pack-dispatcher", "wasm32-unknown-unknown", packDispatcher],
     ["build", '"$(rustc --print host-tuple)"', packNative],
   ] as const) {
     const all = stepsOf(job);
-    const resolve = stepAt(all, {
-      run: `cargo metadata --format-version 1 --locked --filter-platform ${triple} > /dev/null`,
-    });
-    assert.ok(resolve < stepAt(all, pack), job);
+    assert.ok(stepAt(all, inventory(triple)) < stepAt(all, pack), job);
   }
 });
 
 test("both native builds check the release compilers before packing", () => {
   assert.deepEqual(matrix("build"), ["ubuntu-22.04", "ubuntu-22.04-arm"]);
-  const packing = stepsOf("build").filter(({ run }) => run?.includes("mara-npm:pack-native"));
-  assert.deepEqual(packing.map(effect), [packNative]);
+  // The whole step, so that nothing skips the check of the compilers on one of the platforms.
+  stepAt(stepsOf("build"), packNative);
 });
 
 test("Dry run and Tag use the workspace changelog, including recovery", () => {
@@ -286,48 +357,10 @@ test("no failure of a job or step before Publish is ignored", () => {
 });
 
 test("Verify install checks the packages of both builds, then records and uploads them", () => {
-  const upload = (job: string, name: string, files: string) =>
-    steps(job).includes(
-      `      - uses: actions/upload-artifact@v7\n        with:\n          name: ${name}\n` +
-        `          path: ${files}\n          if-no-files-found: error\n`,
-    );
-  assert.ok(upload("pack-dispatcher", "npm-dispatcher", "dist/npm/*.tgz"));
-  assert.ok(upload("build", "native-${{ matrix.os }}", "dist/npm/*.tgz"));
-  assert.ok(upload("verify-install", "npm-${{ matrix.os }}", "${{ runner.temp }}/out/"));
   assert.deepEqual(matrix("verify-install"), matrix("build"));
-
-  // Every step, so that none before the verification or the record changes what they read.
-  const download = (name: string): Step => ({
-    uses: "actions/download-artifact@v8",
-    with: { name, path: "dist/npm" },
-  });
-  const expected: Step[] = [
-    {
-      uses: "actions/checkout@v7",
-      with: { ref: "${{ needs.prepare.outputs.sha }}", "persist-credentials": false },
-    },
-    { uses: "./.github/actions/setup" },
-    download("npm-dispatcher"),
-    download("native-${{ matrix.os }}"),
-    { run: "pnpm exec playwright install --with-deps --no-shell chromium" },
-    {
-      run: "pnpm nx run mara-npm:verify-install --output-style=static",
-      env: { NX_DAEMON: "false" },
-    },
-    {
-      run: '.github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"',
-      env: { PACKAGES: "${{ needs.prepare.outputs.packages }}", OS: "${{ matrix.os }}" },
-    },
-    {
-      uses: "actions/upload-artifact@v7",
-      with: {
-        name: "npm-${{ matrix.os }}",
-        path: "${{ runner.temp }}/out/",
-        "if-no-files-found": "error",
-      },
-    },
-  ];
-  assert.deepEqual(stepsOf("verify-install").map(effect), expected.map(effect));
+  for (const job of ["pack-dispatcher", "build", "verify-install"]) {
+    stepsOf(job);
+  }
   // Dry run, Publish and Tag download `npm-*`, which holds only what Verify install recorded and
   // the dispatcher that it checked.
   assert.doesNotMatch(steps("build"), /^ {10}name: npm-/m);
@@ -503,24 +536,16 @@ test("workspace notes credit authors without looking up or printing commit email
 
 test("Pack dispatcher installs the Emscripten SDK before it packs", () => {
   const all = stepsOf("pack-dispatcher");
-  const sdk = stepAt(all, { uses: "./.github/actions/emscripten" });
-  assert.ok(sdk < stepAt(all, packDispatcher), "the SDK is installed after the packing");
+  assert.ok(stepAt(all, emscripten) < stepAt(all, packDispatcher), "it packs without the SDK");
 });
 
-for (const [job, options, env] of [
-  ["verify-install", "", {}],
-  ["registry-check", '"--registry=$VERSION" ', { VERSION: "${{ needs.prepare.outputs.version }}" }],
+for (const [job, verification] of [
+  ["verify-install", verifyPacked],
+  ["registry-check", verifyPublished],
 ] as const) {
   test(`${job} installs Chromium before the install verification`, () => {
     const all = stepsOf(job);
-    const browser = stepAt(all, {
-      run: "pnpm exec playwright install --with-deps --no-shell chromium",
-    });
-    const verification = stepAt(all, {
-      run: `pnpm nx run mara-npm:verify-install ${options}--output-style=static`,
-      env: { NX_DAEMON: "false", ...env },
-    });
-    assert.ok(browser < verification, `${job} installs it too late`);
+    assert.ok(stepAt(all, chromium) < stepAt(all, verification), `${job} installs it too late`);
   });
 }
 
