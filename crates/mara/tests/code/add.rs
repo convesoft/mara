@@ -500,7 +500,7 @@ fn refuses_a_configuration_changed_at_the_pause_before_step_2() {
         project.read(".mara/config.toml")
     );
     let args = code_add("rust", &url);
-    let (output, pauses) = paused(&project, &args, |held| {
+    let (output, pauses) = paused(project.mara(&args, &[]), |held, _| {
         if held.is_empty() {
             project.write(".mara/config.toml", &theirs);
         }

@@ -28,8 +28,12 @@ mod html;
 mod languages;
 mod lean;
 mod markers;
+#[path = "../support/pauses.rs"]
+mod pauses;
 mod postgres;
 mod shell;
+#[path = "../support/tree.rs"]
+mod tree;
 mod update;
 mod yaml;
 
@@ -40,12 +44,13 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::SystemTime;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use grammar_server::{GrammarServer, code_add};
+pub use pauses::paused;
+pub use tree::{Tree, unchanged};
 
 /// Where a project of these tests keeps its files of `language`.
 fn files(language: &str) -> &'static str {
@@ -70,9 +75,6 @@ pub fn item(n: u32, kind: &str, id: &str, rows: &str, body: &str) -> String {
         mid(n)
     )
 }
-
-/// Files with their bytes and mtimes.
-pub type Tree = BTreeMap<String, (Vec<u8>, SystemTime)>;
 
 /// The files of a [`Tree`], and the mode of each.
 pub struct Files {
@@ -208,15 +210,7 @@ impl Project {
 
     /// Runs `mara <args>` and requires exit status `status`.
     pub fn run(&self, args: &[&str], status: i32) -> Output {
-        let output = self.mara(args, &[]).output().expect("run mara");
-        assert_eq!(
-            output.status.code(),
-            Some(status),
-            "mara {args:?}: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output
+        tree::run_status(self.mara(args, &[]), args, status)
     }
 
     /// Runs `mara --format json <args>`, requires exit status `status` and returns its result.
@@ -518,63 +512,10 @@ fn restore(root: &Path, now: &Files, wanted: &Files) {
     }
 }
 
-/// Requires that `after` is `before`: names, bytes and mtimes.
-pub fn unchanged(before: &Tree, after: &Tree, case: &str) {
-    assert_eq!(
-        before.keys().collect::<Vec<_>>(),
-        after.keys().collect::<Vec<_>>(),
-        "{case}: files created or deleted"
-    );
-    for (path, (bytes, mtime)) in before {
-        let (new_bytes, new_mtime) = &after[path];
-        assert!(
-            bytes == new_bytes && mtime == new_mtime,
-            "{case}: {path} changed"
-        );
-    }
-}
-
 /// The documents of `tree`.
 pub fn documents(tree: &Tree) -> Tree {
     let documents = tree.iter().filter(|(path, _)| path.ends_with(".mara.md"));
     documents.map(|(p, v)| (p.clone(), v.clone())).collect()
-}
-
-/// Runs `mara <args>` with the pause points of the debug binary on: at each pause, calls `at` with
-/// what `paused` holds, empty before step 2 and otherwise a file's path, then removes `paused`.
-/// Returns the output and what each pause held.
-pub fn paused(project: &Project, args: &[&str], mut at: impl FnMut(&str)) -> (Output, Vec<String>) {
-    let pauses = tempfile::Builder::new()
-        .prefix("mara-pauses-")
-        .tempdir()
-        .expect("create a temporary directory");
-    let mut child = project
-        .mara(args, &[("MARA_TEST_PAUSE", pauses.path())])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start mara");
-    let paused = pauses.path().join("paused");
-    let mut seen = Vec::new();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while child.try_wait().expect("wait for mara").is_none() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "mara neither pauses nor ends"
-        );
-        match fs::read_to_string(&paused) {
-            Ok(held) => {
-                at(&held);
-                seen.push(held);
-                fs::remove_file(&paused).unwrap();
-            }
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
-        }
-    }
-    (
-        child.wait_with_output().expect("collect mara's output"),
-        seen,
-    )
 }
 
 /// A running `mara mcp`, initialized.
