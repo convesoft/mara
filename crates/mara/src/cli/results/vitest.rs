@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use serde_json::Value;
+
 use super::cases::{Case, Outcome, Place, below, it, json, list, text};
 use super::runners::Report;
 
@@ -38,9 +40,13 @@ pub fn cases(report: &Report) -> Result<Vec<Case>, String> {
                 _ => return Err(format!("it has the unknown test status `{status}`")),
             };
             explained |= matches!(attempts[..], [Outcome::Fail | Outcome::Error]);
-            let line = (test["location"]["line"].as_u64())
-                .and_then(|line| i32::try_from(line).ok())
-                .unwrap_or(0);
+            let line = match &test["location"] {
+                Value::Null => 0,
+                location => (location["line"].as_i64())
+                    .and_then(|line| i32::try_from(line).ok())
+                    .filter(|line| *line > 0)
+                    .ok_or("it has a `location` whose `line` is no line number")?,
+            };
             located |= line > 0;
             let suite = titles.join("::");
             titles.push(title);

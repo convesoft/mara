@@ -683,7 +683,7 @@ fn malformed_pytest() -> Malformed {
 }
 
 /// A Vitest report of the run `1` that holds `tests` of one file.
-fn vitest(tests: &[Value]) -> Value {
+pub fn vitest(tests: &[Value]) -> Value {
     json!({
         "startTime": 1,
         "testResults": [{
@@ -693,7 +693,7 @@ fn vitest(tests: &[Value]) -> Value {
 }
 
 /// A test for [`vitest`] that passed.
-fn vitest_test() -> Value {
+pub fn vitest_test() -> Value {
     json!({
         "ancestorTitles": [], "title": "works", "status": "passed", "failureMessages": [],
         "location": {"line": 1, "column": 1},
@@ -753,9 +753,15 @@ fn malformed_vitest() -> Malformed {
     };
     let mut unknown = vitest_test();
     unknown["status"] = json!("focused");
+    // Beside a test with a line, so that only the malformed `location` can refuse the report.
+    let located = |location: Value| {
+        let mut test = vitest_test();
+        test["location"] = location;
+        vitest(&[vitest_test(), test]).to_string()
+    };
     let mut no_run = whole.clone();
     no_run.as_object_mut().unwrap().remove("startTime").unwrap();
-    let broken = vec![
+    let mut broken = vec![
         ("<testsuites/>".into(), &["JSON"][..]),
         ("{\"startTime\": 1}".into(), &["`testResults`"]),
         (no_run.to_string(), &["`startTime`"]),
@@ -765,7 +771,18 @@ fn malformed_vitest() -> Malformed {
         (without("failureMessages"), &["`failureMessages`"]),
         (without("location"), &["`--includeTaskLocation`"]),
         (vitest(&[unknown]).to_string(), &["`focused`"]),
+        (located(json!("a.test.ts:1")), &["`location`"]),
     ];
+    for line in [
+        json!("first"),
+        json!(1.5),
+        json!(-1),
+        json!(0),
+        json!(1_u64 << 31),
+        Value::Null,
+    ] {
+        broken.push((located(json!({"line": line, "column": 1})), &["`location`"]));
+    }
     Malformed {
         whole: whole.to_string(),
         rows: vec![row(
@@ -833,6 +850,11 @@ fn go_rows() -> Vec<Value> {
 
 fn malformed_go() -> Malformed {
     let whole = event("run", "m/a", "TestA") + &event("pass", "m/a", "TestA");
+    // Without its package, a test that failed would be lost.
+    let unpackaged = |action: &str, package: Value| {
+        let event = json!({"Time": "t", "Action": action, "Package": package, "Test": "TestA"});
+        format!("{whole}{event}\n")
+    };
     let untimed = "{\"Action\":\"build-fail\",\"ImportPath\":\"m/a\"}\n";
     let broken = vec![
         // Without `-json`, and a line that another command wrote.
@@ -842,6 +864,10 @@ fn malformed_go() -> Malformed {
         (whole[..whole.len() - 4].into(), &["JSON"]),
         (whole.clone() + "1\n", &["`Action`"]),
         (whole.replace("Action", "Act"), &["`Action`"]),
+        (unpackaged("fail", Value::Null), &["`Package`"]),
+        (unpackaged("fail", json!(1)), &["`Package`"]),
+        (unpackaged("output", Value::Null), &["`Package`"]),
+        (unpackaged("build-fail", json!(1)), &["`Package`"]),
         (untimed.into(), &["`Time`"]),
         (String::new(), &["`Time`"]),
     ];
@@ -1159,6 +1185,12 @@ fn apex_rows() -> Vec<Value> {
 fn malformed_apex() -> Malformed {
     let whole = fixture("apex.json");
     let no_namespace = "\"NamespacePrefix\": null";
+    // With the start time that a synchronous run has in place of an ID.
+    let with_run = |run: Value| {
+        let mut report = apex(&[(Value::Null, "LoginTest", "works", "Pass")]);
+        report["summary"] = json!({"testRunId": run, "testStartTime": "t"});
+        report.to_string()
+    };
     let broken = vec![
         (whole[..whole.len() - 4].into(), &["JSON"][..]),
         // What `--json` prints around the report.
@@ -1166,6 +1198,8 @@ fn malformed_apex() -> Malformed {
             format!("{{\"status\": 100, \"result\": {whole}}}"),
             &["`testStartTime`"],
         ),
+        (with_run(json!(42)), &["`testRunId`"]),
+        (with_run(json!(["r"])), &["`testRunId`"]),
         (whole.replace("\"tests\"", "\"test\""), &["`tests`"]),
         (whole.replace("MethodName", "Method"), &["`MethodName`"]),
         (whole.replace("\"Outcome\"", "\"Result\""), &["`Outcome`"]),
