@@ -219,17 +219,11 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 
 ---
 
-### Update reviewed branches
+### Merge without the latest `main`
 
-The [branch updater](../.github/workflows/update-branches.yml) uses the private `convesoft-automation` GitHub App. Install it only on Mara with write access to contents and pull requests. The OIDC policy trusts this workflow on `main` for `push`, `pull_request_target` and `workflow_dispatch`. Keep the job on trusted code from `main`.
+The `Protect main` ruleset requires both architecture checks and a squash merge. It does not require an up-to-date branch. A pull request with squash auto-merge merges when its checks pass and it has no conflict, even if `main` moved after the checks started.
 
-GitHub [blocks `pull_request_target` by default](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target) in public repositories. In **Settings → Actions → Policies**, create an active event policy for `.github/workflows/update-branches.yml` only. Allow the same three events as the OIDC policy. A manual dispatch can succeed even when GitHub blocks the auto-merge event before the job starts.
-
-Set the repository variables `MARA_UPDATER_CLIENT_ID` to the app's client ID and `MARA_UPDATER_ACTOR_ID` to the numeric GitHub user ID of the account authorized to enable squash auto-merge. Dispatch the workflow on `main` to check authentication and selection with read-only permissions. Require up-to-date branches for both architecture checks before using squash auto-merge.
-
-The issue owner uses the configured account to enable squash auto-merge after [independent review of the change](../AGENTS.md#git--hand-in). The updater checks the head during each update. It cannot detect an earlier push by a writer who left auto-merge enabled.
-
-On a push to `main` or a change to auto-merge, the updater considers the oldest eligible pull request in this repository. If its branch is behind, the app merges `main` into that branch. The update triggers the usual pull request checks. If checks fail or the branch conflicts, disable auto-merge to let the next pull request proceed.
+Two pull requests can pass separately and still break `main` together. For example, one deletes a Mara item while the other adds a link to it. The full CI run on `main` detects the failure after the merge. The agent that followed the pull request [fixes or reverts the cause](../AGENTS.md#git--hand-in). A [release](#release-workflow) needs passing CI on its exact commit.
 
 ## Release workflow
 
