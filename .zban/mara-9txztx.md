@@ -1,10 +1,11 @@
 ---
 title: Shorten the selection check that follows a full coverage refresh
-status: done
+status: todo
 type: task
+blocked_by:
+  - mara-2j398s
 discovered_from: mara-848c1a
 created_at: 2026-12-25T10:29:53Z
-closed_at: 2026-12-25T11:38:22Z
 ---
 
 Goal: `scripts/check-coverage-selection.sh` takes clearly less than the 206 s it took on x64 after the first full refresh on `main`, with the same assertions and in the same runs as today.
@@ -35,16 +36,16 @@ Also ruled out: removing the check, because nothing else reports a rule that no 
 ## Tasks
 
 - [x] Measure where the 195 s go, on a runner or with timestamps added to the script's notes, on both architectures.
-- [x] Remove the largest avoidable part without weakening an assertion. None was found: see the summary.
+- [ ] Remove the largest avoidable part without weakening an assertion. None was found: see the measurements and `mara-2j398s`.
 - [x] Prove on a runner: a full collection runs the check with the same notes as in run 51761449781 ("ran 52 cases, the 18 expected ones among them" and the `mara-in-process` line, with the counts of that day), and record the new duration here.
 
 ## Not in scope
 
 - The rule for tests that end a `mara` by a signal, and coverage of the Node addon: see `mara-ryb5rz`.
 
-## Summary of Changes
+## Measurements
 
-The goal was not met, because the check has no large avoidable part. The 206 s were mostly a slow runner. The script now notes how long each step takes, and nothing else changed.
+The goal is not met: the check has no large avoidable part, and the 206 s were mostly a slow runner. The script now notes how long each step takes, and nothing else changed. Whether the issue closes on that is the maintainer's decision in `mara-2j398s`, which blocks this issue.
 
 Measured on two full collections started by hand on the branch, one run per architecture each:
 
