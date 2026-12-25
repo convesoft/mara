@@ -13,7 +13,6 @@ export declare class MaraError extends Error {
   readonly stats?: Stats;
 }
 
-/** The options of a client. */
 export interface ClientOptions {
   /** The project root, relative to the working directory when the client is created. */
   project?: string;

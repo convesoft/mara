@@ -54,12 +54,12 @@ function usage() {
   process.exit(2);
 }
 
-function baseManifest(name, description, license) {
+function baseManifest(name, description) {
   return {
     name,
     version,
     description,
-    license,
+    license: "(MIT OR Apache-2.0) AND UPL-1.0",
     repository: { type: "git", url: `git+${repository}.git` },
     homepage: repository,
   };
@@ -191,7 +191,6 @@ function packDispatcher(souffleWasm, outDir) {
       dispatcherName,
       "Mara: engineering knowledge in Markdown, as a CLI, an MCP server, a daemon, a Node library " +
         "and a browser workspace",
-      "(MIT OR Apache-2.0) AND UPL-1.0",
     ),
     ...libraryManifest,
     bin: { mara: "bin/mara.cjs" },
@@ -271,7 +270,6 @@ function packNative(souffle, souffleLicence, outDir) {
     ...baseManifest(
       platform.name,
       `The mara binary, its Node addon and Soufflé for ${platform.label}, run by ${dispatcherName}`,
-      "(MIT OR Apache-2.0) AND UPL-1.0",
     ),
     os: [platform.os],
     cpu: [platform.cpu],

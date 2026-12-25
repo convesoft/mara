@@ -35,7 +35,6 @@ for (const [name, files, base, expected] of [
 
     const result = await run("integration-scope.sh", [], { cwd, env: { ...env, BASE } });
     assert.equal(result.status, 0, result.output);
-    const { suites, ...chosen } = outputs(env);
-    assert.deepEqual({ suites, ...chosen }, { suites: "", ...expected });
+    assert.deepEqual(outputs(env), { suites: "", ...expected });
   });
 }

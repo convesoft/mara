@@ -479,7 +479,6 @@ test("the Node library runs an operation embedded through the addon", async () =
   await checkSameAsPrinted(answer.result ?? answer.error?.reply, ran);
 });
 
-// What the page of the browser case holds in its global object.
 interface PageGlobals {
   loadError?: string;
   mara: {

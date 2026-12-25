@@ -17,7 +17,7 @@ export const { minimumNode, minimumGlibc, platforms } = createRequire(import.met
 export const dispatcherName = "@convesoft/mara";
 
 // The Node library in the dispatcher, which loads the native package's addon, `bin/mara.node`. The
-// host tests install these files (`crates/mara/tests/hosts/node/support/library.mjs`).
+// host tests install these files (`crates/mara/tests/hosts/node/support/library.ts`).
 export const libraryFiles = {
   "lib/index.js": 0o644,
   "lib/index.d.ts": 0o644,

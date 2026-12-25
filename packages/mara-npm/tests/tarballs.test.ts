@@ -19,8 +19,8 @@ import {
 
 const content = (tarball: string) => Buffer.from(`the tarball ${tarball}`);
 
-// The table with a second package for any platform, before the dispatcher, as the browser
-// package of 0.4.0-rc.2 will be.
+// The table with a made-up package for any platform before the dispatcher, which is the only such
+// package of a release.
 const wider = [
   ...natives,
   {
