@@ -16,7 +16,7 @@ use std::process::Command;
 use std::time::SystemTime;
 
 use mara_engine::evaluation::{Fault, Limits, Rows};
-use mara_engine::facts::MARA_DL;
+use mara_engine::facts::{MARA_DL, Value};
 use mara_engine::program::{Files, Program, admit};
 use mara_engine::work::WorkCounts;
 use tempfile::TempDir;
@@ -176,12 +176,13 @@ fn evaluate_planted(
     (result, dir)
 }
 
-/// Requires a runtime fault that does not quote the secret.
+/// Requires a runtime fault that does not quote the secret, and returns its message.
 #[track_caller]
-fn stopped(case: &str, result: &Result<Rows, Fault>) {
+fn stopped<'a>(case: &str, result: &'a Result<Rows, Fault>) -> &'a str {
     match result {
         Err(Fault::Runtime { message, .. }) => {
-            assert!(!message.contains(SECRET), "{case}: {message}")
+            assert!(!message.contains(SECRET), "{case}: {message}");
+            message
         }
         other => panic!("{case}: not stopped as a runtime fault: {other:?}"),
     }
@@ -191,8 +192,7 @@ fn stopped(case: &str, result: &Result<Rows, Fault>) {
 fn a_normal_evaluation_returns_its_rows() {
     for abi in ABIS {
         let rows = evaluate_planted(&souffle(), abi, "").0.expect("rows");
-        let r = &rows.relations["r"];
-        assert_eq!(format!("{r:?}"), "[[Number(1)]]", "{abi:?}");
+        assert_eq!(rows.relations["r"], [[Value::Number(1)]], "{abi:?}");
     }
 }
 
@@ -229,11 +229,7 @@ fn planted_directives_cannot_read_or_write_outside() {
         for planted in &writes {
             let case = format!("{abi:?} {planted}");
             let rows = evaluate_planted(&souffle(), abi, planted).0.expect(&case);
-            assert_eq!(
-                format!("{:?}", rows.relations["r"]),
-                "[[Number(1)]]",
-                "{case}"
-            );
+            assert_eq!(rows.relations["r"], [[Value::Number(1)]], "{case}");
             outside.untouched(&case);
         }
     }
@@ -379,7 +375,8 @@ int main(int argc, char **argv) {
     }
 #elif defined(DESCRIPTORS)
     int inherited = 0;
-    for (int fd = 3; fd < 1024; fd++) {
+    int end = SECRET_FD < 1024 ? 1024 : SECRET_FD + 1;
+    for (int fd = 3; fd < end; fd++) {
         if (fcntl(fd, F_GETFD) >= 0) {
             inherited++;
             char byte;
@@ -448,7 +445,27 @@ fn evaluate_helper(helper: &Path, abi: Option<i32>) -> (Result<Rows, Fault>, u64
     (result, work.subprocess_spawns)
 }
 
-/// Runs the helper for `mode` on each ABI and requires it stopped.
+/// Requires that `message`, of a fault, holds the report of the helper for `mode`, which names
+/// its first attempt. The helper prints it only at its end, when every attempt failed, so a
+/// child that failed before it tried anything does not pass for one that was stopped.
+#[track_caller]
+fn reported(mode: &str, case: &str, message: &str) {
+    let first = match mode {
+        "READ" => "read the secret: ",
+        "WRITE" => "create a file: ",
+        "EXECUTE" => "execute a program: ",
+        "NETWORK" => "open an internet socket: ",
+        "SIGNAL" => "signal the parent: ",
+        "DESCRIPTORS" => "find a descriptor Mara inherited: ",
+        _ => panic!("{mode} attempts nothing"),
+    };
+    assert!(
+        message.starts_with(first),
+        "{case}: not the helper's report: {message}"
+    );
+}
+
+/// Runs the helper for `mode` on each ABI and requires that it reports every attempt failed.
 #[track_caller]
 fn reach(mode: &str) {
     let outside = Outside::new();
@@ -456,7 +473,7 @@ fn reach(mode: &str) {
     for abi in ABIS {
         let case = format!("{mode} {abi:?}");
         let (result, spawns) = evaluate_helper(&helper, abi);
-        stopped(&case, &result);
+        reported(mode, &case, stopped(&case, &result));
         assert_eq!(spawns, 1, "{case}");
         outside.untouched(&case);
     }
@@ -516,8 +533,11 @@ fn the_provenance_run_is_sandboxed_alike() {
                 panic!("{case}: not a runtime fault: {result:?}");
             };
             assert!(!message.contains(SECRET), "{case}: {message}");
-            let unanswered = message.contains("without answering");
-            assert_eq!(unanswered, mode == "NOTHING", "{case}: {message}");
+            if mode == "NOTHING" {
+                assert!(message.contains("without answering"), "{case}: {message}");
+            } else {
+                reported(mode, &case, message);
+            }
             outside.untouched(&case);
         }
     }
@@ -568,8 +588,10 @@ fn without_landlock_nothing_runs() {
 #[test]
 fn the_child_holds_no_inherited_descriptor() {
     let outside = Outside::new();
-    let helper = helper(&outside, "DESCRIPTORS");
     let secret = fs::File::open(outside.path("secret")).unwrap();
+    // The helper looks for this descriptor too where its number is past those it scans.
+    let number = format!("-DSECRET_FD={}", secret.as_raw_fd());
+    let helper = helper_linked(&outside, "DESCRIPTORS", &[number]);
     // SAFETY: clears the close-on-exec flag of a descriptor this test owns.
     assert_eq!(
         unsafe { libc::fcntl(secret.as_raw_fd(), libc::F_SETFD, 0) },
@@ -578,7 +600,7 @@ fn the_child_holds_no_inherited_descriptor() {
     for abi in ABIS {
         let case = format!("DESCRIPTORS {abi:?}");
         let (result, spawns) = evaluate_helper(&helper, abi);
-        stopped(&case, &result);
+        reported("DESCRIPTORS", &case, stopped(&case, &result));
         assert_eq!(spawns, 1, "{case}");
     }
     drop(secret);
