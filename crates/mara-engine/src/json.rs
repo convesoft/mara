@@ -48,14 +48,14 @@ impl<'o> Object<'o> {
     }
 
     /// Appends `values`, each already in JSON form, as an array.
-    pub fn array<'v>(&mut self, name: &str, values: impl IntoIterator<Item = &'v str>) {
+    pub fn array(&mut self, name: &str, values: impl IntoIterator<Item: AsRef<str>>) {
         let out = self.key(name);
         out.push('[');
         for (index, value) in values.into_iter().enumerate() {
             if index > 0 {
                 out.push(',');
             }
-            out.push_str(value);
+            out.push_str(value.as_ref());
         }
         out.push(']');
     }

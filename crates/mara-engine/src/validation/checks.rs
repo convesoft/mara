@@ -16,7 +16,10 @@ use crate::write::{label, link, relative};
 /// The most characters of a value that a message quotes, so that a diagnostic stays small.
 const QUOTED: usize = 100;
 
-pub(super) fn run(snapshot: &Snapshot, work: &mut WorkCounts) -> Vec<Finding> {
+/// Runs every built-in check on `snapshot`: the parse problems of its documents, each with the
+/// item that holds its line, then the checks of items and edges. Work linear in items plus
+/// edges, each visit one check step in `work`.
+pub fn check(snapshot: &Snapshot, work: &mut WorkCounts) -> Vec<Finding> {
     let schema = snapshot.schema().map(|schema| &**schema);
     let lookups = schema.map(Lookups::new).unwrap_or_default();
     let facts = collect_facts(snapshot, work);
@@ -656,13 +659,11 @@ pub fn is_id(text: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
     };
-    let mut parts = text.split('-');
-    let head = parts.next().unwrap_or_default();
-    let rest: Vec<&str> = parts.collect();
-    head.starts_with(|c: char| c.is_ascii_uppercase())
-        && part(head)
-        && !rest.is_empty()
-        && rest.into_iter().all(part)
+    text.split_once('-').is_some_and(|(head, rest)| {
+        head.starts_with(|c: char| c.is_ascii_uppercase())
+            && part(head)
+            && rest.split('-').all(part)
+    })
 }
 
 /// The labels of `names`, each in backticks, as [`list`] lists them.

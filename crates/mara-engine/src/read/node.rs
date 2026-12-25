@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use crate::code::{Owner, ScannedFile};
 use crate::diagnostic::Diagnostic;
-use crate::document::{Node, is_mid, label_name};
+use crate::document::{Node, Row, is_mid, label_name};
 use crate::hash::Hash;
 use crate::json::Object;
 use crate::paging::{Cursor, PAGE_BYTES};
@@ -22,7 +22,6 @@ pub(crate) enum Named {
     Document(usize),
 }
 
-/// What a result says of an item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemSummary {
     pub path: String,
@@ -36,7 +35,6 @@ pub struct ItemSummary {
     pub title: String,
 }
 
-/// What a result says of a node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeSummary {
     Item(ItemSummary),
@@ -81,9 +79,12 @@ impl ItemSummary {
         object.string("title", &self.title);
     }
 
-    /// The JSON form of the summary.
     pub(crate) fn json(&self) -> String {
-        NodeSummary::Item(self.clone()).json(|_| {})
+        let mut out = String::new();
+        let mut object = Object::new(&mut out);
+        self.write(&mut object);
+        object.end();
+        out
     }
 }
 
@@ -236,8 +237,8 @@ fn one_item(
         ))),
         several => {
             let places = several.iter().map(|&item| {
-                let summary = ItemSummary::of(snapshot, item);
-                format!("{}:{}", summary.path, summary.line)
+                let document = &snapshot.documents()[snapshot.items()[item].document];
+                format!("{}:{}", document.path, snapshot.item(item).line)
             });
             Err(ReadError::AmbiguousItem(format!(
                 "{} items have the {kind} `{value}`, at {}: name one by `<path>:<line>`",
@@ -331,35 +332,30 @@ pub fn get(
     let snapshot = documents.snapshot;
     let named = resolve(snapshot, address)?;
     let node = NodeSummary::of(snapshot, named);
-    let (contents, rows, content, revision) = match named {
+    let (contents, rows, content, revision): (_, &[Row], _, _) = match named {
         Named::Node(Node::Item(item)) => {
             let document = &snapshot.documents()[snapshot.items()[item].document];
             let contents = text(&document.file.contents, &document.path)?;
             let parsed = snapshot.item(item);
-            let rows: Vec<(&str, &str, usize)> = parsed
-                .rows
-                .iter()
-                .map(|row| (row.key.as_str(), row.value.as_str(), row.line))
-                .collect();
             let revision = snapshot.revision(item);
             // The text after a merged anchor starts the item's content.
             let content = match parsed.lead.is_empty() {
                 true => parsed.body.clone(),
                 false => parsed.lead.start..parsed.span.end,
             };
-            (contents, rows, content, Some(revision))
+            (contents, &parsed.rows, content, Some(revision))
         }
         Named::Node(Node::Unit(unit)) => {
             let document = &snapshot.documents()[snapshot.units()[unit].document];
             let span = snapshot.unit(unit).span.clone();
             let contents = text(&document.file.contents, &document.path)?;
-            (contents, Vec::new(), span, None)
+            (contents, &[], span, None)
         }
         Named::Document(index) => {
             let document = &snapshot.documents()[index];
             let contents = std::str::from_utf8(&document.file.contents)
                 .map_err(|_| ReadError::NotText(format!("{} is not UTF-8 text", document.path)))?;
-            (contents, Vec::new(), 0..contents.len(), None)
+            (contents, &[], 0..contents.len(), None)
         }
     };
     let content = &contents[content];
@@ -367,7 +363,7 @@ pub fn get(
     page_of(
         node,
         revision,
-        &rows,
+        rows,
         content,
         key,
         cursor,
@@ -394,7 +390,8 @@ pub fn get_code(
     let text = text(contents, path)?;
     let (node, start, end) = match line {
         Some(line) => {
-            line_starts(text.as_bytes(), line).ok_or_else(|| missing_line(path, line))?;
+            line_starts(text.as_bytes(), line)
+                .ok_or_else(|| ReadError::UnknownNode(format!("{path} has no line {line}")))?;
             let owner = scanned.map_or(Owner::Line(line), |scanned| scanned.owner(line));
             let location = match scanned {
                 Some(scanned) => scanned.location(owner),
@@ -428,11 +425,6 @@ pub fn get_code(
     page_of(node, None, &[], &text[start..end], key, cursor, diagnostics)
 }
 
-/// The failure of a line that a code file lacks.
-fn missing_line(path: &str, line: usize) -> ReadError {
-    ReadError::UnknownNode(format!("{path} has no line {line}"))
-}
-
 /// Where line `line`, 1-based, of `contents` starts, when it has that line: a line ends at a
 /// line feed, and a last line without one counts.
 fn line_starts(contents: &[u8], line: usize) -> Option<usize> {
@@ -448,7 +440,7 @@ fn line_starts(contents: &[u8], line: usize) -> Option<usize> {
 fn page_of(
     node: NodeSummary,
     revision: Option<String>,
-    rows: &[(&str, &str, usize)],
+    rows: &[Row],
     content: &str,
     key: Hash,
     cursor: Option<&Cursor>,
@@ -461,7 +453,7 @@ fn page_of(
     };
     // The row and the offset in its value, or the offset in the content, where the page starts.
     let (mut row, mut offset, mut at) = (0, start, 0);
-    while let Some((_, value, _)) = rows.get(row) {
+    while let Some(Row { value, .. }) = rows.get(row) {
         if offset < value.len() {
             break;
         }
@@ -472,7 +464,7 @@ fn page_of(
         (at, offset) = (offset, 0);
     }
     let starts_inside = match rows.get(row) {
-        Some((_, value, _)) => value.is_char_boundary(offset),
+        Some(Row { value, .. }) => value.is_char_boundary(offset),
         None => at <= content.len() && content.is_char_boundary(at),
     };
     if !starts_inside {
@@ -517,7 +509,11 @@ fn page_of(
     let mut parts = Vec::new();
     let mut texts = Vec::new();
     let mut rows_left = false;
-    while let Some(&(key, value, line)) = rows.get(row) {
+    while let Some(Row {
+        key, value, line, ..
+    }) = rows.get(row)
+    {
+        let line = *line;
         let rest = &value[offset..];
         let whole = RowPart::json(key, rest, line, false);
         let cost = whole.len() + usize::from(!texts.is_empty());
@@ -584,7 +580,7 @@ fn page_of(
         page_content = &rest[..length];
         at += length;
     }
-    let read: usize = rows[..row].iter().map(|(_, value, _)| value.len()).sum();
+    let read: usize = rows[..row].iter().map(|row| row.value.len()).sum();
     let position = read + offset + at;
     let more = row < rows.len() || at < content.len();
     let next_cursor = more.then_some(Cursor {

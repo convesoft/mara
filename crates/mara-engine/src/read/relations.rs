@@ -140,13 +140,11 @@ pub fn relation_list(
         });
     }
 
-    let mut parts = vec![address.to_owned()];
-    parts.extend(wanted);
     let layer = code.map_or(snapshot.key().0, CodeLinks::key);
     let key = result_key(
         layer,
         "relation list",
-        parts.iter().map(String::as_str),
+        std::iter::once(address).chain(wanted.iter().map(String::as_str)),
         documents.diagnostics,
     );
     page_of(summary, connections, key, documents, paging)
@@ -174,7 +172,6 @@ fn code_node(code: &CodeLinks, address: &str) -> Result<Option<(usize, Option<us
     }
 }
 
-/// The connections of the node that `named` names, into `connections`.
 fn relations(
     snapshot: &Snapshot,
     summaries: &mut Summaries,
@@ -218,7 +215,6 @@ fn relations(
     }
 }
 
-/// The page that `paging` asks for of `connections`, the connections of `summary`.
 fn page_of(
     summary: NodeSummary,
     connections: Vec<Connection>,
@@ -393,17 +389,7 @@ fn targets(
         Some(_) => ConnectionKind::Relation,
         None => ConnectionKind::Mention,
     };
-    let items = snapshot.items_with_mid(mid);
-    let neighbours: Vec<Neighbour> = match items {
-        [] => vec![Neighbour::Unresolved {
-            mid: mid.to_owned(),
-        }],
-        items => items
-            .iter()
-            .map(|&item| Neighbour::Node(summaries.item(snapshot, item)))
-            .collect(),
-    };
-    for neighbour in neighbours {
+    let mut push = |neighbour| {
         connections.push(Connection {
             kind,
             relation: relation.clone(),
@@ -411,6 +397,16 @@ fn targets(
             neighbour,
             source: source.clone(),
         });
+    };
+    match snapshot.items_with_mid(mid) {
+        [] => push(Neighbour::Unresolved {
+            mid: mid.to_owned(),
+        }),
+        items => {
+            for &item in items {
+                push(Neighbour::Node(summaries.item(snapshot, item)));
+            }
+        }
     }
 }
 

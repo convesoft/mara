@@ -223,13 +223,9 @@ impl<'r> Reading<'r> {
             }
             let range = &splice.range;
             let first = items.partition_point(|item| item.span.end <= range.start);
-            let overlapping: Vec<&Item> = items[first..]
-                .iter()
-                .take_while(|item| item.span.start < range.end)
-                .collect();
+            let count = items[first..].partition_point(|item| item.span.start < range.end);
             let line = self.line(range.start);
-            let [item] = overlapping[..] else {
-                let count = overlapping.len();
+            let [item] = &items[first..first + count] else {
                 return misread(
                     line,
                     format!("the removal would take {count} items instead of one"),
@@ -479,11 +475,11 @@ impl<'r> Reading<'r> {
             };
             let after = found.map(|(_, row)| row);
             let (before, after_link) = (link(self.old, Some(row)), link(self.new, after));
-            let what = match (found, before == after_link) {
-                (Some((new_item, _)), _) if new_item.mid != item.mid => {
+            let what = match found {
+                Some((new_item, _)) if new_item.mid != item.mid => {
                     format!("would move to {}", named(new_item))
                 }
-                (Some((_, new_row)), _) if link_reading(new_row) == link_reading(row) => {
+                Some((_, new_row)) if link_reading(new_row) == link_reading(row) => {
                     format!("would read `{}` instead of `{}`", new_row.value, row.value)
                 }
                 _ => change(before, after_link),
@@ -1047,7 +1043,6 @@ fn row_reading(row: &Row) -> RowReading<'_> {
     (&row.key, &row.value, &row.text, link_reading(row))
 }
 
-/// How a reference changes.
 fn change(before: Option<&Reference>, after: Option<&Reference>) -> String {
     let noun = |reference: &Reference| match reference.kind {
         ReferenceKind::Link => "a link",
@@ -1074,7 +1069,6 @@ fn change(before: Option<&Reference>, after: Option<&Reference>) -> String {
     }
 }
 
-/// The label of the definition at `definition`.
 fn label(contents: &[u8], definition: &Range<usize>) -> String {
     let text = String::from_utf8_lossy(&contents[definition.clone()]);
     let label = text

@@ -14,42 +14,32 @@ pub const DIAGNOSTIC_BYTES: usize = 8_192;
 /// How many of `diagnostics`, from the first, a page shows: the first `kept`, whatever their
 /// size, then as many of the others as fit in [`DIAGNOSTIC_BYTES`].
 pub fn shown_diagnostics(diagnostics: &[Diagnostic], kept: usize) -> usize {
-    shown(diagnostics, kept).len()
+    shown(diagnostics, kept).count()
 }
 
 /// The JSON forms of the diagnostics that a page shows.
-fn shown(diagnostics: &[Diagnostic], kept: usize) -> Vec<String> {
+fn shown(diagnostics: &[Diagnostic], kept: usize) -> impl Iterator<Item = String> {
     let mut used = 0;
-    let mut shown = Vec::new();
-    for (index, diagnostic) in diagnostics.iter().enumerate() {
+    (diagnostics.iter().enumerate()).map_while(move |(index, diagnostic)| {
         let mut record = String::new();
         diagnostic.write_json(&mut record);
-        if index < kept {
-            shown.push(record);
-            continue;
+        if index >= kept {
+            used += record.len() + usize::from(used > 0);
         }
-        let cost = record.len() + usize::from(used > 0);
-        if used + cost > DIAGNOSTIC_BYTES {
-            break;
-        }
-        used += cost;
-        shown.push(record);
-    }
-    shown
+        (used <= DIAGNOSTIC_BYTES).then_some(record)
+    })
 }
 
 /// Appends the members `diagnostics`, those of `diagnostics` that a page shows, the first
 /// `kept` always, and `diagnostics_total`, how many there are.
 pub(crate) fn diagnostics(object: &mut Object<'_>, diagnostics: &[Diagnostic], kept: usize) {
-    let shown = shown(diagnostics, kept);
-    object.array("diagnostics", shown.iter().map(String::as_str));
+    object.array("diagnostics", shown(diagnostics, kept));
     object.number("diagnostics_total", diagnostics.len() as u64);
 }
 
 /// A member before a page's records, such as the node of `relation list`.
 pub(crate) struct Head {
     pub(crate) name: &'static str,
-    /// Its JSON form.
     pub(crate) json: String,
     /// Where the node it describes starts, to name it when it cannot fit a page.
     pub(crate) path: String,
@@ -91,15 +81,12 @@ pub(crate) fn strings<'v>(
     name: &str,
     values: impl IntoIterator<Item = &'v str>,
 ) {
-    let quoted: Vec<String> = values
-        .into_iter()
-        .map(|value| {
-            let mut out = String::new();
-            json::string(&mut out, value);
-            out
-        })
-        .collect();
-    object.array(name, quoted.iter().map(String::as_str));
+    let quoted = values.into_iter().map(|value| {
+        let mut out = String::new();
+        json::string(&mut out, value);
+        out
+    });
+    object.array(name, quoted);
 }
 
 /// The bytes that `text` takes inside a JSON string, without the quotes.
