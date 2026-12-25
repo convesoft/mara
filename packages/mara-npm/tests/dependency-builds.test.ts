@@ -32,10 +32,7 @@ function repository(t: TestContext) {
     PATH: `${bin}:${process.env.PATH}`,
   };
   const git = (cwd: string, ...args: string[]) =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], {
-      cwd,
-      env,
-    });
+    execFileSync("git", args, { cwd, env });
   fs.mkdirSync(bin);
   const standIn = (name: string, text: string) =>
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
