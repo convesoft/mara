@@ -23,13 +23,14 @@ How the copies differ:
 
 ## Summary of Changes
 
-`targetDirectoryProblem` in `packages/mara-npm/scripts/target-directory.mjs` compares the directories and words the refusal. Both scripts call it. The package server closes its connections through Node. The number of lines stays the same. No Mara item changes.
+`targetDirectoryProblem` in `packages/mara-npm/scripts/target-directory.mjs` compares the directories and words the refusal. Both scripts call it. The package server closes its connections through Node. The number of lines stays the same outside the new tests. No Mara item changes.
 
 Proof, on Linux x64 against the base `892fbe5f`:
 
-- `pnpm run checks:fast` passed before and after, with the same 1,066 nextest and 236 Vitest cases.
-- `verification-changes` and `test-changes` returned only their `complete` row, with 1,263 tests on both sides. No `@mara` marker was lost.
+- `pnpm run checks:fast` passed before and after, with the same 1,066 nextest and 236 Vitest cases. The two tests below then raise Vitest to 238.
+- `verification-changes` and `test-changes` returned only their `complete` row, with 1,263 tests on both sides before the two new tests. No `@mara` marker was lost.
 - Both scripts ran before and after with 11 target directories: unset, equal to `target/`, through a symbolic link, elsewhere, and through `..`. Exit status, output, copied files and the dispatcher's tarball are byte-identical, except that the packer refuses the two paths described above. These runs had a `target/` folder. The second review found the changed message without one. The review of the first head found the case with the symbolic link.
+- Two new tests in `pack.test.ts` cover the packer's new refusals: a target directory behind a symbolic link to another folder, and one below a folder that does not exist. With the `pack.mjs` of `main` both fail, because it exits with 0 and writes the tarball.
 - The dispatcher's tarball does not contain the new script.
 - `mara-npm:verify-install` passed 19 of 22 cases, among them the browser workspace in Chromium, which uses the changed server. The 3 failures are the checks that the binaries need no glibc above 2.35. They fail because this machine builds against a newer glibc, and the release workflow builds on an older one.
 - The old and the new shutdown both closed 4 open connections at once: one idle, one with an unfinished response, one silent and one with an unfinished request.
@@ -37,5 +38,5 @@ Proof, on Linux x64 against the base `892fbe5f`:
 Ruled out:
 
 - Putting the check in `packages.mjs`, which loads `bin/mara.cjs`.
-- Changing `pack.test.ts`. Its disposable repository copies the whole `scripts` folder, so it already gets the new file.
+- Copying the new script by name in `pack.test.ts`. Its disposable repository copies the whole `scripts` folder, so it already gets the new file.
 - Keeping the packer's normalized fallback. The first head did, and `mara-browser:build` then accepted a redirected directory that it had refused.

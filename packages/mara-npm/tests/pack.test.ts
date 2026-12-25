@@ -262,6 +262,28 @@ test("the packaging script refuses a Cargo target directory other than target/ a
   assert.equal(fs.existsSync(result.tarball), false);
 });
 
+// Each path reads as `target/` of the workspace once its `..` is dropped as text, and does not exist.
+for (const [name, folder] of [
+  ["behind a symbolic link to another folder", "redirect"],
+  ["below a folder that does not exist", "missing"],
+] as const) {
+  test(`the packaging script refuses a Cargo target directory ${name} and writes no tarball`, async (t) => {
+    const fixture = workspace(t);
+    const elsewhere = path.join(fixture.directory, "elsewhere", "folder");
+    fs.mkdirSync(elsewhere, { recursive: true });
+    fs.symlinkSync(elsewhere, path.join(fixture.repo, "redirect"));
+    // `path.join` would drop the `..`.
+    const redirected = `${fixture.repo}/${folder}/../target`;
+    const result = await pack({
+      ...fixture,
+      env: { ...fixture.env, CARGO_TARGET_DIR: redirected },
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.ok(result.stderr.includes(`Cargo writes to ${redirected}, not `), result.stderr);
+    assert.equal(fs.existsSync(result.tarball), false);
+  });
+}
+
 // `pack.mjs native` on stand-ins of `release/mara`, which prints the version, of the addon
 // `release/libmara_node.so` and of Soufflé.
 async function packNative(fixture: Fixture, { addon = true } = {}) {
