@@ -20,7 +20,6 @@ import {
   encode,
   filesOf,
   fixture,
-  json,
   pairMids,
   replaceMids,
   withoutGeneratedRevisions,
@@ -127,9 +126,6 @@ export class Compared {
     const files = await this.files();
     const pairs = pairMids(this.supplied.files, expected, files);
     const paired = new Map([...files].map(([path, bytes]) => [path, replaceMids(bytes.toString("utf8"), pairs)]));
-    assert.deepEqual(
-      json(Object.fromEntries(paired)),
-      json(Object.fromEntries([...expected].map(([path, bytes]) => [path, bytes.toString("utf8")]))),
-    );
+    assert.deepEqual(paired, new Map([...expected].map(([path, bytes]) => [path, bytes.toString("utf8")])));
   }
 }

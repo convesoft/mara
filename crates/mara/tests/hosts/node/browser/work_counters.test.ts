@@ -85,7 +85,6 @@ describe("a browser workspace does only the work that a change calls for", { tim
     await stats("item_list");
     const edited = Buffer.concat([corpus.files.get(document)!, Buffer.from("\nEdited by the caller.\n")]);
     assert.deepEqual(await page.harness("write", document, edited.toString("base64")), {});
-    // Written contents are hashed by the engine and are no file reads.
     assert.deepEqual(await stats("item_list"), { ...NONE, hashes: 1, parses: 1, snapshot_builds: 1 });
   });
 

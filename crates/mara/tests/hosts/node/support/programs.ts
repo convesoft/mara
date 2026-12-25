@@ -68,13 +68,13 @@ export function mid(n: number) {
   return `01M7D8DZ2663WP3A03000000${String(n).padStart(2, "0")}`;
 }
 
-/** Writes `text` as `.mara/rules/<name>` and the configuration with `entries` in `workspace`. */
+/** Writes `text` as `.mara/rules/p.dl` and the configuration with `entries` in `workspace`. */
 export async function declare(
   workspace: Compared,
   text: string,
   entries: string,
-  { name = "p.dl", timeLimit = null }: { name?: string; timeLimit?: number | null } = {},
+  { timeLimit = null }: { timeLimit?: number | null } = {},
 ) {
-  await workspace.write(`.mara/rules/${name}`, text);
+  await workspace.write(".mara/rules/p.dl", text);
   await workspace.write(".mara/config.toml", config(entries, timeLimit));
 }

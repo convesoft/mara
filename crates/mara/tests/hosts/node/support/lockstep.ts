@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, renameSync, rmSync, rmdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, rmdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import {
@@ -31,10 +31,10 @@ const maraBin = env("MARA_BIN");
 
 /**
  * The MCP tool call `name` with `args` to `mara mcp --no-daemon` bound to `root`: what it returns,
- * as `{ status, json }` with the status that the CLI would exit with. The baseline of an argument
- * that a client rejects, whose message names the parameter as MCP does.
+ * as `{ json }`. The baseline of an argument that a client rejects, whose message names the
+ * parameter as MCP does.
  */
-export function mcpDirect(root: string, name: string, args: Arguments): { status: number; json: Json } {
+export function mcpDirect(root: string, name: string, args: Arguments): { json: Json } {
   const lines = [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
     { jsonrpc: "2.0", method: "notifications/initialized" },
@@ -52,8 +52,7 @@ export function mcpDirect(root: string, name: string, args: Arguments): { status
     .map((line) => JSON.parse(line))
     .find((message) => message.id === 2);
   assert.ok(response?.result, `mara mcp answered ${ran.stdout}${ran.stderr}`);
-  const parsed = JSON.parse(response.result.content[0].text);
-  return { status: parsed.error ? 2 : 0, json: parsed };
+  return { json: JSON.parse(response.result.content[0].text) };
 }
 
 /** The tool list of `mara mcp`, each tool with its input schema. */
@@ -128,7 +127,6 @@ export function diskHost(
 
 /** A browser workspace of `page`, created from `supplied`, the files of the project but `.git`. */
 export function workspaceHost(label: string, page: Page, supplied: Files): Host {
-  const encode = (bytes: Buffer) => bytes.toString("base64");
   const host: Host = {
     label,
     files: async () => {
@@ -145,7 +143,7 @@ export function workspaceHost(label: string, page: Page, supplied: Files): Host 
       }
       for (const [path, bytes] of files) {
         if (!now.get(path)?.equals(bytes)) {
-          assert.deepEqual(await page.harness("write", path, encode(bytes)), {});
+          assert.deepEqual(await page.harness("write", path, bytes.toString("base64")), {});
         }
       }
     },
@@ -178,7 +176,7 @@ export class Lockstep {
 
   /** The baseline's file `path` as text. */
   read(path: string) {
-    return filesOf(this.root).get(path)!.toString("utf8");
+    return readFileSync(join(this.root, path), "utf8");
   }
 
   /** Writes `contents` at `path` of every host's project, as another program would. */
@@ -251,7 +249,7 @@ export class Lockstep {
 /**
  * A TypeScript module that declares each object of `printed`, `{ name, json }`, as the result of
  * its operation, or as a failure, with the library's types: it compiles only when the types hold
- * every member that the operations printed, and no other.
+ * every member that the operations printed, and require no other.
  */
 export function printedModule(printed: Printed[]) {
   const lines = ['import type { FailureReply, Result } from "@convesoft/mara";', ""];

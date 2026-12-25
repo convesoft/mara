@@ -81,7 +81,6 @@ const NO_WORK = {
   program_runs: 0,
 };
 
-/** A new empty directory of the test. */
 function emptyDir(name: string) {
   const parent = join(testDir, "empty");
   mkdirSync(parent, { recursive: true });
@@ -213,7 +212,6 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
 
   test("a page of another origin is refused, and one of the allowed origin is served", async () => {
     await listening();
-    // Chromium case: the second page first, then the first.
     const second = await open(other);
     assert.deepEqual(await second.harness("connect", url(), listener.token, roots.http), {});
     const refused = await second.harness("daemonRun", "item_list", { limit: 3 });
@@ -402,7 +400,6 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
       for (const argument of declared.arguments) {
         assert.equal(properties[argument].type, "string", `${tool.name} ${argument}`);
       }
-      // Required: the positional arguments, then the required options.
       const required = tool.inputSchema.required ?? [];
       assert.deepEqual(
         [...required].sort(),
@@ -562,7 +559,6 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     assert.equal(value.error?.code, "invalid-argument", JSON.stringify(value));
     assert.equal(value.error.message, mcpDirect(roots.legacy, "item_list", { limit: 0 }).json.error.message);
     assert.deepEqual(value.error.stats, NO_WORK);
-    // A refusal of the listener: another token.
     assert.deepEqual(await browserPage.harness("connect", url(), "0".repeat(64), roots.legacy), {});
     const token = await browserPage.harness("daemonRun", "item_list", {}, { debugStats: true });
     assert.equal(token.error?.code, "refused", JSON.stringify(token));

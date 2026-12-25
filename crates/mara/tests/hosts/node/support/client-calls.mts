@@ -6,7 +6,7 @@
 import type { Arguments, Json } from "./hosts.ts";
 
 /** The client's library, with a project on disk, the files of a workspace or a daemon's address. */
-export interface ClientCalls {
+interface ClientCalls {
   library: string;
   project?: string;
   files?: { path: string; contents: string }[];

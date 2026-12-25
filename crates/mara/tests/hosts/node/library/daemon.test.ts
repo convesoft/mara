@@ -45,10 +45,8 @@ import {
 
 const maraBin = env("MARA_BIN");
 
-/** The read of the cases. */
 const READ: [string, Arguments] = ["item_list", { limit: 5 }];
 
-/** A new directory of the test. */
 const dirOf = (name: string) => mkdtempSync(join(testDir, `${name}-`));
 
 /**
@@ -71,9 +69,9 @@ function cold(root: string) {
   return cliStats(root, ...READ);
 }
 
-/** No daemon of the test starts within `ms`. */
-async function noneStarts(ms = 1000) {
-  const end = Date.now() + ms;
+/** No daemon of the test starts within a second. */
+async function noneStarts() {
+  const end = Date.now() + 1000;
   while (Date.now() < end) {
     assert.deepEqual(daemonsOfTest(), [], "a daemon of the test started");
     await sleep(20);
@@ -81,10 +79,10 @@ async function noneStarts(ms = 1000) {
 }
 
 /** Runs `script` with Node in `cwd`, a module beside the installation's `library.mjs`. */
-function node(installation: Installation, script: string, cwd: string, env = clientEnv()) {
+function node(installation: Installation, script: string, cwd: string) {
   const file = join(installation.dir, `script-${Date.now()}-${Math.random()}.mjs`);
   writeFileSync(file, script);
-  return spawn(process.execPath, [file], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+  return spawn(process.execPath, [file], { cwd, env: clientEnv(), stdio: ["ignore", "pipe", "pipe"] });
 }
 
 describe("the Node client is a client of its package's daemon", { timeout: 600_000 }, () => {

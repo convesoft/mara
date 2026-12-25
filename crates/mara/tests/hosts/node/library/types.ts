@@ -27,7 +27,7 @@ type HasAny<T, Depth extends unknown[] = []> =
             : false
           : false;
 
-/** Compiles only for a type that holds no `any` at any depth. */
+/** Compiles only for a type that holds no `any` within the 24 levels of [`HasAny`]. */
 type NoAny<T> = HasAny<T> extends false ? true : never;
 
 /** Every operation's argument and result types, each without `any`. */
