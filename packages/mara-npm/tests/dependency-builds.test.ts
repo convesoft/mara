@@ -41,6 +41,7 @@ function repository(t: TestContext) {
   standIn(
     "pnpm",
     `echo "pnpm $1 $2 $3" >>"$CALLS"; [ "$1" = nx ] || exit 0
+eval "\${DURING:-}"
 mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >target/affected/nx-rust-context.json`,
   );
 
@@ -87,7 +88,23 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
     assert.equal(result.status, 0, result.stderr);
     return fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n") : [];
   };
-  return { debug, build, worktree, copy, refresh };
+  const refreshTogether = async (extra: NodeJS.ProcessEnv) => {
+    fs.rmSync(calls, { force: true });
+    const runs = [1, 2].map(() =>
+      spawn(script("refresh-coverage-baseline"), {
+        cwd: main,
+        env: { ...env, ...extra },
+        stdio: "ignore",
+      }),
+    );
+    const ends = await Promise.all(runs.map((run) => once(run, "close")));
+    assert.deepEqual(
+      ends.map(([status]) => status),
+      [0, 0],
+    );
+    return fs.readFileSync(calls, "utf8").trim().split("\n");
+  };
+  return { debug, build, worktree, copy, refresh, refreshTogether };
 }
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
@@ -158,4 +175,23 @@ test("a refresh builds the main checkout's tests once", (t) => {
   assert.deepEqual(refresh(), all.slice(1, 2));
   build("serde");
   assert.deepEqual(refresh(), []);
+});
+
+const collection = "pnpm nx run cargo-workspace:coverage-baseline";
+
+test("a refresh during which main moves leaves the new commits to the next one", (t) => {
+  const { build, refresh } = repository(t);
+  build("serde");
+  const commit = "git -c user.name=t -c user.email=t@localhost commit --quiet --all --message x";
+  const moved = refresh({ DURING: `echo "# x" >>crates/mara/Cargo.toml; ${commit}` });
+  assert.ok(moved.includes(collection));
+  assert.ok(refresh().includes(collection));
+  assert.deepEqual(refresh(), []);
+});
+
+test("of two refreshes at once, the second waits and finds the baseline current", async (t) => {
+  const { build, refreshTogether } = repository(t);
+  build("serde");
+  const calls = await refreshTogether({ DURING: "sleep 0.5" });
+  assert.equal(calls.filter((call) => call === collection).length, 1);
 });

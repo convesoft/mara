@@ -12,14 +12,14 @@ Build with `pnpm nx run mara:build`, which writes `target/debug/mara`. Run one t
 
 | Name | Tools and environment | Duration | Tests run | Report format and path if any |
 | --- | --- | --- | --- | --- |
-| `test` | `pnpm run test`: the full suites of every project. | 92 s | 1,062 nextest and 209 Vitest cases. The ignored `_64x` tests stay out. | JUnit per crate in `target/nx-rust/junit/<crate>.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
+| `test` | `pnpm run test`: the full suites of every project. | 92 s | 1,062 nextest and 211 Vitest cases. The ignored `_64x` tests stay out. | JUnit per crate in `target/nx-rust/junit/<crate>.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
 | `test:affected` | `pnpm run test:affected`: the tests that a change can affect. Needs cargo-affected and a baseline. | 41 to 88 s | 55 and 67 of `mara`'s 777 nextest cases for two narrow edits, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `test`. | Those of `test`, for the suites that ran. |
 | `test:evidence` | `pnpm run test:evidence`: `test`, then its reports as Mara evidence of the candidate. | `test` and 26 s | Those of `test`, or of the projects you name. | Rows of the result views as JSON in `target/evidence/`, [combined from those of `test`](docs/distribution.mara.md#combine-the-local-test-reports). |
 | `check` | Formatting, lint and types. | 17 s | None. | None. |
 | `check:assumptions` | `mara project validate` on a fresh build, and `zban check`. | 16 s | None. | None. |
 
 - `pnpm run checks:fast` runs `test`, `check` and `check:assumptions` together before submission, with `NEXTEST_PROFILE` unset. Run `pnpm install --frozen-lockfile` once in a fresh worktree.
-- When you begin an issue, start `scripts/refresh-coverage-baseline.sh` in the background. Merges from other machines leave this machine's main checkout stale. It does nothing when that is current.
+- When you begin an issue, start `scripts/refresh-coverage-baseline.sh` in the background. Merges from other machines leave this machine's main checkout stale. When that is current, it only pulls `main`.
 - A new machine needs the [test dependencies](docs/distribution.mara.md#continuous-integration). Cache the grammars with `mara code add rust`, then the same with `typescript`.
 - The checks copy Soufflé and its WebAssembly module from a [per-user cache](docs/distribution.mara.md#build-soufflé). Only a cache miss needs the Emscripten SDK, installed outside the checkout.
 - Berth hooks apply [the checkout rules](.berth.toml). Without hooks, use `berth --exclusive pnpm run checks` so the performance test runs alone.

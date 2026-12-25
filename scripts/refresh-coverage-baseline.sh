@@ -23,6 +23,13 @@
 # on the machine goes on.
 set -euo pipefail
 
+# One refresh at a time: another waits, then finds the work done. `--close` keeps the lock from
+# processes that outlive the refresh.
+if [[ -z ${REFRESH_COVERAGE_BASELINE_LOCKED:-} ]]; then
+    lock=$(git rev-parse --path-format=absolute --git-common-dir)/refresh-coverage-baseline.lock
+    REFRESH_COVERAGE_BASELINE_LOCKED=1 exec flock --close "$lock" "${BASH_SOURCE[0]}" "$@"
+fi
+
 force=false
 if [[ ${1:-} == --force ]]; then force=true; fi
 
@@ -33,6 +40,9 @@ if [[ $(git branch --show-current) != main || -n $(git status --porcelain) ]]; t
     exit 0
 fi
 git pull --quiet --ff-only
+# `main` can move while this runs, as when T3 Code pulls it. Recording the commit from before the
+# collection then makes the next refresh look at the commits since.
+start=$(git rev-parse HEAD)
 
 queue=()
 if command -v berth > /dev/null; then queue=(berth); fi
@@ -91,4 +101,4 @@ else
         fi
     fi
 fi
-git rev-parse HEAD > "$refreshed"
+echo "$start" > "$refreshed"
