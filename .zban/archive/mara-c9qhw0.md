@@ -65,16 +65,16 @@ An independent review found two defects, both fixed in the next commit.
 
 ## Summary of Changes
 
-A full run starts 14 jobs, seven on each architecture. It takes 154 s where the 10 jobs of `main` take 210 s, a reduction of 27%. Against the 295 s of `main` before the CI changes of 2026-12-25 that is 1.92x, so the goal of 2x is missed by 7 s. mara-56m1gg holds what is left.
+A full run starts 14 jobs, seven on each architecture. It takes 154 s where the 10 jobs of `main` take 203 s, a reduction of 24%. `main` took 295 s before the CI changes of 2026-12-25, the median of five reruns earlier that day. Against them that is 1.92x, so the goal of 2x is missed by about 7 s. mara-56m1gg holds what is left.
 
-Proof: reruns of two runs, alternated, on 2026-12-25 from 16:54 to 17:27 UTC. A rerun counts when it passed and no job waited more than 30 s for a runner. No rerun was dropped. Wall time is from the request to the end of the required checks.
+Proof: five reruns of each of two runs, alternated, on 2026-12-25 from 16:54 to 17:27 UTC. A rerun counts when it passed and no job waited more than 30 s for a runner. No rerun was dropped. Wall time is from the request to the end of the required checks.
 
 | Layout | Run | Reruns | Wall time, median (range) | Runner time | Longest job, median |
 | --- | --- | --- | --- | --- | --- |
-| 10 jobs, `main` at `10968159` | 51812183262 | 6 | 210 s (179 to 226) | 1,274 s | 188 s |
+| 10 jobs, `main` at `10968159` | 51812183262 | 5 | 203 s (179 to 226) | 1,272 s | 182 s |
 | 14 jobs, `b174c9e5` | 51817385871 | 5 | 154 s (145 to 198) | 1,468 s | 137 s |
 
-The sixth rerun of `main` came from a first benchmark that stopped when the head changed. In the 198 s rerun one arm64 Hosts job took 172 s, 54 s of them in the setup action.
+An earlier rerun of `main`, at 16:38 UTC with 222 s, came from a first benchmark that stopped when the head changed. It is left out, because no rerun of the other layout stood beside it. In the 198 s rerun one arm64 Hosts job took 172 s, 54 s of them in the setup action.
 
 Medians of the jobs, x64 then arm64: Hosts 119 and 125 s, 101 and 103 s. Native 123, 98, 103 and 121 s, 111, 92, 92 and 113 s. Release 116 s and 96 s. The slowest job of a rerun was a Hosts job in three and a Native job in two.
 
@@ -84,7 +84,7 @@ Known limit: the workflow tests read the text of the workflows. The second revie
 
 Ruled out, beside the list above:
 
-- Balancing the Native jobs by duration. The hash gives two of the three tests of 33 to 40 s to the first Native job and the third to the fourth, and those two jobs are the slowest of the four. But both Hosts jobs and Release are as slow on x64, so a better balance would not shorten a run.
+- Balancing the Native jobs by duration. The hash gives two of the three tests of 33 to 40 s to the first Native job and the third to the fourth, and those two jobs are the slowest of the four. A Native job ended last in two of the five reruns, by 6 s and 1 s over the next Hosts or Release job, so a better balance could gain a few seconds at most.
 - More text comparisons in the workflow tests for the edits that the second review listed. Each one closes one edit and leaves the class open.
 
 Mara items: ADR-CI-CHECKS.

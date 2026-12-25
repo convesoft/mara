@@ -8,13 +8,21 @@ created_at: 2026-12-25T17:29:03Z
 
 ## Goal
 
-A full CI run in less than half of the 295 s it took on 2026-12-25 before the CI changes, so below 147 s. Implements ADR-CI-CHECKS.
+A full CI run in at most half of the 295 s it took on 2026-12-25 before the CI changes, so in 147 s or less. Implements ADR-CI-CHECKS.
 
 ## Context
 
-With 14 jobs (mara-c9qhw0) a full run takes 154 s (145 to 198), the median of five reruns of run 51817385871. No single job bounds it any more. On x64 the medians are Hosts 119 and 125 s, Native 123, 98, 103 and 121 s and Release 116 s. The longest job of a run took 137 s (median), the jobs start 6 to 10 s after the request, and the required check adds 9 s after the last job.
+With 14 jobs (mara-c9qhw0) a full run takes 154 s (145 to 198), the median of five reruns of run 51817385871. No single job bounds it any more. On x64 the medians are Hosts 119 and 125 s, Native 123, 98, 103 and 121 s and Release 116 s. The longest job of a rerun took 137 s (median). The first job starts 6 s after the request and the last one 10 s after it (10 to 17 s). The required check ends 9 s after the last job (7 to 10 s).
 
-So another job of one kind shortens a run by little. What every job shares is the setup before its own work. One Hosts job on x64 (run 51817385871, attempt 4) spent 38 s there:
+So another job of one kind shortens a run by little. What every job shares is the setup before its own work. From the start of a job to the start of its own step, in seconds, median (range) of those five reruns:
+
+| Kind | x64 | arm64 |
+| --- | --- | --- |
+| Hosts | 41 (35 to 52) | 32 (25 to 90) |
+| Native | 24 (17 to 48) | 23 (14 to 28) |
+| Release | 29 (23 to 38) | 24 (22 to 28) |
+
+One Hosts job on x64 (attempt 4) spent 38 s there:
 
 | Step | Seconds |
 | --- | --- |
@@ -22,13 +30,13 @@ So another job of one kind shortens a run by little. What every job shares is th
 | Restore the Rust toolchain | 4.9 |
 | `pnpm/action-setup` | 5.7 |
 | `actions/setup-node` | 2.3 |
-| cargo-nextest and cargo-hakari | about 1 |
+| cargo-nextest and cargo-hakari | 1.1 |
 | `pnpm install --frozen-lockfile` | 3.8 |
 | Restore Cargo's build directories | 5.7 |
 | Restore Soufflé and its WebAssembly module | 3.2 |
-| Host prerequisites, with Chromium | 7.5 |
+| Host prerequisites, with the grammars and Chromium | 8.7 |
 
-A Native job skips the last row. After the setup it builds its tests for 14 to 28 s before the first one runs.
+A Native or Release job skips the last row and the WebAssembly module. After the setup a Native job built its tests for 14 to 28 s before the first one ran (run 51815485249, one run).
 
 Not tried:
 
