@@ -70,7 +70,7 @@ Query the rows as for nextest. See [what Mara reads from each runner](#what-mara
 
 - pytest writes files relative to its root directory, and the report does not name that directory. Always pass Mara's project root as `--rootdir`, also for tests of a subdirectory. With another directory, a case could count for a test of the same name in another file.
 - Do not ask pytest to run a test twice under one name. Mara takes the repeated case for a retry, so the first run becomes `fail` even when both passed.
-- `xunit1` is the only form of the report with files and lines. `mara results read` refuses a report without them ([ADR-PYTEST-XUNIT1-REPORT](#01MAH8S2F1TARR8MN78FC1WRPE)).
+- `xunit1` is the only form of the report with files and lines. `mara results read` refuses a report that has cases when none of them has a file, also when pytest itself failed before it ran a test ([ADR-PYTEST-XUNIT1-REPORT](#01MAH8S2F1TARR8MN78FC1WRPE)).
 - When a module cannot be imported, pytest runs no test at all. With `--continue-on-collection-errors` it runs those of the other modules.
 
 | pytest | [State](#read-the-states) |
@@ -391,14 +391,14 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 
 ## Report rows
 
-`mara results read <report>...` prints a JSON list of `test_case` rows, which `--input test_case=@<file>` takes. It reads only the named reports and the file of `--cargo-metadata`, `--go-list` or `--sfdx-project`. The paths of `--base-path` and `--source` only have to exist. With `--output <file>` it writes the list to that file instead and leaves an existing one as it was when it fails ([REQ-OUTPUT-FILE](hosts.mara.md#01MAMZPKHZAHYTPSPR4G41QKMH)); without the option it writes none. The file holds the list also with `--format json`, whose stdout has the rows in an object.
+`mara results read <report>...` prints a JSON list of `test_case` rows, which `--input test_case=@<file>` takes. It reads only the named reports and the file of `--cargo-metadata`, `--go-list` or `--sfdx-project`. It does not read the paths of the other options: `--base-path` has to exist, and each `--source` has to be a file in the project. With `--output <file>` it writes the list to that file instead and leaves an existing one as it was when it fails ([REQ-OUTPUT-FILE](hosts.mara.md#01MAMZPKHZAHYTPSPR4G41QKMH)); without the option it writes none. The file holds the list also with `--format json`, whose stdout has the rows in an object.
 
 | Column | Holds |
 | --- | --- |
 | `run` | The [run that the report names](#what-mara-reads-from-each-runner), or an empty text |
 | `candidate` | The value of `--candidate` |
 | `case` | The case [as the runner names it](#what-mara-reads-from-each-runner) |
-| `attempt` | 1 for the first execution, then one more for each later execution |
+| `attempt` | 1 for the first [attempt](#what-mara-reads-from-each-runner) of the case, then one more for each later one |
 | `result` | `pass`, `fail`, `error` or `skipped` |
 | `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is 0 when the report gives none |
 
@@ -407,12 +407,12 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 
 ### What Mara reads from each runner
 
-The runner is the value of `--reporter`. An attempt is one execution of a case. The last column names the case that a failure outside the tests gives, and its result.
+The runner is the value of `--reporter`. An attempt is one result that Mara takes from the report for a case. Most are one execution each. The last column names the case that a failure outside the tests gives, and its result.
 
 | Runner | Report | Option | `run` | `case` | Line | Attempts | Failure outside tests |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [`nextest`](#match-nextest-cases-to-linked-tests) | JUnit XML | `--cargo-metadata`, the output of `cargo metadata` | nextest's UUID | `<binary> <test>` | None | The first execution and each retry | A setup script: `@setup-script:<name> <name>`, with nextest's result. One that passed is a case too |
-| [`pytest`](#match-pytest-cases-to-linked-tests) | JUnit XML in the `xunit1` form | None | The start time | pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`, or `<module>.<class>::<test>` when the function is in another file than its case | The first line of the function, with its decorators | Each time that the report repeats the case. A `pass` before another attempt becomes `fail`, because the report leaves out that failure | A module that could not be imported: `<file>`, `error`. A failure of pytest itself: `pytest::internal`, `error` |
+| [`pytest`](#match-pytest-cases-to-linked-tests) | JUnit XML in the `xunit1` form | None | The start time | pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`, or `<module>.<class>::<test>` when the function is in another file than its case | The first line of the function, with its decorators | Each time that the report repeats the case, for another run or for a cleanup that failed after the test did. A `pass` before another attempt becomes `fail`, because the report leaves out that failure | A module that could not be imported: `<file>`, `error`. A failure of pytest itself: `pytest::internal`, `error` |
 | [`vitest`](#match-vitest-cases-to-linked-tests) | JSON | None | The start time | `<file>:<line> <suites> > <test>` | The line of the test's call | One, or a `fail` and a `pass` for a test that passed after any number of retries. A test that never ended, because its worker crashed, is `error` | A file that did not load, or whose tests do not explain its failure: `<file>`, `error` |
 | [`go-test`](#match-go-test-cases-to-linked-tests) | The events of `go test -json` | `--go-list`, the output of `go list -json` | The time of the first event that has one | `<import path> <test>` | None | Each start of the test. One that never ended is `error` | A package that failed or never ended, when no test failed or was cut off: `<import path>`, `error` |
 | [`bats`](#match-bats-cases-to-linked-tests) | JUnit XML | `--base-path`, the first path that Bats was given | The time that Bats gives the results of the file | `<file> <title>` | None | One. The report shows no retry | `setup_file` or `setup_suite`: `setup_suite <title>`, `fail` |

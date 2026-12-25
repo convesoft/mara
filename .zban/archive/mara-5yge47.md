@@ -34,7 +34,7 @@ Documents REQ-READ-TEST-REPORT. Changes no behavior.
 - `docs/results.mara.md` has one table of what Mara reads from each runner. The columns of the rows, `no_declaration`, `unknown_file` and every guide link to it. Facts that only one guide needs, as refusals, moved to that guide.
 - REQ-READ-TEST-REPORT names no runner. It stays Accepted with the same obligation.
 - The section "Add a runner" lists the parts of a new runner, and AGENTS.md links to it. It names the two tables of tests by purpose and suite. mara-mf2rc4 and mara-vtprgq build them.
-- Checked against the readers, the old text was wrong or silent in four places. A Go package that never ended gives a case only when no test failed or was cut off. A script of `pg_prove` that skips all its assertions gives a `skipped` case. Only a `pass` before another attempt of pytest becomes `fail`. A failure of pytest itself is the case `pytest::internal`. The tests of the readers expect all four, so the code is right.
+- Checked against the readers, the old text was wrong or silent in four places. A Go package that never ended gives a case only when no test failed or was cut off. A script of `pg_prove` whose plan skips everything gives a `skipped` case. Only a `pass` before another attempt of pytest becomes `fail`. A failure of pytest itself is the case `pytest::internal`. The tests of the readers expect all four, so the code is right.
 
 Proof: `pnpm run checks:fast` exit 0. With the worktree's `mara`, `project fix` finds nothing to fix, and `schema validate` and `project validate` give 0 errors and 0 warnings. All 171 rows of `query view enforcement-map` are the same bytes at `8081aa6f` and after the change.
 
@@ -46,3 +46,5 @@ Ruled out:
 ## Review of the first head
 
 The review found three false statements in the new text, now corrected: Mara reads no file of `--source` or `--base-path`, cases of `rstest` and `test-case` count for their function, and only a plan that skips everything gives a `skipped` script. The time of a Go run and the warning about a pytest case that runs twice are corrected too.
+
+The second review corrected three more statements: each `--source` has to be a file in the project, an attempt is a result that Mara takes from the report and not always one execution, and Mara refuses a pytest report whose cases all lack a file.
