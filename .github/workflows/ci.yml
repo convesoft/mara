@@ -1,149 +1,78 @@
-name: CI
+# Measurement only (mara-56m1gg). Not for merging.
+name: Probe
 
 on:
-  push:
-    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
-# A pull request's runs share a group, so a newer one cancels the older. Each push run has a group
-# of its own, so that none is cancelled or left pending behind another.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-# Keep the two branch protection names. Check each outcome explicitly so
-# cancellation or a skipped shard cannot satisfy a required check. Each Hosts and Native shard is a
-# job of its own name for that reason: a matrix reports one result for all its jobs.
 jobs:
-  hosts-x64-1:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: hosts
-      shard: 1
-      shards: 2
-
-  hosts-x64-2:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: hosts
-      shard: 2
-      shards: 2
-
-  native-x64-1:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: native
-      shard: 1
-      shards: 4
-
-  native-x64-2:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: native
-      shard: 2
-      shards: 4
-
-  native-x64-3:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: native
-      shard: 3
-      shards: 4
-
-  native-x64-4:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: native
-      shard: 4
-      shards: 4
-
-  release-x64:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: release
-
-  checks-x64:
-    name: Checks (ubuntu-22.04)
-    needs: [hosts-x64-1, hosts-x64-2, native-x64-1, native-x64-2, native-x64-3, native-x64-4, release-x64]
-    if: always()
-    runs-on: ubuntu-latest
+  seed:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Require every job
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success success success success success'
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: du -sh node_modules ~/setup-pnpm packages/*/node_modules || true
+      - uses: actions/cache/save@v6
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: probe-modules-${{ matrix.os }}-${{ github.run_id }}
 
-  hosts-arm-1:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: hosts
-      shard: 1
-      shards: 2
-
-  hosts-arm-2:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: hosts
-      shard: 2
-      shards: 2
-
-  native-arm-1:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: native
-      shard: 1
-      shards: 4
-
-  native-arm-2:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: native
-      shard: 2
-      shards: 4
-
-  native-arm-3:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: native
-      shard: 3
-      shards: 4
-
-  native-arm-4:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: native
-      shard: 4
-      shards: 4
-
-  release-arm:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: release
-
-  checks-arm:
-    name: Checks (ubuntu-22.04-arm)
-    needs: [hosts-arm-1, hosts-arm-2, native-arm-1, native-arm-2, native-arm-3, native-arm-4, release-arm]
-    if: always()
-    runs-on: ubuntu-latest
+  pieces:
+    needs: seed
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Require every job
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success success success success success'
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "^26.1.0"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+      - name: tarball
+        run: |
+          : pnpm from its tarball
+          case "$RUNNER_ARCH" in X64) a=x64 ;; ARM64) a=arm64 ;; esac
+          curl -fsSL -o "$RUNNER_TEMP/pnpm.tgz" "https://registry.npmjs.org/@pnpm/exe.linux-$a/-/exe.linux-$a-12.21.0.tgz"
+          sha512sum "$RUNNER_TEMP/pnpm.tgz"
+          mkdir -p "$RUNNER_TEMP/pnpm" && tar -xzf "$RUNNER_TEMP/pnpm.tgz" -C "$RUNNER_TEMP/pnpm" --strip-components=1
+          "$RUNNER_TEMP/pnpm/pnpm" --version
+      - name: npm
+        run: |
+          : pnpm from npm install
+          npm install --global --prefix "$RUNNER_TEMP/npm-pnpm" pnpm@12.21.0
+          "$RUNNER_TEMP/npm-pnpm/bin/pnpm" --version
+      - name: install
+        run: |
+          : pnpm install cold
+          pnpm install --frozen-lockfile
+      - name: clear
+        run: |
+          : clear
+          rm -rf node_modules packages/*/node_modules
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: probe-modules-${{ matrix.os }}-${{ github.run_id }}
+      - name: again
+        run: |
+          : pnpm install over the restored modules
+          pnpm install --frozen-lockfile
+      - name: pull
+        run: |
+          : pull of an image of 573 MB x64 and 529 MB arm64, compressed
+          docker pull -q rust:bookworm
+      - run: ": end"
