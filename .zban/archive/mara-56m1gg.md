@@ -104,3 +104,23 @@ Ruled out:
 No cache entry was added. Those of the probe are deleted.
 
 Mara items: ADR-CI-CHECKS.
+
+## Fix round after two reviews
+
+The correctness review of `1ec997d6` found no defect. The code quality review found four points, fixed in `1124dfeb`. The measurements above stay as they are: they are of `798d7ed8`, and a full run does the same work since.
+
+- One `wait-all` step replaces the list of ids. The test no longer repeats the ids. It requires that the setup action and each restore run in the background, that every background step stands above the one wait, and that no step above the wait reads an output of one. It finds a key that is the first of its step.
+- The restore of the coverage baseline stood below the wait in the foreground. It now runs beside the others, so the rule needs no exception. Only runs of the scopes `affected` and `in-process` have this step, so the full run is unchanged. The effect on those runs was not timed.
+- The setup action states the pnpm version beside its checksums. When `package.json` names another version, a test fails, and the step fails before the download with a message that names the file and the three values. A new version with old checksums still fails only in CI, at the checksum.
+- The header of the setup action says that CI restores its caches beside it.
+
+Proof:
+
+- Of 21 cases against `ci-jobs.test.ts`, the 18 that break a rule fail and the 3 valid ones pass. The valid ones are the unchanged files, a new background restore above the wait and `background` as the first key of a restore above it. The 18 include both edits of the reviewer, with the new restore below the wait: above it, `wait-all` now waits for it.
+- A full run of `1124dfeb` (51839290080), one of scope `validate` (51839291681) and one of scope `affected` (51839298727) passed. In the validating run the Native jobs skip every background step, and the wait succeeds.
+- Steps below the wait read outputs of the background steps. In the job `release-x64` of the full run the toolchain restore reports a cache hit, and "Remove a toolchain that was not restored whole", which runs unless `cache-hit` is `true`, is skipped.
+- The affected run restored the coverage baseline beside the other steps and ran the full suites, because the baseline of `main` has other manifests than this branch (#365).
+- A return to `pnpm/action-setup`, which no test covered before, now fails `ci-jobs.test.ts` too.
+- `pnpm run checks:fast` exits 0.
+- actionlint 1.7.12 reports seven findings in `checks.yml`: `background` six times, one of them new with the baseline restore, and the step with `wait-all`, reported before for `wait`. The one for `queue` in `release.yml` is older.
+- The two draft pull requests for the measurements (#373 and #374) are closed and their branches deleted. They added no cache entry.
