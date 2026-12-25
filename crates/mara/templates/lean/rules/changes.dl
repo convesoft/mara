@@ -556,7 +556,7 @@ detached(M, D) :-
     cand.decided(D, "decision"),
     !cand.governs(M, D).
 
-base.wanted(D) :- decision_change(D, _).
+base.wanted(D) :- decision_change(D, C), C != "decision-changed".
 base.wanted(D) :- detached(_, D).
 cand.wanted(D) :- decision_change(D, "decision-changed").
 
@@ -597,21 +597,15 @@ verification_changes(M, I, "review", "decision-changed", D, DI, DI, "", H, P, N,
 walk(M, D, M) :- detached(M, D).
 walk(M, D, Y) :- walk(M, D, X), base.next(D, X, Y, _).
 
-.decl kept_step(source: Mid, target: Mid, relation: symbol)
-kept_step(X, Y, R) :- cand.up(X, Y, R, _, _).
-
-.decl stated(source: Mid, target: Mid, relation: symbol)
-stated(X, Y, R) :- cand.relation(R, X, Y, _, _).
-
 .decl broken(mid: Mid, decision: Mid, origin: Mid, relation: symbol, text: symbol, path: Path, line: number)
 broken(M, D, O, R, cat(XI, cat(" ", cat(R, cat(" ", YI)))), P, N) :-
     walk(M, D, X),
     base.next(D, X, Y, R),
-    !kept_step(X, Y, R),
+    !cand.up(X, Y, R, _, _),
     base.up(X, Y, R, P, N),
     id_of(X, XI),
     id_of(Y, YI),
-    (O = X, cand.has(Y), !stated(X, Y, R); O = Y, !cand.has(Y); O = Y, stated(X, Y, R)).
+    (O = X, cand.has(Y), !cand.relation(R, X, Y, _, _); O = Y, !cand.has(Y); O = Y, cand.relation(R, X, Y, _, _)).
 broken(M, D, O, "justifies", cat(DI, cat(" justifies ", XI)), P, N) :-
     walk(M, D, X),
     base.nearest(D, X, 1),

@@ -12,7 +12,6 @@
 ; Functions and classes inside a function.
 (function_definition body: (block) @test.excluded)
 
-; Fixtures.
 ((decorated_definition (decorator) @_decorator) @test.excluded
   (#match? @_decorator "^@\\s*([\\w.]*\\.)?(fixture|yield_fixture)\\b"))
 
@@ -35,5 +34,4 @@
   (#not-match? @_class "^Test")
   (#match? @_bases "^\\(\\s*\\)$"))
 
-; Classes around tests.
 (class_definition name: (identifier) @namespace.name) @namespace.definition
