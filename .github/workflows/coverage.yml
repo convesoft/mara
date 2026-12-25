@@ -167,14 +167,16 @@ jobs:
           scripts/check-coverage-selection.sh
 
       # A pull request whose base has no baseline takes the newest one. So the refresh of a merge
-      # that is no longer the tip of main, as a rerun or a slow run can be, publishes nothing: the
-      # refresh of the tip does. The nightly and hand-started runs always publish.
+      # that is no longer the tip of main, as a slow run can be, publishes nothing: the refresh of
+      # the tip does. Neither does the rerun of any run on main, which keeps its old commit. The
+      # first attempt of a nightly or hand-started run always publishes.
       - name: Decide whether to publish
         id: publish
         if: steps.collect.outputs.kept != 'true'
         shell: bash
         run: |
-          if [[ $GITHUB_EVENT_NAME == push ]]; then
+          if [[ $GITHUB_EVENT_NAME == push ]] \
+            || [[ $GITHUB_RUN_ATTEMPT -gt 1 && $GITHUB_REF == refs/heads/main ]]; then
             tip=$(git ls-remote origin refs/heads/main | cut -f1)
             if [[ $tip != "$GITHUB_SHA" ]]; then
               echo "main is at ${tip:-an unknown commit}, not at $GITHUB_SHA; this baseline is not published"
