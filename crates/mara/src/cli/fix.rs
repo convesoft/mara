@@ -44,7 +44,7 @@ fn project_fix(context: &mut Context, _: &super::Args) -> Result<Response, Failu
 
 /// The result: the repairs, as many as a result shows, and how many there are in how many files.
 fn respond(repairs: &[Repair], files: usize) -> Response {
-    let shown = fix::shown(repairs);
+    let (json, shown) = fix::to_json(repairs);
     let mut human = String::new();
     for repair in &repairs[..shown] {
         writeln!(
@@ -70,7 +70,7 @@ fn respond(repairs: &[Repair], files: usize) -> Response {
     )
     .expect("writing to a String cannot fail");
     Response {
-        json: fix::to_json(repairs),
+        json,
         human,
         status: SUCCESS,
     }

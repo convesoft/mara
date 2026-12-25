@@ -324,14 +324,7 @@ fn get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
             failure.diagnostics.extend(listed);
             failure
         })?;
-        let human = |out: &mut String| portion_lines(out, &portion);
-        let next = portion.next_cursor;
-        return Ok(respond(
-            portion.json.clone(),
-            human,
-            documents.diagnostics,
-            next,
-        ));
+        return Ok(respond_portion(portion, documents.diagnostics));
     };
     let (hash, contents) =
         inputs
@@ -361,9 +354,7 @@ fn get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         &diagnostics,
     )
     .map_err(failure)?;
-    let human = |out: &mut String| portion_lines(out, &portion);
-    let next = portion.next_cursor;
-    Ok(respond(portion.json.clone(), human, &diagnostics, next))
+    Ok(respond_portion(portion, &diagnostics))
 }
 
 fn schema_list(context: &mut Context, args: &Args) -> Result<Response, Failure> {
@@ -491,30 +482,34 @@ fn connection_line(out: &mut String, connection: &Connection) {
     );
 }
 
-fn portion_lines(out: &mut String, portion: &Portion) {
-    let _ = writeln!(out, "{}", node_line(&portion.node));
-    if let NodeSummary::Item(item) = &portion.node {
-        let _ = writeln!(out, "MID: {}", item.mid);
-    }
-    if let Some(revision) = &portion.revision {
-        let _ = writeln!(out, "revision: {revision}");
-    }
-    let path = portion.node.location().0;
-    for row in &portion.rows {
-        let more = if row.partial {
-            " (continued on the next page)"
-        } else {
-            ""
-        };
-        let _ = writeln!(out, "{path}:{}: {}: {}{more}", row.line, row.key, row.value);
-    }
-    if !portion.content.is_empty() {
-        out.push('\n');
-        out.push_str(&portion.content);
-        if !portion.content.ends_with(['\n', '\r']) {
-            out.push('\n');
+/// The result of `get`: one page of a node.
+fn respond_portion(portion: Portion, diagnostics: &[Diagnostic]) -> Response {
+    let human = |out: &mut String| {
+        let _ = writeln!(out, "{}", node_line(&portion.node));
+        if let NodeSummary::Item(item) = &portion.node {
+            let _ = writeln!(out, "MID: {}", item.mid);
         }
-    }
+        if let Some(revision) = &portion.revision {
+            let _ = writeln!(out, "revision: {revision}");
+        }
+        let path = portion.node.location().0;
+        for row in &portion.rows {
+            let more = if row.partial {
+                " (continued on the next page)"
+            } else {
+                ""
+            };
+            let _ = writeln!(out, "{path}:{}: {}: {}{more}", row.line, row.key, row.value);
+        }
+        if !portion.content.is_empty() {
+            out.push('\n');
+            out.push_str(&portion.content);
+            if !portion.content.ends_with(['\n', '\r']) {
+                out.push('\n');
+            }
+        }
+    };
+    respond(portion.json, human, diagnostics, portion.next_cursor)
 }
 
 /// One declaration in one line, as `schema list` shows it.
