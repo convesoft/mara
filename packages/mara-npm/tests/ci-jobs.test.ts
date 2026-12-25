@@ -223,15 +223,22 @@ test("the restores and the setup run beside each other until one step waits for 
   // A background step has no output before the wait. So above it, every use of the `steps`
   // context names a step that ran in the foreground, as `steps.<id>`. Any other spelling fails,
   // an indexed one too, since no list of the spellings that GitHub accepts would be complete.
+  // GitHub reads the names of an expression without regard to case.
   const foreground = above
     .filter((block) => !background.includes(block))
-    .map((block) => `steps.${field(block, 8, "id")?.split(" ")[0]}`);
+    .map((block) => field(block, 8, "id")?.split(" ")[0])
+    .filter((id) => id !== undefined)
+    .map((id) => `steps.${id}`.toLowerCase());
   for (const block of above)
-    for (const [use] of block.matchAll(/\bsteps\b(?:\.[\w-]+)?/g))
+    for (const [use] of block.matchAll(/\bsteps\b(?:\.[\w-]+)?/gi))
       assert.ok(
-        foreground.includes(use),
+        foreground.includes(use.toLowerCase()),
         `"${use}" above the wait is no foreground step:\n${block}`,
       );
+  // An alias stands for text from elsewhere, which the rule above must have read too.
+  const anchored = above.join("\n");
+  for (const [, name] of anchored.matchAll(/(?:: |- )\*([\w-]+)/g))
+    assert.ok(anchored.includes(`&${name} `), `*${name} above the wait has its anchor elsewhere`);
 
   // The restore of the toolchain runs beside the setup action, so the action must not install it.
   assert.equal(field(setups[0], 10, "rust"), '"false"');

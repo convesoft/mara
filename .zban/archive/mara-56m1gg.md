@@ -142,8 +142,20 @@ Left as it is: the tests read the workflow as text, so an edit that the rules do
 
 The review of `7905eab6` found no defect in the workflow or the release, and confirmed the release dry run from its jobs. It named two more gaps in the same check of `ci-jobs.test.ts`: `steps.toolchain['outputs']` and `steps[ 'toolchain' ]` passed it, and an unmatched bracket in a comment after an id made its regular expression invalid.
 
-Two fixes had now tried to list the spellings of a read, and each list fell short. The check no longer lists them. Above the wait, every use of the `steps` context must be `steps.<id>` of a step that ran in the foreground, which are `scope`, `job` and `cache` today. Anything else fails, an indexed spelling too, and the test builds no regular expression from an id.
+Two fixes had now tried to list the spellings of a read, and each list fell short. The check no longer lists them. Above the wait, every use of the `steps` context must be `steps.<id>` of a step that ran in the foreground, which are `scope`, `job` and `cache` today. An indexed spelling fails too, and the test builds no regular expression from an id. The review of `aa1ac7bf` found three ways past this rule, which the next section closes.
 
 Proof, with the edit as the condition of the setup step: seven reads of a background step fail one test each (`steps['toolchain']`, `steps["toolchain"]`, `steps.toolchain.`, `steps.toolchain['outputs']`, `steps[ 'toolchain' ]`, `fromJSON(toJSON(steps)).toolchain` and `steps.souffle-wasm.`). Two reads of a foreground step pass (`steps.job.outputs.hosts` and `steps.scope['outputs'].scope`), and so does a comment with a bracket after the id of a foreground or a background step.
 
 Accepted limit: a comment at the end of a line above the wait that names `steps` in another form fails the test. A comment on a line of its own does not.
+
+## Three ways past the allowlist, and what the check is for
+
+The review of `aa1ac7bf` named three edits that passed the allowlist. The next commit closes each:
+
+- `Steps.toolchain` passed, because GitHub reads the names of an expression without regard to case and the test did not. It now compares in lower case.
+- An alias above the wait whose anchor stands elsewhere, with a condition that reads a background step, passed, because the test read only the text above the wait. Every alias above the wait must now have its anchor there.
+- A foreground step without an id put `steps.undefined` on the allowlist, so a background step with the id `undefined` could be read. Steps without an id no longer count.
+
+Proof, with the edit as the condition of the setup step: `Steps.toolchain`, `STEPS.Toolchain` and the five other reads of a background step from the section above fail one test each. So do an alias anchored in the job's outputs, an alias anchored below the wait and a background step with the id `undefined`. `steps.job.outputs.hosts`, `Steps.Job.outputs.hosts` and `steps.scope['outputs'].scope` pass, and so do the unedited files.
+
+What the check is for: it catches a slip while editing, and it is no proof. The tests read the workflow as text, so an edit that the rules do not name can pass them, such as a step above the wait that reads an environment variable which a background step sets. A read that slips through does not weaken a passing run: every step that runs a check stands below the wait, and a step above it that runs or skips wrongly shows as a failed or slower job on the pull request that adds it (inferred from the workflow, not tested).
