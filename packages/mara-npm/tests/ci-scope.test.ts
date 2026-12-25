@@ -121,7 +121,8 @@ test("a change to any support file of this checkout runs the suites that include
 
 const include = (file: string) => `#[path = "../support/${file}"]\nmod shared;\n`;
 const suites = {
-  [`${tests}/daemon/main.rs`]: include("shared.rs"),
+  // A path of a project that a test writes is no include of the support file of that name.
+  [`${tests}/daemon/main.rs`]: `${include("shared.rs")}const RULES: &str = ".mara/rules/unused.rs";\n`,
   [`${tests}/hosts/fixtures.rs`]: `const FACTS: &str = include_str!("../support/facts.dl");\n`,
   [`${tests}/hosts/main.rs`]: "mod fixtures;\n",
   [`${tests}/init.rs`]: `#[path = "support/shared.rs"]\nmod shared;\n`,

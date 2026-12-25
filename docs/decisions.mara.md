@@ -440,7 +440,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 | Enforcement | Behavioral |
 
-- Keep the code that two or more suites of `mara` share in `crates/mara/tests/support/`. Each file there holds what one group of suites uses. Each suite includes the file by its path, as a string literal that ends in the file's name.
+- Keep the code that two or more suites of `mara` share in `crates/mara/tests/support/`. Each file there holds what one group of suites uses. Each suite includes the file by its path, as a string literal that ends in `support/` and the file's name.
 - CI derives the suites to run for a changed support file from those includes. It runs the affected tests and the optimized tests for a support file that no suite includes, that another support file includes, or that the change deletes or renames.
 - **Rejected** A crate for test support. Each edit would rebuild every suite, and CI could not tell which suites use the change.
 - **Rejected** One support module for all suites. Each edit would select every suite, and each suite would warn about the items it does not use.

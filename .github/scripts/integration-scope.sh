@@ -29,15 +29,17 @@ all_suites() {
   done
 }
 
-# The entries of crates/mara/tests with a string literal that ends in the name of a support file:
-# the suites that include it, or `support` when another support file does. Nothing for a file that
-# the change deletes.
+# The entries of crates/mara/tests with a string literal that ends in `support/` and the name of a
+# support file: the suites that include it. Also `support` when another support file includes it,
+# which can name it alone. Nothing for a file that the change deletes.
 support_users() {
   [[ -f $1 ]] || return 0
   local name=${1##*/}
   # Without a match, grep exits with 1. Any other failure ends the script.
-  { grep -rlF -e "/$name\"" -e "\"$name\"" crates/mara/tests || [[ $? == 1 ]]; } |
-    sed 's|^crates/mara/tests/||; s|/.*||; s|\.rs$||' | sort -u
+  {
+    { grep -rlF "support/$name\"" crates/mara/tests || [[ $? == 1 ]]; } &&
+      { grep -rlF "\"$name\"" crates/mara/tests/support || [[ $? == 1 ]]; }
+  } | sed 's|^crates/mara/tests/||; s|/.*||; s|\.rs$||' | sort -u
 }
 
 if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
