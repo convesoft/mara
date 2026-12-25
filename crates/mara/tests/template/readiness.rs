@@ -6,11 +6,12 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::{Item, Project, accepted, draft, rows};
+use crate::{Item, Project, accepted, draft};
 
 /// Requirements with their verifications, risks around a decomposed requirement, and
-/// validations, all valid unless their name says otherwise.
-pub fn fixture() -> Vec<Item> {
+/// validations. All are valid except REQ-NONE, which has no verification, and RISK-L, which has
+/// no consequence and threatens a draft.
+fn fixture() -> Vec<Item> {
     let requirement = |id: &str| accepted(id).link("Satisfies", "NEED-N");
     let verification = |id: &str, requirement: &str| {
         accepted(id)
@@ -71,7 +72,6 @@ pub fn fixture() -> Vec<Item> {
             .field("Likelihood", "Likely")
             .link("Threatens", "REQ-L")
             .link("Threatens", "REQ-LD"),
-        // Validations.
         accepted("NEED-V1").link("Contributes to", "GOAL-G"),
         accepted("NEED-V2").link("Contributes to", "GOAL-G"),
         validation("VAL-ONE", &["NEED-V1"]),
@@ -157,12 +157,7 @@ impl Readiness {
 
     /// The arguments that supply validation `contexts` and `results` and, when `complete`, mark
     /// the results complete.
-    pub fn validation(
-        &self,
-        contexts: &[[&str; 2]],
-        results: &[Value],
-        complete: bool,
-    ) -> Vec<String> {
+    fn validation(&self, contexts: &[[&str; 2]], results: &[Value], complete: bool) -> Vec<String> {
         let mut args = vec![
             "--input".to_owned(),
             self.project.input("validation_context", &json!(contexts)),
@@ -331,9 +326,7 @@ fn a_result_for_another_candidate_or_revision_does_not_count() {
             let args = r.verification(std::slice::from_ref(&result), complete);
             assert_eq!(
                 r.rows("execute", "verification-status", &["REQ-STALE"], &args),
-                rows(&[["REQ-STALE", "VER-STALE", "accepted", status]])
-                    .into_iter()
-                    .collect::<Vec<_>>(),
+                [["REQ-STALE", "VER-STALE", "accepted", status]],
                 "{result}"
             );
             let gate = r.gate("verified", &["REQ-STALE"], &args);
@@ -427,13 +420,10 @@ fn a_validation_result_for_another_context_or_revision_does_not_count() {
                 std::slice::from_ref(&result),
                 complete,
             );
-            let row = |validation: &str, status_: &str, context: &str, result: &str| {
-                ["NEED-V1", validation, status_, context, result]
-                    .map(str::to_owned)
-                    .to_vec()
-            };
             assert!(
-                found.contains(&row("VAL-ONE", "accepted", "ctx", status)),
+                found
+                    .iter()
+                    .any(|row| *row == ["NEED-V1", "VAL-ONE", "accepted", "ctx", status]),
                 "{found:?}"
             );
             let gate = r.gate("release-ready", &["VAL-ONE"], &args);
@@ -453,23 +443,14 @@ fn a_validation_result_for_another_context_or_revision_does_not_count() {
     let args = r.validation(&[["VAL-ONE", "ctx"]], &[current], true);
     let found = r.rows("execute", "validation-status", &["NEED-V1"], &args);
     assert!(
-        found.contains(
-            &["NEED-V1", "", "", "", "pending"]
-                .map(str::to_owned)
-                .to_vec()
-        ),
+        found
+            .iter()
+            .any(|row| *row == ["NEED-V1", "", "", "", "pending"]),
         "{found:?}"
     );
     // A need or goal without an accepted validation is not validated.
     let found = r.rows("execute", "validation-status", &["NEED-N"], &args);
-    assert_eq!(
-        found,
-        vec![
-            ["NEED-N", "", "", "", "not-validated"]
-                .map(str::to_owned)
-                .to_vec()
-        ]
-    );
+    assert_eq!(found, [["NEED-N", "", "", "", "not-validated"]]);
 }
 
 #[test]
@@ -530,26 +511,22 @@ fn risks_of_ancestors_needs_and_goals_are_relevant_and_siblings_are_not() {
     let relevant = r.rows("execute", "relevant-risks", &["REQ-C"], &[]);
     assert_eq!(
         relevant,
-        rows(&[
+        [
             ["REQ-C", "RISK-GP", "accepted", "GOAL-P"],
             ["REQ-C", "RISK-NP", "accepted", "NEED-P"],
             ["REQ-C", "RISK-P", "accepted", "REQ-P"],
-        ])
-        .into_iter()
-        .collect::<Vec<_>>()
+        ]
     );
     let scope = r.rows("execute", "risk-scope", &["REQ-D"], &[]);
     assert_eq!(
         scope,
-        rows(&[
+        [
             ["REQ-D", "GOAL-P", "goal"],
             ["REQ-D", "NEED-P", "need"],
             ["REQ-D", "REQ-C", "requirement"],
             ["REQ-D", "REQ-D", "requirement"],
             ["REQ-D", "REQ-P", "requirement"],
-        ])
-        .into_iter()
-        .collect::<Vec<_>>()
+        ]
     );
     // REQ-S's HIGH risk does not block its sibling, and only the named item is judged.
     let gate = r.gate("implementation-ready", &["REQ-C"], &[]);
@@ -700,23 +677,19 @@ fn requirement_basis_keeps_every_status() {
     let r = Readiness::new(&items);
     assert_eq!(
         r.rows("execute", "requirement-basis", &["REQ-X"], &[]),
-        rows(&[
+        [
             ["REQ-X", "ADR-X", "decision", "justifies", "draft"],
             ["REQ-X", "NEED-A", "need", "satisfies", "accepted"],
             ["REQ-X", "NEED-D", "need", "satisfies", "draft"],
-        ])
-        .into_iter()
-        .collect::<Vec<_>>()
+        ]
     );
     // A justifying decision is no basis of a design.
     assert_eq!(
         r.rows("execute", "design-basis", &["DES-X"], &[]),
-        rows(&[
+        [
             ["DES-X", "GOAL-G", "contributes_to", "accepted"],
             ["DES-X", "REQ-X", "satisfies", "accepted"],
-        ])
-        .into_iter()
-        .collect::<Vec<_>>()
+        ]
     );
 }
 
@@ -731,7 +704,7 @@ fn views_keep_missing_unavailable_and_failed_apart_and_agree_with_gates() {
     let ids = ["REQ-NONE", "REQ-PASS", "REQ-TWO"];
     assert_eq!(
         r.rows("view", "delivery-readiness", &ids, &args),
-        rows(&[
+        [
             [
                 "REQ-NONE", "accepted", "invalid", "missing", "none", "clear"
             ],
@@ -744,13 +717,11 @@ fn views_keep_missing_unavailable_and_failed_apart_and_agree_with_gates() {
                 "clear"
             ],
             ["REQ-TWO", "accepted", "valid", "direct", "fail", "clear"],
-        ])
-        .into_iter()
-        .collect::<Vec<_>>()
+        ]
     );
     assert_eq!(
         r.rows("view", "requirement-verification", &ids, &args),
-        rows(&[
+        [
             ["REQ-NONE", "missing", "0", "", "none", "none"],
             [
                 "REQ-PASS",
@@ -769,9 +740,7 @@ fn views_keep_missing_unavailable_and_failed_apart_and_agree_with_gates() {
                 "unavailable"
             ],
             ["REQ-TWO", "direct", "1", "VER-TWO-B", "accepted", "fail"],
-        ])
-        .into_iter()
-        .collect::<Vec<_>>()
+        ]
     );
     // The gate over the same items reports the same facts.
     let gate = r.gate("verified", &ids, &args);
@@ -805,7 +774,7 @@ fn views_keep_missing_unavailable_and_failed_apart_and_agree_with_gates() {
     let treatment = r.rows("view", "risk-treatment", &["REQ-H", "REQ-L", "REQ-C"], &[]);
     assert_eq!(
         treatment,
-        rows(&[
+        [
             [
                 "REQ-C", "RISK-GP", "accepted", "GOAL-P", "possible", "minimal", "low", "0", "",
                 "no"
@@ -832,9 +801,7 @@ fn views_keep_missing_unavailable_and_failed_apart_and_agree_with_gates() {
                 "",
                 "unavailable"
             ],
-        ])
-        .into_iter()
-        .collect::<Vec<_>>()
+        ]
     );
     let readiness = r.rows("view", "delivery-readiness", &["REQ-H", "REQ-L"], &args);
     let risks: Vec<&str> = readiness.iter().map(|row| row[5].as_str()).collect();
@@ -864,13 +831,11 @@ fn risk_treatment_names_each_accepting_decision() {
                 .link("Threatens", "REQ-R"),
         ]
     };
-    let row = |decision: &str, blocking: &str| {
+    let row = |decision, blocking| {
         [
             "REQ-R", "RISK-K", "accepted", "REQ-R", "likely", "major", "high", "0", decision,
             blocking,
         ]
-        .map(str::to_owned)
-        .to_vec()
     };
     let treatment = |extra: Vec<Item>| {
         let mut items = base();
@@ -883,11 +848,9 @@ fn risk_treatment_names_each_accepting_decision() {
     let (rows, gate) = treatment(vec![draft("ADR-D").link("Accepts", "RISK-K")]);
     assert_eq!(rows, [row("", "blocking")]);
     assert_eq!(gate, "failed");
-    // One accepting decision: named, and the risk no longer blocks.
     let (rows, gate) = treatment(vec![accepted("ADR-A").link("Accepts", "RISK-K")]);
     assert_eq!(rows, [row("ADR-A", "no")]);
     assert_eq!(gate, "passed");
-    // Two: a row for each.
     let (rows, _) = treatment(vec![
         accepted("ADR-A").link("Accepts", "RISK-K"),
         accepted("ADR-B").link("Accepts", "RISK-K"),

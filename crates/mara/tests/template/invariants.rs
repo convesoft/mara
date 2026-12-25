@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 
 use crate::{Item, Project, accepted, draft, retired};
 
-/// The invariants of the template, by name.
 const INVARIANTS: [&str; 13] = [
     "requirement-has-basis",
     "requirement-verified",
@@ -178,7 +177,6 @@ fn requirement_verified() {
     let error = [("requirement-verified", "REQ-X")];
     let keeps = [vec![requirement.clone(), verified("REQ-X")]];
     check(std::slice::from_ref(&requirement), &error, &keeps);
-    // Only a draft verification.
     check(&[requirement, verified("REQ-X").as_draft()], &error, &[]);
 }
 

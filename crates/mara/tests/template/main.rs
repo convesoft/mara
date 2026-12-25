@@ -4,8 +4,9 @@
 //! report` to explain each failed invariant and every failed or unavailable gate row.
 //!
 //! The binary runs in direct mode (`MARA_NO_DAEMON=1`) with an environment of only `HOME` and
-//! `TMPDIR`, both inside the test's temporary directory, and a longer limit for loading a grammar;
-//! it finds the pinned `souffle` beside its own `target/` directory.
+//! `TMPDIR`, both inside the test's temporary directory, a longer limit for loading a grammar and
+//! `LLVM_PROFILE_FILE` if the test has it; it finds the pinned `souffle` beside its own `target/`
+//! directory.
 
 mod changes;
 mod code;
@@ -62,7 +63,6 @@ impl Item {
         self
     }
 
-    /// The same item with status `Draft`.
     pub fn as_draft(&self) -> Item {
         Item {
             status: "Draft".to_owned(),
@@ -170,7 +170,7 @@ impl Project {
     }
 
     /// `mara <args> --format json` in the project, in direct mode, with only `HOME`,
-    /// `TMPDIR` and the grammar load limit set.
+    /// `TMPDIR`, the grammar load limit and any inherited `LLVM_PROFILE_FILE` set.
     pub fn mara(&self, args: &[&str]) -> Run {
         let output = Command::new(env!("CARGO_BIN_EXE_mara"))
             .args(args)
@@ -315,8 +315,8 @@ impl Project {
     }
 
     /// `query report <name> --id <id>` with `args`: the item's outcome, and for each row that
-    /// caused it either `proof` or `unexplained: <reason>`. Requires one run and every row to
-    /// have one or the other, and exit status 0 only when every row is explained.
+    /// caused it either `proof` or `unexplained: <reason>`. Requires every row to have one or
+    /// the other, and exit status 0 only when every row is explained.
     #[track_caller]
     pub fn report(&self, name: &str, id: &str, args: &[&str]) -> (String, Vec<String>) {
         let mut command = vec!["query", "report", name, "--id", id, "--limit", "100"];
@@ -411,7 +411,6 @@ impl Project {
     }
 }
 
-/// A gate's result.
 #[derive(Debug)]
 pub struct Gate {
     pub outcome: String,
