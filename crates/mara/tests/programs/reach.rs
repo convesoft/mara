@@ -225,13 +225,20 @@ fn file_and_include_names_are_refused() {
 #[test]
 fn a_value_with_a_newline_and_a_tab_is_one_row() {
     let reach = Reach::new();
+    let unary = format!(
+        ".decl v(x: symbol)\nv(\"a\\nb\\tc\").\n{}",
+        admitted(", v(x), x = \"a\\nb\\tc\", 1 = count : v(_)")
+    );
+    // The same rule with the value in its row.
     let program = ".decl v(x: symbol)\nv(\"a\\nb\\tc\").\n.include \"mara.dl\"\n\
                    .decl bad(m: Mid, x: symbol)\n\
                    bad(m, x) :- item(m, _, _, \"accepted\", _, _), v(x), x = \"a\\nb\\tc\", \
                    1 = count : v(_).\n";
-    let run = reach.validate(program, &[]);
-    assert_eq!(run.with_code("as-error").len(), 2, "{run:#?}");
-    assert_eq!(run.with_code("as-warning").len(), 2);
+    for program in [&unary, program] {
+        let run = reach.validate(program, &[]);
+        assert_eq!(run.with_code("as-error").len(), 2, "{run:#?}");
+        assert_eq!(run.with_code("as-warning").len(), 2);
+    }
     let query = reach.sandbox.mara(&QUERY);
     let rows = query.json["rows"].as_array().unwrap().iter();
     let mut values: Vec<&Value> = rows.map(|row| &row["values"]).collect();

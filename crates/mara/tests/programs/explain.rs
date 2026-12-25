@@ -394,6 +394,24 @@ outer(m) :- middle(m), title(m, _).
         leaves.len() == need.len() && facts.all(|fact| leaves.contains(&fact))
     });
     assert!(states_need, "{proof:#}");
+    // Each step rests on what the rule that it reports names, whichever rule Soufflé picks.
+    for step in nodes(proof) {
+        let Some(rule) = step["rule"].as_str() else {
+            continue;
+        };
+        let (_, body) = rule.split_once(" :- ").unwrap();
+        let named: Vec<&str> = (body.split("), "))
+            .map(|atom| atom.split('(').next().unwrap())
+            .collect();
+        let children = step["children"].as_array().unwrap().iter();
+        let found: Vec<String> = children
+            .map(|child| match child["absent"].as_str() {
+                Some(atom) => format!("!{}", atom.split('(').next().unwrap()),
+                None => child["relation"].as_str().unwrap().to_owned(),
+            })
+            .collect();
+        assert_eq!(found, named, "{rule}: {proof:#}");
+    }
     let absent = json!({"absent": "edge(_,m,_,_,_)"});
     let titles = [1, 2, 3].map(title_leaf);
     let revisions = [1, 2, 3].map(|n| revision_leaf(&sandbox, n));
@@ -735,6 +753,9 @@ fn a_leaf_about_a_shared_mid_is_not_placed() {
     let mut expected = item_leaf(2);
     expected["values"][0] = json!(mid(1));
     assert_eq!(leaves(proof), [&expected], "{proof:#}");
+    // The document can still be read.
+    let get = sandbox.mara(&["get", DOCUMENT]);
+    assert_eq!(get.status, 0, "{get:#?}");
 }
 
 /// A relation the program states by facts, as the `engineering` template's `relation_class`:
