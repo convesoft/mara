@@ -102,7 +102,7 @@ jobs:
         if: inputs.suite == 'hosts' && steps.scope.outputs.browser == 'true' && steps.souffle-wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/emscripten
 
-      - name: Restore the latest nightly baseline for this architecture
+      - name: Restore the newest baseline for this architecture
         if: inputs.suite == 'hosts' && contains(fromJSON('["affected","in-process"]'), steps.scope.outputs.scope)
         uses: actions/cache/restore@v6
         with:
@@ -110,8 +110,12 @@ jobs:
             target/affected/bin/cargo-affected
             target/affected/coverage.db
             target/affected/nx-rust-context.json
-          key: affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}
-          restore-keys: affected-v2-${{ runner.arch }}-
+          # No key matches exactly: each baseline's key ends in the number of its run. The newest
+          # of the base commit comes first, then the newest of any commit.
+          key: affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
+          restore-keys: |
+            affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
+            affected-v2-${{ runner.arch }}-
 
       - name: Install host prerequisites
         if: inputs.suite == 'hosts'
