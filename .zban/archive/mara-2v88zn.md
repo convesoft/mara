@@ -1,8 +1,9 @@
 ---
 title: Validate only, when a pull request changes only the agent rules
-status: in-progress
+status: done
 type: task
 created_at: 2026-12-25T14:15:41Z
+closed_at: 2026-12-25T15:34:57Z
 ---
 
 ## Goal
@@ -28,4 +29,17 @@ Not part of this change: `queries/` forced the full run alone in 12 of the 78 pu
 - [x] Give `AGENTS.md` the scope of documents in `integration-scope.sh`
 - [x] Add the cases to `packages/mara-npm/tests/ci-scope.test.ts`
 - [x] State the rule in the Continuous integration section
-- [ ] Follow the pull request through its checks
+- [x] Show the new scope with the script's tests, because the pull request itself changes the script and so gets a full run
+
+## Summary of Changes
+
+A pull request that changes only `AGENTS.md`, `docs/` and `.zban/` takes the validation scope. A push to `main` keeps its full run. `packages/AGENTS.md` and `README.md` still get a full run.
+
+Proof: `pnpm run checks:fast` exits 0 on `0c19c8b6`. `ci-scope.test.ts` passes its 10 cases, and 2 of them fail without the change to the script. An independent thermo-nuclear review cleared `0c19c8b6`.
+
+Expected effect: 8 of the 150 pull requests of the 10 days to 2026-12-25 changed `AGENTS.md` as their only path with a full run, so about 24 in 30 days. Each of their runs takes about 80 s in place of about 295 s. The count is measured and the effect is inferred from it.
+
+Ruled out:
+
+- `queries/` and `.mara/` in the same scope. Both feed `mara project validate` and the template tests, so which suites read them needs a look first.
+- `.github/` and `scripts/`. A wrong workflow is caught only by running it.
