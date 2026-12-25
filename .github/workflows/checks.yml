@@ -62,7 +62,7 @@ jobs:
         run: echo "hosts=true" >> "$GITHUB_OUTPUT"
 
       # The restores and the setup action need nothing from each other, so they run side by side
-      # until the step that waits for them. One after another they took 20 s of a Native job on x64.
+      # until the step that waits for them.
       #
       # The pinned Rust toolchain, which setup otherwise downloads on every job. Its directories
       # start with the version, and those of the image's own toolchain do not. The setup action
