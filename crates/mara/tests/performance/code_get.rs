@@ -112,6 +112,18 @@ fn code_tree_with_a_problem(corpus: &Corpus) {
     fs::create_dir_all(directory.join("hidden/.gitignore")).unwrap();
 }
 
+/// Requires that the validation `run` listed the code files: only a listing reports the problem of
+/// [`code_tree_with_a_problem`].
+fn lists_code(run: &cli::Run) {
+    let validated: Value = serde_json::from_slice(&run.output.stdout).unwrap();
+    assert!(
+        validated
+            .to_string()
+            .contains("hidden/.gitignore is not a regular file"),
+        "a listing of the code files reports the problem: {validated}"
+    );
+}
+
 /// The addresses of a `get` that reads no code: the path of the document of the corpus's first
 /// item, a line in it, and a path that no code include pattern matches and that is no input.
 /// Each with whether it succeeds.
@@ -148,14 +160,7 @@ fn cold_get_of_a_document_reads_no_code() {
         let mut env: Vec<(&str, &Path)> = home.iter().map(|h| ("HOME", h.path())).collect();
         env.push(("TMPDIR", scratch.path()));
         let validate = ["--format", "json", "project", "validate"];
-        let validated = cli::run_any(corpus.root(), &validate, &env);
-        let validated: Value = serde_json::from_slice(&validated.output.stdout).unwrap();
-        assert!(
-            validated
-                .to_string()
-                .contains("hidden/.gitignore is not a regular file"),
-            "a listing of the code files reports the problem: {validated}"
-        );
+        lists_code(&cli::run_any(corpus.root(), &validate, &env));
         let by_id = cli::run_with(corpus.root(), &["get", &corpus.first_id], &env, 0).work;
         assert_eq!(by_id.snapshot_builds, 1, "{by_id:?}, grammar {grammar}");
         for (address, succeeds) in document_addresses(&corpus) {
@@ -286,8 +291,11 @@ fn warm_get_of_code_reads_no_document() {
         );
         // A listing of the code files, then a request that reads documents only and drops the
         // code directories from the inventory: the session still keeps what `get` checks.
-        cli::run_any(corpus.root(), &["project", "validate"], &session.env);
+        let before = session.served();
+        let validate = ["--format", "json", "project", "validate"];
+        lists_code(&cli::run_any(corpus.root(), &validate, &session.env));
         session.run(&["item", "list"], 0);
+        assert_eq!(session.served(), before + 2, "the daemon served both");
         let (work, _) = session.get(&line, 0);
         assert_eq!(
             work,

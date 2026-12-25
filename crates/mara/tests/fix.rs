@@ -31,6 +31,7 @@ const B: &str = "01M7FWCTQDEP64X7ERJ8TV33P5";
 const C: &str = "01M7FWCTQND76J0W53DRMFFE04";
 const D: &str = "01M7FWCTQW7KS5BNRBB0T0P0CK";
 const E: &str = "01M7FWCTR3AKDKGR7RGDD4CYY3";
+const F: &str = "01M7FWCTR9N5W2Q8ZKX4V6T1HB";
 const MISSING: &str = "01M7FWCTRCY4P0QDN4YEV83AWH";
 
 /// An item of type `Requirement` with the ID `id`, `rows` after its `Status` row, each ending
@@ -596,7 +597,7 @@ fn rewrites_stale_link_paths_and_relation_text() {
     );
     let target = page("B", &[item(B, "REQ-B", "", "Body.")]);
     let project = Project::with(&[
-        ("docs/one/a.mara.md", source.clone()),
+        ("docs/one/a.mara.md", source),
         ("docs/two/b.mara.md", target),
     ]);
     let path = "docs/one/a.mara.md";
@@ -609,16 +610,19 @@ fn rewrites_stale_link_paths_and_relation_text() {
     assert_eq!(project.diagnostics(), expected);
     assert_eq!(project.fix().repairs(), expected);
     // The relation link is written as the writer writes it; mention text stays.
-    let fixed = source
-        .replace(
-            &format!("[REQ-OLD](../b.mara.md?raw=1#{B} \"Detail\")"),
-            &format!("[REQ-B](../two/b.mara.md#{B})"),
-        )
-        .replace("(../b.mara.md#", "(../two/b.mara.md#")
-        .replace("<../b.mara.md#", "<../two/b.mara.md#");
+    let fixed = page(
+        "A",
+        &[
+            item(
+                A,
+                "REQ-A",
+                &format!("| Refines | [REQ-B](../two/b.mara.md#{B}) |\n"),
+                &format!("See [the *second* item](../two/b.mara.md#{B} \"Title\")."),
+            ),
+            format!("Narrative about [REQ-OLD][r].\n\n[r]: <../two/b.mara.md#{B}>\n"),
+        ],
+    );
     assert_eq!(project.read(path), fixed);
-    assert!(fixed.contains("[the *second* item](../two/b.mara.md#"));
-    assert!(fixed.contains("Narrative about [REQ-OLD][r]."));
     assert_eq!(project.diagnostics(), []);
 }
 
@@ -896,6 +900,10 @@ fn repairs_malformed_item_formatting() {
 
 #[test]
 fn supplies_no_heading_type_or_id_and_keeps_both_copies() {
+    // Whole but for its type.
+    let untyped = item(F, "REQ-F", "", "Body.")
+        .replace("| Type | Requirement |\n| --- | --- |\n", "")
+        .replace("| ID | REQ-F |\n", "| ID | REQ-F |\n| --- | --- |\n");
     let files = [
         (
             "docs/a.mara.md",
@@ -927,10 +935,16 @@ fn supplies_no_heading_type_or_id_and_keeps_both_copies() {
             "docs/copy-2.mara.md",
             page("Two", &[item(E, "REQ-E", "", "Body.")]),
         ),
+        ("docs/untyped.mara.md", page("Untyped", &[untyped])),
     ];
     let project = Project::with(&files);
     let diagnostics = project.diagnostics();
-    let codes: Vec<&str> = diagnostics.iter().map(|(code, ..)| code.as_str()).collect();
+    let untyped = at("incomplete-item", "docs/untyped.mara.md", 5);
+    assert!(diagnostics.contains(&untyped), "{diagnostics:?}");
+    let codes: Vec<&str> = (diagnostics.iter())
+        .filter(|diagnostic| **diagnostic != untyped)
+        .map(|(code, ..)| code.as_str())
+        .collect();
     for code in [
         "incomplete-item",
         "missing-row",
@@ -943,7 +957,6 @@ fn supplies_no_heading_type_or_id_and_keeps_both_copies() {
     let tree = project.tree();
     let run = project.fix();
     assert_eq!(run.repairs(), []);
-    assert!(run.stdout.contains("\"repairs_total\":0"), "{run:?}");
     assert_eq!(project.tree(), tree);
     assert_eq!(project.diagnostics(), diagnostics);
 }

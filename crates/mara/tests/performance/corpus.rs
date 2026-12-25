@@ -16,7 +16,18 @@ mod tests {
     fn a_seed_gives_the_same_files() {
         let first = files(Corpus::generate(1, SEED).root());
         assert_eq!(first, files(Corpus::generate(1, SEED).root()));
-        assert_ne!(first, files(Corpus::generate(1, SEED + 1).root()));
+        // Another seed gives other documents and other code, not only another README, which names
+        // the seed.
+        let other = files(Corpus::generate(1, SEED + 1).root());
+        for suffix in [".mara.md", ".rs"] {
+            let of = |files: &[(PathBuf, Vec<u8>)]| -> Vec<Vec<u8>> {
+                (files.iter())
+                    .filter(|(path, _)| path.to_string_lossy().ends_with(suffix))
+                    .map(|(_, contents)| contents.clone())
+                    .collect()
+            };
+            assert!(of(&first) != of(&other), "the same `{suffix}` files");
+        }
     }
 
     #[test]

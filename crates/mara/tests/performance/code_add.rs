@@ -1,6 +1,7 @@
 //! Measure grammar installation against a loopback repository and check that other operations
 //! make no remote connections.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -200,7 +201,7 @@ struct Probe {
 /// `mara mcp`, as the harness's cases run them, with the corpus's one grammar pin naming the
 /// counting loopback repository and the per-user cache, valid and empty, inside the test's `HOME`:
 /// no connection, the expected exit status, and `unavailable-grammar` in the result of each one
-/// that reads code and returns diagnostics.
+/// that reads code.
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 #[cfg(target_os = "linux")]
@@ -232,17 +233,19 @@ fn no_other_operation_connects_to_another_machine() {
         .filter(|words| !["code add", "code update"].contains(&words.as_str()))
         .collect();
     let probes = probes(&corpus, outside.path(), &operations);
+    // The daemon's cycle and the tools of `mcp` follow the loop over the other operations.
+    let probed_apart = ["daemon status", "daemon start", "daemon stop", "mcp"];
+    let listed: BTreeSet<&str> = operations.iter().map(String::as_str).collect();
+    let probed: BTreeSet<&str> = (probes.iter().map(|(words, _)| words.as_str()))
+        .chain(probed_apart)
+        .collect();
+    assert_eq!(listed, probed, "the usage lists the operations probed here");
     let env = [("HOME", home.path())];
     for words in &operations {
-        if words == "mcp" {
-            continue; // Its tools follow.
+        if probed_apart.contains(&words.as_str()) {
+            continue;
         }
-        if words.starts_with("daemon ") {
-            continue; // The daemon's cycle follows.
-        }
-        let found: Vec<&(String, Probe)> = probes.iter().filter(|(w, _)| w == words).collect();
-        assert!(!found.is_empty(), "no probe of `mara {words}`: add one");
-        for (_, probe) in found {
+        for (_, probe) in probes.iter().filter(|(w, _)| w == words) {
             let mut args = vec!["--format".to_owned(), "json".to_owned()];
             args.extend(words.split(' ').map(str::to_owned));
             args.extend(probe.args.iter().cloned());
@@ -258,9 +261,7 @@ fn no_other_operation_connects_to_another_machine() {
             let name = format!("mara {}", args.join(" "));
             assert_eq!(server.connections(), 0, "{name}");
             assert_eq!(status, Some(probe.status), "{name}: {text}");
-            let failed = text.starts_with("{\"format_version\":1,\"error\"");
-            assert_eq!(failed, probe.fails, "{name}: {text}");
-            reports_fallback(&name, probe.code, &text);
+            probe.check(&name, &text);
         }
     }
 
@@ -309,17 +310,14 @@ fn no_other_operation_connects_to_another_machine() {
             String::from_utf8_lossy(&run.output.stderr)
         );
         assert_eq!(server.connections(), 0, "mara {args:?}");
-        reports_fallback(&format!("mara {args:?}"), args == validate, &text);
-    }
-    assert!(daemons.running().is_empty(), "a daemon runs after `stop`");
-    for words in &operations {
-        if words.starts_with("daemon ") {
-            assert!(
-                ["daemon status", "daemon start", "daemon stop"].contains(&words.as_str()),
-                "no probe of `mara {words}`: add one"
-            );
+        if args == validate {
+            let (_, probe) = (probes.iter())
+                .find(|(words, _)| words == "project validate")
+                .expect("a probe of the validation");
+            probe.check("the daemon's validation", &text);
         }
     }
+    assert!(daemons.running().is_empty(), "a daemon runs after `stop`");
 
     // Every tool of `tools/list`, one session each, the server's `HOME` the same.
     let listing = mcp::session(corpus.root(), &env, &[]);
@@ -356,8 +354,8 @@ fn no_other_operation_connects_to_another_machine() {
             assert_eq!(failed, Some(probe.fails), "{case}: {response}");
             let text = response["result"]["content"][0]["text"]
                 .as_str()
-                .unwrap_or("");
-            reports_fallback(&case, probe.code, text);
+                .unwrap_or_else(|| panic!("{case}: no text in {response}"));
+            probe.check(&case, text);
         }
     }
     let left: Vec<PathBuf> = fs::read_dir(&cache)
@@ -449,25 +447,26 @@ fn clear(outside: &Path) {
     }
 }
 
-/// Requires `unavailable-grammar` in the JSON result `text` of an operation that reads code
-/// when that result carries diagnostics, as a failure's `error` does too.
-fn reports_fallback(name: &str, code: bool, text: &str) {
-    let Ok(result) = serde_json::from_str::<Value>(text) else {
-        return;
-    };
-    let diagnostics = match &result["diagnostics"] {
-        Value::Array(diagnostics) => diagnostics,
-        _ => match &result["error"]["diagnostics"] {
-            Value::Array(diagnostics) => diagnostics,
-            _ => return,
-        },
-    };
-    if code {
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d["code"] == "unavailable-grammar"),
-            "{name}: no unavailable-grammar in {text}"
-        );
+impl Probe {
+    /// Requires in `text` the JSON result or failure that the probe expects, with
+    /// `unavailable-grammar` in the diagnostics of an operation that reads code.
+    fn check(&self, name: &str, text: &str) {
+        let result: Value = serde_json::from_str(text)
+            .unwrap_or_else(|error| panic!("{name}: not JSON ({error}): {text}"));
+        assert_eq!(result["format_version"], 1, "{name}: {text}");
+        let failure = result.get("error");
+        let failed = failure.map(Value::is_object);
+        assert_eq!(failed, self.fails.then_some(true), "{name}: {text}");
+        if self.code {
+            let diagnostics = failure.unwrap_or(&result)["diagnostics"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}: no diagnostics in {text}"));
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d["code"] == "unavailable-grammar"),
+                "{name}: no unavailable-grammar in {text}"
+            );
+        }
     }
 }
