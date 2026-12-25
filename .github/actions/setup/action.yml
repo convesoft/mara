@@ -5,11 +5,16 @@ name: Set up the toolchains and dependencies
 description: >-
   Installs the Rust toolchain that rust-toolchain.toml pins, the pnpm of packageManager, Node 26
   and the pinned cargo-nextest and cargo-hakari, then runs pnpm install --frozen-lockfile.
+inputs:
+  rust:
+    description: Whether to install the Rust toolchain.
+    default: "true"
 runs:
   using: composite
   steps:
     # Installs what rust-toolchain.toml pins.
-    - shell: bash
+    - if: inputs.rust == 'true'
+      shell: bash
       run: rustup toolchain install
     # Installs the pnpm version that `packageManager` in package.json names.
     - uses: pnpm/action-setup@v6
