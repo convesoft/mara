@@ -206,7 +206,8 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - Keep a full run at 10 jobs while the organization's plan runs 20 jobs at once. Two concurrent runs then start without waiting. The jobs of further runs wait for a runner.
 - Let squash auto-merge land a pull request that [is behind `main`](distribution.mara.md#merge-without-the-latest-main). The full run on `main` detects pull requests that pass separately but fail together, and a release needs that run to pass for its code.
 - **Rejected** Two functional shards per architecture, balanced by whole test binaries and their measured durations. One runner ran five binaries with 969 s of test time in 136 s, and no assignment of binaries to two runners could shorten the longer one below that.
-- **Rejected** Splitting Hosts over two runners and moving the unit tests to a runner of their own. A full run then starts 16 jobs. It took 174 s where 10 jobs took 183 s, and a second concurrent run waited 117 s for runners.
+- **Rejected** Splitting Hosts over two runners and moving the unit tests to a runner of their own. A full run then starts 14 jobs, so two concurrent runs no longer fit the plan. In one run each, the slowest Hosts job fell from 153 s to 122 s, but the slowest Native shard took 151 s and the release checks 143 s, and they bound the run.
+- **Rejected** Native shards by count or by slice in place of the hash. None of the three kinds knows a test's duration. With the durations of one run, the slowest of three shards would need 70 to 81 s for its tests under each kind, and where three tests of 25 to 43 s land decided the order.
 - **Rejected** Requiring the latest `main`, with a GitHub App that updates stale branches. Each merge made the other branches stale, so most pull requests repeated their checks, and the updater served one pull request at a time.
 - **Rejected** A merge queue. It would require another check even when the branch already includes `main`.
 

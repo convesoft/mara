@@ -26,8 +26,8 @@ Touches ADR-CI-CHECKS, which names two functional shards per architecture.
 
 ## Tasks
 
-- [ ] Split the native tests over hash partitions, so that every test stays in exactly one shard without a list to maintain
-- [ ] Leave on Hosts only the tests that need its browser and Node setup
-- [ ] Keep both required check names and require every shard explicitly
+- [x] Split the native tests over hash partitions, so that every test stays in exactly one shard without a list to maintain
+- [x] Leave on Hosts only the tests that need its browser and Node setup
+- [x] Keep both required check names and require every shard explicitly
 - [ ] Measure at least five full runs per side, alternated with the unchanged configuration
-- [ ] Update ADR-CI-CHECKS and the Continuous integration section
+- [x] Update ADR-CI-CHECKS and the Continuous integration section
