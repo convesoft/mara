@@ -3,8 +3,8 @@
 # checks them with `.github/scripts/release-tarballs.sh collect`.
 name: Collect the verified tarballs
 description: >-
-  Downloads the tarballs that the Pack dispatcher and Build jobs uploaded and checks them against
-  the checksums that each Build job recorded after its install verification.
+  Downloads the tarballs that the Pack dispatcher and Verify install jobs uploaded and checks them
+  against the checksums that each Verify install job recorded.
 inputs:
   packages:
     description: The JSON list of {name, native, tarball} that the Prepare job wrote, native packages first.

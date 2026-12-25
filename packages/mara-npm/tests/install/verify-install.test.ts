@@ -638,8 +638,8 @@ test.runIf(glibc).each([
   );
 });
 
-// The files that Git tracks under `docs/` at the checkout's HEAD are, in the release workflow's Build
-// and Registry check jobs, those of the recorded commit.
+// The files that Git tracks under `docs/` at the checkout's HEAD are, in the release workflow's
+// Verify install and Registry check jobs, those of the recorded commit.
 // @mara verifies ADR-BUNDLED-DOCS
 test("the installed dispatcher's docs/ equals the checkout's", () => {
   const directory = path.join(installed, "node_modules", ...dispatcherName.split("/"));
