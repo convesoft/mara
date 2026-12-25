@@ -52,10 +52,31 @@ Proof: without the start, `library_parity` fails with "implemented: the daemon's
 
 ## Third fix round, after the review of `d8194571`
 
-The review found the daemon fix sound and audited what each case of the three old modules left behind for the cases after it: 14 cases of `library_parity`, 10 of `browser_limits` and 15 of `browser_programs`. One more dependency was lost. On `main` the case over four hosts left its browser workspace open on the page, and the case "Workspace handles JavaScript arguments and options" then created a second one through `createWorkspace`. No other test creates a workspace beside a live one.
+The review found the daemon fix sound and audited what each case of the three old modules left behind for the cases after it: 14 cases of `library_parity`, 10 of `browser_limits` and 15 of `browser_programs`. One more dependency was lost. On `main` the case over four hosts left its browser workspace open on the page, and the case "Workspace handles JavaScript arguments and options" then created a second one through `createWorkspace`. No other test creates a workspace through the public factory beside a live one. `browser/workspace.test.ts` creates one through a raw worker.
 
 That case now opens a workspace of the page's harness first, lets the library create its own, and then requires that the first still lists the items of its own files, as the CLI does. Then it closes it.
 
 Proof: without the first workspace the case fails with a `TypeError` in place of the list. With it, `pnpm nx run mara:test --skip-nx-cache --test hosts` passes its 14 tests. No edit of the product was tried, so the proof is of the case's setup and not of a regression it would catch.
 
 The premise that failed twice: a split that moves cases unchanged keeps what they prove. It does not when a case relied on what an earlier case left behind, a running daemon or an open workspace. The audit above is the direct test of that premise for all three modules.
+
+## Measurement with #358, and what bounds the last Hosts job
+
+Ten reruns per side on 2026-12-25, as simultaneous pairs from 22:21 to 23:06 UTC, none dropped. Both sides merge `main` at `4895a02a`. The candidate holds this change at `d8194571` together with #358. `a8b73ada` adds one workspace and one read to one case after it. Medians in seconds, with ranges:
+
+| | `main`, run 51855971187 | Both changes, run 51855971638 |
+| --- | --- | --- |
+| Wall time, from the request to the end of the required checks | 143.5 (127 to 154) | 149 (127 to 156) |
+| Runner time of all jobs | 1,330.5 (1,278 to 1,421) | 1,244 (1,228 to 1,321) |
+| End of the last Hosts job on x64 | 116.5 (89 to 146) | 135 (106 to 145) |
+| End of the last Native job on x64 | 129.5 (114 to 137) | 105 (95 to 114) |
+| End of the last Release job on x64 | 111 (82 to 133) | 104.5 (86 to 120) |
+
+The two changes together do not shorten a run. A Hosts job on x64 ended last in eight of the ten reruns of the candidate. An earlier series of five reruns had shown 154 s against 132 s. That was the draw of the runners, as the logs of `hosts-x64-2` show.
+
+- The runners differ in speed by a factor of two. The builds before the tests of that job took 11 to 30 s for the same work, and the tests after them scaled with it. The candidate drew slower runners in this series, with a median of 27 s for those builds against 22 s on `main`.
+- At equal speed the split shortens the host tests of that job. After builds of 26 s or more they took 57 to 75 s on `main` and 46 to 56 s here. After builds of 18 s or less they took 38 to 42 s and 25 to 26 s.
+- The job does not get shorter, because the npm tests beside the host tests bound it. On `main` they ended 1 to 2 s after the host tests. Here they ended 11 to 18 s after them, after 37 to 74 s. One file sets that time: `tests/pack.test.ts` took 35.5 s of a duration of 36.9 s in one run.
+- `browser_joins` is the longest host test of that job in every rerun, with 25 to 56 s. With one native run it took 18 to 38 s in five reruns of `fceef5f6`.
+
+So this change pays only when the npm tests end before the host tests. A follow-up splits `pack.test.ts`. If `browser_joins` then bounds the job, split it by the shape of its chain.
