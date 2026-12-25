@@ -13,7 +13,7 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::diagnostic::Diagnostic;
-use crate::document::{self, Document, Item, Row, front_matter, lines};
+use crate::document::{self, Document, Item, Row, front_matter, is_blank, lines};
 use crate::fix::{DocumentFix, LinkChange};
 use crate::snapshot::{ParsedFile, Snapshot};
 use crate::work::WorkCounts;
@@ -609,7 +609,6 @@ pub(crate) fn remove_rows(
     {
         return None;
     }
-    let start = around.line_start(first.span.start);
     let mut changes: Vec<_> = rows
         .iter()
         .map(|row| RowChange::Remove { at: row.span.start })
@@ -640,16 +639,10 @@ pub(crate) fn remove_rows(
         // Stop before the line ending. A trailing removal can start there at EOF.
         header.push_str(&contents[padded_end(contents.as_bytes(), first.span.end)..header_end]);
         header.push_str(delimiter);
-        (start..end, header)
+        (around.line_start(first.span.start)..end, header)
     } else {
-        let end = around.line_end(last.span.end);
-        let start = if contents[..end].ends_with(['\r', '\n']) {
-            start
-        } else {
-            // One run at EOF takes just the preceding line ending.
-            contents[..start].trim_end_matches(['\r', '\n']).len()
-        };
-        (start..end, String::new())
+        let removed = around.removal(first.span.start..last.span.end);
+        (removed, String::new())
     };
     Some(Splice {
         range,
@@ -663,20 +656,11 @@ pub(crate) fn remove_rows(
 /// rewritten when its number of columns differs from that row's cells, as a table needs. `None`
 /// for a header row with no row after it, which would leave no table.
 pub fn remove_row(contents: &str, item: &Item, row: &Row) -> Option<Splice> {
-    let line_start = |at: usize| contents[..at].rfind(['\n', '\r']).map_or(0, |at| at + 1);
-    let line_end = |at: usize| at + lines(&contents[at..]).next().map_or(0, str::len);
+    let around = Around { contents, floor: 0 };
     let expect = Expect::Row(RowChange::Remove { at: row.span.start });
     if row.span.start != item.table.start {
-        let (start, end) = (line_start(row.span.start), line_end(row.span.end));
-        // A last line without a line ending takes the one before it, so the file still ends
-        // without one.
-        let ended = contents[..end].ends_with(['\n', '\r']);
-        let start = match ended {
-            true => start,
-            false => contents[..start].trim_end_matches(['\n', '\r']).len(),
-        };
         return Some(Splice {
-            range: start..end,
+            range: around.removal(row.span.clone()),
             text: String::new(),
             expect,
         });
@@ -686,8 +670,8 @@ pub fn remove_row(contents: &str, item: &Item, row: &Row) -> Option<Splice> {
         .iter()
         .find(|other| other.span.start > row.span.end)?;
     let promoted = &contents[next.span.clone()];
-    let header_end = line_end(row.span.end);
-    let delimiter_end = line_end(header_end);
+    let header_end = around.line_end(row.span.end);
+    let delimiter_end = around.line_end(header_end);
     let delimiter = &contents[header_end..delimiter_end];
     let content = delimiter.trim_end_matches(['\n', '\r']);
     let columns = cells(promoted);
@@ -699,9 +683,9 @@ pub fn remove_row(contents: &str, item: &Item, row: &Row) -> Option<Splice> {
             &delimiter[content.len()..]
         ),
     };
-    let rest = &contents[delimiter_end..line_start(next.span.start)];
+    let rest = &contents[delimiter_end..around.line_start(next.span.start)];
     Some(Splice {
-        range: row.span.start..line_end(next.span.end),
+        range: row.span.start..around.line_end(next.span.end),
         text: format!(
             "{promoted}{}{delimiter}{rest}",
             &contents[row.span.end..header_end]
@@ -732,11 +716,6 @@ pub fn set_value(row: &Row, value: &str) -> Splice {
             value: read_value(value),
         }),
     }
-}
-
-/// Whether `line`, with its line ending, holds only spaces and tabs.
-fn is_blank(line: &str) -> bool {
-    line.trim_matches([' ', '\t', '\n', '\r']).is_empty()
 }
 
 /// Whether `line` is a thematic break: three or more `-`, `*` or `_` of one kind, with spaces or
@@ -793,6 +772,18 @@ impl Around<'_> {
     /// Where the line that holds byte `at` ends, after its line ending.
     fn line_end(&self, at: usize) -> usize {
         at + lines(&self.contents[at..]).next().map_or(0, str::len)
+    }
+
+    /// The bytes to remove so that the lines of `span` go, their line endings included. A last
+    /// line without a line ending takes the one before `span`, so the file still ends without one.
+    fn removal(&self, span: Range<usize>) -> Range<usize> {
+        let start = self.line_start(span.start);
+        let end = self.line_end(span.end);
+        if self.contents[..end].ends_with(['\n', '\r']) {
+            return start..end;
+        }
+        let before = &self.contents[..start];
+        before.trim_end_matches(['\n', '\r']).len()..end
     }
 
     /// The last line that is not blank before the line starting at `start`.

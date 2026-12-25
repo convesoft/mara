@@ -13,7 +13,7 @@ use crate::snapshot::Snapshot;
 use crate::validation::list;
 
 use super::page::{self, text_len};
-use super::{Documents, FORMAT_VERSION, ReadError, TOO_LARGE, result_key};
+use super::{Documents, FORMAT_VERSION, ReadError, result_key};
 
 /// A node that a request names: an item, a narrative unit or a whole document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,8 +354,7 @@ pub fn get(
         }
         Named::Document(index) => {
             let document = &snapshot.documents()[index];
-            let contents = std::str::from_utf8(&document.file.contents)
-                .map_err(|_| ReadError::NotText(format!("{} is not UTF-8 text", document.path)))?;
+            let contents = text(&document.file.contents, &document.path)?;
             (contents, &[], 0..contents.len(), None)
         }
     };
@@ -491,10 +490,7 @@ fn page_of(
         out
     };
     let (path, node_line) = node.location();
-    let too_large = |what: String, line: usize| {
-        let message = format!("{what} cannot fit a page of {PAGE_BYTES} bytes");
-        ReadError::TooLarge(Box::new(Diagnostic::error(TOO_LARGE, path, line, message)))
-    };
+    let too_large = |what: String, line: usize| page::too_large(&what, path, line);
     let fixed = write(&[], "", Some(&page::longest_cursor(key))).len();
     let budget = PAGE_BYTES
         .checked_sub(fixed)

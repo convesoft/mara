@@ -5,10 +5,8 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::diagnostic::Diagnostic;
-use crate::document::{Node, Zone, label_name, words};
+use crate::document::{self, Node, Zone, label_name, line_count, words};
 use crate::json::Object;
-use crate::paging::PAGE_BYTES;
 use crate::schema::FieldKind;
 use crate::snapshot::Snapshot;
 
@@ -17,7 +15,7 @@ use crate::snapshot::edits_allowed;
 use super::distance::within;
 use super::node::{ItemSummary, Named, NodeSummary};
 use super::page::{self, Envelope};
-use super::{Documents, Page, Paging, ReadError, TOO_LARGE, result_key};
+use super::{Documents, Page, Paging, ReadError, result_key};
 
 /// Filters of search and `item list`. Values within one filter are alternatives; filters, and
 /// field filters of different keys, all apply. Every value matches exactly; keys, type names,
@@ -416,7 +414,7 @@ pub fn search(
                 json,
             )
         },
-        |hit| too_large(&hit.node),
+        |hit| too_large(hit.node.location()),
     )
 }
 
@@ -472,7 +470,7 @@ fn excerpt(snapshot: &Snapshot, node: Node, at: Option<usize>) -> Excerpt {
     });
     let Some(at) = at else {
         let anchor = |line: &str| line.starts_with("<a id=\"") && line.ends_with("\"></a>");
-        let lines = source_lines(&contents[line_of(span.start).start..span.end]);
+        let lines = document::lines(&contents[line_of(span.start).start..span.end]);
         let mut lines = lines
             .enumerate()
             .map(|(index, line)| (first + index, line.trim()))
@@ -489,7 +487,7 @@ fn excerpt(snapshot: &Snapshot, node: Node, at: Option<usize>) -> Excerpt {
         };
     };
     let lines = line_of(at);
-    let line = first + line_breaks(&contents[span.start..at]);
+    let line = first + line_count(&contents[span.start..at]);
     let text = &contents[lines.clone()];
     let indent = text.len() - text.trim_start().len();
     let text = text.trim();
@@ -500,27 +498,10 @@ fn excerpt(snapshot: &Snapshot, node: Node, at: Option<usize>) -> Excerpt {
     Excerpt { line, text }
 }
 
-/// The line breaks in `text`: LF, CRLF or a lone CR.
-fn line_breaks(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    let lone_cr = |at: usize| bytes[at] == b'\r' && bytes.get(at + 1) != Some(&b'\n');
-    (0..bytes.len())
-        .filter(|&at| bytes[at] == b'\n' || lone_cr(at))
-        .count()
-}
-
-/// The lines of `text`, ending at LF, CRLF or a lone CR, without their endings.
-fn source_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.split('\n')
-        .flat_map(|line| line.strip_suffix('\r').unwrap_or(line).split('\r'))
-}
-
-/// The error of a record that cannot fit a page, at the node's location.
-pub(crate) fn too_large(node: &NodeSummary) -> ReadError {
-    let (path, line) = node.location();
-    let message =
-        format!("what the result says of {path}:{line} cannot fit a page of {PAGE_BYTES} bytes");
-    ReadError::TooLarge(Box::new(Diagnostic::error(TOO_LARGE, path, line, message)))
+/// The error of a record that cannot fit a page, at the path and line of its node.
+fn too_large((path, line): (&str, usize)) -> ReadError {
+    let what = format!("what the result says of {path}:{line}");
+    page::too_large(&what, path, line)
 }
 
 // @mara implements REQ-LIST-ITEMS
@@ -558,6 +539,6 @@ pub fn item_list(
             let json = summary.json();
             (summary, json)
         },
-        |summary| too_large(&NodeSummary::Item(summary.clone())),
+        |summary| too_large((&summary.path, summary.line)),
     )
 }
