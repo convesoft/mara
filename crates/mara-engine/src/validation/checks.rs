@@ -502,13 +502,11 @@ impl<'s, 'w> Checker<'s, 'w> {
         let acyclic = std::mem::take(&mut self.acyclic);
         for (relation, edges) in acyclic {
             let mut local: HashMap<usize, usize> = HashMap::new();
-            let mut nodes: Vec<usize> = Vec::new();
             let mut adjacency: Vec<Vec<usize>> = Vec::new();
             let mut node = |item: usize, adjacency: &mut Vec<Vec<usize>>| {
                 *local.entry(item).or_insert_with(|| {
-                    nodes.push(item);
                     adjacency.push(Vec::new());
-                    nodes.len() - 1
+                    adjacency.len() - 1
                 })
             };
             let mut ends = Vec::with_capacity(edges.len());
@@ -517,21 +515,18 @@ impl<'s, 'w> Checker<'s, 'w> {
                 adjacency[s].push(t);
                 ends.push((s, t));
             }
-            self.work.check_steps += (nodes.len() + edges.len()) as u64;
+            self.work.check_steps += (adjacency.len() + edges.len()) as u64;
             let component = components(&adjacency);
-            let mut size = vec![0usize; nodes.len()];
+            let mut size = vec![0usize; adjacency.len()];
             for &c in &component {
                 size[c] += 1;
             }
             let cyclic = |s: usize, t: usize| {
                 component[s] == component[t] && (size[component[s]] > 1 || s == t)
             };
-            // Each cycle's first edge of each member, in edge order, then its members.
-            struct Cycle {
-                firsts: Vec<(usize, usize)>,
-                members: Vec<usize>,
-            }
-            let mut cycles: Vec<Cycle> = Vec::new();
+            // For each cycle, the item and line of each member's first edge on it. Every member has
+            // one, and the edges come in item order, so the members do too.
+            let mut cycles: Vec<Vec<(usize, usize)>> = Vec::new();
             let mut cycle_of: HashMap<usize, usize> = HashMap::new();
             let mut reported: HashSet<usize> = HashSet::new();
             for (&(s, t), &(source, _, line)) in ends.iter().zip(&edges) {
@@ -539,32 +534,19 @@ impl<'s, 'w> Checker<'s, 'w> {
                     continue;
                 }
                 let at = *cycle_of.entry(component[s]).or_insert_with(|| {
-                    cycles.push(Cycle {
-                        firsts: Vec::new(),
-                        members: Vec::new(),
-                    });
+                    cycles.push(Vec::new());
                     cycles.len() - 1
                 });
                 if reported.insert(source) {
-                    cycles[at].firsts.push((source, line));
+                    cycles[at].push((source, line));
                 }
             }
-            for (node, item) in nodes.iter().enumerate() {
-                if let Some(&at) = cycle_of.get(&component[node]) {
-                    cycles[at].members.push(*item);
-                }
-            }
-            for Cycle {
-                firsts,
-                mut members,
-            } in cycles
-            {
-                members.sort_unstable();
-                let named = members.iter().map(|&item| self.name(item));
+            for firsts in cycles {
+                let named = firsts.iter().map(|&(item, _)| self.name(item));
                 let message = format!(
                     "the `{}` links of {} form a cycle, which relation `{relation}` forbids",
                     label(relation),
-                    list(named, members.len())
+                    list(named, firsts.len())
                 );
                 for (position, (source, line)) in firsts.into_iter().enumerate() {
                     self.report(

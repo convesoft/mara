@@ -566,7 +566,7 @@ impl<'t> Reader<'t> {
         if nested {
             block.not_html();
         }
-        if !is_inline(&tag) {
+        if !is_inline_end(&tag.to_end()) {
             block.boundary();
         }
         // A heading inside another block, such as a block quote or a list, collects its text
@@ -1260,19 +1260,6 @@ fn trim(text: &str, span: &Range<usize>) -> Range<usize> {
 }
 
 /// Whether `tag` is inline, so that its text continues the text around it.
-fn is_inline(tag: &Tag<'_>) -> bool {
-    matches!(
-        tag,
-        Tag::Emphasis
-            | Tag::Strong
-            | Tag::Strikethrough
-            | Tag::Superscript
-            | Tag::Subscript
-            | Tag::Link { .. }
-            | Tag::Image { .. }
-    )
-}
-
 fn is_inline_end(tag: &TagEnd) -> bool {
     matches!(
         tag,
