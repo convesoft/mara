@@ -191,6 +191,10 @@ fn pauses_where_the_write_procedure_says_and_its_checks_hold() {
         );
         assert!(error.replaced.is_empty(), "{error:?}");
         assert_eq!(seen, [""], "no file was written");
+        assert_eq!(
+            project.read(changed_file).as_deref(),
+            Some("the other program's contents")
+        );
         assert_eq!(changed(&before, &project.tree()), [changed_file]);
     }
 
@@ -271,6 +275,7 @@ fn pauses_where_the_write_procedure_says_and_its_checks_hold() {
     let error = result.expect_err("stopped");
     assert_eq!((error.code, error.path.as_str()), ("io-error", FILES[1]));
     assert_eq!(error.replaced, [FILES[0]]);
+    assert_eq!(project.read(FILES[0]), Some(format!("new {}", FILES[0])));
     assert_eq!(project.read(FILES[1]).as_deref(), Some(FILES[1]));
     assert_eq!(project.read(FILES[2]).as_deref(), Some(FILES[2]));
     // The temporary file stays, as after a kill: the directory refused its removal too, and the
