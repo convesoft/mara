@@ -121,7 +121,7 @@ impl Basis {
         work: &mut WorkCounts,
     ) -> Result<(Option<Vec<u8>>, Basis), WriteError> {
         let target = Target::new(&lock.root, path);
-        let refused = |error: Refusal| error.into_error(path, &[], None);
+        let refused = |error: Refusal| error.into_error(path, Vec::new(), None);
         let Some(metadata) = target.metadata().map_err(refused)? else {
             return Ok((None, Basis::Absent));
         };
@@ -193,7 +193,7 @@ struct Leftover {
 }
 
 impl Refusal {
-    fn into_error(self, path: &str, replaced: &[String], left: Option<Leftover>) -> WriteError {
+    fn into_error(self, path: &str, replaced: Vec<String>, left: Option<Leftover>) -> WriteError {
         let (code, mut message) = match self {
             Refusal::Changed(how) => (
                 "changed-file",
@@ -209,7 +209,7 @@ impl Refusal {
             Refusal::Unreadable(error) => ("io-error", format!("cannot read {path}: {error}")),
             Refusal::Io(error) => ("io-error", format!("cannot write {path}: {error}")),
         };
-        match (replaced, &left) {
+        match (&replaced[..], &left) {
             ([], None) => message.push_str(", so nothing was written; run the operation again"),
             ([], Some(_)) => message.push_str(", so no file was replaced"),
             (replaced, _) => {
@@ -232,7 +232,7 @@ impl Refusal {
             code,
             message,
             path: path.to_owned(),
-            replaced: replaced.to_vec(),
+            replaced,
             temporary: left.map(|left| left.path),
         }
     }
@@ -266,23 +266,25 @@ pub fn apply(
     }
     let first = files.first().map_or("", |file| file.path.as_str());
     hooks::pause(Hook::Pause, "")
-        .map_err(|error| Refusal::Io(error).into_error(first, &[], None))?;
+        .map_err(|error| Refusal::Io(error).into_error(first, Vec::new(), None))?;
     let mut checked = Vec::with_capacity(files.len());
     for file in files {
         let target = Target::new(&lock.root, &file.path);
         let current = target
             .check(&file.basis, work)
-            .map_err(|refusal| refusal.into_error(&file.path, &[], None))?;
+            .map_err(|refusal| refusal.into_error(&file.path, Vec::new(), None))?;
         checked.push((target, current));
     }
-    let mut replaced = Vec::with_capacity(files.len());
-    for (file, (target, current)) in files.iter().zip(checked) {
+    let paths = |files: &[FileWrite]| files.iter().map(|file| file.path.clone()).collect();
+    for (index, (file, (target, current))) in files.iter().zip(checked).enumerate() {
         target
             .replace(file, current, work)
-            .map_err(|(refusal, left)| refusal.into_error(&file.path, &replaced, left))?;
-        replaced.push(file.path.clone());
-        sync_directory(target.directory())
-            .map_err(|error| Refusal::Io(error).into_error(&file.path, &replaced, None))?;
+            .map_err(|(refusal, left)| {
+                refusal.into_error(&file.path, paths(&files[..index]), left)
+            })?;
+        sync_directory(target.directory()).map_err(|error| {
+            Refusal::Io(error).into_error(&file.path, paths(&files[..=index]), None)
+        })?;
     }
     Ok(())
 }
@@ -370,7 +372,7 @@ impl<'r> Target<'r> {
 
     // @mara implements REQ-MINIMAL-REWRITE
     /// Step 3 for this file: its missing directories created, its temporary file written,
-    /// checked once more and renamed into place. A failure after the temporary file exists
+    /// the file itself checked once more and the temporary file renamed into place. A failure after the temporary file exists
     /// removes it and says when that removal is not confirmed.
     fn replace(
         &self,
@@ -436,10 +438,10 @@ impl<'r> Target<'r> {
         let parts: Vec<&str> = self.path.split('/').collect();
         let mut path = self.root.to_owned();
         for (index, part) in parts[..parts.len() - 1].iter().enumerate() {
-            let parent = path.clone();
             path.push(part);
             match system::create_dir(&path) {
-                Ok(()) => sync_directory(&parent).map_err(Refusal::Io)?,
+                Ok(()) => sync_directory(path.parent().expect("a part was pushed"))
+                    .map_err(Refusal::Io)?,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     let shown = || parts[..=index].join("/");
                     let metadata = fs::symlink_metadata(&path).map_err(Refusal::Unreadable)?;

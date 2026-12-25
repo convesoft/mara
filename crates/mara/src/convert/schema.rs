@@ -6,13 +6,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use mara_engine::diagnostic::Diagnostic;
-use mara_engine::document::label_name;
 use mara_engine::schema::CODE_SOURCE;
 use mara_engine::write::label;
 
 use super::report::Entry;
 use super::toml_string;
 use super::yaml::{Node, Value};
+
+/// The schema name that a 0.3.0 value becomes, read as a label.
+pub use mara_engine::document::label_name as name_of;
 
 /// The name of the 0.3.0 field that holds an item's status.
 pub const STATUS: &str = "status";
@@ -183,11 +185,6 @@ pub fn is_name(name: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
         })
-}
-
-/// The schema name that a 0.3.0 value becomes, read as a label.
-pub fn name_of(value: &str) -> String {
-    label_name(value)
 }
 
 /// Reads the 0.3.0 schema at `path`, already parsed. What the converted schema leaves out joins

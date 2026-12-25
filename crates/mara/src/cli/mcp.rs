@@ -5,8 +5,9 @@
 //! from the call's arguments and runs the operation's function, as the CLI does; the tool's text
 //! is the JSON form that `--format json` prints. The server is a client of the daemon, as the CLI
 //! is ([`client`]): each call goes to the daemon of its build, or runs in-process when none runs,
-//! which then starts one. The server itself keeps nothing between calls. Only this command starts
-//! an async runtime.
+//! which then starts one. In direct mode every call runs in-process and starts none, as
+//! `project_init` and `project_convert` always do. Between calls the server keeps only its work
+//! counts. Only this command starts an async runtime.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};

@@ -6,9 +6,9 @@
 //! The daemon serves requests of many clients at once on threads that share one umask and one
 //! environment, so it runs each request inside [`serve`] with the values its client sent. An
 //! operation therefore creates files and directories only through [`create_dir`],
-//! [`create_new`], [`write`] and [`tempdir`], and finds the temporary directory with
-//! [`temp_dir`]. An operation that reads another value of the environment adds it to [`Caller`]
-//! and to the request.
+//! [`create_new`], [`create_private`], [`write`] and [`tempdir`], and finds the temporary
+//! directory with [`temp_dir`]. An operation that reads another value of the environment adds it
+//! to [`Caller`] and to the request.
 
 use std::cell::RefCell;
 #[cfg(not(target_arch = "wasm32"))]
@@ -24,7 +24,8 @@ use std::path::{Path, PathBuf};
 pub struct Caller {
     /// The client's umask.
     pub umask: u32,
-    /// The client's temporary directory: `TMPDIR`, or `/tmp` when it is unset, made absolute.
+    /// The client's temporary directory: `TMPDIR`, or `/tmp` when it is unset. A relative one is
+    /// made absolute when it is sent to a daemon or a daemon is started with it.
     pub temp_dir: PathBuf,
 }
 
@@ -238,37 +239,13 @@ pub fn tempdir(prefix: &str) -> io::Result<TempDir> {
 pub type TempDir = tempfile::TempDir;
 
 // A browser workspace has no operating system to create files on: its writes go through
-// `crate::system`, and the functions below, which only an evaluation calls, report that.
-
-/// The directory `path`, which a browser workspace cannot create.
-#[cfg(target_arch = "wasm32")]
-pub fn create_dir(path: &Path) -> io::Result<()> {
-    std::fs::create_dir(path)
-}
+// `crate::system`, and the files of its evaluations stay in memory (`crate::rules::browser`). Only
+// [`write`] names the function below, which reports that.
 
 /// The file `path`, which a browser workspace cannot create.
 #[cfg(target_arch = "wasm32")]
 pub fn create_new(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
-}
-
-/// A private directory, which a browser workspace cannot create.
-#[cfg(target_arch = "wasm32")]
-pub fn tempdir(prefix: &str) -> io::Result<TempDir> {
-    let message = format!("a browser workspace has no temporary directory for {prefix}");
-    Err(io::Error::new(io::ErrorKind::Unsupported, message))
-}
-
-/// A private directory, of which a browser workspace has none.
-#[cfg(target_arch = "wasm32")]
-#[derive(Debug)]
-pub struct TempDir(std::convert::Infallible);
-
-#[cfg(target_arch = "wasm32")]
-impl TempDir {
-    pub fn path(&self) -> &Path {
-        match self.0 {}
-    }
 }
 
 #[cfg(test)]
