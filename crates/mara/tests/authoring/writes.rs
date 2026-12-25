@@ -323,8 +323,6 @@ fn ten_creates_at_once_all_land_in_the_document() {
                 "Text.",
             ];
             let child = crate::command(&project.root(), &args)
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
                 .spawn()
                 .expect("start mara");
             (args, child)

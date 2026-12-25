@@ -2,6 +2,8 @@
 
 #![cfg(unix)]
 
+#[path = "../support/command.rs"]
+mod command;
 mod create;
 mod delete;
 mod documents;
@@ -18,11 +20,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::SystemTime;
 
 use serde_json::Value;
 
+use command::mara;
 pub use project::Project;
 pub use run::{Run, finish};
 
@@ -202,17 +205,10 @@ pub fn run_in(directory: &Path, args: &[&str]) -> Run {
 
 /// The command of [`run_in`].
 pub fn command(directory: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
+    let mut command = mara(directory);
     command
         .args(["--debug-stats", "--format", "json"])
-        .args(args)
-        .current_dir(directory)
-        .env_clear()
-        // cargo-affected names the file for this test's coverage; without it an instrumented
-        // `mara` writes a profile into the directory it runs in.
-        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-        .env("MARA_NO_DAEMON", "1")
-        .stdin(Stdio::null());
+        .args(args);
     command
 }
 
