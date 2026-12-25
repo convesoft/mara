@@ -1,38 +1,32 @@
 //! Reporter profiles (ADR-REPORTER-PROFILES in `docs/results.mara.md`): `reporters.toml` says
 //! where a report holds each value, and a profile reads the cases of a report with it.
 
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, ParsingOptions};
 use toml::de::{DeTable, DeValue};
+
+use super::cases::Outcome;
 
 /// The profiles this build ships.
 const REPORTERS: &str = include_str!("reporters.toml");
 
-/// What one attempt of a case came to. Of several results that did not pass, the first one here is
-/// the worst.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Outcome {
-    Pass,
-    Fail,
-    Error,
-    Skipped,
-}
-
-impl Outcome {
-    const ALL: [Outcome; 4] = [
-        Outcome::Pass,
-        Outcome::Fail,
-        Outcome::Error,
-        Outcome::Skipped,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Outcome::Pass => "pass",
-            Outcome::Fail => "fail",
-            Outcome::Error => "error",
-            Outcome::Skipped => "skipped",
-        }
-    }
+/// What `place` makes of the cases of the XML `report`, read with the profile `name`, or why it is
+/// no such report.
+pub fn read<T>(
+    report: &[u8],
+    name: &str,
+    place: impl FnOnce(Vec<Case>) -> Result<T, String>,
+) -> Result<T, String> {
+    let text = std::str::from_utf8(report).map_err(|_| "it is not UTF-8")?;
+    // Without a DTD, no entity can expand.
+    let options = ParsingOptions {
+        allow_dtd: false,
+        ..ParsingOptions::default()
+    };
+    let document =
+        Document::parse_with_options(text, options).map_err(|error| error.to_string())?;
+    let reporters = DeTable::parse(REPORTERS).expect("the shipped profiles are TOML");
+    let profile = Profile::load(reporters.get_ref(), name).expect("a runner's profile is shipped");
+    place(profile.cases(&document)?)
 }
 
 /// A case of a report, with an outcome for each attempt, the first execution first. `binary`,
@@ -107,7 +101,7 @@ impl Outcomes {
 }
 
 /// How to read the reports of one runner.
-pub struct Profile {
+struct Profile {
     root: String,
     run: ValuePath,
     test: ValuePath,
@@ -121,22 +115,6 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// The profile that `--reporter <name>` names.
-    pub fn named(name: &str) -> Result<Profile, String> {
-        let reporters = DeTable::parse(REPORTERS).expect("the shipped profiles are TOML");
-        let reporters = reporters.get_ref();
-        Profile::load(reporters, name).ok_or_else(|| {
-            let known: Vec<String> = (reporters.keys())
-                .filter(|name| Profile::load(reporters, name.get_ref()).is_some())
-                .map(|name| format!("`{}`", name.get_ref()))
-                .collect();
-            format!(
-                "`{name}` is no reporter that Mara reads: {}",
-                known.join(", ")
-            )
-        })
-    }
-
     /// The profile `name`, unless it is unknown or only a base for others.
     fn load(reporters: &DeTable, name: &str) -> Option<Profile> {
         let text = |key| match value(reporters, name, key)? {
@@ -173,7 +151,7 @@ impl Profile {
 
     /// Every case of `report`, in its order, or the line and the reason why it is no report of
     /// this runner.
-    pub fn cases<'d>(&self, report: &'d Document) -> Result<Vec<Case<'d>>, String> {
+    fn cases<'d>(&self, report: &'d Document) -> Result<Vec<Case<'d>>, String> {
         let line = |node: Node| report.text_pos_at(node.range().start).row;
         let root = report.root_element();
         if !root.has_tag_name(self.root.as_str()) {

@@ -1,64 +1,41 @@
 //! The TAP that `pg_prove` keeps for each test script (ADR-PGTAP-RAW-TAP in `docs/results.mara.md`).
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-
-use super::Case;
-use super::crates::{Place, below};
-use super::profile::Outcome;
+use super::cases::{Case, Outcome, Place, below};
+use super::runners::Report;
 
 /// The suite of a case that `runtests()` ran: a function of the database, which any file of the
 /// project can declare. `.mara/rules/results.dl` of the lean template compares it.
 const FUNCTION: &str = "runtests()";
 
-/// The scripts whose TAP is below `directory`, in order: the path that `pg_prove` was given for each,
-/// which is also that of its TAP below `directory`.
-pub fn scripts(directory: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut scripts = Vec::new();
-    let mut open = vec![PathBuf::new()];
-    while let Some(below) = open.pop() {
-        for entry in fs::read_dir(directory.join(&below))? {
-            let entry = entry?;
-            let path = below.join(entry.file_name());
-            match entry.file_type()?.is_dir() {
-                true => open.push(path),
-                false => scripts.push(path),
-            }
-        }
-    }
-    scripts.sort();
-    Ok(scripts)
-}
-
-/// The cases of `report` in its order, for the script that `pg_prove` was given as `script` in the
-/// working directory `cwd`, with its file below `root`, the canonical project root.
+/// The cases of `report` in its order. Its name is the path of the script as `pg_prove` was given it
+/// in the working directory.
 ///
 /// Only a line that starts with `ok` or `not ok` is a case: the assertions inside a function that
 /// `runtests()` ran are indented, and that function's own case follows them. pgTAP passes a function
 /// whose assertions were skipped or failed after `todo()`, so they decide its result here. A report
 /// without a plan or with another number of cases gives one more, named after the script, since the
 /// script stopped early or its results are incomplete.
-pub fn cases(report: &[u8], script: &str, cwd: &Path, root: &Path) -> Result<Vec<Case>, String> {
-    let path = below(root, &cwd.join(script));
-    let shown = path.as_deref().unwrap_or(script);
-    let report = std::str::from_utf8(report).map_err(|_| "it is not UTF-8")?;
+pub fn cases(report: &Report) -> Result<Vec<Case>, String> {
+    let path = below(report.root, &report.cwd.join(&report.name));
+    let shown = path.as_deref().unwrap_or(&report.name);
+    let report = std::str::from_utf8(&report.bytes).map_err(|_| "it is not UTF-8")?;
     let case = |name: String, outcome, suite: &str, tests: &[&str]| Case {
         run: String::new(),
         name,
         attempts: vec![outcome],
-        places: tests
-            .iter()
-            .map(|test| Place {
+        places: (tests.iter())
+            .flat_map(|test| {
+                let place = Place {
+                    suite: suite.to_owned(),
+                    // Source doubles a quote inside a string, and the test query keeps it so.
+                    test: match suite {
+                        FUNCTION => (*test).to_owned(),
+                        _ => test.replace('\'', "''"),
+                    },
+                    ..Place::default()
+                };
                 // A function's file is not that of the script that ran it.
-                path: (path.clone().filter(|_| suite.is_empty())).unwrap_or_default(),
-                line: 0,
-                suite: suite.to_owned(),
-                // Source doubles a quote inside a string, and the test query keeps it so.
-                test: match suite {
-                    FUNCTION => (*test).to_owned(),
-                    _ => test.replace('\'', "''"),
-                },
+                place.in_files(path.clone().filter(|_| suite.is_empty()))
             })
             .collect(),
     };
@@ -113,10 +90,14 @@ pub fn cases(report: &[u8], script: &str, cwd: &Path, root: &Path) -> Result<Vec
             whole = false;
         }
     }
+    let script = Case::failed(String::new(), shown.to_owned(), path.clone());
     if plan != Some(cases.len()) || !whole {
-        cases.push(case(shown.to_owned(), Outcome::Error, "", &[""]));
+        cases.push(script);
     } else if skipped {
-        cases.push(case(shown.to_owned(), Outcome::Skipped, "", &[""]));
+        cases.push(Case {
+            attempts: vec![Outcome::Skipped],
+            ..script
+        });
     }
     Ok(cases)
 }

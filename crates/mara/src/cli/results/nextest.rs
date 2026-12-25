@@ -1,11 +1,15 @@
-//! Where a case's test could be declared (ADR-CASE-BY-CRATE-ROOT in `docs/results.mara.md`): the
-//! crate roots that `cargo metadata` describes, and Rust's module file rules.
+//! The cases of nextest's JUnit report and where each could be declared (ADR-CASE-BY-CRATE-ROOT in
+//! `docs/results.mara.md`): the crate roots that `cargo metadata` describes, and Rust's module file
+//! rules.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::{Component, Path};
+use std::path::Path;
 
 use serde_json::Value;
+
+use super::cases::{Case, Place, below, json, list, text};
+use super::profile;
+use super::runners::Report;
 
 /// The kinds of a library target, which `cargo metadata` lists by its crate types.
 const LIBRARY: [&str; 6] = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
@@ -20,22 +24,24 @@ struct CrateRoot {
     directory: String,
 }
 
-/// One place where a test could be declared.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Place {
-    pub path: String,
-    /// A line of its declaration, 1-based, or 0 when the runner reports none.
-    pub line: i32,
-    pub suite: String,
-    pub test: String,
+/// The cases of `report` in its order, with their places in `crates`, or why it is no such report.
+pub fn cases(report: &Report, crates: &Crates) -> Result<Vec<Case>, String> {
+    profile::read(&report.bytes, "nextest", |reported| {
+        let cases = reported.into_iter().map(|case| Case {
+            run: case.run.to_owned(),
+            name: format!("{} {}", case.binary, case.test),
+            attempts: case.attempts,
+            places: crates.places(case.binary, case.test),
+        });
+        Ok(cases.collect())
+    })
 }
 
 impl Crates {
     /// The crates of the workspace that `metadata` describes, with the root files below `root`,
     /// the canonical project root, or what is wrong with `metadata`.
     pub fn read(metadata: &[u8], root: &Path) -> Result<Crates, String> {
-        let metadata: Value =
-            serde_json::from_slice(metadata).map_err(|error| format!("is not JSON: {error}"))?;
+        let metadata = json(metadata)?;
         // With its dependencies, the output also describes packages that nextest never tests.
         let members: HashSet<&str> = (list(&metadata, "workspace_members")?.iter())
             .map(|member| {
@@ -66,30 +72,28 @@ impl Crates {
     /// root with them all inline, then each module in turn as a file that holds the rest. A name
     /// that is no path of a Rust function, as a custom harness can give its cases, is a test of the
     /// crate root. One place without a path when no crate below the project root builds `binary`.
-    pub fn places(&self, binary: &str, test: &str) -> Vec<Place> {
+    fn places(&self, binary: &str, test: &str) -> Vec<Place> {
         let root = self.0.get(binary).and_then(Option::as_ref);
         let names: Vec<&str> = test.split("::").collect();
         let (test, modules) = match names.iter().all(|name| is_identifier(name)) {
             true => (names[names.len() - 1], &names[..names.len() - 1]),
             false => (test, &[][..]),
         };
-        let place = |path: String, inline: &[&str]| Place {
-            path,
-            line: 0,
+        let place = |inline: &[&str]| Place {
             suite: inline.join("::"),
             test: test.to_owned(),
+            ..Place::default()
         };
+        let mut places = place(modules).in_files(root.map(|root| root.file.clone()));
         let Some(root) = root else {
-            return vec![place(String::new(), modules)];
+            return places;
         };
-        let mut places = vec![place(root.file.clone(), modules)];
         let mut module = root.directory.clone();
         for (index, name) in modules.iter().enumerate() {
             // The file of `mod r#async` is `async.rs`.
             module.push_str(name.strip_prefix("r#").unwrap_or(name));
-            let inline = &modules[index + 1..];
-            places.push(place(format!("{module}.rs"), inline));
-            places.push(place(format!("{module}/mod.rs"), inline));
+            let files = [format!("{module}.rs"), format!("{module}/mod.rs")];
+            places.extend(place(&modules[index + 1..]).in_files(files));
             module.push('/');
         }
         places
@@ -113,39 +117,8 @@ fn binary_id(package: &str, kind: &str, target: &str) -> String {
     }
 }
 
-/// `file` relative to `root`, a canonical directory, with `/`: `None` when it is not below it.
-/// A runner can give the path through a symbolic link to `root`, and with the `..` of a target's
-/// `path` setting. A link below `root` stays as it is, since rustc finds modules from there.
-pub fn below(root: &Path, file: &Path) -> Option<String> {
-    let resolved;
-    let mut file = file;
-    if file.components().any(|part| part == Component::ParentDir) {
-        resolved = fs::canonicalize(file.parent()?)
-            .ok()?
-            .join(file.file_name()?);
-        file = &resolved;
-    }
-    let relative = file.strip_prefix(root).ok().or_else(|| {
-        let is_root = |directory: &&Path| fs::canonicalize(directory).is_ok_and(|d| d == root);
-        file.strip_prefix(file.ancestors().skip(1).find(is_root)?)
-            .ok()
-    })?;
-    let parts: Option<Vec<&str>> = (relative.components())
-        .map(|part| part.as_os_str().to_str())
-        .collect();
-    Some(parts?.join("/"))
-}
-
 fn is_identifier(name: &str) -> bool {
     let name = name.strip_prefix("r#").unwrap_or(name);
     name.starts_with(|c: char| c == '_' || c.is_alphabetic())
         && name.chars().all(|c| c == '_' || c.is_alphanumeric())
-}
-
-pub fn list<'v>(value: &'v Value, key: &str) -> Result<&'v Vec<Value>, String> {
-    (value[key].as_array()).ok_or_else(|| format!("has no list `{key}` where one is needed"))
-}
-
-pub fn text<'v>(value: &'v Value, key: &str) -> Result<&'v str, String> {
-    (value[key].as_str()).ok_or_else(|| format!("has no text `{key}` where one is needed"))
 }

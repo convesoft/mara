@@ -1,11 +1,11 @@
 //! LSpec's console report (ADR-LSPEC-CONSOLE-REPORT in `docs/results.mara.md`). LSpec colors the
 //! outcome, name and time of each test, and only the colors tell them apart.
 
-use std::collections::HashMap;
+use std::fs;
 
-use super::Case;
-use super::crates::Place;
-use super::profile::Outcome;
+use super::super::Failure;
+use super::cases::{Case, Cases, Outcome, Place, below};
+use super::runners::{Paths, Report};
 
 const RESET: &str = "\x1b[0m";
 const GROUP: &str = "\x1b[1m";
@@ -31,13 +31,30 @@ struct Test<'t> {
     outcome: Outcome,
 }
 
+/// The files that `paths` names, each once, relative to the project root.
+pub fn sources(paths: &Paths) -> Result<Vec<String>, Failure> {
+    let mut sources = Vec::new();
+    for given in &paths.given {
+        let file = fs::canonicalize(paths.cwd.join(given))
+            .map_err(|error| Failure::new("io-error", format!("cannot read {given}: {error}")))?;
+        let source = below(paths.root, &file).filter(|_| file.is_file());
+        let source = source.ok_or_else(|| {
+            Failure::rejected(format!("`--source {given}` is no file in the project"))
+        })?;
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
+    }
+    Ok(sources)
+}
+
 /// The cases of `report` in its order. Each could be declared in any of `sources`, because LSpec
 /// names no file. Or why it is no complete report.
 ///
 /// LSpec prints a run at its end, after all that its tests print, so each line of it must have one of
 /// the forms below. Only what describes a test is free text, and is indented deeper than it.
-pub fn cases(report: &[u8], sources: &[String]) -> Result<Vec<Case>, String> {
-    let mut rest = std::str::from_utf8(report).map_err(|_| "it is not UTF-8")?;
+pub fn cases(report: &Report, sources: &[String]) -> Result<Vec<Case>, String> {
+    let mut rest = std::str::from_utf8(&report.bytes).map_err(|_| "it is not UTF-8")?;
     let mut cases = Vec::new();
     let mut runs = 0;
     let mut groups: Vec<&str> = Vec::new();
@@ -227,8 +244,7 @@ impl<'t> Summary<'t> {
             return Err("its tests are not those that its last line counts".to_owned());
         }
         let mut failed = failed.iter();
-        let mut cases: Vec<Case> = Vec::new();
-        let mut known: HashMap<(&[&str], &str), usize> = HashMap::new();
+        let mut cases = Cases::new();
         for test in tests {
             let groups = test.groups.join("/");
             let below_groups = |path: &'t str| match path.strip_prefix(&*groups)? {
@@ -244,34 +260,31 @@ impl<'t> Summary<'t> {
                     .ok_or("its failed tests are not those that it lists at its end")?,
                 _ => test.text,
             };
-            let index = *known.entry((&test.groups, name)).or_insert(cases.len());
-            if let Some(case) = cases.get_mut(index) {
-                case.attempts.push(test.outcome);
-                continue;
-            }
-            let place = |source: &str| Place {
-                path: source.to_owned(),
-                line: 0,
-                suite: test.groups.join("::"),
-                test: name.to_owned(),
-            };
-            // `a::b` around a test would be equal to `a` around `b`. The test query names such a
-            // group by its call, so its cases have no known place.
-            let is_unclear = |group: &&str| group.contains("::") || group.starts_with(':');
-            let places = match test.groups.iter().any(is_unclear) {
-                true => vec![place("")],
-                false => sources.iter().map(|source| place(source)).collect(),
-            };
-            cases.push(Case {
-                run: self.seed.to_owned(),
-                name: match groups.is_empty() {
-                    true => name.to_owned(),
-                    false => format!("{groups}/{name}"),
-                },
-                attempts: vec![test.outcome],
-                places,
-            });
+            let index = cases.index((&test.groups, name), || {
+                // `a::b` around a test would be equal to `a` around `b`. The test query names such a
+                // group by its call, so its cases have no known place.
+                let is_unclear = |group: &&str| group.contains("::") || group.starts_with(':');
+                let sources = match test.groups.iter().any(is_unclear) {
+                    true => &[],
+                    false => sources,
+                };
+                let place = Place {
+                    suite: test.groups.join("::"),
+                    test: name.to_owned(),
+                    ..Place::default()
+                };
+                Ok(Case {
+                    run: self.seed.to_owned(),
+                    name: match groups.is_empty() {
+                        true => name.to_owned(),
+                        false => format!("{groups}/{name}"),
+                    },
+                    attempts: Vec::new(),
+                    places: place.in_files(sources.iter().cloned()),
+                })
+            })?;
+            cases.all[index].attempts.push(test.outcome);
         }
-        Ok(cases)
+        Ok(cases.all)
     }
 }
