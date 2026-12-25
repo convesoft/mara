@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 
 use crate::readiness::{Readiness, set};
 use crate::{Item, accepted, draft};
@@ -116,8 +117,9 @@ fn a_requirement_that_no_marker_names_fails_once_all_code_was_read() {
     }
 }
 
-#[test]
-fn a_requirement_that_no_marker_names_is_unavailable_while_code_cannot_be_read() {
+/// The project of an accepted design without a marker, and the path of its `src/hidden.rs`, which
+/// holds `hidden` and cannot be read.
+fn with_unreadable_code(hidden: &str) -> (Readiness, PathBuf) {
     assert_ne!(
         // SAFETY: `geteuid` has no preconditions.
         unsafe { libc::geteuid() },
@@ -125,10 +127,16 @@ fn a_requirement_that_no_marker_names_is_unavailable_while_code_cannot_be_read()
         "this case needs a user without CAP_DAC_OVERRIDE"
     );
     let mut files = markers(&["VER-A"]);
-    files.push(("src/hidden.rs", "// @mara implements REQ-A\n".to_owned()));
+    files.push(("src/hidden.rs", hidden.to_owned()));
     let r = Readiness::with_code(&items(accepted("DES-A")), Some(&files));
     let hidden = r.project.path().join("src/hidden.rs");
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+    (r, hidden)
+}
+
+#[test]
+fn a_requirement_that_no_marker_names_is_unavailable_while_code_cannot_be_read() {
+    let (r, hidden) = with_unreadable_code("// @mara implements REQ-A\n");
     let (verified, release, rows) = outcomes(&r);
     let result = r.result("VER-A", "REQ-A", "c1", "pass");
     let view = r.rows(
@@ -178,23 +186,10 @@ fn report_leaves(r: &Readiness) -> Vec<serde_json::Value> {
 fn a_report_shows_whether_all_code_was_read() {
     let complete = serde_json::json!({"input": "source_complete", "values": ["code"]});
     let r = Readiness::with_code(&items(accepted("DES-A")), Some(&markers(&["VER-A"])));
-    assert!(
-        report_leaves(&r).contains(&complete),
-        "{:?}",
-        report_leaves(&r)
-    );
+    let found = report_leaves(&r);
+    assert!(found.contains(&complete), "{found:?}");
 
-    assert_ne!(
-        // SAFETY: `geteuid` has no preconditions.
-        unsafe { libc::geteuid() },
-        0,
-        "this case needs a user without CAP_DAC_OVERRIDE"
-    );
-    let mut files = markers(&["VER-A"]);
-    files.push(("src/hidden.rs", "fn hidden() {}\n".to_owned()));
-    let r = Readiness::with_code(&items(accepted("DES-A")), Some(&files));
-    let hidden = r.project.path().join("src/hidden.rs");
-    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+    let (r, hidden) = with_unreadable_code("fn hidden() {}\n");
     let found = report_leaves(&r);
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(!found.contains(&complete), "{found:?}");

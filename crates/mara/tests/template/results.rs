@@ -371,12 +371,9 @@ fn the_gate_passes_only_when_every_linked_test_passed() {
          fn two() {}\n// @mara verifies REQ-HELPER\nfn helper() {}\n"
             .into(),
     )]);
-    let complete = ["--complete", "test_case"];
-    let judge = |id: &str, cases: Value, candidate: &str, complete: &[&str]| {
-        let input = project.input("test_case", &cases);
-        let candidate = format!("candidate={candidate}");
-        let args = ["--input", &input, "--input", &candidate];
-        gate(&project, id, &[&args, complete].concat())
+    let judge = |id: &str, cases: &Value, candidate: &str, complete: bool| {
+        let args = supply(&project, cases, candidate, complete);
+        gate(&project, id, &args)
     };
     let row = |relation: &str, last: &str| (relation.to_owned(), last.to_owned());
     let failed = |state: &str| {
@@ -387,7 +384,7 @@ fn the_gate_passes_only_when_every_linked_test_passed() {
     let two = |attempt, result| case("app two", attempt, result, LIB, "", "two");
     let passed = json!([one, two(1, "pass")]);
     assert_eq!(
-        judge("REQ-A", passed.clone(), "now", &complete),
+        judge("REQ-A", &passed, "now", true),
         ("passed".to_owned(), vec![])
     );
     for (cases, state) in [
@@ -397,36 +394,33 @@ fn the_gate_passes_only_when_every_linked_test_passed() {
         (json!([one, two(1, "fail"), two(2, "pass")]), "flaky"),
         (json!([one]), "not_run"),
     ] {
-        assert_eq!(judge("REQ-A", cases, "now", &complete), failed(state));
+        assert_eq!(judge("REQ-A", &cases, "now", true), failed(state));
     }
     let stale = vec![row("linked_test_not_passed", "stale"); 2];
     assert_eq!(
-        judge("REQ-A", passed.clone(), "later", &complete),
+        judge("REQ-A", &passed, "later", true),
         ("failed".to_owned(), stale)
     );
     // A second result of a test in a shard that is not supplied could be a failure.
     assert_eq!(
-        judge("REQ-A", passed.clone(), "now", &[]),
+        judge("REQ-A", &passed, "now", false),
         (
             "unavailable".to_owned(),
             vec![row("results_unavailable", "test_case")]
         )
     );
     assert_eq!(
-        judge("REQ-A", json!([one, two(1, "fail")]), "now", &[]).0,
+        judge("REQ-A", &json!([one, two(1, "fail")]), "now", false).0,
         "failed"
     );
     assert_eq!(
-        judge("REQ-HELPER", passed.clone(), "now", &complete),
+        judge("REQ-HELPER", &passed, "now", true),
         failed("not_a_test")
     );
-    let (outcome, rows) = judge("REQ-NONE", passed.clone(), "now", &complete);
+    let (outcome, rows) = judge("REQ-NONE", &passed, "now", true);
     assert_eq!((outcome.as_str(), rows.len()), ("failed", 1), "{rows:?}");
     assert_eq!(rows[0].0, "no_linked_test");
-    assert_eq!(
-        judge("REQ-OLD", passed.clone(), "now", &complete).0,
-        "not-applicable"
-    );
+    assert_eq!(judge("REQ-OLD", &passed, "now", true).0, "not-applicable");
 
     // Two candidates are no one candidate.
     let input = project.input("test_case", &passed);
@@ -443,7 +437,7 @@ fn the_gate_passes_only_when_every_linked_test_passed() {
 
     // Source that cannot be scanned as configured could hide a linked test.
     fs::remove_dir_all(project.root().join("home/.cache/mara/tests")).unwrap();
-    let (outcome, rows) = judge("REQ-NONE", passed, "now", &complete);
+    let (outcome, rows) = judge("REQ-NONE", &passed, "now", true);
     assert_eq!(outcome, "unavailable");
     assert_eq!(rows, [row("results_unavailable", "code")]);
 }
@@ -455,15 +449,8 @@ fn the_gate_passes_only_when_every_linked_test_passed() {
 fn a_linked_test_that_did_not_run_is_explained_down_to_its_declaration_and_candidate() {
     let project = one_test();
     let cases = json!([case("app other", 1, "pass", LIB, "", "other")]);
-    let input = project.input("test_case", &cases);
-    let args = [
-        "--input",
-        &input,
-        "--input",
-        "candidate=now",
-        "--complete",
-        "test_case",
-    ];
+    let args = supply(&project, &cases, "now", true);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let judged = gate(&project, "REQ-A", &args);
     let not_run = ("linked_test_not_passed".to_owned(), "not_run".to_owned());
     assert_eq!(judged, ("failed".to_owned(), vec![not_run]));
@@ -502,15 +489,7 @@ fn a_failure_that_cannot_be_placed_leaves_the_gate_unavailable() {
     let project = one_test();
     let judge = |other: Value| {
         let cases = json!([case("app one", 1, "pass", LIB, "", "one"), other]);
-        let input = project.input("test_case", &cases);
-        let args = [
-            "--input",
-            &input,
-            "--input",
-            "candidate=now",
-            "--complete",
-            "test_case",
-        ];
+        let args = supply(&project, &cases, "now", true);
         gate(&project, "REQ-A", &args)
     };
     let unknown = (
@@ -572,15 +551,7 @@ fn the_gate_takes_the_results_of_several_builds_together() {
         (LIB, 0, "", "one"),
     );
     let judge = |cases: Value| {
-        let input = project.input("test_case", &cases);
-        let args = [
-            "--input",
-            &input,
-            "--input",
-            "candidate=now",
-            "--complete",
-            "test_case",
-        ];
+        let args = supply(&project, &cases, "now", true);
         gate(&project, "REQ-A", &args).0
     };
     assert_eq!(judge(json!([other])), "failed");

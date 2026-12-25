@@ -2,7 +2,6 @@
 //! subdirectory, both including every `*.mara.md` below their roots.
 
 use std::fs;
-use std::path::Path;
 
 use crate::{Dir, SCHEMA, at, document, item, json, line_of};
 
@@ -46,10 +45,10 @@ const OPERATIONS: [(&[&str], bool); 3] = [
 ];
 
 /// Runs each validation operation from `directory` with `extra` arguments, and checks that it
-/// reports only the problem of `expected`, a document of the selected project relative to its
-/// root, and reads only that project's configuration, schema and `documents` documents.
-fn uses_only(dir: &Dir, directory: &str, extra: &[&str], expected: &str, documents: u64) {
-    let text = fs::read_to_string(selected_root(dir, directory, extra).join(expected)).unwrap();
+/// reports only the problem of `expected`, the one document of the project at `root`, relative to
+/// that root, and reads only that project's configuration, schema and document.
+fn uses_only(dir: &Dir, directory: &str, extra: &[&str], root: &str, expected: &str) {
+    let text = fs::read_to_string(dir.path(root).join(expected)).unwrap();
     for (operation, reads_documents) in OPERATIONS {
         let mut args = extra.to_vec();
         args.extend(operation);
@@ -57,27 +56,12 @@ fn uses_only(dir: &Dir, directory: &str, extra: &[&str], expected: &str, documen
         let (diagnostics, reads) = match reads_documents {
             true => (
                 vec![at("invalid-value", expected, line_of(&text, "| Status"))],
-                2 + documents,
+                3,
             ),
             false => (vec![], 2),
         };
         assert_eq!(run.diagnostics(), diagnostics, "{args:?} in {directory}");
         assert_eq!(run.file_reads(), reads, "{args:?} in {directory}");
-    }
-}
-
-/// The root that `extra` (`--project`) names from `directory`, or the nearest project.
-fn selected_root(dir: &Dir, directory: &str, extra: &[&str]) -> std::path::PathBuf {
-    match extra {
-        ["--project", project] => fs::canonicalize(dir.path(directory).join(project)).unwrap(),
-        _ => {
-            let start = dir.path(directory);
-            start
-                .ancestors()
-                .find(|ancestor| ancestor.join(".mara/config.toml").exists())
-                .map(Path::to_path_buf)
-                .unwrap()
-        }
     }
 }
 
@@ -87,23 +71,29 @@ fn each_operation_uses_only_the_project_it_selects() {
     let dir = nested();
     fs::create_dir_all(dir.path("sub/inner/docs/deep")).unwrap();
     // From inside the inner project: none of the outer project's files is read.
-    uses_only(&dir, "sub/inner/docs/deep", &[], "docs/inner.mara.md", 1);
+    uses_only(
+        &dir,
+        "sub/inner/docs/deep",
+        &[],
+        "sub/inner",
+        "docs/inner.mara.md",
+    );
     // From the outer project, outside the inner one: none of the inner project's files.
-    uses_only(&dir, "docs", &[], "docs/outer.mara.md", 1);
+    uses_only(&dir, "docs", &[], "", "docs/outer.mara.md");
     // `--project` naming one project, from inside the other.
     uses_only(
         &dir,
         "docs",
         &["--project", "../sub/inner"],
+        "sub/inner",
         "docs/inner.mara.md",
-        1,
     );
     uses_only(
         &dir,
         "sub/inner/docs",
         &["--project", "../../.."],
+        "",
         "docs/outer.mara.md",
-        1,
     );
 }
 
@@ -113,7 +103,7 @@ fn a_converted_or_plain_subdirectory_is_handled_as_its_configuration_says() {
     // The inner project as a 0.3.0 project: still another project's root.
     fs::remove_file(dir.path("sub/inner/.mara/config.toml")).unwrap();
     dir.write("sub/inner/.mara/project.toml", "version = 1\n");
-    uses_only(&dir, "docs", &[], "docs/outer.mara.md", 1);
+    uses_only(&dir, "docs", &[], "", "docs/outer.mara.md");
 
     // A `config.toml` outside any `.mara/` makes no project: its documents are inputs.
     dir.write("plain/config.toml", CONFIG);
