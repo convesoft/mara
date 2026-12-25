@@ -5,7 +5,7 @@
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::sync::Arc;
@@ -352,11 +352,10 @@ fn a_writer_waits_while_another_holds_the_lock() {
     // Dropping a lock releases it.
     drop(WriteLock::take(&project.root).unwrap());
     let lock = WriteLock::take(&project.root).unwrap();
+    let again = File::open(project.path(".mara")).unwrap().try_lock();
     assert!(
-        File::open(project.path(".mara"))
-            .unwrap()
-            .try_lock()
-            .is_err()
+        matches!(again, Err(TryLockError::WouldBlock)),
+        "the lock is not held: {again:?}"
     );
     drop(lock);
 }
@@ -411,7 +410,22 @@ fn a_written_item_loads_and_the_project_stays_valid() {
         settled() + Duration::from_secs(10),
         &mut WorkCounts::default(),
     );
-    assert_eq!(generation.snapshot.items().len(), 2);
+    let snapshot = &generation.snapshot;
+    assert_eq!(snapshot.items().len(), 2);
+    let &[new] = snapshot.items_with_id("REQ-NEW") else {
+        panic!("one item has the ID REQ-NEW");
+    };
+    let relations: Vec<_> = snapshot
+        .outgoing(new)
+        .iter()
+        .map(|edge| {
+            (
+                snapshot.relation(edge),
+                snapshot.link(edge).fragment.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(relations, [(Some("refines"), Some(target.as_str()))]);
     let mut work = WorkCounts::default();
     let findings = validation::check(&generation.snapshot, &mut work);
     let diagnostics: Vec<_> = findings
