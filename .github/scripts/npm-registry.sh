@@ -8,7 +8,7 @@
 #
 # A package is absent only when the registry answers 404 with its "Not found" document, and a
 # version only when the package's document lacks it. Any other answer, a present version without
-# a SHA-1 included, is retried 5 times 10 s apart and then fails with exit status 1, never read
+# a SHA-1 included, fails with exit status 1 after 5 tries 10 s apart, and is never read
 # as absent. Each request stops after 30 s. For tests, NPM_REGISTRY names another registry and
 # NPM_REGISTRY_RETRY_SECONDS another pause between tries.
 set -euo pipefail
