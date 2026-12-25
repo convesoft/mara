@@ -2,6 +2,9 @@
 
 //! `mara prime` through the real binary in disposable directories: the CLI side of guide tests.
 
+#[path = "support/guide.rs"]
+mod shared;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,16 +12,8 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-/// The heading that opens the full guide.
-const HEADING: &str = "# Mara workflow\n";
-/// Its sections, in order.
-const SECTIONS: [&str; 5] = [
-    "## Find and read",
-    "## Author",
-    "## Repair after hand edits",
-    "## Link code",
-    "## Validate",
-];
+use shared::{HEADING, full_guide};
+
 /// The operations the full guide leaves to the notes, `prime` itself, the MCP server, `code add`,
 /// `code update`, `results read` and the daemon's control.
 const NOT_IN_GUIDE: [&str; 10] = [
@@ -166,12 +161,7 @@ fn guide() -> String {
 fn a_project_gets_the_full_guide_wherever_it_is_found() {
     let dir = Dir::project("engineering");
     let guide = run(&dir.root, &["prime"]);
-    assert!(guide.starts_with(HEADING), "{guide}");
-    let mut at = 0;
-    for section in SECTIONS {
-        let found = guide[at..].find(&format!("\n{section}\n"));
-        at += found.unwrap_or_else(|| panic!("no section {section:?} in order:\n{guide}"));
-    }
+    full_guide(&guide);
     dir.write("docs/sub/a.mara.md", "Narrative.\n");
     assert_eq!(run(&dir.root.join("docs/sub"), &["prime"]), guide);
     let outside = Dir::new();
