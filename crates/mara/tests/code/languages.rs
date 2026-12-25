@@ -294,7 +294,7 @@ pub fn case(language: &str) -> &'static Case {
 fn each_language_of_the_catalog_has_one_row() {
     let mut rows: Vec<&str> = CASES.iter().map(|case| case.language).collect();
     rows.sort();
-    let catalog: Vec<String> = entries().keys().cloned().collect();
+    let catalog: Vec<String> = entries().into_iter().map(|(key, _)| key).collect();
     assert_eq!(rows, catalog, "the rows of CASES, then the catalog");
 }
 
@@ -330,15 +330,17 @@ fn holds(case: &Case, entry: &toml::Value) {
     let before = project.read(".mara/config.toml");
 
     // The block that `code add` declares.
-    let text = |value: &toml::Value| value.as_str().unwrap().to_owned();
+    fn text(value: &toml::Value) -> &str {
+        value.as_str().unwrap()
+    }
     let (version, checksum) = (text(&entry["version"]), text(&entry["checksum"]));
-    let mut pins = grammar_pin(&version, &checksum, None) + "\n";
+    let mut pins = grammar_pin(version, checksum, None) + "\n";
     let mut tests = Value::Null;
     if let Some(pin) = entry.get("tests") {
         let (commit, checksum) = (text(&pin["commit"]), text(&pin["checksum"]));
-        let query = committed(&commit, &format!("queries/{language}/tests.scm"));
-        server.serve(&tests_path(language, &commit), query);
-        pins += &(tests_pin(&commit, &checksum) + "\n");
+        let query = committed(commit, &format!("queries/{language}/tests.scm"));
+        server.serve(&tests_path(language, commit), query);
+        pins += &(tests_pin(commit, checksum) + "\n");
         tests = json!({"commit": commit, "checksum": checksum, "fetched": true});
     }
     let args = ["--format", "json", "code", "add", language];

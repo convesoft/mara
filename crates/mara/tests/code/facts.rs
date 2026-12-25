@@ -29,7 +29,6 @@ p_complete(m, s) :- item(m, _, _, _, _, _), source_complete(s).
 /// Rows, each value as its JSON text.
 type Rows = BTreeSet<Vec<String>>;
 
-/// `values` as a row of [`Rows`].
 fn row(values: &[Value]) -> Vec<String> {
     values.iter().map(Value::to_string).collect()
 }
@@ -234,7 +233,6 @@ fn a_program_without_code_links_reads_no_code() {
     );
 }
 
-/// A proof leaf that is a code link is placed at its code file and the marker's line.
 #[test]
 fn query_report_places_a_code_link_leaf_at_its_marker() {
     let project = project();
@@ -502,7 +500,6 @@ fn a_process_loads_a_grammar_once_and_only_for_code_links() {
     }
     assert_eq!(threads[0].len(), 1, "{threads:?}");
     assert_eq!(threads[1], threads[0]);
-    // One request: one scan of the one code file, the plain program none.
     assert_eq!(rows(&project, "r_link").1["code_scans"], 1);
     assert_eq!(rows(&project, "p_item").1["code_scans"], 0);
 

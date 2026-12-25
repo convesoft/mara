@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{Project, documents, unchanged};
 
-/// Markers as developers write them, each naming REQ-LOGIN, and their locations.
+/// A project with markers as developers write them. [`LOGIN_LINKS`] locates those of REQ-LOGIN.
 fn written() -> Project {
     let project = Project::new(&["rust", "python", "typescript"]);
     project.write(
@@ -81,7 +81,6 @@ fn links_markers_as_developers_write_them() {
     assert_eq!(project.code_links("REQ-LOGIN"), LOGIN_LINKS);
     assert_eq!(project.code_links("REQ-AUDIT"), ["src/login.rs:10"]);
 
-    // A line, and a whole file.
     let line = project.json(&["relation", "list", "src/login.rs:6"], 0);
     assert_eq!(
         line["node"],
@@ -396,7 +395,6 @@ fn a_code_file_may_end_in_mara_md() {
     assert_eq!(whole["content"], text);
     let line = project.json(&["get", "src/example.mara.md:2"], 0);
     assert_eq!(line["content"], "fn example() {}\n");
-    // A document is still read as one.
     let document = project.json(&["get", "docs/req.mara.md"], 0);
     assert_eq!(document["node"]["kind"], "document");
 }

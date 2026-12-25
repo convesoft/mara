@@ -43,7 +43,6 @@ pub fn cached(home: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The tree without the configuration.
 fn without_config(tree: &Tree) -> Tree {
     let mut tree = tree.clone();
     tree.remove(".mara/config.toml");
