@@ -157,6 +157,8 @@ def login : String :=
         audit: 3,
         basic: &[1, 5],
     },
+    // Its test query has no check that the grammar alone finds no test, as `declarations.rs` has for
+    // other languages: that would load the grammar of 15 MB once more.
     Case {
         language: "postgres",
         include: &["**/*.sql"],

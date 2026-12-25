@@ -1,6 +1,8 @@
 //! Markers in Bash and POSIX sh scripts with the bash grammar, in a project that names its language
 //! `shell` and pins the grammar with `code add`.
 
+use std::fs;
+
 use serde_json::Value;
 
 use crate::Project;
@@ -52,7 +54,7 @@ const EXTENSIONLESS: &str = "#!/bin/sh\n# @mara implements REQ-AUDIT\nrelease() 
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 fn shell_functions_own_their_markers() {
-    let project = Project::new(&[]);
+    let mut project = Project::new(&[]);
     // The language is declared already, at the basic level.
     let files = ["scripts/**/*.sh", "scripts/**/*.bash", "bin/release"];
     project.declare("shell", &files);
@@ -93,4 +95,16 @@ fn shell_functions_own_their_markers() {
     let whole = project.json(&["get", "scripts/smoke.sh:4"], 0);
     assert_eq!(whole["node"]["declaration"], Value::Null);
     assert_eq!(whole["content"], SMOKE);
+
+    // Without the grammar, each kind of script still has its links, by line.
+    fs::remove_dir_all(project.home().join(".cache/mara/grammars")).unwrap();
+    assert_eq!(
+        links(&project, "REQ-AUDIT", "implemented_by"),
+        [
+            at("bin/release", 2, None, 2),
+            at(bash, 2, None, 2),
+            at(bash, 11, None, 11),
+            at(smoke, 7, None, 7),
+        ]
+    );
 }

@@ -52,3 +52,7 @@ Ruled out:
 - One test per case. Each would load the Postgres grammar of 15 MB again.
 - A check that Postgres finds no pgTAP test before the test query is pinned. It needs a second load of the grammar.
 - Expected values from `grammars::declaration`. The rows write them out, because the fixture table has another prefix for Rust.
+
+## Review of the first head
+
+The review found no defect. Two points were added: `shell_functions_own_their_markers` checks again that a `.sh`, a `.bash` and an extensionless file keep their links without the grammar, and the row of PostgreSQL says why no test checks that its grammar alone finds no test.
