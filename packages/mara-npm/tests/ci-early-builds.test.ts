@@ -47,6 +47,12 @@ test("Hosts starts the WebAssembly build only for the run that builds every proj
     background(early),
     "cargo build --locked --release --target wasm32-unknown-unknown --package mara-wasm",
   );
-  // The full run tests every project, and the tests of `mara` need the browser package.
-  assert.match(check, /if \[\[ "\$SCOPE" == full \]\]; then\n +NEXTEST_PROFILE=ci-functional pnpm nx run-many -t test /);
+  // The full run tests every project, and the tests of `mara` need the browser package. The whole
+  // command is compared, because one that leaves out a project could leave out that build.
+  assert.ok(
+    check.includes(
+      '          if [[ "$SCOPE" == full ]]; then\n' +
+        "            NEXTEST_PROFILE=ci-functional pnpm nx run-many -t test validate zban-check --skip-nx-cache --output-style=static\n",
+    ),
+  );
 });
