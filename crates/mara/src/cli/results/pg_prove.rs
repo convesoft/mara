@@ -90,13 +90,13 @@ pub fn cases(report: &Report) -> Result<Vec<Case>, String> {
             whole = false;
         }
     }
-    let script = Case::failed(String::new(), shown.to_owned(), path.clone());
+    let script = || Case::failed(String::new(), shown.to_owned(), path.clone());
     if plan != Some(cases.len()) || !whole {
-        cases.push(script);
+        cases.push(script());
     } else if skipped {
         cases.push(Case {
             attempts: vec![Outcome::Skipped],
-            ..script
+            ..script()
         });
     }
     Ok(cases)
@@ -109,10 +109,7 @@ fn result(line: &str) -> Option<(bool, &str)> {
         Some(rest) => (false, rest),
         None => (true, line.strip_prefix("ok")?),
     };
-    match rest.is_empty() || rest.starts_with(' ') {
-        true => Some((passed, rest.trim_start())),
-        false => None,
-    }
+    (rest.is_empty() || rest.starts_with(' ')).then(|| (passed, rest.trim_start()))
 }
 
 /// The number of cases that the plan `line` announces, and what follows it.

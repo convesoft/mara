@@ -55,8 +55,8 @@ impl Inputs {
         let mut ignores = Vec::new();
         let mut directory = String::new();
         let mut listed = true;
-        let parts: Vec<&str> = path.split('/').collect();
-        for (index, part) in parts.iter().enumerate() {
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
             let mut kind = None;
             if listed {
                 let Some(listing) = self.state.inventory.directories.get(&directory) else {
@@ -90,10 +90,10 @@ impl Inputs {
             }
             let child = join(&directory, part);
             at = patterns.advance(&at, part);
-            if *part == ".git" {
+            if part == ".git" {
                 return refuse("Mara reads nothing inside a `.git`".to_owned());
             }
-            if index + 1 == parts.len() {
+            if parts.peek().is_none() {
                 if !patterns.is_match(&at) {
                     return unmatched();
                 }

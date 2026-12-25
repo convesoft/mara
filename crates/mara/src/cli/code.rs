@@ -313,7 +313,7 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
             grammar: (!unchanged(checksum)).then_some(&pin),
             tests: tests.filter(|_| !unchanged_tests(tests)),
         };
-        pin::pinned(&text, language, pins, declaration.clone())
+        pin::pinned(&text, language, pins, declaration.as_ref())
     };
     let stand_in = Hash::of_bytes(b"");
     let planned = source.expected.unwrap_or(stand_in);
@@ -406,22 +406,12 @@ fn code_update(context: &mut Context, args: &Args) -> Result<Response, Failure> 
     let lock = WriteLock::take(&root)?;
     let (text, config, basis) = configuration(&lock, context)?;
     let catalog = catalog::load().map_err(|why| Failure::new("io-error", why))?;
-    let languages: Vec<&Language> = (config.code.iter())
-        .filter(|language| only.is_none_or(|name| language.name == name))
-        .collect();
-    if let (Some(name), true) = (only, languages.is_empty()) {
-        return Err(Failure::new(
-            UNKNOWN_GRAMMAR,
-            format!(
-                "the configuration does not declare `{name}`, so it has no pin to update; \
-                 `mara code add` pins a new language"
-            ),
-        ));
-    }
     // The whole edit is planned before a connection, with the checksums of the catalog.
     let mut edited = text.clone();
     let mut updates = Vec::new();
-    for language in languages {
+    let selected =
+        (config.code.iter()).filter(|language| only.is_none_or(|name| language.name == name));
+    for language in selected {
         let name = &language.name;
         let pins = catalog.pins(language);
         let mut update = Update {
@@ -463,6 +453,15 @@ fn code_update(context: &mut Context, args: &Args) -> Result<Response, Failure> 
             })?;
         }
         updates.push(update);
+    }
+    if let (Some(name), true) = (only, updates.is_empty()) {
+        return Err(Failure::new(
+            UNKNOWN_GRAMMAR,
+            format!(
+                "the configuration does not declare `{name}`, so it has no pin to update; \
+                 `mara code add` pins a new language"
+            ),
+        ));
     }
     let changed = edited != text;
     if changed {
@@ -535,11 +534,10 @@ fn updated(updates: &[Update], changed: bool) -> Response {
         let mut line = Vec::new();
         match (&update.grammar, &update.language.grammar) {
             (Some((_, new, fetched)), Some(old)) => {
-                let side = |pin: &GrammarPin| (pin.version.clone(), pin.checksum);
                 change(
                     entry.key("grammar"),
                     "version",
-                    [side(old), side(new)],
+                    [(&old.version, old.checksum), (&new.version, new.checksum)],
                     *fetched,
                 );
                 line.push(format!("grammar {} -> {}", old.version, new.version));
@@ -548,11 +546,10 @@ fn updated(updates: &[Update], changed: bool) -> Response {
         }
         match (&update.tests, &update.language.tests) {
             (Some((_, new, fetched)), Some(old)) => {
-                let side = |pin: &TestsPin| (pin.commit.clone(), pin.checksum);
                 change(
                     entry.key("tests"),
                     "commit",
-                    [side(old), side(new)],
+                    [(&old.commit, old.checksum), (&new.commit, new.checksum)],
                     *fetched,
                 );
                 line.push(format!("test query {} -> {}", old.commit, new.commit));
@@ -582,11 +579,11 @@ fn updated(updates: &[Update], changed: bool) -> Response {
 }
 
 /// `{"old","new","fetched"}`: the two pins, each its `name` (`version` or `commit`) and checksum.
-fn change(out: &mut String, name: &str, pins: [(String, Hash); 2], fetched: bool) {
+fn change(out: &mut String, name: &str, pins: [(&str, Hash); 2], fetched: bool) {
     let mut object = Object::new(out);
     for (key, (value, checksum)) in ["old", "new"].into_iter().zip(pins) {
         let mut pin = Object::new(object.key(key));
-        pin.string(name, &value);
+        pin.string(name, value);
         pin.string("checksum", &format!("{CHECKSUM_PREFIX}{checksum}"));
         pin.end();
     }
@@ -632,7 +629,6 @@ fn configuration(
     Ok((text, config, basis))
 }
 
-/// The directory of the per-user cache.
 fn cache() -> Result<PathBuf, Failure> {
     grammar::cache_root().ok_or_else(|| {
         let message = "the environment names no home directory for the grammar cache: set HOME";
@@ -758,7 +754,6 @@ fn source(
     }
 }
 
-/// The file at `url`.
 fn get(url: &str) -> Result<Vec<u8>, Failure> {
     fetch::get(url).map_err(|why| {
         Failure::new(

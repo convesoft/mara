@@ -298,7 +298,8 @@ impl Daemon {
         self.changed.notify_all();
     }
 
-    /// The answer to one request, as [`parse`] read it. `stop` makes the daemon stop.
+    /// The answer to one request, or to a frame that is none, for which `request` says why. `stop`
+    /// makes the daemon stop.
     fn answer(&self, request: &Result<Value, String>) -> Value {
         let request = match request {
             Ok(request) => request,
@@ -389,9 +390,9 @@ fn serve(
         watcher: Watcher::start(),
         browsers: access,
     });
-    // The project the daemon was started for is warm before its first request.
+    // Starts deriving the project the daemon was started for, in the background.
     if let Some(root) = project {
-        let (session, _) = daemon.sessions.open(&root);
+        let session = daemon.sessions.open(&root);
         match &daemon.watcher {
             Some(watcher) => watcher.derive(&session),
             None => session.derive_in_background(|_| {}),
@@ -476,7 +477,8 @@ fn wait_until_stopping(daemon: &Daemon) {
                     state.stopping = true;
                     return;
                 }
-                // A request that opens a session runs: its end wakes this thread.
+                // A request runs, whose end wakes this thread, or the listener for browsers
+                // keeps the daemon up.
                 None => now + daemon.idle,
             }
         } else {
@@ -486,7 +488,8 @@ fn wait_until_stopping(daemon: &Daemon) {
                     state.stopping = true;
                     return;
                 }
-                // A request runs: its end wakes this thread.
+                // A request runs, whose end wakes this thread, or the listener for browsers
+                // keeps the daemon up.
                 true => now + daemon.idle,
                 false => deadline,
             }
@@ -518,19 +521,13 @@ fn accept(daemon: &Arc<Daemon>, listener: &UnixListener) {
     }
 }
 
-/// The JSON request of one frame, read once for both [`connection`] and [`Daemon::answer`], or
-/// why it is none.
-fn parse(frame: &[u8]) -> Result<Value, String> {
-    serde_json::from_slice(frame).map_err(|error| error.to_string())
-}
-
 /// Answers the requests of one connection in order. After `stop`, whose answer it sends before
 /// the daemon stops, keeps the connection open until the process exits, which tells the client
 /// that the daemon has ended.
 fn connection(daemon: &Daemon, mut stream: UnixStream) {
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     while let Ok(Some(frame)) = daemon::read_frame(&mut stream) {
-        let request = parse(&frame);
+        let request = serde_json::from_slice::<Value>(&frame).map_err(|error| error.to_string());
         drop(frame);
         let operation = request
             .as_ref()
