@@ -14,6 +14,8 @@ mod grammars;
 mod invariants;
 mod lean;
 mod readiness;
+#[path = "../support/reporters.rs"]
+mod reporters;
 mod results;
 
 use std::collections::{BTreeMap, BTreeSet};

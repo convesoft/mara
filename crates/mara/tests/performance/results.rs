@@ -11,43 +11,113 @@ use serde_json::{Value, json};
 use crate::corpus::Corpus;
 use crate::{PULL_REQUEST_SIZES, SEED, cli, scaling};
 
-/// Cases of each crate's report entries.
+/// Cases of each group.
 const CASES: usize = 100;
-const ARGS: [&str; 8] = [
-    "results",
-    "read",
-    "junit.xml",
-    "--reporter=nextest",
-    "--cargo-metadata=metadata.json",
-    "--candidate=c",
-    "--format",
-    "json",
+
+/// A read of one runner's report in the corpora.
+struct Read {
+    reporter: &'static str,
+    report: &'static str,
+    /// The runner's own option, if it has one.
+    option: &'static [&'static str],
+    /// The files that it reads, by the number of groups in the report.
+    file_reads: fn(usize) -> usize,
+    /// The rows of each group.
+    rows: usize,
+    /// The path of the first row.
+    path: &'static str,
+}
+
+/// Every runner, each with its report of [`groups`] files, crates, packages or classes.
+const READS: [Read; 8] = [
+    Read {
+        reporter: "nextest",
+        report: "junit.xml",
+        option: &["--cargo-metadata=metadata.json"],
+        file_reads: |_| 2,
+        // A case in two modules has five places, and each tenth case two attempts.
+        rows: (CASES + CASES / 10) * 5,
+        path: "crates/0/src/lib.rs",
+    },
+    Read {
+        reporter: "vitest",
+        report: "vitest.json",
+        option: &[],
+        file_reads: |_| 1,
+        rows: CASES + CASES / 10,
+        path: "web/0.test.ts",
+    },
+    Read {
+        reporter: "pytest",
+        report: "pytest.xml",
+        option: &[],
+        file_reads: |_| 1,
+        rows: CASES + CASES / 10,
+        path: "web/test_0.py",
+    },
+    Read {
+        reporter: "bats",
+        report: "bats.xml",
+        option: &["--base-path=."],
+        file_reads: |_| 1,
+        rows: CASES,
+        path: "test/0.bats",
+    },
+    Read {
+        reporter: "lspec",
+        report: "lspec.txt",
+        option: &["--source=Tests.lean"],
+        file_reads: |_| 1,
+        // One place for each source.
+        rows: CASES,
+        path: "Tests.lean",
+    },
+    Read {
+        reporter: "pg_prove",
+        report: "tap",
+        option: &[],
+        // It keeps a file for each script.
+        file_reads: |scripts| scripts,
+        rows: CASES,
+        path: "tests/0.sql",
+    },
+    Read {
+        reporter: "go-test",
+        report: "go-test.json",
+        option: &["--go-list=go-list.json"],
+        file_reads: |_| 2,
+        // Go names only the package of a case, here of two test files.
+        rows: (CASES + CASES / 10) * 2,
+        path: "go/0/a_test.go",
+    },
+    Read {
+        reporter: "apex",
+        report: "apex.json",
+        option: &["--sfdx-project=sfdx-project.json"],
+        // None of a class, whose file it finds by its name.
+        file_reads: |_| 2,
+        rows: CASES,
+        path: "force-app/0/classes/A0Test.cls",
+    },
 ];
 
-const VITEST: [&str; 7] = [
-    "results",
-    "read",
-    "vitest.json",
-    "--reporter=vitest",
-    "--candidate=c",
-    "--format",
-    "json",
-];
+impl Read {
+    fn args(&self) -> Vec<&'static str> {
+        let read = ["results", "read", self.report, "--reporter", self.reporter];
+        let rest = ["--candidate=c", "--format", "json"];
+        [&read, self.option, &rest].concat()
+    }
+}
 
-const PYTEST: [&str; 7] = [
-    "results",
-    "read",
-    "pytest.xml",
-    "--reporter=pytest",
-    "--candidate=c",
-    "--format",
-    "json",
-];
+/// The groups of cases in each report of the corpus of `size`.
+const fn groups(size: usize) -> usize {
+    20 * size
+}
 
-/// pytest's report of 20 × `size` files, each of [`CASES`] cases, every tenth of them flaky.
+/// pytest's report of [`groups`] files, each of [`CASES`] cases, every tenth of them flaky.
 fn pytest(size: usize) -> String {
     let mut report = String::from("<testsuites><testsuite timestamp=\"run\">\n");
-    for file in 0..20 * size {
+    for file in 0..groups(size) {
         for case in 0..CASES {
             for _ in 0..if case % 10 == 0 { 2 } else { 1 } {
                 writeln!(
@@ -62,21 +132,10 @@ fn pytest(size: usize) -> String {
     report + "</testsuite></testsuites>\n"
 }
 
-const BATS: [&str; 8] = [
-    "results",
-    "read",
-    "bats.xml",
-    "--reporter=bats",
-    "--base-path=.",
-    "--candidate=c",
-    "--format",
-    "json",
-];
-
-/// Bats's report of 20 × `size` files, each of [`CASES`] cases.
+/// Bats's report of [`groups`] files, each of [`CASES`] cases.
 fn bats(size: usize) -> String {
     let mut report = String::from("<testsuites>\n");
-    for file in 0..20 * size {
+    for file in 0..groups(size) {
         report.push_str("<testsuite timestamp=\"run\">\n");
         for case in 0..CASES {
             writeln!(
@@ -90,45 +149,24 @@ fn bats(size: usize) -> String {
     report + "</testsuites>\n"
 }
 
-const PG_PROVE: [&str; 7] = [
-    "results",
-    "read",
-    "tap",
-    "--reporter=pg_prove",
-    "--candidate=c",
-    "--format",
-    "json",
-];
-
-/// Writes the TAP of 20 × `size` scripts, each of [`CASES`] cases, below `root`.
+/// Writes the TAP of [`groups`] scripts, each of [`CASES`] cases, below `root`.
 fn tap(root: &Path, size: usize) {
     let mut tap = format!("1..{CASES}\n");
     for case in 1..=CASES {
         writeln!(tap, "ok {case} - t{case}").unwrap();
     }
     fs::create_dir_all(root.join("tap/tests")).unwrap();
-    for file in 0..20 * size {
+    for file in 0..groups(size) {
         fs::write(root.join(format!("tap/tests/{file}.sql")), &tap).unwrap();
     }
 }
 
-const GO_TEST: [&str; 8] = [
-    "results",
-    "read",
-    "go-test.json",
-    "--reporter=go-test",
-    "--go-list=go-list.json",
-    "--candidate=c",
-    "--format",
-    "json",
-];
-
-/// The report of `go test -json` for 20 × `size` packages below `root`, each of [`CASES`] cases
+/// The report of `go test -json` for [`groups`] packages below `root`, each of [`CASES`] cases
 /// that run side by side, every tenth of them twice, and the list of the packages, each with two
 /// test files.
 fn go_test(root: &Path, size: usize) -> (String, String) {
     let (mut report, mut list) = (String::new(), String::new());
-    for package in 0..20 * size {
+    for package in 0..groups(size) {
         let mut event = |action: &str, test: Option<String>| {
             let event = json!({
                 "Time": "run", "Action": action, "Package": format!("m/{package}"), "Test": test,
@@ -151,21 +189,10 @@ fn go_test(root: &Path, size: usize) -> (String, String) {
     (report, list)
 }
 
-const LSPEC: [&str; 8] = [
-    "results",
-    "read",
-    "lspec.txt",
-    "--reporter=lspec",
-    "--source=Tests.lean",
-    "--candidate=c",
-    "--format",
-    "json",
-];
-
-/// LSpec's report of 20 × `size` groups, each of [`CASES`] tests, every tenth of them failed.
+/// LSpec's report of [`groups`] groups, each of [`CASES`] tests, every tenth of them failed.
 fn lspec(size: usize) -> String {
     let (mut report, mut failed) = (String::new(), String::new());
-    for group in 0..20 * size {
+    for group in 0..groups(size) {
         writeln!(report, "\x1b[1mgroup {group}\x1b[0m").unwrap();
         for case in 0..CASES {
             let (test, time) = (format!("t{case}"), "\x1b[2m(0 ms)\x1b[0m");
@@ -178,7 +205,7 @@ fn lspec(size: usize) -> String {
             }
         }
     }
-    let fails = 20 * size * CASES / 10;
+    let fails = groups(size) * CASES / 10;
     format!(
         "{report}\n\x1b[1;31m- Failing tests -\x1b[0m\n{failed}\n\
          \x1b[1;31m{} passed, {fails} failed, 0 skipped\x1b[0m \x1b[2m(seed=1)\x1b[0m\n",
@@ -186,7 +213,7 @@ fn lspec(size: usize) -> String {
     )
 }
 
-/// Vitest's report of 20 × `size` files below `root`, each of [`CASES`] cases, every tenth of them
+/// Vitest's report of [`groups`] files below `root`, each of [`CASES`] cases, every tenth of them
 /// flaky.
 fn vitest(root: &Path, size: usize) -> Value {
     let test = |case: usize| {
@@ -207,19 +234,39 @@ fn vitest(root: &Path, size: usize) -> Value {
             "message": "", "assertionResults": tests,
         })
     };
-    json!({"startTime": 1, "testResults": (0..20 * size).map(file).collect::<Vec<_>>()})
+    json!({"startTime": 1, "testResults": (0..groups(size)).map(file).collect::<Vec<_>>()})
 }
 
-/// A corpus of each size with a report of 20 × size crates of [`CASES`] cases, every tenth of
-/// them flaky, the description of the crates, and as large reports of Vitest, pytest, Bats,
-/// pg_prove, Go and LSpec.
+/// Writes a Salesforce project with [`groups`] test classes below `root`, each in a directory of its
+/// own beside a class that the report does not name, and gives the report of their tests.
+fn apex(root: &Path, size: usize) -> Value {
+    let project = json!({"packageDirectories": [{"path": "force-app"}]});
+    fs::write(root.join("sfdx-project.json"), project.to_string()).unwrap();
+    let mut tests = Vec::new();
+    for class in 0..groups(size) {
+        let directory = root.join(format!("force-app/{class}/classes"));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join(format!("A{class}.cls")), "").unwrap();
+        fs::write(directory.join(format!("A{class}Test.cls")), "").unwrap();
+        tests.extend((0..CASES).map(|test| {
+            json!({
+                "MethodName": format!("t{test}"), "Outcome": "Pass",
+                "ApexClass": {"Name": format!("A{class}Test"), "NamespacePrefix": null},
+            })
+        }));
+    }
+    json!({"summary": {"testRunId": "run"}, "tests": tests})
+}
+
+/// A corpus of each size with the reports of [`READS`] and what describes their tests. In that of
+/// nextest, every tenth case is flaky.
 fn corpora() -> Vec<(usize, Corpus)> {
     let corpus = |size| {
         let corpus = Corpus::generate(size, SEED);
         let root = fs::canonicalize(corpus.root()).unwrap();
         let mut report = String::from("<testsuites uuid=\"run\">\n");
         let mut packages = Vec::new();
-        for package in 0..20 * size {
+        for package in 0..groups(size) {
             writeln!(report, "<testsuite name=\"crate-{package}\">").unwrap();
             for case in 0..CASES {
                 let retry = if case % 10 == 0 {
@@ -260,80 +307,30 @@ fn corpora() -> Vec<(usize, Corpus)> {
         let (report, list) = go_test(&root, size);
         fs::write(root.join("go-test.json"), report).unwrap();
         fs::write(root.join("go-list.json"), list).unwrap();
+        fs::write(root.join("apex.json"), apex(&root, size).to_string()).unwrap();
         (size, corpus)
     };
     PULL_REQUEST_SIZES.into_iter().map(corpus).collect()
 }
 
-/// One read of each named file, and no document, code or configuration file at any size. A case
-/// in two modules has five places, and each tenth case two attempts.
+/// One read of each named file, and no document, code or configuration file at any size.
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn results_read_counts() {
     for (size, corpus) in corpora() {
-        let run = cli::run(corpus.root(), &ARGS, 0);
-        let expected = WorkCounts {
-            file_reads: 2,
-            ..WorkCounts::default()
-        };
-        assert_eq!(run.work, expected, "mara results read at {size}×");
-        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
-        let rows = result["rows"].as_array().unwrap().len();
-        assert_eq!(rows, 20 * size * (CASES + CASES / 10) * 5, "at {size}×");
-
-        // Vitest names one place for each case, and no other file describes it.
-        let run = cli::run(corpus.root(), &VITEST, 0);
-        let expected = WorkCounts {
-            file_reads: 1,
-            ..WorkCounts::default()
-        };
-        assert_eq!(run.work, expected, "mara results read of Vitest at {size}×");
-        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
-        let rows = result["rows"].as_array().unwrap().len();
-        assert_eq!(rows, 20 * size * (CASES + CASES / 10), "at {size}×");
-
-        // pytest names one place for each case too.
-        let run = cli::run(corpus.root(), &PYTEST, 0);
-        assert_eq!(run.work, expected, "mara results read of pytest at {size}×");
-        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
-        let rows = result["rows"].as_array().unwrap().len();
-        assert_eq!(rows, 20 * size * (CASES + CASES / 10), "at {size}×");
-
-        // Bats names one place for each case too.
-        let run = cli::run(corpus.root(), &BATS, 0);
-        assert_eq!(run.work, expected, "mara results read of Bats at {size}×");
-        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
-        let rows = result["rows"].as_array().unwrap().len();
-        assert_eq!(rows, 20 * size * CASES, "at {size}×");
-
-        // LSpec has one place for each source.
-        let run = cli::run(corpus.root(), &LSPEC, 0);
-        assert_eq!(run.work, expected, "mara results read of LSpec at {size}×");
-        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
-        let rows = result["rows"].as_array().unwrap().len();
-        assert_eq!(rows, 20 * size * CASES, "at {size}×");
-
-        // pg_prove keeps a file for each script.
-        let run = cli::run(corpus.root(), &PG_PROVE, 0);
-        let expected = WorkCounts {
-            file_reads: 20 * size as u64,
-            ..WorkCounts::default()
-        };
-        assert_eq!(run.work, expected, "mara results read of TAP at {size}×");
-        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
-        let rows = result["rows"].as_array().unwrap().len();
-        assert_eq!(rows, 20 * size * CASES, "at {size}×");
-
-        // Go names only the package of a case, here of two test files.
-        let run = cli::run(corpus.root(), &GO_TEST, 0);
-        let expected = WorkCounts {
-            file_reads: 2,
-            ..WorkCounts::default()
-        };
-        assert_eq!(run.work, expected, "mara results read of Go at {size}×");
-        let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
-        let rows = result["rows"].as_array().unwrap().len();
-        assert_eq!(rows, 20 * size * (CASES + CASES / 10) * 2, "at {size}×");
+        for read in READS {
+            let run = cli::run(corpus.root(), &read.args(), 0);
+            let name = format!("mara results read of {} at {size}×", read.reporter);
+            let expected = WorkCounts {
+                file_reads: (read.file_reads)(groups(size)) as u64,
+                ..WorkCounts::default()
+            };
+            assert_eq!(run.work, expected, "{name}");
+            let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
+            let rows = result["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), groups(size) * read.rows, "{name}");
+            assert_eq!(rows[0][5], read.path, "{name}");
+        }
     }
 }
 
@@ -348,25 +345,10 @@ fn results_read_growth_per_doubling() {
         panic!("scaling tests require a release build");
     }
     let corpora = corpora();
-    scaling::check_growth(&corpora, "mara results read", |_, corpus| {
-        cli::run(corpus.root(), &ARGS, 0);
-    });
-    scaling::check_growth(&corpora, "mara results read of Vitest", |_, corpus| {
-        cli::run(corpus.root(), &VITEST, 0);
-    });
-    scaling::check_growth(&corpora, "mara results read of pytest", |_, corpus| {
-        cli::run(corpus.root(), &PYTEST, 0);
-    });
-    scaling::check_growth(&corpora, "mara results read of Bats", |_, corpus| {
-        cli::run(corpus.root(), &BATS, 0);
-    });
-    scaling::check_growth(&corpora, "mara results read of pg_prove", |_, corpus| {
-        cli::run(corpus.root(), &PG_PROVE, 0);
-    });
-    scaling::check_growth(&corpora, "mara results read of LSpec", |_, corpus| {
-        cli::run(corpus.root(), &LSPEC, 0);
-    });
-    scaling::check_growth(&corpora, "mara results read of Go", |_, corpus| {
-        cli::run(corpus.root(), &GO_TEST, 0);
-    });
+    for read in READS {
+        let name = format!("mara results read of {}", read.reporter);
+        scaling::check_growth(&corpora, &name, |_, corpus| {
+            cli::run(corpus.root(), &read.args(), 0);
+        });
+    }
 }

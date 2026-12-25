@@ -93,6 +93,7 @@ Defaults for the children that this project's threads start, under the names `or
 - `SCANNER_VERSION` rises by one only while it still equals that of the last stable release ([ADR-SCANNER-VERSION](docs/comparison.mara.md#01MAP8S3DJWQCKG6EYKYK39CPM)).
 - A new code language adds [its catalog entry, queries and table rows](docs/code.mara.md#add-a-built-in-language).
 - A new test binary or a shared CLI test helper changes [suite selection](docs/distribution.mara.md#continuous-integration). Update [the script](.github/scripts/integration-scope.sh) with it.
+- A new test runner adds [its table entry, tests and documentation](docs/results.mara.md#add-a-runner).
 - Keep README within 60 lines and AGENTS.md within 120 lines outside the managed Nx block.
 - The Nx block below names an Nx MCP server and `nx_docs`; neither is configured here.
 
