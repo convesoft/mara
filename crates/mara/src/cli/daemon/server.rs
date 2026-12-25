@@ -477,8 +477,8 @@ fn wait_until_stopping(daemon: &Daemon) {
                     state.stopping = true;
                     return;
                 }
-                // A request that opens a session runs, whose end wakes this thread, or the
-                // listener for browsers keeps the daemon up.
+                // A request runs, whose end wakes this thread, or the listener for browsers
+                // keeps the daemon up.
                 None => now + daemon.idle,
             }
         } else {

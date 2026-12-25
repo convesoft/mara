@@ -372,8 +372,8 @@ impl<'r> Target<'r> {
 
     // @mara implements REQ-MINIMAL-REWRITE
     /// Step 3 for this file: its missing directories created, its temporary file written,
-    /// the file itself checked once more and the temporary file renamed into place. A failure after the temporary file exists
-    /// removes it and says when that removal is not confirmed.
+    /// the file itself checked once more and the temporary file renamed into place. A failure
+    /// after the temporary file exists removes it and says when that removal is not confirmed.
     fn replace(
         &self,
         file: &FileWrite,

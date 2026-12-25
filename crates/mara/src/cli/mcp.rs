@@ -6,8 +6,9 @@
 //! is the JSON form that `--format json` prints. The server is a client of the daemon, as the CLI
 //! is ([`client`]): each call goes to the daemon of its build, or runs in-process when none runs,
 //! which then starts one. In direct mode every call runs in-process and starts none, as
-//! `project_init` and `project_convert` always do. Between calls the server keeps only its work
-//! counts. Only this command starts an async runtime.
+//! `project_init` and `project_convert` always do. Between calls the server keeps no project, only
+//! its work counts and what the process holds for every call, such as loaded and dropped grammars
+//! ([`mara::grammar`]). Only this command starts an async runtime.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
