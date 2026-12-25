@@ -174,27 +174,21 @@ fn cold_get_of_a_document_reads_no_code() {
 #[cfg(target_os = "linux")]
 #[test]
 fn warm_get_of_a_document_reads_no_code() {
-    use std::os::unix::fs::PermissionsExt;
     use std::time::SystemTime;
 
-    use crate::daemons::Daemons;
+    use crate::daemon::Runtime;
     use crate::restore::settle;
 
-    // Short enough for the socket path.
-    let runtime = tempfile::Builder::new()
-        .prefix("mara-run-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .expect("create a temporary directory");
-    let daemons = Daemons::new(runtime.path(), None);
+    let Runtime { daemons, dir } = &Runtime::new();
+    let runtime = dir.path();
     for grammar in [false, true] {
         let corpus = Corpus::generate(1, SEED);
         code_tree_with_a_problem(&corpus);
         let home = level(&corpus, grammar);
-        let home = home.as_ref().map_or(runtime.path(), |home| home.path());
+        let home = home.as_ref().map_or(runtime, |home| home.path());
         let env = [
-            ("XDG_RUNTIME_DIR", runtime.path()),
-            ("TMPDIR", runtime.path()),
+            ("XDG_RUNTIME_DIR", runtime),
+            ("TMPDIR", runtime),
             ("HOME", home),
         ];
         let run = |args: &[&str]| cli::run_any(corpus.root(), args, &env);
@@ -236,27 +230,21 @@ fn warm_get_of_a_document_reads_no_code() {
 #[cfg(target_os = "linux")]
 #[test]
 fn warm_get_of_code_reads_no_document() {
-    use std::os::unix::fs::PermissionsExt;
     use std::time::SystemTime;
 
-    use crate::daemons::Daemons;
+    use crate::daemon::Runtime;
     use crate::restore::settle;
 
-    // Short enough for the socket path.
-    let runtime = tempfile::Builder::new()
-        .prefix("mara-run-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .expect("create a temporary directory");
-    let daemons = Daemons::new(runtime.path(), None);
+    let Runtime { daemons, dir } = &Runtime::new();
+    let runtime = dir.path();
     for grammar in [false, true] {
         let corpus = Corpus::generate(1, SEED);
         code_tree_with_a_problem(&corpus);
         let home = level(&corpus, grammar);
-        let home = home.as_ref().map_or(runtime.path(), |home| home.path());
+        let home = home.as_ref().map_or(runtime, |home| home.path());
         let env = [
-            ("XDG_RUNTIME_DIR", runtime.path()),
-            ("TMPDIR", runtime.path()),
+            ("XDG_RUNTIME_DIR", runtime),
+            ("TMPDIR", runtime),
             ("HOME", home),
         ];
         let run = |args: &[&str]| cli::run_with(corpus.root(), args, &env, 0);

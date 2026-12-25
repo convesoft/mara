@@ -30,6 +30,7 @@ const IDLE_WAIT: Duration = Duration::from_secs(30);
 
 /// A daemon serving the corpora, in a runtime directory of the test.
 struct Daemon {
+    /// Kills the daemon when the test ends, before the runtime directory goes.
     daemons: Daemons,
     runtime: tempfile::TempDir,
     pid: u32,
@@ -131,12 +132,6 @@ impl Daemon {
         let before = cpu_time::of_process(self.pid);
         step();
         cpu_time::charge(self.idle() - before);
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        self.daemons.kill();
     }
 }
 
