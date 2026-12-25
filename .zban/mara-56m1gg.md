@@ -18,11 +18,11 @@ So another job of one kind shortens a run by little. What every job shares is th
 
 | Kind | x64 | arm64 |
 | --- | --- | --- |
-| Hosts | 41 (35 to 52) | 32 (25 to 90) |
-| Native | 24 (17 to 48) | 23 (14 to 28) |
+| Hosts | 41 (35 to 52) | 32.5 (25 to 90) |
+| Native | 24 (17 to 48) | 23.5 (14 to 28) |
 | Release | 29 (23 to 38) | 24 (22 to 28) |
 
-One Hosts job on x64 (attempt 4) spent 38 s there:
+One Hosts job on x64 (attempt 4) spent 40 s there. The runner took about 2 s to start the job, and the steps took 38 s:
 
 | Step | Seconds |
 | --- | --- |
