@@ -9,6 +9,7 @@ use crate::validation::resolve;
 
 const A: &str = "01M7D8DZ2663WP3A037SR2HJH2";
 const B: &str = "01M7D8DZ2RBHGQBYAV7V3789H7";
+const C: &str = "01M7D8DZ39AMW9NPW9NA17D4S4";
 
 const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\", \"in_review\"]\n\n\
     [types.requirement]\nid_prefix = \"REQ-\"\ndescription = \"R.\"\n\n\
@@ -39,14 +40,21 @@ fn derives_each_relation_with_schema_names() {
         "<a id=\"{A}\"></a>\n\n### Alpha\n\n| Type | Requirement |\n| --- | --- |\n\
          | ID | REQ-A |\n| Status | In Review |\n| Priority | Very High |\n| Owner | Ann |\n\
          | Owner | Bob |\n| Unknown | x |\n| Satisfies | [B](#{B}) |\n\n\
-         Mentions [B](#{B}).\n\n---\n\n<a id=\"{B}\"></a>\n\n### Beta\n\n\
-         | Type | Requirement |\n| --- | --- |\n"
+         Mentions [B](a.mara.md#{B}).\n\n---\n\n<a id=\"{B}\"></a>\n\n### Beta\n\n\
+         | Type | Requirement |\n| --- | --- |\n\n---\n\n<a id=\"{C}\"></a>\n\n\
+         ### Gamma\n\n| Type | Requirement |\n| --- | --- |\n| Owner | Ann |\n"
     );
     let snapshot = snapshot(&text);
     let facts = snapshot.facts();
+    // No contract gives the order of the rows.
+    let sorted = |name: &str| {
+        let mut rows = rows(facts, name).to_vec();
+        rows.sort();
+        rows
+    };
     let path = s("docs/a.mara.md");
     assert_eq!(
-        rows(facts, "item"),
+        sorted("item"),
         [
             vec![
                 s(A),
@@ -64,42 +72,73 @@ fn derives_each_relation_with_schema_names() {
                 path.clone(),
                 Value::Number(19)
             ],
+            vec![
+                s(C),
+                s("requirement"),
+                s(""),
+                s(""),
+                path.clone(),
+                Value::Number(28)
+            ],
         ]
     );
     assert_eq!(
-        rows(facts, "title"),
-        [vec![s(A), s("Alpha")], vec![s(B), s("Beta")]]
+        sorted("title"),
+        [
+            vec![s(A), s("Alpha")],
+            vec![s(B), s("Beta")],
+            vec![s(C), s("Gamma")]
+        ]
     );
     assert_eq!(
-        rows(facts, "revision"),
+        sorted("revision"),
         [
             vec![s(A), s(&snapshot.revision(0))],
-            vec![s(B), s(&snapshot.revision(1))]
+            vec![s(B), s(&snapshot.revision(1))],
+            vec![s(C), s(&snapshot.revision(2))]
         ]
     );
     assert_eq!(
-        rows(facts, "content_revision"),
+        sorted("content_revision"),
         [
             vec![s(A), s(&snapshot.content_revision(0))],
-            vec![s(B), s(&snapshot.content_revision(1))]
+            vec![s(B), s(&snapshot.content_revision(1))],
+            vec![s(C), s(&snapshot.content_revision(2))]
         ]
     );
+    assert_ne!(
+        sorted("content_revision")[0],
+        sorted("revision")[0],
+        "the path of a link to a MID counts only for the revision"
+    );
     assert_eq!(
-        rows(facts, "field"),
+        sorted("field"),
         [
-            vec![s(A), s("priority"), s("very_high")],
             vec![s(A), s("owner"), s("Ann")],
             vec![s(A), s("owner"), s("Bob")],
+            vec![s(A), s("priority"), s("very_high")],
+            vec![s(C), s("owner"), s("Ann")],
         ]
     );
     let line = Value::Number(13);
     assert_eq!(
-        rows(facts, "edge"),
+        sorted("edge"),
         [vec![s("satisfies"), s(A), s(B), path, line]],
         "a mention is no edge"
     );
-    assert_eq!(rows(facts, "folded")[0], vec![s("Alpha"), s("alpha")]);
-    assert_eq!(rows(facts, "folded").len(), 5, "each text once");
+    assert_eq!(
+        sorted("folded"),
+        [
+            ["Alpha", "alpha"],
+            ["Ann", "ann"],
+            ["Beta", "beta"],
+            ["Bob", "bob"],
+            ["Gamma", "gamma"],
+            ["very_high", "very_high"],
+        ]
+        .map(|row| row.map(s).to_vec()),
+        "each text once"
+    );
     assert!(
         std::ptr::eq(snapshot.facts(), facts),
         "derived once per snapshot"

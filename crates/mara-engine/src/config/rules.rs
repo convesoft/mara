@@ -500,7 +500,7 @@ mod tests {
     #[test]
     fn checks_an_entry_whose_name_is_invalid_or_taken() {
         let text = "[rules]\nprograms = [\"r/*.dl\"]\n\
-                    [invariants.Bad]\nprogram = \"r/p.dl\"\nrelation = \"r\"\nseverity = \"fatal\"\nmessage = \"m\"\noops = 1\n\
+                    [invariants.Bad]\nprogram = \"r/p.dl\"\nrelation = \"r\"\nseverity = \"error\"\nmessage = \"m\"\noops = 1\n\
                     [invariants.good]\nprogram = \"r/p.dl\"\nrelation = \"r\"\nseverity = \"error\"\nmessage = \"m\"\n\
                     [queries.good]\nprogram = \"r/p.dl\"\nrelation = \"r\"\ndescription = \"d\"\nextra = 2\n";
         let (rules, diagnostics) = parse(text);
@@ -508,14 +508,14 @@ mod tests {
             codes(&diagnostics),
             [
                 (3, "invalid-value"),
-                (6, "invalid-value"),
                 (8, "unknown-key"),
                 (9, "duplicate-name"),
                 (18, "unknown-key"),
             ],
             "{diagnostics:#?}"
         );
-        // Queries are read first, so the invariant takes a name already taken.
+        // `Bad` lacks nothing but a name that can address it. Queries are read first, so the
+        // invariant `good` takes a name already taken.
         let entries: Vec<_> = rules
             .unwrap()
             .entries

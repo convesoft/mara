@@ -314,7 +314,14 @@ fn the_key_covers_paths_document_keys_schema_and_configuration() {
         config_hash,
     );
     assert_eq!(base, same, "the order of the documents given");
+    let mut reparsed = input("b.mara.md", &b);
+    reparsed.key.parser_version += 1;
     let other_keys = [
+        key(
+            vec![input("a.mara.md", &a), reparsed],
+            schema_hash,
+            config_hash,
+        ),
         key(
             vec![input("a.mara.md", &a), input("c.mara.md", &b)],
             schema_hash,
@@ -377,7 +384,6 @@ fn item_spans_index_the_original_contents() {
 // @mara verifies REQ-LEAN-LINK-IDENTITY
 #[test]
 fn a_content_revision_changes_with_the_text_but_not_with_where_links_find_their_files() {
-    let other = "01M7D8DZ2663WP3A037SR2HJH2";
     let revisions = |path: &str, body: &str| {
         let text = item(A, "Alpha", "", body);
         let snapshot = build(vec![input(path, &text)], None);
@@ -385,22 +391,39 @@ fn a_content_revision_changes_with_the_text_but_not_with_where_links_find_their_
     };
     let body = |to_item: &str, to_page: &str, definition: &str| {
         format!(
-            "See [B]({to_item}#{other}), [the page]({to_page}#part), ![x](<{to_page}>), \
-             [d][r] and <https://example.org/x>.\n\n[r]: {definition}#{other}"
+            "See [B]({to_item}#{B}), [the page]({to_page}#part), ![x](<{to_page}>), \
+             [d][r] and <https://example.org/x>.\n\n[r]: {definition}#{B}"
         )
     };
-    let here = revisions("docs/a.mara.md", &body("", "page.md", "b.mara.md"));
-    let moved = revisions(
-        "docs/sub/c.mara.md",
-        &body("../a.mara.md", "../page.md", "../b.mara.md"),
-    );
-    assert_ne!(here.0, moved.0);
-    assert_eq!(here.1, moved.1);
+    let text = body("b.mara.md", "page.md", "b.mara.md");
+    let here = revisions("docs/a.mara.md", &text);
+    for (path, moved) in [
+        // The item moves.
+        (
+            "docs/sub/c.mara.md",
+            body("../b.mara.md", "../page.md", "../b.mara.md"),
+        ),
+        // The target moves to another file, then into the item's own file.
+        (
+            "docs/a.mara.md",
+            body("sub/d.mara.md", "page.md", "sub/d.mara.md"),
+        ),
+        ("docs/a.mara.md", body("", "page.md", "")),
+    ] {
+        let moved = revisions(path, &moved);
+        assert_ne!(here.0, moved.0, "{path}");
+        assert_eq!(here.1, moved.1, "{path}");
+    }
+    // A link to the item itself, without a path and with one.
+    let itself = |path: &str| revisions("docs/a.mara.md", &format!("See [A]({path}#{A})."));
+    assert_ne!(itself("").0, itself("a.mara.md").0);
+    assert_eq!(itself("").1, itself("a.mara.md").1);
     for changed in [
-        body("", "other.md", "b.mara.md"),
-        body("", "page.md", "b.mara.md").replace("See", "Avoid"),
-        body("", "page.md", "b.mara.md").replace(other, "01M7D8DZ2663WP3A037SR2HJH3"),
-        body("", "page.md", "b.mara.md").replace("example.org", "example.com"),
+        body("b.mara.md", "other.md", "b.mara.md"),
+        text.replace("See", "Avoid"),
+        // Another target, whose MID differs only in its last character.
+        text.replace(B, "01M7D8DZ2RBHGQBYAV7V3789H6"),
+        text.replace("example.org", "example.com"),
     ] {
         assert_ne!(revisions("docs/a.mara.md", &changed).1, here.1, "{changed}");
     }
