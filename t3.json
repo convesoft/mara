@@ -4,6 +4,13 @@
     { "name": "test:affected", "command": "pnpm run test:affected" },
     { "name": "test:evidence", "command": "pnpm run test:evidence" },
     { "name": "check", "command": "pnpm nx run-many -t fmt-check lint typecheck --output-style=static" },
-    { "name": "check:assumptions", "command": "pnpm nx run-many -t validate zban-check --output-style=static" }
+    { "name": "check:assumptions", "command": "pnpm nx run-many -t validate zban-check --output-style=static" },
+    {
+      "name": "Set up a worktree",
+      "command": "pnpm install --frozen-lockfile && NX_DAEMON=false NX_USE_LOCAL=true pnpm nx run-many -p cargo-workspace -t souffle souffle-wasm --output-style=static && scripts/copy-coverage-baseline.sh",
+      "icon": "configure",
+      "runOnWorktreeCreate": true,
+      "async": false
+    }
   ]
 }
