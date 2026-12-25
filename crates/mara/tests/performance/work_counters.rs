@@ -509,6 +509,7 @@ fn rename_matching_mentions_round_trip() {
 /// Late metadata and many incoming edges: each visit's work is bounded, so the check steps are
 /// exactly the visits.
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
+// A comment for a measurement.
 #[test]
 fn hub_counts() {
     hub_counts_at(PULL_REQUEST_SIZES);
