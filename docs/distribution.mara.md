@@ -138,7 +138,7 @@ Each pull request and push to `main` runs [three jobs](../.github/workflows/chec
 | Native | Run the complement of the `ci-functional` filter on a full run, which alone is split across both functional shards. |
 | Release | Check formatting, lint and types for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
 
-Pushes to `main` run every check in the table for the entire workspace. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. For the other files, use this table.
+Pushes to `main` run every check in the table for the entire workspace, except that a push that changes only `.zban/` needs only project validation and zban: no test, build or package reads the issues. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. For the other files, use this table.
 
 | Changed files | Functional tests |
 | --- | --- |
@@ -223,7 +223,7 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 
 The `Protect main` ruleset requires both architecture checks and a squash merge. It does not require an up-to-date branch. A pull request with squash auto-merge merges when its checks pass and it has no conflict, even if `main` moved after the checks started.
 
-Two pull requests can pass separately and still break `main` together. For example, one deletes a Mara item while the other adds a link to it. The full CI run on `main` detects the failure after the merge. The agent that followed the pull request [fixes or reverts the cause](../AGENTS.md#git--hand-in). A [release](#release-workflow) needs passing CI on its exact commit.
+Two pull requests can pass separately and still break `main` together. For example, one deletes a Mara item while the other adds a link to it. The full CI run on `main` detects the failure after the merge. The agent that followed the pull request [fixes or reverts the cause](../AGENTS.md#git--hand-in). A [release](#release-workflow) needs a passing full run of the code that it publishes.
 
 ## Release workflow
 
@@ -240,7 +240,7 @@ Use the default `target/` for the browser build. Leave `CARGO_BUILD_TARGET` and 
 Before publication, [measure wall time on omahawk](performance.mara.md#measure-wall-time-on-omahawk) at the exact `main` commit you plan to release, or before the merge at a commit that differs from it only in `.zban/`. Record the commit SHA and the results in the zban issue for that release.
 
 1. Dispatch `.github/workflows/release.yml` with `dry_run` enabled and `dist_tag` set to `next` by default. The version comes from Cargo. Use a SemVer version and a tag matching `^[a-z][a-z0-9._-]*$`. A prerelease cannot use `latest`. Existing versions or Git tags stop preparation.
-2. Verify both Linux builds, package contents, SHA-256 checksums, installation, the npm dry run, the proposed notes, and the grammar catalog check. That check downloads every built-in grammar from its real repository, compares it with its pins, and resolves a sample marker. The workflow does not run CI. Require passing CI on the same `main` commit before publication.
+2. Verify both Linux builds, package contents, SHA-256 checksums, installation, the npm dry run, the proposed notes, and the grammar catalog check. That check downloads every built-in grammar from its real repository, compares it with its pins, and resolves a sample marker. The workflow does not run CI. Before publication, require passing CI on the same `main` commit. If that commit changes only `.zban/`, also require the passing full run of the last commit that changes anything else, which `git log -1 --format=%H -- . ':!.zban'` prints.
 3. Only a live dispatch on `main` publishes. When a dry run on `main` passed on the same commit and GitHub still has its packages, the live run publishes those packages and skips the builds. Otherwise it is a full run: it passes step 2 on its own commit before it publishes. Prepare prints which of the two it is, with the link of the dry run. A failed lookup stops the run. Publication uses npm Trusted Publishing with provenance, records existing dist-tags, publishes native packages first, checks their SHA-1 hashes in the registry, then publishes the dispatcher.
 4. Registry checks on both platforms run `npx --yes --ignore-scripts @convesoft/mara@<version> --version`, verify installation, and check that only the requested dist-tag moved. After they pass, the workflow creates the annotated `v<version>` tag on the recorded commit, publishes GitHub release notes, and attaches tarballs and `SHA256SUMS`.
 
