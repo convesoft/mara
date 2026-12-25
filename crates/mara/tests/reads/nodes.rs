@@ -84,7 +84,7 @@ fn by_id_and_by_mid_alike_without_neighbours() {
         ]
     );
     assert_eq!(by_id["content"], "Alpha body, first line.\nSecond line.");
-    assert_eq!(by_id["next_cursor"], Value::Null);
+    assert_eq!(by_id.get("next_cursor"), Some(&Value::Null), "{by_id}");
     let text = by_id.to_string();
     assert!(
         !text.contains("Linked title") && !text.contains("Linked body"),

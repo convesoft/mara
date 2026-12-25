@@ -159,8 +159,13 @@ fn starts_at_the_line_given_and_merges_with_no_neighbour() {
         assert_eq!(created["line"], anchor_line as u64, "line {line}");
         assert_eq!(line_of(&after, &anchor), anchor_line);
         // Each neighbour is still its own region with its own body.
-        for id in ["REQ-ONE", "REQ-TWO", "REQ-INSERTED"] {
-            project.run(&["get", id]).ok();
+        for (id, body) in [
+            ("REQ-ONE", "First."),
+            ("REQ-TWO", "Second."),
+            ("REQ-INSERTED", "The system *shall* do it."),
+        ] {
+            let got = project.run(&["get", id]).ok().json();
+            assert_eq!(got["content"], body, "{id} after a create at line {line}");
         }
         assert_eq!(
             project.run(&["item", "list"]).ok().json()["items"]
@@ -262,31 +267,37 @@ fn refuses_what_the_schema_or_the_identity_rules_do_not_allow() {
             "Text.",
         ]
     };
-    for (extra, code, kind) in [
+    // The title proposes an ID that no item has, so that each request has only the named fault.
+    for (extra, code, kind, fault) in [
         (
             vec!["--field", "status=draft", "--id", "REQ-ONE"],
             "invalid-item",
             "requirement",
+            "ID `REQ-ONE` is already the ID of",
         ),
         (
             vec!["--field", "status=draft", "--id", "NEED-X"],
             "invalid-item",
             "requirement",
+            "`NEED-X` does not start with `REQ-`",
         ),
         (
-            vec!["--field", "status=draft", "--id", "req-lower"],
+            vec!["--field", "status=draft", "--id", "REQ-lower"],
             "invalid-item",
             "requirement",
+            "`REQ-lower` is not an ID",
         ),
         (
             vec!["--field", "status=done"],
             "invalid-item",
             "requirement",
+            "`done` is not a status of the schema",
         ),
         (
             vec!["--field", "status=draft", "--field", "priority=urgent"],
             "invalid-item",
             "requirement",
+            "`urgent` is not a value of `Priority`",
         ),
         (
             vec![
@@ -299,28 +310,38 @@ fn refuses_what_the_schema_or_the_identity_rules_do_not_allow() {
             ],
             "invalid-item",
             "requirement",
+            "`Priority` takes one value",
         ),
         (
             vec!["--field", "status=draft", "--field", "colour=red"],
             "invalid-item",
             "requirement",
+            "type `requirement` declares no field `colour`",
         ),
         (
             vec!["--field", "status=draft", "--field", "satisfies=NEED-X"],
             "invalid-item",
             "requirement",
+            "`Satisfies` is a relation",
         ),
-        (vec![], "invalid-item", "requirement"),
-        (vec!["--field", "status=draft"], "invalid-item", "design"),
+        (vec![], "invalid-item", "requirement", "needs `Status`"),
+        (
+            vec!["--field", "status=draft"],
+            "invalid-item",
+            "design",
+            "needs `Rationale`",
+        ),
         (
             vec!["--field", "status=draft"],
             "unknown-declaration",
             "risk",
+            "the schema declares no type `risk`",
         ),
     ] {
-        let mut args = base(kind, "One");
+        let mut args = base(kind, "Unused");
         args.extend(extra.iter().copied());
-        project.run(&args).refused(code);
+        let run = project.run(&args).refused(code);
+        assert!(run.message().contains(fault), "no {fault:?} in {run:#?}");
         project.unchanged(&tree, &format!("{args:?}"));
     }
     // A title the writer cannot write, a missing title or body, and a key that is no field.
