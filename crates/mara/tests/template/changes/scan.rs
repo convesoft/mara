@@ -3,13 +3,16 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
 use super::{
     REPLAY, VIEWS, WRITER, export, findings, increment, property, replay, test, test_findings,
     unavailable, view_as,
+};
+use crate::grammars::{
+    COMMIT, Grammar, cache_tests, checksum, declare, fixture, test_query, version,
 };
 use crate::{Project, accepted};
 
@@ -89,41 +92,27 @@ fn another_path_revision_or_edit_of_the_contents_keeps_the_hash() {
     assert_eq!(scan(&project), hash);
 }
 
-/// Caches a copy of the pinned files of `kind`, `grammars` or `tests`, as `version`, with `text`
-/// added to the file `name`, and gives the text of the copy's checksum.
-fn repin(project: &Project, kind: &str, version: &str, name: &str, text: &str) -> String {
-    let versions = project.root().join("home/.cache/mara").join(kind);
-    let versions = versions.join("rust");
-    let only = |directory: &Path| {
-        let mut entries = fs::read_dir(directory).unwrap();
-        entries.next().unwrap().unwrap().path()
-    };
-    let pinned = only(&only(&versions));
-    let mut changed = fs::read(pinned.join(name)).unwrap();
-    changed.extend(text.bytes());
-    let checksum = match kind {
-        "grammars" => {
-            let wasm = fs::read(pinned.join(mara::grammar::WASM_FILE)).unwrap();
-            mara::grammar::checksum(&wasm, &changed)
-        }
-        _ => mara_engine::hash::Hash::of_bytes(&changed),
-    }
-    .to_string();
-    let copy = versions.join(version).join(&checksum);
-    fs::create_dir_all(&copy).unwrap();
-    for file in fs::read_dir(&pinned).unwrap() {
-        let file = file.unwrap();
-        fs::copy(file.path(), copy.join(file.file_name())).unwrap();
-    }
-    fs::write(copy.join(name), changed).unwrap();
-    checksum
+/// The version and the commit that the changes below pin, and what they add to a file.
+const NEW_VERSION: &str = "0.24.3";
+const NEW_COMMIT: &str = "1111111111111111111111111111111111111111";
+const ADDED: &str = "\n; x\n";
+
+/// The fixture grammar of Rust as [`NEW_VERSION`], with `text` added to its tags query.
+fn new_grammar(text: &str) -> Grammar {
+    let mut grammar = fixture("rust");
+    grammar.version = NEW_VERSION;
+    grammar.tags.extend(text.bytes());
+    grammar
 }
 
-/// The text of the pin's checksum in the configuration's line that starts with `key`.
-fn checksum(project: &Project, key: &str) -> String {
-    let config = fs::read_to_string(project.path().join(CONFIG)).unwrap();
-    let line = config.lines().find(|line| line.starts_with(key)).unwrap();
-    line.split("blake3:").nth(1).unwrap()[..64].to_owned()
+/// Mara's test query of Rust with `text` added.
+fn new_query(text: &str) -> Vec<u8> {
+    [&test_query("rust"), text.as_bytes()].concat()
+}
+
+/// The `HOME` of the project's runs, which has the per-user cache.
+fn home(project: &Project) -> PathBuf {
+    project.root().join("home")
 }
 
 /// The rows that explain `scan-differs`, each as `change: before -> after`, with the path after an
@@ -195,26 +184,7 @@ fn each_differs(changes: &[(&str, Change, Vec<String>)]) {
 #[test]
 fn a_changed_setting_or_pin_makes_both_comparisons_unavailable() {
     let rust = |key: &str| format!("code.languages.rust.{key}");
-    let pinned = |checksum: &str| format!("\"blake3:{checksum}\"");
-    // The checksums that the changes below pin, as a project of the same files has them.
-    let other = increment();
-    let grammar = checksum(&other, "grammar");
-    let new_grammar = repin(
-        &other,
-        "grammars",
-        "0.24.3",
-        mara::grammar::TAGS_FILE,
-        "\n; x\n",
-    );
-    let commit = "1".repeat(40);
-    let tests = checksum(&other, "tests");
-    let new_tests = repin(
-        &other,
-        "tests",
-        &commit,
-        mara::grammar::TESTS_FILE,
-        "\n; x\n",
-    );
+    let quoted = |value: &str| format!("\"{value}\"");
     each_differs(&[
         (
             "document patterns",
@@ -236,61 +206,61 @@ fn a_changed_setting_or_pin_makes_both_comparisons_unavailable() {
         ),
         (
             "comment prefixes",
-            |p| replace(p, CONFIG, "[\"//\"]", "[\"//\", \"///\"]"),
+            |p| replace(p, CONFIG, "[\"//\", \"///\", \"*\"]", "[\"//\"]"),
             vec![modified(
                 &rust("comment_prefixes"),
+                "[\"//\", \"///\", \"*\"]",
                 "[\"//\"]",
-                "[\"//\", \"///\"]",
             )],
         ),
         (
             "grammar version",
             |p| {
-                repin(p, "grammars", "0.24.3", mara::grammar::TAGS_FILE, "");
-                replace(p, CONFIG, "0.24.2", "0.24.3");
+                new_grammar("").cache(&home(p));
+                replace(p, CONFIG, version("rust"), NEW_VERSION);
             },
             vec![modified(
                 &rust("grammar.version"),
-                "\"0.24.2\"",
-                "\"0.24.3\"",
+                &quoted(version("rust")),
+                &quoted(NEW_VERSION),
             )],
         ),
         (
             "grammar checksum",
             |p| {
-                let new = repin(p, "grammars", "0.24.3", mara::grammar::TAGS_FILE, "\n; x\n");
-                replace(p, CONFIG, &checksum(p, "grammar"), &new);
+                let new = new_grammar(ADDED);
+                new.cache(&home(p));
+                replace(p, CONFIG, &fixture("rust").checksum(), &new.checksum());
             },
             vec![modified(
                 &rust("grammar.checksum"),
-                &pinned(&grammar),
-                &pinned(&new_grammar),
+                &quoted(&fixture("rust").checksum()),
+                &quoted(&new_grammar(ADDED).checksum()),
             )],
         ),
         (
             "test query commit",
             |p| {
-                let commit = "1".repeat(40);
-                repin(p, "tests", &commit, mara::grammar::TESTS_FILE, "");
-                replace(p, CONFIG, &"0".repeat(40), &commit);
+                cache_tests(&home(p), "rust", NEW_COMMIT, &new_query(""));
+                replace(p, CONFIG, COMMIT, NEW_COMMIT);
             },
             vec![modified(
                 &rust("tests.commit"),
-                &format!("\"{}\"", "0".repeat(40)),
-                &format!("\"{commit}\""),
+                &quoted(COMMIT),
+                &quoted(NEW_COMMIT),
             )],
         ),
         (
             "test query checksum",
             |p| {
-                let commit = "1".repeat(40);
-                let new = repin(p, "tests", &commit, mara::grammar::TESTS_FILE, "\n; x\n");
-                replace(p, CONFIG, &checksum(p, "tests"), &new);
+                let new = new_query(ADDED);
+                cache_tests(&home(p), "rust", NEW_COMMIT, &new);
+                replace(p, CONFIG, &checksum(&new_query("")), &checksum(&new));
             },
             vec![modified(
                 &rust("tests.checksum"),
-                &pinned(&tests),
-                &pinned(&new_tests),
+                &quoted(&checksum(&new_query(""))),
+                &quoted(&checksum(&new_query(ADDED))),
             )],
         ),
     ]);
@@ -373,10 +343,8 @@ fn a_changed_ignore_pattern_makes_both_comparisons_unavailable() {
 /// A project whose JavaScript patterns reach every directory, as those of `code add javascript` do.
 fn with_javascript() -> Project {
     let project = increment();
-    let language = "\n[code.languages.javascript]\n\
-                    include = [\"**/*.js\", \"**/*.mjs\", \"**/*.cjs\", \"**/*.jsx\"]\n\
-                    comment_prefixes = [\"//\"]\n";
-    append(&project, CONFIG, language);
+    let include = ["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx"];
+    declare(&project.path(), "javascript", &include);
     append(&project, "src/app.js", "// @mara implements REQ-OTHER\n");
     project
 }

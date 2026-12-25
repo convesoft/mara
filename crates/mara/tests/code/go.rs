@@ -5,10 +5,6 @@ use serde_json::{Value, json};
 
 use crate::Project;
 use crate::grammar::{at, links, unavailable};
-use crate::grammar_server::{GrammarServer, fixture};
-
-/// Go at the basic level.
-const BASIC: &str = "\n[code.languages.go]\ninclude = [\"**/*.go\"]\ncomment_prefixes = [\"//\"]\n";
 
 /// A Go file with each form that owns a marker, the forms that own none, and a raw string.
 const SESSION: &str = r#"// Package session signs users in.
@@ -71,9 +67,8 @@ fn line(text: &str) -> u64 {
 
 /// A project that scans Go at the basic level, with [`SESSION`] and a marked test.
 fn basic() -> Project {
-    let project = Project::new();
-    let config = project.read(".mara/config.toml");
-    project.write(".mara/config.toml", config + BASIC);
+    let project = Project::new(&[]);
+    project.declare("go", &["**/*.go"]);
     project.write("internal/session.go", SESSION);
     project.write(
         "internal/session_test.go",
@@ -86,22 +81,8 @@ fn basic() -> Project {
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn go_types_functions_and_methods_own_their_markers() {
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("go");
-    server.serve_grammar("go", version, wasm, tags);
-    let mut project = basic();
-    project.home();
-    let url = server.url();
-    let add = [
-        "code",
-        "add",
-        "go",
-        "--repository",
-        &url,
-        "--version",
-        version,
-    ];
-    assert_eq!(project.json(&add, 0)["pinned"], true);
+    let project = basic();
+    assert_eq!(project.add_grammar("go")["pinned"], true);
     assert_eq!(project.problems(), []);
 
     let path = "internal/session.go";
