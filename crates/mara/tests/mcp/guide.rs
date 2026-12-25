@@ -4,8 +4,6 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use serde_json::json;
-
 use crate::{Dir, Server, cli};
 
 #[path = "../support/guide.rs"]
@@ -28,21 +26,11 @@ struct Seen {
 impl Seen {
     fn of(directory: &Path, options: &[&str]) -> Seen {
         let mut server = Server::spawn(directory, options);
-        let response = server.request(
-            "initialize",
-            json!({
-                "protocolVersion": "2025-11-25",
-                "capabilities": {},
-                "clientInfo": {"name": "mara-tests", "version": "1"},
-            }),
-        );
+        let response = server.initialize();
         let instructions = response["result"]["instructions"]
             .as_str()
             .unwrap_or_else(|| panic!("no instructions: {response}"))
             .to_owned();
-        server.send_line(
-            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
-        );
         let tools = (server.tools().iter())
             .map(|tool| {
                 let name = tool["name"].as_str().unwrap().to_owned();

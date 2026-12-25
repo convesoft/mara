@@ -18,8 +18,8 @@ use tempfile::TempDir;
 
 use reporters::report_fixture as fixture;
 use runners::{
-    MalformedOption, NOTES, RUNNERS, Runner, apex, bats_rows, describe, event, lspec, nextest,
-    nextest_rows, pg_prove_rows, pytest, row, runner,
+    MalformedOption, NOTES, RUNNERS, Runner, apex, bats_rows, event, lspec, nextest, nextest_rows,
+    pg_prove_rows, pytest, row, runner, write_for,
 };
 
 /// A disposable directory with an empty lean project in `project` and a `HOME` of its own.
@@ -502,7 +502,7 @@ fn crate_roots_are_found_from_the_canonical_project_root() {
     // The workspace as Cargo names it when it runs through a link to the project.
     let link = dir.root.join("link");
     std::os::unix::fs::symlink(dir.project(), &link).unwrap();
-    describe(&dir, &link);
+    write_for(&dir, "metadata.json", &link);
     assert_eq!(
         dir.rows(&nextest_command(&["junit.xml"])),
         Value::Array(nextest_rows("crates/app"))
@@ -512,7 +512,11 @@ fn crate_roots_are_found_from_the_canonical_project_root() {
     fs::create_dir_all(dir.project().join("shared/crates/app/src")).unwrap();
     fs::create_dir_all(dir.project().join("shared/crates/app/tests/api")).unwrap();
     fs::create_dir(dir.project().join("member")).unwrap();
-    describe(&dir, &dir.project().join("member/../shared"));
+    write_for(
+        &dir,
+        "metadata.json",
+        &dir.project().join("member/../shared"),
+    );
     assert_eq!(
         dir.rows(&nextest_command(&["junit.xml"])),
         Value::Array(nextest_rows("shared/crates/app"))
