@@ -80,3 +80,7 @@ The review of `b2887fc9` found three cases in which a merged test was weaker. Al
 - `client.rs` holds `two_builds` and `assert_daemons`, which compares sorted lists as both copies did. With its check inverted, `each_build_has_its_own_daemon` and `client::each_copy_of_the_binary_starts_its_own_daemon` failed.
 
 This replaces what the summary above says of `build_key` and `Test::two_builds`.
+
+## Changes after the second review
+
+The review of `75559c2b` found one more weaker case. With request IDs from 0 in both MCP clients, a server that numbers its responses from 0 instead of returning the ID of the request would pass. `Server::with_args` now takes the first ID, so `Server` starts at 1 and `Session` at 0, as before. This replaces what the first summary says of the IDs.

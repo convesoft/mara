@@ -38,15 +38,17 @@ impl Server {
             .chain(options)
             .copied()
             .collect();
-        Server::with_args(test, directory, &args, env)
+        Server::with_args(test, directory, &args, env, 1)
     }
 
-    /// Starts `mara <args>`, an MCP server, in `directory`, and initializes the session.
+    /// Starts `mara <args>`, an MCP server, in `directory`, and initializes the session with the
+    /// request ID `first`. Later requests count on from it.
     pub(crate) fn with_args(
         test: &Test,
         directory: &Path,
         args: &[&str],
         env: &[(&str, &str)],
+        first: u64,
     ) -> Server {
         let mut child = crate::spawn(
             test.command_in(directory, &mara(), args, env)
@@ -65,7 +67,7 @@ impl Server {
         let mut server = Server {
             child,
             lines,
-            next: 0,
+            next: first,
         };
         let params = json!({
             "protocolVersion": "2025-11-25",

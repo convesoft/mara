@@ -117,7 +117,7 @@ struct Session {
 impl Session {
     fn start(test: &Test, directory: &Path) -> Session {
         Session {
-            server: Server::with_args(test, directory, &["mcp"], &[]),
+            server: Server::with_args(test, directory, &["mcp"], &[], 0),
             received: HashMap::new(),
         }
     }
