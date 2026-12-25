@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use crate::readiness::{Readiness, set};
-use crate::{Item, accepted, draft, rows};
+use crate::{Item, accepted, draft};
 
 /// A requirement of NEED-N with a verification, a design and a validation of the need.
 fn items(design: Item) -> Vec<Item> {
@@ -59,9 +59,7 @@ fn a_requirement_that_a_marker_implements_passes_with_passing_results() {
     let r = Readiness::with_code(&items(accepted("DES-A")), Some(&markers(&["REQ-A"])));
     assert_eq!(
         r.rows("execute", "implemented", &["REQ-A"], &[]),
-        rows(&[["REQ-A", "src/lib.rs", "2", ""]])
-            .into_iter()
-            .collect::<Vec<_>>()
+        [["REQ-A", "src/lib.rs", "2", ""]]
     );
     let (verified, release, _) = outcomes(&r);
     assert_eq!((verified.as_str(), release.as_str()), ("passed", "passed"));
@@ -75,13 +73,11 @@ fn markers_naming_a_design_and_a_verification_each_give_a_row() {
     );
     assert_eq!(
         r.rows("execute", "implemented", &[], &[]),
-        rows(&[
+        [
             ["DES-A", "src/lib.rs", "2", ""],
             ["REQ-A", "src/lib.rs", "2", "DES-A"],
             ["VER-A", "src/lib.rs", "3", ""],
-        ])
-        .into_iter()
-        .collect::<Vec<_>>()
+        ]
     );
 }
 
@@ -94,9 +90,7 @@ fn an_implementation_through_a_design_counts_only_when_the_design_is_accepted() 
     let r = Readiness::with_code(&items(draft("DES-A")), Some(&markers(&["DES-A"])));
     assert_eq!(
         r.rows("execute", "implemented", &[], &[]),
-        rows(&[["DES-A", "src/lib.rs", "2", ""]])
-            .into_iter()
-            .collect::<Vec<_>>()
+        [["DES-A", "src/lib.rs", "2", ""]]
     );
     let (verified, release, rows) = outcomes(&r);
     assert_eq!((verified.as_str(), release.as_str()), ("failed", "failed"));
