@@ -6,12 +6,12 @@ const A: &str = "01M7D8DZ2663WP3A037SR2HJH2";
 const B: &str = "01M7D8DZ2RBHGQBYAV7V3789H7";
 const C: &str = "01M7D8DZ39AMW9NPW9NA17D4S4";
 
-fn parse_text(text: &str) -> Document {
+pub(crate) fn parse_text(text: &str) -> Document {
     parse(text.as_bytes(), &mut WorkCounts::default())
 }
 
 /// `(line, code)` of each diagnostic.
-fn problems(document: &Document) -> Vec<(usize, &'static str)> {
+pub(crate) fn problems(document: &Document) -> Vec<(usize, &'static str)> {
     document
         .diagnostics("docs/a.mara.md")
         .map(|diagnostic| (diagnostic.line, diagnostic.built_in_code()))
@@ -77,11 +77,14 @@ fn skips_yaml_front_matter_at_the_start() {
         assert_eq!(item.span.start, text.find("<a id").unwrap(), "{ending:?}");
         assert_eq!(&text[item.body.clone()], "Body of A.", "{ending:?}");
     }
-    // The block holds any lines, a blank first one included, with any line ending.
+    // The block holds any lines, a blank first one included, with any line ending. An unclosed
+    // `---` reports nothing either.
     for text in [
+        "---\ntitle: x\n---\n",
         "---\n\ntitle: x\n---\n",
         "---\rtitle: x\r---\r",
         "---\n---\n",
+        "---\n\nText.\n",
     ] {
         assert_eq!(problems(&parse_text(text)), [], "{text:?}");
     }
@@ -134,14 +137,6 @@ fn reports_each_item_anchor_in_front_matter() {
         A.to_lowercase()
     );
     assert_eq!(problems(&parse_text(&text)), []);
-    // Ordinary front matter, one with a blank first line, and an unclosed `---` report nothing.
-    for text in [
-        "---\ntitle: x\n---\n",
-        "---\n\ntitle: x\n---\n",
-        "---\n\nText.\n",
-    ] {
-        assert_eq!(problems(&parse_text(text)), [], "{text:?}");
-    }
 }
 
 #[test]
@@ -556,10 +551,8 @@ fn reports_anchor_lines_inside_html_blocks() {
 #[test]
 fn reports_an_end_tag_that_the_parser_misses() {
     let anchor = format!("<a id=\"{A}\"></a>");
-    let tail = "\n\n## T\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-T |\n\
-                | Status | Accepted |\n\nBody.";
     // The block swallows the rest, and nothing in it is reported.
-    let text = format!("<script>\ntext\n</SCRIPT>\n\n***\n\n{anchor}{tail}");
+    let text = format!("<script>\ntext\n</SCRIPT>\n\n***\n\n{anchor}{TAIL}");
     let document = parse_text(&text);
     assert_eq!(problems(&document), [(3, "html-end-tag-case")]);
     assert!(document.items.is_empty());
@@ -579,7 +572,7 @@ fn reports_an_end_tag_that_the_parser_misses() {
         // A lowercase end tag on the same line, or no end tag in another case, is fine.
         ("<script>\n</SCRIPT></script>\n".to_owned(), vec![]),
         (
-            format!("<script>\nlet a;\n</script>\n\n***\n\n{anchor}{tail}"),
+            format!("<script>\nlet a;\n</script>\n\n***\n\n{anchor}{TAIL}"),
             vec![],
         ),
         // A different tag ends the block on GitHub, even with a later matching closer.

@@ -5,10 +5,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::*;
-use crate::document::DocumentKey;
-use crate::hash::Hash;
 use crate::schema::parse_schema;
-use crate::snapshot::{DocumentInput, ParsedFile, SnapshotInputs};
+use crate::snapshot::tests::input;
+use crate::snapshot::{ParsedFile, SnapshotInputs};
 use crate::validation;
 use crate::work::WorkCounts;
 use crate::write::ReadBack;
@@ -28,17 +27,7 @@ type Files = BTreeMap<String, String>;
 fn snapshot(files: &Files) -> Snapshot {
     let (schema, diagnostics) = parse_schema(".mara/schema.toml", SCHEMA.as_bytes());
     assert_eq!(diagnostics, []);
-    let documents = files
-        .iter()
-        .map(|(path, text)| {
-            let mut work = WorkCounts::default();
-            DocumentInput {
-                path: path.clone(),
-                key: DocumentKey::new(Hash::of_file(text.as_bytes(), &mut work)),
-                file: Arc::new(ParsedFile::parse(text.as_bytes().to_vec(), &mut work)),
-            }
-        })
-        .collect();
+    let documents = files.iter().map(|(path, text)| input(path, text)).collect();
     SnapshotInputs::new(documents, schema.map(Arc::new), None, None)
         .build(&mut WorkCounts::default())
 }

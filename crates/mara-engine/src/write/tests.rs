@@ -4,25 +4,24 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::document::{Document, DocumentKey, is_mid, parse};
-use crate::hash::Hash;
+use crate::document::tests::{parse_text as parsed, problems};
+use crate::document::{Document, is_mid};
 use crate::schema::parse_schema;
-use crate::snapshot::{DocumentInput, ParsedFile, SnapshotInputs};
+use crate::snapshot::tests::input;
+use crate::snapshot::{ParsedFile, SnapshotInputs};
 use crate::validation;
 use crate::work::WorkCounts;
 
 const A: &str = "01M7D8DZ2663WP3A037SR2HJH2";
 const B: &str = "01M7D8DZ2RBHGQBYAV7V3789H7";
 
-fn parsed(text: &str) -> Document {
-    parse(text.as_bytes(), &mut WorkCounts::default())
-}
-
-fn problems(document: &Document) -> Vec<(usize, &'static str)> {
-    document
-        .diagnostics("a.mara.md")
-        .map(|diagnostic| (diagnostic.line, diagnostic.built_in_code()))
-        .collect()
+/// The splice that writes `text` over `range` and promises nothing of how it reads.
+fn bytes(range: Range<usize>, text: &str) -> Splice {
+    Splice {
+        range,
+        text: text.to_owned(),
+        expect: Expect::Bytes,
+    }
 }
 
 /// `contents` after `splices`, read back by [`ReadBack::edit`], which must accept them.
@@ -197,29 +196,20 @@ fn writes_relation_links_that_resolve_and_read_as_written() {
                 row("id", &format!("REQ-{n}")),
                 row("status", "Draft"),
             ];
+            // Each link is a relation row and a mention in the body.
+            let mut body = Vec::new();
             for (m, to) in paths.iter().enumerate().filter(|&(m, _)| m != n) {
-                rows.push(row(
-                    "refines",
-                    &link(&format!("REQ-{m}"), &mids[m], path, to),
-                ));
+                let link = link(&format!("REQ-{m}"), &mids[m], path, to);
+                rows.push(row("refines", &link));
+                body.push(format!("See {link}."));
             }
-            // The same links as mentions in the body.
-            let body: Vec<String> = paths
-                .iter()
-                .enumerate()
-                .filter(|&(m, _)| m != n)
-                .map(|(m, to)| format!("See {}.", link(&format!("REQ-{m}"), &mids[m], path, to)))
-                .collect();
             let mut text = String::new();
             let new = item(&mids[n], 3, "Linked", &rows, &body.join("\n\n"), "\n").unwrap();
             text = spliced(&text, &insert(&text, 0, &new));
-            let document = parsed(&text);
-            assert_eq!(document.items[0].mentions.len(), paths.len() - 1, "{text}");
-            DocumentInput {
-                path: (*path).to_owned(),
-                key: DocumentKey::new(Hash::of_file(text.as_bytes(), &mut work)),
-                file: Arc::new(ParsedFile::parse(text.into_bytes(), &mut work)),
-            }
+            let input = input(path, &text);
+            let mentions = &input.file.document.items[0].mentions;
+            assert_eq!(mentions.len(), paths.len() - 1, "{text}");
+            input
         })
         .collect();
     let schema = Some(Arc::new(schema.unwrap()));
@@ -568,11 +558,6 @@ fn refuses_every_edit_that_does_not_read_back_as_written() {
     let document = parsed(&two);
     let (first, second) = (&document.items[0], &document.items[1]);
     let at = |text: &str| two.find(text).unwrap();
-    let bytes = |range: Range<usize>, text: &str| Splice {
-        range,
-        text: text.to_owned(),
-        expect: Expect::Bytes,
-    };
     let cases: Vec<(&str, Vec<Splice>, &str)> = vec![
         (
             "a removal over two items",
@@ -1197,11 +1182,6 @@ fn an_identical_footnote_in_another_splice_is_a_different_target() {
 #[test]
 fn refuses_any_change_to_what_unchanged_bytes_read_as() {
     let new_item = |body: &str| with(B, "New", &[], body);
-    let bytes = |_: &str, from: usize, to: usize, by: &str| Splice {
-        range: from..to,
-        text: by.to_owned(),
-        expect: Expect::Bytes,
-    };
     let at = |text: &str, needle: &str| text.find(needle).unwrap();
     let narrative = format!("# Page\n\nBefore [x][r].\n\nAfter [x][r].\n\n[r]: #{A}\n");
     let undefined = "# Page\n\nBefore [x][r].\n\nAfter [x][r].\n".to_owned();
@@ -1282,15 +1262,13 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         (
             "a definition's label changed inside the item",
             labelled,
-            Box::new(|text: &str| {
-                vec![bytes(text, at(text, "[s]:") + 1, at(text, "[s]:") + 2, "r")]
-            }),
+            Box::new(|text: &str| vec![bytes(at(text, "[s]:") + 1..at(text, "[s]:") + 2, "r")]),
             &["the item `First`", "`[r]`", "would become a link"],
         ),
         (
             "a narrative heading whose link loses its definition",
             titled,
-            Box::new(|text: &str| vec![bytes(text, at(text, "[h]:"), text.len(), "")]),
+            Box::new(|text: &str| vec![bytes(at(text, "[h]:")..text.len(), "")]),
             &["`[Heading][h]`", "would no longer be a link"],
         ),
         (
@@ -1298,9 +1276,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
             images,
             Box::new(|text: &str| {
                 vec![bytes(
-                    text,
-                    at(text, "logo.png"),
-                    at(text, "logo.png") + 8,
+                    at(text, "logo.png")..at(text, "logo.png") + 8,
                     "other.png",
                 )]
             }),
@@ -1324,19 +1300,14 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         (
             "a link to a web page whose definition changes",
             other,
-            Box::new(|text: &str| vec![bytes(text, at(text, "one."), at(text, "one.") + 3, "two")]),
+            Box::new(|text: &str| vec![bytes(at(text, "one.")..at(text, "one.") + 3, "two")]),
             &["`[site][w]`", "would lead to `https://two.example`"],
         ),
         (
             "two paragraphs joined by changing only the blank line between them",
             paragraphs,
             Box::new(|text: &str| {
-                vec![bytes(
-                    text,
-                    at(text, ".\n\nSecond") + 1,
-                    at(text, "Second"),
-                    " ",
-                )]
+                vec![bytes(at(text, ".\n\nSecond") + 1..at(text, "Second"), " ")]
             }),
             &["would join another"],
         ),
@@ -1348,9 +1319,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
             ),
             Box::new(|text: &str| {
                 vec![bytes(
-                    text,
-                    at(text, ".\n\n[r]") + 2,
-                    at(text, ".\n\n[r]") + 3,
+                    at(text, ".\n\n[r]") + 2..at(text, ".\n\n[r]") + 3,
                     "",
                 )]
             }),
@@ -1364,9 +1333,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
             ),
             Box::new(|text: &str| {
                 vec![bytes(
-                    text,
-                    at(text, "\n---\n\nNarrative"),
-                    at(text, "Narrative"),
+                    at(text, "\n---\n\nNarrative")..at(text, "Narrative"),
                     "\n",
                 )]
             }),
@@ -1375,7 +1342,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         (
             "an anchor written before a heading, which turns unchanged rows into an item's",
             incomplete.clone(),
-            Box::new(|text: &str| vec![bytes(text, 0, 0, &format!("<a id=\"{B}\"></a>\n\n"))]),
+            Box::new(|_| vec![bytes(0..0, &format!("<a id=\"{B}\"></a>\n\n"))]),
             &["would make other text read as the `Type` row"],
         ),
     ];
@@ -1389,14 +1356,12 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
     // What an edit means to change, it writes: an anchor written with the whole item it makes,
     // or a definition changed in a splice that holds the links that use it, reads back.
     let whole = vec![bytes(
-        &incomplete,
-        0,
-        incomplete.len(),
+        0..incomplete.len(),
         &format!("<a id=\"{B}\"></a>\n\n{incomplete}"),
     )];
     assert!(try_edit(&incomplete, &whole).is_ok());
     let retargeted = narrative.replace(&format!("#{A}"), &format!("#{C}"));
-    let all = vec![bytes(&narrative, 0, narrative.len(), &retargeted)];
+    let all = vec![bytes(0..narrative.len(), &retargeted)];
     assert!(try_edit(&narrative, &all).is_ok());
 }
 
@@ -1479,11 +1444,6 @@ fn reads_back_many_splices_in_time_proportional_to_the_document() {
 /// stricter rule: they change the bytes of what they mean to change.
 #[test]
 fn accepts_the_edits_that_operations_make() {
-    let bytes = |range: Range<usize>, text: &str| Splice {
-        range,
-        text: text.to_owned(),
-        expect: Expect::Bytes,
-    };
     let at = |text: &str, needle: &str| text.find(needle).unwrap();
     let third = with(C, "Third", &[], "Body of the third.");
     let linking = with(
