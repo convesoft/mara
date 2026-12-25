@@ -27,7 +27,8 @@ Only test modules change. Names and `@mara verifies` markers stay. A finding tha
 
 All 18 findings are applied, in the test modules of 13 files. No product code, test name or marker changes.
 
-- **Breakages.** 50 pairs of a test and a temporary change to the product. In 41 the old test passes and the new one fails with the broken behavior in its message. Two more, a parser that loses items, already failed the old insertion test and still fail. A link of an item to itself that keeps its path fails both, as before. Two harmless reorders of the facts pass both.
-- **A test that was too strict.** The other four pairs belong to the order of findings in `validation/tests.rs`. In three of them the old test fails on a harmless reorder and the new one passes. In the fourth both fail when a narrative link names an item.
+- **Breakages.** 54 pairs of a test and a temporary change to the product. In 41 the old test passes and the new one fails.
+- **Kept cases.** In seven pairs both tests fail, so the rewrite kept what the old test caught: a parser that loses all items or one, a link of an item to itself, a MID that differs in its last character, an item with only a type, and an `.include` of a declared file in a component. The last is a broken narrative link that names an item.
+- **Harmless reorders.** Three pass both tests: two of the facts and one of the scan settings. Another three failed the old tests in `validation/tests.rs`, which were too strict, and pass the new ones.
 - **Proof.** `pnpm run checks:fast` passes. `mara-engine` runs the same 233 tests as before. `verification-changes` and `test-changes` against 83dbf520 return only their complete rows. Each strengthened test passed ten times in a row.
 - **Ruled out.** Literals for the parser and scanner versions, because each raised version would break the test. The scan test compares them with their constants.

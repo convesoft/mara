@@ -568,11 +568,8 @@ unavailable = ["unknown"]
             ("inputs", r#"["team"]"#),
         ];
         let mut bash = renamed("code.languages.shell", "code.languages.bash", &shell);
-        bash.insert(
-            0,
-            r#"code.languages: ["rust", "shell"] -> ["rust", "bash"]"#.to_owned(),
-        );
-        for (setting, other, expected) in [
+        bash.push(r#"code.languages: ["rust", "shell"] -> ["rust", "bash"]"#.to_owned());
+        for (setting, other, mut expected) in [
             (
                 "blake3:11",
                 "blake3:01",
@@ -602,7 +599,10 @@ unavailable = ["unknown"]
         ] {
             assert!(CONFIG.contains(setting), "{setting}");
             let changed = config_inputs(&CONFIG.replacen(setting, other, 1));
-            assert_eq!(changes(&base, &changed), expected);
+            let mut found = changes(&base, &changed);
+            found.sort();
+            expected.sort();
+            assert_eq!(found, expected);
             assert_ne!(
                 scan_hash(&changed),
                 scan_hash(&base),

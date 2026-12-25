@@ -421,7 +421,8 @@ fn a_content_revision_changes_with_the_text_but_not_with_where_links_find_their_
     for changed in [
         body("b.mara.md", "other.md", "b.mara.md"),
         text.replace("See", "Avoid"),
-        text.replace(B, C),
+        // Another target, whose MID differs only in its last character.
+        text.replace(B, "01M7D8DZ2RBHGQBYAV7V3789H6"),
         text.replace("example.org", "example.com"),
     ] {
         assert_ne!(revisions("docs/a.mara.md", &changed).1, here.1, "{changed}");

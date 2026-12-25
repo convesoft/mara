@@ -36,7 +36,8 @@ fn admitted(text: &str) -> Program {
     }
 }
 
-/// Asserts that `text` is refused at the place of the first `⟨` in it, which is removed.
+/// Asserts that `text`, next to a declared `q.dl`, is refused at the place of the first `⟨` in it,
+/// which is removed.
 #[track_caller]
 fn refused_at_mark(text: &str) -> Refusal {
     let at = text.find('⟨').expect("a mark");
@@ -45,7 +46,7 @@ fn refused_at_mark(text: &str) -> Refusal {
     let before = &text[..at];
     let line = before.matches('\n').count() + 1;
     let column = before.rsplit('\n').next().unwrap().chars().count() + 1;
-    match admit_text(&text) {
+    match admit_files(&[("p.dl", &text), ("q.dl", ".decl q(x:number)")]) {
         Ok(_) => panic!("admitted:\n{text}"),
         Err(refusal) => {
             assert_eq!(
