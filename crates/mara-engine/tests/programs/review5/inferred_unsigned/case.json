@@ -4,14 +4,6 @@
  ],
  "inputs": {},
  "native": {
-  "exit": 0,
-  "outputs": {
-   "r": [
-    [
-     "4294967295"
-    ]
-   ]
-  },
   "stderr": "",
   "stdout": ""
  },
