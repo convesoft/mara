@@ -35,18 +35,20 @@ All nine helpers report the failure with its cause. A temporary switch in the te
 | `Stopped::drop` | `SIGCONT` | Passed | The same message for signal 18, only printed when the test already panics |
 | `start` in `warm.rs` | `item list`, then `project validate` | Passed | The failed run with its output |
 | `copy_directory` | One directory entry, `EIO` | Passed | "list "<path>/docs-away": Input/output error (os error 5)" |
-| `Daemons::running` | Opening `/proc`, one entry, `exe` | Passed | "list /proc: ..." or "read "/proc/<pid>/exe": ..." |
+| `Daemons::running` | Opening `/proc`, one entry, `exe` | Passed | "read "/proc": ..." or "read "/proc/<pid>/exe": ..." |
 | `Daemons::running` | `environ` | Failed with an empty list of daemons | "read "/proc/<pid>/environ": Input/output error (os error 5)" |
 | `Reports::all` | Reading the report file | Failed after 10 s with "the watcher did not derive" | "read "<path>/derived": Is a directory (os error 21)" |
 | `paused` | A marker with mode 0 | Failed after 60 s with "mara neither pauses nor ends" | "read "<path>/paused": Permission denied (os error 13)" |
 
-The scan of `/proc` tolerates `ENOENT`, `ESRCH` and `EACCES` for one process. Reading `exe` and `environ` of about 110,000 processes while they ended gave exactly these three. `EACCES` is also what a process of another user gives. No caller of `signal` needs `ESRCH`: each signals a daemon that is running or stopped at that point.
+The scan of `/proc` tolerates `ENOENT`, `ESRCH` and `EACCES` for one process. Reading `exe` and `environ` of about 110,000 processes while they ended gave exactly these three. `EACCES` is also what a process of another user gives. The cleanup ends every daemon it can find before it reports a failed read, so one unreadable process leaves no daemon behind. During a panic it writes the error without `eprintln!`, which would abort the test process if stderr is closed.
+
+No caller of `signal` needs `ESRCH`: each signals a daemon that is running or stopped at that point.
 
 ## Proof
 
 - `pnpm run checks:fast` passes. The same 1,076 nextest cases, by name, and 253 Vitest cases ran before and after.
-- The daemon suite passed 10 times in a row, 90 of 90 each time. Other suites and builds ran beside it, except for part of run 7. Two more runs beside the `code` suite passed too.
-- The suites `code`, `init` and `relink`, which include a changed support file, pass.
+- The daemon suite passed 10 times in a row, 90 of 90 each time, beside other suites and builds.
+- The suites `code`, `init`, `relink` and `performance`, which include a changed support file, pass.
 - `verification-changes` and `test-changes` report only their `complete` rows. No marker was lost or moved.
 
-Ruled out: tolerating every error of one process in the scan, because an unreadable daemon of the test would again count as none.
+Ruled out: tolerating every error of one process in the scan, because an unreadable daemon of the test would again count as none. Ending the cleanup at the first failed read, because the daemons already found would keep running.
