@@ -17,6 +17,8 @@ mod daemons;
 mod derived;
 #[path = "../support/grammar_server.rs"]
 mod grammar_server;
+#[path = "../support/grammars.rs"]
+mod grammars;
 #[cfg(target_os = "linux")]
 mod idle_period;
 mod init;

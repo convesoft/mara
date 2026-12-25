@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::grammars::{fixture, version};
 use crate::{Project, documents, unchanged};
 
 /// A Rust file with markers before declarations, inside and after code, in each kind of comment,
@@ -55,7 +56,7 @@ const PYTHON: &str = "#!/usr/bin/env python3\n# @mara implements REQ-LOGIN\ndef 
 
 /// A project with [`RUST`] and [`PYTHON`] and both grammars installed.
 fn with_grammars() -> Project {
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust", "python"]);
     project.write("src/login.rs", RUST);
     project.write("scripts/tool.py", PYTHON);
     project.install_grammar("rust");
@@ -63,27 +64,13 @@ fn with_grammars() -> Project {
     project
 }
 
-/// The code links of `node` that `relation` gives, as (location's path, line and declaration,
+/// The code links that `result` of `relation list` holds, as (location's path, line and declaration,
 /// source line).
-pub(super) fn links(
-    project: &Project,
-    node: &str,
-    relation: &str,
-) -> Vec<(String, u64, Value, u64)> {
-    let args = [
-        "relation",
-        "list",
-        node,
-        "--relation",
-        relation,
-        "--limit",
-        "100",
-    ];
-    let result = project.json(&args, 0);
+pub(super) fn code_links(result: &Value) -> Vec<(String, u64, Value, u64)> {
     let connections = result["connections"].as_array().unwrap();
-    connections
-        .iter()
+    (connections.iter())
         .map(|connection| {
+            assert_eq!(connection["kind"], "relation", "{connection}");
             let code = match connection["direction"].as_str().unwrap() {
                 "incoming" => &connection["neighbour"],
                 _ => &result["node"],
@@ -98,6 +85,16 @@ pub(super) fn links(
             )
         })
         .collect()
+}
+
+/// The [`code_links`] of `node` that `relation` gives.
+pub(super) fn links(
+    project: &Project,
+    node: &str,
+    relation: &str,
+) -> Vec<(String, u64, Value, u64)> {
+    let args = ["relation", "list", node, "--relation", relation];
+    code_links(&project.json(&[&args[..], &["--limit", "100"]].concat(), 0))
 }
 
 pub(super) fn at(
@@ -157,8 +154,11 @@ fn strings_hold_markers_only_at_the_basic_level() {
     // Without the Rust grammar: the raw string's line links, and the string literal is
     // `invalid-marker`, as in the marker tests.
     let config = project.read(".mara/config.toml");
-    let pin = config.lines().find(|line| line.contains("0.24.2")).unwrap();
-    project.write(".mara/config.toml", config.replace(&format!("{pin}\n"), ""));
+    let pin = config.lines().find(|line| line.contains(version("rust")));
+    project.write(
+        ".mara/config.toml",
+        config.replace(&format!("{}\n", pin.unwrap()), ""),
+    );
     let at = |code: &str, line: u64| (code.to_owned(), "src/login.rs".to_owned(), line);
     assert_eq!(project.problems(), [at("invalid-marker", 15)]);
     let basic = links(&project, "REQ-LOGIN", "implemented_by");
@@ -259,6 +259,17 @@ pub(super) fn unavailable(result: &Value) -> Vec<(String, u64, String)> {
         .collect()
 }
 
+/// The links of REQ-AUDIT in [`RUST`] and [`PYTHON`] while only Python has its grammar.
+fn audit_without_rust() -> [(String, u64, Value, u64); 5] {
+    [
+        at("scripts/tool.py", 8, Some("Audit"), 7),
+        at("src/login.rs", 2, None, 2),
+        at("src/login.rs", 10, None, 10),
+        at("src/login.rs", 23, None, 23),
+        at("src/login.rs", 32, None, 32),
+    ]
+}
+
 /// Requires that every operation that reads code reports one `unavailable-grammar` at `line`
 /// of the configuration whose message holds `reason`, and gives Rust markers file-and-line
 /// endpoints while Python keeps its grammar.
@@ -284,13 +295,7 @@ fn falls_back(project: &Project, line: u64, reason: &str) {
     drop(mcp);
     assert_eq!(
         links(project, "REQ-AUDIT", "implemented_by"),
-        [
-            at("scripts/tool.py", 8, Some("Audit"), 7),
-            at("src/login.rs", 2, None, 2),
-            at("src/login.rs", 10, None, 10),
-            at("src/login.rs", 23, None, 23),
-            at("src/login.rs", 32, None, 32),
-        ]
+        audit_without_rust()
     );
     // At the basic level `get` gives the file from the line.
     assert_eq!(got["node"]["line"], 12);
@@ -300,7 +305,7 @@ fn falls_back(project: &Project, line: u64, reason: &str) {
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 fn a_grammar_missing_from_the_cache_falls_back_to_the_basic_level() {
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust", "python"]);
     project.write("src/login.rs", RUST);
     project.write("scripts/tool.py", PYTHON);
     let (rust, line) = project.install_grammar("rust");
@@ -316,7 +321,7 @@ fn a_grammar_missing_from_the_cache_falls_back_to_the_basic_level() {
 
 #[test]
 fn a_damaged_grammar_falls_back_to_the_basic_level() {
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust", "python"]);
     project.write("src/login.rs", RUST);
     project.write("scripts/tool.py", PYTHON);
     let (rust, line) = project.install_grammar("rust");
@@ -344,17 +349,19 @@ fn a_damaged_grammar_falls_back_to_the_basic_level() {
     falls_back(&project, line, "does not match its pin");
 }
 
-/// The configuration line of the pin of `version`.
-fn pin_line(project: &Project, version: &str) -> u64 {
+/// The configuration line of the grammar pin of `language`.
+fn pin_line(project: &Project, language: &str) -> u64 {
     let config = project.read(".mara/config.toml");
-    let index = config.lines().position(|line| line.contains(version));
+    let index = config
+        .lines()
+        .position(|line| line.contains(version(language)));
     index.expect("the pin") as u64 + 1
 }
 
 #[test]
 fn a_grammar_out_of_time_falls_back_for_the_file() {
     let project = with_grammars();
-    let (rust, python) = (pin_line(&project, "0.24.2"), pin_line(&project, "0.25.0"));
+    let (rust, python) = (pin_line(&project, "rust"), pin_line(&project, "python"));
     // A parse cancelled at its budget: each file falls back, named with its language.
     let budget = [("MARA_TEST_GRAMMAR_BUDGET_MS", Path::new("0"))];
     let output = project
@@ -417,24 +424,7 @@ fn a_grammar_out_of_time_falls_back_for_the_file() {
         "{message}"
     );
     assert_eq!(message.matches(", so ").count(), 1, "{message}");
-    let sources: Vec<(Value, Value)> = (result["connections"].as_array().unwrap().iter())
-        .map(|c| {
-            (
-                c["neighbour"]["declaration"].clone(),
-                c["source"]["line"].clone(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        sources,
-        [
-            (json!("Audit"), json!(7)),
-            (Value::Null, json!(2)),
-            (Value::Null, json!(10)),
-            (Value::Null, json!(23)),
-            (Value::Null, json!(32)),
-        ]
-    );
+    assert_eq!(code_links(&result), audit_without_rust());
 }
 
 /// The environment of a grammar that never returns from a file holding `text`, within a
@@ -474,7 +464,7 @@ fn refused(result: &Value, reason: &str) {
 #[test]
 fn edits_require_the_pinned_grammar_even_when_the_basic_scan_finds_nothing() {
     for source in [RAW, INLINE] {
-        let mut project = Project::new();
+        let mut project = Project::new(&["rust"]);
         project.write("src/a.rs", source);
         let (cache, _) = project.install_grammar("rust");
         let wasm = cache.join(mara::grammar::WASM_FILE);
@@ -529,7 +519,7 @@ fn edits_require_the_pinned_grammar_even_when_the_basic_scan_finds_nothing() {
 
 #[test]
 fn an_unused_pin_does_not_block_edits_of_deliberately_basic_code() {
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust", "python"]);
     project.write("src/a.rs", "// @mara implements REQ-LOGIN\n");
     let (python, _) = project.install_grammar("python");
     fs::remove_dir_all(python).unwrap();
@@ -554,7 +544,7 @@ fn an_unused_pin_does_not_block_edits_of_deliberately_basic_code() {
 /// A project with the Rust grammar, [`RAW`] in `src/a.rs` and a file that stalls the grammar in
 /// `src/z.rs`, which the inventory reaches after `src/a.rs`.
 fn stalled() -> Project {
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust"]);
     project.write("src/a.rs", RAW);
     project.write("src/z.rs", "// stall here\nfn z() {}\n");
     project.install_grammar("rust");
@@ -585,15 +575,10 @@ fn a_grammar_dropped_during_a_request_leaves_its_language_at_the_basic_level() {
     assert!(message.contains("src/z.rs"), "{message}");
     assert_eq!(message.matches(", so ").count(), 1, "{message}");
     // `src/a.rs`, scanned before the grammar was dropped, is read at the basic level too.
-    let sources: Vec<(Value, Value)> = (result["connections"].as_array().unwrap().iter())
-        .map(|c| {
-            (
-                c["neighbour"]["declaration"].clone(),
-                c["source"]["line"].clone(),
-            )
-        })
-        .collect();
-    assert_eq!(sources, [(Value::Null, json!(1)), (Value::Null, json!(4))]);
+    assert_eq!(
+        code_links(&result),
+        [at("src/a.rs", 1, None, 1), at("src/a.rs", 4, None, 4)]
+    );
 
     let before = project.tree();
     let output = project
@@ -688,7 +673,7 @@ fn a_grammar_that_does_not_load_in_time_stays_dropped_in_its_process() {
 
 #[test]
 fn each_file_that_falls_back_is_named() {
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust"]);
     let text = "// @mara implements REQ-LOGIN\nfn same() {}\n";
     project.write("src/a.rs", text);
     project.write("src/b.rs", text);
@@ -715,11 +700,9 @@ fn each_file_that_falls_back_is_named() {
 
 #[test]
 fn a_module_that_is_no_grammar_falls_back() {
-    let mut project = Project::new();
+    let mut project = Project::new(&["rust", "python"]);
     project.write("src/login.rs", RUST);
     project.write("scripts/tool.py", PYTHON);
-    let (rust, line) = project.install_grammar("rust");
-    project.install_grammar("python");
     // A valid WebAssembly side module that exports `tree_sitter_rust` as a function without a
     // result: tree-sitter's store would assert on it and end the process.
     let module = [
@@ -731,17 +714,10 @@ fn a_module_that_is_no_grammar_falls_back() {
         b"\x0a\x04\x01\x02\x00\x0b",
     ]
     .concat();
-    let tags = fs::read(rust.join(mara::grammar::TAGS_FILE)).unwrap();
-    let checksum = mara::grammar::checksum(&module, &tags);
-    let moved = rust.with_file_name(checksum.to_string());
-    fs::rename(&rust, &moved).unwrap();
-    fs::write(moved.join(mara::grammar::WASM_FILE), &module).unwrap();
-    let config = project.read(".mara/config.toml");
-    let old = rust.file_name().unwrap().to_str().unwrap();
-    project.write(
-        ".mara/config.toml",
-        config.replace(old, &checksum.to_string()),
-    );
+    let mut grammar = fixture("rust");
+    grammar.wasm = module;
+    let (_, line) = grammar.install(&project.root(), &project.home());
+    project.install_grammar("python");
     falls_back(&project, line, "is no tree-sitter grammar");
 }
 

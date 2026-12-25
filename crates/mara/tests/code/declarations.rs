@@ -5,6 +5,7 @@ use std::fs;
 use serde_json::Value;
 
 use crate::grammar::{links, unavailable};
+use crate::grammars::fixture;
 use crate::{Project, documents};
 
 /// Copies `test_declaration`, with the tests whose cases can have other names again in `derived`,
@@ -59,8 +60,9 @@ fn quoted() {}
 ";
 "#;
 
-pub fn project() -> Project {
-    let project = Project::new();
+/// A project that declares `languages` and a query for each relation of [`PROGRAM`].
+pub fn project(languages: &[&str]) -> Project {
+    let project = Project::new(languages);
     project.write(".mara/rules/tests.dl", PROGRAM);
     let config = project.read(".mara/config.toml");
     let query = |name: &str| {
@@ -105,24 +107,24 @@ pub fn at(
     (path.into(), first, last, suite.into(), name.into())
 }
 
-/// Appends `patterns` to the installed Python grammar's `tags.scm` and pins the result.
+/// Installs the fixture grammar of Python with `patterns` after its tags query.
 fn extend_python(project: &mut Project, patterns: &str) {
-    let (directory, _) = project.install_grammar("python");
-    let wasm = fs::read(directory.join(mara::grammar::WASM_FILE)).unwrap();
-    let mut tags = fs::read(directory.join(mara::grammar::TAGS_FILE)).unwrap();
-    tags.extend_from_slice(patterns.as_bytes());
-    let checksum = mara::grammar::checksum(&wasm, &tags).to_string();
-    let old = directory.file_name().unwrap().to_str().unwrap();
-    let config = project.read(".mara/config.toml").replace(old, &checksum);
-    project.write(".mara/config.toml", config);
-    fs::write(directory.join(mara::grammar::TAGS_FILE), tags).unwrap();
-    fs::rename(&directory, directory.with_file_name(checksum)).unwrap();
+    let mut python = fixture("python");
+    python.tags.extend_from_slice(patterns.as_bytes());
+    python.install(&project.root(), &project.home());
+}
+
+/// The line and name of each declaration that owns a `verifies` marker of `id`, and the marker's line.
+fn owners(project: &Project, id: &str) -> Vec<(u64, Value, u64)> {
+    (links(project, id, "verified_by").into_iter())
+        .map(|(_, line, name, source)| (line, name, source))
+        .collect()
 }
 
 // @mara verifies REQ-TEST-DECLARATIONS
 #[test]
 fn each_rust_test_is_one_row_with_its_modules_and_lines() {
-    let mut project = project();
+    let mut project = project(&["rust", "python"]);
     project.write("src/login.rs", RUST);
     project.write("scripts/tool.py", "def test_tool():\n    pass\n");
     // The basic level finds no test.
@@ -152,7 +154,7 @@ fn a_given_tags_query_adds_tests_unless_mara_cannot_evaluate_it() {
     const PATTERNS: &str = "\n(class_definition name: (identifier) @namespace.name) @namespace.definition\n\
         ((function_definition name: (identifier) @test.name) @test.definition\n \
         (#match? @test.name \"^test_\"))\n";
-    let mut project = project();
+    let mut project = project(&["python"]);
     let python = "class TestTool:\n    def test_runs(self):\n        pass\n    def helper(self):\n        pass\n";
     project.write("scripts/tool.py", python);
     extend_python(&mut project, PATTERNS);
@@ -165,7 +167,7 @@ fn a_given_tags_query_adds_tests_unless_mara_cannot_evaluate_it() {
         ("(#is-not? local)", "`#is-not?`"),
         ("(#is? local)", "`#is?`"),
     ] {
-        let mut project = self::project();
+        let mut project = self::project(&["python"]);
         project.write("scripts/tool.py", python);
         let unknown = PATTERNS.replace("(#match? @test.name \"^test_\")", predicate);
         assert_ne!(unknown, PATTERNS);
@@ -198,7 +200,7 @@ fn plain() {}
 // @mara verifies REQ-TEST-DECLARATIONS
 #[test]
 fn a_rust_test_with_generated_cases_says_so() {
-    let mut project = project();
+    let mut project = project(&["rust"]);
     project.install_grammar("rust");
     project.install_tests("rust");
     project.write("src/login.rs", GENERATED);
@@ -258,14 +260,8 @@ test("quoted", () => {});
 /// A project whose configuration declares `language` for the files `include`, with its fixture
 /// grammar and Mara's test query.
 fn javascript(language: &str, include: &str) -> Project {
-    let mut project = project();
-    let config = project.read(".mara/config.toml");
-    let (config, other) = config.split_once("[code.languages.typescript]").unwrap();
-    let (_, rest) = other.split_once("\n\n").unwrap();
-    let declared = format!(
-        "\n[code.languages.{language}]\ninclude = [\"{include}\"]\ncomment_prefixes = [\"//\"]\n"
-    );
-    project.write(".mara/config.toml", format!("{config}{rest}{declared}"));
+    let mut project = project(&[]);
+    project.declare(language, &[include]);
     project.install_grammar(language);
     project.install_tests(language);
     project
@@ -380,11 +376,8 @@ echo @test "printed"
 
 /// A project with the `shell` language for `test/`, its fixture grammar and Mara's test query.
 fn shell() -> Project {
-    let mut project = project();
-    let config = project.read(".mara/config.toml");
-    let declared =
-        "\n[code.languages.shell]\ninclude = [\"test/**\"]\ncomment_prefixes = [\"#\"]\n";
-    project.write(".mara/config.toml", config + declared);
+    let mut project = project(&[]);
+    project.declare("shell", &["test/**"]);
     project.install_grammar("shell");
     project.install_tests("shell");
     project
@@ -417,11 +410,7 @@ fn each_bats_test_is_one_row_with_the_lines_of_its_body_and_its_markers() {
     all.sort();
     assert_eq!(found(&project), all);
 
-    let owner = |id: &str| {
-        let links = links(&project, id, "verified_by").into_iter();
-        let owners = links.map(|(_, line, name, source)| (line, name, source));
-        owners.collect::<Vec<_>>()
-    };
+    let owner = |id: &str| owners(&project, id);
     assert_eq!(owner("REQ-LOGIN"), [(6, "signs in".into(), 5)]);
     assert_eq!(owner("REQ-AUDIT"), [(6, "signs in".into(), 9)]);
     assert_eq!(owner("REQ-LOGIN-AUDIT"), [(27, "as_function".into(), 26)]);
@@ -497,10 +486,8 @@ func TestQuoted(t *testing.T) {}
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn each_go_test_is_one_row_with_its_lines_and_its_markers() {
-    let mut project = project();
-    let config = project.read(".mara/config.toml");
-    let declared = "\n[code.languages.go]\ninclude = [\"**/*.go\"]\ncomment_prefixes = [\"//\"]\n";
-    project.write(".mara/config.toml", config + declared);
+    let mut project = project(&[]);
+    project.declare("go", &["**/*.go"]);
     project.install_grammar("go");
     let path = "notes/notes_test.go";
     project.write(path, GO);
@@ -521,11 +508,7 @@ fn each_go_test_is_one_row_with_its_lines_and_its_markers() {
     );
     assert_eq!(execute(&project, "derived"), []);
 
-    let owner = |id: &str| {
-        let links = links(&project, id, "verified_by").into_iter();
-        let owners = links.map(|(_, line, name, source)| (line, name, source));
-        owners.collect::<Vec<_>>()
-    };
+    let owner = |id: &str| owners(&project, id);
     assert_eq!(owner("REQ-LOGIN"), [(9, "TestSaves".into(), 8)]);
     // A subtest is no declaration of its own.
     assert_eq!(owner("REQ-AUDIT"), [(9, "TestSaves".into(), 10)]);
@@ -754,7 +737,7 @@ test_name = helper
 // @mara verifies REQ-TEST-DECLARATIONS
 #[test]
 fn each_pytest_test_is_one_row_with_its_classes_and_lines() {
-    let mut project = project();
+    let mut project = project(&["python"]);
     project.install_grammar("python");
     let path = "scripts/test_notes.py";
     project.write(path, PYTEST);
@@ -790,7 +773,7 @@ fn each_pytest_test_is_one_row_with_its_classes_and_lines() {
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn a_marker_above_a_pytest_test_belongs_to_it() {
-    let mut project = project();
+    let mut project = project(&["python"]);
     project.install_grammar("python");
     project.install_tests("python");
     project.write(
@@ -810,13 +793,10 @@ fn a_marker_above_a_pytest_test_belongs_to_it() {
         ("REQ-AUDIT", 2, "test_top"),
         ("REQ-LOGIN-AUDIT", 9, "test_top"),
     ] {
-        let args = ["relation", "list", item, "--relation", "implemented_by"];
-        let result = project.json(&args, 0);
-        let links = result["connections"].as_array().unwrap();
+        let links = links(&project, item, "implemented_by");
         assert_eq!(links.len(), 1, "{item}: {links:?}");
-        let code = &links[0]["neighbour"];
-        assert_eq!(code["line"], line, "{item}");
-        assert_eq!(code["declaration"], name, "{item}");
+        assert_eq!(links[0].1, line, "{item}");
+        assert_eq!(links[0].2, name, "{item}");
     }
     // `get` of a decorator or a line of the body returns the test with its decorators.
     let top = "@pytest.mark.slow\n@pytest.mark.skip\ndef test_top():\n    \
@@ -856,13 +836,8 @@ fn a_marked_test_call_owns_its_marker() {
              // @mara implements REQ-LOGIN-AUDIT\ndescribe(\"audits\", () => {});\n",
         );
         let owners = |item: &str| {
-            let args = ["relation", "list", item, "--relation", "implemented_by"];
-            let result = project.json(&args, 0);
-            let code = &result["connections"][0]["neighbour"];
-            (
-                code["line"].as_u64().unwrap(),
-                code["declaration"].as_str().unwrap().to_owned(),
-            )
+            let (_, line, name, _) = links(&project, item, "implemented_by").remove(0);
+            (line, name)
         };
         assert_eq!(owners("REQ-LOGIN"), (2, "signs in".into()), "{language}");
         assert_eq!(owners("REQ-AUDIT"), (2, "signs in".into()), "{language}");
@@ -895,7 +870,7 @@ mod inline {
 // @mara verifies REQ-TEST-DECLARATIONS
 #[test]
 fn a_module_that_names_its_file_is_one_row_with_the_file() {
-    let mut project = project();
+    let mut project = project(&["rust"]);
     project.install_grammar("rust");
     project.install_tests("rust");
     project.write("src/api/login.rs", MODULES);
@@ -912,7 +887,7 @@ fn a_module_that_names_its_file_is_one_row_with_the_file() {
 // @mara verifies REQ-TEST-DECLARATIONS
 #[test]
 fn a_test_query_that_cannot_be_used_makes_its_grammar_unavailable() {
-    let mut project = project();
+    let mut project = project(&["rust"]);
     project.write("src/login.rs", RUST);
     project.install_grammar("rust");
     let file = project.install_tests("rust");
@@ -1036,11 +1011,8 @@ theorem in_a_type : test "typed" true = 1 := rfl
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn each_lspec_test_is_one_row_with_its_groups_and_markers() {
-    let mut project = project();
-    let config = project.read(".mara/config.toml");
-    let declared =
-        "\n[code.languages.lean]\ninclude = [\"Tests/**\"]\ncomment_prefixes = [\"--\"]\n";
-    project.write(".mara/config.toml", config + declared);
+    let mut project = project(&[]);
+    project.declare("lean", &["Tests/**"]);
     project.install_grammar("lean");
     project.install_tests("lean");
     let path = "Tests/Login.lean";
@@ -1075,11 +1047,7 @@ fn each_lspec_test_is_one_row_with_its_groups_and_markers() {
     all.sort();
     assert_eq!(found(&project), all);
 
-    let owner = |id: &str| {
-        let links = links(&project, id, "verified_by").into_iter();
-        let owners = links.map(|(_, line, name, source)| (line, name, source));
-        owners.collect::<Vec<_>>()
-    };
+    let owner = |id: &str| owners(&project, id);
     assert_eq!(
         owner("REQ-LOGIN"),
         [(5, "login".into(), 4), (9, "signs in".into(), 8)]

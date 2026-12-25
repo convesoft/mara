@@ -8,15 +8,11 @@ use serde_json::{Value, json};
 
 use crate::declarations;
 use crate::grammar::{at, links, unavailable};
-use crate::grammar_server::{GrammarServer, fixture};
+use crate::grammars::declaration;
 use crate::{LOAD_MS, Project};
 
-/// The table that `code add apex` writes, without its pin.
-const APEX: &str = r#"
-[code.languages.apex]
-include = ["**/*.cls", "**/*.trigger", "**/*.apex"]
-comment_prefixes = ["//", "*"]
-"#;
+/// The files that `code add apex` declares.
+const FILES: &[&str] = &["**/*.cls", "**/*.trigger", "**/*.apex"];
 
 /// Markers above annotated and overloaded declarations, and marker-like text in strings.
 const CLASS: &str = r"// @mara implements REQ-LOGIN
@@ -67,7 +63,7 @@ const SCRIPT: &str = "// @mara implements REQ-LOGIN\nLogin.enter('a');\n\
 
 /// A project with a class, a trigger and a script.
 fn project() -> Project {
-    let project = Project::new();
+    let project = Project::new(&[]);
     project.write("force-app/classes/Login.cls", CLASS);
     project.write("force-app/triggers/Login.trigger", TRIGGER);
     project.write("scripts/login.apex", SCRIPT);
@@ -78,12 +74,9 @@ fn project() -> Project {
 #[test]
 fn owns_markers_in_classes_triggers_and_scripts() {
     let project = project();
-    let server = GrammarServer::start();
-    let (wasm, tags, version) = fixture("apex");
-    server.serve_grammar("apex", version, wasm, tags);
-    let from = ["--repository", &server.url(), "--version", version];
-    project.json(&[&["code", "add", "apex"], &from[..]].concat(), 0);
-    assert!(project.read(".mara/config.toml").contains(APEX));
+    project.add_grammar("apex");
+    let config = project.read(".mara/config.toml");
+    assert!(config.contains(&declaration("apex", FILES)), "{config}");
     assert_eq!(project.problems(), []);
     let class = "force-app/classes/Login.cls";
     let trigger = "force-app/triggers/Login.trigger";
@@ -136,8 +129,7 @@ fn owns_markers_in_classes_triggers_and_scripts() {
 #[test]
 fn apex_falls_back_without_its_grammar() {
     let mut project = project();
-    let config = project.read(".mara/config.toml");
-    project.write(".mara/config.toml", config + APEX);
+    project.declare("apex", FILES);
     let (grammar, line) = project.install_grammar("apex");
     fs::remove_dir_all(grammar).unwrap();
     let result = project.json(&["relation", "list", "REQ-AUDIT"], 0);
@@ -180,9 +172,8 @@ private class LoginTest {
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn each_apex_test_is_one_row_with_its_class_its_lines_and_its_markers() {
-    let mut project = declarations::project();
-    let config = project.read(".mara/config.toml");
-    project.write(".mara/config.toml", config + APEX);
+    let mut project = declarations::project(&[]);
+    project.declare("apex", FILES);
     project.install_grammar("apex");
     let path = "force-app/classes/LoginTest.cls";
     project.write(path, TESTS);
