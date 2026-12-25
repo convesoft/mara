@@ -3,6 +3,7 @@
 //! through `clock_gettime` and `wait4`.
 
 use std::cell::Cell;
+use std::fmt::Display;
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::unix::process::ExitStatusExt;
@@ -18,15 +19,20 @@ thread_local! {
 /// difference between two readings times what the thread did in between, its child processes
 /// included.
 pub fn now() -> Duration {
+    read(libc::CLOCK_THREAD_CPUTIME_ID, "thread CPU time") + CHILDREN.get()
+}
+
+/// The time of `clock`, which a failure calls `what`.
+fn read(clock: libc::clockid_t, what: impl Display) -> Duration {
     let mut time = MaybeUninit::<libc::timespec>::uninit();
     // SAFETY: `clock_gettime` writes a `timespec` into `time` and returns 0, or returns -1.
-    let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, time.as_mut_ptr()) };
-    assert_eq!(result, 0, "thread CPU time: {}", io::Error::last_os_error());
+    let result = unsafe { libc::clock_gettime(clock, time.as_mut_ptr()) };
+    assert_eq!(result, 0, "{what}: {}", io::Error::last_os_error());
     // SAFETY: initialized by the successful call above.
     let time = unsafe { time.assume_init() };
     let seconds = u64::try_from(time.tv_sec).expect("a CPU time after the epoch");
     let nanoseconds = u32::try_from(time.tv_nsec).expect("nanoseconds below one second");
-    Duration::new(seconds, nanoseconds) + CHILDREN.get()
+    Duration::new(seconds, nanoseconds)
 }
 
 /// Adds `time`, CPU time spent for this thread elsewhere, such as by a daemon serving it, to
@@ -44,20 +50,7 @@ pub fn of_process(pid: u32) -> Duration {
     // SAFETY: `clock_getcpuclockid` writes a clock ID into `clock`, and returns 0 or an error.
     let result = unsafe { libc::clock_getcpuclockid(pid, &mut clock) };
     assert_eq!(result, 0, "the CPU clock of process {pid}: error {result}");
-    let mut time = MaybeUninit::<libc::timespec>::uninit();
-    // SAFETY: as in [`now`].
-    let result = unsafe { libc::clock_gettime(clock, time.as_mut_ptr()) };
-    assert_eq!(
-        result,
-        0,
-        "CPU time of {pid}: {}",
-        io::Error::last_os_error()
-    );
-    // SAFETY: initialized by the successful call above.
-    let time = unsafe { time.assume_init() };
-    let seconds = u64::try_from(time.tv_sec).expect("a CPU time after the epoch");
-    let nanoseconds = u32::try_from(time.tv_nsec).expect("nanoseconds below one second");
-    Duration::new(seconds, nanoseconds)
+    read(clock, format_args!("CPU time of {pid}"))
 }
 
 /// Waits for `child` to exit and reaps it, adds its CPU time to this thread's [`now`], and returns

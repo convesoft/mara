@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::daemon::Runtime;
 
 /// `mara` with `args` in a runtime directory of its own, with nothing else in its environment.
-fn mara(runtime: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+pub fn mara(runtime: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_mara"))
         .args(args)
         .current_dir(runtime)

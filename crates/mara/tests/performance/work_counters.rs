@@ -13,7 +13,7 @@ use mara_engine::work::WorkCounts;
 use crate::cli::{Code, Reads};
 use crate::corpus::{Corpus, Hub, PROGRAMS};
 use crate::restore::{self, Written};
-use crate::{NIGHTLY_SIZE, PULL_REQUEST_SIZES, SEED, cli, mcp};
+use crate::{NIGHTLY_SIZE, PULL_REQUEST_SIZES, SEED, cli, code_add, code_get, mcp};
 
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
@@ -127,12 +127,7 @@ fn cold_counts_at(size: usize) {
 #[test]
 fn grammar_get_counts() {
     let corpus = Corpus::generate(1, SEED);
-    let path = &corpus.code_files[0];
-    let code = fs::read_to_string(corpus.root().join(path)).unwrap();
-    let inside = code
-        .lines()
-        .position(|line| line.starts_with("    let mut value"));
-    let line = format!("{path}:{}", inside.expect("a function body") + 1);
+    let (line, _) = code_get::addresses(&corpus);
     let basic = cli::run(corpus.root(), &["--format", "json", "get", &line], 0);
     assert_eq!(basic.work.code_scans, 0, "get at the basic level");
 
@@ -195,10 +190,7 @@ fn grammar_query_counts() {
 /// Installs the fixture grammar of Rust in the per-user cache of a new `HOME`, which it returns,
 /// and pins it in the `[code.languages.rust]` of the project at `root`.
 pub fn install_rust_grammar(root: &std::path::Path) -> tempfile::TempDir {
-    let home = tempfile::Builder::new()
-        .prefix("mara-home-")
-        .tempdir()
-        .expect("create a temporary directory");
+    let home = code_add::temporary("mara-home-");
     crate::grammars::fixture("rust").install(root, home.path());
     home
 }
@@ -280,7 +272,10 @@ fn check_cold(
         Reads::Writes => WorkCounts {
             file_reads: read,
             hashes: read,
-            parses: documents - 1 + written.as_ref().map_or(0, Written::distinct_documents),
+            parses: documents - 1
+                + written
+                    .as_ref()
+                    .map_or(0, |written| written.distinct(".mara.md")),
             snapshot_builds: 1,
             ..WorkCounts::default()
         },
@@ -565,7 +560,7 @@ fn hub_counts_at<const N: usize>(sizes: [usize; N]) {
             let expected = WorkCounts {
                 file_reads: documents + 2 + code,
                 hashes: documents + 2 + code,
-                parses: documents + written.distinct_documents(),
+                parses: documents + written.distinct(".mara.md"),
                 snapshot_builds: 1,
                 code_scans: code,
                 ..WorkCounts::default()
@@ -657,7 +652,7 @@ fn moved_hub_fix_counts() {
         let written = Written::learn(hub.root(), || run = Some(cli::run(hub.root(), &fix, 0)));
         assert_eq!(written.contents.len() as u64, documents - 1, "at {size}×");
         let expected = WorkCounts {
-            parses: documents + written.distinct_documents(),
+            parses: documents + written.distinct(".mara.md"),
             ..cold
         };
         let run = run.expect("the case ran");

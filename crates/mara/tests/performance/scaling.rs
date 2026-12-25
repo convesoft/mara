@@ -25,7 +25,8 @@ const MARGIN: f64 = 4.0;
 /// Timed runs of each size of a pair that does not pass after the rounds.
 const RUNS: usize = 60;
 
-fn corpora() -> Vec<(usize, Corpus)> {
+/// A new corpus of each size.
+pub fn corpora() -> Vec<(usize, Corpus)> {
     PULL_REQUEST_SIZES
         .iter()
         .map(|&size| (size, Corpus::generate(size, SEED)))
@@ -406,7 +407,7 @@ pub fn check_growth_after<P>(
         .collect();
     for at in judged {
         let (small, large) = (corpora[at - 1].0, corpora[at].0);
-        let ratio = median(&times[at]).as_secs_f64() / median(&times[at - 1]).as_secs_f64();
+        let ratio = medians[at].1.as_secs_f64() / medians[at - 1].1.as_secs_f64();
         let growth = ratio.powf(1.0 / doublings(corpora, at));
         assert!(
             growth <= LIMIT,
