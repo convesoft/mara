@@ -56,24 +56,18 @@ const TRIGGER: &str = "// Copyright\n\n// @mara implements REQ-LOGIN\n\
 const SCRIPT: &str = "// @mara implements REQ-LOGIN\nLogin.enter('a');\n\
                       // @mara implements REQ-LOGIN\nvoid again(Integer times) {}\nagain(2);\n";
 
-/// A project with a class, a trigger and a script.
-fn project() -> Project {
-    let project = Project::new(&[]);
-    project.write("force-app/classes/Login.cls", CLASS);
-    project.write("force-app/triggers/Login.trigger", TRIGGER);
-    project.write("scripts/login.apex", SCRIPT);
-    project
-}
-
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn owns_markers_in_classes_triggers_and_scripts() {
-    let project = project();
-    project.add_grammar("apex");
-    assert_eq!(project.problems(), []);
     let class = "force-app/classes/Login.cls";
     let trigger = "force-app/triggers/Login.trigger";
     let script = "scripts/login.apex";
+    let project = Project::new(&[]);
+    project.write(class, CLASS);
+    project.write(trigger, TRIGGER);
+    project.write(script, SCRIPT);
+    project.add_grammar("apex");
+    assert_eq!(project.problems(), []);
     assert_eq!(
         links(&project, "REQ-LOGIN", "implemented_by"),
         [

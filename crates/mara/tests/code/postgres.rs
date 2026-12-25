@@ -296,7 +296,7 @@ const PGTAP: &[(&str, &str, bool)] = &[
         "isa_ok(1, 'int', 'one')",
         true,
     ),
-    // The second of three arguments is an error code when it has five characters.
+    // The second of three arguments is an error code when it has five bytes.
     (
         "SELECT throws_ok('q', '22012', 'by zero')",
         "throws_ok('q', '22012', 'by zero')",
@@ -437,7 +437,7 @@ const VALUES: &[&str] = &[
     "table_privs_are('s', 't', 'alice'::name, '[1:1]={SELECT}')",
 ];
 
-/// Functions with a marker each, and the name of the test that `runtests()` makes of it.
+/// Functions with a marker each, and whether `runtests()` runs it as a test.
 const XUNIT: &[(&str, bool)] = &[
     ("app.test_total()", true),
     ("app.\"test Quoted\"()", true),
@@ -502,8 +502,8 @@ fn pgtap_assertions_and_test_functions_are_tests_that_own_their_markers() {
     };
     assert_eq!(rows("own"), own);
     assert_eq!(rows("derived"), derived);
-    let mut all = [own, derived].concat();
-    all.sort();
-    assert_eq!(rows("found"), all);
+    own.extend(derived);
+    own.sort();
+    assert_eq!(rows("found"), own);
     assert_eq!(links(&mut mcp, "REQ-AUDIT", "tests/a.sql"), owners);
 }

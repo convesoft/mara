@@ -193,9 +193,8 @@ impl Project {
         fs::read(self.path(relative)).unwrap()
     }
 
-    /// Runs `mara <args>` in the project root with an environment of only `MARA_NO_DAEMON`, the
-    /// test's `TMPDIR`, which receives the private directories of program runs, `HOME` and
-    /// `env`.
+    /// Runs `mara <args>` in the project root without a daemon, in the environment of [`client`]
+    /// with `env` added.
     pub fn mara(&self, args: &[&str], env: &[(&str, &Path)]) -> Command {
         let mut command = client(&self.root(), self.home.path(), args);
         command.env("MARA_NO_DAEMON", "1");
@@ -332,8 +331,8 @@ impl Project {
     }
 }
 
-/// `mara <args>` in `root`, its environment holding only the test's `TMPDIR`, which receives the
-/// private directories of program runs, and `home` as `HOME`.
+/// `mara <args>` in `root`, isolated from the test's environment but for what is set here. The
+/// test's `TMPDIR` receives the private directories of program runs.
 fn client(root: &Path, home: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
     command
