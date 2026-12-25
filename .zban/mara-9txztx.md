@@ -1,6 +1,6 @@
 ---
 title: Shorten the selection check that follows a full coverage refresh
-status: todo
+status: in-progress
 type: task
 discovered_from: mara-848c1a
 created_at: 2026-12-25T10:29:53Z
