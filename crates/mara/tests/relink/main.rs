@@ -1,5 +1,7 @@
 //! Exercise `item move` and `item rename` through the CLI in disposable projects.
 
+#[path = "../support/file_limit.rs"]
+mod file_limit;
 mod interrupted;
 mod moving;
 #[path = "../support/project.rs"]

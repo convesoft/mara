@@ -4,6 +4,8 @@
 #![cfg(unix)]
 
 mod corpus;
+#[path = "../support/file_limit.rs"]
+mod file_limit;
 mod mapping;
 mod report;
 mod stops;

@@ -16,6 +16,8 @@ mod daemons;
 mod declarations;
 mod edits;
 mod facts;
+#[path = "../support/file_limit.rs"]
+mod file_limit;
 mod go;
 mod grammar;
 #[path = "../support/grammar_server.rs"]

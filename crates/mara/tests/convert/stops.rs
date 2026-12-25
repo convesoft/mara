@@ -2,10 +2,9 @@
 //! in each of the four ways, then rerun (ADR-CONVERSION-RERUN).
 
 use std::fs;
-use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
 
+use crate::file_limit::limit_file_size;
 use crate::{Project, Step, Tree};
 
 const MIDS: [&str; 3] = [
@@ -66,33 +65,9 @@ fn pad(project: &Project, path: &str) {
 }
 
 /// Runs the conversion with its file size limited to `limit` bytes, `SIGXFSZ` ignored or not.
-fn limited(project: &Project, limit: u64, ignore: bool) -> crate::Run {
+fn limited(project: &Project, limit: usize, ignore: bool) -> crate::Run {
     let mut command = project.command(&["project", "convert"]);
-    unsafe {
-        command.pre_exec(move || {
-            let rlimit = libc::rlimit {
-                rlim_cur: limit,
-                rlim_max: limit,
-            };
-            if libc::setrlimit(libc::RLIMIT_FSIZE, &rlimit) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // A soft core limit of 1 byte where the hard limit allows it: then a piped
-            // `core_pattern` records no crash for SIGXFSZ.
-            let mut core = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            if libc::getrlimit(libc::RLIMIT_CORE, &mut core) == 0 && core.rlim_max >= 1 {
-                core.rlim_cur = 1;
-                libc::setrlimit(libc::RLIMIT_CORE, &core);
-            }
-            if ignore {
-                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
-            }
-            Ok(())
-        });
-    }
+    limit_file_size(&mut command, limit, ignore);
     crate::finish(command.spawn().expect("start mara"))
 }
 
@@ -122,7 +97,7 @@ fn stopped_by_the_file_size_limit_at_each_file_then_rerun() {
             }
             let base = project.tree();
             let new = uninterrupted(&project);
-            let size = |path: &str| new[path].len() as u64;
+            let size = |path: &str| new[path].len();
             let limit = size(&order[at]) - 1;
             for (index, path) in order.iter().enumerate() {
                 if index != at && at > 0 {
