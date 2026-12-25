@@ -20,7 +20,7 @@ jobs:
   hosts-x64:
     uses: ./.github/workflows/checks.yml
     with:
-      os: blacksmith-4vcpu-ubuntu-2204
+      os: blacksmith-8vcpu-ubuntu-2204
       suite: hosts
 
   native-x64:
@@ -30,7 +30,7 @@ jobs:
         shard: [1, 2, 3]
     uses: ./.github/workflows/checks.yml
     with:
-      os: blacksmith-4vcpu-ubuntu-2204
+      os: blacksmith-8vcpu-ubuntu-2204
       suite: native
       shard: ${{ matrix.shard }}
       shards: ${{ strategy.job-total }}
@@ -38,7 +38,7 @@ jobs:
   release-x64:
     uses: ./.github/workflows/checks.yml
     with:
-      os: blacksmith-4vcpu-ubuntu-2204
+      os: blacksmith-8vcpu-ubuntu-2204
       suite: release
 
   checks-x64:
@@ -55,7 +55,7 @@ jobs:
   hosts-arm:
     uses: ./.github/workflows/checks.yml
     with:
-      os: blacksmith-4vcpu-ubuntu-2204-arm
+      os: blacksmith-8vcpu-ubuntu-2204-arm
       suite: hosts
 
   native-arm:
@@ -65,7 +65,7 @@ jobs:
         shard: [1, 2, 3]
     uses: ./.github/workflows/checks.yml
     with:
-      os: blacksmith-4vcpu-ubuntu-2204-arm
+      os: blacksmith-8vcpu-ubuntu-2204-arm
       suite: native
       shard: ${{ matrix.shard }}
       shards: ${{ strategy.job-total }}
@@ -73,7 +73,7 @@ jobs:
   release-arm:
     uses: ./.github/workflows/checks.yml
     with:
-      os: blacksmith-4vcpu-ubuntu-2204-arm
+      os: blacksmith-8vcpu-ubuntu-2204-arm
       suite: release
 
   checks-arm:
