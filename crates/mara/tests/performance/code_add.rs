@@ -312,7 +312,10 @@ fn no_other_operation_connects_to_another_machine() {
         );
         assert_eq!(server.connections(), 0, "mara {args:?}");
         if args == validate {
-            reports_fallback("the daemon's validation", &parsed("the daemon", &text));
+            let (_, probe) = (probes.iter())
+                .find(|(words, _)| words == "project validate")
+                .expect("a probe of the validation");
+            probe.check("the daemon's validation", &text);
         }
     }
     assert!(daemons.running().is_empty(), "a daemon runs after `stop`");
@@ -446,35 +449,25 @@ fn clear(outside: &Path) {
 }
 
 impl Probe {
-    /// Requires in `text` the result or the failure that the probe expects.
+    /// Requires in `text` the JSON result or failure that the probe expects, with
+    /// `unavailable-grammar` in the diagnostics of an operation that reads code.
     fn check(&self, name: &str, text: &str) {
-        let result = parsed(name, text);
-        let failure = result.get("error").map(Value::is_object);
-        assert_eq!(failure, self.fails.then_some(true), "{name}: {text}");
+        let result: Value = serde_json::from_str(text)
+            .unwrap_or_else(|error| panic!("{name}: not JSON ({error}): {text}"));
+        assert_eq!(result["format_version"], 1, "{name}: {text}");
+        let failure = result.get("error");
+        let failed = failure.map(Value::is_object);
+        assert_eq!(failed, self.fails.then_some(true), "{name}: {text}");
         if self.code {
-            reports_fallback(name, &result);
+            let diagnostics = failure.unwrap_or(&result)["diagnostics"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}: no diagnostics in {text}"));
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d["code"] == "unavailable-grammar"),
+                "{name}: no unavailable-grammar in {text}"
+            );
         }
     }
-}
-
-/// The JSON object of format version 1 in `text`.
-fn parsed(name: &str, text: &str) -> Value {
-    let result: Value = serde_json::from_str(text)
-        .unwrap_or_else(|error| panic!("{name}: not JSON ({error}): {text}"));
-    assert_eq!(result["format_version"], 1, "{name}: {text}");
-    result
-}
-
-/// Requires `unavailable-grammar` in the diagnostics of the `result` of an operation that reads
-/// code, which a failure's `error` carries.
-fn reports_fallback(name: &str, result: &Value) {
-    let diagnostics = result.get("error").unwrap_or(result)["diagnostics"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{name}: no diagnostics in {result}"));
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d["code"] == "unavailable-grammar"),
-        "{name}: no unavailable-grammar in {result}"
-    );
 }

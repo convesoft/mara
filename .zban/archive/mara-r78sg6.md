@@ -70,3 +70,5 @@ The first review found three checks that the rewrite had weakened. They are rest
 - `23/f11`: the `complete` row of `verification-changes` starts with `null`.
 
 These three tests passed ten times in a row again.
+
+The second review found that the daemon's validation in the test of `22/f16` accepted a failed request that carries `unavailable-grammar`. It now goes through the same check as the other probes. With a daemon that refuses validations in that way, the test passed before and fails now, and it passed ten times in a row on unchanged code.
