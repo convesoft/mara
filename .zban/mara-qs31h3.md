@@ -23,7 +23,7 @@ Found while working on mara-xfx1cp.
 
 ## Approval
 
-The maintainer approved the recommendation below on 2026-12-25. It implements a change of ADR-DISPATCHED-RELEASE.
+The maintainer approved the recommendation below on 2026-12-25. It changes ADR-DISPATCHED-RELEASE.
 
 ## Question for the maintainer
 
@@ -41,5 +41,13 @@ Not an option: a cache for either Soufflé build. The release restores no cache 
 ## Tasks
 
 - [x] Maintainer decides
-- [ ] Split the install verification into its own job
+- [x] Split the install verification into its own job
 - [ ] Prove it with a dry run
+
+## Design
+
+- Pack dispatcher and Build both need only Prepare, and both are skipped when Prepare found a dry run. Build had relied on Pack dispatcher for that skip.
+- Pack dispatcher uploads `npm-dispatcher`. Build uploads its unverified package as `native-<os>`, outside the `npm-*` that Dry run, Publish and Tag download.
+- Verify install needs both. It downloads the two packages, verifies the installation, records the checksums and uploads `npm-<os>` with the same content as before.
+- Dry run needs Verify install. `release-find-dry-run.sh` reads the Verify install jobs, which now upload `npm-<os>`.
+- Ruled out: uploading the checksums alone from Verify install and the native package as `npm-<os>` from Build. An unverified package would then carry a name of the verified ones, and the scripts would need a new artifact name.

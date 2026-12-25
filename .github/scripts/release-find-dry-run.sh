@@ -5,11 +5,11 @@
 #
 # Looks for the dry run whose packages this run publishes: the newest successful manual dispatch of
 # release.yml on `main` with the commit $SHA whose Dry run job passed and whose Publish job was
-# skipped, which no live run has, and which still has the artifact of Pack dispatcher and of each of
-# its Build jobs. Writes its ID to GITHUB_OUTPUT as `dry_run_id` and the IDs of those artifacts,
-# comma-separated, as `dry_run_artifacts`; both are empty without such a run, and the live run is
-# then a full run. Prints which of the two it is. The checksums lie beside the tarballs in the
-# artifacts, so only these checks of the run tell where the tarballs come from. A failed or
+# skipped, which no live run has, and which still has the artifact of Pack dispatcher and of each
+# of its Verify install jobs. Writes its ID to GITHUB_OUTPUT as `dry_run_id` and the IDs of those
+# artifacts, comma-separated, as `dry_run_artifacts`; both are empty without such a run, and the
+# live run is then a full run. Prints which of the two it is. The checksums lie beside the tarballs
+# in the artifacts, so only these checks of the run tell where the tarballs come from. A failed or
 # unreadable answer of GitHub fails the script and never reads as absence. Environment: GH_TOKEN,
 # with `actions: read`, GH_REPO, SHA, GITHUB_OUTPUT.
 set -euo pipefail
@@ -46,7 +46,8 @@ for entry in "${entries[@]}"; do
     continue
   fi
   names=$(jq -c '
-    ["npm-dispatcher"] + map(.name | capture("^Build \\((?<os>.+)\\)$") | "npm-\(.os)")' <<<"$jobs")
+    ["npm-dispatcher"]
+    + map(.name | capture("^Verify install \\((?<os>.+)\\)$") | "npm-\(.os)")' <<<"$jobs")
   uploaded=$(list "runs/$run/artifacts?per_page=100" artifacts)
   # The artifact with the highest ID of each name, as actions/download-artifact takes it. Empty
   # unless each is still there.

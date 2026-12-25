@@ -40,6 +40,8 @@ function jobs(dry: string, publish: string) {
     { name: "Pack dispatcher", conclusion: "success" },
     { name: "Build (ubuntu-22.04)", conclusion: "success" },
     { name: "Build (ubuntu-22.04-arm)", conclusion: "success" },
+    { name: "Verify install (ubuntu-22.04)", conclusion: "success" },
+    { name: "Verify install (ubuntu-22.04-arm)", conclusion: "success" },
     { name: "Dry run", conclusion: dry },
     { name: "Publish", conclusion: publish },
     { name: "Registry check (${{ matrix.os }})", conclusion: publish },
