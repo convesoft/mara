@@ -17,11 +17,16 @@ function platformOf(image: string) {
   throw new Error(`no platform is known for the runner image ${image}`);
 }
 
-// The `os` entries of a job's matrix, from the job's block of the workflow.
-function matrix(job: string) {
+// The steps of a job, from the job's block of the workflow.
+function steps(job: string) {
   const block = workflow.match(new RegExp(`^  ${job}:\\n((?:    .*\\n|\\n)*)`, "m"));
   assert.ok(block, `release.yml has no job ${job}`);
-  const entries = block[1].match(/^ {8}os: \[([^\]]*)\]$/m);
+  return block[1];
+}
+
+// The `os` entries of a job's matrix.
+function matrix(job: string) {
+  const entries = steps(job).match(/^ {8}os: \[([^\]]*)\]$/m);
   assert.ok(entries, `the job ${job} has no matrix of os`);
   return entries[1].split(",").map((entry) => entry.trim());
 }
@@ -36,11 +41,6 @@ for (const job of ["build", "verify-install", "registry-check"]) {
       );
     }
   });
-}
-
-// The steps of a job, from the job's block of the workflow.
-function steps(job: string) {
-  return workflow.match(new RegExp(`^  ${job}:\\n((?:    .*\\n|\\n)*)`, "m"))?.[1] ?? "";
 }
 
 test("release builds resolve the full notice inventory before offline packing", () => {

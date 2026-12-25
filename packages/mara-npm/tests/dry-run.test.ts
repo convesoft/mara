@@ -3,9 +3,8 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { type TestContext, afterAll, beforeAll, test } from "vitest";
+import { type TestContext, test } from "vitest";
 import {
   type Registry,
   environment,
@@ -14,24 +13,17 @@ import {
   packages,
   run,
   startRegistry,
-  tarballDirectory,
+  suiteTarballs,
   temporaryDirectory,
   version,
 } from "./support.ts";
 
-let shared: string;
-let tarballs: string;
-
-beforeAll(() => {
-  shared = fs.mkdtempSync(path.join(os.tmpdir(), "mara-release-"));
-  tarballs = tarballDirectory(shared);
-});
-afterAll(() => fs.rmSync(shared, { recursive: true, force: true }));
+const tarballs = suiteTarballs();
 
 async function dryRun(
   t: TestContext,
   setUp: (registry: Registry) => void = () => {},
-  directoryOf: (directory: string) => string = () => tarballs,
+  directoryOf: (directory: string) => string = tarballs,
 ) {
   const directory = temporaryDirectory(t);
   const registry = await startRegistry(t);
