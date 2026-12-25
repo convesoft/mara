@@ -27,18 +27,18 @@ function steps(job: string) {
   return block[1];
 }
 
-// The place among the steps of `block`, a job or an action, of the one that has all of these lines,
-// a command without its `run: ` and an action of a marketplace without its version. The step must run
-// whenever the job does, and its failure must fail the job.
-function stepAt(block: string, ...lines: string[]) {
+// The place among the steps of `block`, a job or an action, of the one that has the line, a command
+// without its `run: ` or an action of a marketplace without its version, and these lines under
+// `with`. The step must run whenever the job does, and its failure must fail the job.
+function stepAt(block: string, line: string, ...inputs: string[]) {
   const all = block.split(/^ +- /m).slice(1);
   const at = all.findIndex((step) => {
-    const found = step
-      .split("\n")
-      .map((line) => line.trim().replace(/^run: |(?<=^uses: \S+)@v\d+$/g, ""));
-    return lines.every((line) => found.includes(line));
+    const linesOf = (text: string) => text.split("\n").map((each) => each.trim());
+    const found = linesOf(step).map((each) => each.replace(/^run: |(?<=^uses: \S+)@v\d+$/g, ""));
+    const given = linesOf(step.match(/^( +)with:\n((?:\1 +.*\n)*)/m)?.[2] ?? "");
+    return found.includes(line) && inputs.every((input) => given.includes(input));
   });
-  assert.ok(at >= 0, `no step has ${lines.join(" and ")}`);
+  assert.ok(at >= 0, `no step has ${[line, ...inputs].join(" and ")}`);
   assert.doesNotMatch(all[at], /^ *(?:if|continue-on-error):/m);
   return at;
 }
@@ -251,12 +251,12 @@ test("Verify install checks the packages of both builds, then records and upload
   const block = steps("verify-install");
   const download = "uses: actions/download-artifact";
   const order = [
-    [download, "name: npm-dispatcher", "path: dist/npm"],
-    [download, "name: native-${{ matrix.os }}", "path: dist/npm"],
-    ["pnpm nx run mara-npm:verify-install --output-style=static"],
-    ['.github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"'],
-    ["uses: actions/upload-artifact"],
-  ].map((lines) => stepAt(block, ...lines));
+    stepAt(block, download, "name: npm-dispatcher", "path: dist/npm"),
+    stepAt(block, download, "name: native-${{ matrix.os }}", "path: dist/npm"),
+    stepAt(block, "pnpm nx run mara-npm:verify-install --output-style=static"),
+    stepAt(block, '.github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"'),
+    stepAt(block, "uses: actions/upload-artifact"),
+  ];
   assert.deepEqual(
     order,
     order.toSorted((a, b) => a - b),

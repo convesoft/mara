@@ -55,3 +55,11 @@ All 18 findings are applied. No test was added or removed.
 - `pnpm run checks:fast` passes: 248 npm tests before and after. `verification-changes` and `test-changes` report only `complete`, with 1,266 tests on both sides. No marker was lost or moved.
 
 Ruled out: a YAML parser for the workflow tests, because the package has none and this change adds no dependency.
+
+## Changes after the first review
+
+- `npm-07/f7`: the inputs of a step count only under its `with`. Moving the token of the shared download step to `env` passed the first version and now fails.
+- `npm-05/f6`: the packed program itself records whether an earlier run had the same directory or cache. The count of downloads that it replaces depended on npm's retries.
+- `npm-04/f1`: the two platform labels are written out. A dispatcher that gives arm64 the label of x64 passed the first version and now fails.
+
+The breakages of these tests were repeated on the new version, and so were the ten runs and the local checks.

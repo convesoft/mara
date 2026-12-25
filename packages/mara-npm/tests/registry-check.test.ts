@@ -167,8 +167,8 @@ interface NpxOptions {
   waitSeconds?: string;
 }
 
-// `ran` has each run of the dispatcher: its arguments, and whether the run before it had the same
-// working directory.
+// `ran` has each run of the dispatcher: its arguments, and whether an earlier run had the same
+// working directory or npm cache.
 async function npxCheck(
   t: TestContext,
   printed: string,
@@ -178,10 +178,12 @@ async function npxCheck(
   const log = path.join(directory, "ran");
   fs.writeFileSync(log, "");
   const program = `const fs = require("node:fs");
+const path = require("node:path");
 const log = ${JSON.stringify(log)};
 const args = process.argv.slice(2);
-fs.appendFileSync(log, JSON.stringify({ args, reused: fs.existsSync("left") }) + "\\n");
-fs.writeFileSync("left", "");
+const left = [".", process.env.npm_config_cache].map((directory) => path.join(directory, "left"));
+fs.appendFileSync(log, JSON.stringify({ args, reused: left.some(fs.existsSync) }) + "\\n");
+for (const file of left) fs.writeFileSync(file, "");
 if (fs.readFileSync(log, "utf8").trim().split("\\n").length <= ${failures}) process.exit(1);
 console.log(args.join(" ") === "--version" ? ${JSON.stringify(printed)} : "another command");
 `;
@@ -214,7 +216,7 @@ test("npx runs the dispatcher of the version from the registry", async (t) => {
 });
 
 test("npx is tried again, in an empty directory and cache, while the registry lacks the version", async (t) => {
-  const { registry, result, ran } = await npxCheck(t, `mara ${version}`, {
+  const { result, ran } = await npxCheck(t, `mara ${version}`, {
     answers: Array.from({ length: 5 }, () => ({ status: 404, body: { error: "Not found" } })),
     failures: 1,
   });
@@ -224,8 +226,6 @@ test("npx is tried again, in an empty directory and cache, while the registry la
     { args: ["--version"], reused: false },
     { args: ["--version"], reused: false },
   ]);
-  const downloads = registry.log.filter((line) => line.endsWith(".tgz")).length;
-  assert.equal(downloads, 2, "with an empty cache, each run needs a download of its own");
 });
 
 test("npx that prints another version fails once the time is up", async (t) => {

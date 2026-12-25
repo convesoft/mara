@@ -26,7 +26,6 @@ import {
   installedDocsProblems,
   minimumGlibc,
   nativeFiles,
-  platforms,
   root,
   tarballName,
   tarballProblems,
@@ -623,7 +622,9 @@ test.runIf(glibc).each([
   {
     name: "no glibc",
     reported: undefined,
-    expected: ["Node reports no glibc", ...platforms.map(({ label }: { label: string }) => label)],
+    expected: ["x64", "arm64"]
+      .map((cpu) => `Linux ${cpu} with glibc ${minimumGlibc} or later`)
+      .concat("Node reports no glibc"),
   },
 ])("the dispatcher on $name", async ({ name, reported, expected }) => {
   const preload = path.join(work, `${name}.cjs`);
