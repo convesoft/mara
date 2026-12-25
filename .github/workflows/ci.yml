@@ -18,13 +18,19 @@ concurrency:
 # cancellation or a skipped shard cannot satisfy a required check.
 jobs:
   hosts-x64:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04
       suite: hosts
+      shard: ${{ matrix.shard }}
+      shards: ${{ strategy.job-total }}
 
   native-x64:
-    strategy: &native-shards
+    strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
@@ -59,13 +65,22 @@ jobs:
         run: test "$RESULTS" = 'success success success success'
 
   hosts-arm:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04-arm
       suite: hosts
+      shard: ${{ matrix.shard }}
+      shards: ${{ strategy.job-total }}
 
   native-arm:
-    strategy: *native-shards
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04-arm
