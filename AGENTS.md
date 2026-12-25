@@ -90,6 +90,7 @@ Defaults for the children that this project's threads start, under the names `or
 - Tests run in disposable projects in temporary directories, with their own configuration and Git state. They never touch the checkout, global configuration or a daemon they did not start.
 - A failure preserves user data and reports a diagnostic the user can act on.
 - Every persisted or public format has its own version, starting at 1.
+- `SCANNER_VERSION` rises by one only while it still equals that of the last stable release ([ADR-SCANNER-VERSION](docs/comparison.mara.md#01MAP8S3DJWQCKG6EYKYK39CPM)).
 - A new test binary or a shared CLI test helper changes [suite selection](docs/distribution.mara.md#continuous-integration). Update [the script](.github/scripts/integration-scope.sh) with it.
 - Keep README within 60 lines and AGENTS.md within 120 lines outside the managed Nx block.
 - The Nx block below names an Nx MCP server and `nx_docs`; neither is configured here.
