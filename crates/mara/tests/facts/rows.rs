@@ -5,29 +5,11 @@
 
 use serde_json::{Value, json};
 
-use crate::{CONFIG, ECOLE, ODD_VALUE, Outputs, Project, mid, sorted};
+use crate::rule_projects::facts::{CONFIG, ECOLE, ODD_VALUE};
+use crate::rule_projects::mid;
+use crate::{Outputs, Project, sorted};
 
-const PROGRAM: &str = r#".include "mara.dl"
-.decl note(text: symbol)
-
-.decl r_item(mid: Mid, type: Type, id: Id, status: Status, path: Path, line: number)
-r_item(m, t, i, s, p, l) :- item(m, t, i, s, p, l).
-.decl r_title(mid: Mid, text: symbol)
-r_title(m, t) :- title(m, t).
-.decl r_revision(mid: Mid, hash: symbol)
-r_revision(m, h) :- revision(m, h).
-.decl r_field(mid: Mid, key: symbol, value: symbol)
-r_field(m, k, v) :- field(m, k, v).
-.decl r_edge(src: Mid, rel: Rel, dst: Mid, path: Path, line: number)
-r_edge(s, r, d, p, l) :- edge(r, s, d, p, l).
-.decl r_folded(mid: Mid, text: symbol, folded: symbol)
-r_folded(m, t, f) :- title(m, t), folded(t, f).
-r_folded(m, v, f) :- field(m, _, v), folded(v, f).
-.decl r_complete(mid: Mid, source: symbol)
-r_complete(m, s) :- item(m, _, _, _, _, _), source_complete(s).
-.decl r_note(mid: Mid, text: symbol)
-r_note(m, t) :- item(m, _, _, _, _, _), note(t).
-"#;
+const PROGRAM: &str = include_str!("../support/facts.dl");
 
 const OUTPUTS: [&str; 8] = [
     "r_item",
