@@ -1,11 +1,12 @@
 ---
 title: Shorten the selection check that follows a full coverage refresh
-status: todo
+status: done
 type: task
 blocked_by:
   - mara-2j398s
 discovered_from: mara-848c1a
 created_at: 2026-12-25T10:29:53Z
+closed_at: 2026-12-25T12:01:08Z
 ---
 
 Goal: `scripts/check-coverage-selection.sh` takes clearly less than the 206 s it took on x64 after the first full refresh on `main`, with the same assertions and in the same runs as today.
@@ -36,7 +37,7 @@ Also ruled out: removing the check, because nothing else reports a rule that no 
 ## Tasks
 
 - [x] Measure where the 195 s go, on a runner or with timestamps added to the script's notes, on both architectures.
-- [ ] Remove the largest avoidable part without weakening an assertion. None was found: see the measurements and `mara-2j398s`.
+- [x] Remove the largest avoidable part without weakening an assertion. None was found: see the measurements and `mara-2j398s`.
 - [x] Prove on a runner: a full collection runs the check with the same notes as in run 51761449781 ("ran 52 cases, the 18 expected ones among them" and the `mara-in-process` line, with the counts of that day), and record the new duration here.
 
 ## Not in scope
@@ -45,7 +46,7 @@ Also ruled out: removing the check, because nothing else reports a rule that no 
 
 ## Measurements
 
-The goal is not met: the check has no large avoidable part, and the 206 s were mostly a slow runner. The script now notes how long each step takes, and nothing else changed. Whether the issue closes on that is the maintainer's decision in `mara-2j398s`, which blocks this issue.
+The goal is not met: the check has no large avoidable part, and the 206 s were mostly a slow runner. The script now notes how long each step takes, and nothing else changed. Whether the issue closes on that was the maintainer's decision in `mara-2j398s`.
 
 Measured on two full collections started by hand on the branch, one run per architecture each:
 
@@ -72,3 +73,9 @@ Tried and ruled out:
 - Not tried: running fewer of the selected tests, which would weaken the assertion.
 
 Mara items: ADR-CI-CHECKS, ADR-NX-RUST-TASKS, unchanged.
+
+## Summary of Changes
+
+Closed without a shorter check, on the maintainer's decision of 2026-12-25 in `mara-2j398s`. What landed is the timing notes of `scripts/check-coverage-selection.sh` (pull request #302), which split the check's time in every later run. The check runs where it ran and asserts what it asserted.
+
+Proof, verdict and what was ruled out are under "Measurements" above: runs 51775300298 and 51777064252, green on both architectures, and `pnpm run checks:fast`.
