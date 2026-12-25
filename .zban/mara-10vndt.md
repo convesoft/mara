@@ -1,6 +1,6 @@
 ---
 title: The local baseline refresh accepts "stored nothing" even when a test failed
-status: todo
+status: in-progress
 type: bug
 priority: low
 discovered_from: mara-848c1a
