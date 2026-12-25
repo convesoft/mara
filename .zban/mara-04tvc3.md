@@ -1,6 +1,6 @@
 ---
 title: A hosts test fails when Vitest's watchdog outlives its run
-status: todo
+status: in-progress
 type: bug
 priority: low
 discovered_from: mara-xfx1cp
