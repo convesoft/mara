@@ -22,3 +22,6 @@ mod toml_file;
 pub mod validation;
 pub mod work;
 pub mod write;
+
+// Counts the dependency that selects Cargo features as used (ADR-HAKARI-FEATURES).
+use workspace_hack as _;

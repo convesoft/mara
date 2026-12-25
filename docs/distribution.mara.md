@@ -20,7 +20,7 @@ The alpha tags through `0.4.0-alpha.5` are Git only. The npm tag `next` selects 
 
 ### Bundled notices
 
-`THIRD-PARTY-LICENSES` lists the external normal and build dependencies that Cargo resolves for each target with the workspace lockfile. Workspace features can add crates that a package build omits. The generator credits each crate once per distinct text, including reviewed notices from nested directories.
+`THIRD-PARTY-LICENSES` lists the external normal and build dependencies that Cargo resolves for each target with the workspace lockfile. Workspace features can add crates that a package build omits. The browser module's list leaves out the build dependencies that `workspace-hack` declares for the Linux hosts, because its build script is empty and nothing of them ships. The generator credits each crate once per distinct text, including reviewed notices from nested directories.
 
 Stable 0.4.0 adds two sections after the Rust inventory for shared sources and target runtimes. The inventory can include code the linker removes.
 
@@ -169,7 +169,7 @@ At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.
 
 Debug builds optimize registry dependencies at level 1, as the [workspace manifest](../Cargo.toml) sets, because the tests compile grammars with them. The keys of the Cargo caches do not cover the profile, so raise their version when it changes.
 
-Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, and cargo-nextest 0.9.152. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned grammars with `mara code add rust` and `mara code add typescript` before validation.
+Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, cargo-nextest 0.9.152 and cargo-hakari 0.9.39, which every Nx run of a cached Rust task needs. Install it with `cargo install cargo-hakari --version 0.9.39 --locked`. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned grammars with `mara code add rust` and `mara code add typescript` before validation.
 
 ---
 
