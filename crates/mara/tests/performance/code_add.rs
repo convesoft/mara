@@ -164,7 +164,7 @@ fn code_update_counts() {
     };
     for (size, corpus) in &corpora {
         let original = fs::read(configuration(corpus.root())).unwrap();
-        let args = ["code", "update"].map(str::to_owned);
+        let args = ["code", "update"];
         let run = cli::run_with(corpus.root(), &args, &[("HOME", home.path())], 0);
         let config = fs::read(configuration(corpus.root())).unwrap();
         assert_ne!(config, original, "code update moved no pin");
@@ -315,7 +315,7 @@ fn no_other_operation_connects_to_another_machine() {
                 "the daemon served it"
             );
         }
-        let text = String::from_utf8_lossy(&run.output.stdout).into_owned();
+        let text = String::from_utf8_lossy(&run.output.stdout);
         let expected = if args == validate { 1 } else { 0 };
         assert_eq!(
             run.output.status.code(),
@@ -379,10 +379,10 @@ fn no_other_operation_connects_to_another_machine() {
     assert!(left.is_empty(), "nothing cached: {left:?}");
 }
 
-/// The probes of every operation but `code add`, the daemon's and `mcp`, by their words: the
-/// harness's cases, which read code as they say, then `project init` into a directory below `outside`,
-/// which each run empties again, `project convert`, which refuses a project that is no 0.3.0 one, `prime`, and
-/// `results read` of the report fixture.
+/// The probes of every operation but `code add`, `code update`, the daemon's and `mcp`, by their
+/// words: the harness's cases, which read code as they say, then `project init` into a directory
+/// below `outside`, which each run empties again, `project convert`, which refuses a project that is
+/// no 0.3.0 one, `prime`, and `results read` of the report fixture.
 fn probes(corpus: &Corpus, outside: &Path) -> Vec<(String, Probe)> {
     let operations = [
         "project validate",

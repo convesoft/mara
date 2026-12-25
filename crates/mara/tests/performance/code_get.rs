@@ -15,14 +15,14 @@ use crate::work_counters::install_rust_grammar;
 use crate::{SEED, cli};
 
 /// A code location inside a function body of the corpus's first code file, and the file.
-fn addresses(corpus: &Corpus) -> (String, String) {
+fn addresses(corpus: &Corpus) -> (String, &str) {
     let path = &corpus.code_files[0];
     let code = fs::read_to_string(corpus.root().join(path)).unwrap();
     let inside = code
         .lines()
         .position(|line| line.starts_with("    let mut value"));
     let line = format!("{path}:{}", inside.expect("a function body") + 1);
-    (line, path.clone())
+    (line, path)
 }
 
 /// `HOME` with the Rust grammar pinned and cached at the grammar level, `None` at the basic.
@@ -42,7 +42,7 @@ fn cold_get_of_code_reads_no_document() {
         let home = level(&corpus, grammar);
         let env: Vec<(&str, &Path)> = home.iter().map(|h| ("HOME", h.path())).collect();
         let (line, file) = addresses(&corpus);
-        for address in [&line, &file] {
+        for address in [line.as_str(), file] {
             let run = cli::run_with(
                 corpus.root(),
                 &["--format", "json", "get", address],
@@ -61,7 +61,7 @@ fn cold_get_of_code_reads_no_document() {
             let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
             assert_eq!(result["node"]["kind"], "code", "{result}");
             assert_eq!(diagnostics(&result), &Value::Array(Vec::new()), "{result}");
-            if grammar && address == &line {
+            if grammar && address == line {
                 assert!(result["node"]["declaration"].is_string(), "{result}");
             }
         }
@@ -309,11 +309,11 @@ fn warm_get_of_code_reads_no_document() {
         );
 
         // A code file changed on disk is read as it is now.
-        let absolute = corpus.root().join(&file);
+        let absolute = corpus.root().join(file);
         let mut code = fs::read_to_string(&absolute).unwrap();
         code.push_str("// changed after the session opened\n");
         fs::write(&absolute, &code).unwrap();
-        let (work, result) = get(&file);
+        let (work, result) = get(file);
         let expected = WorkCounts {
             file_reads: 1,
             hashes: 1,

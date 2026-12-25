@@ -21,23 +21,19 @@ pub struct Written {
 impl Written {
     /// Runs `run` once and records what it changed below `root`.
     pub fn learn(root: &Path, run: impl FnOnce()) -> Written {
-        let (files_before, directories_before) = files(root);
+        let (mut files_before, directories_before) = files(root);
         run();
         let (files_after, directories_after) = files(root);
         let mut changed = Vec::new();
         let mut contents = Vec::new();
-        for (path, bytes) in &files_after {
-            if files_before.get(path) != Some(bytes) {
-                changed.push((path.clone(), files_before.get(path).cloned()));
-                contents.push(bytes.clone());
+        for (path, bytes) in files_after {
+            let former = files_before.remove(&path);
+            if former.as_ref() != Some(&bytes) {
+                changed.push((path, former));
+                contents.push(bytes);
             }
         }
-        assert!(
-            files_before
-                .keys()
-                .all(|path| files_after.contains_key(path)),
-            "a write case deleted a file"
-        );
+        assert!(files_before.is_empty(), "a write case deleted a file");
         let mut directories: Vec<PathBuf> = directories_after
             .difference(&directories_before)
             .cloned()

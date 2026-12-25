@@ -1,6 +1,6 @@
 //! The cases of `mara mcp`: a session of the real server, the handshake, `tools/list` and one tool
-//! call, so that the session's stats line is that call's. The server keeps nothing between calls,
-//! so a call's counts are those of a cold request.
+//! call, so that the session's stats line is that call's. Without a daemon the server keeps nothing
+//! between calls, so a call's counts are those of a cold request.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -129,7 +129,7 @@ pub fn session(directory: &Path, env: &[(&str, &Path)], calls: &[(&str, &Value)]
     };
     session.exchange(0, "initialize", initialize);
     session.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
-    let tools = session.exchange(1, "tools/list", json!({}));
+    let mut tools = session.exchange(1, "tools/list", json!({}));
     assert!(tools["result"]["tools"].is_array(), "{tools}");
     let mut responses = Vec::new();
     for (index, (tool, arguments)) in calls.iter().enumerate() {
@@ -153,7 +153,7 @@ pub fn session(directory: &Path, env: &[(&str, &Path)], calls: &[(&str, &Value)]
     let line = stderr.lines().last().unwrap_or_default();
     let work = parse(line).unwrap_or_else(|problem| panic!("stats line {line:?}: {problem}"));
     Finished {
-        tools: tools["result"]["tools"].clone(),
+        tools: tools["result"]["tools"].take(),
         responses,
         run: Run { output, work },
     }

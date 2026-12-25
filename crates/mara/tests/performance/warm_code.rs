@@ -41,8 +41,7 @@ fn start() -> Warm {
 /// Writes a `.gitignore` that ignores no file of the corpus into the directory of its first
 /// code file, which holds no document.
 fn gitignore_in_code(warm: &Warm) {
-    let directory = code(warm, 0).parent().unwrap().to_owned();
-    fs::write(directory.join(".gitignore"), "/never.rs\n").unwrap();
+    fs::write(code(warm, 0).with_file_name(".gitignore"), "/never.rs\n").unwrap();
 }
 
 /// One code file edited, then a request that reads code: that file read, hashed and scanned, and
@@ -127,19 +126,15 @@ fn a_document_edited_then_relation_list_scans_no_code() {
     });
 }
 
-/// [`start`] on a corpus that declares Python beside its Rust, with two scripts of distinct contents,
-/// and `home` as the `HOME` of every run when given.
-fn start_with_python(home: Option<tempfile::TempDir>) -> Warm {
-    let mut warm = Warm::new();
+/// [`start`] on a corpus that declares Python beside its Rust, with two scripts of distinct contents.
+fn start_with_python() -> Warm {
+    let warm = Warm::new();
     gitignore_in_code(&warm);
     declare(warm.root(), "python", &["scripts/**/*.py"]);
     fs::create_dir(warm.root().join("scripts")).unwrap();
     for name in ["one", "two"] {
         let script = format!("def {name}():\n    return 1\n");
         fs::write(warm.root().join(format!("scripts/{name}.py")), script).unwrap();
-    }
-    if let Some(home) = home {
-        warm.with_home(home);
     }
     restore::settle(SystemTime::now());
     warm.start_daemon(warm.root());
@@ -151,7 +146,7 @@ fn start_with_python(home: Option<tempfile::TempDir>) -> Warm {
 /// language's files scanned once, none of the other language's, and no document parsed.
 #[test]
 fn changed_comment_prefixes_scan_only_that_languages_files() {
-    let warm = start_with_python(None);
+    let warm = start_with_python();
     let config = warm.root().join(".mara/config.toml");
     let changes: [(&str, &str, &str, u64); 2] = [
         (
@@ -185,11 +180,7 @@ fn changed_comment_prefixes_scan_only_that_languages_files() {
 /// document parsed. The daemon finds the grammar in the cache of the `HOME` it started with.
 #[test]
 fn a_grammar_added_by_code_add_scans_only_that_languages_files() {
-    let home = tempfile::Builder::new()
-        .prefix("mara-home-")
-        .tempdir()
-        .expect("create a temporary directory");
-    let warm = start_with_python(Some(home));
+    let warm = start_with_python();
     let server = GrammarServer::of("rust");
     warm.run(&code_add("rust", &server.url()));
     let work = warm.run(VALIDATE);
