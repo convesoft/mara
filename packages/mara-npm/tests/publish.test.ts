@@ -34,7 +34,7 @@ afterAll(() => fs.rmSync(shared, { recursive: true, force: true }));
 
 async function publish(
   t: TestContext,
-  setUp: (registry: Registry, directory: string) => void = () => {},
+  setUp: (registry: Registry) => void,
   {
     args = [],
     login = true,
@@ -43,7 +43,7 @@ async function publish(
 ) {
   const directory = temporaryDirectory(t);
   const registry = await startRegistry(t);
-  setUp(registry, directory);
+  setUp(registry);
   const base = environment(directory, {
     PACKAGES: JSON.stringify(packages),
     VERSION: version,

@@ -33,11 +33,6 @@ function supported() {
   return `Supported platforms: ${platforms.map((platform) => platform.label).join("; ")}.`;
 }
 
-function fail(message) {
-  process.stderr.write(`mara: ${message}\n`);
-  process.exitCode = 1;
-}
-
 // Compares two dotted version strings, such as glibc's `2.35`, part by part as numbers.
 function compareVersions(left, right) {
   const a = left.split(".").map(Number);
@@ -135,7 +130,10 @@ if (require.main === module) {
     binary = path.join(nativePackage(), "bin", "mara");
     process.execve(binary, [binary, ...process.argv.slice(2)], process.env);
   } catch (error) {
-    fail(binary === undefined ? error.message : `could not start ${binary}: ${error.message}`);
+    const message =
+      binary === undefined ? error.message : `could not start ${binary}: ${error.message}`;
+    process.stderr.write(`mara: ${message}\n`);
+    process.exitCode = 1;
   }
 } else {
   module.exports = { minimumNode, minimumGlibc, platforms, nativePackage };

@@ -52,7 +52,6 @@ export interface Diagnostic {
   mid: string | null;
 }
 
-/** A place in a file. */
 export interface Location {
   path: string;
   line: number;
@@ -142,7 +141,6 @@ export interface RelationDeclaration extends RelationSummary {
 /** A row's values: symbols as strings, numbers as numbers. */
 export type Values = (string | number)[];
 
-/** A step of a proof. */
 export type ProofStep =
   | { relation: string; atom: string; rule: string; children: ProofStep[] }
   | { relation: string; values: Values; path: string; line: number }
@@ -400,7 +398,6 @@ export interface Stats {
   program_runs: number;
 }
 
-/** The options of a call. */
 export interface CallOptions {
   /** Resolve with `{ result, stats }`: the call's work beside its result, never inside it. */
   debugStats?: boolean;

@@ -14,9 +14,6 @@ function platformOf(image: string) {
   if (image.startsWith("ubuntu-")) {
     return { os: "linux", cpu: image.endsWith("-arm") ? "arm64" : "x64" };
   }
-  if (image.startsWith("macos-")) {
-    return { os: "darwin", cpu: image.endsWith("-intel") ? "x64" : "arm64" };
-  }
   throw new Error(`no platform is known for the runner image ${image}`);
 }
 

@@ -21,7 +21,7 @@ function directByEnvironment() {
   return Boolean(process.env.CI) || process.env.MARA_NO_DAEMON === "1";
 }
 
-/** The addon, or the error that keeps it from loading, once per process. */
+/** The addon, or the error that keeps it from loading, kept by each thread for itself. */
 let loaded;
 
 /**
