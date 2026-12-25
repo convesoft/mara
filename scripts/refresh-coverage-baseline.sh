@@ -11,7 +11,7 @@
 #
 # A refresh re-collects the tests that the commits since the last one affect, or every test where
 # nx-rust finds that necessary. After commits that change no Rust code cargo-affected has nothing
-# to store and ends with an error, and nx-rust keeps the baseline and its record (1.0.0-rc.7). The
+# to store and ends with an error, and nx-rust keeps the baseline and its record. The
 # script accepts that failure by the two messages that name it. After another failure it collects
 # every test if the record is gone, and otherwise fails, since the record also stays where no
 # collection started, as without a tool or while another collection holds the lock. The commit of the last refresh is kept beside the baseline, since the database names

@@ -1,0 +1,55 @@
+---
+title: Refresh the CI coverage baseline after each merge
+status: in-progress
+type: task
+discovered_from: mara-jc2nb8
+created_at: 2026-12-24T23:20:52Z
+---
+
+Goal: a pull request selects its tests against a baseline at most a merge or two behind `main`, and the refresh after a merge costs little more than its tests.
+
+Context: the baseline was collected once a night. Pull request #279 restored the baseline of `38fa1d6` and ran 717 tests of `mara` (644 s on x64, 372 s on arm), because merges since that commit had changed `Cargo.toml`, a `.ts` test file and a test file without coverage. Selection compares against the baseline's oldest collection, not against the pull request's base. The maintainer decided on 2026-12-25: refresh after each merge without `--fullCollect`, so that nx-rust chooses between a diff collection and a full one, and cache the tool and the instrumented builds.
+
+Known limit, measured on 2026-12-24 with nx-rust 1.0.0-rc.7: a diff collection re-anchors only the tests it re-runs (764 of 1,076 here), and the test mode then names two commits, `affected:38fa1d6…,5a8f61d…`. A merge that changes a file coverage cannot follow keeps affected runs on the whole crate until a full collection. nx-rust chose the diff collection in that case; reported to convesoft/nx-rust on 2026-12-25. Until a release fixes it, the nightly run clears such a merge.
+
+- [x] `coverage.yml` runs on pushes to `main` without `--fullCollect`, restores the newest baseline, and accepts cargo-affected's refusal to store nothing as the local script does
+- [x] The tool is cached by its pinned commit and the instrumented builds by lockfile and toolchain
+- [x] `checks.yml` restores the newest baseline of the base commit, then the newest of any
+- [x] `docs/distribution.mara.md` describes the refresh and its limit
+- [x] A refresh started by hand from the branch passes on both architectures, with its duration recorded here
+- [ ] After the merge, the push run publishes a baseline and the next pull request restores it
+- [x] When an nx-rust release collects in full where a diff collection cannot restore selection, upgrade and remove the limit from the docs
+- [x] With that release, a refresh started by hand on a runner runs only the tests it plans
+
+Runs started by hand from the branch on 2026-12-24, both with `full=false` and both green:
+
+- Run 51685692347 (first head, baseline of `38fa1d6`, 16 commits behind): cargo-affected planned 708 tests, nextest ran 1,016. The collect step took 11 min on x64 and 6.7 min on arm, of which the tests were 507 s and 296 s, the workspace build 82 s and 50 s, and building cargo-affected 63 s and 35 s.
+- Run 51687622743 (second head, baseline of the run above, one commit later): cargo-affected planned 6 tests, nextest again ran 1,016. The collect step took 13.8 min on x64 and 9.2 min on arm. Many tests were skipped with "reading function map … No such file or directory", and 264 tests were stored. The oldest collection was still reported as 17 commits behind. cargo-affected came from its cache. The builds of the dependencies were 891 to 915 MB per architecture after `cargo clean --workspace`, 1.5 to 1.6 GB before.
+- So a refresh on a runner runs every test, takes longer than the nightly full collection (about 9.5 min), and may store an incomplete baseline. Locally the same target runs only the planned tests. The known differences are the `ci-affected` nextest profile and that the runner restores only the database and its record. Sent to the nx-rust thread on 2026-12-25.
+- The baselines of these runs are in the branch's cache scope, so no pull request restores them.
+
+The maintainer decided on 2026-12-25 to leave the pull request (#285) open and unmerged until nx-rust has an answer. An independent review of the first head found two defects, fixed in the second: the collect step ran without `pipefail`, so a failed collection would have been published, and the build cache named `target/affected/build` where the builds are in `target/affected/build-local`. The second head has not been reviewed.
+
+nx-rust 1.0.0-rc.8, released on 2026-12-25, answers both problems, so the branch upgrades to it and the docs no longer state the limit:
+
+- nx-rust #171: the baseline target collects every test where a diff collection would leave whole crates to run, and names the files.
+- nx-rust #173: under a named profile the planned tests reach `collect --diff` as a filter, so the `default-filter` of `ci-affected` no longer replaces the selection. This was the cause of the runs above that ran every test.
+- nx-rust #172: a change of comment lines alone in the root `Cargo.toml` does not widen a run.
+- nx-rust #175: a deleted integration test file no longer fails the affected test tasks.
+
+`pnpm run checks:fast` exits 0 with rc.8.
+
+Run 51754206249, started by hand on the rc.8 head `2612256` with `full=false`, green on both architectures. It restored the incomplete baseline of the earlier branch runs, and nx-rust chose a collection of every test by itself: "because cargo affected collect --diff leaves affected runs taking all tests of docs-checks, mara and mara-in-process", naming `programs.test.ts`, `performance/lean.rs`, `relink/interrupted.rs` "and 1 more". It ran 1,016 tests and stored 1,010 at one commit. The collect step took 10.4 min on x64 and 6.2 min on arm. On x64 one test was skipped because `llvm-profdata merge` crashed.
+
+Run 51755920906, started by hand one commit later (`62d8a13`, which changes only this issue), green on both architectures. It restored the baseline of the run above and nx-rust chose the diff collection: "whose oldest collection is 1 commit behind HEAD". cargo-affected planned 6 tests, the ones whose `mara` is stopped on purpose, and nextest ran those 6 in 8 s with 1,011 skipped, where rc.7 ran 1,016. They yielded no coverage, cargo-affected refused to store nothing, and the step reported "nothing new to store; the baseline is kept" and saved no new cache entry. The collect step took 75 s on x64 and 116 s on arm.
+
+Not checked on a runner: a refresh after a change to Rust code that re-collects and stores some tests, and the push trigger itself, which only runs on `main`.
+
+An independent review of head `9045d03` (2026-12-25) found four defects, fixed in the next head:
+
+- A collection of every test that nx-rust chose, or that followed a lost baseline, was published without the selection check, as run 51754206249 showed. The check now runs after every collection of every test.
+- An older run that published last became the newest baseline, and the rerun of an old refresh could cancel a newer one. A refresh now publishes only while its commit is the tip of `main`, and a rerun has its own concurrency group. The nightly and hand-started runs always publish.
+- The kept path accepted cargo-affected's two messages even when a selected test had failed, because the pinned cargo-affected reports empty coverage before nextest's exit status. It now also needs nextest's summary to count as many passed tests as tests run. The local script has the same gap, filed as `mara-10vndt`.
+- The docs promised a baseline at most a merge or two old. They now describe what delays it.
+
+The review could not verify on a runner: that a pull request restores what a push run saved, and a refresh that re-collects and stores some tests.
