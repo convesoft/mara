@@ -1,10 +1,10 @@
 //! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI,
 //! with the grammar of each runner's language.
 
+use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::ptr::fn_addr_eq;
 
 use serde_json::{Value, json};
 
@@ -615,18 +615,24 @@ fn a_generated_case_fits_the_function_it_comes_from() {
     );
 }
 
+/// Which function `test` is. Every function has its own type, where its address may differ between
+/// two uses.
+const fn identity<F: Fn() + Copy + 'static>(_: F) -> TypeId {
+    TypeId::of::<F>()
+}
+
 /// The test of each runner's real report. Each is another test, and holds the runner that it is
 /// here for to the checks of [`hold`].
 #[rustfmt::skip]
-const REAL_REPORTS: [(&str, fn()); 8] = [
-    ("apex", a_real_apex_report_gives_each_contract_the_results_of_its_own_tests),
-    ("bats", a_real_bats_report_gives_each_contract_the_results_of_its_own_tests),
-    ("go-test", a_real_go_report_gives_each_contract_the_results_of_its_own_tests),
-    ("lspec", a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests),
-    ("nextest", a_real_nextest_report_gives_each_contract_the_results_of_its_own_tests),
-    ("pg_prove", a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests),
-    ("pytest", a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests),
-    ("vitest", a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests),
+const REAL_REPORTS: [(&str, TypeId); 8] = [
+    ("apex", identity(a_real_apex_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("bats", identity(a_real_bats_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("go-test", identity(a_real_go_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("lspec", identity(a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("nextest", identity(a_real_nextest_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("pg_prove", identity(a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests)),
+    ("pytest", identity(a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("vitest", identity(a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests)),
 ];
 
 #[test]
@@ -634,14 +640,8 @@ fn every_runner_has_a_test_of_its_real_report() {
     let mut runners = reporters();
     runners.sort();
     assert_eq!(runners, REAL_REPORTS.map(|(runner, _)| runner));
-    for (index, (runner, test)) in REAL_REPORTS.iter().enumerate() {
-        for (other, same) in &REAL_REPORTS[..index] {
-            assert!(
-                !fn_addr_eq(*test, *same),
-                "{other} and {runner} share a test"
-            );
-        }
-    }
+    let tests = BTreeSet::from(REAL_REPORTS.map(|(_, test)| test));
+    assert_eq!(tests.len(), REAL_REPORTS.len(), "two runners share a test");
 }
 
 /// The `files` of the directory `from` in `fixtures/results`, each with its path in a project that
@@ -729,11 +729,16 @@ struct Shown<'a> {
 /// every runner has: the gate, a partial run and the results of another candidate. Requires `test`,
 /// the caller, to be that runner's in [`REAL_REPORTS`]. Returns the cases.
 #[track_caller]
-fn hold(test: fn(), project: &Project, args: &[&str], shown: &Shown) -> Value {
+fn hold(
+    test: impl Fn() + Copy + 'static,
+    project: &Project,
+    args: &[&str],
+    shown: &Shown,
+) -> Value {
     let reporter = args.iter().position(|arg| *arg == "--reporter").unwrap();
     let runner = args[reporter + 1];
     let registered = REAL_REPORTS.iter().find(|(name, _)| *name == runner);
-    let registered = registered.is_some_and(|(_, registered)| fn_addr_eq(*registered, test));
+    let registered = registered.is_some_and(|(_, registered)| *registered == identity(test));
     assert!(registered, "REAL_REPORTS has another test for {runner}");
 
     let cases = read(project, args, "now");

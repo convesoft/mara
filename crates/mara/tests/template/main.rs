@@ -316,17 +316,23 @@ impl Project {
         values.iter().map(|value| self.named(value)).collect()
     }
 
-    /// A row of a gate or a report as `role relation(values)`, or `relation(values)` for a row of
-    /// an invariant, which has no role.
-    fn caused(&self, row: &Value) -> String {
-        let role = row.get("role").map(|role| role.as_str().unwrap());
+    /// A row of an invariant as `relation(values)`.
+    fn invariant_row(&self, row: &Value) -> String {
         let relation = row["relation"].as_str().unwrap();
-        let row = format!("{relation}({})", self.values(row).join(", "));
-        role.map_or(row.clone(), |role| format!("{role} {row}"))
+        format!("{relation}({})", self.values(row).join(", "))
+    }
+
+    /// A row of a gate, which has a role, as `role relation(values)`.
+    fn gate_row(&self, row: &Value) -> String {
+        format!(
+            "{} {}",
+            row["role"].as_str().unwrap(),
+            self.invariant_row(row)
+        )
     }
 
     /// `query report <name> --id <id>` with `args`: the item's outcome, and each row that caused it
-    /// as in [`Project::gate`]. Requires a proof of every row, and so exit status 0.
+    /// as in [`Project::gate`], without a role for an invariant. Requires a proof of every row, and so exit status 0.
     #[track_caller]
     pub fn report(&self, name: &str, id: &str, args: &[&str]) -> (String, Vec<String>) {
         let mut command = vec!["query", "report", name, "--id", id, "--limit", "100"];
@@ -340,7 +346,11 @@ impl Project {
         let explained = rows.iter().all(|row| row["proof"].is_object());
         assert!(explained, "a row without a proof: {run:#?}");
         assert_eq!(run.status, 0, "{run:#?}");
-        (outcome, rows.iter().map(|row| self.caused(row)).collect())
+        let rows = rows.iter().map(|row| match row.get("role") {
+            Some(_) => self.gate_row(row),
+            None => self.invariant_row(row),
+        });
+        (outcome, rows.collect())
     }
 
     /// `query gate <name>` with `args`: the gate's outcome, and each item's ID, outcome and rows
@@ -361,7 +371,7 @@ impl Project {
             .iter()
             .map(|item| {
                 let rows = item["rows"].as_array().unwrap().iter();
-                let rows = rows.map(|row| self.caused(row)).collect();
+                let rows = rows.map(|row| self.gate_row(row)).collect();
                 GateItem {
                     id: item["item"]["id"].as_str().unwrap().to_owned(),
                     outcome: item["outcome"].as_str().unwrap().to_owned(),

@@ -318,6 +318,7 @@ fn affected_tests_keep_each_contract_once_per_file_across_the_batch() {
     let reset = ["ADR-RESET", "ADR-RESET", "src/shared.rs"];
     let result = project.mara(&["query", "view", "affected-tests", "--input", &batch]);
     assert_eq!(result.status, 0, "{result:#?}");
+    assert_eq!(result.json["rows"].as_array().unwrap().len(), 4);
     let file = project.root().join("affected-tests.json");
     let output = format!("--output={}", file.display());
     let saved = project.mara(&[
