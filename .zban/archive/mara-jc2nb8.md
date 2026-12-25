@@ -1,6 +1,6 @@
 ---
 title: Revisit how affected test selection runs locally and in CI
-status: in-progress
+status: done
 type: task
 tags:
   - maintainer
@@ -8,6 +8,7 @@ related:
   - mara-vxeweg
 discovered_from: mara-6j54k0
 created_at: 2026-12-24T11:04:36Z
+closed_at: 2026-12-25T12:36:18Z
 ---
 
 Goal: one way of selecting tests for a change that the maintainer is content with, locally and in CI, or a recorded decision to run full suites.
@@ -25,11 +26,11 @@ Findings on 2026-12-24 (mara-6j54k0), cargo-affected 0.4.1, nextest 0.9.152, @co
 - [x] With a build that has #183 and the two workarounds of mara-vxeweg (forward `LLVM_PROFILE_FILE` past `env_clear()`, link Soufflé into `target/affected/build/`), measure how many CLI integration tests are selected for one edit in `crates/mara-engine/src` and one in `crates/mara/src/cli`, against the full 92 s run
 - [x] A rule for the tests that coverage cannot select. Two rules: mara-615ax3 added the one for the host tests, and mara-fy3pm1 the one for eight tests that end `mara` by a signal and still hold coverage of their other processes. Only a test with no coverage at all is reported as new and selected on every run
 - [x] Change the cleanup in `crates/mara/tests/support/daemons.rs` to SIGTERM with a SIGKILL fallback, so that a daemon a test leaves running writes its profile
-- [ ] Decide what replaces the path rules of `integration-scope.sh`, if coverage can select the CLI suites
+- [x] Decide what replaces the path rules of `integration-scope.sh`, if coverage can select the CLI suites
 - [x] File the issues that make collection pass on this repository: mara-4s2591 (collection under the default profile) and mara-615ax3 (rule for the host tests)
 - [x] If selection stays, give worktrees a baseline (mara-m69fdh: copied from the main checkout, which the merging agent refreshes)
 - [x] Record the outcome in ADR-NX-RUST-TASKS or ADR-CI-CHECKS, and register `test:affected` or state why not (ADR-NX-RUST-TASKS amended in mara-fy3pm1, `test:affected` registered in mara-m69fdh)
-- [ ] Confirm in the `hosts` job of the next pull request that changes `mara` or `mara-engine` code that CI selects from the nightly baseline
+- [x] Confirm in the `hosts` job of the next pull request that changes `mara` or `mara-engine` code that CI selects from the nightly baseline
 
 Findings on 2026-12-24 (this issue), cargo-affected at upstream commit c21ef98 (the maintainer chose a pinned commit), nextest 0.9.152, @convesoft/nx-rust 1.0.0-rc.3, 32 threads, 14 GB of memory:
 
@@ -84,3 +85,10 @@ Measured with nx-rust 1.0.0-rc.5 and both options on (2026-12-24, mara-fy3pm1, w
 - An affected run through Nx for a one-line edit takes 41 to 47 s for three narrow edits (45 to 59 tests of `mara`, the 10 host tests among them) and 88 s for an edit to `DocumentKey::new`, which 571 tests reach. Each includes the rebuild of the edited crate. The full suite takes 81 to 87 s with warm builds.
 - So selection now pays off for narrow edits, roughly halves the wait, and costs nothing for wide ones. The host tests are about half of a narrow run's test time.
 - Still the maintainer's: whether coverage replaces the CLI-suite path rules of `integration-scope.sh`, whether the nightly collects the CLI and host suites, how worktrees get a baseline, and the registration of `test:affected`.
+
+## Summary of Changes
+
+- Decided by the maintainer on 2026-12-25: nothing replaces the path rules of `integration-scope.sh`. They stay, because they also decide which jobs run. ADR-NX-RUST-TASKS already says so for a change confined to a CLI suite, the packages or the Node addon, so it is unchanged.
+- CI selects from the nightly baseline. In run 51764355739 of pull request #290, which changed `crates/mara/src/cli/code/catalog.rs`, the x64 hosts job had the scope `affected`, restored the baseline of `d37143bc` and ran 26 tests of `mara` that cargo-affected selected. The arm64 log was not read.
+
+The other tasks landed in mara-4s2591, mara-615ax3, mara-fy3pm1 and mara-m69fdh. Ruled out: dropping the script, since it gates jobs before any test is selected.

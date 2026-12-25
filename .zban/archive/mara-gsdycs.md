@@ -1,6 +1,6 @@
 ---
 title: "Converter: 0.3.0 constructs outside realistic projects"
-status: todo
+status: cancelled
 type: bug
 priority: deferred
 tags:
@@ -8,6 +8,7 @@ tags:
   - backlog
 discovered_from: mara-wjy3sh
 created_at: 2026-11-15T15:54:14Z
+closed_at: 2026-12-25T12:36:18Z
 ---
 
 Goal: `project convert` handles the 0.3.0 constructs below as 0.3.0 read them, or reports each one, instead of converting them silently in another way.
@@ -27,3 +28,7 @@ From the review of mara-wjy3sh, rated exotic or sent to the backlog by the orche
 - [ ] A mention inside a Markdown link label, such as `[details of [[REQ-B]]](https://example.com)`, becomes nested link syntax and breaks the outer link without a report entry (`documents.rs`, where tokens become links). Keep such a token as text and report it, or write a link that does not nest
 
 See REQ-CONVERT-DIRECTIVE-CORPUS.
+
+## Reasons for Cancelling
+
+The maintainer agreed on 2026-12-25. None of these constructs occurs in the 0.3.0 documents, templates or converter fixtures, and conversion is a one-time operation. The gaps remain, and some of them convert wrongly without a report entry. Reopen for the construct in question if a real 0.3.0 project contains one.
