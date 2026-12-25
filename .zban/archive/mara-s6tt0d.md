@@ -67,3 +67,10 @@ The breakages of these tests were repeated on the new version, and so were the t
 ## Changes after the second review
 
 - `npm-07/f7`: a command counts only as the whole `run` of its step. The version before accepted it inside a condition of a longer script, which the test on `main` refused. The native build packs in a longer script, so that command must be at the script's outer level.
+
+## Changes after the third review
+
+- `npm-07/f7`: a line counts only as a key of its step, and an input only as a key of its `with`. The version before accepted a command that was an input of another action, which the test on `main` refused.
+- `npm-07/f7`: the step of the native build that checks GCC and packs is compared as a whole. The version before accepted the check inside a condition that skips it on arm64.
+
+All breakages of `workflow.test.ts` were repeated on the new version, with the two of the review, and so were its ten runs and the local checks.

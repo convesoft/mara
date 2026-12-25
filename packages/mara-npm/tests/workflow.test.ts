@@ -27,19 +27,28 @@ function steps(job: string) {
   return block[1];
 }
 
-// The place among the steps of `block`, a job or an action, of the one that has the line, such as
-// its whole `run`, or its `uses` without the version of an action of a marketplace, and these lines
-// under `with`. The step must run whenever the job does, and its failure must fail the job.
+// The place among the steps of `block`, a job or an action, of the one that has the line among its
+// own keys, such as its whole `run`, or its `uses` without the version of an action of a marketplace,
+// and these lines among its inputs. The step must run whenever the job does, and its failure must
+// fail the job.
 function stepAt(block: string, line: string, ...inputs: string[]) {
-  const all = block.split(/^ +- /m).slice(1);
+  const dash = block.match(/^ +steps:\n( +)- /m)?.[1];
+  assert.ok(dash, "the block has no steps");
+  // The lines at the indentation of the step's keys. Those of a script or an input are deeper.
+  const keys = `${dash}  `;
+  const all = block
+    .split(new RegExp(`^${dash}- `, "m"))
+    .slice(1)
+    .map((step) => (keys + step).replace(/^( +uses: \S+)@v\d+$/m, "$1"));
   const at = all.findIndex((step) => {
-    const linesOf = (text: string) => text.split("\n").map((each) => each.trim());
-    const found = linesOf(step).map((each) => each.replace(/(?<=^uses: \S+)@v\d+$/, ""));
-    const given = linesOf(step.match(/^( +)with:\n((?:\1 +.*\n)*)/m)?.[2] ?? "");
-    return found.includes(line) && inputs.every((input) => given.includes(input));
+    const given = step.match(new RegExp(`^${keys}with:\\n((?:${keys} .*\\n)*)`, "m"))?.[1] ?? "";
+    return (
+      step.split("\n").includes(keys + line) &&
+      inputs.every((input) => given.split("\n").includes(`${keys}  ${input}`))
+    );
   });
   assert.ok(at >= 0, `no step has ${[line, ...inputs].join(" and ")}`);
-  assert.doesNotMatch(all[at], /^ *(?:if|continue-on-error):/m);
+  assert.doesNotMatch(all[at], new RegExp(`^${keys}(?:if|continue-on-error):`, "m"));
   return at;
 }
 
@@ -65,33 +74,47 @@ for (const job of ["build", "verify-install", "registry-check"]) {
 
 test("release builds resolve the full notice inventory before offline packing", () => {
   for (const [job, triple, pack] of [
-    ["pack-dispatcher", "wasm32-unknown-unknown", "run: pnpm nx run mara-npm:pack-dispatcher"],
-    ["build", '"$(rustc --print host-tuple)"', "pnpm nx run mara-npm:pack-native:release"],
+    [
+      "pack-dispatcher",
+      "wasm32-unknown-unknown",
+      "run: pnpm nx run mara-npm:pack-dispatcher --output-style=static",
+    ],
+    // The next test holds this step to its whole script.
+    ["build", '"$(rustc --print host-tuple)"', "name: Check GCC and pack the native package"],
   ]) {
     const script = steps(job);
     const resolve = stepAt(
       script,
       `run: cargo metadata --format-version 1 --locked --filter-platform ${triple} > /dev/null`,
     );
-    const packing = stepAt(script, `${pack} --output-style=static`);
+    const packing = stepAt(script, pack);
     assert.ok(resolve < packing, job);
   }
 });
 
 test("both native builds check the release compilers before packing", () => {
   assert.deepEqual(matrix("build"), ["ubuntu-22.04", "ubuntu-22.04-arm"]);
-  const step = steps("build")
+  const packing = steps("build")
     .split(/^      - /m)
-    .find((text) => text.includes("mara-npm:pack-native:release"));
-  assert.ok(step, "Build packs no native package");
-  assert.match(step, /^ +CC: gcc-11$/m);
-  assert.match(step, /^ +CXX: g\+\+-11$/m);
-  const check = step.slice(0, step.indexOf("pnpm nx run mara-npm:pack-native:release"));
-  assert.match(check, /^ +for compiler in "\$CC" "\$CXX"; do$/m);
-  assert.match(check, /^ +"\$compiler" -v .*grep '\^gcc version 11\\\.' \|\| \{$/m);
-  assert.match(check, /^ +exit 1$/m);
-  // At the outer level of the script, under no condition.
-  assert.match(step, /^ {10}pnpm nx run mara-npm:pack-native:release --output-style=static$/m);
+    .filter((text) => text.includes("mara-npm:pack-native:release"));
+  assert.equal(packing.length, 1, "Build packs no native package");
+  // The whole step, so that no condition skips the check or the packing on one of the platforms.
+  assert.equal(
+    packing[0].trimEnd(),
+    `name: Check GCC and pack the native package
+        run: |
+          for compiler in "$CC" "$CXX"; do
+            "$compiler" -v 2>&1 | grep '^gcc version 11\\.' || {
+              echo "Expected GCC 11 for $compiler. Review the bundled runtime notices." >&2
+              exit 1
+            }
+          done
+          pnpm nx run mara-npm:pack-native:release --output-style=static
+        env:
+          CC: gcc-11
+          CXX: g++-11
+          NX_DAEMON: "false"`,
+  );
 });
 
 test("Dry run and Tag use the workspace changelog, including recovery", () => {
