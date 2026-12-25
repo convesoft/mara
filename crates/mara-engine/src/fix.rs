@@ -76,8 +76,8 @@ pub fn plan<E>(
 }
 
 /// The JSON form of a fix result: `format_version`, the first `repairs` in path and line order
-/// that fit in [`DIAGNOSTIC_BYTES`], and `repairs_total`.
-pub fn to_json(repairs: &[Repair]) -> String {
+/// that fit in [`DIAGNOSTIC_BYTES`], and `repairs_total`. Also how many of `repairs` it shows.
+pub fn to_json(repairs: &[Repair]) -> (String, usize) {
     let records = records(repairs);
     let mut out = String::new();
     let mut object = Object::new(&mut out);
@@ -85,12 +85,7 @@ pub fn to_json(repairs: &[Repair]) -> String {
     object.array("repairs", records.iter().map(String::as_str));
     object.number("repairs_total", repairs.len() as u64);
     object.end();
-    out
-}
-
-/// How many of `repairs`, from the first, a result shows.
-pub fn shown(repairs: &[Repair]) -> usize {
-    records(repairs).len()
+    (out, records.len())
 }
 
 /// The JSON forms of the repairs that a result shows: `code`, `path`, `line` and `message`.

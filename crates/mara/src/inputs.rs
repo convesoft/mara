@@ -481,13 +481,14 @@ impl Inputs {
         };
         let documents = patterns(&mut config.include.iter().flatten());
         let programs = patterns(&mut config.rules.iter().flat_map(|rules| &rules.programs));
-        let code = patterns(&mut config.code.iter().flat_map(|language| &language.include));
+        let mut problems = Vec::new();
+        let code = Code::new(config, CodeReads::List, Arc::default(), &mut problems);
         // A path with another role, which the walk below does not tell.
         let name = path.rsplit('/').next().unwrap_or(path);
         let excluded = (name.ends_with(".mara.md") && documents.matches(path))
             || programs.matches(path)
             || name.starts_with(TEMPORARY_PREFIX);
-        if excluded || !code.matches(path) {
+        if excluded || !code.patterns.matches(path) {
             self.forget_code_file(path);
             return (None, Vec::new());
         }
@@ -516,8 +517,6 @@ impl Inputs {
             None => records(&self.state.ancestors),
         };
         let previous = records(&self.state.inventory);
-        let mut problems = Vec::new();
-        let code = Code::new(config, CodeReads::List, Arc::default(), &mut problems);
         let mut reads = Reads::default();
         // The walk lists code only: no document and no program.
         let config = Config::default();
@@ -1038,7 +1037,6 @@ struct Code {
     /// The language of each pattern.
     languages: Vec<usize>,
     keys: Vec<LanguageKey>,
-    prefixes: Vec<Vec<String>>,
     /// The languages, in the configuration's order, and the grammar that scans each one's files
     /// at the grammar level.
     configured: Vec<Language>,
@@ -1114,7 +1112,6 @@ impl Code {
             patterns: Patterns::new(patterns),
             languages,
             keys,
-            prefixes: config.code.iter().map(|l| l.prefixes.clone()).collect(),
             scanned,
             previous,
             configured: config.code.clone(),
@@ -1511,7 +1508,7 @@ impl<'w> Walk<'w> {
             if let Some(file) = self.code.scanned.get(&key) {
                 return (key, Arc::clone(file));
             }
-            let prefixes = &self.code.prefixes[language];
+            let prefixes = &self.code.configured[language].prefixes;
             let file = match &self.code.grammars[language] {
                 None => ScannedFile::scan(contents, prefixes, self.work),
                 Some(grammar) => match grammar.parse(contents, path) {

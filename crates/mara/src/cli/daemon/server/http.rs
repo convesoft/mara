@@ -231,16 +231,16 @@ fn respond(
     read: Vec<u8>,
     stream: &mut TcpStream,
 ) -> Option<Response> {
-    if head.method == "OPTIONS" {
-        return Some(preflight(origin));
-    }
-    // Origin and token, before anything else of the request is read.
+    // Origin and token, before anything else of the request is read. A preflight carries no token.
     if origin.is_none() {
         return Some(Response::refusal(
             403,
             "refused",
             "the request comes from no origin that this daemon allows",
         ));
+    }
+    if head.method == "OPTIONS" {
+        return Some(preflight());
     }
     if !authorized(access, head) {
         return Some(Response::refusal(
@@ -288,27 +288,20 @@ fn respond(
     run(daemon, request, stream, origin)
 }
 
-/// The answer to a preflight: the method and headers of a request, allowed to an allowed origin
-/// without a token.
-fn preflight(origin: Option<&str>) -> Response {
-    match origin {
-        Some(_) => Response {
-            status: 204,
-            body: None,
-            headers: vec![
-                ("Access-Control-Allow-Methods", "POST"),
-                (
-                    "Access-Control-Allow-Headers",
-                    "Authorization, Content-Type",
-                ),
-                ("Access-Control-Max-Age", "600"),
-            ],
-        },
-        None => Response::refusal(
-            403,
-            "refused",
-            "the request comes from no origin that this daemon allows",
-        ),
+/// The answer to a preflight from an allowed origin: the method and headers that a request may
+/// have.
+fn preflight() -> Response {
+    Response {
+        status: 204,
+        body: None,
+        headers: vec![
+            ("Access-Control-Allow-Methods", "POST"),
+            (
+                "Access-Control-Allow-Headers",
+                "Authorization, Content-Type",
+            ),
+            ("Access-Control-Max-Age", "600"),
+        ],
     }
 }
 
@@ -490,20 +483,10 @@ fn unavailable(daemon: &Daemon, words: &[&str], json: bool) -> Response {
         words.join(" ")
     );
     let reply = Reply::new(Err(Failure::new("unavailable-operation", message)), json);
-    let work: Map<String, Value> = (WorkCounts::default().fields().into_iter())
-        .map(|(name, value)| (name.to_owned(), Value::from(value)))
-        .collect();
-    Response::json(
-        200,
-        json!({
-            "version": HTTP_VERSION,
-            "pid": daemon.pid,
-            "text": reply.text,
-            "failed": reply.failed,
-            "status": reply.status,
-            "work": work,
-        }),
-    )
+    let mut answer = client::reply_json(&reply, &WorkCounts::default());
+    answer["version"] = json!(HTTP_VERSION);
+    answer["pid"] = json!(daemon.pid);
+    Response::json(200, answer)
 }
 
 /// A request that [`Daemon::admit`] took, released when dropped: a write is counted until its

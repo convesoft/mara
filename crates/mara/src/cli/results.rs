@@ -137,7 +137,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     let mut json = String::new();
     let mut object = Object::new(&mut json);
     object.number("format_version", FORMAT_VERSION);
-    object.array("rows", rows.iter().map(String::as_str));
+    object.key("rows").push_str(list.trim_end());
     object.end();
     Ok(Response {
         json,
