@@ -82,3 +82,10 @@ All breakages of `workflow.test.ts` were repeated on the new version, with the t
 - The other tests of the file read the raw text again, as on `main`. Without its comment lines, a comment inside a folded command went unseen.
 
 All breakages of `workflow.test.ts` were repeated on the new version, with the three of the review and an `exclude`, and so were its ten runs and the local checks.
+
+## Changes after the fifth review
+
+- `npm-07/f7`: a checked step must equal the expected one in everything but its `id` and `name`, so that no other key, such as `shell: bash -n {0}`, disables it. No earlier step may run its target.
+- `npm-07/f7`: both steps of the tarball action are compared, so that the collection reads the directory that the download fills.
+
+All breakages of `workflow.test.ts` were repeated on the new version, with the three of the review, and so were its ten runs and the local checks.

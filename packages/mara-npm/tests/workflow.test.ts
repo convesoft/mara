@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { test } from "vitest";
 import { createNxReleaseConfig } from "nx/src/command-line/release/config/config";
 import { resolveChangelogRenderer } from "nx/src/command-line/release/utils/resolve-changelog-renderer";
@@ -12,6 +13,7 @@ const workflowFile = path.join(root, ".github", "workflows", "release.yml");
 const workflow = fs.readFileSync(workflowFile, "utf8");
 
 interface Step {
+  id?: string;
   name?: string;
   uses?: string;
   run?: string;
@@ -42,19 +44,21 @@ function steps(job: string) {
   return block[1];
 }
 
-// The place among `all`, the steps of a job or an action, of the one that has this whole `run`, or
-// this `uses` without the version of an action of a marketplace, and these inputs. The step must run
-// whenever the job does, and its failure must fail the job.
-function stepAt(all: Step[], { run, uses, with: inputs = {} }: Step) {
-  const at = all.findIndex(
-    (step) =>
-      step.run === run &&
-      step.uses?.replace(/@v\d+$/, "") === uses &&
-      Object.entries(inputs).every(([name, value]) => step.with?.[name] === value),
-  );
-  assert.ok(at >= 0, `no step has ${JSON.stringify({ run, uses, with: inputs })}`);
-  for (const key of ["if", "continue-on-error"]) {
-    assert.ok(!(key in all[at]), `the step ${run ?? uses} has ${key}`);
+// What a step does: all its keys but its labels, without the version of an action of a marketplace.
+function effect({ id: _id, name: _name, ...step }: Step) {
+  return step.uses ? { ...step, uses: step.uses.replace(/@v\d+$/, "") } : step;
+}
+
+// The place among `all`, the steps of a job or an action, of the one that does what `expected` does
+// and nothing else, so that no `if`, `continue-on-error`, `shell` or other input changes it. No
+// earlier step may run its target of this package.
+function stepAt(all: Step[], expected: Step) {
+  const at = all.findIndex((step) => isDeepStrictEqual(effect(step), effect(expected)));
+  assert.ok(at >= 0, `no step is ${JSON.stringify(effect(expected))}`);
+  const target = expected.run?.match(/mara-npm:[\w-]+/)?.[0];
+  if (target) {
+    const first = all.findIndex(({ run }) => run?.includes(target));
+    assert.equal(first, at, `an earlier step runs ${target}`);
   }
   return at;
 }
@@ -93,7 +97,10 @@ pnpm nx run mara-npm:pack-native:release --output-style=static
 `,
   env: { CC: "gcc-11", CXX: "g++-11", NX_DAEMON: "false" },
 };
-const packDispatcher = { run: "pnpm nx run mara-npm:pack-dispatcher --output-style=static" };
+const packDispatcher = {
+  run: "pnpm nx run mara-npm:pack-dispatcher --output-style=static",
+  env: { NX_DAEMON: "false" },
+};
 
 test("release builds resolve the full notice inventory before offline packing", () => {
   for (const [job, triple, pack] of [
@@ -276,11 +283,22 @@ test("Verify install checks the packages of both builds, then records and upload
   const order = [
     download("npm-dispatcher"),
     download("native-${{ matrix.os }}"),
-    stepAt(all, { run: "pnpm nx run mara-npm:verify-install --output-style=static" }),
+    stepAt(all, {
+      run: "pnpm nx run mara-npm:verify-install --output-style=static",
+      env: { NX_DAEMON: "false" },
+    }),
     stepAt(all, {
       run: '.github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"',
+      env: { PACKAGES: "${{ needs.prepare.outputs.packages }}", OS: "${{ matrix.os }}" },
     }),
-    stepAt(all, { uses: "actions/upload-artifact" }),
+    stepAt(all, {
+      uses: "actions/upload-artifact",
+      with: {
+        name: "npm-${{ matrix.os }}",
+        path: "${{ runner.temp }}/out/",
+        "if-no-files-found": "error",
+      },
+    }),
   ];
   assert.deepEqual(
     order,
@@ -320,6 +338,7 @@ test("Publish and Tag take the tarballs of the dry run that Prepare found, with 
     stepAt(jobs[job].steps, {
       uses: "./.github/actions/release-tarballs",
       with: {
+        packages: "${{ needs.prepare.outputs.packages }}",
         "run-id": "${{ needs.prepare.outputs.dry_run_id }}",
         "artifact-ids": "${{ needs.prepare.outputs.dry_run_artifacts }}",
       },
@@ -329,15 +348,26 @@ test("Publish and Tag take the tarballs of the dry run that Prepare found, with 
   const action = readYamlFile<{ runs: { steps: Step[] } }>(
     path.join(root, ".github", "actions", "release-tarballs", "action.yml"),
   );
-  stepAt(action.runs.steps, {
-    uses: "actions/download-artifact",
-    with: {
-      // Without the token the download ignores `run-id`.
-      "github-token": "${{ inputs.run-id && github.token }}",
-      "run-id": "${{ inputs.run-id }}",
-      "artifact-ids": "${{ inputs.artifact-ids }}",
+  // Both steps, so that the second reads the directory that the first fills.
+  assert.deepEqual(action.runs.steps.map(effect), [
+    {
+      uses: "actions/download-artifact",
+      with: {
+        // Without the token the download ignores `run-id`.
+        "github-token": "${{ inputs.run-id && github.token }}",
+        "run-id": "${{ inputs.run-id }}",
+        "artifact-ids": "${{ inputs.artifact-ids }}",
+        pattern: "npm-*",
+        path: "${{ runner.temp }}/npm",
+        "merge-multiple": true,
+      },
     },
-  });
+    {
+      shell: "bash",
+      env: { PACKAGES: "${{ inputs.packages }}", DIRECTORY: "${{ runner.temp }}/npm" },
+      run: '"$GITHUB_WORKSPACE/.github/scripts/release-tarballs.sh" collect "$DIRECTORY"\n',
+    },
+  ]);
 });
 
 test("a live run's Prepare looks for the dry run and hands on what it found", () => {
@@ -439,10 +469,10 @@ test("Pack dispatcher installs the Emscripten SDK before it packs", () => {
   assert.ok(sdk < stepAt(all, packDispatcher), "the SDK is installed after the packing");
 });
 
-for (const [job, options] of [
-  ["verify-install", ""],
-  ["registry-check", '"--registry=$VERSION" '],
-]) {
+for (const [job, options, env] of [
+  ["verify-install", "", {}],
+  ["registry-check", '"--registry=$VERSION" ', { VERSION: "${{ needs.prepare.outputs.version }}" }],
+] as const) {
   test(`${job} installs Chromium before the install verification`, () => {
     const all = jobs[job].steps;
     const browser = stepAt(all, {
@@ -450,6 +480,7 @@ for (const [job, options] of [
     });
     const verification = stepAt(all, {
       run: `pnpm nx run mara-npm:verify-install ${options}--output-style=static`,
+      env: { NX_DAEMON: "false", ...env },
     });
     assert.ok(browser < verification, `${job} installs it too late`);
   });
