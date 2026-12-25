@@ -41,6 +41,8 @@ Each product change below was made alone, and both versions of the test ran unde
 | `21/f6` | an evicted evaluation stays readable | passes | fails in the two tests that evict evaluations |
 | `21/f6` | the newest outcome is dropped first | fails | fails |
 | `21/f6` | the same explained outcome is kept twice | fails | fails |
+| `21/f6` | a repeated explained outcome is discarded with the one kept | passes | fails |
+| `21/f6` | a kept compile error never counts against the budget | fails | fails |
 | `21/f6` | rewrite: the queue holds the newest first, or gets an entry of no size for a repeated outcome | fails | passes |
 | `21/f7` | the lookup ignores the Soufflé executable | passes | fails in `an_outcome_is_kept_for_the_souffle_that_gave_it` |
 | `22/f6` | adding and removing an entry leaves the directory's time | passes | fails in `every_change_shows_in_a_stat` |

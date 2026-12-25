@@ -793,6 +793,10 @@ mod tests {
         let compile = Arc::new(Err(Fault::Compile(Vec::new())));
         store.keep(10, &compile, budget);
         assert!(store.gives(10, &compile));
+        store.keep(11, &a, budget);
+        assert!(store.gives(10, &compile), "the oldest goes first");
+        store.keep(12, &b, budget);
+        assert!(!store.gives(10, &compile), "it was the oldest");
     }
 
     /// An outcome without rows, as of a program run against empty facts with no output, costs
@@ -871,8 +875,10 @@ mod tests {
         let again = Outcome::Explanations(explained(&["b"], true));
         let full = 2 * super::size(&again).unwrap();
         evaluated.keep_within(key(1), again, full);
-        let found = evaluated.find_explained(&key(1), &mut choose(&["a"]));
-        assert!(found.is_some(), "the same outcome is kept once");
+        for text in [&["a"], &["b"]] {
+            let found = evaluated.find_explained(&key(1), &mut choose(text));
+            assert!(found.is_some(), "the same outcome is kept once: {text:?}");
+        }
 
         evaluated.keep_within(
             key(3),
