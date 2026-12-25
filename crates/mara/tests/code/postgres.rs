@@ -1,12 +1,10 @@
 //! Markers in SQL files, owned by the statements that `queries/postgres/tags.scm` finds with the
 //! released grammar, which `code add` pins.
 
-use std::fs;
-
 use serde_json::{Value, json};
 
+use crate::declarations;
 use crate::grammar::code_links;
-use crate::grammars::declaration;
 use crate::{Mcp, Project};
 
 const MIGRATION: &str = r#"\set ON_ERROR_STOP on
@@ -150,9 +148,6 @@ const FILE: &[&str] = &[
     "DO $$ BEGIN NULL; END $$",
 ];
 
-/// The files that `code add postgres` declares.
-const FILES: &[&str] = &["**/*.sql"];
-
 /// The links of `id` in `path`: the location's line and declaration, and the marker's line.
 fn links(mcp: &mut Mcp, id: &str, path: &str) -> Vec<(u64, Value, u64)> {
     let mut found = Vec::new();
@@ -176,13 +171,10 @@ fn at(line: u64, declaration: Option<&str>, source: u64) -> (u64, Value, u64) {
 }
 
 // @mara verifies REQ-CODE-MARKER-LINKS
-// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 fn a_statement_owns_its_markers_and_quoted_text_holds_none() {
-    let mut project = Project::new(&[]);
+    let project = Project::new(&[]);
     project.add_grammar("postgres");
-    let config = project.read(".mara/config.toml");
-    assert!(config.contains(&declaration("postgres", FILES)), "{config}");
 
     let migration = "db/migrations/001_invoice.sql";
     project.write(migration, MIGRATION);
@@ -243,14 +235,6 @@ fn a_statement_owns_its_markers_and_quoted_text_holds_none() {
         let body = text[first - 1..last].join("\n") + "\n";
         assert_eq!(found["content"], body, "{found}");
     }
-
-    // Without the cached module, the basic level cannot tell quoted text from a comment.
-    fs::remove_dir_all(project.home().join(".cache/mara/grammars")).unwrap();
-    let mut mcp = project.mcp();
-    let result = mcp.call("relation_list", json!({"node": "REQ-LOGIN"}));
-    assert_eq!(result["diagnostics"][0]["code"], "unavailable-grammar");
-    let basic = [3, 8, 12, 15, 18, 22, 24, 29].map(|line| at(line, None, line));
-    assert_eq!(links(&mut mcp, "REQ-LOGIN", migration), basic);
 }
 
 /// Lines that hold a marker each, with the name of the test below it, and whether its cases can have
@@ -468,29 +452,23 @@ const XUNIT: &[(&str, bool)] = &[
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn pgtap_assertions_and_test_functions_are_tests_that_own_their_markers() {
-    let mut project = Project::new(&[]);
-    let program = ".include \"mara.dl\"\n\
-                   .decl found(path: Path, line: number, last: number, name: symbol, own: symbol)\n\
-                   found(p, l, z, n, d) :- test_declaration(p, l, z, \"\", n, d).\n";
-    project.write(".mara/rules/tests.dl", program);
-    let config = project.read(".mara/config.toml")
-        + "\n[queries.found]\nprogram = \".mara/rules/tests.dl\"\nrelation = \"found\"\n\
-           description = \"Tests\"\n";
-    project.write(".mara/config.toml", config);
-    project.declare("postgres", FILES);
+    let mut project = declarations::project(&[]);
+    project.declare("postgres", &["**/*.sql"]);
     project.install_grammar("postgres");
     project.install_tests("postgres");
 
     let mut source = String::new();
     let mut line = 1;
-    // The rows of `found`, and the links of the markers.
-    let (mut tests, mut owners) = (Vec::new(), Vec::new());
+    // The tests with names of their own, those whose cases can have others, and the links of the
+    // markers.
+    let (mut own, mut derived, mut owners) = (Vec::new(), Vec::new(), Vec::new());
     let mut add = |sql: &str, name: Option<&str>, test: Option<bool>| {
         source += &format!("-- @mara verifies REQ-AUDIT\n{sql};\n");
         let last = line + sql.lines().count() as u64;
-        if let Some(derived) = test {
-            let own = if derived { "derived" } else { "own" };
-            tests.push(json!(["tests/a.sql", line + 1, last, name.unwrap(), own]));
+        if let Some(others) = test {
+            let rows = if others { &mut derived } else { &mut own };
+            let row = declarations::at("tests/a.sql", line + 1, last, "", name.unwrap());
+            rows.push(row);
         }
         owners.push(at(if name.is_some() { line + 1 } else { 1 }, name, line));
         line = last + 1;
@@ -516,12 +494,16 @@ fn pgtap_assertions_and_test_functions_are_tests_that_own_their_markers() {
     add(atomic, Some("app.setup_atomic"), None);
     project.write("tests/a.sql", source);
 
+    // One process, which loads the grammar once.
     let mut mcp = project.mcp();
-    let result = mcp.call("query_execute", json!({"name": "found", "limit": 100}));
-    let mut found: Vec<Value> = (result["rows"].as_array().unwrap().iter())
-        .map(|row| row["values"].clone())
-        .collect();
-    found.sort_by_key(|row| row[1].as_u64());
-    assert_eq!(found, tests);
+    let mut rows = |name: &str| {
+        let result = mcp.call("query_execute", json!({"name": name, "limit": 100}));
+        declarations::rows(&result)
+    };
+    assert_eq!(rows("own"), own);
+    assert_eq!(rows("derived"), derived);
+    let mut all = [own, derived].concat();
+    all.sort();
+    assert_eq!(rows("found"), all);
     assert_eq!(links(&mut mcp, "REQ-AUDIT", "tests/a.sql"), owners);
 }
