@@ -19,49 +19,36 @@ runs:
       with:
         node-version: "^26.1.0"
         package-manager-cache: false
-    # cargo-nextest, which runs every `test` task (ADR-NX-RUST-TASKS): the prebuilt release for the
-    # runner's architecture, checked against its pinned SHA-256. Moving the pin changes all three.
-    - name: Install cargo-nextest
+    # cargo-nextest, which runs every `test` task (ADR-NX-RUST-TASKS), and cargo-hakari, with which
+    # every run of a cached Rust task checks crates/workspace-hack (ADR-HAKARI-FEATURES): the prebuilt
+    # releases for the runner's architecture, each checked against its pinned SHA-256. Moving a pin
+    # changes its version and both checksums.
+    - name: Install cargo-nextest and cargo-hakari
       shell: bash
-      env:
-        VERSION: 0.9.152
-        SHA256_X64: d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a
-        SHA256_ARM64: ca1f81a5b86533eb45ab97e0064aa88e925e53aab9a698ca6331a7cad1f85f07
       run: |
-        case "$RUNNER_ARCH" in
-          X64) triple=x86_64-unknown-linux-gnu sha256=$SHA256_X64 ;;
-          ARM64) triple=aarch64-unknown-linux-gnu sha256=$SHA256_ARM64 ;;
-          *) echo "no pinned cargo-nextest for $RUNNER_ARCH" >&2; exit 1 ;;
-        esac
-        archive="$RUNNER_TEMP/cargo-nextest.tar.gz"
-        curl -fsSL -o "$archive" \
-          "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-$triple.tar.gz"
-        echo "$sha256  $archive" | sha256sum -c -
-        mkdir -p "$RUNNER_TEMP/nextest"
-        tar -xzf "$archive" -C "$RUNNER_TEMP/nextest" cargo-nextest
-        echo "$RUNNER_TEMP/nextest" >> "$GITHUB_PATH"
-        "$RUNNER_TEMP/nextest/cargo-nextest" nextest --version
-    # cargo-hakari, with which every run of a cached Rust task checks crates/workspace-hack
-    # (ADR-HAKARI-FEATURES), pinned in the same way.
-    - name: Install cargo-hakari
-      shell: bash
-      env:
-        VERSION: 0.9.39
-        SHA256_X64: 699a3193a9bd1a8d914b970d3f50f3385f24fbd8b1294d0c0ff31fbe7c2c9f48
-        SHA256_ARM64: c92f6c556e84f00da1ea0a26217eea5be3d701f1ee9d24a04066a46b65886fbc
-      run: |
-        case "$RUNNER_ARCH" in
-          X64) triple=x86_64-unknown-linux-gnu sha256=$SHA256_X64 ;;
-          ARM64) triple=aarch64-unknown-linux-gnu sha256=$SHA256_ARM64 ;;
-          *) echo "no pinned cargo-hakari for $RUNNER_ARCH" >&2; exit 1 ;;
-        esac
-        archive="$RUNNER_TEMP/cargo-hakari.tar.gz"
-        curl -fsSL -o "$archive" \
-          "https://github.com/guppy-rs/guppy/releases/download/cargo-hakari-$VERSION/cargo-hakari-$VERSION-$triple.tar.gz"
-        echo "$sha256  $archive" | sha256sum -c -
-        mkdir -p "$RUNNER_TEMP/hakari"
-        tar -xzf "$archive" -C "$RUNNER_TEMP/hakari" cargo-hakari
-        echo "$RUNNER_TEMP/hakari" >> "$GITHUB_PATH"
-        "$RUNNER_TEMP/hakari/cargo-hakari" hakari --version
+        # install_tool <tool> <repository> <version> <SHA-256 for X64> <SHA-256 for ARM64>
+        install_tool() {
+          local tool=$1 repository=$2 version=$3 triple sha256
+          case "$RUNNER_ARCH" in
+            X64) triple=x86_64-unknown-linux-gnu sha256=$4 ;;
+            ARM64) triple=aarch64-unknown-linux-gnu sha256=$5 ;;
+            *) echo "no pinned $tool for $RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          local command=${tool#cargo-}
+          local archive="$RUNNER_TEMP/$tool.tar.gz" directory="$RUNNER_TEMP/$command"
+          curl -fsSL -o "$archive" \
+            "https://github.com/$repository/releases/download/$tool-$version/$tool-$version-$triple.tar.gz"
+          echo "$sha256  $archive" | sha256sum -c -
+          mkdir -p "$directory"
+          tar -xzf "$archive" -C "$directory" "$tool"
+          echo "$directory" >> "$GITHUB_PATH"
+          "$directory/$tool" "$command" --version
+        }
+        install_tool cargo-nextest nextest-rs/nextest 0.9.152 \
+          d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a \
+          ca1f81a5b86533eb45ab97e0064aa88e925e53aab9a698ca6331a7cad1f85f07
+        install_tool cargo-hakari guppy-rs/guppy 0.9.39 \
+          699a3193a9bd1a8d914b970d3f50f3385f24fbd8b1294d0c0ff31fbe7c2c9f48 \
+          c92f6c556e84f00da1ea0a26217eea5be3d701f1ee9d24a04066a46b65886fbc
     - shell: bash
       run: pnpm install --frozen-lockfile
