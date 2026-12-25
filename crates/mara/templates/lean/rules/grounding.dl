@@ -109,13 +109,16 @@ governing_adr(S, D) :-
     St != "retired",
     D != S.
 
+.decl risk_has_accepter(risk: Mid)
+risk_has_accepter(K) :- risk_accepted_by(K, _).
+
 .decl risk_detail(risk: Mid, detail: symbol)
 risk_detail(K, cat("accepted-by:", DI)) :-
     risk_accepted_by(K, D),
     item(D, "decision", DI, _, _, _).
 risk_detail(K, "no-accepting-adr") :-
     item(K, "risk", _, _, _, _),
-    !risk_accepted_by(K, _).
+    !risk_has_accepter(K).
 
 .decl required_enforcement(mid: Mid, level: symbol)
 required_enforcement(M, L) :-
@@ -192,19 +195,19 @@ norm_query(N) :-
     norm_query_step(_, N),
     !has_dot_slash_prefix(N).
 
-.decl path_match(code_path: Path)
-path_match(P) :-
+.decl path_match(code_path: Path, query_path: Path)
+path_match(P, N) :-
     code_link(_, _, P, _, _, _),
     norm_query(N),
     P = N.
-path_match(P) :-
+path_match(P, N) :-
     code_link(_, _, P, _, _, _),
     norm_query(N),
     strlen(N) > 0,
     substr(N, strlen(N) - 1, 1) = "/",
     strlen(P) >= strlen(N),
     substr(P, 0, strlen(N)) = N.
-path_match(P) :-
+path_match(P, N) :-
     code_link(_, _, P, _, _, _),
     norm_query(N),
     strlen(N) > 0,
@@ -212,10 +215,10 @@ path_match(P) :-
     N != ".",
     strlen(P) > strlen(N),
     substr(P, 0, strlen(N) + 1) = cat(N, "/").
-path_match(P) :-
+path_match(P, ".") :-
     code_link(_, _, P, _, _, _),
     norm_query(".").
-path_match(P) :-
+path_match(P, Q) :-
     code_link(_, _, P, _, _, _),
     path(Q),
     strlen(Q) > 0,
@@ -224,7 +227,7 @@ path_match(P) :-
 .decl file_subject(subject: Mid)
 file_subject(S) :-
     code_link(_, S, P, _, _, _),
-    path_match(P),
+    path_match(P, _),
     item(S, T, _, St, _, _),
     enforceable_type(T),
     St != "retired".
@@ -340,4 +343,4 @@ verification_gaps(M, I, Req, "unavailable") :-
 change_impact(M, I, P, L, Decl) :-
     file_subject(M),
     code_enforcement_links(M, I, "implements", P, L, Decl),
-    !path_match(P).
+    !path_match(P, _).

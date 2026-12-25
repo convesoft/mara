@@ -1,13 +1,14 @@
 .once
-// The engineering template's readiness: the queries over requirements, risks and results, the
-// inputs a request supplies, the gates and the views. Gates and views are written over the
+// The engineering template's readiness: the queries over requirements, risks and results
+// (DES-TEMPLATE-QUERIES), the inputs a request supplies (DES-TEMPLATE-INPUTS), the gates
+// (DES-TEMPLATE-GATES) and the views (DES-TEMPLATE-VIEWS). Gates and views are written over the
 // queries' relations and the invariants of knowledge.dl, so they cannot disagree.
 
 .include "mara.dl"
 .include "knowledge.dl"
 .include "risk-matrix.dl"
 
-// Inputs a request supplies.
+// Inputs a request supplies (DES-TEMPLATE-INPUTS).
 .decl candidate(candidate: symbol)
 .decl verification_result(verification: Id, requirement: Id, candidate: symbol, verification_revision: symbol, requirement_revision: symbol, result: symbol)
 .decl validation_context(validation: Id, context: symbol)
@@ -130,11 +131,14 @@ summary_rank(T, K) :- validation_of(T, V, "accepted"), validation_outcome(T, V, 
 .decl worse_summary(target: Mid, rank: number)
 worse_summary(T, K) :- summary_rank(T, K), summary_rank(T, J), J < K.
 
+.decl has_summary(target: Mid)
+has_summary(T) :- summary_rank(T, _).
+
 .decl validation_status(target: Mid, validation: Mid, status: Status, context: symbol, result: symbol)
 validation_status(T, V, S, C, X) :- validation_of(T, V, S), context_of(V, C), validation_outcome(T, V, X).
 validation_status(T, "", "", "", X) :- summary_rank(T, K), !worse_summary(T, K), result_rank(X, K).
 validation_status(T, "", "", "", "not-validated") :-
-    item(T, Type, _, _, _, _), validation_target(Type), !summary_rank(T, _).
+    item(T, Type, _, _, _, _), validation_target(Type), !has_summary(T).
 
 // result-stamps: each item a Verification verifies or a Validation validates, with the IDs and
 // current revisions a recorder copies into a result.
@@ -147,9 +151,10 @@ result_stamps(C, CI, TI, CH, TH) :-
     stamped(Rel, Type), edge(Rel, C, T, _, _), item(C, Type, CI, _, _, _), item(T, _, TI, _, _, _),
     revision(C, CH), revision(T, TH).
 
-// implemented: each code location that an `implements` code link ties to a Requirement, Design or
-// Verification, directly (empty design) or, for a Requirement, through an accepted Design that
-// satisfies it. Mara supplies `source_complete("code")` when it read all code.
+// implemented: each code location that an `implements` code link (DES-FACT-BRIDGE) ties to a
+// Requirement, Design or Verification, directly (empty design) or, for a Requirement, through an
+// accepted Design that satisfies it. Mara supplies `source_complete("code")` when it read all
+// code (DES-CODE-READERS).
 .decl implementable(type: Type)
 implementable("requirement").
 implementable("design").
@@ -294,11 +299,14 @@ delivery_readiness(R, S, V, I, X, K) :-
 .decl code_links(requirement: Mid, links: number)
 code_links(R, N) :- requirement_subject(R), N = count : { implemented(R, _, _, _) }.
 
+.decl has_verification(requirement: Mid)
+has_verification(R) :- verification_of(R, _, _).
+
 .decl requirement_verification(requirement: Mid, implementation: symbol, code_links: number, verification: symbol, status: symbol, result: symbol)
 requirement_verification(R, I, N, V, S, X) :-
     implementation(R, I), code_links(R, N), verification_status(R, V, S, X).
 requirement_verification(R, I, N, "", "none", "none") :-
-    implementation(R, I), code_links(R, N), !verification_of(R, _, _).
+    implementation(R, I), code_links(R, N), !has_verification(R).
 
 // risk-treatment: each requirement, relevant risk, threatened node and accepted Decision that
 // accepts the risk (empty when none does), with the assessment and level, the number of
