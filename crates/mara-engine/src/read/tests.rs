@@ -126,7 +126,7 @@ fn search_matches_exactly_the_words_that_the_rule_allows() {
         variants.push(inserted.clone());
         inserted.insert(0, 'd');
         variants.push(inserted);
-        let mut swapped = base.clone();
+        let mut swapped = base;
         swapped.swap(at, at + 1);
         variants.push(swapped.clone());
         swapped.swap(1, 2);
@@ -259,7 +259,7 @@ fn words_that_share_a_hash_slow_only_their_lookups_and_still_match_by_the_rule()
     one[4] = '一';
     let mut two = one.clone();
     two.swap(0, 1);
-    let mut shorter = first.clone();
+    let mut shorter = first;
     shorter.remove(8);
     words.extend([one, two, shorter].map(|chars| chars.into_iter().collect::<String>()));
     let text = words.join("\n\n---\n\n");
@@ -564,7 +564,7 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
                     .iter()
                     .find(|row| row.name == "owner")
                     .unwrap();
-                let cell = rendered(&parsed, range.clone());
+                let cell = rendered(&parsed, range);
                 assert_eq!(
                     row.text,
                     cell.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -693,7 +693,7 @@ fn no_read_panics_on_random_markdown() {
                     .collect()
             }
         };
-        let snapshot = snapshot(&[("docs/f.mara.md", text.clone())]);
+        let snapshot = snapshot(&[("docs/f.mara.md", text)]);
         let documents = documents(&snapshot);
         let walk = |query: &str| {
             let mut cursor = None;

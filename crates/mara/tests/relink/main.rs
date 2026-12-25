@@ -98,9 +98,7 @@ impl Project {
 
     /// The codes of the diagnostics of `project validate`, with their paths, sorted.
     pub fn problems(&self) -> Vec<(String, String)> {
-        let result = self
-            .json(&["project", "validate", "--limit", "100"], 0)
-            .clone();
+        let result = self.json(&["project", "validate", "--limit", "100"], 0);
         problems(&result)
     }
 
