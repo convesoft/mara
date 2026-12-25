@@ -9,8 +9,8 @@ inputs:
 runs:
   using: composite
   steps:
-    # The pins and the catalog name the grammars' versions and checksums, and `mara code add`
-    # checks a restored copy against them. The files are the same on every architecture.
+    # The pins and the catalog name the grammars' versions and checksums, so an entry under this
+    # key holds exactly the pinned files. The files are the same on every architecture.
     - name: Restore the grammars
       id: grammars
       uses: actions/cache/restore@v6
@@ -21,13 +21,19 @@ runs:
       shell: bash
       env:
         BROWSER: ${{ inputs.browser }}
+        RESTORED: ${{ steps.grammars.outputs.cache-hit }}
       run: |
         if [[ "$BROWSER" == true ]]; then
           pnpm exec playwright install --no-shell chromium &
           browser=$!
         fi
+        # Adding them builds mara, about 50 s where no build is restored. Restored grammars need
+        # no check here: Mara checks the files against the pins each time it loads them, so a
+        # damaged copy fails `mara project validate`.
         grammars=0
-        .github/scripts/add-grammars.sh || grammars=$?
+        if [[ "$RESTORED" != true ]]; then
+          .github/scripts/add-grammars.sh || grammars=$?
+        fi
         if [[ -n "${browser:-}" ]]; then wait "$browser"; fi
         exit "$grammars"
     # Saved before the tests, so that their own grammars and failures do not matter to it.
