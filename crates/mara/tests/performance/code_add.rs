@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use mara_engine::work::WorkCounts;
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use crate::cli::Code;
 use crate::corpus::{CANDIDATE, Corpus};
@@ -235,18 +235,12 @@ fn no_other_operation_connects_to_another_machine() {
     let daemons = crate::daemons::Daemons::new(runtime.path(), None);
     let outside = temporary("mara-targets-");
 
-    let probes = probes(&corpus, outside.path());
-    let usage = cli::run(corpus.root(), &[] as &[&str], 0);
-    let usage = String::from_utf8(usage.output.stdout).unwrap();
-    let operations: Vec<String> = (usage.lines())
-        .filter_map(|line| line.strip_prefix("  mara "))
-        .map(|line| {
-            let words = line.split(' ');
-            let words = words.take_while(|word| !word.starts_with(['<', '[']));
-            words.collect::<Vec<_>>().join(" ")
-        })
+    let usages = crate::requests::usage();
+    let operations: Vec<String> = (usages.iter())
+        .map(|usage| usage.words.join(" "))
         .filter(|words| !["code add", "code update"].contains(&words.as_str()))
         .collect();
+    let probes = probes(&corpus, outside.path(), &operations);
     let env = [("HOME", home.path())];
     for words in &operations {
         if words == "mcp" {
@@ -352,7 +346,10 @@ fn no_other_operation_connects_to_another_machine() {
         let found: Vec<&(String, Probe)> = probes.iter().filter(|(w, _)| *w == words).collect();
         assert!(!found.is_empty(), "no probe of the tool `{name}`: add one");
         for (_, probe) in found {
-            let arguments = arguments(tool, &probe.args, corpus.root());
+            let args: Vec<&str> = (words.split(' '))
+                .chain(probe.args.iter().map(String::as_str))
+                .collect();
+            let (_, arguments) = crate::requests::mcp_request(&usages, tools, &args, corpus.root());
             let mut response = Value::Null;
             let written = Written::learn(corpus.root(), || {
                 let session = mcp::session(corpus.root(), &env, &[(name, &arguments)]);
@@ -383,34 +380,7 @@ fn no_other_operation_connects_to_another_machine() {
 /// words: the harness's cases, which read code as they say, then `project init` into a directory
 /// below `outside`, which each run empties again, `project convert`, which refuses a project that is
 /// no 0.3.0 one, `prime`, and `results read` of the report fixture.
-fn probes(corpus: &Corpus, outside: &Path) -> Vec<(String, Probe)> {
-    let operations = [
-        "project validate",
-        "project fix",
-        "project init",
-        "project convert",
-        "item validate",
-        "schema validate",
-        "search",
-        "get",
-        "relation list",
-        "item list",
-        "schema list",
-        "schema get",
-        "query list",
-        "query execute",
-        "query view",
-        "query gate",
-        "query report",
-        "item move",
-        "item rename",
-        "item create",
-        "item update",
-        "item delete",
-        "relation add",
-        "relation remove",
-        "prime",
-    ];
+fn probes(corpus: &Corpus, outside: &Path, operations: &[String]) -> Vec<(String, Probe)> {
     let split = |args: &[String]| -> (String, Vec<String>) {
         let words = (operations.iter())
             .filter(|words| {
@@ -509,55 +479,4 @@ fn reports_fallback(name: &str, code: bool, text: &str) {
             "{name}: no unavailable-grammar in {text}"
         );
     }
-}
-
-/// The MCP arguments of the CLI arguments `args` of `tool`: positional arguments by the names
-/// its schema requires first, each option by its name, a repeated one or one the schema types as
-/// an array as an array, a whole number as a number, and each `--input <name>=<value>` in one
-/// object, a value `@<file>` as the rows that file holds.
-fn arguments(tool: &Value, args: &[String], root: &Path) -> Value {
-    let schema = &tool["inputSchema"];
-    let required: Vec<&str> = (schema["required"].as_array().into_iter().flatten())
-        .filter_map(Value::as_str)
-        .collect();
-    let mut out = Map::new();
-    let mut positional = 0;
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        let Some(option) = arg.strip_prefix("--") else {
-            out.insert(required[positional].to_owned(), json!(arg));
-            positional += 1;
-            continue;
-        };
-        let value = iter.next().expect("an option's value").clone();
-        let property = &schema["properties"][option];
-        match property["type"].as_str() {
-            Some("array") => {
-                let entry = out.entry(option.to_owned()).or_insert_with(|| json!([]));
-                entry.as_array_mut().unwrap().push(json!(value));
-            }
-            Some("integer") => {
-                out.insert(option.to_owned(), json!(value.parse::<i64>().unwrap()));
-            }
-            Some("object") => {
-                let (name, value) = value.split_once('=').expect("<name>=<value>");
-                let value = match value.strip_prefix('@') {
-                    Some(file) => {
-                        let text = fs::read_to_string(root.join(file)).unwrap();
-                        serde_json::from_str(&text).expect("a file of JSON rows")
-                    }
-                    None => json!(value),
-                };
-                let entry = out.entry(option.to_owned()).or_insert_with(|| json!({}));
-                entry
-                    .as_object_mut()
-                    .unwrap()
-                    .insert(name.to_owned(), value);
-            }
-            _ => {
-                out.insert(option.to_owned(), json!(value));
-            }
-        }
-    }
-    Value::Object(out)
 }
