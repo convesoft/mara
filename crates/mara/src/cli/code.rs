@@ -125,7 +125,7 @@ struct Source {
 
 impl Source {
     fn repository(url: &str, language: &str, version: &str, expected: Option<Hash>) -> Source {
-        let base = format!("{}/{language}/{version}", url.trim_end_matches('/'));
+        let base = format!("{url}/{language}/{version}");
         Source {
             wasm: format!("{base}/{WASM_FILE}"),
             tags: vec![format!("{base}/{TAGS_FILE}")],
