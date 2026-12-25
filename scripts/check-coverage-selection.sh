@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks which tests an affected run executes for code that coverage does not reach. It works on a
 # private clone of HEAD with a copy of the baseline in target/affected, so it changes neither the
-# checkout nor the baseline. The clone starts from a copy of target/debug to save building the
-# dependencies again.
+# checkout nor the baseline. The clone starts from a copy of the checkout's builds, the WebAssembly
+# module's among them, to save building the dependencies again.
 #
 # 1. An edit of one function of the engine must execute the tests that cargo-affected selects, no
 #    others, and with them every case below. The list is written by hand, not read from the rules in
@@ -52,7 +52,7 @@ clone=$scratch/clone
 git clone --quiet --shared "$here" "$clone"
 mkdir -p "$clone/target/affected"
 cp "$here"/target/affected/{coverage.db,nx-rust-context.json} "$clone/target/affected/"
-for directory in debug souffle-2.5 souffle-2.5-wasm; do
+for directory in debug wasm32-unknown-unknown souffle-2.5 souffle-2.5-wasm; do
     if [[ -d $here/target/$directory ]]; then
         cp -a --reflink=auto "$here/target/$directory" "$clone/target/"
     fi
