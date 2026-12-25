@@ -2,12 +2,12 @@
 //! size, at the grammar level.
 
 use std::fs;
-use std::path::Path;
 
 use mara_engine::work::WorkCounts;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use crate::grammars::{declare, fixture, install_tests};
 use crate::{PULL_REQUEST_SIZES, cli, scaling};
 
 /// Code files of the size 1.
@@ -16,7 +16,6 @@ const FILES: usize = 20;
 /// file now, and a third with one name in every file. Of the last, half the files lost theirs and
 /// the others have a second one in a new suite, so each lost test could be any of these.
 const TESTS: usize = 12;
-const COMMIT: &str = "0000000000000000000000000000000000000000";
 
 const EXPORT: &[&str] = &[
     "query",
@@ -59,40 +58,15 @@ const EXECUTION: &[&str] = &[
     "--input=candidate=now",
 ];
 
-/// Caches and pins the fixture Rust grammar with Mara's test query for `src/**/*.rs` of `root`.
-fn pin_rust(root: &Path) {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fixture = manifest.join("tests/fixtures/grammars/rust");
-    let wasm = fs::read(fixture.join("tree-sitter-rust.wasm")).unwrap();
-    let tags = fs::read(fixture.join("tags.scm")).unwrap();
-    let checksum = mara::grammar::checksum(&wasm, &tags);
-    let tests = fs::read(manifest.join("../../queries/rust/tests.scm")).unwrap();
-    let tests_checksum = mara_engine::hash::Hash::of_bytes(&tests);
-    let cache = root.join(".cache/mara");
-    let grammar = cache.join(format!("grammars/rust/0.24.2/{checksum}"));
-    let query = cache.join(format!("tests/rust/{COMMIT}/{tests_checksum}"));
-    fs::create_dir_all(&grammar).unwrap();
-    fs::create_dir_all(&query).unwrap();
-    fs::write(grammar.join(mara::grammar::WASM_FILE), wasm).unwrap();
-    fs::write(grammar.join(mara::grammar::TAGS_FILE), tags).unwrap();
-    fs::write(query.join(mara::grammar::TESTS_FILE), tests).unwrap();
-    let config = root.join(".mara/config.toml");
-    let code = format!(
-        "\n[code]\nformat_version = 1\n\n[code.languages.rust]\ninclude = [\"src/**/*.rs\"]\n\
-         comment_prefixes = [\"//\"]\n\
-         grammar = {{ version = \"0.24.2\", checksum = \"blake3:{checksum}\" }}\n\
-         tests = {{ commit = \"{COMMIT}\", checksum = \"blake3:{tests_checksum}\" }}\n"
-    );
-    fs::write(&config, fs::read_to_string(&config).unwrap() + &code).unwrap();
-}
-
 /// A lean project of `size` × [`FILES`] code files that lost or renamed tests of `baseline.json`,
 /// with `cases.json`, a report with one case for each test that is left.
 fn evidence(size: usize) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     cli::run(root, &["project", "init"], 0);
-    pin_rust(root);
+    declare(root, "rust", &["src/**/*.rs"]);
+    fixture("rust").install(root, root);
+    install_tests(root, root, "rust");
     fs::create_dir(root.join("src")).unwrap();
     let mut baseline = Vec::new();
     let mut cases = Vec::new();

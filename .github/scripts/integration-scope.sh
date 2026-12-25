@@ -32,6 +32,7 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
       crates/*/Cargo.toml) scope=full; break ;;
       crates/mara-node/*) select_scope node ;;
       crates/mara-in-process/tests/*) select_scope in-process ;;
+      crates/mara/tests/support/grammars.rs) select_suites code daemon hosts performance template ;;
       crates/mara/tests/support/requests.rs) select_suites daemon mcp ;;
       crates/mara/tests/support/daemons.rs) select_suites code daemon performance ;;
       crates/mara/tests/support/derived.rs) select_suites daemon performance ;;

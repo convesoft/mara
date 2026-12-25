@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Value, json};
 
 use crate::grammar::grammar_project;
+use crate::grammars::{declare, fixture};
 use crate::{Run, Test, copy_binary, finish, hold_lock, mara, private_directory, signal};
 
 /// A read whose JSON result and stats line the tests compare.
@@ -495,11 +496,11 @@ fn a_query_over_code_links_gives_the_rows_of_direct_mode_after_a_marker_changes(
          program = \".mara/rules/code.dl\"\nrelation = \"linked\"\n\
          description = \"The code links\"\n\n[invariants.implemented]\n\
          program = \".mara/rules/code.dl\"\nrelation = \"linked\"\nseverity = \"warning\"\n\
-         message = \"Code implements this requirement\"\n\n[code]\nformat_version = 1\n\n\
-         [code.languages.rust]\ninclude = [\"src/**/*.rs\"]\ncomment_prefixes = [\"//\"]\n",
+         message = \"Code implements this requirement\"\n",
         crate::CONFIG
     );
     fs::write(project.join(".mara/config.toml"), config).unwrap();
+    declare(&project, "rust", &["src/**/*.rs"]);
     fs::create_dir_all(project.join("src")).unwrap();
     let code = project.join("src/lib.rs");
     fs::write(&code, "fn one() {}\n// @mara implements REQ-ONE\n").unwrap();
@@ -610,23 +611,9 @@ fn code_operations_through_the_daemon_match_direct_mode() {
     fs::write(project.join(".mara/schema.toml"), schema).unwrap();
     // The Rust fixture grammar in the per-user cache of `home/`, and pinned.
     let home = test.path().join("home");
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grammars/rust");
-    let wasm = fs::read(fixtures.join("tree-sitter-rust.wasm")).unwrap();
-    let tags = fs::read(fixtures.join("tags.scm")).unwrap();
-    let checksum = mara::grammar::checksum(&wasm, &tags);
-    let cache = home
-        .join(".cache/mara/grammars/rust/0.24.2")
-        .join(checksum.to_string());
-    fs::create_dir_all(&cache).unwrap();
-    fs::write(cache.join(mara::grammar::WASM_FILE), wasm).unwrap();
-    fs::write(cache.join(mara::grammar::TAGS_FILE), tags).unwrap();
-    let config = format!(
-        "{}\n[code]\nformat_version = 1\n\n[code.languages.rust]\ninclude = [\"src/**/*.rs\"]\n\
-         comment_prefixes = [\"//\"]\n\
-         grammar = {{ version = \"0.24.2\", checksum = \"blake3:{checksum}\" }}\n",
-        crate::CONFIG
-    );
-    fs::write(project.join(".mara/config.toml"), config).unwrap();
+    fs::write(project.join(".mara/config.toml"), crate::CONFIG).unwrap();
+    declare(&project, "rust", &["src/**/*.rs"]);
+    fixture("rust").install(&project, &home);
     fs::create_dir(project.join("src")).unwrap();
     fs::write(
         project.join("src/lib.rs"),
