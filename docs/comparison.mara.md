@@ -460,6 +460,7 @@ When `verification-changes` or `test-changes` returns `scan-differs`, it also re
 
 - **Decision** A change to what the scan gives raises `SCANNER_VERSION` by one only while it still equals that of the last stable release. Later changes before the next stable release leave it as it is, and prereleases do not count as stable.
 - **Decision** Go back from 11 to 4, because 0.4.0 holds 3. Mara only compares the version for equality and writes no key that contains it to disk. No release has exported a scan hash that covers it, so a number can be used again.
+- **Decision** Accept that a page cursor can outlive its build. The cursor of a result that reads code covers the version. If another build has the same version but scans differently, it can resume that cursor and skip or repeat a record, where it would otherwise refuse the cursor as stale. Start the pages again after changing the build.
 - **Decision** Accept that two builds between stable releases can scan differently and still report the same release and scanner version. This holds for two builds of `main`, and for a build of `main` and the published prerelease with the same version. A baseline of one then passes for the other until the next release. [ADR-SCAN-HASH](#01MAJ7XR8WYG9STNXWCF16WFAK) already asks for a new baseline with each release.
 - **Rejected** A new version for each change to the scan. Eight changes after 0.4.0 took it from 3 to 11.
 

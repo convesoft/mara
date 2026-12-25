@@ -47,3 +47,7 @@ Relates to ADR-SCAN-HASH in `docs/comparison.mara.md`.
 
 - A check that enforces the rule. The issue does not ask for one.
 - A change to ADR-SCAN-HASH. Its request for a new baseline with each release still holds.
+
+## Review of the first head
+
+The review found that the context above is wrong in one point: a key with the version does outlive its process, inside the page cursor of a result that reads code, such as `project validate`. A build that uses a number again can resume such a cursor of an older build that scanned differently. ADR-SCANNER-VERSION now records this cost, and the version stays 4 as the maintainer decided. Ruled out: a build identity in each cursor, because only a caller that changes the build between two pages is affected.
