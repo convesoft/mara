@@ -89,3 +89,11 @@ All breakages of `workflow.test.ts` were repeated on the new version, with the t
 - `npm-07/f7`: both steps of the tarball action are compared, so that the collection reads the directory that the download fills.
 
 All breakages of `workflow.test.ts` were repeated on the new version, with the three of the review, and so were its ten runs and the local checks.
+
+## Changes after the sixth review
+
+- `npm-07/f7`: the checked jobs may hold only the keys they have today, with the shell of the workflow and no other variables, so that no inherited shell disables a step.
+- `npm-07/f7`: no earlier step may record the tarballs, and Verify install uploads once. Only an action of a marketplace is compared without its version.
+- The native build's step may be renamed, as before.
+
+All breakages of `workflow.test.ts` were repeated on the new version, with those of the review, and so were its ten runs and the local checks.
