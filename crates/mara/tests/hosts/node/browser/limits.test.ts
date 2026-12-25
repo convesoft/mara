@@ -35,6 +35,12 @@ const LONG =
   '.include "mara.dl"\n.decl n(x: number)\nn(x) :- x = range(0, 1000).\n.decl bad(m: Mid, c: number)\n' +
   "bad(m, c) :- item(m, _, _, _, _, _), c = count : { n(w), n(x), n(y), n(z), w + x + y + z < 0 }.\n";
 
+/**
+ * Seconds for the long chains of joins, which end after about 3 s on an idle machine. Their tests
+ * compare results, not the limit, whose default of 10 s of wall time a busy machine can exceed.
+ */
+const CHAIN_LIMIT = 60;
+
 /** Waits until `holds()` is true, at most `ms`. */
 async function until(holds: () => boolean, ms = 10_000) {
   const end = Date.now() + ms;
@@ -119,7 +125,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
         const program =
           '.include "mara.dl"\n.decl hop(a: Mid, b: Mid)\nhop(m, m) :- item(m, _, _, "accepted", _, _).\n' +
           `.decl bad(m: Mid)\n${rule}${hops.join(", ")}, x0 ${operator} x${count}.\n`;
-        await declare(workspace, program, bothSeverities("p.dl", "bad"));
+        await declare(workspace, program, bothSeverities("p.dl", "bad"), { timeLimit: CHAIN_LIMIT });
         const before = await workspace.export();
         const evaluated = await workspace.browser("query_execute", args, { debugStats: true });
         const expected = cli(workspace.root, "query_execute", args);
@@ -149,7 +155,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     const hops = Array.from({ length: 1000 }, (_, i) => `hop(x${i}, x${i + 1})`);
     const program =
       admitted(`, ${hops.join(", ")}, x0 = 0, x1000 = 0`) + ".decl hop(a: number, b: number)\nhop(0, 0).\n";
-    await declare(workspace, program, bothSeverities("p.dl", "bad"));
+    await declare(workspace, program, bothSeverities("p.dl", "bad"), { timeLimit: CHAIN_LIMIT });
     const before = await workspace.export();
     const validated = await workspace.browser("project_validate", {}, { debugStats: true });
     const expected = cli(workspace.root, "project_validate");
