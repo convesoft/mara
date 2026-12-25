@@ -17,7 +17,8 @@ Known limit, measured on 2026-12-24 with nx-rust 1.0.0-rc.7: a diff collection r
 - [x] `checks.yml` restores the newest baseline of the base commit, then the newest of any
 - [x] `docs/distribution.mara.md` describes the refresh and its limit
 - [x] A refresh started by hand from the branch passes on both architectures, with its duration recorded here
-- [ ] After the merge, the push run publishes a baseline and the next pull request restores it
+- [x] After the merge, the push run publishes a baseline
+- [ ] A pull request with the scope `affected` restores that baseline and selects single tests of `mara`
 - [x] When an nx-rust release collects in full where a diff collection cannot restore selection, upgrade and remove the limit from the docs
 - [x] With that release, a refresh started by hand on a runner runs only the tests it plans
 
@@ -53,3 +54,16 @@ An independent review of head `9045d03` (2026-12-25) found four defects, fixed i
 - The docs promised a baseline at most a merge or two old. They now describe what delays it.
 
 The review could not verify on a runner: that a pull request restores what a push run saved, and a refresh that re-collects and stores some tests.
+
+Merged as `d37143b` (pull request #285) on 2026-12-25. The merge started run 51761449781 by itself, green on both architectures:
+
+- It restored the baseline of `38fa1d6` from 2026-12-24, the newest on `main`.
+- nx-rust chose a collection of every test, naming `programs.test.ts` and others. 1,016 tests ran and 1,010 were stored at `d37143b`. The collect step took 15.5 min on x64 (tests 677 s) and 9.7 min on arm.
+- The selection check ran after that collection and passed: an edit of `crates/mara-engine/src/relink.rs` ran 52 cases, the 18 expected among them, and `mara-in-process` ran its 51 cases with an incompatible baseline and with none. It took 3.5 min on x64 and 2.7 min on arm.
+- It published `affected-v2-<arch>-d37143b…-51761449781-1` on both architectures, the builds of the dependencies (about 240 MB each) and cargo-affected.
+
+A scheduled run of the old workflow (51761150410, at `4a17f6d` with nx-rust 1.0.0-rc.7) had started two minutes before the merge. The maintainer asked whether to cancel it, and the agent cancelled it before it published, so it saved nothing.
+
+Still open: pull request #289 was the first after the merge, but it changes `AGENTS.md`, which gives the scope `full`, so its Hosts job restored no baseline. The first pull request with the scope `affected` shows the rest.
+
+Not seen on a runner yet: a refresh that re-collects and stores some tests after a change to Rust code.
