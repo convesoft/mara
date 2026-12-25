@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::parity::requests::tool_result;
+use crate::parity::shared::tool_result;
 use crate::{STOPPED, Test, mara, signal};
 
 /// The read that the cases send, as a CLI call and as a tool call.

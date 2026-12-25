@@ -10,8 +10,13 @@ mod writers;
 
 #[path = "../support/requests.rs"]
 mod requests;
+#[path = "../support/parity.rs"]
+mod shared;
 
-pub use requests::{Files, Usage, mcp_request, pair_mids, tool_result, usage};
+pub use requests::{Usage, mcp_request, usage};
+pub use shared::{
+    Files, GATE_PROGRAM, QUERY_ENTRIES, gate_args, pair_mids, same_files, tool_result,
+};
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -55,7 +60,7 @@ impl Dir {
 
     /// Every file below the root with its bytes, and every directory with a trailing `/`.
     pub fn files(&self) -> Files {
-        requests::files(&self.root())
+        shared::files(&self.root())
     }
 
     /// Makes the directory hold exactly `files`, at the same path.
