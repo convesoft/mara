@@ -12,7 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -35,7 +35,6 @@ struct Tree {
 struct Node {
     inode: u64,
     modified: u64,
-    permissions: Permissions,
     kind: Contents,
 }
 
@@ -63,7 +62,6 @@ impl Tree {
         Node {
             inode: self.inode,
             modified: self.tick,
-            permissions: Permissions::default(),
             kind,
         }
     }
@@ -108,12 +106,12 @@ impl Tree {
         let Some(Node {
             kind: Contents::Directory(entries),
             ..
-        }) = self.nodes.get_mut(&parent)
+        }) = self.nodes.get_mut(parent)
         else {
             return Err(not_found());
         };
-        entries.insert(name);
-        self.touch(&parent);
+        entries.insert(name.to_owned());
+        self.touch(parent);
         self.nodes.insert(path.to_owned(), node);
         Ok(())
     }
@@ -125,11 +123,11 @@ impl Tree {
         if let Some(Node {
             kind: Contents::Directory(entries),
             ..
-        }) = self.nodes.get_mut(&parent)
+        }) = self.nodes.get_mut(parent)
         {
-            entries.remove(&name);
+            entries.remove(name);
         }
-        self.touch(&parent);
+        self.touch(parent);
         Ok(self.nodes.remove(path).expect("looked up"))
     }
 
@@ -151,9 +149,9 @@ impl Tree {
 }
 
 /// The parent and the name of an absolute path below the root.
-fn split(path: &Path) -> io::Result<(PathBuf, OsString)> {
+fn split(path: &Path) -> io::Result<(&Path, &OsStr)> {
     match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => Ok((parent.to_owned(), name.to_owned())),
+        (Some(parent), Some(name)) => Ok((parent, name)),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "the root has no parent",
@@ -196,7 +194,6 @@ pub struct Metadata {
     len: u64,
     modified: SystemTime,
     inode: u64,
-    permissions: Permissions,
 }
 
 impl Metadata {
@@ -210,7 +207,6 @@ impl Metadata {
             len,
             modified: SystemTime::UNIX_EPOCH + Duration::from_nanos(node.modified),
             inode: node.inode,
-            permissions: node.permissions.clone(),
         }
     }
 
@@ -238,7 +234,7 @@ impl Metadata {
     }
 
     pub fn permissions(&self) -> Permissions {
-        self.permissions.clone()
+        Permissions
     }
 
     pub fn ino(&self) -> u64 {
@@ -267,22 +263,12 @@ impl FileType {
     }
 }
 
-/// Whether a file is read-only, which nothing here sets.
+/// The permissions of a file, which are all alike here.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Permissions {
-    readonly: bool,
-}
+pub struct Permissions;
 
-impl Permissions {
-    pub fn readonly(&self) -> bool {
-        self.readonly
-    }
-}
-
-/// An entry of a directory.
 #[derive(Debug)]
 pub struct DirEntry {
-    directory: PathBuf,
     name: OsString,
     file_type: FileType,
 }
@@ -295,16 +281,11 @@ impl DirEntry {
     pub fn file_type(&self) -> io::Result<FileType> {
         Ok(self.file_type)
     }
-
-    pub fn path(&self) -> PathBuf {
-        self.directory.join(&self.name)
-    }
 }
 
 /// The entries of a directory, by name.
 pub type ReadDir = std::vec::IntoIter<io::Result<DirEntry>>;
 
-/// The metadata of the file or directory at `path`.
 pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
     let path = normal(path.as_ref())?;
     with(|tree| tree.get(&path).map(Metadata::of))
@@ -315,7 +296,6 @@ pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
     symlink_metadata(path)
 }
 
-/// The contents of the file at `path`.
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let path = normal(path.as_ref())?;
     with(|tree| match &tree.get(&path)?.kind {
@@ -324,7 +304,6 @@ pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     })
 }
 
-/// The entries of the directory at `path`.
 pub fn read_dir(path: impl AsRef<Path>) -> io::Result<ReadDir> {
     let path = normal(path.as_ref())?;
     with(|tree| {
@@ -336,7 +315,6 @@ pub fn read_dir(path: impl AsRef<Path>) -> io::Result<ReadDir> {
             .map(|name| {
                 let file_type = Metadata::of(&tree.nodes[&path.join(name)]).file_type;
                 Ok(DirEntry {
-                    directory: path.clone(),
                     name: name.clone(),
                     file_type,
                 })
@@ -349,7 +327,7 @@ pub fn read_dir(path: impl AsRef<Path>) -> io::Result<ReadDir> {
 /// `path` without `.` and `..`, which must name a file or directory.
 pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     let path = normal(path.as_ref())?;
-    with(|tree| tree.get(&path).map(|_| path.clone()))
+    with(|tree| tree.get(&path).map(|_| path))
 }
 
 /// Creates the directory `path`, whose parent must exist.
@@ -382,9 +360,9 @@ pub fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
 
 /// Gives the file at `path` the contents `contents`, creating it if it does not exist. Its
 /// directory must exist.
-pub fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
+pub fn write(path: impl AsRef<Path>, contents: impl Into<Vec<u8>>) -> io::Result<()> {
     let path = normal(path.as_ref())?;
-    let contents = contents.as_ref().to_vec();
+    let contents = contents.into();
     with(|tree| match tree.get(&path) {
         Ok(Node {
             kind: Contents::Directory(_),
@@ -444,16 +422,6 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     })
 }
 
-/// Sets the permissions of the file or directory at `path`.
-pub fn set_permissions(path: impl AsRef<Path>, permissions: Permissions) -> io::Result<()> {
-    let path = normal(path.as_ref())?;
-    with(|tree| {
-        tree.get(&path)?;
-        tree.nodes.get_mut(&path).expect("looked up").permissions = permissions;
-        Ok(())
-    })
-}
-
 /// An open file or directory. Writing appends to the file's contents.
 #[derive(Debug)]
 pub struct File {
@@ -461,7 +429,6 @@ pub struct File {
 }
 
 impl File {
-    /// Opens the file or directory at `path`.
     pub fn open(path: impl AsRef<Path>) -> io::Result<File> {
         let path = canonicalize(path)?;
         Ok(File { path })
@@ -493,8 +460,8 @@ impl File {
         self.metadata().map(drop)
     }
 
-    pub fn set_permissions(&self, permissions: Permissions) -> io::Result<()> {
-        set_permissions(&self.path, permissions)
+    pub fn set_permissions(&self, _: Permissions) -> io::Result<()> {
+        self.metadata().map(drop)
     }
 }
 
@@ -518,14 +485,16 @@ impl io::Write for File {
 
 /// Empties the filesystem and fills it with `files`, each a path relative to the root with its
 /// contents, creating the directories above them.
-pub fn reset(files: impl IntoIterator<Item = (String, Vec<u8>)>) -> io::Result<()> {
+pub fn reset<P: AsRef<Path>, C: AsRef<[u8]>>(
+    files: impl IntoIterator<Item = (P, C)>,
+) -> io::Result<()> {
     TREE.with(|tree| *tree.borrow_mut() = Tree::new());
     for (path, contents) in files {
         let path = Path::new("/").join(path);
         if let Some(parent) = path.parent() {
             create_dir_all(parent)?;
         }
-        write(&path, contents)?;
+        write(&path, contents.as_ref())?;
     }
     Ok(())
 }

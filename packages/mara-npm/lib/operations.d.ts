@@ -398,6 +398,14 @@ export interface Stats {
   program_runs: number;
 }
 
+/** A failed request. `stats` is set when the call asked for debug stats. */
+export declare class MaraError extends Error {
+  readonly code: string;
+  readonly diagnostics: Diagnostic[];
+  readonly reply: FailureReply;
+  readonly stats?: Stats;
+}
+
 export interface CallOptions {
   /** Resolve with `{ result, stats }`: the call's work beside its result, never inside it. */
   debugStats?: boolean;

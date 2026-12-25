@@ -59,7 +59,6 @@ jobs:
         with:
           path: target/souffle-2.5
           key: souffle-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh', 'scripts/souffle-records.patch') }}
-      - run: pnpm nx run cargo-workspace:souffle --output-style=static
 
       # The host tests are part of the baseline: Soufflé's WebAssembly module, Chromium and the
       # grammars, as the hosts job of checks.yml sets them up.

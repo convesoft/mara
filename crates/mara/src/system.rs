@@ -21,7 +21,6 @@ pub use std::fs;
 /// contents the caller supplied or wrote and the host holds in memory.
 pub const COUNTS_FILE_READS: bool = cfg!(not(target_arch = "wasm32"));
 
-/// The current time.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn now() -> SystemTime {
     SystemTime::now()
@@ -124,14 +123,9 @@ mod imports {
     #[link(wasm_import_module = "mara")]
     unsafe extern "C" {
         /// Milliseconds since the Unix epoch (`Date.now()`).
-        #[link_name = "now"]
-        safe fn now_ms() -> f64;
+        pub safe fn now() -> f64;
         /// Writes `length` random bytes at `bytes`.
         #[link_name = "random"]
         pub unsafe fn random(bytes: *mut u8, length: usize);
-    }
-
-    pub fn now() -> f64 {
-        now_ms()
     }
 }
