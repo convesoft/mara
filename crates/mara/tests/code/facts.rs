@@ -6,8 +6,8 @@ use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
 
-use crate::grammar::{grammar_threads, unavailable};
-use crate::{Project, mid};
+use crate::grammar::{grammar_threads, stalling, unavailable};
+use crate::{Project, diagnostics, mid, needs_file_permissions};
 
 /// Uses code links: `r_link` copies `code_link`, `r_complete` copies `source_complete` for each
 /// item.
@@ -136,14 +136,7 @@ fn each_code_link_is_a_row_with_what_relation_list_gives() {
             json!(""),
         ])
     };
-    let need = row(&[
-        json!(mid(4)),
-        json!("implements"),
-        json!("src/login.rs"),
-        json!(4),
-        json!(4),
-        json!(""),
-    ]);
+    let need = grammar_row(4, 4, 4, "");
     // Three markers give rows, the disallowed one included; the unresolved and the invalid
     // marker give none.
     let expected: BTreeSet<_> =
@@ -176,12 +169,7 @@ fn code_is_complete_when_every_code_file_was_read() {
 
 #[test]
 fn a_code_file_that_cannot_be_read_leaves_code_incomplete() {
-    assert_ne!(
-        // SAFETY: `geteuid` has no preconditions.
-        unsafe { libc::geteuid() },
-        0,
-        "this case needs a user without CAP_DAC_OVERRIDE"
-    );
+    needs_file_permissions();
     let project = project();
     let readable = rows(&project, "r_link").0;
     let unreadable = project.path("scripts/audit.py");
@@ -453,14 +441,12 @@ fn fallback_links_are_visible_only_to_readers() {
     assert_eq!(reported["rows"], json!([]));
     assert_eq!(item_validate(&project, "NEED-ACCESS").0.len(), 1);
     for result in [executed, reported] {
-        let unavailable: Vec<(&Value, &Value)> = (result["diagnostics"].as_array().unwrap())
-            .iter()
-            .filter(|d| d["code"] == "unavailable-grammar")
-            .map(|d| (&d["path"], &d["line"]))
-            .collect();
+        let found = unavailable(&result);
+        assert_eq!(found.len(), 1, "{result}");
+        let (path, at, _) = &found[0];
         assert_eq!(
-            unavailable,
-            [(&json!(".mara/config.toml"), &json!(line))],
+            (path.as_str(), *at),
+            (".mara/config.toml", line),
             "{result}"
         );
     }
@@ -487,8 +473,7 @@ fn at_the_grammar_level_a_code_link_leaf_is_at_the_marker() {
 #[test]
 fn a_process_loads_a_grammar_once_and_only_for_code_links() {
     let (project, cache, line) = grammar_project();
-    let tmp = std::env::temp_dir();
-    let mut mcp = project.mcp_with(&[("TMPDIR", tmp.as_path())]);
+    let mut mcp = project.mcp();
     let plain = mcp.call("query_execute", json!({"name": "p_item"}));
     assert!(plain["rows"].is_array(), "{plain}");
     assert_eq!(grammar_threads(mcp.pid()), Vec::<String>::new());
@@ -519,15 +504,7 @@ fn dropping_a_grammar_withdraws_earlier_links_of_its_language_for_the_process() 
     project.install_grammar("python");
     project.write(MARKERS[1].0, MARKERS[1].1);
     project.write("src/z.rs", "// stall here\nfn z() {}\n");
-    // A grammar that never returns from `src/z.rs`, within a budget of 200 ms.
-    let stall = [
-        (
-            "MARA_TEST_GRAMMAR_STALL",
-            std::path::Path::new("stall here"),
-        ),
-        ("MARA_TEST_GRAMMAR_BUDGET_MS", std::path::Path::new("200")),
-    ];
-    let mut mcp = project.mcp_with(&stall);
+    let mut mcp = project.mcp_with(&stalling("stall here"));
     for _ in 0..2 {
         let result = mcp.call("query_execute", json!({"name":"r_link"}));
         assert_eq!(unavailable(&result).len(), 1, "{result}");
@@ -570,14 +547,8 @@ fn item_validate(project: &Project, id: &str) -> (Vec<(String, String, u64)>, Va
         .output()
         .unwrap();
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let diagnostics = (result["diagnostics"].as_array().unwrap().iter())
-        .map(|d| {
-            let text = |name: &str| d[name].as_str().unwrap().to_owned();
-            (text("code"), text("path"), d["line"].as_u64().unwrap())
-        })
-        .collect();
     (
-        diagnostics,
+        diagnostics(&result),
         result["valid"].clone(),
         output.status.code().unwrap(),
     )
@@ -611,12 +582,7 @@ fn item_validate_reports_the_problems_of_the_code_it_read() {
     let validated: Vec<String> = project.problems().into_iter().map(|p| p.0).collect();
     assert!(validated.contains(&pin.0), "{validated:?}");
 
-    assert_ne!(
-        // SAFETY: `geteuid` has no preconditions.
-        unsafe { libc::geteuid() },
-        0,
-        "this case needs a user without CAP_DAC_OVERRIDE"
-    );
+    needs_file_permissions();
     project.write("src/hidden.rs", "fn hidden() {}\n");
     let hidden = project.path("src/hidden.rs");
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();

@@ -248,15 +248,7 @@ impl Project {
         let output = self.mara(&all, &[]).output().expect("run mara");
         self.through_daemon(&all, &output, &before);
         let result: Value = serde_json::from_slice(&output.stdout).expect("a JSON result");
-        let mut problems: Vec<(String, String, u64)> = result["diagnostics"]
-            .as_array()
-            .unwrap_or_else(|| panic!("no diagnostics in {result}"))
-            .iter()
-            .map(|d| {
-                let field = |name: &str| d[name].as_str().unwrap().to_owned();
-                (field("code"), field("path"), d["line"].as_u64().unwrap())
-            })
-            .collect();
+        let mut problems = diagnostics(&result);
         problems.sort();
         problems
     }
@@ -323,7 +315,7 @@ impl Project {
 
     /// A running `mara mcp` in the project root, its environment holding `env` too.
     pub fn mcp_with(&self, env: &[(&str, &Path)]) -> Mcp {
-        Mcp::start(&self.root(), Some(self.home.path()), env)
+        Mcp::start(self.mara(&["mcp"], env))
     }
 }
 
@@ -512,6 +504,29 @@ fn restore(root: &Path, now: &Files, wanted: &Files) {
     }
 }
 
+/// The code, path and line of each diagnostic of `result`.
+pub fn diagnostics(result: &Value) -> Vec<(String, String, u64)> {
+    (result["diagnostics"].as_array())
+        .unwrap_or_else(|| panic!("no diagnostics in {result}"))
+        .iter()
+        .map(|d| {
+            let field = |name: &str| d[name].as_str().unwrap().to_owned();
+            (field("code"), field("path"), d["line"].as_u64().unwrap())
+        })
+        .collect()
+}
+
+/// Requires a user whom the mode of a file can keep from it.
+#[track_caller]
+pub fn needs_file_permissions() {
+    assert_ne!(
+        // SAFETY: `geteuid` has no preconditions.
+        unsafe { libc::geteuid() },
+        0,
+        "this case needs a user without CAP_DAC_OVERRIDE"
+    );
+}
+
 /// The documents of `tree`.
 pub fn documents(tree: &Tree) -> Tree {
     let documents = tree.iter().filter(|(path, _)| path.ends_with(".mara.md"));
@@ -526,22 +541,8 @@ pub struct Mcp {
 }
 
 impl Mcp {
-    fn start(directory: &Path, home: Option<&Path>, env: &[(&str, &Path)]) -> Mcp {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
-        command
-            .arg("mcp")
-            .current_dir(directory)
-            .env_clear()
-            // cargo-affected names the file for this test's coverage; without it an instrumented
-            // `mara` writes a profile into the directory it runs in.
-            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-            .env("MARA_NO_DAEMON", "1")
-            .env("TMPDIR", std::env::temp_dir())
-            .env(LOAD_MS.0, LOAD_MS.1);
-        if let Some(home) = home {
-            command.env("HOME", home);
-        }
-        command.envs(env.iter().copied());
+    /// Starts `command`, a `mara mcp`.
+    fn start(mut command: Command) -> Mcp {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

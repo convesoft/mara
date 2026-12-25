@@ -277,7 +277,7 @@ test("quoted", () => {});
 
 /// A project whose configuration declares `language` for the files `include`, with its fixture
 /// grammar and Mara's test query.
-fn javascript(language: &str, include: &str) -> Project {
+fn with_tests(language: &str, include: &str) -> Project {
     let mut project = project(&[]);
     project.declare(language, &[include]);
     project.install_grammar(language);
@@ -322,7 +322,7 @@ fn each_vitest_test_is_one_row_with_its_suites_and_lines() {
 // @mara verifies REQ-TEST-DECLARATIONS
 #[test]
 fn typescript_tests_can_have_types() {
-    let project = javascript("typescript", "web/**");
+    let project = with_tests("typescript", "web/**");
     let path = "web/a.test.ts";
     project.write(
         path,
@@ -390,15 +390,6 @@ other() {
 @test
 echo @test "printed"
 "##;
-
-/// A project with the `shell` language for `test/`, its fixture grammar and Mara's test query.
-fn shell() -> Project {
-    let mut project = project(&[]);
-    project.declare("shell", &["test/**"]);
-    project.install_grammar("shell");
-    project.install_tests("shell");
-    project
-}
 
 // @mara verifies REQ-TEST-DECLARATIONS
 // @mara verifies REQ-CODE-MARKER-LINKS
@@ -532,7 +523,7 @@ fn each_go_test_is_one_row_with_its_lines_and_its_markers() {
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn a_bats_test_starts_its_line_and_no_argument_ends_it() {
-    let project = shell();
+    let project = with_tests("shell", "test/**");
     let path = "test/login.bats";
     let source = r#"helper() { echo @test "works" {; }
 @test "fails" {
@@ -570,7 +561,7 @@ fn a_bats_test_starts_its_line_and_no_argument_ends_it() {
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn a_bats_test_never_reaches_over_the_next_one() {
-    let project = shell();
+    let project = with_tests("shell", "test/**");
     let firsts = ["[[ 1 -eq 1 ]] }", "if true; then true; fi }", "}"];
     let seconds = [
         "@test two words {",
@@ -606,7 +597,7 @@ fn a_bats_test_never_reaches_over_the_next_one() {
 // @mara verifies REQ-TEST-DECLARATIONS
 #[test]
 fn a_bats_test_that_the_grammar_reads_as_an_argument_is_found() {
-    let project = shell();
+    let project = with_tests("shell", "test/**");
     let path = "test/login.bats";
     project.write(
         path,
@@ -656,7 +647,7 @@ fn any_expression_can_be_a_title() {
         ("javascript", "web/a.test.js", &[][..]),
         ("typescript", "web/a.test.ts", &typed[..]),
     ] {
-        let project = javascript(language, "web/**");
+        let project = with_tests(language, "web/**");
         let titles = [&shared[..], typed].concat();
         let calls: String = (titles.iter())
             .map(|title| format!("test({title}, () => {{}});\n"))
@@ -835,7 +826,7 @@ fn a_marked_test_call_owns_its_marker() {
         ("javascript", "web/a.test.js"),
         ("typescript", "web/a.test.ts"),
     ] {
-        let project = javascript(language, "web/**");
+        let project = with_tests(language, "web/**");
         project.write(
             path,
             "// @mara implements REQ-LOGIN\ntest(\"signs in\", () => {\n  \
@@ -934,7 +925,7 @@ fn a_test_query_that_cannot_be_used_makes_its_grammar_unavailable() {
 // @mara verifies REQ-TEST-DECLARATIONS
 #[test]
 fn identical_tests_of_one_line_are_one_declaration_and_several_occurrences() {
-    let project = javascript("javascript", "web/**");
+    let project = with_tests("javascript", "web/**");
     let path = "web/a.test.js";
     let same = "test(\"same\", () => {});";
     project.write(

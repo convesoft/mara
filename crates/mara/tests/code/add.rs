@@ -292,12 +292,7 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
         failure(&project, &["code", "add", "python"], &env, 1),
         "unknown-grammar"
     );
-    let output = project
-        .mara(&["--format", "json", "code", "add", "rust"], &env)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result = add(&project, &file, &[]);
     assert_eq!(result["repository"], Value::Null, "{result}");
     let config = project.read(".mara/config.toml");
     let declared = format!(
@@ -325,6 +320,15 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
     );
 }
 
+/// The result of `code add rust` with `args` in `project`, which takes its repository from `catalog`.
+fn add(project: &Project, catalog: &tempfile::NamedTempFile, args: &[&str]) -> Value {
+    let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
+    let args = [&["--format", "json", "code", "add", "rust"], args].concat();
+    let output = project.mara(&args, &env).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 /// A project that pins a grammar only, then the catalog's test query, then that of another commit, which
 /// a second machine gets from the pin.
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
@@ -349,13 +353,6 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
     };
     let mut project = Project::new(&["rust"]);
     let home = project.home();
-    let add = |project: &Project, catalog: &tempfile::NamedTempFile, args: &[&str]| -> Value {
-        let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
-        let args = [&["--format", "json", "code", "add", "rust"], args].concat();
-        let output = project.mara(&args, &env).output().unwrap();
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        serde_json::from_slice(&output.stdout).unwrap()
-    };
     let result = add(&project, &plain, &[]);
     assert_eq!(result["tests"], Value::Null, "{result}");
     let only_grammar = project.read(".mara/config.toml");
