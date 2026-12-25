@@ -22,7 +22,7 @@ The audit also reported bugs in `changes.dl` (mara-hvambb, mara-pvewe4) and in `
 
 ## Summary of Changes
 
-Applied 7 of the 20 findings, 2 lines fewer. They change comments only.
+Applied 7 of the 20 findings, 1 line fewer. They change comments only.
 
 - `grounding.dl`: a comment names what an ADR's grounding holds.
 - `knowledge.dl` and `risk-matrix.dl` of the engineering template: comments no longer cite DES items that do not exist. They name no page instead, because a project that receives the template does not have Mara's `docs/`.

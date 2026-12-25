@@ -3,8 +3,9 @@
 ; For the bash grammar, the first line of an `@test` block is a command with the title and `{` as its
 ; arguments, the lines of its body are commands beside it, and `}` is one more. So a test is the
 ; word `@test`. With an `@test.open`, Mara extends it to a `@test.close` on the same line, or else to
-; the one that starts the first later line indented no deeper than the test. Without such a close, or
-; with another `@test` before it, the test keeps its own lines.
+; the one that starts the first later line that is not blank and not indented deeper than the test.
+; Without such a close, or when a later line up to and including that one holds the text `@test`, the
+; test keeps its own lines.
 ;
 ; The grammar also misreads some bodies: with a redirection between one `[ … ]` and another, it takes
 ; the lines from the first to the second, and an `@test` among them, for the words of one command.
