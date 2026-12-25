@@ -26,6 +26,6 @@ Do this before the next stable release. If one holds a higher number first, that
 - [ ] `SCANNER_VERSION` is 4
 - [ ] The comment at the constant says that a change to what the scan gives raises the version only while it still equals that of the last stable release
 - [ ] A decision beside ADR-SCAN-HASH in `docs/comparison.mara.md` records the rule and what it gives up
-- [ ] AGENTS.md names the rule under Engineering
+- [ ] AGENTS.md names the rule under Repo invariants & sharp edges
 
 Relates to ADR-SCAN-HASH in `docs/comparison.mara.md`.
