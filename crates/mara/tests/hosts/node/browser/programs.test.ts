@@ -2,6 +2,7 @@
 // must make the outcome unavailable.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, test } from "vitest";
 
@@ -20,27 +21,7 @@ import { PROGRAMS_LINE, admitted, bothSeverities, declare, invariant, mid } from
 import { Compared } from "../support/workspace.ts";
 
 /** Copy each fact relation into one that starts with an item's MID. */
-const FACTS = `.include "mara.dl"
-.decl note(text: symbol)
-
-.decl r_item(mid: Mid, type: Type, id: Id, status: Status, path: Path, line: number)
-r_item(m, t, i, s, p, l) :- item(m, t, i, s, p, l).
-.decl r_title(mid: Mid, text: symbol)
-r_title(m, t) :- title(m, t).
-.decl r_revision(mid: Mid, hash: symbol)
-r_revision(m, h) :- revision(m, h).
-.decl r_field(mid: Mid, key: symbol, value: symbol)
-r_field(m, k, v) :- field(m, k, v).
-.decl r_edge(src: Mid, rel: Rel, dst: Mid, path: Path, line: number)
-r_edge(s, r, d, p, l) :- edge(r, s, d, p, l).
-.decl r_folded(mid: Mid, text: symbol, folded: symbol)
-r_folded(m, t, f) :- title(m, t), folded(t, f).
-r_folded(m, v, f) :- field(m, _, v), folded(v, f).
-.decl r_complete(mid: Mid, source: symbol)
-r_complete(m, s) :- item(m, _, _, _, _, _), source_complete(s).
-.decl r_note(mid: Mid, text: symbol)
-r_note(m, t) :- item(m, _, _, _, _, _), note(t).
-`;
+const FACTS = readFileSync(new URL("../../../support/facts.dl", import.meta.url), "utf8");
 
 const FACT_RELATIONS = ["r_item", "r_title", "r_revision", "r_field", "r_edge", "r_folded", "r_complete", "r_note"];
 

@@ -284,6 +284,7 @@ fn an_ancestry_closure_over_eight_links_is_expanded() {
                 "Draft",
                 &format!("Step {n}"),
                 row.as_slice(),
+                "The body.",
             )
         })
         .collect();

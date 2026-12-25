@@ -81,6 +81,8 @@ globs = [
     "crates/mara-node/**",
     "crates/mara-wasm/**",
     "crates/mara/tests/hosts/**",
+    # The browser reads the fact program.
+    "crates/mara/tests/support/facts.dl",
     "packages/mara-browser/**",
     "packages/mara-npm/**",
     # The scripts and patches that build Soufflé, the browser's module among them.
@@ -96,6 +98,11 @@ filterset = "binary_id(=mara::hosts)"
 [[workspace.metadata.affected.rule]]
 globs = ["crates/mara-engine/src/**", "crates/mara/src/**"]
 filterset = "(binary_id(=mara::programs) & test(/^interrupt::/)) | (binary_id(=mara::daemon) & test(/killed|ends_before_it_answers|stale_socket/))"
+
+# Coverage sees no file that `include_str!` embeds, such as the fact program.
+[[workspace.metadata.affected.rule]]
+globs = ["crates/mara/tests/support/facts.dl"]
+filterset = "binary_id(=mara::facts)"
 
 # `zban check` reads `.zban/`, archive included, and its result depends on the `zban` it runs: the
 # exact devDependency in `node_modules/.bin`, which Nx puts first on the command's PATH, else one on

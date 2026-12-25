@@ -13,6 +13,8 @@ mod inputs;
 mod interrupt;
 mod queries;
 mod reach;
+#[path = "../support/rule_projects.rs"]
+mod rule_projects;
 mod time_limit;
 
 use std::collections::BTreeMap;
@@ -24,52 +26,8 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::Value;
 use tempfile::TempDir;
 
-pub const SCHEMA: &str = r#"format_version = 1
-statuses = ["draft", "accepted"]
-
-[types.requirement]
-id_prefix = "REQ-"
-description = "An obligation."
-
-[types.requirement.fields.owner]
-kind = "text"
-
-[types.need]
-id_prefix = "NEED-"
-description = "A need."
-
-[relations.satisfies]
-inverse = "satisfied_by"
-description = "The source fulfils the target."
-targets = { requirement = ["need"] }
-"#;
-
-/// The `n`th test MID.
-pub fn mid(n: u32) -> String {
-    format!("01M7D8DZ2663WP3A03000000{n:02}")
-}
-
-fn item(n: u32, kind: &str, id: &str, status: &str, title: &str, rows: &[(&str, &str)]) -> String {
-    let mut text = format!(
-        "<a id=\"{}\"></a>\n\n### {title}\n\n| Type | {kind} |\n| --- | --- |\n| ID | {id} |\n\
-         | Status | {status} |\n",
-        mid(n)
-    );
-    for (key, value) in rows {
-        text.push_str(&format!("| {key} | {value} |\n"));
-    }
-    text.push_str("\nThe body.\n");
-    text
-}
-
-/// The configuration: documents below `docs/`, programs below `.mara/rules/`, then `entries`.
-pub fn config(entries: &str) -> String {
-    format!(
-        "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\n\
-         include = [\"docs/**/*.mara.md\"]\n\n[rules]\nprograms = [\".mara/rules/**/*.dl\"]\n\
-         {entries}"
-    )
-}
+use rule_projects::programs::{SCHEMA, config};
+use rule_projects::{item, mid};
 
 /// An invariant entry of `severity` on `relation` of `program`, a path below `.mara/rules/`.
 pub fn invariant(name: &str, program: &str, relation: &str, severity: &str) -> String {
@@ -100,9 +58,8 @@ pub const GATE: [&str; 7] = [
 /// `query report as-error` of [`both_severities`], about one item.
 pub const REPORT: [&str; 5] = ["query", "report", "as-error", "--id", "REQ-A"];
 
-/// A sandbox: `home/`, `tmp/` (the binary's `TMPDIR`) and a project in `project/` with three
-/// items in `docs/a.mara.md`: `REQ-A` (MID 1, accepted, owner `abc`), `REQ-B` (MID 2, draft,
-/// title `Héllo`) and `NEED-ONE` (MID 3, accepted).
+/// A sandbox: `home/`, `tmp/` (the binary's `TMPDIR`) and the project of
+/// [`rule_projects::programs::files`] in `project/`.
 pub struct Sandbox {
     dir: TempDir,
 }
@@ -154,27 +111,9 @@ impl Sandbox {
         let sandbox = Sandbox { dir };
         fs::create_dir_all(sandbox.root().join("home")).unwrap();
         fs::create_dir_all(sandbox.tmp()).unwrap();
-        sandbox.write(".mara/schema.toml", SCHEMA);
-        sandbox.write(".mara/config.toml", &config(""));
-        let items = [
-            item(
-                1,
-                "Requirement",
-                "REQ-A",
-                "Accepted",
-                "Alpha",
-                &[
-                    ("Owner", "abc"),
-                    ("Satisfies", &format!("[NEED-ONE](#{})", mid(3))),
-                ],
-            ),
-            item(2, "Requirement", "REQ-B", "Draft", "Héllo", &[]),
-            item(3, "Need", "NEED-ONE", "Accepted", "One", &[]),
-        ];
-        sandbox.write(
-            "docs/a.mara.md",
-            &format!("# A\n\n---\n\n{}", items.join("\n---\n\n")),
-        );
+        for (path, contents) in rule_projects::programs::files() {
+            sandbox.write(path, &contents);
+        }
         sandbox
     }
 
