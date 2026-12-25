@@ -182,13 +182,18 @@ fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() 
         );
     }
     // Only the sentence on the project differs between the bound and the unbound server.
-    let own_root = "\n`project` overrides the root found from the server's working directory.\n";
-    let one_project = "\nThis server uses one project. Its tools take no `project`.\n";
-    assert_eq!(unbound.instructions.matches(own_root).count(), 1);
-    assert_eq!(
-        bound.instructions,
-        unbound.instructions.replace(own_root, one_project)
-    );
+    let own_root = "`project` overrides the root found from the server's working directory.";
+    let one_project = "This server uses one project. Its tools take no `project`.";
+    for (seen, sentence) in [(&unbound, own_root), (&bound, one_project)] {
+        let on_project: Vec<&str> = (seen.instructions.lines())
+            .filter(|line| [own_root, one_project].contains(line))
+            .collect();
+        assert_eq!(on_project, [sentence], "{}", seen.instructions);
+    }
+    let expected: Vec<&str> = (unbound.instructions.lines())
+        .map(|line| if line == own_root { one_project } else { line })
+        .collect();
+    assert_eq!(bound.instructions.lines().collect::<Vec<_>>(), expected);
     // Found from a subdirectory, the same instructions.
     dir.write("docs/sub/a.mara.md", "Narrative.\n");
     let below = Seen::of(&root.join("docs/sub"), &[]);

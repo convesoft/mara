@@ -59,6 +59,7 @@ Every case the old assertions failed on still fails. Where an assertion moved or
 - `31/f3`: the cursor of another request is refused before the edit instead of after it. Then only the request differs.
 - `01/f1`: `REQ-lower` replaces `req-lower`, which the prefix check refused. `NEED-X` still covers the prefix. The review found that a fresh title loses the collision of an ID proposed from the title, so a request of its own keeps the title `One`. It fails when the product gives such a collision another code.
 - `20/f1`: a span outside `prime` is still refused. A span in both is now refused too, unless it is in the written list `PROSE` or is the fenced example.
+- `20/f2`: the review found that a search for the sentence with its newlines counts two adjacent copies as one. Whole lines are compared instead. The test fails when every MCP server gets the unbound sentence too.
 - `22/f2`: a sessionless result has the field `resultType`, which the old test left out, as it did the block's type and any further block or field.
 
 Ruled out:
