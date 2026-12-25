@@ -37,7 +37,8 @@ if [[ $(git branch --show-current) != main || -n $(git status --porcelain) ]]; t
     echo "refresh-coverage-baseline: $main is not on a clean main; nothing collected" >&2
     exit 0
 fi
-git pull --quiet --ff-only
+# Without the lock: Git can start a credential daemon, which would hold it for minutes.
+git pull --quiet --ff-only {lock}>&-
 # `main` can move while this runs, as when T3 Code pulls it. Recording the commit from before the
 # collection then makes the next refresh look at the commits since.
 start=$(git rev-parse HEAD)

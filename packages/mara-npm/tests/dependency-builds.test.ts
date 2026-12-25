@@ -23,9 +23,12 @@ function repository(t: TestContext) {
   const main = path.join(directory, "main");
   const calls = path.join(directory, "calls");
   const bin = path.join(directory, "bin");
+  const left = path.join(directory, "left");
   const env: NodeJS.ProcessEnv = {
     ...environment(directory),
     CALLS: calls,
+    LEFT: left,
+    TMPDIR: directory,
     PATH: `${bin}:${process.env.PATH}`,
   };
   const git = (cwd: string, ...args: string[]) =>
@@ -104,6 +107,24 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
     );
     return fs.readFileSync(calls, "utf8").trim().split("\n");
   };
+  const lockState = (seconds: number) => {
+    const lock = path.join(main, ".git", "refresh-coverage-baseline.lock");
+    return spawnSync("flock", ["--wait", `${seconds}`, lock, "true"]).status === 0
+      ? "free"
+      : "held";
+  };
+  // Whether the lock is held after a refresh whose pull leaves a process, as a credential daemon.
+  const pullLeavesProcess = () => {
+    standIn(
+      "upload-pack",
+      'sleep 60 </dev/null >/dev/null 2>&1 & echo $! >"$LEFT"; exec git-upload-pack "$@"',
+    );
+    git(main, "config", "remote.origin.uploadpack", "upload-pack");
+    refresh();
+    const pid = Number(fs.readFileSync(left, "utf8"));
+    t.onTestFinished(() => void process.kill(pid));
+    return lockState(0);
+  };
   // Whether the lock is held after the kill, and once the collection that goes on has ended.
   const killedDuringCollection = async () => {
     // A file ends the collection, since Node closes the standard input of a process that it killed.
@@ -111,21 +132,23 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
     t.onTestFinished(() => fs.writeFileSync(end, ""));
     const run = spawn(script("refresh-coverage-baseline"), {
       cwd: main,
-      env: { ...env, DURING: `echo collecting; until [ -e '${end}' ]; do sleep 0.02; done` },
+      env: {
+        ...env,
+        END: end,
+        DURING: 'echo collecting; until [ -e "$END" ]; do sleep 0.02; done',
+      },
       stdio: ["ignore", "pipe", "ignore"],
     });
     const closed = once(run, "close");
-    await once(run.stdout, "data");
+    const [output] = await once(run.stdout, "data");
+    assert.equal(String(output), "collecting\n");
     const exited = once(run, "exit");
     run.kill("SIGKILL");
     await exited;
-    const lock = path.join(main, ".git", "refresh-coverage-baseline.lock");
-    const state = (seconds: number) =>
-      spawnSync("flock", ["--wait", `${seconds}`, lock, "true"]).status === 0 ? "free" : "held";
-    const during = state(0);
+    const during = lockState(0);
     fs.writeFileSync(end, "");
     await closed;
-    return [during, state(10)];
+    return [during, lockState(10)];
   };
   return {
     debug,
@@ -134,6 +157,7 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
     copy,
     refresh,
     refreshTogether,
+    pullLeavesProcess,
     killedDuringCollection,
   };
 }
@@ -225,6 +249,12 @@ test("of two refreshes at once, the second waits and finds the baseline current"
   build("serde");
   const calls = await refreshTogether({ DURING: "sleep 0.5" });
   assert.equal(calls.filter((call) => call === collection).length, 1);
+});
+
+test("a process that the pull leaves behind does not hold the lock", (t) => {
+  const { build, pullLeavesProcess } = repository(t);
+  build("serde");
+  assert.equal(pullLeavesProcess(), "free");
 });
 
 test("the collection of a killed refresh keeps the next one waiting", async (t) => {
