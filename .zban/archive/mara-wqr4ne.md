@@ -33,7 +33,7 @@ They cover REQ-WORK-FOLLOWS-CHANGE, REQ-ONE-PROJECT-PER-OPERATION, REQ-REFUSED-E
 - `small-crates-02/f8`: a held lock must refuse with `WouldBlock`, and the written item must have its `refines` relation to REQ-AAA.
 - `small-crates-02/f12`: read back the other program's contents after a refusal in step 2, and the first file after a failed rename.
 
-The tests that depend on file permissions assert both outcomes. They need no user other than root, unlike `write_pauses.rs`, whose failed rename cannot be produced as root.
+The tests that depend on file permissions assert both outcomes. They run as any user. `write_pauses.rs` requires a user other than root, because its failed rename cannot be produced as root.
 
 ## Proof
 
