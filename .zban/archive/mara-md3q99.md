@@ -35,3 +35,5 @@ The main checkout is now the only source, and `scripts/refresh-coverage-baseline
 - New tests cover a lock held by Cargo, a missing lock, a failed copy and the builds of the refresh.
 
 Proof: `pnpm run checks:fast`, exit 0, on `main` at 75c393dc merged into this branch.
+
+After the second review: a missing build in the main checkout only builds and never starts a collection, which could lose a current baseline when the tests do not compile. An unreadable lock no longer fails the setup. A test covers each.

@@ -17,9 +17,8 @@ if [[ ! -d $from/build || ! -e $from/.cargo-build-lock ]]; then
 fi
 
 # Cargo's own lock, held until the script ends: a build in progress has half-written crates.
-exec {lock}< "$from/.cargo-build-lock"
-if ! flock --shared --nonblock "$lock"; then
-    note "Cargo is building in $main; no dependencies copied"
+if ! exec {lock}< "$from/.cargo-build-lock" || ! flock --shared --nonblock "$lock"; then
+    note "cannot lock the builds of $main, as while Cargo builds there; no dependencies copied"
     exit 0
 fi
 

@@ -181,9 +181,9 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 | Status | Accepted |
 
 - The setup of a new worktree runs `scripts/copy-dependency-builds.sh`, which copies the debug builds of the third-party crates from the main checkout. The first build then compiles only the workspace crates.
-- `scripts/refresh-coverage-baseline.sh` builds the tests in the main checkout whenever it refreshes the baseline. It builds them for the whole workspace and for `mara` alone, because Cargo selects other features for each and `mara:test --test <suite>` uses the second.
+- `scripts/refresh-coverage-baseline.sh` builds the tests in the main checkout whenever it refreshes the baseline, and also when that has no debug build. A missing build never causes a collection, which can lose a current baseline. It builds them for the whole workspace and for `mara` alone, because Cargo selects other features for each and `mara:test --test <suite>` uses the second.
 - Copy without comparing lockfiles. Cargo checks every copied build and compiles again what does not fit.
-- Hold Cargo's build lock on the main checkout while copying. Skip the copy when Cargo is building there, because it could hold half of a crate, or when the lock is missing.
+- Hold Cargo's build lock on the main checkout while copying. Skip the copy when Cargo is building there, because it could hold half of a crate, or when the lock is missing or unreadable.
 - When the copy fails, say so and let Cargo build the dependencies. The setup must not depend on it.
 - Omit the workspace crates. Their sources are newer in the new worktree, so Cargo would build them again.
 - **Rejected** Copying from any worktree. A crate can keep an absolute path to the place that compiled it, and a worktree is deleted after its merge. The choice between worktrees also needs rules that one source does not.

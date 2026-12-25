@@ -34,22 +34,34 @@ if [[ $(git branch --show-current) != main || -n $(git status --porcelain) ]]; t
 fi
 git pull --quiet --ff-only
 
+queue=()
+if command -v berth > /dev/null; then queue=(berth); fi
+# Builds the tests for the worktrees to copy. Cargo selects other features for the whole workspace
+# than for `mara` alone, which one test suite through Nx uses, so that each has builds of its own.
+warm() {
+    local selection
+    for selection in --workspace --package=mara; do
+        ${queue[@]+"${queue[@]}"} cargo nextest run "$selection" --locked --no-run \
+            || echo "refresh-coverage-baseline: cannot build the tests with $selection; worktrees copy older builds" >&2
+    done
+}
+
 record=target/affected/nx-rust-context.json
 refreshed=target/affected/refreshed-commit
-if [[ $force == false && -d target/debug/build && -s target/affected/coverage.db && -s $record && -s $refreshed ]]; then
+if [[ $force == false && -s target/affected/coverage.db && -s $record && -s $refreshed ]]; then
     last=$(< "$refreshed")
     if git cat-file -e "$last^{commit}" 2> /dev/null; then
         behind=$(git rev-list --count "$last..HEAD" -- . ':(exclude).zban')
         builds=$(git diff --name-only "$last" HEAD -- Cargo.lock rust-toolchain.toml Cargo.toml 'crates/*/Cargo.toml')
         if (( behind < 10 )) && [[ -z $builds ]]; then
             echo "refresh-coverage-baseline: the baseline is $behind commits behind main; kept"
+            # A missing build must not cause a collection, which can lose a current baseline.
+            if [[ ! -d target/debug/build ]]; then warm; fi
             exit 0
         fi
     fi
 fi
 
-queue=()
-if command -v berth > /dev/null; then queue=(berth); fi
 collect() {
     NX_DAEMON=false NX_USE_LOCAL=true NEXTEST_TEST_THREADS=8 ${queue[@]+"${queue[@]}"} \
         pnpm nx run cargo-workspace:coverage-baseline --output-style=static "$@"
@@ -63,12 +75,7 @@ all_passed() {
         && [[ ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]]
 }
 pnpm install --frozen-lockfile > /dev/null
-# Cargo selects other features for the whole workspace than for `mara` alone, which one test suite
-# through Nx uses, so that each has builds of its own.
-for selection in --workspace --package=mara; do
-    ${queue[@]+"${queue[@]}"} cargo nextest run "$selection" --locked --no-run \
-        || echo "refresh-coverage-baseline: cannot build the tests with $selection; worktrees copy older builds" >&2
-done
+warm
 if [[ $force == true ]]; then
     collect --fullCollect
 else
