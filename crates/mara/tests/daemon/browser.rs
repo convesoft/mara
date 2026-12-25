@@ -44,11 +44,11 @@ impl Http {
             .map(|(_, value)| value.as_str())
     }
 
-    /// Its `Access-Control-*` headers.
-    fn access_control(&self) -> Vec<&(String, String)> {
+    /// How many `Access-Control-*` headers it has.
+    fn access_control(&self) -> usize {
         (self.headers.iter())
             .filter(|(name, _)| name.starts_with("access-control-"))
-            .collect()
+            .count()
     }
 
     fn json(&self) -> Value {
@@ -58,8 +58,9 @@ impl Http {
     /// The result the operation printed, as JSON.
     fn result(&self) -> Value {
         assert_eq!(self.status, 200, "{self:?}");
-        let text = self.json()["text"].as_str().expect("a text").to_owned();
-        serde_json::from_str(&text).unwrap_or_else(|error| panic!("{error}: {text}"))
+        let text = &self.json()["text"];
+        let text = text.as_str().expect("a text");
+        serde_json::from_str(text).unwrap_or_else(|error| panic!("{error}: {text}"))
     }
 
     /// Requires the CORS headers of an accepted response to `origin`, and no others.
@@ -70,7 +71,7 @@ impl Http {
             "{self:?}"
         );
         assert_eq!(self.header("vary"), Some("Origin"), "{self:?}");
-        assert_eq!(self.access_control().len(), 1, "{self:?}");
+        assert_eq!(self.access_control(), 1, "{self:?}");
     }
 }
 
@@ -210,7 +211,6 @@ impl Browser {
         &self.projects[2]
     }
 
-    /// The listener options of the listening daemon.
     fn options(&self) -> Vec<String> {
         let mut options = vec!["--http".to_owned()];
         for origin in [ORIGIN, SECOND] {
@@ -311,7 +311,7 @@ impl Browser {
         }
         match allowed {
             Some(origin) => response.allows(origin),
-            None => assert!(response.access_control().is_empty(), "{case}: {response:?}"),
+            None => assert_eq!(response.access_control(), 0, "{case}: {response:?}"),
         }
         assert_eq!(self.served(), served, "{case}: the daemon served it");
         assert_eq!(
@@ -631,7 +631,7 @@ fn every_unauthorized_request_is_refused_alike() {
             "token in the query string",
             Request {
                 target: format!("/operation?token={}", browser.token),
-                ..no_token.clone()
+                ..no_token
             },
         ),
     ] {
@@ -712,11 +712,11 @@ fn every_unauthorized_request_is_refused_alike() {
     assert_eq!(allowed.header("access-control-max-age"), Some("600"));
     let served = browser.served();
     let files = browser.files();
-    let other = browser.send(&preflight.clone().from(THIRD));
+    let other = browser.send(&preflight.from(THIRD));
     assert!(browser.files() == files, "a preflight changed a file");
     assert_eq!(other.status, 403, "{other:?}");
     assert_eq!(other.json(), origin_refusal());
-    assert!(other.access_control().is_empty(), "{other:?}");
+    assert_eq!(other.access_control(), 0, "{other:?}");
     assert_eq!(browser.test.sessions(), sessions);
     assert_eq!(browser.served(), served);
 }
@@ -866,8 +866,8 @@ fn a_start_while_the_listener_runs_changes_nothing() {
     assert_eq!(run.status.code(), Some(0), "{run:?}");
     let json = run.json();
     assert_eq!(
-        (json["started"].clone(), &json["port"], &json["token"]),
-        (json!(false), &port, &token)
+        (&json["started"], &json["port"], &json["token"]),
+        (&json!(false), &port, &token)
     );
 
     let with = |extra: &[&str]| {
@@ -966,7 +966,6 @@ fn the_listener_outlives_the_idle_period_and_ends_with_stop() {
     assert_eq!(browser.test.daemons(), Vec::<u32>::new(), "{pid} runs");
 }
 
-/// The body of a refusal for the origin.
 fn origin_refusal() -> Value {
     json!({
         "version": 1,
@@ -975,7 +974,6 @@ fn origin_refusal() -> Value {
     })
 }
 
-/// The body of a refusal for the project.
 fn project_refusal() -> Value {
     json!({
         "version": 1,
@@ -984,7 +982,6 @@ fn project_refusal() -> Value {
     })
 }
 
-/// The body of a refusal for the token.
 fn token_refusal() -> Value {
     json!({
         "version": 1,
