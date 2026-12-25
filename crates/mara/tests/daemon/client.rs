@@ -2,13 +2,13 @@
 //! client's directory.
 
 use std::fs::{self, File, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
-use crate::grammar::grammar_project;
+use crate::grammar::{code_project, grammar_project};
 use crate::grammars::{declare, fixture};
 use crate::{Run, Test, copy_binary, finish, hold_lock, mara, private_directory, signal};
 
@@ -226,12 +226,7 @@ fn arguments_mean_the_same_through_the_daemon_as_in_direct_mode() {
 #[test]
 fn without_a_runtime_directory_a_read_runs_in_process_and_creates_nothing() {
     let missing = Test::with_base(|dir| dir.join("missing"));
-    let long = Test::with_base(|dir| {
-        // With `/mara/` and a socket name of 21 bytes, a base of 82 bytes passes 107.
-        let base = dir.join("b".repeat(81 - dir.as_os_str().len()));
-        private_directory(&base);
-        base
-    });
+    let long = Test::with_long_base();
     for test in [&missing, &long] {
         let project = test.project();
         let run = test.run_in(&project, READ, &[]);
@@ -280,17 +275,33 @@ fn after_a_daemon_is_killed_the_next_read_runs_in_process_and_starts_another() {
     assert_direct(&test.served_by(pid, &project, READ), &direct);
 }
 
+/// Two copies of the binary under test in the directory of `test`, two builds, both with
+/// modification time `modified`.
+pub(crate) fn two_builds(test: &Test, modified: SystemTime) -> [PathBuf; 2] {
+    ["one/mara", "two/mara"].map(|name| {
+        let path = test.path().join(name);
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        copy_binary(&path, modified);
+        path
+    })
+}
+
+/// Requires that the daemons of `test` are those of `expected`, in any order.
+#[track_caller]
+pub(crate) fn assert_daemons(test: &Test, mut expected: [u32; 3]) {
+    let mut daemons = test.daemons();
+    daemons.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(daemons, expected);
+}
+
 #[test]
 fn each_copy_of_the_binary_starts_its_own_daemon() {
     let test = Test::new();
     let project = test.project();
     let direct = test.direct(&project, READ);
-    let (one, two) = (test.path().join("one/mara"), test.path().join("two/mara"));
     let now = SystemTime::now();
-    for path in [&one, &two] {
-        fs::create_dir(path.parent().unwrap()).unwrap();
-        copy_binary(path, now);
-    }
+    let [one, two] = two_builds(&test, now);
     // The first call of a build: no daemon of that build runs, so none served it.
     let first_call = |binary: &Path| {
         let run = crate::finish(crate::spawn(&mut test.command_in(
@@ -309,11 +320,7 @@ fn each_copy_of_the_binary_starts_its_own_daemon() {
     let third = first_call(&two);
     assert!(third != first && third != second);
     assert_eq!(test.status_of(&one)["pid"], first);
-    let mut daemons = test.daemons();
-    daemons.sort_unstable();
-    let mut expected = vec![first, second, third];
-    expected.sort_unstable();
-    assert_eq!(daemons, expected);
+    assert_daemons(&test, [first, second, third]);
 }
 
 /// The process ID of the daemon of `binary`'s build, once one answers.
@@ -476,14 +483,7 @@ fn the_daemon_resolves_paths_from_the_clients_directory() {
 #[test]
 fn a_query_over_code_links_gives_the_rows_of_direct_mode_after_a_marker_changes() {
     let test = Test::new();
-    let project = test.project();
-    let schema = format!(
-        "{}\n[relations.implements]\ninverse = \"implemented_by\"\n\
-         description = \"The code realizes the target.\"\n\
-         targets = {{ code = [\"requirement\"] }}\n",
-        crate::SCHEMA
-    );
-    fs::write(project.join(".mara/schema.toml"), schema).unwrap();
+    let project = code_project(&test, "project");
     fs::create_dir_all(project.join(".mara/rules")).unwrap();
     fs::write(
         project.join(".mara/rules/code.dl"),
@@ -601,17 +601,9 @@ fn a_read_whose_daemon_is_killed_fails_with_daemon_lost() {
 #[test]
 fn code_operations_through_the_daemon_match_direct_mode() {
     let test = Test::new();
-    let project = test.project();
-    let schema = format!(
-        "{}\n[relations.implements]\ninverse = \"implemented_by\"\n\
-         description = \"The code realizes the target.\"\n\
-         targets = {{ code = [\"requirement\"] }}\n",
-        crate::SCHEMA
-    );
-    fs::write(project.join(".mara/schema.toml"), schema).unwrap();
+    let project = code_project(&test, "project");
     // The Rust fixture grammar in the per-user cache of `home/`, and pinned.
     let home = test.path().join("home");
-    fs::write(project.join(".mara/config.toml"), crate::CONFIG).unwrap();
     declare(&project, "rust", &["src/**/*.rs"]);
     fixture("rust").install(&project, &home);
     fs::create_dir(project.join("src")).unwrap();
