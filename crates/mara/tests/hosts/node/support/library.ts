@@ -25,7 +25,7 @@ import {
   libraryManifest,
   platforms,
 } from "../../../../../../packages/mara-npm/scripts/packages.mjs";
-import { type Answer, type Json, env, profile, testDir } from "./hosts.ts";
+import { type Answer, type Files, type Json, env, filesOf, profile, testDir } from "./hosts.ts";
 
 const maraBin = env("MARA_BIN");
 const dispatcherDir = env("MARA_DISPATCHER");
@@ -139,6 +139,30 @@ export function clientEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   );
 }
 
+/** The files of `root` must be `before`, byte for byte. */
+export function unchanged(root: string, before: Files) {
+  const after = filesOf(root);
+  assert.deepEqual([...after.keys()], [...before.keys()]);
+  for (const [path, bytes] of after) {
+    assert.ok(bytes.equals(before.get(path)!), path);
+  }
+}
+
+/** `tsc --strict --noEmit` of the module `file` in `dir`, an installation, must report nothing. */
+export function typecheck(dir: string, file: string) {
+  // The module stands alone: no configuration of the repository applies.
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
+  const tsc = env("MARA_TSC");
+  const checked = spawnSync(
+    process.execPath,
+    [tsc, "--strict", "--noEmit", "--module", "nodenext", "--moduleResolution", "nodenext", "--target", "es2023", file],
+    { cwd: dir, encoding: "utf8" },
+  );
+  assert.equal(checked.error, undefined, `TypeScript's compiler at ${tsc}: ${checked.error}`);
+  assert.equal(`${checked.stdout}${checked.stderr}`, "");
+  assert.equal(checked.status, 0);
+}
+
 const childScript = fileURLToPath(new URL("./library-child.mts", import.meta.url));
 
 /** A message to a client's process: a call, or a change of its working directory. */
@@ -186,22 +210,17 @@ export function startClient(
     }
     pending.clear();
   });
+  const send = (request: Json) => {
+    const id = next++;
+    return new Promise<Answer>((resolve) => {
+      pending.set(id, resolve);
+      child.send({ id, ...request });
+    });
+  };
   return {
-    run(name: string, args?: Json, options?: Json, { timed = false } = {}): Promise<Answer> {
-      const id = next++;
-      return new Promise((resolve) => {
-        pending.set(id, resolve);
-        child.send({ id, name, args, options, timed });
-      });
-    },
+    run: (name: string, args?: Json, options?: Json, { timed = false } = {}) => send({ name, args, options, timed }),
     /** Changes the process's working directory, after the calls sent before. */
-    chdir(directory: string) {
-      const id = next++;
-      return new Promise<Answer>((resolve) => {
-        pending.set(id, resolve);
-        child.send({ id, chdir: directory });
-      });
-    },
+    chdir: (directory: string) => send({ chdir: directory }),
     close: () =>
       new Promise<void>((resolve) => {
         if (child.exitCode !== null || child.signalCode !== null) {
