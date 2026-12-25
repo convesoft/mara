@@ -117,6 +117,16 @@ impl Test {
         }
     }
 
+    /// A test whose runtime directory has a path too long for the daemon's socket.
+    fn with_long_base() -> Test {
+        Test::with_base(|dir| {
+            // With `/mara/` and a socket name of 21 bytes, a base of 82 bytes passes 107.
+            let base = dir.join("b".repeat(81 - dir.as_os_str().len()));
+            private_directory(&base);
+            base
+        })
+    }
+
     fn path(&self) -> &Path {
         self.dir.path()
     }
@@ -177,6 +187,14 @@ impl Test {
 
     fn status(&self) -> Value {
         self.status_of(&mara())
+    }
+
+    /// `served` of `mara daemon status`: the operation requests that the daemon answered.
+    fn served(&self) -> u64 {
+        let status = self.status();
+        status["served"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("no daemon: {status}"))
     }
 
     /// The process ID that `daemon start` of `binary` reports, with whether it started it.
@@ -255,19 +273,7 @@ impl Test {
         fs::write(root.join(".mara/config.toml"), CONFIG).unwrap();
         fs::write(root.join(".mara/schema.toml"), SCHEMA).unwrap();
         for title in ["One", "Two", "Three"] {
-            let args = [
-                "item",
-                "create",
-                "requirement",
-                "docs/reqs.mara.md",
-                "--title",
-                title,
-                "--field",
-                "status=draft",
-                "--body",
-                "Text.",
-            ];
-            self.direct(&root, &args).succeeded();
+            self.direct(&root, &create(title)).succeeded();
         }
         fs::canonicalize(root).unwrap()
     }
@@ -361,6 +367,22 @@ impl Test {
         signal(pid, libc::SIGCONT);
         run.unwrap_or_else(|_| panic!("mara {args:?} waited for the stopped daemon"))
     }
+}
+
+/// The arguments that create the requirement `title` in `docs/reqs.mara.md`.
+fn create(title: &str) -> [&str; 10] {
+    [
+        "item",
+        "create",
+        "requirement",
+        "docs/reqs.mara.md",
+        "--title",
+        title,
+        "--field",
+        "status=draft",
+        "--body",
+        "Text.",
+    ]
 }
 
 /// Waits until files changed now count as settled: a check 2 s after their last change reads them
@@ -661,12 +683,8 @@ fn sigterm_ends_the_daemon_and_removes_its_socket() {
 #[test]
 fn each_build_has_its_own_daemon() {
     let test = Test::new();
-    let (one, two) = (test.path().join("one/mara"), test.path().join("two/mara"));
     let now = SystemTime::now();
-    for path in [&one, &two] {
-        fs::create_dir(path.parent().unwrap()).unwrap();
-        copy_binary(path, now);
-    }
+    let [one, two] = client::two_builds(&test, now);
     let (_, first) = test.start_of(&one, &[]);
     let (_, second) = test.start_of(&two, &[]);
     assert_ne!(first, second);
@@ -680,11 +698,7 @@ fn each_build_has_its_own_daemon() {
     assert!(started && third != first && third != second);
     assert_eq!(test.status_of(&two)["pid"], third);
     assert_eq!(test.status_of(&one)["pid"], first);
-    let mut daemons = test.daemons();
-    daemons.sort_unstable();
-    let mut expected = vec![first, second, third];
-    expected.sort_unstable();
-    assert_eq!(daemons, expected);
+    client::assert_daemons(&test, [first, second, third]);
 }
 
 #[test]
@@ -717,12 +731,7 @@ fn a_base_that_names_no_directory_runs_no_daemon_and_creates_nothing() {
 
 #[test]
 fn a_base_too_long_for_the_socket_runs_no_daemon_and_creates_nothing() {
-    let test = Test::with_base(|dir| {
-        // With `/mara/` and a socket name of 21 bytes, a base of 82 bytes passes 107.
-        let base = dir.join("b".repeat(81 - dir.as_os_str().len()));
-        private_directory(&base);
-        base
-    });
+    let test = Test::with_long_base();
     assert_eq!(test.base.as_os_str().len(), 82);
     let run = test.run(&["daemon", "start"]);
     assert_eq!(run.status.code(), Some(1));
@@ -754,12 +763,7 @@ fn a_runtime_directory_that_others_could_reach_is_refused() {
         test
     };
     let sticky_mara = mode_mara(0o1700);
-    let open_base = Test::with_base(|dir| {
-        let base = dir.join("run");
-        private_directory(&base);
-        fs::set_permissions(&base, fs::Permissions::from_mode(0o750)).unwrap();
-        base
-    });
+    let open_base = mode_base(0o750);
     let linked_base = Test::with_base(|dir| {
         private_directory(&dir.join("target"));
         std::os::unix::fs::symlink("target", dir.join("run")).unwrap();
@@ -768,13 +772,7 @@ fn a_runtime_directory_that_others_could_reach_is_refused() {
     let linked_mara = Test::new();
     private_directory(&linked_mara.path().join("elsewhere"));
     std::os::unix::fs::symlink("../elsewhere", linked_mara.base.join("mara")).unwrap();
-    let open_mara = Test::new();
-    private_directory(&open_mara.base.join("mara"));
-    fs::set_permissions(
-        open_mara.base.join("mara"),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    let open_mara = mode_mara(0o755);
     for test in [
         &open_base,
         &sticky_base,

@@ -10,6 +10,8 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(debug_assertions)]
+use crate::browser::wait_until;
 use crate::{Test, WAIT, finish};
 
 /// The inodes of the directories the daemon `pid` watches.
@@ -122,39 +124,26 @@ fn a_sync_paused_at_its_system_calls_keeps_the_watcher_working() {
     let pauses = test.path().join("pauses");
     fs::create_dir(&pauses).unwrap();
     let paused = pauses.join("paused");
-    let derived = test.path().join("derived");
-    let derivations = || {
-        fs::read_to_string(&derived)
-            .unwrap_or_default()
-            .lines()
-            .count()
-    };
-    let wait_for = |what: &str, done: &dyn Fn() -> bool| {
-        let deadline = Instant::now() + WAIT;
-        while !done() {
-            assert!(Instant::now() < deadline, "{what}");
-            thread::sleep(Duration::from_millis(5));
-        }
-    };
+    let reports = crate::derived::Reports::new(test.path().join("derived"));
     let env = [
         ("MARA_TEST_PAUSE_WATCH", pauses.to_str().unwrap()),
-        ("MARA_TEST_DERIVED", derived.to_str().unwrap()),
+        ("MARA_TEST_DERIVED", reports.path().to_str().unwrap()),
     ];
     // `daemon start` derives its project, then syncs its watches.
     let pid = test.start_in(&project, &env);
-    wait_for("no sync after the first derivation", &|| paused.exists());
-    assert_eq!(derivations(), 1);
+    wait_until("no sync after the first derivation", || paused.exists());
+    assert_eq!(reports.seen(), 1);
     fs::remove_file(&paused).unwrap();
     wait_for_watches(pid, &[inode(&project.join("docs"))], &[]);
     // A read's sync stops before its system calls.
     let read = ["--format", "json", "item", "list"];
     let mut client = test.spawn_in(&project, &read);
-    wait_for("the read did not sync", &|| paused.exists());
+    wait_until("the read did not sync", || paused.exists());
     let document = project.join("docs/reqs.mara.md");
     let text = fs::read_to_string(&document).unwrap();
     fs::write(&document, text.replace("## Two", "## Deux")).unwrap();
-    wait_for("the edit was not derived while a sync was paused", &|| {
-        derivations() == 2
+    wait_until("the edit was not derived while a sync was paused", || {
+        reports.seen() == 2
     });
     // The read and the derivation's own sync go on.
     while client.try_wait().unwrap().is_none() {

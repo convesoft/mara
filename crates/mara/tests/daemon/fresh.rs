@@ -8,6 +8,7 @@ use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::caller::running_evaluation;
 use crate::mcp::Server;
 use crate::{Run, Test, WAIT, finish, settle};
 
@@ -305,30 +306,6 @@ const FAST: &str = ".include \"mara.dl\"\n.decl n(x: number)\n.decl bad(m: Mid, 
                     bad(m, 0) :- item(m, _, \"REQ-ONE\", _, _, _).\n\
                     .decl r_flagged(m: Mid)\nr_flagged(m) :- bad(m, _).\n";
 
-/// The process ID of the `souffle` process whose working directory lies in `temporary`, once
-/// one runs.
-pub(crate) fn souffle_in(temporary: &Path) -> u32 {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        for process in fs::read_dir("/proc").unwrap().flatten() {
-            let Some(pid) = process.file_name().to_str().and_then(|n| n.parse().ok()) else {
-                continue;
-            };
-            let (Ok(exe), Ok(cwd)) = (
-                fs::read_link(process.path().join("exe")),
-                fs::read_link(process.path().join("cwd")),
-            ) else {
-                continue;
-            };
-            if exe.file_name().is_some_and(|name| name == "souffle") && cwd.starts_with(temporary) {
-                return pid;
-            }
-        }
-        assert!(Instant::now() < deadline, "no souffle ran in {temporary:?}");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
 pub(crate) fn runs(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
 }
@@ -345,7 +322,7 @@ fn a_validation_answers_for_the_files_it_read_and_the_next_for_the_files_after()
     let pid = test.start_in(&root, &[]);
     test.wait_for_session(&root);
     let v1: Child = test.spawn_in(&root, validate);
-    let souffle = souffle_in(test.path());
+    let (_, souffle) = running_evaluation(test.path(), |_| true);
     fs::write(&program, FAST).unwrap();
     let v2 = test.run_in(&root, validate, &[]);
     assert!(runs(souffle), "V1's souffle ended before V2 answered");

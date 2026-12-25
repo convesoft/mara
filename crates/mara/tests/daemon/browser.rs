@@ -276,6 +276,18 @@ impl Browser {
         response
     }
 
+    /// Requires the daemon to serve the read from each allowed origin to each allowed project.
+    fn serves_allowed_reads(&self) {
+        for origin in [ORIGIN, SECOND] {
+            for root in [self.a(), self.c()] {
+                let request = self.read().from(origin).field("project", json!(root));
+                let response = self.served_by_daemon(&request);
+                assert_eq!(response.result(), self.direct(root, &["item", "list"]));
+                response.allows(origin);
+            }
+        }
+    }
+
     /// `--format json <args>` in direct mode in `root`: what the listener must answer.
     fn direct(&self, root: &Path, args: &[&str]) -> Value {
         let mut all = vec!["--format", "json"];
@@ -533,14 +545,7 @@ fn the_listener_serves_the_allowed_origins_on_the_allowed_projects() {
     );
     assert_eq!(read.json()["pid"], browser.pid);
     read.allows(ORIGIN);
-    for origin in [ORIGIN, SECOND] {
-        for root in [browser.a(), browser.c()] {
-            let request = browser.read().from(origin).field("project", json!(root));
-            let response = browser.served_by_daemon(&request);
-            assert_eq!(response.result(), browser.direct(root, &["item", "list"]));
-            response.allows(origin);
-        }
-    }
+    browser.serves_allowed_reads();
     // A symbolic link outside A to A names A.
     let link = browser.test.path().join("link-to-a");
     std::os::unix::fs::symlink(browser.a(), &link).unwrap();
@@ -896,14 +901,7 @@ fn a_start_while_the_listener_runs_changes_nothing() {
     let b = browser.refused("project B", &to_b, Some(ORIGIN));
     assert_eq!(b.status, 403, "{b:?}");
     assert_eq!(b.json(), project_refusal());
-    for origin in [ORIGIN, SECOND] {
-        for root in [browser.a(), browser.c()] {
-            let request = browser.read().from(origin).field("project", json!(root));
-            let response = browser.served_by_daemon(&request);
-            assert_eq!(response.result(), browser.direct(root, &["item", "list"]));
-            response.allows(origin);
-        }
-    }
+    browser.serves_allowed_reads();
 }
 
 #[test]
@@ -1060,7 +1058,7 @@ fn a_write_whose_answer_is_unsent_at_stop_gets_it_before_the_daemon_exits() {
 
 /// Waits until `done` holds, at most 10 s.
 #[cfg(debug_assertions)]
-fn wait_until(what: &str, done: impl Fn() -> bool) {
+pub(crate) fn wait_until(what: &str, done: impl Fn() -> bool) {
     let deadline = std::time::Instant::now() + super::WAIT;
     while !done() {
         assert!(
