@@ -44,3 +44,5 @@ Proof against the base `0c72cf8a`:
 - `pnpm run checks:fast` passes with 781 tests in `mara`, the same by name as the base. `verification-changes` and `test-changes` return only their `complete` row, with 1,276 tests in source before and after. No marker is lost or moved.
 
 Ruled out: `processes_in`, which returned process IDs, as the shared scan, because no caller reads the IDs and the deadline tests report the directory.
+
+Reported audit bugs in the edited code keep their behavior: `programs/interrupt.rs` can pass when the evaluation runs until its own deadline, and `convert/corpus.rs` skips its check of a next file that the base does not have.
