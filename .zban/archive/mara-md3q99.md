@@ -26,3 +26,12 @@ Proof: `pnpm run checks:fast`, exit 0.
 Ruled out: a target directory that all worktrees share, whose lock would make agents wait for each other, and a per-user cache, which needs saving and pruning.
 
 After the first review: a source needs Cargo's build lock, since a newly seeded worktree has none and a build could start there unseen. Compiled libraries are counted instead of packages, so that a worktree with only `cargo check` loses. A failed copy no longer fails the setup. Each has a test that fails on the first version. The time after the copy was measured on that first version.
+
+## Changed after the maintainer's question
+
+The main checkout is now the only source, and `scripts/refresh-coverage-baseline.sh` keeps it warm. This replaces the choice among worktrees and its comparison of lockfiles, described above.
+
+- The refresh builds the tests for the whole workspace and for `mara` alone. From an empty target directory the first compiled 182 third-party crates and the second 43. After both, `nx run mara:test --test init` and `nx run mara:build` compiled none.
+- New tests cover a lock held by Cargo, a missing lock, a failed copy and the builds of the refresh.
+
+Proof: `pnpm run checks:fast`, exit 0, on `main` at 75c393dc merged into this branch.

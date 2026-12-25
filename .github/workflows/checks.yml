@@ -36,10 +36,10 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Choose checks from the complete PR diff
+      - name: Choose checks from the complete diff of the PR or push
         id: scope
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: .github/scripts/integration-scope.sh
 
       # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.

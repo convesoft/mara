@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Collects the coverage baseline in the main checkout when it is missing or stale, so that new
-# worktrees copy a current one (scripts/copy-coverage-baseline.sh). Run it from any worktree after
+# Collects the coverage baseline in the main checkout when it is missing or stale, and builds the
+# tests there, so that new worktrees copy a current baseline (scripts/copy-coverage-baseline.sh) and
+# compiled dependencies (scripts/copy-dependency-builds.sh). Run it from any worktree after
 # cloning and after a pull request merges. It leaves the main checkout alone unless that is on
 # `main` with a clean tree, and then only fast-forwards it.
 #
-# A baseline is stale when its last refresh is 10 or more commits behind `main`, or when a commit
-# since changed `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`: cargo-affected refuses a
-# baseline of other dependencies or another toolchain, and nx-rust runs every test of a crate whose
-# manifest differs. `--force` collects every test again.
+# A baseline is stale when its last refresh is 10 or more commits behind `main`, not counting those
+# that change only the issues in `.zban/`, which no test reads, or when a commit since changed
+# `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`: cargo-affected refuses a baseline of other
+# dependencies or another toolchain, and nx-rust runs every test of a crate whose manifest differs.
+# `--force` collects every test again.
 #
 # A refresh re-collects the tests that the commits since the last one affect, or every test where
 # nx-rust finds that necessary. After commits that change no Rust code cargo-affected has nothing
@@ -34,10 +36,10 @@ git pull --quiet --ff-only
 
 record=target/affected/nx-rust-context.json
 refreshed=target/affected/refreshed-commit
-if [[ $force == false && -s target/affected/coverage.db && -s $record && -s $refreshed ]]; then
+if [[ $force == false && -d target/debug/build && -s target/affected/coverage.db && -s $record && -s $refreshed ]]; then
     last=$(< "$refreshed")
     if git cat-file -e "$last^{commit}" 2> /dev/null; then
-        behind=$(git rev-list --count "$last..HEAD")
+        behind=$(git rev-list --count "$last..HEAD" -- . ':(exclude).zban')
         builds=$(git diff --name-only "$last" HEAD -- Cargo.lock rust-toolchain.toml Cargo.toml 'crates/*/Cargo.toml')
         if (( behind < 10 )) && [[ -z $builds ]]; then
             echo "refresh-coverage-baseline: the baseline is $behind commits behind main; kept"
@@ -61,6 +63,12 @@ all_passed() {
         && [[ ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]]
 }
 pnpm install --frozen-lockfile > /dev/null
+# Cargo selects other features for the whole workspace than for `mara` alone, which one test suite
+# through Nx uses, so that each has builds of its own.
+for selection in --workspace --package=mara; do
+    ${queue[@]+"${queue[@]}"} cargo nextest run "$selection" --locked --no-run \
+        || echo "refresh-coverage-baseline: cannot build the tests with $selection; worktrees copy older builds" >&2
+done
 if [[ $force == true ]]; then
     collect --fullCollect
 else

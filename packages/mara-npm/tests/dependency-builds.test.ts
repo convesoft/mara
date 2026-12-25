@@ -1,5 +1,7 @@
-// scripts/copy-dependency-builds.sh (ADR-COPY-DEPENDENCY-BUILDS) in a disposable repository with
-// Git worktrees, whose build directories hold text in place of compiled crates.
+// The compiled dependencies that a new worktree takes from the main checkout
+// (ADR-COPY-DEPENDENCY-BUILDS), in a disposable repository with Git worktrees. Its build directory
+// holds text in place of compiled crates, and stand-ins for `cargo`, `pnpm` and `berth` log their
+// calls.
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -10,135 +12,140 @@ import { fileURLToPath } from "node:url";
 import { type TestContext, test } from "vitest";
 import { environment, temporaryDirectory } from "./support.ts";
 
-const SCRIPT = fileURLToPath(
-  new URL("../../../scripts/copy-dependency-builds.sh", import.meta.url),
-);
+const script = (name: string) =>
+  fileURLToPath(new URL(`../../../scripts/${name}.sh`, import.meta.url));
 
 function repository(t: TestContext) {
   const directory = fs.realpathSync(temporaryDirectory(t));
-  const env = environment(directory);
   const main = path.join(directory, "main");
-  const git = (...args: string[]) =>
+  const calls = path.join(directory, "calls");
+  const bin = path.join(directory, "bin");
+  const env: NodeJS.ProcessEnv = {
+    ...environment(directory),
+    CALLS: calls,
+    PATH: `${bin}:${process.env.PATH}`,
+  };
+  const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], {
-      cwd: fs.existsSync(main) ? main : directory,
+      cwd,
       env,
     });
-  git("init", "--quiet", main);
+  fs.mkdirSync(bin);
+  const standIn = (name: string, text: string) =>
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  standIn("berth", 'exec "$@"');
+  standIn("cargo", 'echo "cargo $*" >>"$CALLS"; exit "${CARGO_STATUS:-0}"');
+  standIn(
+    "pnpm",
+    `echo "pnpm $1 $2 $3" >>"$CALLS"; [ "$1" = nx ] || exit 0
+mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >target/affected/nx-rust-context.json`,
+  );
+
+  git(directory, "init", "--quiet", "--bare", "--initial-branch=main", "origin.git");
+  git(directory, "clone", "--quiet", "origin.git", "main");
+  git(main, "checkout", "--quiet", "-B", "main");
   fs.mkdirSync(path.join(main, "crates", "mara"), { recursive: true });
-  for (const file of [
-    "Cargo.lock",
-    "Cargo.toml",
-    "rust-toolchain.toml",
-    "crates/mara/Cargo.toml",
-  ]) {
-    fs.writeFileSync(path.join(main, file), `${file}\n`);
-  }
-  git("add", ".");
-  git("commit", "--quiet", "--message", "first");
+  fs.writeFileSync(path.join(main, "crates", "mara", "Cargo.toml"), "");
+  fs.writeFileSync(path.join(main, ".gitignore"), "target\n");
+  git(main, "add", ".");
+  git(main, "commit", "--quiet", "--message", "first");
+  git(main, "push", "--quiet", "--set-upstream", "origin", "main");
+
+  const debug = path.join(main, "target", "debug");
+  const build = (...packages: string[]) => {
+    for (const name of packages) {
+      fs.mkdirSync(path.join(debug, "build", name), { recursive: true });
+      fs.writeFileSync(path.join(debug, "build", name, "out"), "built in main");
+    }
+    fs.writeFileSync(path.join(debug, ".cargo-build-lock"), "");
+  };
   const worktree = (name: string) => {
     const root = path.join(directory, name);
-    git("worktree", "add", "--quiet", "--detach", root);
+    git(main, "worktree", "add", "--quiet", "--detach", root);
     return root;
   };
-  const build = (root: string, ...packages: string[]) => {
-    for (const name of packages) {
-      const unit = path.join(root, "target", "debug", "build", name);
-      fs.mkdirSync(unit, { recursive: true });
-      fs.writeFileSync(path.join(unit, "lib.rlib"), `built in ${path.basename(root)}`);
-    }
-    fs.writeFileSync(path.join(root, "target", "debug", ".cargo-build-lock"), "");
-  };
   const copy = (root: string) => {
-    const result = spawnSync(SCRIPT, { cwd: root, env, encoding: "utf8" });
+    const result = spawnSync(script("copy-dependency-builds"), {
+      cwd: root,
+      env,
+      encoding: "utf8",
+    });
     assert.equal(result.status, 0, result.stderr);
     const from = path.join(root, "target", "debug", "build");
-    return Object.fromEntries(
-      (fs.existsSync(from) ? fs.readdirSync(from) : [])
-        .sort()
-        .map((name) => [name, fs.readFileSync(path.join(from, name, "lib.rlib"), "utf8")]),
-    );
+    return fs.existsSync(from) ? fs.readdirSync(from).sort() : [];
   };
-  return { worktree, build, copy };
+  const refresh = (extra: NodeJS.ProcessEnv = {}) => {
+    fs.rmSync(calls, { force: true });
+    const result = spawnSync(script("refresh-coverage-baseline"), {
+      cwd: main,
+      env: { ...env, ...extra },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n") : [];
+  };
+  return { debug, build, worktree, copy, refresh };
 }
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
-test("a new worktree copies the dependencies of the fullest build and no workspace crate", (t) => {
-  const { worktree, build, copy } = repository(t);
-  build(worktree("small"), "serde");
-  build(worktree("full"), "serde", "wasmtime", "mara");
-  assert.deepEqual(copy(worktree("new")), {
-    serde: "built in full",
-    wasmtime: "built in full",
-  });
-});
-
-// @mara verifies ADR-COPY-DEPENDENCY-BUILDS
-test("a build of other dependencies is not copied", (t) => {
-  const { worktree, build, copy } = repository(t);
-  const other = worktree("other");
-  build(other, "serde");
-  fs.appendFileSync(path.join(other, "Cargo.lock"), "changed\n");
-  assert.deepEqual(copy(worktree("new")), {});
+test("a new worktree copies the main checkout's dependencies and no workspace crate", (t) => {
+  const { build, worktree, copy } = repository(t);
+  build("serde", "wasmtime", "mara");
+  assert.deepEqual(copy(worktree("new")), ["serde", "wasmtime"]);
 });
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
 test("a worktree that has a debug build keeps it", (t) => {
-  const { worktree, build, copy } = repository(t);
-  build(worktree("full"), "serde", "wasmtime");
+  const { build, worktree, copy } = repository(t);
+  build("serde", "wasmtime");
   const own = worktree("own");
-  build(own, "serde");
-  assert.deepEqual(copy(own), { serde: "built in own" });
+  fs.mkdirSync(path.join(own, "target", "debug", "build", "serde"), { recursive: true });
+  assert.deepEqual(copy(own), ["serde"]);
 });
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
-test("a build directory that Cargo has locked is not copied until the build ends", async (t) => {
-  const { worktree, build, copy } = repository(t);
-  const busy = worktree("busy");
-  build(busy, "serde");
-  const holder = spawn(
-    "flock",
-    [path.join(busy, "target", "debug", ".cargo-build-lock"), "sh", "-c", "echo held; read -r _"],
-    { stdio: ["pipe", "pipe", "inherit"] },
-  );
+test("nothing is copied while Cargo builds in the main checkout or without its lock", async (t) => {
+  const { debug, build, worktree, copy } = repository(t);
+  build("serde");
+  const lock = path.join(debug, ".cargo-build-lock");
+  const holder = spawn("flock", [lock, "sh", "-c", "echo held; read -r _"], {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
   t.onTestFinished(() => void holder.kill());
   await once(holder.stdout, "data");
-  assert.deepEqual(copy(worktree("new")), {});
+  const root = worktree("new");
+  assert.deepEqual(copy(root), []);
   holder.stdin.end();
   await once(holder, "close");
-  assert.deepEqual(copy(worktree("next")), { serde: "built in busy" });
-});
-
-// @mara verifies ADR-COPY-DEPENDENCY-BUILDS
-test("a worktree in which Cargo has not built yet is no source", (t) => {
-  const { worktree, build, copy } = repository(t);
-  const source = worktree("source");
-  build(source, "serde");
-  const seeded = worktree("seeded");
-  copy(seeded);
-  fs.rmSync(path.join(source, "target"), { recursive: true });
-  assert.deepEqual(copy(worktree("new")), {});
-});
-
-// @mara verifies ADR-COPY-DEPENDENCY-BUILDS
-test("a worktree that Cargo only checked loses to one that it built", (t) => {
-  const { worktree, build, copy } = repository(t);
-  const checked = worktree("checked");
-  build(checked, "serde", "syn", "wasmtime");
-  for (const name of ["serde", "syn", "wasmtime"]) {
-    const unit = path.join(checked, "target", "debug", "build", name);
-    fs.renameSync(path.join(unit, "lib.rlib"), path.join(unit, "lib.rmeta"));
-  }
-  build(worktree("built"), "serde");
-  assert.deepEqual(copy(worktree("new")), { serde: "built in built" });
+  fs.rmSync(lock);
+  assert.deepEqual(copy(root), []);
+  fs.writeFileSync(lock, "");
+  assert.deepEqual(copy(root), ["serde"]);
 });
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
 test("a copy that fails leaves no build and does not fail the setup", (t) => {
-  const { worktree, build, copy } = repository(t);
-  const source = worktree("source");
-  build(source, "serde", "wasmtime");
-  fs.chmodSync(path.join(source, "target", "debug", "build", "wasmtime", "lib.rlib"), 0);
-  const target = worktree("new");
-  assert.deepEqual(copy(target), {});
-  assert.deepEqual(fs.readdirSync(path.join(target, "target")), []);
+  const { debug, build, worktree, copy } = repository(t);
+  build("serde", "wasmtime");
+  fs.chmodSync(path.join(debug, "build", "wasmtime", "out"), 0);
+  const root = worktree("new");
+  assert.deepEqual(copy(root), []);
+  assert.deepEqual(fs.readdirSync(path.join(root, "target")), []);
+});
+
+// @mara verifies ADR-COPY-DEPENDENCY-BUILDS
+test("a refresh builds the main checkout's tests with both feature selections", (t) => {
+  const { build, refresh } = repository(t);
+  const all = [
+    "pnpm install --frozen-lockfile ",
+    "cargo nextest run --workspace --locked --no-run",
+    "cargo nextest run --package=mara --locked --no-run",
+    "pnpm nx run cargo-workspace:coverage-baseline",
+  ];
+  // A build that fails leaves the baseline to be collected.
+  assert.deepEqual(refresh({ CARGO_STATUS: "1" }), all);
+  // The baseline is current, but there is no build to copy.
+  assert.deepEqual(refresh(), all);
+  build("serde");
+  assert.deepEqual(refresh(), []);
 });

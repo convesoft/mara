@@ -38,7 +38,9 @@
         "{workspaceRoot}/scripts/build-souffle-wasm.sh",
         "{workspaceRoot}/scripts/cached-souffle.sh",
         "{workspaceRoot}/scripts/copy-dependency-builds.sh",
+        "{workspaceRoot}/scripts/refresh-coverage-baseline.sh",
         "{workspaceRoot}/scripts/test-evidence.mjs",
+        "{workspaceRoot}/.github/scripts/integration-scope.sh",
         "{workspaceRoot}/.github/workflows/release.yml",
         "{workspaceRoot}/crates/mara/tests/code/add.rs"
       ],
