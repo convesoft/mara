@@ -1,6 +1,3 @@
-// The helper that runs the scripts: a script that exits before it reads its standard input still
-// gives its exit status.
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

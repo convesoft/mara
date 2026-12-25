@@ -12,7 +12,7 @@ import path from "node:path";
 import type { TestContext } from "vitest";
 import { releasePackages, root } from "../scripts/packages.mjs";
 
-export const scripts = path.join(root, ".github", "scripts");
+const scripts = path.join(root, ".github", "scripts");
 // A version without a prerelease part: npm 12 refuses a dry run only of such a published version.
 export const version = "0.0.1";
 export interface ReleasePackage {
@@ -124,17 +124,13 @@ export function outputs(env: Environment): Record<string, string> {
 }
 
 // Packs a package of the version with `npm pack`, with `bin/mara` printing `printed` when given,
-// and returns the tarball's bytes. `salt` makes another tarball of the same name and version.
-export function pack(
-  directory: string,
-  name: string,
-  { printed, salt = "" }: { printed?: string; salt?: string } = {},
-) {
+// and returns the tarball's bytes.
+export function pack(directory: string, name: string, { printed }: { printed?: string } = {}) {
   const source = fs.mkdtempSync(path.join(directory, "package-"));
   const manifest: Record<string, unknown> = {
     name,
     version,
-    description: `test ${salt}`,
+    description: "test ",
     license: "MIT",
   };
   if (printed !== undefined) {
@@ -162,14 +158,11 @@ export function pack(
 }
 
 // A directory holding a tarball of every package of the version, named as `npm pack` names it.
-export function tarballDirectory(directory: string, { printed }: { printed?: string } = {}) {
+export function tarballDirectory(directory: string) {
   const tarballs = path.join(directory, "tarballs");
   fs.mkdirSync(tarballs, { recursive: true });
   for (const entry of packages) {
-    fs.writeFileSync(
-      path.join(tarballs, entry.tarball),
-      pack(directory, entry.name, entry.native ? {} : { printed }),
-    );
+    fs.writeFileSync(path.join(tarballs, entry.tarball), pack(directory, entry.name));
   }
   return tarballs;
 }
@@ -317,12 +310,12 @@ export async function startRegistry(t: TestContext) {
     log,
     // How many reads a version that `npm publish` sends stays absent, as on npm's replicas.
     hiddenReads: 0,
-    // Adds a version, as published before the test, with `shasum` in place of the tarball's.
+    // Adds a version, as published before the test.
     add(
       name: string,
       manifest: PackageVersion,
       tarball: Buffer,
-      { shasum, hiddenReads = 0 }: { shasum?: string; hiddenReads?: number } = {},
+      { hiddenReads = 0 }: { hiddenReads?: number } = {},
     ): RegistryDocument {
       const document = documents.get(name) ?? { versions: {}, tags: {}, taggedReads: 0 };
       documents.set(name, document);
@@ -334,7 +327,7 @@ export async function startRegistry(t: TestContext) {
         },
         tarball,
         file: `${name.replace(/^.*\//, "")}-${manifest.version}.tgz`,
-        shasum: shasum ?? sha1(tarball),
+        shasum: sha1(tarball),
         integrity: `sha512-${createHash("sha512").update(tarball).digest("base64")}`,
         hiddenReads,
       };
@@ -577,7 +570,6 @@ export async function startGitHub(t: TestContext) {
     assets(tag: string) {
       return releases.get(tag)?.assets ?? [];
     },
-    // Adds a run of a workflow file.
     run(file: string, run: WorkflowRun) {
       runs.set(file, [...(runs.get(file) ?? []), run]);
     },
@@ -593,7 +585,6 @@ export async function startGitHub(t: TestContext) {
   return github;
 }
 
-// Runs git in a directory with the test's environment.
 export function git(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) {
   return execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
 }
