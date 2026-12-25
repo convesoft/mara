@@ -25,6 +25,31 @@ export const NO_WORK = {
   program_runs: 0,
 };
 
+/** The result of `answer`, whose `text` is the printed JSON, with `work` when `stats` is asked for. */
+export function unwrap(answer, work, stats) {
+  const reply = JSON.parse(answer.text);
+  if (answer.failed) {
+    throw new MaraError(reply, stats ? work : undefined);
+  }
+  return stats ? { result: reply, stats: work } : reply;
+}
+
+/** The response that holds the WebAssembly module of `name` at `url`. */
+export async function fetchModule(name, url) {
+  let response;
+  try {
+    response = await fetch(url);
+  } catch (error) {
+    throw new Error(`cannot load ${name}'s WebAssembly module ${url}: ${error.message}`);
+  }
+  if (!response.ok) {
+    throw new Error(
+      `cannot load ${name}'s WebAssembly module ${url}: HTTP status ${response.status}`,
+    );
+  }
+  return response;
+}
+
 /** A refusal before the operation ran. */
 export function failure(code, message, stats) {
   const reply = { format_version: 1, error: { code, message, diagnostics: [] } };

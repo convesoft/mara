@@ -1,17 +1,10 @@
 // The types of the Node library: a client of one project, whose operations are typed in
 // `operations.d.ts`.
 
-import type { Client as ClientInterface, Diagnostic, FailureReply, Stats } from "./operations.js";
+import type { Client as ClientInterface } from "./operations.js";
 
 export type * from "./operations.js";
-
-/** A failed request. `stats` is set when the call asked for debug stats. */
-export declare class MaraError extends Error {
-  readonly code: string;
-  readonly diagnostics: Diagnostic[];
-  readonly reply: FailureReply;
-  readonly stats?: Stats;
-}
+export { MaraError } from "./operations.js";
 
 export interface ClientOptions {
   /** The project root, relative to the working directory when the client is created. */

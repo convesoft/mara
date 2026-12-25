@@ -6,7 +6,14 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 
-import { MaraError, checkName, cloneArgs, invalidArgument, stringify } from "../browser/errors.js";
+import {
+  MaraError,
+  checkName,
+  cloneArgs,
+  invalidArgument,
+  stringify,
+  unwrap,
+} from "../browser/errors.js";
 
 export { MaraError };
 
@@ -77,11 +84,7 @@ export class Client {
     checkName(name, stats);
     const text = stringify(cloneArgs(args, stats), stats) ?? "null";
     const answer = JSON.parse(await addon().call(name, text, this.#project, cwd, noDaemon));
-    const reply = JSON.parse(answer.text);
-    if (answer.failed) {
-      throw new MaraError(reply, stats ? answer.stats : undefined);
-    }
-    return stats ? { result: reply, stats: answer.stats } : reply;
+    return unwrap(answer, answer.stats, stats);
   }
 }
 

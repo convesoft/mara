@@ -4,7 +4,7 @@
 // `mara mcp` checks a tool call, the required ones included; the daemon checks their values, and
 // its refusal of a value is the call's `invalid-argument`.
 
-import { MaraError, checkName, cloneArgs, failure, invalidArgument, stringify } from "./errors.js";
+import { checkName, cloneArgs, failure, invalidArgument, stringify, unwrap } from "./errors.js";
 
 /** The version of the listener's requests. */
 const PROTOCOL_VERSION = 1;
@@ -199,12 +199,7 @@ export class DaemonClient {
     if (response.status !== 200) {
       throw failure(refusalCode(answer), answer.message, stats);
     }
-    const reply = JSON.parse(answer.text);
-    const work = { format_version: 1, ...answer.work };
-    if (answer.failed) {
-      throw new MaraError(reply, stats ? work : undefined);
-    }
-    return stats ? { result: reply, stats: work } : reply;
+    return unwrap(answer, { format_version: 1, ...answer.work }, stats);
   }
 }
 
