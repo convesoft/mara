@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04
@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04-arm
