@@ -624,20 +624,23 @@ pub fn hub_writes() -> [[&'static str; 4]; 2] {
     ]
 }
 
+/// A hub at each size with shared notes and trailing definitions, whose item is moved by hand.
+pub fn moved_hubs() -> [(usize, Hub); PULL_REQUEST_SIZES.len()] {
+    PULL_REQUEST_SIZES.map(|size| {
+        let hub = Hub::with_mentions(size);
+        hub.add_trailing_definitions();
+        hub.move_hub();
+        (size, hub)
+    })
+}
+
 /// `project fix` after the hub item is moved by hand rewrites every edge's link: a cold request
 /// and 1 parse per distinct content written, and nothing more. A second fix finds nothing to
 /// write.
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn moved_hub_fix_counts() {
-    let hubs: Vec<(usize, Hub)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| (size, Hub::with_mentions(size)))
-        .collect();
-    for (_, hub) in &hubs {
-        hub.add_trailing_definitions();
-        hub.move_hub();
-    }
+    let hubs = moved_hubs();
     // Every file the fix writes last changed at least 2 s before.
     restore::settle(SystemTime::now());
     for (size, hub) in &hubs {

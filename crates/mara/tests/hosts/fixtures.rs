@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use crate::corpus::write;
 use crate::grammars::{declare, fixture, pin};
 use crate::node::Host;
 use crate::rule_projects;
@@ -204,12 +205,6 @@ pub fn copy(from: &Path, to: &Path) {
             fs::copy(entry.path(), target).unwrap();
         }
     }
-}
-
-fn write(root: &Path, path: &str, contents: &str) {
-    let path = root.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, contents).unwrap();
 }
 
 /// Runs `mara <args>` in direct mode in `directory`, with the test's directory as `HOME`, which
