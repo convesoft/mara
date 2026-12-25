@@ -84,7 +84,7 @@ function scalar(name, kind, value, stats) {
  * positional arguments, options and inputs. Throws the refusal of arguments that `mara mcp` would
  * reject before the operation runs.
  */
-export function request(name, args, project, stats) {
+function request(name, args, project, stats) {
   checkName(name, stats);
   const rejected = (message) => invalidArgument(message, stats);
   const words = name === "search" || name === "get" ? [name] : name.split("_");

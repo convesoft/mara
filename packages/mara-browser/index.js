@@ -1,7 +1,7 @@
 // Mara in the browser: a workspace (REQ-BROWSER-LOCAL-WORKSPACE), the document operations on
 // supplied files, run by Mara's WebAssembly module in a dedicated worker, with the change set of
 // what they and the caller changed; and a client of the daemon's listener (`daemon.js`). Every
-// method is asynchronous and throws nothing: a failure rejects its promise.
+// method but `close` is asynchronous and throws nothing: a failure rejects its promise.
 
 import { tools } from "./daemon.js";
 import { MaraError, NO_WORK, checkName, invalidArgument } from "./errors.js";
