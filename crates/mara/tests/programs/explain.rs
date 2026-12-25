@@ -411,6 +411,16 @@ outer(m) :- middle(m), title(m, _).
             })
             .collect();
         assert_eq!(found, named, "{rule}: {proof:#}");
+        // `m` is REQ-A in each of these, so their own facts are about it.
+        let relation = step["relation"].as_str().unwrap();
+        if ["outer", "middle", "state"].contains(&relation) {
+            assert_eq!(step["atom"], format!("{relation}(\"{}\")", mid(1)));
+            let children = step["children"].as_array().unwrap().iter();
+            for fact in children.filter(|child| child.get("path").is_some()) {
+                let about = [item_leaf(1), title_leaf(1)].contains(fact);
+                assert!(about, "{rule}: {proof:#}");
+            }
+        }
     }
     let absent = json!({"absent": "edge(_,m,_,_,_)"});
     let titles = [1, 2, 3].map(title_leaf);
