@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::fresh::item;
-use crate::{Run, Test, WAIT, finish, signal};
+use crate::reads::wait_for_pause;
+use crate::{Run, Test, create, finish, signal};
 
 /// A daemon of the test whose writer waits at each pause point, and the directory of its
 /// pauses.
@@ -34,22 +35,7 @@ impl Paused {
 
     /// Waits until the writer pauses, while `client` runs: what `paused` holds.
     fn wait(&self, client: &mut Child) -> String {
-        let paused = self.pauses.join("paused");
-        let deadline = Instant::now() + WAIT;
-        loop {
-            if let Ok(contents) = fs::read_to_string(&paused) {
-                return contents;
-            }
-            assert!(
-                client.try_wait().unwrap().is_none(),
-                "the client ended before the daemon's writer paused"
-            );
-            assert!(
-                Instant::now() < deadline,
-                "the daemon's writer did not pause"
-            );
-            thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_pause(&self.pauses.join("paused"), client)
     }
 
     /// Lets the writer go on from its pause.
@@ -128,19 +114,6 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
-const CREATE: &[&str] = &[
-    "item",
-    "create",
-    "requirement",
-    "docs/reqs.mara.md",
-    "--title",
-    "Four",
-    "--field",
-    "status=draft",
-    "--body",
-    "Text.",
-];
-
 /// The client fails with `daemon-lost` and exit status 1.
 #[track_caller]
 fn assert_lost(run: &Run, pid: u32) {
@@ -160,7 +133,7 @@ fn a_create_whose_daemon_is_killed_before_step_2_changes_nothing() {
     let project = test.project();
     let before = tree(&project);
     let daemon = Paused::start(&test);
-    let mut client = test.spawn_in(&project, CREATE);
+    let mut client = test.spawn_in(&project, &create("Four"));
     assert_eq!(daemon.wait(&mut client), "", "the pause before step 2");
     signal(daemon.pid, libc::SIGKILL);
     let run = finish(client);
@@ -202,7 +175,7 @@ fn a_write_through_the_daemon_runs_the_write_procedure_to_its_end() {
     let test = Test::new();
     let project = test.project();
     let daemon = Paused::start(&test);
-    let mut client = test.spawn_in(&project, CREATE);
+    let mut client = test.spawn_in(&project, &create("Four"));
     // The daemon's writer, not the client, pauses: the daemon runs the write.
     assert_eq!(daemon.wait(&mut client), "");
     daemon.release();
@@ -223,21 +196,7 @@ fn ten_creates_sent_at_once_all_land() {
     test.start_in(&project, &[]);
     let titles: Vec<String> = (0..10).map(|n| format!("Many {n}")).collect();
     let children: Vec<Child> = (titles.iter())
-        .map(|title| {
-            let args = [
-                "item",
-                "create",
-                "requirement",
-                "docs/reqs.mara.md",
-                "--title",
-                title,
-                "--field",
-                "status=draft",
-                "--body",
-                "Text.",
-            ];
-            test.spawn_in(&project, &args)
-        })
+        .map(|title| test.spawn_in(&project, &create(title)))
         .collect();
     for child in children {
         finish(child).succeeded();

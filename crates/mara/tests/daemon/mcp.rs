@@ -16,7 +16,7 @@ use crate::{STOPPED, Test, mara, signal};
 const CLI_READ: &[&str] = &["--debug-stats", "--format", "json", "item", "list"];
 const TOOL: &str = "item_list";
 
-/// A `mara --debug-stats mcp` session of the test.
+/// A `mara mcp` session of the test.
 pub(crate) struct Server {
     pub(crate) child: Child,
     /// Lines of stdout, read on a thread of their own, so that a test can see that a call has
@@ -26,7 +26,7 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    /// Starts the server in `directory` with `options`, and initializes the session.
+    /// Starts `mara --debug-stats mcp <options>` in `directory`, and initializes the session.
     pub(crate) fn start(
         test: &Test,
         directory: &Path,
@@ -38,8 +38,18 @@ impl Server {
             .chain(options)
             .copied()
             .collect();
+        Server::with_args(test, directory, &args, env)
+    }
+
+    /// Starts `mara <args>`, an MCP server, in `directory`, and initializes the session.
+    pub(crate) fn with_args(
+        test: &Test,
+        directory: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Server {
         let mut child = crate::spawn(
-            test.command_in(directory, &mara(), &args, env)
+            test.command_in(directory, &mara(), args, env)
                 .stdin(std::process::Stdio::piped()),
         );
         let stdout: ChildStdout = child.stdout.take().unwrap();
@@ -55,17 +65,16 @@ impl Server {
         let mut server = Server {
             child,
             lines,
-            next: 1,
+            next: 0,
         };
         let params = json!({
             "protocolVersion": "2025-11-25",
             "capabilities": {},
             "clientInfo": {"name": "mara-tests", "version": "1"},
         });
-        server.send("initialize", params);
-        server
-            .receive(crate::RUN_WAIT)
-            .expect("an answer to initialize");
+        let id = server.send("initialize", params);
+        let response = (server.receive(crate::RUN_WAIT)).expect("an answer to initialize");
+        assert_eq!(response["id"], id, "{response}");
         server.line(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         server
     }
@@ -76,14 +85,16 @@ impl Server {
         stdin.flush().unwrap();
     }
 
-    fn send(&mut self, method: &str, params: Value) {
+    /// Sends a request: its ID.
+    pub(crate) fn send(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next;
         self.next += 1;
         self.line(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        id
     }
 
     /// The next message, if one comes within `wait`.
-    fn receive(&self, wait: Duration) -> Option<Value> {
+    pub(crate) fn receive(&self, wait: Duration) -> Option<Value> {
         let line = self.lines.recv_timeout(wait).ok()?;
         Some(serde_json::from_str(&line).unwrap())
     }
@@ -148,10 +159,8 @@ impl Server {
 
 /// The JSON result and the counts of the CLI read in direct mode.
 fn direct(test: &Test, project: &Path) -> (String, Value) {
-    let run = test.direct(project, CLI_READ);
-    assert!(run.status.success(), "{run:?}");
-    let stats = serde_json::from_str(run.stderr.lines().last().unwrap()).unwrap();
-    (run.stdout.trim_end().to_owned(), stats)
+    let run = test.direct(project, CLI_READ).succeeded();
+    (run.stdout.trim_end().to_owned(), crate::stats(&run))
 }
 
 /// The counts of `stats` multiplied by `factor`.
