@@ -11,13 +11,14 @@ use crate::daemons::Daemons;
 use crate::{PULL_REQUEST_SIZES, SEED, cli, scaling};
 
 /// A runtime directory of the test, mode 0700, whose daemons are killed when it is dropped.
-struct Runtime {
-    daemons: Daemons,
-    dir: tempfile::TempDir,
+pub(crate) struct Runtime {
+    /// Declared first, so that they are killed before the directory goes.
+    pub(crate) daemons: Daemons,
+    pub(crate) dir: tempfile::TempDir,
 }
 
 impl Runtime {
-    fn new() -> Runtime {
+    pub(crate) fn new() -> Runtime {
         // Short enough for the socket path.
         let dir = tempfile::Builder::new()
             .prefix("mara-run-")

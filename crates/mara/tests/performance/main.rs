@@ -28,6 +28,9 @@ mod legacy_project;
 mod mcp;
 mod pause_points;
 mod prime;
+#[cfg(target_os = "linux")]
+#[path = "../support/requests.rs"]
+mod requests;
 mod restore;
 mod results;
 mod scaling;
