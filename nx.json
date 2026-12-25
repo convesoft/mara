@@ -2,31 +2,33 @@
   "$schema": "./node_modules/nx/schemas/nx-schema.json",
   "cacheDirectory": ".nx/cache",
   "namedInputs": {
-    "default": ["{projectRoot}/**/*", "sharedGlobals"],
-    "production": ["default"],
-    "sharedGlobals": []
+    "maraRuntime": [
+      { "env": "TMPDIR" },
+      { "env": "MARA_TEST_PAUSE" },
+      { "env": "MARA_TEST_PAUSE_EVALUATION" },
+      { "env": "MARA_TEST_PAUSE_WATCH" },
+      { "env": "MARA_TEST_DERIVED" },
+      { "env": "MARA_TEST_IDLE_SECONDS" },
+      { "env": "MARA_TEST_GRAMMAR_LOAD_MS" },
+      { "env": "MARA_TEST_GRAMMAR_BUDGET_MS" },
+      { "env": "MARA_TEST_GRAMMAR_STALL" },
+      { "env": "MARA_TEST_GRAMMAR_LOAD_STALL" },
+      { "env": "MARA_TEST_GRAMMAR_EVENTS" },
+      { "env": "MARA_TEST_GRAMMAR_CATALOG" },
+      { "env": "MARA_TEST_PAUSE_ANSWER" },
+      {
+        "runtime": "s=${CARGO_TARGET_DIR:-target}/souffle-2.5/souffle; ls -Ln \"$s\" 2>&1 | cut -c1-10; sha256sum \"$s\" 2>&1; true"
+      }
+    ]
   },
   "plugins": [
     {
       "plugin": "@nx/js/typescript",
       "options": {
-        "typecheck": {
-          "targetName": "typecheck"
-        },
-        "build": {
-          "targetName": "build",
-          "configName": "tsconfig.lib.json",
-          "buildDepsName": "build-deps",
-          "watchDepsName": "watch-deps"
-        }
+        "build": true
       }
     },
-    {
-      "plugin": "@nx/oxlint",
-      "options": {
-        "targetName": "lint"
-      }
-    },
+    "@nx/oxlint",
     {
       "plugin": "@convesoft/nx-rust",
       "options": {

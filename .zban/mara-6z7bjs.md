@@ -33,7 +33,7 @@ Check the sibling executable path in the test and validation cache keys. Exercis
 
 Make pack-native and validation resolve the same artifacts as Cargo. Share hook inputs and narrow validation outputs once lookup is fixed.
 
-- [ ] Shared named inputs for the hooks and the Soufflé key, used by both targets
+- [x] Shared named inputs for the hooks and the Soufflé key, used by both targets. mara-trjcsa adds one input, `maraRuntime` in `nx.json`, with `TMPDIR`, the 12 hooks and the Soufflé probe. The probe still reads `${CARGO_TARGET_DIR:-target}`, so the decision above now changes it in one place.
 - [ ] `pack-native` resolves Soufflé from the artifact directory
 - [ ] `mara:validate`'s dependency-output glob is narrowed to what it reads, once the tests cover the lookup paths
 
