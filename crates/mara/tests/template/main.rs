@@ -260,8 +260,8 @@ impl Project {
         }
     }
 
-    /// `project validate`: each diagnostic as (code, ID). Requires the outcome and the exit
-    /// status to agree with the diagnostics.
+    /// `project validate`: each diagnostic as (code, ID). Requires each to be an error, as both
+    /// templates declare every invariant, and the outcome and the exit status to agree.
     #[track_caller]
     pub fn validate(&self) -> BTreeSet<(String, String)> {
         let run = self.mara(&["project", "validate"]);
@@ -281,9 +281,10 @@ impl Project {
             diagnostics.len(),
             "a repeated diagnostic: {run:#?}"
         );
-        let errors = diagnostics.iter().any(|d| d["severity"] == "error");
-        assert_eq!(run.json["valid"], !errors, "{run:#?}");
-        assert_eq!(run.status, i32::from(errors), "{run:#?}");
+        let errors = diagnostics.iter().all(|d| d["severity"] == "error");
+        assert!(errors, "a diagnostic that is no error: {run:#?}");
+        assert_eq!(run.json["valid"], found.is_empty(), "{run:#?}");
+        assert_eq!(run.status, i32::from(!found.is_empty()), "{run:#?}");
         found
     }
 
@@ -295,7 +296,7 @@ impl Project {
     }
 
     /// The rows of `query execute <name>` (or `query view`) with `args`, each as its values
-    /// with MIDs named by ID.
+    /// with MIDs named by ID. Requires no row twice.
     #[track_caller]
     pub fn rows(&self, operation: &str, name: &str, args: &[&str]) -> BTreeSet<Vec<String>> {
         let mut command = vec!["query", operation, name, "--limit", "100"];
@@ -303,20 +304,35 @@ impl Project {
         let run = self.mara(&command);
         assert_eq!(run.status, 0, "{run:#?}");
         assert_eq!(run.json["next_cursor"], Value::Null, "{run:#?}");
-        run.json["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| {
-                let values = row["values"].as_array().unwrap();
-                values.iter().map(|value| self.named(value)).collect()
-            })
-            .collect()
+        let rows = run.json["rows"].as_array().unwrap();
+        let found: BTreeSet<Vec<String>> = rows.iter().map(|row| self.values(row)).collect();
+        assert_eq!(found.len(), rows.len(), "a repeated row: {run:#?}");
+        found
     }
 
-    /// `query report <name> --id <id>` with `args`: the item's outcome, and for each row that
-    /// caused it either `proof` or `unexplained: <reason>`. Requires every row to have one or
-    /// the other, and exit status 0 only when every row is explained.
+    /// The values of `row`, with MIDs named by ID.
+    fn values(&self, row: &Value) -> Vec<String> {
+        let values = row["values"].as_array().unwrap();
+        values.iter().map(|value| self.named(value)).collect()
+    }
+
+    /// A row of an invariant as `relation(values)`.
+    fn invariant_row(&self, row: &Value) -> String {
+        let relation = row["relation"].as_str().unwrap();
+        format!("{relation}({})", self.values(row).join(", "))
+    }
+
+    /// A row of a gate, which has a role, as `role relation(values)`.
+    fn gate_row(&self, row: &Value) -> String {
+        format!(
+            "{} {}",
+            row["role"].as_str().unwrap(),
+            self.invariant_row(row)
+        )
+    }
+
+    /// `query report <name> --id <id>` with `args`: the item's outcome, and each row that caused it
+    /// as in [`Project::gate`], without a role for an invariant. Requires a proof of every row, and so exit status 0.
     #[track_caller]
     pub fn report(&self, name: &str, id: &str, args: &[&str]) -> (String, Vec<String>) {
         let mut command = vec!["query", "report", name, "--id", id, "--limit", "100"];
@@ -326,20 +342,15 @@ impl Project {
             .as_str()
             .unwrap_or_else(|| panic!("no report: {run:#?}"))
             .to_owned();
-        let rows: Vec<String> = (run.json["rows"].as_array().unwrap().iter())
-            .map(|row| match row.get("proof") {
-                Some(_) => "proof".to_owned(),
-                None => {
-                    let reason = row["unexplained"].as_str().unwrap_or_else(|| {
-                        panic!("a row with neither a proof nor a reason: {run:#?}")
-                    });
-                    format!("unexplained: {reason}")
-                }
-            })
-            .collect();
-        let explained = rows.iter().all(|row| row == "proof");
-        assert_eq!(run.status, i32::from(!explained), "{run:#?}");
-        (outcome, rows)
+        let rows = run.json["rows"].as_array().unwrap();
+        let explained = rows.iter().all(|row| row["proof"].is_object());
+        assert!(explained, "a row without a proof: {run:#?}");
+        assert_eq!(run.status, 0, "{run:#?}");
+        let rows = rows.iter().map(|row| match row.get("role") {
+            Some(_) => self.gate_row(row),
+            None => self.invariant_row(row),
+        });
+        (outcome, rows.collect())
     }
 
     /// `query gate <name>` with `args`: the gate's outcome, and each item's ID, outcome and rows
@@ -359,25 +370,8 @@ impl Project {
             .unwrap()
             .iter()
             .map(|item| {
-                let rows = item["rows"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|row| {
-                        let values: Vec<String> = row["values"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|value| self.named(value))
-                            .collect();
-                        format!(
-                            "{} {}({})",
-                            row["role"].as_str().unwrap(),
-                            row["relation"].as_str().unwrap(),
-                            values.join(", ")
-                        )
-                    })
-                    .collect();
+                let rows = item["rows"].as_array().unwrap().iter();
+                let rows = rows.map(|row| self.gate_row(row)).collect();
                 GateItem {
                     id: item["item"]["id"].as_str().unwrap().to_owned(),
                     outcome: item["outcome"].as_str().unwrap().to_owned(),
@@ -402,9 +396,9 @@ impl Project {
             if matches!(item.outcome.as_str(), "failed" | "unavailable") {
                 let (outcome, rows) = self.report(name, &item.id, &inputs);
                 assert_eq!(outcome, item.outcome, "{name} {}", item.id);
+                let explained: BTreeSet<String> = rows.iter().cloned().collect();
+                assert_eq!(explained, item.rows, "{name} {}", item.id);
                 assert_eq!(rows.len(), item.rows.len(), "{name} {}: {rows:?}", item.id);
-                let explained = rows.iter().all(|row| row == "proof");
-                assert!(explained, "{name} {}: {rows:?}", item.id);
             }
         }
         gate

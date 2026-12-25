@@ -565,14 +565,14 @@ fn the_output_file_of_an_export_is_a_complete_baseline() {
             "--input=baseline_revision=base",
             "--input=snapshot_revision=now",
         ]);
+        assert_eq!(run.status, 0, "{view}: {run:#?}");
         let rows = run.json["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 1, "{view}: {run:#?}");
-        assert!(
-            rows[0]["values"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("complete")),
-            "{run:#?}"
-        );
+        let columns = run.json["query"]["columns"].as_array().unwrap();
+        let outcome = columns
+            .iter()
+            .position(|column| column["name"] == "outcome");
+        let outcome = &rows[0]["values"][outcome.unwrap()];
+        assert_eq!(outcome, "complete", "{view}: {run:#?}");
     }
 }

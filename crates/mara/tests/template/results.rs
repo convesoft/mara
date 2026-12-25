@@ -1,6 +1,7 @@
 //! Lean's `test-results` view, `unmatched-cases` query and `tests-passed` gate through the real CLI,
 //! with the grammar of each runner's language.
 
+use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -162,7 +163,8 @@ fn a_linked_test_without_a_current_case_says_why() {
         "test_case",
     ];
     let found = project.rows("view", "test-results", &args);
-    assert_eq!(found.into_iter().next().unwrap()[6], "unavailable");
+    let found: Vec<Vec<String>> = found.into_iter().map(|row| row[1..].to_vec()).collect();
+    assert_eq!(found, one("", "unavailable"));
 
     // The test moved to another module after the run.
     project.code(&[(
@@ -613,17 +615,24 @@ fn a_generated_case_fits_the_function_it_comes_from() {
     );
 }
 
-/// The test of each runner's real report, which holds the runner to the checks of [`hold`].
+/// Which function `test` is. Every function has its own type, where its address may differ between
+/// two uses.
+const fn identity<F: Fn() + Copy + 'static>(_: F) -> TypeId {
+    TypeId::of::<F>()
+}
+
+/// The test of each runner's real report. Each is another test, and holds the runner that it is
+/// here for to the checks of [`hold`].
 #[rustfmt::skip]
-const REAL_REPORTS: [(&str, fn()); 8] = [
-    ("apex", a_real_apex_report_gives_each_contract_the_results_of_its_own_tests),
-    ("bats", a_real_bats_report_gives_each_contract_the_results_of_its_own_tests),
-    ("go-test", a_real_go_report_gives_each_contract_the_results_of_its_own_tests),
-    ("lspec", a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests),
-    ("nextest", a_real_nextest_report_gives_each_contract_the_results_of_its_own_tests),
-    ("pg_prove", a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests),
-    ("pytest", a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests),
-    ("vitest", a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests),
+const REAL_REPORTS: [(&str, TypeId); 8] = [
+    ("apex", identity(a_real_apex_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("bats", identity(a_real_bats_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("go-test", identity(a_real_go_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("lspec", identity(a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("nextest", identity(a_real_nextest_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("pg_prove", identity(a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests)),
+    ("pytest", identity(a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("vitest", identity(a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests)),
 ];
 
 #[test]
@@ -631,6 +640,8 @@ fn every_runner_has_a_test_of_its_real_report() {
     let mut runners = reporters();
     runners.sort();
     assert_eq!(runners, REAL_REPORTS.map(|(runner, _)| runner));
+    let tests = BTreeSet::from(REAL_REPORTS.map(|(_, test)| test));
+    assert_eq!(tests.len(), REAL_REPORTS.len(), "two runners share a test");
 }
 
 /// The `files` of the directory `from` in `fixtures/results`, each with its path in a project that
@@ -715,8 +726,21 @@ struct Shown<'a> {
 }
 
 /// Holds the runner whose report `args` read to what its report shows, and to the three checks that
-/// every runner has: the gate, a partial run and the results of another candidate. Returns the cases.
-fn hold(project: &Project, args: &[&str], shown: &Shown) -> Value {
+/// every runner has: the gate, a partial run and the results of another candidate. Requires `test`,
+/// the caller, to be that runner's in [`REAL_REPORTS`]. Returns the cases.
+#[track_caller]
+fn hold(
+    test: impl Fn() + Copy + 'static,
+    project: &Project,
+    args: &[&str],
+    shown: &Shown,
+) -> Value {
+    let reporter = args.iter().position(|arg| *arg == "--reporter").unwrap();
+    let runner = args[reporter + 1];
+    let registered = REAL_REPORTS.iter().find(|(name, _)| *name == runner);
+    let registered = registered.is_some_and(|(_, registered)| *registered == identity(test));
+    assert!(registered, "REAL_REPORTS has another test for {runner}");
+
     let cases = read(project, args, "now");
     let found = results(project, &cases, "now", true);
     assert_eq!(joined(&found), shown.states);
@@ -801,7 +825,12 @@ fn a_real_nextest_report_gives_each_contract_the_results_of_its_own_tests() {
         unmatched: &[],
         passed: &["REQ-BIN"],
     };
-    hold(&project, &args, &shown);
+    hold(
+        a_real_nextest_report_gives_each_contract_the_results_of_its_own_tests,
+        &project,
+        &args,
+        &shown,
+    );
 }
 
 /// The sources in `fixtures/results/vitest`, with their markers, and their report, made by Vitest
@@ -847,7 +876,12 @@ fn a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests() {
         ],
         passed: &["REQ-LOOP", "REQ-PLAIN", "REQ-TEARDOWN"],
     };
-    let cases = hold(&project, &[&report, "--reporter", "vitest"], &shown);
+    let cases = hold(
+        a_real_vitest_report_gives_each_contract_the_results_of_its_own_tests,
+        &project,
+        &[&report, "--reporter", "vitest"],
+        &shown,
+    );
 
     // A plain title moved to the lines of another test after the run.
     let moved = code[2].1.replace("saves a note", "loses a note");
@@ -914,7 +948,12 @@ fn a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests() {
             "REQ-UNITTEST",
         ],
     };
-    hold(&project, &[&report, "--reporter", "pytest"], &shown);
+    hold(
+        a_real_pytest_report_gives_each_contract_the_results_of_its_own_tests,
+        &project,
+        &[&report, "--reporter", "pytest"],
+        &shown,
+    );
 }
 
 /// The scripts, tests and report in `fixtures/results`, made by Bats 1.13.0 with
@@ -966,7 +1005,12 @@ fn a_real_bats_report_gives_each_contract_the_results_of_its_own_tests() {
         passed: &["REQ-FUNCTION", "REQ-GREET", "REQ-SLUG"],
     };
     let args = [&*report, "--reporter", "bats", "--base-path", "test"];
-    let cases = hold(&project, &args, &shown);
+    let cases = hold(
+        a_real_bats_report_gives_each_contract_the_results_of_its_own_tests,
+        &project,
+        &args,
+        &shown,
+    );
 
     // A second test of the same title in one file, which Bats refuses to run, leaves the case to
     // neither. The test of that title in the other file keeps its own.
@@ -1031,7 +1075,12 @@ fn a_real_go_report_gives_each_contract_the_results_of_its_own_tests() {
         passed: &["REQ-NAMED", "REQ-OTHERS", "REQ-SAME"],
     };
     let args = [&*report, "--reporter", "go-test", "--go-list", &list];
-    hold(&project, &args, &shown);
+    hold(
+        a_real_go_report_gives_each_contract_the_results_of_its_own_tests,
+        &project,
+        &args,
+        &shown,
+    );
 }
 
 /// The scripts, functions and TAP in `fixtures/results/pg_prove`, made by pg_prove 3.37 with pgTAP
@@ -1152,7 +1201,12 @@ fn a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests() {
         ],
     };
     let args = ["../pg_prove/tap", "--reporter", "pg_prove"];
-    let cases = hold(&project, &args, &shown);
+    let cases = hold(
+        a_real_pg_prove_run_gives_each_contract_the_results_of_its_own_tests,
+        &project,
+        &args,
+        &shown,
+    );
 
     // Two files that declare a function leave its case to neither.
     let again = code[4].1.replace("REQ-TOTAL", "REQ-UNIT");
@@ -1255,7 +1309,12 @@ fn a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests() {
         "--source",
         "Tests/Notes.lean",
     ];
-    hold(&project, &args, &shown);
+    hold(
+        a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests,
+        &project,
+        &args,
+        &shown,
+    );
 }
 
 /// The project in `fixtures/results/apex`, with its markers, and its reports, made by the
@@ -1295,7 +1354,12 @@ fn a_real_apex_report_gives_each_contract_the_results_of_its_own_tests() {
         unmatched: &[],
         passed: &["REQ-ACCOUNT", "REQ-LOGIN", "REQ-RATES"],
     };
-    hold(&project, &args, &shown);
+    hold(
+        a_real_apex_report_gives_each_contract_the_results_of_its_own_tests,
+        &project,
+        &args,
+        &shown,
+    );
 
     // The tests of a class that does not compile did not run.
     let report = beside(&project, "apex-compile.json", &project.path());
@@ -1437,7 +1501,8 @@ fn a_case_of_identical_tests_on_one_line_proves_neither() {
     );
 }
 
-/// The rows of `test-execution`, sorted, each without its path unless that is empty, for `cases`.
+/// The rows of `test-execution`, sorted, for `cases`. Each is without its path, which is [`SMOKE`]
+/// unless it is empty.
 fn execution(project: &Project, cases: &Value, args: &[&str]) -> Vec<String> {
     let input = project.input("test_case", cases);
     let args = [&["--input", &input], args].concat();
@@ -1445,9 +1510,11 @@ fn execution(project: &Project, cases: &Value, args: &[&str]) -> Vec<String> {
     let mut rows: Vec<String> = (rows.iter())
         .map(|row| match row[0].is_empty() {
             true => format!("no path: {} {}", row[7], row[8]),
-            false => format!("{} {}", row[1..8].join("|"), row[8])
-                .trim_end()
-                .to_owned(),
+            false => {
+                assert_eq!(row[0], SMOKE, "{row:?}");
+                let row = format!("{} {}", row[1..8].join("|"), row[8]);
+                row.trim_end().to_owned()
+            }
         })
         .collect();
     rows.sort();
@@ -1502,21 +1569,27 @@ fn every_test_has_its_results_whether_a_contract_links_it_or_not() {
     assert_eq!(execution(&project, &cases, &now), partial);
 
     // A complete report without a case, as of a runner that found no test.
-    let states = |rows: Vec<String>| -> Vec<String> {
-        let last = |row: String| row.rsplit('|').next().unwrap().to_owned();
-        let mut states: Vec<String> = rows.into_iter().map(last).collect();
-        states.dedup();
-        states
+    let each = |state: &str| {
+        [
+            "10|suite|earlier|1|0",
+            "2||linked|1|1",
+            "3||passes|1|0",
+            "4||fails|1|0",
+            "5||skipped|1|0",
+            "6||flaky|1|0",
+            "7||never ran|1|0",
+            "8||twin|2|0",
+        ]
+        .map(|test| format!("{test}||{state}"))
+        .to_vec()
     };
-    let none = execution(&project, &json!([]), &complete);
-    assert_eq!((none.len(), states(none)), (8, vec!["not_run".to_owned()]));
+    assert_eq!(execution(&project, &json!([]), &complete), each("not_run"));
     // Without one candidate, no result counts.
     let two = project.input("candidate", &json!([["now"], ["before"]]));
     let args = ["--input", &two, "--complete", "test_case"];
-    assert_eq!(
-        states(execution(&project, &cases, &args)),
-        ["unavailable", "no path: unavailable candidate"]
-    );
+    let mut without = each("unavailable");
+    without.push("no path: unavailable candidate".to_owned());
+    assert_eq!(execution(&project, &cases, &args), without);
 
     // A document that is no text hides its contracts, so that `contracts` can be too low.
     let document = project.path().join("docs/unread.mara.md");

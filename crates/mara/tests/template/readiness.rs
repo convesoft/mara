@@ -309,14 +309,20 @@ fn verified_fails_without_an_accepted_verification_or_when_not_accepted() {
 fn a_result_for_another_candidate_or_revision_does_not_count() {
     let r = Readiness::new(&fixture());
     let current = r.result("VER-STALE", "REQ-STALE", "c1", "pass");
-    let mut other_candidate = current.clone();
-    other_candidate[2] = json!("c2");
-    let mut old_verification = current.clone();
-    old_verification[3] = json!("an older revision");
-    let mut old_requirement = current;
-    old_requirement[4] = json!("an older revision");
-    for result in [other_candidate, old_verification, old_requirement] {
-        for (complete, status) in [(true, "pending"), (false, "unavailable")] {
+    for (column, other) in [
+        (2, "c2"),
+        (3, "an older revision"),
+        (4, "an older revision"),
+    ] {
+        // On incomplete input a pass is unavailable even if it counts, but a failure is not.
+        for (given, complete, status) in [
+            ("pass", true, "pending"),
+            ("pass", false, "unavailable"),
+            ("fail", false, "unavailable"),
+        ] {
+            let mut result = current.clone();
+            result[column] = json!(other);
+            result[5] = json!(given);
             let args = r.verification(std::slice::from_ref(&result), complete);
             assert_eq!(
                 r.rows("execute", "verification-status", &["REQ-STALE"], &args),
@@ -390,17 +396,20 @@ fn the_worst_result_wins_even_on_partial_input() {
 fn a_validation_result_for_another_context_or_revision_does_not_count() {
     let r = Readiness::new(&fixture());
     let current = r.result("VAL-ONE", "NEED-V1", "ctx", "pass");
-    let mut other_context = current.clone();
-    other_context[2] = json!("another");
-    let mut old_validation = current.clone();
-    old_validation[3] = json!("an older revision");
-    let mut old_need = current.clone();
-    old_need[4] = json!("an older revision");
-    for result in [other_context, old_validation, old_need] {
-        for (complete, status, outcome) in [
-            (true, "pending", "failed"),
-            (false, "unavailable", "unavailable"),
+    for (column, other) in [
+        (2, "another"),
+        (3, "an older revision"),
+        (4, "an older revision"),
+    ] {
+        // On incomplete input a pass is unavailable even if it counts, but a failure is not.
+        for (given, complete, status, outcome) in [
+            ("pass", true, "pending", "failed"),
+            ("pass", false, "unavailable", "unavailable"),
+            ("fail", false, "unavailable", "unavailable"),
         ] {
+            let mut result = current.clone();
+            result[column] = json!(other);
+            result[5] = json!(given);
             let validation = r.validation(
                 &[["VAL-ONE", "ctx"]],
                 std::slice::from_ref(&result),
