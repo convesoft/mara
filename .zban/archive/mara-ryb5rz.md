@@ -1,6 +1,6 @@
 ---
 title: Decide whether coverage of the Node addon is worth selecting host tests by
-status: draft
+status: cancelled
 type: task
 priority: deferred
 tags:
@@ -9,6 +9,7 @@ related:
   - mara-9txztx
 discovered_from: mara-848c1a
 created_at: 2026-12-25T10:46:35Z
+closed_at: 2026-12-25T11:06:11Z
 ---
 
 Goal: a recorded decision whether Mara selects any `mara::hosts` test by the coverage of the Node addon instead of by path, once a collector can read that coverage.
@@ -50,3 +51,11 @@ So the saving on an engine edit is about 5 s of test time at most, against an in
 
 - Coverage of the WebAssembly module in a browser. Stable Rust has no profiling runtime for `wasm32-unknown-unknown`.
 - The rule for tests that end a `mara` by a signal, which waits for Ripple's `rpl-ybj4e8`.
+
+## Reasons for Cancelling
+
+The maintainer cancelled this on 2026-12-25, on the recommendation recorded above. Coverage of the Node addon could replace the path rule for `library_timing` at most, which is about 5 s of the 244 s of `mara::hosts` on x64, and every collection would pay for an instrumented build of the addon. The other nine host tests keep the rule whatever the collector reads: six run WebAssembly in Chromium, `library_parity` starts Chromium too, `library_daemon` ends daemons with `SIGKILL`, and `library_types` never loads the addon.
+
+The three tasks stay unchecked: no Ripple release was named, the table was not confirmed a second time, and the decision is this cancellation. The maintainer settled the Ripple side separately on the same day.
+
+Ruled out with it: narrowing the host rule to the `browser_*` tests, and requiring engine ranges for every `library_*` test. Reopen only if host tests are added that reach the engine through the addon alone.
