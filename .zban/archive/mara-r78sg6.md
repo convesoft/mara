@@ -62,3 +62,11 @@ Ruled out:
 
 - Requiring the order of the converted documents or the line of a test in `test-execution`. The documentation does not promise the first, and the second adds nothing to the case's path, name and state.
 - Keeping the signal in `Run` of `convert/main.rs`. Only one check needs it, so `limited` returns the command.
+
+The first review found three checks that the rewrite had weakened. They are restored, and each now fails under its own product change, which the first version of this change passed:
+
+- `18/f6`: validation reports no `incomplete-item` for the two regions of `docs/a.mara.md`, one without a heading and one with a lowercase anchor.
+- `22/f15`: `schema list` succeeds with a string as `error`.
+- `23/f11`: the `complete` row of `verification-changes` starts with `null`.
+
+These three tests passed ten times in a row again.

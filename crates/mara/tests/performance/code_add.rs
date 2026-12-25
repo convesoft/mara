@@ -449,7 +449,8 @@ impl Probe {
     /// Requires in `text` the result or the failure that the probe expects.
     fn check(&self, name: &str, text: &str) {
         let result = parsed(name, text);
-        assert_eq!(result["error"].is_object(), self.fails, "{name}: {text}");
+        let failure = result.get("error").map(Value::is_object);
+        assert_eq!(failure, self.fails.then_some(true), "{name}: {text}");
         if self.code {
             reports_fallback(name, &result);
         }

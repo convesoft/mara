@@ -941,7 +941,10 @@ fn supplies_no_heading_type_or_id_and_keeps_both_copies() {
     let diagnostics = project.diagnostics();
     let untyped = at("incomplete-item", "docs/untyped.mara.md", 5);
     assert!(diagnostics.contains(&untyped), "{diagnostics:?}");
-    let codes: Vec<&str> = diagnostics.iter().map(|(code, ..)| code.as_str()).collect();
+    let codes: Vec<&str> = (diagnostics.iter())
+        .filter(|diagnostic| **diagnostic != untyped)
+        .map(|(code, ..)| code.as_str())
+        .collect();
     for code in [
         "incomplete-item",
         "missing-row",

@@ -158,7 +158,7 @@ fn evidence_views_read_each_file_once_and_run_one_program() {
                 SAVE => assert!(result["rows_written"].as_u64().unwrap() > files),
                 CHANGES => assert_eq!(first[0], "ambiguous"),
                 // The comparison ran. An `unavailable` row would say why it did not.
-                LINKS => assert_eq!(first[2], "complete", "{first}"),
+                LINKS => assert_eq!(json!([first[0], first[2]]), json!(["", "complete"])),
                 // The path, name, case and state of the first test of the first file. An
                 // `unavailable` row would sort before it.
                 EXECUTION => assert_eq!(
