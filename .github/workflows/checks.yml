@@ -58,6 +58,12 @@ jobs:
             ~/.rustup/update-hashes/[0-9]*
           key: rust-toolchain-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
 
+      # A restore that fails halfway reports a miss and can leave files that rustup would take for
+      # an installed toolchain. Setup then installs it anew.
+      - name: Remove a toolchain that was not restored whole
+        if: steps.toolchain.outcome == 'success' && steps.toolchain.outputs.cache-hit != 'true'
+        run: rm -rf ~/.rustup/toolchains/[0-9]* ~/.rustup/update-hashes/[0-9]*
+
       # The toolchains, cargo-nextest included, and the dependencies, as the release sets them up.
       - uses: ./.github/actions/setup
         if: *needs-setup
