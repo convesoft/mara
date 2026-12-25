@@ -10,9 +10,9 @@ use mara::inputs::Inputs;
 use mara_engine::work::WorkCounts;
 use tempfile::TempDir;
 
-use crate::corpus::{Corpus, Hub, Shape, stress_project};
+use crate::corpus::{CONFIG, Corpus, Hub, Rng, Shape, stress_project, write};
 use crate::restore::Written;
-use crate::work_counters::{RENAME, hub_relations, hub_writes, matching_mentions};
+use crate::work_counters::{RENAME, hub_relations, hub_writes, matching_mentions, moved_hubs};
 use crate::{PULL_REQUEST_SIZES, SEED, cli, cpu_time, mcp};
 
 /// Most growth of time per doubling of corpus size (REQ-NEAR-LINEAR-SCALING).
@@ -184,15 +184,7 @@ fn hub_and_search_growth_per_doubling() {
         },
     );
     // Fix after the hub item is moved by hand: every source's link to it is rewritten.
-    let moved: Vec<(usize, Hub)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| {
-            let hub = Hub::with_mentions(size);
-            hub.add_trailing_definitions();
-            hub.move_hub();
-            (size, hub)
-        })
-        .collect();
+    let moved = moved_hubs();
     let run = |_: usize, hub: &Hub| {
         cli::run(hub.root(), &["project", "fix"], 0);
     };
@@ -306,9 +298,7 @@ impl Documented {
         let root = dir.path();
         std::fs::create_dir_all(root.join(".mara")).unwrap();
         std::fs::create_dir_all(root.join("src")).unwrap();
-        let config = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\n\
-                      format_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
-        std::fs::write(root.join(".mara/config.toml"), config).unwrap();
+        std::fs::write(root.join(".mara/config.toml"), CONFIG).unwrap();
         crate::grammars::declare(root, "rust", &["src/**/*.rs"]);
         let schema = "format_version = 1\nstatuses = [\"draft\"]\n\n[types.requirement]\n\
                       id_prefix = \"REQ-\"\ndescription = \"A requirement.\"\n";
@@ -485,21 +475,12 @@ impl Vocabulary {
             .prefix("mara-vocabulary-")
             .tempdir()
             .expect("create a temporary directory");
-        // SplitMix64, as the corpus generator draws.
-        let mut state = SEED;
-        let mut next = || {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^ (z >> 31)
-        };
+        let mut rng = Rng::new(SEED, 0);
         let mut words = std::collections::BTreeSet::new();
         while words.len() < count {
-            let span = (lengths.end() - lengths.start() + 1) as u64;
-            let length = lengths.start() + (next() % span) as usize;
+            let length = rng.between(*lengths.start(), *lengths.end());
             let word: String = (0..length)
-                .map(|_| char::from(b'a' + (next() % 26) as u8))
+                .map(|_| char::from(b'a' + rng.below(26) as u8))
                 .collect();
             words.insert(word);
         }
@@ -509,16 +490,8 @@ impl Vocabulary {
             text.push_str(&line.join(" "));
             text.push('\n');
         }
-        let write = |path: &str, contents: &str| {
-            let path = dir.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, contents).unwrap();
-        };
-        write(
-            ".mara/config.toml",
-            "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\n\
-             include = [\"docs/**/*.mara.md\"]\n",
-        );
+        let write = |path: &str, contents: &str| write(dir.path(), path, contents);
+        write(".mara/config.toml", CONFIG);
         write(
             ".mara/schema.toml",
             "format_version = 1\nstatuses = [\"draft\"]\n\n[types.note]\nid_prefix = \"NOTE-\"\n\
