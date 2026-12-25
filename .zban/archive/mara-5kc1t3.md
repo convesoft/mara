@@ -40,3 +40,5 @@ Ruled out:
 Known bugs in the edited files stay as they are, among them the setgid loss in `caller.rs`, the entry race of a daemon query in `cli/query.rs` and the overwritten schema file in `convert.rs`. The conversion bug found while working is mara-mwgwmr.
 
 After the review, three comments were corrected, in `cli/mcp.rs`, `cli/daemon/server.rs` and `write.rs`. No code changed, and `pnpm run checks:fast` passes again. The `wasm32` checks and the performance test were not repeated.
+
+The second review led to two more corrected comments, in `cli/author.rs` and `inputs.rs`. Every comment that the change adds was then compared with the code. `pnpm run checks:fast` passes.

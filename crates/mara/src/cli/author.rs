@@ -329,7 +329,7 @@ fn relation_remove(context: &mut Context, args: &Args) -> Result<Response, Failu
 /// project, refusing one whose configuration or schema has an error, and builds the snapshot; then
 /// puts the files of the edit on disk. In direct mode nothing is read, hashed, parsed or built
 /// after that (ADR-NO-REDERIVATION-IN-CLI); a daemon's session keeps the read-back parses of the
-/// files it wrote. The files of the result keep only their paths.
+/// files it wrote. The files of the result no longer hold their contents and documents.
 fn edit(
     context: &mut Context,
     code: CodeReads,
