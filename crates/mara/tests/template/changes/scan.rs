@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::{
-    REPLAY, VIEWS, WRITER, export, findings, increment, pages, property, replay, test,
-    test_findings, unavailable, view_as,
+    REPLAY, VIEWS, WRITER, export, findings, increment, property, replay, test, test_findings,
+    unavailable, view_as,
 };
 use crate::grammars::{
     COMMIT, Grammar, cache_tests, checksum, declare, fixture, test_query, version,
@@ -556,16 +556,23 @@ fn the_output_file_of_an_export_is_a_complete_baseline() {
     assert_eq!(saved, paged);
     let input = format!("--input=baseline=@{}", file.display());
     for view in VIEWS {
-        let args = [
+        let run = project.mara(&[
+            "query",
             "view",
             view,
             &input,
             "--complete=baseline",
             "--input=baseline_revision=base",
             "--input=snapshot_revision=now",
-        ];
-        let rows = pages(&project, "100", &args);
-        assert_eq!(rows.len(), 1, "{view}: {rows:#?}");
-        assert_eq!(rows[0]["outcome"], "complete", "{view}: {rows:#?}");
+        ]);
+        assert_eq!(run.status, 0, "{view}: {run:#?}");
+        let rows = run.json["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{view}: {run:#?}");
+        let columns = run.json["query"]["columns"].as_array().unwrap();
+        let outcome = columns
+            .iter()
+            .position(|column| column["name"] == "outcome");
+        let outcome = &rows[0]["values"][outcome.unwrap()];
+        assert_eq!(outcome, "complete", "{view}: {run:#?}");
     }
 }
