@@ -27,7 +27,6 @@ use crate::hooks::{self, Hook};
 use crate::inputs::Inputs;
 use crate::rules::{self, Explained, Run};
 
-/// One project's session.
 #[derive(Debug)]
 pub struct Session {
     root: PathBuf,
@@ -274,7 +273,6 @@ const ENTRY_BYTES: usize = 256;
 #[derive(Debug, Default)]
 pub struct Evaluated(Mutex<Kept>);
 
-/// The outcome of an evaluation.
 type Evaluation = Arc<Result<Rows, Fault>>;
 
 /// The outcome of a run in provenance mode.
@@ -291,7 +289,6 @@ struct Kept {
     bytes: usize,
 }
 
-/// One outcome kept.
 #[derive(Clone, Debug)]
 enum Outcome {
     Evaluation(Evaluation),
@@ -551,7 +548,6 @@ fn node_bytes(node: &Node) -> usize {
         }
 }
 
-/// The open sessions of a daemon.
 #[derive(Debug, Default)]
 pub struct Sessions {
     open: Mutex<HashMap<PathBuf, Arc<Session>>>,
@@ -578,35 +574,30 @@ impl Drop for Entered {
 }
 
 impl Sessions {
-    /// The session of the canonical root `root`, opened unless it is open, and whether it was
-    /// just opened.
-    pub fn open(&self, root: &Path) -> (Arc<Session>, bool) {
+    /// The session of the canonical root `root`, opened unless it is open.
+    pub fn open(&self, root: &Path) -> Arc<Session> {
         let mut open = lock(&self.open);
         self.find_or_open(&mut open, root)
     }
 
-    /// Enters the session of `root` for a request, opening it unless it is open, and whether
-    /// it was just opened. The session is not dropped while the request is served.
-    pub fn enter(&self, root: &Path) -> (Entered, bool) {
+    /// Enters the session of `root` for a request, opening it unless it is open. The
+    /// session is not dropped while the request is served.
+    pub fn enter(&self, root: &Path) -> Entered {
         let mut open = lock(&self.open);
-        let (session, opened) = self.find_or_open(&mut open, root);
+        let session = self.find_or_open(&mut open, root);
         // Under the lock that dropping an idle session takes.
         session.touch(true);
-        (Entered(session), opened)
+        Entered(session)
     }
 
-    fn find_or_open(
-        &self,
-        open: &mut HashMap<PathBuf, Arc<Session>>,
-        root: &Path,
-    ) -> (Arc<Session>, bool) {
+    fn find_or_open(&self, open: &mut HashMap<PathBuf, Arc<Session>>, root: &Path) -> Arc<Session> {
         if let Some(session) = open.get(root) {
-            return (Arc::clone(session), false);
+            return Arc::clone(session);
         }
         let session = Arc::new(Session::new(root.to_owned()));
         open.insert(root.to_owned(), Arc::clone(&session));
         *lock(&self.opened) = true;
-        (session, true)
+        session
     }
 
     /// The roots of the open sessions, in order.
@@ -643,11 +634,6 @@ impl Sessions {
             }
         });
         (dropped, next)
-    }
-
-    /// Whether no session is open.
-    pub fn is_empty(&self) -> bool {
-        lock(&self.open).is_empty()
     }
 }
 

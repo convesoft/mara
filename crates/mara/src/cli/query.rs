@@ -96,13 +96,11 @@ pub const REPORT: Operation = Operation {
     run: Run::Document(report),
 };
 
-/// `<name>`: the entry a request runs.
 const NAME: Argument = Argument {
     name: "name",
     help: "The entry's name, as `query list` shows it.",
 };
 
-/// `--id <id-or-mid>`: the items a request is about. Repeatable.
 const ID: Opt = Opt {
     name: "id",
     value: "id-or-mid",
@@ -113,7 +111,6 @@ const ID: Opt = Opt {
     check: |_| Ok(()),
 };
 
-/// `--input <name>=<value>`: an input the entry lists. Repeatable.
 const INPUT: Opt = Opt {
     name: "input",
     value: "name=value",
@@ -132,7 +129,6 @@ const INPUT: Opt = Opt {
     },
 };
 
-/// `--complete <input>`: the input holds every record of its source. Repeatable.
 const COMPLETE: Opt = Opt {
     name: "complete",
     value: "input",
@@ -167,7 +163,7 @@ fn list(context: &mut Context, args: &Args) -> Result<Response, Failure> {
             out.push('\n');
         }
     };
-    Ok(respond(page.json.clone(), human, &[], page.next_cursor))
+    Ok(respond(page.json, human, &[], page.next_cursor))
 }
 
 fn execute(context: &mut Context, args: &Args) -> Result<Response, Failure> {
@@ -295,7 +291,6 @@ fn evaluate(
     } = request;
     let now = context.now;
     let mut unread = Vec::new();
-    let refused: Vec<_> = generation.snapshot.refused().collect();
     let mut code = |work: &mut _| read_code(inputs, generation, now, &mut unread, work);
     let consumed = rules::consume(
         generation,
@@ -307,7 +302,7 @@ fn evaluate(
         context.work,
     )
     .map_err(refuse)?;
-    unread.extend(refused);
+    unread.extend(generation.snapshot.refused());
     add_unread(generation, unread);
     Ok(consumed)
 }
@@ -418,13 +413,12 @@ fn rows(context: &mut Context, args: &Args, kind: EntryKind) -> Result<Response,
         });
     }
     let page = query_rows(&documents, &rows_request, &paging(args, &cursor)).map_err(failure)?;
-    let names: Vec<&str> = columns.iter().map(|column| column.name.as_str()).collect();
     let human = |out: &mut String| match kind {
-        EntryKind::View => table(out, &names, &page.records),
+        EntryKind::View => table(out, columns, &page.records),
         _ => page.records.iter().for_each(|row| row_line(out, row)),
     };
     Ok(respond(
-        page.json.clone(),
+        page.json,
         human,
         documents.diagnostics,
         page.next_cursor,
@@ -480,7 +474,7 @@ fn gate(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         }
     };
     let mut response = respond_keeping(
-        page.json.clone(),
+        page.json,
         human,
         &diagnostics,
         problems.len(),
@@ -592,7 +586,7 @@ fn report(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         }
     };
     let mut response = respond_keeping(
-        page.json.clone(),
+        page.json,
         human,
         &diagnostics,
         problems.len(),
@@ -710,15 +704,15 @@ fn row_line(out: &mut String, row: &QueryRow) {
 }
 
 /// The rows of `query view` as a Markdown table under the column names.
-fn table(out: &mut String, names: &[&str], rows: &[QueryRow]) {
+fn table(out: &mut String, columns: &[mara_engine::program::Column], rows: &[QueryRow]) {
     let cell = |text: &str| {
         text.replace('\\', "\\\\")
             .replace('|', "\\|")
             .replace('\n', " ")
     };
-    let header: Vec<String> = names.iter().map(|name| cell(name)).collect();
+    let header: Vec<String> = columns.iter().map(|column| cell(&column.name)).collect();
     let _ = writeln!(out, "| {} |", header.join(" | "));
-    let _ = writeln!(out, "|{}", " --- |".repeat(names.len().max(1)));
+    let _ = writeln!(out, "|{}", " --- |".repeat(columns.len().max(1)));
     for row in rows {
         let cells: Vec<String> = row.values.iter().map(|value| cell(&text(value))).collect();
         let _ = writeln!(out, "| {} |", cells.join(" | "));

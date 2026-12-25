@@ -666,7 +666,7 @@ impl<'s> Conversion<'s> {
             let mut rows: Vec<Row> = item
                 .rows
                 .iter()
-                .map(|row| (row.name.clone(), row.value.clone()))
+                .map(|row| (row.name.clone(), escape(&row.value)))
                 .collect();
             let added = self
                 .incoming
@@ -678,7 +678,7 @@ impl<'s> Conversion<'s> {
                     text_added.push_str(&write::add_row(text, item, name, cell).text);
                 }
                 splices.push((item.table.end..item.table.end, text_added));
-                rows.extend(added.into_iter().map(|(name, cell)| (name, read(&cell))));
+                rows.extend(added);
             }
             let id = item.value("id").unwrap_or_default().to_owned();
             let line = item.line;
@@ -686,10 +686,7 @@ impl<'s> Conversion<'s> {
                 item.span.start,
                 Expected {
                     mid: item.mid.clone(),
-                    rows: rows
-                        .into_iter()
-                        .map(|(name, value)| (name, escape(&value)))
-                        .collect(),
+                    rows,
                     body: None,
                     line,
                     id,
@@ -779,17 +776,10 @@ fn check(
             let why = format!("the item read in its place has the MID {}", read.mid);
             return refuse(item, why);
         }
-        let rows: Vec<(&str, String)> = read
-            .rows
-            .iter()
-            .map(|row| (row.name.as_str(), escape(&row.value)))
-            .collect();
-        let want: Vec<(&str, String)> = item
-            .rows
-            .iter()
-            .map(|(name, cell)| (name.as_str(), cell.clone()))
-            .collect();
-        if rows != want {
+        let same = read.rows.len() == item.rows.len()
+            && (read.rows.iter().zip(&item.rows))
+                .all(|(row, (name, cell))| row.name == *name && escape(&row.value) == *cell);
+        if !same {
             return refuse(item, "its metadata rows would read differently".to_owned());
         }
         if item
@@ -849,11 +839,6 @@ fn escape(value: &str) -> String {
     value.replace('|', "\\|")
 }
 
-/// A cell as the parser reads its value.
-fn read(cell: &str) -> String {
-    cell.replace("\\|", "|")
-}
-
 /// Whether a 0.3.0 relation target is a code reference or an external address, not an item.
 fn is_address(target: &str) -> bool {
     target.starts_with("code:") || target.starts_with("external:")
@@ -902,21 +887,12 @@ fn splice(text: &str, replacements: &[(Range<usize>, String)]) -> String {
 
 /// `text` without the blank lines at its start and end.
 fn trim_blank_lines(text: &str) -> &str {
-    let mut start = 0;
-    for line in scan::lines(text) {
-        if !text[line.start..line.text_end].trim().is_empty() {
-            break;
-        }
-        start = line.end;
-    }
-    let rest = &text[start..];
-    let mut end = rest.len();
-    for line in scan::lines(rest).iter().rev() {
-        if !rest[line.start..line.text_end].trim().is_empty() {
-            end = line.text_end;
-            break;
-        }
-        end = line.start;
-    }
-    &rest[..end]
+    let lines = scan::lines(text);
+    let mut filled =
+        (lines.iter()).filter(|line| !text[line.start..line.text_end].trim().is_empty());
+    let Some(first) = filled.next() else {
+        return "";
+    };
+    let last = filled.next_back().unwrap_or(first);
+    &text[first.start..last.text_end]
 }

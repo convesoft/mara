@@ -23,7 +23,7 @@ pub const PRIME: Operation = Operation {
 };
 
 /// Where the guide is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub enum Surface {
     /// `mara prime`: operations as commands.
     Cli,
@@ -128,8 +128,7 @@ fn name_for(name: &str, surface: Surface) -> String {
 
 /// Prints the guide for the project of the working directory or `--project`.
 fn prime(context: &mut Context, _: &Args) -> Result<Response, Failure> {
-    let start = context.cwd()?.to_owned();
-    let text = render(Surface::Cli, &start, context.project.as_deref())?;
+    let text = render(Surface::Cli, context.cwd()?, context.project.as_deref())?;
     let mut json = String::new();
     let mut object = Object::new(&mut json);
     object.number("format_version", FORMAT_VERSION);

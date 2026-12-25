@@ -1,6 +1,6 @@
-//! The only network access of Mara (REQ-ONLY-CODE-COMMANDS-DOWNLOAD): `code add` fetches a grammar's
-//! files over HTTPS, or plain HTTP from a loopback address, through `ureq` with rustls
-//! (ADR-UREQ-RUSTLS-FETCH). Nothing else calls this module.
+//! The only network access of Mara (REQ-ONLY-CODE-COMMANDS-DOWNLOAD): `code add` and `code
+//! update` fetch a grammar's files and test queries over HTTPS, or plain HTTP from a loopback
+//! address, through `ureq` with rustls (ADR-UREQ-RUSTLS-FETCH). Nothing else calls this module.
 
 use std::net::IpAddr;
 use std::time::Duration;

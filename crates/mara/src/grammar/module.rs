@@ -52,16 +52,16 @@ pub fn language(wasm: &[u8], name: &str) -> Result<String, String> {
 
 /// What the check needs of a module.
 #[derive(Default)]
-struct Module {
+struct Module<'a> {
     types: Vec<FunctionType>,
     /// The type index of each function, imported ones first.
     functions: Vec<u32>,
     /// Each export's name, kind and index.
-    exports: Vec<(String, u8, u32)>,
+    exports: Vec<(&'a str, u8, u32)>,
 }
 
-impl Module {
-    fn read(wasm: &[u8]) -> Option<Module> {
+impl<'a> Module<'a> {
+    fn read(wasm: &'a [u8]) -> Option<Module<'a>> {
         let mut bytes = Reader(wasm.strip_prefix(b"\0asm\x01\0\0\0")?);
         let mut module = Module::default();
         while !bytes.0.is_empty() {
@@ -109,7 +109,7 @@ impl Module {
 
     /// The type of the function exported as `name`.
     fn function(&self, name: &str) -> Option<&FunctionType> {
-        let (_, kind, index) = self.exports.iter().find(|(export, ..)| export == name)?;
+        let (_, kind, index) = self.exports.iter().find(|(export, ..)| *export == name)?;
         if *kind != 0 {
             return None;
         }
@@ -162,9 +162,9 @@ impl<'a> Reader<'a> {
         Some(items)
     }
 
-    fn name(&mut self) -> Option<String> {
+    fn name(&mut self) -> Option<&'a str> {
         let length = self.u32()? as usize;
-        String::from_utf8(self.take(length)?.to_vec()).ok()
+        std::str::from_utf8(self.take(length)?).ok()
     }
 
     /// A number, vector or reference type of one byte.
@@ -273,7 +273,6 @@ mod tests {
         assert!(language(&scanner, "x").is_err());
         let nul = module(&[returns], &[0], &[("tree_sitter_x\0y", 0)]);
         assert!(language(&nul, "z").is_err());
-        // The module of the review: the language function returns nothing.
         let no_result = module(&[empty], &[0], &[("tree_sitter_x", 0)]);
         assert!(language(&no_result, "x").is_err());
         let initializer = module(

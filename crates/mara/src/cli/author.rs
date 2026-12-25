@@ -85,25 +85,21 @@ const ITEM: Argument = Argument {
     help: "The item: its ID, its MID or `<path>:<line>`.",
 };
 
-/// `<source>`: the item whose table holds the relation row.
 const SOURCE: Argument = Argument {
     name: "source",
     help: "The item whose table holds the row: its ID, its MID or `<path>:<line>`.",
 };
 
-/// `<relation>`: the relation's forward name.
 const RELATION: Argument = Argument {
     name: "relation",
     help: "The relation's forward name, as the schema declares it.",
 };
 
-/// `<target>`: the item the row links to.
 const TARGET: Argument = Argument {
     name: "target",
     help: "The item the row links to: its ID, its MID or `<path>:<line>`.",
 };
 
-/// `--title <title>`: one line of Markdown, the item's heading text.
 const TITLE: Opt = Opt {
     name: "title",
     value: "title",
@@ -118,7 +114,6 @@ const TITLE: Opt = Opt {
     },
 };
 
-/// `--id <id>`: the new item's ID, instead of the one proposed from its title.
 const ID: Opt = Opt {
     name: "id",
     value: "id",
@@ -129,8 +124,6 @@ const ID: Opt = Opt {
     check: |_| Ok(()),
 };
 
-/// `--field <key>=<value>`: a value of a field or of `Status`. Repeatable; the values of one key
-/// replace all its rows.
 const FIELD: Opt = Opt {
     name: "field",
     value: "key=value",
@@ -142,7 +135,6 @@ const FIELD: Opt = Opt {
     check: field,
 };
 
-/// `--clear-field <name>`: removes every row of an optional field. Repeatable.
 const CLEAR_FIELD: Opt = Opt {
     name: "clear-field",
     value: "name",
@@ -160,7 +152,6 @@ const CLEAR_FIELD: Opt = Opt {
     },
 };
 
-/// `--body <text>`: the item's body, Markdown of any number of lines.
 const BODY: Opt = Opt {
     name: "body",
     value: "text",
@@ -171,7 +162,6 @@ const BODY: Opt = Opt {
     check: |_| Ok(()),
 };
 
-/// `--line <n>`: the line where a new item goes, from 1; the end of the document without it.
 const LINE: Opt = Opt {
     name: "line",
     value: "n",
@@ -339,7 +329,7 @@ fn relation_remove(context: &mut Context, args: &Args) -> Result<Response, Failu
 /// project, refusing one whose configuration or schema has an error, and builds the snapshot; then
 /// puts the files of the edit on disk. In direct mode nothing is read, hashed, parsed or built
 /// after that (ADR-NO-REDERIVATION-IN-CLI); a daemon's session keeps the read-back parses of the
-/// files it wrote.
+/// files it wrote. The files of the result no longer hold their contents and documents.
 fn edit(
     context: &mut Context,
     code: CodeReads,
@@ -354,7 +344,7 @@ fn edit(
     let generation = &session.generation;
     let snapshot = &generation.snapshot;
     let links = (generation.code.clone()).map(|layer| CodeLinks::new(snapshot, layer));
-    let written =
+    let mut written =
         compute(&session.inputs, snapshot, links.as_ref(), context.work).map_err(|error| {
             Failure {
                 diagnostics: error.diagnostics,
@@ -367,7 +357,7 @@ fn edit(
         incomplete_code(layer, name)?;
     }
     let mut batch = session.batch();
-    for file in &written.files {
+    for file in &mut written.files {
         batch.written(file);
     }
     batch.apply(context.work)?;

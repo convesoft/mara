@@ -385,8 +385,7 @@ impl Args {
     }
 
     /// Every value of the option `name`, in the order given.
-    pub fn values<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a str> + use<'a> {
-        let name = name.to_owned();
+    pub fn values(&self, name: &str) -> impl Iterator<Item = &str> {
         self.options
             .iter()
             .filter(move |(option, _)| *option == name)

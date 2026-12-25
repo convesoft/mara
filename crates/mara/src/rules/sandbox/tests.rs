@@ -1,5 +1,6 @@
 //! A child that reaches outside its evaluation by a way past the admission check is stopped by the
-//! sandbox, and the evaluation is a fault; on the kernel's Landlock ABI and on ABI 1. The way is
+//! sandbox, on the kernel's Landlock ABI and on ABI 1. The evaluation is then a fault, except where
+//! Soufflé skips an output file that it cannot open: the program's rows are returned. The way is
 //! planted below the check: directives appended to the generated wrapper for Soufflé, and a helper
 //! that the test builds with `cc` run in Soufflé's place for arbitrary code in the child.
 
@@ -180,7 +181,6 @@ fn stopped(case: &str, result: &Result<Rows, Fault>) {
     }
 }
 
-/// A normal evaluation in the sandbox returns its rows, on either ABI.
 #[test]
 fn a_normal_evaluation_returns_its_rows() {
     for abi in ABIS {

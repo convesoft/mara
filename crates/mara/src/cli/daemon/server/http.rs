@@ -285,7 +285,7 @@ fn respond(
         Ok(Err(unavailable)) => return Some(unavailable),
         Err(message) => return Some(Response::malformed(&message)),
     };
-    run(daemon, &request, stream, origin)
+    run(daemon, request, stream, origin)
 }
 
 /// The answer to a preflight: the method and headers of a request, allowed to an allowed origin
@@ -439,15 +439,15 @@ fn operation(
     if !operation.served() {
         return Ok(Err(unavailable(daemon, &words, json)));
     }
-    let list = |name: &str| -> Result<Value, String> {
+    let list = |name: &str| -> Result<&[Value], String> {
         match body.get(name) {
-            None => Ok(json!([])),
-            Some(value @ Value::Array(_)) => Ok(value.clone()),
+            None => Ok(&[]),
+            Some(Value::Array(values)) => Ok(values),
             Some(_) => Err(format!("`{name}` is no array")),
         }
     };
     let options = list("options")?;
-    for pair in options.as_array().into_iter().flatten() {
+    for pair in options {
         match pair[0].as_str() {
             Some("project") => {
                 return Err("the project is the request's `project`, not an option".to_owned());
@@ -524,16 +524,16 @@ impl Drop for Admitted<'_> {
 /// a daemon that stops refuses the request, and leaves a read it ran meanwhile unanswered.
 fn run(
     daemon: &Daemon,
-    request: &Value,
+    request: Value,
     stream: &mut TcpStream,
     origin: Option<&str>,
 ) -> Option<Response> {
-    let write = client::writes(request);
+    let write = client::writes(&request);
     if !daemon.admit(write) {
         return Some(Response::refusal(503, "stopping", "the daemon is stopping"));
     }
     let _admitted = Admitted { daemon, write };
-    let mut answer = daemon.answer(&Ok(request.clone()));
+    let mut answer = daemon.answer(&Ok(request));
     if !write && daemon.state().stopping {
         return None;
     }

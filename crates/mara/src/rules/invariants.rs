@@ -99,9 +99,9 @@ pub fn invariants(
             true => &*code_facts.get_or_insert_with(|| code(work)),
             false => &unread,
         };
-        let code = match planned.uses_tests() {
-            true => code.clone(),
-            false => code.without_tests(),
+        let tests = match planned.uses_tests() {
+            true => code,
+            false => &unread,
         };
         let mut supplied = vec![code.source_complete(&none_complete)];
         supplied.extend(unread_documents(match with_facts {
@@ -113,7 +113,10 @@ pub fn invariants(
             false => None,
         };
         supplied.extend(scan_facts(scan.as_deref()));
-        supplied.extend(code.relations().map(Relation::clone));
+        let [links, ..] = code.relations();
+        let [_, tests @ ..] = tests.relations();
+        supplied.push(links.clone());
+        supplied.extend(tests.map(Relation::clone));
         supplied.extend(
             planned
                 .inputs()
@@ -133,7 +136,7 @@ pub fn invariants(
         let key = evaluation::key(
             with_facts.then(|| snapshot.key()),
             &planned.program,
-            &supplied.iter().collect::<Vec<_>>(),
+            &relations[facts.len()..],
             &outputs,
             limits,
         );

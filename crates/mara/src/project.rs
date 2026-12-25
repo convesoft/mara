@@ -297,7 +297,7 @@ fn track<T>(
         Check::Kept(tracked) => tracked,
         Check::Read(read) => {
             let value = derive(&read.contents);
-            read.with(value)
+            read.with_value(value)
         }
     })
 }
@@ -315,6 +315,9 @@ fn check<T>(
     request: &mut Request<'_>,
 ) -> Result<Check<T>, Box<Diagnostic>> {
     let at = |code, message| Box::new(Diagnostic::error(code, CONFIG_PATH, line, message));
+    let io_error = |unreadable: &str, error: &io::Error| {
+        at("io-error", format!("cannot read {unreadable}: {error}"))
+    };
     let parts: Vec<&str> = relative.split('/').collect();
     let mut path = root.to_owned();
     let mut last: Option<Metadata> = None;
@@ -324,9 +327,9 @@ fn check<T>(
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) if absent(&error) => {
-                return Err(io_error(CONFIG_PATH, line, relative, &error));
+                return Err(io_error(relative, &error));
             }
-            Err(error) => return Err(io_error(CONFIG_PATH, line, &shown, &error)),
+            Err(error) => return Err(io_error(&shown, &error)),
         };
         if metadata.file_type().is_symlink() {
             return Err(at(SYMBOLIC_LINK, symbolic_link_message(&shown)));
@@ -356,7 +359,7 @@ fn check<T>(
     let metadata = last.expect("a configured path has a part");
     let Request { now, work, reads } = request;
     tracked::check(&path, &metadata, previous, *now, work, reads, true)
-        .map_err(|error| io_error(CONFIG_PATH, line, relative, &error))
+        .map_err(|error| io_error(relative, &error))
 }
 
 /// The request a project file is read in.
@@ -372,9 +375,4 @@ fn symbolic_link_message(path: &dyn fmt::Display) -> String {
     format!(
         "{path} is a symbolic link, and Mara follows none in a project's `.mara`, configuration or schema path: put the directory or file itself there"
     )
-}
-
-fn io_error(path: &str, line: usize, unreadable: &str, error: &io::Error) -> Box<Diagnostic> {
-    let message = format!("cannot read {unreadable}: {error}");
-    Box::new(Diagnostic::error("io-error", path, line, message))
 }

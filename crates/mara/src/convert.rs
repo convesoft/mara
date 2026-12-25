@@ -37,7 +37,7 @@ pub struct Outcome {
     pub entries: Vec<Entry>,
 }
 
-/// Why nothing was converted.
+/// Why the conversion was refused with nothing written, or stopped after it wrote some files.
 #[derive(Debug)]
 pub struct Refusal {
     pub code: &'static str,
@@ -80,7 +80,8 @@ impl Refusal {
 
 impl From<WriteError> for Refusal {
     fn from(error: WriteError) -> Refusal {
-        Refusal::new(error.code, error.message.clone(), vec![error.diagnostic()])
+        let diagnostics = vec![error.diagnostic()];
+        Refusal::new(error.code, error.message, diagnostics)
     }
 }
 
@@ -203,10 +204,10 @@ pub fn convert(
         .iter()
         .map(|(_, name)| name.clone())
         .collect();
-    if let Some(status) = &status
-        && !statuses.contains(status)
+    if let Some(status) = status
+        && !statuses.contains(&status)
     {
-        statuses.push(status.clone());
+        statuses.push(status);
     }
     if statuses.is_empty() {
         return Err(missing_status(vec![Diagnostic::error(
@@ -226,10 +227,10 @@ pub fn convert(
         basis: report_basis,
         contents: report::render(&entries).into_bytes(),
     }];
-    for ((source, basis), contents) in sources.iter().zip(bases).zip(contents) {
+    for ((source, basis), contents) in sources.into_iter().zip(bases).zip(contents) {
         if let Some(contents) = contents {
             files.push(FileWrite {
-                path: source.path.clone(),
+                path: source.path,
                 basis,
                 contents: contents.into_bytes(),
             });

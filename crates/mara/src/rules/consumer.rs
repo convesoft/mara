@@ -111,7 +111,7 @@ fn consume_with<T>(
             key: None,
         });
     };
-    let checked = check_inputs(&fits.inputs, supplied, complete)?;
+    let mut checked = check_inputs(&fits.inputs, supplied, complete)?;
     let program = &planned.program;
     let consumer = &rules.entries[entry];
     let columns = (consumer.relations().into_iter())
@@ -135,17 +135,13 @@ fn consume_with<T>(
         false => None,
     };
     inputs.extend(scan_facts(scan.as_deref()));
-    inputs.extend(code.relations().map(Relation::clone));
+    inputs.extend([code.links, code.tests, code.occurrences, code.modules]);
     for input in planned.inputs() {
-        let given = checked
-            .relations
-            .iter()
-            .find(|given| given.name == input.name);
-        inputs.push(
-            given
-                .cloned()
-                .unwrap_or_else(|| Relation::new(&input.name, Vec::new())),
-        );
+        let given = (checked.relations.iter()).position(|given| given.name == input.name);
+        inputs.push(match given {
+            Some(at) => checked.relations.swap_remove(at),
+            None => Relation::new(&input.name, Vec::new()),
+        });
     }
     let snapshot = &generation.snapshot;
     let mut relations: Vec<&Relation> = snapshot.facts().relations.iter().collect();
@@ -155,7 +151,7 @@ fn consume_with<T>(
     let key = evaluation::key(
         Some(snapshot.key()),
         program,
-        &inputs.iter().collect::<Vec<_>>(),
+        &relations[snapshot.facts().relations.len()..],
         &outputs,
         limits,
     );

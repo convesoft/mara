@@ -18,11 +18,12 @@ pub fn cases(report: &Report) -> Result<Vec<Case>, String> {
         let mut cases = Cases::new();
         for case in reported {
             let index = cases.index((case.class, case.file, case.test), || {
+                let classes = classes(&case);
                 Ok(Case {
                     run: case.run.to_owned(),
-                    name: name(&case),
+                    name: name(&case, classes.as_deref()),
                     attempts: Vec::new(),
-                    places: places(&case, report.root)?,
+                    places: places(&case, classes.as_deref(), report.root)?,
                 })
             })?;
             // A plugin that runs a failed test again gives each attempt a `testcase` of its own, and
@@ -37,10 +38,10 @@ pub fn cases(report: &Report) -> Result<Vec<Case>, String> {
     })
 }
 
-/// The node ID that pytest gives `case`, when the report tells it.
-fn name(case: &profile::Case) -> String {
-    match (classes(case), case.class, case.file) {
-        (Some(classes), ..) => [&[case.file][..], &classes, &[case.test]]
+/// The node ID that pytest gives `case`, whose [`classes`] are `classes`, when the report tells it.
+fn name(case: &profile::Case, classes: Option<&[&str]>) -> String {
+    match (classes, case.class, case.file) {
+        (Some(classes), ..) => [&[case.file][..], classes, &[case.test]]
             .concat()
             .join("::"),
         (None, "", "") => case.test.to_owned(),
@@ -52,9 +53,13 @@ fn name(case: &profile::Case) -> String {
     }
 }
 
-/// The place where the test of `case` could be declared: `file` and `line` are those of the function
-/// that runs, with its decorators.
-fn places(case: &profile::Case, root: &Path) -> Result<Vec<Place>, String> {
+/// The place where the test of `case`, whose [`classes`] are `classes`, could be declared: `file` and
+/// `line` are those of the function that runs, with its decorators.
+fn places(
+    case: &profile::Case,
+    classes: Option<&[&str]>,
+    root: &Path,
+) -> Result<Vec<Place>, String> {
     let line = match case.line {
         "" => 0,
         line => (line.parse::<i32>().ok())
@@ -74,7 +79,7 @@ fn places(case: &profile::Case, root: &Path) -> Result<Vec<Place>, String> {
     };
     let place = Place {
         line,
-        suite: classes(case).map_or_else(|| case.class.to_owned(), |classes| classes.join("::")),
+        suite: classes.map_or_else(|| case.class.to_owned(), |classes| classes.join("::")),
         test: test.to_owned(),
         ..Place::default()
     };

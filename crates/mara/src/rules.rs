@@ -23,34 +23,15 @@ use std::time::{Duration, Instant};
 #[cfg(not(target_arch = "wasm32"))]
 use mara_engine::evaluation::Limit;
 use mara_engine::evaluation::{self, Exit, Fault, Limits, Rows};
-use mara_engine::facts::{
-    CodeFacts, Facts, InputError, Inputs, MARA_DL, Relation, Supplied, file_name, scan_facts,
-    unread_documents,
-};
+use mara_engine::facts::{InputError, Relation, Supplied, file_name};
 use mara_engine::hash::Hash;
 use mara_engine::program::Program;
 use mara_engine::work::WorkCounts;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::caller;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::hooks::{self, Hook};
-
-/// Writes `mara.dl`, every fact relation of `facts`, every relation of `inputs`, and no unread
-/// document, no scan inputs and empty code relations into `dir`, the evaluation's private directory,
-/// each relation to the file [`file_name`] names. Each relation renders its JSON only on first use.
-pub fn write_facts(dir: &Path, facts: &Facts, inputs: &Inputs) -> io::Result<()> {
-    caller::write(&dir.join("mara.dl"), MARA_DL)?;
-    let relations = facts.relations.iter().chain(&inputs.relations);
-    let no_code = CodeFacts::unread();
-    let all_read = unread_documents(&[]);
-    let no_code = no_code.relations();
-    let no_scan = scan_facts(None);
-    let relations = relations.chain([&inputs.source_complete]);
-    for relation in relations.chain(&no_scan).chain(&all_read).chain(no_code) {
-        caller::write(&dir.join(file_name(&relation.name)), relation.json())?;
-    }
-    Ok(())
-}
 
 // @mara implements REQ-EXTERNAL-RECORDS-AS-SUPPLIED
 /// The input that one `--input` argument supplies: `<name>=<value>` for one value inline, or
@@ -230,11 +211,8 @@ impl Started {
     }
 }
 
-/// The outcome of an evaluation in a browser workspace ([`browser::evaluate`]).
 #[cfg(target_arch = "wasm32")]
-pub fn evaluate(run: &Run, work: &mut WorkCounts) -> Result<Rows, Fault> {
-    browser::evaluate(run, work)
-}
+pub use browser::evaluate;
 
 /// Runs Soufflé on the prepared private directory `dir` and reads its outcome.
 #[cfg(not(target_arch = "wasm32"))]
@@ -357,7 +335,7 @@ fn bounded_read(path: &Path) -> Vec<u8> {
 
 // @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
 /// Starts Soufflé on the wrapper in `dir` and waits for it, at most the time limit: the one
-/// place where Mara starts a process. Its standard error goes to a file in `dir`. Without a
+/// place where Mara starts Soufflé. Its standard error goes to a file in `dir`. Without a
 /// console, so does its standard output, and its standard input is empty; with one, Soufflé
 /// runs in provenance mode, the console's commands on its standard input and its replies read
 /// from its standard output, both bounded ([`explain::Exchange`]). On Linux it runs in its

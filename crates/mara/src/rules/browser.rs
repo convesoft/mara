@@ -115,7 +115,7 @@ pub fn pending() -> Vec<Pending> {
 pub fn supply(id: Hash, ran: Ran) {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let commands = state.commands.get(&id).cloned().unwrap_or_default();
+        let commands = state.commands.remove(&id).unwrap_or_default();
         let round = Rc::new(Round {
             ran,
             commands,

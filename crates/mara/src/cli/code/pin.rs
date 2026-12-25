@@ -4,18 +4,17 @@
 use std::ops::Range;
 
 use mara_engine::config::{CHECKSUM_PREFIX, Config, GrammarPin, TestsPin, parse_config};
+use mara_engine::hash::Hash;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 /// What a language that the configuration does not declare is declared with.
-#[derive(Clone)]
 pub struct Declaration<'d> {
     pub include: Vec<String>,
     pub comment_prefixes: &'d [String],
 }
 
 /// The pins of a language to write.
-#[derive(Clone, Copy, Default)]
 pub struct Pins<'p> {
     /// `None` leaves the pin as it is.
     pub grammar: Option<&'p GrammarPin>,
@@ -31,12 +30,12 @@ pub fn pinned(
     text: &str,
     language: &str,
     pins: Pins,
-    declare: Option<Declaration>,
+    declare: Option<&Declaration>,
 ) -> Result<String, String> {
-    let mut edited = text.to_owned();
-    if let Some(declaration) = declare {
-        edited = declared(text, language, &declaration)?;
-    }
+    let mut edited = match declare {
+        Some(declaration) => declared(text, language, declaration)?,
+        None => text.to_owned(),
+    };
     let grammar = pins.grammar.map(|pin| ("grammar", grammar_value(pin)));
     let tests = pins.tests.map(|pin| ("tests", tests_value(pin)));
     for (key, value) in [grammar, tests].into_iter().flatten() {
@@ -223,27 +222,23 @@ fn read_back(original: &str, edited: &str, language: &str, pins: Pins) -> Result
 }
 
 /// A pin without its line.
-type PinKey = (String, String, Option<String>);
+type PinKey = (String, Hash, Option<String>);
 /// A language's name, include patterns, comment prefixes, pins and `keep_pins`, without lines.
 type Setting = (
     String,
     Vec<String>,
     Vec<String>,
     Option<PinKey>,
-    Option<(String, String)>,
+    Option<(String, Hash)>,
     bool,
 );
 
-fn tests_key(pin: &TestsPin) -> (String, String) {
-    (pin.commit.clone(), pin.checksum.to_string())
+fn tests_key(pin: &TestsPin) -> (String, Hash) {
+    (pin.commit.clone(), pin.checksum)
 }
 
 fn grammar_key(pin: &GrammarPin) -> PinKey {
-    (
-        pin.version.clone(),
-        pin.checksum.to_string(),
-        pin.repository.clone(),
-    )
+    (pin.version.clone(), pin.checksum, pin.repository.clone())
 }
 
 fn settings(config: &Config) -> Vec<Setting> {
@@ -264,8 +259,6 @@ fn settings(config: &Config) -> Vec<Setting> {
 
 #[cfg(test)]
 mod tests {
-    use mara_engine::hash::Hash;
-
     use super::*;
 
     const BASE: &str = "format_version = 1\nschema = \"s.toml\"\n\n[documents]\nformat_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
@@ -389,7 +382,7 @@ mod tests {
                 include: vec!["**/*.rs".to_owned()],
                 comment_prefixes: &prefixes,
             };
-            let edited = pinned(&text, "rust", grammar(&pin(None)), Some(declaration)).unwrap();
+            let edited = pinned(&text, "rust", grammar(&pin(None)), Some(&declaration)).unwrap();
             assert!(edited.starts_with(text.as_str()), "{edited}");
             let (config, problems) = parse_config(edited.as_bytes());
             assert!(problems.is_empty(), "{problems:?}");

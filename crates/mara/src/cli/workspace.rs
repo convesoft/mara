@@ -100,10 +100,7 @@ impl Workspace {
                 "`{path}` is supplied as a file and holds other supplied files"
             )));
         }
-        let files = supplied
-            .iter()
-            .map(|(path, contents)| (path.clone(), contents.clone()));
-        memory::reset(files)
+        memory::reset(&supplied)
             .map_err(|error| Failure::new("io-error", format!("cannot hold the files: {error}")))?;
         CREATED.store(true, Ordering::Relaxed);
         Ok(Workspace {

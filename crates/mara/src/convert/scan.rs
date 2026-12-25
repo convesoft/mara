@@ -117,12 +117,9 @@ pub fn scan(text: &str) -> Scan {
         let opening = index;
         let mut metadata = Vec::new();
         while let Some(line) = lines.get(index)
-            && let Some(meta) = meta(line_text(line))
+            && let Some(meta) = meta(line_text(line), index + 1)
         {
-            metadata.push(Meta {
-                line: index + 1,
-                ..meta
-            });
+            metadata.push(meta);
             index += 1;
         }
         let body_start = lines.get(index).map_or(text.len(), |line| line.start);
@@ -157,8 +154,8 @@ pub fn scan(text: &str) -> Scan {
     scan
 }
 
-/// A `:key: value` line, its line number unset.
-fn meta(line: &str) -> Option<Meta> {
+/// The `:key: value` line `line`, whose number is `number`.
+fn meta(line: &str, number: usize) -> Option<Meta> {
     let rest = line.strip_prefix(':')?;
     let colon = rest.find(':')?;
     let key = &rest[..colon];
@@ -176,7 +173,7 @@ fn meta(line: &str) -> Option<Meta> {
     Some(Meta {
         key: key.to_owned(),
         value: value.trim_matches([' ', '\t']).to_owned(),
-        line: 0,
+        line: number,
     })
 }
 

@@ -68,9 +68,10 @@ const BASE_BUDGET: Duration = Duration::from_secs(1);
 /// How many bytes of a file add one second to its budget.
 const BYTES_PER_SECOND: usize = 256 * 1024;
 
-/// The per-user directory of cached grammars: `$XDG_CACHE_HOME/mara/grammars`, else
-/// `~/.cache/mara/grammars`, and `~/Library/Caches/mara/grammars` on macOS. `None` when the
-/// environment names no home.
+/// The per-user directory of cached grammars: `$XDG_CACHE_HOME/mara/grammars` when that variable
+/// is an absolute path, else `~/.cache/mara/grammars`. On macOS it is
+/// `~/Library/Caches/mara/grammars`, and on Windows `%LOCALAPPDATA%\mara\grammars`. `None` when
+/// the environment lacks the variable that the path needs.
 pub fn cache_root() -> Option<PathBuf> {
     let home = || std::env::var_os("HOME").filter(|home| !home.is_empty());
     let cache = if cfg!(target_os = "macos") {
@@ -197,18 +198,17 @@ fn drop_for_process(key: &(String, Hash), reason: String) {
 /// neither loaded nor waited on. A request waits only for a load of the same grammar.
 pub fn get(language: &Language) -> Option<Result<Arc<Grammar>, Diagnostic>> {
     let pin = language.grammar.as_ref()?;
-    let unavailable = |reason: String| unavailable(language, &reason);
     let key = (language.name.clone(), language.grammar_key()?);
     let slot = {
         let mut registry = registry();
         if let Some(reason) = registry.dropped.get(&key) {
-            return Some(Err(unavailable(reason.clone())));
+            return Some(Err(unavailable(language, reason)));
         }
         Arc::clone(registry.slots.entry(key.clone()).or_default())
     };
     let Some(root) = cache_root() else {
         let reason = "is not cached: the environment names no home directory for the cache";
-        return Some(Err(unavailable(reason.to_owned())));
+        return Some(Err(unavailable(language, reason)));
     };
     let directory = grammar_dir(&root, &language.name, pin);
     let mut files = vec![directory.join(WASM_FILE), directory.join(TAGS_FILE)];
@@ -226,7 +226,7 @@ pub fn get(language: &Language) -> Option<Result<Arc<Grammar>, Diagnostic>> {
     };
     // Dropped while this request waited for another's load of it, as when that load timed out.
     if let Some(reason) = dropped(&key) {
-        return Some(Err(unavailable(reason)));
+        return Some(Err(unavailable(language, &reason)));
     }
     // A load of the same files that ended while this request waited gives its grammar or its
     // failure to this request too; a later request checks the files again and loads again after
@@ -250,17 +250,14 @@ pub fn get(language: &Language) -> Option<Result<Arc<Grammar>, Diagnostic>> {
             fresh
         }
     };
-    let grammar = match &loaded.grammar {
-        Ok(grammar) => Ok(Arc::clone(grammar)),
-        Err(reason) => Err(reason.clone()),
-    };
+    let grammar = loaded.grammar.clone();
     drop(held);
     // Dropped during this request's load: by its timeout, or by a stalled parse of the grammar
     // that the load replaced.
     if !reusable && let Some(reason) = dropped(&key) {
-        return Some(Err(unavailable(reason)));
+        return Some(Err(unavailable(language, &reason)));
     }
-    Some(grammar.map_err(unavailable))
+    Some(grammar.map_err(|reason| unavailable(language, &reason)))
 }
 
 /// The `unavailable-grammar` diagnostic of the grammar that `language` pins, which `reason`
@@ -355,7 +352,8 @@ pub struct Grammar {
     /// The thread, which a dropped grammar waits for unless it was abandoned: it must not tear
     /// its WebAssembly code down while the process exits.
     worker: Option<thread::JoinHandle<()>>,
-    /// Its language's name and its checksum, under which it is recorded when abandoned.
+    /// Its language's name and the hash of its pins ([`Language::grammar_key`]), under which it is
+    /// recorded when abandoned.
     key: (String, Hash),
     /// Where the thread stands with its requests, shared with it: [`GAVE_UP`] once a parse did
     /// not answer in time; the registry keeps the reason.
