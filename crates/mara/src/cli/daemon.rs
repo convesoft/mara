@@ -42,7 +42,6 @@ pub const START: Operation = Operation {
     run: Run::Command(start),
 };
 
-/// `--http`: the daemon listens for browsers.
 const HTTP: Opt = Opt {
     name: "http",
     value: "",
@@ -53,7 +52,6 @@ const HTTP: Opt = Opt {
     check: |_| Ok(()),
 };
 
-/// `--allow-origin <origin>`: an origin whose pages may reach the listener. Repeatable.
 const ALLOW_ORIGIN: Opt = Opt {
     name: "allow-origin",
     value: "origin",
@@ -65,7 +63,6 @@ const ALLOW_ORIGIN: Opt = Opt {
     check: origin,
 };
 
-/// `--allow-project <dir>`: a project root that browsers may reach. Repeatable.
 const ALLOW_PROJECT: Opt = Opt {
     name: "allow-project",
     value: "dir",
@@ -162,7 +159,6 @@ struct Running {
 }
 
 /// A listener for browsers: what it was started with and what it serves on.
-#[derive(Debug, PartialEq, Eq)]
 struct Listening {
     port: u64,
     token: String,
@@ -374,8 +370,8 @@ type Allowed = (BTreeSet<String>, BTreeSet<String>);
 fn wanted(context: &Context, args: &Args) -> Result<Option<Allowed>, Failure> {
     let http = args.value(HTTP.name).is_some();
     let origins: BTreeSet<String> = args.values(ALLOW_ORIGIN.name).map(str::to_owned).collect();
-    let paths: Vec<&str> = args.values(ALLOW_PROJECT.name).collect();
-    match (http, origins.is_empty(), paths.is_empty()) {
+    let mut paths = args.values(ALLOW_PROJECT.name).peekable();
+    match (http, origins.is_empty(), paths.peek().is_none()) {
         (false, true, true) => return Ok(None),
         (false, _, _) => {
             return Err(Failure::rejected(
@@ -414,7 +410,7 @@ fn wanted(context: &Context, args: &Args) -> Result<Option<Allowed>, Failure> {
 /// it also listens for browsers; a daemon that runs already must listen with the same origins
 /// and projects.
 fn start(context: &mut Context, args: &Args) -> Result<Response, Failure> {
-    let wanted = wanted(context, args)?;
+    let mut wanted = wanted(context, args)?;
     let (build, runtime) = target()?;
     // Before the fork: the daemon runs in `/`.
     let project = context.root().ok();
@@ -447,14 +443,15 @@ fn start(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                 }
                 None => None,
             };
-            let http = browsers.as_ref().map(|browsers| Listening {
-                port: u64::from(browsers.access.port),
-                token: browsers.access.token.clone(),
-                origins: browsers.access.origins.iter().cloned().collect(),
-                projects: (browsers.access.projects.iter())
-                    .map(|root| root.to_string_lossy().into_owned())
-                    .collect(),
-            });
+            let http =
+                (browsers.as_ref().zip(wanted.take())).map(|(browsers, (origins, projects))| {
+                    Listening {
+                        port: u64::from(browsers.access.port),
+                        token: browsers.access.token.clone(),
+                        origins,
+                        projects,
+                    }
+                });
             let pid = server::launch(&runtime, &build, lock, project, browsers)
                 .map_err(|message| Failure::new("io-error", message))?;
             break (true, u64::from(pid), http);

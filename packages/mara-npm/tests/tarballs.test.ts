@@ -1,5 +1,5 @@
-// .github/scripts/release-tarballs.sh: what a Build job records after its install verification,
-// and the check of .github/actions/release-tarballs on every Build job's artifact.
+// .github/scripts/release-tarballs.sh: what a Verify install job records,
+// and the check of .github/actions/release-tarballs on every Verify install job's artifact.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -19,8 +19,8 @@ import {
 
 const content = (tarball: string) => Buffer.from(`the tarball ${tarball}`);
 
-// The table with a second package for any platform, before the dispatcher, as the browser
-// package of 0.4.0-rc.2 will be.
+// The table with a made-up package for any platform before the dispatcher, which is the only such
+// package of a release.
 const wider = [
   ...natives,
   {
@@ -32,7 +32,7 @@ const wider = [
 ];
 const anyOf = (table: ReleasePackage[]) => table.filter((entry) => !entry.native);
 
-// A Build job's dist/npm: the table's packages for any platform and the given native packages.
+// A Verify install job's dist/npm: the table's packages for any platform and the given native packages.
 function distribution(
   directory: string,
   label: string,
@@ -130,7 +130,7 @@ test("record fails without a package for any platform", async (t) => {
   assert.match(result.stdout, /::error::expected the tarballs of the packages for any platform/);
 });
 
-// Every Build job's artifact, downloaded into one directory as the action's merge does.
+// Every Verify install job's artifact, downloaded into one directory as the action's merge does.
 async function artifacts(directory: string, table = packages) {
   const merged = path.join(directory, "npm");
   fs.mkdirSync(merged);
@@ -154,7 +154,7 @@ async function collect(directory: string, merged: string, table = packages) {
   return { result, env };
 }
 
-test("collect checks every Build job's tarballs and writes SHA256SUMS in the order of the packages", async (t) => {
+test("collect checks every Verify install job's tarballs and writes SHA256SUMS in the order of the packages", async (t) => {
   const directory = temporaryDirectory(t);
   const merged = await artifacts(directory, wider);
   const { result, env } = await collect(directory, merged, wider);
@@ -178,11 +178,11 @@ test("collect fails without any record", async (t) => {
   }
   const { result, env } = await collect(directory, merged);
   assert.equal(result.status, 1, result.output);
-  assert.match(result.stdout, /::error::no Build job recorded the tarballs/);
+  assert.match(result.stdout, /::error::no Verify install job recorded the tarballs/);
   assert.equal(outputs(env).directory, undefined);
 });
 
-test("collect fails when two Build jobs verified different tarballs of one name", async (t) => {
+test("collect fails when two Verify install jobs verified different tarballs of one name", async (t) => {
   const directory = temporaryDirectory(t);
   const merged = await artifacts(directory);
   const record = path.join(merged, "verified-os-1.sha256");
@@ -198,12 +198,12 @@ test("collect fails when two Build jobs verified different tarballs of one name"
   assert.match(
     result.stdout,
     new RegExp(
-      `::error::the Build jobs verified different tarballs named ${others.at(-1)!.tarball}`,
+      `::error::the Verify install jobs verified different tarballs named ${others.at(-1)!.tarball}`,
     ),
   );
 });
 
-test("collect fails when a Build job's artifact is missing", async (t) => {
+test("collect fails when a Verify install job's artifact is missing", async (t) => {
   const directory = temporaryDirectory(t);
   const merged = await artifacts(directory);
   fs.rmSync(path.join(merged, "verified-os-1.sha256"));
@@ -213,7 +213,7 @@ test("collect fails when a Build job's artifact is missing", async (t) => {
   assert.match(result.stdout, /::error::expected exactly the tarballs of every package/);
 });
 
-test("collect fails on a downloaded tarball that no Build job verified", async (t) => {
+test("collect fails on a downloaded tarball that no Verify install job verified", async (t) => {
   const directory = temporaryDirectory(t);
   const merged = await artifacts(directory);
   fs.writeFileSync(path.join(merged, "other-0.0.1.tgz"), "other");
@@ -222,7 +222,7 @@ test("collect fails on a downloaded tarball that no Build job verified", async (
   assert.match(result.stdout, /::error::expected exactly the tarballs of every package/);
 });
 
-test("collect fails on a tarball that differs from what its Build job verified", async (t) => {
+test("collect fails on a tarball that differs from what its Verify install job verified", async (t) => {
   const directory = temporaryDirectory(t);
   const merged = await artifacts(directory);
   fs.writeFileSync(path.join(merged, natives[0].tarball), "changed");
@@ -254,6 +254,9 @@ test("collect fails on a hidden entry, which neither it nor Tag would otherwise 
   fs.writeFileSync(path.join(merged, ".stray"), "hidden");
   const { result, env } = await collect(directory, merged);
   assert.equal(result.status, 1, result.output);
-  assert.match(result.stdout, /holds \.stray, which is neither a tarball nor a Build job's record/);
+  assert.match(
+    result.stdout,
+    /holds \.stray, which is neither a tarball nor a Verify install job's record/,
+  );
   assert.equal(outputs(env).directory, undefined);
 });

@@ -38,7 +38,7 @@ pub struct Rules {
     pub programs: Vec<PathSetting>,
     /// The time limit of one evaluation, with the line that sets it; `None` for the default.
     pub time_limit: Option<(u32, usize)>,
-    /// The line of `[rules]`, 1 when the configuration has none but declares entries.
+    /// The line of `[rules]`.
     pub line: usize,
     /// Every entry that could be read, in the order of the tables, then by name.
     pub entries: Vec<Entry>,
@@ -153,7 +153,8 @@ impl Entry {
 
 // @mara implements REQ-PROJECT-AUTHORED-LOGIC
 /// Reads `[rules]` and the entry tables of the configuration's top level `root`. Every problem
-/// becomes a diagnostic, and an entry with one is left out.
+/// becomes a diagnostic. An entry is left out when its name or a value it needs is invalid, but
+/// not for an unknown key.
 pub(super) fn read(file: &mut TomlFile, root: &Table) -> Option<Rules> {
     let tables = [
         EntryKind::Query,
@@ -181,7 +182,7 @@ pub(super) fn read(file: &mut TomlFile, root: &Table) -> Option<Rules> {
         None => return None,
     };
     let patterns = Patterns::new(rules.programs.iter().map(|pattern| pattern.path.as_str()));
-    let mut names: BTreeMap<String, usize> = BTreeMap::new();
+    let mut names: BTreeMap<&str, usize> = BTreeMap::new();
     for kind in tables {
         let Some(value) = root.get(kind.table()) else {
             continue;
@@ -190,26 +191,26 @@ pub(super) fn read(file: &mut TomlFile, root: &Table) -> Option<Rules> {
             continue;
         };
         for (key, value) in table {
-            let name = key.get_ref().to_string();
+            let name: &str = key.get_ref();
             let line = file.line(key.span().start);
             // An entry with a name that cannot address it is still checked, then left out.
             let mut addressable = true;
-            if !valid_name(&name) {
+            if !valid_name(name) {
                 let message = format!(
                     "the entry name `{name}` must start with a lowercase ASCII letter and hold only lowercase ASCII letters, digits, `-` and `_`"
                 );
                 file.error("invalid-value", key.span(), message);
                 addressable = false;
-            } else if let Some(earlier) = names.get(&name) {
+            } else if let Some(earlier) = names.get(name) {
                 let message = format!(
                     "an entry named `{name}` already exists at line {earlier}: a request addresses an entry only by its name"
                 );
                 file.error("duplicate-name", key.span(), message);
                 addressable = false;
             } else {
-                names.insert(name.clone(), line);
+                names.insert(name, line);
             }
-            let Some(table) = file.table(&name, value) else {
+            let Some(table) = file.table(name, value) else {
                 continue;
             };
             let place = format!("`[{}.{name}]`", kind.table());
@@ -269,7 +270,7 @@ fn read_entry(
     file: &mut TomlFile,
     table: &Table,
     kind: EntryKind,
-    name: String,
+    name: &str,
     at: Range<usize>,
     place: &str,
     patterns: &Patterns,
@@ -341,14 +342,11 @@ fn read_entry(
             let message = file
                 .required(table, "message", at.clone(), place)
                 .and_then(|value| file.text("message", value).map(str::to_owned));
-            match (relation, severity, message) {
-                (Some(relation), Some(severity), Some(message)) => Some(Consumer::Invariant {
-                    relation,
-                    severity,
-                    message,
-                }),
-                _ => None,
-            }
+            Some(Consumer::Invariant {
+                relation: relation?,
+                severity: severity?,
+                message: message?,
+            })
         }
         EntryKind::Gate => {
             let mut list = |key: &str, required: bool| match table.get(key) {
@@ -362,14 +360,11 @@ fn read_entry(
             let subjects = list("subjects", true);
             let conditions = list("conditions", true);
             let unavailable = list("unavailable", false);
-            match (subjects, conditions, unavailable) {
-                (Some(subjects), Some(conditions), Some(unavailable)) => Some(Consumer::Gate {
-                    subjects,
-                    conditions,
-                    unavailable,
-                }),
-                _ => None,
-            }
+            Some(Consumer::Gate {
+                subjects: subjects?,
+                conditions: conditions?,
+                unavailable: unavailable?,
+            })
         }
     };
     let (Some(program), Some(description), Some(inputs), Some(consumer), true) =
@@ -383,7 +378,7 @@ fn read_entry(
     };
     Some(Entry {
         kind,
-        name,
+        name: name.to_owned(),
         line,
         program,
         description,

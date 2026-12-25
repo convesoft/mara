@@ -14,8 +14,7 @@ use super::{Context, Failure, Kind, Opt, Response};
 pub const OUTPUT: Opt = Opt {
     name: "output",
     value: "file",
-    help: "Writes every row to this file, relative to the working directory, as a JSON array \
-           that `--input <name>=@<file>` takes.",
+    help: "",
     repeatable: false,
     required: false,
     kind: Kind::Output,

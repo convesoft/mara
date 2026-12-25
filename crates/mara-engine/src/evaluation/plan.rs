@@ -155,16 +155,16 @@ pub fn plan(rules: &Rules, roots: Roots, files: &Files) -> Plan {
             let mut selected: BTreeSet<&str> = not_included.chain(named.keys().copied()).collect();
             // A file that only files of an include cycle include is in no run yet: the first of
             // them, in path order, runs, and its run covers the others it reaches.
-            let reached = |path: &str| -> Vec<String> {
-                match admitted.get(path) {
-                    Some(Ok(program)) => program.files.clone(),
-                    _ => vec![path.to_owned()],
-                }
+            let reached = |path| {
+                let others = match admitted.get(path) {
+                    Some(Ok(program)) => &program.files[1..],
+                    _ => &[],
+                };
+                std::iter::once(path).chain(others.iter().map(String::as_str))
             };
-            let mut covered: BTreeSet<String> =
-                selected.iter().flat_map(|path| reached(path)).collect();
+            let mut covered: BTreeSet<&str> = selected.iter().copied().flat_map(reached).collect();
             for path in files.programs.keys() {
-                if !covered.contains(path) {
+                if !covered.contains(path.as_str()) {
                     selected.insert(path);
                     covered.extend(reached(path));
                 }

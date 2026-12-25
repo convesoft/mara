@@ -1,7 +1,7 @@
 // The `tsc` case of Node tests: `tsc --strict --noEmit` of `types.ts`, a module of the test that
 // imports the library by its name where the library is installed, exits with 0: the calls
 // type-check, each line marked `@ts-expect-error` is an error, and no argument or result type
-// holds `any` at any depth.
+// holds `any` within the 24 levels that `types.ts` follows.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

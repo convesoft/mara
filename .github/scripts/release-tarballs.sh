@@ -2,14 +2,14 @@
 # The verified tarballs of release.yml:
 #
 #   release-tarballs.sh record <directory> <out> <label>
-#       Build, after its install verification: <directory> must hold, as `*.tgz`, the tarball of
+#       Verify install, after the verification: <directory> must hold, as `*.tgz`, the tarball of
 #       every package for any platform and of exactly one native package. Writes their SHA-256 to
 #       <out>/verified-<label>.sha256 and copies the native tarball to <out>, a new directory.
 #   release-tarballs.sh collect <directory>
-#       .github/actions/release-tarballs, on every Build job's artifact downloaded into
+#       .github/actions/release-tarballs, on every Verify install job's artifact downloaded into
 #       <directory>: fails unless it holds exactly one tarball per package, each with the SHA-256
-#       that a Build job recorded for it, and the records, and no other visible file. Then writes
-#       SHA256SUMS in the order of the packages, removes the records and writes
+#       that a Verify install job recorded for it, and the records, and no other visible file. Then
+#       writes SHA256SUMS in the order of the packages, removes the records and writes
 #       `directory=<directory>` to GITHUB_OUTPUT.
 #
 # PACKAGES is Prepare's JSON list of {name, native, tarball}.
@@ -63,11 +63,11 @@ collect() {
   shopt -s nullglob
   records=(verified-*.sha256)
   if [ "${#records[@]}" -eq 0 ]; then
-    echo "::error::no Build job recorded the tarballs that its install verification ran on"
+    echo "::error::no Verify install job recorded the tarballs that it verified"
     exit 1
   fi
-  # Each Build job recorded its native tarball and those for any platform. Two checksums for one
-  # name would mean that the jobs verified different files under it. A line of sha256sum is 64
+  # Each Verify install job recorded its native tarball and those for any platform. Two checksums
+  # for one name would mean that the jobs verified different files under it. A line of sha256sum is 64
   # hexadecimal digits, a space, a space or `*`, and the name.
   for record in "${records[@]}"; do
     while IFS= read -r line; do
@@ -78,7 +78,7 @@ collect() {
       sum=${BASH_REMATCH[1]}
       name=${BASH_REMATCH[2]}
       if [ -n "${verified[$name]:-}" ] && [ "${verified[$name]}" != "$sum" ]; then
-        echo "::error::the Build jobs verified different tarballs named $name"
+        echo "::error::the Verify install jobs verified different tarballs named $name"
         exit 1
       fi
       verified[$name]=$sum
@@ -91,7 +91,7 @@ collect() {
     case $name in
       [!.]*.tgz | verified-*.sha256) ;;
       *)
-        echo "::error::$directory holds $name, which is neither a tarball nor a Build job's record"
+        echo "::error::$directory holds $name, which is neither a tarball nor a Verify install job's record"
         exit 1
         ;;
     esac
@@ -105,7 +105,7 @@ collect() {
   recorded=$(printf '%s\n' "${!verified[@]}" | sort)
   present=$(printf '%s\n' *.tgz | sort)
   if [ "$recorded" != "$sorted" ] || [ "$present" != "$sorted" ]; then
-    echo "::error::expected exactly the tarballs of every package, each verified by a Build job"
+    echo "::error::expected exactly the tarballs of every package, each verified by a Verify install job"
     echo "expected:"
     echo "$sorted"
     echo "verified:"

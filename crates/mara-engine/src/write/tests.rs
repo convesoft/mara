@@ -67,7 +67,7 @@ fn titles(document: &Document) -> Vec<&str> {
 fn writes_ulids_from_the_time_and_random_bits_given() {
     assert_eq!(mid(0, [0; 10]), "0".repeat(26));
     assert_eq!(mid(u64::MAX, [0xFF; 10]), format!("7{}", "Z".repeat(25)));
-    // The AGENTS.md generator's encoding of (millis << 80) | random.
+    // The encoding of (millis << 80) | random.
     let random = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     assert_eq!(mid(1_763_200_000_000, random), "01KA3EHR00041061050R3GG28A");
     assert!(is_mid(&mid(1_763_200_000_000, random)));
@@ -225,11 +225,7 @@ fn writes_relation_links_that_resolve_and_read_as_written() {
     let schema = Some(Arc::new(schema.unwrap()));
     let snapshot = SnapshotInputs::new(documents, schema, None, None).build(&mut work);
     assert_eq!(snapshot.items().len(), paths.len());
-    let findings: Vec<_> = validation::check(&snapshot, &mut work)
-        .into_iter()
-        .map(|finding| finding.diagnostic)
-        .collect();
-    assert_eq!(findings, []);
+    assert_eq!(validation::check(&snapshot, &mut work), []);
 }
 
 #[test]
@@ -478,7 +474,7 @@ fn finds_the_line_ending_of_the_first_line() {
     assert_eq!(line_ending("a\rb"), "\r");
 }
 
-/// Review round 1, finding 2: a merged anchor's item is removed without the narrative before it.
+/// A merged anchor's item is removed without the narrative before it.
 #[test]
 fn removes_a_merged_anchor_item_and_keeps_the_text_before_it() {
     let merged = format!(
@@ -536,8 +532,8 @@ fn removes_an_item_without_joining_the_lines_around_it() {
     }
 }
 
-/// Review round 1, finding 3: an item that a block before it would take in is refused, not
-/// written where it would silently not be read.
+/// An item that a block before it would take in is refused, not written where it would silently not
+/// be read.
 #[test]
 fn refuses_an_inserted_item_that_would_not_read_back() {
     let new = written(B, "New", "\n");
@@ -631,8 +627,8 @@ fn refuses_every_edit_that_does_not_read_back_as_written() {
     }
 }
 
-/// Review round 1, finding 4: the row that replaces a removed header row gets a delimiter row
-/// with as many columns as it has cells.
+/// The row that replaces a removed header row gets a delimiter row with as many columns as it has
+/// cells.
 #[test]
 fn removes_a_header_row_whose_columns_differ_from_the_next_row() {
     let contents = format!(
@@ -904,9 +900,9 @@ fn an_inserted_item_must_fit_one_region() {
     }
 }
 
-/// Review round 2, defect 2, and the ordinary items like it: an item with any well-formed body
-/// is inserted into any document and then edited, and reads back as written, the bytes that
-/// its last block leaves out, such as definitions and trailing spaces, included.
+/// An item with any well-formed body is inserted into any document and then edited, and reads back
+/// as written, the bytes that its last block leaves out, such as definitions and trailing spaces,
+/// included.
 #[test]
 fn inserts_and_edits_items_with_every_kind_of_body() {
     let bodies = [
@@ -976,9 +972,8 @@ fn inserts_and_edits_items_with_every_kind_of_body() {
     }
 }
 
-/// Review round 2, defect 1, and the edits like it: link reference definitions are
-/// document-wide, so an edit that would change how text it does not touch reads is refused,
-/// naming that text and the definition.
+/// Link reference definitions are document-wide, so an edit that would change how text it does not
+/// touch reads is refused, naming that text and the definition.
 #[test]
 fn refuses_edits_that_change_what_other_text_reads_as() {
     let refines = row("refines", "[REQ-THIRD][r]");
@@ -995,7 +990,7 @@ fn refuses_edits_that_change_what_other_text_reads_as() {
     let page = |parts: &[&str]| parts.join("\n\n---\n\n") + "\n";
     let new_with = |body: &str| with("01M7FH6HEWNYQ66F5KE912BQSM", "New", &[], body);
 
-    // The reviewer's case: the definition that the second item uses is in the first.
+    // The definition that the second item uses is in the first.
     let contents = page(&[&first_inside, &second, &third]);
     let document = parsed(&contents);
     assert_eq!(
@@ -1196,9 +1191,9 @@ fn an_identical_footnote_in_another_splice_is_a_different_target() {
     assert!(failure.message.contains("another footnote"), "{failure:?}");
 }
 
-/// Review round 3: only the bytes that the splices replace or insert may read differently. Each
-/// case changes something that unchanged bytes read as, through an item, a narrative unit or a
-/// table that a splice merely touches, and is refused, naming what would change.
+/// Only the bytes that the splices replace or insert may read differently. Each case changes
+/// something that unchanged bytes read as, through an item, a narrative unit or a table that a
+/// splice merely touches, and is refused, naming what would change.
 #[test]
 fn refuses_any_change_to_what_unchanged_bytes_read_as() {
     let new_item = |body: &str| with(B, "New", &[], body);
@@ -1241,7 +1236,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
     type Edit<'e> = Box<dyn Fn(&str) -> Vec<Splice> + 'e>;
     let cases: Vec<(&str, String, Edit<'_>, &[&str])> = vec![
         (
-            "D1: an item between two paragraphs whose definition shadows theirs",
+            "an item between two paragraphs whose definition shadows theirs",
             narrative.clone(),
             Box::new(|text: &str| {
                 vec![insert(
@@ -1253,7 +1248,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
             &["the narrative", "`[x][r]`", "would come first and shadow"],
         ),
         (
-            "D1: an item between two paragraphs whose definition makes plain text links",
+            "an item between two paragraphs whose definition makes plain text links",
             undefined,
             Box::new(|text: &str| {
                 vec![insert(
@@ -1269,7 +1264,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
             ],
         ),
         (
-            "D1: an insertion and the removal of the item holding the definition",
+            "an insertion and the removal of the item holding the definition",
             split,
             Box::new(|text: &str| {
                 let document = parsed(text);
@@ -1285,7 +1280,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
             ],
         ),
         (
-            "D2: a definition's label changed inside the item",
+            "a definition's label changed inside the item",
             labelled,
             Box::new(|text: &str| {
                 vec![bytes(text, at(text, "[s]:") + 1, at(text, "[s]:") + 2, "r")]
@@ -1405,10 +1400,10 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
     assert!(try_edit(&narrative, &all).is_ok());
 }
 
-/// Review round 3, D3: writing the splices of an edit and reading it back each cost a constant
-/// multiple of parsing the old and the new contents however many splices it has, so a batch of
-/// removals, insertions or splits of narrative units is not quadratic. A quadratic path takes
-/// forty to two hundred and fifty times as long here.
+/// Writing the splices of an edit and reading it back each cost a constant multiple of parsing the
+/// old and the new contents however many splices it has, so a batch of removals, insertions or
+/// splits of narrative units is not quadratic. A quadratic path takes forty to two hundred and
+/// fifty times as long here.
 #[test]
 fn reads_back_many_splices_in_time_proportional_to_the_document() {
     let count = 1500;

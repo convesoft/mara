@@ -26,6 +26,7 @@ use mara_engine::evaluation::explain::{EXIT, START};
 use mara_engine::evaluation::explain::{Explainer, Explanation, Target, Vocabulary};
 use mara_engine::evaluation::{self, Exit, Fault, Limit, Rows};
 use mara_engine::facts::Relation;
+#[cfg(not(target_arch = "wasm32"))]
 use mara_engine::work::WorkCounts;
 
 use super::{Left, Run, read_rows};
@@ -81,15 +82,8 @@ pub fn explain(
     console.finish(exit)
 }
 
-/// The run in provenance mode of a browser workspace ([`super::browser::explain`]).
 #[cfg(target_arch = "wasm32")]
-pub fn explain(
-    run: &Run,
-    select: &mut dyn FnMut(&Rows) -> Vec<Target>,
-    work: &mut WorkCounts,
-) -> Result<Explained, Fault> {
-    super::browser::explain(run, select, work)
-}
+pub use super::browser::explain;
 
 /// What a console receives from Soufflé's standard output.
 pub(super) enum Reply {

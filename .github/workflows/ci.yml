@@ -15,19 +15,56 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Keep the two branch protection names. Check each outcome explicitly so
-# cancellation or a skipped shard cannot satisfy a required check.
+# cancellation or a skipped shard cannot satisfy a required check. Each Hosts and Native shard is a
+# job of its own name for that reason: a matrix reports one result for all its jobs.
 jobs:
-  hosts-x64:
+  hosts-x64-1:
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04
       suite: hosts
+      shard: 1
+      shards: 2
 
-  native-x64:
+  hosts-x64-2:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04
+      suite: hosts
+      shard: 2
+      shards: 2
+
+  native-x64-1:
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04
       suite: native
+      shard: 1
+      shards: 4
+
+  native-x64-2:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04
+      suite: native
+      shard: 2
+      shards: 4
+
+  native-x64-3:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04
+      suite: native
+      shard: 3
+      shards: 4
+
+  native-x64-4:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04
+      suite: native
+      shard: 4
+      shards: 4
 
   release-x64:
     uses: ./.github/workflows/checks.yml
@@ -37,26 +74,62 @@ jobs:
 
   checks-x64:
     name: Checks (ubuntu-22.04)
-    needs: [hosts-x64, native-x64, release-x64]
+    needs: [hosts-x64-1, hosts-x64-2, native-x64-1, native-x64-2, native-x64-3, native-x64-4, release-x64]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require all three jobs
+      - name: Require every job
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success'
+        run: test "$RESULTS" = 'success success success success success success success'
 
-  hosts-arm:
+  hosts-arm-1:
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04-arm
       suite: hosts
+      shard: 1
+      shards: 2
 
-  native-arm:
+  hosts-arm-2:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04-arm
+      suite: hosts
+      shard: 2
+      shards: 2
+
+  native-arm-1:
     uses: ./.github/workflows/checks.yml
     with:
       os: ubuntu-22.04-arm
       suite: native
+      shard: 1
+      shards: 4
+
+  native-arm-2:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04-arm
+      suite: native
+      shard: 2
+      shards: 4
+
+  native-arm-3:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04-arm
+      suite: native
+      shard: 3
+      shards: 4
+
+  native-arm-4:
+    uses: ./.github/workflows/checks.yml
+    with:
+      os: ubuntu-22.04-arm
+      suite: native
+      shard: 4
+      shards: 4
 
   release-arm:
     uses: ./.github/workflows/checks.yml
@@ -66,11 +139,11 @@ jobs:
 
   checks-arm:
     name: Checks (ubuntu-22.04-arm)
-    needs: [hosts-arm, native-arm, release-arm]
+    needs: [hosts-arm-1, hosts-arm-2, native-arm-1, native-arm-2, native-arm-3, native-arm-4, release-arm]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require all three jobs
+      - name: Require every job
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success'
+        run: test "$RESULTS" = 'success success success success success success success'

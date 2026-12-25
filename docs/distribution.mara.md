@@ -130,15 +130,16 @@ Each script checks `build.sha256` in its output directory before reuse. A missin
 
 ## Continuous integration
 
-Each pull request and push to `main` runs [three jobs](../.github/workflows/checks.yml) in parallel on each of `ubuntu-22.04` and `ubuntu-22.04-arm`. Each architecture's required check passes only when all three jobs succeed. A newer run cancels a previous run of the same pull request. CI publishes nothing.
+Each pull request and push to `main` runs [seven jobs](../.github/workflows/checks.yml) in parallel on each of `ubuntu-22.04` and `ubuntu-22.04-arm`: two Hosts jobs, four Native jobs and Release. Each architecture's required check names every one of them and passes only when all succeed. A [test](../packages/mara-npm/tests/ci-jobs.test.ts) fails when a job is missing from the check or a part of the Hosts or Native tests has no job. A newer run cancels a previous run of the same pull request. CI publishes nothing.
 
 | Job | Checks |
 | --- | --- |
-| Hosts | Always validate the project and check zban. Run the selected Nx tests, doctests and integration suites. |
-| Native | Run the complement of the `ci-functional` filter on a full run, which alone is split across both functional shards. |
+| Hosts, first | Always validate the project and check zban. On a full run, also run the first part of the tests in the `ci-functional` filter. On any other run, run the selected Nx tests, doctests and integration suites. |
+| Hosts, second | On a full run, run the second part of the tests in the `ci-functional` filter and the npm tests. On any other run, work out the scope and end. |
+| Native, four jobs | On a full run, run the complement of the `ci-functional` filter, the unit tests of every crate included. Each job runs the tests whose names hash to it, and the first also runs the doctests of the workspace. None exists today. On any other run, work out the scope and end, within 6 s for half of the jobs. |
 | Release | Check formatting, lint and types for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
 
-Pushes to `main` run every check in the table for the entire workspace, except that a push that changes only `.zban/` needs only project validation and zban: no test, build or package reads the issues. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. For the other files, use this table.
+Pushes to `main` run every check in the table for the entire workspace, except that a push that changes only `.zban/` needs only project validation and zban: no test, build or package reads the issues. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. So does a change to `AGENTS.md`, which no test, build or package reads. For the other files, use this table.
 
 | Changed files | Functional tests |
 | --- | --- |
@@ -147,7 +148,7 @@ Pushes to `main` run every check in the table for the entire workspace, except t
 | `crates/mara-node/` | Affected Nx projects under `ci-units` and the `library_` host tests, including browser parity |
 | npm or browser packages | Affected Nx projects under `ci-units` and all host tests |
 | Other crate changes, shared fixtures, unknown helpers or mixed categories | On Hosts, the tests that nightly coverage selects in the affected Nx projects, CLI integrations among them, and the debug performance binary whole |
-| Any crate manifest or other path outside these categories | Full suites on both shards |
+| Any crate manifest or other path outside these categories | Full suites on the Hosts and Native jobs |
 
 For private test edits, check formatting and lint only in the owning crate. Changes to `mara` or `mara-engine` production code require both WebAssembly checks and the `ci` profile of the optimized performance binary. Changes to `mara-wasm` require the WebAssembly checks. Changes to performance tests, their helpers or shared fixtures require the optimized tests. Combine these checks for mixed changes. Run all checks for manifest changes and unrecognized paths.
 
@@ -163,11 +164,25 @@ Put tests that call the library directly in modules under `crates/mara-in-proces
 
 The Hosts jobs and the nightly coverage share the [host prerequisites](../.github/actions/host-prerequisites/action.yml). They restore the pinned grammars from a cache entry keyed by the pins in `.mara/config.toml` and the built-in catalog, so a normal run downloads none. After a change to either file, a [script](../.github/scripts/add-grammars.sh) downloads them, tries a failed download again after 5, 20 and 60 s, and then fails the job with Mara's error. A run that restored the grammars skips the script, which would build `mara` only to confirm them: Mara checks a grammar against its pin each time it loads one, so a damaged copy fails `mara project validate` in the Hosts jobs.
 
-Keep new Mara CLI integration binaries on the hosts runner unless they can run with only native Soufflé and the Rust workspace. To rebalance the jobs, compare elapsed times including setup on both architectures and edit the `ci-functional` filter in [nextest.toml](../.config/nextest.toml).
+A full run keeps on Hosts only the CLI integration binary that needs the builds of the hosts and Chromium. Every other test runs in the Native jobs, which have only native Soufflé and the Rust workspace, so a new test binary joins them. If it needs more, add it to the `ci-functional` filter in [nextest.toml](../.config/nextest.toml) and to the nextest command of the Hosts jobs, which builds only the binaries it names. Each Hosts job builds the hosts and native Soufflé before its tests, which install both, so a run passes when the cache holds no Soufflé.
+
+To shorten a full run, add a shard of the kind whose jobs are the slowest, on both architectures:
+
+1. Add a Hosts or Native job to each architecture in [ci.yml](../.github/workflows/ci.yml), with the next `shard`, and raise `shards` in every job of that kind.
+2. Name it in the `needs` of that architecture's required check and add one `success` to the results that the check expects.
+3. Raise the count of that kind and the number of jobs in the [test](../packages/mara-npm/tests/ci-jobs.test.ts), which names whatever is missing.
+
+The last Hosts job runs the npm tests and the first the project validation, whatever their number. Each shard is a job of its own name and not one of a matrix, because [a matrix can report success](https://github.com/orgs/community/discussions/211624) for a job that no runner took. A run starts 14 jobs, so four runs fit the 60 concurrent jobs of the organization's Team plan. The jobs of a fifth wait.
+
+`library_timing` allows the event loop of its Node process a wait of at most 200 ms. nextest gives it every test slot, but does not hold back the npm tests beside it. It runs last in the first Hosts job, away from them. If a new host test moves it to the last job and it fails there, run the npm tests before the host tests.
 
 At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.yml) checks CPU growth and 64× work counts on both architectures on `main`. To start the same advisory checks manually, run `gh workflow run performance.yml --ref main`. The jobs skip other refs. Each job summary shows failing operations and measured growth for scaling regressions. It links to changes since the last scheduled run that passed on both architectures.
 
-Debug builds optimize registry dependencies at level 1, as the [workspace manifest](../Cargo.toml) sets, because the tests compile grammars with them. The keys of the Cargo caches do not cover the profile, so raise their version when it changes.
+On a full run, each Hosts job starts the optimized WebAssembly build of the browser package before it installs the host prerequisites. Release starts the optimized build of the performance tests before lint, whenever it runs those tests. Each build runs in the background, in a build directory that the steps beside it do not use. The later command runs the same build under the same condition, so it waits for the build, finds it done and reports any error itself. A [test](../packages/mara-npm/tests/ci-early-builds.test.ts) keeps each pair alike. Start no build that a later command does not wait for: it could still run while a step saves Cargo's build directories.
+
+Debug builds optimize registry dependencies at level 1, as the [workspace manifest](../Cargo.toml) sets, because the tests compile grammars with them. The keys of the Cargo caches do not cover the profile, so raise their version when it changes. The Native jobs restore the debug builds that the first Hosts job saves. Both build the same registry dependencies.
+
+Each job that sets up the toolchains first restores the pinned Rust toolchain from a cache entry keyed by the runner image, the architecture and `rust-toolchain.toml`. `rustup toolchain install` then finds it installed and downloads nothing. A restore that did not complete counts as a miss, so the job removes what it left and installs the toolchain anew. When the entry is missing, the Release job of that architecture saves it after setup, on any run that does more than validate. A run that only validates restores the entry and never saves it. The steps are in [checks.yml](../.github/workflows/checks.yml) and not in the shared setup action, because the release workflow uses that action and restores no cache.
 
 Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, cargo-nextest 0.9.152 and cargo-hakari 0.9.39, which every Nx run of a cached Rust task needs. Install it with `cargo install cargo-hakari --version 0.9.39 --locked`. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned grammars with `mara code add rust` and `mara code add typescript` before validation.
 
@@ -265,7 +280,7 @@ Use the default `target/` for the browser build. Leave `CARGO_BUILD_TARGET` and 
 Before publication, [measure wall time on omahawk](performance.mara.md#measure-wall-time-on-omahawk) at the exact `main` commit you plan to release, or before the merge at a commit that differs from it only in `.zban/`. Record the commit SHA and the results in the zban issue for that release.
 
 1. Dispatch `.github/workflows/release.yml` with `dry_run` enabled and `dist_tag` set to `next` by default. The version comes from Cargo. Use a SemVer version and a tag matching `^[a-z][a-z0-9._-]*$`. A prerelease cannot use `latest`. Existing versions or Git tags stop preparation.
-2. Verify both Linux builds, package contents, SHA-256 checksums, installation, the npm dry run, the proposed notes, and the grammar catalog check. That check downloads every built-in grammar from its real repository, compares it with its pins, and resolves a sample marker. The workflow does not run CI. Before publication, require passing CI on the same `main` commit. If that commit changes only `.zban/`, also require the passing full run of the last commit that changes anything else, which `git log -1 --format=%H -- . ':!.zban'` prints.
+2. The dispatcher build and both Linux builds start together. On each platform, Verify install runs the installation checks on the two finished packages and records their checksums, and Dry run waits for it. Verify both Linux builds, package contents, SHA-256 checksums, installation, the npm dry run, the proposed notes, and the grammar catalog check. That check downloads every built-in grammar from its real repository, compares it with its pins, and resolves a sample marker. The workflow does not run CI. Before publication, require passing CI on the same `main` commit. If that commit changes only `.zban/`, also require the passing full run of the last commit that changes anything else, which `git log -1 --format=%H -- . ':!.zban'` prints.
 3. Only a live dispatch on `main` publishes. When a dry run on `main` passed on the same commit and GitHub still has its packages, the live run publishes those packages and skips the builds. Otherwise it is a full run: it passes step 2 on its own commit before it publishes. Prepare prints which of the two it is, with the link of the dry run. A failed lookup stops the run. Publication uses npm Trusted Publishing with provenance, records existing dist-tags, publishes native packages first, checks their SHA-1 hashes in the registry, then publishes the dispatcher.
 4. Registry checks on both platforms run `npx --yes --ignore-scripts @convesoft/mara@<version> --version`, verify installation, and check that only the requested dist-tag moved. After they pass, the workflow creates the annotated `v<version>` tag on the recorded commit, publishes GitHub release notes, and attaches tarballs and `SHA256SUMS`.
 

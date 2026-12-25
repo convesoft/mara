@@ -4,11 +4,12 @@
 //! `now`; later requests pass a later `now`, as time passing would.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use super::fixture::TempDir;
 use super::stat::visibly;
 use mara::inputs::{Generation, Inputs};
 use mara_engine::evaluation::{self, Limits};
@@ -22,45 +23,13 @@ const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\"]\n\n[types.requi
 
 const RELATION: &str = "\n[relations.satisfies]\ninverse = \"satisfied_by\"\ndescription = \"Satisfies.\"\ntargets = { requirement = [\"requirement\"] }\n";
 
-/// A project in its own temporary directory, removed on drop.
-struct Project {
-    dir: tempfile::TempDir,
-    root: PathBuf,
+/// A project with the configuration and schema above and nothing else.
+fn new_project() -> TempDir {
+    TempDir::project("mara-inputs-", CONFIG, SCHEMA)
 }
 
-impl Project {
-    /// A project with the configuration and schema above and nothing else.
-    fn new() -> Project {
-        let dir = tempfile::Builder::new()
-            .prefix("mara-inputs-")
-            .tempdir()
-            .expect("create a temporary directory");
-        let root = fs::canonicalize(dir.path()).unwrap();
-        let project = Project { dir, root };
-        project.write(".mara/config.toml", CONFIG);
-        project.write(".mara/schema.toml", SCHEMA);
-        project
-    }
-
-    fn path(&self, relative: &str) -> PathBuf {
-        self.root.join(relative)
-    }
-
-    fn write(&self, relative: &str, contents: &str) {
-        let path = self.path(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, contents).unwrap();
-    }
-
-    fn remove(&self, relative: &str) {
-        fs::remove_file(self.path(relative)).unwrap();
-    }
-
-    fn rename(&self, from: &str, to: &str) {
-        fs::rename(self.path(from), self.path(to)).unwrap();
-    }
-
-    #[cfg(unix)]
+#[cfg(unix)]
+impl TempDir {
     fn link(&self, target: &Path, relative: &str) {
         let path = self.path(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -124,6 +93,15 @@ fn paths(generation: &Generation) -> Vec<&str> {
         .collect()
 }
 
+#[cfg(unix)]
+fn paths_and_codes(generation: &Generation) -> Vec<(&str, &str)> {
+    generation
+        .diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic.path.as_str(), &*diagnostic.code))
+        .collect()
+}
+
 fn printed(generation: &Generation) -> Vec<String> {
     generation
         .diagnostics
@@ -134,8 +112,8 @@ fn printed(generation: &Generation) -> Vec<String> {
 
 /// A project with two `.gitignore` files, a `.git` directory, and documents that are and are not
 /// inputs.
-fn mixed() -> Project {
-    let project = Project::new();
+fn mixed() -> TempDir {
+    let project = new_project();
     project.write(
         ".gitignore",
         "/target/\n*.draft.mara.md\n!keep.draft.mara.md\n",
@@ -186,7 +164,7 @@ fn a_cold_request_reads_and_hashes_each_input_once() {
 // @mara verifies REQ-NEVER-STALE
 #[test]
 fn generations_share_programs_until_their_contents_change() {
-    let project = Project::new();
+    let project = new_project();
     project.write(
         ".mara/config.toml",
         &format!("{CONFIG}\n[rules]\nprograms = [\"*.dl\"]\n"),
@@ -273,10 +251,10 @@ fn undeclared_ignored_and_git_files_cause_no_work() {
     assert!(Arc::ptr_eq(&first.snapshot, &second.snapshot));
 }
 
-/// The review's reproduction of the 2 s rule ("Project inputs", the warm work counts),
-/// with the clock injected instead of waited for: a request right after the files were written
-/// hashes them within 2 s of their change, so the next one, 2.1 s later, hashes each once more but
-/// parses and builds nothing; a third hashes nothing.
+/// The 2 s rule ("Project inputs", the warm work counts), with the clock injected instead of
+/// waited for: a request right after the files were written hashes them within 2 s of their
+/// change, so the next one, 2.1 s later, hashes each once more but parses and builds nothing; a
+/// third hashes nothing.
 #[test]
 fn an_input_hashed_within_2_s_of_its_change_is_hashed_once_more() {
     let project = mixed();
@@ -309,7 +287,7 @@ fn a_check_that_began_before_a_change_is_repeated_once() {
 /// paths, diagnostics and items.
 #[test]
 fn identical_documents_are_parsed_once_and_kept_per_path() {
-    let project = Project::new();
+    let project = new_project();
     // An item without a body, so that each document has a diagnostic.
     let text = document(1, "").replace("\nBody 1.\n", "\n");
     project.write("a.mara.md", &text);
@@ -376,7 +354,11 @@ fn a_moved_document_is_read_but_not_parsed_again() {
     request(&mut inputs, clock.next());
     visibly(&project.path("docs"), || {
         visibly(&project.path("docs/sub"), || {
-            project.rename("docs/a.mara.md", "docs/sub/moved.mara.md");
+            fs::rename(
+                project.path("docs/a.mara.md"),
+                project.path("docs/sub/moved.mara.md"),
+            )
+            .unwrap();
         });
     });
     let (generation, work) = request(&mut inputs, clock.next());
@@ -405,7 +387,7 @@ fn an_added_document_is_parsed_and_a_removed_one_dropped() {
     assert_eq!(work, counts(1, 1, 1, 1));
     assert_eq!(generation.snapshot.items_with_mid(&mid(11)).len(), 1);
     visibly(&project.path("docs"), || {
-        project.remove("docs/local.mara.md")
+        fs::remove_file(project.path("docs/local.mara.md")).unwrap();
     });
     let (generation, work) = request(&mut inputs, clock.next());
     assert_eq!(work, counts(0, 0, 0, 1));
@@ -416,7 +398,7 @@ fn an_added_document_is_parsed_and_a_removed_one_dropped() {
 /// The schema is applied after parsing, so a schema edit re-parses no document.
 #[test]
 fn a_schema_edit_rebuilds_the_snapshot_without_parsing() {
-    let project = Project::new();
+    let project = new_project();
     let link = format!("| Satisfies | [REQ-ITEM-2](b.mara.md#{}) |\n", mid(2));
     let linking = document(1, "").replace(
         "| Status | Draft |\n",
@@ -460,7 +442,7 @@ fn a_gitignore_edit_changes_the_inputs_without_parsing() {
 
 #[test]
 fn only_directories_that_can_hold_a_match_are_listed() {
-    let project = Project::new();
+    let project = new_project();
     project.write(
         ".mara/config.toml",
         &CONFIG.replace("**/*.mara.md", "docs/*.mara.md"),
@@ -480,7 +462,7 @@ fn only_directories_that_can_hold_a_match_are_listed() {
 /// documents, and none of their files is read.
 #[test]
 fn another_project_below_the_root_is_never_an_input() {
-    let outer = Project::new();
+    let outer = new_project();
     outer.write("docs/a.mara.md", &document(1, ""));
     outer.write("inner/.mara/config.toml", CONFIG);
     outer.write("inner/.mara/schema.toml", SCHEMA);
@@ -507,9 +489,9 @@ fn another_project_below_the_root_is_never_an_input() {
 #[cfg(unix)]
 #[test]
 fn symbolic_links_are_never_followed() {
-    let elsewhere = Project::new();
+    let elsewhere = new_project();
     elsewhere.write("docs/x.mara.md", &document(20, ""));
-    let project = Project::new();
+    let project = new_project();
     project.write("docs/a.mara.md", &document(1, ""));
     project.write("inner/.mara/config.toml", CONFIG);
     project.write("inner/docs/b.mara.md", &document(2, ""));
@@ -534,13 +516,8 @@ fn symbolic_links_are_never_followed() {
     let (generation, work) = request(&mut inputs, Clock::new().next());
     assert_eq!(paths(&generation), ["docs/a.mara.md"]);
     assert_eq!(work, counts(3, 3, 1, 1), "nothing behind a link is read");
-    let found: Vec<(&str, &str)> = generation
-        .diagnostics
-        .iter()
-        .map(|diagnostic| (diagnostic.path.as_str(), &*diagnostic.code))
-        .collect();
     assert_eq!(
-        found,
+        paths_and_codes(&generation),
         [
             ("docs/inner.mara.md", "symbolic-link"),
             ("docs/outside.mara.md", "symbolic-link"),
@@ -570,7 +547,7 @@ fn symbolic_links_are_never_followed() {
 #[test]
 fn inputs_that_cannot_be_read_are_reported() {
     use std::os::unix::fs::PermissionsExt;
-    let project = Project::new();
+    let project = new_project();
     project.write("docs/a.mara.md", &document(1, ""));
     project.write("docs/locked.mara.md", &document(2, ""));
     project.write("docs/closed/b.mara.md", &document(3, ""));
@@ -590,13 +567,8 @@ fn inputs_that_cannot_be_read_are_reported() {
     }
     assert_eq!(paths(&generation), ["docs/a.mara.md"]);
     assert_eq!(work, counts(3, 3, 1, 1), "a failed read is no file read");
-    let found: Vec<(&str, &str)> = generation
-        .diagnostics
-        .iter()
-        .map(|diagnostic| (diagnostic.path.as_str(), &*diagnostic.code))
-        .collect();
     assert_eq!(
-        found,
+        paths_and_codes(&generation),
         [
             ("docs/closed", "io-error"),
             ("docs/locked.mara.md", "io-error")
@@ -615,7 +587,7 @@ fn inputs_that_cannot_be_read_are_reported() {
 fn a_document_name_that_is_not_utf8_is_reported() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
-    let project = Project::new();
+    let project = new_project();
     project.write("docs/a.mara.md", &document(1, ""));
     let name = OsStr::from_bytes(b"\xff.mara.md");
     if fs::write(project.path("docs").join(name), document(2, "")).is_err() {
@@ -638,7 +610,7 @@ fn a_document_name_that_is_not_utf8_is_reported() {
 /// built; the other operations refuse such a project.
 #[test]
 fn a_project_with_configuration_errors_still_gets_a_snapshot() {
-    let project = Project::new();
+    let project = new_project();
     project.write(".mara/config.toml", &format!("{CONFIG}unknown = 1\n"));
     project.write("a.mara.md", &document(1, ""));
     let mut clock = Clock::new();
@@ -676,7 +648,7 @@ fn loading_twice_in_one_request_reads_once() {
 /// file nor its global one: Git, given none of either, lists the same documents.
 #[test]
 fn gitignore_files_filter_as_in_git() {
-    let project = Project::new();
+    let project = new_project();
     project.write(
         ".gitignore",
         "# a comment\n/build/\n*.tmp.mara.md\n!keep.tmp.mara.md\ndocs/private/\n**/secret*.mara.md\n\\#hash.mara.md\ntrailing.mara.md   \n",
@@ -728,7 +700,7 @@ fn gitignore_files_filter_as_in_git() {
 
 /// The `*.mara.md` files that Git, in a new repository at the project root with no global or
 /// system configuration, lists as untracked and not ignored, in byte order.
-fn git_documents(project: &Project) -> Vec<String> {
+fn git_documents(project: &TempDir) -> Vec<String> {
     let git = |args: &[&str]| {
         let output = Command::new("git")
             .args(args)
@@ -758,7 +730,7 @@ fn git_documents(project: &Project) -> Vec<String> {
 /// order mark filter as in Git.
 #[test]
 fn gitignore_escapes_and_double_stars_filter_as_in_git() {
-    let project = Project::new();
+    let project = new_project();
     let mut root =
         b"\xEF\xBB\xBFspace.mara.md  \r\nesc\\ .mara.md\\ \r\nfoo**/bar.mara.md\n".to_vec();
     root.extend(
@@ -809,12 +781,12 @@ fn gitignore_escapes_and_double_stars_filter_as_in_git() {
     assert_eq!(paths(&generation), git_documents(&project));
 }
 
-/// The review's reproduction of a `.gitignore` the crate cannot compile, and a pattern it
-/// refuses: each is reported at its line, with the crate's reason, and nothing in the
-/// `.gitignore`'s directory or below is an input, whatever Git makes of it.
+/// A `.gitignore` the crate cannot compile, and a pattern it refuses: each is reported at its
+/// line, with the crate's reason, and nothing in the `.gitignore`'s directory or below is an
+/// input, whatever Git makes of it.
 #[test]
 fn a_gitignore_the_crate_cannot_compile_keeps_its_directory_out() {
-    let project = Project::new();
+    let project = new_project();
     project.write("c.mara.md", &document(3, ""));
     project.write("docs/a.mara.md", &document(1, ""));
     project.write("docs/b.mara.md", &document(2, ""));
@@ -872,12 +844,12 @@ fn a_gitignore_the_crate_cannot_compile_keeps_its_directory_out() {
     assert_eq!(generation.diagnostics.len(), 2);
 }
 
-/// The review's reproduction: a pattern byte that is not UTF-8. The crate takes patterns only as
-/// text, so Mara does not apply the file, never a lossily decoded pattern; Git applies it, and
-/// the byte matches no UTF-8 name.
+/// A pattern byte that is not UTF-8. The crate takes patterns only as text, so Mara does not
+/// apply the file, never a lossily decoded pattern; Git applies it, and the byte matches no
+/// UTF-8 name.
 #[test]
 fn a_gitignore_line_that_is_not_utf8_keeps_its_directory_out() {
-    let project = Project::new();
+    let project = new_project();
     fs::write(
         project.path(".gitignore"),
         b"# caf\xE9 is fine in a comment\n\xFF.mara.md\n",
@@ -904,18 +876,21 @@ fn a_gitignore_line_that_is_not_utf8_keeps_its_directory_out() {
 #[test]
 fn a_gitignore_that_cannot_be_applied_keeps_its_directory_out() {
     use std::os::unix::fs::PermissionsExt;
-    let project = Project::new();
+    let project = new_project();
     project.write("a.mara.md", &document(1, ""));
     for directory in ["pipe", "folder", "locked"] {
         project.write(&format!("{directory}/b.mara.md"), &document(2, ""));
         project.write(&format!("{directory}/sub/c.mara.md"), &document(3, ""));
     }
-    // The review's reproduction is a pipe at the root; it is never opened, so nothing blocks.
-    let status = Command::new("mkfifo")
-        .arg(project.path("pipe/.gitignore"))
-        .status()
-        .expect("run mkfifo");
-    assert!(status.success());
+    let mkfifo = |path: &Path| {
+        let status = Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success());
+    };
+    // The pipe is never opened, so nothing blocks.
+    mkfifo(&project.path("pipe/.gitignore"));
     fs::create_dir(project.path("folder/.gitignore")).unwrap();
     project.write("locked/.gitignore", "nothing\n");
     let lock = |mode| {
@@ -952,13 +927,9 @@ fn a_gitignore_that_cannot_be_applied_keeps_its_directory_out() {
     assert_eq!(found, expected);
 
     // At the project root, no document is an input.
-    let root = Project::new();
+    let root = new_project();
     root.write("a.mara.md", &document(1, ""));
-    let status = Command::new("mkfifo")
-        .arg(root.path(".gitignore"))
-        .status()
-        .expect("run mkfifo");
-    assert!(status.success());
+    mkfifo(&root.path(".gitignore"));
     let mut inputs = Inputs::new(root.root);
     let (generation, work) = request(&mut inputs, Clock::new().next());
     assert_eq!(paths(&generation), [] as [&str; 0]);
@@ -972,11 +943,11 @@ fn a_gitignore_that_cannot_be_applied_keeps_its_directory_out() {
     );
 }
 
-/// The review's reproduction: a file that is both the schema and a document is read and hashed
-/// once in a request; so is a schema that is the configuration or a `.gitignore`.
+/// A file that is both the schema and a document is read and hashed once in a request; so is a
+/// schema that is the configuration or a `.gitignore`.
 #[test]
 fn a_file_with_two_roles_is_read_once_per_request() {
-    let project = Project::new();
+    let project = new_project();
     project.write(
         ".mara/config.toml",
         &CONFIG.replace(".mara/schema.toml", ".mara/schema.mara.md"),
@@ -994,7 +965,7 @@ fn a_file_with_two_roles_is_read_once_per_request() {
     assert_eq!(work, counts(1, 1, 1, 1));
 
     for schema in [".mara/config.toml", ".gitignore"] {
-        let project = Project::new();
+        let project = new_project();
         project.write(
             ".mara/config.toml",
             &CONFIG.replace(".mara/schema.toml", schema),

@@ -177,13 +177,14 @@ fn stopped(operation: &Operation, index: usize, stop: Stop, limit: usize, new: &
         }
         Stop::Changed => {
             let text = project.read(file) + EXTERNAL;
-            changed = Some(text.clone());
-            paused(&project, operation.args, |held, _| {
+            let output = paused(&project, operation.args, |held, _| {
                 if held == file {
                     project.write(file, &text);
                 }
             })
-            .0
+            .0;
+            changed = Some(text);
+            output
         }
         Stop::RenameFails | Stop::FlushFails => {
             let mode = if stop == Stop::RenameFails {
@@ -235,10 +236,10 @@ fn stopped(operation: &Operation, index: usize, stop: Stop, limit: usize, new: &
     }
     let after = contents(&project);
     for (at, path) in operation.order.iter().enumerate() {
-        let expected = match at {
-            _ if at < replaced => new[*path].clone(),
-            _ if at == index && changed.is_some() => changed.clone().unwrap().into_bytes(),
-            _ => old[*path].clone(),
+        let expected: &[u8] = match &changed {
+            _ if at < replaced => &new[*path],
+            Some(text) if at == index => text.as_bytes(),
+            _ => &old[*path],
         };
         assert!(after[*path] == expected, "{case}: {path}");
     }
@@ -284,22 +285,24 @@ fn stopped(operation: &Operation, index: usize, stop: Stop, limit: usize, new: &
     }
 
     // The recovery ends as one run on the project that already holds the other program's change.
+    let edited;
     let expected = match &changed {
-        None => new.clone(),
+        None => new,
         Some(text) => {
             let uninterrupted = padded(file);
             uninterrupted.write(file, text);
             uninterrupted.run(operation.args, 0);
-            contents(&uninterrupted)
+            edited = contents(&uninterrupted);
+            &edited
         }
     };
     // While the item is in both files, or the old ID still resolves, a rerun completes the edit.
     if replaced <= 1 {
         project.run(operation.args, 0);
-        recovered(&project, operation, &expected, changed.is_some(), &case);
+        recovered(&project, operation, expected, changed.is_some(), &case);
     }
     project.run(&["project", "fix"], 0);
-    recovered(&project, operation, &expected, changed.is_some(), &case);
+    recovered(&project, operation, expected, changed.is_some(), &case);
 }
 
 /// Requires the files, modes, identities and links of a finished edit, with [`EXTERNAL`] once if

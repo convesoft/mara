@@ -154,9 +154,9 @@ fn served(test: &Test) -> u64 {
         .unwrap_or_else(|| panic!("no daemon: {status}"))
 }
 
-/// A daemon loads a pinned grammar once for every request that needs it, and again only when the
-/// cached files' stats change: the events `MARA_TEST_GRAMMAR_EVENTS` records count the loads, and
-/// each request is one that daemon served.
+/// A daemon loads a pinned grammar once, reuses it for the requests after, and loads it again only
+/// when the cached files' stats change: the events `MARA_TEST_GRAMMAR_EVENTS` records count the
+/// loads, and each request is one that daemon served.
 #[test]
 fn the_daemon_loads_a_grammar_again_only_when_its_files_change() {
     let test = Test::new();
@@ -191,7 +191,7 @@ fn the_daemon_loads_a_grammar_again_only_when_its_files_change() {
     send(requests[0]);
     assert_eq!(count(&events, "load rust"), 1, "loads of unchanged files");
 
-    // The cached `.wasm` rewritten with the same bytes and another mtime: its stats change.
+    // Another mtime for the cached `.wasm`, whose bytes stay: its stats change.
     let directory = fixture("rust").directory(Path::new(&home));
     let wasm = directory.join(mara::grammar::WASM_FILE);
     let file = fs::File::options().write(true).open(&wasm).unwrap();

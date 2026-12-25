@@ -1,6 +1,6 @@
 // The browser workspace's part of unavailable capabilities: what the browser cannot do is reported
-// as unavailable, never as a partial result. The daemon's part of the first row comes with the
-// browser's daemon client (mara-vfkgbs).
+// as unavailable, never as a partial result. `library/parity.test.ts` covers Chromium through the
+// daemon.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

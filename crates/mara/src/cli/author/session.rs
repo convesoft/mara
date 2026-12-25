@@ -151,8 +151,9 @@ impl Batch<'_> {
         Ok(self.checked(path, basis, new))
     }
 
-    /// The engine already read a single-file authoring edit back and checked its item.
-    pub(super) fn written(&mut self, file: &WrittenFile) {
+    /// The engine already read a single-file authoring edit back and checked its item. Takes the
+    /// contents and the document of `file`.
+    pub(super) fn written(&mut self, file: &mut WrittenFile) {
         let basis = if file.created {
             Basis::Absent
         } else {
@@ -165,8 +166,8 @@ impl Batch<'_> {
             &file.path,
             basis,
             ParsedFile {
-                contents: file.contents.clone(),
-                document: file.document.clone(),
+                contents: std::mem::take(&mut file.contents),
+                document: std::mem::take(&mut file.document),
             },
         );
     }

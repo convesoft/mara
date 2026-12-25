@@ -66,11 +66,10 @@ if [ "${#published[@]}" -gt 0 ]; then
   exit 1
 fi
 
-compact=$(jq -c . <<<"$packages")
 {
   echo "sha=$sha"
   echo "version=$version"
   echo "tag=$tag"
   echo "dist_tag=$dist_tag"
-  echo "packages=$compact"
+  echo "packages=$packages"
 } >>"$GITHUB_OUTPUT"

@@ -317,25 +317,19 @@ fn every_list_in_a_message_shows_ten_names_and_counts_the_rest() {
         listed.join(", ")
     };
     let run = json(&dir.root(), &["project", "validate", "--limit", "100"]);
-    let messages: Vec<(String, String)> = run.json()["diagnostics"]
+    let result = run.json();
+    let messages: Vec<(&str, &str)> = result["diagnostics"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|d| {
-            (
-                d["code"].as_str().unwrap().to_owned(),
-                d["message"].as_str().unwrap().to_owned(),
-            )
-        })
+        .map(|d| (d["code"].as_str().unwrap(), d["message"].as_str().unwrap()))
         .collect();
-    let message = |code: &str, start: &str| -> String {
-        let found = messages
+    let message = |code: &str, start: &str| {
+        messages
             .iter()
-            .find(|(c, m)| c == code && m.starts_with(start));
-        found
+            .find(|(c, m)| *c == code && m.starts_with(start))
             .unwrap_or_else(|| panic!("no {code} {start:?} in {messages:?}"))
             .1
-            .clone()
     };
     assert_eq!(
         message("invalid-value", "`Draft`"),

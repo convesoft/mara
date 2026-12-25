@@ -6,24 +6,16 @@ use std::fs;
 
 use crate::{CONFIG, Project, SCHEMA, item, mid, names, run_in};
 
-/// Every read operation, run on a project whose only item is REQ-<name>, which holds `word`.
-fn reads(name: &str) -> Vec<Vec<String>> {
-    let id = format!("REQ-{name}");
+/// Every read operation, run on a project whose only item is `id`, which holds `word`.
+fn reads(id: &str) -> [Vec<&str>; 6] {
     [
         vec!["search", "word"],
-        vec!["get", id.as_str()],
-        vec!["relation", "list", id.as_str()],
+        vec!["get", id],
+        vec!["relation", "list", id],
         vec!["item", "list"],
         vec!["schema", "list"],
         vec!["schema", "get", "requirement"],
     ]
-    .into_iter()
-    .map(|args| args.into_iter().map(str::to_owned).collect())
-    .collect()
-}
-
-fn args(read: &[String]) -> Vec<&str> {
-    read.iter().map(String::as_str).collect()
 }
 
 /// A project at `relative` whose only item is REQ-<name>.
@@ -63,11 +55,11 @@ fn nested() -> Project {
 /// project whose item is REQ-<name>, with `documents` documents: the IDs it returns and the files
 /// it reads.
 fn uses_only(project: &Project, directory: &str, extra: &[&str], name: &str, documents: u64) {
-    for read in reads(name) {
-        let mut all = args(&read);
+    for read in reads(&format!("REQ-{name}")) {
+        let mut all = read.clone();
         all.extend_from_slice(extra);
         all.extend_from_slice(&["--format", "json"]);
-        let run = project.run_in(directory, &all).ok();
+        let run = run_in(&project.path(directory), &all).ok();
         let schema = read[0] == "schema";
         let expected = if schema { 2 } else { 2 + documents };
         assert_eq!(
@@ -76,7 +68,7 @@ fn uses_only(project: &Project, directory: &str, extra: &[&str], name: &str, doc
             "{all:?} in {directory}: {run:#?}"
         );
         let page = run.json();
-        let found = match read[0].as_str() {
+        let found = match read[0] {
             "search" => names(&page["results"]),
             "item" => names(&page["items"]),
             "get" | "relation" => vec![page["node"]["id"].as_str().unwrap().to_owned()],
@@ -145,8 +137,7 @@ fn selection_problems_refuse_every_read() {
     fs::rename(project.path("linked/.mara"), project.path("linked/real")).unwrap();
     std::os::unix::fs::symlink("real", project.path("linked/.mara")).unwrap();
     fs::create_dir_all(project.path("plain")).unwrap();
-    for read in reads("ANY") {
-        let read = args(&read);
+    for read in reads("REQ-ANY") {
         let cases = [
             (outside.root(), vec![], "no-project"),
             (project.path("legacy/docs"), vec![], "legacy-project"),
@@ -194,8 +185,7 @@ fn a_configuration_or_schema_error_refuses_every_read() {
         let project = Project::empty();
         add_project(&project, "", "ANY", 1);
         project.write(file, contents);
-        for read in reads("ANY") {
-            let read = args(&read);
+        for read in reads("REQ-ANY") {
             let run = project.run(&read).status(1);
             assert!(
                 run.stderr.contains(&format!("{file}:"))
@@ -216,13 +206,13 @@ fn a_configuration_or_schema_error_refuses_every_read() {
 fn an_undeclared_argument_is_rejected_before_anything_runs() {
     let project = Project::empty();
     add_project(&project, "", "ANY", 1);
-    for read in reads("ANY") {
+    for read in reads("REQ-ANY") {
         for extra in [
             &["--no-such-option"][..],
             &["--relation"],
             &["extra", "argument"],
         ] {
-            let mut all = args(&read);
+            let mut all = read.clone();
             all.extend_from_slice(extra);
             let run = project.run(&all).status(2);
             assert!(run.stderr.starts_with("mara: "), "{all:?}: {}", run.stderr);
@@ -244,8 +234,8 @@ fn every_read_of_documents_carries_the_inventory_s_problems() {
     add_project(&project, "", "ANY", 1);
     project.write("elsewhere/x.md", "Not a document.\n");
     std::os::unix::fs::symlink("../elsewhere/x.md", project.path("docs/linked.mara.md")).unwrap();
-    for read in reads("ANY") {
-        let mut all = args(&read);
+    for read in reads("REQ-ANY") {
+        let mut all = read.clone();
         all.extend_from_slice(&["--format", "json"]);
         let page = project.run(&all).ok().json();
         let codes: Vec<&str> = page["diagnostics"]
@@ -261,7 +251,7 @@ fn every_read_of_documents_carries_the_inventory_s_problems() {
             assert_eq!(page["diagnostics"][0]["path"], "docs/linked.mara.md");
         }
         // The human form prints them with the result, on stdout.
-        let human = project.run(&args(&read)).ok();
+        let human = project.run(&read).ok();
         assert_eq!(
             human
                 .stdout

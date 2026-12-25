@@ -3,7 +3,9 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,8 +16,6 @@ pub struct Daemons {
     base: PathBuf,
     /// A directory whose executables are copies of the binary under test, if any.
     copies: Option<PathBuf>,
-    /// Set by [`Daemons::kill_once`], so that dropping them does not wait again.
-    finished: bool,
 }
 
 thread_local! {
@@ -34,13 +34,12 @@ impl Daemons {
         Daemons {
             base: base.to_owned(),
             copies: copies.map(Path::to_owned),
-            finished: false,
         }
     }
 
     /// The process IDs of those that run.
     pub fn running(&self) -> Vec<u32> {
-        let entry = format!("XDG_RUNTIME_DIR={}", self.base.display()).into_bytes();
+        let entry = [&b"XDG_RUNTIME_DIR="[..], self.base.as_os_str().as_bytes()].concat();
         let binary = Path::new(env!("CARGO_BIN_EXE_mara"));
         let Ok(processes) = fs::read_dir("/proc") else {
             return Vec::new();
@@ -53,8 +52,9 @@ impl Daemons {
             let Ok(executable) = fs::read_link(process.path().join("exe")) else {
                 continue;
             };
-            let executable = executable.to_string_lossy();
-            let executable = Path::new(executable.trim_end_matches(" (deleted)"));
+            let executable = executable.as_os_str().as_bytes();
+            let executable = executable.strip_suffix(b" (deleted)").unwrap_or(executable);
+            let executable = Path::new(OsStr::from_bytes(executable));
             let under_test = executable == binary
                 || (self.copies.as_deref()).is_some_and(|copies| executable.starts_with(copies));
             if !under_test {
@@ -110,23 +110,18 @@ impl Daemons {
 }
 
 impl Daemons {
-    /// Kills them as [`Daemons::kill`] does, for a caller that is finished with them: dropping
-    /// them then does not wait a second time.
+    /// Kills them by dropping them, for a caller that is finished with them, and so waits once.
     #[allow(
         dead_code,
         reason = "only the code tests are finished with their daemons early"
     )]
-    pub fn kill_once(mut self) {
-        self.kill();
-        self.finished = true;
+    pub fn kill_once(self) {
+        drop(self);
     }
 }
 
 impl Drop for Daemons {
-    /// Kills them unless [`Daemons::kill_once`] has.
     fn drop(&mut self) {
-        if !self.finished {
-            self.kill();
-        }
+        self.kill();
     }
 }

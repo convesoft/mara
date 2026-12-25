@@ -17,7 +17,6 @@ pub const LEGACY_CONFIG_PATH: &str = ".mara/project.toml";
 /// What the files in a directory's `.mara/` make of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Root {
-    /// The root of a project.
     Project,
     /// The root of a 0.3.0 project, which only the conversion reads.
     Legacy,
@@ -40,7 +39,6 @@ impl Root {
 /// invalid include pattern is left out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
-    /// The schema path.
     pub schema: Option<PathSetting>,
     /// Document include patterns.
     pub include: Option<Vec<PathSetting>>,
@@ -74,7 +72,7 @@ impl Language {
         let grammar = self.grammar.as_ref()?.checksum;
         Some(match &self.tests {
             Some(tests) => {
-                Hash::of_bytes(&[*grammar.as_bytes(), *tests.checksum.as_bytes()].concat())
+                Hash::of_bytes([*grammar.as_bytes(), *tests.checksum.as_bytes()].as_flattened())
             }
             None => grammar,
         })
@@ -251,10 +249,8 @@ fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> 
 /// Whether `host` is a loopback address: an IPv4 address in `127.0.0.0/8` or the IPv6 address
 /// `::1`. A name such as `localhost` is none: what it resolves to is not the URL's to say.
 fn is_loopback(host: &str) -> bool {
-    match host.parse::<std::net::IpAddr>() {
-        Ok(address) => address.is_loopback(),
-        Err(_) => false,
-    }
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|address| address.is_loopback())
 }
 
 /// A path or pattern relative to the project root, with the configuration line that sets it,
@@ -721,7 +717,7 @@ mod tests {
             })
             .collect();
         let (config, diagnostics) = parse_config(format!("{base}{code}").as_bytes());
-        let pins: Vec<_> = config.code.iter().map(|l| l.grammar.clone()).collect();
+        let pins: Vec<_> = config.code.into_iter().map(|l| l.grammar).collect();
         assert_eq!(
             pins,
             [
@@ -766,7 +762,7 @@ mod tests {
         let tests = format!("tests = {{ commit = \"{commit}\", checksum = \"blake3:{hex}\" }}\n");
         let read = |text: &str| {
             let (config, diagnostics) = parse_config(format!("{base}{text}").as_bytes());
-            let language = config.code[0].clone();
+            let language = config.code.into_iter().next().unwrap();
             (language.grammar_key(), language.tests, codes(&diagnostics))
         };
         let checksum = Hash::from_hex(&hex).unwrap();

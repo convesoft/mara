@@ -1,5 +1,3 @@
-//! Tests of the snapshot.
-
 use super::*;
 use crate::document::{Node, Zone};
 use crate::schema::parse_schema;
@@ -121,9 +119,8 @@ fn a_row_is_a_relation_edge_only_where_the_items_type_is_a_source() {
     assert_eq!(diagnostics, []);
     let link = format!("| Satisfies | [REQ-BETA](#{B}) |\n| Implements | [REQ-BETA](#{B}) |\n");
     let typed = |mid: &str, kind: &str| {
-        item(mid, "Typed", "", "")
+        item(mid, "Typed", &link, "")
             .replace("| Type | Requirement |", &format!("| Type | {kind} |"))
-            .replace("| --- | --- |\n", &format!("| --- | --- |\n{link}"))
     };
     let text = [typed(A, "Requirement"), typed(B, "Note"), typed(C, "Code")].join("\n---\n\n");
     let snapshot = build(

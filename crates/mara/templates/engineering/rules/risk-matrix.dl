@@ -1,6 +1,6 @@
 .once
-// The engineering template's risk matrix (DES-TEMPLATE-RISK-LEVEL): the level of each pair of
-// a risk's `Likelihood` and `Consequence`, informed by NASA/SP-2011-3422 §4.3.2.6
+// The engineering template's risk matrix: the level of each pair of a risk's `Likelihood` and
+// `Consequence`, informed by NASA/SP-2011-3422 §4.3.2.6
 // (ADR-NASA-INFORMED-RISK-MATRIX). Tailor it by editing the facts; a pair without a fact gives
 // a risk no level, and whatever depends on that level is unavailable.
 

@@ -231,8 +231,8 @@ impl Program {
         use crate::facts::Value;
         use lexer::{Kind, Punct};
         let text = &self.text(fact.place.file)[fact.place.offset..];
-        let tokens = lexer::tokens(text);
-        let mut kinds = tokens.iter().map(|token| &token.kind);
+        let tokens = lexer::tokens(text).into_iter();
+        let mut kinds = tokens.map(|token| token.kind).peekable();
         // The relation's name, qualified or not, then its arguments.
         loop {
             match kinds.next()? {
@@ -243,14 +243,14 @@ impl Program {
         }
         let mut values = Vec::new();
         loop {
-            let negative = matches!(kinds.clone().next(), Some(Kind::Punct(Punct::Minus)));
+            let negative = matches!(kinds.peek(), Some(Kind::Punct(Punct::Minus)));
             if negative {
                 kinds.next();
             }
             let value = match kinds.next()? {
-                Kind::Str(text) if !negative => Value::Symbol(text.clone()),
+                Kind::Str(text) if !negative => Value::Symbol(text),
                 Kind::Number { value, .. } => {
-                    let magnitude = i64::from(*value);
+                    let magnitude = i64::from(value);
                     let number = if negative { -magnitude } else { magnitude };
                     Value::Number(i32::try_from(number).ok()?)
                 }

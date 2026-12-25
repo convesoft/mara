@@ -283,14 +283,13 @@ test("a tar listing decodes into the name, and one that does not decode is refus
 test("the tarball check reports a member whose name is not UTF-8, naming tar's line", (t) => {
   const { directory, repo } = repository(t);
   const { files, blobs } = dispatcherContents(repo);
-  const out = tarball(directory, "latin", packedFiles(repo, {}));
   // A member named with the byte 0xe9 alone, which tar lists as \351.
   const stage = path.join(directory, "stage-latin");
+  fs.mkdirSync(path.join(stage, "package", "docs"), { recursive: true });
   fs.writeFileSync(
     Buffer.concat([Buffer.from(`${stage}/package/docs/latin`), Buffer.from([0xe9])]),
     "x",
   );
-  execFileSync("tar", ["-xzf", out, "-C", stage], { cwd: directory });
   const repacked = path.join(directory, "latin-repacked.tgz");
   execFileSync("tar", ["-czf", repacked, "-C", stage, "package"], { cwd: directory });
   const { problems } = tarballProblems(repacked, files, blobs);

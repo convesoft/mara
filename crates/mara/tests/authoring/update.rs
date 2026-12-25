@@ -1,4 +1,4 @@
-//! `item update` replaces one part of an item at a time.
+//! `item update` replaces the parts of an item that a request names.
 
 use crate::{Project, document, item, link, mid};
 

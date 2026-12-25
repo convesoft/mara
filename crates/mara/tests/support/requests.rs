@@ -99,7 +99,8 @@ pub fn mcp_request(
     let usage = usages
         .iter()
         .filter(|usage| {
-            args.starts_with(&usage.words.iter().map(String::as_str).collect::<Vec<_>>())
+            (args.iter().copied().take(usage.words.len()))
+                .eq(usage.words.iter().map(String::as_str))
         })
         .max_by_key(|usage| usage.words.len())
         .unwrap_or_else(|| panic!("no operation for {args:?}"));

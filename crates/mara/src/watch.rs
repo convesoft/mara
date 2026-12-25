@@ -22,7 +22,6 @@ pub const DEBOUNCE: Duration = Duration::from_millis(50);
 /// How long after the first change of a burst a session re-derives, however long it lasts.
 pub const LONGEST_DELAY: Duration = Duration::from_millis(500);
 
-/// The daemon's watcher.
 #[derive(Clone)]
 pub struct Watcher {
     #[cfg(target_os = "linux")]
@@ -375,22 +374,24 @@ mod linux {
                         state = lock(&self.state);
                         continue;
                     }
-                    let roots: Vec<PathBuf> = match state.watches.get(&event.wd) {
-                        Some(roots) => roots.iter().cloned().collect(),
-                        None => continue,
+                    let State {
+                        watches, pending, ..
+                    } = &mut *state;
+                    let Some(roots) = watches.get(&event.wd) else {
+                        continue;
                     };
+                    for root in roots {
+                        let entry = pending.entry(root.clone()).or_insert((now, now));
+                        entry.1 = now;
+                    }
                     // The watch ended, or follows its directory out of the project: forgotten,
                     // so that the sessions' next sync watches what their paths name then.
                     if event.mask & libc::IN_IGNORED != 0 {
-                        state.watches.remove(&event.wd);
+                        watches.remove(&event.wd);
                     } else if event.mask & (libc::IN_DELETE_SELF | libc::IN_MOVE_SELF) != 0 {
-                        state.watches.remove(&event.wd);
+                        watches.remove(&event.wd);
                         // SAFETY: the descriptor is open; a watch that is gone fails harmlessly.
                         unsafe { libc::inotify_rm_watch(self.fd.as_raw_fd(), event.wd) };
-                    }
-                    for root in roots {
-                        let entry = state.pending.entry(root).or_insert((now, now));
-                        entry.1 = now;
                     }
                 }
             }
@@ -399,9 +400,11 @@ mod linux {
         fn everything_changed(&self) {
             let now = Instant::now();
             let mut state = lock(&self.state);
-            let roots: Vec<PathBuf> = state.sessions.keys().cloned().collect();
-            for root in roots {
-                let entry = state.pending.entry(root).or_insert((now, now));
+            let State {
+                sessions, pending, ..
+            } = &mut *state;
+            for root in sessions.keys() {
+                let entry = pending.entry(root.clone()).or_insert((now, now));
                 entry.1 = now;
             }
         }
@@ -410,18 +413,14 @@ mod linux {
             let now = Instant::now();
             let due: Vec<Arc<Session>> = {
                 let mut state = lock(&self.state);
-                let roots: Vec<PathBuf> = (state.pending.iter())
-                    .filter(|(_, (first, last))| {
+                let State {
+                    sessions, pending, ..
+                } = &mut *state;
+                pending
+                    .extract_if(|_, (first, last)| {
                         (*last + DEBOUNCE).min(*first + LONGEST_DELAY) <= now
                     })
-                    .map(|(root, _)| root.clone())
-                    .collect();
-                roots
-                    .into_iter()
-                    .filter_map(|root| {
-                        state.pending.remove(&root);
-                        state.sessions.get(&root)?.0.upgrade()
-                    })
+                    .filter_map(|(root, _)| sessions.get(&root)?.0.upgrade())
                     .collect()
             };
             let watcher = Watcher {

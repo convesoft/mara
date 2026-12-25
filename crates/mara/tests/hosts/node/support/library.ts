@@ -61,7 +61,6 @@ function linkOrCopy(from: string, to: string) {
 export interface Installation {
   dir: string;
   dispatcher: string;
-  native: string;
   mara: string;
 }
 
@@ -115,7 +114,7 @@ export function install(dir: string, { binary = true, addon: withAddon = true } 
   }
   // A module of the test that imports the library by its name, from the installation.
   writeFileSync(join(dir, "library.mjs"), 'export * from "@convesoft/mara";\n');
-  return { dir, dispatcher, native, mara };
+  return { dir, dispatcher, mara };
 }
 
 /** `PATH` without the folders that hold a `mara`, so that none is on it. */
@@ -188,7 +187,6 @@ export function startClient(
     pending.clear();
   });
   return {
-    pid: child.pid,
     run(name: string, args?: Json, options?: Json, { timed = false } = {}): Promise<Answer> {
       const id = next++;
       return new Promise((resolve) => {

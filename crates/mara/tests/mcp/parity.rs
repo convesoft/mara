@@ -64,7 +64,6 @@ impl Parity {
         run.json()
     }
 
-    /// A failure with `code`.
     fn refused(&mut self, args: &[&str], code: &str) -> Value {
         let before = self.dir.files();
         let json = self.expect(args, 1);
@@ -1430,7 +1429,7 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
         ".mara/rules/broken.dl",
         ".include \"mara.dl\"\n.decl bad(m: Mid)\nbad(m) :- missing(m).\n",
     );
-    let need = cli(&dir.root(), &["get", "NEED-FAST-ANSWERS"]).json()["node"]["mid"].clone();
+    let need = &cli(&dir.root(), &["get", "NEED-FAST-ANSWERS"]).json()["node"]["mid"];
     let results = json!([[need, "pass", -2147483648_i64]]);
     dir.write("results.json", &results.to_string());
     dir.write("wrong.json", &json!([[need, "pass", 1.5]]).to_string());
@@ -1470,9 +1469,12 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
             "passed"
         ]
     );
-    let rows = p.expect(&["query", "execute", "listed"], 0)["rows"].clone();
+    let rows = &p.expect(&["query", "execute", "listed"], 0)["rows"];
     assert_eq!(rows.as_array().unwrap().len(), 2);
-    assert_eq!(p.expect(&["query", "view", "listed-view"], 0)["rows"], rows);
+    assert_eq!(
+        &p.expect(&["query", "view", "listed-view"], 0)["rows"],
+        rows
+    );
     p.expect(
         &[
             "query",

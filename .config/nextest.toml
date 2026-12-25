@@ -31,11 +31,13 @@ priority = 1
 test-group = "waiting"
 threads-required = 1
 
-# The hosts job runs this selection through Nx. The native job runs its
-# complement. Keep all other crates and new test binaries on the Nx side.
-# Group the long native waits together to offset browser setup on the other runner.
+# The default filter holds what the Hosts jobs of a full run execute: the integration binary of the
+# CLI that needs the builds of the hosts and Chromium. The Native jobs run its complement, every
+# other test of the workspace, so a new binary joins them without an entry here. Add a binary that
+# needs the setup of Hosts to this filter and to the command of the Hosts jobs in checks.yml, which
+# builds only the binaries it names. packages/mara-npm/tests/ci-jobs.test.ts compares the two.
 [profile.ci-functional]
-default-filter = 'not binary_id(/^mara::(daemon|performance|code|programs|template)$/)'
+default-filter = 'binary_id(=mara::hosts)'
 # Six slots per core. Even at the wait group limit, two cores remain available.
 test-threads = 24
 threads-required = 6

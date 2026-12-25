@@ -31,9 +31,7 @@ fn project_in(language: &str, include: &str) -> Project {
 fn supply(project: &Project, cases: &Value, candidate: &str, complete: bool) -> Vec<String> {
     let cases = project.input("test_case", cases);
     let candidate = format!("candidate={candidate}");
-    let mut args = ["--input", &cases, "--input", &candidate]
-        .map(str::to_owned)
-        .to_vec();
+    let mut args = vec!["--input".to_owned(), cases, "--input".to_owned(), candidate];
     if complete {
         args.extend(["--complete", "test_case"].map(str::to_owned));
     }
@@ -93,7 +91,7 @@ fn one_test() -> Project {
 
 fn one(case: &str, state: &str) -> Vec<Vec<String>> {
     let row = ["REQ-A", LIB, "3", "one", case, state];
-    vec![row.map(str::to_owned).to_vec()]
+    vec![Vec::from(row.map(str::to_owned))]
 }
 
 // @mara verifies REQ-LEAN-TEST-RESULTS
@@ -172,7 +170,7 @@ fn a_linked_test_without_a_current_case_says_why() {
         "mod inner {\n    // @mara verifies REQ-A\n    #[test]\n    fn one() {}\n}\n".into(),
     )]);
     let row = ["REQ-A", LIB, "4", "one", "", "not_run"].map(str::to_owned);
-    assert_eq!(results(&project, &passed, "now", true), [row.to_vec()]);
+    assert_eq!(results(&project, &passed, "now", true), [Vec::from(row)]);
 }
 
 // @mara verifies REQ-LEAN-TEST-RESULTS
@@ -214,9 +212,7 @@ fn a_case_that_fits_several_tests_or_none_proves_nothing() {
     let mut found = results(&project, &cases, "now", true);
     found.sort();
     let row = |path: &str, line: &str, name: &str, case: &str, state: &str| {
-        ["REQ-A", path, line, name, case, state]
-            .map(str::to_owned)
-            .to_vec()
+        Vec::from(["REQ-A", path, line, name, case, state].map(str::to_owned))
     };
     let m = "app m::one";
     assert_eq!(
@@ -301,9 +297,7 @@ fn a_case_in_a_module_that_names_its_file_fits_the_test_in_that_file() {
     let mut found = results(&project, &cases, "now", true);
     found.sort();
     let row = |id: &str, path: &str, line: &str, case: &str, state: &str| {
-        [id, path, line, "one", case, state]
-            .map(str::to_owned)
-            .to_vec()
+        Vec::from([id, path, line, "one", case, state].map(str::to_owned))
     };
     assert_eq!(
         found,
@@ -549,11 +543,9 @@ fn tests_that_start_on_one_line_keep_their_own_results() {
         "// @mara verifies REQ-A\n#[test] fn one() {} #[test] fn two() {}\n".into(),
     )]);
     let row = |case: &str, state: &str| {
-        vec![
-            ["REQ-A", LIB, "2", "one", case, state]
-                .map(str::to_owned)
-                .to_vec(),
-        ]
+        vec![Vec::from(
+            ["REQ-A", LIB, "2", "one", case, state].map(str::to_owned),
+        )]
     };
     let two = case("app two", 1, "pass", LIB, "", "two");
     assert_eq!(
@@ -623,9 +615,7 @@ fn a_generated_case_fits_the_function_it_comes_from() {
     let mut found = results(&project, &cases, "now", true);
     found.sort();
     let row = |id: &str, line: &str, name: &str, case: &str, state: &str| {
-        [id, LIB, line, name, case, state]
-            .map(str::to_owned)
-            .to_vec()
+        Vec::from([id, LIB, line, name, case, state].map(str::to_owned))
     };
     assert_eq!(
         found,
@@ -800,9 +790,7 @@ fn hold(project: &Project, args: &[&str], shown: &Shown) -> Value {
             panic!("no six columns: {row:?}");
         };
         let state = if case.is_empty() { state } else { "stale" };
-        [contract, path, line, test, "", state]
-            .map(str::to_owned)
-            .to_vec()
+        Vec::from([contract, path, line, test, "", state].map(str::to_owned))
     });
     let stale: BTreeSet<Vec<String>> = stale.collect();
     let before = states(project, &read(project, args, "before"));

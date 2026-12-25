@@ -182,13 +182,15 @@ impl Run {
             .unwrap_or_else(|error| panic!("stdout is not JSON ({error}): {self:?}"))
     }
 
-    fn code(&self) -> Option<i32> {
-        self.status.code()
-    }
-
     /// The `(code, path, line)` of each repair of a fix result.
     fn repairs(&self) -> Vec<(String, String, u64)> {
-        assert_eq!(self.code(), Some(0), "{}{}", self.stdout, self.stderr);
+        assert_eq!(
+            self.status.code(),
+            Some(0),
+            "{}{}",
+            self.stdout,
+            self.stderr
+        );
         let json = self.json();
         let repairs = json["repairs"].as_array().unwrap();
         assert_eq!(json["repairs_total"].as_u64(), Some(repairs.len() as u64));
@@ -400,7 +402,7 @@ fn update_then_fix(project: &Project, section: &str, before_fix: &[(String, Stri
     let path = "docs/a.mara.md";
     assert_eq!(project.diagnostics(), before_fix);
     let run = project.run(&["item", "update", "REQ-OLD", "--body", "Replacement."]);
-    assert_eq!(run.code(), Some(0), "{run:?}");
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
     let updated = project.read(path);
     assert!(
         updated.ends_with(&format!("Replacement.\n{section}")),
@@ -409,7 +411,7 @@ fn update_then_fix(project: &Project, section: &str, before_fix: &[(String, Stri
     assert_eq!(project.diagnostics(), before_fix);
 }
 
-/// Review finding 1: an item whose ID has a typo, or that has no `ID` row, after another item.
+/// An item whose ID has a typo, or that has no `ID` row, after another item.
 #[test]
 fn separates_an_item_with_a_malformed_or_missing_id() {
     let path = "docs/a.mara.md";
@@ -451,7 +453,7 @@ fn separates_an_item_with_a_malformed_or_missing_id() {
     }
 }
 
-/// Review finding 2: HTML of the author's own, such as a custom anchor, right before the heading.
+/// HTML of the author's own, such as a custom anchor, right before the heading.
 /// Fix adds the `---` before it and no anchor, and a second fix finds nothing.
 #[test]
 fn separates_an_item_after_custom_html_and_adds_no_anchor() {
@@ -505,8 +507,7 @@ fn a_field_table_with_an_id_or_status_row_has_an_item_shape() {
     }
 }
 
-/// Review finding 4: a refused body names the heading and item table it holds, not a problem
-/// that follows from it.
+/// A refused body names the heading and item table it holds, not a problem that follows from it.
 #[test]
 fn a_refused_body_names_the_item_it_holds() {
     let path = "docs/a.mara.md";
@@ -852,7 +853,7 @@ fn refuses_a_definition_repair_that_redirects_an_image_before_writing_any_file()
     );
     let before = project.tree();
     let failure = project.fix();
-    assert_eq!(failure.code(), Some(1), "{failure:?}");
+    assert_eq!(failure.status.code(), Some(1), "{failure:?}");
     assert_eq!(failure.error(), "unreadable-edit");
     assert_eq!(failure.json()["error"]["diagnostics"][0]["path"], path);
     assert_eq!(project.tree(), before);
@@ -871,7 +872,7 @@ fn refuses_if_the_longer_destination_would_leave_users_unresolved() {
     ]);
     let before = project.tree();
     let failure = project.fix();
-    assert_eq!(failure.code(), Some(1), "{failure:?}");
+    assert_eq!(failure.status.code(), Some(1), "{failure:?}");
     assert_eq!(failure.error(), "unreadable-edit");
     assert_eq!(project.tree(), before);
 }
@@ -982,7 +983,7 @@ fn changes_nothing_in_a_valid_project() {
             .output()
             .unwrap(),
     );
-    assert_eq!(human.code(), Some(0), "{human:?}");
+    assert_eq!(human.status.code(), Some(0), "{human:?}");
     assert!(human.stdout.starts_with("nothing to fix"), "{human:?}");
     assert_eq!(project.tree(), tree);
 }
@@ -1071,7 +1072,7 @@ fn refuses_a_project_whose_configuration_or_schema_has_errors() {
         let tree = project.tree();
         let run = project.fix();
         assert_eq!(
-            (run.code(), run.error()),
+            (run.status.code(), run.error()),
             (Some(1), "invalid-project".to_owned()),
             "{run:?}"
         );
@@ -1088,7 +1089,7 @@ fn rejects_undeclared_arguments() {
     ] {
         let run = project.run(args);
         assert_eq!(
-            (run.code(), run.error()),
+            (run.status.code(), run.error()),
             (Some(2), "invalid-argument".to_owned()),
             "{run:?}"
         );
@@ -1163,7 +1164,7 @@ fn uninterrupted(files: &[(&str, String)]) -> Vec<(String, String)> {
         paused.resume();
     }
     let run = paused.finish();
-    assert_eq!(run.code(), Some(0), "{run:?}");
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
     order
         .into_iter()
         .map(|path| {
@@ -1210,12 +1211,10 @@ fn three_directories() -> Vec<(&'static str, String)> {
     ]
 }
 
-/// Every entry of the tree except the files named, which are compared on their own.
-fn others(tree: &BTreeMap<String, Entry>, except: &[&str]) -> BTreeMap<String, Entry> {
-    tree.iter()
-        .filter(|(path, _)| !except.contains(&path.as_str()))
-        .map(|(path, entry)| (path.clone(), entry.clone()))
-        .collect()
+/// Every entry of the tree except the file named, which is compared on its own.
+fn others(mut tree: BTreeMap<String, Entry>, except: &str) -> BTreeMap<String, Entry> {
+    tree.remove(except);
+    tree
 }
 
 #[test]
@@ -1251,18 +1250,14 @@ fn refuses_when_a_file_changes_at_the_pause_before_step_2() {
         paused.resume();
         let run = paused.finish();
         assert_eq!(
-            (run.code(), run.error()),
+            (run.status.code(), run.error()),
             (Some(1), "changed-file".to_owned()),
             "{run:?}"
         );
         assert!(run.stdout.contains(changed), "{run:?}");
         let after = project.tree();
         assert_eq!(project.read(changed), text);
-        assert_eq!(
-            others(&after, &[changed]),
-            others(&before, &[changed]),
-            "{changed}"
-        );
+        assert_eq!(others(after, changed), others(before, changed), "{changed}");
     }
 }
 
@@ -1281,13 +1276,13 @@ fn refuses_when_the_first_file_changes_at_its_pause_before_its_rename() {
     paused.resume();
     let run = paused.finish();
     assert_eq!(
-        (run.code(), run.error()),
+        (run.status.code(), run.error()),
         (Some(1), "changed-file".to_owned()),
         "{run:?}"
     );
     assert_eq!(project.read(first), text);
     // Nothing replaced and no temporary file left.
-    assert_eq!(others(&project.tree(), &[first]), others(&before, &[first]));
+    assert_eq!(others(project.tree(), first), others(before, first));
 }
 
 /// The ways interrupted edits stops an edit at a file.
@@ -1409,7 +1404,7 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
                     assert_eq!(run.status.signal(), Some(libc::SIGXFSZ), "{name}: {run:?}");
                 }
                 _ => {
-                    assert_eq!(run.code(), Some(1), "{name}: {run:?}");
+                    assert_eq!(run.status.code(), Some(1), "{name}: {run:?}");
                     assert!(
                         run.json()["error"]["diagnostics"][0]["path"] == target_path,
                         "{name}: {run:?}"
@@ -1512,7 +1507,7 @@ fn fixes_what_a_rename_stopped_after_its_id_row_leaves() {
     }
     let run = paused.finish();
     assert_eq!(
-        (run.code(), run.error()),
+        (run.status.code(), run.error()),
         (Some(1), "changed-file".to_owned()),
         "{run:?}"
     );

@@ -59,7 +59,8 @@ const EXECUTION: &[&str] = &[
 ];
 
 /// A lean project of `size` × [`FILES`] code files that lost or renamed tests of `baseline.json`,
-/// with `cases.json`, a report with one case for each test that is left.
+/// with `cases.json`, a report with one case for each test that is left but those in `mod other`,
+/// which did not run.
 fn evidence(size: usize) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

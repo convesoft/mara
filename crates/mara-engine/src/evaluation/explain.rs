@@ -364,13 +364,8 @@ impl Vocabulary {
     }
 
     /// The vocabulary with the fact `values` of `relation` stated at `path` and `line`.
-    pub fn with_fact(
-        mut self,
-        relation: &str,
-        values: Vec<Value>,
-        path: &str,
-        line: usize,
-    ) -> Self {
+    #[cfg(test)]
+    fn with_fact(mut self, relation: &str, values: Vec<Value>, path: &str, line: usize) -> Self {
         let facts = self.facts.entry(relation.to_owned()).or_default();
         facts.push((Some(values), path.to_owned(), line));
         self
@@ -990,13 +985,11 @@ fn convert(
             }
             let one_line = vocabulary.one_line(text).ok_or_else(unreadable)?;
             let body = vocabulary.body(text).ok_or_else(unreadable)?;
-            let negated: Vec<&str> = (body.iter().copied())
-                .filter(|literal| {
-                    literal
-                        .strip_prefix('!')
-                        .is_some_and(|atom| vocabulary.atom_of(atom).is_some())
-                })
-                .collect();
+            let mut negations = body.iter().copied().filter(|literal| {
+                literal
+                    .strip_prefix('!')
+                    .is_some_and(|atom| vocabulary.atom_of(atom).is_some())
+            });
             let steps = (body.iter())
                 .filter(|literal| {
                     let atom = literal.strip_prefix('!').unwrap_or(literal);
@@ -1005,7 +998,6 @@ fn convert(
                     })
                 })
                 .count();
-            let mut negations = negated.iter();
             let mut nodes = Vec::new();
             let mut constraints = false;
             for child in children {
@@ -1359,8 +1351,8 @@ mod tests {
         );
     }
 
-    /// Finding 1 of the review of `aeb4975`: an operator inside a quoted value of a negation
-    /// does not make it a constraint, and a negation the proof leaves out is no proof.
+    /// An operator inside a quoted value of a negation does not make it a constraint, and a
+    /// negation the proof leaves out is no proof.
     #[test]
     fn a_negation_holding_an_operator_stays_in_the_proof() {
         let item = item_relation();
@@ -1399,8 +1391,8 @@ mod tests {
         );
     }
 
-    /// Finding 2: a rule's string constants keep every character on one line, quotes and runs
-    /// of spaces included; a rule whose constants the program does not have is not read.
+    /// A rule's string constants keep every character on one line, quotes and runs of spaces
+    /// included; a rule whose constants the program does not have is not read.
     #[test]
     fn a_rule_on_one_line_keeps_its_constants() {
         let field = Relation::new(
@@ -1448,8 +1440,8 @@ mod tests {
         );
     }
 
-    /// Finding 3: every constraint form that Soufflé 2.5 prints in a proof is left out, and a
-    /// named one is no constraint where the program declares a relation of its name.
+    /// Every constraint form that Soufflé 2.5 prints in a proof is left out, and a named one is no
+    /// constraint where the program declares a relation of its name.
     #[test]
     fn every_constraint_form_is_left_out() {
         let item = item_relation();
@@ -1516,8 +1508,8 @@ mod tests {
         assert!(explained.is_err(), "{explained:?}");
     }
 
-    /// Finding 4: a leaf placed through a MID that several items have has no one place; an
-    /// item or edge leaf keeps the place its own row gives.
+    /// A leaf placed through a MID that several items have has no one place; an item or edge leaf
+    /// keeps the place its own row gives.
     #[test]
     fn a_leaf_through_a_shared_mid_is_not_placed() {
         let row = |line| {
@@ -1582,8 +1574,8 @@ mod tests {
         );
     }
 
-    /// Finding 5: an expansion that proves a row of another relation than the reference names
-    /// is no part of the proof.
+    /// An expansion that proves a row of another relation than the reference names is no part of
+    /// the proof.
     #[test]
     fn a_subproof_of_another_relation_is_refused() {
         let item = item_relation();

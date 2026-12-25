@@ -32,7 +32,6 @@ pub fn read<T>(
 /// A case of a report, with an outcome for each attempt, the first execution first. `binary`,
 /// `class`, `file` and `line` are empty when the profile has no path for them, and the last three
 /// also when the report has no value.
-#[derive(Debug, PartialEq, Eq)]
 pub struct Case<'d> {
     pub run: &'d str,
     pub test: &'d str,
@@ -187,14 +186,13 @@ impl Profile {
     }
 
     fn attempts(&self, case: Node) -> Vec<Outcome> {
-        let all = |outcomes: &Outcomes| -> Vec<Outcome> {
-            let children = case.children().filter_map(|child| outcomes.of(child));
-            children.collect()
-        };
-        let own = all(&self.result).into_iter().min();
-        let mut attempts = all(&self.earlier);
+        fn all(outcomes: &Outcomes, case: Node) -> impl Iterator<Item = Outcome> {
+            case.children().filter_map(|child| outcomes.of(child))
+        }
+        let own = all(&self.result, case).min();
+        let mut attempts: Vec<Outcome> = all(&self.earlier, case).collect();
         attempts.push(own.unwrap_or(Outcome::Pass));
-        attempts.extend(all(&self.later));
+        attempts.extend(all(&self.later, case));
         attempts
     }
 }
