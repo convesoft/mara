@@ -163,7 +163,6 @@ pub fn grammars(host: &Host) {
     }
     write(&root, "src/login.rs", RUST);
     write(&root, "scripts/tool.py", PYTHON);
-    host.hash("grammars");
 }
 
 /// The 0.3.0 input of the performance harness ([`crate::legacy_project`]), `.git` included.
@@ -226,7 +225,6 @@ pub fn programs(host: &Host) {
     ];
     let text = format!("# A\n\n---\n\n{}", items.join("\n---\n\n"));
     write(&root, "docs/a.mara.md", &text);
-    host.hash("programs");
 }
 
 /// The schema of [`programs`].
@@ -304,7 +302,6 @@ pub fn facts(host: &Host) {
     ];
     write(&root, "docs/a.mara.md", &a.map(mentioned).join("\n---\n\n"));
     write(&root, "docs/b.mara.md", &b.map(mentioned).join("\n---\n\n"));
-    host.hash("facts");
 }
 
 const FACTS_SCHEMA: &str = r#"format_version = 1

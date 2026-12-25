@@ -147,7 +147,7 @@ function inputArguments(input: Arguments) {
 }
 
 /** The CLI's arguments for the MCP tool call `name` with `args`. */
-export function cliArguments(name: string, args: Arguments = {}) {
+function cliArguments(name: string, args: Arguments) {
   const words = name === "search" || name === "get" ? [name] : name.split("_");
   const positional = POSITIONAL[name] ?? [];
   const out = [...words, ...positional.map((argument) => String(args[argument]))];
@@ -430,7 +430,6 @@ export async function openPage(browser: Browser, server: Server) {
   };
 }
 
-/** The server of the test's pages, and a page of it. */
 export type Server = Awaited<ReturnType<typeof startServer>>;
 export type Page = Awaited<ReturnType<typeof openPage>>;
 
@@ -584,8 +583,3 @@ try {
 </body>
 </html>
 `;
-
-/** `value` as JSON reads it back: without members that are `undefined`. */
-export function json(value: Json): Json {
-  return JSON.parse(JSON.stringify(value));
-}
