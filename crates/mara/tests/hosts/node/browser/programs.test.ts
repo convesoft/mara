@@ -1,5 +1,5 @@
 // Compare browser fact rows, runs and arithmetic with CLI direct mode. The proofs are in
-// `explanations.test.ts` and the faults in `faults.test.ts`: nextest runs the three side by side.
+// `explanations.test.ts` and most faults in `faults.test.ts`: nextest runs the three side by side.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

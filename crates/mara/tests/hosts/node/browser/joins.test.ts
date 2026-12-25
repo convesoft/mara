@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 
-import { browserSuite, cliWithStats } from "../support/hosts.ts";
+import { browserSuite, cli, cliStats } from "../support/hosts.ts";
 import { CHAIN_LIMIT, admitted, bothSeverities, declare, edit } from "../support/programs.ts";
 import { Compared } from "../support/workspace.ts";
 
@@ -28,7 +28,7 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
         await declare(workspace, program, bothSeverities("p.dl", "bad"), { timeLimit: CHAIN_LIMIT });
         const before = await workspace.export();
         const evaluated = await workspace.browser("query_execute", args, { debugStats: true });
-        const expected = cliWithStats(workspace.root, "query_execute", args);
+        const expected = cli(workspace.root, "query_execute", args);
         assert.equal(expected.status, 0, JSON.stringify(expected));
         assert.equal(expected.json.rows.length, operator === "=" ? 2 : 0);
         assert.deepEqual(
@@ -37,7 +37,8 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
           `${shape}, ${count} joins, x0 ${operator} x${count}: ${JSON.stringify(evaluated.error)}`,
         );
         assert.deepEqual([evaluated.stats.program_runs, evaluated.stats.subprocess_spawns], [1, 0]);
-        assert.deepEqual([expected.stats.program_runs, expected.stats.subprocess_spawns], [1, 1]);
+        const native = cliStats(workspace.root, "query_execute", args);
+        assert.deepEqual([native.program_runs, native.subprocess_spawns], [1, 1]);
         assert.deepEqual(await workspace.export(), before);
       }
       await declare(workspace, admitted(""), bothSeverities("p.dl", "bad"));

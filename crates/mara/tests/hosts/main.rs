@@ -52,6 +52,7 @@ fn browser_work_counters() {
     host.run("browser/work_counters.test.ts");
 }
 
+// @mara verifies REQ-PROGRAM-FAULTS-REPORTED
 // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
 // @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
 // @mara verifies REQ-SCAN-HASH
@@ -73,6 +74,7 @@ fn browser_explanations() {
     host.run("browser/explanations.test.ts");
 }
 
+// @mara verifies REQ-EXPLAIN-OUTCOMES
 // @mara verifies REQ-PROGRAM-FAULTS-REPORTED
 // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
 // @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
