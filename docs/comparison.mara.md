@@ -448,6 +448,23 @@ When `verification-changes` or `test-changes` returns `scan-differs`, it also re
 
 ---
 
+<a id="01MAP8S3DJWQCKG6EYKYK39CPM"></a>
+
+## Raise the scanner version once between stable releases
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-SCANNER-VERSION |
+| Status | Accepted |
+| Justifies | [REQ-SCAN-HASH](#01MAJ7XR48A5434F1TYZW8X9JA) |
+
+- **Decision** A change to what the scan gives raises `SCANNER_VERSION` by one only while it still equals that of the last stable release. Later changes before the next stable release leave it as it is, and prereleases do not count as stable.
+- **Decision** Go back from 11 to 4, because 0.4.0 holds 3. Mara only compares the version for equality and writes no key that contains it to disk. No release has exported a scan hash that covers it, so a number can be used again.
+- **Decision** Accept that two builds between stable releases can scan differently and still report the same release and scanner version. This holds for two builds of `main`, and for a build of `main` and the published prerelease with the same version. A baseline of one then passes for the other until the next release. [ADR-SCAN-HASH](#01MAJ7XR8WYG9STNXWCF16WFAK) already asks for a new baseline with each release.
+- **Rejected** A new version for each change to the scan. Eight changes after 0.4.0 took it from 3 to 11.
+
+---
+
 <a id="01MAJBPJSHV6J4VRGQQGATK7WJ"></a>
 
 ## Compute the scan hash from the inputs that the export lists
