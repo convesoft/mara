@@ -54,3 +54,10 @@ Ruled out:
 - The npm tests after the host tests of the second Hosts job. On four cores the two take 37 s and 42 s, and beside each other 42 s.
 - The npm tests in the first Hosts job, which runs `library_timing` with its limit of 200 ms.
 - The nextest command of Hosts without `--test hosts`. It would compile every test binary of the workspace.
+
+## Review of `0e5c9ca5`
+
+An independent review found two defects, both fixed in the next commit.
+
+- The second Hosts job had native Soufflé only from the cache. `mara:test` and `mara:validate` built it before, and neither runs there now. With `target/souffle-2.5` moved away, the tests of part 2 fail, the library and browser tests among them. Each Hosts job of a full run now runs `cargo-workspace:souffle` before its tests.
+- The workflow tests compared the commands and not the conditions of their steps. A condition that skipped one Native part, gave the other scopes to the second Hosts job or ended the first one after validation passed all of them. The tests now compare each condition and every line of the two scripts up to the tests. 10 such edits each fail a test (`mutate-conditions.py` in the session's scratch directory, not kept).

@@ -208,6 +208,9 @@ jobs:
           # cores idle.
           if [[ "$SCOPE" == full ]]; then
             pnpm nx run-many -t build -p mara-browser mara-node --output-style=static
+            # The tests of the library install native Soufflé. The validation builds it in the
+            # first job. Another job has it only from the cache, which a change to its build empties.
+            pnpm nx run cargo-workspace:souffle --output-style=static
             npm=
             if (( SHARD == SHARDS )); then
               pnpm nx run-many -t test -p mara-npm --skip-nx-cache --output-style=static &

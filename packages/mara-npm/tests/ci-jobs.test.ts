@@ -84,71 +84,100 @@ for (const [os, names] of checks) {
 
 const checksWorkflow = read("checks.yml");
 // The text of one step of checks.yml, from its name to the next step.
-function step(name: string) {
+function named(name: string) {
   const start = checksWorkflow.indexOf(`      - name: ${name}\n`);
   assert.notEqual(start, -1, `checks.yml has no step ${name}`);
-  const block = checksWorkflow.slice(start, checksWorkflow.indexOf("\n      - ", start + 1));
+  return checksWorkflow.slice(start, checksWorkflow.indexOf("\n      - ", start + 1));
+}
+// A step that runs one part of its tests. It reads the part from the inputs of its job.
+function step(name: string) {
+  const block = named(name);
   assert.equal(field(block, 10, "SHARD"), "${{ inputs.shard }}");
   assert.equal(field(block, 10, "SHARDS"), "${{ inputs.shards }}");
   return block;
 }
+// The lines of a step's script that run, so without its comments and empty lines.
+const commands = (script: string) =>
+  script.split("\n").filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
+const script = (block: string) => block.split("        run: |\n")[1];
+const hostsStep = "Hosts, other crates and project validation";
 // The part of the Hosts step that runs only on a full run.
 const full = () =>
-  step("Hosts, other crates and project validation").match(
+  step(hostsStep).match(
     /^ {10}if \[\[ "\$SCOPE" == full \]\]; then\n((?: {12}.*\n)+) {10}fi\n/m,
   )?.[1] ?? assert.fail("the Hosts step has no part for a full run");
-
-test("the Hosts jobs share the binaries of the default filter and the Native jobs run the others", () => {
+// The command of the Hosts jobs for the binaries in the default filter of the profile. Hosts builds
+// only the binaries that its command names, so the command names each of the filter.
+function hostsTests() {
   const profile = fs
     .readFileSync(path.join(root, ".config", "nextest.toml"), "utf8")
     .match(/^\[profile\.ci-functional\]\ndefault-filter = '(.+)'$/m)?.[1];
   assert.ok(profile, "the profile ci-functional has a default filter");
-  // Hosts builds only the binaries that its command names, so the command names each of the filter.
   const binaries = profile.split(" | ").map((term) => {
     const name = term.match(/^binary_id\(=mara::(\w+)\)$/)?.[1];
     assert.ok(name, `${term} names one integration binary of mara`);
     return `--test ${name}`;
   });
-  const hosts = full().match(/^ *cargo nextest run .*$/gm);
-  assert.deepEqual(hosts, [
-    `            cargo nextest run --locked --workspace --profile ci-functional ${binaries.join(" ")} --partition "count:$SHARD/$SHARDS" || hosts=$?`,
-  ]);
+  return `            cargo nextest run --locked --workspace --profile ci-functional ${binaries.join(" ")} --partition "count:$SHARD/$SHARDS" || hosts=$?`;
+}
 
-  const native = step("Native tests").match(/^ *cargo nextest run .*$/gm);
-  assert.deepEqual(native, [
+test("the Hosts jobs share the binaries of the default filter and the Native jobs run the others", () => {
+  assert.deepEqual(full().match(/^ *cargo nextest run .*$/gm), [hostsTests()]);
+  // The whole script, so that no line ends it before the tests.
+  assert.deepEqual(commands(script(step("Native tests"))), [
+    "          pnpm nx run cargo-workspace:souffle --output-style=static",
     `          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()' --partition "hash:$SHARD/$SHARDS"`,
+    "          if (( SHARD == 1 )); then cargo test --locked --workspace --doc; fi",
   ]);
 });
 
-test("one job of a full run has each check that is not split", () => {
-  const hosts = step("Hosts, other crates and project validation");
-  assert.ok(
-    hosts.includes(
-      "          if (( SHARD == 1 )); then\n" +
-        "            pnpm nx run-many -t validate zban-check --skip-nx-cache --output-style=static\n" +
-        "          fi\n",
-    ),
+test("a full run reaches the tests of every Hosts job, and one job has each check that is not split", () => {
+  const hosts = script(step(hostsStep));
+  // Every line before the part of a full run. Only the first job validates, and nothing but a
+  // run that only validates ends the script here.
+  assert.deepEqual(
+    commands(hosts.slice(0, hosts.indexOf('          if [[ "$SCOPE" == full ]]; then\n'))),
+    [
+      "          if (( SHARD == 1 )); then",
+      "            pnpm nx run-many -t validate zban-check --skip-nx-cache --output-style=static",
+      "          fi",
+      '          if [[ "$SCOPE" == validate ]]; then exit 0; fi',
+    ],
   );
   assert.equal(checksWorkflow.match(/ validate zban-check /g)?.length, 1);
-  assert.ok(
-    full().includes(
-      "            if (( SHARD == SHARDS )); then\n" +
-        "              pnpm nx run-many -t test -p mara-npm --skip-nx-cache --output-style=static &\n" +
-        "              npm=$!\n" +
-        "            fi\n",
-    ),
-  );
-  // The step fails when either the npm tests or the tests of the hosts fail.
-  assert.ok(
-    full().endsWith(
-      '            if [[ -n "$npm" ]]; then wait "$npm"; fi\n            exit "$hosts"\n',
-    ),
-  );
+  // Every line of that part. Each job builds what its tests install, native Soufflé included,
+  // which only the first job has from the validation. The last job runs the npm tests beside its
+  // own, and the step fails when either of the two fails.
+  assert.deepEqual(commands(full()), [
+    "            pnpm nx run-many -t build -p mara-browser mara-node --output-style=static",
+    "            pnpm nx run cargo-workspace:souffle --output-style=static",
+    "            npm=",
+    "            if (( SHARD == SHARDS )); then",
+    "              pnpm nx run-many -t test -p mara-npm --skip-nx-cache --output-style=static &",
+    "              npm=$!",
+    "            fi",
+    "            hosts=0",
+    hostsTests(),
+    '            if [[ -n "$npm" ]]; then wait "$npm"; fi',
+    '            exit "$hosts"',
+  ]);
   assert.equal(checksWorkflow.match(/ -p mara-npm /g)?.length, 1);
-  assert.ok(
-    step("Native tests").includes(
-      "          if (( SHARD == 1 )); then cargo test --locked --workspace --doc; fi\n",
-    ),
-  );
   assert.equal(checksWorkflow.match(/cargo test .*--doc/g)?.length, 1);
+});
+
+// The commands above run only where the condition of their step holds. One that names a shard
+// would leave out the tests of that part, or the validation of the runs that are not full.
+test("the steps of a full run have work in every job of their suite", () => {
+  const decide = named("Decide whether this Hosts job has work");
+  assert.equal(field(decide, 8, "id"), "job");
+  assert.equal(
+    field(decide, 8, "if"),
+    "inputs.suite == 'hosts' && (inputs.shard == 1 || steps.scope.outputs.scope == 'full')",
+  );
+  assert.equal(field(decide, 8, "run"), 'echo "hosts=true" >> "$GITHUB_OUTPUT"');
+  assert.equal(field(step(hostsStep), 8, "if"), "steps.job.outputs.hosts == 'true'");
+  assert.equal(
+    field(step("Native tests"), 8, "if"),
+    "inputs.suite == 'native' && steps.scope.outputs.scope == 'full'",
+  );
 });
