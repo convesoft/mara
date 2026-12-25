@@ -17,6 +17,6 @@ The release shares the setup action and restores no cache, so the restore belong
 
 ## Tasks
 
-- [ ] Restore the pinned toolchain before setup and save it from one job of each architecture
-- [ ] Keep the release workflow free of the cache
+- [x] Restore the pinned toolchain before setup and save it from one job of each architecture
+- [x] Keep the release workflow free of the cache
 - [ ] Measure the setup step on at least five jobs per side
