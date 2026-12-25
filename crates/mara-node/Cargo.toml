@@ -22,6 +22,7 @@ napi = "3.16.3"
 napi-derive = "3.7.2"
 # `dladdr`, which finds the addon's own file, beside which its `mara` lies.
 libc = "0.2.191"
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 # The addon is built by `build`, a plain Cargo build whose outputs are the library files, and
 # copied by the tests into the package layout they install; nx-rust's `napi-build`, which

@@ -169,7 +169,7 @@ At 02:23 UTC each night, [Nightly performance](../.github/workflows/performance.
 
 Debug builds optimize registry dependencies at level 1, as the [workspace manifest](../Cargo.toml) sets, because the tests compile grammars with them. The keys of the Cargo caches do not cover the profile, so raise their version when it changes.
 
-Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, and cargo-nextest 0.9.152. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned grammars with `mara code add rust` and `mara code add typescript` before validation.
+Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, cargo-nextest 0.9.152 and cargo-hakari 0.9.39, which every Nx run of a cached Rust task needs. Install it with `cargo install cargo-hakari --version 0.9.39 --locked`. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned grammars with `mara code add rust` and `mara code add typescript` before validation.
 
 ### Select tests locally
 

@@ -1,0 +1,16 @@
+# cargo-hakari generates crates/workspace-hack from this, so that Cargo builds third-party crates
+# with the same features for one crate as for the workspace (ADR-HAKARI-FEATURES).
+hakari-package = "workspace-hack"
+dep-format-version = "4"
+resolver = "3"
+# The platforms of development, CI and the native packages. The browser module is built for
+# wasm32 without unified features.
+platforms = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+# Keep the features of build scripts out of what ships: tree-sitter's build script uses serde_json
+# with `preserve_order`, which would change the order of keys in the JSON that `mara` prints.
+unify-target-host = "none"
+
+# mara-wasm compiles only for wasm32, which `platforms` leaves out, so the hack crate selects
+# nothing for it.
+[final-excludes]
+workspace-members = ["mara-wasm"]

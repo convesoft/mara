@@ -16,6 +16,9 @@ tempfile = "3.27"
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2.191"
 
+[dependencies]
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
 [package.metadata.nx.targets.test]
 inputs = [
   "...",

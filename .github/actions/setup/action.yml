@@ -4,7 +4,7 @@
 name: Set up the toolchains and dependencies
 description: >-
   Installs the Rust toolchain that rust-toolchain.toml pins, the pnpm of packageManager, Node 26
-  and the pinned cargo-nextest, then runs pnpm install --frozen-lockfile.
+  and the pinned cargo-nextest and cargo-hakari, then runs pnpm install --frozen-lockfile.
 runs:
   using: composite
   steps:
@@ -41,5 +41,27 @@ runs:
         tar -xzf "$archive" -C "$RUNNER_TEMP/nextest" cargo-nextest
         echo "$RUNNER_TEMP/nextest" >> "$GITHUB_PATH"
         "$RUNNER_TEMP/nextest/cargo-nextest" nextest --version
+    # cargo-hakari, with which every run of a cached Rust task checks crates/workspace-hack
+    # (ADR-HAKARI-FEATURES), pinned in the same way.
+    - name: Install cargo-hakari
+      shell: bash
+      env:
+        VERSION: 0.9.39
+        SHA256_X64: 699a3193a9bd1a8d914b970d3f50f3385f24fbd8b1294d0c0ff31fbe7c2c9f48
+        SHA256_ARM64: c92f6c556e84f00da1ea0a26217eea5be3d701f1ee9d24a04066a46b65886fbc
+      run: |
+        case "$RUNNER_ARCH" in
+          X64) triple=x86_64-unknown-linux-gnu sha256=$SHA256_X64 ;;
+          ARM64) triple=aarch64-unknown-linux-gnu sha256=$SHA256_ARM64 ;;
+          *) echo "no pinned cargo-hakari for $RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        archive="$RUNNER_TEMP/cargo-hakari.tar.gz"
+        curl -fsSL -o "$archive" \
+          "https://github.com/guppy-rs/guppy/releases/download/cargo-hakari-$VERSION/cargo-hakari-$VERSION-$triple.tar.gz"
+        echo "$sha256  $archive" | sha256sum -c -
+        mkdir -p "$RUNNER_TEMP/hakari"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/hakari" cargo-hakari
+        echo "$RUNNER_TEMP/hakari" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/hakari/cargo-hakari" hakari --version
     - shell: bash
       run: pnpm install --frozen-lockfile
