@@ -193,10 +193,6 @@ fn a_report_shows_whether_all_code_was_read() {
     let found = report_leaves(&r);
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(!found.contains(&complete), "{found:?}");
-    assert!(
-        found.iter().any(|leaf| leaf["absent"]
-            .as_str()
-            .is_some_and(|atom| atom.contains("source_complete"))),
-        "{found:?}"
-    );
+    let absent = serde_json::json!({"absent": "source_complete(\"code\")"});
+    assert!(found.contains(&absent), "{found:?}");
 }

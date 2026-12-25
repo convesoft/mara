@@ -78,7 +78,10 @@ fn check(breaks: &[Item], expected: &[(&str, &str)], keeps: &[Vec<Item>]) {
         if INVARIANTS.contains(&code.as_str()) {
             let (outcome, rows) = project.report(code, id, &[]);
             assert_eq!(outcome, "failed", "{code} {id}");
-            assert_eq!(rows, ["proof"], "{code} {id}");
+            let [row] = &rows[..] else {
+                panic!("{code} {id}: {rows:?}");
+            };
+            assert!(row.contains(&format!("({id}")), "{code} {id}: {row}");
         }
     }
     let drafts: Vec<Item> = breaks.iter().map(Item::as_draft).collect();
