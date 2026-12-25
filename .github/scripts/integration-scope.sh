@@ -59,6 +59,10 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
       *) scope=full; break ;;
     esac
   done < "$RUNNER_TEMP/changes"
+# No test, build or package reads the issues. The code of a push that changes nothing else has its
+# full run on an earlier commit. A push without a known previous commit gets the full run.
+elif [[ $GITHUB_EVENT_NAME == push ]] && git cat-file -e "$BASE^{commit}" 2> /dev/null; then
+  if git diff --quiet "$BASE" HEAD -- . ':(exclude).zban'; then scope=validate; fi
 fi
 
 # Keep these flags independent of the functional shard choice. A mixed diff

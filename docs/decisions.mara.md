@@ -198,11 +198,11 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | ID | ADR-CI-CHECKS |
 | Status | Accepted |
 
-- Validate the project and zban on both Linux architectures for every pull request and push to `main`. Require affected functional tests, lint, formatting, WebAssembly and optimized checks on pull requests. Run the full set on `main`.
+- Validate the project and zban on both Linux architectures for every pull request and push to `main`. Require affected functional tests, lint, formatting, WebAssembly and optimized checks on pull requests. Run the full set on `main` for every push that changes more than `.zban/`. The code of any other push has its full run on an earlier commit.
 - Before submission, run `pnpm run checks:fast` locally: formatting, lint, types, the full functional suites and validation. The required pull request checks already cover WebAssembly and optimized behavior for the changes that need them. Repeating them locally added a release build and an exclusive performance run to every push. CPU growth tests run nightly and in `pnpm run checks`, which remains for changes to performance-sensitive code.
 - Run two functional shards and the release checks concurrently on each architecture. Require all three results explicitly so that a skipped or cancelled job cannot satisfy branch protection.
 - For broad changes, balance whole test binaries using measured CI durations and the runner time each test reserves. Put lengthy native waits on the runner that needs no browser setup. A partition by test count can put the slowest tests on one runner.
-- Let squash auto-merge land a pull request that [is behind `main`](distribution.mara.md#merge-without-the-latest-main). The full run on `main` detects pull requests that pass separately but fail together, and a release needs that run to pass on its commit.
+- Let squash auto-merge land a pull request that [is behind `main`](distribution.mara.md#merge-without-the-latest-main). The full run on `main` detects pull requests that pass separately but fail together, and a release needs that run to pass for its code.
 - **Rejected** Requiring the latest `main`, with a GitHub App that updates stale branches. Each merge made the other branches stale, so most pull requests repeated their checks, and the updater served one pull request at a time.
 - **Rejected** A merge queue. It would require another check even when the branch already includes `main`.
 
@@ -296,7 +296,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 | Justifies | [REQ-WORK-FOLLOWS-CHANGE](performance.mara.md#01M7BF6H3A6YQ43351V9YSV3SQ) |
 
-- Require deterministic work counts and release-only correctness on every push to `main` and on pull requests that change the CLI, engine, optimized tests or their inputs. Rebuilding the optimized CLI for unrelated test or documentation edits delays feedback without exercising changed code.
+- Require deterministic work counts and release-only correctness on every push to `main` that changes more than `.zban/` and on pull requests that change the CLI, engine, optimized tests or their inputs. Rebuilding the optimized CLI for unrelated test or documentation edits delays feedback without exercising changed code.
 - Run CPU growth measurements and both 64× work-counter tests as [advisory nightly checks](distribution.mara.md#continuous-integration) on hosted runners. Shared runner load can change how many samples a measurement needs. Repeating the measurements on each push delays feedback and can block unrelated changes.
 - [REQ-TIME-BUDGETS](performance.mara.md#01M7BF6H47MJ8H16R3B4S7750T) applies only to `omahawk`. Run Hyperfine manually before each release. A nightly runner on `omahawk` would require keeping the reference host available even when no release is planned.
 
