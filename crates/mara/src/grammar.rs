@@ -34,6 +34,7 @@ use tree_sitter::{
 };
 
 use crate::hooks::{self, Hook};
+use crate::session::lock;
 
 /// A pinned grammar that is not in the cache, does not match its pin or cannot be used.
 pub const UNAVAILABLE_GRAMMAR: &str = "unavailable-grammar";
@@ -167,13 +168,6 @@ impl Stat {
 fn registry() -> MutexGuard<'static, Registry> {
     static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
     lock(REGISTRY.get_or_init(Mutex::default))
-}
-
-/// `mutex` locked, also after a panic of another holder.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Why the grammar of `key` is dropped for the process, if it is.
@@ -513,13 +507,14 @@ impl Grammar {
             let reason = format!("stopped while it parsed {path} and is no longer used");
             return Err(self.abandon(reason));
         }
-        match answer.recv_timeout(budget * 2 + Duration::from_secs(1)) {
+        let limit = budget * 2 + Duration::from_secs(1);
+        match answer.recv_timeout(limit) {
             Ok(Ok(syntax)) => Ok(syntax),
             Ok(Err(reason)) => Err(ParseFailure::File(reason)),
             Err(RecvTimeoutError::Timeout) => Err(self.abandon(format!(
                 "did not return from parsing {path} within {:.1} s and is no longer used in this \
                  process",
-                (budget * 2 + Duration::from_secs(1)).as_secs_f64()
+                limit.as_secs_f64()
             ))),
             Err(RecvTimeoutError::Disconnected) => Err(self.abandon(format!(
                 "stopped while it parsed {path} and is no longer used"

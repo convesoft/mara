@@ -7,7 +7,7 @@ use mara_engine::code::{self, CodeEdit};
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::document::Document;
 use mara_engine::json::Object;
-use mara_engine::read::{self, ItemSummary};
+use mara_engine::read::ItemSummary;
 use mara_engine::relink::{self, DocumentEdit, RelinkError};
 use mara_engine::validation::is_id;
 use mara_engine::write::UNREADABLE_EDIT;
@@ -15,7 +15,7 @@ use mara_engine::write::UNREADABLE_EDIT;
 use super::author::session::{Edit, Session};
 use super::{
     Args, Argument, Context, FAILURE, FORMAT_VERSION, Failure, Kind, Operation, Opt, REJECTED,
-    Response, Run, SUCCESS, project_path, write_diagnostics,
+    Response, Run, project_path, write_diagnostics,
 };
 
 pub const ITEM_MOVE: Operation = Operation {
@@ -68,17 +68,6 @@ const LINE: Opt = Opt {
     },
 };
 
-/// Rejected arguments, before anything runs.
-fn rejected(message: String) -> Failure {
-    Failure {
-        status: REJECTED,
-        ..Failure::new(
-            "invalid-argument",
-            format!("{message}; run `mara` for the usage"),
-        )
-    }
-}
-
 fn refused(error: RelinkError) -> Failure {
     let status = match error.code {
         "invalid-argument" => REJECTED,
@@ -109,8 +98,8 @@ impl Step {
 
 fn item_move(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let reference = args.argument(0);
-    let destination =
-        project_path(args.argument(1)).map_err(|reason| rejected(format!("`<path>`: {reason}")))?;
+    let destination = project_path(args.argument(1))
+        .map_err(|reason| Failure::rejected(format!("`<path>`: {reason}")))?;
     let line = args
         .value(LINE.name)
         .map(|value| value.parse().expect("checked before the operation ran"));
@@ -186,7 +175,7 @@ fn item_rename(context: &mut Context, args: &Args) -> Result<Response, Failure> 
     let reference = args.argument(0);
     let new_id = args.argument(1);
     if !is_id(new_id) {
-        return Err(rejected(format!(
+        return Err(Failure::rejected(format!(
             "`{new_id}` is not an ID: uppercase letters and digits in two or more parts joined \
              by `-`, the first starting with a letter, such as `REQ-SIGN-IN`"
         )));
@@ -271,21 +260,5 @@ fn respond(
             let _ = writeln!(human, "wrote {}", files.join(", "));
         }
     }
-    let shown = read::shown_diagnostics(diagnostics, 0);
-    for diagnostic in &diagnostics[..shown] {
-        let _ = writeln!(human, "{diagnostic}");
-    }
-    if shown < diagnostics.len() {
-        let more = diagnostics.len() - shown;
-        let _ = writeln!(
-            human,
-            "and {more} more problems with the project's inputs: `mara project validate` reports \
-             each of them"
-        );
-    }
-    Response {
-        json: out,
-        human,
-        status: SUCCESS,
-    }
+    super::read::respond(out, |shown| shown.push_str(&human), diagnostics, None)
 }

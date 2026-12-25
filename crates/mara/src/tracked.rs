@@ -243,8 +243,7 @@ pub(crate) fn check<T>(
             }
             let hash = Hash::of_file(&contents, work);
             if share {
-                let shared = (stat, hash, Arc::from(contents.as_slice()));
-                reads.files.insert(path.to_owned(), shared);
+                reads.insert(path.to_owned(), stat, hash, Arc::from(contents.as_slice()));
             }
             (hash, contents)
         }

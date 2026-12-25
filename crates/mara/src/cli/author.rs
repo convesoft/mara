@@ -209,20 +209,10 @@ fn fields(args: &Args) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The value of the option `option`, which the operation needs.
-fn required<'a>(args: &'a Args, operation: &str, option: &Opt) -> Result<&'a str, Failure> {
-    args.value(option.name).ok_or_else(|| {
-        Failure::rejected(format!(
-            "`{operation}` needs `--{} <{}>`",
-            option.name, option.value
-        ))
-    })
-}
-
 // @mara implements REQ-CREATE-ITEM
 fn item_create(context: &mut Context, args: &Args) -> Result<Response, Failure> {
-    let title = required(args, "item create", &TITLE)?;
-    let body = required(args, "item create", &BODY)?;
+    let title = args.required("item create", &TITLE)?;
+    let body = args.required("item create", &BODY)?;
     let path = project_path(args.argument(1)).map_err(Failure::rejected)?;
     let line = args
         .value(LINE.name)
