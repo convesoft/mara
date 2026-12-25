@@ -343,13 +343,10 @@ fn holds(case: &Case, entry: &toml::Value) {
         pins += &(tests_pin(commit, checksum) + "\n");
         tests = json!({"commit": commit, "checksum": checksum, "fetched": true});
     }
-    let args = ["--format", "json", "code", "add", language];
-    let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
-    let output = project.mara(&args, &env).output().unwrap();
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let added: Value = serde_json::from_slice(&output.stdout).unwrap();
+    // Every later run reads this catalog too, so a fetch of any of them connects to `server`.
+    project.catalog = Some(catalog.path().to_owned());
     assert_eq!(
-        added,
+        project.json(&["code", "add", language], 0),
         json!({
             "format_version": 1, "language": language, "version": version, "checksum": checksum,
             "repository": null, "tests": tests, "fetched": true, "pinned": true,

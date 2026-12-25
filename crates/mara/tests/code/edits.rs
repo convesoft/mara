@@ -221,8 +221,8 @@ fn renames_markers_and_nothing_else_with_grammars() {
 fn refuses_a_rename_while_a_code_file_cannot_be_read() {
     let project = renamed();
     let unreadable = project.path("src/two/b.rs");
+    let before = project.tree();
     fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
-    let before = project.tree_without("src/two/b.rs");
     let refused = project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 1);
     fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(refused["error"]["code"], "io-error", "{refused}");
@@ -233,11 +233,7 @@ fn refuses_a_rename_while_a_code_file_cannot_be_read() {
             .contains("src/two/b.rs")
     );
     assert_eq!(refused["error"]["diagnostics"][0]["path"], "src/two/b.rs");
-    unchanged(
-        &before,
-        &project.tree_without("src/two/b.rs"),
-        "unreadable code file",
-    );
+    unchanged(&before, &project.tree(), "unreadable code file");
 }
 
 // @mara verifies REQ-DELETE-ITEM
@@ -363,13 +359,9 @@ fn stops_a_rename_at_each_code_file() {
     for path in &ORDER[..3] {
         assert!(project.bytes(path) == new[path], "{path}");
     }
-    let problems = project.problems();
-    assert!(
-        problems
-            .iter()
-            .all(|(code, path, _)| code == "stale-link-text" && path == design),
-        "{problems:?}"
-    );
+    assert_eq!(project.read(design), text, "the other program's change");
+    let stale = ("stale-link-text".to_owned(), design.to_owned(), 13);
+    assert_eq!(project.problems(), [stale]);
     assert_eq!(
         project.code_links("REQ-SIGN-IN"),
         ["src/a.rs:1", "src/b.rs:1"]
@@ -522,48 +514,31 @@ fn refuses_to_delete_an_item_that_any_marker_names() {
 /// through the CLI and `mara mcp`.
 #[test]
 fn refuses_to_delete_while_code_cannot_be_read() {
-    type Hide = fn(&Project) -> &'static str;
-    type Restore = fn(&Project);
-    let cases: [(&str, Hide, Restore); 3] = [
-        (
-            "an unreadable code file",
-            |project| {
-                let file = project.path("src/a.rs");
-                fs::set_permissions(file, fs::Permissions::from_mode(0o000)).unwrap();
-                "src/a.rs"
-            },
-            |project| {
-                let file = project.path("src/a.rs");
-                fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
-            },
-        ),
-        (
-            "an unreadable directory",
-            |project| {
-                let directory = project.path("src");
-                fs::set_permissions(directory, fs::Permissions::from_mode(0o000)).unwrap();
-                "src"
-            },
-            |project| {
-                let directory = project.path("src");
-                fs::set_permissions(directory, fs::Permissions::from_mode(0o755)).unwrap();
-            },
-        ),
+    // What Mara cannot read, and its contents if those are why, else its mode is.
+    let cases: [(&str, &str, Option<&[u8]>); 3] = [
+        ("an unreadable code file", "src/a.rs", None),
+        ("an unreadable directory", "src", None),
         (
             "a `.gitignore` that cannot be applied",
-            |project| {
-                project.write("src/.gitignore", b"\xff\n");
-                "src/.gitignore"
-            },
-            |_| {},
+            "src/.gitignore",
+            Some(b"\xff\n"),
         ),
     ];
-    for (case, hide, restore) in cases {
+    for (case, hidden, contents) in cases {
         for mcp in [false, true] {
             let project = Project::new(&["rust"]);
             project.write("src/a.rs", "// @mara implements REQ-LOGIN\n");
-            let hidden = hide(&project);
+            if let Some(contents) = contents {
+                project.write(hidden, contents);
+            }
             let before = project.tree();
+            let path = project.path(hidden);
+            let permissions = || fs::metadata(&path).unwrap().permissions();
+            let readable = permissions();
+            if contents.is_none() {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+            }
+            let held = permissions();
             let refused = match mcp {
                 false => project.json(&["item", "delete", "REQ-LOGIN"], 1),
                 true => {
@@ -573,14 +548,14 @@ fn refuses_to_delete_while_code_cannot_be_read() {
                     answer
                 }
             };
-            let after = project.tree();
-            restore(&project);
             let case = format!("{case}, through MCP: {mcp}");
+            assert_eq!(permissions(), held, "{case}: the mode changed");
+            fs::set_permissions(&path, readable).unwrap();
             assert_eq!(refused["error"]["code"], "io-error", "{case}: {refused}");
             let message = refused["error"]["message"].as_str().unwrap();
             assert!(message.contains(hidden), "{case}: {message}");
             assert_eq!(refused["error"]["diagnostics"][0]["path"], hidden, "{case}");
-            unchanged(&before, &after, &case);
+            unchanged(&before, &project.tree(), &case);
             assert!(
                 project
                     .read("docs/req.mara.md")

@@ -93,6 +93,8 @@ pub struct Project {
     /// It exists from the start, so that a daemon of the project, which finds the cache from the
     /// environment it started with, has it.
     home: TempDir,
+    /// The catalog that its runs, their daemon's included, read instead of the built-in one.
+    catalog: Option<PathBuf>,
     /// The daemon of the project, started by the first request that [`Project::json`] sends to
     /// one.
     #[cfg(target_os = "linux")]
@@ -142,6 +144,7 @@ impl Project {
         Project {
             dir: temporary("mara-code-"),
             home: temporary("mara-home-"),
+            catalog: None,
             #[cfg(target_os = "linux")]
             daemon: RefCell::new(None),
         }
@@ -202,10 +205,16 @@ impl Project {
     pub fn mara(&self, args: &[&str], env: &[(&str, &Path)]) -> Command {
         let mut command = client(&self.root(), self.home.path(), args);
         command.env("MARA_NO_DAEMON", "1");
+        command.envs(self.catalog_env());
         for (name, value) in env {
             command.env(name, value);
         }
         command
+    }
+
+    /// The variable that names [`Project::catalog`].
+    fn catalog_env(&self) -> Option<(&'static str, &Path)> {
+        Some(("MARA_TEST_GRAMMAR_CATALOG", self.catalog.as_deref()?))
     }
 
     /// Runs `mara <args>` and requires exit status `status`.
@@ -233,7 +242,7 @@ impl Project {
     #[cfg(target_os = "linux")]
     fn through_daemon(&self, all: &[&str], direct: &Output, before: &Files) {
         let mut daemon = self.daemon.borrow_mut();
-        let daemon = daemon.get_or_insert_with(|| Daemon::start(&self.root(), self.home.path()));
+        let daemon = daemon.get_or_insert_with(|| Daemon::start(self));
         daemon.compare(self, all, direct, before);
     }
 
@@ -370,8 +379,8 @@ struct Daemon {
 
 #[cfg(target_os = "linux")]
 impl Daemon {
-    /// Starts a daemon in `root` whose environment holds `home` as `HOME`.
-    fn start(root: &Path, home: &Path) -> Daemon {
+    /// Starts a daemon of `project`, with its `HOME` and catalog in the environment.
+    fn start(project: &Project) -> Daemon {
         // Short enough for the socket path, with mode 0700.
         let runtime = tempfile::Builder::new()
             .prefix("mara-run-")
@@ -380,7 +389,10 @@ impl Daemon {
             .expect("create a temporary directory");
         let daemons = daemons::Daemons::new(runtime.path(), None);
         let args = ["--format", "json", "daemon", "start"];
-        let started = Self::run(runtime.path(), root, home, &args);
+        let started = Self::command(runtime.path(), &project.root(), project.home.path(), &args)
+            .envs(project.catalog_env())
+            .output()
+            .expect("run mara");
         assert!(started.status.success(), "daemon start: {started:?}");
         let start: Value = serde_json::from_slice(&started.stdout).expect("a JSON start result");
         Daemon {
@@ -391,11 +403,18 @@ impl Daemon {
         }
     }
 
-    /// Runs `mara <args>` in `root` as a client of the daemon.
-    fn run(runtime: &Path, root: &Path, home: &Path, args: &[&str]) -> Output {
+    /// `mara <args>` in `root` as a client of the daemon.
+    fn command(runtime: &Path, root: &Path, home: &Path, args: &[&str]) -> Command {
         let mut command = client(root, home, args);
         command.env("XDG_RUNTIME_DIR", runtime);
-        command.stdin(Stdio::null()).output().expect("run mara")
+        command.stdin(Stdio::null());
+        command
+    }
+
+    /// Runs [`Daemon::command`].
+    fn run(runtime: &Path, root: &Path, home: &Path, args: &[&str]) -> Output {
+        let mut command = Self::command(runtime, root, home, args);
+        command.output().expect("run mara")
     }
 
     /// Runs `all` through the daemon on the files `before`, as `project` held them before
