@@ -56,3 +56,7 @@ Ruled out:
 - Fixture sources that end in `.rs`, for the reason above, and an exception in `.mara/config.toml` for them.
 - Markers in the Bats and pgTAP sources. Neither runner is installed to show that its report stays the same, so `link` adds them in the test, as before.
 - One table that holds every runner's rows. A row without a test would pass, so the table names the tests.
+
+## Review of the first head
+
+The review found one lost check: a contract that `tests-passed` judged twice went unnoticed. `gates` now requires one item for each contract, and a repeated item failed all eight tests of a real report. `hold` also reads the columns of a row and no longer splits the joined text, so a case name can hold `|`, and in a partial run a contract that does not pass must be `failed` or `unavailable`.

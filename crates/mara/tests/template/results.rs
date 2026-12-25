@@ -349,6 +349,11 @@ fn gates<S: AsRef<str>>(project: &Project, ids: &[&str], args: &[S]) -> BTreeMap
     };
     let judged: BTreeMap<String, Judged> = items.iter().map(judged).collect();
     let named: BTreeSet<&str> = ids.iter().copied().collect();
+    assert_eq!(
+        items.len(),
+        named.len(),
+        "one item for each contract: {run:#?}"
+    );
     assert!(judged.keys().map(String::as_str).eq(named), "{run:#?}");
     let passed = judged.values().all(|(outcome, _)| outcome == "passed");
     assert_eq!(run.status == 0, passed, "{run:#?}");
@@ -736,7 +741,10 @@ fn read(project: &Project, args: &[&str], candidate: &str) -> Value {
 /// Each row of `test-results` for `cases` and the candidate `now`, sorted: contract, path, line,
 /// declaration, case and state.
 fn states(project: &Project, cases: &Value) -> Vec<String> {
-    let rows = results(project, cases, "now", true);
+    joined(&results(project, cases, "now", true))
+}
+
+fn joined(rows: &[Vec<String>]) -> Vec<String> {
     let mut rows: Vec<String> = rows.iter().map(|row| row.join("|")).collect();
     rows.sort();
     rows
@@ -756,11 +764,12 @@ struct Shown<'a> {
 /// every runner has: the gate, a partial run and the results of another candidate. Returns the cases.
 fn hold(project: &Project, args: &[&str], shown: &Shown) -> Value {
     let cases = read(project, args, "now");
-    assert_eq!(states(project, &cases), shown.states);
+    let found = results(project, &cases, "now", true);
+    assert_eq!(joined(&found), shown.states);
     assert_eq!(unmatched(project, &cases), rows(shown.unmatched));
 
-    let contracts = (shown.states.iter()).map(|row| row.split('|').next().unwrap());
-    let contracts: Vec<&str> = contracts.collect::<BTreeSet<_>>().into_iter().collect();
+    let contracts: BTreeSet<&str> = found.iter().map(|row| &*row[0]).collect();
+    let contracts: Vec<&str> = contracts.into_iter().collect();
     let judge = |complete: bool| {
         let args = supply(project, &cases, "now", complete);
         gates(project, &contracts, &args)
@@ -778,21 +787,26 @@ fn hold(project: &Project, args: &[&str], shown: &Shown) -> Value {
     for (id, (outcome, rows)) in judge(false) {
         match shown.passed.contains(&id.as_str()) {
             true => assert_eq!(outcome, "unavailable", "{id} in a partial run: {rows:?}"),
-            false => assert_ne!(outcome, "passed", "{id} in a partial run: {rows:?}"),
+            false => assert!(
+                ["failed", "unavailable"].contains(&&*outcome),
+                "{id} is {outcome} in a partial run: {rows:?}"
+            ),
         }
     }
 
     // Neither do the results of another candidate: each test that had a case is stale without it.
-    let stale = shown.states.iter().map(|row| {
-        let [state, case, test] = row.rsplitn(3, '|').collect::<Vec<_>>()[..] else {
-            panic!("no state, case and test: {row}");
+    let stale = found.iter().map(|row| {
+        let [contract, path, line, test, case, state] = &row[..] else {
+            panic!("no six columns: {row:?}");
         };
         let state = if case.is_empty() { state } else { "stale" };
-        format!("{test}||{state}")
+        [contract, path, line, test, "", state]
+            .map(str::to_owned)
+            .to_vec()
     });
-    let stale: BTreeSet<String> = stale.collect();
-    let found = states(project, &read(project, args, "before"));
-    assert_eq!(found, stale.into_iter().collect::<Vec<_>>());
+    let stale: BTreeSet<Vec<String>> = stale.collect();
+    let before = states(project, &read(project, args, "before"));
+    assert_eq!(before, joined(&stale.into_iter().collect::<Vec<_>>()));
     cases
 }
 
