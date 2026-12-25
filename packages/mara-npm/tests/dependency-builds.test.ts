@@ -44,7 +44,7 @@ function repository(t: TestContext) {
     for (const name of packages) {
       const unit = path.join(root, "target", "debug", "build", name);
       fs.mkdirSync(unit, { recursive: true });
-      fs.writeFileSync(path.join(unit, "out"), `built in ${path.basename(root)}`);
+      fs.writeFileSync(path.join(unit, "lib.rlib"), `built in ${path.basename(root)}`);
     }
     fs.writeFileSync(path.join(root, "target", "debug", ".cargo-build-lock"), "");
   };
@@ -55,7 +55,7 @@ function repository(t: TestContext) {
     return Object.fromEntries(
       (fs.existsSync(from) ? fs.readdirSync(from) : [])
         .sort()
-        .map((name) => [name, fs.readFileSync(path.join(from, name, "out"), "utf8")]),
+        .map((name) => [name, fs.readFileSync(path.join(from, name, "lib.rlib"), "utf8")]),
     );
   };
   return { worktree, build, copy };
@@ -106,4 +106,39 @@ test("a build directory that Cargo has locked is not copied until the build ends
   holder.stdin.end();
   await once(holder, "close");
   assert.deepEqual(copy(worktree("next")), { serde: "built in busy" });
+});
+
+// @mara verifies ADR-COPY-DEPENDENCY-BUILDS
+test("a worktree in which Cargo has not built yet is no source", (t) => {
+  const { worktree, build, copy } = repository(t);
+  const source = worktree("source");
+  build(source, "serde");
+  const seeded = worktree("seeded");
+  copy(seeded);
+  fs.rmSync(path.join(source, "target"), { recursive: true });
+  assert.deepEqual(copy(worktree("new")), {});
+});
+
+// @mara verifies ADR-COPY-DEPENDENCY-BUILDS
+test("a worktree that Cargo only checked loses to one that it built", (t) => {
+  const { worktree, build, copy } = repository(t);
+  const checked = worktree("checked");
+  build(checked, "serde", "syn", "wasmtime");
+  for (const name of ["serde", "syn", "wasmtime"]) {
+    const unit = path.join(checked, "target", "debug", "build", name);
+    fs.renameSync(path.join(unit, "lib.rlib"), path.join(unit, "lib.rmeta"));
+  }
+  build(worktree("built"), "serde");
+  assert.deepEqual(copy(worktree("new")), { serde: "built in built" });
+});
+
+// @mara verifies ADR-COPY-DEPENDENCY-BUILDS
+test("a copy that fails leaves no build and does not fail the setup", (t) => {
+  const { worktree, build, copy } = repository(t);
+  const source = worktree("source");
+  build(source, "serde", "wasmtime");
+  fs.chmodSync(path.join(source, "target", "debug", "build", "wasmtime", "lib.rlib"), 0);
+  const target = worktree("new");
+  assert.deepEqual(copy(target), {});
+  assert.deepEqual(fs.readdirSync(path.join(target, "target")), []);
 });

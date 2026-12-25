@@ -182,7 +182,9 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 
 - The setup of a new worktree runs `scripts/copy-dependency-builds.sh`, which copies the debug builds of the third-party crates from another worktree. The first build then compiles only the workspace crates.
 - Copy only from a worktree with the same `Cargo.lock`, `Cargo.toml` and `rust-toolchain.toml`. Cargo still checks every copied build and compiles again what does not fit.
-- Hold Cargo's own locks on the source while copying. Skip a worktree in which Cargo is building, because a copy could hold half of a crate.
+- Hold Cargo's own locks on the source while copying. Skip a worktree in which Cargo is building, because a copy could hold half of a crate. Skip one without Cargo's build lock too, since a build could start there unseen.
+- When the copy fails, say so and let Cargo build the dependencies. The setup must not depend on another worktree.
+- Accept that a crate can keep an absolute path into the worktree that compiled it, as from `OUT_DIR`. Cargo does not notice when that path is gone. No current dependency is known to read such a path when it runs. If one does, delete `target/debug` and build again.
 - Omit the workspace crates. Their sources are newer in the new worktree, so Cargo would build them again.
 - Copy with reflinks where the file system has them. The copy then takes no space until one side changes.
 - **Rejected** One target directory for all worktrees. Its lock makes concurrent agents wait for each other, and their builds of `mara` replace each other.

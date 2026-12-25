@@ -24,3 +24,5 @@ Context: asked for by the maintainer on 2026-12-25 in an audit of slow tool call
 Proof: `pnpm run checks:fast`, exit 0.
 
 Ruled out: a target directory that all worktrees share, whose lock would make agents wait for each other, and a per-user cache, which needs saving and pruning.
+
+After the first review: a source needs Cargo's build lock, since a newly seeded worktree has none and a build could start there unseen. Compiled libraries are counted instead of packages, so that a worktree with only `cargo check` loses. A failed copy no longer fails the setup. Each has a test that fails on the first version. The time after the copy was measured on that first version.
