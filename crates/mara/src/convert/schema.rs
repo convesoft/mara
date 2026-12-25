@@ -367,14 +367,14 @@ pub fn read(
         let same_type = reader.flag(node, "same_flavour", &place);
         let code_source = reader.flag(node, "code_source", &place);
         let mut allowed: Vec<(String, Vec<String>)> = Vec::new();
-        for source in &sources {
+        for source in sources {
             let to: Vec<String> = match same_type {
-                true if targets.contains(source) => vec![source.clone()],
+                true if targets.contains(&source) => vec![source.clone()],
                 true => continue,
                 false => targets.clone(),
             };
-            if !to.is_empty() && !allowed.iter().any(|(other, _)| other == source) {
-                allowed.push((source.clone(), to));
+            if !to.is_empty() && !allowed.iter().any(|(other, _)| *other == source) {
+                allowed.push((source, to));
             }
         }
         if code_source && !targets.is_empty() && !same_type {

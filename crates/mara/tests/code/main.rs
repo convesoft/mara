@@ -471,7 +471,7 @@ impl Daemon {
     /// Stops the daemon, which then removes its socket, and waits once until none runs.
     fn stop(self, root: &Path, home: &Path) {
         let _ = Self::run(self.runtime.path(), root, home, &["daemon", "stop"]);
-        self.daemons.kill_once();
+        drop(self.daemons);
     }
 }
 

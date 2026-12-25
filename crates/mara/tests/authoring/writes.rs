@@ -110,8 +110,8 @@ fn each_operation_changes_only_the_spans_it_requires() {
         let beta_mid = mid(base + 2);
         let satisfies = format!("|Satisfies|[{beta}](#{beta_mid})|{eol}");
         let beta_end = old.find("Beta _body_.").unwrap() + "Beta _body_.".len() + eol.len();
-        type Expect = Box<dyn Fn(&serde_json::Value) -> String>;
-        let cases: Vec<(Vec<&str>, Expect)> = vec![
+        type Expect<'a> = Box<dyn Fn(&serde_json::Value) -> String + 'a>;
+        let cases: Vec<(Vec<&str>, Expect<'_>)> = vec![
             (
                 vec![
                     "item",
@@ -125,31 +125,27 @@ fn each_operation_changes_only_the_spans_it_requires() {
                     "--body",
                     "New body.",
                 ],
-                Box::new({
-                    let old = old.clone();
-                    let eol = eol.to_owned();
-                    move |json| {
-                        let mid = json["item"]["mid"].as_str().unwrap();
-                        let lead = if crlf {
-                            format!("{eol}{eol}")
-                        } else {
-                            eol.clone()
-                        };
-                        let item = [
-                            &format!("<a id=\"{mid}\"></a>") as &str,
-                            "",
-                            "## New",
-                            "",
-                            "| Type | Requirement |",
-                            "| --- | --- |",
-                            "| ID | REQ-NEW |",
-                            "| Status | Draft |",
-                            "",
-                            "New body.",
-                        ]
-                        .join(&eol);
-                        format!("{old}{lead}---{eol}{eol}{item}{eol}")
-                    }
+                Box::new(|json| {
+                    let mid = json["item"]["mid"].as_str().unwrap();
+                    let lead = if crlf {
+                        format!("{eol}{eol}")
+                    } else {
+                        eol.to_owned()
+                    };
+                    let item = [
+                        &format!("<a id=\"{mid}\"></a>") as &str,
+                        "",
+                        "## New",
+                        "",
+                        "| Type | Requirement |",
+                        "| --- | --- |",
+                        "| ID | REQ-NEW |",
+                        "| Status | Draft |",
+                        "",
+                        "New body.",
+                    ]
+                    .join(eol);
+                    format!("{old}{lead}---{eol}{eol}{item}{eol}")
                 }),
             ),
             (
@@ -162,35 +158,28 @@ fn each_operation_changes_only_the_spans_it_requires() {
                     "--field",
                     "status=accepted",
                 ],
-                Box::new({
-                    let old = old.clone();
-                    move |_| {
-                        old.replacen("## Alpha", "## Alpha two", 1).replacen(
-                            "| Status|Draft |",
-                            "| Status|Accepted |",
-                            1,
-                        )
-                    }
+                Box::new(|_| {
+                    old.replacen("## Alpha", "## Alpha two", 1).replacen(
+                        "| Status|Draft |",
+                        "| Status|Accepted |",
+                        1,
+                    )
                 }),
             ),
             (
                 vec!["item", "delete", &gamma],
-                Box::new({
-                    let old = old.clone();
-                    move |_| old[..beta_end].to_owned()
-                }),
+                Box::new(|_| old[..beta_end].to_owned()),
             ),
             (
                 vec!["relation", "add", &gamma, "satisfies", &beta],
-                Box::new({
-                    let old = old.clone();
+                Box::new(|_| {
                     let row = format!("|Status|Draft|{eol}| Satisfies | [{beta}](#{beta_mid}) |");
-                    move |_| old.replacen("|Status|Draft|", &row, 1)
+                    old.replacen("|Status|Draft|", &row, 1)
                 }),
             ),
             (
                 vec!["relation", "remove", &alpha, "satisfies", &beta],
-                Box::new(move |_| old.replacen(&satisfies, "", 1)),
+                Box::new(|_| old.replacen(&satisfies, "", 1)),
             ),
         ];
         for (args, expected) in cases {
@@ -281,7 +270,7 @@ fn refuses_a_broken_project_an_unknown_or_ambiguous_item_and_an_undeclared_optio
         let tree = project.tree();
         project.run(&args).refused("invalid-project");
         project.unchanged(&tree, &format!("{args:?} on a broken schema"));
-        let mut with = args.clone();
+        let mut with = args;
         with.extend(["--no-such-option", "x"]);
         project.run(&with).rejected();
         project.unchanged(&tree, &format!("{with:?}"));

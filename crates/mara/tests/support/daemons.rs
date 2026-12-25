@@ -109,17 +109,6 @@ impl Daemons {
     }
 }
 
-impl Daemons {
-    /// Kills them by dropping them, for a caller that is finished with them, and so waits once.
-    #[allow(
-        dead_code,
-        reason = "only the code tests are finished with their daemons early"
-    )]
-    pub fn kill_once(self) {
-        drop(self);
-    }
-}
-
 impl Drop for Daemons {
     fn drop(&mut self) {
         self.kill();

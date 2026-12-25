@@ -306,7 +306,11 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
         fixture("rust").pin()
     );
     assert!(config.ends_with(&declared), "{config}");
-    assert!(config.starts_with(&String::from_utf8(before[".mara/config.toml"].0.clone()).unwrap()));
+    assert!(
+        config
+            .as_bytes()
+            .starts_with(&before[".mara/config.toml"].0)
+    );
     project.write("src/lib.rs", MARKED);
     project.write(
         "docs/req.mara.md",
@@ -442,9 +446,9 @@ fn a_pinned_grammar_in_another_form_is_fetched_without_a_test_query() {
     let server = GrammarServer::of("rust");
     let commit = "1a".repeat(20);
     let query = test_query("rust");
-    server.serve(&tests_path("rust", &commit), query.clone());
     let mut catalog = Catalog::new(&server, &["rust"]);
     catalog.set_tests("rust", &commit, &checksum(&query));
+    server.serve(&tests_path("rust", &commit), query);
     let catalog = catalog.write();
     let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
 
@@ -640,7 +644,7 @@ fn adds_a_grammar_with_several_tags_queries() {
     server.serve("/base/tags.scm", base.into());
     let mut catalog = Catalog::new(&server, &["typescript"]);
     let urls = ["own", "base"].map(|part| format!("{}/{part}/tags.scm", server.url()));
-    catalog.set("typescript", "tags", urls.to_vec());
+    catalog.set("typescript", "tags", Vec::from(urls));
     let catalog = catalog.write();
     let project = Project::new(&["typescript"]);
     let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
