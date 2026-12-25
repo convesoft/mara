@@ -5,6 +5,7 @@
 //! observed.
 
 use super::Fault;
+use crate::pattern::char_length;
 
 /// One token and the byte offset where it starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,10 +127,7 @@ pub fn tokens(text: &str) -> Vec<Token> {
         tokens: Vec::new(),
     };
     if let Err(fault) = lexer.run() {
-        lexer.tokens.push(Token {
-            kind: Kind::Error(fault.message),
-            at: fault.at as u32,
-        });
+        lexer.push(Kind::Error(fault.message), fault.at);
     }
     lexer.tokens
 }
@@ -254,7 +252,7 @@ impl Lexer<'_> {
                 }
                 _ => {
                     // The text is valid UTF-8, so a character's bytes run until the next one.
-                    let width = utf8_width(byte);
+                    let width = char_length(byte);
                     let text = &self.bytes[self.at..self.at + width];
                     value.push_str(std::str::from_utf8(text).expect("valid UTF-8"));
                     self.at += width;
@@ -414,15 +412,6 @@ fn refused_character(byte: u8) -> &'static str {
         0..=0x1f | 0x7f => "a control character is not admitted",
         0x80.. => "a character outside ASCII is admitted only in strings and comments",
         _ => "this character is not admitted",
-    }
-}
-
-fn utf8_width(first: u8) -> usize {
-    match first {
-        0xf0.. => 4,
-        0xe0.. => 3,
-        0xc0.. => 2,
-        _ => 1,
     }
 }
 

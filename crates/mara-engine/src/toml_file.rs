@@ -6,7 +6,7 @@ use std::ops::Range;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, line_starts};
 
 pub(crate) type Key<'i> = Spanned<Cow<'i, str>>;
 pub(crate) type Value<'i> = Spanned<DeValue<'i>>;
@@ -26,12 +26,9 @@ impl<'p> TomlFile<'p> {
     /// Decodes and parses `bytes`. A file that is not UTF-8 TOML yields a `toml-syntax`
     /// diagnostic and no table.
     pub(crate) fn parse<'i>(path: &'p str, bytes: &'i [u8]) -> (Self, Option<Table<'i>>) {
-        let line_starts = std::iter::once(0)
-            .chain(newlines(bytes).map(|offset| offset + 1))
-            .collect();
         let mut file = Self {
             path,
-            line_starts,
+            line_starts: line_starts(bytes),
             diagnostics: Vec::new(),
         };
         let text = match std::str::from_utf8(bytes) {
@@ -84,13 +81,7 @@ impl<'p> TomlFile<'p> {
         let Some(value) = self.required(table, "format_version", at, place) else {
             return true;
         };
-        let version = match value.get_ref() {
-            DeValue::Integer(integer) => {
-                i64::from_str_radix(integer.as_str(), integer.radix()).ok()
-            }
-            _ => None,
-        };
-        match version {
+        match integer(value) {
             None => {
                 self.error(
                     "invalid-value",
@@ -236,10 +227,10 @@ impl<'p> TomlFile<'p> {
     }
 }
 
-fn newlines(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
-    bytes
-        .iter()
-        .enumerate()
-        .filter(|(_, byte)| **byte == b'\n')
-        .map(|(offset, _)| offset)
+/// The integer that `value` holds, `None` for another type or one outside signed 64 bits.
+pub(crate) fn integer(value: &Value) -> Option<i64> {
+    match value.get_ref() {
+        DeValue::Integer(integer) => i64::from_str_radix(integer.as_str(), integer.radix()).ok(),
+        _ => None,
+    }
 }
