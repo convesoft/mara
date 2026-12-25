@@ -9,7 +9,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { type TestContext, test } from "vitest";
+import { type TestContext, test, vi } from "vitest";
 import { environment, temporaryDirectory } from "./support.ts";
 
 const script = (name: string) =>
@@ -125,29 +125,27 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
     t.onTestFinished(() => void process.kill(pid));
     return lockState(0);
   };
-  // Whether the lock is held after the kill, and once the collection that goes on has ended.
-  const killedDuringCollection = async () => {
-    // A file ends the collection, since Node closes the standard input of a process that it killed.
+  // Whether the lock is held after a kill during the pull or the collection, and once that ended.
+  const killedDuring = async (step: "pull" | "collection") => {
+    const begun = path.join(directory, "begun");
     const end = path.join(directory, "end");
     t.onTestFinished(() => fs.writeFileSync(end, ""));
+    const wait = 'echo x >"$BEGUN"; until [ -e "$END" ]; do sleep 0.02; done';
+    if (step === "pull") {
+      standIn("upload-pack", `${wait}; exec git-upload-pack "$@"`);
+      git(main, "config", "remote.origin.uploadpack", "upload-pack");
+    }
     const run = spawn(script("refresh-coverage-baseline"), {
       cwd: main,
-      env: {
-        ...env,
-        END: end,
-        DURING: 'echo collecting; until [ -e "$END" ]; do sleep 0.02; done',
-      },
-      stdio: ["ignore", "pipe", "ignore"],
+      env: { ...env, BEGUN: begun, END: end, DURING: step === "collection" ? wait : "" },
+      stdio: "ignore",
     });
-    const closed = once(run, "close");
-    const [output] = await once(run.stdout, "data");
-    assert.equal(String(output), "collecting\n");
+    await vi.waitFor(() => assert.ok(fs.existsSync(begun)), { timeout: 10_000, interval: 20 });
     const exited = once(run, "exit");
     run.kill("SIGKILL");
     await exited;
     const during = lockState(0);
     fs.writeFileSync(end, "");
-    await closed;
     return [during, lockState(10)];
   };
   return {
@@ -158,7 +156,7 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
     refresh,
     refreshTogether,
     pullLeavesProcess,
-    killedDuringCollection,
+    killedDuring,
   };
 }
 
@@ -257,8 +255,11 @@ test("a process that the pull leaves behind does not hold the lock", (t) => {
   assert.equal(pullLeavesProcess(), "free");
 });
 
-test("the collection of a killed refresh keeps the next one waiting", async (t) => {
-  const { build, killedDuringCollection } = repository(t);
-  build("serde");
-  assert.deepEqual(await killedDuringCollection(), ["held", "free"]);
-});
+test.for(["pull", "collection"] as const)(
+  "the %s of a killed refresh keeps the next one waiting",
+  async (step, t) => {
+    const { build, killedDuring } = repository(t);
+    build("serde");
+    assert.deepEqual(await killedDuring(step), ["held", "free"]);
+  },
+);

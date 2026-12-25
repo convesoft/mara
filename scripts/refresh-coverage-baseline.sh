@@ -37,8 +37,10 @@ if [[ $(git branch --show-current) != main || -n $(git status --porcelain) ]]; t
     echo "refresh-coverage-baseline: $main is not on a clean main; nothing collected" >&2
     exit 0
 fi
-# Without the lock: Git can start a credential daemon, which would hold it for minutes.
-git pull --quiet --ff-only {lock}>&-
+# Git can start a credential daemon, which would hold the lock for minutes, so Git does not get it.
+# The subshell keeps it until the pull ends, even when this script is killed: a second pull beside
+# the first can leave changes in the checkout. `&& :` stops Bash from replacing the subshell by Git.
+(git pull --quiet --ff-only {lock}>&- && :)
 # `main` can move while this runs, as when T3 Code pulls it. Recording the commit from before the
 # collection then makes the next refresh look at the commits since.
 start=$(git rev-parse HEAD)
