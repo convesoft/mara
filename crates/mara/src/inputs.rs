@@ -1367,8 +1367,8 @@ impl<'w> Walk<'w> {
                 continue;
             }
             let documents = 0..self.document_patterns;
-            let document = entry.name.ends_with(".mara.md")
-                && self.patterns.is_match_among(&next, documents.clone());
+            let document =
+                entry.name.ends_with(".mara.md") && self.patterns.is_match_among(&next, documents);
             let programs = self.document_patterns..usize::MAX;
             let program = self.patterns.is_match_among(&next, programs);
             // A temporary file that an interrupted write left is never a code file.

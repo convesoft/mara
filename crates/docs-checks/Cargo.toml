@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[lints]
+workspace = true
+
 # Tests only. No package depends on this crate. Nx builds all workspace members in a staging
 # directory for the host release profile and retains only the requested crate's artifacts.
 [dev-dependencies]

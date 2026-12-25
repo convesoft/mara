@@ -631,7 +631,7 @@ fn every_unauthorized_request_is_refused_alike() {
             "token in the query string",
             Request {
                 target: format!("/operation?token={}", browser.token),
-                ..no_token.clone()
+                ..no_token
             },
         ),
     ] {
@@ -712,7 +712,7 @@ fn every_unauthorized_request_is_refused_alike() {
     assert_eq!(allowed.header("access-control-max-age"), Some("600"));
     let served = browser.served();
     let files = browser.files();
-    let other = browser.send(&preflight.clone().from(THIRD));
+    let other = browser.send(&preflight.from(THIRD));
     assert!(browser.files() == files, "a preflight changed a file");
     assert_eq!(other.status, 403, "{other:?}");
     assert_eq!(other.json(), origin_refusal());

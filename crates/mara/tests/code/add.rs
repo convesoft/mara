@@ -404,7 +404,7 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
     assert_eq!(result["tests"], tests(&new, &second, true), "{result}");
     assert_eq!(result["pinned"], false, "{result}");
     fs::remove_dir_all(home.join(".cache")).unwrap();
-    server.serve(&path(&new), first.clone());
+    server.serve(&path(&new), first);
     let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
     assert_eq!(
         failure(&project, &["code", "add", "rust"], &env, 1),

@@ -455,7 +455,7 @@ fn start(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                     .map(|root| root.to_string_lossy().into_owned())
                     .collect(),
             });
-            let pid = server::launch(&runtime, &build, lock, project.clone(), browsers)
+            let pid = server::launch(&runtime, &build, lock, project, browsers)
                 .map_err(|message| Failure::new("io-error", message))?;
             break (true, u64::from(pid), http);
         }

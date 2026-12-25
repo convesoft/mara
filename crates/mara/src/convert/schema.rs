@@ -381,7 +381,7 @@ pub fn read(
             }
         }
         if code_source && !targets.is_empty() && !same_type {
-            allowed.push((CODE_SOURCE.to_owned(), targets.clone()));
+            allowed.push((CODE_SOURCE.to_owned(), targets));
         }
         let acyclic = reader.acyclic(node, &place);
         if allowed.is_empty() {

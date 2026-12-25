@@ -478,7 +478,7 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
             command.output().expect("run mara")
         }
         Stop::Changed => {
-            let text = padded.clone() + "// Changed by another program.\n";
+            let text = padded + "// Changed by another program.\n";
             changed = Some(text.clone().into_bytes());
             paused(&project, &RENAME, |held| {
                 if held == file {

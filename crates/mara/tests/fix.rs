@@ -422,7 +422,7 @@ fn separates_an_item_with_a_malformed_or_missing_id() {
             "## Passkeys\n\n{rows}{id_row}| Status | Draft |\n\nUsers sign in with passkeys.\n"
         );
         let before = format!("# Auth\n\n---\n\n{}{section}", old_item());
-        let project = Project::with(&[(path, before.clone())]);
+        let project = Project::with(&[(path, before)]);
         let line = 15;
         let expected = [
             at("missing-separator", path, line),
@@ -459,7 +459,7 @@ fn separates_an_item_after_custom_html_and_adds_no_anchor() {
     let section = "<a id=\"passkeys\"></a>\n\n## Passkeys\n\n| Type | Requirement |\n| --- | --- |\n\
                    | ID | REQ-PASSKEYS |\n| Status | Draft |\n\nUsers sign in with passkeys.\n";
     let before = format!("# Auth\n\n---\n\n{}\n{section}", old_item());
-    let project = Project::with(&[(path, before.clone())]);
+    let project = Project::with(&[(path, before)]);
     let expected = [
         at("missing-separator", path, 16),
         at("incomplete-item", path, 16),

@@ -193,11 +193,7 @@ fn each_operation_changes_only_the_spans_it_requires() {
             ),
             (
                 vec!["relation", "remove", &alpha, "satisfies", &beta],
-                Box::new({
-                    let old = old.clone();
-                    let satisfies = satisfies.clone();
-                    move |_| old.replacen(&satisfies, "", 1)
-                }),
+                Box::new(move |_| old.replacen(&satisfies, "", 1)),
             ),
         ];
         for (args, expected) in cases {
