@@ -84,7 +84,7 @@ jobs:
   pack-dispatcher:
     name: Pack dispatcher
     needs: prepare
-    # Build and Dry run are skipped with it.
+    # Verify install and Dry run are skipped with it. Build has the same condition.
     if: needs.prepare.outputs.dry_run_id == ''
     # The image on which CI builds Soufflé's WebAssembly module with the same script.
     runs-on: ubuntu-22.04
@@ -114,7 +114,9 @@ jobs:
 
   build:
     name: Build (${{ matrix.os }})
-    needs: [prepare, pack-dispatcher]
+    # Beside Pack dispatcher, whose package only Verify install needs.
+    needs: prepare
+    if: needs.prepare.outputs.dry_run_id == ''
     strategy:
       fail-fast: false
       matrix:
@@ -129,10 +131,6 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - uses: actions/download-artifact@v8
-        with:
-          name: npm-dispatcher
-          path: dist/npm
       - run: cargo metadata --format-version 1 --locked --filter-platform "$(rustc --print host-tuple)" > /dev/null
       # Builds `mara`, the Node addon `mara-node` and, through `cargo-workspace:souffle`, Soufflé
       # from source, since no cache is restored, then packs the native package.
@@ -149,6 +147,38 @@ jobs:
           CC: gcc-11
           CXX: g++-11
           NX_DAEMON: "false"
+      # For Verify install alone. The name keeps it out of `npm-*`, the verified packages.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.os }}
+          path: dist/npm/*.tgz
+          if-no-files-found: error
+
+  verify-install:
+    name: Verify install (${{ matrix.os }})
+    needs: [prepare, pack-dispatcher, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-dispatcher
+          path: dist/npm
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-${{ matrix.os }}
+          path: dist/npm
       # The browser of the install verification's browser case, as CI installs it.
       - run: pnpm exec playwright install --with-deps --no-shell chromium
       - run: pnpm nx run mara-npm:verify-install --output-style=static
@@ -169,7 +199,7 @@ jobs:
 
   dry-run:
     name: Dry run
-    needs: [prepare, build]
+    needs: [prepare, verify-install]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

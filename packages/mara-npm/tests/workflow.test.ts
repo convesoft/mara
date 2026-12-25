@@ -29,7 +29,7 @@ function matrix(job: string) {
   return entries[1].split(",").map((entry) => entry.trim());
 }
 
-for (const job of ["build", "registry-check"]) {
+for (const job of ["build", "verify-install", "registry-check"]) {
   test(`the matrix of ${job} has a runner for every native package`, () => {
     const covered = matrix(job).map(platformOf);
     for (const platform of platforms) {
@@ -117,10 +117,10 @@ const ancestorsOf = (job: string): string[] => [
 ];
 
 // Whether a job runs, from its `needs` and `if` in the workflow. GitHub adds `success()`, that no
-// ancestor failed or was skipped, to a condition without a status function.
+// ancestor failed or was skipped, to a condition without a status function and to a job without `if`.
 function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }: Outcome) {
-  const [, folded, line] =
-    steps(job).match(/^ {4}if: (?:>-\n((?: {6}.*\n)+)|(.*)\n)/m) ?? assert.fail(`${job} has no if`);
+  const [, folded, line = "true"] =
+    steps(job).match(/^ {4}if: (?:>-\n((?: {6}.*\n)+)|(.*)\n)/m) ?? [];
   const condition = (folded ?? line).replace(/\$\{\{|\}\}/g, "").trim();
   const value = new Function(
     "github",
@@ -168,23 +168,83 @@ for (const [label, expected, outcome] of [
 ] as [string, boolean, Partial<Outcome> & { prepare?: JobResult; dry: JobResult }][]) {
   test(`Publish ${label}`, () => {
     const { prepare = "success", dry, dryRun = false, ...rest } = outcome;
-    const results = { prepare, "pack-dispatcher": dry, build: dry, "dry-run": dry };
+    const results = {
+      prepare,
+      "pack-dispatcher": dry,
+      build: dry,
+      "verify-install": dry,
+      "dry-run": dry,
+    };
     assert.equal(runs("publish", { dryRun, results, ...rest }), expected);
   });
 }
 
-test("Pack dispatcher runs unless Prepare found a dry run", () => {
-  const results = { prepare: "success" } as const;
-  for (const dryRun of [true, false]) {
-    assert.equal(runs("pack-dispatcher", { dryRun, results }), true);
+for (const job of ["pack-dispatcher", "build"]) {
+  test(`${job} starts after Prepare alone, unless Prepare found a dry run`, () => {
+    assert.deepEqual(needsOf(job), ["prepare"]);
+    const results = { prepare: "success" } as const;
+    for (const dryRun of [true, false]) {
+      assert.equal(runs(job, { dryRun, results }), true);
+    }
+    assert.equal(runs(job, { dryRun: false, results, dryRunId: "7" }), false);
+  });
+}
+
+for (const [job, before] of [
+  ["verify-install", ["pack-dispatcher", "build"]],
+  ["dry-run", ["verify-install"]],
+] as const) {
+  test(`${job} runs only after ${before.join(" and ")} passed`, () => {
+    assert.deepEqual(needsOf(job), ["prepare", ...before]);
+    const passed: Record<string, JobResult> = {
+      prepare: "success",
+      "pack-dispatcher": "success",
+      build: "success",
+      "verify-install": "success",
+    };
+    assert.equal(runs(job, { dryRun: true, results: passed }), true);
+    for (const name of before) {
+      for (const result of ["failure", "cancelled", "skipped"] as const) {
+        assert.equal(runs(job, { dryRun: true, results: { ...passed, [name]: result } }), false);
+      }
+    }
+  });
+}
+
+test("no failure of a job or step before Publish is ignored", () => {
+  for (const job of ["pack-dispatcher", "build", "verify-install", "dry-run"]) {
+    assert.doesNotMatch(steps(job), /continue-on-error/, job);
+    assert.doesNotMatch(steps(job), /^ {6,8}(?:- )?if:/m, job);
   }
-  assert.equal(runs("pack-dispatcher", { dryRun: false, results, dryRunId: "7" }), false);
-  // Without an `if`, Build and Dry run run only when every job before them passed.
-  for (const job of ["build", "dry-run"]) {
-    assert.doesNotMatch(steps(job), /^ {4}if:/m);
-  }
-  assert.match(steps("build"), /^ {4}needs: \[prepare, pack-dispatcher\]$/m);
-  assert.match(steps("dry-run"), /^ {4}needs: \[prepare, build\]$/m);
+});
+
+test("Verify install checks the packages of both builds, then records and uploads them", () => {
+  const upload = (job: string, name: string, files: string) =>
+    steps(job).includes(
+      `      - uses: actions/upload-artifact@v7\n        with:\n          name: ${name}\n` +
+        `          path: ${files}\n          if-no-files-found: error\n`,
+    );
+  assert.ok(upload("pack-dispatcher", "npm-dispatcher", "dist/npm/*.tgz"));
+  assert.ok(upload("build", "native-${{ matrix.os }}", "dist/npm/*.tgz"));
+  assert.ok(upload("verify-install", "npm-${{ matrix.os }}", "${{ runner.temp }}/out/"));
+  assert.deepEqual(matrix("verify-install"), matrix("build"));
+
+  const block = steps("verify-install");
+  const order = [
+    "name: npm-dispatcher\n          path: dist/npm\n",
+    "name: native-${{ matrix.os }}\n          path: dist/npm\n",
+    "run: pnpm nx run mara-npm:verify-install --output-style=static\n",
+    'run: .github/scripts/release-tarballs.sh record dist/npm "$RUNNER_TEMP/out" "$OS"\n',
+    "uses: actions/upload-artifact@v7\n",
+  ].map((text) => block.indexOf(text));
+  assert.ok(!order.includes(-1), "Verify install lacks a step");
+  assert.deepEqual(
+    order,
+    order.toSorted((a, b) => a - b),
+  );
+  // Dry run, Publish and Tag download `npm-*`, which holds only what Verify install recorded and
+  // the dispatcher that it checked.
+  assert.doesNotMatch(steps("build"), /^ {10}name: npm-/m);
 });
 
 for (const [job, before] of [
@@ -202,6 +262,7 @@ for (const [job, before] of [
         prepare: "success",
         "pack-dispatcher": "skipped",
         build: "skipped",
+        "verify-install": "skipped",
         "dry-run": "skipped",
         [before]: result,
       } as const;
@@ -251,8 +312,8 @@ test("Publish looks for the recorded dist-tags without failing or hiding a failu
 test("the jobs and artifacts have the names that release-find-dry-run.sh reads", () => {
   assert.match(steps("dry-run"), /^ {4}name: Dry run$/m);
   assert.match(steps("publish"), /^ {4}name: Publish$/m);
-  assert.match(steps("build"), /^ {4}name: Build \(\$\{\{ matrix\.os \}\}\)$/m);
-  assert.match(steps("build"), /^ {10}name: npm-\$\{\{ matrix\.os \}\}$/m);
+  assert.match(steps("verify-install"), /^ {4}name: Verify install \(\$\{\{ matrix\.os \}\}\)$/m);
+  assert.match(steps("verify-install"), /^ {10}name: npm-\$\{\{ matrix\.os \}\}$/m);
   assert.match(steps("pack-dispatcher"), /^ {10}name: npm-dispatcher$/m);
 });
 
@@ -325,7 +386,7 @@ test("Pack dispatcher installs the Emscripten SDK before it packs", () => {
   );
 });
 
-for (const job of ["build", "registry-check"]) {
+for (const job of ["verify-install", "registry-check"]) {
   test(`${job} installs Chromium before the install verification`, () => {
     const block = steps(job);
     const browser = block.indexOf("playwright install --with-deps --no-shell chromium");

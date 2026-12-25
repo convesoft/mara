@@ -1,4 +1,4 @@
-// A read-only npm registry for the two archives of one Build job. npm may ask for the other
+// A read-only npm registry for the two archives of one Verify install job. npm may ask for the other
 // architecture's optional package, which is absent here and gets a 404.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
