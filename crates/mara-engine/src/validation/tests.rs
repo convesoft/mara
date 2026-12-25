@@ -296,3 +296,13 @@ fn lists_ten_names_then_counts_the_rest() {
     );
     assert_eq!(list(names(0), 0), "");
 }
+
+#[test]
+fn a_path_holds_itself_and_what_is_below_it() {
+    for path in ["docs", "docs/a.md", "docs/x/a.md"] {
+        assert!(within(path, "docs"), "{path}");
+    }
+    for path in ["docs2", "docs.md", "doc", "x/docs", ""] {
+        assert!(!within(path, "docs"), "{path}");
+    }
+}

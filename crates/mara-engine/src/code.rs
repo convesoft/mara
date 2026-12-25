@@ -20,7 +20,7 @@ use crate::diagnostic::Diagnostic;
 use crate::hash::{Hash, KeyHasher};
 use crate::schema::CODE_SOURCE;
 use crate::snapshot::Snapshot;
-use crate::validation::{is_id, list};
+use crate::validation::{self, is_id};
 use crate::work::WorkCounts;
 
 /// The version of the scan, part of every [`MarkerKey`] and of the scan hash.
@@ -616,7 +616,7 @@ impl CodeLinks {
 fn names(names: &[impl std::fmt::Display]) -> String {
     match names {
         [] => "none".to_owned(),
-        names => list(names.iter().map(|name| format!("`{name}`")), names.len()),
+        names => validation::names(names),
     }
 }
 

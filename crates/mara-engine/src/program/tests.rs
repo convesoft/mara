@@ -432,6 +432,8 @@ fn the_admitted_grammar_is_read_in_full() {
         ".decl t(x:number)\nt(0). t(x + 1) :- t(x), x < 5. .plan 0:(1)\n",
         ".decl u(x:number, y:number)\nu(1, 1).\n",
         "u(x, z) :- u(x, y), u(y, z), x < 9. .plan 0:(1,2), 1:(2,1)\n",
+        ".decl v, w(x:number)\nw(x) :- v(x).\n",
+        "v(x) :- t(x). v(x) :- w(x), t(x). .plan 0:(2,1)\n",
         ".comp C<T> {\n  /// doc\n  .decl r(x:T)\n  r(x) :- t(x).\n}\n.init c = C<number>\n",
         "c.r(7).\n",
         ".decl q(x:number)\nq(x) :- c.r(x), x = y, c.r(y).\nq(x) :- t(x), x > 1.\nq(1).\n",
