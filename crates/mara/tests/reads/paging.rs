@@ -149,13 +149,13 @@ fn a_cursor_goes_stale_only_when_what_its_result_reads_changes() {
         project.write("README.md", "# Not an input\n");
         project.write("docs/notes.txt", "Not a document.\n");
         with_cursor(&project, args, &cursor).ok();
-        // A cursor of another request belongs to another result, also while no input changes.
-        let other = with_cursor(&project, &["item", "list", "--type", "need"], &cursor).status(1);
-        assert!(
-            other.stderr.contains("error[stale-cursor]"),
-            "{}",
-            other.stderr
-        );
+        // A cursor of another request belongs to another result, before an input changes and after.
+        let refuses_another_request = || {
+            let other = ["item", "list", "--type", "need"];
+            let run = with_cursor(&project, &other, &cursor).status(1);
+            assert!(run.stderr.contains("error[stale-cursor]"), "{}", run.stderr);
+        };
+        refuses_another_request();
         let text = project.read("docs/a.mara.md");
         project.write("docs/a.mara.md", &format!("{text}\n---\n\nAn edit.\n"));
         let after_edit = with_cursor(&project, args, &cursor);
@@ -183,6 +183,7 @@ fn a_cursor_goes_stale_only_when_what_its_result_reads_changes() {
             );
             assert_eq!(run.stdout, "");
         }
+        refuses_another_request();
         let garbage = with_cursor(&project, args, "not-a-cursor").status(2);
         assert!(
             garbage.stderr.contains("error[invalid-argument]"),

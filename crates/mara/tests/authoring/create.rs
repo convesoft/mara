@@ -290,6 +290,12 @@ fn refuses_what_the_schema_or_the_identity_rules_do_not_allow() {
             "`NEED-X` does not start with `REQ-`",
         ),
         (
+            vec!["--field", "status=draft", "--id", "req-lower"],
+            "invalid-item",
+            "requirement",
+            "`req-lower` is not an ID",
+        ),
+        (
             vec!["--field", "status=draft", "--id", "REQ-lower"],
             "invalid-item",
             "requirement",
