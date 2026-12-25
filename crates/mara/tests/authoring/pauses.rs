@@ -139,11 +139,7 @@ fn refuses_an_edit_whose_file_changed_at_either_pause() {
                     written = Some(change(&project.root(), path, created));
                 }
             });
-            assert_eq!(
-                run.json()["error"]["code"],
-                "changed-file",
-                "{args:?} at {stop}: {run:#?}"
-            );
+            let run = run.refused("changed-file");
             assert!(run.message().contains(path), "{run:#?}");
             let written = written.expect("the writer paused");
             assert_eq!(project.read(path), written, "{args:?} at {stop}");

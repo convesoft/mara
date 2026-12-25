@@ -136,6 +136,15 @@ impl Project {
         Run::of(self.command(args).output().expect("run mara"))
     }
 
+    /// Requires a valid project in which a second `project fix` repairs and changes nothing.
+    #[track_caller]
+    fn stays_fixed(&self) {
+        assert_eq!(self.diagnostics(), []);
+        let tree = self.tree();
+        assert_eq!(self.fix().repairs(), []);
+        assert_eq!(self.tree(), tree);
+    }
+
     fn fix(&self) -> Run {
         self.run(&["project", "fix"])
     }
@@ -649,10 +658,7 @@ fn repairs_only_stale_paths_before_queries() {
         .replace("(old?", "(?")
         .replace("<old.md?", "<q%3Fmark.mara.md?");
     assert_eq!(project.read(path), fixed);
-    assert_eq!(project.diagnostics(), []);
-    let tree = project.tree();
-    assert_eq!(project.fix().repairs(), []);
-    assert_eq!(project.tree(), tree);
+    project.stays_fixed();
 }
 
 // @mara verifies ADR-LINK-DESTINATION-SPELLING
@@ -739,10 +745,7 @@ fn fixes_shared_users_and_only_the_outer_inline_destination() {
         .replace("[REQ-B][r]", &format!("[REQ-B](q%3Fmark.mara.md#{B})"))
         .replace("<old?", "<q%3Fmark.mara.md?");
     assert_eq!(project.read(path), expected);
-    assert_eq!(project.diagnostics(), []);
-    let tree = project.tree();
-    assert_eq!(project.fix().repairs(), []);
-    assert_eq!(project.tree(), tree);
+    project.stays_fixed();
 }
 
 // @mara verifies ADR-READ-BACK-EVERY-EDIT
@@ -773,10 +776,7 @@ fn repairs_mentions_in_footnotes_and_continued_labels_in_one_pass() {
             handwritten.replace("(#", "(a.mara.md#")
         )
     );
-    assert_eq!(project.diagnostics(), []);
-    let tree = project.tree();
-    assert_eq!(project.fix().repairs(), []);
-    assert_eq!(project.tree(), tree);
+    project.stays_fixed();
 
     for (source, lines) in [
         (
@@ -820,10 +820,7 @@ fn repairs_mentions_in_footnotes_and_continued_labels_in_one_pass() {
             project.read(path),
             source.replace("old.mara.md", "a.mara.md")
         );
-        assert_eq!(project.diagnostics(), []);
-        let tree = project.tree();
-        assert_eq!(project.fix().repairs(), []);
-        assert_eq!(project.tree(), tree);
+        project.stays_fixed();
     }
 }
 

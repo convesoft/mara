@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::{Project, document, item, line_of, link, mid};
 
-fn get(project: &Project, node: &str) -> Value {
+pub fn get(project: &Project, node: &str) -> Value {
     project.run(&["get", node, "--format", "json"]).ok().json()
 }
 

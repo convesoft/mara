@@ -1,6 +1,7 @@
 //! Evaluation deadline tests for validation, `query execute`, `query gate` and `query report`.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::{PROGRAMS_LINE, Sandbox, assert_fault, assert_unavailable, both_severities, config};
@@ -25,19 +26,19 @@ pub fn with_limit(sandbox: &Sandbox, program: &str, seconds: Option<u32>) {
     }
 }
 
+/// The working directory of a process that runs in `dir` or below it.
+pub fn process_in(dir: &Path) -> Option<PathBuf> {
+    let processes = fs::read_dir("/proc").unwrap().flatten();
+    processes
+        .filter_map(|entry| fs::read_link(entry.path().join("cwd")).ok())
+        .find(|cwd| cwd.starts_with(dir))
+}
+
 /// No `souffle` process has its working directory under the sandbox.
+#[track_caller]
 fn assert_no_souffle_left(sandbox: &Sandbox) {
-    let root = sandbox.root();
-    for entry in fs::read_dir("/proc").unwrap().flatten() {
-        let Ok(cwd) = fs::read_link(entry.path().join("cwd")) else {
-            continue;
-        };
-        assert!(
-            !cwd.starts_with(&root),
-            "a process runs in {}",
-            cwd.display()
-        );
-    }
+    let left = process_in(&sandbox.root());
+    assert_eq!(left, None, "a process runs in the sandbox");
 }
 
 // @mara verifies REQ-EVALUATION-TIME-LIMIT

@@ -223,11 +223,34 @@ connected(m) :- linked(m, x), x != m, item(x, "requirement", _, _, _, _).
         let run = report(&sandbox, name, id, &[]);
         let proof = only_proof(&run);
         assert_eq!(proof["relation"], name, "{run:#?}");
-        for leaf in leaves(proof) {
+        let leaves = leaves(proof);
+        for leaf in &leaves {
             assert!(
                 leaf.get("path").is_some() || leaf.get("absent").is_some(),
                 "{name}: {proof:#}"
             );
+        }
+        // A negated literal without a wildcard as Soufflé prints it, one with wildcards as the
+        // rule writes it: Soufflé prints arbitrary values for wildcards.
+        let absent = match name {
+            "lonely" => Some(format!("incoming(\"{}\")", mid(1))),
+            "unlinked" => Some("edge(_,m,_,_,_)".to_owned()),
+            _ => None,
+        };
+        if let Some(absent) = absent {
+            let found = leaves.iter().filter(|leaf| leaf.get("absent").is_some());
+            assert_eq!(
+                found.collect::<Vec<_>>(),
+                [&&json!({"absent": absent})],
+                "{name}"
+            );
+        }
+        // The eqrel step derived by symmetry rests on the `Satisfies` row of REQ-A.
+        if name == "connected" {
+            let edges = leaves.iter().filter(|leaf| leaf["relation"] == "edge");
+            let edges: Vec<_> = edges.collect();
+            assert_eq!(edges.len(), 1, "{run:#?}");
+            assert_eq!(edges[0]["values"][1], mid(1));
         }
     }
     let placed = sandbox
@@ -236,32 +259,6 @@ connected(m) :- linked(m, x), x != m, item(x, "requirement", _, _, _, _).
         .unwrap();
     let text = String::from_utf8(placed.stdout).unwrap();
     assert!(text.contains("at(record #1) by at("), "{text}");
-
-    // A negated literal without a wildcard as Soufflé prints it, one with wildcards as the rule
-    // writes it: Soufflé prints arbitrary values for wildcards.
-    let run = report(&sandbox, "lonely", "REQ-A", &[]);
-    let absent: Vec<&Value> = leaves(only_proof(&run))
-        .into_iter()
-        .filter(|leaf| leaf.get("absent").is_some())
-        .collect();
-    assert_eq!(
-        absent,
-        [&json!({"absent": format!("incoming(\"{}\")", mid(1))})]
-    );
-    let run = report(&sandbox, "unlinked", "REQ-B", &[]);
-    let absent: Vec<&Value> = leaves(only_proof(&run))
-        .into_iter()
-        .filter(|leaf| leaf.get("absent").is_some())
-        .collect();
-    assert_eq!(absent, [&json!({"absent": "edge(_,m,_,_,_)"})]);
-    // The eqrel step derived by symmetry rests on the `Satisfies` row of REQ-A.
-    let run = report(&sandbox, "connected", "NEED-ONE", &[]);
-    let edges: Vec<&Value> = leaves(only_proof(&run))
-        .into_iter()
-        .filter(|leaf| leaf["relation"] == "edge")
-        .collect();
-    assert_eq!(edges.len(), 1, "{run:#?}");
-    assert_eq!(edges[0]["values"][1], mid(1));
 }
 
 #[test]
