@@ -2,16 +2,15 @@
 //!
 //! Analysis of GitHub's handling of the links of `links_resolve_from_the_linking_file`: every
 //! relation link and mention there is `[text](<relative path>#<MID>)` or `[text](#<MID>)`, with
-//! the MID in uppercase, in a table cell or in a paragraph. GitHub keeps such hrefs as written, resolves the path from the linking file, and navigates to
-//! the anchor `user-content-<lowercase MID>` by matching the fragment case-insensitively, for
-//! same-file, cross-file and table-cell links. The test checks that each path, resolved from the
-//! linking file as GitHub resolves it, names the file that holds the MID's anchor; so each link
-//! navigates to its target.
+//! the MID in uppercase, in a table cell or in a paragraph. GitHub keeps such hrefs as written,
+//! resolves the path from the linking file, and navigates to the anchor
+//! `user-content-<lowercase MID>` by matching the fragment case-insensitively, for same-file,
+//! cross-file and table-cell links. The test checks that Mara accepts these paths and reports a path
+//! in a table cell that, resolved from the linking file, names another file than that of the MID's
+//! anchor.
 //!
 //! Inspection of the CLI's operations: `project validate`, `item validate` and `schema validate`
 //! write no file (the read-only tests check this), so none writes documents in another format.
-
-use std::collections::HashMap;
 
 use crate::{Dir, SCHEMA, at, document, item, json, line_of};
 
@@ -155,37 +154,11 @@ fn links_resolve_from_the_linking_file() {
     let run = json(&dir.root(), &["project", "validate"]);
     assert_eq!((run.status, run.diagnostics()), (0, vec![]), "{run:?}");
 
-    // Independently of Mara: each link's path, resolved from the linking file, names the file
-    // that holds the anchor of its MID.
-    let mut holder: HashMap<String, &str> = HashMap::new();
-    for (path, text) in &files {
-        for (start, _) in text.match_indices("<a id=\"") {
-            holder.insert(text[start + 7..start + 33].to_owned(), path);
-        }
-    }
-    let mut links = 0;
-    for (path, text) in &files {
-        for (start, _) in text.match_indices("](") {
-            let rest = &text[start + 2..];
-            let destination = &rest[..rest.find(')').unwrap()];
-            let (relative, mid) = destination.split_once('#').unwrap();
-            let directory = path.rsplit_once('/').unwrap().0;
-            let mut parts: Vec<&str> = directory.split('/').collect();
-            if relative.is_empty() {
-                parts = path.split('/').collect();
-            } else {
-                for part in relative.split('/') {
-                    match part {
-                        ".." => {
-                            parts.pop();
-                        }
-                        part => parts.push(part),
-                    }
-                }
-            }
-            assert_eq!(parts.join("/"), holder[mid], "{destination} in {path}");
-            links += 1;
-        }
-    }
-    assert_eq!(links, 8);
+    // The same MID with the path of no file, in a table cell.
+    let (path, text) = &files[1];
+    let stale = text.replace("(../other/d.mara.md#", "(../d.mara.md#");
+    dir.write(path, &stale);
+    let run = json(&dir.root(), &["project", "validate"]);
+    let cell = at("stale-link-path", path, line_of(&stale, "| [D]("));
+    assert_eq!((run.status, run.diagnostics()), (1, vec![cell]), "{run:?}");
 }

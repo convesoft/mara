@@ -71,6 +71,21 @@ fn name(label: &str) -> String {
     label.to_lowercase().replace(' ', "_")
 }
 
+/// The row of `folded` for a title or field value of the project, as "Fact bridge" in
+/// `docs/rules/index.mara.md` defines it: lowercase, then NFC.
+fn folded(text: &str) -> &str {
+    match text {
+        ECOLE => "\u{e9}cole",
+        "Tab\there \"q\" back\\slash \u{fc}" => "tab\there \"q\" back\\slash \u{fc}",
+        "One" => "one",
+        "Without result" => "without result",
+        "very_high" => "very_high",
+        ODD_VALUE => "a\tb \"q\" back\\slash \u{fc}",
+        "Ann" => "ann",
+        other => panic!("no folded form of {other:?}"),
+    }
+}
+
 /// The rows each relation should have, from `get` and `relation list` of every item.
 fn expected(project: &Project) -> Outputs {
     let mut out = Outputs::new();
@@ -100,10 +115,7 @@ fn expected(project: &Project) -> Outputs {
         );
         add("r_title", vec![s(&mid), s(title)]);
         add("r_revision", vec![s(&mid), node["revision"].clone()]);
-        add(
-            "r_folded",
-            vec![s(&mid), s(title), s(&mara_engine::facts::fold(title))],
-        );
+        add("r_folded", vec![s(&mid), s(title), s(folded(title))]);
         for row in rows {
             let (key, value) = (row["key"].as_str().unwrap(), row["value"].as_str().unwrap());
             let value = match key {
@@ -112,10 +124,7 @@ fn expected(project: &Project) -> Outputs {
                 _ => continue,
             };
             add("r_field", vec![s(&mid), s(&name(key)), s(&value)]);
-            add(
-                "r_folded",
-                vec![s(&mid), s(&value), s(&mara_engine::facts::fold(&value))],
-            );
+            add("r_folded", vec![s(&mid), s(&value), s(folded(&value))]);
         }
         let connections = project.mara(&["relation", "list", &mid]);
         for connection in connections["connections"].as_array().unwrap() {

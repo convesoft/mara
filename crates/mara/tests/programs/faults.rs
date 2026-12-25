@@ -264,10 +264,9 @@ fn the_caret_is_placed_after_an_include_on_the_same_line() {
     let errors = run.with_code("program-error");
     assert_eq!(errors.len(), 1, "{run:#?}");
     let message = errors[0]["message"].as_str().unwrap();
-    let caret = message.lines().last().unwrap();
-    assert_eq!(
-        caret.len() - 1,
-        program.find("missing").unwrap(),
+    let spaces = " ".repeat(program.find("missing").unwrap());
+    assert!(
+        message.ends_with(&format!("\n{program}{spaces}^")),
         "{message}"
     );
 }

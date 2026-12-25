@@ -93,31 +93,43 @@ fn json_rows(rows: &[Vec<Value>]) -> BTreeSet<String> {
         .collect()
 }
 
+/// The kind of `fault`. No probe expects `host`: a host that cannot run Soufflé proves nothing.
+fn kind(fault: &Fault) -> &'static str {
+    match fault {
+        Fault::Compile(_) => "compile",
+        Fault::Runtime { .. } => "runtime",
+        Fault::Limit(..) => "limit",
+        Fault::Output { .. } => "output",
+        Fault::Host(_) => "host",
+    }
+}
+
 /// The probes whose evaluation faults: runtime warnings and errors, outputs that are not UTF-8,
 /// an input that is no row (which the product refuses before any run), a run that never ends,
-/// and Soufflé's compile warning for a relation without rules or facts.
-const FAULTING: [&str; 15] = [
-    "review4/not-row",
-    "review4/substr-bad",
-    "review4/unicode-substr",
-    "review5/range_overflow_cycle",
-    "review5/substr_beyond",
-    "review5/substr_neg_start",
-    "review5/tonum_15",
-    "review5/tonum_16",
-    "review5/tonum_19",
-    "review5/tonum_20",
-    "review5/tonum_21",
-    "review5/tonum_23",
-    "review5/tonum_25",
-    "review5/substr_invalid_utf8",
-    "review5/empty_aggs",
+/// and Soufflé's compile warning for a relation without rules or facts. Each has the [`kind`] of its
+/// fault.
+const FAULTING: [(&str, &str); 15] = [
+    ("review4/not-row", "runtime"),
+    ("review4/substr-bad", "runtime"),
+    ("review4/unicode-substr", "output"),
+    ("review5/range_overflow_cycle", "limit"),
+    ("review5/substr_beyond", "runtime"),
+    ("review5/substr_neg_start", "runtime"),
+    ("review5/tonum_15", "runtime"),
+    ("review5/tonum_16", "runtime"),
+    ("review5/tonum_19", "runtime"),
+    ("review5/tonum_20", "runtime"),
+    ("review5/tonum_21", "runtime"),
+    ("review5/tonum_23", "runtime"),
+    ("review5/tonum_25", "runtime"),
+    ("review5/substr_invalid_utf8", "output"),
+    ("review5/empty_aggs", "compile"),
 ];
 
 #[test]
 fn every_admitted_probe_compiles_and_gives_its_recorded_rows() {
     let mut problems = Vec::new();
-    let mut faulting = BTreeSet::new();
+    let mut faulting = BTreeMap::new();
     let mut compared = 0;
     for set in ["review4", "review5"] {
         let mut cases: Vec<PathBuf> = fs::read_dir(fixtures().join(set))
@@ -153,16 +165,13 @@ fn every_admitted_probe_compiles_and_gives_its_recorded_rows() {
                     continue;
                 }
                 Err(fault) => {
-                    faulting.insert(name.clone());
+                    faulting.insert(name.clone(), kind(&fault));
                     eprintln!("{name}: {fault:?}");
                     continue;
                 }
             };
-            let native = &json["native"];
-            if native["exit"] != 0 {
-                continue;
-            }
-            for (relation, recorded) in native["outputs"].as_object().unwrap() {
+            // A probe whose native run failed only in its explanation recorded rows too.
+            for (relation, recorded) in json["native"]["outputs"].as_object().unwrap() {
                 let Some(recorded) = recorded.as_array() else {
                     continue;
                 };
@@ -185,9 +194,9 @@ fn every_admitted_probe_compiles_and_gives_its_recorded_rows() {
             }
         }
     }
-    let expected: BTreeSet<String> = FAULTING.iter().map(|name| (*name).to_owned()).collect();
+    let expected = FAULTING.map(|(name, kind)| (name.to_owned(), kind));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-    assert_eq!(faulting, expected);
+    assert_eq!(faulting, BTreeMap::from(expected));
     assert!(compared > 80, "only {compared} relations compared");
 }
 

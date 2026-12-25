@@ -1,5 +1,7 @@
 //! The invariant cases of program consumers, and the configuration of every kind of consumer.
 
+use serde_json::json;
+
 use crate::{Sandbox, both_severities, config, invariant, mid};
 
 /// Accepted items, which `REQ-A` and `NEED-ONE` are.
@@ -66,7 +68,7 @@ fn an_empty_invariant_reports_nothing() {
     );
     let run = sandbox.validate();
     assert_eq!(run.status, 0, "{run:#?}");
-    assert_eq!(run.diagnostics(), [] as [serde_json::Value; 0]);
+    assert_eq!(run.json["diagnostics"], json!([]), "{run:#?}");
     assert_eq!(run.runs(), 1);
 }
 
@@ -100,7 +102,8 @@ fn item_validation_reports_the_rows_about_its_item() {
     assert_eq!(found[0]["mid"], mid(3));
     assert_eq!(run.runs(), 1, "only the program an invariant consumes runs");
     let run = sandbox.mara(&["item", "validate", "REQ-B"]);
-    assert_eq!((run.status, run.diagnostics().len()), (0, 0), "{run:#?}");
+    assert_eq!(run.status, 0, "{run:#?}");
+    assert_eq!(run.json["diagnostics"], json!([]), "{run:#?}");
 }
 
 /// Every declared program runs once, an invariant consumes it or not; a file that only another
@@ -211,11 +214,8 @@ fn item_validation_reads_the_same_run_as_project_validation() {
     sandbox.program("accepted.dl", &program, &entries);
     for args in [&["project", "validate"][..], &["item", "validate", "REQ-A"]] {
         let run = sandbox.mara(args);
-        assert_eq!(
-            (run.status, run.diagnostics().len()),
-            (0, 0),
-            "{args:?}: {run:#?}"
-        );
+        assert_eq!(run.status, 0, "{args:?}: {run:#?}");
+        assert_eq!(run.json["diagnostics"], json!([]), "{args:?}: {run:#?}");
         assert_eq!(run.runs(), 1);
     }
 }
