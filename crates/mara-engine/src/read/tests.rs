@@ -263,7 +263,10 @@ fn words_that_share_a_hash_slow_only_their_lookups_and_still_match_by_the_rule()
             colliding.iter().all(|w| candidates.contains(w)),
             "{word}: {candidates:?}"
         );
-        assert!(!candidates.contains(&"unrelated"), "{word}");
+        assert!(
+            !candidates.contains(&"unrelated"),
+            "{word} finds a word that shares no hash with it"
+        );
     }
     assert_eq!(index.candidates(&chars("unrelated")), ["unrelated"]);
     // Search still returns exactly the words within two edits.

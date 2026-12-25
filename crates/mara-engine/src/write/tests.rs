@@ -890,7 +890,7 @@ fn inserts_at_every_line_and_removes_every_item() {
             }
             // Every line but those of the items after their first.
             let inside = a.lines().count() + b.lines().count() - 2;
-            assert_eq!(tried, continues.len() - inside);
+            assert_eq!(tried, continues.len() - inside, "lines tried: {contents:?}");
         }
     }
 }
