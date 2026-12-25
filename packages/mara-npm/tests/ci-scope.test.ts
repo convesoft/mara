@@ -1,17 +1,29 @@
 // The checks that CI chooses (.github/scripts/integration-scope.sh). A push to `main` of issues
 // alone is validated, and any other push, or one whose range is unknown, runs everything. A pull
 // request of documents, issues and the agent rules is validated, and a path that the script does
-// not know runs everything.
+// not know runs everything. A test support file runs the suites that include it.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "vitest";
+import { type TestContext, test } from "vitest";
+import { root } from "../scripts/packages.mjs";
 import { environment, outputs, run, temporaryDirectory } from "./support.ts";
 
 const everything = { scope: "full", browser: "true", release: "true", wasm: "true" };
 const validation = { scope: "validate", browser: "false", release: "false", wasm: "false" };
+
+// An empty Git repository, and the environment of a run of the script for the event.
+function repository(t: TestContext, event: string) {
+  const directory = temporaryDirectory(t);
+  const cwd = path.join(directory, "repository");
+  fs.mkdirSync(cwd);
+  const env = environment(directory, { GITHUB_EVENT_NAME: event });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
+  git("init", "--quiet");
+  return { cwd, env, git };
+}
 
 for (const [event, name, files, base, expected] of [
   ["push", "only issues", [".zban/a.md", ".zban/archive/b.md"], "HEAD~1", validation],
@@ -26,12 +38,7 @@ for (const [event, name, files, base, expected] of [
   ["pull_request", "another file of the root", ["README.md"], "HEAD~1", everything],
 ] as const) {
   test(`a ${event} of ${name} runs the checks of scope ${expected.scope}`, async (t) => {
-    const directory = temporaryDirectory(t);
-    const cwd = path.join(directory, "repository");
-    fs.mkdirSync(cwd);
-    const env = environment(directory, { GITHUB_EVENT_NAME: event });
-    const git = (...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
-    git("init", "--quiet");
+    const { cwd, env, git } = repository(t, event);
     git("commit", "--quiet", "--allow-empty", "--message", "base");
     for (const file of files) {
       fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
@@ -44,5 +51,112 @@ for (const [event, name, files, base, expected] of [
     const result = await run("integration-scope.sh", [], { cwd, env: { ...env, BASE } });
     assert.equal(result.status, 0, result.output);
     assert.deepEqual(outputs(env), { suites: "", ...expected });
+  });
+}
+
+const tests = "crates/mara/tests";
+const support = `${tests}/support`;
+const fallback = { scope: "affected", suites: "", browser: "true", release: "true", wasm: "false" };
+
+// The outputs for a pull request that changes `files` of a repository that holds `tree`. A file
+// without contents is deleted.
+async function selected(
+  t: TestContext,
+  tree: Record<string, string>,
+  files: Record<string, string | undefined>,
+): Promise<Record<string, string>> {
+  const { cwd, env, git } = repository(t, "pull_request");
+  const commit = (changes: Record<string, string | undefined>) => {
+    for (const [file, contents] of Object.entries(changes)) {
+      const target = path.join(cwd, file);
+      if (contents === undefined) {
+        fs.rmSync(target);
+        continue;
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, contents);
+    }
+    git("add", ".");
+    git("commit", "--quiet", "--message", "change");
+    return git("rev-parse", "HEAD").trim();
+  };
+  const BASE = commit(tree);
+  commit(files);
+  const result = await run("integration-scope.sh", [], { cwd, env: { ...env, BASE } });
+  assert.equal(result.status, 0, result.output);
+  const values = outputs(env);
+  // The script writes the suites in no fixed order.
+  values.suites = values.suites.split(" ").sort().join(" ");
+  return values;
+}
+
+// The expected suites come from resolving each literal path against the directory of its file, so
+// this test knows no suite by name and an include that the script cannot see fails it.
+// @mara verifies ADR-TEST-SUPPORT-MODULES
+test("a change to any support file of this checkout runs the suites that include it", async (t) => {
+  const tree: Record<string, string> = {};
+  const users = new Map<string, Set<string>>();
+  for (const entry of fs.readdirSync(path.join(root, tests), { recursive: true, withFileTypes: true })) {
+    const file = path.relative(root, path.join(entry.parentPath, entry.name));
+    if (!entry.isFile() || file.startsWith(`${tests}/fixtures/`)) continue;
+    tree[file] = fs.readFileSync(path.join(root, file), "utf8");
+    const user = file.slice(tests.length + 1).split("/")[0].replace(/\.rs$/, "");
+    for (const [, literal] of tree[file].matchAll(/"([^"\n]+)"/g)) {
+      const target = path.join(path.dirname(file), literal);
+      users.set(target, (users.get(target) ?? new Set()).add(user));
+    }
+  }
+  const files = Object.keys(tree).filter((file) => file.startsWith(`${support}/`));
+  assert.notEqual(files.length, 0);
+  for (const file of files) {
+    const suites = [...(users.get(file) ?? [])].sort();
+    const { scope, suites: actual } = await selected(t, tree, { [file]: `${tree[file]}\n` });
+    const direct = suites.length > 0 && !suites.includes("support");
+    assert.deepEqual(
+      { file, scope, suites: actual },
+      { file, scope: direct ? "suites" : "affected", suites: direct ? suites.join(" ") : "" },
+    );
+  }
+});
+
+const include = (file: string) => `#[path = "../support/${file}"]\nmod shared;\n`;
+const suites = {
+  [`${tests}/daemon/main.rs`]: include("shared.rs"),
+  [`${tests}/hosts/fixtures.rs`]: `const FACTS: &str = include_str!("../support/facts.dl");\n`,
+  [`${tests}/hosts/main.rs`]: "mod fixtures;\n",
+  [`${tests}/init.rs`]: `#[path = "support/shared.rs"]\nmod shared;\n`,
+  [`${tests}/performance/main.rs`]: include("counts.rs"),
+  [`${support}/shared.rs`]: "",
+  [`${support}/facts.dl`]: "",
+  [`${support}/counts.rs`]: "",
+  [`${support}/unused.rs`]: "",
+  [`${support}/inner.rs`]: "",
+  [`${support}/outer.rs`]: `#[path = "inner.rs"]\nmod inner;\n`,
+};
+const only = (names: string, extra = {}) => ({
+  scope: "suites",
+  suites: names,
+  browser: "false",
+  release: "false",
+  wasm: "false",
+  ...extra,
+});
+
+for (const [name, files, expected] of [
+  ["a support file runs its suites", { "shared.rs": "//" }, only("daemon init")],
+  ["a support file of the hosts needs the browser", { "facts.dl": "a" }, only("hosts", { browser: "true" })],
+  ["a support file of the performance suite runs the optimized tests", { "counts.rs": "//" }, only("performance", { release: "true" })],
+  ["two support files run the suites of both", { "shared.rs": "//", "facts.dl": "a" }, only("daemon hosts init", { browser: "true" })],
+  ["a support file that no suite includes falls back to the affected tests", { "unused.rs": "//" }, fallback],
+  ["a support file that another one includes falls back to the affected tests", { "inner.rs": "//" }, fallback],
+  ["a deleted support file falls back, though a suite still names it", { "shared.rs": undefined }, fallback],
+  ["a renamed support file falls back", { "unused.rs": undefined, "renamed.rs": "" }, fallback],
+] as const) {
+  // @mara verifies ADR-TEST-SUPPORT-MODULES
+  test(`on a pull request, ${name}`, async (t) => {
+    const changes = Object.fromEntries(
+      Object.entries(files).map(([file, contents]) => [`${support}/${file}`, contents]),
+    );
+    assert.deepEqual(await selected(t, suites, changes), expected);
   });
 }
