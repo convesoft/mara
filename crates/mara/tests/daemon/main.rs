@@ -15,9 +15,10 @@
 use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -369,10 +370,19 @@ impl Test {
         signal(pid, libc::SIGSTOP);
         let child = spawn(&mut self.command_in(directory, &mara(), args, env));
         let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || sender.send(finish(child)));
+        let finishing = thread::spawn(move || sender.send(finish(child)));
         let run = receiver.recv_timeout(Duration::from_secs(10));
         signal(pid, libc::SIGCONT);
-        run.unwrap_or_else(|_| panic!("mara {args:?} waited for the stopped daemon"))
+        match run {
+            Ok(run) => run,
+            Err(RecvTimeoutError::Timeout) => {
+                panic!("mara {args:?} waited for the stopped daemon")
+            }
+            // `finish` failed: its panic names the cause.
+            Err(RecvTimeoutError::Disconnected) => {
+                resume_unwind(finishing.join().expect_err("a run"))
+            }
+        }
     }
 }
 
@@ -431,9 +441,23 @@ const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[doc
 const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\"]\n\n[types.requirement]\n\
                       id_prefix = \"REQ-\"\ndescription = \"A requirement.\"\n";
 
+/// Sends `signal` to the process `pid`, which must still exist.
+#[track_caller]
 fn signal(pid: u32, signal: libc::c_int) {
+    if let Err(error) = send_signal(pid, signal) {
+        panic!("{error}");
+    }
+}
+
+/// [`signal`] for a cleanup, which must not panic during another panic: the error says what
+/// was not sent and why.
+fn send_signal(pid: u32, signal: libc::c_int) -> Result<(), String> {
     // SAFETY: kill takes no pointer.
-    unsafe { libc::kill(pid.cast_signed(), signal) };
+    if unsafe { libc::kill(pid.cast_signed(), signal) } == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    Err(format!("send signal {signal} to process {pid}: {error}"))
 }
 
 /// Creates `path` with mode 0700.
@@ -473,16 +497,20 @@ fn finish(mut child: Child) -> Run {
         let mut pipe = pipe;
         thread::spawn(move || {
             let mut text = String::new();
-            let _ = pipe.read_to_string(&mut text);
-            let _ = sender.send((index, text));
+            let read = pipe.read_to_string(&mut text).map(|_| text);
+            // Nobody receives it once the other pipe failed or the wait ended.
+            let _ = sender.send((index, read));
         });
     }
     let mut texts = [String::new(), String::new()];
     for _ in 0..2 {
-        let (index, text) = receiver
+        let (index, read) = receiver
             .recv_timeout(RUN_WAIT)
             .expect("stdout and stderr reach end of file");
-        texts[index] = text;
+        texts[index] = read.unwrap_or_else(|error| {
+            let stream = ["stdout", "stderr"][index];
+            panic!("read the {stream} of process {}: {error}", child.id())
+        });
     }
     let status = child.wait().unwrap();
     let [stdout, stderr] = texts;

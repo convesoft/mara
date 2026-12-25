@@ -48,9 +48,17 @@ fn start(test: &Test, root: &Path, env: &[(&str, &str)]) -> Reports {
     env.push(("MARA_TEST_DERIVED", reports.path().to_str().unwrap()));
     test.start_in(root, &env);
     test.wait_for_session(root);
-    for args in [LIST, &["--format", "json", "project", "validate"]] {
-        test.run_in(root, args, &[]);
-    }
+    let list = test.run_in(root, LIST, &[]);
+    assert!(list.status.success(), "{LIST:?}: {list:?}");
+    // The project's invariant flags `REQ-ONE`, and nothing else is wrong.
+    let validation = test.run_in(root, &["--format", "json", "project", "validate"], &[]);
+    assert_eq!(validation.status.code(), Some(1), "{validation:?}");
+    let json = validation.json();
+    let diagnostics = json["diagnostics"].as_array();
+    let diagnostics = diagnostics.unwrap_or_else(|| panic!("{validation:?}"));
+    assert_eq!(diagnostics.len(), 1, "{validation:?}");
+    assert_eq!(diagnostics[0]["code"], "flagged", "{validation:?}");
+    assert_eq!(diagnostics[0]["id"], "REQ-ONE", "{validation:?}");
     reports
 }
 

@@ -10,6 +10,7 @@
 //! cannot be judged and is repeated, at most [`ATTEMPTS`] times ([`decided`]).
 
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -78,7 +79,12 @@ impl Reports {
 
     /// The derivations reported so far.
     pub fn all(&self) -> Vec<Derived> {
-        let text = fs::read_to_string(&self.path).unwrap_or_default();
+        let text = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            // The daemon creates it with its first report.
+            Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
+            Err(error) => panic!("read {:?}: {error}", self.path),
+        };
         (text.lines())
             .map(|line| {
                 let n: Vec<u128> = line.split(' ').map(|n| n.parse().unwrap()).collect();
