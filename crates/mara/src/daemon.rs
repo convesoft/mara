@@ -697,6 +697,7 @@ mod tests {
         let mut cut = &bytes[..3];
         assert!(read_frame(&mut cut).is_err());
         let huge = ((MAX_FRAME + 1) as u32).to_be_bytes();
-        assert!(read_frame(&mut huge.as_slice()).is_err());
+        let refused = read_frame(&mut huge.as_slice()).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
     }
 }

@@ -587,14 +587,21 @@ mod tests {
         let mut temporary = File::create_new("/docs/.t").unwrap();
         temporary.write_all(b"new").unwrap();
         let written = stat("/docs/.t");
-        assert_ne!(stat("/docs"), directory);
+        let created = stat("/docs");
+        assert_ne!(created.0, directory.0, "a file was created");
         rename("/docs/.t", "/docs/a.mara.md").unwrap();
+        let replaced = stat("/docs");
+        assert_ne!(replaced.0, created.0, "a file was replaced");
         assert_eq!(read("/docs/a.mara.md").unwrap(), b"new");
         assert_eq!(stat("/docs/a.mara.md").1, written.1);
         assert!(symlink_metadata("/docs/.t").is_err());
-        remove_file("/docs/a.mara.md").unwrap();
-        assert!(symlink_metadata("/docs/a.mara.md").is_err());
-        assert!(SystemTime::UNIX_EPOCH + Duration::from_secs(1) > stat("/docs").0);
+        rename("/docs/a.mara.md", "/docs/c.mara.md").unwrap();
+        let renamed = stat("/docs");
+        assert_eq!(renamed.2, replaced.2);
+        assert_ne!(renamed.0, replaced.0, "a file was renamed");
+        remove_file("/docs/c.mara.md").unwrap();
+        assert!(symlink_metadata("/docs/c.mara.md").is_err());
+        assert_ne!(stat("/docs").0, renamed.0, "a file was removed");
     }
 
     /// A directory goes with its last file, so that a file can take its path.
