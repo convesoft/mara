@@ -414,6 +414,10 @@ fn a_content_revision_changes_with_the_text_but_not_with_where_links_find_their_
         assert_ne!(here.0, moved.0, "{path}");
         assert_eq!(here.1, moved.1, "{path}");
     }
+    // A link to the item itself, without a path and with one.
+    let itself = |path: &str| revisions("docs/a.mara.md", &format!("See [A]({path}#{A})."));
+    assert_ne!(itself("").0, itself("a.mara.md").0);
+    assert_eq!(itself("").1, itself("a.mara.md").1);
     for changed in [
         body("b.mara.md", "other.md", "b.mara.md"),
         text.replace("See", "Avoid"),

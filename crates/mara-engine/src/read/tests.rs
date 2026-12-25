@@ -549,7 +549,13 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
                 .collect();
             assert_eq!(indexed, expected, "{case}");
             // The posting of a word of the snippet points at its first occurrence there, and every
-            // other one at its word in the original bytes.
+            // other one at its word in the line of the node's template that holds its zone.
+            let own = match node {
+                Node::Item(item) => snapshot.item(item).span.clone(),
+                Node::Unit(unit) => snapshot.unit(unit).span.clone(),
+            };
+            let id_row = format!("| ID | REQ-C{n} |");
+            let anchor = format!("<a id=\"{}\"></a>", mid(n));
             for (word, list) in &postings {
                 for &(posted, at) in list {
                     if posted == zone_of && snippet.contains(word) {
@@ -567,6 +573,22 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
                         );
                     } else {
                         assert_eq!(spelled(&text, at).to_lowercase(), *word, "{case}: {at}");
+                        let start = text[..at].rfind(['\n', '\r']).map_or(0, |end| end + 1);
+                        let line = text[start..].lines().next().unwrap();
+                        let line = line.split('\r').next().unwrap();
+                        let placed = match posted {
+                            Zone::Id => line == id_row || line.contains(&anchor),
+                            Zone::Title => line == "### Plain",
+                            Zone::Metadata => {
+                                ["| Type | Requirement |", "| Status | Draft |"].contains(&line)
+                            }
+                            Zone::Body => line == "Body text.",
+                            Zone::Heading => false,
+                        };
+                        assert!(
+                            placed && own.contains(&at),
+                            "{case}: {word} of {posted:?} in {line:?}"
+                        );
                     }
                 }
                 // The excerpt for the word is the line of its first occurrence in the node.

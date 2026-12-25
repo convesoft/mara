@@ -104,14 +104,16 @@ fn derives_each_relation_with_schema_names() {
         [vec![s("satisfies"), s(A), s(B), path, line]],
         "a mention is no edge"
     );
+    let mut folded = rows(facts, "folded").to_vec();
+    folded.sort();
     assert_eq!(
-        rows(facts, "folded"),
+        folded,
         [
             ["Alpha", "alpha"],
-            ["very_high", "very_high"],
             ["Ann", "ann"],
-            ["Bob", "bob"],
             ["Beta", "beta"],
+            ["Bob", "bob"],
+            ["very_high", "very_high"],
         ]
         .map(|row| row.map(s).to_vec()),
         "each text once"
