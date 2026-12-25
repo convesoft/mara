@@ -2,7 +2,8 @@
 //! results, explanation rows, faults and resource limits.
 //!
 //! The binary runs with an environment of only `HOME` and `TMPDIR`, both inside the test's
-//! temporary directory; it finds the pinned `souffle` beside its own `target/` directory.
+//! temporary directory, `MARA_NO_DAEMON` and, when set, `LLVM_PROFILE_FILE`; it finds the pinned
+//! `souffle` beside its own `target/` directory.
 
 mod consumers;
 mod explain;
@@ -203,7 +204,8 @@ impl Sandbox {
         self.write(".mara/config.toml", &config(entries));
     }
 
-    /// `mara <args>` in the project, with only `HOME` and `TMPDIR` set.
+    /// `mara <args>` in the project, with only `HOME`, `TMPDIR`, `MARA_NO_DAEMON` and, when the
+    /// test process has it, `LLVM_PROFILE_FILE` set.
     pub fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
         command
@@ -219,8 +221,8 @@ impl Sandbox {
         command
     }
 
-    /// `mara <args> --format json --debug-stats` in the project, with only `HOME` and `TMPDIR`
-    /// set, and `extra` environment variables.
+    /// `mara <args> --format json --debug-stats` in the project, with the environment of
+    /// [`Sandbox::command`] and the variables of `extra`.
     pub fn mara_with(&self, args: &[&str], extra: &[(&str, &Path)]) -> Run {
         let started = Instant::now();
         let output = self

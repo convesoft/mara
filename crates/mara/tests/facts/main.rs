@@ -4,7 +4,6 @@ mod rows;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::Value;
@@ -96,7 +95,6 @@ impl Project {
             .tempdir()
             .expect("create a temporary directory");
         let project = Project { dir };
-        project.write(".mara/config.toml", CONFIG);
         project.write(".mara/schema.toml", SCHEMA);
         let a = [
             item(
@@ -129,30 +127,27 @@ impl Project {
         project
     }
 
-    pub fn root(&self) -> PathBuf {
-        fs::canonicalize(self.dir.path()).unwrap()
-    }
-
     fn write(&self, relative: &str, contents: &str) {
         let path = self.dir.path().join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
     }
 
-    /// `mara <args> --format json`, run in the project root with an environment of only
-    /// `TMPDIR`; it must succeed.
+    /// `mara <args> --format json`, run in the project root as [`Project::mara_any`] does;
+    /// it must succeed.
     pub fn mara(&self, args: &[&str]) -> Value {
         let (status, json) = self.mara_any(args);
         assert_eq!(status, 0, "mara {args:?}: {json}");
         json
     }
 
-    /// `mara <args> --format json`, with its exit status.
+    /// `mara <args> --format json`, with its exit status. Its environment holds only `TMPDIR`,
+    /// `MARA_NO_DAEMON` and, when set, `LLVM_PROFILE_FILE`.
     pub fn mara_any(&self, args: &[&str]) -> (i32, Value) {
         let output = Command::new(env!("CARGO_BIN_EXE_mara"))
             .args(args)
             .args(["--format", "json"])
-            .current_dir(self.root())
+            .current_dir(fs::canonicalize(self.dir.path()).unwrap())
             .env_clear()
             // cargo-affected names the file for this test's coverage; without it an instrumented
             // `mara` writes a profile into the directory it runs in.

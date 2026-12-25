@@ -71,14 +71,14 @@ fn gate(sandbox: &Sandbox, extra: &[&str]) -> Run {
     run
 }
 
-fn outcomes(run: &Run) -> Vec<(String, String)> {
+fn outcomes(run: &Run) -> Vec<(&str, &str)> {
     let items = run.json["items"]
         .as_array()
         .unwrap_or_else(|| panic!("{run:#?}"));
     (items.iter())
         .map(|item| {
-            let id = item["item"]["id"].as_str().unwrap().to_owned();
-            (id, item["outcome"].as_str().unwrap().to_owned())
+            let id = item["item"]["id"].as_str().unwrap();
+            (id, item["outcome"].as_str().unwrap())
         })
         .collect()
 }
@@ -111,13 +111,10 @@ fn a_fail_row_fails_its_item_and_a_missing_result_is_unavailable_until_complete(
     let sandbox = sandbox();
     let run = gate(&sandbox, &SUPPLIED);
     assert_eq!(run.status, 1, "{run:#?}");
-    let expected = |b: &str| {
-        vec![
-            ("REQ-A".into(), "failed".into()),
-            ("REQ-B".into(), b.into()),
-        ]
-    };
-    assert_eq!(outcomes(&run), expected("unavailable"));
+    assert_eq!(
+        outcomes(&run),
+        [("REQ-A", "failed"), ("REQ-B", "unavailable")]
+    );
     assert_eq!(
         run.json["items"][0]["rows"],
         json!([{"relation": "failed", "role": "condition", "values": [mid(1), "fail"]}])
@@ -125,7 +122,7 @@ fn a_fail_row_fails_its_item_and_a_missing_result_is_unavailable_until_complete(
     let mut complete = SUPPLIED.to_vec();
     complete.extend(["--complete", "result"]);
     let run = gate(&sandbox, &complete);
-    assert_eq!(outcomes(&run), expected("failed"));
+    assert_eq!(outcomes(&run), [("REQ-A", "failed"), ("REQ-B", "failed")]);
     assert_eq!(
         run.json["items"][1]["rows"],
         json!([{"relation": "failed", "role": "condition", "values": [mid(2), "missing"]}])

@@ -26,10 +26,8 @@ const DB: &str = "01M7DM8329AA8TPVT7V63AVF6X";
 const K1: &str = "01M7DM832GTZ3XA3GA0MH05RSB";
 const OTHER: &str = "01M7DM832RRGXDYBMGG5ZNAMWR";
 
-const DRAFT: &str = "| ID | {id} |\n| Status | Draft |\n";
-
 fn rows(id: &str, extra: &str) -> String {
-    DRAFT.replace("{id}", id) + extra
+    format!("| ID | {id} |\n| Status | Draft |\n{extra}")
 }
 
 /// A seeded problem: its code, the file and text at whose line it is reported, and the edits
@@ -248,7 +246,6 @@ fn files() -> Vec<(&'static str, String)> {
     ]
 }
 
-/// Every seeded problem.
 fn seeds() -> Vec<Seed> {
     const STRUCTURE: &str = "docs/structure.mara.md";
     const METADATA: &str = "docs/metadata.mara.md";
@@ -267,12 +264,7 @@ fn seeds() -> Vec<Seed> {
             "kind = \"number\"",
             "kind = \"text\"",
         ),
-        seed(
-            "docs/binary.mara.md",
-            "invalid-utf8",
-            "# Binary",
-            "# Binary",
-        ),
+        seed_at("docs/binary.mara.md", "invalid-utf8", "# Binary", &[]),
         seed(
             STRUCTURE,
             "item-in-front-matter",

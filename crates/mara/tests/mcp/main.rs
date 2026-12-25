@@ -98,9 +98,9 @@ impl CliRun {
     }
 }
 
-/// Runs `mara --debug-stats --format json <args>` in `directory` in direct mode, its environment
-/// holding only the test process's temporary directory as `TMPDIR`, so that no evaluation writes
-/// under `/tmp` when the test runs elsewhere.
+/// Runs `mara --debug-stats --format json <args>` in `directory` in direct mode. Its environment
+/// holds only `MARA_NO_DAEMON`, `LLVM_PROFILE_FILE` when set, and the test process's temporary
+/// directory as `TMPDIR`, so that no evaluation writes under `/tmp` when the test runs elsewhere.
 pub fn cli(directory: &Path, args: &[&str]) -> CliRun {
     let output = Command::new(env!("CARGO_BIN_EXE_mara"))
         .args(["--debug-stats", "--format", "json"])
@@ -243,12 +243,9 @@ impl Server {
 
     /// The tools of `tools/list`.
     pub fn tools(&mut self) -> Vec<Value> {
-        let response = self.request("tools/list", json!({}));
+        let mut response = self.request("tools/list", json!({}));
         assert!(response["result"].get("nextCursor").is_none(), "{response}");
-        response["result"]["tools"]
-            .as_array()
-            .expect("tools")
-            .clone()
+        std::mem::take(response["result"]["tools"].as_array_mut().expect("tools"))
     }
 
     /// Closes stdin and waits: the exit status and the stats line of the whole session.

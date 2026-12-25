@@ -12,7 +12,7 @@ const PLAIN: &str = "01M7DM835JG3WN5WWESB7HE3YM";
 
 const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\ninclude = [\"**/*.mara.md\"]\n";
 
-/// A document whose one item, `REQ-SHARED`, has the invalid status `status`.
+/// A document whose one item, `REQ-SHARED`, has the status `status`.
 fn shared(mid: &str, status: &str) -> String {
     document(
         "Shared",
@@ -38,7 +38,7 @@ fn nested() -> Dir {
     dir
 }
 
-/// The validation operations, with the files each reads besides the documents.
+/// The validation operations, and whether each reads the documents.
 const OPERATIONS: [(&[&str], bool); 3] = [
     (&["project", "validate"], true),
     (&["item", "validate", "REQ-SHARED"], true),

@@ -64,8 +64,8 @@ impl Dir {
     }
 }
 
-/// Runs `mara <args>` in `directory` with an empty environment, requires exit status 0 and an
-/// empty stderr, and returns stdout.
+/// Runs `mara <args>` as [`run_any`] does, requires exit status 0 and an empty stderr, and returns
+/// stdout.
 fn run(directory: &Path, args: &[&str]) -> String {
     let (status, stdout, stderr) = run_any(directory, args);
     assert_eq!(
@@ -77,7 +77,8 @@ fn run(directory: &Path, args: &[&str]) -> String {
     stdout
 }
 
-/// Runs `mara <args>` in `directory` with an empty environment: exit status, stdout, stderr.
+/// Runs `mara <args>` in `directory` with an environment of only `MARA_NO_DAEMON` and, when set,
+/// `LLVM_PROFILE_FILE`: exit status, stdout, stderr.
 fn run_any(directory: &Path, args: &[&str]) -> (i32, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_mara"))
         .args(args)
@@ -99,14 +100,14 @@ fn run_any(directory: &Path, args: &[&str]) -> (i32, String, String) {
 
 /// The arguments of the command in the first code span of the guide's line that holds
 /// `marker`, such as `["project", "validate"]` for `mara project validate`.
-fn command_after(guide: &str, marker: &str) -> Vec<String> {
+fn command_after<'a>(guide: &'a str, marker: &str) -> Vec<&'a str> {
     let line = (guide.lines().find(|line| line.contains(marker)))
         .unwrap_or_else(|| panic!("no line with {marker:?}:\n{guide}"));
     let after = &line[line.find(marker).unwrap()..];
     let command = (after.split('`').skip(1).step_by(2))
         .find_map(|span| span.strip_prefix("mara "))
         .unwrap_or_else(|| panic!("no command after {marker:?}: {line}"));
-    command.split(' ').map(str::to_owned).collect()
+    command.split(' ').collect()
 }
 
 /// The operations and options that `text` names: each code span that starts with `mara `,
@@ -353,8 +354,7 @@ fn the_command_the_guide_names_for_invalid_project_reports_a_configuration_error
         status == 1 && stderr.contains("error[invalid-project]"),
         "{stderr}"
     );
-    let command = command_after(&guide, "`invalid-project`");
-    let args: Vec<&str> = command.iter().map(String::as_str).collect();
+    let args = command_after(&guide, "`invalid-project`");
     let (status, stdout, _) = run_any(&dir.root, &args);
     assert_eq!(status, 1, "mara {args:?}: {stdout}");
     let at = format!(".mara/config.toml:{line}: error[");

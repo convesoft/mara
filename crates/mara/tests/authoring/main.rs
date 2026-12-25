@@ -24,9 +24,9 @@ use tempfile::TempDir;
 pub const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\n\
                           format_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
 
-/// Requirements with a single-valued enum field, a required repeatable text field and an
-/// optional repeatable field; needs, designs and goals; `satisfies` from requirements to needs
-/// and from designs to requirements, and nothing that leads to goals.
+/// Requirements with a single-valued enum field and two repeatable text fields; needs, designs
+/// and goals; `satisfies` from requirements to needs and from designs to requirements, and
+/// nothing that leads to goals.
 pub const SCHEMA: &str = r#"format_version = 1
 statuses = ["draft", "accepted"]
 
@@ -119,10 +119,6 @@ impl Project {
         fs::read_to_string(self.path(relative)).unwrap()
     }
 
-    pub fn exists(&self, relative: &str) -> bool {
-        fs::symlink_metadata(self.path(relative)).is_ok()
-    }
-
     /// Runs `mara --debug-stats <args>` in the project root.
     pub fn run(&self, args: &[&str]) -> Run {
         run_in(&self.root(), args)
@@ -155,8 +151,8 @@ impl Project {
         out
     }
 
-    /// Requires that no file or directory below the root was created, deleted or modified since
-    /// `before`: names, bytes, mtimes and modes.
+    /// Requires that no file or directory below the root was created or deleted since `before`,
+    /// and that every file kept its bytes, mtime and mode.
     pub fn unchanged(&self, before: &Tree, what: &str) {
         let after = self.tree();
         if *before != after {
@@ -338,7 +334,7 @@ pub fn line_of(text: &str, start: &str) -> usize {
     index.unwrap_or_else(|| panic!("no line starts with {start:?} in {text}")) + 1
 }
 
-/// Whether `text` holds no `.mara-tmp-*` file name: a temporary file left behind.
+/// Whether `tree` holds no `.mara-tmp-*` file name: a temporary file left behind.
 pub fn no_temporary_file(tree: &Tree) -> bool {
     tree.keys().all(|path| {
         !path

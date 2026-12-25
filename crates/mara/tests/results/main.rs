@@ -27,7 +27,6 @@ struct Dir {
     root: PathBuf,
 }
 
-/// A finished `mara`.
 #[derive(Debug)]
 struct Finished {
     status: i32,
@@ -373,7 +372,6 @@ fn a_runner_needs_its_own_option_and_refuses_that_of_another() {
     }
 }
 
-/// The arguments that read the nextest `reports`.
 fn nextest_command<'a>(reports: &[&'a str]) -> Vec<&'a str> {
     runner("nextest").command(reports, "metadata.json")
 }
@@ -452,7 +450,7 @@ fn a_case_without_a_known_crate_or_test_name_keeps_its_row() {
 // @mara verifies REQ-READ-TEST-REPORT
 #[test]
 fn every_kind_of_target_gives_its_crate_root() {
-    let dir = Dir::with(runner("nextest"));
+    let dir = Dir::new();
     let target = |kinds: &[&str], name: &str, path: &str| {
         let path = dir.project().join(path);
         json!({"kind": kinds, "name": name, "src_path": path})
@@ -556,7 +554,6 @@ fn incomplete_or_unknown_arguments_are_rejected() {
 #[test]
 fn a_pytest_case_keeps_its_row_without_a_file_or_a_line() {
     let dir = Dir::new();
-    dir.write("other.py", "");
     let cases = [
         // A worker of pytest-xdist crashed.
         "<testcase classname=\"a.test_b.TestC\" name=\"test_d[1]\" file=\"a/test_b.py\"><error/></testcase>",
@@ -575,8 +572,8 @@ fn a_pytest_case_keeps_its_row_without_a_file_or_a_line() {
     let args = command("pytest", &["pytest.xml"], &[]);
     dir.write("pytest.xml", pytest(&cases.concat()));
     let rows = dir.rows(&args);
-    let found: Vec<Vec<Value>> = (rows.as_array().unwrap().iter())
-        .map(|row| row.as_array().unwrap()[2..].to_vec())
+    let found: Vec<&[Value]> = (rows.as_array().unwrap().iter())
+        .map(|row| &row.as_array().unwrap()[2..])
         .collect();
     let expected = json!([
         [
@@ -1069,17 +1066,16 @@ fn an_apex_case_has_a_row_for_each_file_that_could_declare_its_class() {
     ] {
         dir.write(&format!("app/{file}"), "");
     }
-    let none = Value::Null;
     let tests = [
-        (none.clone(), "OnceTest", "a", "Pass"),
+        (Value::Null, "OnceTest", "a", "Pass"),
         (json!("Notes"), "OnceTest", "a", "Skip"),
         // A managed package can hold a class of the same name.
         (json!("other"), "OnceTest", "a", "Pass"),
-        (none.clone(), "TwiceTest", "a", "Pass"),
-        (none.clone(), "OtherCaseTest", "a", "Fail"),
+        (Value::Null, "TwiceTest", "a", "Pass"),
+        (Value::Null, "OtherCaseTest", "a", "Fail"),
         // Only in the org, or in no package directory.
-        (none.clone(), "GoneTest", "a", "Pass"),
-        (none, "OutsideTest", "a", "Pass"),
+        (Value::Null, "GoneTest", "a", "Pass"),
+        (Value::Null, "OutsideTest", "a", "Pass"),
     ];
     dir.write("apex.json", apex(&tests).to_string());
     let row = |case: &str, result: &str, path: &str, class: &str| {

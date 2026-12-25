@@ -48,7 +48,7 @@ fn declarations(project: &Project, args: &[&str]) -> Value {
     let mut all = vec!["schema"];
     all.extend_from_slice(args);
     all.extend_from_slice(&["--format", "json"]);
-    project.run(&all).ok().json()["declarations"].clone()
+    project.run(&all).ok().json()["declarations"].take()
 }
 
 // @mara verifies REQ-SCHEMA-INSPECTION
