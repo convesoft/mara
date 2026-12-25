@@ -1,43 +1,40 @@
 //! The cases of pytest's JUnit report and where each could be declared (ADR-PYTEST-XUNIT1-REPORT in
 //! `docs/results.mara.md`).
 
-use std::collections::HashMap;
 use std::path::Path;
 
-use super::Case;
-use super::crates::{Place, below};
-use super::profile::{self, Outcome};
+use super::cases::{Case, Cases, Outcome, Place, below};
+use super::profile;
+use super::runners::Report;
 
-/// The cases that `reported` gives, with the files below `root`, the canonical project root, or why
-/// the report does not place them.
-pub fn cases(reported: Vec<profile::Case>, root: &Path) -> Result<Vec<Case>, String> {
-    if !reported.is_empty() && reported.iter().all(|case| case.file.is_empty()) {
-        return Err(
-            "no `testcase` has a `file`: run pytest with `-o junit_family=xunit1`".to_owned(),
-        );
-    }
-    let mut cases: Vec<Case> = Vec::new();
-    let mut seen: HashMap<(&str, &str, &str), usize> = HashMap::new();
-    for case in reported {
-        // A plugin that runs a failed test again gives each attempt a `testcase` of its own, and
-        // that of a failed attempt holds no result unless it is the last one.
-        if let Some(&index) = seen.get(&(case.class, case.file, case.test)) {
-            let attempts = &mut cases[index].attempts;
+/// The cases of `report` in its order, or why it is no report that places them.
+pub fn cases(report: &Report) -> Result<Vec<Case>, String> {
+    profile::read(&report.bytes, "pytest", |reported| {
+        if !reported.is_empty() && reported.iter().all(|case| case.file.is_empty()) {
+            return Err(
+                "no `testcase` has a `file`: run pytest with `-o junit_family=xunit1`".to_owned(),
+            );
+        }
+        let mut cases = Cases::new();
+        for case in reported {
+            let index = cases.index((case.class, case.file, case.test), || {
+                Ok(Case {
+                    run: case.run.to_owned(),
+                    name: name(&case),
+                    attempts: Vec::new(),
+                    places: places(&case, report.root)?,
+                })
+            })?;
+            // A plugin that runs a failed test again gives each attempt a `testcase` of its own, and
+            // that of a failed attempt holds no result unless it is the last one.
+            let attempts = &mut cases.all[index].attempts;
             if let Some(last @ Outcome::Pass) = attempts.last_mut() {
                 *last = Outcome::Fail;
             }
             attempts.extend(case.attempts);
-            continue;
         }
-        seen.insert((case.class, case.file, case.test), cases.len());
-        cases.push(Case {
-            run: case.run.to_owned(),
-            name: name(&case),
-            places: vec![place(&case, root)?],
-            attempts: case.attempts,
-        });
-    }
-    Ok(cases)
+        Ok(cases.all)
+    })
 }
 
 /// The node ID that pytest gives `case`, when the report tells it.
@@ -57,7 +54,7 @@ fn name(case: &profile::Case) -> String {
 
 /// The place where the test of `case` could be declared: `file` and `line` are those of the function
 /// that runs, with its decorators.
-fn place(case: &profile::Case, root: &Path) -> Result<Place, String> {
+fn places(case: &profile::Case, root: &Path) -> Result<Vec<Place>, String> {
     let line = match case.line {
         "" => 0,
         line => (line.parse::<i32>().ok())
@@ -75,12 +72,13 @@ fn place(case: &profile::Case, root: &Path) -> Result<Place, String> {
         "" => "",
         _ => case.test.split('[').next().unwrap_or_default(),
     };
-    Ok(Place {
-        path: path.unwrap_or_default(),
+    let place = Place {
         line,
         suite: classes(case).map_or_else(|| case.class.to_owned(), |classes| classes.join("::")),
         test: test.to_owned(),
-    })
+        ..Place::default()
+    };
+    Ok(place.in_files(path))
 }
 
 /// The classes around the test of `case`, the outer one first, unless its function is of another

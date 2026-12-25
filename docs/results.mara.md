@@ -532,8 +532,10 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 | Status | Accepted |
 | Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
 
-- **Decision** One XML reader and a TOML profile per reporter with an XML report. Mara evaluates only the XPath forms that a shipped profile uses. The JSON reports of [Vitest](#01MAFH525G4P32NC704763CMC6), [Go](#01MAHR20Z65VPV0WQ88Q93MCT4) and [Salesforce](#01MAJ26N7JW22BSD2TS8G4DC62) have readers of their own.
+- **Decision** Read every runner's report in three stages. Decode its format, normalize it into cases with their attempts, then place each case with what the runner's option supplies. The stages share one implementation of what runners have in common, and one table in `crates/mara/src/cli/results/runners.rs` lists each runner with its option and its reader.
+- **Decision** Decoders are written in Rust. For XML, that is one reader and a TOML profile per reporter. Mara evaluates only the XPath forms that a shipped profile uses. The JSON reports of [Vitest](#01MAFH525G4P32NC704763CMC6), [Go](#01MAHR20Z65VPV0WQ88Q93MCT4) and [Salesforce](#01MAJ26N7JW22BSD2TS8G4DC62) have readers of their own.
 - **Rejected** A full XPath engine. The pure Rust crates for XPath 1.0 had their last release in 2018 or 2019, and `libxml` needs a C library.
+- **Rejected** Tree-sitter queries over reports. A capture is source text with its escapes and entities, and the parser recovers from a report that was cut short, which Mara must refuse. TAP and LSpec's console report have no grammar, and `results read` would need pinned grammars.
 - **Rejected** `barnacle_core`, which drops the run, files, properties and the results of single attempts.
 
 ---
