@@ -133,10 +133,18 @@ test("a full run fails when a job reports no tests or an empty list", async (t) 
   const needs = await fullRun(t);
   const empty = JSON.stringify({ runs: [], leaves: [], ignored: [] });
   for (const job of ["native-x64-1", "release-x64"]) {
-    for (const performance of ["", empty, "{}", "{"]) {
+    // Each fails for its own reason. A comparison that skipped such a job could still fail here
+    // for another one, and would pass where the job's tests also run elsewhere.
+    for (const [performance, reason] of [
+      ["", `${job} reports no tests`],
+      [empty, `the report of ${job} is empty`],
+      ["{}", `the report of ${job} has no list "runs"`],
+      ["{", "JSON"],
+    ]) {
       const outputs = { ...needs[job].outputs, performance };
-      const { status } = await compare(t, { ...needs, [job]: { ...needs[job], outputs } });
+      const { status, output } = await compare(t, { ...needs, [job]: { ...needs[job], outputs } });
       assert.notEqual(status, 0, `${job} with ${performance}`);
+      assert.ok(output.includes(reason), `${job} with ${performance}: ${output}`);
     }
     const others = Object.entries(needs).filter(([name]) => name !== job);
     assert.notEqual((await compare(t, Object.fromEntries(others))).status, 0, `without ${job}`);

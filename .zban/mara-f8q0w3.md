@@ -96,3 +96,16 @@ Two independent reviews cleared that head. The code quality review named three p
 - ADR-CI-CHECKS, `docs/distribution.mara.md` and the header of `ci-jobs.test.ts` said that Native runs every other test of the debug build. They now name the performance tests that Release runs.
 
 Proof: the four workflow test files pass, 31 tests. Seven edits that undo one part each fail one test: the name deciding again, an unknown suite passing, the output missing, the output read from a job output that does not exist, Release reporting always, Release reporting on other runs, and `SCOPE` read from another output. `pnpm run checks:fast` exits 0 at `108e1428`.
+
+## Review of the fix round, and the merge of `main`
+
+An independent review of `8b3436af` found no defect in the workflow or the script. It rebuilt both profiles, confirmed the same 1,069 tests, 28 fewer debug runs and no test in two jobs, and confirmed the measurements from the ten reruns. It named two gaps in the tests, both closed in the commit after the merge of `main`:
+
+- Renaming the workflow output `suite` passed the tests and would fail both required checks. `ci-jobs.test.ts` now pins the key with its value.
+- A comparison that skipped a job without a report passed the tests, because each such case failed for another reason. `performance-tests.test.ts` now requires the reason of each failure: no report, an empty report, a report without its lists and one that is no JSON.
+
+Proof: the output renamed to `group` fails one test, and a script that skips a job without a report fails one test. The 46 tests of the four workflow files pass unedited.
+
+`main` is merged in for #360, which moved the setup of each job into background steps. The merge had no conflict.
+
+Next: this change shortens a run only with shorter Hosts jobs. The split of the two long Hosts tests follows in its own issue, and the two are measured together.

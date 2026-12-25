@@ -187,7 +187,10 @@ test("the Release job runs the optimized performance tests, and every job report
   for (const name of ["scope", "performance"])
     assert.ok(checksWorkflow.includes(`        value: \${{ jobs.run.outputs.${name} }}\n`));
   // The check reads which jobs owe a report from the suite that each was started with.
-  assert.ok(checksWorkflow.includes("        value: ${{ inputs.suite }}\n"));
+  assert.match(
+    checksWorkflow,
+    /^ {6}suite:\n {8}description: .+\n {8}value: \$\{\{ inputs\.suite \}\}\n/m,
+  );
 });
 
 test("a full run reaches the tests of every Hosts job, and one job has each check that is not split", () => {
