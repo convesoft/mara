@@ -19,7 +19,7 @@ import {
   fixture,
   requireSouffle,
 } from "../support/hosts.ts";
-import { daemonsOfTest, startClient, status, unchanged } from "../support/library.ts";
+import { daemon, daemonsOfTest, startClient, status, unchanged } from "../support/library.ts";
 import { mcpDirect, restore, toolList } from "../support/lockstep.ts";
 import { browserTools, emptyDir, maraBin, paritySuite } from "../support/parity.ts";
 
@@ -171,6 +171,9 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
   test("the Node library withholds fallback links and code completeness", async () => {
     requireSouffle();
     const { embedded, through } = await node();
+    // A client that finds no daemon runs its first call in-process. Start the package's daemon, so
+    // that it answers every call of the client that uses it.
+    daemon(through.mara, ["start"]);
     const supplied = fixture("grammars");
     const control = copy(supplied.root);
     mkdirSync(join(control, ".mara/rules"), { recursive: true });
@@ -186,8 +189,10 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
           const expected = cli(control, "query_execute", { name }).json;
           assert.deepEqual(expected.rows, []);
           assert.ok(expected.diagnostics.some((d: Json) => d.code === "unavailable-grammar"));
+          const before = status(through.mara).served;
           const answer = await client.run("query_execute", { name });
           assert.deepEqual(answer.result, expected);
+          assert.equal(status(through.mara).served - before, noDaemon ? 0 : 1, `${name}: the daemon's answers`);
         }
       } finally {
         await client.close();
@@ -197,6 +202,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
 
   test("the Node library refuses edits when pinned grammars are missing", async () => {
     const { embedded, through } = await node();
+    daemon(through.mara, ["start"]);
     const supplied = fixture("grammars");
     const control = copy(supplied.root);
     for (const [installation, noDaemon] of [
@@ -212,8 +218,10 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
         ] as [string, Arguments][]) {
           const expected = cli(control, name, args);
           assert.equal(expected.json.error?.code, "unavailable-grammar");
+          const before = status(through.mara).served;
           const answer = await client.run(name, args);
           assert.deepEqual(answer.error?.reply, expected.json);
+          assert.equal(status(through.mara).served - before, noDaemon ? 0 : 1, `${name}: the daemon's answers`);
           unchanged(root, supplied.files);
         }
       } finally {

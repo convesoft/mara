@@ -41,3 +41,11 @@ The paragraph in `docs/distribution.mara.md` said that a rename moves every late
 Cost of the second run on a busy 32-thread machine, medians of five alternated runs without the Nx cache: `browser_joins` 8.6 s (7.1 to 10.6) with one run and 11.9 s (10.2 to 15.0) with two, `browser_limits` 10.1 s (9.1 to 12.6) and 11.7 s (9.7 to 15.9). The local times in the summary above are from an idle machine and from the single run.
 
 Ruled out: keeping the single run and adding one plain run for a short program. It would show that the flag changes no output there, and nothing about the long chains.
+
+## Second fix round, after the review of `0dd1b5ba`
+
+The review found the first round complete and one more loss. On `main` the case over four hosts started the package's daemon, and the two cases with missing grammars ran after it in the same module. Their client of that daemon was therefore answered by it. After the split no daemon ran when they started, so the first query ran in-process (REQ-FIRST-CALL-IN-PROCESS) and a daemon that returned fallback links could pass.
+
+Both cases now start the package's daemon themselves and require one answer of the daemon for each call of its client, and none for a call of the embedded client. `mara daemon start` does nothing when the daemon runs, so the cases no longer depend on their order.
+
+Proof: without the start, `library_parity` fails with "implemented: the daemon's answers", 0 for 1, while the comparison of the result still passes. With it, `pnpm nx run mara:test --skip-nx-cache --test hosts` passes its 14 tests.
