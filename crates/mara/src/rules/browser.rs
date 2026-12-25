@@ -318,13 +318,7 @@ pub fn explain(
     let mut console = Provenance::new(&left, run, &read, select);
     let stop = replay(&mut console, round);
     left.stderr.set(ran.stderr.len());
-    let ended = match stopped {
-        true => Exit {
-            success: false,
-            limit: Some(Limit::Time),
-        },
-        false => exit(ran),
-    };
+    let ended = exit(&last.ran);
     match stop {
         Stop::Diverged => Err(Fault::Host(
             "Soufflé answered differently in two runs of the same program in provenance mode"
@@ -332,7 +326,7 @@ pub fn explain(
         )),
         // The round ended on `exit` after its last reply: the next round sends one more
         // command.
-        Stop::Wants(command) if !stopped && ended.success => {
+        Stop::Wants(command) if ended.success => {
             let mut commands = round.commands.clone();
             commands.push(command);
             record(id, files, Some(commands), run.limits);

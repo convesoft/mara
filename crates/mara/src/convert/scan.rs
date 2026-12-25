@@ -158,16 +158,10 @@ pub fn scan(text: &str) -> Scan {
 /// The `:key: value` line `line`, whose number is `number`.
 fn meta(line: &str, number: usize) -> Option<Meta> {
     let rest = line.strip_prefix(':')?;
-    let colon = rest.find(':')?;
-    let key = &rest[..colon];
-    let mut bytes = key.bytes();
-    let starts = bytes.next().is_some_and(|byte| byte.is_ascii_lowercase());
-    if !starts
-        || !bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-    {
+    let (key, value) = rest.split_once(':')?;
+    if !is_snake_name(key) {
         return None;
     }
-    let value = &rest[colon + 1..];
     if !value.is_empty() && !value.starts_with([' ', '\t']) {
         return None;
     }
@@ -345,7 +339,7 @@ pub fn tokens<'t>(
             continue;
         }
         let (relation, target) = match inner.split_once(':') {
-            Some((name, target)) if is_relation_name(name) && !target.is_empty() => {
+            Some((name, target)) if is_snake_name(name) && !target.is_empty() => {
                 (Some(name), target)
             }
             Some(_) => continue,
@@ -367,7 +361,8 @@ pub fn tokens<'t>(
     out
 }
 
-fn is_relation_name(name: &str) -> bool {
+/// Whether `name` can be a metadata key or a relation name of 0.3.0.
+fn is_snake_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')

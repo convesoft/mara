@@ -116,6 +116,15 @@ impl Tree {
         Ok(())
     }
 
+    /// Adds a new node of `kind` at `path`, where none may exist.
+    fn create(&mut self, path: &Path, kind: Contents) -> io::Result<()> {
+        if self.get(path).is_ok() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let node = self.node(kind);
+        self.insert(path, node)
+    }
+
     /// Takes the node at `path` out of its directory.
     fn take(&mut self, path: &Path) -> io::Result<Node> {
         self.get(path)?;
@@ -333,13 +342,7 @@ pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
 /// Creates the directory `path`, whose parent must exist.
 pub fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
     let path = normal(path.as_ref())?;
-    with(|tree| {
-        if tree.get(&path).is_ok() {
-            return Err(io::ErrorKind::AlreadyExists.into());
-        }
-        let node = tree.node(Contents::Directory(BTreeSet::new()));
-        tree.insert(&path, node)
-    })
+    with(|tree| tree.create(&path, Contents::Directory(BTreeSet::new())))
 }
 
 /// Creates the directory `path` and every missing directory above it.
@@ -437,13 +440,7 @@ impl File {
     /// Creates the file `path`, which must not exist, empty.
     pub fn create_new(path: impl AsRef<Path>) -> io::Result<File> {
         let path = normal(path.as_ref())?;
-        with(|tree| {
-            if tree.get(&path).is_ok() {
-                return Err(io::ErrorKind::AlreadyExists.into());
-            }
-            let node = tree.node(Contents::File(Vec::new()));
-            tree.insert(&path, node)
-        })?;
+        with(|tree| tree.create(&path, Contents::File(Vec::new())))?;
         Ok(File { path })
     }
 

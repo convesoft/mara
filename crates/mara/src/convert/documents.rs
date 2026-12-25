@@ -140,10 +140,7 @@ pub fn convert(
     for (index, blocks) in items.into_iter().enumerate() {
         contents.push(conversion.render(index, blocks, status, work)?);
     }
-    let mut entries = conversion.entries;
-    entries.sort();
-    entries.dedup();
-    Ok((contents, entries))
+    Ok((contents, conversion.entries))
 }
 
 /// A block converted, before it is written.
@@ -324,7 +321,8 @@ impl<'s> Conversion<'s> {
                 continue;
             }
             // A field the flavour declares is no relation, whatever other flavours declare.
-            let role = match self.vocabulary.field(&block.flavour, key) {
+            let field = self.vocabulary.field(&block.flavour, key);
+            let role = match field {
                 Some(_) => Role::None,
                 None => self.vocabulary.role(key),
             };
@@ -359,9 +357,7 @@ impl<'s> Conversion<'s> {
                     self.entry(source, meta.line, message);
                 }
                 Role::None => {
-                    let named = self
-                        .vocabulary
-                        .field(&block.flavour, key)
+                    let named = field
                         .and_then(|field| field.values.as_ref())
                         .and_then(|values| values.iter().find(|(written, _)| written == value))
                         .map(|(_, name)| label(name));
@@ -560,14 +556,10 @@ impl<'s> Conversion<'s> {
             return None;
         };
         match (me, relation) {
-            (Some(me), (relation, true)) => {
-                if let Some(row) = self.edge(me, &relation, target) {
-                    self.incoming(me, row);
-                }
-            }
-            (Some(me), (relation, false)) => {
-                if let Some(row) = self.edge(target, &relation, me) {
-                    self.incoming(target, row);
+            (Some(me), (relation, forward)) => {
+                let (from, to) = if forward { (me, target) } else { (target, me) };
+                if let Some(row) = self.edge(from, &relation, to) {
+                    self.incoming(from, row);
                 }
             }
             (None, _) if token.in_label => {}

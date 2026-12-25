@@ -146,6 +146,16 @@ impl Source {
             shown: "the built-in catalog".to_owned(),
         }
     }
+
+    /// The pin of the files with the checksum `checksum`.
+    fn pin(&self, checksum: Hash) -> GrammarPin {
+        GrammarPin {
+            version: self.version.clone(),
+            checksum,
+            repository: self.repository.clone(),
+            line: 0,
+        }
+    }
 }
 
 /// Where a language's test query comes from.
@@ -303,12 +313,7 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         })
     };
     let plan = |checksum: Hash, tests: Option<&TestsPin>| {
-        let pin = GrammarPin {
-            version: source.version.clone(),
-            checksum,
-            repository: source.repository.clone(),
-            line: 0,
-        };
+        let pin = source.pin(checksum);
         let pins = pin::Pins {
             grammar: (!unchanged(checksum)).then_some(&pin),
             tests: tests.filter(|_| !unchanged_tests(tests)),
@@ -336,12 +341,7 @@ fn code_add(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     }
     let cache = cache()?;
     let (checksum, fetched) = store_grammar(&cache, language, &source)?;
-    let pin = GrammarPin {
-        version: source.version.clone(),
-        checksum,
-        repository: source.repository.clone(),
-        line: 0,
-    };
+    let pin = source.pin(checksum);
     // A refusal from here on leaves the project's files as they were; the cache keeps the files
     // that matched their checksum.
     let stored = match fetched {
@@ -662,13 +662,7 @@ fn kept(mut failure: Failure, stored: &[PathBuf]) -> Failure {
 /// `cache` does not hold it with the checksum it must have.
 fn store_grammar(cache: &Path, language: &str, source: &Source) -> Result<(Hash, bool), Failure> {
     let cached = source.expected.filter(|checksum| {
-        let pin = GrammarPin {
-            version: source.version.clone(),
-            checksum: *checksum,
-            repository: None,
-            line: 0,
-        };
-        let directory = grammar::grammar_dir(cache, language, &pin);
+        let directory = grammar::grammar_dir(cache, language, &source.pin(*checksum));
         let files = (
             fs::read(directory.join(WASM_FILE)),
             fs::read(directory.join(TAGS_FILE)),
@@ -807,13 +801,7 @@ fn fetch_and_store(cache: &Path, language: &str, source: &Source) -> Result<Hash
             ),
         ));
     }
-    let pin = GrammarPin {
-        version: source.version.clone(),
-        checksum,
-        repository: None,
-        line: 0,
-    };
-    let directory = grammar::grammar_dir(cache, language, &pin);
+    let directory = grammar::grammar_dir(cache, language, &source.pin(checksum));
     store(&directory, &[(WASM_FILE, &wasm), (TAGS_FILE, &tags)])?;
     Ok(checksum)
 }

@@ -102,13 +102,8 @@ const NAME: Argument = Argument {
 };
 
 const ID: Opt = Opt {
-    name: "id",
-    value: "id-or-mid",
     help: "Only the rows about the item with this ID or MID.",
-    repeatable: true,
-    required: false,
-    kind: Kind::Text,
-    check: |_| Ok(()),
+    ..super::read::ID
 };
 
 const INPUT: Opt = Opt {
@@ -451,8 +446,6 @@ fn gate(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         problems,
     };
     let page = gate_page(&documents, &gate_request, &paging(args, &cursor)).map_err(failure)?;
-    let mut diagnostics = problems.to_vec();
-    diagnostics.extend(documents.diagnostics.iter().cloned());
     let human = |out: &mut String| {
         let _ = writeln!(out, "gate {}: {}", entry.name, outcome.outcome.name());
         for judged in &page.records {
@@ -476,8 +469,8 @@ fn gate(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let mut response = respond_keeping(
         page.json,
         human,
-        &diagnostics,
-        problems.len(),
+        problems,
+        documents.diagnostics,
         page.next_cursor,
     );
     response.status = match outcome.outcome {
@@ -556,8 +549,6 @@ fn report(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         problems: &problems,
     };
     let page = report_page(&documents, &report_request, &paging(args, &cursor)).map_err(failure)?;
-    let mut diagnostics = problems.clone();
-    diagnostics.extend(documents.diagnostics.iter().cloned());
     let summary = engine_read::ItemSummary::of(snapshot, item);
     let human = |out: &mut String| {
         let _ = writeln!(
@@ -588,8 +579,8 @@ fn report(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let mut response = respond_keeping(
         page.json,
         human,
-        &diagnostics,
-        problems.len(),
+        &problems,
+        documents.diagnostics,
         page.next_cursor,
     );
     let explained = rows.iter().all(|row| row.explanation.is_ok());

@@ -81,13 +81,13 @@ mod linux {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+    use std::sync::{Arc, Mutex, Weak};
     use std::thread;
     use std::time::{Duration, Instant};
 
     use super::{DEBOUNCE, LONGEST_DELAY, Watcher};
     use crate::hooks::{self, Hook};
-    use crate::session::Session;
+    use crate::session::{Session, lock};
 
     /// What a directory's watch reports: entries created, deleted, moved or changed, and the
     /// directory itself deleted or moved.
@@ -126,10 +126,6 @@ mod linux {
     struct Watched {
         wd: i32,
         inode: (u64, u64),
-    }
-
-    fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
-        state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The watches of `root` while `session` is the one registered for it.
@@ -202,12 +198,9 @@ mod linux {
                         .or_insert_with(|| (this.clone(), HashMap::new()));
                     entry.0 = this.clone();
                 }
-                let Some((open, watched)) = state.sessions.get(&root) else {
+                let Some(watched) = owned(&mut state, &root, &this) else {
                     return;
                 };
-                if !Weak::ptr_eq(open, &this) {
-                    return;
-                }
                 (watched.keys())
                     .filter(|directory| !directories.contains(*directory))
                     .cloned()

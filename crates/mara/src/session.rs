@@ -46,7 +46,8 @@ struct Activity {
     active: usize,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+/// `mutex` locked, also after a panic of another holder.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -99,8 +100,6 @@ impl Session {
         if let Some(parent) = schema.as_deref().map(Path::new).and_then(Path::parent) {
             directories.push(self.root.join(parent));
         }
-        directories.sort_unstable();
-        directories.dedup();
         directories
     }
 

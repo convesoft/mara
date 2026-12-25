@@ -382,6 +382,16 @@ impl Args {
         self.values(name).next()
     }
 
+    /// The value of the option `option`, which the operation `operation` needs.
+    fn required(&self, operation: &str, option: &Opt) -> Result<&str, Failure> {
+        self.value(option.name).ok_or_else(|| {
+            Failure::rejected(format!(
+                "`{operation}` needs `--{} <{}>`",
+                option.name, option.value
+            ))
+        })
+    }
+
     /// Every value of the option `name`, in the order given.
     pub fn values(&self, name: &str) -> impl Iterator<Item = &str> {
         self.options

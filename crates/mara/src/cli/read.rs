@@ -122,7 +122,7 @@ const RELATION: Opt = Opt {
     check: |_| Ok(()),
 };
 
-const ID: Opt = Opt {
+pub(super) const ID: Opt = Opt {
     name: "id",
     value: "id-or-mid",
     help: "Only the items with this ID or MID.",
@@ -384,21 +384,21 @@ pub(super) fn respond(
     diagnostics: &[Diagnostic],
     next_cursor: Option<Cursor>,
 ) -> Response {
-    respond_keeping(json, human, diagnostics, 0, next_cursor)
+    respond_keeping(json, human, &[], diagnostics, next_cursor)
 }
 
-/// [`respond`], showing the first `kept` diagnostics whatever their size.
+/// [`respond`], showing the diagnostics `kept` first, whatever their size.
 pub(super) fn respond_keeping(
     json: String,
     human: impl FnOnce(&mut String),
+    kept: &[Diagnostic],
     diagnostics: &[Diagnostic],
-    kept: usize,
     next_cursor: Option<Cursor>,
 ) -> Response {
     let mut out = String::new();
     human(&mut out);
-    let shown = read::shown_diagnostics(diagnostics, kept);
-    for diagnostic in &diagnostics[..shown] {
+    let shown = read::shown_diagnostics(diagnostics, 0);
+    for diagnostic in kept.iter().chain(&diagnostics[..shown]) {
         let _ = writeln!(out, "{diagnostic}");
     }
     if shown < diagnostics.len() {
