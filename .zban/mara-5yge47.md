@@ -1,6 +1,6 @@
 ---
 title: State each runner's report facts once in the results contract
-status: todo
+status: in-progress
 type: task
 tags:
   - test-results
