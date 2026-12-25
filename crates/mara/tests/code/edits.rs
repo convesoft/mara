@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::file_limit::limit_file_size;
 use crate::grammar::links;
-use crate::{Project, item, paused, unchanged};
+use crate::{Project, Tree, item, needs_file_permissions, paused, unchanged};
 
 /// Each code file of the rename, with `{ID}` where a marker names REQ-LOGIN: before
 /// declarations and after code, in two directories, a Python script with a shebang, a JSDoc
@@ -89,12 +89,24 @@ fn renamed() -> Project {
     project
 }
 
-#[test]
-fn renames_markers_and_nothing_else_in_code() {
-    let project = renamed();
-    assert_eq!(project.problems(), []);
-    let before = project.tree();
-    let result = project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 0);
+/// The markers of [`CODE`] that name `{ID}`, as `<path>:<line>`.
+const MARKERS: [&str; 8] = [
+    "scripts/tool.py:2",
+    "src/crlf.rs:1",
+    "src/latin1.rs:2",
+    "src/nofinal.rs:1",
+    "src/one/a.rs:1",
+    "src/one/a.rs:3",
+    "src/two/b.rs:2",
+    "web/app.ts:3",
+];
+
+/// Renames REQ-LOGIN in `project`, whose files were `before`, and requires that this rewrites the
+/// markers of [`CODE`] and leaves the files that are no input. Requires the same files and the CLI's
+/// JSON result of `mara mcp` in another project of `build`, which it returns.
+#[track_caller]
+fn renames_only_markers(project: &Project, before: &Tree, build: impl Fn() -> Project) -> Project {
+    let result = project.json(&RENAME, 0);
     assert_eq!(
         result["files"],
         json!([
@@ -131,23 +143,8 @@ fn renames_markers_and_nothing_else_in_code() {
         assert_eq!(before[path], after[path], "{path}");
     }
     assert_eq!(project.problems(), []);
-    assert_eq!(
-        project.code_links("REQ-SIGN-IN"),
-        [
-            "scripts/tool.py:2",
-            "src/crlf.rs:1",
-            "src/latin1.rs:2",
-            "src/nofinal.rs:1",
-            "src/one/a.rs:1",
-            "src/one/a.rs:3",
-            "src/two/b.rs:2",
-            "web/app.ts:3"
-        ]
-    );
-    assert_eq!(project.code_links("REQ-LOGIN-AUDIT"), ["src/one/a.rs:7"]);
 
-    // Through `mara mcp`: the same files and the CLI's JSON result.
-    let other = renamed();
+    let other = build();
     let mut mcp = other.mcp();
     let answer = mcp.call(
         "item_rename",
@@ -158,6 +155,16 @@ fn renames_markers_and_nothing_else_in_code() {
     for (path, _) in CODE {
         assert!(other.bytes(path) == project.bytes(path), "{path}");
     }
+    other
+}
+
+#[test]
+fn renames_markers_and_nothing_else_in_code() {
+    let project = renamed();
+    assert_eq!(project.problems(), []);
+    renames_only_markers(&project, &project.tree(), renamed);
+    assert_eq!(project.code_links("REQ-SIGN-IN"), MARKERS);
+    assert_eq!(project.code_links("REQ-LOGIN-AUDIT"), ["src/one/a.rs:7"]);
 }
 
 /// Rust raw strings holding code examples with marker-like lines that name REQ-LOGIN: no
@@ -189,77 +196,15 @@ fn renames_markers_and_nothing_else_with_grammars() {
     let project = installed();
     assert_eq!(project.problems(), []);
     let before = project.tree();
-    let markers = sources(&project, "REQ-LOGIN");
-    assert_eq!(
-        markers,
-        [
-            "scripts/tool.py:2",
-            "src/crlf.rs:1",
-            "src/latin1.rs:2",
-            "src/nofinal.rs:1",
-            "src/one/a.rs:1",
-            "src/one/a.rs:3",
-            "src/two/b.rs:2",
-            "web/app.ts:3"
-        ]
-    );
+    assert_eq!(sources(&project, "REQ-LOGIN"), MARKERS);
     // Each marker before a declaration, or after code in one, is owned by it.
     let owners = project.json(&["relation", "list", "src/one/a.rs:3"], 0);
     assert_eq!(owners["node"]["declaration"], "login");
     assert_eq!(owners["connections"].as_array().unwrap().len(), 2);
 
-    let result = project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 0);
-    assert_eq!(
-        result["files"],
-        json!([
-            "docs/design.mara.md",
-            "scripts/tool.py",
-            "src/crlf.rs",
-            "src/latin1.rs",
-            "src/nofinal.rs",
-            "src/one/a.rs",
-            "src/two/b.rs",
-            "web/app.ts",
-            "docs/req.mara.md"
-        ])
-    );
-    for (path, template) in CODE {
-        assert!(
-            project.bytes(path) == with_id(template, "REQ-SIGN-IN"),
-            "{path}"
-        );
-    }
-    let after = project.tree();
-    for path in [
-        "src/raw.rs",
-        "src/notes.txt",
-        "src/ignored.rs",
-        "src/nested/inner.rs",
-        "src/link.rs",
-        "extern/real.rs",
-    ] {
-        assert_eq!(before[path], after[path], "{path}");
-    }
-    let mode = fs::metadata(project.path("scripts/tool.py"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o7777, 0o755);
-    assert_eq!(project.problems(), []);
-    assert_eq!(sources(&project, "REQ-SIGN-IN"), markers);
-
-    // Through `mara mcp`: the same files and the CLI's JSON result.
-    let other = installed();
-    let mut mcp = other.mcp();
-    let answer = mcp.call(
-        "item_rename",
-        json!({"id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN"}),
-    );
-    drop(mcp);
-    assert_eq!(answer, result);
-    for (path, _) in CODE {
-        assert!(other.bytes(path) == project.bytes(path), "{path}");
-    }
+    let other = renames_only_markers(&project, &before, installed);
+    assert_eq!(before["src/raw.rs"], project.tree()["src/raw.rs"]);
+    assert_eq!(sources(&project, "REQ-SIGN-IN"), MARKERS);
     assert!(other.bytes("src/raw.rs") == RAW);
 }
 
@@ -376,12 +321,7 @@ enum Stop {
 /// row.
 #[test]
 fn stops_a_rename_at_each_code_file() {
-    assert_ne!(
-        // SAFETY: `geteuid` has no preconditions.
-        unsafe { libc::geteuid() },
-        0,
-        "the rename-fails case needs a user without CAP_DAC_OVERRIDE"
-    );
+    needs_file_permissions();
     let learned = two_code_files();
     let (output, pauses) = paused(learned.mara(&RENAME, &[]), |_, _| {});
     assert!(output.status.success(), "{output:?}");
