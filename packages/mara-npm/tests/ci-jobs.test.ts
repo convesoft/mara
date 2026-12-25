@@ -1,6 +1,6 @@
 // The jobs of CI (.github/workflows/ci.yml). Each architecture's required check waits for every
-// job of that architecture, so that a new job cannot be left out of it, and the native shards
-// cover every part of their tests once.
+// job of that architecture by name, so that a new job cannot be left out of it, and the native
+// shards cover every part of their tests once.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -44,25 +44,21 @@ for (const [os, names] of checks) {
     assert.equal(field(gate, "run"), `test "$RESULTS" = '${names.map(() => "success").join(" ")}'`);
   });
 
-  test(`the suites of ${os} are the three of checks.yml, and the native shards cover every part once`, () => {
-    const suites = names.map((name) => field(jobs.get(name)!, "suite"));
-    assert.deepEqual(suites.toSorted(), ["hosts", "native", "release"]);
-    for (const name of names) {
-      const block = jobs.get(name)!;
-      if (field(block, "suite") !== "native") {
-        assert.ok(!block.includes("matrix:"), `${name} runs once`);
-        continue;
-      }
-      // Each entry is one part, and the count of entries is the number of parts. An entry that
-      // repeats or is missing would leave a part of the tests out.
-      const entries = block.match(/^ +shard: \[(.*)\]$/m)?.[1].split(", ").map(Number);
-      assert.ok(entries, `${name} has a matrix of shards`);
-      assert.deepEqual(
-        entries,
-        entries.map((_, index) => index + 1),
-      );
-      assert.ok(block.includes("shard: ${{ matrix.shard }}\n"), `${name} passes its shard`);
-      assert.ok(block.includes("shards: ${{ strategy.job-total }}\n"), `${name} passes the count`);
-    }
+  test(`${os} runs Hosts, Release and every Native shard once, each as a job of its own`, () => {
+    const blocks = names.map((name) => jobs.get(name)!);
+    // A matrix reports one result for all its jobs, so the required check could not tell them apart.
+    for (const block of blocks) assert.ok(!block.includes("matrix:"));
+    const native = blocks.filter((block) => field(block, "suite") === "native");
+    assert.ok(native.length > 0, "a job runs the native tests");
+    assert.deepEqual(
+      blocks.map((block) => field(block, "suite")).toSorted(),
+      ["hosts", ...native.map(() => "native"), "release"],
+    );
+    // Each job runs one part of `shards`. A part that repeats or is missing would leave tests out.
+    assert.deepEqual(
+      native.map((block) => Number(field(block, "shard"))).toSorted(),
+      native.map((_, index) => index + 1),
+    );
+    for (const block of native) assert.equal(field(block, "shards"), String(native.length));
   });
 }
