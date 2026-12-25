@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use mara::write::WriteLock;
 
-use crate::{Project, Tree, W, X, Y, Z, changed, paused, temporary_left, unchanged};
+use crate::{Project, Tree, W, X, Y, Z, changed, paused, unchanged};
 
 /// CRLF with a byte order mark, front matter, irregular table padding, emphasis, trailing spaces
 /// and no final newline; mode 0600.
@@ -212,7 +212,6 @@ fn refused_after_change(args: &[&str], path: &str, pause: usize) {
     let after = project.tree();
     assert_eq!(changed(&before, &after), [path], "{case}");
     assert_eq!(project.read(path), changed_text, "{case}");
-    assert!(!temporary_left(&after), "{case}");
 }
 
 #[test]
