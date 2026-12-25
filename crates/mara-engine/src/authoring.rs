@@ -315,7 +315,7 @@ fn unknown_field(
     EditError::invalid(format!("{why}; edit undeclared rows by hand"))
 }
 
-/// `: it declares <labels>` for a message, or nothing when the type declares no field.
+/// `: it declares <labels>` for a message, or `: it declares no field`.
 fn fields_of(declared: &TypeDecl) -> String {
     let labels: Vec<String> = declared
         .fields
@@ -328,7 +328,7 @@ fn fields_of(declared: &TypeDecl) -> String {
     }
 }
 
-/// The body of a request, refused when it holds no text (`empty-body`).
+/// The body of a request, refused when it holds no text (`invalid-item`).
 fn body(body: &str) -> Result<&str, EditError> {
     match body.trim().is_empty() {
         true => Err(EditError::invalid(
@@ -463,14 +463,12 @@ fn own_item(
     // A replacement body must add a block even if the old item already lacked one.
     // Link definitions alone would leave the body empty and accumulate on every retry.
     if problems.len() > old_problems || (body_end.is_some() && item.body.is_empty()) {
-        let listed: Vec<String> = problems
+        let listed = problems
             .iter()
-            .map(|diagnostic| format!("{} ({})", diagnostic.message, diagnostic.code))
-            .collect();
-        let count = listed.len();
+            .map(|diagnostic| format!("{} ({})", diagnostic.message, diagnostic.code));
         return refuse(format!(
             "the item would read with problems: {}",
-            validation::list(listed, count)
+            validation::list(listed, problems.len())
         ));
     }
     Ok(index)

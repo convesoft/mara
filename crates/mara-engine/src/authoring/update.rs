@@ -109,7 +109,7 @@ pub fn update(
         if !already_written(text, &file.document, item, &splice.text) {
             write::check_html(&file.document, |at| item.body.contains(&at))
                 .map_err(|why| EditError::misread(path, &why))?;
-            body_at = Some(splices.len());
+            body_at = Some(splice.range.start);
             splices.push(splice);
         }
     }
@@ -129,10 +129,10 @@ pub fn update(
     }
 
     // Stable, so rows added at the table's end come before a body inserted there.
-    let mut order: Vec<usize> = (0..splices.len()).collect();
-    order.sort_by_key(|&at| splices[at].range.start);
-    let body_at = body_at.map(|at| order.iter().position(|&other| other == at).unwrap());
-    let splices: Vec<Splice> = order.into_iter().map(|at| splices[at].clone()).collect();
+    splices.sort_by_key(|splice| splice.range.start);
+    // The body was pushed last, so it is the last splice that starts where it does.
+    let body_at =
+        body_at.map(|start| splices.partition_point(|splice| splice.range.start <= start) - 1);
     if splices
         .windows(2)
         .any(|pair| pair[0].range.end > pair[1].range.start)
@@ -154,6 +154,7 @@ pub fn update(
     let new = read_back(&mut ReadBack::knowing(snapshot), path, file, &splices, work)?;
     // Every change comes after the anchor, which stays where it is.
     let found = own_item(path, &new, item.span.start, body_end, old_problems)?;
+    let written = summary(path, &new.document.items[found]);
     let files = match *new.contents == *file.contents {
         true => Vec::new(),
         false => {
@@ -171,14 +172,14 @@ pub fn update(
             }
             vec![WrittenFile {
                 path: path.to_owned(),
-                contents: new.contents.clone(),
-                document: new.document.clone(),
+                contents: new.contents,
+                document: new.document,
                 created: false,
             }]
         }
     };
     Ok(Written {
-        item: summary(path, &new.document.items[found]),
+        item: written,
         files,
         relation: None,
     })

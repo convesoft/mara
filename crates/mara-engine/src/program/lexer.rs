@@ -17,7 +17,7 @@ pub struct Token {
 pub enum Kind {
     /// A name: `[A-Za-z_][A-Za-z0-9_]*`, but not `_` alone.
     Ident(String),
-    /// An integer literal's magnitude, at most 2^31; `decimal` tells `0x` and `0b` apart.
+    /// An integer literal's magnitude, at most 2^31; `decimal` is false for `0x` and `0b`.
     Number {
         value: u32,
         decimal: bool,

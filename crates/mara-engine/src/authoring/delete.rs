@@ -25,7 +25,7 @@ pub fn delete(
     let index = resolve_item(snapshot, address)?;
     write::check_inbound(snapshot).map_err(|(path, why)| EditError::misread(path, &why))?;
     let summary = ItemSummary::of(snapshot, index);
-    let name = summary.id.clone().unwrap_or_else(|| summary.mid.clone());
+    let name = summary.id.as_deref().unwrap_or(&summary.mid);
     let mut places: Vec<Diagnostic> = Vec::new();
     for edge in snapshot.incoming(&summary.mid) {
         if edge.item == Some(index) {

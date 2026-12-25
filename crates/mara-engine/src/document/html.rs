@@ -24,7 +24,6 @@ pub(super) struct HtmlBlock {
     swallowed: bool,
 }
 
-/// What one line of an HTML block holds.
 pub(super) enum HtmlLine<'l> {
     Other,
     /// The line is a MID anchor; its MID.
