@@ -138,22 +138,36 @@ fn lists_one_hop_with_source_locations() {
         ]
     );
     // B's other relations are not A's neighbours'.
-    assert_eq!(connections(&project, &["src/a.rs:2"]).len(), 1);
+    assert_eq!(
+        connections(&project, &["src/a.rs:2"]),
+        ["relation implements outgoing REQ-A @src/a.rs:2"]
+    );
 }
 
 #[test]
 fn narrows_by_relation_name() {
     let project = example();
-    let only = connections(&project, &["REQ-A", "--relation", "satisfies"]);
-    assert_eq!(only.len(), 2);
-    assert!(
-        only.iter()
-            .all(|c| c.starts_with("relation satisfies outgoing")),
-        "{only:?}"
+    let at = |path: &str, start: &str| format!("{path}:{}", line_of(&project, path, start));
+    assert_eq!(
+        connections(&project, &["REQ-A", "--relation", "satisfies"]),
+        [
+            format!(
+                "relation satisfies outgoing NEED-ONE @{}",
+                at("docs/a.mara.md", "| Satisfies | [NEED-ONE]")
+            ),
+            format!(
+                "relation satisfies outgoing NEED-TWO @{}",
+                at("docs/a.mara.md", "| Satisfies | [NEED-TWO]")
+            ),
+        ]
     );
-    let inverse = connections(&project, &["REQ-A", "--relation", "Refined by"]);
-    assert_eq!(inverse.len(), 1);
-    assert!(inverse[0].starts_with("relation refined_by incoming REQ-B"));
+    assert_eq!(
+        connections(&project, &["REQ-A", "--relation", "Refined by"]),
+        [format!(
+            "relation refined_by incoming REQ-B @{}",
+            at("docs/b.mara.md", "| Refines")
+        )]
+    );
     assert_eq!(
         connections(&project, &["REQ-A", "--relation", "refines"]),
         [] as [&str; 0]
@@ -228,7 +242,10 @@ fn every_kind_of_node_that_get_reads_lists_its_connections() {
         assert_eq!(listed["node"]["kind"], got["node"]["kind"], "{node}");
     }
     assert_eq!(
-        connections(&project, &["docs/b.mara.md", "--relation", "satisfies"]).len(),
-        1
+        connections(&project, &["docs/b.mara.md", "--relation", "satisfies"]),
+        [format!(
+            "relation satisfies outgoing NEED-THREE @docs/b.mara.md:{}",
+            at("| Satisfies")
+        )]
     );
 }

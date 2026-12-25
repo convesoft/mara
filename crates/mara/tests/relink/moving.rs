@@ -329,16 +329,26 @@ fn rewrites_only_destinations_even_when_labels_and_titles_repeat_them() {
             inbound("sub/c.mara.md")
         )
     );
-    for path in ["overview.txt", "example.svg", "../top.txt"] {
+    // Each destination that Mara wrote, resolved from the new file's directory, names the file
+    // that it named before the move.
+    let moved = project.read(destination);
+    for (link, target) in [
+        ("[Read](", "docs/overview.txt"),
+        ("![example](", "docs/example.svg"),
+        ("[`x](overview.txt)`](", "docs/overview.txt"),
+        ("[other](", "docs/other.mara.md"),
+        ("[REQ-OTHER](", "docs/other.mara.md"),
+        ("[up](", "top.txt"),
+        ("[file]: <", "docs/overview.txt"),
+        ("[icon]: ", "docs/example.svg"),
+    ] {
+        let (_, written) = moved.split_once(link).unwrap();
+        let path = written.split(['?', '#', ')', '>', ' ']).next().unwrap();
+        let resolved = project.path("docs/sub").join(path).canonicalize();
         assert_eq!(
-            project
-                .path(&format!("docs/sub/../{path}"))
-                .canonicalize()
-                .unwrap(),
-            project
-                .path(&format!("docs/{path}"))
-                .canonicalize()
-                .unwrap()
+            resolved.ok(),
+            Some(project.path(target).canonicalize().unwrap()),
+            "{link}{path}"
         );
     }
     assert_eq!(project.problems(), []);

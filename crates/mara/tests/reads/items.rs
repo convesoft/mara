@@ -22,8 +22,11 @@ fn lists_every_item_once_in_path_and_source_order() {
         ["NEED-ONE", "REQ-ONE", "REQ-TWO", "DES-ONE"]
     );
     let first = &page["items"][0];
-    assert!(first["path"].is_string(), "{first}");
-    assert!(first["line"].is_u64(), "{first}");
+    assert_eq!(
+        (first["path"].as_str(), first["line"].as_u64()),
+        (Some("docs/a.mara.md"), Some(1)),
+        "{first}"
+    );
     assert_eq!(
         (
             first["kind"].as_str(),
@@ -51,9 +54,17 @@ fn a_summary_omits_the_body() {
     );
     let run = project.run(&["item", "list", "--format", "json"]).ok();
     assert_eq!(names(&run.json()["items"]), ["REQ-BIG"]);
-    assert!(!run.stdout.contains("uniquelastword"), "{}", run.stdout);
     let human = project.run(&["item", "list"]).ok();
-    assert!(!human.stdout.contains("uniquelastword"));
+    assert!(
+        human.stdout.contains("REQ-BIG"),
+        "no REQ-BIG in {:?}",
+        human.stdout
+    );
+    for out in [&run.stdout, &human.stdout] {
+        for word in ["filler", "uniquelastword"] {
+            assert!(!out.contains(word), "{word:?} of the body in {out}");
+        }
+    }
 }
 
 #[test]

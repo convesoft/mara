@@ -18,7 +18,13 @@ fn reads(id: &str) -> [Vec<&str>; 6] {
     ]
 }
 
-/// A project at `relative` whose only item is REQ-<name>.
+/// The description of the type `requirement` in the schema of the project `name`.
+fn description(name: &str) -> String {
+    format!("An obligation of {name}.")
+}
+
+/// A project at `relative` whose only item is REQ-<name> and whose schema holds the
+/// [`description`] of `name`.
 fn add_project(project: &Project, relative: &str, name: &str, n: u32) {
     let at = |path: &str| {
         if relative.is_empty() {
@@ -28,7 +34,10 @@ fn add_project(project: &Project, relative: &str, name: &str, n: u32) {
         }
     };
     project.write(&at(".mara/config.toml"), CONFIG);
-    project.write(&at(".mara/schema.toml"), SCHEMA);
+    project.write(
+        &at(".mara/schema.toml"),
+        &SCHEMA.replace("An obligation.", &description(name)),
+    );
     project.write(
         &at("docs/d.mara.md"),
         &item(
@@ -52,8 +61,8 @@ fn nested() -> Project {
 }
 
 /// Runs every read in `directory` with `extra` arguments and requires that it reads only the
-/// project whose item is REQ-<name>, with `documents` documents: the IDs it returns and the files
-/// it reads.
+/// project whose item is REQ-<name>, with `documents` documents: the IDs or the declaration it
+/// returns and the files it reads.
 fn uses_only(project: &Project, directory: &str, extra: &[&str], name: &str, documents: u64) {
     for read in reads(&format!("REQ-{name}")) {
         let mut all = read.clone();
@@ -72,7 +81,18 @@ fn uses_only(project: &Project, directory: &str, extra: &[&str], name: &str, doc
             "search" => names(&page["results"]),
             "item" => names(&page["items"]),
             "get" | "relation" => vec![page["node"]["id"].as_str().unwrap().to_owned()],
-            _ => continue,
+            _ => {
+                let declarations = page["declarations"].as_array().unwrap();
+                let requirement = (declarations.iter())
+                    .find(|declaration| declaration["name"] == "requirement")
+                    .unwrap_or_else(|| panic!("{all:?} in {directory}: no requirement: {page}"));
+                assert_eq!(
+                    requirement["description"],
+                    description(name),
+                    "{all:?} in {directory}"
+                );
+                continue;
+            }
         };
         assert!(
             found

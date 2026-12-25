@@ -48,6 +48,12 @@ fn a_cli_write_and_an_mcp_create_at_once() {
         let call = server.call("item_create", create(&format!("By MCP {round}")));
         let output = child.wait_with_output().unwrap();
         let cli_json: Value = serde_json::from_slice(&output.stdout).unwrap();
+        // Both requests are valid, so the only failure is a refused edit, with exit status 1.
+        assert!(
+            matches!(output.status.code(), Some(0 | 1)),
+            "{}: {cli_json}",
+            output.status
+        );
         let document = dir.read("docs/reqs.mara.md");
         for (ok, json) in [
             (output.status.success(), cli_json),
@@ -61,7 +67,7 @@ fn a_cli_write_and_an_mcp_create_at_once() {
                     "{json}"
                 );
             } else {
-                assert!(json["error"]["code"].is_string(), "{json}");
+                assert_eq!(json["error"]["code"], "changed-file", "{json}");
             }
         }
     }

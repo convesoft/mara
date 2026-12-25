@@ -5,10 +5,20 @@ use std::fs;
 
 use serde_json::{Value, json};
 
+use crate::protocol::{TOOLS, tool_names};
 use crate::{
     CliRun, Dir, GATE_PROGRAM, QUERY_ENTRIES, Server, Usage, cli, engineering_project, gate_args,
     mcp_request, no_work, pair_mids, same_files, usage,
 };
+
+/// The `code` of each record of the array `records` of `result`: its diagnostics or repairs.
+fn codes<'r>(result: &'r Value, records: &str) -> Vec<&'r str> {
+    let array = result[records].as_array();
+    let array = array.unwrap_or_else(|| panic!("no array {records:?}: {result}"));
+    (array.iter())
+        .map(|record| record["code"].as_str().unwrap())
+        .collect()
+}
 
 /// A project, the MCP server started in it, and what turns a CLI request into its tool call.
 struct Parity {
@@ -971,9 +981,16 @@ fn an_agent_works_through_mcp_as_through_the_cli() {
          Written without an anchor.\n",
     );
     let invalid = p.expect(&["project", "validate"], 1);
-    assert_ne!(invalid["diagnostics"], json!([]));
+    // The item without an anchor, then the link to the need that moved with its document.
+    assert_eq!(
+        codes(&invalid, "diagnostics"),
+        ["incomplete-item", "stale-link-path"]
+    );
     let fixed = p.expect(&["project", "fix"], 0);
-    assert_ne!(fixed["repairs"], json!([]));
+    assert_eq!(
+        codes(&fixed, "repairs"),
+        ["incomplete-item", "bare-id-value", "stale-link-path"]
+    );
     assert_eq!(
         p.expect(&["project", "validate"], 0)["diagnostics"],
         json!([])
@@ -1247,10 +1264,15 @@ fn undeclared_or_malformed_arguments_are_rejected_before_anything_runs() {
     }
     // Every tool refuses an undeclared parameter.
     let mut server = Server::start(&dir.root(), &[]);
-    for tool in server.tools() {
-        let name = tool["name"].as_str().unwrap();
+    let tools = server.tools();
+    assert_eq!(tool_names(&tools), TOOLS);
+    for name in tool_names(&tools) {
         let call = server.call(name, json!({"no-such-parameter": true}));
-        assert_eq!(call.json()["error"]["code"], "invalid-argument", "{name}");
+        assert!(call.is_error, "{name}: {call:?}");
+        let error = &call.json()["error"];
+        assert_eq!(error["code"], "invalid-argument", "{name}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("no-such-parameter"), "{name}: {message}");
     }
     let (_, stats) = server.finish();
     assert_eq!(stats, no_work());

@@ -60,33 +60,40 @@ fn no_read_changes_a_file_of_a_broken_project() {
     )
     .replace('\n', "\r\n");
     project.write("docs/a.mara.md", &text);
+    let before = tree(&project.root());
     let page = project
         .run(&["item", "list", "--limit", "1", "--format", "json"])
         .ok()
         .json();
     let cursor = page["next_cursor"].as_str().unwrap().to_owned();
-    let before = tree(&project.root());
-    let reads: Vec<Vec<&str>> = vec![
-        vec!["search", "word"],
-        vec!["search", "word", "--format", "json"],
-        vec!["get", "REQ-BROKEN"],
-        vec!["get", "docs/a.mara.md:3", "--format", "json"],
-        vec!["get", "docs/a.mara.md"],
-        vec!["relation", "list", "REQ-BROKEN"],
-        vec!["item", "list", "--cursor", &cursor],
-        vec!["schema", "list"],
-        vec!["schema", "get", "requirement"],
-        // Failing requests.
-        vec!["get", "REQ-MISSING"],
-        vec!["relation", "list", "docs/a.mara.md"],
-        vec!["item", "list", "--type", "requirement", "--cursor", &cursor],
-        vec!["schema", "get", "missing"],
-        vec!["search", "word", "--limit", "0"],
-        vec!["item", "list", "--no-such-option"],
+    assert!(
+        tree(&project.root()) == before,
+        "the first read changed the project tree"
+    );
+    // Each read with its exit status.
+    let reads: Vec<(Vec<&str>, i32)> = vec![
+        (vec!["search", "word"], 0),
+        (vec!["search", "word", "--format", "json"], 0),
+        (vec!["get", "REQ-BROKEN"], 0),
+        (vec!["get", "docs/a.mara.md:3", "--format", "json"], 0),
+        (vec!["get", "docs/a.mara.md"], 0),
+        (vec!["relation", "list", "REQ-BROKEN"], 0),
+        (vec!["relation", "list", "docs/a.mara.md"], 0),
+        (vec!["item", "list", "--cursor", &cursor], 0),
+        (vec!["schema", "list"], 0),
+        (vec!["schema", "get", "requirement"], 0),
+        // Requests that fail, then requests that are rejected.
+        (vec!["get", "REQ-MISSING"], 1),
+        (
+            vec!["item", "list", "--type", "requirement", "--cursor", &cursor],
+            1,
+        ),
+        (vec!["schema", "get", "missing"], 1),
+        (vec!["search", "word", "--limit", "0"], 2),
+        (vec!["item", "list", "--no-such-option"], 2),
     ];
-    for read in reads {
-        let run = project.run(&read);
-        assert!(run.status <= 2, "{read:?}: {run:#?}");
+    for (read, status) in reads {
+        project.run(&read).status(status);
         assert!(
             tree(&project.root()) == before,
             "{read:?} changed the project tree"
