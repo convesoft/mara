@@ -104,6 +104,24 @@ An operation reads code only when its result holds something from code.
 | `typescript` | 0.23.2 | `ts`, `mts`, `cts` | `//`, `*` |
 | [`yaml`](#yaml-files) | 0.7.2 | `yml`, `yaml` | `#` |
 
+### Add a built-in language
+
+The catalog entry names Mara's own queries at a commit of `main`, so merge the queries before the entry.
+
+1. Write the queries in `queries/<language>/`: `tags.scm` if the grammar's release has none or lacks declarations, and `tests.scm` if Mara finds the language's [tests](results.mara.md#test-declarations).
+2. Put the grammar's module and `LICENSE` in `crates/mara/tests/fixtures/grammars/<language>/`, with the release's `tags.scm` if Mara uses it. Add a row to `GRAMMARS` in `crates/mara/tests/support/grammars.rs`.
+3. Add the entry to `crates/mara/src/cli/code/catalog.toml`. Add the language to the [table above](#built-in-languages).
+4. Add a row to `CASES` in `crates/mara/tests/code/languages.rs`. It holds the include patterns and comment prefixes that `code add` declares, and a file with one declaration, two markers and marker-like text in strings.
+
+The tests of `languages.rs` fail for a language of the catalog without a row. For each row they check four cases:
+
+- the block that `code add <language>` writes to the configuration
+- the declaration that owns each marker
+- the text that `get` returns for the declaration
+- one `unavailable-grammar` and links by line when the grammar is missing, and the refusal of `item rename`
+
+Test what only this language has in `crates/mara/tests/code/<language>.rs`. The helpers in `declarations.rs` beside it check a test query.
+
 ## Apex files
 
 `mara code add apex` indexes `**/*.cls`, `**/*.trigger` and `**/*.apex` with [tree-sitter-sfapex](https://github.com/aheber/tree-sitter-sfapex).

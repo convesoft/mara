@@ -12,12 +12,13 @@ use std::time::Duration;
 use serde_json::Value;
 use socket2::{Domain, Socket, Type};
 
-use crate::catalog::{Catalog, tests_path};
+use crate::catalog::{Catalog, committed, entries, tests_path};
 use crate::grammar::{at, links};
 use crate::grammar_server::{GrammarServer, code_add};
 use crate::grammars::{
     checksum, declaration, fixture, grammar_pin, test_query, tests_pin, version,
 };
+use crate::languages::case;
 use crate::{Project, Tree, paused, unchanged};
 
 const MARKED: &str = "// @mara implements REQ-LOGIN\npub fn login() {}\n";
@@ -669,24 +670,12 @@ fn adds_a_grammar_with_several_tags_queries() {
 /// confirms that the real repositories serve those files.
 #[test]
 fn the_built_in_catalog_pins_the_fixture_grammars() {
-    let catalog: toml::Table =
-        toml::from_str(include_str!("../../src/cli/code/catalog.toml")).unwrap();
-    let languages = catalog["languages"].as_table().unwrap();
-    for (language, entry) in languages {
+    for (language, entry) in &entries() {
         let grammar = fixture(language);
         let version = grammar.version;
         assert_eq!(entry["version"].as_str(), Some(version), "{language}");
         let pinned = grammar.checksum();
         assert_eq!(entry["checksum"].as_str(), Some(&*pinned), "{language}");
-        let shown = |commit: &str, path: &str| {
-            let show = std::process::Command::new("git")
-                .args(["show", &format!("{commit}:{path}")])
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
-                .output()
-                .unwrap();
-            assert!(show.status.success(), "{language}: {show:?}");
-            show.stdout
-        };
         let is_commit =
             |part: &str| part.len() == 40 && part.bytes().all(|b| b.is_ascii_hexdigit());
         // One of Mara's own files at a commit, or a file of the grammar at its release or a commit.
@@ -694,7 +683,7 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
             let own = url.strip_prefix("https://raw.githubusercontent.com/convesoft/mara/");
             match own.and_then(|own| own.split_once('/')) {
                 Some((commit, path)) => {
-                    assert!(shown(commit, path) == contents, "{language}: {url}")
+                    assert!(committed(commit, path) == contents, "{language}: {url}")
                 }
                 None => {
                     let released = url.contains(&format!("/v{version}/"));
@@ -709,7 +698,7 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
         // The later tags queries are those of the grammars that this one extends.
         serves(entry["tags"][0].as_str().unwrap(), &grammar.tags);
         if let Some(tests) = entry.get("tests") {
-            let query = shown(
+            let query = committed(
                 tests["commit"].as_str().unwrap(),
                 &format!("queries/{language}/tests.scm"),
             );
@@ -745,13 +734,13 @@ fn the_catalog_lists_every_checksum_it_replaced() {
             .collect()
     };
     let parse = |text: &str| -> toml::Table { toml::from_str(text).unwrap() };
-    let now = parse(include_str!("../../src/cli/code/catalog.toml"));
+    let now = entries();
     let log = git(&["log", "--format=%H", "--", PATH]);
     let mut replaced = 0;
     for commit in log.lines() {
         let then = parse(&git(&["show", &format!("{commit}:{PATH}")]));
         for (language, entry) in then["languages"].as_table().unwrap() {
-            let current = &now["languages"][language];
+            let current = &now[language];
             for checksum in checksums(entry) {
                 if checksums(current).contains(&checksum) {
                     continue;
@@ -774,81 +763,19 @@ fn the_catalog_lists_every_checksum_it_replaced() {
 #[test]
 #[ignore = "fetches the catalog's grammars from their real repositories"]
 fn adds_each_catalog_language_from_its_real_repository() {
-    let catalog = include_str!("../../src/cli/code/catalog.toml");
-    let entries: toml::Table = toml::from_str(catalog).unwrap();
-    let languages =
-        (catalog.lines()).filter_map(|line| line.strip_prefix("[languages.")?.strip_suffix(']'));
-    for language in languages {
-        let (path, sample, declaration) = match language {
-            "rust" => ("src/lib.rs", MARKED, "login"),
-            "css" => (
-                "web/login.css",
-                "/* @mara implements REQ-LOGIN */\n.login {}\n",
-                ".login",
-            ),
-            "html" => (
-                "templates/login.html",
-                "<!-- @mara implements REQ-LOGIN -->\n<form action=\"/login\"></form>\n",
-                "form",
-            ),
-            "python" => (
-                "scripts/login.py",
-                "# @mara implements REQ-LOGIN\ndef login():\n    pass\n",
-                "login",
-            ),
-            "go" => (
-                "login.go",
-                "package login\n\n// @mara implements REQ-LOGIN\nfunc Login() {}\n",
-                "Login",
-            ),
-            "javascript" => (
-                "scripts/login.mjs",
-                "// @mara implements REQ-LOGIN\nexport function login() {}\n",
-                "login",
-            ),
-            "typescript" => (
-                "web/login.ts",
-                "// @mara implements REQ-LOGIN\nexport abstract class Login {}\n",
-                "Login",
-            ),
-            "shell" => (
-                "scripts/login.sh",
-                "# @mara implements REQ-LOGIN\nlogin() { :; }\n",
-                "login",
-            ),
-            "lean" => (
-                "Proofs/Login.lean",
-                "-- @mara implements REQ-LOGIN\ntheorem login : True := trivial\n",
-                "login",
-            ),
-            "postgres" => (
-                "db/login.sql",
-                "-- @mara implements REQ-LOGIN\nCREATE TABLE auth.login (id int);\n",
-                "auth.login",
-            ),
-            "apex" => (
-                "force-app/main/default/triggers/Login.trigger",
-                "// @mara implements REQ-LOGIN\ntrigger Login on User (before insert) {}\n",
-                "Login",
-            ),
-            "yaml" => (
-                ".github/workflows/login.yml",
-                "jobs:\n  # @mara implements REQ-LOGIN\n  login:\n    needs: build\n",
-                "login",
-            ),
-            other => panic!("add a marked sample of {other} to this test"),
-        };
+    for (language, entry) in &entries() {
+        let case = case(language);
         let project = Project::new(&[]);
-        project.write(path, sample);
+        project.write(case.path, case.source);
         let result = project.json(&["code", "add", language], 0);
         assert_eq!(result["fetched"], true, "{language}: {result}");
-        let pins_tests = entries["languages"][language].get("tests").is_some();
+        let pins_tests = entry.get("tests").is_some();
         assert_eq!(result["tests"].is_object(), pins_tests, "{result}");
         let found = links(&project, "REQ-LOGIN", "implemented_by");
         assert_eq!(found.len(), 1, "{language}: {found:?}");
         assert_eq!(
             found[0].2,
-            Value::from(declaration),
+            Value::from(case.declaration),
             "{language}: {found:?}"
         );
     }

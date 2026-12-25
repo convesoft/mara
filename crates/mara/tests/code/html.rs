@@ -1,11 +1,9 @@
 //! Markers in HTML comments with tree-sitter-html and Mara's tags query, through the CLI and
 //! the daemon.
 
-use std::fs;
+use serde_json::json;
 
-use serde_json::{Value, json};
-
-use crate::grammar::{at, links, unavailable};
+use crate::grammar::{at, links};
 use crate::{Project, unchanged};
 
 const PATH: &str = "templates/login.html";
@@ -50,16 +48,11 @@ const PAGE: &str = r#"<!DOCTYPE html>
 </html>
 "#;
 
-/// A project with [`PAGE`] whose configuration declares HTML at the basic level.
-fn basic() -> Project {
-    let project = Project::new(&[]);
+/// A project with [`PAGE`] and the HTML grammar.
+fn with_grammar() -> Project {
+    let mut project = Project::new(&[]);
     project.declare("html", &["**/*.html"]);
     project.write(PATH, PAGE);
-    project
-}
-
-fn with_grammar() -> Project {
-    let mut project = basic();
     project.install_grammar("html");
     project
 }
@@ -151,43 +144,4 @@ fn a_rename_changes_only_the_ids_of_markers() {
     assert_eq!(project.read(PATH), expected(PAGE));
     assert_eq!(project.read("templates/crlf.html"), expected(&crlf));
     assert_eq!(project.problems(), []);
-}
-
-// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
-#[test]
-fn without_its_grammar_a_marker_is_at_its_line_and_edits_are_refused() {
-    let mut project = basic();
-    let (directory, line) = project.install_grammar("html");
-    project.json(&["relation", "list", "REQ-LOGIN"], 0);
-    fs::remove_dir_all(directory).unwrap();
-    let validated = project.json(&["project", "validate"], 1);
-    let problems = unavailable(&validated);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert_eq!(
-        (problems[0].0.as_str(), problems[0].1),
-        (".mara/config.toml", line)
-    );
-    assert!(
-        problems[0].2.contains("`mara code add html`"),
-        "{problems:?}"
-    );
-    // Only the grammar tells scripts, styles and attribute values from comments.
-    let marked = |id: &str| {
-        let found = links(&project, id, "implemented_by");
-        assert!(
-            found
-                .iter()
-                .all(|(_, line, name, source)| line == source && *name == Value::Null)
-        );
-        found
-            .into_iter()
-            .map(|(.., source)| source)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(marked("REQ-LOGIN"), [6, 8, 10, 14, 15, 20, 22, 31]);
-    assert_eq!(marked("REQ-LOGIN-AUDIT"), [31, 32]);
-    let before = project.tree();
-    let refused = project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 1);
-    assert_eq!(refused["error"]["code"], "unavailable-grammar");
-    unchanged(&before, &project.tree(), "a refused rename");
 }
