@@ -103,3 +103,9 @@ All breakages of `workflow.test.ts` were repeated on the new version, with those
 - `npm-07/f7`: an earlier step may not name a checked target or script command anywhere, so that a variable cannot hide it. An action of a marketplace must have a version, and any major version passes.
 
 All breakages of `workflow.test.ts` were repeated on the new version, with the two of the review, and so were its ten runs and the local checks.
+
+## Changes after the eighth review
+
+- `npm-07/f7`: the version of an action must be a number. The version before took its own placeholder `@v*` for one when the workflow held it.
+
+All breakages of `workflow.test.ts` were repeated on the new version, with the one of the review, and so were its ten runs and the local checks.

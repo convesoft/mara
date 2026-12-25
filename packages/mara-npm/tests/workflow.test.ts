@@ -17,6 +17,7 @@ interface Step {
   name?: string;
   uses?: string;
   run?: string;
+  shell?: string;
   with?: Record<string, unknown>;
   env?: Record<string, unknown>;
 }
@@ -61,9 +62,11 @@ function stepsOf(job: string, variables?: Record<string, string>) {
   return jobs[job].steps;
 }
 
-// What a step does: all its keys but its labels, with any version of an action of a marketplace.
+// What a step does: all its keys but its labels. An action of a marketplace may have any major
+// version, which is no string here, so that no reference in the workflow is taken for it.
 function effect({ id: _id, name: _name, ...step }: Step) {
-  return step.uses ? { ...step, uses: step.uses.replace(/^(?!\.\/)(.+)@v\d+$/, "$1@v*") } : step;
+  const action = step.uses?.match(/^(?!\.\/)(.+)@v\d+$/)?.[1];
+  return action ? { ...step, uses: { anyMajorOf: action } } : step;
 }
 
 // The place among `all`, the steps of a job or an action, of the one that does what `expected` does
@@ -380,9 +383,9 @@ test("Publish and Tag take the tarballs of the dry run that Prepare found, with 
     path.join(root, ".github", "actions", "release-tarballs", "action.yml"),
   );
   // Both steps, so that the second reads the directory that the first fills.
-  assert.deepEqual(action.runs.steps.map(effect), [
+  const expected: Step[] = [
     {
-      uses: "actions/download-artifact@v*",
+      uses: "actions/download-artifact@v8",
       with: {
         // Without the token the download ignores `run-id`.
         "github-token": "${{ inputs.run-id && github.token }}",
@@ -398,7 +401,8 @@ test("Publish and Tag take the tarballs of the dry run that Prepare found, with 
       env: { PACKAGES: "${{ inputs.packages }}", DIRECTORY: "${{ runner.temp }}/npm" },
       run: '"$GITHUB_WORKSPACE/.github/scripts/release-tarballs.sh" collect "$DIRECTORY"\n',
     },
-  ]);
+  ];
+  assert.deepEqual(action.runs.steps.map(effect), expected.map(effect));
 });
 
 test("a live run's Prepare looks for the dry run and hands on what it found", () => {
