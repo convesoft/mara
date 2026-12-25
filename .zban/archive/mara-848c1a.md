@@ -1,9 +1,10 @@
 ---
 title: Refresh the CI coverage baseline after each merge
-status: in-progress
+status: done
 type: task
 discovered_from: mara-jc2nb8
 created_at: 2026-12-24T23:20:52Z
+closed_at: 2026-12-25T09:46:33Z
 ---
 
 Goal: a pull request selects its tests against a baseline at most a merge or two behind `main`, and the refresh after a merge costs little more than its tests.
@@ -18,7 +19,7 @@ Known limit, measured on 2026-12-24 with nx-rust 1.0.0-rc.7: a diff collection r
 - [x] `docs/distribution.mara.md` describes the refresh and its limit
 - [x] A refresh started by hand from the branch passes on both architectures, with its duration recorded here
 - [x] After the merge, the push run publishes a baseline
-- [ ] A pull request with the scope `affected` restores that baseline and selects single tests of `mara`
+- [x] A pull request with the scope `affected` restores that baseline and selects single tests of `mara`
 - [x] When an nx-rust release collects in full where a diff collection cannot restore selection, upgrade and remove the limit from the docs
 - [x] With that release, a refresh started by hand on a runner runs only the tests it plans
 
@@ -67,3 +68,19 @@ A scheduled run of the old workflow (51761150410, at `4a17f6d` with nx-rust 1.0.
 Still open: pull request #289 was the first after the merge, but it changes `AGENTS.md`, which gives the scope `full`, so its Hosts job restored no baseline. The first pull request with the scope `affected` shows the rest.
 
 Not seen on a runner yet: a refresh that re-collects and stores some tests after a change to Rust code.
+
+Pull request #290 (`crates/mara/src/cli/code/catalog.rs` and issue files, base `d37143b`) showed the rest in CI run 51764355739. Its Hosts jobs had the scope `affected`, restored `affected-v2-<arch>-d37143b…-51761449781-1`, and every Rust task ran in test mode `affected:d37143b…` with one commit. `mara:test` ran 26 selected tests in about 50 s with 412 skipped, and the Hosts job took 194 s on x64 and 185 s on arm. Pull request #279 had run 717 tests of `mara` in 644 s on x64.
+
+Its merge (`32b72d2`) started run 51764814895, the first refresh after a change to Rust code, green on both architectures. nx-rust chose the diff collection, one commit behind. cargo-affected planned 8 tests (1 affected, 7 new), nextest ran those 8 in 8 s with 1,010 skipped, and 2 tests with 48 ranges were stored. The collect step took 112 s on x64 and 162 s on arm. The selection check was skipped, as it should be after a diff collection, and the baseline of `32b72d2` was published on both architectures.
+
+## Summary of Changes
+
+- `.github/workflows/coverage.yml` refreshes the baseline after each push to `main`, lets nx-rust choose between a diff and a full collection, caches cargo-affected and the builds of the dependencies, runs the selection check after every collection of every test, publishes a refresh only while its commit is the tip of `main`, and keeps a baseline that stored nothing only if every test passed.
+- `.github/workflows/checks.yml` restores the newest baseline of the base commit, then the newest of any.
+- `@convesoft/nx-rust` is at 1.0.0-rc.8, and `docs/distribution.mara.md` describes the refresh.
+
+Proof: runs 51761449781 (full collection, selection check, publication), 51764355739 (a pull request restores and selects 26 tests) and 51764814895 (diff collection that stores 2 tests), read with `gh run view <id> --log`. `pnpm run checks:fast` exited 0 on the head with rc.8, and an independent review approved head `7264703`.
+
+Ruled out: a collection of every test after each merge, which the maintainer declined in favour of nx-rust's choice; an option to pass a filter to the collection, which nx-rust replaced by passing the planned tests itself; and removing the `default-filter` of `ci-affected`, which rc.8 made unnecessary.
+
+Left to other issues: `mara-10vndt` (the local script accepts "stored nothing" after a failed test). Not examined: why the first full collection on x64 took 15.5 min against 10 min on the branch.
