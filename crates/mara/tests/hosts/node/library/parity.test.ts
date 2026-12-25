@@ -73,7 +73,13 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
         const browserPage = await page();
         const library = "/package/index.js";
         if (host === "Workspace") {
+          // The library creates its workspace beside one that stays open on the page, and each
+          // answers for its own files.
+          assert.deepEqual(await browserPage.harness("create", encode(filesOf(roots.http))), {});
           calls = await browserPage.page.evaluate(clientCalls, { library, files: encode(original) });
+          const beside = await browserPage.harness("run", "item_list", { limit: 3 });
+          assert.deepEqual(beside, { result: cli(roots.http, "item_list", { limit: 3 }).json });
+          assert.deepEqual(await browserPage.harness("close"), {});
         } else {
           const { url, token } = await listening();
           const before = status(maraBin).served;

@@ -49,3 +49,13 @@ The review found the first round complete and one more loss. On `main` the case 
 Both cases now start the package's daemon themselves and require one answer of the daemon for each call of its client, and none for a call of the embedded client. `mara daemon start` does nothing when the daemon runs, so the cases no longer depend on their order.
 
 Proof: without the start, `library_parity` fails with "implemented: the daemon's answers", 0 for 1, while the comparison of the result still passes. With it, `pnpm nx run mara:test --skip-nx-cache --test hosts` passes its 14 tests.
+
+## Third fix round, after the review of `d8194571`
+
+The review found the daemon fix sound and audited what each case of the three old modules left behind for the cases after it: 14 cases of `library_parity`, 10 of `browser_limits` and 15 of `browser_programs`. One more dependency was lost. On `main` the case over four hosts left its browser workspace open on the page, and the case "Workspace handles JavaScript arguments and options" then created a second one through `createWorkspace`. No other test creates a workspace beside a live one.
+
+That case now opens a workspace of the page's harness first, lets the library create its own, and then requires that the first still lists the items of its own files, as the CLI does. Then it closes it.
+
+Proof: without the first workspace the case fails with a `TypeError` in place of the list. With it, `pnpm nx run mara:test --skip-nx-cache --test hosts` passes its 14 tests. No edit of the product was tried, so the proof is of the case's setup and not of a regression it would catch.
+
+The premise that failed twice: a split that moves cases unchanged keeps what they prove. It does not when a case relied on what an earlier case left behind, a running daemon or an open workspace. The audit above is the direct test of that premise for all three modules.
