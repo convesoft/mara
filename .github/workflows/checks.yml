@@ -57,7 +57,7 @@ jobs:
         env:
           PROFILE: ${{ inputs.suite == 'release' && steps.scope.outputs.release == 'true' && 'release' || 'debug' }}
           OS: ${{ inputs.os }}
-        run: echo "prefix=cargo-deps-v1-$OS-$RUNNER_ARCH-$PROFILE-" >> "$GITHUB_OUTPUT"
+        run: echo "prefix=cargo-deps-v2-$OS-$RUNNER_ARCH-$PROFILE-" >> "$GITHUB_OUTPUT"
 
       - name: Restore Cargo's build directories and registry
         id: cargo

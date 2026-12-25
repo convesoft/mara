@@ -99,7 +99,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target/affected/build-local
-          key: affected-build-v1-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: affected-build-v2-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
       # After the baseline, whose copy of the tool may be of an earlier pin.
       - name: Restore cargo-affected
         id: tool
@@ -215,4 +215,4 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target/affected/build-local
-          key: affected-build-v1-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: affected-build-v2-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
