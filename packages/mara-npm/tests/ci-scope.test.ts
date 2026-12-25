@@ -125,6 +125,8 @@ const suites = {
   [`${tests}/daemon/main.rs`]: `${include("shared.rs")}const RULES: &str = ".mara/rules/unused.rs";\n`,
   [`${tests}/hosts/fixtures.rs`]: `const FACTS: &str = include_str!("../support/facts.dl");\n`,
   [`${tests}/hosts/main.rs`]: "mod fixtures;\n",
+  [`${tests}/mcp/main.rs`]: include("inner.rs"),
+  [`${tests}/results/main.rs`]: include("nested/shared.rs"),
   [`${tests}/init.rs`]: `#[path = "support/shared.rs"]\nmod shared;\n`,
   [`${tests}/performance/main.rs`]: include("counts.rs"),
   [`${support}/shared.rs`]: "",
@@ -132,7 +134,8 @@ const suites = {
   [`${support}/counts.rs`]: "",
   [`${support}/unused.rs`]: "",
   [`${support}/inner.rs`]: "",
-  [`${support}/outer.rs`]: `#[path = "inner.rs"]\nmod inner;\n`,
+  [`${support}/nested/shared.rs`]: "",
+  [`${support}/outer.rs`]: `#[path = "./inner.rs"]\nmod inner;\n`,
 };
 const only = (names: string, extra = {}) => ({
   scope: "suites",
@@ -145,11 +148,12 @@ const only = (names: string, extra = {}) => ({
 
 for (const [name, files, expected] of [
   ["a support file runs its suites", { "shared.rs": "//" }, only("daemon init")],
+  ["a support file in a directory runs its own suites", { "nested/shared.rs": "//" }, only("results")],
   ["a support file of the hosts needs the browser", { "facts.dl": "a" }, only("hosts", { browser: "true" })],
   ["a support file of the performance suite runs the optimized tests", { "counts.rs": "//" }, only("performance", { release: "true" })],
   ["two support files run the suites of both", { "shared.rs": "//", "facts.dl": "a" }, only("daemon hosts init", { browser: "true" })],
   ["a support file that no suite includes falls back to the affected tests", { "unused.rs": "//" }, fallback],
-  ["a support file that another one includes falls back to the affected tests", { "inner.rs": "//" }, fallback],
+  ["a support file that a suite and another support file include falls back", { "inner.rs": "//" }, fallback],
   ["a deleted support file falls back, though a suite still names it", { "shared.rs": undefined }, fallback],
   ["a renamed support file falls back", { "unused.rs": undefined, "renamed.rs": "" }, fallback],
 ] as const) {
