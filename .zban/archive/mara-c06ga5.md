@@ -25,7 +25,7 @@ Proof:
 
 - `pnpm run checks:fast` passes. The npm tests rise from 236 to 246 and the Rust tests stay the same.
 - The old and the new script gave equal outputs for each of the 245 files below `crates/mara/tests/` at `origin/main` when changed alone. That covers all eight support files.
-- With the old script, five of the new tests fail. With an include pattern that misses `../support/`, five fail. The review found that a match by file name alone counts `.mara/rules/facts.dl` as an include. The second review found that a support file can include another one as `./facts.dl`. A test case now covers each and failed before its fix.
+- With the old script, five of the new tests fail. With an include pattern that misses `../support/`, five fail. The review found that a match by file name alone counts `.mara/rules/facts.dl` as an include. The second review found that a support file can include another one as `./facts.dl`. The third review found that the script missed paths in single quotes, which the browser tests can use, and that the checkout test refused a fallback that the decision allows. The tests now cover each and failed before the fix.
 
 Ruled out:
 

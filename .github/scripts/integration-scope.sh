@@ -29,17 +29,17 @@ all_suites() {
   done
 }
 
-# The entries of crates/mara/tests with a string literal that ends in the path of a support file from
-# there: the suites that include it. Also `support` when a support file holds a literal that ends in
-# the file's name, because it can include a neighbor by any relative path. Nothing for a file that
-# the change deletes.
+# The entries of crates/mara/tests with a string literal of Rust or TypeScript that ends in the path
+# of a support file from there: the suites that include it. Also `support` when a support file holds
+# a literal that ends in the file's name, because it can include a neighbor by any relative path.
+# There, backticks only quote names in comments. Nothing for a file that the change deletes.
 support_users() {
   [[ -f $1 ]] || return 0
   local file=${1#crates/mara/tests/} name=${1##*/}
   # Without a match, grep exits with 1. Any other failure ends the script.
   {
-    { grep -rlF "$file\"" crates/mara/tests || [[ $? == 1 ]]; } &&
-      { grep -rlF -e "/$name\"" -e "\"$name\"" crates/mara/tests/support || [[ $? == 1 ]]; }
+    { grep -rlF "$(printf '%s\n' "$file"{'"',"'",'`'})" crates/mara/tests || [[ $? == 1 ]]; } &&
+      { grep -rlF "$(printf '%s\n' "$name"{'"',"'"})" crates/mara/tests/support || [[ $? == 1 ]]; }
   } | sed 's|^crates/mara/tests/||; s|/.*||; s|\.rs$||' | sort -u
 }
 

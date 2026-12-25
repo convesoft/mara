@@ -90,8 +90,9 @@ async function selected(
   return values;
 }
 
-// The expected suites come from resolving each literal path against the directory of its file, so
-// this test knows no suite by name and an include that the script cannot see fails it.
+// The suites that include a file come from resolving each quoted path against the directory of the
+// file that holds it, so this test knows no suite by name. The script may select more, and the
+// fallback covers every suite, but a suite that it misses fails the test.
 // @mara verifies ADR-TEST-SUPPORT-MODULES
 test("a change to any support file of this checkout runs the suites that include it", async (t) => {
   const tree: Record<string, string> = {};
@@ -101,21 +102,19 @@ test("a change to any support file of this checkout runs the suites that include
     if (!entry.isFile() || file.startsWith(`${tests}/fixtures/`)) continue;
     tree[file] = fs.readFileSync(path.join(root, file), "utf8");
     const user = file.slice(tests.length + 1).split("/")[0].replace(/\.rs$/, "");
-    for (const [, literal] of tree[file].matchAll(/"([^"\n]+)"/g)) {
-      const target = path.join(path.dirname(file), literal);
+    for (const [quoted] of tree[file].matchAll(/[^\s"'`]+(?=["'`])/g)) {
+      const target = path.join(path.dirname(file), quoted);
       users.set(target, (users.get(target) ?? new Set()).add(user));
     }
   }
   const files = Object.keys(tree).filter((file) => file.startsWith(`${support}/`));
   assert.notEqual(files.length, 0);
   for (const file of files) {
-    const suites = [...(users.get(file) ?? [])].sort();
     const { scope, suites: actual } = await selected(t, tree, { [file]: `${tree[file]}\n` });
-    const direct = suites.length > 0 && !suites.includes("support");
-    assert.deepEqual(
-      { file, scope, suites: actual },
-      { file, scope: direct ? "suites" : "affected", suites: direct ? suites.join(" ") : "" },
-    );
+    if (scope === "affected") continue;
+    assert.equal(scope, "suites", file);
+    const missed = [...(users.get(file) ?? [])].filter((user) => !actual.split(" ").includes(user));
+    assert.deepEqual(missed, [], `${file} runs only ${actual}`);
   }
 });
 
@@ -123,8 +122,12 @@ const include = (file: string) => `#[path = "../support/${file}"]\nmod shared;\n
 const suites = {
   // A path of a project that a test writes is no include of the support file of that name.
   [`${tests}/daemon/main.rs`]: `${include("shared.rs")}const RULES: &str = ".mara/rules/unused.rs";\n`,
-  [`${tests}/hosts/fixtures.rs`]: `const FACTS: &str = include_str!("../support/facts.dl");\n`,
-  [`${tests}/hosts/main.rs`]: "mod fixtures;\n",
+  [`${tests}/facts/main.rs`]: `const FACTS: &str = include_str!("../support/facts.dl");\n`,
+  [`${tests}/hosts/main.rs`]: "",
+  [`${tests}/hosts/node/facts.test.ts`]: [
+    "new URL('../../support/facts.dl', import.meta.url);",
+    `\`\${root}/${support}/nested/shared.rs\`;`,
+  ].join("\n"),
   [`${tests}/mcp/main.rs`]: include("inner.rs"),
   [`${tests}/results/main.rs`]: include("nested/shared.rs"),
   [`${tests}/init.rs`]: `#[path = "support/shared.rs"]\nmod shared;\n`,
@@ -148,10 +151,10 @@ const only = (names: string, extra = {}) => ({
 
 for (const [name, files, expected] of [
   ["a support file runs its suites", { "shared.rs": "//" }, only("daemon init")],
-  ["a support file in a directory runs its own suites", { "nested/shared.rs": "//" }, only("results")],
-  ["a support file of the hosts needs the browser", { "facts.dl": "a" }, only("hosts", { browser: "true" })],
+  ["a support file in a directory runs its own suites", { "nested/shared.rs": "//" }, only("hosts results", { browser: "true" })],
+  ["a support file of the hosts needs the browser", { "facts.dl": "a" }, only("facts hosts", { browser: "true" })],
   ["a support file of the performance suite runs the optimized tests", { "counts.rs": "//" }, only("performance", { release: "true" })],
-  ["two support files run the suites of both", { "shared.rs": "//", "facts.dl": "a" }, only("daemon hosts init", { browser: "true" })],
+  ["two support files run the suites of both", { "shared.rs": "//", "facts.dl": "a" }, only("daemon facts hosts init", { browser: "true" })],
   ["a support file that no suite includes falls back to the affected tests", { "unused.rs": "//" }, fallback],
   ["a support file that a suite and another support file include falls back", { "inner.rs": "//" }, fallback],
   ["a deleted support file falls back, though a suite still names it", { "shared.rs": undefined }, fallback],
