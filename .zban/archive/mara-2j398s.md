@@ -1,11 +1,12 @@
 ---
 title: Decide whether the selection check issue closes without a shorter check
-status: todo
+status: done
 type: task
 tags:
   - maintainer
 discovered_from: mara-9txztx
 created_at: 2026-12-25T11:40:10Z
+closed_at: 2026-12-25T12:01:03Z
 ---
 
 Question for the maintainer: `mara-9txztx` asked to make `scripts/check-coverage-selection.sh` take clearly less than 206 s on x64. The measurement found no large avoidable part. May it close with the measurement and the timing notes alone, or should the check be shortened by other means?
@@ -33,5 +34,13 @@ Close `mara-9txztx` as done on the measurement. What remains could save about 20
 
 ## Tasks
 
-- [ ] The maintainer chooses an option.
-- [ ] Apply it to `mara-9txztx`: close it, or rewrite its goal and tasks.
+- [x] The maintainer chooses an option.
+- [x] Apply it to `mara-9txztx`: close it, or rewrite its goal and tasks.
+
+## Summary of Changes
+
+The maintainer chose the recommended option on 2026-12-25: `mara-9txztx` closes on the measurement alone. It is closed in the same change, with this decision recorded in it.
+
+Not taken: keeping it open for the release build of the WebAssembly module, about 20 s on x64 at most, and changing what the check runs, which would weaken it.
+
+Checks: `zban check`.
