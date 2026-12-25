@@ -23,12 +23,10 @@
 # on the machine goes on.
 set -euo pipefail
 
-# One refresh at a time: another waits, then finds the work done. `--close` keeps the lock from
-# processes that outlive the refresh.
-if [[ -z ${REFRESH_COVERAGE_BASELINE_LOCKED:-} ]]; then
-    lock=$(git rev-parse --path-format=absolute --git-common-dir)/refresh-coverage-baseline.lock
-    REFRESH_COVERAGE_BASELINE_LOCKED=1 exec flock --close "$lock" "${BASH_SOURCE[0]}" "$@"
-fi
+# One refresh at a time: another waits, then finds the work done. The commands that this starts
+# inherit the lock, so that a collection keeps it when this script is killed.
+exec {lock}> "$(git rev-parse --path-format=absolute --git-common-dir)/refresh-coverage-baseline.lock"
+flock "$lock"
 
 force=false
 if [[ ${1:-} == --force ]]; then force=true; fi

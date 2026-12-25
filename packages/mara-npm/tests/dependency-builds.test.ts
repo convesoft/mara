@@ -104,7 +104,38 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
     );
     return fs.readFileSync(calls, "utf8").trim().split("\n");
   };
-  return { debug, build, worktree, copy, refresh, refreshTogether };
+  // Whether the lock is held after the kill, and once the collection that goes on has ended.
+  const killedDuringCollection = async () => {
+    // A file ends the collection, since Node closes the standard input of a process that it killed.
+    const end = path.join(directory, "end");
+    t.onTestFinished(() => fs.writeFileSync(end, ""));
+    const run = spawn(script("refresh-coverage-baseline"), {
+      cwd: main,
+      env: { ...env, DURING: `echo collecting; until [ -e '${end}' ]; do sleep 0.02; done` },
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const closed = once(run, "close");
+    await once(run.stdout, "data");
+    const exited = once(run, "exit");
+    run.kill("SIGKILL");
+    await exited;
+    const lock = path.join(main, ".git", "refresh-coverage-baseline.lock");
+    const state = (seconds: number) =>
+      spawnSync("flock", ["--wait", `${seconds}`, lock, "true"]).status === 0 ? "free" : "held";
+    const during = state(0);
+    fs.writeFileSync(end, "");
+    await closed;
+    return [during, state(10)];
+  };
+  return {
+    debug,
+    build,
+    worktree,
+    copy,
+    refresh,
+    refreshTogether,
+    killedDuringCollection,
+  };
 }
 
 // @mara verifies ADR-COPY-DEPENDENCY-BUILDS
@@ -194,4 +225,10 @@ test("of two refreshes at once, the second waits and finds the baseline current"
   build("serde");
   const calls = await refreshTogether({ DURING: "sleep 0.5" });
   assert.equal(calls.filter((call) => call === collection).length, 1);
+});
+
+test("the collection of a killed refresh keeps the next one waiting", async (t) => {
+  const { build, killedDuringCollection } = repository(t);
+  build("serde");
+  assert.deepEqual(await killedDuringCollection(), ["held", "free"]);
 });
