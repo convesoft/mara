@@ -102,7 +102,9 @@ test("a change to any support file of this checkout runs the suites that include
     if (!entry.isFile() || file.startsWith(`${tests}/fixtures/`)) continue;
     tree[file] = fs.readFileSync(path.join(root, file), "utf8");
     const user = file.slice(tests.length + 1).split("/")[0].replace(/\.rs$/, "");
-    for (const [quoted] of tree[file].matchAll(/[^\s"'`]+(?=["'`])/g)) {
+    // Support files quote names in backticks only in comments.
+    const quotes = user === "support" ? /[^\s"'`]+(?=["'])/g : /[^\s"'`]+(?=["'`])/g;
+    for (const [quoted] of tree[file].matchAll(quotes)) {
       const target = path.join(path.dirname(file), quoted);
       users.set(target, (users.get(target) ?? new Set()).add(user));
     }
@@ -132,7 +134,7 @@ const suites = {
   [`${tests}/results/main.rs`]: include("nested/shared.rs"),
   [`${tests}/init.rs`]: `#[path = "support/shared.rs"]\nmod shared;\n`,
   [`${tests}/performance/main.rs`]: include("counts.rs"),
-  [`${support}/shared.rs`]: "",
+  [`${support}/shared.rs`]: "//! A comment that names `shared.rs` and `facts.dl` includes neither.\n",
   [`${support}/facts.dl`]: "",
   [`${support}/counts.rs`]: "",
   [`${support}/unused.rs`]: "",
@@ -158,7 +160,7 @@ for (const [name, files, expected] of [
   ["a support file that no suite includes falls back to the affected tests", { "unused.rs": "//" }, fallback],
   ["a support file that a suite and another support file include falls back", { "inner.rs": "//" }, fallback],
   ["a deleted support file falls back, though a suite still names it", { "shared.rs": undefined }, fallback],
-  ["a renamed support file falls back", { "unused.rs": undefined, "renamed.rs": "" }, fallback],
+  ["a renamed support file falls back", { "unused.rs": undefined, "-1.txt": "" }, fallback],
 ] as const) {
   // @mara verifies ADR-TEST-SUPPORT-MODULES
   test(`on a pull request, ${name}`, async (t) => {

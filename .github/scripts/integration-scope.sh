@@ -38,8 +38,8 @@ support_users() {
   local file=${1#crates/mara/tests/} name=${1##*/}
   # Without a match, grep exits with 1. Any other failure ends the script.
   {
-    { grep -rlF "$(printf '%s\n' "$file"{'"',"'",'`'})" crates/mara/tests || [[ $? == 1 ]]; } &&
-      { grep -rlF "$(printf '%s\n' "$name"{'"',"'"})" crates/mara/tests/support || [[ $? == 1 ]]; }
+    { grep -rlF -e "$(printf '%s\n' "$file"{'"',"'",'`'})" crates/mara/tests || [[ $? == 1 ]]; } &&
+      { grep -rlF -e "$(printf '%s\n' "$name"{'"',"'"})" crates/mara/tests/support || [[ $? == 1 ]]; }
   } | sed 's|^crates/mara/tests/||; s|/.*||; s|\.rs$||' | sort -u
 }
 
