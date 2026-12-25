@@ -60,14 +60,15 @@ fn daemon_counts() {
             // Nothing read, hashed, parsed or built, and no other work.
             let work = runtime.run(corpus.root(), args);
             assert_eq!(work, WorkCounts::default(), "mara {args:?} at {size}×");
-            if args[1] == "start" {
-                assert_eq!(runtime.daemons.running().len(), 1);
+            match args[1] {
+                "start" => assert_eq!(runtime.daemons.running().len(), 1),
+                "stop" => assert!(
+                    runtime.daemons.running().is_empty(),
+                    "a daemon runs after `stop`"
+                ),
+                _ => {}
             }
         }
-        assert!(
-            runtime.daemons.running().is_empty(),
-            "a daemon runs after `stop`"
-        );
     }
 }
 

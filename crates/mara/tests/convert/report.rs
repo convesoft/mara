@@ -9,6 +9,17 @@ use crate::{Project, Step, report};
 
 const REPORT: &str = ".mara/conversion-report.json";
 
+/// [`fixture`] with a symmetric relation row in the designs, which the conversion leaves out.
+fn fixture_with_an_omission_in_the_designs() -> Project {
+    let project = fixture();
+    let designs = DESIGNS.replace(
+        ":satisfies: REQ-A\n",
+        ":satisfies: REQ-A\n:related_to: REQ-B\n",
+    );
+    project.write("docs/design/designs.mara.md", designs);
+    project
+}
+
 /// Converts `project` until the pause of `path`, then kills the process.
 pub fn stop_at(project: &Project, path: &str) {
     let killed = project.paused(
@@ -59,12 +70,7 @@ fn refuses_a_report_file_it_cannot_keep_and_writes_nothing() {
 /// dropped does not drop or repeat that omission.
 #[test]
 fn a_rerun_keeps_the_omission_of_a_converted_document_once() {
-    let project = fixture();
-    let designs = DESIGNS.replace(
-        ":satisfies: REQ-A\n",
-        ":satisfies: REQ-A\n:related_to: REQ-B\n",
-    );
-    project.write("docs/design/designs.mara.md", &designs);
+    let project = fixture_with_an_omission_in_the_designs();
     let omission = |entries: &[(String, u64, String)]| {
         entries
             .iter()
@@ -93,7 +99,7 @@ fn a_rerun_keeps_the_omission_of_a_converted_document_once() {
 /// moves keeps the recorded entry and adds the one at its new line.
 #[test]
 fn a_rerun_keeps_every_recorded_entry_and_adds_the_moved_ones() {
-    let project = fixture();
+    let project = fixture_with_an_omission_in_the_designs();
     let order = project.order();
     stop_at(&project, &order[1]);
     let recorded = report(&project);
@@ -119,14 +125,16 @@ fn a_rerun_keeps_every_recorded_entry_and_adds_the_moved_ones() {
             .count()
     };
     assert_eq!((at(16), at(18)), (1, 1), "{entries:#?}");
-    // Every entry of the unchanged document once, and of the edited one at its old and new lines.
-    let designs = |entries: &[(String, u64, String)]| {
-        entries
-            .iter()
+    // The entry of the unchanged document once, and those of the edited one at their old and new
+    // lines.
+    let omission = "`:related_to: REQ-B` is left out: relation `related_to` is symmetric, and a 0.4.0 relation has a direction";
+    for entries in [&recorded, &entries] {
+        let designs: Vec<_> = (entries.iter())
             .filter(|e| e.0 == "docs/design/designs.mara.md")
-            .count()
-    };
-    assert_eq!(designs(&entries), designs(&recorded));
+            .map(|e| (e.1, e.2.as_str()))
+            .collect();
+        assert_eq!(designs, [(8, omission)]);
+    }
     let moved = recorded
         .iter()
         .filter(|e| e.0 == "docs/requirements.mara.md")

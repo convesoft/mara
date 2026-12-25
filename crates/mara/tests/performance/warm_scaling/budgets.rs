@@ -145,12 +145,14 @@ fn during_validation(daemon: &Daemon, project: &Project) -> Duration {
     let env = [("XDG_RUNTIME_DIR", runtime), ("TMPDIR", runtime)];
     thread::scope(|scope| {
         let running = scope.spawn(|| {
-            cli::run_with(
+            let started = Instant::now();
+            let run = cli::run_with(
                 project.corpus.root(),
                 &["--format", "json", "project", "validate"],
                 &env,
                 0,
-            )
+            );
+            (run, started.elapsed())
         });
         let start = Instant::now();
         let child = loop {
@@ -169,9 +171,10 @@ fn during_validation(daemon: &Daemon, project: &Project) -> Duration {
             Some(child.clone()),
             "Soufflé ended before the read"
         );
-        assert_eq!(daemon.count_served(), before + 1);
-        let run = running.join().unwrap();
-        let duration = start.elapsed();
+        // The read, and the validation if it ended meanwhile.
+        let served = daemon.count_served() - before;
+        assert!((1..=2).contains(&served), "{served} served after the read");
+        let (run, duration) = running.join().unwrap();
         assert!(
             duration > Duration::from_millis(WARM_MS),
             "short validation: {duration:?}"
