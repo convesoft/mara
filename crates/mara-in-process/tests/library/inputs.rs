@@ -93,6 +93,7 @@ fn paths(generation: &Generation) -> Vec<&str> {
         .collect()
 }
 
+#[cfg(unix)]
 fn paths_and_codes(generation: &Generation) -> Vec<(&str, &str)> {
     generation
         .diagnostics
