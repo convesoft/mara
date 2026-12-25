@@ -1,6 +1,6 @@
 ---
 title: Shorten the setup that every CI job runs before its own work
-status: todo
+status: in-progress
 type: task
 discovered_from: mara-c9qhw0
 created_at: 2026-12-25T17:29:03Z
