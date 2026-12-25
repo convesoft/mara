@@ -12,7 +12,7 @@ Build with `pnpm nx run mara:build`, which writes `target/debug/mara`.
 
 | Name | Tools and environment | Duration | Tests run | Report format and path if any |
 | --- | --- | --- | --- | --- |
-| `test` | `pnpm run test`: the full suites of every project. | 92 s | 1,062 nextest and 205 Vitest cases. The ignored `_64x` tests stay out. | JUnit per crate in `target/nx-rust/junit/<crate>.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
+| `test` | `pnpm run test`: the full suites of every project. | 92 s | 1,062 nextest and 202 Vitest cases. The ignored `_64x` tests stay out. | JUnit per crate in `target/nx-rust/junit/<crate>.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
 | `test:affected` | `pnpm run test:affected`: the tests that a change can affect. Needs cargo-affected and a baseline. | 41 to 88 s | 55 and 67 of `mara`'s 777 nextest cases for two narrow edits, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `test`. | Those of `test`, for the suites that ran. |
 | `test:evidence` | `pnpm run test:evidence`: `test`, then its reports as Mara evidence of the candidate. | `test` and 26 s | Those of `test`, or of the projects you name. | Rows of the result views as JSON in `target/evidence/`, [combined from those of `test`](docs/distribution.mara.md#combine-the-local-test-reports). |
 | `check` | Formatting, lint and types. | 17 s | None. | None. |
@@ -62,13 +62,14 @@ Build with `pnpm nx run mara:build`, which writes `target/debug/mara`.
 1. Cut one branch and worktree per zban issue from `origin/main`. Set the issue `in-progress` in the first commit.
 2. When `pnpm run checks:fast` passes, push and open a pull request to `main` from [the template](.github/pull_request_template.md). Give it a title that follows the commit rules. Write each paragraph of the description on one line and complete the `Refs:` footer with the issue ID.
 3. Get an independent review of the pushed head. Review against the issue, the Mara items it names and the real workflow. Report only defects with a concrete impact.
-4. When the review clears the change, enable squash auto-merge with the title and description as the commit subject and body. Required CI and the [branch updater](docs/distribution.mara.md#update-reviewed-branches) merge it.
+4. When the review clears the change, enable squash auto-merge with the title and description as the commit subject and body. GitHub merges it when required CI passes, even if the branch is [behind `main`](docs/distribution.mara.md#merge-without-the-latest-main).
 
 - Review: every pushed head gets an independent review, as in step 3. Exempt: a pull request that changes only `.zban/`, unless it adds an issue or changes the scope of one. Every pull request that changes only `.zban/`, reviewed or not, runs `zban check` in place of the local checks.
 - Sensitive paths, where any change gets `thermo-nuclear-review`: `.github/workflows/`, `.github/scripts/`, `packages/mara-npm/{bin,lib,scripts}/`, `crates/mara/src/write.rs`, `crates/mara/src/rules/sandbox*` and `crates/mara/src/grammar*`.
-- Leave updates from `main` to the updater. A clean update restarts neither the local checks nor the review.
+- Merge `main` into your branch only to resolve a conflict or to use a change from it. A clean update restarts neither the local checks nor the review.
 - Disable auto-merge before you push an edit, and when required checks fail or the branch conflicts. After an edit, repeat steps 2 to 4 for the new head.
-- After your pull request merges, run `scripts/refresh-coverage-baseline.sh`. It collects the [coverage baseline](docs/distribution.mara.md#select-tests-locally) in the main checkout when that is stale, and does nothing otherwise.
+- After your pull request merges, follow the CI run of its commit on `main`. If it fails, fix or revert the cause through a pull request before you start other work.
+- Then run `scripts/refresh-coverage-baseline.sh`. It collects the [coverage baseline](docs/distribution.mara.md#select-tests-locally) in the main checkout when that is stale, and does nothing otherwise.
 - Temporary files: never hard-code `/tmp`. Use `$TMPDIR` when it is writable and disk-backed, otherwise `$HOME/.tmp` with mode `0700`. Create scratch directories with `mktemp -d "$TMPDIR/agent.XXXXXXXX"`, prefer `$XDG_RUNTIME_DIR` for Unix sockets and remove your own files when done.
 
 ## Delegation

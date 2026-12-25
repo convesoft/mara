@@ -202,7 +202,9 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - Before submission, run `pnpm run checks:fast` locally: formatting, lint, types, the full functional suites and validation. The required pull request checks already cover WebAssembly and optimized behavior for the changes that need them. Repeating them locally added a release build and an exclusive performance run to every push. CPU growth tests run nightly and in `pnpm run checks`, which remains for changes to performance-sensitive code.
 - Run two functional shards and the release checks concurrently on each architecture. Require all three results explicitly so that a skipped or cancelled job cannot satisfy branch protection.
 - For broad changes, balance whole test binaries using measured CI durations and the runner time each test reserves. Put lengthy native waits on the runner that needs no browser setup. A partition by test count can put the slowest tests on one runner.
-- For squash auto-merge, require the latest `main` and [update stale branches](distribution.mara.md#update-reviewed-branches) with a GitHub App. Its short-lived token lets the usual checks start without a manual approval or a stored private key. A merge queue would require another check even when the branch already includes `main`.
+- Let squash auto-merge land a pull request that [is behind `main`](distribution.mara.md#merge-without-the-latest-main). The full run on `main` detects pull requests that pass separately but fail together, and a release needs that run to pass on its commit.
+- **Rejected** Requiring the latest `main`, with a GitHub App that updates stale branches. Each merge made the other branches stale, so most pull requests repeated their checks, and the updater served one pull request at a time.
+- **Rejected** A merge queue. It would require another check even when the branch already includes `main`.
 
 ---
 
