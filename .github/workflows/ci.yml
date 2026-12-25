@@ -1,149 +1,21 @@
-name: CI
-
+# Measurement only (mara-56m1gg): the setup action as the release calls it. Not for merging.
+name: Probe
 on:
-  push:
-    branches: [main]
   pull_request:
-
 permissions:
   contents: read
-
-# A pull request's runs share a group, so a newer one cancels the older. Each push run has a group
-# of its own, so that none is cancelled or left pending behind another.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-# Keep the two branch protection names. Check each outcome explicitly so
-# cancellation or a skipped shard cannot satisfy a required check. Each Hosts and Native shard is a
-# job of its own name for that reason: a matrix reports one result for all its jobs.
 jobs:
-  hosts-x64-1:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: hosts
-      shard: 1
-      shards: 2
-
-  hosts-x64-2:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: hosts
-      shard: 2
-      shards: 2
-
-  native-x64-1:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: native
-      shard: 1
-      shards: 4
-
-  native-x64-2:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: native
-      shard: 2
-      shards: 4
-
-  native-x64-3:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: native
-      shard: 3
-      shards: 4
-
-  native-x64-4:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: native
-      shard: 4
-      shards: 4
-
-  release-x64:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04
-      suite: release
-
-  checks-x64:
-    name: Checks (ubuntu-22.04)
-    needs: [hosts-x64-1, hosts-x64-2, native-x64-1, native-x64-2, native-x64-3, native-x64-4, release-x64]
-    if: always()
-    runs-on: ubuntu-latest
+  setup:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Require every job
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success success success success success'
-
-  hosts-arm-1:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: hosts
-      shard: 1
-      shards: 2
-
-  hosts-arm-2:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: hosts
-      shard: 2
-      shards: 2
-
-  native-arm-1:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: native
-      shard: 1
-      shards: 4
-
-  native-arm-2:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: native
-      shard: 2
-      shards: 4
-
-  native-arm-3:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: native
-      shard: 3
-      shards: 4
-
-  native-arm-4:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: native
-      shard: 4
-      shards: 4
-
-  release-arm:
-    uses: ./.github/workflows/checks.yml
-    with:
-      os: ubuntu-22.04-arm
-      suite: release
-
-  checks-arm:
-    name: Checks (ubuntu-22.04-arm)
-    needs: [hosts-arm-1, hosts-arm-2, native-arm-1, native-arm-2, native-arm-3, native-arm-4, release-arm]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require every job
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success success success success success'
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: |
+          rustup show active-toolchain
+          cargo --version; node --version; pnpm --version
+          cargo nextest --version; cargo hakari --version
+          pnpm nx --version
+          git status --porcelain; test -z "$(git status --porcelain)"
