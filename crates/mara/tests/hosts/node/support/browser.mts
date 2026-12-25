@@ -21,14 +21,8 @@ async function playwright() {
   }
 }
 
-/** The path of the Chromium that the tests launch. */
-export async function browserExecutable() {
-  const { chromium } = await playwright();
-  return chromium.executablePath();
-}
-
 /**
- * Chromium, launched from [`browserExecutable`] with a new profile in `TMPDIR`, never as a
+ * Chromium, launched from `chromium.executablePath()` with a new profile in `TMPDIR`, never as a
  * persistent context. A missing browser fails with a message that names it.
  */
 export async function launchBrowser() {
@@ -47,7 +41,8 @@ export async function launchBrowser() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const require = createRequire(import.meta.url);
   const version = require("playwright/package.json").version;
-  const path = await browserExecutable();
+  const { chromium } = await playwright();
+  const path = chromium.executablePath();
   let identity;
   try {
     const stat = statSync(path);
