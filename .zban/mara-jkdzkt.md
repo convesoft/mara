@@ -1,6 +1,6 @@
 ---
 title: Hold the JavaScript and TypeScript test queries equal apart from TypeScript's expressions
-status: todo
+status: in-progress
 type: task
 tags:
   - indexing
