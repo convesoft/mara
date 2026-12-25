@@ -3,18 +3,24 @@
 mod items;
 mod nodes;
 mod paging;
+#[path = "../support/project.rs"]
+mod project;
 mod relations;
+#[path = "../support/run.rs"]
+mod run;
 mod schema;
 mod search;
 mod selection;
 mod unchanged;
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
-use tempfile::TempDir;
+
+pub use project::Project;
+pub use run::Run;
+use run::finish;
 
 /// The configuration: every `*.mara.md` file below the root is a document.
 pub const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\n\
@@ -57,11 +63,6 @@ same_type = true
 acyclic = true
 "#;
 
-/// A disposable project, removed on drop.
-pub struct Project {
-    dir: TempDir,
-}
-
 impl Project {
     /// A project with [`CONFIG`] and [`SCHEMA`].
     #[allow(
@@ -69,37 +70,12 @@ impl Project {
         reason = "each test project is a new directory"
     )]
     pub fn new() -> Project {
-        let project = Project::empty();
-        project.write(".mara/config.toml", CONFIG);
-        project.write(".mara/schema.toml", SCHEMA);
-        project
+        Project::configured("mara-reads-", CONFIG, SCHEMA)
     }
 
     /// An empty directory.
     pub fn empty() -> Project {
-        let dir = tempfile::Builder::new()
-            .prefix("mara-reads-")
-            .tempdir()
-            .expect("create a temporary directory");
-        Project { dir }
-    }
-
-    pub fn root(&self) -> PathBuf {
-        fs::canonicalize(self.dir.path()).expect("the project root exists")
-    }
-
-    pub fn path(&self, relative: &str) -> PathBuf {
-        self.root().join(relative)
-    }
-
-    pub fn write(&self, relative: &str, contents: &str) {
-        let path = self.path(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
-    }
-
-    pub fn read(&self, relative: &str) -> String {
-        fs::read_to_string(self.path(relative)).unwrap()
+        Project::directory("mara-reads-")
     }
 
     /// Runs `mara --debug-stats <args>` in the project root.
@@ -108,24 +84,7 @@ impl Project {
     }
 }
 
-/// One finished `mara` process.
-#[derive(Debug)]
-pub struct Run {
-    pub args: Vec<String>,
-    pub status: i32,
-    pub stdout: String,
-    /// Without the stats line.
-    pub stderr: String,
-    pub stats: Value,
-}
-
 impl Run {
-    /// Requires exit status 0.
-    pub fn ok(self) -> Run {
-        assert_eq!(self.status, 0, "mara {:?} failed: {self:#?}", self.args);
-        self
-    }
-
     /// Requires exit status `status`.
     pub fn status(self, status: i32) -> Run {
         assert_eq!(
@@ -134,16 +93,6 @@ impl Run {
             self.args
         );
         self
-    }
-
-    /// Stdout as JSON.
-    pub fn json(&self) -> Value {
-        serde_json::from_str(&self.stdout).unwrap_or_else(|error| {
-            panic!(
-                "mara {:?}: stdout is not JSON ({error}): {self:#?}",
-                self.args
-            )
-        })
     }
 
     /// The count of the counter `name` of the stats line.
@@ -168,30 +117,12 @@ pub fn run_in(directory: &Path, args: &[&str]) -> Run {
         .env("MARA_NO_DAEMON", "1")
         .output()
         .expect("start mara");
-    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
-    let (stderr, stats) = match stderr.trim_end_matches('\n').rsplit_once('\n') {
-        Some((before, last)) => (format!("{before}\n"), last.to_owned()),
-        None => (String::new(), stderr.trim_end().to_owned()),
-    };
-    let stats: Value = serde_json::from_str(&stats)
-        .unwrap_or_else(|error| panic!("mara {args:?}: no stats line ({error}): {stderr}"));
-    Run {
-        args: args.iter().map(|a| (*a).to_owned()).collect(),
-        status: output.status.code().expect("mara exits"),
-        stdout: String::from_utf8(output.stdout).expect("stdout is UTF-8"),
-        stderr,
-        stats,
-    }
+    finish(args, output)
 }
 
 /// The `n`th test MID: a canonical uppercase ULID.
 pub fn mid(n: u32) -> String {
-    const CROCKFORD: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    let mut text = String::from("01M7D8DZ2663WP3A03");
-    for shift in (0..8).rev() {
-        text.push(CROCKFORD[((n >> (shift * 4)) & 0xF) as usize] as char);
-    }
-    text
+    format!("01M7D8DZ2663WP3A03{n:08X}")
 }
 
 /// An item in the item format: anchor, heading, metadata table with `Type`, `ID` and `Status`

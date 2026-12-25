@@ -2,17 +2,20 @@
 
 mod interrupted;
 mod moving;
+#[path = "../support/project.rs"]
+mod project;
 mod renaming;
 mod safety;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 use std::time::SystemTime;
 
 use serde_json::Value;
-use tempfile::TempDir;
+
+pub use project::Project;
 
 /// Every `*.mara.md` file below the root is a document.
 pub const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\n\
@@ -36,11 +39,6 @@ pub const Z: &str = "01M7D8DZ39AMW9NPW9NA17D4S4";
 /// Files with their bytes and mtimes.
 pub type Tree = BTreeMap<String, (Vec<u8>, SystemTime)>;
 
-/// A disposable project, removed on drop.
-pub struct Project {
-    dir: TempDir,
-}
-
 impl Project {
     /// A project with [`CONFIG`] and [`SCHEMA`] and no document.
     #[allow(
@@ -48,14 +46,7 @@ impl Project {
         reason = "each test project is a new directory"
     )]
     pub fn new() -> Project {
-        let dir = tempfile::Builder::new()
-            .prefix("mara-relink-")
-            .tempdir()
-            .expect("create a temporary directory");
-        let project = Project { dir };
-        project.write(".mara/config.toml", CONFIG);
-        project.write(".mara/schema.toml", SCHEMA);
-        project
+        Project::configured("mara-relink-", CONFIG, SCHEMA)
     }
 
     /// A project of [`documents`].
@@ -65,24 +56,6 @@ impl Project {
             project.write(path, &text);
         }
         project
-    }
-
-    pub fn root(&self) -> PathBuf {
-        fs::canonicalize(self.dir.path()).expect("the project root exists")
-    }
-
-    pub fn path(&self, relative: &str) -> PathBuf {
-        self.root().join(relative)
-    }
-
-    pub fn write(&self, relative: &str, contents: &str) {
-        let path = self.path(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
-    }
-
-    pub fn read(&self, relative: &str) -> String {
-        fs::read_to_string(self.path(relative)).unwrap()
     }
 
     /// Runs `mara <args>` in the project root with an empty environment and `env`.

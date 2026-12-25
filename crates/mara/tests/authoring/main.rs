@@ -6,19 +6,25 @@ mod create;
 mod delete;
 mod documents;
 mod pauses;
+#[path = "../support/project.rs"]
+mod project;
 mod relations;
+#[path = "../support/run.rs"]
+mod run;
 mod update;
 mod writes;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 use serde_json::Value;
-use tempfile::TempDir;
+
+pub use project::Project;
+pub use run::{Run, finish};
 
 /// The configuration: every `*.mara.md` file below `docs/` is a document.
 pub const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\n\
@@ -74,11 +80,6 @@ targets = { requirement = ["requirement"] }
 same_type = true
 "#;
 
-/// A disposable project, removed on drop.
-pub struct Project {
-    dir: TempDir,
-}
-
 impl Project {
     /// A project with [`CONFIG`] and [`SCHEMA`].
     #[allow(
@@ -86,37 +87,12 @@ impl Project {
         reason = "each test project is a new directory"
     )]
     pub fn new() -> Project {
-        let project = Project::empty();
-        project.write(".mara/config.toml", CONFIG);
-        project.write(".mara/schema.toml", SCHEMA);
-        project
+        Project::configured("mara-authoring-", CONFIG, SCHEMA)
     }
 
     /// An empty directory.
     pub fn empty() -> Project {
-        let dir = tempfile::Builder::new()
-            .prefix("mara-authoring-")
-            .tempdir()
-            .expect("create a temporary directory");
-        Project { dir }
-    }
-
-    pub fn root(&self) -> PathBuf {
-        fs::canonicalize(self.dir.path()).expect("the project root exists")
-    }
-
-    pub fn path(&self, relative: &str) -> PathBuf {
-        self.root().join(relative)
-    }
-
-    pub fn write(&self, relative: &str, contents: &str) {
-        let path = self.path(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
-    }
-
-    pub fn read(&self, relative: &str) -> String {
-        fs::read_to_string(self.path(relative)).unwrap()
+        Project::directory("mara-authoring-")
     }
 
     /// Runs `mara --debug-stats <args>` in the project root.
@@ -186,24 +162,7 @@ pub struct File {
 
 pub type Tree = BTreeMap<String, File>;
 
-/// One finished `mara` process.
-#[derive(Debug)]
-pub struct Run {
-    pub args: Vec<String>,
-    pub status: i32,
-    pub stdout: String,
-    /// Without the stats line.
-    pub stderr: String,
-    pub stats: Value,
-}
-
 impl Run {
-    /// Requires exit status 0.
-    pub fn ok(self) -> Run {
-        assert_eq!(self.status, 0, "mara {:?} failed: {self:#?}", self.args);
-        self
-    }
-
     /// Requires exit status 1 and the failure code `code` in the JSON form.
     pub fn refused(self, code: &str) -> Run {
         assert_eq!(
@@ -224,16 +183,6 @@ impl Run {
             self.args
         );
         self
-    }
-
-    /// Stdout as JSON.
-    pub fn json(&self) -> Value {
-        serde_json::from_str(&self.stdout).unwrap_or_else(|error| {
-            panic!(
-                "mara {:?}: stdout is not JSON ({error}): {self:#?}",
-                self.args
-            )
-        })
     }
 
     /// The failure's message.
@@ -267,32 +216,9 @@ pub fn command(directory: &Path, args: &[&str]) -> Command {
     command
 }
 
-/// The [`Run`] of a finished `mara --debug-stats` process.
-pub fn finish(args: &[&str], output: std::process::Output) -> Run {
-    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
-    let (stderr, stats) = match stderr.trim_end_matches('\n').rsplit_once('\n') {
-        Some((before, last)) => (format!("{before}\n"), last.to_owned()),
-        None => (String::new(), stderr.trim_end().to_owned()),
-    };
-    let stats: Value = serde_json::from_str(&stats)
-        .unwrap_or_else(|error| panic!("mara {args:?}: no stats line ({error}): {stderr}"));
-    Run {
-        args: args.iter().map(|a| (*a).to_owned()).collect(),
-        status: output.status.code().expect("mara exits"),
-        stdout: String::from_utf8(output.stdout).expect("stdout is UTF-8"),
-        stderr,
-        stats,
-    }
-}
-
 /// The `n`th test MID: a canonical uppercase ULID.
 pub fn mid(n: u32) -> String {
-    const CROCKFORD: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    let mut text = String::from("01M7D8DZ2663WP3A03");
-    for shift in (0..8).rev() {
-        text.push(CROCKFORD[((n >> (shift * 4)) & 0xF) as usize] as char);
-    }
-    text
+    format!("01M7D8DZ2663WP3A03{n:08X}")
 }
 
 /// An item: anchor, `##` heading, metadata table with `Type`, `ID` and `Status` rows, then
