@@ -143,11 +143,11 @@ Pushes to `main` run every check in the table for the entire workspace, except t
 
 | Changed files | Functional tests |
 | --- | --- |
-| One or more CLI suites under `crates/mara/tests/` | Run those binaries on Hosts. Include every consumer of a changed shared helper. Only the `hosts` binary needs Chromium. |
+| One or more CLI suites under `crates/mara/tests/` | Run those binaries on Hosts. For a changed file of `crates/mara/tests/support/`, run every suite that includes it ([ADR-TEST-SUPPORT-MODULES](decisions.mara.md#01MAQ6TEC3K0DJX05RZMZB11DF)). Only the `hosts` binary needs Chromium. |
 | `crates/mara-in-process/tests/` | Select individual tests with nightly coverage. Keep the write pause test in a separate process because it changes the environment. |
 | `crates/mara-node/` | Affected Nx projects under `ci-units` and the `library_` host tests, including browser parity |
 | npm or browser packages | Affected Nx projects under `ci-units` and all host tests |
-| Other crate changes, shared fixtures, unknown helpers or mixed categories | On Hosts, the tests that nightly coverage selects in the affected Nx projects, CLI integrations among them, and the debug performance binary whole |
+| Other crate changes, shared fixtures, a support file that no suite includes or that the change deletes or renames, or mixed categories | On Hosts, the tests that nightly coverage selects in the affected Nx projects, CLI integrations among them, and the debug performance binary whole |
 | Any crate manifest or other path outside these categories | Full suites on the Hosts and Native jobs |
 
 For private test edits, check formatting and lint only in the owning crate. Changes to `mara` or `mara-engine` production code require both WebAssembly checks and the `ci` profile of the optimized performance binary. Changes to `mara-wasm` require the WebAssembly checks. Changes to performance tests, their helpers or shared fixtures require the optimized tests. Combine these checks for mixed changes. Run all checks for manifest changes and unrecognized paths.
