@@ -5,6 +5,12 @@ priority = -1
 threads-required = "num-test-threads"
 success-output = "immediate"
 
+# The longest of the host tests is late in the list. Start it first, so that no core waits for it
+# at the end.
+[[profile.default.overrides]]
+filter = 'binary_id(=mara::hosts) & test(=library_operations)'
+priority = 1
+
 # Release checks and the nightly run partition the same performance binary.
 [profile.ci]
 default-filter = 'not (binary_id(=mara::performance) & test(/_growth_per_doubling$/))'

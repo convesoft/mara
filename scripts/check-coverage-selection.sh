@@ -22,12 +22,16 @@ mara::daemon stop_reports_a_daemon_that_ends_before_it_answers
 mara::daemon writes::a_create_whose_daemon_is_killed_before_step_2_changes_nothing
 mara::daemon writes::a_move_whose_daemon_is_killed_at_its_second_file_is_left_interrupted_and_reported
 mara::hosts browser_corpus_programs
+mara::hosts browser_explanations
+mara::hosts browser_faults
+mara::hosts browser_joins
 mara::hosts browser_limits
 mara::hosts browser_programs
 mara::hosts browser_unavailable
 mara::hosts browser_work_counters
 mara::hosts browser_workspace
 mara::hosts library_daemon
+mara::hosts library_operations
 mara::hosts library_parity
 mara::hosts library_timing
 mara::hosts library_types

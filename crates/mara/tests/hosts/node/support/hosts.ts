@@ -236,10 +236,10 @@ export function cli(root: string, name: string, args: Arguments = {}): { status:
 }
 
 /**
- * The stats line of the MCP tool call `name` with `args` run as `mara --no-daemon --debug-stats`
- * in `root`, in the environment of [`cli`].
+ * [`cli`] with `--debug-stats`: the printed object, the exit status and the stats line of one run,
+ * for a program too long to run once for each.
  */
-export function cliStats(root: string, name: string, args: Arguments = {}): Json {
+export function cliWithStats(root: string, name: string, args: Arguments = {}): { status: number | null; json: Json; stats: Json } {
   const argv = ["--no-daemon", "--debug-stats", "--format", "json", ...cliArguments(name, args)];
   const ran = spawnSync(maraBin, argv, {
     cwd: root,
@@ -247,7 +247,12 @@ export function cliStats(root: string, name: string, args: Arguments = {}): Json
     encoding: "utf8",
   });
   const line = ran.stderr.trim().split("\n").at(-1);
-  return JSON.parse(line ?? "");
+  return { status: ran.status, json: JSON.parse(ran.stdout), stats: JSON.parse(line ?? "") };
+}
+
+/** The stats line alone of [`cliWithStats`]. */
+export function cliStats(root: string, name: string, args: Arguments = {}): Json {
+  return cliWithStats(root, name, args).stats;
 }
 
 /** The MID of each anchor line, by `<path>:<line>`. */

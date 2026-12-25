@@ -1,162 +1,40 @@
 // Compare embedded and daemon clients with direct CLI calls on independent project copies. Drive
-// the HTTP listener from Chromium.
+// the HTTP listener from Chromium. `operations.test.ts` sends every document operation to all hosts.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import type { Browser } from "playwright";
-import { afterAll, beforeAll, describe, test } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { CODE_ENTRIES, CODE_PROGRAM } from "../support/programs.ts";
-import { agentWork } from "../support/agent-work.ts";
 import {
   type Arguments,
   type Json,
-  type Page,
-  type Server,
   NO_WORK,
   cli,
   copy,
   encode,
-  env,
   filesOf,
   fixture,
-  launchBrowser,
-  openPage,
   requireSouffle,
-  startServer,
-  testDir,
 } from "../support/hosts.ts";
-import {
-  clientEnv,
-  daemon,
-  daemonsOfTest,
-  install,
-  pathWithoutMara,
-  startClient,
-  status,
-  stopDaemons,
-  typecheck,
-  unchanged,
-  waitFor,
-} from "../support/library.ts";
-import {
-  type Host,
-  Lockstep,
-  type Printed,
-  diskHost,
-  mcpDirect,
-  printedModule,
-  restore,
-  toolList,
-  workspaceHost,
-} from "../support/lockstep.ts";
-import { tools } from "../../../../../../packages/mara-browser/daemon.js";
-
-const browserTools: Record<
-  string,
-  { arguments: string[]; options: Record<string, string>; required?: string[]; inProcess?: boolean }
-> = tools;
+import { daemonsOfTest, startClient, status, unchanged } from "../support/library.ts";
+import { mcpDirect, restore, toolList } from "../support/lockstep.ts";
+import { browserTools, emptyDir, maraBin, paritySuite } from "../support/parity.ts";
 
 // Node loads this module itself, as the module says.
 const { clientCalls } = createRequire(import.meta.url)(
   "../support/client-calls.mts",
 ) as typeof import("../support/client-calls.mts");
 
-/** The build's `mara`, whose daemon listens for the test's pages: no case of it needs the addon. */
-const maraBin = env("MARA_BIN");
-
-const served = (name: string) => !browserTools[name].inProcess;
-
-function emptyDir(name: string) {
-  const parent = join(testDir, "empty");
-  mkdirSync(parent, { recursive: true });
-  return mkdtempSync(join(parent, `${name}-`));
-}
-
-/** `make()` once, on the first call; its failure fails every later call too. */
-function once<T>(make: () => T) {
-  let made: T | undefined;
-  return () => (made ??= make());
-}
-
-/**
- * The daemon's `served` rose by `count` across each call, under the same process. With
- * `nonExecutable`, `mara` cannot be executed while the call runs.
- */
-function servedBy(mara: string, pid: number, { nonExecutable = false } = {}): Host["served"] {
-  return {
-    before: () => {
-      const now = status(mara);
-      assert.equal(now.pid, pid);
-      if (nonExecutable) {
-        chmodSync(mara, 0o644);
-      }
-      return now.served;
-    },
-    after: (before, count, shown) => {
-      if (nonExecutable) {
-        chmodSync(mara, 0o755);
-      }
-      const now = status(mara);
-      assert.equal(now.pid, pid);
-      assert.equal(now.served - before, count, `${shown}: the requests the daemon answered`);
-    },
-  };
-}
-
 describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_800_000 }, () => {
   const corpus = fixture("corpus");
   const legacy = fixture("legacy");
   const roots: Record<string, string> = {};
-  let server: Server;
-  let other: Server;
-  let listener: { port: number; token: string };
-  let browser: Browser | undefined;
-  const pages: Page[] = [];
-  /** The Node library installed twice: without `mara`, and with a copy of its own. */
-  const node = once(async () => ({
-    embedded: install(emptyDir("embedded"), { binary: false }),
-    through: install(emptyDir("daemon")),
-  }));
+  const { serve, open, node, listening, page } = paritySuite(() => [roots.http, roots.legacy, roots.args]);
 
-  /** A page of `on`, a server of the test, in Chromium, which loads the browser package. */
-  const open = async (on: Server) => {
-    browser ??= await launchBrowser();
-    const page = await openPage(browser, on);
-    pages.push(page);
-    return page;
-  };
-  const page = once(() => open(server));
-  const url = () => `http://127.0.0.1:${listener.port}`;
-
-  /**
-   * The listening daemon, of the build's `mara`, outside every project, for the first server's
-   * pages: started by the first browser case that needs it.
-   */
-  const listening = once(async () => {
-    listener = daemon(maraBin, [
-      "start",
-      "--http",
-      "--allow-origin",
-      server.url,
-      "--allow-project",
-      roots.http,
-      "--allow-project",
-      roots.legacy,
-      "--allow-project",
-      roots.args,
-    ]);
-    assert.equal(typeof listener.token, "string", JSON.stringify(listener));
-    return listener;
-  });
-
-  beforeAll(async () => {
-    roots.direct = copy(corpus.root);
-    roots.embedded = copy(corpus.root);
-    roots.daemon = copy(corpus.root);
+  beforeAll(() => {
     roots.http = copy(corpus.root);
     roots.legacy = copy(legacy.root);
     roots.args = copy(corpus.root);
@@ -168,114 +46,20 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     const control = copy(roots.args);
     assert.equal(cli(control, "project_fix").status, 0);
     assert.notDeepEqual(filesOf(control).get(path), filesOf(roots.args).get(path));
-    server = await startServer();
-    other = await startServer();
-  });
-
-  afterAll(async () => {
-    for (const page of pages) {
-      await page.close();
-    }
-    await browser?.close();
-    await server?.close();
-    await other?.close();
-    const binaries = [maraBin];
-    try {
-      const { through } = await node();
-      chmodSync(through.mara, 0o755);
-      binaries.push(through.mara);
-    } catch {
-      // No installation: its daemon never ran.
-    }
-    await stopDaemons(binaries);
   });
 
   test("a page of another origin is refused, and one of the allowed origin is served", async () => {
-    await listening();
-    const second = await open(other);
-    assert.deepEqual(await second.harness("connect", url(), listener.token, roots.http), {});
+    const { url, token } = await listening();
+    const second = await open(await serve());
+    assert.deepEqual(await second.harness("connect", url, token, roots.http), {});
     const refused = await second.harness("daemonRun", "item_list", { limit: 3 });
     assert.equal(refused.error?.name, "TypeError", JSON.stringify(refused));
     assert.deepEqual(status(maraBin).sessions, [], "a refused request opened a session");
 
     const first = await page();
-    assert.deepEqual(await first.harness("connect", url(), listener.token, roots.http), {});
+    assert.deepEqual(await first.harness("connect", url, token, roots.http), {});
     const served = await first.harness("daemonRun", "item_list", { limit: 3 });
     assert.deepEqual(served, { result: cli(roots.http, "item_list", { limit: 3 }).json });
-  });
-
-  test("each document operation gives the CLI result and files on all four hosts", async () => {
-    requireSouffle();
-    await listening();
-    const browserPage = await page();
-    const httpPid = status(maraBin).pid;
-    assert.deepEqual(await browserPage.harness("connect", url(), listener.token, roots.http), {});
-    const supplied = filesOf(roots.direct);
-    assert.deepEqual(await browserPage.harness("create", encode(supplied)), {});
-    // The Rust operation table rejects unavailable operations before checking arguments.
-    for (const name of Object.keys(browserTools)) {
-      const { error } = await browserPage.harness("run", name, [1], { debugStats: true });
-      assert.equal(error?.code, served(name) ? "invalid-argument" : "unavailable-operation", name);
-      assert.deepEqual(error.stats, NO_WORK, name);
-    }
-
-    const { embedded, through } = await node();
-    daemon(through.mara, ["start"]);
-    // The session of the daemon client's copy, opened by a CLI read of the package.
-    const opened = spawnSync(through.mara, ["--format", "json", "item", "list", "--limit", "1"], {
-      cwd: roots.daemon,
-      env: clientEnv(),
-      encoding: "utf8",
-    });
-    assert.equal(opened.status, 0, opened.stderr);
-    await waitFor("the daemon's session", () =>
-      status(through.mara).sessions.includes(roots.daemon) ? true : undefined,
-    );
-    const pid = status(through.mara).pid;
-    const embeddedClient = startClient(embedded, {
-      options: { project: roots.embedded, noDaemon: true },
-      env: clientEnv({ PATH: pathWithoutMara() }),
-    });
-    const daemonClient = startClient(through, { options: { project: roots.daemon } });
-    try {
-      const { mtimeMs, size } = statSync(through.mara);
-      const lockstep = new Lockstep(roots.direct, [
-        diskHost("embedded", roots.embedded, (name, args) => embeddedClient.run(name, args)),
-        diskHost("through the daemon", roots.daemon, (name, args) => daemonClient.run(name, args), {
-          served: servedBy(through.mara, pid, { nonExecutable: true }),
-        }),
-        diskHost("Chromium through the daemon", roots.http, (name, args) => browserPage.harness("daemonRun", name, args), {
-          served: servedBy(maraBin, httpPid),
-        }),
-        workspaceHost("browser workspace", browserPage, supplied),
-      ]);
-      await agentWork(lockstep);
-      checkPrintedTypes(lockstep.printed);
-
-      const tools = toolList(roots.direct).map((tool) => tool.name);
-      const documentOperations = tools.filter(served);
-      assert.deepEqual([...lockstep.sent].sort(), documentOperations.sort(), "the operations sent");
-
-      // Every operation with an undeclared option: rejected before it runs.
-      for (const name of tools) {
-        for (const client of [embeddedClient, daemonClient]) {
-          const before = status(through.mara).served;
-          const answer = await client.run(name, { undeclared: "x" });
-          assert.equal(answer.promised, true, name);
-          assert.equal(answer.error?.code, "invalid-argument", `${name}: ${JSON.stringify(answer)}`);
-          assert.equal(answer.error.maraError, true, name);
-          assert.equal(status(through.mara).served, before, `${name}: the daemon ran it`);
-        }
-      }
-      const unchangedBinary = statSync(through.mara);
-      assert.deepEqual([unchangedBinary.mtimeMs, unchangedBinary.size], [mtimeMs, size]);
-    } finally {
-      chmodSync(through.mara, 0o755);
-      await embeddedClient.close();
-      await daemonClient.close();
-    }
-    assert.equal(status(through.mara).pid, pid, "the package's daemon is the one that served");
-    assert.ok(daemonsOfTest().includes(pid));
   });
 
   for (const host of ["Node", "Workspace", "DaemonClient"]) {
@@ -291,12 +75,12 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
         if (host === "Workspace") {
           calls = await browserPage.page.evaluate(clientCalls, { library, files: encode(original) });
         } else {
-          await listening();
+          const { url, token } = await listening();
           const before = status(maraBin).served;
           const start = browserPage.requests.length;
-          const connection = { url: url(), token: listener.token, project: roots.args };
+          const connection = { url, token, project: roots.args };
           calls = await browserPage.page.evaluate(clientCalls, { library, connection });
-          const sent = browserPage.requests.slice(start).filter((request) => request === url() + "/operation");
+          const sent = browserPage.requests.slice(start).filter((request) => request === url + "/operation");
           assert.equal(sent.length, 13, "only valid calls and unavailable operations reached the listener");
           assert.equal(status(maraBin).served - before, 9, "only valid calls ran");
         }
@@ -350,15 +134,6 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
         }
       }
     });
-  }
-
-  function checkPrintedTypes(printed: Printed[]) {
-    // Only the declarations: an installation without the native package's files would do.
-    const dir = emptyDir("printed");
-    const { dispatcher } = install(dir, { binary: false, addon: false });
-    assert.ok(dispatcher);
-    writeFileSync(join(dir, "printed.ts"), printedModule(printed));
-    typecheck(dir, "printed.ts");
   }
 
   test("the browser's daemon client declares the parameters of mara mcp's tools", () => {
@@ -476,7 +251,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
   });
 
   test("Chromium through the daemon reports project init and convert as unavailable", async () => {
-    await listening();
+    const { url, token } = await listening();
     const browserPage = await page();
     const legacyBefore = filesOf(roots.legacy);
     const httpBefore = filesOf(roots.http);
@@ -489,7 +264,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
       [roots.http, "project_init", [1]],
       [roots.legacy, "project_convert", {}],
     ] as [string, string, Arguments][]) {
-      assert.deepEqual(await browserPage.harness("connect", url(), listener.token, root), {});
+      assert.deepEqual(await browserPage.harness("connect", url, token, root), {});
       const before = status(maraBin).served;
       const { error } = await browserPage.harness("daemonRun", name, args, { debugStats: true });
       assert.equal(error?.code, "unavailable-operation", JSON.stringify(error));
@@ -520,9 +295,9 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
   });
 
   test("the browser's daemon client reports no work for a failure that ran nothing", async () => {
-    await listening();
+    const { url, token } = await listening();
     const browserPage = await page();
-    assert.deepEqual(await browserPage.harness("connect", url(), listener.token, roots.legacy), {});
+    assert.deepEqual(await browserPage.harness("connect", url, token, roots.legacy), {});
     const before = status(maraBin).served;
     const undeclared = await browserPage.harness("daemonRun", "item_list", { undeclared: 1 }, { debugStats: true });
     assert.equal(undeclared.error?.code, "invalid-argument", JSON.stringify(undeclared));
@@ -532,10 +307,10 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
     assert.equal(value.error?.code, "invalid-argument", JSON.stringify(value));
     assert.equal(value.error.message, mcpDirect(roots.legacy, "item_list", { limit: 0 }).json.error.message);
     assert.deepEqual(value.error.stats, NO_WORK);
-    assert.deepEqual(await browserPage.harness("connect", url(), "0".repeat(64), roots.legacy), {});
-    const token = await browserPage.harness("daemonRun", "item_list", {}, { debugStats: true });
-    assert.equal(token.error?.code, "refused", JSON.stringify(token));
-    assert.deepEqual(token.error.stats, NO_WORK);
+    assert.deepEqual(await browserPage.harness("connect", url, "0".repeat(64), roots.legacy), {});
+    const refused = await browserPage.harness("daemonRun", "item_list", {}, { debugStats: true });
+    assert.equal(refused.error?.code, "refused", JSON.stringify(refused));
+    assert.deepEqual(refused.error.stats, NO_WORK);
     assert.equal(status(maraBin).served, before);
   });
 
