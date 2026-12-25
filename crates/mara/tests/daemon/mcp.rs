@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout};
+use std::process::{Child, ChildStdout};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -19,7 +19,6 @@ const TOOL: &str = "item_list";
 /// A `mara --debug-stats mcp` session of the test.
 pub(crate) struct Server {
     pub(crate) child: Child,
-    stdin: Option<ChildStdin>,
     /// Lines of stdout, read on a thread of their own, so that a test can see that a call has
     /// not been answered yet.
     lines: mpsc::Receiver<String>,
@@ -43,7 +42,6 @@ impl Server {
             test.command_in(directory, &mara(), &args, env)
                 .stdin(std::process::Stdio::piped()),
         );
-        let stdin = child.stdin.take();
         let stdout: ChildStdout = child.stdout.take().unwrap();
         let (sender, lines) = mpsc::channel();
         thread::spawn(move || {
@@ -56,7 +54,6 @@ impl Server {
         });
         let mut server = Server {
             child,
-            stdin,
             lines,
             next: 1,
         };
@@ -74,7 +71,7 @@ impl Server {
     }
 
     fn line(&mut self, message: &Value) {
-        let stdin = self.stdin.as_mut().unwrap();
+        let stdin = self.child.stdin.as_mut().unwrap();
         writeln!(stdin, "{message}").unwrap();
         stdin.flush().unwrap();
     }
@@ -92,7 +89,7 @@ impl Server {
     }
 
     /// Sends the read as a tool call.
-    pub(crate) fn call(&mut self) {
+    fn call(&mut self) {
         self.send("tools/call", json!({"name": TOOL, "arguments": {}}));
     }
 
@@ -117,7 +114,7 @@ impl Server {
     }
 
     /// The text of the call's result, which must succeed.
-    pub(crate) fn result(&self, wait: Duration) -> Option<String> {
+    fn result(&self, wait: Duration) -> Option<String> {
         let response = self.receive(wait)?;
         let result = &response["result"];
         assert_eq!(result["isError"], false, "{response}");
@@ -141,8 +138,7 @@ impl Server {
     }
 
     /// Closes the session: its stats line, the sum of its calls' counts.
-    pub(crate) fn finish(mut self) -> Value {
-        drop(self.stdin.take());
+    pub(crate) fn finish(self) -> Value {
         let output = self.child.wait_with_output().unwrap();
         assert!(output.status.success(), "{output:?}");
         let stderr = String::from_utf8(output.stderr).unwrap();
@@ -159,14 +155,13 @@ fn direct(test: &Test, project: &Path) -> (String, Value) {
 }
 
 /// The counts of `stats` multiplied by `factor`.
-fn times(stats: &Value, factor: u64) -> Value {
-    let mut out = stats.clone();
-    for (name, value) in out.as_object_mut().unwrap() {
+fn times(mut stats: Value, factor: u64) -> Value {
+    for (name, value) in stats.as_object_mut().unwrap() {
         if name != "format_version" {
             *value = json!(value.as_u64().unwrap() * factor);
         }
     }
-    out
+    stats
 }
 
 #[test]
@@ -206,7 +201,7 @@ fn a_server_serves_in_process_until_a_daemon_runs_and_then_through_it() {
     assert_ne!(first, second);
     test.wait_for_session(&project);
     assert_eq!(server.call_and_wait(), text);
-    assert_eq!(server.finish(), times(&stats, 4));
+    assert_eq!(server.finish(), times(stats, 4));
 }
 
 #[test]

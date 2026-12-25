@@ -1,8 +1,8 @@
 //! The daemon's watches, as the kernel lists them in the `fdinfo` of the daemon's inotify
 //! descriptor: they exist once `daemon start` opened a session, before any request, and they
 //! follow a directory that is moved away and replaced, or deleted and created again, as a branch
-//! checkout does. A sync of a session's watches holds no lock across its system calls: the watcher
-//! reads events and derives meanwhile.
+//! checkout does. A sync of a session's watches looks up directories without the lock and holds it
+//! for one change of a watch at a time: the watcher reads events and derives meanwhile.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -88,14 +88,12 @@ fn watches_follow_a_directory_moved_away_and_copied_back_or_created_again() {
     let pid = test.start_in(&project, &[]);
     let first = inode(&docs);
     wait_for_watches(pid, &[first], &[]);
-    // Moved out of the project and copied back.
     let away = test.path().join("docs-away");
     fs::rename(&docs, &away).unwrap();
     copy_directory(&away, &docs);
     let second = inode(&docs);
     assert_ne!(first, second);
     wait_for_watches(pid, &[second], &[first]);
-    // Deleted and created again.
     let copy = test.path().join("docs-copy");
     copy_directory(&docs, &copy);
     fs::remove_dir_all(&docs).unwrap();

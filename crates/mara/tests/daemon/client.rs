@@ -514,8 +514,8 @@ fn a_query_over_code_links_gives_the_rows_of_direct_mode_after_a_marker_changes(
     ];
     let (_, pid) = test.start();
     let ids = |run: &Run| -> Vec<(String, u64)> {
-        let rows = run.json()["rows"].as_array().unwrap().clone();
-        rows.iter()
+        let json = run.json();
+        (json["rows"].as_array().unwrap().iter())
             .map(|row| {
                 let values = &row["values"];
                 (
@@ -538,7 +538,7 @@ fn a_query_over_code_links_gives_the_rows_of_direct_mode_after_a_marker_changes(
     // The code link leaf of the report's one row, as (path, line).
     let leaf = |run: &Run| {
         let json = run.json();
-        let children = json["rows"][0]["proof"]["children"].as_array().cloned();
+        let children = json["rows"][0]["proof"]["children"].as_array();
         let children = children.unwrap_or_else(|| panic!("no proof: {json}"));
         let leaf = children
             .iter()
@@ -663,7 +663,8 @@ fn code_operations_through_the_daemon_match_direct_mode() {
     assert_eq!(got.json()["node"]["declaration"], "one", "{got:?}");
 }
 
-/// How long the grammar may take on the file that stalls it: the length of the scan.
+/// The grammar's budget for the file that stalls it, and the limit for the read made meanwhile. The
+/// scan takes longer: it gives up on the grammar after twice the budget and a second.
 const STALLED_SCAN: Duration = Duration::from_secs(3);
 
 /// While a request over code links scans a file that keeps the grammar busy, a read of the same

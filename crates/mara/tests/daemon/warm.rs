@@ -31,7 +31,6 @@ fn counted(test: &Test, root: &Path, args: &[&str]) -> Value {
     stats(&run)
 }
 
-/// Asserts each of `expected` in `stats`.
 #[track_caller]
 fn assert_counts(stats: &Value, expected: &[(&str, u64)], what: &str) {
     for &(counter, value) in expected {
