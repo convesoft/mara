@@ -491,11 +491,19 @@ fn the_daemon_answers_each_document_operation_as_direct_mode() {
          | ID | REQ-HAND-WRITTEN |\n| Status | Draft |\n| Satisfies | NEED-FAST-ANSWERS |\n\n\
          Written without an anchor.\n",
     );
-    assert_ne!(
-        c.expect(&["project", "validate"], 1)["diagnostics"],
-        json!([])
-    );
-    assert_ne!(c.expect(&["project", "fix"], 0)["repairs"], json!([]));
+    // Both name the hand-written item, whose anchor is missing.
+    let invalid = c.expect(&["project", "validate"], 1);
+    let fixed = c.expect(&["project", "fix"], 0);
+    for (result, list) in [(&invalid, "diagnostics"), (&fixed, "repairs")] {
+        let entries = result[list].as_array();
+        let entries = entries.unwrap_or_else(|| panic!("no {list}: {result}"));
+        assert!(
+            (entries.iter()).any(|entry| {
+                entry["code"] == "incomplete-item" && entry["path"] == "docs/hand.mara.md"
+            }),
+            "{list}: {result}"
+        );
+    }
     c.expect(&["project", "validate"], 0);
     // An item validation, a gate and its report over code links, of a requirement that no
     // marker names: with every code file read, `not_implemented` has its row, so the invariant

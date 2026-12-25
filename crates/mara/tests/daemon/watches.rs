@@ -87,7 +87,11 @@ fn watches_follow_a_directory_moved_away_and_copied_back_or_created_again() {
     let test = Test::new();
     let project = test.project();
     let docs = project.join("docs");
-    let pid = test.start_in(&project, &[]);
+    let derived = test.path().join("derived");
+    let pid = test.start_in(
+        &project,
+        &[("MARA_TEST_DERIVED", derived.to_str().unwrap())],
+    );
     let first = inode(&docs);
     wait_for_watches(pid, &[first], &[]);
     let away = test.path().join("docs-away");
@@ -101,15 +105,29 @@ fn watches_follow_a_directory_moved_away_and_copied_back_or_created_again() {
     fs::remove_dir_all(&docs).unwrap();
     copy_directory(&copy, &docs);
     wait_for_watches(pid, &[inode(&docs)], &[]);
-    // The new directory is watched: an edit there is seen, also by the background.
+    // The new directory is watched: an edit there is seen, also by the background. A read and the
+    // derivations of the copies come first, so that only the edit is left to parse.
+    let read = ["--format", "json", "item", "list"];
+    test.run_in(&project, &read, &[]).succeeded();
+    crate::settle();
+    #[cfg(debug_assertions)]
+    let (reports, seen) = {
+        let reports = crate::derived::Reports::new(derived);
+        let seen = reports.seen();
+        (reports, seen)
+    };
     let document = docs.join("reqs.mara.md");
     let text = fs::read_to_string(&document).unwrap();
     fs::write(&document, text.replace("## Two", "## Deux")).unwrap();
-    let read = ["--format", "json", "item", "list"];
-    assert_eq!(
-        test.run_in(&project, &read, &[]),
-        test.direct(&project, &read)
-    );
+    // Every request checks the files itself, so the background must have parsed the edit before
+    // the next one is sent. A release build reports no derivation.
+    #[cfg(debug_assertions)]
+    wait_until("the background did not parse the edit", || {
+        (reports.all()[seen..].iter()).any(|derived| derived.parses > 0)
+    });
+    let listed = test.run_in(&project, &read, &[]).succeeded();
+    assert!(listed.stdout.contains("\"Deux\""), "{listed:?}");
+    assert_eq!(listed, test.direct(&project, &read));
 }
 
 /// A request's sync of its session's watches, paused by `MARA_TEST_PAUSE_WATCH`

@@ -44,6 +44,7 @@ mod warm;
 mod watches;
 mod writes;
 
+use client::{no_work, nothing};
 use support::Daemons;
 
 /// How long a test waits for a process to end, or for a daemon to start or exit.
@@ -204,7 +205,8 @@ impl Test {
             .succeeded()
             .json();
         let pid = json["pid"].as_u64().expect("a process ID");
-        (json["started"] == true, u32::try_from(pid).unwrap())
+        let started = json["started"].as_bool().expect("a boolean `started`");
+        (started, u32::try_from(pid).unwrap())
     }
 
     fn start(&self) -> (bool, u32) {
@@ -292,7 +294,8 @@ impl Test {
     /// The roots of the daemon's sessions, as `mara daemon status` lists them.
     fn sessions(&self) -> Vec<PathBuf> {
         let status = self.status();
-        (status["sessions"].as_array().into_iter().flatten())
+        let sessions = status["sessions"].as_array().expect("a list of sessions");
+        (sessions.iter())
             .map(|root| PathBuf::from(root.as_str().unwrap()))
             .collect()
     }
@@ -395,11 +398,6 @@ fn settle() {
 fn stats(run: &Run) -> Value {
     let line = run.stderr.lines().last().expect("a stats line");
     serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {run:?}"))
-}
-
-/// Whether `stats` counts no work at all.
-fn nothing(stats: &Value) -> bool {
-    (stats.as_object().unwrap().iter()).all(|(name, value)| name == "format_version" || value == 0)
 }
 
 /// The arguments and environment that put a client in direct mode.
@@ -528,7 +526,7 @@ fn status_start_and_stop_with_and_without_a_daemon() {
     let test = Test::new();
     let status = test.status();
     assert_eq!(status["running"], false, "{status}");
-    assert_eq!(status["pid"], Value::Null);
+    assert_eq!(status.get("pid"), Some(&Value::Null), "{status}");
     let stopped = test
         .run(&["--format", "json", "daemon", "stop"])
         .succeeded();
@@ -584,9 +582,9 @@ fn status_during_startup_reports_no_daemon_or_the_one_starting() {
     let starting = test.spawn(&mara(), &["--format", "json", "daemon", "start"], &[]);
     let status = test.status();
     let started = finish(starting).succeeded().json();
-    assert_eq!(status["unavailable"], Value::Null, "{status}");
+    assert_eq!(status.get("unavailable"), Some(&Value::Null), "{status}");
     if status["running"] == false {
-        assert_eq!(status["pid"], Value::Null, "{status}");
+        assert_eq!(status.get("pid"), Some(&Value::Null), "{status}");
     } else {
         assert_eq!(status["running"], true, "{status}");
         assert_eq!(status["pid"], started["pid"], "{status}");
@@ -606,7 +604,7 @@ fn ten_starts_at_once_leave_one_daemon() {
         .collect();
     let started = answers
         .iter()
-        .filter(|json| json["started"] == true)
+        .filter(|json| json["started"].as_bool().expect("a boolean `started`"))
         .count();
     assert_eq!(started, 1, "{answers:?}");
     let pid = &answers[0]["pid"];
@@ -719,10 +717,7 @@ fn a_base_that_names_no_directory_runs_no_daemon_and_creates_nothing() {
         let status = test.status();
         assert_eq!(status["running"], false);
         assert!(status["unavailable"].is_string(), "{status}");
-        assert_eq!(
-            test.run(&["daemon", "stop"]).succeeded().status.code(),
-            Some(0)
-        );
+        test.run(&["daemon", "stop"]).succeeded();
         assert!(test.daemons().is_empty());
     }
     assert!(!missing.base.exists());
@@ -968,7 +963,17 @@ fn the_daemon_answers_stop_before_it_exits() {
         let answer: Value = serde_json::from_slice(&answer).unwrap();
         assert_eq!(answer["stopping"], true, "round {round}: {answer}");
         assert_eq!(answer["pid"], pid);
-        assert!(matches!(read_frame(&mut stream), Ok(None) | Err(_)));
+        // Then only the end of the connection: no other message, whole or cut off.
+        use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+        match read_frame(&mut stream) {
+            Ok(None) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    BrokenPipe | ConnectionAborted | ConnectionReset
+                ) => {}
+            other => panic!("round {round}: the daemon sent more after its answer: {other:?}"),
+        }
         test.wait_for_no_daemon(&[]);
     }
 }

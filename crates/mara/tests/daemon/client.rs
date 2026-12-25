@@ -275,6 +275,25 @@ fn after_a_daemon_is_killed_the_next_read_runs_in_process_and_starts_another() {
     assert_direct(&test.served_by(pid, &project, READ), &direct);
 }
 
+/// Every work counter, each 0.
+pub(crate) fn no_work() -> Value {
+    json!({
+        "file_reads": 0, "hashes": 0, "parses": 0, "snapshot_builds": 0,
+        "code_scans": 0, "subprocess_spawns": 0, "check_steps": 0, "program_runs": 0,
+    })
+}
+
+/// Whether `stats`, which must hold its format version and every counter, counts no work at all.
+pub(crate) fn nothing(stats: &Value) -> bool {
+    let mut counts = stats.as_object().unwrap().clone();
+    assert_eq!(counts.remove("format_version"), Some(json!(1)), "{stats}");
+    let none = no_work();
+    for name in none.as_object().unwrap().keys() {
+        assert!(stats[name].is_u64(), "no counter {name}: {stats}");
+    }
+    Value::Object(counts) == none
+}
+
 /// Two copies of the binary under test in the directory of `test`, two builds, both with
 /// modification time `modified`.
 pub(crate) fn two_builds(test: &Test, modified: SystemTime) -> [PathBuf; 2] {

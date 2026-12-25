@@ -111,7 +111,7 @@ fn same(test: &Test, pid: u32, directory: &Path, args: &[&str]) -> Run {
 
 /// `served` of `mara daemon status`, which the daemon `pid` answers.
 #[track_caller]
-fn served_count(test: &Test, pid: u32) -> u64 {
+pub(crate) fn served_count(test: &Test, pid: u32) -> u64 {
     let status = test.status();
     assert_eq!(status["pid"], pid, "another daemon answers: {status}");
     status["served"].as_u64().expect("a count of requests")
@@ -285,6 +285,8 @@ fn an_edited_program_input_or_code_file_is_seen_by_the_next_request() {
         "--input",
         "note=@note.json",
     ];
+    // Read before the edit too, so that the daemon has rows of the file that it could keep.
+    same(&test, pid, &root, notes);
     after(&test, pid, &root, &[notes], || {
         fs::write(root.join("note.json"), "[[\"second\"]]").unwrap();
     });
@@ -333,6 +335,11 @@ fn a_validation_answers_for_the_files_it_read_and_the_next_for_the_files_after()
     assert_eq!(v1, before);
     let v3 = test.run_in(&root, validate, &[]);
     assert_eq!(v3, after);
+    assert_eq!(
+        served_count(&test, pid),
+        3,
+        "the validations that the daemon answered"
+    );
     assert_eq!(test.daemons(), [pid]);
 }
 
@@ -350,10 +357,12 @@ fn idle_sessions_are_dropped_and_the_daemon_exits_with_the_last() {
     assert_eq!(test.sessions(), [a.clone(), b.clone()]);
     let mut server = Server::start(&test, &a, &[], &[]);
     let server_process = server.child.id();
+    let mut a_used = Instant::now();
     let tool_result = server.call_and_wait();
     let deadline = Instant::now() + WAIT;
     while test.sessions().contains(&b) {
         assert!(Instant::now() < deadline, "B's session did not expire");
+        a_used = Instant::now();
         crate::client::assert_direct_but_counts(
             &test.run_in(&a, read, &[]),
             &test.direct(&a, read),
@@ -368,6 +377,13 @@ fn idle_sessions_are_dropped_and_the_daemon_exits_with_the_last() {
     // B's session opens again: a cold request.
     let reopened = test.run_in(&b, read, &[]);
     assert_eq!(reopened, cold_b);
+    // On a machine so slow that the idle period passed since A was last used, the daemon may
+    // have dropped B again or exited.
+    let sessions = test.sessions();
+    assert!(
+        sessions.contains(&b) || a_used.elapsed() >= Duration::from_secs(4),
+        "the daemon did not open B's session again: {sessions:?}"
+    );
     let last = Instant::now();
     let deadline = last + Duration::from_secs(10);
     while test.daemons().contains(&pid) {
@@ -380,9 +396,8 @@ fn idle_sessions_are_dropped_and_the_daemon_exits_with_the_last() {
     assert_eq!(test.daemons(), [server_process]);
     // No daemon runs: the server serves its next call in-process, and starts one.
     assert_eq!(server.call_and_wait(), tool_result);
-    let mut others = test.daemons();
-    others.retain(|process| *process != server_process);
-    assert!(others.iter().all(|process| *process != pid), "{others:?}");
+    let restarted = test.wait_for_daemon_beside(&[server_process]);
+    assert_ne!(restarted, pid);
     server.finish();
 }
 
