@@ -1,11 +1,12 @@
 ---
 title: Decide whether pull requests run x64 on Blacksmith and stop waiting for arm64
-status: todo
+status: done
 type: task
 tags:
   - maintainer
 discovered_from: mara-xfx1cp
 created_at: 2026-12-25T15:36:53Z
+closed_at: 2026-12-25T15:50:07Z
 ---
 
 ## Goal
@@ -47,5 +48,10 @@ Changing the required checks changes the ruleset of `main` and ADR-CI-CHECKS, th
 
 ## Tasks
 
-- [ ] Maintainer decides
-- [ ] If accepted, move the x64 jobs, change the ruleset and ADR-CI-CHECKS, and measure five full runs
+- [x] Maintainer decides
+
+## Decision
+
+The maintainer decided on 2026-12-25 to stay on GitHub's free runners. The x64 jobs do not move to Blacksmith, and the required checks of a pull request stay as they are. Nothing changes in the workflow, the ruleset or ADR-CI-CHECKS.
+
+The measurements above stay as the record of the trial, for when the question returns.
