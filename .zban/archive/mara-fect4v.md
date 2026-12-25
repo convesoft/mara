@@ -40,3 +40,5 @@ Proof against the base `0c72cf8a`:
 - `pnpm run checks:fast` passes with 781 tests in `mara`, the same by name as the base. `verification-changes` and `test-changes` return only their `complete` row, with 1,276 tests in source before and after. No marker is lost or moved.
 
 Ruled out: one `TMPDIR` in `support/command.rs`, because the other suites that include it run without that variable.
+
+Reported audit bugs in the edited code keep their behavior: `write_for` in `results/runners.rs` puts the directory into JSON without escaping it, as its three copies did, `template/code.rs` accepts any missing source in the proof of the unreadable file, and `mcp/writers.rs` counts any reported error as a refusal.
