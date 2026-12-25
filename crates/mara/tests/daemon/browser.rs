@@ -382,7 +382,13 @@ fn listening(pid: u32) -> Vec<String> {
     let inodes: Vec<String> = fs::read_dir(format!("/proc/{pid}/fd"))
         .unwrap()
         .filter_map(|fd| {
-            let target = fs::read_link(fd.ok()?.path()).ok()?;
+            let fd = fd.unwrap_or_else(|error| panic!("list /proc/{pid}/fd: {error}"));
+            let target = match fs::read_link(fd.path()) {
+                Ok(target) => target,
+                // The daemon closed it after it was listed.
+                Err(error) if error.kind() == ErrorKind::NotFound => return None,
+                Err(error) => panic!("read {:?}: {error}", fd.path()),
+            };
             let target = target.to_str()?;
             Some(
                 target

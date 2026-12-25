@@ -3,13 +3,14 @@
 //! waits as long as the daemon says that the request still runs, and fails with `daemon-lost`
 //! after 15 s of silence, never running the request again.
 
+use std::io::Write;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::{Test, finish, mara, nothing, signal, stats};
+use crate::{Test, finish, mara, nothing, send_signal, signal, stats};
 
 const READ: &[&str] = &["--debug-stats", "--format", "json", "item", "list"];
 /// The client's silence bound.
@@ -27,7 +28,14 @@ impl Stopped {
 
 impl Drop for Stopped {
     fn drop(&mut self) {
-        signal(self.0, libc::SIGCONT);
+        if let Err(error) = send_signal(self.0, libc::SIGCONT) {
+            // A second panic, which `eprintln!` can cause too, would abort the run.
+            if thread::panicking() {
+                let _ = writeln!(std::io::stderr(), "{error}");
+            } else {
+                panic!("{error}");
+            }
+        }
     }
 }
 
