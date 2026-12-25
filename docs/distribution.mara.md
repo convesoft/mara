@@ -20,7 +20,7 @@ The alpha tags through `0.4.0-alpha.5` are Git only. The npm tag `next` selects 
 
 ### Bundled notices
 
-`THIRD-PARTY-LICENSES` lists the external normal and build dependencies that Cargo resolves for each target with the workspace lockfile. Workspace features can add crates that a package build omits. The generator credits each crate once per distinct text, including reviewed notices from nested directories.
+`THIRD-PARTY-LICENSES` lists the external normal and build dependencies that Cargo resolves for each target with the workspace lockfile. Workspace features can add crates that a package build omits. The browser module's list leaves out the build dependencies that `workspace-hack` declares for the Linux hosts, because its build script is empty and nothing of them ships. The generator credits each crate once per distinct text, including reviewed notices from nested directories.
 
 Stable 0.4.0 adds two sections after the Rust inventory for shared sources and target runtimes. The inventory can include code the linker removes.
 

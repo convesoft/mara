@@ -941,6 +941,7 @@ dependencies = [
  "mara",
  "mara-engine",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]

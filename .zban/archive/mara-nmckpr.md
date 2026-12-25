@@ -18,8 +18,8 @@ The keys of the Cargo caches in `checks.yml` and `coverage.yml` include the mani
 
 ## Summary of Changes
 
-- Every crate except `mara-wasm` depends on the generated `crates/workspace-hack`, and nx-rust checks that it is current. CI installs cargo-hakari 0.9.39 as a prebuilt binary with a pinned checksum.
+- Every crate depends on the generated `crates/workspace-hack`, and nx-rust checks that it is current. CI installs cargo-hakari 0.9.39 as a prebuilt binary with a pinned checksum.
 - After a workspace build, `cargo nextest run --package=mara --no-run` takes 0.2 s and compiles no third-party crate. Before, it took 22.8 s and compiled 43.
 - Stripped release sizes, `main` to this branch: `mara` 24,211,200 to 24,211,520 bytes, the Node addon 25,010,592 to 25,010,848, the browser module 4,735,449 to 4,735,457. The 14 compared JSON and MCP outputs are identical.
 - Proof: `pnpm run checks:fast` exits 0.
-- Ruled out: the default `unify-target-host`, which made `mara` 0.7% larger and reordered keys in the MCP tool list. Cargo's `resolver.feature-unification`, which needs a nightly toolchain. Turning Cargo's `unused_dependencies` lint off for the crates that use the hack crate, because an import of it keeps the lint for their other dependencies.
+- Ruled out: the default `unify-target-host`, which made `mara` 0.7% larger and reordered keys in the MCP tool list. Cargo's `resolver.feature-unification`, which needs a nightly toolchain. Turning Cargo's `unused_dependencies` lint off for every crate that uses the hack crate, because an import of it keeps the lint for their other dependencies. Leaving `mara-wasm` out through `final-excludes`, because nx-rust then falls back to `workspace-build` with only a warning and never runs `hakari-check`.
