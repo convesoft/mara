@@ -1,6 +1,6 @@
 ---
 title: Hold every report reader to the same cases in one table
-status: todo
+status: in-progress
 type: task
 tags:
   - test-results
