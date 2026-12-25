@@ -137,3 +137,13 @@ An independent review of `f8de465a` found no defect in the workflow or the relea
 The release dry run 51840694487 passed on `e7f5dd06`, which is `f8de465a` with the version set to the unpublished 0.4.1-rc.99: Prepare, both builds, Pack dispatcher, both installation checks and Dry run succeeded, and Publish, Registry check and Tag were skipped, as a dry run skips them. In the x64 build the action installed the Rust toolchain itself, the pnpm archive matched its checksum, and pnpm reported 12.21.0. A first dry run on `f8de465a` (51840533649) stopped in Prepare because the tag `v0.4.1-rc.3` exists, before any job used the action. The branch of the dry run is deleted.
 
 Left as it is: the tests read the workflow as text, so an edit that the rules do not name can still pass them.
+
+## An allowlist for reads above the wait
+
+The review of `7905eab6` found no defect in the workflow or the release, and confirmed the release dry run from its jobs. It named two more gaps in the same check of `ci-jobs.test.ts`: `steps.toolchain['outputs']` and `steps[ 'toolchain' ]` passed it, and an unmatched bracket in a comment after an id made its regular expression invalid.
+
+Two fixes had now tried to list the spellings of a read, and each list fell short. The check no longer lists them. Above the wait, every use of the `steps` context must be `steps.<id>` of a step that ran in the foreground, which are `scope`, `job` and `cache` today. Anything else fails, an indexed spelling too, and the test builds no regular expression from an id.
+
+Proof, with the edit as the condition of the setup step: seven reads of a background step fail one test each (`steps['toolchain']`, `steps["toolchain"]`, `steps.toolchain.`, `steps.toolchain['outputs']`, `steps[ 'toolchain' ]`, `fromJSON(toJSON(steps)).toolchain` and `steps.souffle-wasm.`). Two reads of a foreground step pass (`steps.job.outputs.hosts` and `steps.scope['outputs'].scope`), and so does a comment with a bracket after the id of a foreground or a background step.
+
+Accepted limit: a comment at the end of a line above the wait that names `steps` in another form fails the test. A comment on a line of its own does not.

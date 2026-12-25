@@ -212,8 +212,7 @@ test("the restores and the setup run beside each other until one step waits for 
   const above = steps.slice(0, wait);
   for (const block of background)
     assert.ok(above.includes(block), `a background step below the wait:\n${block}`);
-  // Between the first of them and the wait stands only the choice of the cache's name, and no
-  // step before the wait reads an output of one that still runs.
+  // Between the first of them and the wait stands only the choice of the cache's name.
   assert.deepEqual(
     above
       .slice(above.indexOf(background[0]))
@@ -221,11 +220,18 @@ test("the restores and the setup run beside each other until one step waits for 
       .map((block) => field(block, 8, "name")),
     ["Choose Cargo cache"],
   );
-  // An expression can name a step as `steps.<id>` or as `steps['<id>']`.
-  for (const id of background.map((block) => field(block, 8, "id"))) {
-    const reads = new RegExp(`\\bsteps(?:\\.${id}\\.|\\[['"]${id}['"]\\])`);
-    if (id) assert.ok(!above.some((block) => reads.test(block)), `reads ${id}`);
-  }
+  // A background step has no output before the wait. So above it, every use of the `steps`
+  // context names a step that ran in the foreground, as `steps.<id>`. Any other spelling fails,
+  // an indexed one too, since no list of the spellings that GitHub accepts would be complete.
+  const foreground = above
+    .filter((block) => !background.includes(block))
+    .map((block) => `steps.${field(block, 8, "id")?.split(" ")[0]}`);
+  for (const block of above)
+    for (const [use] of block.matchAll(/\bsteps\b(?:\.[\w-]+)?/g))
+      assert.ok(
+        foreground.includes(use),
+        `"${use}" above the wait is no foreground step:\n${block}`,
+      );
 
   // The restore of the toolchain runs beside the setup action, so the action must not install it.
   assert.equal(field(setups[0], 10, "rust"), '"false"');
