@@ -127,7 +127,13 @@ fn a_grammar_load_holds_up_only_requests_for_its_grammar() {
     wait_for(&events, "wait rust", &mut [&mut loading, &mut waiting]);
 
     // Another grammar loads and serves its request while the Rust load is held.
+    let before = test.served();
     let got = test.run_in(&other, &["--format", "json", "get", "src/lib.py:2"], &[]);
+    assert_eq!(
+        test.served(),
+        before + 1,
+        "the daemon did not serve the request for the other grammar"
+    );
     let got = got.json();
     assert_eq!(got["node"]["declaration"], "one", "{got}");
     assert_eq!(unavailable(&got), Vec::<String>::new(), "{got}");

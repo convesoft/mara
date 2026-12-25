@@ -10,7 +10,7 @@ use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::fresh::item;
+use crate::fresh::{item, served_count};
 use crate::reads::wait_for_pause;
 use crate::{Run, Test, WAIT, create, finish, signal};
 
@@ -77,6 +77,18 @@ impl Paused {
 }
 
 const MOVE: &[&str] = &["item", "move", "REQ-TWO", "docs/moved.mara.md"];
+
+/// The MID in the anchor of REQ-TWO in the document `text`, which must hold that item once.
+#[track_caller]
+fn mid_of_two(text: &str) -> &str {
+    let mut items = (text.split("\n---\n")).filter(|item| item.contains("| ID | REQ-TWO |"));
+    let item = items.next().unwrap_or_else(|| panic!("no REQ-TWO: {text}"));
+    assert_eq!(items.next(), None, "REQ-TWO twice: {text}");
+    let anchor = item
+        .split_once("<a id=\"")
+        .and_then(|(_, rest)| rest.split_once('"'));
+    anchor.unwrap_or_else(|| panic!("no anchor: {item}")).0
+}
 
 /// The files of a completed move of REQ-TWO.
 #[track_caller]
@@ -149,26 +161,28 @@ fn a_create_whose_daemon_is_killed_before_step_2_changes_nothing() {
 fn a_move_whose_daemon_is_killed_at_its_second_file_is_left_interrupted_and_reported() {
     let test = Test::new();
     let project = test.project();
+    let original = fs::read_to_string(project.join("docs/reqs.mara.md")).unwrap();
     let daemon = Paused::start(&test);
     let client = daemon.move_paused_at(&test, &project, 2);
     signal(daemon.pid, libc::SIGKILL);
     let run = finish(client);
     assert_lost(&run, daemon.pid);
     test.wait_for_no_daemon(&[]);
-    // The destination holds the item, and the source still does: an interrupted move.
+    // The destination holds the item, and the source still does, each with its MID: an
+    // interrupted move.
     let moved = fs::read_to_string(project.join("docs/moved.mara.md")).unwrap();
     let source = fs::read_to_string(project.join("docs/reqs.mara.md")).unwrap();
-    assert!(moved.contains("REQ-TWO") && source.contains("REQ-TWO"));
+    assert_eq!(mid_of_two(&moved), mid_of_two(&original), "{moved}");
+    assert_eq!(source, original);
     // No daemon runs, so the validation is served in-process, and reports it.
     let validation = test.run_in(&project, &["--format", "json", "project", "validate"], &[]);
     assert_eq!(validation.status.code(), Some(1), "{validation:?}");
     let codes: Vec<String> = (validation.json()["diagnostics"].as_array().unwrap().iter())
         .map(|diagnostic| diagnostic["code"].as_str().unwrap().to_owned())
         .collect();
-    assert!(
-        codes.iter().any(|code| code.starts_with("duplicate-")),
-        "{codes:?}"
-    );
+    for code in ["duplicate-mid", "duplicate-id"] {
+        assert!(codes.iter().any(|found| found == code), "{code}: {codes:?}");
+    }
 }
 
 #[test]
@@ -194,7 +208,7 @@ fn a_write_through_the_daemon_runs_the_write_procedure_to_its_end() {
 fn ten_creates_sent_at_once_all_land() {
     let test = Test::new();
     let project = test.project();
-    test.start_in(&project, &[]);
+    let pid = test.start_in(&project, &[]);
     let titles: Vec<String> = (0..10).map(|n| format!("Many {n}")).collect();
     let children: Vec<Child> = (titles.iter())
         .map(|title| test.spawn_in(&project, &create(title)))
@@ -202,6 +216,11 @@ fn ten_creates_sent_at_once_all_land() {
     for child in children {
         finish(child).succeeded();
     }
+    assert_eq!(
+        served_count(&test, pid),
+        10,
+        "the creates that the daemon ran"
+    );
     let document = fs::read_to_string(project.join("docs/reqs.mara.md")).unwrap();
     for title in &titles {
         assert!(
@@ -218,14 +237,20 @@ fn ten_creates_sent_at_once_all_land() {
 fn a_write_after_another_program_saved_keeps_what_it_saved() {
     let test = Test::new();
     let project = test.project();
-    test.start_in(&project, &[]);
+    let pid = test.start_in(&project, &[]);
     test.wait_for_session(&project);
     test.run_in(&project, &["item", "list"], &[]).succeeded();
     let path = project.join("docs/reqs.mara.md");
     let saved = fs::read_to_string(&path).unwrap() + "\n---\n\n" + &item(9, "REQ-ADDED", "Added");
     fs::write(&path, saved).unwrap();
     let update = ["item", "update", "REQ-ONE", "--title", "One changed"];
+    let before = served_count(&test, pid);
     test.run_in(&project, &update, &[]).succeeded();
+    assert_eq!(
+        served_count(&test, pid),
+        before + 1,
+        "the daemon did not run the update"
+    );
     let document = fs::read_to_string(&path).unwrap();
     assert!(document.contains("| ID | REQ-ADDED |"), "{document}");
     assert!(document.contains("## One changed\n"), "{document}");
@@ -258,8 +283,14 @@ fn a_write_whose_target_changed_while_it_waited_fails_and_changes_nothing() {
     assert_eq!(run.status.code(), Some(1), "{run:?}");
     assert_eq!(run.json()["error"]["code"], "changed-file", "{run:?}");
     assert_eq!(tree(&project), left);
+    let before = served_count(&test, daemon.pid);
     let client = test.spawn_in(&project, &update);
     daemon.release_all(client).succeeded();
+    assert_eq!(
+        served_count(&test, daemon.pid),
+        before + 1,
+        "the daemon did not run the update again"
+    );
     let document = fs::read_to_string(&path).unwrap();
     assert!(document.contains("## One changed\n") && document.contains("Edited by hand."));
 }
@@ -317,7 +348,13 @@ fn a_read_while_a_move_waits_answers_from_the_files_as_they_are() {
     let read = ["--format", "json", "item", "list"];
     test.run_in(&project, &read, &[]).succeeded();
     let client = daemon.move_paused_at(&test, &project, 2);
+    let before = served_count(&test, daemon.pid);
     let served = test.run_in(&project, &read, &[]);
+    assert_eq!(
+        served_count(&test, daemon.pid),
+        before + 1,
+        "the daemon did not serve the read"
+    );
     let direct = test.direct(&project, &read);
     assert_eq!(served, direct);
     let listed = direct.json();

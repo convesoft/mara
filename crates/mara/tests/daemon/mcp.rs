@@ -74,9 +74,12 @@ impl Server {
             "capabilities": {},
             "clientInfo": {"name": "mara-tests", "version": "1"},
         });
-        let id = server.send("initialize", params);
-        let response = (server.receive(crate::RUN_WAIT)).expect("an answer to initialize");
-        assert_eq!(response["id"], id, "{response}");
+        server.send("initialize", params);
+        let response = (server.answer(crate::RUN_WAIT)).expect("an answer to initialize");
+        assert_eq!(
+            response["result"]["protocolVersion"], "2025-11-25",
+            "{response}"
+        );
         server.line(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         server
     }
@@ -98,7 +101,17 @@ impl Server {
     /// The next message, if one comes within `wait`.
     pub(crate) fn receive(&self, wait: Duration) -> Option<Value> {
         let line = self.lines.recv_timeout(wait).ok()?;
-        Some(serde_json::from_str(&line).unwrap())
+        let message: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(message["jsonrpc"], "2.0", "{message}");
+        Some(message)
+    }
+
+    /// The response to the last request sent, which must be the next message, if one comes within
+    /// `wait`.
+    fn answer(&self, wait: Duration) -> Option<Value> {
+        let response = self.receive(wait)?;
+        assert_eq!(response["id"], self.next - 1, "{response}");
+        Some(response)
     }
 
     /// Sends the read as a tool call.
@@ -109,7 +122,7 @@ impl Server {
     /// The tools of `tools/list`, on one page.
     pub(crate) fn tools(&mut self) -> Vec<Value> {
         self.send("tools/list", json!({}));
-        let response = self.receive(crate::RUN_WAIT).expect("an answer");
+        let response = self.answer(crate::RUN_WAIT).expect("an answer");
         assert!(response["result"].get("nextCursor").is_none(), "{response}");
         response["result"]["tools"]
             .as_array()
@@ -121,17 +134,15 @@ impl Server {
     /// that has exactly the form "MCP server" gives it ([`tool_result`]).
     pub(crate) fn call_tool(&mut self, tool: &str, arguments: Value) -> (String, bool) {
         self.send("tools/call", json!({"name": tool, "arguments": arguments}));
-        let response = self.receive(crate::RUN_WAIT).expect("an answer");
-        assert_eq!(response["id"], self.next - 1, "{response}");
+        let response = self.answer(crate::RUN_WAIT).expect("an answer");
         tool_result(&response)
     }
 
     /// The text of the call's result, which must succeed.
     fn result(&self, wait: Duration) -> Option<String> {
-        let response = self.receive(wait)?;
-        let result = &response["result"];
-        assert_eq!(result["isError"], false, "{response}");
-        Some(result["content"][0]["text"].as_str().unwrap().to_owned())
+        let (text, is_error) = tool_result(&self.answer(wait)?);
+        assert!(!is_error, "{text}");
+        Some(text)
     }
 
     /// A call and its result, which comes within [`crate::RUN_WAIT`].
@@ -191,7 +202,8 @@ fn a_server_sends_calls_to_the_daemon_that_the_cli_started() {
 
 /// Four calls during daemon startup: a call served in-process reports a cold request, and so
 /// does the first response of the daemon it started, for the opening of its session. Had a call
-/// served in-process been answered by a daemon, the call after it would report nothing.
+/// served in-process been answered by a daemon, the call after it would report nothing. `served`
+/// of `mara daemon status` tells that each daemon answered the call after its start and no other.
 // @mara verifies REQ-FIRST-CALL-IN-PROCESS
 #[test]
 fn a_server_serves_in_process_until_a_daemon_runs_and_then_through_it() {
@@ -204,14 +216,22 @@ fn a_server_serves_in_process_until_a_daemon_runs_and_then_through_it() {
     assert_eq!(server.call_and_wait(), text);
     let first = test.wait_for_daemon_beside(&[process]);
     test.wait_for_session(&project);
+    assert_eq!(test.served(), 0, "the first daemon answered the first call");
     assert_eq!(server.call_and_wait(), text);
+    assert_eq!(test.served(), 1, "the first daemon did not answer a call");
     test.run(&["daemon", "stop"]).succeeded();
     assert_eq!(test.daemons(), [process]);
     assert_eq!(server.call_and_wait(), text);
     let second = test.wait_for_daemon_beside(&[process]);
     assert_ne!(first, second);
     test.wait_for_session(&project);
+    assert_eq!(
+        test.served(),
+        0,
+        "the second daemon answered the third call"
+    );
     assert_eq!(server.call_and_wait(), text);
+    assert_eq!(test.served(), 1, "the second daemon did not answer a call");
     assert_eq!(server.finish(), times(stats, 4));
 }
 
