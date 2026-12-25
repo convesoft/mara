@@ -19,7 +19,7 @@ Known limit, measured on 2026-12-24 with nx-rust 1.0.0-rc.7: a diff collection r
 - [x] A refresh started by hand from the branch passes on both architectures, with its duration recorded here
 - [ ] After the merge, the push run publishes a baseline and the next pull request restores it
 - [x] When an nx-rust release collects in full where a diff collection cannot restore selection, upgrade and remove the limit from the docs
-- [ ] With that release, a refresh started by hand on a runner runs only the tests it plans
+- [x] With that release, a refresh started by hand on a runner runs only the tests it plans
 
 Runs started by hand from the branch on 2026-12-24, both with `full=false` and both green:
 
@@ -40,3 +40,7 @@ nx-rust 1.0.0-rc.8, released on 2026-12-25, answers both problems, so the branch
 `pnpm run checks:fast` exits 0 with rc.8.
 
 Run 51754206249, started by hand on the rc.8 head `2612256` with `full=false`, green on both architectures. It restored the incomplete baseline of the earlier branch runs, and nx-rust chose a collection of every test by itself: "because cargo affected collect --diff leaves affected runs taking all tests of docs-checks, mara and mara-in-process", naming `programs.test.ts`, `performance/lean.rs`, `relink/interrupted.rs` "and 1 more". It ran 1,016 tests and stored 1,010 at one commit. The collect step took 10.4 min on x64 and 6.2 min on arm. On x64 one test was skipped because `llvm-profdata merge` crashed.
+
+Run 51755920906, started by hand one commit later (`62d8a13`, which changes only this issue), green on both architectures. It restored the baseline of the run above and nx-rust chose the diff collection: "whose oldest collection is 1 commit behind HEAD". cargo-affected planned 6 tests, the ones whose `mara` is stopped on purpose, and nextest ran those 6 in 8 s with 1,011 skipped, where rc.7 ran 1,016. They yielded no coverage, cargo-affected refused to store nothing, and the step reported "nothing new to store; the baseline is kept" and saved no new cache entry. The collect step took 75 s on x64 and 116 s on arm.
+
+Not checked on a runner: a refresh after a change to Rust code that re-collects and stores some tests, and the push trigger itself, which only runs on `main`.
