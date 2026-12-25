@@ -28,7 +28,8 @@ runs:
           browser=$!
         fi
         # Adding them builds mara, about 50 s where no build is restored. Restored grammars need
-        # no check here: Mara checks the files against the pins each time it loads them.
+        # no check here: Mara checks the files against the pins each time it loads them, so a
+        # damaged copy fails `mara project validate`.
         grammars=0
         if [[ "$RESTORED" != true ]]; then
           .github/scripts/add-grammars.sh || grammars=$?
