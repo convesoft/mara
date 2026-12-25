@@ -163,11 +163,14 @@ fn a_move_whose_daemon_is_killed_at_its_second_file_is_left_interrupted_and_repo
     let project = test.project();
     let original = fs::read_to_string(project.join("docs/reqs.mara.md")).unwrap();
     let daemon = Paused::start(&test);
+    let (socket, _) = test.paths_of(&crate::mara());
     let client = daemon.move_paused_at(&test, &project, 2);
     signal(daemon.pid, libc::SIGKILL);
     let run = finish(client);
     assert_lost(&run, daemon.pid);
-    test.wait_for_no_daemon(&[]);
+    // Until the kernel closes the daemon's socket, a client still reaches it and fails with
+    // `daemon-lost`.
+    test.wait_for_stale(&socket);
     // The destination holds the item, and the source still does, each with its MID: an
     // interrupted move.
     let moved = fs::read_to_string(project.join("docs/moved.mara.md")).unwrap();
@@ -177,7 +180,10 @@ fn a_move_whose_daemon_is_killed_at_its_second_file_is_left_interrupted_and_repo
     // No daemon runs, so the validation is served in-process, and reports it.
     let validation = test.run_in(&project, &["--format", "json", "project", "validate"], &[]);
     assert_eq!(validation.status.code(), Some(1), "{validation:?}");
-    let codes: Vec<String> = (validation.json()["diagnostics"].as_array().unwrap().iter())
+    let json = validation.json();
+    let diagnostics = json["diagnostics"].as_array();
+    let diagnostics = diagnostics.unwrap_or_else(|| panic!("{validation:?}"));
+    let codes: Vec<String> = (diagnostics.iter())
         .map(|diagnostic| diagnostic["code"].as_str().unwrap().to_owned())
         .collect();
     for code in ["duplicate-mid", "duplicate-id"] {
