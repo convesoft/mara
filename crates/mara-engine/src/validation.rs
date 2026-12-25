@@ -5,15 +5,13 @@ mod checks;
 #[cfg(test)]
 mod tests;
 
-pub use checks::is_id;
+pub use checks::{check, is_id};
 pub(crate) use checks::{quote, resolve};
 
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::hash::{Hash, KeyHasher};
 use crate::json::Object;
 use crate::paging::{self, Cursor};
-use crate::snapshot::Snapshot;
-use crate::work::WorkCounts;
 
 /// The version of what validation derives, part of every result key.
 pub const VALIDATION_VERSION: u32 = 1;
@@ -28,13 +26,6 @@ pub struct Finding {
     /// repeated ID, is reported once to the project and to the validation of each item it
     /// concerns, each time at that item.
     pub primary: bool,
-}
-
-/// Runs every built-in check on `snapshot`: the parse problems of its documents, each with the
-/// item that holds its line, then the checks of items and edges. Work linear in items plus
-/// edges, each visit one check step in `work`.
-pub fn check(snapshot: &Snapshot, work: &mut WorkCounts) -> Vec<Finding> {
-    checks::run(snapshot, work)
 }
 
 /// The most names that a message lists.

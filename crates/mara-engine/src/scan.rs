@@ -254,7 +254,6 @@ fn add_entry(inputs: &mut Vec<ScanInput>, entry: &Entry) {
     }
 }
 
-/// Adds the setting `name` of the configuration.
 fn set(inputs: &mut Vec<ScanInput>, name: &str, value: String) {
     inputs.push(ScanInput {
         kind: Kind::Setting,

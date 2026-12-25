@@ -388,7 +388,6 @@ impl Reader<'_> {
             }
         }
         names.sort_by_key(|name| name.span.start);
-        let forward: BTreeSet<&str> = relations.keys().map(|key| key.get_ref().as_ref()).collect();
         let mut first: BTreeMap<&str, usize> = BTreeMap::new();
         for (index, name) in names.iter().enumerate() {
             let earlier = *first.entry(name.name).or_insert(index);
@@ -399,9 +398,7 @@ impl Reader<'_> {
                     format!("{} repeats {}", name.describe(), names[earlier].describe()),
                 );
             }
-        }
-        for (index, name) in names.iter().enumerate() {
-            if name.inverse && (forward.contains(name.name) || first[name.name] != index) {
+            if name.inverse && (relations.contains_key(name.name) || earlier != index) {
                 collisions.inverses.insert(name.relation.to_owned());
             }
         }

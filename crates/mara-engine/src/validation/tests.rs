@@ -5,7 +5,8 @@ use std::sync::Arc;
 use super::*;
 use crate::document::DocumentKey;
 use crate::schema::{Schema, parse_schema};
-use crate::snapshot::{DocumentInput, ParsedFile, SnapshotInputs};
+use crate::snapshot::{DocumentInput, ParsedFile, Snapshot, SnapshotInputs};
+use crate::work::WorkCounts;
 
 const SCHEMA: &str = r#"format_version = 1
 statuses = ["draft", "accepted"]

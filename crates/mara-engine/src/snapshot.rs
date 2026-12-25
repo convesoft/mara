@@ -318,7 +318,8 @@ impl Snapshot {
         &self.edges[self.documents[document].narrative.clone()]
     }
 
-    /// The edges whose link targets `mid`, in path and source order.
+    /// The edges whose link targets `mid`, in path order, and in each document those of its items
+    /// before the mentions outside them.
     pub fn incoming(&self, mid: &str) -> impl Iterator<Item = &Edge> {
         self.incoming
             .get(mid)
@@ -327,7 +328,6 @@ impl Snapshot {
             .map(|&edge| &self.edges[edge])
     }
 
-    /// The link of `edge`.
     pub fn link(&self, edge: &Edge) -> &Link {
         let document = &self.documents[edge.document].file.document;
         let item = || self.item(edge.item.expect("an item's edge has an item"));
@@ -349,8 +349,8 @@ impl Snapshot {
         }
     }
 
-    /// The nodes whose text holds `word`, a normalized word ([`document::words`]), each in path
-    /// and source order of the items, then of the units, then in zone order.
+    /// The nodes whose text holds `word`, a normalized word ([`document::words`]), in path order,
+    /// then in the order the parser reads the items and units of a document, then in zone order.
     pub fn postings(&self, word: &str) -> &[Posting] {
         self.words.get(word).map_or(&[], Vec::as_slice)
     }

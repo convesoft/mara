@@ -24,7 +24,6 @@ use super::{Documents, Page, Paging, ReadError, TOO_LARGE, result_key};
 /// relation names, `Status` values and enum values match as labels do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filters {
-    /// Type names.
     pub types: Vec<String>,
     /// Field keys, each with a value its row holds.
     pub fields: Vec<(String, String)>,
@@ -474,17 +473,14 @@ fn excerpt(snapshot: &Snapshot, node: Node, at: Option<usize>) -> Excerpt {
     let Some(at) = at else {
         let anchor = |line: &str| line.starts_with("<a id=\"") && line.ends_with("\"></a>");
         let lines = source_lines(&contents[line_of(span.start).start..span.end]);
-        let lines: Vec<(usize, &str)> = lines
+        let mut lines = lines
             .enumerate()
             .map(|(index, line)| (first + index, line.trim()))
             .filter(|(_, line)| !line.is_empty())
-            .collect();
+            .peekable();
+        let fallback = lines.peek().copied();
         // A node whose text is all spaces, Unicode ones included, shows its first line empty.
-        let Some(&(line, text)) = lines
-            .iter()
-            .find(|(_, line)| !anchor(line))
-            .or(lines.first())
-        else {
+        let Some((line, text)) = lines.find(|(_, line)| !anchor(line)).or(fallback) else {
             return empty;
         };
         return Excerpt {

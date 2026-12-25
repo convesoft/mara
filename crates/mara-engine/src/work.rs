@@ -14,7 +14,7 @@ pub struct WorkCounts {
     pub hashes: u64,
     /// Documents parsed.
     pub parses: u64,
-    /// Snapshots built.
+    /// Snapshots built, each counted once however many documents it holds.
     pub snapshot_builds: u64,
     /// Code files scanned for markers.
     pub code_scans: u64,
@@ -22,7 +22,7 @@ pub struct WorkCounts {
     pub subprocess_spawns: u64,
     /// Items and edges visited by built-in checks, one step each.
     pub check_steps: u64,
-    /// Program evaluations.
+    /// Program evaluations started, those that then fail included.
     pub program_runs: u64,
 }
 

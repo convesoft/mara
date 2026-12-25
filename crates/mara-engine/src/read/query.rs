@@ -25,7 +25,7 @@ pub fn query_list<'r>(
     layer: Hash,
     paging: &Paging<'_>,
 ) -> Result<Page<&'r Entry>, ReadError> {
-    let entries: Vec<&Entry> = rules.map_or(Vec::new(), |rules| rules.entries.iter().collect());
+    let entries = rules.map_or(&[][..], |rules| &rules.entries);
     let key = result_key(layer, "query list", [], &[]);
     let envelope = Envelope {
         head: None,
@@ -39,7 +39,7 @@ pub fn query_list<'r>(
         entries.len(),
         &envelope,
         |index| {
-            let entry = entries[index];
+            let entry = &entries[index];
             let mut out = String::new();
             let mut object = Object::new(&mut out);
             object.string("name", &entry.name);
@@ -70,7 +70,7 @@ pub struct QueryRow {
     pub values: Vec<Value>,
 }
 
-/// What `query execute` or `query view` returns of one evaluation.
+/// What `query execute` or `query view` reads of one evaluation.
 #[derive(Clone, Copy, Debug)]
 pub struct RowsRequest<'a> {
     /// `query execute` or `query view`.
@@ -102,12 +102,10 @@ pub fn query_rows(
         Consumer::Rows { relation } => relation,
         _ => unreachable!("a query or view reads the rows of one relation"),
     };
-    let mut parts = vec![request.entry.name.as_str()];
-    parts.extend(&mids);
     let key = result_key(
         request.evaluation,
         request.operation,
-        parts,
+        std::iter::once(request.entry.name.as_str()).chain(mids),
         documents.diagnostics,
     );
     let mut head = String::new();
@@ -115,8 +113,7 @@ pub fn query_rows(
     object.string("name", &request.entry.name);
     object.string("kind", request.entry.kind.name());
     object.string("relation", &relation.name);
-    let columns: Vec<String> = request.columns.iter().map(column_json).collect();
-    object.array("columns", columns.iter().map(String::as_str));
+    object.array("columns", request.columns.iter().map(column_json));
     object.end();
     let envelope = Envelope {
         head: Some(Head {
@@ -226,7 +223,7 @@ pub struct JudgedItem {
     pub rows: Vec<GateRow>,
 }
 
-/// What `query gate` returns.
+/// What [`gate_page`] pages: the outcome of a gate.
 #[derive(Clone, Copy, Debug)]
 pub struct GateRequest<'a> {
     pub entry: &'a Entry,
@@ -249,11 +246,8 @@ pub fn gate_page(
     let snapshot = documents.snapshot;
     let mut diagnostics = request.problems.to_vec();
     diagnostics.extend(documents.diagnostics.iter().cloned());
-    let mids: Vec<&str> = (request.outcome.items.iter())
-        .map(|judged| snapshot.item(judged.item).mid.as_str())
-        .collect();
-    let mut parts = vec![request.entry.name.as_str()];
-    parts.extend(&mids);
+    let mids = (request.outcome.items.iter()).map(|judged| snapshot.item(judged.item).mid.as_str());
+    let parts = std::iter::once(request.entry.name.as_str()).chain(mids);
     let key = result_key(request.layer, "query gate", parts, &diagnostics);
     let mut head = String::new();
     let mut object = Object::new(&mut head);
@@ -284,12 +278,11 @@ pub fn gate_page(
                 outcome: judged.outcome,
                 rows: judged.rows.clone(),
             };
-            let rows: Vec<String> = record.rows.iter().map(gate_row_json).collect();
             let mut out = String::new();
             let mut object = Object::new(&mut out);
             object.key("item").push_str(&record.item.json());
             object.string("outcome", record.outcome.name());
-            object.array("rows", rows.iter().map(String::as_str));
+            object.array("rows", record.rows.iter().map(gate_row_json));
             object.end();
             (record, out)
         },
@@ -319,7 +312,7 @@ pub struct ExplainedRow {
     pub explanation: Explanation,
 }
 
-/// What `query report` returns.
+/// What [`report_page`] pages: the explained rows of one item.
 #[derive(Clone, Copy, Debug)]
 pub struct ReportRequest<'a> {
     /// An invariant or a gate.
