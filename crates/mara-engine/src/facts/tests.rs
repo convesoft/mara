@@ -39,8 +39,8 @@ fn derives_each_relation_with_schema_names() {
         "<a id=\"{A}\"></a>\n\n### Alpha\n\n| Type | Requirement |\n| --- | --- |\n\
          | ID | REQ-A |\n| Status | In Review |\n| Priority | Very High |\n| Owner | Ann |\n\
          | Owner | Bob |\n| Unknown | x |\n| Satisfies | [B](#{B}) |\n\n\
-         Mentions [B](#{B}).\n\n---\n\n<a id=\"{B}\"></a>\n\n### Beta\n\n\
-         | Type | Requirement |\n| --- | --- |\n"
+         Mentions [B](a.mara.md#{B}).\n\n---\n\n<a id=\"{B}\"></a>\n\n### Beta\n\n\
+         | Type | Requirement |\n| --- | --- |\n| Owner | Ann |\n"
     );
     let snapshot = snapshot(&text);
     let facts = snapshot.facts();
@@ -84,12 +84,18 @@ fn derives_each_relation_with_schema_names() {
             vec![s(B), s(&snapshot.content_revision(1))]
         ]
     );
+    assert_ne!(
+        rows(facts, "content_revision")[0],
+        rows(facts, "revision")[0],
+        "the path of a link to a MID counts only for the revision"
+    );
     assert_eq!(
         rows(facts, "field"),
         [
             vec![s(A), s("priority"), s("very_high")],
             vec![s(A), s("owner"), s("Ann")],
             vec![s(A), s("owner"), s("Bob")],
+            vec![s(B), s("owner"), s("Ann")],
         ]
     );
     let line = Value::Number(13);
@@ -98,8 +104,18 @@ fn derives_each_relation_with_schema_names() {
         [vec![s("satisfies"), s(A), s(B), path, line]],
         "a mention is no edge"
     );
-    assert_eq!(rows(facts, "folded")[0], vec![s("Alpha"), s("alpha")]);
-    assert_eq!(rows(facts, "folded").len(), 5, "each text once");
+    assert_eq!(
+        rows(facts, "folded"),
+        [
+            ["Alpha", "alpha"],
+            ["very_high", "very_high"],
+            ["Ann", "ann"],
+            ["Bob", "bob"],
+            ["Beta", "beta"],
+        ]
+        .map(|row| row.map(s).to_vec()),
+        "each text once"
+    );
     assert!(
         std::ptr::eq(snapshot.facts(), facts),
         "derived once per snapshot"
