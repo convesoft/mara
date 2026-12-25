@@ -113,7 +113,7 @@ fn outdated_pins_are_named_and_replaced_for_one_language_or_all() {
         "at each outdated pin"
     );
 
-    // One language: its two pins, and nothing else in the file.
+    // One language: its outdated test query pin, and nothing else in the file.
     let result = run(&project, &["code", "update", "typescript"], file);
     assert_eq!(states(&result), [("typescript", "updated")], "{result}");
     assert_eq!(result["languages"][0]["grammar"], Value::Null);
