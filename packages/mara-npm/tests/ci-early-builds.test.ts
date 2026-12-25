@@ -37,22 +37,22 @@ test("Release starts the optimized build of the command that runs the performanc
   assert.ok(check.includes(`          ${command.slice(0, -" --no-run".length)}\n`));
 });
 
-test("Hosts starts the WebAssembly build only for the run that builds every project", () => {
+test("Each Hosts job starts the WebAssembly build only for the run in which it builds the hosts", () => {
   const early = step("Start the WebAssembly build of the browser package");
   const check = step("Hosts, other crates and project validation");
   assert.ok(workflow.indexOf(early) < workflow.indexOf(check));
-  assert.equal(condition(check), "inputs.suite == 'hosts'");
+  assert.equal(condition(check), "steps.job.outputs.hosts == 'true'");
   assert.equal(condition(early), `${condition(check)} && steps.scope.outputs.scope == 'full'`);
   assert.equal(
     background(early),
     "cargo build --locked --release --target wasm32-unknown-unknown --package mara-wasm",
   );
-  // The full run tests every project, and the tests of `mara` need the browser package. The whole
-  // command is compared, because one that leaves out a project could leave out that build.
+  // Nx builds the module of `mara-browser` with that same command, which every Hosts job of a full
+  // run reaches unless an earlier check fails the job.
   assert.ok(
     check.includes(
       '          if [[ "$SCOPE" == full ]]; then\n' +
-        "            NEXTEST_PROFILE=ci-functional pnpm nx run-many -t test validate zban-check --skip-nx-cache --output-style=static\n",
+        "            pnpm nx run-many -t build -p mara-browser mara-node --output-style=static\n",
     ),
   );
 });
