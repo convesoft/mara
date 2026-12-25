@@ -433,7 +433,7 @@ fn start(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                     let caller = Caller {
                         // A relative `TMPDIR` names a directory of the caller's.
                         temp_dir: context.cwd()?.join(&context.caller.temp_dir),
-                        ..context.caller.clone()
+                        umask: context.caller.umask,
                     };
                     let projects = projects.iter().map(Into::into).collect();
                     let origins = origins.iter().cloned().collect();

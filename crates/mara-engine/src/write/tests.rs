@@ -421,12 +421,12 @@ fn edits_rows_in_place_with_the_table_line_endings() {
         contents.replace(&format!("| Refines | [REQ-B](#{B}) |\r\n"), "")
     );
     // The last row of a file without a final line ending: the file still ends without one.
-    let last = contents[..contents.find("\r\n\r\nBody.").unwrap()].to_owned();
-    let document = parsed(&last);
+    let last = &contents[..contents.find("\r\n\r\nBody.").unwrap()];
+    let document = parsed(last);
     let rows = &document.items[0].rows;
     let text = spliced(
-        &last,
-        &remove_row(&last, &document.items[0], &rows[2]).unwrap(),
+        last,
+        &remove_row(last, &document.items[0], &rows[2]).unwrap(),
     );
     assert_eq!(
         text,

@@ -479,10 +479,10 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
         }
         Stop::Changed => {
             let text = padded + "// Changed by another program.\n";
-            changed = Some(text.clone().into_bytes());
+            let text: &[u8] = changed.insert(text.into_bytes());
             paused(&project, &RENAME, |held| {
                 if held == file {
-                    project.write(file, &text);
+                    project.write(file, text);
                 }
             })
             .0
@@ -536,11 +536,11 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
     }
     for (at, path) in ORDER.iter().enumerate() {
         let expected = match at {
-            _ if at < index => new[path].clone(),
-            _ if at == index => changed.clone().unwrap_or_else(|| old[path].clone()),
-            _ => old[path].clone(),
+            _ if at < index => &new[path],
+            _ if at == index => changed.as_ref().unwrap_or(&old[path]),
+            _ => &old[path],
         };
-        assert!(project.bytes(path) == expected, "{case}: {path}");
+        assert!(project.bytes(path) == *expected, "{case}: {path}");
     }
     // Before the rerun, the markers already written name the new ID and do not resolve yet.
     let problems = project.problems();
