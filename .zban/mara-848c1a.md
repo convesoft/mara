@@ -38,3 +38,5 @@ nx-rust 1.0.0-rc.8, released on 2026-12-25, answers both problems, so the branch
 - nx-rust #175: a deleted integration test file no longer fails the affected test tasks.
 
 `pnpm run checks:fast` exits 0 with rc.8.
+
+Run 51754206249, started by hand on the rc.8 head `2612256` with `full=false`, green on both architectures. It restored the incomplete baseline of the earlier branch runs, and nx-rust chose a collection of every test by itself: "because cargo affected collect --diff leaves affected runs taking all tests of docs-checks, mara and mara-in-process", naming `programs.test.ts`, `performance/lean.rs`, `relink/interrupted.rs` "and 1 more". It ran 1,016 tests and stored 1,010 at one commit. The collect step took 10.4 min on x64 and 6.2 min on arm. On x64 one test was skipped because `llvm-profdata merge` crashed.
