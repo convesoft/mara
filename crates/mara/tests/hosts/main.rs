@@ -52,8 +52,6 @@ fn browser_work_counters() {
     host.run("browser/work_counters.test.ts");
 }
 
-// @mara verifies REQ-EXPLAIN-OUTCOMES
-// @mara verifies REQ-PROGRAM-FAULTS-REPORTED
 // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
 // @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
 // @mara verifies REQ-SCAN-HASH
@@ -63,6 +61,26 @@ fn browser_programs() {
     fixtures::programs(&host);
     fixtures::facts(&host);
     host.run("browser/programs.test.ts");
+}
+
+// @mara verifies REQ-EXPLAIN-OUTCOMES
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+// @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
+#[test]
+fn browser_explanations() {
+    let host = Host::new();
+    fixtures::programs(&host);
+    host.run("browser/explanations.test.ts");
+}
+
+// @mara verifies REQ-PROGRAM-FAULTS-REPORTED
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+// @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
+#[test]
+fn browser_faults() {
+    let host = Host::new();
+    fixtures::programs(&host);
+    host.run("browser/faults.test.ts");
 }
 
 // @mara verifies REQ-EVALUATION-TIME-LIMIT
@@ -75,6 +93,16 @@ fn browser_limits() {
     let host = Host::new();
     fixtures::programs(&host);
     host.run("browser/limits.test.ts");
+}
+
+// @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+#[test]
+fn browser_joins() {
+    let host = Host::new();
+    fixtures::programs(&host);
+    host.run("browser/joins.test.ts");
 }
 
 // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
@@ -91,6 +119,17 @@ fn browser_corpus_programs() {
     });
     std::fs::write(host.fixture("corpus.json"), described.to_string()).unwrap();
     host.run("browser/corpus.test.ts");
+}
+
+// @mara verifies REQ-NODE-LIBRARY
+// @mara verifies REQ-BROWSER-LOCAL-WORKSPACE
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+#[test]
+fn library_operations() {
+    let host = Host::new();
+    let corpus = corpus::Corpus::generate(1, SEED);
+    fixtures::copy(corpus.root(), &host.fixture("corpus"));
+    host.run("library/operations.test.ts");
 }
 
 // @mara verifies REQ-NODE-LIBRARY

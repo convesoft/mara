@@ -18,6 +18,12 @@ export const LONG =
   '.include "mara.dl"\n.decl n(x: number)\nn(x) :- x = range(0, 1000).\n.decl bad(m: Mid, c: number)\n' +
   "bad(m, c) :- item(m, _, _, _, _, _), c = count : { n(w), n(x), n(y), n(z), w + x + y + z < 0 }.\n";
 
+/**
+ * Seconds for the long chains of joins, which end after about 3 s on an idle machine. Their tests
+ * compare results, not the limit, whose default of 10 s of wall time a busy machine can exceed.
+ */
+export const CHAIN_LIMIT = 60;
+
 /** A program that reads code links, through which an operation reads code only for it. */
 export const CODE_PROGRAM = `.include "mara.dl"
 .decl implemented(m: Mid, path: Path, line: number)
@@ -90,6 +96,18 @@ export async function declare(
   await workspace.write(".mara/config.toml", config(entries, timeLimit));
 }
 
+/** Unexported edits of `workspace`: an item that Mara writes and a document that the caller writes. */
+export async function edit(workspace: Compared) {
+  await workspace.request("item_create", {
+    type: "requirement",
+    path: "docs/a.mara.md",
+    title: "Kept",
+    field: ["status=draft"],
+    body: "An edit that no evaluation may lose.",
+  });
+  await workspace.write("docs/notes.mara.md", "# Notes\n\nWritten by the caller.\n");
+}
+
 /** The only program fault of `validated`, a `project validate` of the workspace that failed. */
 export function onlyFault(validated: Answer, what = "project validate"): Json {
   assert.equal(validated.result?.valid, false, `${what}: ${JSON.stringify(validated)}`);
@@ -114,4 +132,12 @@ export async function entriesFail(workspace: Compared, fault: Json, what: string
   const gate = (await workspace.browser("query_gate", { name: "as-gate", id: ["REQ-A", "NEED-ONE"] })).result;
   assert.equal(gate?.gate.outcome, "unavailable", `${what}: ${JSON.stringify(gate)}`);
   assert.deepEqual(gate.items.map((item: Json) => item.outcome), ["unavailable", "unavailable"], what);
+}
+
+/** Every row of a report has a proof. */
+export function explained(report: Json) {
+  assert.ok(report.rows.length > 0, JSON.stringify(report));
+  for (const row of report.rows) {
+    assert.ok(row.proof, JSON.stringify(row));
+  }
 }
