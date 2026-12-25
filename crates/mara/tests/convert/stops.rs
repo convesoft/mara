@@ -3,6 +3,8 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
+use std::process::Command;
 
 use crate::file_limit::limit_file_size;
 use crate::{Project, Step, Tree};
@@ -49,6 +51,29 @@ fn fixture() -> Project {
     project
 }
 
+/// The files that the conversion of `project`, a copy of [`fixture`], writes, in its order: the
+/// report file, each document and the schema, and the configuration last.
+fn order(project: &Project) -> Vec<String> {
+    let order = project.order();
+    let mut paths = order.clone();
+    paths.sort();
+    let expected = [
+        ".mara/config.toml",
+        ".mara/conversion-report.json",
+        ".mara/schema.toml",
+        "one/a.mara.md",
+        "three/c.mara.md",
+        "two/b.mara.md",
+    ];
+    assert_eq!(paths, expected, "the pauses of a conversion");
+    assert_eq!(
+        (order[0].as_str(), order[5].as_str()),
+        (".mara/conversion-report.json", ".mara/config.toml"),
+        "{order:?}"
+    );
+    order
+}
+
 /// The tree of an uninterrupted conversion of a copy of `project`.
 fn uninterrupted(project: &Project) -> Tree {
     let copy = project.copy();
@@ -64,15 +89,15 @@ fn pad(project: &Project, path: &str) {
     project.write(path, text);
 }
 
-/// Runs the conversion with its file size limited to `limit` bytes, `SIGXFSZ` ignored or not.
-fn limited(project: &Project, limit: usize, ignore: bool) -> crate::Run {
+/// The conversion with its file size limited to `limit` bytes, `SIGXFSZ` ignored or not.
+fn limited(project: &Project, limit: usize, ignore: bool) -> Command {
     let mut command = project.command(&["project", "convert"]);
     limit_file_size(&mut command, limit, ignore);
-    crate::finish(command.spawn().expect("start mara"))
+    command
 }
 
 /// Before F the new contents, F and after it the former ones.
-fn assert_stopped_at(project: &Project, base: &Tree, new: &Tree, order: &[String], at: usize) {
+pub fn assert_stopped_at(project: &Project, base: &Tree, new: &Tree, order: &[String], at: usize) {
     let tree = project.tree();
     for (index, path) in order.iter().enumerate() {
         let expected = if index < at {
@@ -88,7 +113,7 @@ fn assert_stopped_at(project: &Project, base: &Tree, new: &Tree, order: &[String
 /// with `EFBIG`; F is the report file or a document.
 #[test]
 fn stopped_by_the_file_size_limit_at_each_file_then_rerun() {
-    let order = fixture().order();
+    let order = order(&fixture());
     for ignore in [false, true] {
         for at in 0..order.len() - 2 {
             let project = fixture();
@@ -104,10 +129,16 @@ fn stopped_by_the_file_size_limit_at_each_file_then_rerun() {
                     assert!(size(path) <= limit, "{path} is larger than {}", order[at]);
                 }
             }
-            let run = limited(&project, limit, ignore);
+            let mut conversion = limited(&project, limit, ignore);
             match ignore {
-                false => assert_eq!(run.status, -1, "killed at {}: {run:?}", order[at]),
+                false => {
+                    let output = conversion.output().expect("run mara");
+                    let signal = output.status.signal();
+                    let place = &order[at];
+                    assert_eq!(signal, Some(libc::SIGXFSZ), "at {place}: {output:?}");
+                }
                 true => {
+                    let run = crate::finish(conversion.spawn().expect("start mara"));
                     assert_eq!(run.status, 1, "{run:?}");
                     assert_eq!(run.diagnostics()[0].0, order[at]);
                     assert_eq!(project.temporary_files(), Vec::<String>::new());
@@ -126,7 +157,7 @@ fn stopped_by_the_file_size_limit_at_each_file_then_rerun() {
 #[test]
 fn stopped_by_a_file_changed_at_its_pause_point_then_rerun() {
     let base_project = fixture();
-    let order = base_project.order();
+    let order = order(&base_project);
     let base = base_project.tree();
     let new = uninterrupted(&base_project);
     for at in 1..order.len() {
@@ -179,7 +210,7 @@ fn stopped_by_a_failed_rename_at_each_file_then_rerun() {
         "a failed rename needs a user without CAP_DAC_OVERRIDE; run the test as another user"
     );
     let base_project = fixture();
-    let order = base_project.order();
+    let order = order(&base_project);
     let base = base_project.tree();
     let new = uninterrupted(&base_project);
     for at in 0..order.len() {

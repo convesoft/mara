@@ -275,10 +275,21 @@ fn grammar_growth_per_doubling() {
     check_growth(
         &documented,
         "mara relation list of a documented function at the grammar level",
-        |_, project| {
+        |at, project| {
             let env = [("HOME", project.home.path())];
-            let args = ["relation", "list", "src/documented.rs:1"];
-            cli::run_with(project.dir.path(), &args, &env, 0);
+            let args = [
+                "--format",
+                "json",
+                "relation",
+                "list",
+                "src/documented.rs:1",
+            ];
+            let run = cli::run_with(project.dir.path(), &args, &env, 0);
+            let page: serde_json::Value = serde_json::from_slice(&run.output.stdout).unwrap();
+            // After the marker and the documentation.
+            let line = 1000 * PULL_REQUEST_SIZES[at] + 2;
+            assert_eq!(page["node"]["declaration"], "documented", "{page}");
+            assert_eq!(page["node"]["line"], line, "{page}");
         },
     );
 }
@@ -340,7 +351,7 @@ fn per_row_growth_per_doubling() {
 }
 
 /// [`check_growth`] of a case that writes: before each timed run, the files that the previous
-/// run wrote are restored outside the timed span.
+/// run wrote are restored outside the timed span. Requires that the case writes on every corpus.
 pub fn check_writes<P>(
     corpora: &[(usize, P)],
     name: &str,
@@ -348,7 +359,14 @@ pub fn check_writes<P>(
     root: impl Fn(&P) -> &std::path::Path,
 ) {
     let written: Vec<Written> = (corpora.iter().enumerate())
-        .map(|(at, (_, corpus))| Written::learn(root(corpus), || run(at, corpus)))
+        .map(|(at, (size, corpus))| {
+            let written = Written::learn(root(corpus), || run(at, corpus));
+            assert!(
+                !written.contents.is_empty(),
+                "{name} at {size}× wrote nothing"
+            );
+            written
+        })
         .collect();
     check_growth_after(corpora, name, |at| written[at].restore(), run);
     for written in &written {
@@ -608,7 +626,11 @@ incoming(m,s) :- edge(_,s,m,_,_), item(s,_,_,_,_,5), title(s,t), folded(t,_)"#
                         let leaves = &page["rows"][0]["proof"]["children"];
                         assert_eq!(leaves.as_array().unwrap().len(), 12);
                         assert_eq!(leaves[3]["relation"], "folded");
-                        assert_eq!(leaves[3]["line"], leaves[1]["line"]);
+                        // The first source, and its title that the folded text was found by.
+                        for leaf in [&leaves[1], &leaves[3]] {
+                            assert_eq!(leaf["path"], "docs/s000001.mara.md", "{leaf}");
+                            assert_eq!(leaf["line"], 5, "{leaf}");
+                        }
                         for group in &leaves.as_array().unwrap()[4..] {
                             let fields = group["children"].as_array().unwrap();
                             assert_eq!(fields.len(), 8);

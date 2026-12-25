@@ -1,6 +1,7 @@
 //! Measure grammar installation against a loopback repository and check that other operations
 //! make no remote connections.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -200,7 +201,7 @@ struct Probe {
 /// `mara mcp`, as the harness's cases run them, with the corpus's one grammar pin naming the
 /// counting loopback repository and the per-user cache, valid and empty, inside the test's `HOME`:
 /// no connection, the expected exit status, and `unavailable-grammar` in the result of each one
-/// that reads code and returns diagnostics.
+/// that reads code.
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 #[cfg(target_os = "linux")]
@@ -232,6 +233,11 @@ fn no_other_operation_connects_to_another_machine() {
         .filter(|words| !["code add", "code update"].contains(&words.as_str()))
         .collect();
     let probes = probes(&corpus, outside.path(), &operations);
+    let listed: BTreeSet<&str> = operations.iter().map(String::as_str).collect();
+    let probed: BTreeSet<&str> = (probes.iter().map(|(words, _)| words.as_str()))
+        .chain(["daemon status", "daemon start", "daemon stop", "mcp"])
+        .collect();
+    assert_eq!(listed, probed, "the usage lists the operations probed here");
     let env = [("HOME", home.path())];
     for words in &operations {
         if words == "mcp" {
@@ -240,9 +246,7 @@ fn no_other_operation_connects_to_another_machine() {
         if words.starts_with("daemon ") {
             continue; // The daemon's cycle follows.
         }
-        let found: Vec<&(String, Probe)> = probes.iter().filter(|(w, _)| w == words).collect();
-        assert!(!found.is_empty(), "no probe of `mara {words}`: add one");
-        for (_, probe) in found {
+        for (_, probe) in probes.iter().filter(|(w, _)| w == words) {
             let mut args = vec!["--format".to_owned(), "json".to_owned()];
             args.extend(words.split(' ').map(str::to_owned));
             args.extend(probe.args.iter().cloned());
@@ -258,9 +262,7 @@ fn no_other_operation_connects_to_another_machine() {
             let name = format!("mara {}", args.join(" "));
             assert_eq!(server.connections(), 0, "{name}");
             assert_eq!(status, Some(probe.status), "{name}: {text}");
-            let failed = text.starts_with("{\"format_version\":1,\"error\"");
-            assert_eq!(failed, probe.fails, "{name}: {text}");
-            reports_fallback(&name, probe.code, &text);
+            probe.check(&name, &text);
         }
     }
 
@@ -309,17 +311,11 @@ fn no_other_operation_connects_to_another_machine() {
             String::from_utf8_lossy(&run.output.stderr)
         );
         assert_eq!(server.connections(), 0, "mara {args:?}");
-        reports_fallback(&format!("mara {args:?}"), args == validate, &text);
-    }
-    assert!(daemons.running().is_empty(), "a daemon runs after `stop`");
-    for words in &operations {
-        if words.starts_with("daemon ") {
-            assert!(
-                ["daemon status", "daemon start", "daemon stop"].contains(&words.as_str()),
-                "no probe of `mara {words}`: add one"
-            );
+        if args == validate {
+            reports_fallback("the daemon's validation", &parsed("the daemon", &text));
         }
     }
+    assert!(daemons.running().is_empty(), "a daemon runs after `stop`");
 
     // Every tool of `tools/list`, one session each, the server's `HOME` the same.
     let listing = mcp::session(corpus.root(), &env, &[]);
@@ -356,8 +352,8 @@ fn no_other_operation_connects_to_another_machine() {
             assert_eq!(failed, Some(probe.fails), "{case}: {response}");
             let text = response["result"]["content"][0]["text"]
                 .as_str()
-                .unwrap_or("");
-            reports_fallback(&case, probe.code, text);
+                .unwrap_or_else(|| panic!("{case}: no text in {response}"));
+            probe.check(&case, text);
         }
     }
     let left: Vec<PathBuf> = fs::read_dir(&cache)
@@ -449,25 +445,35 @@ fn clear(outside: &Path) {
     }
 }
 
-/// Requires `unavailable-grammar` in the JSON result `text` of an operation that reads code
-/// when that result carries diagnostics, as a failure's `error` does too.
-fn reports_fallback(name: &str, code: bool, text: &str) {
-    let Ok(result) = serde_json::from_str::<Value>(text) else {
-        return;
-    };
-    let diagnostics = match &result["diagnostics"] {
-        Value::Array(diagnostics) => diagnostics,
-        _ => match &result["error"]["diagnostics"] {
-            Value::Array(diagnostics) => diagnostics,
-            _ => return,
-        },
-    };
-    if code {
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d["code"] == "unavailable-grammar"),
-            "{name}: no unavailable-grammar in {text}"
-        );
+impl Probe {
+    /// Requires in `text` the result or the failure that the probe expects.
+    fn check(&self, name: &str, text: &str) {
+        let result = parsed(name, text);
+        assert_eq!(result["error"].is_object(), self.fails, "{name}: {text}");
+        if self.code {
+            reports_fallback(name, &result);
+        }
     }
+}
+
+/// The JSON object of format version 1 in `text`.
+fn parsed(name: &str, text: &str) -> Value {
+    let result: Value = serde_json::from_str(text)
+        .unwrap_or_else(|error| panic!("{name}: not JSON ({error}): {text}"));
+    assert_eq!(result["format_version"], 1, "{name}: {text}");
+    result
+}
+
+/// Requires `unavailable-grammar` in the diagnostics of the `result` of an operation that reads
+/// code, which a failure's `error` carries.
+fn reports_fallback(name: &str, result: &Value) {
+    let diagnostics = result.get("error").unwrap_or(result)["diagnostics"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{name}: no diagnostics in {result}"));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d["code"] == "unavailable-grammar"),
+        "{name}: no unavailable-grammar in {result}"
+    );
 }
