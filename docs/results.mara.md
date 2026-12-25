@@ -33,7 +33,7 @@ Continue with [the states](#read-the-states). See also [what Mara reads from eac
 - `cargo metadata` gives the crate root of each test binary, so the package name can differ from its directory. A test in modules can be declared in several places. For `math::tests::works` in the library of a crate below `app/`, they are module `math::tests` in `app/src/lib.rs`, module `tests` in `app/src/math.rs` and `app/src/math/mod.rs`, and `app/src/math/tests.rs` and `app/src/math/tests/mod.rs`.
 - A name that no Rust function can have, as a custom harness can give its cases, is a test of the crate root.
 - With `flaky-result = "fail"`, a case that passed on a retry is reported as `fail`, as nextest reports it.
-- A case is `no_declaration` when a macro or a function of another file generates its test, or when a harness of its own names it. It is `unknown_file` when `cargo metadata` describes no such binary, as for a setup script.
+- The cases that `rstest` and `test-case` generate from a function count for that function. A case is `no_declaration` when another macro or a function of another file generates its test, or when a harness of its own names it. It is `unknown_file` when `cargo metadata` describes no such binary, as for a setup script.
 
 ## Match Vitest cases to linked tests
 
@@ -69,6 +69,7 @@ mara results read target/pytest.xml --reporter pytest \
 Query the rows as for nextest. See [what Mara reads from each runner](#what-mara-reads-from-each-runner).
 
 - pytest writes files relative to its root directory, and the report does not name that directory. Always pass Mara's project root as `--rootdir`, also for tests of a subdirectory. With another directory, a case could count for a test of the same name in another file.
+- Do not ask pytest to run a test twice under one name. Mara takes the repeated case for a retry, so the first run becomes `fail` even when both passed.
 - `xunit1` is the only form of the report with files and lines. `mara results read` refuses a report without them ([ADR-PYTEST-XUNIT1-REPORT](#01MAH8S2F1TARR8MN78FC1WRPE)).
 - When a module cannot be imported, pytest runs no test at all. With `--continue-on-collection-errors` it runs those of the other modules.
 
@@ -390,7 +391,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 
 ## Report rows
 
-`mara results read <report>...` prints a JSON list of `test_case` rows, which `--input test_case=@<file>` takes. It reads only the named reports and what the runner's option supplies. With `--output <file>` it writes the list to that file instead and leaves an existing one as it was when it fails ([REQ-OUTPUT-FILE](hosts.mara.md#01MAMZPKHZAHYTPSPR4G41QKMH)); without the option it writes none. The file holds the list also with `--format json`, whose stdout has the rows in an object.
+`mara results read <report>...` prints a JSON list of `test_case` rows, which `--input test_case=@<file>` takes. It reads only the named reports and the file of `--cargo-metadata`, `--go-list` or `--sfdx-project`. The paths of `--base-path` and `--source` only have to exist. With `--output <file>` it writes the list to that file instead and leaves an existing one as it was when it fails ([REQ-OUTPUT-FILE](hosts.mara.md#01MAMZPKHZAHYTPSPR4G41QKMH)); without the option it writes none. The file holds the list also with `--format json`, whose stdout has the rows in an object.
 
 | Column | Holds |
 | --- | --- |
@@ -402,7 +403,7 @@ tests = { commit = "3238eb12e14ee90dadc5549333728cc2b1ec1558", checksum = "blake
 | `path`, `line`, `suite`, `test` | One place where the case's test could be declared. The path is empty when the file is unknown. The line is 0 when the report gives none |
 
 - A case has a row for each attempt and each place.
-- Mara refuses a report or a file of the runner's option over 64 MiB, and an XML report with a DTD.
+- Mara refuses a report or the file of `--cargo-metadata`, `--go-list` or `--sfdx-project` over 64 MiB, and an XML report with a DTD.
 
 ### What Mara reads from each runner
 
@@ -413,9 +414,9 @@ The runner is the value of `--reporter`. An attempt is one execution of a case. 
 | [`nextest`](#match-nextest-cases-to-linked-tests) | JUnit XML | `--cargo-metadata`, the output of `cargo metadata` | nextest's UUID | `<binary> <test>` | None | The first execution and each retry | A setup script: `@setup-script:<name> <name>`, with nextest's result. One that passed is a case too |
 | [`pytest`](#match-pytest-cases-to-linked-tests) | JUnit XML in the `xunit1` form | None | The start time | pytest's node ID, as `tests/test_a.py::TestA::test_b[1]`, or `<module>.<class>::<test>` when the function is in another file than its case | The first line of the function, with its decorators | Each time that the report repeats the case. A `pass` before another attempt becomes `fail`, because the report leaves out that failure | A module that could not be imported: `<file>`, `error`. A failure of pytest itself: `pytest::internal`, `error` |
 | [`vitest`](#match-vitest-cases-to-linked-tests) | JSON | None | The start time | `<file>:<line> <suites> > <test>` | The line of the test's call | One, or a `fail` and a `pass` for a test that passed after any number of retries. A test that never ended, because its worker crashed, is `error` | A file that did not load, or whose tests do not explain its failure: `<file>`, `error` |
-| [`go-test`](#match-go-test-cases-to-linked-tests) | The events of `go test -json` | `--go-list`, the output of `go list -json` | The time of the first event | `<import path> <test>` | None | Each start of the test. One that never ended is `error` | A package that failed or never ended, when no test failed or was cut off: `<import path>`, `error` |
+| [`go-test`](#match-go-test-cases-to-linked-tests) | The events of `go test -json` | `--go-list`, the output of `go list -json` | The time of the first event that has one | `<import path> <test>` | None | Each start of the test. One that never ended is `error` | A package that failed or never ended, when no test failed or was cut off: `<import path>`, `error` |
 | [`bats`](#match-bats-cases-to-linked-tests) | JUnit XML | `--base-path`, the first path that Bats was given | The time that Bats gives the results of the file | `<file> <title>` | None | One. The report shows no retry | `setup_file` or `setup_suite`: `setup_suite <title>`, `fail` |
-| [`pg_prove`](#match-pgtap-cases-to-linked-tests) | A directory with the TAP of each script. Mara reads every file below it | None | Empty | `<script> <number> <description>` | None | One | A script that stopped, ran another number of assertions than it planned or numbered them wrongly: `<script>`, `error`. A script that skipped all its assertions is the same case with `skipped` |
+| [`pg_prove`](#match-pgtap-cases-to-linked-tests) | A directory with the TAP of each script. Mara reads every file below it | None | Empty | `<script> <number> <description>` | None | One | A script that stopped, ran another number of assertions than it planned or numbered them wrongly: `<script>`, `error`. A script whose plan skips everything, as `1..0 # SKIP`, is the same case with `skipped` |
 | [`lspec`](#match-lspec-cases-to-linked-tests) | The console output in color | `--source`, once for each file with tests | LSpec's seed | `<groups>/<title>`, with `/` between groups | None | Each run of a test with these groups and this title | A resource of `beforeAll`: `<groups>/resource: <description>`, `fail` |
 | [`apex`](#match-apex-cases-to-linked-tests) | The JSON of `sf apex run test` | `--sfdx-project`, the project's `sfdx-project.json` | The ID of the test run, or the start time of a synchronous run, which has none | `<class>.<method>`, with `<namespace>.` before it if there is one | None | One | A class that does not compile in the org: `<class>.<compile>`, `error` |
 
@@ -458,7 +459,7 @@ At the grammar level, `test_declaration` holds a row for each test that a [test 
 | Status | Accepted |
 | Contributes to | [GOAL-ONE-SOURCE](product.mara.md#01M7BF6H538WCKRHK34YZGH46D) |
 
-`results read` gives [rows](#report-rows) for every case and attempt in the named reports, including cases whose file is unknown. If a report or the file that the runner's option supplies cannot be read, is malformed or lacks a required value, the operation fails and prints no rows.
+`results read` gives [rows](#report-rows) for every case and attempt in the named reports, including cases whose file is unknown. If a report, or a file that Mara reads for the runner's option, cannot be read, is malformed or lacks a required value, the operation fails and prints no rows.
 
 ---
 

@@ -42,3 +42,7 @@ Ruled out:
 
 - Refusals in the table. Only one runner has each, and a ninth column would repeat the guides.
 - The profile's XPath forms among the rows. Only the author of a new runner needs them, so they are in "Add a runner".
+
+## Review of the first head
+
+The review found three false statements in the new text, now corrected: Mara reads no file of `--source` or `--base-path`, cases of `rstest` and `test-case` count for their function, and only a plan that skips everything gives a `skipped` script. The time of a Go run and the warning about a pytest case that runs twice are corrected too.
