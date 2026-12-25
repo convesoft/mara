@@ -43,7 +43,7 @@
         "{workspaceRoot}/.github/scripts/integration-scope.sh",
         "{workspaceRoot}/.github/workflows/*.yml",
         "{workspaceRoot}/.config/nextest.toml",
-        "{workspaceRoot}/crates/mara/tests/code/add.rs"
+        "{workspaceRoot}/crates/mara/tests/**/*"
       ],
       "command": "test -n \"$MARA_NPM_TEST_REPORT\" || rm -f target/vitest/mara-npm.json && vitest run --config packages/mara-npm/vitest.config.ts",
       "cache": false
