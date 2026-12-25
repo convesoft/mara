@@ -456,6 +456,9 @@ fn only_directories_that_can_hold_a_match_are_listed() {
     let (generation, work) = request(&mut inputs, Clock::new().next());
     assert_eq!(paths(&generation), ["docs/a.mara.md"]);
     assert_eq!(work, counts(3, 3, 1, 1));
+    let mut listed = inputs.directories();
+    listed.sort_unstable();
+    assert_eq!(listed, ["", "docs"]);
 }
 
 /// Project selection below the CLI: the outer project's pattern matches the inner projects'
@@ -562,7 +565,17 @@ fn inputs_that_cannot_be_read_are_reported() {
     mode("docs/locked.mara.md", 0o644);
     mode("docs/closed", 0o755);
     if readable {
-        // Permissions do not apply, as for root.
+        // Permissions do not apply, as for root, so every document is an input.
+        assert_eq!(
+            paths(&generation),
+            [
+                "docs/a.mara.md",
+                "docs/closed/b.mara.md",
+                "docs/locked.mara.md"
+            ]
+        );
+        assert_eq!(work, counts(5, 5, 3, 1));
+        assert_eq!(printed(&generation), [] as [String; 0]);
         return;
     }
     assert_eq!(paths(&generation), ["docs/a.mara.md"]);
@@ -590,9 +603,10 @@ fn a_document_name_that_is_not_utf8_is_reported() {
     let project = new_project();
     project.write("docs/a.mara.md", &document(1, ""));
     let name = OsStr::from_bytes(b"\xff.mara.md");
-    if fs::write(project.path("docs").join(name), document(2, "")).is_err() {
+    match fs::write(project.path("docs").join(name), document(2, "")) {
         // The filesystem accepts only UTF-8 names, as on macOS.
-        return;
+        Err(error) if error.raw_os_error() == Some(libc::EILSEQ) => return,
+        written => written.unwrap(),
     }
     let mut inputs = Inputs::new(project.root.clone());
     let (generation, work) = request(&mut inputs, Clock::new().next());
@@ -839,9 +853,9 @@ fn a_gitignore_the_crate_cannot_compile_keeps_its_directory_out() {
         ]
     );
     // An unchanged file is not read again, and still reported.
-    let (generation, work) = request(&mut inputs, Clock::new().next());
+    let (again, work) = request(&mut inputs, Clock::new().next());
     assert_eq!(work, WorkCounts::default());
-    assert_eq!(generation.diagnostics.len(), 2);
+    assert_eq!(again.diagnostics, generation.diagnostics);
 }
 
 /// A pattern byte that is not UTF-8. The crate takes patterns only as text, so Mara does not
@@ -902,8 +916,17 @@ fn a_gitignore_that_cannot_be_applied_keeps_its_directory_out() {
     let mut inputs = Inputs::new(project.root.clone());
     let (generation, work) = request(&mut inputs, Clock::new().next());
     lock(0o644);
-    assert_eq!(paths(&generation), ["a.mara.md"]);
-    assert_eq!(work, counts(3, 3, 1, 1), "nothing below is read");
+    if readable {
+        // Permissions do not apply, as for root, so the file in `locked` is applied.
+        assert_eq!(
+            paths(&generation),
+            ["a.mara.md", "locked/b.mara.md", "locked/sub/c.mara.md"]
+        );
+        assert_eq!(work, counts(6, 6, 3, 1));
+    } else {
+        assert_eq!(paths(&generation), ["a.mara.md"]);
+        assert_eq!(work, counts(3, 3, 1, 1), "nothing below is read");
+    }
     let mut expected = vec![
         "folder/.gitignore:1: error[io-error]: folder/.gitignore is not a regular file, so Mara \
          cannot apply its patterns and reads nothing in folder or below",
@@ -918,13 +941,7 @@ fn a_gitignore_that_cannot_be_applied_keeps_its_directory_out() {
              error 13)",
         );
     }
-    let found = printed(&generation);
-    if readable {
-        // Permissions do not apply, as for root.
-        assert_eq!(found.len(), 2, "{found:?}");
-        return;
-    }
-    assert_eq!(found, expected);
+    assert_eq!(printed(&generation), expected);
 
     // At the project root, no document is an input.
     let root = new_project();
@@ -975,6 +992,11 @@ fn a_file_with_two_roles_is_read_once_per_request() {
         let mut inputs = Inputs::new(project.root.clone());
         let (generation, work) = request(&mut inputs, Clock::new().next());
         assert_eq!(paths(&generation), ["a.mara.md"], "{schema}");
+        assert_eq!(
+            generation.project.schema_hash,
+            Some(Hash::of_bytes(&fs::read(project.path(schema)).unwrap())),
+            "{schema} is read as the schema too"
+        );
         assert_eq!(work, counts(3, 3, 1, 1), "{schema}");
     }
 }
