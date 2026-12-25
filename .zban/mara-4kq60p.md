@@ -10,7 +10,7 @@ created_at: 2026-12-25T15:36:53Z
 
 ## Goal
 
-Cut the wall time of CI at least 2x. The changes to the workflow reach 1.5x on GitHub's free runners. This issue decides the two things that would bring a pull request's full run to about 100 s, which is 2.9x.
+Cut the wall time of CI at least 2x. The changes to the workflow reach 1.5x on GitHub's free runners. This issue decides the two things that would bring a pull request's full run to about 100 s, which is 2.9x. One of the two trial runs reached that.
 
 ## Context
 
@@ -19,12 +19,12 @@ Trial on pull request #321, with three Native jobs, the early builds and the too
 | Job | GitHub free, 4 vCPU | Blacksmith 4 vCPU | Blacksmith 8 vCPU |
 | --- | --- | --- | --- |
 | Hosts x64 | 179 | 84, 82 | 62, 59 |
-| Native x64, three jobs | 115 to 126 | 59 to 76, one of 160 | 59 to 71 |
+| Native x64, three jobs | 117 to 144 | 59 to 76, one of 160 | 59 to 71 |
 | Release x64 | 107 | 65, 61 | 53, 49 |
 | Hosts arm64 | 153 | 196, 196 | 142, 149 |
-| Native arm64, three jobs | 102 to 114 | 121 to 144 | 102 to 127 |
+| Native arm64, three jobs | 103 to 118 | 121 to 144 | 102 to 127 |
 | Release arm64 | 94 | 106, 108 | 83, 80 |
-| Wall time of the run | 194 | 214, 219 | 162, 167 |
+| Wall time of the run | 196 | 214, 219 | 162, 167 |
 
 - Blacksmith's x64 runners finish these jobs in about half the time. Its arm64 runners are slower than GitHub's free ones at 4 vCPUs and equal at 8.
 - With x64 on Blacksmith at 4 vCPUs and arm64 on GitHub (run 51807627756, one run), the wall time is 179 s. Hosts on arm64 sets it at 164 s, and the x64 jobs take 58 to 83 s.
@@ -39,11 +39,11 @@ Trial on pull request #321, with three Native jobs, the early builds and the too
 1. May the x64 jobs of the CI workflow run on Blacksmith's 4 vCPU runners?
 2. May the required checks of a pull request be the x64 checks alone, with arm64 still run on every pull request and required on `main`?
 
-Recommendation: both or neither. Together a pull request's full run would take about 100 s, inferred from the slowest x64 job of 84 s with the wait for a runner and the required check. An arm64 failure would then show on the pull request without blocking it, and on `main` after the merge, where AGENTS.md already tells the author to fix or revert it.
+Recommendation: both or neither. In the two warm runs at 4 vCPUs, the x64 required check finished 100 s and 181 s after the request. The second run had one Native job of 160 s, of which the checkout took 90 s. So together a pull request's full run would take about 100 s when no step stalls, and two runs do not show how often one does. An arm64 failure would then show on the pull request without blocking it, and on `main` after the merge, where AGENTS.md already tells the author to fix or revert it.
 
 The 8 vCPU runners cost twice as much and shorten the slowest x64 job from 84 s to 62 s.
 
-Changing the required checks changes the ruleset of `main` and ADR-CI-CHECKS.
+Changing the required checks changes the ruleset of `main` and ADR-CI-CHECKS, the Mara item of this issue.
 
 ## Tasks
 

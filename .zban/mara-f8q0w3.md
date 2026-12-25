@@ -21,6 +21,8 @@ The maintainer approved on 2026-12-25 that a full run executes them once, in the
 
 Deferred, because the change shortens no run while Hosts is the slowest job of each architecture. It saves runner time only.
 
+Touches ADR-CI-CHECKS and ADR-COUNTERS-GATE-PULL-REQUESTS.
+
 ## Tried and ruled out
 
 The branch `ci/performance-tests-once` (head `70870541`, not merged) excludes from the Native shards every module of the binary except `warm` and `warm_code`, which exist only in debug builds. With that filter a full run executes 1,070 tests, each in one job, against 1,069 with 28 of them twice before. An independent review confirmed the counts.

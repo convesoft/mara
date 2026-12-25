@@ -15,7 +15,7 @@ A hosts test passes when its Vitest run passed and left only a process that ends
 
 In [attempt 2 of run 51794411759](https://github.com/convesoft/mara/actions/runs/51794411759/attempts/2) on arm64, `mara::hosts browser_unavailable` failed although its 10 Vitest cases passed. The check at `crates/mara/tests/hosts/node.rs:139` found a process named `vitest-watchdog` that still named the test's directory right after `vitest run` returned.
 
-No file of the repository names that process, so Vitest 5.1.2 or one of its dependencies starts it (inferred). Seen once. None of the 15 failed CI runs of the 30 days to 2026-12-25 shows it.
+The test verifies REQ-UNAVAILABLE-NOT-PARTIAL. No file of the repository names that process, so Vitest 5.1.2 or one of its dependencies starts it (inferred). Seen once. None of the 15 failed CI runs of the 30 days to 2026-12-25 shows it.
 
 Found while measuring mara-xfx1cp. The run was a measurement of a layout that was not kept, and the failure does not depend on the layout: the test ran alone in its process.
 
