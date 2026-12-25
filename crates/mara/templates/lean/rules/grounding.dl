@@ -42,7 +42,7 @@ mitigated_risk(R, K) :-
 
 // Nodes governing a subject REQ or ADR:
 // - for REQ: itself, ancestor REQs, parent GOALs, justifying ADRs, mitigated RISKs
-// - for ADR: itself, parent GOALs, justified GOALs/REQs
+// - for ADR: itself, parent GOALs, justified GOALs, governing GOALs of justified REQs
 .decl governing_goal(subject: Mid, goal: Mid)
 governing_goal(R, G) :-
     req_up(R, A),

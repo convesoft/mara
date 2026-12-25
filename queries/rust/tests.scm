@@ -34,7 +34,6 @@
   (function_item name: (identifier) @test.name) @test.definition
   (#any-of? @_attribute "rstest" "test_case" "test_matrix"))
 
-; Modules around tests.
 (mod_item
   name: (identifier) @namespace.name
   body: (declaration_list)) @namespace.definition

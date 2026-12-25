@@ -1,6 +1,6 @@
 .once
-// The engineering template's knowledge rules: the invariants of DES-TEMPLATE-ACCEPTANCE and
-// DES-TEMPLATE-RELATION-LIFECYCLE, and the queries they are written over (DES-TEMPLATE-QUERIES).
+// The engineering template's knowledge rules: the acceptance and relation lifecycle invariants, and
+// the queries they are written over.
 // Validation evaluates this program, so it holds no closure over requirements. Each invariant
 // relation has one row per item that breaks its rule; queries keep items of every status.
 
