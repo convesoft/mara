@@ -39,8 +39,7 @@
         "{workspaceRoot}/scripts/cached-souffle.sh",
         "{workspaceRoot}/scripts/test-evidence.mjs",
         "{workspaceRoot}/.github/workflows/release.yml",
-        "{workspaceRoot}/crates/mara/tests/code/add.rs",
-        "{workspaceRoot}/.github/scripts/update-branches.mjs"
+        "{workspaceRoot}/crates/mara/tests/code/add.rs"
       ],
       "command": "test -n \"$MARA_NPM_TEST_REPORT\" || rm -f target/vitest/mara-npm.json && vitest run --config packages/mara-npm/vitest.config.ts",
       "cache": false
@@ -49,7 +48,6 @@
       "inputs": [
         "default",
         "{workspaceRoot}/tsconfig.base.json",
-        "{workspaceRoot}/.github/scripts/update-branches.mjs",
         { "externalDependencies": ["typescript", "@types/node", "nx", "vitest"] }
       ],
       "command": "tsc --noEmit --project packages/mara-npm/tests/tsconfig.json",
