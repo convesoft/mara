@@ -273,11 +273,11 @@ pub fn heading(level: usize, title: &str) -> Result<String, Unwritable> {
     assert!((1..=6).contains(&level), "heading levels are 1 to 6");
     check_line(title)?;
     let kept = title.trim_end_matches('#');
-    let title = match kept.is_empty() || kept.ends_with([' ', '\t']) {
-        true if kept.len() < title.len() => format!("{kept}\\{}", &title[kept.len()..]),
-        _ => title.to_owned(),
-    };
-    Ok(format!("{} {title}", "#".repeat(level)))
+    let marks = "#".repeat(level);
+    Ok(match kept.is_empty() || kept.ends_with([' ', '\t']) {
+        true => format!("{marks} {kept}\\{}", &title[kept.len()..]),
+        false => format!("{marks} {title}"),
+    })
 }
 
 fn check_line(text: &str) -> Result<(), Unwritable> {

@@ -142,13 +142,11 @@ pub fn plan(rules: &Rules, roots: Roots, files: &Files) -> Plan {
                 admitted.insert(path, admit(path));
             }
             let included: BTreeSet<&str> = admitted
-                .iter()
-                .filter_map(|(path, program)| Some((path, program.as_ref().ok()?)))
-                .flat_map(|(path, program)| {
-                    let others = program.files[1..].iter();
-                    others.filter(move |file| *file != path && *file != DECLARATIONS)
-                })
+                .values()
+                .flatten()
+                .flat_map(|program| &program.files[1..])
                 .map(String::as_str)
+                .filter(|file| *file != DECLARATIONS)
                 .collect();
             let not_included = files.programs.keys().map(String::as_str);
             let not_included = not_included.filter(|path| !included.contains(path));

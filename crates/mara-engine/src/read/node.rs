@@ -432,7 +432,7 @@ pub fn get_code(
 /// line feed, and a last line without one counts.
 fn line_starts(contents: &[u8], line: usize) -> Option<usize> {
     let mut start = 0;
-    for _ in 1..line.max(1) {
+    for _ in 1..line {
         start += contents[start..].iter().position(|&b| b == b'\n')? + 1;
     }
     (line >= 1 && start < contents.len()).then_some(start)
@@ -468,7 +468,7 @@ fn page_of(
     }
     let starts_inside = match rows.get(row) {
         Some(Row { value, .. }) => value.is_char_boundary(offset),
-        None => at <= content.len() && content.is_char_boundary(at),
+        None => content.is_char_boundary(at),
     };
     if !starts_inside {
         return Err(ReadError::StaleCursor);
@@ -569,12 +569,6 @@ fn page_of(
         }
         if length == 0 && !rest.is_empty() && texts.is_empty() {
             // The line does not fit an empty page: it is cut at a character boundary.
-            if room < LEAST_ROOM {
-                return Err(too_large(
-                    format!("the content of {path}:{node_line}"),
-                    node_line,
-                ));
-            }
             length = cut(rest, room);
         }
         page_content = &rest[..length];

@@ -81,12 +81,13 @@ fn diagnostics(program: &Program, stderr: &str) -> (Vec<Message>, String) {
         } else {
             previous
         };
-        let end = (index..lines.len())
-            .take_while(|&end| end == index || !starts(lines[end]))
-            .find(|&end| location(lines[end]).is_some())
-            .filter(|&end| end + 1 < lines.len());
-        if let (Some(severity), Some(end)) = (severity, end) {
-            let (prefix, name, number) = location(lines[end]).expect("found");
+        let found = severity.and_then(|severity| {
+            let (end, place) = (index..lines.len())
+                .take_while(|&end| end == index || !starts(lines[end]))
+                .find_map(|end| Some((end, location(lines[end])?)))?;
+            (end + 1 < lines.len()).then_some((severity, end, place))
+        });
+        if let Some((severity, end, (prefix, name, number))) = found {
             let mut text: Vec<&str> = lines[index..end].to_vec();
             text.push(prefix);
             let text = text.join("\n");
