@@ -79,6 +79,8 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
       ["relation_list", { node: "REQ-LOGIN", relation: ["implemented_by"] }],
       ["relation_list", { node: "src/login.rs:12" }],
       ["get", { node: "src/login.rs:12" }],
+      // More lines than the browser's 32-bit `usize` holds.
+      ["get", { node: "src/login.rs:5000000000" }],
       ["get", { node: "scripts/tool.py" }],
       ["project_validate", {}],
       ["item_rename", { "id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN" }],
