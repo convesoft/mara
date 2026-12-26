@@ -18,8 +18,9 @@ use tempfile::TempDir;
 
 use reporters::report_fixture as fixture;
 use runners::{
-    MalformedOption, NOTES, RUNNERS, Runner, apex, bats_rows, event, lspec, nextest, nextest_rows,
-    pg_prove_rows, pytest, row, runner, vitest, vitest_test, write_for,
+    MalformedOption, NOTES, RUNNERS, Runner, STORE, apex, bats_rows, blood, blood_test, event,
+    lspec, nextest, nextest_rows, pg_prove_rows, pytest, row, runner, vitest, vitest_test,
+    write_for,
 };
 
 /// A disposable directory with an empty lean project in `project` and a `HOME` of its own.
@@ -354,14 +355,27 @@ fn a_runner_needs_its_own_option_and_refuses_that_of_another() {
             dir.refuses(&args, 2, "invalid-argument", &[&needs]);
         }
         let args = runner.command(runner.reports, runner.value());
-        for other in RUNNERS.iter().filter(|other| other.name != runner.name) {
-            let Ok(option) = &other.option else {
+        let own = runner.option.as_ref().ok().map(|option| option.name);
+        for option in RUNNERS
+            .iter()
+            .filter_map(|other| other.option.as_ref().ok())
+        {
+            // Runners can share an option, and the refusal names each of them.
+            if own == Some(option.name) {
                 continue;
-            };
+            }
             let args = [&args[..], &[option.name, option.value]].concat();
+            let has_it = |other: &&Runner| {
+                (other.option.as_ref()).is_ok_and(|other| other.name == option.name)
+            };
+            let others: Vec<String> = (RUNNERS.iter().filter(has_it))
+                .map(|other| format!("`{}`", other.name))
+                .collect();
             let why = format!(
-                "`{}` is an option for `{}`, not for `{}`",
-                option.name, other.name, runner.name
+                "`{}` is an option for {}, not for `{}`",
+                option.name,
+                others.join(" and "),
+                runner.name
             );
             dir.refuses(&args, 2, "invalid-argument", &[&why]);
         }
@@ -1121,6 +1135,266 @@ fn an_apex_run_without_an_id_has_its_start_time() {
         let expected = row("t", "GoneTest.a", (1, "pass"), ("", 0), ("GoneTest", "a"));
         assert_eq!(dir.rows(&args), json!([expected]), "{report}");
     }
+}
+
+/// Each way in which a Blood test can stop, a run that stopped at its first failure, and a verdict
+/// that Blood itself does not accept.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_test_has_a_result_for_each_way_to_stop() {
+    let dir = Dir::new();
+    let mut remembered = blood_test("a.remembered", "Complete");
+    remembered["cached"] = json!(true);
+    let mut not_run = blood_test("a.not run", "");
+    not_run["observation"] = Value::Null;
+    let mut broken = blood_test("a.broken", "");
+    broken["observation"] = Value::Null;
+    broken["refusal"] = json!("a reason");
+    let tests = [
+        (blood_test("a.complete", "Complete"), "pass"),
+        (remembered, "pass"),
+        (blood_test("a.failed", "Failed"), "fail"),
+        (blood_test("a.timeout", "Timeout"), "fail"),
+        (blood_test("a.crash", "Crash"), "fail"),
+        (blood_test("a.skipped", "Skipped"), "skipped"),
+        (blood_test("a.gap", "Gap"), "error"),
+        (blood_test("a.drift", "Drift"), "error"),
+        (not_run, "skipped"),
+        (broken, "error"),
+    ];
+    let mut source = "namespace a\n".to_owned();
+    let mut expected = Vec::new();
+    for ((test, result), line) in tests.iter().zip(2..) {
+        let name = test["name"].as_str().unwrap();
+        let title = &name[2..];
+        source.push_str(&format!("test \"{title}\" {{}}\n"));
+        expected.push(row("", name, (1, result), (STORE, line), ("", title)));
+    }
+    dir.write(STORE, source + "test \"short\" {}");
+    let args = runner("blood").command(&["report.json"], STORE);
+    let report = blood(&tests.map(|(test, _)| test));
+    dir.write("report.json", report.to_string());
+    assert_eq!(dir.rows(&args), json!(expected));
+
+    // The real one, of a test whose stack overflowed in Blood's interpreter.
+    dir.write("report.json", fixture("blood-gap.json"));
+    let case = "notes.store.overflows the stack";
+    let expected = row("", case, (1, "error"), ("", 0), ("", case));
+    assert_eq!(dir.rows(&args), json!([expected]));
+
+    // Blood refuses a pass that ran too few cases, and counts it as refused too.
+    let mut short = blood_test("a.short", "Complete");
+    short["cases"] = json!(100);
+    let mut report = blood(&[short]);
+    report["refusals"] = json!([{"name": "a.short", "why": "incomplete test cases"}]);
+    report["refused"] = json!(1);
+    dir.write("report.json", report.to_string());
+    dir.refuses(&args, 1, "invalid-report", &["report.json: "]);
+    report["passed"] = json!(0);
+    dir.write("report.json", report.to_string());
+    let expected = row("", "a.short", (1, "error"), (STORE, 12), ("", "short"));
+    assert_eq!(dir.rows(&args), json!([expected]));
+}
+
+/// Without a time to search, a pass that Blood accepts ran each of its cases. With one, it ran until
+/// that time was over.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_pass_that_is_not_complete_refuses_the_report() {
+    let dir = Dir::new();
+    dir.write("none.blood", "");
+    let args = runner("blood").command(&["report.json"], "none.blood");
+    let refuses = |report: &Value, why: &str| {
+        dir.write("report.json", report.to_string());
+        let why = format!("a pass that is not complete and not in `refusals`: {why}");
+        dir.refuses(&args, 1, "invalid-report", &["report.json: ", &why]);
+    };
+    for (ran, cases) in [(1, 100), (99, 100), (101, 100), (0, 0)] {
+        let mut test = blood_test("a.t", "Complete");
+        test["cases"] = json!(cases);
+        test["observation"]["ran"] = json!(ran);
+        refuses(&blood(&[test]), &format!("{ran} of {cases} cases ran"));
+    }
+
+    // The real one of `blood test --fuzz 1s`.
+    let mut report: Value = serde_json::from_str(&fixture("blood-timed.json")).unwrap();
+    dir.write("report.json", report.to_string());
+    let expected = row(
+        "",
+        "fuzz.is even",
+        (1, "pass"),
+        ("", 0),
+        ("", "fuzz.is even"),
+    );
+    assert_eq!(dir.rows(&args), json!([expected]));
+    let ran = report["choices"][0]["observation"]["ran"].clone();
+    let cases = report["choices"][0]["cases"].clone();
+    assert!(ran.as_u64() < cases.as_u64(), "{ran} of {cases}");
+    report["choices"][0]["observation"]["budget_reached"] = json!(false);
+    refuses(&report, &format!("{ran} of {cases} cases ran"));
+    // `--fuzz 50` has no time, and runs all its cases.
+    report["choices"][0]["observation"]["budget_reached"] = json!(true);
+    report["search_seconds"] = json!(0);
+    refuses(&report, &format!("{ran} of {cases} cases ran"));
+}
+
+/// The tests of a source have the namespace of the last line before them. Text and comments can look
+/// like a namespace or a test.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_case_is_placed_by_the_namespace_and_title_of_its_test() {
+    let dir = Dir::new();
+    let sources = [
+        (
+            "one.blood",
+            "// namespace x\n/// Notes.\nnamespace a.b; // c\ntest \"t\" {}\ntest \"c.d\" {}\n",
+        ),
+        (
+            "two.blood",
+            "test \"t\" {}\nnamespace a . b\nnamespace a.b.c\nprop\n  \"t\" (n: u64) {}\n\
+             namespace a.b test \"d $e\" {} test \"d e. f\" {}\n",
+        ),
+        (
+            "text.blood",
+            r###"#!/usr/bin/env -S blood run
+namespace a
+const A: str = "\"
+test "x" {}
+$$ ${f("}", '"', { "namespace x" })} $"
+const B: str = r#"" \
+test "x" {}
+"#
+const C: str = """
+  "a" ${g("""
+test "x" {}
+""")}
+  test "x" {}
+  """
+const D: Vec<u8> = b"${ \" $" + c"${"
+const E: str = it.namespace + it.test + r#test + ['\'', '{', '\\']
+fn f() { quote {
+namespace x
+test "x" {}
+} }
+@tag("slow") test "last" {}
+test "a\\n" {}
+test "costs $$5" {}
+test r"raw" {}
+"###,
+        ),
+        // Blood reads a name of more than one token across lines and comments, without its `r#`.
+        (
+            "parts.blood",
+            "\u{feff}#!/usr/bin/env -S blood run\nnamespace e // x\n  .\n  /// y\n  r#test\n\n  \
+             .f\ntest // \"x\"\n  // y\n  \"t\" {}",
+        ),
+        // Escapes, and in `${…}` only braces and strings count.
+        (
+            "escapes.blood",
+            r##"namespace h
+test "\x41\u{42}\u{+000043}\t\r\0\'" {}
+test "a ${(} \\ ${{"}\n"}[} b" {}
+test "${"${"\""}"}$" {}
+test r#"raw "one""# {}
+test "raw \"one\"" {}
+test "last" {}
+"##,
+        ),
+        ("same.blood", "namespace a.b\ntest \"t\" {}"),
+        (
+            "std.blood",
+            "namespace other\ntest \"u\" {}\nnamespace std\ntest \"t\" {}",
+        ),
+    ];
+    let mut options = Vec::new();
+    for (path, source) in sources {
+        dir.write(path, source);
+        options.push(("--source", path));
+    }
+    // A file that is given twice is one place.
+    options.push(("--source", "./one.blood"));
+    for (name, title, places) in [
+        ("t", "t", &["two.blood|1"][..]),
+        // Blood gives a file of its standard library the namespace `std` when it names none.
+        ("std.t", "t", &["two.blood|1", "std.blood|4"]),
+        ("a.b.c.t", "t", &["two.blood|4"]),
+        ("a.b.c.d", "c.d", &["one.blood|5"]),
+        ("a.b.d $e", "d $e", &["two.blood|6"]),
+        ("a.b.d e. f", "d e. f", &["two.blood|6"]),
+        ("a.last", "last", &["text.blood|21"]),
+        // Two packages can have a namespace of one name. Both files hold the test, so its result
+        // proves neither.
+        ("a.b.t", "t", &["one.blood|4", "same.blood|2"]),
+        // Source holds none of these as a test.
+        ("a.x", "a.x", &["|0"]),
+        ("x.x", "x.x", &["|0"]),
+        ("ab.t", "ab.t", &["|0"]),
+        ("a.a\\n", "a\\\\n", &["text.blood|22"]),
+        ("a.costs $5", "costs $$5", &["text.blood|23"]),
+        ("e.test.f.t", "t", &["parts.blood|8"]),
+        ("e.t", "e.t", &["|0"]),
+        (
+            "h.ABC\t\r\0'",
+            r"\x41\u{42}\u{+000043}\t\r\0\'",
+            &["escapes.blood|2"],
+        ),
+        (
+            r#"h.a ${(} \ ${{"}\n"}[} b"#,
+            r#"a ${(} \\ ${{"}\n"}[} b"#,
+            &["escapes.blood|3"],
+        ),
+        (
+            r#"h.${"${"\""}"}$"#,
+            r#"${"${"\""}"}$"#,
+            &["escapes.blood|4"],
+        ),
+        ("h.last", "last", &["escapes.blood|7"]),
+        // Blood's grammar does not know a raw title, so its test would be missing beside the other.
+        ("a.raw", "a.raw", &["|0"]),
+        ("h.raw \"one\"", "h.raw \"one\"", &["|0"]),
+        // As source writes the title. Blood has this name for a title with four dollar signs.
+        ("a.costs $$5", "a.costs $$5", &["|0"]),
+    ] {
+        let report = blood(&[blood_test(name, "Complete")]);
+        dir.write("report.json", report.to_string());
+        let rows = dir.rows(&command("blood", &["report.json"], &options));
+        let expected: Vec<Value> = (places.iter())
+            .map(|place| {
+                let (path, line) = place.split_once('|').unwrap();
+                let place = (path, line.parse().unwrap());
+                row("", name, (1, "pass"), place, ("", title))
+            })
+            .collect();
+        assert_eq!(rows, json!(expected), "{name}");
+    }
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_report_needs_files_of_the_project() {
+    let blood = runner("blood");
+    let dir = Dir::with(blood);
+    fs::write(dir.root.join("outside.blood"), "").unwrap();
+    for outside in ["../outside.blood", "src"] {
+        let args = blood.command(blood.reports, outside);
+        let why = format!("`--source {outside}` is no file in the project");
+        dir.refuses(&args, 2, "invalid-argument", &[&why]);
+    }
+    // Mara reads the tests of a source before it opens the next one.
+    dir.write("broken.blood", "}");
+    let large = fs::File::create(dir.project().join("large.blood")).unwrap();
+    large.set_len(64 * 1024 * 1024 + 1).unwrap();
+    let mut args = blood.command(blood.reports, "broken.blood");
+    args.extend(["--source", "large.blood"]);
+    let why = "broken.blood has a `}` that closes nothing";
+    dir.refuses(&args, 1, "invalid-source", &[why]);
+    let args = blood.command(blood.reports, "large.blood");
+    let why = ["cannot read large.blood: ", "64 MiB"];
+    dir.refuses(&args, 1, "io-error", &why);
+
+    dir.write("latin.blood", b"namespace caf\xe9");
+    let args = blood.command(blood.reports, "latin.blood");
+    dir.refuses(&args, 1, "invalid-source", &["latin.blood is not UTF-8"]);
 }
 
 /// Vitest leaves out the location of a test that it cannot place.

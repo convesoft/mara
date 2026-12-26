@@ -1,11 +1,8 @@
 //! LSpec's console report (ADR-LSPEC-CONSOLE-REPORT in `docs/results.mara.md`). LSpec colors the
 //! outcome, name and time of each test, and only the colors tell them apart.
 
-use std::fs;
-
-use super::super::Failure;
-use super::cases::{Case, Cases, Outcome, Place, below};
-use super::runners::{Paths, Report};
+use super::cases::{Case, Cases, Outcome, Place};
+use super::runners::Report;
 
 const RESET: &str = "\x1b[0m";
 const GROUP: &str = "\x1b[1m";
@@ -29,23 +26,6 @@ struct Test<'t> {
     /// Its name, and for a failed one the message after it.
     text: &'t str,
     outcome: Outcome,
-}
-
-/// The files that `paths` names, each once, relative to the project root.
-pub fn sources(paths: &Paths) -> Result<Vec<String>, Failure> {
-    let mut sources = Vec::new();
-    for given in &paths.given {
-        let file = fs::canonicalize(paths.cwd.join(given))
-            .map_err(|error| Failure::new("io-error", format!("cannot read {given}: {error}")))?;
-        let source = below(paths.root, &file).filter(|_| file.is_file());
-        let source = source.ok_or_else(|| {
-            Failure::rejected(format!("`--source {given}` is no file in the project"))
-        })?;
-        if !sources.contains(&source) {
-            sources.push(source);
-        }
-    }
-    Ok(sources)
 }
 
 /// The cases of `report` in its order. Each could be declared in any of `sources`, because LSpec
