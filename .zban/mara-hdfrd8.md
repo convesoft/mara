@@ -25,3 +25,7 @@ Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a 
 
 - [ ] The tests fail when `mara` does not end well before the time limit of the evaluation after SIGTERM, SIGINT and SIGHUP, from the CLI and the MCP server
 - [ ] With `interrupt::pending()` taken out in a separate build, the tests fail
+
+Partly done by pull request 404: `ended` in `crates/mara/tests/programs/interrupt.rs` now gives `mara` at most 10 s after the signal, below the limit of 30 s of the evaluation. Checked at `ac3da879` with `interrupt::pending()` taken out of `crates/mara/src/rules.rs`: `a_signal_to_the_cli_ends_the_evaluation` and `a_signal_to_the_mcp_server_ends_the_evaluation` both fail with `mara outlived signal 15`. That does the second task.
+
+Left of the first task: the test of the MCP server sends only SIGTERM and SIGKILL, not SIGINT and SIGHUP.
