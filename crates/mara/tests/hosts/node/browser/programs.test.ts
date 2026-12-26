@@ -154,8 +154,11 @@ describe("programs in a browser workspace give the rows and proofs of CLI direct
     }
     // A rule that compares a `Mid` with an `Id` does not compile.
     await workspace.write(".mara/rules/facts.dl", `${FACTS}r_note(m, i) :- item(m, _, i, _, _, _), m = i.\n`);
-    const failed = await workspace.request("query_execute", { name: "r_note", input: { note: "x" } });
-    assert.equal(failed.error.code, "program-failed", JSON.stringify(failed));
+    const failed = await workspace.request(
+      "query_execute",
+      { name: "r_note", input: { note: "x" } },
+      { error: "program-failed" },
+    );
     assert.equal(failed.error.diagnostics[0].code, "program-error", JSON.stringify(failed));
   });
 
@@ -546,8 +549,7 @@ bad(m) :- field(m, "owner", v), to_number(v) > 0.
     assert.deepEqual([fault.code, fault.path, fault.line], ["program-fault", ".mara/rules/p.dl", 4]);
     assert.match(fault.message, /to_number\("abc"\)/);
     for (const [operation, name] of [["query_execute", "as-query"], ["query_view", "as-view"]]) {
-      const { error } = await workspace.request(operation, { name });
-      assert.equal(error.code, "program-failed");
+      const { error } = await workspace.request(operation, { name }, { error: "program-failed" });
       assert.deepEqual(error.diagnostics, [fault]);
     }
     const gate = await workspace.request("query_gate", { name: "as-gate", id: ["REQ-A", "NEED-ONE"] });

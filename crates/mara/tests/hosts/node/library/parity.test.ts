@@ -355,8 +355,7 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
   function checkPrintedTypes(printed: Printed[]) {
     // Only the declarations: an installation without the native package's files would do.
     const dir = emptyDir("printed");
-    const { dispatcher } = install(dir, { binary: false, addon: false });
-    assert.ok(dispatcher);
+    install(dir, { binary: false, addon: false });
     writeFileSync(join(dir, "printed.ts"), printedModule(printed));
     typecheck(dir, "printed.ts");
   }
@@ -449,11 +448,14 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
 
   test("project init and convert run in the Node client's process as in direct mode", async () => {
     const { embedded, through } = await node();
+    // A daemon that could serve the requests runs, and must serve none.
+    daemon(through.mara, ["start"]);
+    const { served } = status(through.mara);
+    const daemons = daemonsOfTest();
     for (const [installation, noDaemon] of [
       [embedded, true],
       [through, false],
     ] as const) {
-      const daemons = daemonsOfTest();
       for (const [name, source] of [
         ["project_init", null],
         ["project_convert", legacy.root],
@@ -465,13 +467,16 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
           const answer = await client.run(name, {});
           assert.equal(answer.promised, true, name);
           const expected = cli(expectedRoot, name, {});
-          assert.deepEqual(answer.result ?? answer.error?.reply, expected.json, `${name} (${noDaemon})`);
+          assert.equal(expected.status, 0, `${name}: ${JSON.stringify(expected)}`);
+          assert.equal(answer.error, undefined, `${name} (${noDaemon}): ${JSON.stringify(answer)}`);
+          assert.deepEqual(answer.result, expected.json, `${name} (${noDaemon})`);
         } finally {
           await client.close();
         }
         unchanged(root, filesOf(expectedRoot));
       }
-      assert.deepEqual(daemonsOfTest(), daemons, "a request that runs in-process reached a daemon");
+      assert.equal(status(through.mara).served, served, "a request that runs in-process reached a daemon");
+      assert.deepEqual(daemonsOfTest(), daemons, "a request that runs in-process started a daemon");
     }
   });
 
@@ -553,7 +558,10 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
       for (const answer of await Promise.all(calls)) {
         assert.deepEqual(answer.result, expected);
       }
-      assert.notDeepEqual(cli(b, "item_list", { limit: 3 }).json, expected);
+      const moved = cli(b, "item_list", { limit: 3 }).json;
+      assert.notDeepEqual(moved, expected);
+      const after = await client.run("item_list", { limit: 3 });
+      assert.deepEqual(after.result, moved, "a call made after the change ran in the directory before it");
     } finally {
       await client.close();
     }
