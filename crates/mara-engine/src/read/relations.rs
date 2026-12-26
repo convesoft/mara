@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use crate::code::{CodeLink, CodeLinks};
 use crate::document::{Link, Node, label_name};
 use crate::json::Object;
-use crate::snapshot::{Edge, EdgeSource, Snapshot};
+use crate::snapshot::{Edge, Snapshot};
 
 use super::node::{Named, NodeSummary, resolve};
 use super::page::{self, Envelope, Head};
@@ -408,10 +408,9 @@ fn targets(
 
 /// The connection of `edge`, which targets the node being read, from its item or unit.
 fn incoming(snapshot: &Snapshot, summaries: &mut Summaries, edge: &Edge) -> Connection {
-    let from = match (edge.item, edge.source) {
-        (Some(item), _) => Some(Node::Item(item)),
-        (None, EdgeSource::Narrative(_)) => snapshot.narrative_unit(edge).map(Node::Unit),
-        (None, _) => None,
+    let from = match edge.item {
+        Some(item) => Some(Node::Item(item)),
+        None => snapshot.narrative_unit(edge).map(Node::Unit),
     };
     let neighbour = match from {
         Some(Node::Item(item)) => Neighbour::Node(summaries.item(snapshot, item)),

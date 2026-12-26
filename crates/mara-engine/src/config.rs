@@ -185,8 +185,7 @@ pub fn repository(url: &str) -> Result<Repository, String> {
             let (host, port) = authority.split_at(authority.find(':').unwrap_or(authority.len()));
             // A final root dot names the same host.
             let host = host.strip_suffix('.').unwrap_or(host);
-            let named = !host.is_empty()
-                && host.split('.').all(|label| !label.is_empty())
+            let named = host.split('.').all(|label| !label.is_empty())
                 && (host.chars()).all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'));
             if !named {
                 return refuse(

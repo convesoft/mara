@@ -692,13 +692,6 @@ impl<'a> Resolver<'a> {
                                 ));
                             }
                         }
-                        if members.len() > 1 && first == ColumnKind::Record {
-                            return Err(self.refuse(
-                                members[0].source,
-                                members[0].at,
-                                "a union admits only subtypes of `symbol` or only subtypes of `number`",
-                            ));
-                        }
                         first
                     }
                 };

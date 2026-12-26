@@ -186,7 +186,9 @@ pub fn move_item(
         },
         _ => return Err(ambiguous(snapshot, copies, "MID", mid)),
     };
-    let (moved, references) = moved_text(snapshot, item, destination)?;
+    let source = snapshot.items()[item].document;
+    let source_text = text(snapshot, source)?;
+    let (moved, references) = moved_text(snapshot, item, source_text, destination)?;
     if let Some(copy) = present
         && item_text(snapshot, copy)? != moved
     {
@@ -197,8 +199,6 @@ pub fn move_item(
         );
         return Err(error);
     }
-    let source = snapshot.items()[item].document;
-    let source_text = text(snapshot, source)?;
     let span = snapshot.item(item).span.clone();
     let empty = Document::default();
     let (destination_text, destination_document) = match target {
@@ -477,15 +477,16 @@ fn unlocatable(path: &str, line: usize, part: &str) -> RelinkError {
     }
 }
 
-/// The bytes of the item at `item` as they go into the document at `destination`: each of its
-/// links to itself names the destination, and each other link the file it named before.
+/// The bytes of the item at `item`, in a document of the text `contents`, as they go into the
+/// document at `destination`: each of its links to itself names the destination, and each other
+/// link the file it named before.
 fn moved_text(
     snapshot: &Snapshot,
     item: usize,
+    contents: &str,
     destination: &str,
 ) -> Result<(String, Vec<LinkReading>), RelinkError> {
     let document = &snapshot.documents()[snapshot.items()[item].document];
-    let contents = text(snapshot, snapshot.items()[item].document)?;
     let parsed = snapshot.item(item);
     let span = parsed.span.clone();
     let from = document.path.as_str();
