@@ -77,7 +77,7 @@ jobs:
     needs: [hosts-x64-1, hosts-x64-2, native-x64-1, native-x64-2, native-x64-3, native-x64-4, release-x64]
     if: always()
     runs-on: ubuntu-latest
-    steps:
+    steps: &require-every-job
       - name: Require every job
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
@@ -142,8 +142,4 @@ jobs:
     needs: [hosts-arm-1, hosts-arm-2, native-arm-1, native-arm-2, native-arm-3, native-arm-4, release-arm]
     if: always()
     runs-on: ubuntu-latest
-    steps:
-      - name: Require every job
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = 'success success success success success success success'
+    steps: *require-every-job

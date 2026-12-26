@@ -363,5 +363,5 @@ jobs:
 
       - name: Check that no check changed the tree
         run: |
-          git status --porcelain
-          test -z "$(git status --porcelain)"
+          status=$(git status --porcelain)
+          test -z "$status" || { echo "$status"; exit 1; }
