@@ -201,10 +201,13 @@ for (const [job, before] of [
       "grammar-catalog": "success",
       "verify-install": "success",
     };
-    assert.equal(runs(job, { dryRun: true, results: passed }), true);
-    for (const name of before) {
-      for (const result of ["failure", "cancelled", "skipped"] as const) {
-        assert.equal(runs(job, { dryRun: true, results: { ...passed, [name]: result } }), false);
+    // In a dry run and in a live run that builds its own packages.
+    for (const dryRun of [true, false]) {
+      assert.equal(runs(job, { dryRun, results: passed }), true);
+      for (const name of before) {
+        for (const result of ["failure", "cancelled", "skipped"] as const) {
+          assert.equal(runs(job, { dryRun, results: { ...passed, [name]: result } }), false);
+        }
       }
     }
   });

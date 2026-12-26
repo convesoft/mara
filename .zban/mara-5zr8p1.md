@@ -28,3 +28,11 @@ Ruled out before building:
 - [x] Move the check into a job that starts after Prepare, and let Dry run need it
 - [x] Keep the tests of the workflow true for the new order: the whole step, no bypass, and Publish off when the check failed
 - [ ] Measure a dry run of the branch against the dry runs of `main`
+
+## Review of `21ea5a88`
+
+An independent thermo-nuclear review cleared the head. It found no way to publish without the check: a failed, cancelled or skipped Grammar catalog job leaves Dry run skipped, a rerun keeps that, and `release-find-dry-run.sh` takes only a run whose Dry run passed. The checkout of default depth is enough, because the test reads the embedded catalog and fetches pinned files.
+
+One gap in the tests, closed in the next commit: the test of what Dry run waits for ran only with `dryRun: true`. A condition on Dry run that asks for the check only in a dry run passed all tests and would let a live run publish after a failed check. The test now runs with both values, and that edit fails it.
+
+Proof: `python3 mutate-release.py` applies eight edits to the workflow one at a time, and each fails a workflow test. The eighth is the one of the review. `pnpm run checks:fast` exits 0.
