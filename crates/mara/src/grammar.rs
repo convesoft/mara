@@ -47,6 +47,10 @@ pub const TESTS_FILE: &str = "tests.scm";
 
 /// Node kinds that are comments.
 const COMMENTS: &[&str] = &["comment", "line_comment", "block_comment"];
+/// The node kind of a documentation comment that is no part of a node in [`COMMENTS`]. It counts as a
+/// comment only where it is a line comment, as `/// …` in Blood. The documentation blocks of Lean 4
+/// have the same kind and hold no markers.
+const DOC_COMMENT: &str = "doc_comment";
 /// Node kinds that are attributes, decorators or annotations, which may stand between a marker's
 /// comment and its declaration.
 const ATTRIBUTES: &[&str] = &[
@@ -567,21 +571,23 @@ impl Capture {
     /// The node and name of `found`, when its pattern captures both. A pattern that captures the name
     /// in several nodes names it by the text from the first to the last of them.
     fn find<'t>(&self, found: &QueryMatch<'_, 't>, contents: &[u8]) -> Option<(Node<'t>, Named)> {
-        let captured = |index: Option<u32>| {
-            let captures = found.captures().iter();
-            index.and_then(|index| captures.clone().find(|capture| capture.index == index))
-        };
-        let (node, first) = (captured(self.node)?, captured(self.name)?);
-        let mut names = found.captures().iter().rev();
-        let last = names.find(|capture| Some(capture.index) == self.name);
-        let last = last.unwrap_or(first).node.end_byte();
-        let name = contents.get(first.node.start_byte()..last);
+        let mut captures = found.captures().iter();
+        let node = captures.find(|capture| Some(capture.index) == self.node)?;
         let named = Named {
-            name: String::from_utf8_lossy(name.unwrap_or_default()).into_owned(),
+            name: name(found, self.name, contents)?,
             range: node.node.byte_range(),
         };
         Some((node.node, named))
     }
+}
+
+/// The text from the first to the last node that `found` captures as `index`, when it captures one.
+fn name(found: &QueryMatch, index: Option<u32>, contents: &[u8]) -> Option<String> {
+    let mut names = (found.captures().iter()).filter(|capture| Some(capture.index) == index);
+    let first = names.next()?.node;
+    let last = names.next_back().map_or(first, |capture| capture.node);
+    let name = contents.get(first.start_byte()..last.end_byte());
+    Some(String::from_utf8_lossy(name.unwrap_or_default()).into_owned())
 }
 
 /// The settings of a pattern, as `(#set! test.name.quoted)`, whose `@test.name` or
@@ -834,7 +840,7 @@ impl Worker {
             });
         };
         let mut syntax = Syntax::default();
-        nodes(&tree, &mut syntax);
+        nodes(&tree, contents, &mut syntax);
         let (mut opened, mut closes) = (Vec::new(), Vec::new());
         let mut progress = |_: &tree_sitter::QueryCursorState| match Instant::now() < deadline {
             true => ControlFlow::Continue(()),
@@ -900,9 +906,8 @@ impl Worker {
                 .captures()
                 .iter()
                 .find(|capture| self.definitions[capture.index as usize]);
-            if let (Some(definition), Some(name)) = (definition, captured(self.name)) {
+            if let (Some(definition), Some(name)) = (definition, name(found, self.name, contents)) {
                 // A selector list in CSS can take several lines.
-                let name = text(name.node, contents);
                 let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
                 syntax.declarations.push(declaration(definition.node, name));
             }
@@ -916,12 +921,13 @@ impl Worker {
 }
 
 /// The comment and attribute nodes of `tree`, into `syntax`; none inside another.
-fn nodes(tree: &Tree, syntax: &mut Syntax) {
+fn nodes(tree: &Tree, contents: &[u8], syntax: &mut Syntax) {
     let mut cursor = tree.walk();
     loop {
         let node = cursor.node();
         let kind = node.kind();
-        let leaf = if COMMENTS.contains(&kind) {
+        let line_doc = || kind == DOC_COMMENT && contents[node.byte_range()].starts_with(b"//");
+        let leaf = if COMMENTS.contains(&kind) || line_doc() {
             syntax.comments.push(node.byte_range());
             true
         } else if ATTRIBUTES.contains(&kind) {
