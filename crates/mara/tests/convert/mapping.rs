@@ -795,6 +795,9 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
     // One that cannot be listed refuses the project only where a pattern can match.
     for (include, status) in [
         (r#""docs/*.mara.md", "docs/design/*.mara.md""#, 0),
+        (r#""docs/**.mara.md", "docs/design/**.mara.md""#, 0),
+        (r#""docs/{*,design/*}.mara.md", "docs/**/*.txt""#, 1),
+        (r#""docs/*.mara.md", "docs/design/*", "docs/**/*.txt""#, 0),
         (r#""{docs,docs/design}/*.mara.md""#, 1),
         (r#""docs/*.mara.md", "docs/{design,caf?}/*.mara.md""#, 1),
         (r#""docs/**/*.mara.md""#, 1),

@@ -216,15 +216,20 @@ fn located(error: &Error) -> (Option<&Path>, &Error) {
 }
 
 /// Whether a pattern can match a document below `directory`: its parts match those of the path, and
-/// a part is left for the document.
+/// a part is left for the document, whose name ends in `.mara.md`.
 fn can_hold(include: &[(String, usize)], directory: &Path) -> bool {
     include.iter().any(|(pattern, _)| {
+        let end = pattern.rsplit(['*', '?', ']', '}', '\\', '/']).next();
+        let end = end.unwrap_or_default();
+        if !end.ends_with(".mara.md") && !".mara.md".ends_with(end) {
+            return false;
+        }
         let mut parts = pattern.split('/');
         for name in directory {
             let Some(part) = parts.next() else {
                 return false;
             };
-            if part.contains("**") {
+            if part == "**" {
                 return true;
             }
             // Alternatives or a class that hold a `/` leave a part that is no pattern.
