@@ -337,7 +337,7 @@ impl Outline {
             }
             let following = runs.partition_point(|run| run.range.start < at);
             next[index] = match runs.get(following) {
-                Some(run) if run.range.start == at && following > index => next[following],
+                Some(run) if run.range.start == at => next[following],
                 _ => at,
             };
         }

@@ -131,19 +131,6 @@ fn is_comparison(kind: &Kind) -> bool {
     )
 }
 
-fn describe(kind: &Kind) -> String {
-    match kind {
-        Kind::Ident(word) => format!("`{word}`"),
-        Kind::Number { .. } => "a number".to_owned(),
-        Kind::Str(_) => "a string".to_owned(),
-        Kind::Directive(name) => format!("`.{name}`"),
-        Kind::Doc => "a doc comment".to_owned(),
-        Kind::Punct(punct) => format!("`{}`", punct.text()),
-        Kind::End => "the end of the file".to_owned(),
-        Kind::Error(_) => "text that is not admitted".to_owned(),
-    }
-}
-
 /// Why a directive is refused where it stands, unless it is an admitted one out of place.
 fn directive_refusal(name: &str) -> Option<String> {
     Some(match name {
@@ -182,16 +169,26 @@ impl Parser<'_> {
     }
 
     fn unexpected(&self, expected: &str) -> Fault {
-        let found = self.peek();
-        let message = match found {
-            Kind::Error(message) => message.clone(),
+        let at = self.at() as usize;
+        let found = match self.peek() {
+            Kind::Error(message) => return Fault::at(at, message.clone()),
             Kind::Doc => {
-                "a doc comment is admitted only before a declaration, a fact or a rule".to_owned()
+                return Fault::at(
+                    at,
+                    "a doc comment is admitted only before a declaration, a fact or a rule",
+                );
             }
-            Kind::Directive(name) if let Some(refusal) = directive_refusal(name) => refusal,
-            _ => format!("expected {expected}, found {}", describe(found)),
+            Kind::Directive(name) => match directive_refusal(name) {
+                Some(refusal) => return Fault::at(at, refusal),
+                None => format!("`.{name}`"),
+            },
+            Kind::Ident(word) => format!("`{word}`"),
+            Kind::Number { .. } => "a number".to_owned(),
+            Kind::Str(_) => "a string".to_owned(),
+            Kind::Punct(punct) => format!("`{}`", punct.text()),
+            Kind::End => "the end of the file".to_owned(),
         };
-        Fault::at(self.at() as usize, message)
+        Fault::at(at, format!("expected {expected}, found {found}"))
     }
 
     fn is(&self, punct: Punct) -> bool {
@@ -889,10 +886,9 @@ impl Parser<'_> {
                     let args = self.args()?;
                     return Ok(Operand::Atom(Atom { name, args }));
                 }
-                if name.parts.len() > 1 {
+                let Ok([text]) = <[String; 1]>::try_from(name.parts) else {
                     return Err(self.unexpected("`(` after a qualified relation name"));
-                }
-                let text = name.parts.into_iter().next().unwrap_or_default();
+                };
                 Ok(Operand::Value(Expr::Var(Name { text, at })))
             }
         }

@@ -454,12 +454,10 @@ impl Vocabulary {
             match part {
                 Part::Constant(constant) => out.push_str(constant),
                 Part::Code(code) => {
-                    for (index, c) in code.char_indices() {
+                    for c in code.chars() {
                         if !c.is_whitespace() {
                             out.push(c);
-                        } else if !code[..index].ends_with(char::is_whitespace)
-                            && !(index == 0 && out.ends_with(char::is_whitespace))
-                        {
+                        } else if !out.ends_with(' ') {
                             out.push(' ');
                         }
                     }

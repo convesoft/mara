@@ -890,7 +890,7 @@ impl<'t> Reader<'t> {
             // Only the anchor is missing, and the heading comes first, so the anchor goes
             // right before it.
             let only_anchor = missing.len() == 1 && blocks[0].anchors.is_empty();
-            if head.anchor.is_none() && head.heading == Some(0) && only_anchor {
+            if head.heading == Some(0) && only_anchor {
                 self.document.anchorless.push(Anchorless {
                     span: start..end,
                     heading: blocks[0].span.clone(),

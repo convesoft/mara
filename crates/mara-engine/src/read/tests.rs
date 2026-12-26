@@ -187,12 +187,10 @@ fn get_cuts_a_large_node_into_portions_that_concatenate_to_it() {
     loop {
         let portion = get(&documents, "REQ-BIG", cursor.as_ref()).unwrap();
         assert!(portion.json.len() <= PAGE_BYTES);
-        if !content.is_empty() || !portion.content.is_empty() {
-            assert!(
-                portion.rows.is_empty() || content.is_empty(),
-                "rows come first"
-            );
-        }
+        assert!(
+            portion.rows.is_empty() || content.is_empty(),
+            "rows come first"
+        );
         for part in portion.rows {
             match rows.last_mut() {
                 Some(last) if last.partial => {

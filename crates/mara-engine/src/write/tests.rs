@@ -726,10 +726,7 @@ fn edits_items_that_load_although_they_are_not_well_formed() {
         ),
         (
             "indented table",
-            item_with(
-                &table.replace('|', "  |").replace("  |  |", "  | |"),
-                "\nBody.\n",
-            ),
+            item_with(&table.replace('|', "  |"), "\nBody.\n"),
         ),
         (
             "table without outer pipes",

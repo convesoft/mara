@@ -264,7 +264,6 @@ fn read_entry(
         EntryKind::Gate => &["subjects", "conditions", "unavailable", "inputs"],
     });
     file.unknown_keys(table, &known, place);
-    let mut complete = true;
     let program = file
         .required(table, "program", at.clone(), place)
         .and_then(|value| {
@@ -279,7 +278,6 @@ fn read_entry(
             }
             Some(setting)
         });
-    complete &= program.is_some();
     let description = match (kind, table.get("description")) {
         (_, Some(value)) => file.text("description", value).map(str::to_owned),
         (EntryKind::Invariant, None) => Some(String::new()),
@@ -288,12 +286,10 @@ fn read_entry(
             None
         }
     };
-    complete &= description.is_some();
     let inputs = match table.get("inputs") {
         Some(value) if kind != EntryKind::Invariant => names(file, "inputs", value, true),
         _ => Some(Vec::new()),
     };
-    complete &= inputs.is_some();
     let relation = |file: &mut TomlFile| {
         let value = file.required(table, "relation", at.clone(), place)?;
         let name = file.text("relation", value)?.to_owned();
@@ -348,8 +344,8 @@ fn read_entry(
             })
         }
     };
-    let (Some(program), Some(description), Some(inputs), Some(consumer), true) =
-        (program, description, inputs, consumer, complete)
+    let (Some(program), Some(description), Some(inputs), Some(consumer)) =
+        (program, description, inputs, consumer)
     else {
         return None;
     };

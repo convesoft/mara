@@ -544,13 +544,12 @@ impl Reader<'_> {
 
 /// Lowercase ASCII letters and digits in parts joined by single `_` or `-`.
 pub fn is_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.split(['_', '-']).all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        })
+    name.split(['_', '-']).all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    })
 }
 
 /// An uppercase letter, then uppercase letters and digits in parts that each end with `-`: the
