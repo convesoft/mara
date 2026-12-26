@@ -75,12 +75,12 @@ test("Dry run and Tag use the workspace changelog, including recovery", () => {
   assert.match(steps("tag"), /^ +run: \.github\/scripts\/release-tag\.sh$/m);
 });
 
-test("Dry run checks the grammar catalog against its real repositories and cannot pass without it", () => {
-  const job = steps("dry-run");
+test("Grammar catalog checks the catalog against its real repositories and cannot pass without it", () => {
+  const job = steps("grammar-catalog");
   const catalog = job
     .split(/^      - /m)
     .filter((text) => text.includes("adds_each_catalog_language_from_its_real_repository"));
-  assert.equal(catalog.length, 1, "Dry run checks no grammar catalog");
+  assert.equal(catalog.length, 1, "Grammar catalog checks no grammar catalog");
   // The whole step, so that no `if`, `continue-on-error`, `env` or `|| true` bypasses it.
   assert.equal(
     catalog[0].replace(/\s+/g, " ").trim(),
@@ -113,11 +113,25 @@ const ancestorsOf = (job: string): string[] => [
   ...new Set(needsOf(job).flatMap((name) => [name, ...ancestorsOf(name)])),
 ];
 
+// The values that a condition may read. Any other key fails, so that no condition passes on a
+// value that only GitHub knows.
+const only = <T extends object>(name: string, values: T): T =>
+  new Proxy(values, {
+    get(target, key) {
+      assert.ok(typeof key !== "string" || key in target, `the test sets no ${name}.${String(key)}`);
+      return Reflect.get(target, key);
+    },
+  });
+
 // Whether a job runs, from its `needs` and `if` in the workflow. GitHub adds `success()`, that no
 // ancestor failed or was skipped, to a condition without a status function and to a job without `if`.
 function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }: Outcome) {
-  const [, folded, line = "true"] =
-    steps(job).match(/^ {4}if: (?:>-\n((?: {6}.*\n)+)|(.*)\n)/m) ?? [];
+  const block = steps(job);
+  // Folded after `>-`, or on the line of `if:` alone. No deeper line may follow and continue it.
+  const found = block.match(/^ {4}if: (?:>-\n((?: {6}.*\n)+)|(.+)\n)(?!\n* {5})/m);
+  // A condition in any other form would count as none, or lose its later lines.
+  assert.ok(found || !/^ {4}if:/m.test(block), `the test cannot read the condition of ${job}`);
+  const [, folded, line = "true"] = found ?? [];
   const condition = (folded ?? line).replace(/\$\{\{|\}\}/g, "").trim();
   const value = new Function(
     "github",
@@ -126,13 +140,22 @@ function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }
     "cancelled",
     `return (${condition.replace(/\bneeds\.([a-z-]+)/g, 'needs["$1"]')});`,
   )(
-    { event_name: "workflow_dispatch" },
-    { dry_run: dryRun },
-    Object.fromEntries(
-      needsOf(job).map((name) => [
-        name,
-        { result: results[name], outputs: name === "prepare" ? { dry_run_id: dryRunId } : {} },
-      ]),
+    only("github", { event_name: "workflow_dispatch" }),
+    only("inputs", { dry_run: dryRun }),
+    only(
+      "needs",
+      Object.fromEntries(
+        needsOf(job).map((name) => [
+          name,
+          only(`needs.${name}`, {
+            result: results[name],
+            outputs: only(
+              `needs.${name}.outputs`,
+              name === "prepare" ? { dry_run_id: dryRunId } : {},
+            ),
+          }),
+        ]),
+      ),
     ),
     () => cancelled,
   );
@@ -142,6 +165,12 @@ function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }
     (status || ancestorsOf(job).every((ancestor) => results[ancestor] === "success"))
   );
 }
+
+// Publish reads the results of these two jobs alone. Every job before Dry run reaches Publish
+// through Dry run.
+test("Publish waits for Prepare and Dry run alone", () => {
+  assert.deepEqual(needsOf("publish"), ["prepare", "dry-run"]);
+});
 
 for (const [label, expected, outcome] of [
   ["runs after the live run's own Dry run", true, { dry: "success" }],
@@ -169,6 +198,7 @@ for (const [label, expected, outcome] of [
       prepare,
       "pack-dispatcher": dry,
       build: dry,
+      "grammar-catalog": dry,
       "verify-install": dry,
       "dry-run": dry,
     };
@@ -176,7 +206,7 @@ for (const [label, expected, outcome] of [
   });
 }
 
-for (const job of ["pack-dispatcher", "build"]) {
+for (const job of ["pack-dispatcher", "build", "grammar-catalog"]) {
   test(`${job} starts after Prepare alone, unless Prepare found a dry run`, () => {
     assert.deepEqual(needsOf(job), ["prepare"]);
     const results = { prepare: "success" } as const;
@@ -189,7 +219,7 @@ for (const job of ["pack-dispatcher", "build"]) {
 
 for (const [job, before] of [
   ["verify-install", ["pack-dispatcher", "build"]],
-  ["dry-run", ["verify-install"]],
+  ["dry-run", ["verify-install", "grammar-catalog"]],
 ] as const) {
   test(`${job} runs only after ${before.join(" and ")} passed`, () => {
     assert.deepEqual(needsOf(job), ["prepare", ...before]);
@@ -197,19 +227,23 @@ for (const [job, before] of [
       prepare: "success",
       "pack-dispatcher": "success",
       build: "success",
+      "grammar-catalog": "success",
       "verify-install": "success",
     };
-    assert.equal(runs(job, { dryRun: true, results: passed }), true);
-    for (const name of before) {
-      for (const result of ["failure", "cancelled", "skipped"] as const) {
-        assert.equal(runs(job, { dryRun: true, results: { ...passed, [name]: result } }), false);
+    // In a dry run and in a live run that builds its own packages.
+    for (const dryRun of [true, false]) {
+      assert.equal(runs(job, { dryRun, results: passed }), true);
+      for (const name of before) {
+        for (const result of ["failure", "cancelled", "skipped"] as const) {
+          assert.equal(runs(job, { dryRun, results: { ...passed, [name]: result } }), false);
+        }
       }
     }
   });
 }
 
 test("no failure of a job or step before Publish is ignored", () => {
-  for (const job of ["pack-dispatcher", "build", "verify-install", "dry-run"]) {
+  for (const job of ["pack-dispatcher", "build", "grammar-catalog", "verify-install", "dry-run"]) {
     assert.doesNotMatch(steps(job), /continue-on-error/, job);
     assert.doesNotMatch(steps(job), /^ {6,8}(?:- )?if:/m, job);
   }
@@ -259,6 +293,7 @@ for (const [job, before] of [
         prepare: "success",
         "pack-dispatcher": "skipped",
         build: "skipped",
+        "grammar-catalog": "skipped",
         "verify-install": "skipped",
         "dry-run": "skipped",
         [before]: result,
