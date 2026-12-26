@@ -125,6 +125,7 @@ jobs:
           collect() { pnpm nx run cargo-workspace:coverage-baseline --output-style=static "$@"; }
           record=target/affected/nx-rust-context.json
           log=$RUNNER_TEMP/collect.log
+          source scripts/coverage-baseline-kept.sh
           if [[ "$FULL" == true ]]; then
             collect --fullCollect
             echo "full=true" >> "$GITHUB_OUTPUT"
@@ -140,7 +141,7 @@ jobs:
             echo "full=true" >> "$GITHUB_OUTPUT"
           # A merge that changes no test's coverage stores nothing, which cargo-affected reports as
           # a failure with the baseline intact.
-          elif scripts/coverage-baseline-kept.sh "$log"; then
+          elif baseline_kept "$log"; then
             echo "nothing new to store; the baseline is kept"
             echo "kept=true" >> "$GITHUB_OUTPUT"
           else

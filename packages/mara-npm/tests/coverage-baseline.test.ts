@@ -67,7 +67,12 @@ function repository(t: TestContext) {
 }
 
 // Runs the refresh with a collection that fails with this output and keeps the baseline.
-function refresh({ directory, main, bin, env }: ReturnType<typeof repository>, output: string) {
+function refresh(
+  { directory, main, bin, env }: ReturnType<typeof repository>,
+  output: string,
+  scripts = path.join(root, "scripts"),
+  during = "",
+) {
   const affected = path.join(main, "target", "affected");
   fs.mkdirSync(affected, { recursive: true });
   fs.writeFileSync(path.join(affected, "nx-rust-context.json"), "{}");
@@ -76,8 +81,8 @@ function refresh({ directory, main, bin, env }: ReturnType<typeof repository>, o
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
   standIn("berth", 'exec "$@"');
   standIn("cargo", "exit 0");
-  standIn("pnpm", `[ "$1" = nx ] || exit 0\ncat "${directory}/output"\nexit 1`);
-  const script = path.join(root, "scripts", "refresh-coverage-baseline.sh");
+  standIn("pnpm", `[ "$1" = nx ] || exit 0\n${during}\ncat "${directory}/output"\nexit 1`);
+  const script = path.join(scripts, "refresh-coverage-baseline.sh");
   const result = spawnSync(script, { cwd: main, env, encoding: "utf8" });
   return { ...result, done: fs.existsSync(path.join(affected, "refreshed-commit")) };
 }
@@ -88,6 +93,17 @@ for (const [name, output, kept] of outputs) {
     assert.deepEqual([result.status, result.done], kept ? [0, true] : [1, false], result.stderr);
   });
 }
+
+test("a refresh ends as usual when the worktree of its script is removed during it", (t) => {
+  const checkout = repository(t);
+  const scripts = path.join(checkout.directory, "scripts");
+  fs.mkdirSync(scripts);
+  for (const name of ["refresh-coverage-baseline.sh", "coverage-baseline-kept.sh"])
+    fs.copyFileSync(path.join(root, "scripts", name), path.join(scripts, name));
+  const result = refresh(checkout, passed + refusal + stored, scripts, `rm -r "${scripts}"`);
+  assert.ok(!fs.existsSync(scripts));
+  assert.deepEqual([result.status, result.done], [0, true], result.stderr);
+});
 
 test("a refresh leaves a checkout alone that has changes or is on another branch", (t) => {
   const checkout = repository(t);

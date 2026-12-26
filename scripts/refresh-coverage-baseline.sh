@@ -31,7 +31,8 @@ flock "$lock"
 force=false
 if [[ ${1:-} == --force ]]; then force=true; fi
 
-scripts=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+# Before the collection, during which the worktree of this script can be removed.
+source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/coverage-baseline-kept.sh"
 main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 cd "$main"
 # Assigned on their own, so that a failure of Git ends the script and does not read as a clean tree.
@@ -90,7 +91,7 @@ else
         if [[ ! -s $record ]]; then
             echo "refresh-coverage-baseline: the refresh lost the baseline; collecting every test" >&2
             collect --fullCollect
-        elif "$scripts/coverage-baseline-kept.sh" "$log"; then
+        elif baseline_kept "$log"; then
             echo "refresh-coverage-baseline: nothing new to store; the baseline is kept"
         else
             echo "refresh-coverage-baseline: the refresh failed, as its output above says; the baseline is as it was" >&2
