@@ -94,16 +94,31 @@ impl Project {
         problems(&result)
     }
 
-    /// Like [`Project::problems`] for a project that may be invalid.
+    /// Like [`Project::problems`] for a project that may be invalid. Requires the exit status that
+    /// belongs to the report: 0 for a valid project and 1 for an invalid one.
     pub fn any_problems(&self) -> Vec<(String, String)> {
         let output = self
             .mara(&["--format", "json", "project", "validate", "--limit", "100"])
             .output()
             .expect("run mara");
-        problems(&serde_json::from_slice(&output.stdout).expect("a JSON result"))
+        let result: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("stdout is not JSON ({error}): {output:?}"));
+        let status = match result["valid"].as_bool() {
+            Some(true) => 0,
+            Some(false) => 1,
+            None => panic!("no `valid` in {output:?}"),
+        };
+        assert_eq!(
+            output.status.code(),
+            Some(status),
+            "mara ended with {}: {output:?}",
+            output.status
+        );
+        problems(&result)
     }
 
-    /// Every file below the root with its bytes and mtime.
+    /// Every file below the root with its bytes and mtime. A symbolic link is recorded by its
+    /// target, never followed.
     pub fn tree(&self) -> Tree {
         fn walk(root: &Path, directory: &Path, out: &mut Tree) {
             for entry in fs::read_dir(directory).unwrap() {
@@ -113,7 +128,13 @@ impl Project {
                     walk(root, &path, out);
                 } else {
                     let relative = path.strip_prefix(root).unwrap().to_string_lossy().into();
-                    let bytes = fs::read(&path).unwrap_or_default();
+                    let bytes = if metadata.is_symlink() {
+                        fs::read_link(&path)
+                            .map(|target| target.into_os_string().into_encoded_bytes())
+                    } else {
+                        fs::read(&path)
+                    }
+                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
                     out.insert(relative, (bytes, metadata.modified().unwrap()));
                 }
             }
