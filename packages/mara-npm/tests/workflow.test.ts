@@ -58,14 +58,14 @@ const message =
   /^[ \t]*echo(?:[ \t]+(?:[\w.,:/-]+|"(?:[^"\\`$\n]|\\["\\`$]|\$\w+|\$\{\w+\})*"|'[^'\n]*'))*(?:[ \t]*>&2)?[ \t]*(?:\n|$)/gm;
 const withoutMessages = (script: string) => script.replace(message, "").trim();
 
-// The parts of a script that only prints. An expansion holds no quote, parenthesis or other
-// expansion, so it runs no command. GitHub puts the value of an expression into the script, in
-// quotes and comments too, so only a plain name stands for a value, and none of the step's own
-// `env`. Bash joins a continued line before it reads it, so a line may not go on right after a `$`,
-// or before a `#` outside quotes.
+// The parts of a script that only prints. An expansion starts with the name of a variable and holds
+// no quote, parenthesis or other expansion, so it runs no command. GitHub puts the value of an
+// expression into the script, in quotes and comments too, so only a plain name stands for a value,
+// and none of the step's own `env`. Bash joins a continued line before it reads it, so a line may
+// not go on right after a `$`, or before a `#` outside quotes.
 const value = String.raw`\{\{ *(?!env\b)[\w.-]+ *\}\}`;
 const otherExpression = new RegExp(String.raw`\$(?=\{\{)(?!${value})`);
-const expansion = String.raw`\$(?:\w+|\{[^{}()"'\`$\\@]*\}|${value}|(?=[\s"]|$))`;
+const expansion = String.raw`\$(?:\w+|\{[!#]?\w+(?:[-:+=?#%/^,][^{}()"'\`$\\@]*)?\}|${value}|(?=[\s"]|$))`;
 const parts = new RegExp(
   [
     String.raw`(?<space>[ \t]+)`,

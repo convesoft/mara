@@ -198,3 +198,11 @@ Of the edits of the workflow, 221 fail and 52 pass, as they must. Ten runs in a 
 The comparison with Bash now also runs each script without the variable that its expansions name. It accepted more than 20,000 random scripts, and none ran the stand-in or wrote a file. The same run finds 4,005 that the version before accepted.
 
 Of the edits of the workflow, 231 fail and 54 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the nineteenth review
+
+- `npm-07/f7`: an expansion must start with the name of a variable, so that the command substitutions `${ command; }` and `${|command; }` of Bash 5.3 are refused.
+
+The comparison with Bash 5.3.20 now holds these forms: none of 8,958 accepted scripts ran the stand-in or wrote a file, and 1,434 of those that the version before accepted did.
+
+Of the edits of the workflow, 235 fail and 55 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
