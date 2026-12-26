@@ -86,13 +86,10 @@ pub fn mcp_request(
     let mut rest = args[usage.words.len()..].iter();
     while let Some(arg) = rest.next() {
         let (key, value) = match arg.strip_prefix("--") {
-            Some(option) => match option.split_once('=') {
-                Some((key, value)) => (key.to_owned(), (*value).to_owned()),
-                None => (
-                    option.to_owned(),
-                    (*rest.next().expect("a value")).to_owned(),
-                ),
-            },
+            Some(option) => (
+                option.to_owned(),
+                (*rest.next().expect("a value")).to_owned(),
+            ),
             None => (
                 positional.next().expect("a declared argument").clone(),
                 (*arg).to_owned(),
