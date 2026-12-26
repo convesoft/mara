@@ -188,3 +188,13 @@ Of the edits of the workflow, 213 fail and 47 pass, as they must. Ten runs in a 
 The scanner was compared with Bash: of random scripts made of printing fragments and a stand-in for `pnpm`, it accepted 40,792, and none of them ran the stand-in or wrote a file. The same run finds 173 such scripts that the version before accepted.
 
 Of the edits of the workflow, 221 fail and 52 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the eighteenth review
+
+- `npm-07/f7`: the scanner refuses a parenthesis in an expansion, such as a process substitution in a default value. It refuses each expression of GitHub that is not a plain name, also in quotes and comments, because its value becomes part of the script. A step with another shell than `bash` never counts as printing.
+- `npm-07/f7`: only the script of a printing step is passed over, so that a checked command in its `env` counts.
+- `npm-07/f7`: a quoted message may continue with a `#` on the next line.
+
+The comparison with Bash now also runs each script without the variable that its expansions name. It accepted more than 20,000 random scripts, and none ran the stand-in or wrote a file. The same run finds 4,005 that the version before accepted.
+
+Of the edits of the workflow, 231 fail and 54 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.

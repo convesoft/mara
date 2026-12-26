@@ -58,27 +58,30 @@ const message =
   /^[ \t]*echo(?:[ \t]+(?:[\w.,:/-]+|"(?:[^"\\`$\n]|\\["\\`$]|\$\w+|\$\{\w+\})*"|'[^'\n]*'))*(?:[ \t]*>&2)?[ \t]*(?:\n|$)/gm;
 const withoutMessages = (script: string) => script.replace(message, "").trim();
 
-// The parts of a script that only prints. An expansion runs no command, and holds no quote, other
-// expansion or variable of the step in an expression. Bash joins a continued line before it reads
-// it, so a line may not go on right after a `$` or before a `#`.
-const expansion = String.raw`\$(?:\w+|\{[^{}"'\`$\\@]*\}|\{\{(?:(?!env\b)[^{}])*\}\}|(?=[\s"]|$))`;
-const escape = String.raw`\\(?!\n#)[^]`;
+// The parts of a script that only prints. An expansion holds no quote, parenthesis or other
+// expansion, so it runs no command. GitHub puts the value of an expression into the script, in
+// quotes and comments too, so only a plain name stands for a value, and none of the step's own
+// `env`. Bash joins a continued line before it reads it, so a line may not go on right after a `$`,
+// or before a `#` outside quotes.
+const value = String.raw`\{\{ *(?!env\b)[\w.-]+ *\}\}`;
+const otherExpression = new RegExp(String.raw`\$(?=\{\{)(?!${value})`);
+const expansion = String.raw`\$(?:\w+|\{[^{}()"'\`$\\@]*\}|${value}|(?=[\s"]|$))`;
 const parts = new RegExp(
   [
     String.raw`(?<space>[ \t]+)`,
     String.raw`(?<comment>#.*)`,
     String.raw`(?<redirect>1?>&2(?=[\s;&|]|$))`,
     String.raw`(?<separator>\n|;|&&|\|\|)`,
-    String.raw`(?<word>(?:[^\s\\"'\`$|&;<>()]|${escape}|${expansion}|"(?:[^"\\\`$]|${escape}|${expansion})*"|'[^']*')+)`,
+    String.raw`(?<word>(?:[^\s\\"'\`$|&;<>()]|\\(?!\n#)[^]|${expansion}|"(?:[^"\\\`$]|\\[^]|${expansion})*"|'[^']*')+)`,
   ].join("|"),
   "y",
 );
 
 // Whether a step does nothing but print to the log. This is no shell parser: it knows `echo` and
 // `printf`, their separators, comments, braces and the redirect to standard error, and takes a
-// script with anything else for one that does something.
-function onlyPrints({ run }: Step) {
-  if (run === undefined) {
+// script with anything else, or for another shell, for one that does something.
+function onlyPrints({ run, shell = "bash" }: Step) {
+  if (run === undefined || shell !== "bash" || otherExpression.test(run)) {
     return false;
   }
   let expected: "command" | "argument" | "separator" = "command";
@@ -127,11 +130,12 @@ const text = (value: unknown): string =>
     ? Object.values(value).map(text).join("\n")
     : String(value);
 
-// Whether a step has the words of a checked one. Only a step with an action does the work of an
-// action, and one that only prints does none.
+// Whether a step has the words of a checked one, outside a script that only prints. Only a step
+// with an action does the work of an action.
 function mentions({ id: _id, name: _name, ...step }: Step, [words, expected]: Checked) {
   const other = expected.uses !== undefined && step.uses === undefined;
-  return !onlyPrints(step) && !other && text(step).includes(words);
+  const { run: _run, ...rest } = step;
+  return !other && text(onlyPrints(step) ? rest : step).includes(words);
 }
 
 // A step that a test checks, and the words by which it is found, whatever its name and place.
@@ -657,10 +661,13 @@ test("the workflow and its actions set none of the scripts' variables for tests"
     path.join(root, ".github", "actions", "emscripten", "action.yml"),
   ];
   for (const file of files) {
-    // Neither the name of a step nor the script of one that only prints sets a variable.
-    const text = JSON.stringify(readYamlFile(file), (_key, value) =>
+    // Neither the name of a step nor the script of one that only prints sets a variable, as long as
+    // no other shell is set for it.
+    const parsed = readYamlFile<object>(file);
+    const bash = !/"shell":(?!"bash")/.test(JSON.stringify(parsed));
+    const text = JSON.stringify(parsed, (_key, value) =>
       typeof (value?.run ?? value?.uses) === "string"
-        ? { ...value, name: undefined, run: onlyPrints(value) ? undefined : value.run }
+        ? { ...value, name: undefined, run: bash && onlyPrints(value) ? undefined : value.run }
         : value,
     );
     for (const name of [
