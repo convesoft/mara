@@ -74,6 +74,26 @@ trigger Login on User (before insert) {
         basic: &[1, 4],
     },
     Case {
+        language: "blood",
+        include: &["**/*.blood"],
+        comment_prefixes: &["//", "///"],
+        path: "app/login.blood",
+        source: "\
+// @mara implements REQ-LOGIN
+fn login(name: str) -> str {
+    check(name) // @mara implements REQ-AUDIT
+    \"
+// @mara implements REQ-LOGIN
+\"
+}
+",
+        declaration: "login",
+        lines: (2, 7),
+        login: 1,
+        audit: 3,
+        basic: &[1, 5],
+    },
+    Case {
         language: "go",
         include: &["**/*.go"],
         comment_prefixes: &["//"],
