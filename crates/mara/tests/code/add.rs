@@ -32,10 +32,9 @@ fn exists(path: &Path) -> bool {
 /// Every file below `home`'s grammar cache, none when there is no cache yet.
 pub fn cached(home: &Path) -> Vec<PathBuf> {
     fn walk(directory: &Path, out: &mut Vec<PathBuf>) {
-        let entries = fs::read_dir(directory)
-            .unwrap_or_else(|error| panic!("list {}: {error}", directory.display()));
-        for entry in entries {
-            let path = entry.unwrap().path();
+        let failed = |error| -> ! { panic!("list {}: {error}", directory.display()) };
+        for entry in fs::read_dir(directory).unwrap_or_else(|error| failed(error)) {
+            let path = entry.unwrap_or_else(|error| failed(error)).path();
             let metadata = fs::metadata(&path)
                 .unwrap_or_else(|error| panic!("examine {}: {error}", path.display()));
             match metadata.is_dir() {

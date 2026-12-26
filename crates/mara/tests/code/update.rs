@@ -9,7 +9,7 @@ use crate::add::{cached, failure};
 use crate::catalog::{Catalog, tests_path};
 use crate::grammar_server::GrammarServer;
 use crate::grammars::{checksum, fixture, grammar_pin, test_query, tests_pin, version};
-use crate::{Project, unchanged};
+use crate::{Project, diagnostics, unchanged};
 
 /// Commits of the test queries: the catalog's, and an earlier one.
 const NEW: &str = "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b";
@@ -198,8 +198,8 @@ fn outdated_pins_are_named_and_replaced_for_one_language_or_all() {
     assert_eq!(code(&two, 2), "invalid-argument");
 }
 
-/// A catalog that cannot be read leaves no answer about the pins, so the validation fails. A project
-/// without a pin does not read it.
+/// A catalog that cannot be read leaves no answer about the pins, so the project is not valid. Its
+/// other problems are reported too. A project without a pin does not read the catalog.
 // @mara verifies REQ-WARN-OUTDATED-PIN
 #[test]
 #[cfg_attr(
@@ -214,9 +214,22 @@ fn a_catalog_that_cannot_be_read_fails_the_validation_of_a_pin() {
     let pinned = project(&[("rust", grammar_pin("0.0.1", &old_grammar(), None))]);
     let (status, result) = validate(&pinned);
     assert_eq!(status, Some(1), "{result}");
-    assert_eq!(result["error"]["code"], "io-error", "{result}");
-    let message = result["error"]["message"].as_str().unwrap();
-    assert!(message.contains(missing.to_str().unwrap()), "{message}");
+    let config = pinned.read(".mara/config.toml");
+    let pin = config
+        .lines()
+        .position(|line| line.starts_with("grammar = "));
+    let at_pin = |code: &str| {
+        let line = pin.unwrap() as u64 + 1;
+        (code.to_owned(), ".mara/config.toml".to_owned(), line)
+    };
+    let mut found = diagnostics(&result);
+    found.sort();
+    let expected = [at_pin("io-error"), at_pin("unavailable-grammar")];
+    assert_eq!(found, expected, "{result}");
+    assert!(
+        result.to_string().contains(missing.to_str().unwrap()),
+        "{result}"
+    );
 
     let (status, result) = validate(&project(&[("rust", String::new())]));
     assert_eq!(

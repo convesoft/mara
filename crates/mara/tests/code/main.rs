@@ -304,7 +304,9 @@ impl Project {
                 return;
             };
             for entry in entries {
-                let path = entry.unwrap().path();
+                let entry =
+                    entry.unwrap_or_else(|error| panic!("list {}: {error}", directory.display()));
+                let path = entry.path();
                 let metadata = fs::symlink_metadata(&path).unwrap();
                 if metadata.is_dir() {
                     walk(root, &path, hidden, out);

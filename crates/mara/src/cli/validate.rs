@@ -103,9 +103,7 @@ fn project_validate(context: &mut Context, args: &Args) -> Result<Response, Fail
     paths.sort_unstable();
     paths.dedup();
     let mut diagnostics = generation.project.diagnostics.clone();
-    let outdated = super::catalog::outdated(&generation.project.config)
-        .map_err(|why| Failure::new("io-error", why))?;
-    diagnostics.extend(outdated);
+    diagnostics.extend(super::catalog::outdated(&generation.project.config));
     diagnostics.extend(generation.diagnostics.iter().cloned());
     diagnostics.extend(invariants.diagnostics);
     let mut request = vec!["project validate"];

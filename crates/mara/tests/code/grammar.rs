@@ -739,10 +739,12 @@ fn a_thread_that_has_ended_has_no_name() {
 
 /// The threads of the process `pid` that run a grammar, by thread ID.
 fn grammar_threads(pid: u32) -> Vec<String> {
-    let mut threads: Vec<String> = fs::read_dir(format!("/proc/{pid}/task"))
-        .unwrap()
+    let tasks = format!("/proc/{pid}/task");
+    let failed = |error| -> ! { panic!("list {tasks}: {error}") };
+    let mut threads: Vec<String> = fs::read_dir(&tasks)
+        .unwrap_or_else(|error| failed(error))
         .filter_map(|task| {
-            let task = task.unwrap().path();
+            let task = task.unwrap_or_else(|error| failed(error)).path();
             thread_name(&task)?
                 .starts_with("mara-grammar")
                 .then(|| task.file_name().unwrap().to_string_lossy().into_owned())

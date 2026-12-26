@@ -19,7 +19,7 @@ HTTP_PROXY=$'http://\xff:1' mara code add rust --repository http://127.0.0.1:9 -
 
 This prints `Connection refused`, so Mara did try to connect. A proxy URL that is text but unreadable is refused before a connection.
 
-**Why this is a question.** The Proxies bullet under "Grammar assets" in `docs/code.mara.md` says that every fetch fails with `fetch-failed`, naming the variable and the scheme, when a variable "names a proxy that the client cannot read". That covers this case as written. But it is page text. No accepted requirement or decision states the proxy rule. REQ-ONLY-CODE-COMMANDS-DOWNLOAD and ADR-UREQ-RUSTLS-FETCH do not mention proxies. The cleanup may change what a user sees only behind an accepted item.
+**Why this is a question.** The Proxies bullet under "Grammar assets" in `docs/code.mara.md` says that every fetch fails with `fetch-failed`, naming the variable and the scheme, when a variable "names a proxy that the client cannot read". That covers this case as written. But it is page text. No accepted requirement or decision states the proxy rule. REQ-ONLY-CODE-COMMANDS-DOWNLOAD and ADR-UREQ-RUSTLS-FETCH do not mention proxies. The cleanup may follow page text alone only when no input that works today is refused, and here one is. With `HTTP_PROXY=$'http://\xff:1'`, `code add` from a loopback repository exits 0 today and caches the grammar. It does so with a readable `ALL_PROXY` beside it too, the variable that the client reads first. Option 1 refuses both.
 
 **Options.**
 
