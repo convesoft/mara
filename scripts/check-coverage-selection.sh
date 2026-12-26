@@ -93,9 +93,10 @@ missing=$(comm -23 <(sort <<< "$expected") "$scratch/executed")
 [[ -z $missing ]] || fail "an edit of $source does not run these cases. Correct the rules in Cargo.toml, or this script after a rename:"$'\n'"$missing"
 note "an edit of $source ran $(wc -l < "$scratch/executed") cases, the $(wc -l <<< "$expected") expected ones among them"
 
-cargo nextest list --workspace --locked -E 'package(=mara-in-process)' --message-format json 2> /dev/null |
+cargo nextest list --workspace --locked -E 'package(=mara-in-process)' --message-format json 2> "$scratch/log" |
     jq -r '."rust-suites"[] | ."binary-id" as $binary | .testcases | to_entries[]
-        | select(.value."filter-match".status == "matches") | "\($binary) \(.key)"' | sort > "$scratch/suite"
+        | select(.value."filter-match".status == "matches") | "\($binary) \(.key)"' | sort > "$scratch/suite" ||
+    { cat "$scratch/log" >&2; fail "cannot list the tests of mara-in-process"; }
 [[ -n $(comm -13 "$scratch/executed" "$scratch/suite") ]] ||
     fail "the edit of $source already ran every listed test of mara-in-process, so the runs below would prove nothing"
 mkdir "$scratch/tmp"
