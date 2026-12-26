@@ -572,3 +572,238 @@ fn reads_a_declared_field_as_a_field_before_a_relation_of_its_name() {
         .collect();
     assert_eq!(codes, ["empty-body"], "{validation:?}");
 }
+
+/// A section in the place of a mapping is reported at its line. One without a value is absent, as
+/// 0.3.0 read it, and so is an empty mapping.
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+#[test]
+fn reports_a_section_that_is_no_mapping_and_takes_an_empty_one_as_absent() {
+    let part = |from: &str, to: &str| {
+        let start = SCHEMA.find(from).unwrap();
+        let end = start + SCHEMA[start..].find(to).unwrap();
+        &SCHEMA[start..end]
+    };
+    let fields = part(
+        "    fields:\n      status: {type: enum, required: true, values: [draft, accepted, retired]}\n",
+        "relations:",
+    );
+    let relations = &SCHEMA[SCHEMA.find("relations:").unwrap()..];
+    let flavours = part("flavours:", "relations:");
+    let cases = [
+        (fields, "    fields:", 25, "`fields` of flavour `design`"),
+        (relations, "relations:", 27, "`relations` of the schema"),
+        (flavours, "flavours:", 2, "`flavours` of the schema"),
+    ];
+    for (section, key, line, what) in cases {
+        for (value, reported) in [
+            ("text", true),
+            ("[a, b]", true),
+            ("[]", true),
+            ("", false),
+            ("null", false),
+            ("NULL", false),
+            ("{}", false),
+        ] {
+            let project = fixture();
+            let schema = SCHEMA.replace(section, &format!("{key} {value}\n"));
+            project.write(".mara/schema.yaml", schema);
+            let run = project.mara(&["project", "convert", "--status", "draft"]);
+            assert_eq!(run.status, 0, "{key} {value}: {run:?}");
+            let about: Vec<_> = (run.entries().into_iter())
+                .filter(|(path, _, message)| {
+                    path == ".mara/schema.yaml" && message.contains("it is not a mapping")
+                })
+                .map(|(_, line, message)| (line, message))
+                .collect();
+            let message = format!(
+                "{what} is left out: it is not a mapping, so the conversion cannot read it; \
+                 correct it in the 0.3.0 schema and convert again"
+            );
+            let expected = if reported {
+                vec![(line, message)]
+            } else {
+                vec![]
+            };
+            assert_eq!(about, expected, "{key} {value}");
+        }
+    }
+}
+
+/// 0.3.0 read a document below a directory whose name is not UTF-8. The conversion cannot, so it
+/// refuses the project and names the document. A document that 0.3.0 did not read refuses nothing.
+// macOS file systems take no name that is not UTF-8.
+// @mara verifies REQ-CONVERT-DIRECTIVE-CORPUS
+#[cfg(target_os = "linux")]
+#[test]
+fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    use crate::stops::MadeWritable;
+
+    let write = |project: &Project, path: &[u8], contents: &str| {
+        let path = project.root.join(OsStr::from_bytes(path));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    };
+    // No ignore file above the temporary directory hides a document of this one.
+    let fixture_to_refuse = || {
+        let project = fixture();
+        project.write(".gitignore", "!*\n");
+        project
+    };
+    let project = fixture_to_refuse();
+    write(&project, b"docs/caf\xe9/deep/new.mara.md", "# New\n");
+    let before = project.stamped();
+    let refused = project.mara(&["project", "convert"]);
+    assert_eq!(
+        (refused.status, refused.code()),
+        (1, "invalid-project"),
+        "{refused:?}"
+    );
+    let path = "docs/caf\u{fffd}/deep/new.mara.md";
+    assert_eq!(
+        refused.diagnostics(),
+        [(path.to_owned(), 1, "io-error".to_owned())]
+    );
+    let message = &refused.json["error"]["diagnostics"][0]["message"];
+    assert_eq!(
+        message,
+        &format!(
+            "{path} is below a directory whose name is not UTF-8, so the conversion cannot read \
+             it: rename the directory"
+        )
+    );
+    assert_eq!(project.stamped(), before, "nothing written");
+
+    let new = "# New\n";
+    type Files<'a> = &'a [(&'a [u8], &'a str)];
+    let beside: [(&str, Files); 8] = [
+        ("no document", &[(b"docs/caf\xe9/notes.md", new)]),
+        ("no include pattern", &[(b"caf\xe9/new.mara.md", new)]),
+        (
+            "ignored as bytes",
+            &[
+                (b".gitignore", "caf?/\n"),
+                (b"docs/caf\xe9/new.mara.md", new),
+            ],
+        ),
+        (
+            "ignored by the directory",
+            &[
+                (b"docs/caf\xe9/.gitignore", "*.mara.md\n"),
+                (b"docs/caf\xe9/new.mara.md", new),
+            ],
+        ),
+        (
+            "ignored beside a pattern that is none",
+            &[
+                (b"docs/caf\xe9/.gitignore", "*.mara.md\na{b\n"),
+                (b"docs/caf\xe9/new.mara.md", new),
+            ],
+        ),
+        (
+            "ignored below the directory",
+            &[
+                (b"docs/caf\xe9/.gitignore", "/out/\n"),
+                (b"docs/caf\xe9/out/new.mara.md", new),
+            ],
+        ),
+        (
+            "another project",
+            &[
+                (b"docs/caf\xe9/.mara/config.toml", ""),
+                (b"docs/caf\xe9/new.mara.md", new),
+            ],
+        ),
+        ("only the file's name", &[(b"docs/caf\xe9.mara.md", new)]),
+    ];
+    let mut plain = fixture().convert().json;
+    let files = plain["files"].take();
+    for (what, contents) in beside {
+        let project = fixture();
+        for (path, contents) in contents {
+            write(&project, path, contents);
+        }
+        assert_eq!(project.convert().json["files"], files, "{what}");
+    }
+
+    // 0.3.0 applied the ignore files above the project, and a file's other patterns when one is none.
+    let outer = Project::empty();
+    write(&outer, b".gitignore", "!*\nnew.mara.md\n");
+    let project = Project {
+        root: outer.path("inner"),
+        _dir: outer._dir,
+    };
+    for (path, contents) in fixture().tree() {
+        project.write(&path, contents);
+    }
+    write(&project, b"docs/caf\xe9/new.mara.md", new);
+    let included = project
+        .root
+        .join(OsStr::from_bytes(b"docs/caf\xe9/.gitignore"));
+    fs::write(&included, "!new.mara.md\na{b\n").unwrap();
+    assert_eq!(project.mara(&["project", "convert"]).status, 1);
+    fs::remove_file(included).unwrap();
+    assert_eq!(project.convert().json["files"], files);
+
+    // Opening a FIFO blocks, so none is opened, also through a link, in a directory or at the root.
+    let fifo = |path: PathBuf| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    };
+    let project = fixture();
+    write(&project, b"docs/caf\xe9/notes.md", new);
+    fifo(project.path("other/.gitignore"));
+    fs::create_dir(project.path("linked")).unwrap();
+    symlink("../other/.gitignore", project.path("linked/.gitignore")).unwrap();
+    assert_eq!(project.convert().json["files"], files);
+    let project = fixture_to_refuse();
+    write(&project, b"docs/caf\xe9/new.mara.md", new);
+    fifo(project.path("other/.gitignore"));
+    assert_eq!(project.mara(&["project", "convert"]).status, 1);
+    let project = fixture();
+    write(&project, b"docs/caf\xe9/notes.md", new);
+    fifo(project.path("other/fifo"));
+    symlink("other/fifo", project.path(".gitignore")).unwrap();
+    assert_eq!(project.convert().json["files"], files);
+
+    // A document is refused also where Mara cannot tell what applies to it. Without one, nothing is.
+    let unclear: [(&[u8], &str); 2] = [
+        (b"docs/caf\xe9/.gitignore", "a{b\n"),
+        (b"docs/caf\xe9/.mara", "a link"),
+    ];
+    for (path, contents) in unclear {
+        for document in [false, true] {
+            let project = fixture_to_refuse();
+            write(&project, b"docs/caf\xe9/notes.md", new);
+            if contents == "a link" {
+                symlink("elsewhere", project.root.join(OsStr::from_bytes(path))).unwrap();
+            } else {
+                write(&project, path, contents);
+            }
+            if document {
+                write(&project, b"docs/caf\xe9/new.mara.md", new);
+            }
+            let run = project.mara(&["project", "convert"]);
+            assert_eq!(run.status, i32::from(document), "{contents}: {run:?}");
+            if document {
+                let path = "docs/caf\u{fffd}/new.mara.md".to_owned();
+                assert_eq!(run.diagnostics(), [(path, 1, "io-error".to_owned())]);
+            }
+        }
+    }
+
+    // A directory there that cannot be listed refuses nothing.
+    let project = fixture();
+    write(&project, b"docs/caf\xe9/notes.md", new);
+    let directory = MadeWritable(project.root.join(OsStr::from_bytes(b"docs/caf\xe9")));
+    fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o000)).unwrap();
+    let run = project.convert();
+    drop(directory);
+    assert_eq!(run.json["files"], files);
+}

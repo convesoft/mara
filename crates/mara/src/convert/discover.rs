@@ -1,12 +1,15 @@
 //! The documents of a 0.3.0 project: the `*.mara.md` files that its include patterns match, read
 //! with 0.3.0's pattern syntax, brace alternatives and character classes included, and that no
 //! `.gitignore` file ignores. As in the input inventory, `.git`, symbolic links and other
-//! projects' roots are skipped.
+//! projects' roots are skipped. 0.3.0 also read a document below a directory whose name is not
+//! UTF-8. The conversion cannot read it, so such a document refuses the project.
 
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use ignore::WalkBuilder;
 use ignore::gitignore::Gitignore;
 use mara_engine::config::LEGACY_CONFIG_PATH;
 use mara_engine::diagnostic::Diagnostic;
@@ -22,13 +25,14 @@ type Ignores = Vec<(String, Arc<Gitignore>)>;
 /// The document paths of the locked 0.3.0 project, relative to its root, in path order.
 pub fn documents(
     lock: &WriteLock,
-    root: &std::path::Path,
+    root: &Path,
     include: &[(String, usize)],
     work: &mut WorkCounts,
 ) -> Result<Vec<String>, Vec<Diagnostic>> {
     let patterns = patterns(include)?;
     let mut found = Vec::new();
     let mut problems = Vec::new();
+    let mut unnamed = false;
     let mut pending: Vec<(String, Ignores)> = vec![(String::new(), Vec::new())];
     while let Some((directory, mut ignores)) = pending.pop() {
         let shown = if directory.is_empty() {
@@ -81,7 +85,10 @@ pub fn documents(
             }
         }
         for (name, kind) in entries {
-            let Some(name) = name.to_str() else { continue };
+            let Some(name) = name.to_str() else {
+                unnamed |= kind.is_dir();
+                continue;
+            };
             if name == ".git" || kind.is_symlink() {
                 continue;
             }
@@ -110,11 +117,69 @@ pub fn documents(
             }
         }
     }
+    if unnamed {
+        problems.extend(unreadable(root, &patterns));
+    }
     if !problems.is_empty() {
         return Err(problems);
     }
     found.sort();
     Ok(found)
+}
+
+/// The documents that 0.3.0 read below directories whose names are not UTF-8, found by its walk.
+fn unreadable(root: &Path, patterns: &GlobSet) -> Vec<Diagnostic> {
+    let mut problems = Vec::new();
+    if !root.ancestors().all(ignore_file_ends) {
+        return problems;
+    }
+    let walk = WalkBuilder::new(root)
+        .hidden(false)
+        .ignore(false)
+        .git_ignore(true)
+        .git_exclude(false)
+        .git_global(false)
+        .parents(true)
+        .require_git(false)
+        .follow_links(false)
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || entry.file_name() != ".git"
+                    && !(entry.file_type().is_some_and(|kind| kind.is_dir())
+                        && (matches!(recognize(entry.path()), Ok(Some(_)))
+                            || !ignore_file_ends(entry.path())))
+        })
+        .build();
+    // An error names a directory that cannot be listed. The conversion's own walk reports one with a
+    // UTF-8 path. Another is skipped until the maintainer decides mara-ghnrgb.
+    for entry in walk.flatten() {
+        let path = entry.path().strip_prefix(root).unwrap_or(entry.path());
+        let name = entry.file_name().to_str();
+        if path.to_str().is_none()
+            && entry.file_type().is_some_and(|kind| kind.is_file())
+            && name.is_some_and(|name| name.ends_with(".mara.md"))
+            && patterns.is_match(path)
+        {
+            let message = format!(
+                "{} is below a directory whose name is not UTF-8, so the conversion cannot read it: \
+                 rename the directory",
+                path.display()
+            );
+            let path = path.to_string_lossy();
+            problems.push(Diagnostic::error("io-error", path, 1, message));
+        }
+    }
+    problems
+}
+
+/// Whether the walk can open the `.gitignore` of `directory`, if any, and reach its end. It follows a
+/// link and opens what is there, which blocks for a FIFO, so it stays out of such a directory.
+fn ignore_file_ends(directory: &Path) -> bool {
+    match fs::metadata(directory.join(".gitignore")) {
+        Ok(metadata) => metadata.is_file() || metadata.is_dir(),
+        Err(_) => true,
+    }
 }
 
 /// The include patterns as 0.3.0 matched them: `*` and `?` within one path part.
