@@ -66,6 +66,35 @@ test("dist-tags prints the package's dist-tags", async (t) => {
   assert.deepEqual(JSON.parse(result.stdout), { latest: "0.3.0", next: "0.4.0-rc.1" });
 });
 
+test("dist-tags reads a document without the field, or with null in it, as no tags", async (t) => {
+  for (const fields of [{}, { "dist-tags": null }]) {
+    const { registry, result } = await read(
+      t,
+      (registry) => registry.answer(name, { status: 200, body: { name, versions: {}, ...fields } }),
+      "dist-tags",
+      name,
+    );
+    assert.equal(result.status, 0, result.output);
+    assert.equal(result.stdout, "{}\n");
+    // A second try would get the stub's 404, which also prints `{}`.
+    assert.equal(registry.log.length, 1);
+  }
+});
+
+test("dist-tags fails when the field is false, and never reads it as no tags", async (t) => {
+  const answer = { status: 200, body: { name, versions: {}, "dist-tags": false } };
+  const { registry, result } = await read(
+    t,
+    (registry) => registry.answer(name, ...Array.from({ length: 5 }, () => answer)),
+    "dist-tags",
+    name,
+  );
+  assert.equal(result.status, 1, result.output);
+  assert.equal(result.stdout, "");
+  assert.ok(result.stderr.includes(`HTTP 200 without the document of ${name}`), result.stderr);
+  assert.equal(registry.log.length, 5);
+});
+
 for (const [label, answer] of [
   ["an HTTP 500", { status: 500, body: { error: "internal" } }],
   ["a 404 without npm's document", { status: 404, body: "<html>not found</html>" }],
@@ -77,6 +106,13 @@ for (const [label, answer] of [
     "a listed version without a SHA-1",
     { status: 200, body: { name, versions: { [version]: { dist: {} } } } },
   ],
+  ["a 200 with an empty body", { status: 200, body: "" }],
+  ["a 404 with an empty body", { status: 404, body: "" }],
+  [
+    "a 200 with a second document",
+    { status: 200, body: `{}\n${JSON.stringify({ name, versions: {} })}\n` },
+  ],
+  ["a 404 with a second document", { status: 404, body: '{}\n{"error":"Not found"}\n' }],
 ] as const) {
   test(`${label} on every try fails, and is never read as absence`, async (t) => {
     const answers = Array.from({ length: 5 }, () => answer);
