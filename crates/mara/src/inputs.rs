@@ -1271,15 +1271,9 @@ impl<'w> Walk<'w> {
             };
             let consequence =
                 format!("so Mara cannot apply its patterns and reads nothing in {place} or below");
-            let gitignore = match entries[index].kind.resolve(&self.root.join(&file)) {
-                Err(error) => {
-                    let message =
-                        format!("cannot tell whether {file} is a file, {consequence}: {error}");
-                    self.hiding(code_here, "io-error", file, 1, message);
-                    None
-                }
-                Ok(Kind::File) => self.gitignore(&path, &consequence, code_here),
-                Ok(Kind::SymbolicLink) => {
+            let gitignore = match entries[index].kind {
+                Kind::File => self.gitignore(&path, &consequence, code_here),
+                Kind::SymbolicLink => {
                     let message = format!(
                         "{file} is a symbolic link, and Mara follows none among a project's \
                          inputs, {consequence}: put the file itself there"
@@ -1287,7 +1281,7 @@ impl<'w> Walk<'w> {
                     self.hiding(code_here, SYMBOLIC_LINK, file, 1, message);
                     None
                 }
-                Ok(Kind::Directory | Kind::Other | Kind::Unknown) => {
+                Kind::Directory | Kind::Other => {
                     let message = format!("{file} is not a regular file, {consequence}");
                     self.hiding(code_here, "io-error", file, 1, message);
                     None
@@ -1305,40 +1299,18 @@ impl<'w> Walk<'w> {
                 continue;
             }
             let child = join(&path, &entry.name);
-            let only = self.only;
-            let on_the_way = |kind| {
-                only.is_none_or(|only| match kind {
+            if let Some(only) = self.only {
+                let on_the_way = match entry.kind {
                     Kind::Directory => above(&child, only),
                     _ => child == only,
-                })
-            };
-            let mut kind = entry.kind;
-            if !(on_the_way(kind) || kind == Kind::Unknown && on_the_way(Kind::Directory)) {
-                continue;
-            }
-            let next = self.patterns.advance(&at, &entry.name);
-            let code_next = self.code.patterns.advance(&code_at, &entry.name);
-            if kind == Kind::Unknown {
-                let below = self.code.patterns.can_continue(&code_next);
-                if (self.patterns.can_continue(&next) || below) && !ignored(&ignores, &child, true)
-                {
-                    // It may hold a code file or be one.
-                    let (_, _, language) = self.roles(&entry.name, &next, &code_next);
-                    let code = below || language.is_some() && !ignored(&ignores, &child, false);
-                    if !entry.utf8 {
-                        self.unnamed(child, code);
-                        continue;
-                    }
-                    match self.resolve(kind, &child, code) {
-                        Some(resolved) => kind = resolved,
-                        None => continue,
-                    }
-                }
-                if !on_the_way(kind) {
+                };
+                if !on_the_way {
                     continue;
                 }
             }
-            if kind == Kind::Directory {
+            let next = self.patterns.advance(&at, &entry.name);
+            let code_next = self.code.patterns.advance(&code_at, &entry.name);
+            if entry.kind == Kind::Directory {
                 let code = self.code.patterns.can_continue(&code_next);
                 if !(self.patterns.can_continue(&next) || code) || ignored(&ignores, &child, true) {
                     continue;
@@ -1376,7 +1348,16 @@ impl<'w> Walk<'w> {
                 }
                 continue;
             }
-            let (document, program, language) = self.roles(&entry.name, &next, &code_next);
+            let documents = 0..self.document_patterns;
+            let document =
+                entry.name.ends_with(".mara.md") && self.patterns.is_match_among(&next, documents);
+            let programs = self.document_patterns..usize::MAX;
+            let program = self.patterns.is_match_among(&next, programs);
+            // A temporary file that an interrupted write left is never a code file.
+            let language = match document || program || entry.name.starts_with(TEMPORARY_PREFIX) {
+                true => None,
+                false => self.code.language(&code_next),
+            };
             if !(document || program || language.is_some()) || ignored(&ignores, &child, false) {
                 continue;
             }
@@ -1384,11 +1365,8 @@ impl<'w> Walk<'w> {
                 self.unnamed(child, language.is_some());
                 continue;
             }
-            let Some(kind) = self.resolve(kind, &child, language.is_some()) else {
-                continue;
-            };
             let role = if document { "document" } else { "program" };
-            match (language, kind) {
+            match (language, entry.kind) {
                 (None, Kind::File) => {
                     if program {
                         self.program(child.clone());
@@ -1407,51 +1385,10 @@ impl<'w> Walk<'w> {
                 (Some(language), Kind::File) => self.code_file(child, language),
                 // A link is no code input, and code files are not checked for links.
                 (Some(_), Kind::SymbolicLink) => {}
-                (language, Kind::Directory | Kind::Other | Kind::Unknown) => {
+                (language, Kind::Directory | Kind::Other) => {
                     let message = format!("cannot read {child}: it is not a regular file");
                     self.hiding(language.is_some(), "io-error", child, 1, message);
                 }
-            }
-        }
-    }
-
-    /// What a file `name` is, where the document and program patterns stand at `at` and the code
-    /// patterns at `code_at`: whether it is a document, whether it is a program, and its language
-    /// when it is a code file, which neither of those is.
-    fn roles(
-        &self,
-        name: &str,
-        at: &Positions,
-        code_at: &Positions,
-    ) -> (bool, bool, Option<usize>) {
-        let documents = 0..self.document_patterns;
-        let document = name.ends_with(".mara.md") && self.patterns.is_match_among(at, documents);
-        let programs = self.document_patterns..usize::MAX;
-        let program = self.patterns.is_match_among(at, programs);
-        // A temporary file that an interrupted write left is never a code file.
-        let language = match document || program || name.starts_with(TEMPORARY_PREFIX) {
-            true => None,
-            false => self.code.language(code_at),
-        };
-        (document, program, language)
-    }
-
-    /// [`Kind::resolve`] of the entry at `path`, where an input could be: `None` when its type
-    /// cannot be determined, which is reported, also of the code layer when `code` says it may
-    /// hide a code file.
-    fn resolve(&mut self, kind: Kind, path: &str, code: bool) -> Option<Kind> {
-        if kind != Kind::Unknown {
-            return Some(kind);
-        }
-        match kind.resolve(&self.root.join(path)) {
-            Ok(kind) => Some(kind),
-            Err(error) => {
-                let message = format!(
-                    "cannot tell whether {path} is a directory or a file, so Mara reads nothing \
-                     there: {error}"
-                );
-                self.hiding(code, "io-error", path.to_owned(), 1, message);
-                None
             }
         }
     }
@@ -1974,73 +1911,6 @@ mod tests {
         let scan = |code: &CodeScans, path: &str| Arc::clone(&code[path].value.file);
         assert!(Arc::ptr_eq(&scan(&code, lib.0), &scan(&code_after, lib.0)));
         assert!(format!("{:?}", scan(&code_after, other.0)).contains("REQ-CC"));
-    }
-
-    /// What each entry of `src/` whose type its listing could not determine gives: the
-    /// diagnostics of the next request and those that say code may be missing, by path. Here the
-    /// kept listing is made to hold the entry, and a name longer than a file system takes makes
-    /// the lookup fail.
-    #[test]
-    fn an_entry_of_unknown_type_is_an_input_or_reported() {
-        let long = "x".repeat(300);
-        let request = |name: &str| {
-            let dir = tempfile::tempdir().unwrap();
-            let session = code_project(dir.path(), &[]);
-            let config = "format_version = 1\n\n[documents]\nformat_version = 1\n\
-                          include = [\"**/*.mara.md\"]\n\n[code]\nformat_version = 1\n\n\
-                          [code.languages.rust]\n\
-                          include = [\"src/*.rs\", \"src/*.mara.md\"]\n\
-                          comment_prefixes = [\"//\"]\n";
-            fs::write(dir.path().join(".mara/config.toml"), config).unwrap();
-            fs::write(dir.path().join(".gitignore"), "ignored*\n").unwrap();
-            fs::create_dir(dir.path().join("src/deep")).unwrap();
-            fs::write(dir.path().join("src/deep/a.mara.md"), "# A\n").unwrap();
-            // Late enough that every check settles what it lists.
-            let now = SystemTime::now() + Duration::from_secs(3600);
-            let mut work = WorkCounts::default();
-            view(&session).generation(now, &mut work, CodeReads::Scan);
-            {
-                let mut session = lock(&session);
-                let State {
-                    inventory,
-                    ancestors,
-                    ..
-                } = &mut session.state;
-                for inventory in [Arc::make_mut(inventory), ancestors] {
-                    if let Some(listing) = inventory.directories.get_mut("src") {
-                        *listing = listing.with_unknown(name);
-                    }
-                }
-            }
-            let next = view(&session).generation(now, &mut work, CodeReads::Scan);
-            let paths = |diagnostics: &[Diagnostic]| {
-                let of = |diagnostic: &Diagnostic| {
-                    assert_eq!(diagnostic.code, "io-error", "{diagnostic:?}");
-                    diagnostic.path.clone()
-                };
-                diagnostics.iter().map(of).collect::<Vec<_>>()
-            };
-            let documents = next.snapshot.documents().len();
-            let unread = &next.code.as_ref().unwrap().unread;
-            (documents, paths(&next.diagnostics), paths(unread))
-        };
-
-        // Documents may lie below it, and it may be a code file itself.
-        let code = format!("{long}.rs");
-        let at = vec![format!("src/{code}")];
-        assert_eq!(request(&code), (1, at.clone(), at));
-        // Only documents may lie below it, and as a file it is no code: no pattern matches it, or
-        // it is a document or what an interrupted write left.
-        let document = format!("{long}.mara.md");
-        let temporary = format!("{TEMPORARY_PREFIX}{long}.rs");
-        for name in [&long, &document, &temporary] {
-            let at = vec![format!("src/{name}")];
-            assert_eq!(request(name), (1, at, Vec::new()), "{name}");
-        }
-        // It is a directory after all, ignored, or gone.
-        for name in ["deep", &format!("ignored{long}"), "gone"] {
-            assert_eq!(request(name), (1, Vec::new(), Vec::new()), "{name}");
-        }
     }
 
     /// The paths that the session `session` keeps of code files: in its record of the scanned

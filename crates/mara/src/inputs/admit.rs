@@ -114,15 +114,6 @@ impl Inputs {
             if ignored(&ignores, &child, true) {
                 return refuse(format!("a `.gitignore` ignores {child}"));
             }
-            let kind = match kind.map(|kind| kind.resolve(&self.root.join(&child))) {
-                Some(Err(error)) => {
-                    return refuse(format!(
-                        "cannot tell whether {child} is a directory: {error}"
-                    ));
-                }
-                Some(Ok(kind)) => Some(kind),
-                None => None,
-            };
             match kind {
                 None => listed = false,
                 Some(Kind::Directory) if self.state.inventory.directories.contains_key(&child) => {}
