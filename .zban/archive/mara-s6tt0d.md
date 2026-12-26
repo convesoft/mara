@@ -214,3 +214,11 @@ Of the edits of the workflow, 235 fail and 55 pass, as they must. Ten runs in a 
 - The merge of 424 alone leaves a gap: a quoted key `"if": false` on Prepare, Verify install or Dry run passes the test on `main`. It fails here, on each of the nine jobs.
 
 The whole table was repeated on the merged workflow, with new cases for 424: 274 edits fail and 61 pass, as they must. Of random `printf` commands the scanner accepted 2,426, and none ran the stand-in. The same run finds 4 that the version before accepted. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the twenty-first review
+
+- `npm-07/f7`: the scanner refuses a redirect right after a number or a name in braces. Bash reads `3>&2` and `{fd}>&2` as a redirect of that descriptor, so the `3` was no format and hid a `-v` after it.
+
+Random scripts found only what their fragments could form. So every string of up to three of 39 characters and `>&2` was put at ten risky places of a printing command, such as before `-v`, before `%n` and before a command name. Of these 656,410 scripts the scanner accepts 145,153, and Bash 5.3.20 ran the stand-in for none. The same check finds the defect in the version before.
+
+Of the edits of the workflow, 282 fail and 65 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.

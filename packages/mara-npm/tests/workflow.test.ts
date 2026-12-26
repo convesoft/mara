@@ -100,6 +100,7 @@ function onlyPrints({ run, shell = "bash" }: Step) {
     return false;
   }
   let expected: "command" | "format" | "format after --" | "argument" | "separator" = "command";
+  let previous = "";
   parts.lastIndex = 0;
   while (parts.lastIndex < run.length) {
     const found = parts.exec(run)?.groups;
@@ -107,6 +108,11 @@ function onlyPrints({ run, shell = "bash" }: Step) {
       return false;
     }
     const word = found.word?.replaceAll("\\\n", "");
+    // Right before a redirect, a number or a name in braces is its descriptor and no word.
+    if (found.redirect && /^(?:\d+|\{.*\})$/.test(previous)) {
+      return false;
+    }
+    previous = word ?? "";
     if (found.separator) {
       expected = "command";
     } else if (word && expected === "command" && word !== "{") {
