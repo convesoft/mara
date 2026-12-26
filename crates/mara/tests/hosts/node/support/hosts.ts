@@ -250,13 +250,18 @@ export function cliStats(root: string, name: string, args: Arguments = {}): Json
   return JSON.parse(line ?? "");
 }
 
+/** A MID as the engine's `is_mid` reads it: 26 characters of Crockford's Base32, at most `7` first. */
+const MID = "[0-7][0-9A-HJKMNP-TV-Z]{25}";
+const ANCHOR = new RegExp(`^<a id="(${MID})"></a>$`);
+const LEGACY_MID = new RegExp(`^:mid:\\s*(${MID})$`);
+
 /** The MID of each anchor line, by `<path>:<line>`. */
 function anchors(files: Files) {
   const out = new Map<string, string>();
   for (const [path, bytes] of files) {
     const lines = bytes.toString("utf8").split("\n");
     lines.forEach((line, index) => {
-      const mid = /^<a id="([0-9A-Z]{26})"><\/a>$/.exec(line.trim())?.[1];
+      const mid = ANCHOR.exec(line.trim())?.[1];
       if (mid) {
         out.set(`${path}:${index + 1}`, mid);
       }
@@ -268,10 +273,14 @@ function anchors(files: Files) {
 /**
  * The MIDs that a run on the files `before` generated, each paired with the one that the run which
  * left `expected` generated at the same path and line: a map from each of `files`' new MIDs to
- * `expected`'s. Both runs must have generated MIDs at the same places.
+ * `expected`'s. Both runs must have generated MIDs at the same places. A MID that `before` holds,
+ * in an anchor or in the `:mid:` line of a 0.3.0 item, was not generated and has no pair.
  */
 export function pairMids(before: Files, expected: Files, files: Files) {
-  const known = new Set(anchors(before).values());
+  const legacy = [...before.values()]
+    .flatMap((bytes) => bytes.toString("utf8").split("\n"))
+    .flatMap((line) => LEGACY_MID.exec(line.trim())?.[1] ?? []);
+  const known = new Set([...anchors(before).values(), ...legacy]);
   const generated = (of: Files) => new Map([...anchors(of)].filter(([, mid]) => !known.has(mid)));
   const [theirs, ours] = [generated(expected), generated(files)];
   const places = (map: Map<string, string>) => [...map.keys()].sort().join(", ");

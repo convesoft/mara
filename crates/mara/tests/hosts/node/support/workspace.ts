@@ -74,26 +74,36 @@ export class Compared {
 
   /**
    * Runs `name` with `args` in the workspace and in CLI direct mode on the copy, and checks
-   * that the workspace gives the copy's result, or failure, once the MIDs it generated are
-   * paired with the copy's, and `normalize`, given each and whether it is the workspace's, made
-   * them alike. Returns the copy's printed object.
+   * that both succeed or, where `error` names a code, that both fail with it. The workspace must
+   * give the copy's result, or failure, once the MIDs it generated are paired with the copy's,
+   * and `normalize`, given each and whether it is the workspace's, made them alike. Returns the
+   * copy's printed object.
    */
   async request(
     name: string,
     args: Arguments = {},
-    normalize: (value: Json, browser: boolean) => Json = (value) => value,
+    {
+      error,
+      normalize = (value) => value,
+    }: { error?: string; normalize?: (value: Json, browser: boolean) => Json } = {},
   ): Promise<Json> {
     const ours = await this.browser(name, args);
     const theirs = cli(this.root, name, args);
     const pairs = pairMids(this.supplied.files, this.expectedFiles(), await this.files());
     const mids = new Set(pairs.values());
-    const printed = ours.error ? ours.error.reply : ours.result;
+    const shown = `${name} ${JSON.stringify(args)}`;
+    const expected = [error !== undefined, error];
+    const must = error === undefined ? "must succeed" : `must fail with ${error}`;
+    const ending = (failure: Json) => [failure !== undefined, failure?.code];
+    assert.deepEqual(ending(theirs.json.error), expected, `${shown} ${must} in direct mode: ${JSON.stringify(theirs)}`);
+    assert.deepEqual(ending(ours.error), expected, `${shown} ${must} in the workspace: ${JSON.stringify(ours)}`);
+    const printed = error === undefined ? ours.result : ours.error.reply;
     assert.ok(printed, `${name}: the workspace gave no reply: ${JSON.stringify(ours)}`);
     const paired = JSON.parse(replaceMids(JSON.stringify(printed), pairs));
     assert.deepEqual(
       normalize(withoutGeneratedRevisions(paired, mids), true),
       normalize(withoutGeneratedRevisions(theirs.json, mids), false),
-      `${name} ${JSON.stringify(args)}`,
+      shown,
     );
     return theirs.json;
   }

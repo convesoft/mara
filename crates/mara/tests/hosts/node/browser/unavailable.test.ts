@@ -19,6 +19,11 @@ import {
 import { CODE_ENTRIES, CODE_PROGRAM, PROGRAMS_LINE, admitted, bothSeverities, declare, entriesFail } from "../support/programs.ts";
 import { Compared } from "../support/workspace.ts";
 
+/** Whether `value` is an `unavailable-grammar` diagnostic: the error of an edit has no path. */
+function isUnavailableGrammar(value: Json): boolean {
+  return value.code === "unavailable-grammar" && value.path !== undefined;
+}
+
 /**
  * `value` with the message of each `unavailable-grammar` diagnostic left out: the workspace's
  * says that the browser cannot load grammars.
@@ -28,7 +33,7 @@ function grammarMessages(value: Json, browser: boolean): Json {
     return value.map((element) => grammarMessages(element, browser));
   }
   if (value && typeof value === "object") {
-    const unavailable = value.code === "unavailable-grammar" && value.path !== undefined;
+    const unavailable = isUnavailableGrammar(value);
     if (unavailable && browser) {
       assert.match(value.message, /the browser cannot load grammars/);
     }
@@ -47,10 +52,16 @@ function unavailableGrammars(value: Json): Json[] {
     return value.flatMap(unavailableGrammars);
   }
   if (value && typeof value === "object") {
-    const own = value.code === "unavailable-grammar" ? [value] : [];
+    const own = isUnavailableGrammar(value) ? [value] : [];
     return own.concat(Object.values(value).flatMap(unavailableGrammars));
   }
   return [];
+}
+
+/** The reply `expected` to the call `name` with `args` must hold a diagnostic of a grammar. */
+function reportsGrammars(name: string, args: Arguments, expected: Json) {
+  const shown = `${name} ${JSON.stringify(args)} reported no unavailable grammar: ${JSON.stringify(expected)}`;
+  assert.ok(unavailableGrammars(expected).length > 0, shown);
 }
 
 describe("a browser workspace reports what it cannot do as unavailable", { timeout: 300_000 }, () => {
@@ -80,26 +91,26 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
       ["relation_list", { node: "src/login.rs:12" }],
       ["get", { node: "src/login.rs:12" }],
       // More lines than the browser's 32-bit `usize` holds.
-      ["get", { node: "src/login.rs:5000000000" }],
+      ["get", { node: "src/login.rs:5000000000" }, "unknown-node"],
       ["get", { node: "scripts/tool.py" }],
       ["project_validate", {}],
-      ["item_rename", { "id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN" }],
-      ["item_delete", { item: "REQ-INLINE" }],
+      ["item_rename", { "id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN" }, "unavailable-grammar"],
+      ["item_delete", { item: "REQ-INLINE" }, "unavailable-grammar"],
       ["project_validate", {}],
-    ] as [string, Arguments][];
-    let reported = 0;
-    for (const [name, args] of requests) {
-      const expected = await workspace.request(name, args, grammarMessages);
-      reported += unavailableGrammars(expected).length;
+    ] as [string, Arguments, string?][];
+    for (const [name, args, error] of requests) {
+      const expected = await workspace.request(name, args, { error, normalize: grammarMessages });
+      // No grammar could give the file that line.
+      if (error !== "unknown-node") {
+        reportsGrammars(name, args, expected);
+      }
       if (name === "project_validate") {
         assert.equal(expected.valid, false, JSON.stringify(expected));
       }
-      if (name === "item_rename" || name === "item_delete") {
-        assert.equal(expected.error?.code, "unavailable-grammar");
+      if (error === "unavailable-grammar") {
         assert.deepEqual(await workspace.export(), []);
       }
     }
-    assert.ok(reported > 0, "the requests reported no unavailable grammar");
     await workspace.sameFiles();
   });
 
@@ -109,7 +120,6 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
     const config = workspace.supplied.files.get(".mara/config.toml")!.toString("utf8");
     await workspace.write(".mara/rules/code.dl", CODE_PROGRAM);
     await workspace.write(".mara/config.toml", config + CODE_ENTRIES);
-    let reported = 0;
     for (const [name, args] of [
       ["project_validate", {}],
       ["query_execute", { name: "implemented" }],
@@ -119,13 +129,12 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
       ["item_validate", { "id-or-mid": "REQ-LOGIN" }],
       ["query_report", { name: "unimplemented", id: "REQ-LOGIN" }],
     ] as [string, Arguments][]) {
-      const expected = await workspace.request(name, args, grammarMessages);
-      reported += unavailableGrammars(expected).length;
+      const expected = await workspace.request(name, args, { normalize: grammarMessages });
+      reportsGrammars(name, args, expected);
       if (["query_execute", "query_view", "query_report"].includes(name)) {
         assert.deepEqual(expected.rows, [], JSON.stringify(expected));
       }
     }
-    assert.ok(reported > 0, "the requests reported no unavailable grammar");
   });
 
   for (const [what, answer] of [

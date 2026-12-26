@@ -24,12 +24,12 @@ describe("a browser workspace does only the work that a change calls for", { tim
   const corpus = fixture("corpus");
   const { document, id } = JSON.parse(readFileSync(join(env("MARA_HOSTS_FIXTURES"), "corpus.json"), "utf8"));
 
-  /** The stats of the call `name` with `args`, whether it succeeds or fails. */
+  /** The stats of the call `name` with `args`, which must succeed: a refused call does no work either. */
   async function stats(name: string, args: Arguments = {}): Promise<Json> {
     const answer = await suite.page.harness("run", name, args, { debugStats: true });
-    const stats = answer.stats ?? answer.error?.stats;
-    assert.ok(stats, `${name}: no stats: ${JSON.stringify(answer)}`);
-    return stats;
+    assert.equal(answer.error, undefined, `${name} failed: ${JSON.stringify(answer)}`);
+    assert.ok(answer.stats, `${name}: no stats: ${JSON.stringify(answer)}`);
+    return answer.stats;
   }
 
   test("the same read request again reads, hashes, parses, builds, checks and runs nothing", async () => {

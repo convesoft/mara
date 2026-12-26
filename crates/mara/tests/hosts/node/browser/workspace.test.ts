@@ -176,15 +176,15 @@ describe("a browser workspace works on supplied files as CLI direct mode on a co
     await workspace.request("item_update", { item: "REQ-COLD-READ-TIME", title: "Cold read latency" });
     const before = await workspace.export();
     const { node } = await workspace.request("get", { node: "REQ-WARM-READ-TIME" });
-    const failed = await workspace.request("item_create", {
+    const inside = {
       type: "requirement",
       path: node.path,
       title: "Inside",
       field: ["status=draft"],
       body: "An item inside another.",
       line: node.line + 4,
-    });
-    assert.equal(failed.error.code, "invalid-position");
+    };
+    await workspace.request("item_create", inside, { error: "invalid-position" });
     assert.deepEqual(await workspace.export(), before);
   });
 
