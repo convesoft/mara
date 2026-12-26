@@ -179,3 +179,12 @@ Of the edits of the workflow, 198 fail and 40 pass, as they must. Ten runs in a 
 The test does not parse Bash. It knows `echo` and `printf` with words, quoted strings, separators, braces and a redirect to standard error. A step that prints in another way and names a checked command before it is refused, which is the safe side: the author sees it and can reword the message.
 
 Of the edits of the workflow, 213 fail and 47 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the seventeenth review
+
+- `npm-07/f7`: a small scanner decides whether a step only prints, in place of a regular expression, which could take a command after an escaped space or in a continued line for a message. It refuses everything it does not know. The forms it knows can be combined.
+- `npm-07/f7`: in a checked script only a plain `echo` line counts as a message.
+
+The scanner was compared with Bash: of random scripts made of printing fragments and a stand-in for `pnpm`, it accepted 40,792, and none of them ran the stand-in or wrote a file. The same run finds 173 such scripts that the version before accepted.
+
+Of the edits of the workflow, 221 fail and 52 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.

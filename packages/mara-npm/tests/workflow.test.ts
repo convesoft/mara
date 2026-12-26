@@ -52,35 +52,56 @@ function platformOf(image: string) {
   throw new Error(`no platform is known for the runner image ${image}`);
 }
 
-// Lines of a script that only print to the log: these commands, one or more, also in braces, with
-// words and quoted strings that run no other command and hold only the given expansions. This is no
-// shell parser: a script that prints in another way counts as one that does something.
-function printing(command: string, expansion: string) {
-  const space = String.raw`(?:[ \t]|\\\n)`;
-  const word = String.raw`(?!#)(?:[^\s\\"'\`$|&;<>()]|\\.|${expansion}|"(?:[^"\\\`$]|\\[^]|${expansion})*"|'[^']*')+`;
-  const toLog = `${space}*1?>&2`;
-  const print = `${command}(?:${toLog}|${space}+${word})*`;
-  const list = String.raw`${print}(?:${space}*(?:;|&&|\|\|)${space}*${print})*`;
-  const group = String.raw`\{${space}+${list}${space}*;${space}*\}(?:${toLog})?`;
-  return new RegExp(
-    String.raw`^[ \t]*(?:${list}|${group})[ \t]*;?(?:[ \t]*(?<=[ \t;])#.*)?[ \t]*(?:\n|$)`,
-    "gm",
-  );
-}
-
-// The messages of a checked script. The commands after them see no change: `printf` and some
-// expansions can set a variable, and are none.
-const message = printing("echo", String.raw`\$(?!\(|\[|\{(?!\{|\w+\}))`);
+// A line of a checked script that prints one message, with `echo` and plain words, strings and
+// variables. `printf` and other expansions can set a variable that the next command reads.
+const message =
+  /^[ \t]*echo(?:[ \t]+(?:[\w.,:/-]+|"(?:[^"\\`$\n]|\\["\\`$]|\$\w+|\$\{\w+\})*"|'[^'\n]*'))*(?:[ \t]*>&2)?[ \t]*(?:\n|$)/gm;
 const withoutMessages = (script: string) => script.replace(message, "").trim();
 
-// Whether a step does nothing but print. Its variables end with it.
-const printed = printing("(?:echo|printf)", String.raw`\$(?!\()`);
-const onlyPrints = ({ run }: Step) =>
-  run !== undefined &&
-  !run
-    .replace(/^[ \t]*(?:#.*|[{}][ \t]*)$/gm, "")
-    .replace(printed, "")
-    .trim();
+// The parts of a script that only prints. An expansion runs no command, and holds no quote, other
+// expansion or variable of the step in an expression. Bash joins a continued line before it reads
+// it, so a line may not go on right after a `$` or before a `#`.
+const expansion = String.raw`\$(?:\w+|\{[^{}"'\`$\\@]*\}|\{\{(?:(?!env\b)[^{}])*\}\}|(?=[\s"]|$))`;
+const escape = String.raw`\\(?!\n#)[^]`;
+const parts = new RegExp(
+  [
+    String.raw`(?<space>[ \t]+)`,
+    String.raw`(?<comment>#.*)`,
+    String.raw`(?<redirect>1?>&2(?=[\s;&|]|$))`,
+    String.raw`(?<separator>\n|;|&&|\|\|)`,
+    String.raw`(?<word>(?:[^\s\\"'\`$|&;<>()]|${escape}|${expansion}|"(?:[^"\\\`$]|${escape}|${expansion})*"|'[^']*')+)`,
+  ].join("|"),
+  "y",
+);
+
+// Whether a step does nothing but print to the log. This is no shell parser: it knows `echo` and
+// `printf`, their separators, comments, braces and the redirect to standard error, and takes a
+// script with anything else for one that does something.
+function onlyPrints({ run }: Step) {
+  if (run === undefined) {
+    return false;
+  }
+  let expected: "command" | "argument" | "separator" = "command";
+  parts.lastIndex = 0;
+  while (parts.lastIndex < run.length) {
+    const found = parts.exec(run)?.groups;
+    if (!found) {
+      return false;
+    }
+    const word = found.word?.replaceAll("\\\n", "");
+    if (found.separator) {
+      expected = "command";
+    } else if (word && expected === "command" && word !== "{") {
+      if (!["echo", "printf", "}"].includes(word)) {
+        return false;
+      }
+      expected = word === "}" ? "separator" : "argument";
+    } else if (word && expected === "separator") {
+      return false;
+    }
+  }
+  return true;
+}
 
 // GitHub passes every value of `with` and `env` as a string.
 const strings = (values: Record<string, unknown> = {}) =>
