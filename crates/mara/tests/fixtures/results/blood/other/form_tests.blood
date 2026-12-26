@@ -1,0 +1,19 @@
+// Another package. Each test fails, and has the name of one that passes in `src`.
+namespace forms
+
+// @mara verifies REQ-OTHER-LETTER
+test "is A" { assert false }
+
+// @mara verifies REQ-OTHER-COMMENT
+test "follows a comment" { assert false }
+
+// @mara verifies REQ-OTHER-SCALAR
+test "is 🙂" { assert false }
+
+namespace forms.below.test
+
+// @mara verifies REQ-OTHER-PARTS
+test "is below" { assert false }
+
+// @mara verifies REQ-OTHER-RAW
+test "is \"raw\"" { assert false }

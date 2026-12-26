@@ -1341,7 +1341,7 @@ fn a_real_blood_report_gives_each_contract_the_results_of_its_own_tests() {
         "REQ-DOTTED|src/store_tests.blood|8|keeps v1.2 names|notes.store.keeps v1.2 names|pass",
         "REQ-DOUBLE|src/store_tests.blood|5|doubles|notes.store.doubles|pass",
         // Blood reports the title without its escapes.
-        "REQ-ESCAPED|src/store_tests.blood|40|says \\\"hello\\\"||not_run",
+        "REQ-ESCAPED|src/store_tests.blood|40|says \\\"hello\\\"|notes.store.says \"hello\"|pass",
         "REQ-FAILS|src/store_tests.blood|11|trims|notes.store.trims|fail",
         "REQ-PROPERTY|src/store_tests.blood|21|doubling is even|notes.store.doubling is even|pass",
         // One title below two namespaces.
@@ -1354,12 +1354,13 @@ fn a_real_blood_report_gives_each_contract_the_results_of_its_own_tests() {
     ];
     let shown = Shown {
         states: &expected,
-        unmatched: &[["notes.store.says \"hello\"", "unknown_file"]],
+        unmatched: &[],
         passed: &[
             "REQ-BARE",
             "REQ-BELOW",
             "REQ-DOTTED",
             "REQ-DOUBLE",
+            "REQ-ESCAPED",
             "REQ-PROPERTY",
             "REQ-SAME-TITLE",
             "REQ-SAME-TITLE-BELOW",
@@ -1399,16 +1400,16 @@ fn a_blood_case_gives_no_result_to_a_test_with_a_title_like_its_own() {
     assert_eq!(
         states(&project, &cases),
         [
-            r"REQ-BACKSLASH|src/title_tests.blood|7|a\\n||not_run",
-            "REQ-DOLLARS|src/title_tests.blood|13|costs $$$$5||not_run",
-            "REQ-DOLLAR|src/title_tests.blood|10|costs $$5||not_run",
-            r"REQ-LETTER|src/title_tests.blood|19|is \x41||not_run",
-            r"REQ-LINE-FEED|src/title_tests.blood|4|a\n||not_run",
+            r"REQ-BACKSLASH|src/title_tests.blood|7|a\\n|esc.a\n|pass",
+            "REQ-DOLLARS|src/title_tests.blood|13|costs $$$$5|esc.costs $$5|pass",
+            "REQ-DOLLAR|src/title_tests.blood|10|costs $$5|esc.costs $5|pass",
+            r"REQ-LETTER|src/title_tests.blood|19|is \x41|esc.is A|pass",
+            "REQ-LINE-FEED|src/title_tests.blood|4|a\\n|esc.a\n|fail",
             // Its own, and not the pass of `is \x41` in the namespace above.
             "REQ-OTHER-LETTER|src/title_tests.blood|27|is A|esc.other.is A|fail",
             "REQ-OTHER-PLAIN|src/title_tests.blood|30|is plain|esc.other.is plain|fail",
             "REQ-PLAIN|src/title_tests.blood|22|is plain|esc.is plain|pass",
-            r#"REQ-QUOTES|src/title_tests.blood|16|says \"hello\"||not_run"#,
+            r#"REQ-QUOTES|src/title_tests.blood|16|says \"hello\"|esc.says "hello"|pass"#,
         ]
     );
     let supplied = supply(&project, &cases, "now", true);
@@ -1419,7 +1420,62 @@ fn a_blood_case_gives_no_result_to_a_test_with_a_title_like_its_own() {
         "REQ-OTHER-LETTER",
     ];
     let outcomes = ids.map(|id| gate(&project, id, &supplied).0);
-    assert_eq!(outcomes, ["passed", "failed", "failed", "failed"]);
+    assert_eq!(outcomes, ["passed", "failed", "passed", "failed"]);
+}
+
+/// Blood allows comments and lines between the parts of a namespace and before a title, and
+/// decodes the title. A test that Mara read otherwise would leave its result to that of another
+/// package. The real report is of the package with `src` alone, where all pass.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_test_in_another_form_keeps_its_result_from_that_of_another_package() {
+    const FORMS: [&str; 2] = ["src/form_tests.blood", "other/form_tests.blood"];
+    let project = linked("blood", "**/*.blood", &sources("blood", "", &FORMS));
+    let report = beside(&project, "blood-forms.json", &project.path());
+    let own = [
+        r#"REQ-ALONE|src/form_tests.blood|24|is \"alone\"|forms.below.test.is "alone"|pass"#,
+        "REQ-COMMENT|src/form_tests.blood|8|follows a comment|forms.follows a comment|pass",
+        r"REQ-LETTER|src/form_tests.blood|5|is \x41|forms.is A|pass",
+        "REQ-OTHER-COMMENT|other/form_tests.blood|8|follows a comment||not_run",
+        "REQ-OTHER-LETTER|other/form_tests.blood|5|is A||not_run",
+        "REQ-OTHER-PARTS|other/form_tests.blood|16|is below||not_run",
+        r#"REQ-OTHER-RAW|other/form_tests.blood|19|is \"raw\"||not_run"#,
+        "REQ-OTHER-SCALAR|other/form_tests.blood|11|is 🙂||not_run",
+        "REQ-PARTS|src/form_tests.blood|21|is below|forms.below.test.is below|pass",
+        r"REQ-SCALAR|src/form_tests.blood|12|is \u{1F642}|forms.is 🙂|pass",
+    ];
+    let both = [
+        own[0],
+        "REQ-COMMENT|src/form_tests.blood|8|follows a comment|forms.follows a comment|ambiguous",
+        r"REQ-LETTER|src/form_tests.blood|5|is \x41|forms.is A|ambiguous",
+        "REQ-OTHER-COMMENT|other/form_tests.blood|8|follows a comment|forms.follows a comment|ambiguous",
+        "REQ-OTHER-LETTER|other/form_tests.blood|5|is A|forms.is A|ambiguous",
+        "REQ-OTHER-PARTS|other/form_tests.blood|16|is below|forms.below.test.is below|ambiguous",
+        // The query finds no test with the raw title that passed, so it cannot see the two.
+        own[6],
+        "REQ-OTHER-SCALAR|other/form_tests.blood|11|is 🙂|forms.is 🙂|ambiguous",
+        "REQ-PARTS|src/form_tests.blood|21|is below|forms.below.test.is below|ambiguous",
+        r"REQ-SCALAR|src/form_tests.blood|12|is \u{1F642}|forms.is 🙂|ambiguous",
+    ];
+    let args = [&*report, "--reporter", "blood", "--source", FORMS[0]];
+    let with_other = [&args[..], &["--source", FORMS[1]]].concat();
+    let cases = read(&project, &with_other, "now");
+    assert_eq!(states(&project, &cases), both);
+    assert_eq!(states(&project, &read(&project, &args, "now")), own);
+    let supplied = supply(&project, &cases, "now", true);
+    assert_eq!(gate(&project, "REQ-ALONE", &supplied).0, "passed");
+    for id in [
+        "REQ-LETTER",
+        "REQ-OTHER-LETTER",
+        "REQ-OTHER-COMMENT",
+        "REQ-OTHER-SCALAR",
+        "REQ-OTHER-PARTS",
+        "REQ-OTHER-RAW",
+    ] {
+        assert_eq!(gate(&project, id, &supplied).0, "failed", "{id}");
+    }
 }
 
 /// Two packages can have one namespace, and the report of a run in one of them does not say which.

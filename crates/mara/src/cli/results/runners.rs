@@ -39,14 +39,7 @@ pub enum Placing {
     /// The paths that `option` names.
     Paths {
         option: Opt,
-        reader: fn(&Paths) -> Result<Reader, Failure>,
-    },
-    /// The files of the project that `option` names. `invalid` is the error code when `reader`
-    /// refuses one of them.
-    Sources {
-        option: Opt,
-        invalid: &'static str,
-        reader: fn(&[Source]) -> Result<Reader, String>,
+        reader: fn(&mut Paths) -> Result<Reader, Failure>,
     },
 }
 
@@ -79,21 +72,14 @@ pub struct Paths<'a> {
     pub cwd: &'a Path,
     /// The canonical project root.
     pub root: &'a Path,
+    /// Gives the bytes of a file of `given`, up to the largest size that is read.
+    pub read: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, Failure>,
 }
 
-/// A file of the project that an option names.
-pub struct Source {
-    /// As given: relative to the working directory.
-    pub given: String,
-    /// Relative to the project root.
-    pub path: String,
-    pub bytes: Vec<u8>,
-}
-
-impl Paths<'_> {
+impl<'a> Paths<'a> {
     /// The files that this names, each once, as given and relative to the project root.
-    pub fn sources(&self) -> Result<Vec<(&str, String)>, Failure> {
-        let mut sources: Vec<(&str, String)> = Vec::new();
+    pub fn sources(&self) -> Result<Vec<(&'a str, String)>, Failure> {
+        let mut sources: Vec<(&'a str, String)> = Vec::new();
         for given in &self.given {
             let file = fs::canonicalize(self.cwd.join(given)).map_err(|error| {
                 Failure::new("io-error", format!("cannot read {given}: {error}"))
@@ -238,11 +224,15 @@ pub const RUNNERS: &[Runner] = &[
         name: "blood",
         help: " for the output of `blood test --json`",
         reports: Reports::File,
-        placing: Placing::Sources {
+        placing: Placing::Paths {
             option: SOURCE,
-            invalid: "invalid-source",
-            reader: |sources| {
-                let tests = blood::Tests::read(sources)?;
+            reader: |paths| {
+                let mut tests = blood::Tests::default();
+                for (given, path) in paths.sources()? {
+                    let bytes = (paths.read)(given)?;
+                    (tests.add(&path, &bytes))
+                        .map_err(|why| Failure::new("invalid-source", format!("{given} {why}")))?;
+                }
                 Ok(Box::new(move |report| blood::cases(report, &tests)))
             },
         },
@@ -281,9 +271,7 @@ impl Runner {
     pub const fn option(&self) -> Option<&Opt> {
         match &self.placing {
             Placing::Report(_) => None,
-            Placing::Description { option, .. }
-            | Placing::Paths { option, .. }
-            | Placing::Sources { option, .. } => Some(option),
+            Placing::Description { option, .. } | Placing::Paths { option, .. } => Some(option),
         }
     }
 }

@@ -27,7 +27,7 @@ use super::output::{self, OUTPUT};
 use super::{
     Args, Argument, Context, FORMAT_VERSION, Failure, Kind, Operation, Opt, Response, Run, SUCCESS,
 };
-use runners::{Description, Paths, Placing, RUNNERS, Reader, Report, Reports, Runner, Source};
+use runners::{Description, Paths, Placing, RUNNERS, Reader, Report, Reports, Runner};
 
 pub const READ: Operation = Operation {
     words: &["results", "read"],
@@ -179,33 +179,13 @@ fn reader(
         }
         Placing::Paths { option, reader } => {
             args.required("results read", option)?;
-            reader(&Paths {
-                given: args.values(option.name).collect(),
-                cwd: context.cwd()?,
-                root,
-            })
-        }
-        Placing::Sources {
-            option,
-            invalid,
-            reader,
-        } => {
-            args.required("results read", option)?;
             let cwd = context.cwd()?.to_owned();
-            let paths = Paths {
+            reader(&mut Paths {
                 given: args.values(option.name).collect(),
                 cwd: &cwd,
                 root,
-            };
-            let mut sources = Vec::new();
-            for (given, path) in paths.sources()? {
-                sources.push(Source {
-                    given: given.to_owned(),
-                    path,
-                    bytes: read(context, given)?,
-                });
-            }
-            reader(&sources).map_err(|why| Failure::new(invalid, why))
+                read: &mut |file| read(context, file),
+            })
         }
     }
 }

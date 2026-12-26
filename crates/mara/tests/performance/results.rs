@@ -275,8 +275,8 @@ fn blood(root: &Path, size: usize) -> Value {
         for test in 0..CASES {
             writeln!(source, "test \"t{test}\" {{ assert f(\"${{g()}}\") }}").unwrap();
             tests.push(json!({
-                "name": format!("app.g{group}.t{test}"), "refusal": "", "cached": false,
-                "observation": {"stop": "Complete", "ran": 1},
+                "name": format!("app.g{group}.t{test}"), "refusal": "", "cached": false, "cases": 1,
+                "observation": {"stop": "Complete", "ran": 1, "budget_reached": false},
             }));
         }
     }
@@ -284,7 +284,8 @@ fn blood(root: &Path, size: usize) -> Value {
     fs::write(root.join("src/all_tests.blood"), source).unwrap();
     let count = tests.len();
     json!({
-        "listing": false, "choices": tests, "exclusions": [], "refusals": [], "picked": count,
+        "source": "Default", "search_seconds": 0, "listing": false, "choices": tests,
+        "exclusions": [], "refusals": [], "picked": count,
         "executed": count, "cached": 0, "passed": count, "failed": 0, "skipped": 0, "refused": 0,
     })
 }

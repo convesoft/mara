@@ -56,3 +56,19 @@ The reader is in `crates/mara/src/cli/results/blood.rs`, and ADR-BLOOD-JSON-REPO
 Runs showed every `stop` value: `Timeout` with `@timeout`, `Crash` with endless recursion, `Gap` with the same test in `--engine vm`, and `Drift` with `--replay` after an edit of the test. A test with `@skip` is in `exclusions` and not in `choices`. A test without a verdict is also in the top-level `refusals`, so only a refusal that names no test refuses the report.
 
 Ruled out: placing a case by the namespaces of the files alone. Blood reports `"a\\n"` as source writes the title of the test `"a\n"`, so a pass counted for another test that failed.
+
+## Findings of two reviews, fixed on 2026-12-26
+
+Two packages with one namespace could give a pass of one to a failed test of the other, because the reader dropped or misread a test before it looked for names that occur twice. It now reads names as Blood's lexer does:
+
+- A namespace goes on across lines and comments, and `r#test` in it is `test`.
+- A comment can stand between `test` and its title.
+- The title without its escapes finds the case, and the title as source writes it finds the test. An escaped title has its own result now. An escape that Blood does not know refuses the source.
+- In `${…}` of a title, only braces and strings count. A byte order mark can start the file.
+- The name of a test with a raw string as its title has no place, because Blood's grammar does not find that test. A block string as a title refuses the source.
+
+The reader also refuses a pass that did not run all its cases, or did not use up its time under `--fuzz <n>s`, and a test without the field `observation`. It reads one source at a time.
+
+**Proof.** The scanner and the grammar agree on the line and title of all 40,058 tests in the 6,236 `.blood` files of the tag v0.0.24 that the grammar parses. In the 12 others, the scanner finds the grammar's 321 tests and 5 more. For 34 files, `blood test --list` of 0.0.24 gives the names that the scanner gives, 1,298 tests with 75 escaped titles among them.
+
+Ruled out: dropping titles with escapes, which hid a name that occurs twice, and a place for a test with a raw title, which left the other test of its name as the only one.

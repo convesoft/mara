@@ -301,8 +301,9 @@ mara results read target/blood.json --reporter blood \
 Query the rows as for nextest. See [what Mara reads from each runner](#what-mara-reads-from-each-runner).
 
 - Blood does not run a test again when nothing that it reaches has changed. It reports the last pass as `cached`, which is `pass` here. In CI, set `BLOOD_NO_VERDICT_CACHE=1`, so that every test runs there.
-- Blood names a test by its namespace and title, as `notes.store.keeps v1.2 names`, but no file. Mara finds the test of that namespace and title in the `--source` files. A test above the first `namespace` line of a file has only its title as a name. A test in a file that you leave out can give its result to a test of the same name in another one.
-- Two tests with one namespace and title are `ambiguous`, as in two packages that ran on their own. In one run, also of a workspace, Blood refuses them and runs nothing, as it does when a file has a syntax error. `mara results read` then refuses the report and gives Blood's reason. It also refuses the output of `--list`, and a report whose counts are not those of its tests.
+- Blood names a test by its namespace and title, as `notes.store.keeps v1.2 names`, but no file. Mara finds the test of that namespace and title in the `--source` files, and reads the escapes of a title as Blood does: the case of `"costs $$5"` is `costs $5`. A test above the first `namespace` line of a file has only its title as a name.
+- Name every file with tests that ran, and only files that Mara [indexes as code](code.mara.md#index-code-comments). The test of a file that you leave out, that is not indexed or that Blood's grammar cannot parse can give its result to a test of the same name in another file.
+- Two tests with one namespace and title are `ambiguous`, as in two packages that ran on their own. In one run, also of a workspace, Blood refuses them and runs nothing, as it does when a file has a syntax error. `mara results read` then refuses the report and gives Blood's reason. It also refuses the output of `--list`, a report whose counts are not those of its tests, and one with a pass that did not run all its cases. With a time to search, as in `--fuzz 30s`, a pass has to use up that time instead.
 - `--replay` and `--seeds` run a test with inputs of your choice. Leave them out of a run that is to prove a contract.
 
 | Blood | [State](#read-the-states) |
@@ -312,10 +313,10 @@ Query the rows as for nextest. See [what Mara reads from each runner](#what-mara
 | `@skip`, `std.test.skip`, another `@target`, or not run because of `--fail-fast` | `skipped` |
 | Left out by a filter | `not_run` |
 
-Mara cannot place these cases. The case has an empty path, and the test is `not_run`, so it proves nothing:
+Write each title as an ordinary string, with one `"` at each end:
 
-- A test whose title has an escape, as `"says \"hello\""` or `"costs $$5"`. The report has the title without its escapes, which can be the title of another test as source writes it.
-- A test whose title is a raw or a block string.
+- Blood's grammar does not know a raw string as a title, as `r#"says "hello""#`. Mara cannot place the case of such a test, nor that of another test of the same name. The case has an empty path, and the test is `not_run`, so it proves nothing.
+- Mara refuses a source with a block string (`"""`) as a title, or with an escape in a title that Blood does not know.
 
 ## Read the states
 
@@ -806,12 +807,14 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 | Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
 
 - **Decision** Read the object that `blood test --json` prints, because Blood has no JUnit option and its other output is for people. The report has no format version, so Mara refuses an unknown `stop` value, a missing field and counts that differ from the tests. The reader was made for Blood 0.0.24.
-- **Decision** A cached pass is `pass`. Blood reports the last pass of a test when nothing that the test reaches has changed. The maintainer decided this on 2026-12-26. CI sets `BLOOD_NO_VERDICT_CACHE=1`, so that every test runs there.
+- **Decision** A cached pass is `pass`. Blood reports the last pass of a test when nothing that the test reaches has changed. The maintainer accepted this as evidence on 2026-12-26. The [guide](#match-blood-cases-to-linked-tests) says how to have CI run every test.
 - **Decision** `Failed`, `Timeout` and `Crash` are `fail`, as Blood counts them. `Gap`, `Drift` and a test that does not compile are `error`, because Blood gives no verdict on them.
+- **Decision** Refuse a pass that Blood itself would not count, by the rule of its `k2_classify_choice`: with a time to search, the test used up that time, and otherwise it ran all its cases.
 - **Decision** Refuse a report whose top-level `refusals` name something other than a test in it. Blood then ran no test or not those that it was asked for, as when one namespace has two tests of one name.
 - **Decision** Require `--source` and scan each file for its `namespace` lines and the titles and lines of its tests. The report names no file, and a case is `<namespace>.<title>`, where both parts can hold dots. The line keeps tests of one title below two namespaces of a file apart.
-- **Decision** Give no place to a case whose test has an escape in its title. The report has the title without the escape, and Mara's test query keeps it. In a run of Blood 0.0.24, `"a\\n"` was reported as source writes the title of another test, `"a\n"`.
-- **Rejected** Placing a case by the namespaces of the files alone. The pass of a test with an escaped title could count for another test of the file that failed.
+- **Decision** Read each name as Blood's lexer does. The report has a title without its escapes and a namespace without comments, lines and the `r#` of `r#test`. So Mara decodes the title to find the case, and places it by the title as source writes it, which Mara's test query has. An escape that Blood does not know refuses the source. A test that Mara left out could give its result to another one of its name.
+- **Decision** Give no place to a case of the name of a test with a raw string as its title. Mara's test query does not find that test, so another test of the name would look like the only one. Refuse a source with a block string as a title: no test of Blood's own repository has one at v0.0.24.
+- **Rejected** Placing a case by the namespaces of the files alone, or by titles as source writes them. In a run of Blood 0.0.24, `"a\\n"` was reported as source writes the title of another test, `"a\n"`, which failed.
 - **Rejected** Splitting a case's name at its last dot. The title `keeps v1.2 names` would lose its start.
 - **Rejected** The namespace as the suite of a test. In Blood's grammar a `namespace` line encloses nothing, so the test query cannot capture it.
 - **Rejected** The place that a failure prints. A test that passed has none.

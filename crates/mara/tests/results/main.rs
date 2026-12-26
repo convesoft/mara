@@ -1183,7 +1183,9 @@ fn a_blood_test_has_a_result_for_each_way_to_stop() {
     assert_eq!(dir.rows(&args), json!([expected]));
 
     // Blood refuses a pass that ran too few cases, and counts it as refused too.
-    let mut report = blood(&[blood_test("a.short", "Complete")]);
+    let mut short = blood_test("a.short", "Complete");
+    short["cases"] = json!(100);
+    let mut report = blood(&[short]);
     report["refusals"] = json!([{"name": "a.short", "why": "incomplete test cases"}]);
     report["refused"] = json!(1);
     dir.write("report.json", report.to_string());
@@ -1192,6 +1194,48 @@ fn a_blood_test_has_a_result_for_each_way_to_stop() {
     dir.write("report.json", report.to_string());
     let expected = row("", "a.short", (1, "error"), (STORE, 12), ("", "short"));
     assert_eq!(dir.rows(&args), json!([expected]));
+}
+
+/// Without a time to search, a pass that Blood accepts ran each of its cases. With one, it ran until
+/// that time was over.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_pass_that_is_not_complete_refuses_the_report() {
+    let dir = Dir::new();
+    dir.write("none.blood", "");
+    let args = runner("blood").command(&["report.json"], "none.blood");
+    let refuses = |report: &Value, why: &str| {
+        dir.write("report.json", report.to_string());
+        let why = format!("a pass that is not complete and not in `refusals`: {why}");
+        dir.refuses(&args, 1, "invalid-report", &["report.json: ", &why]);
+    };
+    for (ran, cases) in [(1, 100), (99, 100), (101, 100), (0, 0)] {
+        let mut test = blood_test("a.t", "Complete");
+        test["cases"] = json!(cases);
+        test["observation"]["ran"] = json!(ran);
+        refuses(&blood(&[test]), &format!("{ran} of {cases} cases ran"));
+    }
+
+    // The real one of `blood test --fuzz 1s`.
+    let mut report: Value = serde_json::from_str(&fixture("blood-timed.json")).unwrap();
+    dir.write("report.json", report.to_string());
+    let expected = row(
+        "",
+        "fuzz.is even",
+        (1, "pass"),
+        ("", 0),
+        ("", "fuzz.is even"),
+    );
+    assert_eq!(dir.rows(&args), json!([expected]));
+    let ran = report["choices"][0]["observation"]["ran"].clone();
+    let cases = report["choices"][0]["cases"].clone();
+    assert!(ran.as_u64() < cases.as_u64(), "{ran} of {cases}");
+    report["choices"][0]["observation"]["budget_reached"] = json!(false);
+    refuses(&report, &format!("{ran} of {cases} cases ran"));
+    // `--fuzz 50` has no time, and runs all its cases.
+    report["choices"][0]["observation"]["budget_reached"] = json!(true);
+    report["search_seconds"] = json!(0);
+    refuses(&report, &format!("{ran} of {cases} cases ran"));
 }
 
 /// The tests of a source have the namespace of the last line before them. Text and comments can look
@@ -1238,6 +1282,24 @@ test "costs $$5" {}
 test r"raw" {}
 "###,
         ),
+        // Blood reads a name of more than one token across lines and comments, without its `r#`.
+        (
+            "parts.blood",
+            "\u{feff}#!/usr/bin/env -S blood run\nnamespace e // x\n  .\n  /// y\n  r#test\n\n  \
+             .f\ntest // \"x\"\n  // y\n  \"t\" {}",
+        ),
+        // Escapes, and in `${…}` only braces and strings count.
+        (
+            "escapes.blood",
+            r##"namespace h
+test "\x41\u{42}\u{+000043}\t\r\0\'" {}
+test "a ${(} \\ ${{"}\n"}[} b" {}
+test "${"${"\""}"}$" {}
+test r#"raw "one""# {}
+test "raw \"one\"" {}
+test "last" {}
+"##,
+        ),
         ("same.blood", "namespace a.b\ntest \"t\" {}"),
     ];
     let mut options = Vec::new();
@@ -1261,9 +1323,29 @@ test r"raw" {}
         ("a.x", "a.x", &["|0"]),
         ("x.x", "x.x", &["|0"]),
         ("ab.t", "ab.t", &["|0"]),
-        // Blood reports the escaped titles so.
-        ("a.a\\n", "a.a\\n", &["|0"]),
-        ("a.costs $5", "a.costs $5", &["|0"]),
+        ("a.a\\n", "a\\\\n", &["text.blood|22"]),
+        ("a.costs $5", "costs $$5", &["text.blood|23"]),
+        ("e.test.f.t", "t", &["parts.blood|8"]),
+        ("e.t", "e.t", &["|0"]),
+        (
+            "h.ABC\t\r\0'",
+            r"\x41\u{42}\u{+000043}\t\r\0\'",
+            &["escapes.blood|2"],
+        ),
+        (
+            r#"h.a ${(} \ ${{"}\n"}[} b"#,
+            r#"a ${(} \\ ${{"}\n"}[} b"#,
+            &["escapes.blood|3"],
+        ),
+        (
+            r#"h.${"${"\""}"}$"#,
+            r#"${"${"\""}"}$"#,
+            &["escapes.blood|4"],
+        ),
+        ("h.last", "last", &["escapes.blood|7"]),
+        // Blood's grammar does not know a raw title, so its test would be missing beside the other.
+        ("a.raw", "a.raw", &["|0"]),
+        ("h.raw \"one\"", "h.raw \"one\"", &["|0"]),
         // As source writes the title. Blood has this name for a title with four dollar signs.
         ("a.costs $$5", "a.costs $$5", &["|0"]),
     ] {
@@ -1292,6 +1374,18 @@ fn a_blood_report_needs_files_of_the_project() {
         let why = format!("`--source {outside}` is no file in the project");
         dir.refuses(&args, 2, "invalid-argument", &[&why]);
     }
+    // Mara reads the tests of a source before it opens the next one.
+    dir.write("broken.blood", "}");
+    let large = fs::File::create(dir.project().join("large.blood")).unwrap();
+    large.set_len(64 * 1024 * 1024 + 1).unwrap();
+    let mut args = blood.command(blood.reports, "broken.blood");
+    args.extend(["--source", "large.blood"]);
+    let why = "broken.blood has a `}` that closes nothing";
+    dir.refuses(&args, 1, "invalid-source", &[why]);
+    let args = blood.command(blood.reports, "large.blood");
+    let why = ["cannot read large.blood: ", "64 MiB"];
+    dir.refuses(&args, 1, "io-error", &why);
+
     dir.write("latin.blood", b"namespace caf\xe9");
     let args = blood.command(blood.reports, "latin.blood");
     dir.refuses(&args, 1, "invalid-source", &["latin.blood is not UTF-8"]);

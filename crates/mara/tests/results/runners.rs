@@ -1326,8 +1326,14 @@ fn blood_rows() -> Vec<Value> {
         known("never ends", "fail"),
         known("overflows the stack", "fail"),
         known("reads", "pass"),
-        // Its title has escapes in source.
-        unknown("notes.store.says \"hello\"", "pass"),
+        // The report has the title without the escapes of the source.
+        row(
+            "",
+            "notes.store.says \"hello\"",
+            (1, "pass"),
+            (STORE, store_line("test \"says")),
+            ("", "says \\\"hello\\\""),
+        ),
         known("trims", "fail"),
         // Blood names it as excluded, not among the tests.
         known("syncs", "skipped"),
@@ -1337,8 +1343,8 @@ fn blood_rows() -> Vec<Value> {
 /// A test of a report of Blood that ended with `stop`.
 pub fn blood_test(name: &str, stop: &str) -> Value {
     json!({
-        "name": name, "refusal": "", "cached": false,
-        "observation": {"stop": stop, "ran": 1, "detail": ""},
+        "name": name, "refusal": "", "cached": false, "cases": 1,
+        "observation": {"stop": stop, "ran": 1, "budget_reached": false, "detail": ""},
     })
 }
 
@@ -1362,6 +1368,7 @@ pub fn blood(tests: &[Value]) -> Value {
         tests.iter().filter(is_one).count()
     };
     json!({
+        "source": "Default", "search_seconds": 0,
         "listing": false, "choices": tests, "exclusions": [], "refusals": refusals,
         "picked": tests.len(), "executed": observed(false), "cached": observed(true),
         "passed": ended(&["Complete"]), "failed": ended(&["Failed", "Timeout", "Crash"]),
@@ -1403,6 +1410,34 @@ fn malformed_blood() -> Malformed {
         (
             changed(|r| r["choices"][0]["observation"]["ran"] = Value::Null),
             &["an `observation` without `ran`"],
+        ),
+        // Blood writes `null` for a test that did not run, and never leaves the field out.
+        (
+            changed(|r| {
+                drop(
+                    r["choices"][0]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("observation"),
+                )
+            }),
+            &["a test without `observation`"],
+        ),
+        (
+            changed(|r| r["choices"][0]["observation"]["budget_reached"] = Value::Null),
+            &["an `observation` without `budget_reached`"],
+        ),
+        (
+            changed(|r| r["choices"][0]["cases"] = Value::Null),
+            &["a test without `cases`"],
+        ),
+        (
+            changed(|r| r["source"] = Value::Null),
+            &["no text `source`"],
+        ),
+        (
+            changed(|r| r["search_seconds"] = Value::Null),
+            &["no `search_seconds`"],
         ),
         (
             changed(|r| r["choices"][0]["cached"] = Value::Null),
@@ -1461,6 +1496,31 @@ fn malformed_blood_source() -> Malformed {
         ),
         (whole.clone() + "test \"a\" {", &["or a bracket"]),
         (whole.clone() + "}", &["has a `}` that closes nothing"]),
+        // Blood refuses each of these escapes.
+        (
+            whole.clone() + r#"test "\q" {}"#,
+            &[r"the unknown escape `\q`"],
+        ),
+        (
+            whole.clone() + r#"test "\x80" {}"#,
+            &[r"the unknown escape `\x`"],
+        ),
+        (
+            whole.clone() + r#"test "\x+1" {}"#,
+            &[r"the unknown escape `\x`"],
+        ),
+        (
+            whole.clone() + r#"test "\u{D800}" {}"#,
+            &[r"the unknown escape `\u`"],
+        ),
+        (
+            whole.clone() + r#"test "\u{}" {}"#,
+            &[r"the unknown escape `\u`"],
+        ),
+        (
+            whole.clone() + "test \"\"\"\n  a\n  \"\"\" {}",
+            &["a test whose title is a block string"],
+        ),
     ];
     Malformed {
         whole,
