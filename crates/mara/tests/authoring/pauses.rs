@@ -6,6 +6,7 @@
 #![cfg(debug_assertions)]
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -99,7 +100,15 @@ fn run_paused(project: &Project, args: &[&str], mut at: impl FnMut(&str, usize))
                 count += 1;
                 fs::remove_file(&paused).unwrap();
             }
-            Err(_) => thread::sleep(Duration::from_millis(2)),
+            // `paused` exists only while the writer waits at a pause.
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => {
+                // The writer must not go on while the test's directories are deleted.
+                let ended = child.kill().and_then(|()| child.wait());
+                panic!("read {}: {error}; mara: {ended:?}", paused.display());
+            }
         }
     }
     finish(args, child.wait_with_output().unwrap())
