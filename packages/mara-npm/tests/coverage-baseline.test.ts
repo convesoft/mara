@@ -81,9 +81,13 @@ function refresh(
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
   standIn("berth", 'exec "$@"');
   standIn("cargo", "exit 0");
-  standIn("pnpm", `[ "$1" = nx ] || exit 0\n${during}\ncat "${directory}/output"\nexit 1`);
+  standIn("pnpm", `[ "$1" = nx ] || exit 0\n${during}\ncat "$OUTPUT"\nexit 1`);
   const script = path.join(scripts, "refresh-coverage-baseline.sh");
-  const result = spawnSync(script, { cwd: main, env, encoding: "utf8" });
+  const result = spawnSync(script, {
+    cwd: main,
+    env: { ...env, OUTPUT: path.join(directory, "output"), SCRIPTS: scripts },
+    encoding: "utf8",
+  });
   return { ...result, done: fs.existsSync(path.join(affected, "refreshed-commit")) };
 }
 
@@ -100,7 +104,7 @@ test("a refresh ends as usual when the worktree of its script is removed during 
   fs.mkdirSync(scripts);
   for (const name of ["refresh-coverage-baseline.sh", "coverage-baseline-kept.sh"])
     fs.copyFileSync(path.join(root, "scripts", name), path.join(scripts, name));
-  const result = refresh(checkout, passed + refusal + stored, scripts, `rm -r "${scripts}"`);
+  const result = refresh(checkout, passed + refusal + stored, scripts, 'rm -r "$SCRIPTS"');
   assert.ok(!fs.existsSync(scripts));
   assert.deepEqual([result.status, result.done], [0, true], result.stderr);
 });
