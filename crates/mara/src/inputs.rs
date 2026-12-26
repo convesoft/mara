@@ -806,25 +806,14 @@ impl Inputs {
             };
             self.forget_code(listed);
         }
-        let (layer, listed_unread) = match found.reads {
-            Some(CodeReads::Scan) => (
-                Some(Arc::new(CodeLayer::new(
-                    found.files,
-                    found.unread,
-                    found.fallbacks,
-                ))),
-                Vec::new(),
-            ),
-            _ => (None, found.unread),
-        };
         Generation {
             project,
             diagnostics,
             snapshot,
             programs,
-            code: layer,
+            code: None,
             code_paths,
-            listed_unread,
+            listed_unread: found.unread,
             ignores,
             evaluated: None,
             checks,
@@ -1123,7 +1112,6 @@ impl Code {
 
     /// The language of the path that led to `at`: that of the first pattern that matches it.
     fn language(&self, at: &Positions) -> Option<usize> {
-        self.reads?;
         Some(self.languages[self.patterns.first_match(at)?])
     }
 }
@@ -1669,7 +1657,7 @@ impl<'w> Walk<'w> {
     /// file.
     fn hiding(&mut self, code: bool, kind: &'static str, path: String, line: usize, text: String) {
         let diagnostic = Diagnostic::error(kind, path, line, text);
-        if code && self.code.reads.is_some() {
+        if code {
             self.code.unread.push(diagnostic.clone());
         }
         self.diagnostics.push(diagnostic);

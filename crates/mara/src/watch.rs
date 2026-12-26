@@ -130,11 +130,11 @@ mod linux {
 
     /// The watches of `root` while `session` is the one registered for it.
     fn owned<'s>(
-        state: &'s mut State,
+        sessions: &'s mut HashMap<PathBuf, (Weak<Session>, HashMap<PathBuf, Watched>)>,
         root: &Path,
         session: &Weak<Session>,
     ) -> Option<&'s mut HashMap<PathBuf, Watched>> {
-        let (open, watched) = state.sessions.get_mut(root)?;
+        let (open, watched) = sessions.get_mut(root)?;
         Weak::ptr_eq(open, session).then_some(watched)
     }
 
@@ -198,7 +198,7 @@ mod linux {
                         .or_insert_with(|| (this.clone(), HashMap::new()));
                     entry.0 = this.clone();
                 }
-                let Some(watched) = owned(&mut state, &root, &this) else {
+                let Some(watched) = owned(&mut state.sessions, &root, &this) else {
                     return;
                 };
                 (watched.keys())
@@ -208,7 +208,7 @@ mod linux {
             };
             for directory in gone {
                 let mut state = lock(&self.state);
-                let Some(watched) = owned(&mut state, &root, &this) else {
+                let Some(watched) = owned(&mut state.sessions, &root, &this) else {
                     return;
                 };
                 if let Some(watch) = watched.remove(&directory) {
@@ -222,8 +222,9 @@ mod linux {
                 // Looked up before the watch is added: a directory replaced in between is
                 // found by the next sync, whose lookup tells another inode.
                 let now = inode(&directory);
-                let mut state = lock(&self.state);
-                let Some(watched) = owned(&mut state, &root, &this) else {
+                let mut guard = lock(&self.state);
+                let mut state = &mut *guard;
+                let Some(mut watched) = owned(&mut state.sessions, &root, &this) else {
                     return;
                 };
                 let before = watched.get(&directory).copied();
@@ -232,24 +233,22 @@ mod linux {
                     if Some(watch.inode) == now && state.watches.contains_key(&watch.wd) {
                         continue;
                     }
-                    if let Some(watched) = owned(&mut state, &root, &this) {
-                        watched.remove(&directory);
-                    }
-                    self.unwatch(&mut state, watch.wd, &root);
+                    watched.remove(&directory);
+                    self.unwatch(state, watch.wd, &root);
                     // The next watch is a step of its own.
-                    drop(state);
-                    state = lock(&self.state);
-                    if owned(&mut state, &root, &this).is_none() {
+                    drop(guard);
+                    guard = lock(&self.state);
+                    state = &mut *guard;
+                    let Some(still) = owned(&mut state.sessions, &root, &this) else {
                         return;
-                    }
+                    };
+                    watched = still;
                 }
                 if let Some(now) = now
                     && let Some(wd) = self.add(&directory)
                 {
                     state.watches.entry(wd).or_default().insert(root.clone());
-                    if let Some(watched) = owned(&mut state, &root, &this) {
-                        watched.insert(directory, Watched { wd, inode: now });
-                    }
+                    watched.insert(directory, Watched { wd, inode: now });
                 }
             }
         }

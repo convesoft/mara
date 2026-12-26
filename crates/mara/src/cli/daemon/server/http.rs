@@ -108,8 +108,9 @@ pub fn bind(origins: Vec<String>, projects: Vec<PathBuf>, caller: Caller) -> io:
     })
 }
 
-/// How often the listener looks whether the daemon stops while no browser connects.
-const POLL: Duration = Duration::from_millis(100);
+/// How often, in milliseconds, the listener looks whether the daemon stops while no browser
+/// connects.
+const POLL: libc::c_int = 100;
 
 /// Accepts the connections of browsers, each on a thread of its own, until the daemon stops;
 /// then closes the socket, so that no connection is accepted while the daemon ends.
@@ -123,10 +124,9 @@ pub(super) fn accept(daemon: &Arc<Daemon>, socket: TcpListener) {
         events: libc::POLLIN,
         revents: 0,
     };
-    let timeout = libc::c_int::try_from(POLL.as_millis()).unwrap_or(100);
     while !daemon.state().stopping {
         // SAFETY: `ready` is one valid `pollfd`, whose descriptor `socket` keeps open.
-        if unsafe { libc::poll(&mut ready, 1, timeout) } <= 0 {
+        if unsafe { libc::poll(&mut ready, 1, POLL) } <= 0 {
             // No connection, or a signal.
             continue;
         }
