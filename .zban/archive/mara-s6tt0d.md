@@ -170,3 +170,12 @@ Of the edits of the workflow, 189 fail and 33 pass, as they must. A check of the
 - `npm-07/f7`: the test that the workflow sets none of the scripts' variables for tests ignores the names of steps and steps that only print. The test on `main` refused them.
 
 Of the edits of the workflow, 198 fail and 40 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the sixteenth review
+
+- `npm-07/f7`: the test of the scripts' variables passes over the script of a step that only prints, and still reads its `env`, as on `main`.
+- `npm-07/f7`: a printing step may redirect before its words, continue a line and stand in braces.
+
+The test does not parse Bash. It knows `echo` and `printf` with words, quoted strings, separators, braces and a redirect to standard error. A step that prints in another way and names a checked command before it is refused, which is the safe side: the author sees it and can reword the message.
+
+Of the edits of the workflow, 213 fail and 47 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.

@@ -52,13 +52,18 @@ function platformOf(image: string) {
   throw new Error(`no platform is known for the runner image ${image}`);
 }
 
-// Lines of a script that only print to the log: these commands, with words and quoted strings that
-// run no other command and hold only the given expansions.
+// Lines of a script that only print to the log: these commands, one or more, also in braces, with
+// words and quoted strings that run no other command and hold only the given expansions. This is no
+// shell parser: a script that prints in another way counts as one that does something.
 function printing(command: string, expansion: string) {
-  const word = String.raw`(?!#)(?:[^\s\\"'\`$|&;<>()]|\\.|${expansion}|"(?:[^"\\\`$]|\\.|${expansion})*"|'[^']*')+`;
-  const print = String.raw`${command}(?:[ \t]+${word})*(?:[ \t]*1?>&2)?`;
+  const space = String.raw`(?:[ \t]|\\\n)`;
+  const word = String.raw`(?!#)(?:[^\s\\"'\`$|&;<>()]|\\.|${expansion}|"(?:[^"\\\`$]|\\[^]|${expansion})*"|'[^']*')+`;
+  const toLog = `${space}*1?>&2`;
+  const print = `${command}(?:${toLog}|${space}+${word})*`;
+  const list = String.raw`${print}(?:${space}*(?:;|&&|\|\|)${space}*${print})*`;
+  const group = String.raw`\{${space}+${list}${space}*;${space}*\}(?:${toLog})?`;
   return new RegExp(
-    String.raw`^[ \t]*${print}(?:[ \t]*(?:;|&&|\|\|)[ \t]*${print})*[ \t]*;?(?:[ \t]*(?<=[ \t;])#.*)?[ \t]*(?:\n|$)`,
+    String.raw`^[ \t]*(?:${list}|${group})[ \t]*;?(?:[ \t]*(?<=[ \t;])#.*)?[ \t]*(?:\n|$)`,
     "gm",
   );
 }
@@ -73,7 +78,7 @@ const printed = printing("(?:echo|printf)", String.raw`\$(?!\()`);
 const onlyPrints = ({ run }: Step) =>
   run !== undefined &&
   !run
-    .replace(/^[ \t]*#.*$/gm, "")
+    .replace(/^[ \t]*(?:#.*|[{}][ \t]*)$/gm, "")
     .replace(printed, "")
     .trim();
 
@@ -631,10 +636,10 @@ test("the workflow and its actions set none of the scripts' variables for tests"
     path.join(root, ".github", "actions", "emscripten", "action.yml"),
   ];
   for (const file of files) {
-    // Neither the name of a step nor a step that only prints sets a variable.
+    // Neither the name of a step nor the script of one that only prints sets a variable.
     const text = JSON.stringify(readYamlFile(file), (_key, value) =>
       typeof (value?.run ?? value?.uses) === "string"
-        ? { ...(onlyPrints(value) ? {} : value), name: undefined }
+        ? { ...value, name: undefined, run: onlyPrints(value) ? undefined : value.run }
         : value,
     );
     for (const name of [
