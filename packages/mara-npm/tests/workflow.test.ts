@@ -36,9 +36,11 @@ interface Action {
   runs: { steps: Step[] };
 }
 
-const { defaults, jobs } = readYamlFile<{ defaults: Job["defaults"]; jobs: Record<string, Job> }>(
-  path.join(root, ".github", "workflows", "release.yml"),
-);
+const { defaults, env, jobs } = readYamlFile<{
+  defaults: Job["defaults"];
+  env?: Step["env"];
+  jobs: Record<string, Job>;
+}>(path.join(root, ".github", "workflows", "release.yml"));
 const readAction = (directory: string) =>
   readYamlFile<Action>(path.join(root, directory, "action.yml"));
 
@@ -91,12 +93,18 @@ function stepAt(all: Step[], [words, expected]: Checked) {
   return at;
 }
 
-// The steps of a job, each script with the shell and directory that it gets from the defaults.
+// The steps of a job, each script with the shell and directory that it gets from the defaults. The
+// first entry stands for the rest of the job, so that a checked command in one of its variables,
+// which an early step can run, is found before the steps.
 function stepsOf(job: string) {
   assert.ok(jobs[job], `release.yml has no job ${job}`);
-  return jobs[job].steps.map((step) =>
-    step.run === undefined ? step : { ...defaults?.run, ...jobs[job].defaults?.run, ...step },
-  );
+  const { steps, name: _name, ...rest } = jobs[job];
+  return [
+    { env: { workflow: text(env), job: text(rest) } },
+    ...steps.map((step) =>
+      step.run === undefined ? step : { ...defaults?.run, ...rest.defaults?.run, ...step },
+    ),
+  ];
 }
 
 // Requires the steps in this order, with any others around them.
@@ -435,12 +443,13 @@ test("Publish and Tag take the tarballs of the dry run that Prepare found, with 
   );
 });
 
-// The references in `value` to an output of a step, which must name one of `steps`. A local action
-// must also have the output.
+// The references to an output of a step in the expressions of `value`, which must name one of
+// `steps`. A local action must also have the output.
 function assertOutputs(value: unknown, steps: Step[], where: string) {
-  for (const [reference, id, output] of text(value).matchAll(
-    /\bsteps\.([\w-]+)\.outputs\.([\w-]+)/g,
-  )) {
+  const expressions = text(value).match(/\$\{\{.*?\}\}/gs) ?? [];
+  for (const [reference, id, output] of expressions
+    .join("\n")
+    .matchAll(/\bsteps\.([\w-]+)\.outputs\.([\w-]+)/g)) {
     const step = steps.find((entry) => entry.id === id);
     assert.ok(step, `${where} reads ${reference}, but no step before it has that id`);
     if (step.uses?.startsWith("./")) {
@@ -456,7 +465,11 @@ test("every output of a step that the workflow and the tarball action read is on
     ["release-tarballs", composite.steps, outputs] as const,
   ]) {
     assertOutputs(results, all, `the outputs of ${where}`);
-    all.forEach((step, at) => assertOutputs(step, all.slice(0, at), `step ${at + 1} of ${where}`));
+    all.forEach((step, at) => {
+      // An `if` is an expression without the braces too.
+      const read = [step, `\${{ ${step.if} }}`];
+      assertOutputs(read, all.slice(0, at), `step ${at + 1} of ${where}`);
+    });
   }
 });
 

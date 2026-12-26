@@ -85,14 +85,14 @@ test("a dispatch records the commit, the version, the tag, the dist-tag and the 
     registry,
   } = await prepare(t, { dryRun: "false" });
   assert.equal(result.status, 0, result.output);
-  const { packages: list, ...others } = recorded;
-  assert.deepEqual(others, {
+  assert.deepEqual(recorded, {
     sha: git(checkout, env, "rev-parse", "HEAD"),
     version: "0.4.0-rc.2",
     tag: "v0.4.0-rc.2",
     dist_tag: "next",
+    packages: JSON.stringify(releasePackages("0.4.0-rc.2")),
   });
-  const packages: ReturnType<typeof releasePackages> = JSON.parse(list);
+  const packages: ReturnType<typeof releasePackages> = JSON.parse(recorded.packages);
   // Written out, because the script takes its list from `releasePackages`.
   assert.deepEqual(
     packages.toSorted((a, b) => (a.name < b.name ? -1 : 1)),

@@ -139,3 +139,11 @@ Proof:
 - Ten runs in a row of the four changed files passed, and so does `pnpm run checks:fast`. No marker was lost or moved.
 
 Ruled out: comparing the whole list of steps, because it refuses harmless edits. The checks for other steps, job variables and job keys that `main` did not have are gone with it.
+
+## Changes after the twelfth review
+
+- `npm-07/f7`: a checked command in a variable of the job or the workflow counts as found before the steps, because an early step can run it. The test on `main` refused such a variable of the job.
+- `npm-07/f7`: only expressions count as references to an output, not the same words in a step's name or message.
+- `npm-05/f2`: the assertion of `main` on the order of the recorded packages is back beside the list written out in the test.
+
+The breaks and harmless edits of `workflow.test.ts` were repeated with those of the review: 175 fail and 15 pass, as they must. Two natives in another order and a missing arm64 package both fail the test of Prepare. Ten runs in a row of both files and `pnpm run checks:fast` pass.
