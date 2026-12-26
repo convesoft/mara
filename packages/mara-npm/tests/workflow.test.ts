@@ -623,13 +623,14 @@ test("every output of a step that the workflow and the tarball action read is on
 test("a live run's Prepare looks for the dry run and hands on what it found", () => {
   assert.equal(runs("prepare", { dryRun: false, results: {} }), true);
   const all = stepsOf("prepare");
+  const prepare = all.find((step) => mentions(step, script("release-prepare.sh", "")));
   const [words, find] = script(
     "release-find-dry-run.sh",
     ".github/scripts/release-find-dry-run.sh",
     {
       GH_TOKEN: "${{ github.token }}",
       GH_REPO: "${{ github.repository }}",
-      SHA: "${{ steps.prepare.outputs.sha }}",
+      SHA: `\${{ steps.${prepare?.id}.outputs.sha }}`,
     },
   );
   // A dry run that reused another would check nothing.

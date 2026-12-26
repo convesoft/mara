@@ -247,3 +247,11 @@ Of the chosen edits of the workflow, 396 fail and 70 pass, as they must. The com
 An id is the only name that this test lets change together with its references. The names of jobs, artifacts, inputs and variables stay written out.
 
 Of the chosen edits of the workflow, 409 fail and 73 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the twenty-fifth review
+
+- `npm-07/f7`: the search for a dry run must read the SHA of the step that runs `release-prepare.sh`, whatever the id of that step. The test had the id `prepare` written out, so a rename with all its references failed.
+
+Each id of the workflow and of the tarball action was renamed in turn with its references, and passes. No id is written out in the test now.
+
+Of the chosen edits of the workflow, 414 fail and 83 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
