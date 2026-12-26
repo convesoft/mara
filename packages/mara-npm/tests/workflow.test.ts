@@ -56,7 +56,9 @@ function platformOf(image: string) {
 // variables. `printf` and other expansions can set a variable that the next command reads.
 const message =
   /^[ \t]*echo(?:[ \t]+(?:[\w.,:/-]+|"(?:[^"\\`$\n]|\\["\\`$]|\$\w+|\$\{\w+\})*"|'[^'\n]*'))*(?:[ \t]*>&2)?[ \t]*(?:\n|$)/gm;
-const withoutMessages = (script: string) => script.replace(message, "").trim();
+// `trim` would also drop characters that Bash takes for a part of a word, such as a hard space.
+const withoutMessages = (script: string) =>
+  script.replace(message, "").replace(/^[ \t\n]+|[ \t\n]+$/g, "");
 
 // The parts of a script that only prints. An expansion starts with the name of a variable and holds
 // no quote, parenthesis or other expansion, so it runs no command. GitHub puts the value of an

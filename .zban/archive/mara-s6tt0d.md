@@ -222,3 +222,11 @@ The whole table was repeated on the merged workflow, with new cases for 424: 274
 Random scripts found only what their fragments could form. So every string of up to three of 39 characters and `>&2` was put at ten risky places of a printing command, such as before `-v`, before `%n` and before a command name. Of these 656,410 scripts the scanner accepts 145,153, and Bash 5.3.20 ran the stand-in for none. The same check finds the defect in the version before.
 
 Of the edits of the workflow, 282 fail and 65 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the twenty-second review
+
+- `npm-07/f7`: a checked script is compared without the spaces, tabs and line feeds around it, and with every other character. `trim` of JavaScript also dropped a hard space, a byte order mark and other blanks, which Bash takes for a part of a word, so that the command fails.
+
+The new cases put each of the 22 other characters that `trim` drops before and after the command of Dry run. The version before accepts them. The other `trim` in the file reads a condition, as on `main`.
+
+Of the edits of the workflow, 357 fail and 66 pass, as they must. The comparison with Bash on 656,410 scripts was repeated and found nothing. Ten runs in a row of the file and `pnpm run checks:fast` pass.
