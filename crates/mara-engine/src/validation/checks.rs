@@ -513,20 +513,14 @@ impl<'s, 'w> Checker<'s, 'w> {
             }
             self.work.check_steps += (adjacency.len() + edges.len()) as u64;
             let component = components(&adjacency);
-            let mut size = vec![0usize; adjacency.len()];
-            for &c in &component {
-                size[c] += 1;
-            }
-            let cyclic = |s: usize, t: usize| {
-                component[s] == component[t] && (size[component[s]] > 1 || s == t)
-            };
             // For each cycle, the item and line of each member's first edge on it. Every member has
             // one, and the edges come in item order, so the members do too.
             let mut cycles: Vec<Vec<(usize, usize)>> = Vec::new();
             let mut cycle_of: HashMap<usize, usize> = HashMap::new();
             let mut reported: HashSet<usize> = HashSet::new();
             for (&(s, t), &(source, _, line)) in ends.iter().zip(&edges) {
-                if !cyclic(s, t) {
+                // An edge within one component is a loop or lies on a cycle through both its ends.
+                if component[s] != component[t] {
                     continue;
                 }
                 let at = *cycle_of.entry(component[s]).or_insert_with(|| {
