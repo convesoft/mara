@@ -40,13 +40,13 @@ fn watched(pid: u32) -> Vec<u64> {
     inodes
 }
 
-fn inode(path: &Path) -> u64 {
+pub(crate) fn inode(path: &Path) -> u64 {
     fs::metadata(path).unwrap().ino()
 }
 
 /// Waits until the daemon `pid` watches each of `inodes` and none of `not`.
 #[track_caller]
-fn wait_for_watches(pid: u32, inodes: &[u64], not: &[u64]) {
+pub(crate) fn wait_for_watches(pid: u32, inodes: &[u64], not: &[u64]) {
     let deadline = Instant::now() + WAIT;
     loop {
         let now = watched(pid);

@@ -1271,9 +1271,15 @@ impl<'w> Walk<'w> {
             };
             let consequence =
                 format!("so Mara cannot apply its patterns and reads nothing in {place} or below");
-            let gitignore = match entries[index].kind {
-                Kind::File => self.gitignore(&path, &consequence, code_here),
-                Kind::SymbolicLink => {
+            let gitignore = match entries[index].kind.resolve(&self.root.join(&file)) {
+                Err(error) => {
+                    let message =
+                        format!("cannot tell whether {file} is a file, {consequence}: {error}");
+                    self.hiding(code_here, "io-error", file, 1, message);
+                    None
+                }
+                Ok(Kind::File) => self.gitignore(&path, &consequence, code_here),
+                Ok(Kind::SymbolicLink) => {
                     let message = format!(
                         "{file} is a symbolic link, and Mara follows none among a project's \
                          inputs, {consequence}: put the file itself there"
@@ -1281,7 +1287,7 @@ impl<'w> Walk<'w> {
                     self.hiding(code_here, SYMBOLIC_LINK, file, 1, message);
                     None
                 }
-                Kind::Directory | Kind::Other => {
+                Ok(Kind::Directory | Kind::Other) => {
                     let message = format!("{file} is not a regular file, {consequence}");
                     self.hiding(code_here, "io-error", file, 1, message);
                     None
@@ -1299,18 +1305,32 @@ impl<'w> Walk<'w> {
                 continue;
             }
             let child = join(&path, &entry.name);
-            if let Some(only) = self.only {
-                let on_the_way = match entry.kind {
+            let only = self.only;
+            let on_the_way = |kind| {
+                only.is_none_or(|only| match kind {
                     Kind::Directory => above(&child, only),
                     _ => child == only,
-                };
-                if !on_the_way {
-                    continue;
-                }
+                })
+            };
+            let mut kind = entry.kind;
+            if !(on_the_way(kind) || kind == Kind::Other && on_the_way(Kind::Directory)) {
+                continue;
             }
             let next = self.patterns.advance(&at, &entry.name);
             let code_next = self.code.patterns.advance(&code_at, &entry.name);
-            if entry.kind == Kind::Directory {
+            if kind == Kind::Other && entry.utf8 {
+                let code = self.code.patterns.can_continue(&code_next);
+                if (self.patterns.can_continue(&next) || code) && !ignored(&ignores, &child, true) {
+                    match self.resolve(kind, &child, code) {
+                        Some(resolved) => kind = resolved,
+                        None => continue,
+                    }
+                }
+                if !on_the_way(kind) {
+                    continue;
+                }
+            }
+            if kind == Kind::Directory {
                 let code = self.code.patterns.can_continue(&code_next);
                 if !(self.patterns.can_continue(&next) || code) || ignored(&ignores, &child, true) {
                     continue;
@@ -1365,8 +1385,11 @@ impl<'w> Walk<'w> {
                 self.unnamed(child, language.is_some());
                 continue;
             }
+            let Some(kind) = self.resolve(kind, &child, language.is_some()) else {
+                continue;
+            };
             let role = if document { "document" } else { "program" };
-            match (language, entry.kind) {
+            match (language, kind) {
                 (None, Kind::File) => {
                     if program {
                         self.program(child.clone());
@@ -1389,6 +1412,26 @@ impl<'w> Walk<'w> {
                     let message = format!("cannot read {child}: it is not a regular file");
                     self.hiding(language.is_some(), "io-error", child, 1, message);
                 }
+            }
+        }
+    }
+
+    /// [`Kind::resolve`] of the entry at `path`, where an input could be: `None` when its type
+    /// cannot be determined, which is reported, also of the code layer when `code` says it may
+    /// hide a code file.
+    fn resolve(&mut self, kind: Kind, path: &str, code: bool) -> Option<Kind> {
+        if kind != Kind::Other {
+            return Some(kind);
+        }
+        match kind.resolve(&self.root.join(path)) {
+            Ok(kind) => Some(kind),
+            Err(error) => {
+                let message = format!(
+                    "cannot tell whether {path} is a directory or a file, so Mara reads nothing \
+                     there: {error}"
+                );
+                self.hiding(code, "io-error", path.to_owned(), 1, message);
+                None
             }
         }
     }

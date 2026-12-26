@@ -7,6 +7,7 @@ mod command;
 mod create;
 mod delete;
 mod documents;
+mod pause_markers;
 mod pauses;
 #[path = "../support/project.rs"]
 mod project;

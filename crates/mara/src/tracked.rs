@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 use mara_engine::hash::Hash;
 use mara_engine::work::WorkCounts;
 
-use crate::system::{self, fs, fs::Metadata};
+use crate::system::{self, fs, fs::FileType, fs::Metadata};
 
 /// A check less than this long after a file's last change does not settle its contents: an edit
 /// in the same timestamp tick would leave its stat unchanged.
@@ -284,8 +284,37 @@ pub(crate) enum Kind {
     Directory,
     File,
     SymbolicLink,
-    /// A socket, pipe or device, or a type that cannot be determined.
+    /// A socket, pipe or device, or a type that the listing could not determine
+    /// ([`Kind::resolve`] looks again).
     Other,
+}
+
+impl Kind {
+    fn of(file_type: FileType) -> Kind {
+        if file_type.is_symlink() {
+            Kind::SymbolicLink
+        } else if file_type.is_dir() {
+            Kind::Directory
+        } else if file_type.is_file() {
+            Kind::File
+        } else {
+            Kind::Other
+        }
+    }
+
+    /// The type of the entry at `path`, which its directory lists as this kind. One listed as
+    /// [`Kind::Other`] is looked up on each call, since a kept listing never determines its type.
+    /// An entry that is gone stays [`Kind::Other`].
+    pub(crate) fn resolve(self, path: &Path) -> io::Result<Kind> {
+        if self != Kind::Other {
+            return Ok(self);
+        }
+        match fs::symlink_metadata(path) {
+            Ok(metadata) => Ok(Kind::of(metadata.file_type())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Kind::Other),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 impl Listing {
@@ -316,12 +345,7 @@ pub(crate) fn list(
     let mut entries = Vec::new();
     for entry in fs::read_dir(path)? {
         let entry = entry?;
-        let kind = match entry.file_type() {
-            Ok(kind) if kind.is_symlink() => Kind::SymbolicLink,
-            Ok(kind) if kind.is_dir() => Kind::Directory,
-            Ok(kind) if kind.is_file() => Kind::File,
-            _ => Kind::Other,
-        };
+        let kind = entry.file_type().map_or(Kind::Other, Kind::of);
         let name: OsString = entry.file_name();
         let (name, utf8) = match name.into_string() {
             Ok(name) => (name, true),
@@ -389,6 +413,24 @@ mod tests {
         let kept = check(changed + SETTLE, &mut work);
         assert!(matches!(kept, Check::Kept(_)));
         assert_eq!(work, WorkCounts::default());
+    }
+
+    /// An entry whose type its listing could not determine takes the type found at its path, one
+    /// that is gone holds nothing, and any other failure is an error.
+    #[test]
+    fn an_entry_of_unknown_type_is_looked_up_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, "").unwrap();
+        let resolved = |path: &Path| Kind::Other.resolve(path).map_err(|error| error.kind());
+
+        assert_eq!(resolved(dir.path()), Ok(Kind::Directory));
+        assert_eq!(resolved(&file), Ok(Kind::File));
+        assert_eq!(resolved(&dir.path().join("gone")), Ok(Kind::Other));
+        assert_eq!(
+            resolved(&file.join("below")),
+            Err(io::ErrorKind::NotADirectory)
+        );
     }
 
     /// The same for a directory, as each request lists one: an entry added, removed or renamed
