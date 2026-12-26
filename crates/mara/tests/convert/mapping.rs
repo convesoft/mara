@@ -601,6 +601,7 @@ fn reports_a_section_that_is_no_mapping_and_takes_an_empty_one_as_absent() {
             ("[]", true),
             ("", false),
             ("null", false),
+            ("NULL", false),
             ("{}", false),
         ] {
             let project = fixture();
@@ -638,6 +639,9 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
     use std::ffi::OsStr;
     use std::fs;
     use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    use crate::stops::MadeWritable;
 
     let write = |project: &Project, path: &[u8], contents: &str| {
         let path = project.root.join(OsStr::from_bytes(path));
@@ -711,5 +715,53 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
             write(&project, path, contents);
         }
         assert_eq!(project.convert().json["files"], files, "{what}");
+    }
+
+    // A document is refused also where Mara cannot tell what applies to it. Without one, nothing is.
+    let unclear: [(&[u8], &str); 2] = [
+        (b"docs/caf\xe9/.gitignore", "a{b\n"),
+        (b"docs/caf\xe9/.mara", "a link"),
+    ];
+    for (path, contents) in unclear {
+        for document in [false, true] {
+            let project = fixture();
+            write(&project, b"docs/caf\xe9/notes.md", new);
+            if contents == "a link" {
+                symlink("elsewhere", project.root.join(OsStr::from_bytes(path))).unwrap();
+            } else {
+                write(&project, path, contents);
+            }
+            if document {
+                write(&project, b"docs/caf\xe9/new.mara.md", new);
+            }
+            let run = project.mara(&["project", "convert"]);
+            assert_eq!(run.status, i32::from(document), "{contents}: {run:?}");
+            if document {
+                let path = "docs/caf\u{fffd}/new.mara.md".to_owned();
+                assert_eq!(run.diagnostics(), [(path, 1, "io-error".to_owned())]);
+            }
+        }
+    }
+
+    // One that cannot be listed refuses the project only where a pattern can match.
+    for (include, status) in [
+        (r#""docs/*.mara.md", "docs/design/*.mara.md""#, 0),
+        (r#""{docs,docs/design}/*.mara.md""#, 1),
+        (r#""docs/*.mara.md", "docs/{design,caf?}/*.mara.md""#, 1),
+        (r#""docs/**/*.mara.md""#, 1),
+    ] {
+        let project = fixture();
+        let config = CONFIG.replace(r#""docs/**/*.mara.md""#, include);
+        project.write(".mara/project.toml", config);
+        write(&project, b"docs/caf\xe9/notes.md", new);
+        let directory = MadeWritable(project.root.join(OsStr::from_bytes(b"docs/caf\xe9")));
+        fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o000)).unwrap();
+        let run = project.mara(&["project", "convert"]);
+        drop(directory);
+        assert_eq!(run.status, status, "{include}: {run:?}");
+        if status == 1 {
+            let path = "docs/caf\u{fffd}".to_owned();
+            assert_eq!(run.diagnostics(), [(path, 1, "io-error".to_owned())]);
+        }
     }
 }

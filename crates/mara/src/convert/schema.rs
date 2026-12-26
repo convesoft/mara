@@ -456,7 +456,9 @@ impl Reader<'_> {
         if let Some(value) = value {
             let read = match &value.value {
                 Value::Mapping(_) => true,
-                Value::Scalar(_) => !value.is_filled(),
+                Value::Scalar(text) => {
+                    matches!(text.trim(), "" | "~") || text.trim().eq_ignore_ascii_case("null")
+                }
                 Value::Sequence(_) => false,
             };
             if !read {

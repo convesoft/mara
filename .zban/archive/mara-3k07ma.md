@@ -30,9 +30,9 @@ All four places report now. One half of `mara-src-10/f10`, a `.gitignore` that i
 | A document below `caf\xe9/` | Exit 0, left out | Exit 1, `io-error` at the document |
 | `flavours`, `fields` or `relations` as text or a list | Exit 0, no entry | Exit 0, an entry at its line |
 
-Still tolerated: a path or marker that does not exist, a child that a signal ended without JSON, and a section that is absent or null, which 0.3.0 read alike. The pause loop ends its child and the failed-rename test makes its directory writable again when a test fails.
+Still tolerated: a path or marker that does not exist, a child that a signal ended without JSON, and a section that is absent or null in any case, which 0.3.0 read alike. The review found that the first version reported `NULL`. A quoted `"null"` or `""` stays silent as on `main`, because the YAML tree of `convert/yaml.rs` keeps no quotes. The pause loop ends its child and the failed-rename test makes its directory writable again when a test fails.
 
-A directory whose name is not UTF-8 refuses nothing by itself. The conversion now looks below it, with the ignore rules, unless no include pattern can match there. As below any other directory, it also refuses when it cannot list a directory there, apply a `.gitignore` or tell whether a directory is another project's root. A file whose own name is not UTF-8 stays skipped, because 0.3.0 did not read it either.
+A directory whose name is not UTF-8 refuses nothing by itself. The conversion now looks below it with the ignore rules and refuses each document it finds. It also refuses when it cannot list a directory there in which an include pattern can match. A `.gitignore` that cannot be applied there, or a `.mara` that is a link, refuses nothing without a document. The first version refused both, also where no pattern could match. The review found that. A file whose own name is not UTF-8 stays skipped, because 0.3.0 did not read it either.
 
 ## Proof
 

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use ignore::Match;
 use ignore::gitignore::Gitignore;
 use mara_engine::config::LEGACY_CONFIG_PATH;
@@ -48,6 +48,7 @@ pub fn documents(
         });
         let mut entries = match listed {
             Ok(entries) => entries,
+            Err(_) if !can_hold(include, &directory) => continue,
             Err(error) => {
                 let message = format!(
                     "cannot list {shown}, so the conversion could miss a document there: {error}"
@@ -62,34 +63,31 @@ pub fn documents(
             .any(|(name, kind)| name == ".gitignore" && kind.is_file())
         {
             let file = directory.join(".gitignore");
-            let path = file.to_string_lossy().into_owned();
-            let read = match file.to_str() {
-                Some(path) => Basis::read(lock, path, work)
-                    .map(|(contents, _)| contents)
-                    .map_err(|error| error.diagnostic()),
-                None => fs::read(root.join(&file)).map(Some).map_err(|error| {
-                    let message = format!("cannot read {path}: {error}");
-                    Diagnostic::error("io-error", path.as_str(), 1, message)
-                }),
-            };
-            match read {
-                Ok(Some(contents)) => match compile_gitignore(&contents) {
-                    Ok(gitignore) => ignores.push((directory.clone(), Arc::new(gitignore))),
-                    Err((line, reason)) => {
-                        problems.push(Diagnostic::error(
-                            "unsupported-gitignore",
-                            path,
-                            line,
-                            reason,
-                        ));
+            if let Some(path) = file.to_str() {
+                match Basis::read(lock, path, work) {
+                    Ok((Some(contents), _)) => match compile_gitignore(&contents) {
+                        Ok(gitignore) => ignores.push((directory.clone(), Arc::new(gitignore))),
+                        Err((line, reason)) => {
+                            problems.push(Diagnostic::error(
+                                "unsupported-gitignore",
+                                path,
+                                line,
+                                reason,
+                            ));
+                            continue;
+                        }
+                    },
+                    Ok((None, _)) => {}
+                    Err(error) => {
+                        problems.push(error.diagnostic());
                         continue;
                     }
-                },
-                Ok(None) => {}
-                Err(problem) => {
-                    problems.push(problem);
-                    continue;
                 }
+            } else if let Ok(contents) = fs::read(root.join(&file))
+                && let Ok(gitignore) = compile_gitignore(&contents)
+            {
+                // One that cannot be applied hides nothing: each document below is reported.
+                ignores.push((directory.clone(), Arc::new(gitignore)));
             }
         }
         for (name, kind) in entries {
@@ -99,12 +97,14 @@ pub fn documents(
             let at = directory.join(&name);
             let path = at.to_string_lossy();
             if kind.is_dir() {
-                if ignored(&ignores, &at, true) || !can_hold(include, &at) {
+                if ignored(&ignores, &at, true) {
                     continue;
                 }
                 match recognize(&root.join(&at)) {
                     Ok(None) => pending.push((at, ignores.clone())),
                     Ok(Some(_)) => {}
+                    // Each document below is reported, so nothing there is missed.
+                    Err(_) if at.to_str().is_none() => pending.push((at, ignores.clone())),
                     Err(error) => {
                         let message = format!(
                             "cannot tell whether {path} is another project's root, so the \
@@ -139,16 +139,27 @@ pub fn documents(
 }
 
 /// Whether a document can lie below `directory`. Always so for a UTF-8 name. Below another, only a
-/// pattern whose text before its first special character begins the path can match.
+/// pattern whose parts match those of the path, with a part left for the document, can match.
 fn can_hold(include: &[(String, usize)], directory: &Path) -> bool {
     directory.to_str().is_some()
         || include.iter().any(|(pattern, _)| {
-            let literal = pattern.split(['*', '?', '[', '{', '\\']).next();
-            let literal = literal.unwrap_or_default().as_bytes();
-            directory
-                .as_os_str()
-                .as_encoded_bytes()
-                .starts_with(literal)
+            let mut parts = pattern.split('/');
+            for name in directory {
+                let Some(part) = parts.next() else {
+                    return false;
+                };
+                if part.contains("**") {
+                    return true;
+                }
+                // Alternatives or a class that hold a `/` leave a part that is no pattern.
+                let Ok(glob) = Glob::new(part) else {
+                    return true;
+                };
+                if !glob.compile_matcher().is_match(name) {
+                    return false;
+                }
+            }
+            parts.next().is_some()
         })
 }
 

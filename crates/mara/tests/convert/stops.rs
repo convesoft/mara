@@ -198,7 +198,7 @@ fn stopped_by_a_file_changed_at_its_pause_point_then_rerun() {
 
 /// Makes a directory writable again on drop, also when the test fails, so that the project can
 /// be removed.
-struct MadeWritable(PathBuf);
+pub struct MadeWritable(pub PathBuf);
 
 impl Drop for MadeWritable {
     fn drop(&mut self) {
