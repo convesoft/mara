@@ -650,7 +650,13 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
     };
-    let project = fixture();
+    // No ignore file above the temporary directory hides a document of this one.
+    let fixture_to_refuse = || {
+        let project = fixture();
+        project.write(".gitignore", "!*.mara.md\n");
+        project
+    };
+    let project = fixture_to_refuse();
     write(&project, b"docs/caf\xe9/deep/new.mara.md", "# New\n");
     let before = project.stamped();
     let refused = project.mara(&["project", "convert"]);
@@ -756,7 +762,7 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
     fs::create_dir(project.path("linked")).unwrap();
     symlink("../other/.gitignore", project.path("linked/.gitignore")).unwrap();
     assert_eq!(project.convert().json["files"], files);
-    let project = fixture();
+    let project = fixture_to_refuse();
     write(&project, b"docs/caf\xe9/new.mara.md", new);
     fifo(project.path("other/.gitignore"));
     assert_eq!(project.mara(&["project", "convert"]).status, 1);
@@ -773,7 +779,7 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
     ];
     for (path, contents) in unclear {
         for document in [false, true] {
-            let project = fixture();
+            let project = fixture_to_refuse();
             write(&project, b"docs/caf\xe9/notes.md", new);
             if contents == "a link" {
                 symlink("elsewhere", project.root.join(OsStr::from_bytes(path))).unwrap();
@@ -792,28 +798,12 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
         }
     }
 
-    // One that cannot be listed refuses the project only where a pattern can match.
-    for (include, status) in [
-        (r#""docs/*.mara.md", "docs/design/*.mara.md""#, 0),
-        (r#""docs/**.mara.md", "docs/design/**.mara.md""#, 0),
-        (r#""docs/{*,design/*}.mara.md", "docs/**/*.txt""#, 1),
-        (r#""docs/*.mara.md", "docs/design/*", "docs/**/*.txt""#, 0),
-        (r#""{docs,docs/design}/*.mara.md""#, 1),
-        (r#""docs/*.mara.md", "docs/{design,caf?}/*.mara.md""#, 1),
-        (r#""docs/**/*.mara.md""#, 1),
-    ] {
-        let project = fixture();
-        let config = CONFIG.replace(r#""docs/**/*.mara.md""#, include);
-        project.write(".mara/project.toml", config);
-        write(&project, b"docs/caf\xe9/notes.md", new);
-        let directory = MadeWritable(project.root.join(OsStr::from_bytes(b"docs/caf\xe9")));
-        fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o000)).unwrap();
-        let run = project.mara(&["project", "convert"]);
-        drop(directory);
-        assert_eq!(run.status, status, "{include}: {run:?}");
-        if status == 1 {
-            let path = "docs/caf\u{fffd}".to_owned();
-            assert_eq!(run.diagnostics(), [(path, 1, "io-error".to_owned())]);
-        }
-    }
+    // A directory there that cannot be listed refuses nothing.
+    let project = fixture();
+    write(&project, b"docs/caf\xe9/notes.md", new);
+    let directory = MadeWritable(project.root.join(OsStr::from_bytes(b"docs/caf\xe9")));
+    fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o000)).unwrap();
+    let run = project.convert();
+    drop(directory);
+    assert_eq!(run.json["files"], files);
 }

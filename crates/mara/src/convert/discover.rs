@@ -8,9 +8,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use ignore::WalkBuilder;
 use ignore::gitignore::Gitignore;
-use ignore::{Error, WalkBuilder};
 use mara_engine::config::LEGACY_CONFIG_PATH;
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::work::WorkCounts;
@@ -118,7 +118,7 @@ pub fn documents(
         }
     }
     if unnamed {
-        problems.extend(unreadable(root, include, &patterns));
+        problems.extend(unreadable(root, &patterns));
     }
     if !problems.is_empty() {
         return Err(problems);
@@ -127,9 +127,8 @@ pub fn documents(
     Ok(found)
 }
 
-/// The documents that 0.3.0 read below directories whose names are not UTF-8, found by its walk, and
-/// each such directory that cannot be listed and in which a document could lie.
-fn unreadable(root: &Path, include: &[(String, usize)], patterns: &GlobSet) -> Vec<Diagnostic> {
+/// The documents that 0.3.0 read below directories whose names are not UTF-8, found by its walk.
+fn unreadable(root: &Path, patterns: &GlobSet) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
     if !root.ancestors().all(ignore_file_ends) {
         return problems;
@@ -152,46 +151,23 @@ fn unreadable(root: &Path, include: &[(String, usize)], patterns: &GlobSet) -> V
                             || !ignore_file_ends(entry.path())))
         })
         .build();
-    let mut report = |path: &Path, message: String| {
-        problems.push(Diagnostic::error(
-            "io-error",
-            path.to_string_lossy(),
-            1,
-            message,
-        ));
-    };
-    for entry in walk {
-        match entry {
-            Ok(entry) => {
-                let path = entry.path().strip_prefix(root).unwrap_or(entry.path());
-                let name = entry.file_name().to_str();
-                if path.to_str().is_none()
-                    && entry.file_type().is_some_and(|kind| kind.is_file())
-                    && name.is_some_and(|name| name.ends_with(".mara.md"))
-                    && patterns.is_match(path)
-                {
-                    let message = format!(
-                        "{} is below a directory whose name is not UTF-8, so the conversion cannot \
-                         read it: rename the directory",
-                        path.display()
-                    );
-                    report(path, message);
-                }
-            }
-            Err(error) => {
-                let (path, error) = located(&error);
-                let path = path.map_or(Path::new("."), |path| {
-                    path.strip_prefix(root).unwrap_or(path)
-                });
-                // The conversion's own walk reports a directory with a UTF-8 name.
-                if path.to_str().is_none() && can_hold(include, path) {
-                    let message = format!(
-                        "cannot list {}, so the conversion could miss a document there: {error}",
-                        path.display()
-                    );
-                    report(path, message);
-                }
-            }
+    // An error names a directory that cannot be listed. The conversion's own walk reports one with a
+    // UTF-8 path. Another is skipped until the maintainer decides mara-ghnrgb.
+    for entry in walk.flatten() {
+        let path = entry.path().strip_prefix(root).unwrap_or(entry.path());
+        let name = entry.file_name().to_str();
+        if path.to_str().is_none()
+            && entry.file_type().is_some_and(|kind| kind.is_file())
+            && name.is_some_and(|name| name.ends_with(".mara.md"))
+            && patterns.is_match(path)
+        {
+            let message = format!(
+                "{} is below a directory whose name is not UTF-8, so the conversion cannot read it: \
+                 rename the directory",
+                path.display()
+            );
+            let path = path.to_string_lossy();
+            problems.push(Diagnostic::error("io-error", path, 1, message));
         }
     }
     problems
@@ -204,44 +180,6 @@ fn ignore_file_ends(directory: &Path) -> bool {
         Ok(metadata) => metadata.is_file() || metadata.is_dir(),
         Err(_) => true,
     }
-}
-
-/// The path that an error of the walk names, and its cause.
-fn located(error: &Error) -> (Option<&Path>, &Error) {
-    match error {
-        Error::WithDepth { err, .. } => located(err),
-        Error::WithPath { path, err } => (Some(path), err),
-        error => (None, error),
-    }
-}
-
-/// Whether a pattern can match a document below `directory`: its parts match those of the path, and
-/// a part is left for the document, whose name ends in `.mara.md`.
-fn can_hold(include: &[(String, usize)], directory: &Path) -> bool {
-    include.iter().any(|(pattern, _)| {
-        let end = pattern.rsplit(['*', '?', ']', '}', '\\', '/']).next();
-        let end = end.unwrap_or_default();
-        if !end.ends_with(".mara.md") && !".mara.md".ends_with(end) {
-            return false;
-        }
-        let mut parts = pattern.split('/');
-        for name in directory {
-            let Some(part) = parts.next() else {
-                return false;
-            };
-            if part == "**" {
-                return true;
-            }
-            // Alternatives or a class that hold a `/` leave a part that is no pattern.
-            let Ok(glob) = Glob::new(part) else {
-                return true;
-            };
-            if !glob.compile_matcher().is_match(name) {
-                return false;
-            }
-        }
-        parts.next().is_some()
-    })
 }
 
 /// The include patterns as 0.3.0 matched them: `*` and `?` within one path part.
