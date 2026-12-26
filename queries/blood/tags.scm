@@ -2,12 +2,11 @@
 ; namespace, functions, types, constants, services, layers, bundles, traits and implementations.
 ; Attributes belong to their declaration. A dotted name, as in `fn User.check`, is one node for each
 ; part, and Mara takes the text from the first `@name` to the last. The token after a name keeps a
-; match from ending within it. No `.` anchor stands before it or a dot, because comments can. Comments
-; in place of those anchors make the query ten times slower.
+; match from ending within it. No pattern has a `.` anchor, because comments can stand between any two
+; tokens. Anchors with comments between them make the query ten times slower.
 
 (namespace_item
-  . "namespace"
-  . [(identifier) (raw_identifier)] @name
+  [(identifier) (raw_identifier)] @name
   ("." [(line_comment) (doc_comment)]* [(identifier) (raw_identifier)] @name)*) @definition.module
 
 (fn_item

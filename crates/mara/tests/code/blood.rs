@@ -183,6 +183,10 @@ fn blood_without_its_grammar_links_by_line() {
 
 /// Declarations with comments between a name, its parts and the token after it.
 const COMMENTED: &str = "\
+// @mara implements REQ-AUDIT
+namespace // the login
+app // of the app
+.login
 // @mara implements REQ-LOGIN
 fn greet // a greeting
 () -> str { \"a\" }
@@ -211,13 +215,17 @@ fn a_comment_after_a_blood_name_keeps_the_declaration() {
     assert_eq!(
         links(&project, "REQ-LOGIN", "implemented_by"),
         [
-            at(PATH, 2, Some("greet"), 1),
-            at(PATH, 5, Some("Session"), 4),
-            at(PATH, 9, Some("LIMIT"), 8),
-            at(PATH, 12, Some("Id"), 11),
+            at(PATH, 6, Some("greet"), 5),
+            at(PATH, 9, Some("Session"), 8),
+            at(PATH, 13, Some("LIMIT"), 12),
+            at(PATH, 16, Some("Id"), 15),
             // The name is the text from its first part to its last.
-            at(PATH, 15, Some("User. // of a user check"), 14),
+            at(PATH, 19, Some("User. // of a user check"), 18),
         ]
+    );
+    assert_eq!(
+        links(&project, "REQ-AUDIT", "implemented_by"),
+        [at(PATH, 2, Some("app // of the app .login"), 1)]
     );
 }
 
