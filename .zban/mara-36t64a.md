@@ -11,7 +11,7 @@ When the daemon or its client hangs, two tests of the `daemon` suite hang with i
 
 There is no command that shows it without a broken daemon. At `ac3da879` both loops remove the pause file until the client ends and have no deadline:
 
-- `crates/mara/tests/daemon/deadlines.rs:91-94`, in `a_request_that_runs_longer_than_the_silence_bound_is_answered`
+- `crates/mara/tests/daemon/deadlines.rs:87-90`, in `a_request_that_runs_longer_than_the_silence_bound_is_answered`
 - `crates/mara/tests/daemon/watches.rs:168-171`, in the test of an edit during a paused sync
 
 The daemon tells a waiting client regularly that it still runs, so the client's own limit does not end the wait. Both loops also ignore a failed removal. `Paused::release_all` in `crates/mara/tests/daemon/writes.rs` shows a loop with a deadline.

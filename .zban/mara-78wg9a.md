@@ -9,7 +9,7 @@ created_at: 2026-12-26T11:29:33Z
 
 Many changes at once can overflow the queue of file events that the kernel keeps for the daemon. The daemon then has to check every input again, or its answers stay stale. The page [daemon](../docs/daemon.mara.md) promises this, but no test would notice if it stopped working. No fault is known.
 
-The branch is `IN_Q_OVERFLOW` in `read_events` (`crates/mara/src/watch.rs:369-371`). The neighboring branch, a failed read of the events, has a test since pull request 418.
+The branch is `IN_Q_OVERFLOW` in `read_events` (`crates/mara/src/watch.rs:369-371`). Pull request 418 added a test of a failing `poll`, which reaches the same rescan by another way.
 
 The overflow can be made by hand: stop the daemon with `SIGSTOP`, create 10,000 files in a watched directory, and continue it with `SIGCONT`. The size of the queue is in `/proc/sys/fs/inotify/max_queued_events`, 16,384 by default, and each file gives more than one event.
 

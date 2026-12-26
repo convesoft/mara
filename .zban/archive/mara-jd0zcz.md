@@ -32,6 +32,9 @@ No issue, with the reason:
 - Conversion of a schema whose sections are quoted `"null"` or whose fields are text. 0.3.0 reads these sections into typed structures, so by its code it refuses such a schema. It was not run.
 - The rule for an item's type is written twice in the engine. Both places hold the same one expression.
 - Recovery from a poisoned session lock has no test. It needs a panic under the lock, and the recovery is one standard call.
+- A test in `validation/nested.rs` could read the status of the wrong document of two, because both hold it on the same line. The two documents have different paths, and the test compares the path as well.
+- The helper that compares directory trees in `crates/mara/tests/init.rs` treats a link to `missing` and one to `missing/` as equal, and a failed `read_link` panics without the path. The first needs `project init` to rewrite a link by one slash and keep its time, which no code does. The second fails the test with its cause and line.
+- Observations about the audit's own tools and logs. They concern no file of this repository.
 - Already fixed. Pull requests 383, 404, 409 and 418.
 - Two checks in `session.rs` read private state, and the written list of guide words needs upkeep. Both are kept on purpose.
 

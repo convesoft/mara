@@ -27,4 +27,5 @@ Checked: the failure was seen in a pull request of the cleanup and not reproduce
 
 - [ ] A call that fails where the test expects success fails the test with its error
 - [ ] The cause is confirmed with a short time limit instead of a busy machine
+- [ ] The test passes repeatedly while other processes compete for its CPUs, and this issue holds the commands and the number of runs
 - [ ] No expected count gets looser

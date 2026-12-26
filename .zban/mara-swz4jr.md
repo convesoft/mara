@@ -29,3 +29,5 @@ More measurements from pull requests 415 and 426, both on 2026-12-26:
 - On a processor with slow and fast cores, `per_row_growth_per_doubling` failed at 2.31× and 2.41×, and `results_read_growth_per_doubling` at 2.35×, also with the engine of `main`. With `taskset` on the fast cores alone all 49 passed. "Measure work and scaling" in [performance](../docs/performance.mara.md) describes such a run.
 
 So a local failure without `taskset` on such a processor says nothing about the code. The failure of the first paragraph was on a machine of the other kind and stays open.
+
+- [ ] Do the same for `results::results_read_growth_per_doubling`, which measures another workload: find whether 2.33× on the 32-thread machine was an outlier, then make the measurement robust without loosening the limit, or fix the growth

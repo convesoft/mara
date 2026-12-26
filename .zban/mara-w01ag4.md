@@ -25,7 +25,7 @@ wait
 
 Three of the six failed at `crates/mara/tests/code/postgres.rs:503`, with `left: []` where the rows of the test functions are expected. Alone the test takes about 2.6 s.
 
-Cause: probably one of the two time limits of a grammar, which count wall-clock time. Loading may take 10 s and a parse 1 s plus one second per 256 KiB (`crates/mara/src/grammar.rs:65-70`). After either one the file has no declarations, and Mara says so in an `unavailable-grammar` diagnostic. The helper `declarations::rows` (`crates/mara/tests/code/declarations.rs:105`) reads only the rows, so the test drops the diagnostic. Which of the limits is hit was not found out.
+Cause: probably a time limit of the grammar, which counts wall-clock time. A parse may take 1 s plus one second per 256 KiB (`crates/mara/src/grammar.rs:68-70`). Loading may take 10 s in the product, but 60 s in this suite (`LOAD_MS` in `crates/mara/tests/code/main.rs:86`), so the limit of the parse is the likelier one. After either one the file has no declarations, and Mara says so in an `unavailable-grammar` diagnostic. The helper `declarations::rows` (`crates/mara/tests/code/declarations.rs:105`) reads only the rows, so the test drops the diagnostic. Which of the limits is hit was not found out.
 
 mara-ckfy81 closed the same kind of failure for the shell grammar. See REQ-TEST-DECLARATIONS in [results](../docs/results.mara.md) and ADR-GRAMMAR-WATCHDOG-THREAD in [code](../docs/code.mara.md).
 

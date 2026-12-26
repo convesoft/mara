@@ -23,5 +23,6 @@ See REQ-BROWSER-LOCAL-WORKSPACE and REQ-NODE-LIBRARY in [hosts](../docs/hosts.ma
 Checked: the breaks were made for mara-0zd3h5 and not repeated here. At `ac3da879` the lines are the same, and the only unit test in `rules/browser.rs` is about how many rounds a run keeps.
 
 - [ ] A native unit test shows that `replay` reports the overflow from `stdout_length` alone, with `stdout` no longer than the bound
+- [ ] A test through `supplied` in `crates/mara-wasm/src/lib.rs`, or through a browser, fails when `stdout_length` is ignored or always the largest number. The unit test of `replay` does not reach that line
 - [ ] A test fails for each of the other three breaks, or the check is removed because it cannot matter
 - [ ] The breaks and the tests that fail are listed here
