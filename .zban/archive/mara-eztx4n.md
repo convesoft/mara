@@ -1,6 +1,6 @@
 ---
 title: Read Blood test results in mara results read
-status: in-progress
+status: done
 type: feature
 priority: low
 tags:
@@ -12,6 +12,7 @@ blocked_by:
 related:
   - mara-yp4pek
 created_at: 2026-12-26T21:59:35Z
+closed_at: 2026-12-26T23:45:56Z
 ---
 
 **Outcome.** `mara results read` turns the JSON report of `blood test --json` into test cases that match the Blood tests found in source. This pays off once a Blood project has accepted requirements with tests, so its priority is low.
@@ -79,3 +80,12 @@ Ruled out: dropping titles with escapes, which hid a name that occurs twice, and
 - A bracket closed by another kind refuses the source, and a test that did not compile needs the field `observation` too.
 - Not changed: a report that was edited to name another `engine` than its observation. Blood refuses such a test itself, so its reports have no such pass, and Mara cannot detect an edited report in general.
 - Not changed, from the fourth review: `test "t"` and `test "std.t"` in one file without a namespace are `ambiguous` for the case `std.t`. Another case of the report could tell them apart, but no test gets a wrong result, and another title resolves it. The guide says so.
+
+## Summary of Changes
+
+- `mara results read --reporter blood --source <file>...` reads the report of `blood test --json` from Blood 0.0.24. It finds each case by the namespace and title of the tests in the sources.
+- Names that occur twice are `ambiguous`, and a report that Blood refused, cut short or counts differently is refused.
+- Proof: `pnpm run checks:fast`, and a live run in a fresh lean project with `mara code add blood` and Blood 0.0.24. `tests-passed` passed for a passing test and for a `prop` with an escaped title. It failed for a failing test and for another candidate. A cached pass passed.
+- Limits: mara-sryn9a, a case with two places of which Mara indexes one. It is in the lean rules that all runners share.
+
+Mara items: REQ-READ-TEST-REPORT, REQ-LEAN-TEST-RESULTS, REQ-LEAN-TEST-GATE, ADR-BLOOD-JSON-REPORT.
