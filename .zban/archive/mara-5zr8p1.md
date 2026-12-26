@@ -73,7 +73,17 @@ Four earlier dispatches failed in Prepare, because npm has the version of `main`
 ## Summary of Changes
 
 - `.github/workflows/release.yml`: the job Grammar catalog holds the check and starts after Prepare. Dry run needs it beside Verify install.
-- `packages/mara-npm/tests/workflow.test.ts`: the tests hold the new order in a dry run and in a live run. The model fails on a condition it cannot read whole and on a value the test does not set. The Publish cases set each job before Dry run by itself.
+- `packages/mara-npm/tests/workflow.test.ts`: the tests hold the new order in a dry run and in a live run. The model fails on a condition it cannot read whole and on a value the test does not set. One test pins that Publish waits for Prepare and Dry run alone, and the Publish cases are those of `main`.
 - `docs/distribution.mara.md`, the comment in `crates/mara/tests/code/add.rs` and the test counts in `AGENTS.md` follow.
 
-Proof: a script applies thirteen edits to the workflow one at a time, the six of the three reviews among them, and each fails a workflow test, while the unedited workflow passes. `pnpm run checks:fast` exits 0 with 1,095 nextest and 255 Vitest cases. ADR-DISPATCHED-RELEASE holds unchanged.
+Proof: a script applies fifteen edits to the workflow one at a time, the eight of the four reviews among them, and each fails a workflow test, while the unedited workflow passes. `pnpm run checks:fast` exits 0 with 1,095 nextest and 255 Vitest cases. ADR-DISPATCHED-RELEASE holds unchanged.
+
+## Review of `ff8cc626`
+
+An independent thermo-nuclear review cleared the workflow a fourth time and confirmed the two fixes. It blocked the merge on one regression of the tests: the case of a failed Build now gave Pack dispatcher the result `success`, so no Publish case had a failed Pack dispatcher, and Publish could run unless Pack dispatcher passed. `main` rejects that edit.
+
+Cause: the Publish cases were rebuilt twice in this pull request to set the jobs before Dry run apart, and each version lost a case of `main`. The next commit takes them back to those of `main` and adds one test that Publish waits for Prepare and Dry run alone. With that, the condition of Publish can read no other job, so the cases need not vary the others.
+
+The same commit closes a gap that `main` has too: a folded condition that goes on after a blank line was read up to that line.
+
+Ruled out: Publish cases that give each earlier job its own result. They restate the graph of the jobs by hand, and two reviews each found a state they got wrong.
