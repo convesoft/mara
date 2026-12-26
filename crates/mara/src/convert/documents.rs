@@ -208,7 +208,7 @@ impl<'s> Conversion<'s> {
             }
             for (number, item) in source.parsed.items.iter().enumerate() {
                 let Some(id) = item.value("id") else { continue };
-                for row in item.rows.iter().filter(|row| row.link.is_some()) {
+                for row in &item.rows {
                     let fragment = row.link.as_ref().and_then(|link| link.fragment.clone());
                     if let Some(target) = fragment {
                         let edge = (item.mid.clone(), row.name.clone(), target);
@@ -315,7 +315,7 @@ impl<'s> Conversion<'s> {
                 status = true;
                 let cell = match self.vocabulary.status(value) {
                     Some(name) => label(name),
-                    None => cell(value),
+                    None => escape(value),
                 };
                 rows.push((STATUS.to_owned(), cell));
                 continue;
@@ -333,7 +333,7 @@ impl<'s> Conversion<'s> {
                     } else if let Some(target) = self.resolve(value) {
                         rows.extend(self.edge(me, &relation.name, target));
                     } else {
-                        rows.push((key.to_owned(), cell(value)));
+                        rows.push((key.to_owned(), escape(value)));
                     }
                 }
                 Role::Inverse(relation) => {
@@ -361,7 +361,7 @@ impl<'s> Conversion<'s> {
                         .and_then(|field| field.values.as_ref())
                         .and_then(|values| values.iter().find(|(written, _)| written == value))
                         .map(|(_, name)| label(name));
-                    rows.push((key.to_owned(), named.unwrap_or_else(|| cell(value))));
+                    rows.push((key.to_owned(), named.unwrap_or_else(|| escape(value))));
                 }
             }
         }
@@ -412,7 +412,11 @@ impl<'s> Conversion<'s> {
                 let marks = rule.trim_end_matches(['\n', '\r']);
                 let mut new = format!("<hr>{}", &rule[marks.len()..]);
                 let next = &text[range.end..];
-                if !next.is_empty() && !next.lines().next().unwrap_or_default().trim().is_empty() {
+                if next
+                    .lines()
+                    .next()
+                    .is_some_and(|line| !line.trim().is_empty())
+                {
                     new.push('\n');
                 }
                 replacements.push((range, new));
@@ -614,7 +618,7 @@ impl<'s> Conversion<'s> {
                 let holder = Holder::Block(index, block_number);
                 let mut rows = vec![
                     ("type".to_owned(), label(&block.flavour)),
-                    ("id".to_owned(), cell(&block.id)),
+                    ("id".to_owned(), escape(&block.id)),
                 ];
                 if !item.status
                     && let Some(status) = status
@@ -818,12 +822,6 @@ pub fn needs_mid(block: &Block) -> bool {
         .iter()
         .find(|meta| meta.key == "mid")
         .is_none_or(|meta| !is_mid(&meta.value))
-}
-
-/// A value as a cell: a value that a cell cannot hold as it is, which validation reports, is
-/// written with its `|` escaped.
-fn cell(value: &str) -> String {
-    write::cell(value).unwrap_or_else(|_| escape(value))
 }
 
 /// `value` with `|` as `\|`, as a cell writes it.

@@ -14,8 +14,8 @@ use mara_engine::write::UNREADABLE_EDIT;
 
 use super::author::session::{Edit, Session};
 use super::{
-    Args, Argument, Context, FAILURE, FORMAT_VERSION, Failure, Kind, Operation, Opt, REJECTED,
-    Response, Run, project_path, write_diagnostics,
+    Args, Argument, Context, FAILURE, FORMAT_VERSION, Failure, Kind, Operation, Opt, Response, Run,
+    project_path, write_diagnostics,
 };
 
 pub const ITEM_MOVE: Operation = Operation {
@@ -69,15 +69,11 @@ const LINE: Opt = Opt {
 };
 
 fn refused(error: RelinkError) -> Failure {
-    let status = match error.code {
-        "invalid-argument" => REJECTED,
-        _ => FAILURE,
-    };
     Failure {
         code: error.code,
         message: error.message,
         diagnostics: error.diagnostics,
-        status,
+        status: FAILURE,
     }
 }
 

@@ -187,7 +187,7 @@ pub(super) fn library_fault(souffle: &Path, stderr: &[u8]) -> Option<String> {
     let stderr = String::from_utf8_lossy(stderr);
     let (_, rest) = stderr.split_once("error while loading shared libraries: ")?;
     let line = rest.lines().next().unwrap_or_default();
-    let library = line.split(':').next().unwrap_or(line);
+    let library = line.split(':').next()?;
     let place = match interpreter(souffle)
         .ok()
         .flatten()
