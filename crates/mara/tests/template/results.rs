@@ -624,9 +624,10 @@ const fn identity<F: Fn() + Copy + 'static>(_: F) -> TypeId {
 /// The test of each runner's real report. Each is another test, and holds the runner that it is
 /// here for to the checks of [`hold`].
 #[rustfmt::skip]
-const REAL_REPORTS: [(&str, TypeId); 8] = [
+const REAL_REPORTS: [(&str, TypeId); 9] = [
     ("apex", identity(a_real_apex_report_gives_each_contract_the_results_of_its_own_tests)),
     ("bats", identity(a_real_bats_report_gives_each_contract_the_results_of_its_own_tests)),
+    ("blood", identity(a_real_blood_report_gives_each_contract_the_results_of_its_own_tests)),
     ("go-test", identity(a_real_go_report_gives_each_contract_the_results_of_its_own_tests)),
     ("lspec", identity(a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests)),
     ("nextest", identity(a_real_nextest_report_gives_each_contract_the_results_of_its_own_tests)),
@@ -1315,6 +1316,136 @@ fn a_real_lspec_report_gives_each_contract_the_results_of_its_own_tests() {
         &args,
         &shown,
     );
+}
+
+/// The package in `fixtures/results/blood`, with its markers, and its report, made by Blood 0.0.24
+/// after a run without the tests `doubles` and `doubling is even`. Blood remembered the pass of the
+/// others.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_real_blood_report_gives_each_contract_the_results_of_its_own_tests() {
+    let code = sources(
+        "blood",
+        "",
+        &["src/bare_tests.blood", "src/store_tests.blood"],
+    );
+    let project = linked("blood", "src/**/*.blood", &code);
+    let report = beside(&project, "blood.json", &project.path());
+    let expected = [
+        "REQ-BARE|src/bare_tests.blood|2|has no namespace|has no namespace|pass",
+        "REQ-BELOW|src/store_tests.blood|51|reads v1.2|notes.store.deep.reads v1.2|pass",
+        "REQ-CRASH|src/store_tests.blood|36|overflows the stack|notes.store.overflows the stack|fail",
+        "REQ-DOES-NOT-COMPILE|src/store_tests.blood|27|does not compile|notes.store.does not compile|error",
+        "REQ-DOTTED|src/store_tests.blood|8|keeps v1.2 names|notes.store.keeps v1.2 names|pass",
+        "REQ-DOUBLE|src/store_tests.blood|5|doubles|notes.store.doubles|pass",
+        // Blood reports the title without its escapes.
+        "REQ-ESCAPED|src/store_tests.blood|40|says \\\"hello\\\"||not_run",
+        "REQ-FAILS|src/store_tests.blood|11|trims|notes.store.trims|fail",
+        "REQ-PROPERTY|src/store_tests.blood|21|doubling is even|notes.store.doubling is even|pass",
+        // One title below two namespaces.
+        "REQ-SAME-TITLE-BELOW|src/store_tests.blood|48|reads|notes.store.deep.reads|pass",
+        "REQ-SAME-TITLE|src/store_tests.blood|43|reads|notes.store.reads|pass",
+        "REQ-SEEDED|src/store_tests.blood|24|adds itself|notes.store.adds itself|pass",
+        "REQ-SKIPPED|src/store_tests.blood|14|syncs|notes.store.syncs|skipped",
+        "REQ-SKIPS-ITSELF|src/store_tests.blood|18|asks the server|notes.store.asks the server|skipped",
+        "REQ-TIMEOUT|src/store_tests.blood|30|never ends|notes.store.never ends|fail",
+    ];
+    let shown = Shown {
+        states: &expected,
+        unmatched: &[["notes.store.says \"hello\"", "unknown_file"]],
+        passed: &[
+            "REQ-BARE",
+            "REQ-BELOW",
+            "REQ-DOTTED",
+            "REQ-DOUBLE",
+            "REQ-PROPERTY",
+            "REQ-SAME-TITLE",
+            "REQ-SAME-TITLE-BELOW",
+            "REQ-SEEDED",
+        ],
+    };
+    let args = [
+        &*report,
+        "--reporter",
+        "blood",
+        "--source",
+        "src/bare_tests.blood",
+        "--source",
+        "src/store_tests.blood",
+    ];
+    hold(
+        a_real_blood_report_gives_each_contract_the_results_of_its_own_tests,
+        &project,
+        &args,
+        &shown,
+    );
+}
+
+/// Blood 0.0.24 decodes the titles of its report. `a\\n` in source is then what source has for the
+/// failed test with a line feed, and four dollar signs are the two of another test.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_case_gives_no_result_to_a_test_with_a_title_like_its_own() {
+    const TITLES: &str = "src/title_tests.blood";
+    let code = sources("blood", "", &[TITLES]);
+    let project = linked("blood", "src/**/*.blood", &code);
+    let report = beside(&project, "blood-titles.json", &project.path());
+    let args = [&*report, "--reporter", "blood", "--source", TITLES];
+    let cases = read(&project, &args, "now");
+    assert_eq!(
+        states(&project, &cases),
+        [
+            r"REQ-BACKSLASH|src/title_tests.blood|7|a\\n||not_run",
+            "REQ-DOLLARS|src/title_tests.blood|13|costs $$$$5||not_run",
+            "REQ-DOLLAR|src/title_tests.blood|10|costs $$5||not_run",
+            r"REQ-LETTER|src/title_tests.blood|19|is \x41||not_run",
+            r"REQ-LINE-FEED|src/title_tests.blood|4|a\n||not_run",
+            // Its own, and not the pass of `is \x41` in the namespace above.
+            "REQ-OTHER-LETTER|src/title_tests.blood|27|is A|esc.other.is A|fail",
+            "REQ-OTHER-PLAIN|src/title_tests.blood|30|is plain|esc.other.is plain|fail",
+            "REQ-PLAIN|src/title_tests.blood|22|is plain|esc.is plain|pass",
+            r#"REQ-QUOTES|src/title_tests.blood|16|says \"hello\"||not_run"#,
+        ]
+    );
+    let supplied = supply(&project, &cases, "now", true);
+    let ids = [
+        "REQ-PLAIN",
+        "REQ-LINE-FEED",
+        "REQ-BACKSLASH",
+        "REQ-OTHER-LETTER",
+    ];
+    let outcomes = ids.map(|id| gate(&project, id, &supplied).0);
+    assert_eq!(outcomes, ["passed", "failed", "failed", "failed"]);
+}
+
+/// Two packages can have one namespace, and the report of a run in one of them does not say which.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_test_of_the_same_name_in_two_packages_proves_neither() {
+    const FILES: [&str; 2] = ["a/x_tests.blood", "b/x_tests.blood"];
+    let source = report_fixture("blood/src/bare_tests.blood");
+    let other = source.replace("REQ-BARE", "REQ-OTHER");
+    let code = [(FILES[0].to_owned(), source), (FILES[1].to_owned(), other)];
+    let project = linked("blood", "**/*.blood", &code);
+    let report = beside(&project, "blood.json", &project.path());
+    let mut args = vec![&*report, "--reporter", "blood"];
+    args.extend(FILES.iter().flat_map(|file| ["--source", *file]));
+    let cases = read(&project, &args, "now");
+    let row = |contract: &str, file: &str| {
+        format!("{contract}|{file}|2|has no namespace|has no namespace|ambiguous")
+    };
+    let expected = [row("REQ-BARE", FILES[0]), row("REQ-OTHER", FILES[1])];
+    assert_eq!(states(&project, &cases), expected);
+    let supplied = supply(&project, &cases, "now", true);
+    for id in ["REQ-BARE", "REQ-OTHER"] {
+        assert_eq!(gate(&project, id, &supplied).0, "failed", "{id}");
+    }
 }
 
 /// The project in `fixtures/results/apex`, with its markers, and its reports, made by the

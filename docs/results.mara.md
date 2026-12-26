@@ -282,7 +282,7 @@ Mara cannot place these cases, and the test is `not_run`:
 
 ## Match Blood cases to linked tests
 
-[Blood](https://github.com/anomalyco/blood) is pre-alpha, and its report can change between releases. Mara reads the report of Blood 0.0.24.
+[Blood](https://github.com/anomalyco/blood) is pre-alpha, and its report can change between releases. Mara reads the report of Blood 0.0.24. It finds the [tests in source](#test-declarations) only at grammar level, for which the [catalog has no entry yet](code.mara.md#blood-files).
 
 Run the tests with `--json` and convert the output. Name each file that holds tests:
 
@@ -312,7 +312,7 @@ Query the rows as for nextest. See [what Mara reads from each runner](#what-mara
 | `@skip`, `std.test.skip`, another `@target`, or not run because of `--fail-fast` | `skipped` |
 | Left out by a filter | `not_run` |
 
-Mara cannot place these cases, and the test is `not_run`. The case has an empty path, and if it failed, `tests-passed` is unavailable:
+Mara cannot place these cases. The case has an empty path, and the test is `not_run`, so it proves nothing:
 
 - A test whose title has an escape, as `"says \"hello\""` or `"costs $$5"`. The report has the title without its escapes, which can be the title of another test as source writes it.
 - A test whose title is a raw or a block string.
@@ -802,7 +802,7 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 | Type | Decision |
 | --- | --- |
 | ID | ADR-BLOOD-JSON-REPORT |
-| Status | Draft |
+| Status | Accepted |
 | Justifies | [REQ-READ-TEST-REPORT](#01MAF9GSPE1MZA087RS4QKC7E4) |
 
 - **Decision** Read the object that `blood test --json` prints, because Blood has no JUnit option and its other output is for people. The report has no format version, so Mara refuses an unknown `stop` value, a missing field and counts that differ from the tests. The reader was made for Blood 0.0.24.
