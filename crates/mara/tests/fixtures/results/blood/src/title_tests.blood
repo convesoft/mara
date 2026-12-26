@@ -1,0 +1,30 @@
+namespace esc
+
+// @mara verifies REQ-LINE-FEED
+test "a\n" { assert "a" == "b" }
+
+// @mara verifies REQ-BACKSLASH
+test "a\\n" { assert "a" == "a" }
+
+// @mara verifies REQ-DOLLAR
+test "costs $$5" { assert "a" == "a" }
+
+// @mara verifies REQ-DOLLARS
+test "costs $$$$5" { assert "a" == "a" }
+
+// @mara verifies REQ-QUOTES
+test "says \"hello\"" { assert "a" == "a" }
+
+// @mara verifies REQ-LETTER
+test "is \x41" { assert "a" == "a" }
+
+// @mara verifies REQ-PLAIN
+test "is plain" { assert "a" == "a" }
+
+namespace esc.other
+
+// @mara verifies REQ-OTHER-LETTER
+test "is A" { assert "a" == "b" }
+
+// @mara verifies REQ-OTHER-PLAIN
+test "is plain" { assert "a" == "b" }

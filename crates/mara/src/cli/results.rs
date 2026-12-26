@@ -6,6 +6,7 @@
 
 mod apex;
 mod bats;
+mod blood;
 mod cases;
 mod go_test;
 mod lspec;
@@ -26,7 +27,7 @@ use super::output::{self, OUTPUT};
 use super::{
     Args, Argument, Context, FORMAT_VERSION, Failure, Kind, Operation, Opt, Response, Run, SUCCESS,
 };
-use runners::{Description, Paths, Placing, RUNNERS, Reader, Report, Reports, Runner};
+use runners::{Description, Paths, Placing, RUNNERS, Reader, Report, Reports, Runner, Source};
 
 pub const READ: Operation = Operation {
     words: &["results", "read"],
@@ -40,12 +41,12 @@ pub const READ: Operation = Operation {
     run: Run::Command(results_read),
 };
 
-/// `--reporter`, the option of each runner that has one, `--candidate` and `--output`.
+/// `--reporter`, each option of a runner once, `--candidate` and `--output`.
 const OPTIONS: [Opt; runners::OPTIONS + 3] = {
     let mut options = [REPORTER; runners::OPTIONS + 3];
     let (mut runner, mut next) = (0, 1);
     while runner < RUNNERS.len() {
-        if let Some(option) = RUNNERS[runner].option() {
+        if let Some(option) = runners::new_option(runner) {
             options[next] = *option;
             next += 1;
         }
@@ -95,16 +96,21 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
         Runner::named(args.required("results read", &REPORTER)?).map_err(Failure::rejected)?;
     let candidate = args.required("results read", &CANDIDATE)?;
     let root = context.root()?;
-    for other in RUNNERS.iter().filter(|other| other.name != runner.name) {
-        let given = other
-            .option()
-            .filter(|option| args.value(option.name).is_some());
-        if let Some(option) = given {
-            return Err(Failure::rejected(format!(
-                "`--{}` is an option for `{}`, not for `{}`",
-                option.name, other.name, runner.name
-            )));
+    let own = runner.option().map(|option| option.name);
+    for option in RUNNERS.iter().filter_map(Runner::option) {
+        if own == Some(option.name) || args.value(option.name).is_none() {
+            continue;
         }
+        let has_it = |other: &&Runner| other.option().is_some_and(|o| o.name == option.name);
+        let others: Vec<String> = (RUNNERS.iter().filter(has_it))
+            .map(|other| format!("`{}`", other.name))
+            .collect();
+        return Err(Failure::rejected(format!(
+            "`--{}` is an option for {}, not for `{}`",
+            option.name,
+            others.join(" and "),
+            runner.name
+        )));
     }
     let reader = reader(context, args, runner, &root)?;
     let mut reports = Vec::new();
@@ -178,6 +184,28 @@ fn reader(
                 cwd: context.cwd()?,
                 root,
             })
+        }
+        Placing::Sources {
+            option,
+            invalid,
+            reader,
+        } => {
+            args.required("results read", option)?;
+            let cwd = context.cwd()?.to_owned();
+            let paths = Paths {
+                given: args.values(option.name).collect(),
+                cwd: &cwd,
+                root,
+            };
+            let mut sources = Vec::new();
+            for (given, path) in paths.sources()? {
+                sources.push(Source {
+                    given: given.to_owned(),
+                    path,
+                    bytes: read(context, given)?,
+                });
+            }
+            reader(&sources).map_err(|why| Failure::new(invalid, why))
         }
     }
 }

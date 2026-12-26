@@ -1,11 +1,12 @@
 //! The runners whose reports `results read` takes (ADR-REPORTER-PROFILES in
 //! `docs/results.mara.md`). A new runner is an entry of [`RUNNERS`] with its reader.
 
+use std::fs;
 use std::path::Path;
 
 use super::super::{Failure, Kind, Opt};
-use super::cases::Case;
-use super::{apex, bats, go_test, lspec, nextest, pg_prove, pytest, vitest};
+use super::cases::{Case, below};
+use super::{apex, bats, blood, go_test, lspec, nextest, pg_prove, pytest, vitest};
 
 /// A test runner, as `--reporter` names it.
 pub struct Runner {
@@ -40,6 +41,13 @@ pub enum Placing {
         option: Opt,
         reader: fn(&Paths) -> Result<Reader, Failure>,
     },
+    /// The files of the project that `option` names. `invalid` is the error code when `reader`
+    /// refuses one of them.
+    Sources {
+        option: Opt,
+        invalid: &'static str,
+        reader: fn(&[Source]) -> Result<Reader, String>,
+    },
 }
 
 /// Decodes a report, normalizes it into cases and places each, or tells why it is no report of the
@@ -72,6 +80,46 @@ pub struct Paths<'a> {
     /// The canonical project root.
     pub root: &'a Path,
 }
+
+/// A file of the project that an option names.
+pub struct Source {
+    /// As given: relative to the working directory.
+    pub given: String,
+    /// Relative to the project root.
+    pub path: String,
+    pub bytes: Vec<u8>,
+}
+
+impl Paths<'_> {
+    /// The files that this names, each once, as given and relative to the project root.
+    pub fn sources(&self) -> Result<Vec<(&str, String)>, Failure> {
+        let mut sources: Vec<(&str, String)> = Vec::new();
+        for given in &self.given {
+            let file = fs::canonicalize(self.cwd.join(given)).map_err(|error| {
+                Failure::new("io-error", format!("cannot read {given}: {error}"))
+            })?;
+            let source = below(self.root, &file).filter(|_| file.is_file());
+            let source = source.ok_or_else(|| {
+                Failure::rejected(format!("`--source {given}` is no file in the project"))
+            })?;
+            if sources.iter().all(|(_, known)| *known != source) {
+                sources.push((given, source));
+            }
+        }
+        Ok(sources)
+    }
+}
+
+/// `--source <file>`, which every runner has whose report names no file.
+const SOURCE: Opt = Opt {
+    repeatable: true,
+    ..option(
+        "source",
+        "file",
+        "A file with the tests that ran, relative to the working directory. `lspec` and `blood` \
+         need each one.",
+    )
+};
 
 /// Every runner, in the order in which the usage and messages name them and their options.
 pub const RUNNERS: &[Runner] = &[
@@ -159,17 +207,11 @@ pub const RUNNERS: &[Runner] = &[
         help: " for its console report in color",
         reports: Reports::File,
         placing: Placing::Paths {
-            option: Opt {
-                repeatable: true,
-                ..option(
-                    "source",
-                    "file",
-                    "A file with the tests that ran, relative to the working directory. LSpec \
-                     needs each one.",
-                )
-            },
+            option: SOURCE,
             reader: |paths| {
-                let sources = lspec::sources(paths)?;
+                let sources: Vec<String> = (paths.sources()?.into_iter())
+                    .map(|(_, path)| path)
+                    .collect();
                 Ok(Box::new(move |report| lspec::cases(report, &sources)))
             },
         },
@@ -189,6 +231,19 @@ pub const RUNNERS: &[Runner] = &[
             reader: |project| {
                 let classes = apex::Classes::read(project)?;
                 Ok(Box::new(move |report| apex::cases(report, &classes)))
+            },
+        },
+    },
+    Runner {
+        name: "blood",
+        help: " for the output of `blood test --json`",
+        reports: Reports::File,
+        placing: Placing::Sources {
+            option: SOURCE,
+            invalid: "invalid-source",
+            reader: |sources| {
+                let tests = blood::Tests::read(sources)?;
+                Ok(Box::new(move |report| blood::cases(report, &tests)))
             },
         },
     },
@@ -222,20 +277,48 @@ impl Runner {
         })
     }
 
-    /// The option that only this runner has.
+    /// The option that places the cases of this runner. Runners can share one.
     pub const fn option(&self) -> Option<&Opt> {
         match &self.placing {
             Placing::Report(_) => None,
-            Placing::Description { option, .. } | Placing::Paths { option, .. } => Some(option),
+            Placing::Description { option, .. }
+            | Placing::Paths { option, .. }
+            | Placing::Sources { option, .. } => Some(option),
         }
     }
 }
 
-/// How many runners have an option.
+/// The option of the runner at `index` in [`RUNNERS`], unless an earlier runner has it too.
+pub const fn new_option(index: usize) -> Option<&'static Opt> {
+    let Some(option) = RUNNERS[index].option() else {
+        return None;
+    };
+    let mut earlier = 0;
+    while earlier < index {
+        if let Some(known) = RUNNERS[earlier].option()
+            && is_same(known.name, option.name)
+        {
+            return None;
+        }
+        earlier += 1;
+    }
+    Some(option)
+}
+
+const fn is_same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut index = 0;
+    while index < a.len() && index < b.len() && a[index] == b[index] {
+        index += 1;
+    }
+    index == a.len() && index == b.len()
+}
+
+/// How many options the runners have.
 pub const OPTIONS: usize = {
     let (mut count, mut index) = (0, 0);
     while index < RUNNERS.len() {
-        count += RUNNERS[index].option().is_some() as usize;
+        count += new_option(index).is_some() as usize;
         index += 1;
     }
     count

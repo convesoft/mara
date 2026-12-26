@@ -1,0 +1,2 @@
+// @mara verifies REQ-BARE
+test "has no namespace" { assert notes.store.double(1) == 2 }

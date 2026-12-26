@@ -29,7 +29,7 @@ struct Read {
 }
 
 /// Every runner, each with its report of [`groups`] files, crates, packages or classes.
-const READS: [Read; 8] = [
+const READS: [Read; 9] = [
     Read {
         reporter: "nextest",
         report: "junit.xml",
@@ -98,6 +98,14 @@ const READS: [Read; 8] = [
         file_reads: |_| 2,
         rows: CASES,
         path: "force-app/0/classes/A0Test.cls",
+    },
+    Read {
+        reporter: "blood",
+        report: "blood.json",
+        option: &["--source=src/all_tests.blood"],
+        file_reads: |_| 2,
+        rows: CASES,
+        path: "src/all_tests.blood",
     },
 ];
 
@@ -258,6 +266,29 @@ fn apex(root: &Path, size: usize) -> Value {
     json!({"summary": {"testRunId": "run"}, "tests": tests})
 }
 
+/// Writes a Blood source with [`groups`] namespaces below `root`, each of [`CASES`] tests, and gives
+/// the report of its tests.
+fn blood(root: &Path, size: usize) -> Value {
+    let (mut source, mut tests) = (String::new(), Vec::new());
+    for group in 0..groups(size) {
+        writeln!(source, "namespace app.g{group}\n").unwrap();
+        for test in 0..CASES {
+            writeln!(source, "test \"t{test}\" {{ assert f(\"${{g()}}\") }}").unwrap();
+            tests.push(json!({
+                "name": format!("app.g{group}.t{test}"), "refusal": "", "cached": false,
+                "observation": {"stop": "Complete", "ran": 1},
+            }));
+        }
+    }
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/all_tests.blood"), source).unwrap();
+    let count = tests.len();
+    json!({
+        "listing": false, "choices": tests, "exclusions": [], "refusals": [], "picked": count,
+        "executed": count, "cached": 0, "passed": count, "failed": 0, "skipped": 0, "refused": 0,
+    })
+}
+
 /// A corpus of each size with the reports of [`READS`] and what describes their tests. In that of
 /// nextest, every tenth case is flaky.
 fn corpora() -> Vec<(usize, Corpus)> {
@@ -308,6 +339,7 @@ fn corpora() -> Vec<(usize, Corpus)> {
         fs::write(root.join("go-test.json"), report).unwrap();
         fs::write(root.join("go-list.json"), list).unwrap();
         fs::write(root.join("apex.json"), apex(&root, size).to_string()).unwrap();
+        fs::write(root.join("blood.json"), blood(&root, size).to_string()).unwrap();
         (size, corpus)
     };
     PULL_REQUEST_SIZES.into_iter().map(corpus).collect()

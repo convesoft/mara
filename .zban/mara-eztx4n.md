@@ -1,6 +1,6 @@
 ---
 title: Read Blood test results in mara results read
-status: todo
+status: in-progress
 type: feature
 priority: low
 tags:
@@ -39,10 +39,23 @@ created_at: 2026-12-26T21:59:35Z
 
 Follow [Add a runner](../docs/results.mara.md#add-a-runner).
 
-- [ ] Get the maintainer's answer about cached passes, and record it in the decision that says why Mara reads this report.
-- [ ] Capture real reports with a pass, a failed assertion, a test that does not compile, a skipped test and a cached pass. Give each `stop` value a result, and refuse an unknown one.
+- [x] Get the maintainer's answer about cached passes, and record it in the decision that says why Mara reads this report.
+- [x] Capture real reports with a pass, a failed assertion, a test that does not compile, a skipped test and a cached pass. Give each `stop` value a result, and refuse an unknown one.
 - [ ] Match each case to its test by namespace and title, also when the title holds dots. Tests of equal names in two packages prove neither.
 - [ ] Run `results read`, `test-results` and `tests-passed` on a disposable project with a linked passing test and a failing one. Keep missing, ambiguous and stale evidence from passing.
-- [ ] Document how to produce and import the report, what identifies a case, which cases cannot be placed, and the Blood release that the reader was tested with.
+- [x] Document how to produce and import the report, what identifies a case, which cases cannot be placed, and the Blood release that the reader was tested with.
 
 Implements REQ-READ-TEST-REPORT, REQ-LEAN-TEST-RESULTS and REQ-LEAN-TEST-GATE.
+
+**Answer of the maintainer, 2026-12-26.** A cached pass counts as `pass`. The guide tells CI to set `BLOOD_NO_VERDICT_CACHE=1`, so that every test executes there. ADR-BLOOD-JSON-REPORT records it.
+
+## The reader without the grammar
+
+The reader is in `crates/mara/src/cli/results/blood.rs`, and ADR-BLOOD-JSON-REPORT is Draft. These need the grammar and `queries/blood/tests.scm` of mara-raza38:
+
+- The row of `blood` in `REAL_REPORTS` in `crates/mara/tests/template/results.rs`, with its test of the lean views. `every_runner_has_a_test_of_its_real_report` fails until it exists. The sources in `crates/mara/tests/fixtures/results/blood/` have their markers.
+- Links between the guide and the test declarations of Blood, then the acceptance of the decision.
+
+Runs of Blood 0.0.24 on 2026-12-26 showed every `stop` value: `Timeout` with `@timeout`, `Crash` with endless recursion, `Gap` with the same test in `--engine vm`, and `Drift` with `--replay` after an edit of the test. A test with `@skip` is in `exclusions` and not in `choices`. A test without a verdict is also in the top-level `refusals`, so only a refusal that names no test refuses the report.
+
+One file can have several `namespace` lines, and a test above the first has only its title as a name. The test query gives no suite, so tests of one title in one file are `ambiguous`, also below different namespaces.

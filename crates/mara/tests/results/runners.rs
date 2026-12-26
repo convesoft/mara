@@ -1,7 +1,8 @@
 //! The runners whose reports `results read` takes. Each has its real reports in
 //! `tests/fixtures/results`, with the sources of their tests, and what the cases need that
 //! `main.rs` checks for every runner. The reports are of nextest 0.9.152, Vitest, pytest 9.2.0,
-//! Go 1.27.5, Bats, pg_prove, LSpec 3 and the Salesforce CLI 2.162.7.
+//! Go 1.27.5, Bats, pg_prove, LSpec 3, the Salesforce CLI 2.162.7 and
+//! Blood 0.0.24.
 
 use std::fs;
 use std::path::Path;
@@ -34,7 +35,7 @@ pub struct Runner {
     pub repeated: fn() -> (Vec<String>, Vec<Value>),
 }
 
-/// The option that only this runner has, and needs.
+/// The option that places the cases of this runner, which it needs.
 pub struct RunnerOption {
     pub name: &'static str,
     /// What the usage calls its value.
@@ -86,7 +87,7 @@ pub struct Outside {
 const NO_OPTION: &str = "the report itself places its cases, so the runner has no option";
 
 /// Every runner that `results read` knows, in its order.
-pub static RUNNERS: [Runner; 8] = [
+pub static RUNNERS: [Runner; 9] = [
     Runner {
         name: "nextest",
         write: |dir| {
@@ -427,6 +428,45 @@ pub static RUNNERS: [Runner; 8] = [
                 row("r", "LoginTest.works", (1, result), (path, 0), place)
             });
             (vec![apex(&tests).to_string()], rows.into())
+        },
+    },
+    Runner {
+        name: "blood",
+        write: |dir| {
+            dir.write("blood.json", fixture("blood.json"));
+            dir.write(STORE, fixture("blood/src/store_tests.blood"));
+        },
+        reports: &["blood.json"],
+        in_directory: false,
+        option: Ok(RunnerOption {
+            name: "--source",
+            takes: "file",
+            value: STORE,
+            malformed: Ok(MalformedOption {
+                code: "invalid-source",
+                files: malformed_blood_source,
+            }),
+        }),
+        rows: |_| blood_rows(),
+        malformed: Ok(malformed_blood),
+        not_utf8: NotUtf8 {
+            fixture: "blood.json",
+            text: "keeps v1.2",
+            why: "invalid unicode",
+        },
+        outside: Err(
+            "only `--source` places a case, and it refuses a file outside the project: \
+             a_blood_report_needs_files_of_the_project",
+        ),
+        repeated: || {
+            // Blood refuses two tests of one name, so this is two runs.
+            let reports = ["Complete", "Failed"]
+                .map(|stop| blood(&[blood_test("notes.store.reads", stop)]).to_string());
+            let rows = ["pass", "fail"].map(|result| {
+                let place = (STORE, store_line("test \"reads\""));
+                row("", "notes.store.reads", (1, result), place, ("", "reads"))
+            });
+            (reports.into(), rows.into())
         },
     },
 ];
@@ -1236,6 +1276,195 @@ fn malformed_salesforce() -> Malformed {
     Malformed {
         whole: fixture("apex/sfdx-project.json"),
         rows: apex_rows(),
+        broken,
+    }
+}
+
+/// The source of the tests of Blood's report.
+pub const STORE: &str = "src/store_tests.blood";
+
+/// The first line of [`STORE`] that starts with `text`, from 1.
+fn store_line(text: &str) -> u32 {
+    let source = fixture("blood/src/store_tests.blood");
+    let at = source.lines().position(|line| line.starts_with(text));
+    at.unwrap() as u32 + 1
+}
+
+/// The rows of `blood.json` with [`STORE`] as the only source.
+fn blood_rows() -> Vec<Value> {
+    let below = store_line("namespace notes.store.deep");
+    let unknown = |case: &str, result: &str| row("", case, (1, result), ("", 0), ("", case));
+    let known = |title: &str, result: &str| {
+        let line = store_line(&format!("test \"{title}\""));
+        let case = format!("notes.store.{title}");
+        row("", &case, (1, result), (STORE, line), ("", title))
+    };
+    let deep = |title: &str, line: u32| {
+        let case = format!("notes.store.deep.{title}");
+        row("", &case, (1, "pass"), (STORE, line), ("", title))
+    };
+    let property = store_line("prop \"doubling is even\"");
+    vec![
+        // Its file is not named.
+        unknown("has no namespace", "pass"),
+        // Remembered from an earlier run, as are most that passed.
+        known("adds itself", "pass"),
+        known("asks the server", "skipped"),
+        // Another test of the file has this title, below another namespace.
+        deep("reads", below + 3),
+        deep("reads v1.2", below + 6),
+        known("does not compile", "error"),
+        known("doubles", "pass"),
+        row(
+            "",
+            "notes.store.doubling is even",
+            (1, "pass"),
+            (STORE, property),
+            ("", "doubling is even"),
+        ),
+        known("keeps v1.2 names", "pass"),
+        known("never ends", "fail"),
+        known("overflows the stack", "fail"),
+        known("reads", "pass"),
+        // Its title has escapes in source.
+        unknown("notes.store.says \"hello\"", "pass"),
+        known("trims", "fail"),
+        // Blood names it as excluded, not among the tests.
+        known("syncs", "skipped"),
+    ]
+}
+
+/// A test of a report of Blood that ended with `stop`.
+pub fn blood_test(name: &str, stop: &str) -> Value {
+    json!({
+        "name": name, "refusal": "", "cached": false,
+        "observation": {"stop": stop, "ran": 1, "detail": ""},
+    })
+}
+
+/// Blood's report of `tests`, with the counts that Blood gives them.
+pub fn blood(tests: &[Value]) -> Value {
+    let refused = |test: &&Value| {
+        test["refusal"] != ""
+            || ["Gap", "Drift"]
+                .iter()
+                .any(|s| test["observation"]["stop"] == *s)
+    };
+    let refusals: Vec<Value> = (tests.iter().filter(refused))
+        .map(|test| json!({"name": test["name"], "why": "a reason"}))
+        .collect();
+    let ended = |stops: &[&str]| {
+        let is_one = |test: &&Value| stops.iter().any(|s| test["observation"]["stop"] == *s);
+        tests.iter().filter(is_one).count()
+    };
+    let observed = |cached: bool| {
+        let is_one = |test: &&Value| test["cached"] == cached && test["observation"].is_object();
+        tests.iter().filter(is_one).count()
+    };
+    json!({
+        "listing": false, "choices": tests, "exclusions": [], "refusals": refusals,
+        "picked": tests.len(), "executed": observed(false), "cached": observed(true),
+        "passed": ended(&["Complete"]), "failed": ended(&["Failed", "Timeout", "Crash"]),
+        "skipped": ended(&["Skipped"]), "refused": refusals.len(),
+    })
+}
+
+fn malformed_blood() -> Malformed {
+    let whole = fixture("blood.json");
+    let changed = |change: fn(&mut Value)| {
+        let mut report: Value = serde_json::from_str(&whole).unwrap();
+        change(&mut report);
+        report.to_string()
+    };
+    let broken: Vec<(String, &'static [&'static str])> = vec![
+        (String::new(), &["is not JSON"]),
+        (whole[..whole.len() / 2].to_owned(), &["is not JSON"]),
+        ("{}".to_owned(), &["no `listing`"]),
+        (
+            changed(|r| r["listing"] = json!(true)),
+            &["leave out `--list`"],
+        ),
+        (
+            changed(|r| r["choices"] = Value::Null),
+            &["no list `choices`"],
+        ),
+        (
+            changed(|r| r["exclusions"] = Value::Null),
+            &["no list `exclusions`"],
+        ),
+        (
+            changed(|r| r["refusals"] = Value::Null),
+            &["no list `refusals`"],
+        ),
+        (
+            changed(|r| r["choices"][0]["observation"]["stop"] = json!("Paused")),
+            &["the unknown `stop` value `Paused`"],
+        ),
+        (
+            changed(|r| r["choices"][0]["observation"]["ran"] = Value::Null),
+            &["an `observation` without `ran`"],
+        ),
+        (
+            changed(|r| r["choices"][0]["cached"] = Value::Null),
+            &["without `cached`"],
+        ),
+        (
+            changed(|r| r["choices"][0]["name"] = Value::Null),
+            &["no text `name`"],
+        ),
+        (
+            changed(|r| r["choices"][0]["refusal"] = Value::Null),
+            &["no text `refusal`"],
+        ),
+        // A test is missing, or one of the counts.
+        (
+            changed(|r| drop(r["choices"].as_array_mut().unwrap().remove(0))),
+            &["`picked` is 14, and Mara finds 13"],
+        ),
+        (
+            changed(|r| r["exclusions"] = json!([])),
+            &["`skipped` is 2, and Mara finds 1"],
+        ),
+        (changed(|r| r["executed"] = json!(7)), &["`executed` is 7"]),
+        (changed(|r| r["cached"] = json!(6)), &["`cached` is 6"]),
+        (changed(|r| r["passed"] = json!(8)), &["`passed` is 8"]),
+        (
+            changed(|r| r["failed"] = Value::Null),
+            &["no count `failed`"],
+        ),
+        (changed(|r| r["refused"] = json!(0)), &["`refused` is 0"]),
+        (
+            changed(|r| r["choices"][0]["observation"]["stop"] = json!("Gap")),
+            &["a test without a verdict that is not in `refusals`"],
+        ),
+        // Blood ran nothing, because one namespace has two tests of one name.
+        (
+            fixture("blood-duplicate.json"),
+            &["Blood refused the run", "duplicate_definition: `dup.one`"],
+        ),
+    ];
+    Malformed {
+        whole,
+        rows: blood_rows(),
+        broken,
+    }
+}
+
+/// Sources whose tests Mara cannot know.
+fn malformed_blood_source() -> Malformed {
+    let whole = fixture("blood/src/store_tests.blood");
+    let broken = vec![
+        (whole.clone() + "test \"a", &["ends inside a string"][..]),
+        (
+            whole.clone() + "test \"a\" { r#\"b\" }",
+            &["ends inside a string"],
+        ),
+        (whole.clone() + "test \"a\" {", &["or a bracket"]),
+        (whole.clone() + "}", &["has a `}` that closes nothing"]),
+    ];
+    Malformed {
+        whole,
+        rows: blood_rows(),
         broken,
     }
 }
