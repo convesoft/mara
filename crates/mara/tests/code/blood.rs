@@ -203,6 +203,12 @@ type Id // an ID
 // @mara implements REQ-LOGIN
 fn User. // of a user
 check() {}
+// @mara implements REQ-LOGIN
+fn One // a
+.two // b
+/// c
+.three. // d
+four() {}
 ";
 
 // @mara verifies REQ-CODE-MARKER-LINKS
@@ -221,6 +227,12 @@ fn a_comment_after_a_blood_name_keeps_the_declaration() {
             at(PATH, 16, Some("Id"), 15),
             // The name is the text from its first part to its last.
             at(PATH, 19, Some("User. // of a user check"), 18),
+            at(
+                PATH,
+                22,
+                Some("One // a .two // b /// c .three. // d four"),
+                21
+            ),
         ]
     );
     assert_eq!(
