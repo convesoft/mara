@@ -75,12 +75,12 @@ test("Dry run and Tag use the workspace changelog, including recovery", () => {
   assert.match(steps("tag"), /^ +run: \.github\/scripts\/release-tag\.sh$/m);
 });
 
-test("Dry run checks the grammar catalog against its real repositories and cannot pass without it", () => {
-  const job = steps("dry-run");
+test("Grammar catalog checks the catalog against its real repositories and cannot pass without it", () => {
+  const job = steps("grammar-catalog");
   const catalog = job
     .split(/^      - /m)
     .filter((text) => text.includes("adds_each_catalog_language_from_its_real_repository"));
-  assert.equal(catalog.length, 1, "Dry run checks no grammar catalog");
+  assert.equal(catalog.length, 1, "Grammar catalog checks no grammar catalog");
   // The whole step, so that no `if`, `continue-on-error`, `env` or `|| true` bypasses it.
   assert.equal(
     catalog[0].replace(/\s+/g, " ").trim(),
@@ -169,6 +169,7 @@ for (const [label, expected, outcome] of [
       prepare,
       "pack-dispatcher": dry,
       build: dry,
+      "grammar-catalog": dry,
       "verify-install": dry,
       "dry-run": dry,
     };
@@ -176,7 +177,7 @@ for (const [label, expected, outcome] of [
   });
 }
 
-for (const job of ["pack-dispatcher", "build"]) {
+for (const job of ["pack-dispatcher", "build", "grammar-catalog"]) {
   test(`${job} starts after Prepare alone, unless Prepare found a dry run`, () => {
     assert.deepEqual(needsOf(job), ["prepare"]);
     const results = { prepare: "success" } as const;
@@ -189,7 +190,7 @@ for (const job of ["pack-dispatcher", "build"]) {
 
 for (const [job, before] of [
   ["verify-install", ["pack-dispatcher", "build"]],
-  ["dry-run", ["verify-install"]],
+  ["dry-run", ["verify-install", "grammar-catalog"]],
 ] as const) {
   test(`${job} runs only after ${before.join(" and ")} passed`, () => {
     assert.deepEqual(needsOf(job), ["prepare", ...before]);
@@ -197,6 +198,7 @@ for (const [job, before] of [
       prepare: "success",
       "pack-dispatcher": "success",
       build: "success",
+      "grammar-catalog": "success",
       "verify-install": "success",
     };
     assert.equal(runs(job, { dryRun: true, results: passed }), true);
@@ -209,7 +211,7 @@ for (const [job, before] of [
 }
 
 test("no failure of a job or step before Publish is ignored", () => {
-  for (const job of ["pack-dispatcher", "build", "verify-install", "dry-run"]) {
+  for (const job of ["pack-dispatcher", "build", "grammar-catalog", "verify-install", "dry-run"]) {
     assert.doesNotMatch(steps(job), /continue-on-error/, job);
     assert.doesNotMatch(steps(job), /^ {6,8}(?:- )?if:/m, job);
   }
@@ -259,6 +261,7 @@ for (const [job, before] of [
         prepare: "success",
         "pack-dispatcher": "skipped",
         build: "skipped",
+        "grammar-catalog": "skipped",
         "verify-install": "skipped",
         "dry-run": "skipped",
         [before]: result,

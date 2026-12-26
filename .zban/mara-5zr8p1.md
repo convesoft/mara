@@ -25,6 +25,6 @@ Ruled out before building:
 
 ## Tasks
 
-- [ ] Move the check into a job that starts after Prepare, and let Dry run need it
-- [ ] Keep the tests of the workflow true for the new order: the whole step, no bypass, and Publish off when the check failed
+- [x] Move the check into a job that starts after Prepare, and let Dry run need it
+- [x] Keep the tests of the workflow true for the new order: the whole step, no bypass, and Publish off when the check failed
 - [ ] Measure a dry run of the branch against the dry runs of `main`
