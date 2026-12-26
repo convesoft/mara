@@ -1,40 +1,42 @@
 //! The documents of a 0.3.0 project: the `*.mara.md` files that its include patterns match, read
 //! with 0.3.0's pattern syntax, brace alternatives and character classes included, and that no
 //! `.gitignore` file ignores. As in the input inventory, `.git`, symbolic links and other
-//! projects' roots are skipped.
+//! projects' roots are skipped. 0.3.0 also read a document below a directory whose name is not
+//! UTF-8. The conversion cannot read it, so such a document refuses the project.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use ignore::Match;
 use ignore::gitignore::Gitignore;
 use mara_engine::config::LEGACY_CONFIG_PATH;
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::work::WorkCounts;
 
-use crate::inputs::{compile_gitignore, ignored, join};
+use crate::inputs::compile_gitignore;
 use crate::project::recognize;
 use crate::write::{Basis, WriteLock};
 
 /// The `.gitignore` files that apply to a directory, root first, each with its directory.
-type Ignores = Vec<(String, Arc<Gitignore>)>;
+type Ignores = Vec<(PathBuf, Arc<Gitignore>)>;
 
 /// The document paths of the locked 0.3.0 project, relative to its root, in path order.
 pub fn documents(
     lock: &WriteLock,
-    root: &std::path::Path,
+    root: &Path,
     include: &[(String, usize)],
     work: &mut WorkCounts,
 ) -> Result<Vec<String>, Vec<Diagnostic>> {
     let patterns = patterns(include)?;
     let mut found = Vec::new();
     let mut problems = Vec::new();
-    let mut pending: Vec<(String, Ignores)> = vec![(String::new(), Vec::new())];
+    let mut pending: Vec<(PathBuf, Ignores)> = vec![(PathBuf::new(), Vec::new())];
     while let Some((directory, mut ignores)) = pending.pop() {
-        let shown = if directory.is_empty() {
-            "."
-        } else {
-            directory.as_str()
+        let shown = match directory.to_string_lossy() {
+            shown if shown.is_empty() => ".".into(),
+            shown => shown,
         };
         let listed = fs::read_dir(root.join(&directory)).and_then(|entries| {
             entries
@@ -50,7 +52,7 @@ pub fn documents(
                 let message = format!(
                     "cannot list {shown}, so the conversion could miss a document there: {error}"
                 );
-                problems.push(Diagnostic::error("io-error", shown, 1, message));
+                problems.push(Diagnostic::error("io-error", &*shown, 1, message));
                 continue;
             }
         };
@@ -59,9 +61,19 @@ pub fn documents(
             .iter()
             .any(|(name, kind)| name == ".gitignore" && kind.is_file())
         {
-            let path = join(&directory, ".gitignore");
-            match Basis::read(lock, &path, work) {
-                Ok((Some(contents), _)) => match compile_gitignore(&contents) {
+            let file = directory.join(".gitignore");
+            let path = file.to_string_lossy().into_owned();
+            let read = match file.to_str() {
+                Some(path) => Basis::read(lock, path, work)
+                    .map(|(contents, _)| contents)
+                    .map_err(|error| error.diagnostic()),
+                None => fs::read(root.join(&file)).map(Some).map_err(|error| {
+                    let message = format!("cannot read {path}: {error}");
+                    Diagnostic::error("io-error", path.as_str(), 1, message)
+                }),
+            };
+            match read {
+                Ok(Some(contents)) => match compile_gitignore(&contents) {
                     Ok(gitignore) => ignores.push((directory.clone(), Arc::new(gitignore))),
                     Err((line, reason)) => {
                         problems.push(Diagnostic::error(
@@ -73,40 +85,49 @@ pub fn documents(
                         continue;
                     }
                 },
-                Ok((None, _)) => {}
-                Err(error) => {
-                    problems.push(error.diagnostic());
+                Ok(None) => {}
+                Err(problem) => {
+                    problems.push(problem);
                     continue;
                 }
             }
         }
         for (name, kind) in entries {
-            let Some(name) = name.to_str() else { continue };
             if name == ".git" || kind.is_symlink() {
                 continue;
             }
-            let path = join(&directory, name);
+            let at = directory.join(&name);
+            let path = at.to_string_lossy();
             if kind.is_dir() {
-                if ignored(&ignores, &path, true) {
+                if ignored(&ignores, &at, true) || !can_hold(include, &at) {
                     continue;
                 }
-                match recognize(&root.join(&path)) {
-                    Ok(None) => pending.push((path, ignores.clone())),
+                match recognize(&root.join(&at)) {
+                    Ok(None) => pending.push((at, ignores.clone())),
                     Ok(Some(_)) => {}
                     Err(error) => {
                         let message = format!(
                             "cannot tell whether {path} is another project's root, so the \
                              conversion could miss a document there: {error}"
                         );
-                        problems.push(Diagnostic::error(error.code(), path, 1, message));
+                        problems.push(Diagnostic::error(error.code(), &*path, 1, message));
                     }
                 }
             } else if kind.is_file()
-                && name.ends_with(".mara.md")
-                && patterns.is_match(&path)
-                && !ignored(&ignores, &path, false)
+                && name.to_str().is_some_and(|name| name.ends_with(".mara.md"))
+                && patterns.is_match(&at)
+                && !ignored(&ignores, &at, false)
             {
-                found.push(path);
+                match at.to_str() {
+                    Some(path) => found.push(path.to_owned()),
+                    None => {
+                        let message = format!(
+                            "{path} is below a directory whose name is not UTF-8, so the \
+                             conversion cannot read it: rename the directory"
+                        );
+                        problems.push(Diagnostic::error("io-error", &*path, 1, message));
+                    }
+                }
             }
         }
     }
@@ -115,6 +136,33 @@ pub fn documents(
     }
     found.sort();
     Ok(found)
+}
+
+/// Whether a document can lie below `directory`. Always so for a UTF-8 name. Below another, only a
+/// pattern whose text before its first special character begins the path can match.
+fn can_hold(include: &[(String, usize)], directory: &Path) -> bool {
+    directory.to_str().is_some()
+        || include.iter().any(|(pattern, _)| {
+            let literal = pattern.split(['*', '?', '[', '{', '\\']).next();
+            let literal = literal.unwrap_or_default().as_bytes();
+            directory
+                .as_os_str()
+                .as_encoded_bytes()
+                .starts_with(literal)
+        })
+}
+
+/// [`crate::inputs::ignored`] for a path that need not be UTF-8: its bytes are matched, as 0.3.0
+/// and Git match them.
+fn ignored(ignores: &Ignores, path: &Path, is_dir: bool) -> bool {
+    let matched = ignores.iter().rev().find_map(|(directory, gitignore)| {
+        let relative = path.strip_prefix(directory).unwrap_or(path);
+        match gitignore.matched(relative, is_dir) {
+            Match::None => None,
+            found => Some(found.is_ignore()),
+        }
+    });
+    matched.unwrap_or(false)
 }
 
 /// The include patterns as 0.3.0 matched them: `*` and `?` within one path part.

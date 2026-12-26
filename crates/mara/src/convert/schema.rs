@@ -214,8 +214,7 @@ pub fn read(
         }
     }
     let mut statuses: Vec<(String, usize)> = Vec::new();
-    let flavours = root.get("flavours");
-    for (flavour, line, node) in flavours.into_iter().flat_map(Node::entries) {
+    for (flavour, line, node) in reader.mapping(root, "flavours", "the schema") {
         let place = format!("flavour `{flavour}`");
         let mut ty = Type {
             name: flavour.clone(),
@@ -256,7 +255,7 @@ pub fn read(
                 ),
             }
         }
-        for (field, field_line, node) in node.get("fields").into_iter().flat_map(Node::entries) {
+        for (field, field_line, node) in reader.mapping(node, "fields", &place) {
             let place = format!("field `{field}` of flavour `{flavour}`");
             let kind = reader.text(node, "type", &place).unwrap_or("string");
             for (key, key_line, _) in node.entries() {
@@ -311,8 +310,7 @@ pub fn read(
         &statuses,
         &mut problems,
     );
-    let relations = root.get("relations");
-    for (relation, line, node) in relations.into_iter().flat_map(Node::entries) {
+    for (relation, line, node) in reader.mapping(root, "relations", "the schema") {
         let place = format!("relation `{relation}`");
         let inverse = reader.text(node, "inverse", &place);
         let why = if reader.flag(node, "symmetric", &place) {
@@ -445,6 +443,27 @@ impl Reader<'_> {
             self.unread(value, key, place, "text");
         }
         text
+    }
+
+    /// The entries of a mapping; none when absent or null, which 0.3.0 read alike.
+    fn mapping<'n>(
+        &mut self,
+        node: &'n Node,
+        key: &str,
+        place: &str,
+    ) -> impl Iterator<Item = &'n (String, usize, Node)> + use<'n> {
+        let value = node.get(key);
+        if let Some(value) = value {
+            let read = match &value.value {
+                Value::Mapping(_) => true,
+                Value::Scalar(_) => !value.is_filled(),
+                Value::Sequence(_) => false,
+            };
+            if !read {
+                self.unread(value, key, place, "a mapping");
+            }
+        }
+        value.into_iter().flat_map(Node::entries)
     }
 
     /// A list of names, each with its line; empty when absent.
