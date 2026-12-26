@@ -32,7 +32,7 @@ interface Job {
 }
 
 interface Action {
-  outputs: Record<string, { value: string }>;
+  outputs?: Record<string, { value: string }>;
   runs: { steps: Step[] };
 }
 
@@ -582,8 +582,21 @@ test("Publish and Tag take the tarballs of the dry run that Prepare found, with 
   );
 });
 
+// Whether a step has an output: its local action declares it, or its script writes it, which may be
+// one of this repository. Of any other action the test knows no output.
+function hasOutput({ uses, run = "" }: Step, output: string) {
+  if (uses) {
+    return uses.startsWith("./") && output in (readAction(uses).outputs ?? {});
+  }
+  const file = withoutMessages(run).match(
+    /^"?(?:\$GITHUB_WORKSPACE\/)?(\.github\/scripts\/[\w-]+\.sh)\b/,
+  )?.[1];
+  const written = file ? fs.readFileSync(path.join(root, file), "utf8") : run;
+  return written.includes("GITHUB_OUTPUT") && written.includes(`${output}=`);
+}
+
 // The references to an output of a step in the expressions of `value`, which must name one of
-// `steps`. A local action must also have the output. A string in an expression is no reference.
+// `steps` that has it. A string in an expression is no reference.
 function assertOutputs(value: unknown, steps: Step[], where: string) {
   const expressions = text(value).match(/\$\{\{(?:'[^']*'|[^'])*?\}\}/g) ?? [];
   for (const [reference, id, output] of expressions
@@ -592,9 +605,10 @@ function assertOutputs(value: unknown, steps: Step[], where: string) {
     .matchAll(/\bsteps\.([\w-]+)\.outputs\.([\w-]+)/g)) {
     const step = steps.find((entry) => entry.id === id);
     assert.ok(step, `${where} reads ${reference}, but no step before it has that id`);
-    if (step.uses?.startsWith("./")) {
-      assert.ok(output in readAction(step.uses).outputs, `${step.uses} has no output ${output}`);
-    }
+    assert.ok(
+      hasOutput(step, output),
+      `${where} reads ${reference}, which that step does not have`,
+    );
   }
 }
 
@@ -623,7 +637,10 @@ test("every output of a step that the workflow and the tarball action read is on
 test("a live run's Prepare looks for the dry run and hands on what it found", () => {
   assert.equal(runs("prepare", { dryRun: false, results: {} }), true);
   const all = stepsOf("prepare");
-  const prepare = all.find((step) => mentions(step, script("release-prepare.sh", "")));
+  // The step that runs the script, and none that only names it, such as a check of its syntax.
+  const prepare = all.find(
+    ({ run }) => run && withoutMessages(run) === ".github/scripts/release-prepare.sh",
+  );
   const [words, find] = script(
     "release-find-dry-run.sh",
     ".github/scripts/release-find-dry-run.sh",

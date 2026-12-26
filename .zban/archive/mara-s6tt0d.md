@@ -255,3 +255,12 @@ Of the chosen edits of the workflow, 409 fail and 73 pass, as they must. Ten run
 Each id of the workflow and of the tarball action was renamed in turn with its references, and passes. No id is written out in the test now.
 
 Of the chosen edits of the workflow, 414 fail and 83 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the twenty-sixth review
+
+- `npm-07/f7`: the SHA must come from the step whose whole script is `release-prepare.sh`. A step that only names the script, such as `bash -n`, was taken for it.
+- `npm-07/f7`: a step that a reference names must have the output: its local action declares it, or its script, also one in `.github/scripts`, writes it. So a reference is stale too when its old id went to another step. This holds for each id, not only for `prepare`.
+
+The test knows no output of an action from a marketplace. A reference to one needs a line in `hasOutput`.
+
+Of the chosen edits of the workflow, 453 fail and 94 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
