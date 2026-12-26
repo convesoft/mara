@@ -31,12 +31,13 @@ flock "$lock"
 force=false
 if [[ ${1:-} == --force ]]; then force=true; fi
 
-scripts=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+scripts=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 cd "$main"
 # Assigned on their own, so that a failure of Git ends the script and does not read as a clean tree.
 branch=$(git branch --show-current)
-changes=$(git status --porcelain)
+changes=
+if [[ $branch == main ]]; then changes=$(git status --porcelain); fi
 if [[ $branch != main || -n $changes ]]; then
     echo "refresh-coverage-baseline: $main is not on a clean main; nothing collected" >&2
     exit 0

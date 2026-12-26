@@ -89,6 +89,23 @@ for (const [name, output, kept] of outputs) {
   });
 }
 
+test("a refresh leaves a checkout alone that has changes or is on another branch", (t) => {
+  const checkout = repository(t);
+  const skipped = () => {
+    const result = refresh(checkout, passed + refusal + stored);
+    assert.deepEqual([result.status, result.done], [0, false], result.stderr);
+    assert.match(result.stderr, /is not on a clean main; nothing collected/);
+  };
+  const change = path.join(checkout.main, "change");
+  fs.writeFileSync(change, "");
+  skipped();
+  fs.rmSync(change);
+  checkout.git("switch", "--quiet", "--create", "other");
+  // On another branch the state of the tree does not matter, so Git need not be able to tell it.
+  checkout.git("config", "status.showUntrackedFiles", "unknown");
+  skipped();
+});
+
 test("a refresh ends with Git's error when Git cannot tell whether the checkout is clean", (t) => {
   const checkout = repository(t);
   checkout.git("config", "status.showUntrackedFiles", "unknown");

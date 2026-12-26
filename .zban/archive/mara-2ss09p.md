@@ -32,7 +32,7 @@ Unit `coverage:build-ci` of the cleanup: findings `build-ci-02/f2`, `f3`, `f4`, 
 - **f3.** `scripts/coverage-baseline-kept.sh` holds the one check that a failed refresh only had nothing to store. The Collect coverage step and `scripts/refresh-coverage-baseline.sh` call it. The two copies were equal in behavior.
 - **f4.** The publish step fails with the status of `git diff` when that is above 1. Before, it printed that `main` holds other code and ended green.
 - **f8.** `scripts/check-coverage-selection.sh` prints what cargo-nextest reported when it cannot list the suite. Before, it ended with status 101 and no reason. It now ends with status 1, as its other failures do.
-- **f9.** `scripts/refresh-coverage-baseline.sh` ends with the error of Git when `git status` or `git branch` fails. Before, a failed `git status` read as a clean tree, and the refresh pulled and collected.
+- **f9.** `scripts/refresh-coverage-baseline.sh` ends with the error of Git when `git branch` fails, or `git status` on `main`. Before, a failed `git status` read as a clean tree, and the refresh pulled and collected.
 
 These are the reported bugs `build-ci-02/b1`, `b4` and `b6`.
 
@@ -40,8 +40,8 @@ The ground is text of the page Distribution and no Mara item, so the tests have 
 
 ### Proof
 
-- `pnpm run checks:fast --skip-nx-cache` passes. nextest ran 1,095 tests before and after, and Vitest 253 before and 265 after. The 12 new tests are in `packages/mara-npm/tests/coverage-baseline.test.ts`, and every earlier Vitest test passes under the same name.
-- On the scripts and workflow of `main` the two new tests for f4 and f9 fail and the other 10 pass.
+- `pnpm run checks:fast --skip-nx-cache` passes. nextest ran 1,095 tests before and after, and Vitest 253 before and 266 after. The 13 new tests are in `packages/mara-npm/tests/coverage-baseline.test.ts`, and every earlier Vitest test passes under the same name.
+- On the scripts and workflow of `main` the two new tests for f4 and f9 fail and the other 11 pass.
 - The case of `mara-10vndt`: a refresh with one failed test and both refusal messages ends with status 1 and records no refresh.
 - `coverage.yml` was not run. The parsed YAML before and after differs only in the `run` of Collect coverage and of Decide whether to publish. The old and the new Collect step gave the same status, outputs, calls and log for nine cases in a disposable directory with stand-ins for pnpm and rustup. The tests run the publish step in a disposable repository.
 - actionlint 1.7.12 with ShellCheck 0.11.0 reports nothing in the workflow.
