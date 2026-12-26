@@ -336,6 +336,18 @@ fn what_soufflé_printed_that_cannot_be_read_is_a_fault_that_names_the_cause() {
     let program = ".include \"mara.dl\"\n.decl bad(m: Mid)\n\
                    bad(m) :- item(m, _, _, \"accepted\", _, _).\n";
     sandbox.program("p.dl", program, &both_severities("p.dl", "bad"));
+    // A default access control list that the directory inherited would make the kernel ignore the
+    // umask.
+    let tmp = std::ffi::CString::new(sandbox.tmp().into_os_string().into_encoded_bytes()).unwrap();
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    if unsafe { libc::removexattr(tmp.as_ptr(), c"system.posix_acl_default".as_ptr()) } != 0 {
+        let error = std::io::Error::last_os_error();
+        let none = [libc::ENODATA, libc::EOPNOTSUPP];
+        assert!(
+            none.contains(&error.raw_os_error().unwrap()),
+            "clear the default ACL of {tmp:?}: {error}"
+        );
+    }
     let run = |args: &[&str]| {
         let mut command = sandbox.command(args);
         command.args(["--format", "json"]);
