@@ -334,6 +334,7 @@ fn get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                 diagnostics: vec![*diagnostic],
                 ..Failure::new("io-error", String::new())
             })?;
+    // `usize::MAX`, a line that no file has, also stands for each larger number.
     let line = match address.len() > path.len() {
         true => Some(address[path.len() + 1..].parse().unwrap_or(usize::MAX)),
         false => None,
@@ -353,6 +354,14 @@ fn get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         cursor.as_ref(),
         &diagnostics,
     )
+    .map_err(|error| match error {
+        // The number asked for, without leading zeros, so that every host names the same line.
+        ReadError::UnknownNode(_) if line == Some(usize::MAX) => {
+            let asked = address[path.len() + 1..].trim_start_matches('0');
+            ReadError::UnknownNode(format!("{path} has no line {asked}"))
+        }
+        error => error,
+    })
     .map_err(failure)?;
     Ok(respond_portion(portion, &diagnostics))
 }
