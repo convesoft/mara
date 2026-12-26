@@ -155,3 +155,11 @@ The breaks and harmless edits of `workflow.test.ts` were repeated with those of 
 - The same comparison of every other changed fixture with `main` brought back four more cases: a worktree's own build without files (`npm-03/f4`), dist-tags with one tag beside `next` (`npm-05/f5`), an `npx` whose first run of the program succeeds (`npm-05/f6`), and a missing report after a run that already missed it (`npm-07/f4`).
 
 Of the edits of the workflow, 180 fail and 22 pass, as they must. The breaks of the review in `release-find-dry-run.sh`, and one of `copy-dependency-builds.sh` that replaces a build without files, fail on `main` and here, and passed the version before. Ten runs in a row of the five changed files and `pnpm run checks:fast` pass.
+
+## Changes after the fourteenth review
+
+- `npm-05/f5`: the test of a changed dist-tag covers a package with one tag beside `next`, as on `main`, and one with two.
+- `npm-07/f7`: `printf -v`, and an expansion that assigns, set a variable and are no messages.
+- `npm-07/f7`: a checked action or artifact is looked for only in steps with an action, so that no script is taken for it. Printing scripts may join their commands with `;`, `&&` or `||` and end in a comment.
+
+Of the edits of the workflow, 189 fail and 33 pass, as they must. A check of the dist-tags that ignores a change when one tag is left fails on `main` and here, and passed the version before. Ten runs in a row of both files and `pnpm run checks:fast` pass.

@@ -52,10 +52,15 @@ function platformOf(image: string) {
   throw new Error(`no platform is known for the runner image ${image}`);
 }
 
-// A line of a script that only prints a message: `echo` or `printf` with words and quoted strings
-// that run no other command, to the log.
-const message =
-  /^[ \t]*(?:echo|printf)(?:[ \t]+(?:[^\s\\"'`$|&;<>()]|\\.|\$(?!\()|"(?:[^"\\`$]|\\.|\$(?!\())*"|'[^']*')+)*(?:[ \t]*1?>&2)?[ \t]*(?:\n|$)/gm;
+// A line of a script that only prints messages to the log: `echo` and `printf` with words and quoted
+// strings that run no other command and set no variable.
+const variable = String.raw`\$(?!\(|\[|\{(?!\{|\w+\}))`;
+const word = String.raw`(?!#)(?:[^\s\\"'\`$|&;<>()]|\\.|${variable}|"(?:[^"\\\`$]|\\.|${variable})*"|'[^']*')+`;
+const print = String.raw`(?:echo|printf(?![ \t]+["'\\]*[-$]))(?:[ \t]+${word})*(?:[ \t]*1?>&2)?`;
+const message = new RegExp(
+  String.raw`^[ \t]*${print}(?:[ \t]*(?:;|&&|\|\|)[ \t]*${print})*[ \t]*;?(?:[ \t]*(?<=[ \t;])#.*)?[ \t]*(?:\n|$)`,
+  "gm",
+);
 const withoutMessages = (script: string) => script.replace(message, "").trim();
 
 // GitHub passes every value of `with` and `env` as a string.
@@ -82,11 +87,13 @@ const text = (value: unknown): string =>
     ? Object.values(value).map(text).join("\n")
     : String(value);
 
-// Whether a step has the words, in its script too, unless the whole script only prints.
-function mentions({ id: _id, name: _name, ...step }: Step, words: string) {
+// Whether a step has the words of a checked one. Only a step with an action does the work of an
+// action, and a script that only prints does none.
+function mentions({ id: _id, name: _name, ...step }: Step, [words, expected]: Checked) {
   const comments = /^[ \t]*#.*$/gm;
   const prints = step.run !== undefined && !withoutMessages(step.run.replace(comments, ""));
-  return !prints && text(step).includes(words);
+  const other = expected.uses !== undefined && step.uses === undefined;
+  return !prints && !other && text(step).includes(words);
 }
 
 // A step that a test checks, and the words by which it is found, whatever its name and place.
@@ -95,8 +102,9 @@ type Checked = [words: string, expected: Step];
 // The place of the first step that has the words. It must do what the expected one does and nothing
 // else, so that no `if`, `continue-on-error`, `shell` or other input changes it, and no other step
 // does its work before it.
-function stepAt(all: Step[], [words, expected]: Checked) {
-  const at = all.findIndex((step) => mentions(step, words));
+function stepAt(all: Step[], checked: Checked) {
+  const [words, expected] = checked;
+  const at = all.findIndex((step) => mentions(step, checked));
   assert.ok(at >= 0, `no step has ${words}`);
   assert.deepEqual(effect(all[at]), effect(expected), `the step with ${words} does something else`);
   return at;
@@ -230,15 +238,13 @@ test("Dry run checks the grammar catalog against its real repositories and canno
   const name = "adds_each_catalog_language_from_its_real_repository";
   const all = stepsOf("dry-run");
   // The whole step, so that no `if`, `continue-on-error`, `env` or `|| true` bypasses it.
-  stepAt(
-    all,
-    script(
-      name,
-      "cargo nextest run --locked --release --package mara --test code --run-ignored only " +
-        `--no-tests fail -E 'test(=add::${name})'`,
-    ),
+  const catalog = script(
+    name,
+    "cargo nextest run --locked --release --package mara --test code --run-ignored only " +
+      `--no-tests fail -E 'test(=add::${name})'`,
   );
-  assert.equal(all.filter((step) => mentions(step, name)).length, 1);
+  stepAt(all, catalog);
+  assert.equal(all.filter((step) => mentions(step, catalog)).length, 1);
   assert.doesNotMatch(JSON.stringify(jobs["dry-run"]), /"continue-on-error":/);
   // Ignored, so that local and pull request tests fetch nothing.
   assert.match(

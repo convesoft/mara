@@ -121,15 +121,15 @@ test("check waits until the dist-tag names the version and the others are unchan
 });
 
 test("check fails when another dist-tag changed", async (t) => {
-  const { result } = await distTags(t, "check", (registry, file) => {
-    writeBaseline(file);
-    published(registry, { changed: others.at(-1)!.name });
-  });
-  assert.equal(result.status, 1, result.output);
-  assert.match(
-    result.stdout,
-    new RegExp(`::error::the other dist-tags of ${others.at(-1)!.name} changed`),
-  );
+  // With one tag beside `next`, and with two.
+  for (const changed of [packages[1].name, others.at(-1)!.name]) {
+    const { result } = await distTags(t, "check", (registry, file) => {
+      writeBaseline(file);
+      published(registry, { changed });
+    });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.stdout, new RegExp(`::error::the other dist-tags of ${changed} changed`));
+  }
 });
 
 test("check gives up when the dist-tag does not name the version in time", async (t) => {
