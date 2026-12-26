@@ -543,24 +543,26 @@ impl Reader<'_> {
 }
 
 /// Lowercase ASCII letters and digits in parts joined by single `_` or `-`.
-pub(crate) fn is_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.split(['_', '-']).all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        })
+pub fn is_name(name: &str) -> bool {
+    name.split(['_', '-']).all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    })
 }
 
 /// An uppercase letter, then uppercase letters and digits in parts that each end with `-`: the
 /// start of an ID matching `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+`.
 fn is_id_prefix(prefix: &str) -> bool {
-    let Some(body) = prefix.strip_suffix('-') else {
-        return false;
-    };
-    prefix.starts_with(|c: char| c.is_ascii_uppercase())
-        && body.split('-').all(|part| {
+    prefix.strip_suffix('-').is_some_and(is_id_stem)
+}
+
+/// Whether `text` matches `[A-Z][A-Z0-9]*(-[A-Z0-9]+)*`: what an ID and an ID prefix without its
+/// last `-` share. An ID also has a `-`.
+pub(crate) fn is_id_stem(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_uppercase())
+        && text.split('-').all(|part| {
             !part.is_empty()
                 && part
                     .bytes()

@@ -4,12 +4,10 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use toml::de::DeValue;
-
-use super::{PathSetting, path};
+use super::{PathSetting, path, paths};
 use crate::diagnostic::Severity;
 use crate::pattern::Patterns;
-use crate::toml_file::{Table, TomlFile, Value};
+use crate::toml_file::{Table, TomlFile, Value, integer};
 
 /// The keys of the configuration's top level.
 pub(super) const ROOT_KEYS: &[&str] = &[
@@ -162,24 +160,21 @@ pub(super) fn read(file: &mut TomlFile, root: &Table) -> Option<Rules> {
         EntryKind::Invariant,
         EntryKind::Gate,
     ];
-    let has_entries = tables.iter().any(|kind| root.contains_key(kind.table()));
     let mut rules = match root.get_key_value("rules") {
         Some((key, value)) => {
             let table = file.table("rules", value)?;
             read_rules(file, table, key.span())
         }
-        None if has_entries => {
+        None => {
             let first = tables
                 .iter()
-                .find_map(|kind| root.get_key_value(kind.table()))
-                .expect("an entry table exists");
+                .find_map(|kind| root.get_key_value(kind.table()))?;
             let message = "entries consume programs, and the configuration declares none: \
                            add `[rules]` with `programs`"
                 .to_owned();
             file.error("missing-key", first.0.span(), message);
             return None;
         }
-        None => return None,
     };
     let patterns = Patterns::new(rules.programs.iter().map(|pattern| pattern.path.as_str()));
     let mut names: BTreeMap<&str, usize> = BTreeMap::new();
@@ -229,27 +224,13 @@ fn read_rules(file: &mut TomlFile, table: &Table, at: Range<usize>) -> Rules {
     let line = file.line(at.start);
     file.unknown_keys(table, &["programs", "time_limit_seconds"], PLACE);
     let mut rules = Rules {
-        programs: Vec::new(),
+        programs: paths(file, table, "programs", at, PLACE).unwrap_or_default(),
         time_limit: None,
         line,
         entries: Vec::new(),
     };
-    if let Some(value) = file.required(table, "programs", at, PLACE)
-        && let Some(patterns) = file.array("programs", value)
-    {
-        rules.programs = patterns
-            .iter()
-            .filter_map(|pattern| path(file, "programs", pattern))
-            .collect();
-    }
     if let Some(value) = table.get("time_limit_seconds") {
-        let seconds = match value.get_ref() {
-            DeValue::Integer(integer) => {
-                i64::from_str_radix(integer.as_str(), integer.radix()).ok()
-            }
-            _ => None,
-        };
-        match seconds {
+        match integer(value) {
             Some(seconds @ 1..=MAX_TIME_LIMIT_SECONDS) => {
                 let line = file.line(value.span().start);
                 rules.time_limit = Some((seconds as u32, line));
@@ -283,7 +264,6 @@ fn read_entry(
         EntryKind::Gate => &["subjects", "conditions", "unavailable", "inputs"],
     });
     file.unknown_keys(table, &known, place);
-    let mut complete = true;
     let program = file
         .required(table, "program", at.clone(), place)
         .and_then(|value| {
@@ -298,7 +278,6 @@ fn read_entry(
             }
             Some(setting)
         });
-    complete &= program.is_some();
     let description = match (kind, table.get("description")) {
         (_, Some(value)) => file.text("description", value).map(str::to_owned),
         (EntryKind::Invariant, None) => Some(String::new()),
@@ -307,12 +286,10 @@ fn read_entry(
             None
         }
     };
-    complete &= description.is_some();
     let inputs = match table.get("inputs") {
         Some(value) if kind != EntryKind::Invariant => names(file, "inputs", value, true),
         _ => Some(Vec::new()),
     };
-    complete &= inputs.is_some();
     let relation = |file: &mut TomlFile| {
         let value = file.required(table, "relation", at.clone(), place)?;
         let name = file.text("relation", value)?.to_owned();
@@ -367,8 +344,8 @@ fn read_entry(
             })
         }
     };
-    let (Some(program), Some(description), Some(inputs), Some(consumer), true) =
-        (program, description, inputs, consumer, complete)
+    let (Some(program), Some(description), Some(inputs), Some(consumer)) =
+        (program, description, inputs, consumer)
     else {
         return None;
     };
@@ -497,6 +474,16 @@ mod tests {
         let (rules, diagnostics) = parse("[queries.q]\nprogram = \"p.dl\"\n");
         assert_eq!(codes(&diagnostics), [(1, "missing-key")]);
         assert_eq!(rules, None);
+        // The first table in the order of the kinds, not of the file.
+        let (rules, diagnostics) = parse("[gates.g]\n[views.v]\n");
+        assert_eq!(codes(&diagnostics), [(2, "missing-key")]);
+        assert_eq!(rules, None);
+        for (value, seconds) in [("0x1F", 31), ("0o17", 15), ("0b11", 3), ("1_0", 10)] {
+            let text = format!("[rules]\nprograms = []\ntime_limit_seconds = {value}\n");
+            let (rules, diagnostics) = parse(&text);
+            assert_eq!(diagnostics, [], "{value}");
+            assert_eq!(rules.unwrap().time_limit_seconds(), seconds, "{value}");
+        }
         let (_, diagnostics) = parse("[rules]\ntime_limit_seconds = 3601\n");
         assert_eq!(
             codes(&diagnostics),
@@ -509,7 +496,7 @@ mod tests {
     #[test]
     fn checks_an_entry_whose_name_is_invalid_or_taken() {
         let text = "[rules]\nprograms = [\"r/*.dl\"]\n\
-                    [invariants.Bad]\nprogram = \"r/p.dl\"\nrelation = \"r\"\nseverity = \"fatal\"\nmessage = \"m\"\noops = 1\n\
+                    [invariants.Bad]\nprogram = \"r/p.dl\"\nrelation = \"r\"\nseverity = \"error\"\nmessage = \"m\"\noops = 1\n\
                     [invariants.good]\nprogram = \"r/p.dl\"\nrelation = \"r\"\nseverity = \"error\"\nmessage = \"m\"\n\
                     [queries.good]\nprogram = \"r/p.dl\"\nrelation = \"r\"\ndescription = \"d\"\nextra = 2\n";
         let (rules, diagnostics) = parse(text);
@@ -517,14 +504,14 @@ mod tests {
             codes(&diagnostics),
             [
                 (3, "invalid-value"),
-                (6, "invalid-value"),
                 (8, "unknown-key"),
                 (9, "duplicate-name"),
                 (18, "unknown-key"),
             ],
             "{diagnostics:#?}"
         );
-        // Queries are read first, so the invariant takes a name already taken.
+        // `Bad` lacks nothing but a name that can address it. Queries are read first, so the
+        // invariant `good` takes a name already taken.
         let entries: Vec<_> = rules
             .unwrap()
             .entries

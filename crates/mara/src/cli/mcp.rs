@@ -186,12 +186,11 @@ fn tool(operation: &Operation, project: bool) -> Tool {
     }
     for option in operation.options {
         let schema = match option.kind {
-            // A file of the CLI's caller (ADR-OUTPUT-CLI-ONLY).
-            Kind::Output => continue,
+            // A file of the CLI's caller (ADR-OUTPUT-CLI-ONLY), and a flag, which no document
+            // operation has.
+            Kind::Output | Kind::Flag => continue,
             Kind::Text => parameter("string", option.repeatable, option.help),
             Kind::Integer => parameter("integer", option.repeatable, option.help),
-            // No document operation has a flag.
-            Kind::Flag => parameter("boolean", option.repeatable, option.help),
             Kind::Inputs => json!({
                 "type": "object",
                 "additionalProperties": {

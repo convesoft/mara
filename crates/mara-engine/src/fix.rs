@@ -10,7 +10,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use crate::document::{
-    Anchorless, Document, Item, ReferenceKind, Row, is_mid, label_name, lines, url_path_and_suffix,
+    Anchorless, Document, Item, ReferenceKind, Row, is_blank, is_mid, label_name, line_count,
+    lines, url_path_and_suffix,
 };
 use crate::json::Object;
 use crate::read::DIAGNOSTIC_BYTES;
@@ -76,8 +77,8 @@ pub fn plan<E>(
 }
 
 /// The JSON form of a fix result: `format_version`, the first `repairs` in path and line order
-/// that fit in [`DIAGNOSTIC_BYTES`], and `repairs_total`.
-pub fn to_json(repairs: &[Repair]) -> String {
+/// that fit in [`DIAGNOSTIC_BYTES`], and `repairs_total`. Also how many of `repairs` it shows.
+pub fn to_json(repairs: &[Repair]) -> (String, usize) {
     let records = records(repairs);
     let mut out = String::new();
     let mut object = Object::new(&mut out);
@@ -85,12 +86,7 @@ pub fn to_json(repairs: &[Repair]) -> String {
     object.array("repairs", records.iter().map(String::as_str));
     object.number("repairs_total", repairs.len() as u64);
     object.end();
-    out
-}
-
-/// How many of `repairs`, from the first, a result shows.
-pub fn shown(repairs: &[Repair]) -> usize {
-    records(repairs).len()
+    (out, records.len())
 }
 
 /// The JSON forms of the repairs that a result shows: `code`, `path`, `line` and `message`.
@@ -459,7 +455,7 @@ impl<'s> Planner<'s> {
             let &[target] = snapshot.items_with_mid(mid) else {
                 continue;
             };
-            let to = self.path(target);
+            let to = snapshot.item_path(target);
             let id = self.ids[target];
             let mut repairs = Vec::new();
             if resolve(from, url_path_and_suffix(&old.path).0).as_deref() != Some(to) {
@@ -494,7 +490,7 @@ impl<'s> Planner<'s> {
         let &[target] = snapshot.items_with_mid(mid) else {
             return;
         };
-        let (from, to) = (page.path, self.path(target));
+        let (from, to) = (page.path, snapshot.item_path(target));
         let (old_path, query) = url_path_and_suffix(&old.path);
         if resolve(from, old_path).as_deref() == Some(to) {
             return;
@@ -582,16 +578,10 @@ impl<'s> Planner<'s> {
         let snapshot = self.snapshot;
         let anchored = self.anchored.get(id).map_or(&[][..], Vec::as_slice);
         match (snapshot.items_with_id(id), anchored) {
-            (&[item], []) => Some((self.path(item), &snapshot.item(item).mid)),
+            (&[item], []) => Some((snapshot.item_path(item), &snapshot.item(item).mid)),
             ([], [(path, mid)]) => Some((path, mid)),
             _ => None,
         }
-    }
-
-    /// The path of the document of the snapshot item `index`.
-    fn path(&self, index: usize) -> &'s str {
-        let snapshot = self.snapshot;
-        &snapshot.documents()[snapshot.items()[index].document].path
     }
 }
 
@@ -697,11 +687,6 @@ fn merge(contents: &str, mut edits: Vec<Edit>) -> (Vec<Splice>, Vec<Repair>, Vec
     (splices, repairs, links)
 }
 
-/// Whether `line`, with its line ending, holds only spaces and tabs.
-fn is_blank(line: &str) -> bool {
-    line.trim_matches([' ', '\t', '\n', '\r']).is_empty()
-}
-
 /// Where the line that holds byte `at` ends, after its line ending: `None` when it has none.
 fn line_end(contents: &str, at: usize) -> Option<usize> {
     let rest = &contents[at..];
@@ -726,13 +711,6 @@ fn previous_line_blank(contents: &str, start: usize) -> bool {
         .unwrap_or(before);
     let line = &before[before.rfind(['\n', '\r']).map_or(0, |at| at + 1)..];
     is_blank(line)
-}
-
-/// The line endings in `text`: LF, CRLF or a lone CR each.
-fn line_count(text: &str) -> usize {
-    lines(text)
-        .filter(|line| line.ends_with(['\n', '\r']))
-        .count()
 }
 
 /// The level of the setext heading whose underline is `line`: 1 for `=`, 2 for `-`.

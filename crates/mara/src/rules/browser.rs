@@ -34,7 +34,7 @@ use super::{Left, Run};
 pub const MODULE: &str = "souffle.wasm";
 
 /// The most bytes of what Soufflé prints on either stream that the module reads: 64 KiB, as
-/// natively, and in provenance mode one more than [`REPLY_BYTES`] of its replies.
+/// natively, and in provenance mode [`REPLY_BYTES`] of its replies.
 pub const PRINTED_BYTES: usize = 64 << 10;
 
 /// A run for the worker to make.
@@ -188,7 +188,7 @@ fn record(id: Hash, files: Vec<(String, Vec<u8>)>, commands: Option<Vec<String>>
             stdin,
             limits,
             stdout_bytes: match provenance {
-                true => REPLY_BYTES + 1,
+                true => REPLY_BYTES,
                 false => PRINTED_BYTES,
             },
         });
@@ -234,13 +234,13 @@ struct Supplied<'a> {
 }
 
 impl Left for Supplied<'_> {
-    fn printed(&self, name: &str) -> Vec<u8> {
+    fn printed(&self, name: &str) -> io::Result<Vec<u8>> {
         let printed = match name {
             evaluation::STDERR => &self.ran.stderr[..self.stderr.get().min(self.ran.stderr.len())],
             evaluation::STDOUT => &self.ran.stdout[..],
             _ => &[],
         };
-        printed[..printed.len().min(PRINTED_BYTES)].to_vec()
+        Ok(printed[..printed.len().min(PRINTED_BYTES)].to_vec())
     }
 
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
@@ -318,13 +318,7 @@ pub fn explain(
     let mut console = Provenance::new(&left, run, &read, select);
     let stop = replay(&mut console, round);
     left.stderr.set(ran.stderr.len());
-    let ended = match stopped {
-        true => Exit {
-            success: false,
-            limit: Some(Limit::Time),
-        },
-        false => exit(ran),
-    };
+    let ended = exit(&last.ran);
     match stop {
         Stop::Diverged => Err(Fault::Host(
             "Soufflé answered differently in two runs of the same program in provenance mode"
@@ -332,7 +326,7 @@ pub fn explain(
         )),
         // The round ended on `exit` after its last reply: the next round sends one more
         // command.
-        Stop::Wants(command) if !stopped && ended.success => {
+        Stop::Wants(command) if ended.success => {
             let mut commands = round.commands.clone();
             commands.push(command);
             record(id, files, Some(commands), run.limits);

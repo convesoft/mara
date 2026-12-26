@@ -5,9 +5,20 @@ use std::fs;
 
 use serde_json::{Value, json};
 
+use crate::protocol::{TOOLS, tool_names};
 use crate::{
-    CliRun, Dir, Server, Usage, cli, engineering_project, mcp_request, no_work, pair_mids, usage,
+    CliRun, Dir, GATE_PROGRAM, QUERY_ENTRIES, Server, Usage, cli, engineering_project, gate_args,
+    mcp_request, no_work, pair_mids, same_files, usage,
 };
+
+/// The `code` of each record of the array `records` of `result`: its diagnostics or repairs.
+fn codes<'r>(result: &'r Value, records: &str) -> Vec<&'r str> {
+    let array = result[records].as_array();
+    let array = array.unwrap_or_else(|| panic!("no array {records:?}: {result}"));
+    (array.iter())
+        .map(|record| record["code"].as_str().unwrap())
+        .collect()
+}
 
 /// A project, the MCP server started in it, and what turns a CLI request into its tool call.
 struct Parity {
@@ -47,12 +58,7 @@ impl Parity {
             run.json().get("error").is_some(),
             "{args:?}: {call:?}"
         );
-        if mcp_files != cli_files {
-            let differ: Vec<&String> = (cli_files.keys().chain(mcp_files.keys()))
-                .filter(|path| cli_files.get(*path) != mcp_files.get(*path))
-                .collect();
-            panic!("{args:?}: the files differ: {differ:?}");
-        }
+        same_files(&cli_files, &mcp_files, args, "MCP");
         self.dir.restore(&cli_files);
         run
     }
@@ -172,13 +178,17 @@ fn create_and_move_before_the_first_anchor() {
 }
 
 fn create_guide<'a>(path: &'a str, body: &'a str) -> [&'a str; 10] {
+    create_goal(path, "Guide", body)
+}
+
+fn create_goal<'a>(path: &'a str, title: &'a str, body: &'a str) -> [&'a str; 10] {
     [
         "item",
         "create",
         "goal",
         path,
         "--title",
-        "Guide",
+        title,
         "--field",
         "status=draft",
         "--body",
@@ -232,9 +242,7 @@ fn ambiguous_html_cannot_enter_or_replace_a_body() {
         let body = body.replace('\n', eol);
         refused_html(&mut p, &create_guide(path, &body), path, 12, end);
         p.expect(&create_guide(path, "Details."), 0);
-        let mut other = create_guide(path, "Other body.");
-        other[5] = "Other";
-        p.expect(&other, 0);
+        p.expect(&create_goal(path, "Other", "Other body."), 0);
         let page = p.dir.read(path).replace('\n', eol);
         p.dir.write(path, &page);
         refused_html(&mut p, &update_guide(&body), path, 12, end);
@@ -420,13 +428,13 @@ fn edits_preserve_the_first_footnote_of_untouched_text() {
         path,
         &format!("{reference}\n\n---\n\n{item}\n---\n\n{first}\n"),
     );
-    let before = p.dir.files();
-    let failure = p.expect(&update_guide("Details.\n\n[^SS]: First."), 1);
-    assert_eq!(failure["error"]["code"], "unreadable-edit");
+    let failure = p.refused(
+        &update_guide("Details.\n\n[^SS]: First."),
+        "unreadable-edit",
+    );
     let message = failure["error"]["message"].as_str().unwrap();
     assert!(message.contains("definition `[^SS]`"), "{message}");
     assert!(message.contains("shadow the one at line"), "{message}");
-    assert_eq!(p.dir.files(), before);
 
     let page = format!("{reference}\n\n{first}\n\n---\n\n{item}");
     p.dir.write(path, &page);
@@ -563,7 +571,6 @@ fn body_boundaries_and_retries_preserve_the_page() {
                 }
                 args
             };
-            let update = |body| ["item", "update", "GOAL-GUIDE", "--body", body];
             let mut page = "# Page  \n".to_owned();
             if before {
                 page.push_str(&format!("\n---\n\n{following}"));
@@ -576,7 +583,7 @@ fn body_boundaries_and_retries_preserve_the_page() {
             p.expect(&create("A."), 0);
             let created = p.dir.files();
             for body in unsafe_bodies {
-                p.refused(&update(body), "unreadable-edit");
+                p.refused(&update_guide(body), "unreadable-edit");
             }
 
             for body in [
@@ -588,7 +595,7 @@ fn body_boundaries_and_retries_preserve_the_page() {
                 "> Quote\n>\n> ***",
                 "```\n---\n```",
             ] {
-                let args = update(body);
+                let args = update_guide(body);
                 p.dir.restore(&original);
                 p.expect(&create(body), 0);
                 assert!(p.dir.read(path).contains(&body.replace('\n', eol)));
@@ -735,25 +742,11 @@ fn create_and_move_leave_a_draft_repairable() {
     p.expect(&["project", "init"], 0);
     let a = "docs/a.mara.md";
     let b = "docs/b.mara.md";
-    let create = |path, title| {
-        [
-            "item",
-            "create",
-            "goal",
-            path,
-            "--title",
-            title,
-            "--field",
-            "status=draft",
-            "--body",
-            "Details.",
-        ]
-    };
-    let created = p.expect(&create(b, "Two"), 0);
+    let created = p.expect(&create_goal(b, "Two", "Details."), 0);
     p.dir
         .write(a, &format!("{DRAFT}\n---\n\n## Notes\n\nOrdinary text.\n"));
     let before = p.dir.files();
-    let create_three = create(a, "Three");
+    let create_three = create_goal(a, "Three", "Details.");
     let move_two = ["item", "move", "GOAL-TWO", a];
     let operations = [(&create_three[..], "GOAL-THREE"), (&move_two, "GOAL-TWO")];
     for (operation, _) in operations {
@@ -988,9 +981,16 @@ fn an_agent_works_through_mcp_as_through_the_cli() {
          Written without an anchor.\n",
     );
     let invalid = p.expect(&["project", "validate"], 1);
-    assert_ne!(invalid["diagnostics"], json!([]));
+    // The item without an anchor, then the link to the need that moved with its document.
+    assert_eq!(
+        codes(&invalid, "diagnostics"),
+        ["incomplete-item", "stale-link-path"]
+    );
     let fixed = p.expect(&["project", "fix"], 0);
-    assert_ne!(fixed["repairs"], json!([]));
+    assert_eq!(
+        codes(&fixed, "repairs"),
+        ["incomplete-item", "bare-id-value", "stale-link-path"]
+    );
     assert_eq!(
         p.expect(&["project", "validate"], 0)["diagnostics"],
         json!([])
@@ -1043,26 +1043,15 @@ fn an_agent_works_through_mcp_as_through_the_cli() {
         ],
         "invalid-position",
     );
-    p.expect(
-        &[
-            "relation",
-            "remove",
-            "REQ-HAND-WRITTEN",
-            "satisfies",
-            "NEED-FAST-ANSWERS",
-        ],
-        0,
-    );
-    p.refused(
-        &[
-            "relation",
-            "remove",
-            "REQ-HAND-WRITTEN",
-            "satisfies",
-            "NEED-FAST-ANSWERS",
-        ],
-        "missing-relation",
-    );
+    let remove = [
+        "relation",
+        "remove",
+        "REQ-HAND-WRITTEN",
+        "satisfies",
+        "NEED-FAST-ANSWERS",
+    ];
+    p.expect(&remove, 0);
+    p.refused(&remove, "missing-relation");
     p.expect(&["item", "delete", "REQ-HAND-WRITTEN"], 0);
     p.refused(&["project", "convert"], "not-a-legacy-project");
     p.refused(&["project", "init"], "existing-file");
@@ -1275,12 +1264,18 @@ fn undeclared_or_malformed_arguments_are_rejected_before_anything_runs() {
     }
     // Every tool refuses an undeclared parameter.
     let mut server = Server::start(&dir.root(), &[]);
-    for tool in server.tools() {
-        let name = tool["name"].as_str().unwrap();
+    let tools = server.tools();
+    assert_eq!(tool_names(&tools), TOOLS);
+    for name in tool_names(&tools) {
         let call = server.call(name, json!({"no-such-parameter": true}));
-        assert_eq!(call.json()["error"]["code"], "invalid-argument", "{name}");
+        assert!(call.is_error, "{name}: {call:?}");
+        let error = &call.json()["error"];
+        assert_eq!(error["code"], "invalid-argument", "{name}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("no-such-parameter"), "{name}: {message}");
     }
-    let (_, stats) = server.finish();
+    let (status, stats) = server.finish();
+    assert!(status.success(), "mara mcp ended with {status}");
     assert_eq!(stats, no_work());
     assert_eq!(dir.files(), before);
     // A null stands for a parameter left out.
@@ -1294,62 +1289,12 @@ fn undeclared_or_malformed_arguments_are_rejected_before_anything_runs() {
     assert!(server.finish().0.success());
 }
 
-/// The program of [`the_query_operations_through_mcp_as_through_the_cli`]: every item is a
-/// subject; an item fails with a `fail` result, or without one when the results are complete,
-/// and is unavailable without one otherwise.
-const GATE_PROGRAM: &str = r#".include "mara.dl"
-.decl listed(m: Mid, id: Id, status: Status)
-listed(m, i, s) :- item(m, _, i, s, _, _).
-.decl candidate(c: symbol)
-.decl result(m: Mid, outcome: symbol, run: number)
-.decl subject(m: Mid)
-subject(m) :- item(m, _, _, _, _, _), candidate(_).
-.decl has(m: Mid)
-has(m) :- result(m, _, _).
-.decl failed(m: Mid, outcome: symbol)
-failed(m, o) :- subject(m), result(m, o, _), o = "fail".
-failed(m, "missing") :- subject(m), !has(m), source_complete("result").
-.decl missing(m: Mid)
-missing(m) :- subject(m), !has(m), !source_complete("result").
-"#;
-
-const QUERY_ENTRIES: &str = r#"
-[rules]
-programs = [".mara/rules/*.dl"]
-
-[queries.listed]
-program = ".mara/rules/gate.dl"
-relation = "listed"
-description = "Every item with its ID and status"
-
-[views.listed-view]
-program = ".mara/rules/gate.dl"
-relation = "listed"
-description = "The same rows as a table"
-
-[gates.passed]
-program = ".mara/rules/gate.dl"
-description = "Named items pass"
-subjects = ["subject"]
-conditions = ["failed"]
-unavailable = ["missing"]
-inputs = ["candidate", "result"]
-
-[queries.broken]
-program = ".mara/rules/broken.dl"
-relation = "bad"
-description = "A program that does not compile"
-
+/// The view of the program that does not compile, which only this suite runs.
+const BROKEN_VIEW: &str = r#"
 [views.broken-view]
 program = ".mara/rules/broken.dl"
 relation = "bad"
 description = "The same rows as a table"
-
-[gates.broken-gate]
-program = ".mara/rules/broken.dl"
-description = "A gate over it"
-subjects = ["bad"]
-conditions = ["bad"]
 "#;
 
 // @mara verifies ADR-RESERVE-CODE-SOURCE
@@ -1423,7 +1368,10 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
     // The template's configuration without its own entries, then these.
     let template = dir.read(".mara/config.toml");
     let example = &template[..template.find("\n[rules]\n").expect("the template's rules") + 1];
-    dir.write(".mara/config.toml", &(example.to_owned() + QUERY_ENTRIES));
+    dir.write(
+        ".mara/config.toml",
+        &[example, QUERY_ENTRIES, BROKEN_VIEW].concat(),
+    );
     dir.write(".mara/rules/gate.dl", GATE_PROGRAM);
     dir.write(
         ".mara/rules/broken.dl",
@@ -1435,23 +1383,7 @@ fn the_query_operations_through_mcp_as_through_the_cli() {
     dir.write("wrong.json", &json!([[need, "pass", 1.5]]).to_string());
     dir.write("candidates.json", r#"["abc"]"#);
     let mut p = Parity::new(dir);
-    let gate = |extra: &[&'static str]| {
-        let mut args = vec![
-            "query",
-            "gate",
-            "passed",
-            "--id",
-            "NEED-FAST-ANSWERS",
-            "--id",
-            "REQ-COLD-READ-TIME",
-            "--input",
-            "candidate=abc",
-            "--input",
-            "result=@results.json",
-        ];
-        args.extend(extra);
-        args
-    };
+    let gate = |extra: &[&'static str]| gate_args("REQ-COLD-READ-TIME", extra);
 
     let list = p.expect(&["query", "list"], 0);
     let names: Vec<&str> = (list["entries"].as_array().unwrap().iter())

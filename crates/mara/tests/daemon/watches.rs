@@ -10,6 +10,8 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(debug_assertions)]
+use crate::browser::wait_until;
 use crate::{Test, WAIT, finish};
 
 /// The inodes of the directories the daemon `pid` watches.
@@ -38,13 +40,13 @@ fn watched(pid: u32) -> Vec<u64> {
     inodes
 }
 
-fn inode(path: &Path) -> u64 {
+pub(crate) fn inode(path: &Path) -> u64 {
     fs::metadata(path).unwrap().ino()
 }
 
 /// Waits until the daemon `pid` watches each of `inodes` and none of `not`.
 #[track_caller]
-fn wait_for_watches(pid: u32, inodes: &[u64], not: &[u64]) {
+pub(crate) fn wait_for_watches(pid: u32, inodes: &[u64], not: &[u64]) {
     let deadline = Instant::now() + WAIT;
     loop {
         let now = watched(pid);
@@ -62,7 +64,8 @@ fn wait_for_watches(pid: u32, inodes: &[u64], not: &[u64]) {
 /// Copies the files of `from`, a directory without subdirectories, into a new directory `to`.
 fn copy_directory(from: &Path, to: &Path) {
     fs::create_dir(to).unwrap();
-    for entry in fs::read_dir(from).unwrap().flatten() {
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap_or_else(|error| panic!("list {from:?}: {error}"));
         fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
     }
 }
@@ -85,7 +88,11 @@ fn watches_follow_a_directory_moved_away_and_copied_back_or_created_again() {
     let test = Test::new();
     let project = test.project();
     let docs = project.join("docs");
-    let pid = test.start_in(&project, &[]);
+    let derived = test.path().join("derived");
+    let pid = test.start_in(
+        &project,
+        &[("MARA_TEST_DERIVED", derived.to_str().unwrap())],
+    );
     let first = inode(&docs);
     wait_for_watches(pid, &[first], &[]);
     let away = test.path().join("docs-away");
@@ -99,15 +106,29 @@ fn watches_follow_a_directory_moved_away_and_copied_back_or_created_again() {
     fs::remove_dir_all(&docs).unwrap();
     copy_directory(&copy, &docs);
     wait_for_watches(pid, &[inode(&docs)], &[]);
-    // The new directory is watched: an edit there is seen, also by the background.
+    // The new directory is watched: an edit there is seen, also by the background. A read and the
+    // derivations of the copies come first, so that only the edit is left to parse.
+    let read = ["--format", "json", "item", "list"];
+    test.run_in(&project, &read, &[]).succeeded();
+    crate::settle();
+    #[cfg(debug_assertions)]
+    let (reports, seen) = {
+        let reports = crate::derived::Reports::new(derived);
+        let seen = reports.seen();
+        (reports, seen)
+    };
     let document = docs.join("reqs.mara.md");
     let text = fs::read_to_string(&document).unwrap();
     fs::write(&document, text.replace("## Two", "## Deux")).unwrap();
-    let read = ["--format", "json", "item", "list"];
-    assert_eq!(
-        test.run_in(&project, &read, &[]),
-        test.direct(&project, &read)
-    );
+    // Every request checks the files itself, so the background must have parsed the edit before
+    // the next one is sent. A release build reports no derivation.
+    #[cfg(debug_assertions)]
+    wait_until("the background did not parse the edit", || {
+        (reports.all()[seen..].iter()).any(|derived| derived.parses > 0)
+    });
+    let listed = test.run_in(&project, &read, &[]).succeeded();
+    assert!(listed.stdout.contains("\"Deux\""), "{listed:?}");
+    assert_eq!(listed, test.direct(&project, &read));
 }
 
 /// A request's sync of its session's watches, paused by `MARA_TEST_PAUSE_WATCH`
@@ -122,39 +143,26 @@ fn a_sync_paused_at_its_system_calls_keeps_the_watcher_working() {
     let pauses = test.path().join("pauses");
     fs::create_dir(&pauses).unwrap();
     let paused = pauses.join("paused");
-    let derived = test.path().join("derived");
-    let derivations = || {
-        fs::read_to_string(&derived)
-            .unwrap_or_default()
-            .lines()
-            .count()
-    };
-    let wait_for = |what: &str, done: &dyn Fn() -> bool| {
-        let deadline = Instant::now() + WAIT;
-        while !done() {
-            assert!(Instant::now() < deadline, "{what}");
-            thread::sleep(Duration::from_millis(5));
-        }
-    };
+    let reports = crate::derived::Reports::new(test.path().join("derived"));
     let env = [
         ("MARA_TEST_PAUSE_WATCH", pauses.to_str().unwrap()),
-        ("MARA_TEST_DERIVED", derived.to_str().unwrap()),
+        ("MARA_TEST_DERIVED", reports.path().to_str().unwrap()),
     ];
     // `daemon start` derives its project, then syncs its watches.
     let pid = test.start_in(&project, &env);
-    wait_for("no sync after the first derivation", &|| paused.exists());
-    assert_eq!(derivations(), 1);
+    wait_until("no sync after the first derivation", || paused.exists());
+    assert_eq!(reports.seen(), 1);
     fs::remove_file(&paused).unwrap();
     wait_for_watches(pid, &[inode(&project.join("docs"))], &[]);
     // A read's sync stops before its system calls.
     let read = ["--format", "json", "item", "list"];
     let mut client = test.spawn_in(&project, &read);
-    wait_for("the read did not sync", &|| paused.exists());
+    wait_until("the read did not sync", || paused.exists());
     let document = project.join("docs/reqs.mara.md");
     let text = fs::read_to_string(&document).unwrap();
     fs::write(&document, text.replace("## Two", "## Deux")).unwrap();
-    wait_for("the edit was not derived while a sync was paused", &|| {
-        derivations() == 2
+    wait_until("the edit was not derived while a sync was paused", || {
+        reports.seen() == 2
     });
     // The read and the derivation's own sync go on.
     while client.try_wait().unwrap().is_none() {

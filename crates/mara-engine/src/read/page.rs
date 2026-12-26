@@ -75,20 +75,6 @@ impl Envelope<'_> {
     }
 }
 
-/// Appends `values` as an array of JSON strings, the member `name`.
-pub(crate) fn strings<'v>(
-    object: &mut Object<'_>,
-    name: &str,
-    values: impl IntoIterator<Item = &'v str>,
-) {
-    let quoted = values.into_iter().map(|value| {
-        let mut out = String::new();
-        json::string(&mut out, value);
-        out
-    });
-    object.array(name, quoted);
-}
-
 /// The bytes that `text` takes inside a JSON string, without the quotes.
 pub(crate) fn text_len(text: &str) -> usize {
     let mut out = String::new();

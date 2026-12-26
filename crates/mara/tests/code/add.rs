@@ -23,22 +23,31 @@ use crate::{Project, Tree, paused, unchanged};
 
 const MARKED: &str = "// @mara implements REQ-LOGIN\npub fn login() {}\n";
 
-/// Every file below `home`'s grammar cache.
+/// Whether something is at `path`. Fails when that cannot be told.
+fn exists(path: &Path) -> bool {
+    path.try_exists()
+        .unwrap_or_else(|error| panic!("examine {}: {error}", path.display()))
+}
+
+/// Every file below `home`'s grammar cache, none when there is no cache yet.
 pub fn cached(home: &Path) -> Vec<PathBuf> {
     fn walk(directory: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = fs::read_dir(directory) else {
-            return;
-        };
-        for entry in entries {
-            let path = entry.unwrap().path();
-            match path.is_dir() {
+        let failed = |error| -> ! { panic!("list {}: {error}", directory.display()) };
+        for entry in fs::read_dir(directory).unwrap_or_else(|error| failed(error)) {
+            let path = entry.unwrap_or_else(|error| failed(error)).path();
+            let metadata = fs::metadata(&path)
+                .unwrap_or_else(|error| panic!("examine {}: {error}", path.display()));
+            match metadata.is_dir() {
                 true => walk(&path, out),
                 false => out.push(path),
             }
         }
     }
     let mut out = Vec::new();
-    walk(&home.join(".cache"), &mut out);
+    let cache = home.join(".cache");
+    if exists(&cache) {
+        walk(&cache, &mut out);
+    }
     out.sort();
     out
 }
@@ -292,13 +301,8 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
         failure(&project, &["code", "add", "python"], &env, 1),
         "unknown-grammar"
     );
-    let output = project
-        .mara(&["--format", "json", "code", "add", "rust"], &env)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["repository"], Value::Null, "{result}");
+    let result = add(&project, &file, &[]);
+    assert_eq!(result.get("repository"), Some(&Value::Null), "{result}");
     let config = project.read(".mara/config.toml");
     let declared = format!(
         "\n[code]\nformat_version = 1\n\n[code.languages.rust]\ninclude = [\"**/*.rs\"]\n\
@@ -306,7 +310,11 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
         fixture("rust").pin()
     );
     assert!(config.ends_with(&declared), "{config}");
-    assert!(config.starts_with(&String::from_utf8(before[".mara/config.toml"].0.clone()).unwrap()));
+    assert!(
+        config
+            .as_bytes()
+            .starts_with(&before[".mara/config.toml"].0)
+    );
     project.write("src/lib.rs", MARKED);
     project.write(
         "docs/req.mara.md",
@@ -319,6 +327,15 @@ fn adds_from_the_catalog_and_declares_a_language_the_configuration_lacks() {
         links(&project, "REQ-LOGIN", "implemented_by"),
         [at("src/lib.rs", 2, Some("login"), 1)]
     );
+}
+
+/// The result of `code add rust` with `args` in `project`, which takes its repository from `catalog`.
+fn add(project: &Project, catalog: &tempfile::NamedTempFile, args: &[&str]) -> Value {
+    let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
+    let args = [&["--format", "json", "code", "add", "rust"], args].concat();
+    let output = project.mara(&args, &env).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
 }
 
 /// A project that pins a grammar only, then the catalog's test query, then that of another commit, which
@@ -345,15 +362,8 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
     };
     let mut project = Project::new(&["rust"]);
     let home = project.home();
-    let add = |project: &Project, catalog: &tempfile::NamedTempFile, args: &[&str]| -> Value {
-        let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
-        let args = [&["--format", "json", "code", "add", "rust"], args].concat();
-        let output = project.mara(&args, &env).output().unwrap();
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        serde_json::from_slice(&output.stdout).unwrap()
-    };
     let result = add(&project, &plain, &[]);
-    assert_eq!(result["tests"], Value::Null, "{result}");
+    assert_eq!(result.get("tests"), Some(&Value::Null), "{result}");
     let only_grammar = project.read(".mara/config.toml");
 
     // A query that the catalog's checksum does not hold for is not pinned.
@@ -365,7 +375,7 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
         "checksum-mismatch"
     );
     unchanged(&before, &project.tree(), "a test query mismatch");
-    assert!(!home.join(".cache/mara/tests").exists());
+    assert!(!exists(&home.join(".cache/mara/tests")));
 
     // The grammar is pinned and cached already: only the query is fetched and pinned.
     let catalog = with_tests(&checksum(&first));
@@ -403,7 +413,7 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
     assert_eq!(result["tests"], tests(&new, &second, true), "{result}");
     assert_eq!(result["pinned"], false, "{result}");
     fs::remove_dir_all(home.join(".cache")).unwrap();
-    server.serve(&path(&new), first.clone());
+    server.serve(&path(&new), first);
     let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
     assert_eq!(
         failure(&project, &["code", "add", "rust"], &env, 1),
@@ -442,9 +452,9 @@ fn a_pinned_grammar_in_another_form_is_fetched_without_a_test_query() {
     let server = GrammarServer::of("rust");
     let commit = "1a".repeat(20);
     let query = test_query("rust");
-    server.serve(&tests_path("rust", &commit), query.clone());
     let mut catalog = Catalog::new(&server, &["rust"]);
     catalog.set_tests("rust", &commit, &checksum(&query));
+    server.serve(&tests_path("rust", &commit), query);
     let catalog = catalog.write();
     let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
 
@@ -478,7 +488,7 @@ fn a_pinned_grammar_in_another_form_is_fetched_without_a_test_query() {
     assert!(stdout.contains("no test query was pinned"), "{stdout}");
     assert_eq!(project.read(".mara/config.toml"), config);
     assert_eq!(cached(&home).len(), 2);
-    assert!(!home.join(".cache/mara/tests").exists());
+    assert!(!exists(&home.join(".cache/mara/tests")));
 }
 
 #[test]
@@ -496,7 +506,7 @@ fn refuses_a_configuration_changed_at_the_pause_before_step_2() {
         project.read(".mara/config.toml")
     );
     let args = code_add("rust", &url);
-    let (output, pauses) = paused(&project, &args, |held| {
+    let (output, pauses) = paused(project.mara(&args, &[]), |held, _| {
         if held.is_empty() {
             project.write(".mara/config.toml", &theirs);
         }
@@ -640,7 +650,7 @@ fn adds_a_grammar_with_several_tags_queries() {
     server.serve("/base/tags.scm", base.into());
     let mut catalog = Catalog::new(&server, &["typescript"]);
     let urls = ["own", "base"].map(|part| format!("{}/{part}/tags.scm", server.url()));
-    catalog.set("typescript", "tags", urls.to_vec());
+    catalog.set("typescript", "tags", Vec::from(urls));
     let catalog = catalog.write();
     let project = Project::new(&["typescript"]);
     let env = [("MARA_TEST_GRAMMAR_CATALOG", catalog.path())];
@@ -669,19 +679,24 @@ fn adds_a_grammar_with_several_tags_queries() {
 /// confirms that the real repositories serve those files.
 #[test]
 fn the_built_in_catalog_pins_the_fixture_grammars() {
+    let is_commit = |part: &str| part.len() == 40 && part.bytes().all(|b| b.is_ascii_hexdigit());
+    let is_release = |part: &str| {
+        let version: Vec<&str> = part.strip_prefix('v').unwrap_or("").split('.').collect();
+        version.len() == 3 && version.iter().all(|number| number.parse::<u32>().is_ok())
+    };
+    let mut inherited = 0;
     for (language, entry) in &entries() {
         let grammar = fixture(language);
         let version = grammar.version;
         assert_eq!(entry["version"].as_str(), Some(version), "{language}");
         let pinned = grammar.checksum();
         assert_eq!(entry["checksum"].as_str(), Some(&*pinned), "{language}");
-        let is_commit =
-            |part: &str| part.len() == 40 && part.bytes().all(|b| b.is_ascii_hexdigit());
         // One of Mara's own files at a commit, or a file of the grammar at its release or a commit.
         let serves = |url: &str, contents: &[u8]| {
             let own = url.strip_prefix("https://raw.githubusercontent.com/convesoft/mara/");
             match own.and_then(|own| own.split_once('/')) {
                 Some((commit, path)) => {
+                    assert!(is_commit(commit), "{language}: {url}");
                     assert!(committed(commit, path) == contents, "{language}: {url}")
                 }
                 None => {
@@ -694,8 +709,20 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
             }
         };
         serves(entry["wasm"].as_str().unwrap(), &grammar.wasm);
-        // The later tags queries are those of the grammars that this one extends.
         serves(entry["tags"][0].as_str().unwrap(), &grammar.tags);
+        // The later tags queries are those of the grammars that this one extends, each at a release
+        // of its own or a commit.
+        for url in &entry["tags"].as_array().unwrap()[1..] {
+            let url = url.as_str().unwrap();
+            let file = url.strip_prefix("https://raw.githubusercontent.com/");
+            // `<owner>/<repository>/<revision>/<path>`.
+            let revision = file.and_then(|file| file.split('/').nth(2));
+            assert!(
+                revision.is_some_and(|part| is_commit(part) || is_release(part)),
+                "{language}: {url}"
+            );
+            inherited += 1;
+        }
         if let Some(tests) = entry.get("tests") {
             let query = committed(
                 tests["commit"].as_str().unwrap(),
@@ -708,6 +735,7 @@ fn the_built_in_catalog_pins_the_fixture_grammars() {
             );
         }
     }
+    assert!(inherited > 0, "no language has a tags query of another");
 }
 
 /// `code update` knows an outdated pin only by the list of the catalog, so a checksum that a commit
@@ -757,8 +785,8 @@ fn the_catalog_lists_every_checksum_it_replaced() {
     assert!(replaced > 0, "the history of {PATH} is missing");
 }
 
-/// Each language of the built-in catalog, added from its real repository. The Dry run job of
-/// release.yml runs it before each release. It connects to the catalog's hosts.
+/// Each language of the built-in catalog, added from its real repository. The Grammar catalog job
+/// of release.yml runs it before each release. It connects to the catalog's hosts.
 #[test]
 #[ignore = "fetches the catalog's grammars from their real repositories"]
 fn adds_each_catalog_language_from_its_real_repository() {
@@ -769,7 +797,15 @@ fn adds_each_catalog_language_from_its_real_repository() {
         let result = project.json(&["code", "add", language], 0);
         assert_eq!(result["fetched"], true, "{language}: {result}");
         let pins_tests = entry.get("tests").is_some();
-        assert_eq!(result["tests"].is_object(), pins_tests, "{result}");
+        let tests = result.get("tests").expect("a `tests` key");
+        assert!(
+            if pins_tests {
+                tests.is_object()
+            } else {
+                tests.is_null()
+            },
+            "{language}: {result}"
+        );
         let found = links(&project, "REQ-LOGIN", "implemented_by");
         assert_eq!(found.len(), 1, "{language}: {found:?}");
         assert_eq!(

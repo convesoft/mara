@@ -151,6 +151,9 @@ fn keys_markers_by_prefixes_and_contents() {
     let rust = LanguageKey::new(&language(&["//"]), None);
     assert_eq!(rust, LanguageKey::new(&language(&["//"]), None));
     assert_ne!(rust, LanguageKey::new(&language(&["//", "*"]), None));
+    let shell = LanguageKey::new(&language(&["#"]), None);
+    assert_ne!(rust, shell, "as many prefixes, but others");
+    assert_ne!(MarkerKey::new(rust, file), MarkerKey::new(shell, file));
     let grammar = Hash::of_bytes(b"grammar");
     let with_grammar = LanguageKey::new(&language(&["//"]), Some(&grammar));
     assert_ne!(rust, with_grammar);
@@ -376,7 +379,7 @@ fn attributes_that_start_a_declaration_claim_no_text_of_another() {
         };
         let mut work = WorkCounts::default();
         let scanned = ScannedFile::scan_syntax(text, &prefixes(&["//"]), &syntax, &mut work);
-        (1..=text.split(|&byte| byte == b'\n').count() - 1)
+        (1..=scanned.lines)
             .map(|line| scanned.owner(line))
             .collect::<Vec<_>>()
     };
@@ -396,6 +399,50 @@ fn attributes_that_start_a_declaration_claim_no_text_of_another() {
         owners(b"a\n@b\nc\n", 2..4, &[0..4, 2..6]),
         [outer, inner, Owner::File]
     );
+}
+
+/// An excluded node hides the tests that start in it, and a namespace the modules, also where a
+/// shorter range inside it has ended. What starts where a range ends is outside it.
+#[test]
+fn excluded_nodes_hide_tests_and_namespaces_hide_modules() {
+    let text = b"0123456789";
+    let starts = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    let named = |start: usize| Named {
+        name: start.to_string(),
+        range: start..start + 1,
+    };
+    let syntax = Syntax {
+        tests: (starts.iter().rev())
+            .map(|&start| NamedTest {
+                test: named(start),
+                derived: false,
+            })
+            .collect(),
+        excluded: vec![6..8, 1..5, 2..3],
+        namespaces: [4..8, 0..3, 1..2]
+            .map(|range| Named {
+                name: "n".to_owned(),
+                range,
+            })
+            .into(),
+        modules: starts
+            .map(|start| NamedModule {
+                module: named(start),
+                file: "f".to_owned(),
+            })
+            .into(),
+        ..Syntax::default()
+    };
+    let mut work = WorkCounts::default();
+    let outline = ScannedFile::scan_syntax(text, &[], &syntax, &mut work)
+        .outline
+        .unwrap();
+    let tests: Vec<&str> = (outline.tests.iter()).map(|test| &*test.name).collect();
+    let modules: Vec<&str> = (outline.modules.iter())
+        .map(|module| &*module.name)
+        .collect();
+    assert_eq!(tests, ["0", "5", "8", "9"]);
+    assert_eq!(modules, ["3", "8", "9"]);
 }
 
 /// A grammar of a language that nests by indentation can put the comments after a declaration inside
@@ -486,7 +533,8 @@ fn ends_nested_declarations_in_time_proportional_to_the_file() {
 
 #[test]
 fn reads_markers_only_in_comment_nodes_at_the_grammar_level() {
-    let text: &[u8] = b"let s = \"// @mara implements REQ-A\";\n/* @mara implements REQ-B */\n\
+    let text: &[u8] = b"let s = \"// @mara implements REQ-A\";\n\
+                        let t = \" // @mara implements REQ-A\";\n/* @mara implements REQ-B */\n\
                         // @mara implements\n/// @mara implements REQ-C\n";
     let syntax = Syntax {
         comments: vec![
@@ -501,13 +549,16 @@ fn reads_markers_only_in_comment_nodes_at_the_grammar_level() {
     let found: Vec<(usize, Option<&str>)> = (scanned.markers.iter())
         .map(|marker| (marker.line, marker.link.as_ref().map(|l| l.id.as_str())))
         .collect();
-    // The string holds none; `/*` is no prefix; an invalid marker is one.
-    assert_eq!(found, [(3, None), (4, Some("REQ-C"))]);
+    // The strings hold none; `/*` is no prefix; an invalid marker is one.
+    assert_eq!(found, [(4, None), (5, Some("REQ-C"))]);
     let renamed = scanned.markers[1].link.as_ref().unwrap();
     assert_eq!(&text[renamed.id_start..renamed.id_start + 5], b"REQ-C");
-    // At the basic level the string's prefix is no comment start, as a quote directly precedes
-    // it, and the location is the marker's line.
+    // At the basic level a prefix after a space starts a comment, also in a string. The first
+    // string's does not, as a quote directly precedes it. The location is the marker's line.
     let basic = ScannedFile::scan(text, &prefixes(&["//", "///"]), &mut work);
-    assert_eq!(basic.markers.len(), 2);
-    assert_eq!(basic.location(basic.owner(4)).line, 4);
+    let located: Vec<(usize, usize)> = (basic.markers.iter())
+        .map(|marker| (marker.line, basic.location(marker.owner).line))
+        .collect();
+    assert_eq!(located, [(2, 2), (4, 4), (5, 5)]);
+    assert_eq!(basic.owner(5), basic.markers[2].owner);
 }

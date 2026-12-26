@@ -12,8 +12,9 @@ use super::syntax::{
 };
 use super::{
     Column, ColumnKind, DECLARATIONS, Fact, Files, Include, Place, Program, ProgramInput, Refusal,
-    Relation, Text, line_starts, locate, parser,
+    Relation, Text, locate, parser,
 };
+use crate::diagnostic::line_starts;
 
 /// How many declarations, clauses, instances and inherited bodies a program may expand to.
 const MAX_EXPANSION: usize = 100_000;
@@ -46,10 +47,10 @@ fn parse_source(path: &str, input: ProgramInput) -> Result<Source, Refusal> {
         let valid = std::str::from_utf8(bytes).unwrap_or_default();
         Refusal {
             message: "the file is not valid UTF-8".to_owned(),
-            location: locate(path, valid, &line_starts(valid), valid.len()),
+            location: locate(path, valid, &line_starts(bytes), valid.len()),
         }
     })?;
-    let lines = line_starts(&text);
+    let lines = line_starts(text.as_bytes());
     let file = parser::parse(&text).map_err(|fault| Refusal {
         message: fault.message,
         location: locate(path, &text, &lines, fault.at),
@@ -542,22 +543,10 @@ impl<'a> Resolver<'a> {
                     return Ok(single.clone());
                 }
             }
-            let mut scope = Some(ns);
-            while let Some(index) = scope {
-                let namespace = &self.namespaces[index];
-                let found = match &name.parts[..] {
-                    [single] => namespace.types.contains(single),
-                    [first, ..] => namespace.instances.contains(first),
-                    [] => false,
-                };
-                let qualified = format!("{}{}", namespace.prefix, name.text());
-                if found && self.type_names.contains(&qualified) {
-                    return Ok(qualified);
-                }
-                if found {
-                    break;
-                }
-                scope = namespace.parent;
+            if let Some(qualified) = self.scoped(name, ns, |namespace| &namespace.types)
+                && self.type_names.contains(&qualified)
+            {
+                return Ok(qualified);
             }
             return Err(self.refuse(
                 source,
@@ -642,13 +631,11 @@ impl<'a> Resolver<'a> {
             .enumerate()
             .map(|(at, (name, ..))| (name.as_str(), at))
             .collect();
-        let builtin = |name: &str| match name {
-            "symbol" => Some(ColumnKind::Symbol),
-            "number" => Some(ColumnKind::Number),
-            _ => None,
-        };
         // `None` while a type is on the stack, so a type defined through itself is found.
-        let mut kinds: HashMap<&str, Option<ColumnKind>> = HashMap::new();
+        let mut kinds: HashMap<&str, Option<ColumnKind>> = HashMap::from([
+            ("symbol", Some(ColumnKind::Symbol)),
+            ("number", Some(ColumnKind::Number)),
+        ]);
         for (start, ..) in &self.types {
             if kinds.contains_key(start.as_str()) {
                 continue;
@@ -659,9 +646,6 @@ impl<'a> Resolver<'a> {
                 let (name, definition, source, at) = &self.types[top];
                 let mut pushed = false;
                 for dependency in dependencies(definition) {
-                    if builtin(&dependency.name).is_some() {
-                        continue;
-                    }
                     match kinds.get(dependency.name.as_str()) {
                         Some(Some(_)) => {}
                         Some(None) => {
@@ -682,11 +666,8 @@ impl<'a> Resolver<'a> {
                 if pushed {
                     continue;
                 }
-                let kind_of = |reference: &Ref| {
-                    builtin(&reference.name)
-                        .or_else(|| kinds[reference.name.as_str()])
-                        .expect("resolved before")
-                };
+                let kind_of =
+                    |reference: &Ref| kinds[reference.name.as_str()].expect("resolved before");
                 let kind = match definition {
                     Definition::Record(_) => ColumnKind::Record,
                     Definition::Subtype(base) => match kind_of(base) {
@@ -711,13 +692,6 @@ impl<'a> Resolver<'a> {
                                 ));
                             }
                         }
-                        if members.len() > 1 && first == ColumnKind::Record {
-                            return Err(self.refuse(
-                                members[0].source,
-                                members[0].at,
-                                "a union admits only subtypes of `symbol` or only subtypes of `number`",
-                            ));
-                        }
                         first
                     }
                 };
@@ -728,10 +702,6 @@ impl<'a> Resolver<'a> {
         Ok(kinds
             .into_iter()
             .map(|(name, kind)| (name, kind.expect("resolved")))
-            .chain([
-                ("symbol", ColumnKind::Symbol),
-                ("number", ColumnKind::Number),
-            ])
             .collect())
     }
 
@@ -766,17 +736,28 @@ impl<'a> Resolver<'a> {
 
     /// The relation that `name` means in namespace `ns`, if one is declared.
     fn relation_name(&self, name: &QualifiedName, ns: usize) -> Option<String> {
+        self.scoped(name, ns, |namespace| &namespace.relations)
+            .filter(|qualified| self.relations.contains_key(qualified))
+    }
+
+    /// The qualified name of `name` in the first namespace, from `ns` outwards, that has it: one of
+    /// its `declared` names, or for a name of several parts the instance that it starts with.
+    fn scoped(
+        &self,
+        name: &QualifiedName,
+        ns: usize,
+        declared: for<'n> fn(&'n Namespace<'a>) -> &'n HashSet<String>,
+    ) -> Option<String> {
         let mut scope = Some(ns);
         while let Some(index) = scope {
             let namespace = &self.namespaces[index];
             let found = match &name.parts[..] {
-                [single] => namespace.relations.contains(single),
+                [single] => declared(namespace).contains(single),
                 [first, ..] => namespace.instances.contains(first),
                 [] => false,
             };
             if found {
-                let qualified = format!("{}{}", namespace.prefix, name.text());
-                return self.relations.contains_key(&qualified).then_some(qualified);
+                return Some(format!("{}{}", namespace.prefix, name.text()));
             }
             scope = namespace.parent;
         }
@@ -863,7 +844,7 @@ impl Resolver<'_> {
                 }
             }
         }
-        let components = tarjan(&edges);
+        let components = crate::validation::components(&edges);
         nodes
             .into_iter()
             .map(|(name, node)| (name, components[node]))
@@ -969,57 +950,6 @@ fn dependencies(definition: &Definition) -> &[Ref] {
         Definition::Union(members) => members,
         Definition::Record(_) => &[],
     }
-}
-
-/// The strongly connected component of each node, by Tarjan's algorithm without recursion.
-fn tarjan(edges: &[Vec<usize>]) -> Vec<usize> {
-    const UNSEEN: usize = usize::MAX;
-    let count = edges.len();
-    let (mut index, mut low, mut component) =
-        (vec![UNSEEN; count], vec![0; count], vec![UNSEEN; count]);
-    let (mut on_stack, mut stack, mut next, mut components) =
-        (vec![false; count], Vec::new(), 0, 0);
-    for start in 0..count {
-        if index[start] != UNSEEN {
-            continue;
-        }
-        let mut calls = vec![(start, 0)];
-        while let Some(&(node, edge)) = calls.last() {
-            if edge == 0 && index[node] == UNSEEN {
-                index[node] = next;
-                low[node] = next;
-                next += 1;
-                stack.push(node);
-                on_stack[node] = true;
-            }
-            if let Some(&to) = edges[node].get(edge) {
-                if let Some(call) = calls.last_mut() {
-                    call.1 += 1;
-                }
-                if index[to] == UNSEEN {
-                    calls.push((to, 0));
-                } else if on_stack[to] {
-                    low[node] = low[node].min(index[to]);
-                }
-                continue;
-            }
-            calls.pop();
-            if let Some(&(parent, _)) = calls.last() {
-                low[parent] = low[parent].min(low[node]);
-            }
-            if low[node] == index[node] {
-                while let Some(member) = stack.pop() {
-                    on_stack[member] = false;
-                    component[member] = components;
-                    if member == node {
-                        break;
-                    }
-                }
-                components += 1;
-            }
-        }
-    }
-    component
 }
 
 /// Checks the aggregates of one clause: `min` and `max` aggregate only numbers.
@@ -1242,52 +1172,17 @@ fn numeric(expr: &Expr, vars: &HashSet<&str>) -> bool {
 /// Adds the name of every atom of `items`, as written, to `names`: in the heads and bodies of
 /// clauses, aggregates and component bodies included.
 fn atom_names(items: &[Item], names: &mut BTreeSet<String>) {
-    fn terms(list: &[Term], names: &mut BTreeSet<String>) {
-        for term in list {
-            match term {
-                Term::Atom(atom) => atom_and_args(atom, names),
-                Term::Negation(term) => terms(std::slice::from_ref(&**term), names),
-                Term::Group(body) => body.0.iter().for_each(|list| terms(list, names)),
-                Term::Compare(a, b, _) | Term::Contains(a, b) => {
-                    expr(a, names);
-                    expr(b, names);
-                }
-                Term::Boolean => {}
-            }
-        }
-    }
-    fn atom_and_args(atom: &syntax::Atom, names: &mut BTreeSet<String>) {
-        names.insert(atom.name.text());
-        atom.args.iter().for_each(|arg| expr(arg, names));
-    }
-    fn expr(expr_: &Expr, names: &mut BTreeSet<String>) {
-        match expr_ {
-            Expr::Record(items) | Expr::Arithmetic(items) | Expr::Call(_, items) => {
-                items.iter().for_each(|item| expr(item, names))
-            }
-            Expr::Plus(a, b) => {
-                expr(a, names);
-                expr(b, names);
-            }
-            Expr::Aggregate { target, body, .. } => {
-                if let Some(target) = target {
-                    expr(target, names);
-                }
-                terms(body, names);
-            }
-            Expr::Number(_) | Expr::Str | Expr::Var(_) | Expr::Wildcard | Expr::Nil => {}
-        }
-    }
     for item in items {
         match item {
             Item::Clause(clause) => {
-                clause
-                    .heads
-                    .iter()
-                    .for_each(|atom| atom_and_args(atom, names));
-                if let Some(body) = &clause.body {
-                    body.0.iter().for_each(|list| terms(list, names));
+                let mut atoms: Vec<&syntax::Atom> = clause.heads.iter().collect();
+                for arg in clause.heads.iter().flat_map(|head| &head.args) {
+                    atoms_of_expr(arg, &mut atoms);
                 }
+                for terms in clause.body.iter().flat_map(|body| &body.0) {
+                    atoms_of_terms(terms, &mut atoms);
+                }
+                names.extend(atoms.iter().map(|atom| atom.name.text()));
             }
             Item::Component(component) => atom_names(&component.body, names),
             _ => {}

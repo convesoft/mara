@@ -15,6 +15,7 @@ use super::yaml::{Node, Value};
 
 /// The schema name that a 0.3.0 value becomes, read as a label.
 pub use mara_engine::document::label_name as name_of;
+pub use mara_engine::schema::is_name;
 
 /// The name of the 0.3.0 field that holds an item's status.
 pub const STATUS: &str = "status";
@@ -175,18 +176,6 @@ fn key(name: &str) -> String {
     }
 }
 
-/// Whether `name` is a schema name: lowercase ASCII letters and digits in parts joined by single
-/// `_` or `-`.
-pub fn is_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.split(['_', '-']).all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        })
-}
-
 /// Reads the 0.3.0 schema at `path`, already parsed. What the converted schema leaves out joins
 /// `entries`, and so does a value that cannot be read as what its key needs. Values that would
 /// become the same label, or no name at all, refuse the conversion with diagnostics at their
@@ -225,8 +214,7 @@ pub fn read(
         }
     }
     let mut statuses: Vec<(String, usize)> = Vec::new();
-    let flavours = root.get("flavours");
-    for (flavour, line, node) in flavours.into_iter().flat_map(Node::entries) {
+    for (flavour, line, node) in reader.mapping(root, "flavours", "the schema") {
         let place = format!("flavour `{flavour}`");
         let mut ty = Type {
             name: flavour.clone(),
@@ -267,7 +255,7 @@ pub fn read(
                 ),
             }
         }
-        for (field, field_line, node) in node.get("fields").into_iter().flat_map(Node::entries) {
+        for (field, field_line, node) in reader.mapping(node, "fields", &place) {
             let place = format!("field `{field}` of flavour `{flavour}`");
             let kind = reader.text(node, "type", &place).unwrap_or("string");
             for (key, key_line, _) in node.entries() {
@@ -322,8 +310,7 @@ pub fn read(
         &statuses,
         &mut problems,
     );
-    let relations = root.get("relations");
-    for (relation, line, node) in relations.into_iter().flat_map(Node::entries) {
+    for (relation, line, node) in reader.mapping(root, "relations", "the schema") {
         let place = format!("relation `{relation}`");
         let inverse = reader.text(node, "inverse", &place);
         let why = if reader.flag(node, "symmetric", &place) {
@@ -367,18 +354,18 @@ pub fn read(
         let same_type = reader.flag(node, "same_flavour", &place);
         let code_source = reader.flag(node, "code_source", &place);
         let mut allowed: Vec<(String, Vec<String>)> = Vec::new();
-        for source in &sources {
+        for source in sources {
             let to: Vec<String> = match same_type {
-                true if targets.contains(source) => vec![source.clone()],
+                true if targets.contains(&source) => vec![source.clone()],
                 true => continue,
                 false => targets.clone(),
             };
-            if !to.is_empty() && !allowed.iter().any(|(other, _)| other == source) {
-                allowed.push((source.clone(), to));
+            if !to.is_empty() && !allowed.iter().any(|(other, _)| *other == source) {
+                allowed.push((source, to));
             }
         }
         if code_source && !targets.is_empty() && !same_type {
-            allowed.push((CODE_SOURCE.to_owned(), targets.clone()));
+            allowed.push((CODE_SOURCE.to_owned(), targets));
         }
         let acyclic = reader.acyclic(node, &place);
         if allowed.is_empty() {
@@ -456,6 +443,29 @@ impl Reader<'_> {
             self.unread(value, key, place, "text");
         }
         text
+    }
+
+    /// The entries of a mapping; none when absent or null, which 0.3.0 read alike.
+    fn mapping<'n>(
+        &mut self,
+        node: &'n Node,
+        key: &str,
+        place: &str,
+    ) -> impl Iterator<Item = &'n (String, usize, Node)> + use<'n> {
+        let value = node.get(key);
+        if let Some(value) = value {
+            let read = match &value.value {
+                Value::Mapping(_) => true,
+                Value::Scalar(text) => {
+                    matches!(text.trim(), "" | "~") || text.trim().eq_ignore_ascii_case("null")
+                }
+                Value::Sequence(_) => false,
+            };
+            if !read {
+                self.unread(value, key, place, "a mapping");
+            }
+        }
+        value.into_iter().flat_map(Node::entries)
     }
 
     /// A list of names, each with its line; empty when absent.

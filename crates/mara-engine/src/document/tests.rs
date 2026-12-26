@@ -6,12 +6,12 @@ const A: &str = "01M7D8DZ2663WP3A037SR2HJH2";
 const B: &str = "01M7D8DZ2RBHGQBYAV7V3789H7";
 const C: &str = "01M7D8DZ39AMW9NPW9NA17D4S4";
 
-fn parse_text(text: &str) -> Document {
+pub(crate) fn parse_text(text: &str) -> Document {
     parse(text.as_bytes(), &mut WorkCounts::default())
 }
 
 /// `(line, code)` of each diagnostic.
-fn problems(document: &Document) -> Vec<(usize, &'static str)> {
+pub(crate) fn problems(document: &Document) -> Vec<(usize, &'static str)> {
     document
         .diagnostics("docs/a.mara.md")
         .map(|diagnostic| (diagnostic.line, diagnostic.built_in_code()))
@@ -77,11 +77,14 @@ fn skips_yaml_front_matter_at_the_start() {
         assert_eq!(item.span.start, text.find("<a id").unwrap(), "{ending:?}");
         assert_eq!(&text[item.body.clone()], "Body of A.", "{ending:?}");
     }
-    // The block holds any lines, a blank first one included, with any line ending.
+    // The block holds any lines, a blank first one included, with any line ending. An unclosed
+    // `---` reports nothing either.
     for text in [
+        "---\ntitle: x\n---\n",
         "---\n\ntitle: x\n---\n",
         "---\rtitle: x\r---\r",
         "---\n---\n",
+        "---\n\nText.\n",
     ] {
         assert_eq!(problems(&parse_text(text)), [], "{text:?}");
     }
@@ -134,14 +137,6 @@ fn reports_each_item_anchor_in_front_matter() {
         A.to_lowercase()
     );
     assert_eq!(problems(&parse_text(&text)), []);
-    // Ordinary front matter, one with a blank first line, and an unclosed `---` report nothing.
-    for text in [
-        "---\ntitle: x\n---\n",
-        "---\n\ntitle: x\n---\n",
-        "---\n\nText.\n",
-    ] {
-        assert_eq!(problems(&parse_text(text)), [], "{text:?}");
-    }
 }
 
 #[test]
@@ -223,7 +218,8 @@ fn reports_an_item_heading_that_is_not_the_first_block_of_its_region() {
         );
     };
     assert_eq!((anchorless.line, anchorless.span.start), (11, heading));
-    assert_item_contract(&text, &document);
+    let end = format!("Body of A, see [A](#{A}).");
+    assert_item_contract(&text, &document, &[&end]);
 
     // After a title and an introduction, or after another heading.
     for (text, line) in [
@@ -556,10 +552,8 @@ fn reports_anchor_lines_inside_html_blocks() {
 #[test]
 fn reports_an_end_tag_that_the_parser_misses() {
     let anchor = format!("<a id=\"{A}\"></a>");
-    let tail = "\n\n## T\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-T |\n\
-                | Status | Accepted |\n\nBody.";
     // The block swallows the rest, and nothing in it is reported.
-    let text = format!("<script>\ntext\n</SCRIPT>\n\n***\n\n{anchor}{tail}");
+    let text = format!("<script>\ntext\n</SCRIPT>\n\n***\n\n{anchor}{TAIL}");
     let document = parse_text(&text);
     assert_eq!(problems(&document), [(3, "html-end-tag-case")]);
     assert!(document.items.is_empty());
@@ -579,7 +573,7 @@ fn reports_an_end_tag_that_the_parser_misses() {
         // A lowercase end tag on the same line, or no end tag in another case, is fine.
         ("<script>\n</SCRIPT></script>\n".to_owned(), vec![]),
         (
-            format!("<script>\nlet a;\n</script>\n\n***\n\n{anchor}{tail}"),
+            format!("<script>\nlet a;\n</script>\n\n***\n\n{anchor}{TAIL}"),
             vec![],
         ),
         // A different tag ends the block on GitHub, even with a later matching closer.
@@ -692,10 +686,11 @@ const TAIL: &str = "\n\n## T\n\n| Type | Requirement |\n| --- | --- |\n| ID | RE
                     | Status | Accepted |\n\nBody.";
 
 /// Asserts the `Item` contract: the span starts at an exact anchor of the item's MID and ends
-/// with its last block, and the line is the anchor's.
-fn assert_item_contract(text: &str, document: &Document) {
+/// with its last block, and the line is the anchor's. `ends` holds the last line of each item.
+fn assert_item_contract(text: &str, document: &Document, ends: &[&str]) {
     let lines = LineIndex::new(text.as_bytes());
-    for item in &document.items {
+    assert_eq!(document.items.len(), ends.len(), "{text:?}");
+    for (item, end) in document.items.iter().zip(ends) {
         let anchor = format!("<a id=\"{}\"></a>", item.mid);
         assert!(
             text[item.span.start..].starts_with(&anchor),
@@ -703,7 +698,7 @@ fn assert_item_contract(text: &str, document: &Document) {
         );
         assert_eq!(item.line, lines.line(item.span.start), "{item:?}");
         let (before, after) = text.split_at(item.span.end);
-        assert!(!before.ends_with(char::is_whitespace), "{item:?}");
+        assert_eq!(before.rsplit('\n').next(), Some(*end), "{item:?}");
         assert!(
             after.is_empty() || after.starts_with(char::is_whitespace),
             "{item:?}"
@@ -748,7 +743,7 @@ fn recovers_only_from_an_exact_anchor_at_its_place() {
     assert_eq!((item.line, item.span.clone()), (2, start..text.len()));
     assert_eq!(document.mentions[0].text, "See");
     assert!(item.mentions.is_empty());
-    assert_item_contract(&text, &document);
+    assert_item_contract(&text, &document, &["Body."]);
     let text = format!("Text\n{anchor}{TAIL}");
     let item = &parse_text(&text).items[0];
     assert_eq!((item.line, item.span.clone()), (2, 5..text.len()));
@@ -813,24 +808,28 @@ fn every_recovery_keeps_the_item_contract() {
             ),
             vec![(12, "missing-separator"), (18, "malformed-row")],
             vec!["REQ-A", ""],
+            vec!["Body of A.", "Body."],
         ),
         // Merged first anchor.
         (
             format!("Text {}{TAIL}", anchor(MID)),
             vec![(1, "merged-anchor")],
             vec!["REQ-T"],
+            vec!["Body."],
         ),
         // Missing blank line.
         (
             format!("{}\n## T\n{}", anchor(MID), &TAIL[7..]),
             vec![(1, "merged-anchor")],
             vec!["REQ-T"],
+            vec!["Body."],
         ),
         // Setext heading read as the title.
         (
             format!("{}\n\nT\n={}", anchor(MID), &TAIL[6..]),
             vec![(4, "setext-heading")],
             vec!["REQ-T"],
+            vec!["Body."],
         ),
         // Excess cells.
         (
@@ -841,19 +840,21 @@ fn every_recovery_keeps_the_item_contract() {
             ),
             vec![(7, "malformed-row")],
             vec!["REQ-T"],
+            vec!["Body."],
         ),
         // Empty body.
         (
             format!("{}{}", anchor(MID), TAIL.replace("\n\nBody.", "")),
             vec![(1, "empty-body")],
             vec!["REQ-T"],
+            vec!["| Status | Accepted |"],
         ),
     ];
-    for (text, expected, items) in cases {
+    for (text, expected, items, ends) in cases {
         let document = parse_text(&text);
         assert_eq!(problems(&document), expected, "{text}");
         assert_eq!(ids(&document), items, "{text}");
-        assert_item_contract(&text, &document);
+        assert_item_contract(&text, &document, &ends);
     }
 }
 
@@ -872,9 +873,13 @@ fn mixed_endings(text: &str) -> String {
 /// `document` without byte spans, which CRLF line endings shift.
 fn without_spans(mut document: Document) -> Document {
     let clear = |link: &mut Link| link.span = 0..0;
-    document.blocks.clear();
-    document.definitions.clear();
-    document.references.clear();
+    document.blocks.fill(0..0);
+    document.definitions.fill(0..0);
+    for reference in &mut document.references {
+        reference.span = 0..0;
+        reference.inline_close = reference.inline_close.map(|_| 0);
+        reference.definition = reference.definition.as_ref().map(|_| 0..0);
+    }
     for item in &mut document.items {
         item.region_end = 0;
         (item.span, item.lead, item.table, item.body) = (0..0, 0..0, 0..0, 0..0);
@@ -990,11 +995,16 @@ fn reports_each_problem_alike_with_every_line_ending() {
 
 #[test]
 fn normalizes_words_alike_for_documents_and_queries() {
-    let normalized: Vec<String> = words("Hello, WORLD-wide 42x ÄBC _x_ façade").collect();
+    let text = "Hello, WORLD-wide 42x ÄBC _x_ façade";
+    let mut normalized: Vec<String> = words(text).collect();
     assert_eq!(
         normalized,
         ["hello", "world", "wide", "42x", "äbc", "x", "façade"]
     );
+    let document = parse_text(text);
+    let indexed: Vec<&str> = document.words.iter().map(|word| &*word.text).collect();
+    normalized.sort();
+    assert_eq!(indexed, normalized);
 }
 
 #[test]

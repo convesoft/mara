@@ -9,7 +9,7 @@ use crate::add::{cached, failure};
 use crate::catalog::{Catalog, tests_path};
 use crate::grammar_server::GrammarServer;
 use crate::grammars::{checksum, fixture, grammar_pin, test_query, tests_pin, version};
-use crate::{Project, unchanged};
+use crate::{Project, diagnostics, unchanged};
 
 /// Commits of the test queries: the catalog's, and an earlier one.
 const NEW: &str = "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b";
@@ -49,17 +49,29 @@ fn project(languages: &[(&str, String)]) -> Project {
     project
 }
 
-/// The JSON result of `mara <args>` with the catalog `file`, whatever its exit status.
-fn run(project: &Project, args: &[&str], file: &Path) -> Value {
+/// The exit status and JSON result of `mara <args>` with the catalog `file`.
+fn run(project: &Project, args: &[&str], file: &Path) -> (Option<i32>, Value) {
     let args = [&["--format", "json"], args].concat();
     let env = [("MARA_TEST_GRAMMAR_CATALOG", file)];
     let output = project.mara(&args, &env).output().unwrap();
-    serde_json::from_slice(&output.stdout).unwrap()
+    let result = serde_json::from_slice(&output.stdout).unwrap();
+    (output.status.code(), result)
 }
 
-/// The lines of the configuration at which `project validate` warns of an outdated pin.
+/// The result of `code update <languages>` with the catalog `file`, which must succeed.
+fn update(project: &Project, languages: &[&str], file: &Path) -> Value {
+    let (status, result) = run(project, &[&["code", "update"], languages].concat(), file);
+    assert_eq!(status, Some(0), "{result}");
+    result
+}
+
+/// The lines of the configuration at which `project validate` warns of an outdated pin, each after
+/// the language whose table holds it, as `<language>: <line>`. A grammar that is not in the cache
+/// makes the project invalid, and the exit status says so.
 fn warned(project: &Project, file: &Path) -> Vec<String> {
-    let result = run(project, &["project", "validate", "--limit", "100"], file);
+    let (status, result) = run(project, &["project", "validate", "--limit", "100"], file);
+    let valid = result["valid"].as_bool().unwrap();
+    assert_eq!(status, Some(i32::from(!valid)), "{result}");
     let config = project.read(".mara/config.toml");
     (result["diagnostics"].as_array().unwrap().iter())
         .filter(|diagnostic| diagnostic["code"] == "outdated-pin")
@@ -67,7 +79,11 @@ fn warned(project: &Project, file: &Path) -> Vec<String> {
             assert_eq!(diagnostic["severity"], "warning", "{diagnostic}");
             assert_eq!(diagnostic["path"], ".mara/config.toml");
             let line = diagnostic["line"].as_u64().unwrap() as usize;
-            config.lines().nth(line - 1).unwrap().to_owned()
+            let lines: Vec<&str> = config.lines().take(line).collect();
+            let language = (lines.iter().rev())
+                .find_map(|line| line.strip_prefix("[code.languages.")?.strip_suffix(']'))
+                .unwrap();
+            format!("{language}: {}", lines[line - 1])
         })
         .collect()
 }
@@ -106,17 +122,21 @@ fn outdated_pins_are_named_and_replaced_for_one_language_or_all() {
     let home = project.home();
     let before = project.read(".mara/config.toml");
     let file = file.path();
-    let rust = format!("{old_grammar} # why");
+    let rust = [
+        format!("rust: {old_grammar} # why"),
+        format!("rust: {old_query}"),
+    ];
     assert_eq!(
         warned(&project, file),
-        [rust.as_str(), &old_query, &old_query],
+        [&rust[..], &[format!("typescript: {old_query}")]].concat(),
         "at each outdated pin"
     );
 
     // One language: its outdated test query pin, and nothing else in the file.
-    let result = run(&project, &["code", "update", "typescript"], file);
+    let result = update(&project, &["typescript"], file);
     assert_eq!(states(&result), [("typescript", "updated")], "{result}");
-    assert_eq!(result["languages"][0]["grammar"], Value::Null);
+    let grammar = result["languages"][0].get("grammar");
+    assert_eq!(grammar, Some(&Value::Null), "{result}");
     assert_eq!(
         result["languages"][0]["tests"],
         json!({
@@ -136,10 +156,10 @@ fn outdated_pins_are_named_and_replaced_for_one_language_or_all() {
         &before[at + old_query.len()..]
     );
     assert_eq!(one, expected);
-    assert_eq!(warned(&project, file), [rust.as_str(), &old_query]);
+    assert_eq!(warned(&project, file), rust);
 
     // Every language. A pin that the catalog gives is left, and none is added.
-    let result = run(&project, &["code", "update"], file);
+    let result = update(&project, &[], file);
     assert_eq!(
         states(&result),
         [
@@ -166,7 +186,7 @@ fn outdated_pins_are_named_and_replaced_for_one_language_or_all() {
 
     // Nothing is left to do: no connection and no write.
     let tree = project.tree();
-    let result = run(&project, &["code", "update"], file);
+    let result = update(&project, &[], file);
     assert_eq!(result["pinned"], false, "{result}");
     unchanged(&tree, &project.tree(), "an update of current pins");
     assert_eq!(server.connections(), 4);
@@ -176,6 +196,50 @@ fn outdated_pins_are_named_and_replaced_for_one_language_or_all() {
     assert_eq!(code(&["code", "update", "Rust"], 2), "invalid-argument");
     let two = ["code", "update", "rust", "python"];
     assert_eq!(code(&two, 2), "invalid-argument");
+}
+
+/// A catalog that cannot be read leaves no answer about the pins, so the project is not valid. Its
+/// other problems are reported too. A project without a pin does not read the catalog.
+// @mara verifies REQ-WARN-OUTDATED-PIN
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the catalog hook of debug builds"
+)]
+fn a_catalog_that_cannot_be_read_fails_the_validation_of_a_pin() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("catalog.toml");
+    let validate = |project: &Project| run(project, &["project", "validate"], &missing);
+
+    let pinned = project(&[("rust", grammar_pin("0.0.1", &old_grammar(), None))]);
+    let (status, result) = validate(&pinned);
+    assert_eq!(status, Some(1), "{result}");
+    let config = pinned.read(".mara/config.toml");
+    let pin = config
+        .lines()
+        .position(|line| line.starts_with("grammar = "));
+    let at_pin = |code: &str| {
+        let line = pin.unwrap() as u64 + 1;
+        (code.to_owned(), ".mara/config.toml".to_owned(), line)
+    };
+    let mut found = diagnostics(&result);
+    found.sort();
+    let expected = [at_pin("io-error"), at_pin("unavailable-grammar")];
+    assert_eq!(found, expected, "{result}");
+    let mut all = result["diagnostics"].as_array().unwrap().iter();
+    let unread = all.find(|d| d["code"] == "io-error").unwrap();
+    let message = unread["message"].as_str().unwrap();
+    assert!(
+        message.contains(&missing.display().to_string()),
+        "{message}"
+    );
+
+    let (status, result) = validate(&project(&[("rust", String::new())]));
+    assert_eq!(
+        (status, &result["valid"]),
+        (Some(0), &json!(true)),
+        "{result}"
+    );
 }
 
 /// A later Mara may have written a pin that this one's catalog does not know: to replace it could
@@ -225,7 +289,7 @@ fn a_kept_unknown_or_given_pin_is_left_without_a_warning() {
     let file = file.path();
     let before = project.tree();
     assert_eq!(warned(&project, file), Vec::<String>::new());
-    let result = run(&project, &["code", "update"], file);
+    let result = update(&project, &[], file);
     assert_eq!(
         states(&result),
         [
@@ -237,7 +301,7 @@ fn a_kept_unknown_or_given_pin_is_left_without_a_warning() {
         ],
         "{result}"
     );
-    let named = run(&project, &["code", "update", "rust"], file);
+    let named = update(&project, &["rust"], file);
     assert_eq!(states(&named), [("rust", "kept")], "also when named");
     unchanged(&before, &project.tree(), "an update of pins to leave");
     assert_eq!(server.connections(), 0);
@@ -246,7 +310,8 @@ fn a_kept_unknown_or_given_pin_is_left_without_a_warning() {
     let config = project.read(".mara/config.toml");
     let config = config.replace("keep_pins = true", "keep_pins = false");
     project.write(".mara/config.toml", config);
-    assert_eq!(warned(&project, file).len(), 2);
+    let rust: Vec<String> = old.lines().map(|pin| format!("rust: {pin}")).collect();
+    assert_eq!(warned(&project, file), rust);
 }
 
 /// All pins change in one write, or none does.
@@ -286,7 +351,7 @@ fn an_update_that_fails_leaves_every_pin() {
     // Then it is, and the cached one is not fetched again.
     server.serve(&path, test_query("typescript"));
     let connections = server.connections();
-    let result = run(&project, &["code", "update"], file.path());
+    let result = update(&project, &[], file.path());
     assert_eq!(result["pinned"], true, "{result}");
     assert_eq!(result["languages"][0]["tests"]["fetched"], false);
     assert_eq!(server.connections(), connections + 1);

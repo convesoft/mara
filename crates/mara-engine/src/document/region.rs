@@ -4,12 +4,12 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
+use pulldown_cmark::{Event, Tag, TagEnd};
 
 use super::html::{HtmlBlock, HtmlLine};
 use super::{
     Anchorless, Document, Item, LineIndex, Link, Node, Posting, Problem, Row, Unit, Word, Zone,
-    is_mid, label_name, lines, word_spans,
+    anchor_line, is_blank, is_mid, label_name, lines, word_spans,
 };
 
 /// Reads the events of one document in order.
@@ -207,7 +207,6 @@ struct OpenLink {
     text: String,
     destination: String,
     span: Range<usize>,
-    collapsed: bool,
 }
 
 enum OpenKind {
@@ -295,11 +294,7 @@ impl OpenBlock {
     fn finish(self) -> Block {
         let kind = match self.kind {
             OpenKind::Paragraph { html, html_only } => {
-                let exact = html
-                    .strip_prefix("<a id=\"")
-                    .and_then(|rest| rest.strip_suffix("\"></a>"))
-                    .filter(|mid| html_only && is_mid(mid));
-                match exact {
+                match anchor_line(&html).filter(|_| html_only) {
                     Some(mid) => Kind::Anchor(mid.to_owned()),
                     None if html_only && self.anchors.is_empty() && !html.is_empty() => Kind::Html,
                     None => Kind::Paragraph,
@@ -575,18 +570,10 @@ impl<'t> Reader<'t> {
             block.in_heading = true;
         }
         match (tag, &mut block.kind) {
-            (
-                Tag::Link {
-                    link_type,
-                    dest_url,
-                    ..
-                },
-                _,
-            ) => block.open_links.push(OpenLink {
+            (Tag::Link { dest_url, .. }, _) => block.open_links.push(OpenLink {
                 text: String::new(),
                 destination: dest_url.into_string(),
                 span,
-                collapsed: link_type == LinkType::Collapsed,
             }),
             (Tag::HtmlBlock, _) => block.html = HtmlBlock::default(),
             (Tag::TableHead | Tag::TableRow, OpenKind::Table { row, .. }) => {
@@ -620,11 +607,7 @@ impl<'t> Reader<'t> {
         }
         match (tag, &mut block.kind) {
             (TagEnd::Link, _) => {
-                if let Some(mut link) = block.open_links.pop() {
-                    // The parser's span of a collapsed reference `[label][]` ends before `[]`.
-                    if link.collapsed && text[link.span.end..].starts_with("[]") {
-                        link.span.end += 2;
-                    }
+                if let Some(link) = block.open_links.pop() {
                     let line = self.lines.line(link.span.start);
                     let link = Link::new(link.text, &link.destination, link.span, line);
                     block.links.push(link);
@@ -892,6 +875,7 @@ impl<'t> Reader<'t> {
         if !rows.iter().any(|row| row.name == "type") {
             missing.push("it has no metadata table with a `Type` row after its heading");
         }
+        let end = blocks.last().map_or(start, |block| block.span.end);
         let (Some(Anchor { mid, .. }), Some(title), Some(heading), Some(table), true) = (
             &head.anchor,
             title,
@@ -906,8 +890,7 @@ impl<'t> Reader<'t> {
             // Only the anchor is missing, and the heading comes first, so the anchor goes
             // right before it.
             let only_anchor = missing.len() == 1 && blocks[0].anchors.is_empty();
-            if head.anchor.is_none() && head.heading == Some(0) && only_anchor {
-                let end = blocks.last().map_or(start, |block| block.span.end);
+            if head.heading == Some(0) && only_anchor {
                 self.document.anchorless.push(Anchorless {
                     span: start..end,
                     heading: blocks[0].span.clone(),
@@ -918,7 +901,6 @@ impl<'t> Reader<'t> {
             return self.read_narrative(blocks, head.table);
         };
 
-        let end = blocks.last().map_or(start, |block| block.span.end);
         let body = match blocks.get(table + 1) {
             Some(first) => first.span.start..end,
             None => end..end,
@@ -1126,14 +1108,7 @@ impl<'t> Reader<'t> {
 
     /// Whether the line after the one that holds byte `offset` exists and is blank.
     fn blank_line_follows(&self, offset: usize) -> bool {
-        let rest = &self.text[offset..];
-        let Some(end) = rest.find(['\n', '\r']) else {
-            return false;
-        };
-        let after = &rest[end..];
-        let after = after.strip_prefix("\r\n").unwrap_or(&after[1..]);
-        let line = &after[..after.find(['\n', '\r']).unwrap_or(after.len())];
-        !after.is_empty() && line.trim_matches([' ', '\t']).is_empty()
+        lines(&self.text[offset..]).nth(1).is_some_and(is_blank)
     }
 
     fn problem(&mut self, code: &'static str, offset: usize, message: String) {

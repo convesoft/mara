@@ -206,6 +206,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - Share the tests of the Hosts binary between the Hosts jobs by their position in its list. A hash of its ten names left the four longest in one job.
 - Give each check that is not split one job of a full run: project validation and zban the first Hosts job, the npm tests the last, and the doctests the first Native job. Run the npm tests beside the last job's own tests, two of which take most of its time and leave cores idle.
 - Start 14 jobs for a full run: two Hosts, four Native and one Release job on each architecture. The organization's Team plan runs 60 jobs at once, so four such runs start without waiting. The jobs of further runs wait for a runner.
+- In each job, run the setup action and the restores of the caches side by side and wait for all of them once. They need nothing from each other, and one after another they delay every job of a run.
 - Let squash auto-merge land a pull request that [is behind `main`](distribution.mara.md#merge-without-the-latest-main). The full run on `main` detects pull requests that pass separately but fail together, and a release needs that run to pass for its code.
 - **Rejected** Two functional shards per architecture, balanced by whole test binaries and their measured durations. One runner ran five binaries with 969 s of test time in 136 s, and no assignment of binaries to two runners could shorten the longer one below that.
 - **Rejected** One matrix job for the Hosts or the Native shards. The required check would read one result for all of them, and GitHub [has reported success](https://github.com/orgs/community/discussions/211624) for a matrix in which no runner took one job.
@@ -213,6 +214,8 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - **Rejected** A job of its own for the unit tests and the npm tests, beside two Hosts and three Native jobs. It compiled again what the Native jobs compile anyway, for 7 s of unit tests, while three Native jobs still took up to 151 s.
 - **Rejected** The npm tests in a Native job. Its own tests keep all four cores busy, so the npm tests would add their 38 s to it.
 - **Rejected** Native shards by count or by slice in place of the hash. None of the three kinds knows a test's duration. With the durations of one run, the slowest of three shards would need 70 to 81 s for its tests under each kind, and where three tests of 25 to 43 s land decided the order.
+- **Rejected** A container image with the toolchains. A job pulls it on every start, and an image of 0.5 to 0.6 GB took 20 to 30 s, about as long as the whole setup of a Native job.
+- **Rejected** A cache entry for `node_modules`. Restoring its 75 MB took as long as `pnpm install`, which verifies the lockfile as well.
 - **Rejected** Requiring the latest `main`, with a GitHub App that updates stale branches. Each merge made the other branches stale, so most pull requests repeated their checks, and the updater served one pull request at a time.
 - **Rejected** A merge queue. It would require another check even when the branch already includes `main`.
 
@@ -445,3 +448,20 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - **Rejected** A crate for test support. Each edit would rebuild every suite, and CI could not tell which suites use the change.
 - **Rejected** One support module for all suites. Each edit would select every suite, and each suite would warn about the items it does not use.
 - **Rejected** A table of the suites kept by hand. Every new support file would edit a sensitive CI script.
+
+---
+
+<a id="01MAPY762W6E9ZKN809V9YW3RK"></a>
+
+## Fail the lint on a clone of a value that is never used again
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-REDUNDANT-CLONE-LINT |
+| Status | Accepted |
+
+- Turn on `clippy::redundant_clone` for every crate with code. Clippy leaves it off by default because it can miss a clone or report a needed one. On this repository's code, removing every reported clone compiled and passed the tests.
+- Set the lint to `warn` in the root `Cargo.toml`. The `lint` target fails on every warning, so a plain `cargo clippy` reports the clone without failing.
+- Every crate inherits the workspace's lints, except two. `mara-wasm` repeats the lint because Cargo refuses a lint level of its own beside the inherited ones. `workspace-hack` has no code and stays without it. The `lint` target also fails on a new crate without a `[lints]` table.
+- `mara-wasm` is empty on the host. Only `mara-wasm:lint:wasm32` lints its code.
+- **Rejected** the other Clippy lints for needless clones and conversions that are off by default. Most of their reports asked for a change of style or for worse code.

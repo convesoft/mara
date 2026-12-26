@@ -2,10 +2,13 @@
 //! in each of the four ways, then rerun (ADR-CONVERSION-RERUN).
 
 use std::fs;
-use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::PathBuf;
+use std::process::Command;
+use std::thread;
 
+use crate::file_limit::limit_file_size;
 use crate::{Project, Step, Tree};
 
 const MIDS: [&str; 3] = [
@@ -50,6 +53,22 @@ fn fixture() -> Project {
     project
 }
 
+/// The files that the conversion of `project`, a copy of [`fixture`], writes, in its order: the
+/// report file, each document in path order, the schema, and the configuration last.
+fn order(project: &Project) -> Vec<String> {
+    let order = project.order();
+    let expected = [
+        ".mara/conversion-report.json",
+        "one/a.mara.md",
+        "three/c.mara.md",
+        "two/b.mara.md",
+        ".mara/schema.toml",
+        ".mara/config.toml",
+    ];
+    assert_eq!(order, expected, "the pauses of a conversion");
+    order
+}
+
 /// The tree of an uninterrupted conversion of a copy of `project`.
 fn uninterrupted(project: &Project) -> Tree {
     let copy = project.copy();
@@ -65,39 +84,15 @@ fn pad(project: &Project, path: &str) {
     project.write(path, text);
 }
 
-/// Runs the conversion with its file size limited to `limit` bytes, `SIGXFSZ` ignored or not.
-fn limited(project: &Project, limit: u64, ignore: bool) -> crate::Run {
+/// The conversion with its file size limited to `limit` bytes, `SIGXFSZ` ignored or not.
+fn limited(project: &Project, limit: usize, ignore: bool) -> Command {
     let mut command = project.command(&["project", "convert"]);
-    unsafe {
-        command.pre_exec(move || {
-            let rlimit = libc::rlimit {
-                rlim_cur: limit,
-                rlim_max: limit,
-            };
-            if libc::setrlimit(libc::RLIMIT_FSIZE, &rlimit) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // A soft core limit of 1 byte where the hard limit allows it: then a piped
-            // `core_pattern` records no crash for SIGXFSZ.
-            let mut core = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            if libc::getrlimit(libc::RLIMIT_CORE, &mut core) == 0 && core.rlim_max >= 1 {
-                core.rlim_cur = 1;
-                libc::setrlimit(libc::RLIMIT_CORE, &core);
-            }
-            if ignore {
-                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
-            }
-            Ok(())
-        });
-    }
-    crate::finish(command.spawn().expect("start mara"))
+    limit_file_size(&mut command, limit, ignore);
+    command
 }
 
 /// Before F the new contents, F and after it the former ones.
-fn assert_stopped_at(project: &Project, base: &Tree, new: &Tree, order: &[String], at: usize) {
+pub fn assert_stopped_at(project: &Project, base: &Tree, new: &Tree, order: &[String], at: usize) {
     let tree = project.tree();
     for (index, path) in order.iter().enumerate() {
         let expected = if index < at {
@@ -113,7 +108,7 @@ fn assert_stopped_at(project: &Project, base: &Tree, new: &Tree, order: &[String
 /// with `EFBIG`; F is the report file or a document.
 #[test]
 fn stopped_by_the_file_size_limit_at_each_file_then_rerun() {
-    let order = fixture().order();
+    let order = order(&fixture());
     for ignore in [false, true] {
         for at in 0..order.len() - 2 {
             let project = fixture();
@@ -122,17 +117,23 @@ fn stopped_by_the_file_size_limit_at_each_file_then_rerun() {
             }
             let base = project.tree();
             let new = uninterrupted(&project);
-            let size = |path: &str| new[path].len() as u64;
+            let size = |path: &str| new[path].len();
             let limit = size(&order[at]) - 1;
             for (index, path) in order.iter().enumerate() {
                 if index != at && at > 0 {
                     assert!(size(path) <= limit, "{path} is larger than {}", order[at]);
                 }
             }
-            let run = limited(&project, limit, ignore);
+            let mut conversion = limited(&project, limit, ignore);
             match ignore {
-                false => assert_eq!(run.status, -1, "killed at {}: {run:?}", order[at]),
+                false => {
+                    let output = conversion.output().expect("run mara");
+                    let signal = output.status.signal();
+                    let place = &order[at];
+                    assert_eq!(signal, Some(libc::SIGXFSZ), "at {place}: {output:?}");
+                }
                 true => {
+                    let run = crate::finish(conversion.spawn().expect("start mara"));
                     assert_eq!(run.status, 1, "{run:?}");
                     assert_eq!(run.diagnostics()[0].0, order[at]);
                     assert_eq!(project.temporary_files(), Vec::<String>::new());
@@ -151,7 +152,7 @@ fn stopped_by_the_file_size_limit_at_each_file_then_rerun() {
 #[test]
 fn stopped_by_a_file_changed_at_its_pause_point_then_rerun() {
     let base_project = fixture();
-    let order = base_project.order();
+    let order = order(&base_project);
     let base = base_project.tree();
     let new = uninterrupted(&base_project);
     for at in 1..order.len() {
@@ -170,19 +171,9 @@ fn stopped_by_a_file_changed_at_its_pause_point_then_rerun() {
         let run = run.unwrap();
         assert_eq!((run.status, run.code()), (1, "changed-file"), "{run:?}");
         assert_eq!(run.diagnostics()[0].0, path);
-        let tree = project.tree();
-        for (index, other) in order.iter().enumerate() {
-            let expected = match index {
-                index if index < at => new.get(other).cloned(),
-                index if index == at => Some(changed.clone().into_bytes()),
-                _ => base.get(other).cloned(),
-            };
-            assert_eq!(
-                tree.get(other),
-                expected.as_ref(),
-                "{other}, stopped at {path}"
-            );
-        }
+        let mut stopped = base.clone();
+        stopped.insert(path.to_owned(), changed.clone().into_bytes());
+        assert_stopped_at(&project, &stopped, &new, &order, at);
         assert_eq!(project.temporary_files(), Vec::<String>::new());
         // The rerun converts the project as the other program left it.
         let edited;
@@ -205,6 +196,19 @@ fn stopped_by_a_file_changed_at_its_pause_point_then_rerun() {
     }
 }
 
+/// Makes a directory writable again on drop, also when the test fails, so that the project can
+/// be removed.
+pub struct MadeWritable(pub PathBuf);
+
+impl Drop for MadeWritable {
+    fn drop(&mut self) {
+        let made = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        if !thread::panicking() {
+            made.unwrap();
+        }
+    }
+}
+
 /// F's rename fails: its directory is not writable.
 #[test]
 fn stopped_by_a_failed_rename_at_each_file_then_rerun() {
@@ -214,22 +218,21 @@ fn stopped_by_a_failed_rename_at_each_file_then_rerun() {
         "a failed rename needs a user without CAP_DAC_OVERRIDE; run the test as another user"
     );
     let base_project = fixture();
-    let order = base_project.order();
+    let order = order(&base_project);
     let base = base_project.tree();
     let new = uninterrupted(&base_project);
     for at in 0..order.len() {
         let project = base_project.copy();
         let path = order[at].as_str();
         let directory = project.path(path).parent().unwrap().to_owned();
-        let mode =
-            |mode| fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
+        let directory = MadeWritable(directory);
         let run = project.paused(project.command(&["project", "convert"]), |paused, _| {
             if paused == path {
-                mode(0o555);
+                fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o555)).unwrap();
             }
             Step::Go
         });
-        mode(0o755);
+        drop(directory);
         let run = run.unwrap();
         assert_eq!((run.status, run.code()), (1, "io-error"), "{run:?}");
         assert_eq!(run.diagnostics()[0].0, path);

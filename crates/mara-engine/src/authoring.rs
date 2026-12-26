@@ -141,16 +141,7 @@ impl Written {
             object.key("target").push_str(&relation.target.json());
             object.number("line", relation.line as u64);
         }
-        let paths: Vec<String> = self
-            .files
-            .iter()
-            .map(|file| {
-                let mut path = String::new();
-                crate::json::string(&mut path, &file.path);
-                path
-            })
-            .collect();
-        object.array("files", paths.iter().map(String::as_str));
+        object.strings("files", self.files.iter().map(|file| &file.path));
         object.end();
         out
     }
@@ -175,11 +166,6 @@ fn resolve_item(snapshot: &Snapshot, address: &str) -> Result<usize, EditError> 
             format!("{address} names no item: name an item by its ID, its MID or `<path>:<line>`"),
         )),
     }
-}
-
-/// The schema name of the type of `item`, from its first `Type` row.
-fn kind(item: &Item) -> String {
-    item.value("type").map(label_name).unwrap_or_default()
 }
 
 /// How a message names the item at `index`: its ID, else its MID, and where it is.
@@ -266,14 +252,9 @@ fn allowed(value: &str, names: &[String], what: &str) -> Result<String, EditErro
     if names.contains(&name) {
         return Ok(label(&name));
     }
-    let labels: Vec<String> = names
-        .iter()
-        .map(|name| format!("`{}`", label(name)))
-        .collect();
-    let count = labels.len();
     Err(EditError::invalid(format!(
         "`{value}` is not {what}: {}",
-        validation::list(labels, count)
+        validation::labels(names)
     )))
 }
 
@@ -317,14 +298,12 @@ fn unknown_field(
 
 /// `: it declares <labels>` for a message, or `: it declares no field`.
 fn fields_of(declared: &TypeDecl) -> String {
-    let labels: Vec<String> = declared
-        .fields
-        .keys()
-        .map(|name| format!("`{}`", label(name)))
-        .collect();
-    match labels.len() {
-        0 => ": it declares no field".to_owned(),
-        count => format!(": it declares {}", validation::list(labels, count)),
+    match declared.fields.is_empty() {
+        true => ": it declares no field".to_owned(),
+        false => format!(
+            ": it declares {}",
+            validation::labels(declared.fields.keys())
+        ),
     }
 }
 
@@ -338,13 +317,14 @@ fn body(body: &str) -> Result<&str, EditError> {
     }
 }
 
-/// `body` with the line endings of `eol` and no line ending after its last line, as the writer
-/// writes it ([`write::item`]).
-fn body_text(body: &str, eol: &str) -> String {
-    let lines: Vec<&str> = crate::document::lines(body.trim_end_matches(['\n', '\r']))
-        .map(|line| line.trim_end_matches(['\n', '\r']))
-        .collect();
-    lines.join(eol)
+/// Where the old offset `offset`, which no splice replaces, is after `splices`.
+fn moved(offset: usize, splices: &[Splice]) -> usize {
+    let shift: isize = splices
+        .iter()
+        .filter(|splice| splice.range.end <= offset)
+        .map(|splice| splice.text.len() as isize - splice.range.len() as isize)
+        .sum();
+    offset.saturating_add_signed(shift)
 }
 
 /// The heading of an item: its level, whether it is an ATX heading, and the bytes of its text.
@@ -480,16 +460,4 @@ fn problems_of(path: &str, file: &ParsedFile, item: &Item) -> usize {
         .diagnostics(path)
         .filter(|diagnostic| (item.line..=item.end_line).contains(&diagnostic.line))
         .count()
-}
-
-/// What a result says of the item `item` of the document at `path`.
-fn summary(path: &str, item: &Item) -> ItemSummary {
-    ItemSummary {
-        path: path.to_owned(),
-        line: item.line,
-        id: item.value("id").map(str::to_owned),
-        mid: item.mid.clone(),
-        type_name: kind(item),
-        title: item.title.clone(),
-    }
 }

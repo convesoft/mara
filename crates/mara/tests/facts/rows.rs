@@ -5,29 +5,11 @@
 
 use serde_json::{Value, json};
 
-use crate::{CONFIG, ECOLE, ODD_VALUE, Outputs, Project, mid, sorted};
+use crate::rule_projects::facts::{CONFIG, ECOLE, ODD_VALUE};
+use crate::rule_projects::mid;
+use crate::{Outputs, Project, sorted};
 
-const PROGRAM: &str = r#".include "mara.dl"
-.decl note(text: symbol)
-
-.decl r_item(mid: Mid, type: Type, id: Id, status: Status, path: Path, line: number)
-r_item(m, t, i, s, p, l) :- item(m, t, i, s, p, l).
-.decl r_title(mid: Mid, text: symbol)
-r_title(m, t) :- title(m, t).
-.decl r_revision(mid: Mid, hash: symbol)
-r_revision(m, h) :- revision(m, h).
-.decl r_field(mid: Mid, key: symbol, value: symbol)
-r_field(m, k, v) :- field(m, k, v).
-.decl r_edge(src: Mid, rel: Rel, dst: Mid, path: Path, line: number)
-r_edge(s, r, d, p, l) :- edge(r, s, d, p, l).
-.decl r_folded(mid: Mid, text: symbol, folded: symbol)
-r_folded(m, t, f) :- title(m, t), folded(t, f).
-r_folded(m, v, f) :- field(m, _, v), folded(v, f).
-.decl r_complete(mid: Mid, source: symbol)
-r_complete(m, s) :- item(m, _, _, _, _, _), source_complete(s).
-.decl r_note(mid: Mid, text: symbol)
-r_note(m, t) :- item(m, _, _, _, _, _), note(t).
-"#;
+const PROGRAM: &str = include_str!("../support/facts.dl");
 
 const OUTPUTS: [&str; 8] = [
     "r_item",
@@ -89,6 +71,21 @@ fn name(label: &str) -> String {
     label.to_lowercase().replace(' ', "_")
 }
 
+/// The row of `folded` for a title or field value of the project, as "Fact bridge" in
+/// `docs/rules/index.mara.md` defines it: lowercase, then NFC.
+fn folded(text: &str) -> &str {
+    match text {
+        ECOLE => "\u{e9}cole",
+        "Tab\there \"q\" back\\slash \u{fc}" => "tab\there \"q\" back\\slash \u{fc}",
+        "One" => "one",
+        "Without result" => "without result",
+        "very_high" => "very_high",
+        ODD_VALUE => "a\tb \"q\" back\\slash \u{fc}",
+        "Ann" => "ann",
+        other => panic!("no folded form of {other:?}"),
+    }
+}
+
 /// The rows each relation should have, from `get` and `relation list` of every item.
 fn expected(project: &Project) -> Outputs {
     let mut out = Outputs::new();
@@ -118,10 +115,7 @@ fn expected(project: &Project) -> Outputs {
         );
         add("r_title", vec![s(&mid), s(title)]);
         add("r_revision", vec![s(&mid), node["revision"].clone()]);
-        add(
-            "r_folded",
-            vec![s(&mid), s(title), s(&mara_engine::facts::fold(title))],
-        );
+        add("r_folded", vec![s(&mid), s(title), s(folded(title))]);
         for row in rows {
             let (key, value) = (row["key"].as_str().unwrap(), row["value"].as_str().unwrap());
             let value = match key {
@@ -130,10 +124,7 @@ fn expected(project: &Project) -> Outputs {
                 _ => continue,
             };
             add("r_field", vec![s(&mid), s(&name(key)), s(&value)]);
-            add(
-                "r_folded",
-                vec![s(&mid), s(&value), s(&mara_engine::facts::fold(&value))],
-            );
+            add("r_folded", vec![s(&mid), s(&value), s(folded(&value))]);
         }
         let connections = project.mara(&["relation", "list", &mid]);
         for connection in connections["connections"].as_array().unwrap() {

@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use super::{
     EditError, Written, WrittenFile, body, describe, document_text, field_values, heading,
-    own_item, read_back, schema, summary,
+    own_item, read_back, schema,
 };
 use crate::document::label_name;
+use crate::read::ItemSummary;
 use crate::relink::INVALID_POSITION;
 use crate::snapshot::{ParsedFile, Snapshot};
 use crate::validation::{self, is_id};
@@ -44,18 +45,12 @@ pub fn create(
     let schema = schema(snapshot)?;
     let kind = label_name(request.type_name.trim());
     let Some(declared) = schema.types.get(&kind) else {
-        let names: Vec<String> = schema
-            .types
-            .keys()
-            .map(|name| format!("`{name}`"))
-            .collect();
-        let count = names.len();
         return Err(EditError::new(
             "unknown-declaration",
             format!(
                 "the schema declares no type `{}`: {}",
                 request.type_name,
-                validation::list(names, count)
+                validation::names(schema.types.keys())
             ),
         ));
     };
@@ -113,14 +108,11 @@ pub fn create(
         .map_err(|message| EditError::new(INVALID_POSITION, message))?;
     let level = level(&old, at);
     let mut rows = vec![write::row("type", &label(&kind)), write::row("id", &id)];
-    let mut expected = vec![
-        ("type".to_owned(), label(&kind)),
-        ("id".to_owned(), id.clone()),
-    ];
+    let mut expected = vec![("type".to_owned(), label(&kind)), ("id".to_owned(), id)];
     for (name, values) in &fields {
         for value in values {
             rows.push(write::row(name, value));
-            expected.push((name.clone(), value.replace("\\|", "|")));
+            expected.push((name.clone(), write::read_value(value)));
         }
     }
     let eol = write::line_ending(text);
@@ -148,7 +140,7 @@ pub fn create(
         ));
     }
     Ok(Written {
-        item: summary(path, new_item),
+        item: ItemSummary::parsed(path, new_item),
         files: vec![WrittenFile {
             path: path.to_owned(),
             contents: new.contents,

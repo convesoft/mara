@@ -2,7 +2,8 @@
 //! per failure path, without repeating expensive resource exhaustion for each command.
 
 use crate::{
-    GATE, PROGRAMS_LINE, QUERY, Sandbox, assert_fault, assert_unavailable, both_severities,
+    GATE, PROGRAMS_LINE, QUERY, REPORT, Sandbox, assert_diagnostic, assert_fault,
+    assert_unavailable, both_severities,
 };
 
 /// The compile errors of the Soufflé trial: each program declares `bad(m: Mid)` and has the error
@@ -264,10 +265,9 @@ fn the_caret_is_placed_after_an_include_on_the_same_line() {
     let errors = run.with_code("program-error");
     assert_eq!(errors.len(), 1, "{run:#?}");
     let message = errors[0]["message"].as_str().unwrap();
-    let caret = message.lines().last().unwrap();
-    assert_eq!(
-        caret.len() - 1,
-        program.find("missing").unwrap(),
+    let spaces = " ".repeat(program.find("missing").unwrap());
+    assert!(
+        message.ends_with(&format!("\n{program}{spaces}^")),
         "{message}"
     );
 }
@@ -317,4 +317,74 @@ fn a_hard_core_limit_of_0_changes_no_result() {
         String::from_utf8_lossy(&limited.stdout),
         String::from_utf8_lossy(&normal.stdout)
     );
+}
+
+/// Under a umask that takes the owner's right to read, Mara cannot read what Soufflé printed: every
+/// consumer names that cause, not a failure of Soufflé without a message.
+// @mara verifies REQ-PROGRAM-FAULTS-REPORTED
+#[cfg(target_os = "linux")]
+#[test]
+fn what_soufflé_printed_that_cannot_be_read_is_a_fault_that_names_the_cause() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `geteuid` has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        // Root reads a file whatever its mode.
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let program = ".include \"mara.dl\"\n.decl bad(m: Mid)\n\
+                   bad(m) :- item(m, _, _, \"accepted\", _, _).\n";
+    sandbox.program("p.dl", program, &both_severities("p.dl", "bad"));
+    // A default access control list that the directory inherited would make the kernel ignore the
+    // umask.
+    let tmp = std::ffi::CString::new(sandbox.tmp().into_os_string().into_encoded_bytes()).unwrap();
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    if unsafe { libc::removexattr(tmp.as_ptr(), c"system.posix_acl_default".as_ptr()) } != 0 {
+        let error = std::io::Error::last_os_error();
+        let none = [libc::ENODATA, libc::EOPNOTSUPP];
+        assert!(
+            none.contains(&error.raw_os_error().unwrap()),
+            "clear the default ACL of {tmp:?}: {error}"
+        );
+    }
+    let run = |args: &[&str]| {
+        let mut command = sandbox.command(args);
+        command.args(["--format", "json"]);
+        // SAFETY: the closure runs in the child before `exec` and calls only `umask`, which is
+        // async-signal-safe.
+        unsafe {
+            command.pre_exec(|| {
+                libc::umask(0o400);
+                Ok(())
+            });
+        }
+        let output = command.output().expect("start mara");
+        // The private directory and its `out/` cannot be listed, so `mara` leaves them: make them
+        // listable, or the sandbox stays too.
+        for name in sandbox.tmp_entries() {
+            for directory in [
+                sandbox.tmp().join(&name),
+                sandbox.tmp().join(&name).join("out"),
+            ] {
+                let mode = std::fs::Permissions::from_mode(0o700);
+                std::fs::set_permissions(directory, mode).unwrap();
+            }
+        }
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), json)
+    };
+    let parts = ["cannot read what Soufflé printed: Permission denied"];
+    for args in [&["project", "validate"][..], &REPORT] {
+        let (status, json) = run(args);
+        assert_eq!(status, Some(1), "{json:#}");
+        let diagnostics = json["diagnostics"].as_array().unwrap();
+        assert_diagnostic(
+            diagnostics,
+            "program-fault",
+            ".mara/config.toml",
+            PROGRAMS_LINE,
+            &parts,
+        );
+    }
 }

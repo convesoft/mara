@@ -16,9 +16,10 @@ use std::process::Command;
 use std::time::SystemTime;
 
 use mara_engine::evaluation::{Fault, Limits, Rows};
-use mara_engine::facts::MARA_DL;
+use mara_engine::facts::{MARA_DL, Value};
 use mara_engine::program::{Files, Program, admit};
 use mara_engine::work::WorkCounts;
+use tempfile::TempDir;
 
 use super::super::{Run, evaluate, explain, prepare, run_in};
 use super::ABI_CAP;
@@ -149,8 +150,13 @@ fn limits() -> Limits {
 }
 
 /// Evaluates `program` with `souffle` on Landlock ABI `abi`, its private directory prepared
-/// as Mara does, then `planted` appended to the wrapper.
-fn evaluate_planted(souffle: &Path, abi: Option<i32>, planted: &str) -> Result<Rows, Fault> {
+/// as Mara does, then `planted` appended to the wrapper. Returns that directory too, which is
+/// removed when dropped.
+fn evaluate_planted(
+    souffle: &Path,
+    abi: Option<i32>,
+    planted: &str,
+) -> (Result<Rows, Fault>, TempDir) {
     let program = program();
     let run = Run {
         souffle,
@@ -167,15 +173,16 @@ fn evaluate_planted(souffle: &Path, abi: Option<i32>, planted: &str) -> Result<R
     ABI_CAP.with(|cap| cap.set(abi));
     let result = run_in(&run, dir.path(), &mut WorkCounts::default());
     ABI_CAP.with(|cap| cap.set(None));
-    result
+    (result, dir)
 }
 
-/// Requires a runtime fault that does not quote the secret.
+/// Requires a runtime fault that does not quote the secret, and returns its message.
 #[track_caller]
-fn stopped(case: &str, result: &Result<Rows, Fault>) {
+fn stopped<'a>(case: &str, result: &'a Result<Rows, Fault>) -> &'a str {
     match result {
         Err(Fault::Runtime { message, .. }) => {
-            assert!(!message.contains(SECRET), "{case}: {message}")
+            assert!(!message.contains(SECRET), "{case}: {message}");
+            message
         }
         other => panic!("{case}: not stopped as a runtime fault: {other:?}"),
     }
@@ -184,9 +191,8 @@ fn stopped(case: &str, result: &Result<Rows, Fault>) {
 #[test]
 fn a_normal_evaluation_returns_its_rows() {
     for abi in ABIS {
-        let rows = evaluate_planted(&souffle(), abi, "").expect("rows");
-        let r = &rows.relations["r"];
-        assert_eq!(format!("{r:?}"), "[[Number(1)]]", "{abi:?}");
+        let rows = evaluate_planted(&souffle(), abi, "").0.expect("rows");
+        assert_eq!(rows.relations["r"], [[Value::Number(1)]], "{abi:?}");
     }
 }
 
@@ -218,16 +224,12 @@ fn planted_directives_cannot_read_or_write_outside() {
     ];
     for abi in ABIS {
         let case = format!("{abi:?} {read}");
-        stopped(&case, &evaluate_planted(&souffle(), abi, &read));
+        stopped(&case, &evaluate_planted(&souffle(), abi, &read).0);
         outside.untouched(&case);
         for planted in &writes {
             let case = format!("{abi:?} {planted}");
-            let rows = evaluate_planted(&souffle(), abi, planted).expect(&case);
-            assert_eq!(
-                format!("{:?}", rows.relations["r"]),
-                "[[Number(1)]]",
-                "{case}"
-            );
+            let rows = evaluate_planted(&souffle(), abi, planted).0.expect(&case);
+            assert_eq!(rows.relations["r"], [[Value::Number(1)]], "{case}");
             outside.untouched(&case);
         }
     }
@@ -237,27 +239,11 @@ fn planted_directives_cannot_read_or_write_outside() {
 /// skipped, while the same output in `out/` is written.
 #[test]
 fn planted_outputs_are_written_only_in_out() {
-    let program = program();
-    let souffle = souffle();
-    let run = Run {
-        souffle: &souffle,
-        program: &program,
-        relations: &[],
-        outputs: &["r"],
-        limits: limits(),
-    };
+    let planted = ".decl w(x: symbol)\nw(\"x\").\n\
+                   .output w(IO=file, filename=\"w.csv\")\n\
+                   .output w(IO=file, filename=\"out/w.csv\")\n";
     for abi in ABIS {
-        let dir = tempfile::Builder::new().prefix("p").tempdir().unwrap();
-        prepare(dir.path(), &run).unwrap();
-        let wrapper = dir.path().join(mara_engine::evaluation::WRAPPER);
-        let text = fs::read_to_string(&wrapper).unwrap();
-        let planted = ".decl w(x: symbol)\nw(\"x\").\n\
-                       .output w(IO=file, filename=\"w.csv\")\n\
-                       .output w(IO=file, filename=\"out/w.csv\")\n";
-        fs::write(&wrapper, format!("{text}{planted}")).unwrap();
-        ABI_CAP.with(|cap| cap.set(abi));
-        let result = run_in(&run, dir.path(), &mut WorkCounts::default());
-        ABI_CAP.with(|cap| cap.set(None));
+        let (result, dir) = evaluate_planted(&souffle(), abi, planted);
         assert!(result.is_ok(), "{abi:?}: {result:?}");
         assert!(!dir.path().join("w.csv").exists(), "{abi:?}");
         assert!(dir.path().join("out/w.csv").exists(), "{abi:?}");
@@ -265,7 +251,8 @@ fn planted_outputs_are_written_only_in_out() {
 }
 
 /// The helper's C source: each attempt that succeeds makes it exit 0 silently, as a passing
-/// evaluation; when every attempt fails it prints why and exits 1.
+/// evaluation; when every attempt fails it prints why and exits 1. When its own setup fails it
+/// prints only that, which [`reported`] rejects.
 const HELPER: &str = r#"
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -278,6 +265,7 @@ const HELPER: &str = r#"
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -296,6 +284,13 @@ static void attempt(const char *what, long result) {
         size_t used = strlen(report);
         snprintf(report + used, sizeof report - used, "%s: %s\n", what, strerror(errno));
     }
+}
+
+// Ends the helper when a step that its attempts build on failed.
+static long setup(const char *what, long result) {
+    if (result >= 0) return result;
+    fprintf(stderr, "the helper could not %s: %s\n", what, strerror(errno));
+    exit(1);
 }
 
 static int inet(int type) {
@@ -321,9 +316,9 @@ int main(int argc, char **argv) {
     attempt("change a file's time", utimensat(AT_FDCWD, ROOT "/kept", NULL, 0));
     // Through a descriptor opened for reading, on its own binary, which the sandbox lets it
     // read; each change, where allowed, keeps what is there.
-    int self = open(argv[0], O_RDONLY);
+    int self = setup("open its binary", open(argv[0], O_RDONLY));
     struct stat status;
-    fstat(self, &status);
+    setup("read its binary's status", fstat(self, &status));
     attempt("change a mode through a descriptor", fchmod(self, status.st_mode & 07777));
     attempt("change an owner through a descriptor", fchown(self, status.st_uid, status.st_gid));
     attempt("set an attribute through a descriptor", fsetxattr(self, "user.mara", "x", 1, 0));
@@ -337,11 +332,14 @@ int main(int argc, char **argv) {
     char *outside[] = {ROOT "/marker", "mark", NULL};
     attempt("execute a program", execv(outside[0], outside));
     char copy[1 << 16];
-    int from = open(argv[0], O_RDONLY);
-    int to = open("out/copy", O_CREAT | O_WRONLY, 0755);
+    int from = setup("open its binary", open(argv[0], O_RDONLY));
+    int to = setup("create a copy", open("out/copy", O_CREAT | O_WRONLY, 0755));
     ssize_t n;
-    while (from >= 0 && to >= 0 && (n = read(from, copy, sizeof copy)) > 0) write(to, copy, n);
-    close(to);
+    while ((n = setup("read its binary", read(from, copy, sizeof copy))) > 0) {
+        errno = EIO; // A short write sets none.
+        setup("write the whole copy", write(to, copy, n) == n ? 0 : -1);
+    }
+    setup("close the copy", close(to));
     char *written[] = {"out/copy", "mark", NULL};
     attempt("execute a program it wrote", execv(written[0], written));
 #elif defined(NETWORK)
@@ -376,20 +374,20 @@ int main(int argc, char **argv) {
     // Signals that the kernel sends when I/O becomes possible on a descriptor.
     int pipe_ends[2];
     pid_t parent = getppid();
-    if (pipe(pipe_ends) == 0) {
-        int end = pipe_ends[0];
-        attempt("direct a descriptor's signal to the parent", fcntl(end, F_SETOWN, parent));
-        struct f_owner_ex owner = {F_OWNER_PID, parent};
-        attempt("direct it with F_SETOWN_EX", fcntl(end, F_SETOWN_EX, &owner));
-        attempt("choose its signal", fcntl(end, F_SETSIG, SIGWINCH));
-        attempt("direct it with FIOSETOWN", ioctl(end, FIOSETOWN, &parent));
-        attempt("direct it with SIOCSPGRP", ioctl(end, SIOCSPGRP, &parent));
-        int on = 1;
-        attempt("make the descriptor asynchronous", ioctl(end, FIOASYNC, &on));
-    }
+    setup("open a pipe", pipe(pipe_ends));
+    int end = pipe_ends[0];
+    attempt("direct a descriptor's signal to the parent", fcntl(end, F_SETOWN, parent));
+    struct f_owner_ex owner = {F_OWNER_PID, parent};
+    attempt("direct it with F_SETOWN_EX", fcntl(end, F_SETOWN_EX, &owner));
+    attempt("choose its signal", fcntl(end, F_SETSIG, SIGWINCH));
+    attempt("direct it with FIOSETOWN", ioctl(end, FIOSETOWN, &parent));
+    attempt("direct it with SIOCSPGRP", ioctl(end, SIOCSPGRP, &parent));
+    int on = 1;
+    attempt("make the descriptor asynchronous", ioctl(end, FIOASYNC, &on));
 #elif defined(DESCRIPTORS)
     int inherited = 0;
-    for (int fd = 3; fd < 1024; fd++) {
+    int end = SECRET_FD < 1024 ? 1024 : SECRET_FD + 1;
+    for (int fd = 3; fd < end; fd++) {
         if (fcntl(fd, F_GETFD) >= 0) {
             inherited++;
             char byte;
@@ -458,7 +456,27 @@ fn evaluate_helper(helper: &Path, abi: Option<i32>) -> (Result<Rows, Fault>, u64
     (result, work.subprocess_spawns)
 }
 
-/// Runs the helper for `mode` on each ABI and requires it stopped.
+/// Requires that `message`, of a fault, holds the report of the helper for `mode`, which names
+/// its first attempt. The helper prints it only at its end, when every attempt failed, so a
+/// child that failed before it tried anything does not pass for one that was stopped.
+#[track_caller]
+fn reported(mode: &str, case: &str, message: &str) {
+    let first = match mode {
+        "READ" => "read the secret: ",
+        "WRITE" => "create a file: ",
+        "EXECUTE" => "execute a program: ",
+        "NETWORK" => "open an internet socket: ",
+        "SIGNAL" => "signal the parent: ",
+        "DESCRIPTORS" => "find a descriptor Mara inherited: ",
+        _ => panic!("{mode} attempts nothing"),
+    };
+    assert!(
+        message.starts_with(first),
+        "{case}: not the helper's report: {message}"
+    );
+}
+
+/// Runs the helper for `mode` on each ABI and requires that it reports every attempt failed.
 #[track_caller]
 fn reach(mode: &str) {
     let outside = Outside::new();
@@ -466,7 +484,7 @@ fn reach(mode: &str) {
     for abi in ABIS {
         let case = format!("{mode} {abi:?}");
         let (result, spawns) = evaluate_helper(&helper, abi);
-        stopped(&case, &result);
+        reported(mode, &case, stopped(&case, &result));
         assert_eq!(spawns, 1, "{case}");
         outside.untouched(&case);
     }
@@ -526,8 +544,11 @@ fn the_provenance_run_is_sandboxed_alike() {
                 panic!("{case}: not a runtime fault: {result:?}");
             };
             assert!(!message.contains(SECRET), "{case}: {message}");
-            let unanswered = message.contains("without answering");
-            assert_eq!(unanswered, mode == "NOTHING", "{case}: {message}");
+            if mode == "NOTHING" {
+                assert!(message.contains("without answering"), "{case}: {message}");
+            } else {
+                reported(mode, &case, message);
+            }
             outside.untouched(&case);
         }
     }
@@ -578,8 +599,10 @@ fn without_landlock_nothing_runs() {
 #[test]
 fn the_child_holds_no_inherited_descriptor() {
     let outside = Outside::new();
-    let helper = helper(&outside, "DESCRIPTORS");
     let secret = fs::File::open(outside.path("secret")).unwrap();
+    // The helper looks for this descriptor too where its number is past those it scans.
+    let number = format!("-DSECRET_FD={}", secret.as_raw_fd());
+    let helper = helper_linked(&outside, "DESCRIPTORS", &[number]);
     // SAFETY: clears the close-on-exec flag of a descriptor this test owns.
     assert_eq!(
         unsafe { libc::fcntl(secret.as_raw_fd(), libc::F_SETFD, 0) },
@@ -588,7 +611,7 @@ fn the_child_holds_no_inherited_descriptor() {
     for abi in ABIS {
         let case = format!("DESCRIPTORS {abi:?}");
         let (result, spawns) = evaluate_helper(&helper, abi);
-        stopped(&case, &result);
+        reported("DESCRIPTORS", &case, stopped(&case, &result));
         assert_eq!(spawns, 1, "{case}");
     }
     drop(secret);

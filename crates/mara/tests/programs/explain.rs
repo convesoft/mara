@@ -51,6 +51,48 @@ fn only_proof(run: &Run) -> &Value {
     proof
 }
 
+/// The document of [`Sandbox::new`].
+const DOCUMENT: &str = "docs/a.mara.md";
+
+/// The line of the anchor of the `n`th item of [`DOCUMENT`].
+fn anchor_line(n: u32) -> u64 {
+    [5, 20, 33][n as usize - 1]
+}
+
+/// The leaf of the `item` row of the `n`th item of [`DOCUMENT`].
+fn item_leaf(n: u32) -> Value {
+    let (kind, id, status) = [
+        ("requirement", "REQ-A", "accepted"),
+        ("requirement", "REQ-B", "draft"),
+        ("need", "NEED-ONE", "accepted"),
+    ][n as usize - 1];
+    let line = anchor_line(n);
+    json!({"relation": "item", "values": [mid(n), kind, id, status, DOCUMENT, line],
+           "path": DOCUMENT, "line": line})
+}
+
+/// The leaf of the `title` row of the `n`th item of [`DOCUMENT`].
+fn title_leaf(n: u32) -> Value {
+    let title = ["Alpha", "Héllo", "One"][n as usize - 1];
+    json!({"relation": "title", "values": [mid(n), title],
+           "path": DOCUMENT, "line": anchor_line(n)})
+}
+
+/// The leaf of the `revision` row of the `n`th item of [`DOCUMENT`], with the hash that `get`
+/// gives.
+fn revision_leaf(sandbox: &Sandbox, n: u32) -> Value {
+    let revision = &sandbox.mara(&["get", &mid(n)]).json["node"]["revision"];
+    assert!(revision.is_string(), "{revision}");
+    json!({"relation": "revision", "values": [mid(n), revision],
+           "path": DOCUMENT, "line": anchor_line(n)})
+}
+
+/// The leaf of the `edge` row of `REQ-A`, which satisfies `NEED-ONE`.
+fn edge_leaf() -> Value {
+    json!({"relation": "edge", "values": ["satisfies", mid(1), mid(3), DOCUMENT, 14],
+           "path": DOCUMENT, "line": 14})
+}
+
 const JOIN: &str = r#".include "mara.dl"
 .decl joined(m: Mid, n: Mid, o: symbol)
 joined(m, n, o) :- item(m, "requirement", _, "accepted", _, _), field(m, "owner", o),
@@ -213,22 +255,24 @@ connected(m) :- linked(m, x), x != m, item(x, "requirement", _, _, _, _).
         .concat();
     let sandbox = Sandbox::new();
     sandbox.program("p.dl", program, &entries);
-    for (name, id) in [
-        ("lonely", "REQ-A"),
-        ("unlinked", "REQ-B"),
-        ("placed", "NEED-ONE"),
-        ("component", "NEED-ONE"),
-        ("connected", "NEED-ONE"),
+    // A negated literal without a wildcard as Soufflé prints it, one with wildcards as the rule
+    // writes it: Soufflé prints arbitrary values for wildcards.
+    let incoming = json!({"absent": format!("incoming(\"{}\")", mid(1))});
+    let edge = json!({"absent": "edge(_,m,_,_,_)"});
+    for (name, id, expected) in [
+        ("lonely", "REQ-A", vec![item_leaf(1), incoming]),
+        ("unlinked", "REQ-B", vec![item_leaf(2), edge]),
+        // The record rests on the row that the rule also names.
+        ("placed", "NEED-ONE", vec![item_leaf(3), item_leaf(3)]),
+        ("component", "NEED-ONE", vec![item_leaf(3)]),
+        // The eqrel step derived by symmetry rests on the `Satisfies` row of REQ-A.
+        ("connected", "NEED-ONE", vec![edge_leaf(), item_leaf(1)]),
     ] {
         let run = report(&sandbox, name, id, &[]);
         let proof = only_proof(&run);
         assert_eq!(proof["relation"], name, "{run:#?}");
-        for leaf in leaves(proof) {
-            assert!(
-                leaf.get("path").is_some() || leaf.get("absent").is_some(),
-                "{name}: {proof:#}"
-            );
-        }
+        let expected: Vec<&Value> = expected.iter().collect();
+        assert_eq!(leaves(proof), expected, "{name}: {proof:#}");
     }
     let placed = sandbox
         .command(&["query", "report", "placed", "--id", "NEED-ONE"])
@@ -236,32 +280,6 @@ connected(m) :- linked(m, x), x != m, item(x, "requirement", _, _, _, _).
         .unwrap();
     let text = String::from_utf8(placed.stdout).unwrap();
     assert!(text.contains("at(record #1) by at("), "{text}");
-
-    // A negated literal without a wildcard as Soufflé prints it, one with wildcards as the rule
-    // writes it: Soufflé prints arbitrary values for wildcards.
-    let run = report(&sandbox, "lonely", "REQ-A", &[]);
-    let absent: Vec<&Value> = leaves(only_proof(&run))
-        .into_iter()
-        .filter(|leaf| leaf.get("absent").is_some())
-        .collect();
-    assert_eq!(
-        absent,
-        [&json!({"absent": format!("incoming(\"{}\")", mid(1))})]
-    );
-    let run = report(&sandbox, "unlinked", "REQ-B", &[]);
-    let absent: Vec<&Value> = leaves(only_proof(&run))
-        .into_iter()
-        .filter(|leaf| leaf.get("absent").is_some())
-        .collect();
-    assert_eq!(absent, [&json!({"absent": "edge(_,m,_,_,_)"})]);
-    // The eqrel step derived by symmetry rests on the `Satisfies` row of REQ-A.
-    let run = report(&sandbox, "connected", "NEED-ONE", &[]);
-    let edges: Vec<&Value> = leaves(only_proof(&run))
-        .into_iter()
-        .filter(|leaf| leaf["relation"] == "edge")
-        .collect();
-    assert_eq!(edges.len(), 1, "{run:#?}");
-    assert_eq!(edges[0]["values"][1], mid(1));
 }
 
 #[test]
@@ -284,6 +302,7 @@ fn an_ancestry_closure_over_eight_links_is_expanded() {
                 "Draft",
                 &format!("Step {n}"),
                 row.as_slice(),
+                "The body.",
             )
         })
         .collect();
@@ -359,17 +378,79 @@ outer(m) :- middle(m), title(m, _).
     );
     let run = report(&sandbox, "outer", "REQ-A", &[]);
     let proof = only_proof(&run);
-    let atoms: Vec<&str> = (nodes(proof).into_iter())
-        .filter_map(|node| node["atom"].as_str())
-        .collect();
-    for start in ["+disconnected", "+?exists_any()", "flag()"] {
-        let named = atoms.iter().any(|atom| atom.starts_with(start));
-        assert!(named, "{start}: {proof:#}");
+    // The leaves below each step whose atom starts with `start`.
+    let below = |start: &str| -> Vec<Vec<&Value>> {
+        (nodes(proof).into_iter())
+            .filter(|node| node["atom"].as_str().is_some_and(|a| a.starts_with(start)))
+            .map(leaves)
+            .collect()
+    };
+    // The need of `state` is one row. `any(_)` and `flag()` hold for several rows, of which
+    // Soufflé picks one.
+    let need = [item_leaf(3), title_leaf(3)];
+    let disconnected = below("+disconnected");
+    let states_need = disconnected.iter().any(|leaves| {
+        let mut facts = need.iter();
+        leaves.len() == need.len() && facts.all(|fact| leaves.contains(&fact))
+    });
+    assert!(states_need, "{proof:#}");
+    // Each step rests on what the rule that it reports names, whichever rule Soufflé picks.
+    for step in nodes(proof) {
+        let Some(rule) = step["rule"].as_str() else {
+            continue;
+        };
+        let (_, body) = rule.split_once(" :- ").unwrap();
+        let named: Vec<&str> = (body.split("), "))
+            .map(|atom| atom.split('(').next().unwrap())
+            .collect();
+        let children = step["children"].as_array().unwrap().iter();
+        let found: Vec<String> = children
+            .map(|child| match child["absent"].as_str() {
+                Some(atom) => format!("!{}", atom.split('(').next().unwrap()),
+                None => child["relation"].as_str().unwrap().to_owned(),
+            })
+            .collect();
+        assert_eq!(found, named, "{rule}: {proof:#}");
+        // `m` is REQ-A in each of these, so their own facts are about it.
+        let relation = step["relation"].as_str().unwrap();
+        if ["outer", "middle", "state"].contains(&relation) {
+            assert_eq!(step["atom"], format!("{relation}(\"{}\")", mid(1)));
+            let children = step["children"].as_array().unwrap().iter();
+            for fact in children.filter(|child| child.get("path").is_some()) {
+                let about = [item_leaf(1), title_leaf(1)].contains(fact);
+                assert!(about, "{rule}: {proof:#}");
+            }
+        }
     }
+    let absent = json!({"absent": "edge(_,m,_,_,_)"});
+    let titles = [1, 2, 3].map(title_leaf);
+    let revisions = [1, 2, 3].map(|n| revision_leaf(&sandbox, n));
+    // `any` holds for an item that is the source of no edge, which REQ-A is.
+    let any = below("+?exists_any()");
+    let [any] = &any[..] else {
+        panic!("{proof:#}");
+    };
+    assert_eq!(any.len(), 2, "{proof:#}");
+    assert!(any.contains(&&absent), "{proof:#}");
+    let mut rows = titles[1..].iter().chain(&revisions[1..]);
+    assert!(rows.any(|row| any.contains(&row)), "{proof:#}");
+    let flag = below("flag()");
+    let [flag] = &flag[..] else {
+        panic!("{proof:#}");
+    };
+    let [row] = flag[..] else {
+        panic!("{proof:#}");
+    };
+    assert!(titles.contains(row) || *row == edge_leaf(), "{proof:#}");
+    // Every fact is a row of the project, at its line.
+    let items = [1, 2, 3].map(item_leaf);
     for leaf in leaves(proof) {
+        let fact = [&items, &titles, &revisions]
+            .iter()
+            .any(|rows| rows.contains(leaf));
         assert!(
-            leaf.get("path").is_some() || leaf.get("absent").is_some(),
-            "{proof:#}"
+            fact || *leaf == edge_leaf() || *leaf == absent,
+            "{leaf}: {proof:#}"
         );
     }
 }
@@ -484,7 +565,20 @@ titled(m, t) :- title(m, t), item(m, "requirement", _, "draft", _, _).
     );
     assert_eq!(run.json["report"]["outcome"], "failed");
     let rows = run.json["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 5, "{run:#?}");
+    let mut found: Vec<String> = (rows.iter())
+        .map(|row| format!("{} {}", row["relation"], row["values"]))
+        .collect();
+    found.sort();
+    let mut expected = [
+        ("condition", json!("a\nb")),
+        ("condition", json!("a\\nb")),
+        ("condition", json!("q\"x")),
+        ("condition", json!("plain")),
+        ("low", json!(-1)),
+    ]
+    .map(|(relation, value)| format!("\"{relation}\" {}", json!([mid(1), value])));
+    expected.sort();
+    assert_eq!(found, expected, "{run:#?}");
     for row in rows {
         match row["values"][1].as_str() {
             Some("plain") => {
@@ -666,10 +760,12 @@ fn a_leaf_about_a_shared_mid_is_not_placed() {
     // An item leaf carries its own path and line.
     let run = report(&sandbox, "listed", "REQ-B", &[]);
     let proof = only_proof(&run);
-    let get = sandbox.mara(&["get", "docs/a.mara.md"]);
-    let line = leaves(proof)[0]["line"].as_u64().unwrap();
-    assert!(line > 5, "{proof:#} {get:#?}");
-    assert_eq!(leaves(proof)[0]["values"][2], "REQ-B");
+    let mut expected = item_leaf(2);
+    expected["values"][0] = json!(mid(1));
+    assert_eq!(leaves(proof), [&expected], "{proof:#}");
+    // The document can still be read.
+    let get = sandbox.mara(&["get", DOCUMENT]);
+    assert_eq!(get.status, 0, "{get:#?}");
 }
 
 /// A relation the program states by facts, as the `engineering` template's `relation_class`:

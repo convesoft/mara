@@ -6,21 +6,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
-import type { Browser } from "playwright";
-import { afterAll, beforeAll, describe, test } from "vitest";
+import { describe, test } from "vitest";
 
 import {
   type Arguments,
   type Json,
-  type Page,
-  type Server,
+  browserSuite,
   env,
-  launchBrowser,
   openPage,
   requireSouffle,
-  startServer,
 } from "../support/hosts.ts";
-import { CODE_ENTRIES, CODE_PROGRAM, PROGRAMS_LINE, admitted, bothSeverities, declare } from "../support/programs.ts";
+import { CODE_ENTRIES, CODE_PROGRAM, PROGRAMS_LINE, admitted, bothSeverities, declare, entriesFail } from "../support/programs.ts";
 import { Compared } from "../support/workspace.ts";
 
 /**
@@ -58,21 +54,7 @@ function unavailableGrammars(value: Json): Json[] {
 }
 
 describe("a browser workspace reports what it cannot do as unavailable", { timeout: 300_000 }, () => {
-  let server: Server;
-  let browser: Browser;
-  let page: Page;
-
-  beforeAll(async () => {
-    server = await startServer();
-    browser = await launchBrowser();
-    page = await openPage(browser, server);
-  });
-
-  afterAll(async () => {
-    await page?.close();
-    await browser?.close();
-    await server?.close();
-  });
+  const suite = browserSuite();
 
   for (const [fixture, name, args] of [
     ["workspace", "project_init", {}],
@@ -83,7 +65,7 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
     ["legacy", "project_convert", {}],
   ] as [string, string, Arguments][]) {
     test(`${name} ${JSON.stringify(args)} fails with unavailable-operation and changes nothing`, async () => {
-      const workspace = await Compared.create(page, fixture);
+      const workspace = await Compared.create(suite.page, fixture);
       const { error } = await workspace.browser(name, args);
       assert.equal(error?.code, "unavailable-operation", JSON.stringify(error));
       assert.match(error.message, new RegExp(`\`${name.replace("_", " ")}\``));
@@ -92,11 +74,13 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
   }
 
   test("each operation that reads code gives CLI direct mode's result without the grammars", async () => {
-    const workspace = await Compared.create(page, "grammars");
+    const workspace = await Compared.create(suite.page, "grammars");
     const requests = [
       ["relation_list", { node: "REQ-LOGIN", relation: ["implemented_by"] }],
       ["relation_list", { node: "src/login.rs:12" }],
       ["get", { node: "src/login.rs:12" }],
+      // More lines than the browser's 32-bit `usize` holds.
+      ["get", { node: "src/login.rs:5000000000" }],
       ["get", { node: "scripts/tool.py" }],
       ["project_validate", {}],
       ["item_rename", { "id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN" }],
@@ -121,7 +105,7 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
 
   test("each operation that reads code only for a program gives CLI direct mode's result without the grammars", async () => {
     requireSouffle();
-    const workspace = await Compared.create(page, "grammars");
+    const workspace = await Compared.create(suite.page, "grammars");
     const config = workspace.supplied.files.get(".mara/config.toml")!.toString("utf8");
     await workspace.write(".mara/rules/code.dl", CODE_PROGRAM);
     await workspace.write(".mara/config.toml", config + CODE_ENTRIES);
@@ -157,9 +141,9 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
   ] as [string, (response: ServerResponse) => void][]) {
     test(`a Soufflé module ${what} is a fault without a line for each declared program`, async () => {
       requireSouffle();
-      server.answer("/package/souffle.wasm", answer);
+      suite.server.answer("/package/souffle.wasm", answer);
       // A page of its own, in a new context, which has fetched no module before.
-      const fresh = await openPage(browser, server);
+      const fresh = await openPage(suite.browser, suite.server);
       try {
         const workspace = await Compared.create(fresh, "programs");
         await workspace.write(".mara/rules/q.dl", '.include "mara.dl"\n.decl other(m: Mid)\nother(m) :- item(m, _, _, _, _, _).\n');
@@ -178,20 +162,10 @@ describe("a browser workspace reports what it cannot do as unavailable", { timeo
         for (const diagnostic of validated.diagnostics) {
           assert.match(diagnostic.message, /Soufflé's WebAssembly module/);
         }
-        for (const [name, entry] of [
-          ["query_execute", "as-query"],
-          ["query_view", "as-view"],
-        ]) {
-          const failed = await workspace.browser(name, { name: entry });
-          assert.equal(failed.error?.code, "program-failed", JSON.stringify(failed));
-          assert.deepEqual(failed.error.reply.error.diagnostics, [validated.diagnostics[0]]);
-        }
-        const gate = (await workspace.browser("query_gate", { name: "as-gate", id: ["REQ-A", "NEED-ONE"] })).result;
-        assert.equal(gate?.gate.outcome, "unavailable", JSON.stringify(gate));
-        assert.deepEqual(gate.items.map((item: Json) => item.outcome), ["unavailable", "unavailable"]);
+        await entriesFail(workspace, validated.diagnostics[0], what);
         assert.deepEqual(await workspace.export(), before);
       } finally {
-        server.answer("/package/souffle.wasm", null);
+        suite.server.answer("/package/souffle.wasm", null);
         await fresh.close();
       }
     });

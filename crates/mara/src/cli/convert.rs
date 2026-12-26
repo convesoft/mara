@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use mara::convert::{self, REPORT_PATH};
 use mara::project;
 use mara_engine::config::{CONFIG_PATH, Root};
-use mara_engine::json::{self, Object};
+use mara_engine::json::Object;
 
 use super::{
     Args, Context, FORMAT_VERSION, Failure, Kind, Operation, Opt, REJECTED, Response, Run, SUCCESS,
@@ -70,19 +70,10 @@ fn project_convert(context: &mut Context, args: &Args) -> Result<Response, Failu
             record
         })
         .collect();
-    let files: Vec<String> = outcome
-        .files
-        .iter()
-        .map(|file| {
-            let mut quoted = String::new();
-            json::string(&mut quoted, file);
-            quoted
-        })
-        .collect();
     let mut json = String::new();
     let mut object = Object::new(&mut json);
     object.number("format_version", FORMAT_VERSION);
-    object.array("files", files.iter().map(String::as_str));
+    object.strings("files", &outcome.files);
     object.array("entries", records.iter().map(String::as_str));
     object.end();
     let mut human = String::new();

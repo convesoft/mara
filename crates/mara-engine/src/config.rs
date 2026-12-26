@@ -185,8 +185,7 @@ pub fn repository(url: &str) -> Result<Repository, String> {
             let (host, port) = authority.split_at(authority.find(':').unwrap_or(authority.len()));
             // A final root dot names the same host.
             let host = host.strip_suffix('.').unwrap_or(host);
-            let named = !host.is_empty()
-                && host.split('.').all(|label| !label.is_empty())
+            let named = host.split('.').all(|label| !label.is_empty())
                 && (host.chars()).all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'));
             if !named {
                 return refuse(
@@ -299,15 +298,7 @@ fn read(file: &mut TomlFile, root: &Table, config: &mut Config) {
         return;
     }
     file.unknown_keys(documents, &["format_version", "include"], DOCUMENTS);
-    if let Some(value) = file.required(documents, "include", key.span(), DOCUMENTS)
-        && let Some(patterns) = file.array("include", value)
-    {
-        let include = patterns
-            .iter()
-            .filter_map(|pattern| path(file, "include", pattern))
-            .collect();
-        config.include = Some(include);
-    }
+    config.include = paths(file, documents, "include", key.span(), DOCUMENTS);
 }
 
 /// The languages of `[code]`, whose header is at `at`, in the file's order: none without
@@ -355,15 +346,7 @@ fn languages(file: &mut TomlFile, at: std::ops::Range<usize>, code: &Table) -> V
             ],
             &place,
         );
-        let include = file
-            .required(settings, "include", key.span(), &place)
-            .and_then(|value| file.array("include", value))
-            .map(|patterns| {
-                patterns
-                    .iter()
-                    .filter_map(|pattern| path(file, "include", pattern))
-                    .collect::<Vec<_>>()
-            });
+        let include = paths(file, settings, "include", key.span(), &place);
         let prefixes = file
             .required(settings, "comment_prefixes", key.span(), &place)
             .and_then(|value| prefixes(file, value));
@@ -521,6 +504,20 @@ fn path(file: &mut TomlFile, key: &str, value: &Value) -> Option<PathSetting> {
     let path = file.relative_path(key, value)?.to_owned();
     let line = file.line(value.span().start);
     Some(PathSetting { path, line })
+}
+
+/// The valid paths of the required array `key` of `table`, whose header is at `at`: `None` when
+/// it is missing or no array.
+fn paths(
+    file: &mut TomlFile,
+    table: &Table,
+    key: &str,
+    at: std::ops::Range<usize>,
+    place: &str,
+) -> Option<Vec<PathSetting>> {
+    let value = file.required(table, key, at, place)?;
+    let paths = file.array(key, value)?.iter();
+    Some(paths.filter_map(|value| path(file, key, value)).collect())
 }
 
 #[cfg(test)]

@@ -10,9 +10,9 @@ use mara::inputs::Inputs;
 use mara_engine::work::WorkCounts;
 use tempfile::TempDir;
 
-use crate::corpus::{Corpus, Hub, Shape, stress_project};
+use crate::corpus::{CONFIG, Corpus, Hub, Rng, Shape, stress_project, write};
 use crate::restore::Written;
-use crate::work_counters::{RENAME, hub_relations, hub_writes, matching_mentions};
+use crate::work_counters::{RENAME, hub_relations, hub_writes, matching_mentions, moved_hubs};
 use crate::{PULL_REQUEST_SIZES, SEED, cli, cpu_time, mcp};
 
 /// Most growth of time per doubling of corpus size (REQ-NEAR-LINEAR-SCALING).
@@ -25,7 +25,8 @@ const MARGIN: f64 = 4.0;
 /// Timed runs of each size of a pair that does not pass after the rounds.
 const RUNS: usize = 60;
 
-fn corpora() -> Vec<(usize, Corpus)> {
+/// A new corpus of each size.
+pub fn corpora() -> Vec<(usize, Corpus)> {
     PULL_REQUEST_SIZES
         .iter()
         .map(|&size| (size, Corpus::generate(size, SEED)))
@@ -184,15 +185,7 @@ fn hub_and_search_growth_per_doubling() {
         },
     );
     // Fix after the hub item is moved by hand: every source's link to it is rewritten.
-    let moved: Vec<(usize, Hub)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| {
-            let hub = Hub::with_mentions(size);
-            hub.add_trailing_definitions();
-            hub.move_hub();
-            (size, hub)
-        })
-        .collect();
+    let moved = moved_hubs();
     let run = |_: usize, hub: &Hub| {
         cli::run(hub.root(), &["project", "fix"], 0);
     };
@@ -282,10 +275,21 @@ fn grammar_growth_per_doubling() {
     check_growth(
         &documented,
         "mara relation list of a documented function at the grammar level",
-        |_, project| {
+        |at, project| {
             let env = [("HOME", project.home.path())];
-            let args = ["relation", "list", "src/documented.rs:1"];
-            cli::run_with(project.dir.path(), &args, &env, 0);
+            let args = [
+                "--format",
+                "json",
+                "relation",
+                "list",
+                "src/documented.rs:1",
+            ];
+            let run = cli::run_with(project.dir.path(), &args, &env, 0);
+            let page: serde_json::Value = serde_json::from_slice(&run.output.stdout).unwrap();
+            // After the marker and the documentation.
+            let line = 1000 * PULL_REQUEST_SIZES[at] + 2;
+            assert_eq!(page["node"]["declaration"], "documented", "{page}");
+            assert_eq!(page["node"]["line"], line, "{page}");
         },
     );
 }
@@ -306,9 +310,7 @@ impl Documented {
         let root = dir.path();
         std::fs::create_dir_all(root.join(".mara")).unwrap();
         std::fs::create_dir_all(root.join("src")).unwrap();
-        let config = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\n\
-                      format_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
-        std::fs::write(root.join(".mara/config.toml"), config).unwrap();
+        std::fs::write(root.join(".mara/config.toml"), CONFIG).unwrap();
         crate::grammars::declare(root, "rust", &["src/**/*.rs"]);
         let schema = "format_version = 1\nstatuses = [\"draft\"]\n\n[types.requirement]\n\
                       id_prefix = \"REQ-\"\ndescription = \"A requirement.\"\n";
@@ -349,7 +351,7 @@ fn per_row_growth_per_doubling() {
 }
 
 /// [`check_growth`] of a case that writes: before each timed run, the files that the previous
-/// run wrote are restored outside the timed span.
+/// run wrote are restored outside the timed span. Requires that the case writes on every corpus.
 pub fn check_writes<P>(
     corpora: &[(usize, P)],
     name: &str,
@@ -357,7 +359,14 @@ pub fn check_writes<P>(
     root: impl Fn(&P) -> &std::path::Path,
 ) {
     let written: Vec<Written> = (corpora.iter().enumerate())
-        .map(|(at, (_, corpus))| Written::learn(root(corpus), || run(at, corpus)))
+        .map(|(at, (size, corpus))| {
+            let written = Written::learn(root(corpus), || run(at, corpus));
+            assert!(
+                !written.contents.is_empty(),
+                "{name} at {size}× wrote nothing"
+            );
+            written
+        })
         .collect();
     check_growth_after(corpora, name, |at| written[at].restore(), run);
     for written in &written {
@@ -416,7 +425,7 @@ pub fn check_growth_after<P>(
         .collect();
     for at in judged {
         let (small, large) = (corpora[at - 1].0, corpora[at].0);
-        let ratio = median(&times[at]).as_secs_f64() / median(&times[at - 1]).as_secs_f64();
+        let ratio = medians[at].1.as_secs_f64() / medians[at - 1].1.as_secs_f64();
         let growth = ratio.powf(1.0 / doublings(corpora, at));
         assert!(
             growth <= LIMIT,
@@ -485,21 +494,12 @@ impl Vocabulary {
             .prefix("mara-vocabulary-")
             .tempdir()
             .expect("create a temporary directory");
-        // SplitMix64, as the corpus generator draws.
-        let mut state = SEED;
-        let mut next = || {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^ (z >> 31)
-        };
+        let mut rng = Rng::new(SEED, 0);
         let mut words = std::collections::BTreeSet::new();
         while words.len() < count {
-            let span = (lengths.end() - lengths.start() + 1) as u64;
-            let length = lengths.start() + (next() % span) as usize;
+            let length = rng.between(*lengths.start(), *lengths.end());
             let word: String = (0..length)
-                .map(|_| char::from(b'a' + (next() % 26) as u8))
+                .map(|_| char::from(b'a' + rng.below(26) as u8))
                 .collect();
             words.insert(word);
         }
@@ -509,16 +509,8 @@ impl Vocabulary {
             text.push_str(&line.join(" "));
             text.push('\n');
         }
-        let write = |path: &str, contents: &str| {
-            let path = dir.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, contents).unwrap();
-        };
-        write(
-            ".mara/config.toml",
-            "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\n\
-             include = [\"docs/**/*.mara.md\"]\n",
-        );
+        let write = |path: &str, contents: &str| write(dir.path(), path, contents);
+        write(".mara/config.toml", CONFIG);
         write(
             ".mara/schema.toml",
             "format_version = 1\nstatuses = [\"draft\"]\n\n[types.note]\nid_prefix = \"NOTE-\"\n\
@@ -634,7 +626,11 @@ incoming(m,s) :- edge(_,s,m,_,_), item(s,_,_,_,_,5), title(s,t), folded(t,_)"#
                         let leaves = &page["rows"][0]["proof"]["children"];
                         assert_eq!(leaves.as_array().unwrap().len(), 12);
                         assert_eq!(leaves[3]["relation"], "folded");
-                        assert_eq!(leaves[3]["line"], leaves[1]["line"]);
+                        // The first source, and its title that the folded text was found by.
+                        for leaf in [&leaves[1], &leaves[3]] {
+                            assert_eq!(leaf["path"], "docs/s000001.mara.md", "{leaf}");
+                            assert_eq!(leaf["line"], 5, "{leaf}");
+                        }
                         for group in &leaves.as_array().unwrap()[4..] {
                             let fields = group["children"].as_array().unwrap();
                             assert_eq!(fields.len(), 8);

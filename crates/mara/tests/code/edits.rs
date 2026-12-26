@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::file_limit::limit_file_size;
 use crate::grammar::links;
-use crate::{Project, item, paused, unchanged};
+use crate::{Project, Tree, item, needs_file_permissions, paused, unchanged};
 
 /// Each code file of the rename, with `{ID}` where a marker names REQ-LOGIN: before
 /// declarations and after code, in two directories, a Python script with a shebang, a JSDoc
@@ -88,12 +89,24 @@ fn renamed() -> Project {
     project
 }
 
-#[test]
-fn renames_markers_and_nothing_else_in_code() {
-    let project = renamed();
-    assert_eq!(project.problems(), []);
-    let before = project.tree();
-    let result = project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 0);
+/// The markers of [`CODE`] that name `{ID}`, as `<path>:<line>`.
+const MARKERS: [&str; 8] = [
+    "scripts/tool.py:2",
+    "src/crlf.rs:1",
+    "src/latin1.rs:2",
+    "src/nofinal.rs:1",
+    "src/one/a.rs:1",
+    "src/one/a.rs:3",
+    "src/two/b.rs:2",
+    "web/app.ts:3",
+];
+
+/// Renames REQ-LOGIN in `project`, whose files were `before`, and requires that this rewrites the
+/// markers of [`CODE`] and leaves `kept` and the files that are no input. Returns the CLI's JSON
+/// result.
+#[track_caller]
+fn renames_only_markers(project: &Project, before: &Tree, kept: &[&str]) -> Value {
+    let result = project.json(&RENAME, 0);
     assert_eq!(
         result["files"],
         json!([
@@ -126,37 +139,40 @@ fn renames_markers_and_nothing_else_in_code() {
         "src/nested/inner.rs",
         "src/link.rs",
         "extern/real.rs",
-    ] {
-        assert_eq!(before[path], after[path], "{path}");
+    ]
+    .iter()
+    .chain(kept)
+    {
+        assert_eq!(before[*path], after[*path], "{path}");
     }
     assert_eq!(project.problems(), []);
-    assert_eq!(
-        project.code_links("REQ-SIGN-IN"),
-        [
-            "scripts/tool.py:2",
-            "src/crlf.rs:1",
-            "src/latin1.rs:2",
-            "src/nofinal.rs:1",
-            "src/one/a.rs:1",
-            "src/one/a.rs:3",
-            "src/two/b.rs:2",
-            "web/app.ts:3"
-        ]
-    );
-    assert_eq!(project.code_links("REQ-LOGIN-AUDIT"), ["src/one/a.rs:7"]);
+    result
+}
 
-    // Through `mara mcp`: the same files and the CLI's JSON result.
-    let other = renamed();
+/// Renames REQ-LOGIN in `other` through `mara mcp` and requires the CLI's `result` and the code that
+/// `project` holds.
+#[track_caller]
+fn mcp_renames_alike(other: &Project, project: &Project, result: &Value) {
     let mut mcp = other.mcp();
     let answer = mcp.call(
         "item_rename",
         json!({"id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN"}),
     );
     drop(mcp);
-    assert_eq!(answer, result);
+    assert_eq!(answer, *result);
     for (path, _) in CODE {
         assert!(other.bytes(path) == project.bytes(path), "{path}");
     }
+}
+
+#[test]
+fn renames_markers_and_nothing_else_in_code() {
+    let project = renamed();
+    assert_eq!(project.problems(), []);
+    let result = renames_only_markers(&project, &project.tree(), &[]);
+    assert_eq!(project.code_links("REQ-SIGN-IN"), MARKERS);
+    assert_eq!(project.code_links("REQ-LOGIN-AUDIT"), ["src/one/a.rs:7"]);
+    mcp_renames_alike(&renamed(), &project, &result);
 }
 
 /// Rust raw strings holding code examples with marker-like lines that name REQ-LOGIN: no
@@ -188,88 +204,26 @@ fn renames_markers_and_nothing_else_with_grammars() {
     let project = installed();
     assert_eq!(project.problems(), []);
     let before = project.tree();
-    let markers = sources(&project, "REQ-LOGIN");
-    assert_eq!(
-        markers,
-        [
-            "scripts/tool.py:2",
-            "src/crlf.rs:1",
-            "src/latin1.rs:2",
-            "src/nofinal.rs:1",
-            "src/one/a.rs:1",
-            "src/one/a.rs:3",
-            "src/two/b.rs:2",
-            "web/app.ts:3"
-        ]
-    );
+    assert_eq!(sources(&project, "REQ-LOGIN"), MARKERS);
     // Each marker before a declaration, or after code in one, is owned by it.
     let owners = project.json(&["relation", "list", "src/one/a.rs:3"], 0);
     assert_eq!(owners["node"]["declaration"], "login");
     assert_eq!(owners["connections"].as_array().unwrap().len(), 2);
 
-    let result = project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 0);
-    assert_eq!(
-        result["files"],
-        json!([
-            "docs/design.mara.md",
-            "scripts/tool.py",
-            "src/crlf.rs",
-            "src/latin1.rs",
-            "src/nofinal.rs",
-            "src/one/a.rs",
-            "src/two/b.rs",
-            "web/app.ts",
-            "docs/req.mara.md"
-        ])
-    );
-    for (path, template) in CODE {
-        assert!(
-            project.bytes(path) == with_id(template, "REQ-SIGN-IN"),
-            "{path}"
-        );
-    }
-    let after = project.tree();
-    for path in [
-        "src/raw.rs",
-        "src/notes.txt",
-        "src/ignored.rs",
-        "src/nested/inner.rs",
-        "src/link.rs",
-        "extern/real.rs",
-    ] {
-        assert_eq!(before[path], after[path], "{path}");
-    }
-    let mode = fs::metadata(project.path("scripts/tool.py"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o7777, 0o755);
-    assert_eq!(project.problems(), []);
-    assert_eq!(sources(&project, "REQ-SIGN-IN"), markers);
-
-    // Through `mara mcp`: the same files and the CLI's JSON result.
+    let result = renames_only_markers(&project, &before, &["src/raw.rs"]);
+    assert_eq!(sources(&project, "REQ-SIGN-IN"), MARKERS);
     let other = installed();
-    let mut mcp = other.mcp();
-    let answer = mcp.call(
-        "item_rename",
-        json!({"id-or-mid": "REQ-LOGIN", "new-id": "REQ-SIGN-IN"}),
-    );
-    drop(mcp);
-    assert_eq!(answer, result);
-    for (path, _) in CODE {
-        assert!(other.bytes(path) == project.bytes(path), "{path}");
-    }
+    mcp_renames_alike(&other, &project, &result);
     assert!(other.bytes("src/raw.rs") == RAW);
 }
 
 #[test]
 fn refuses_a_rename_while_a_code_file_cannot_be_read() {
     let project = renamed();
-    let unreadable = project.path("src/two/b.rs");
-    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
-    let before = project.tree_without("src/two/b.rs");
-    let refused = project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 1);
-    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644)).unwrap();
+    let before = project.tree();
+    let refused = project.while_unreadable("src/two/b.rs", || {
+        project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 1)
+    });
     assert_eq!(refused["error"]["code"], "io-error", "{refused}");
     assert!(
         refused["error"]["message"]
@@ -278,11 +232,7 @@ fn refuses_a_rename_while_a_code_file_cannot_be_read() {
             .contains("src/two/b.rs")
     );
     assert_eq!(refused["error"]["diagnostics"][0]["path"], "src/two/b.rs");
-    unchanged(
-        &before,
-        &project.tree_without("src/two/b.rs"),
-        "unreadable code file",
-    );
+    unchanged(&before, &project.tree(), "unreadable code file");
 }
 
 // @mara verifies REQ-DELETE-ITEM
@@ -347,7 +297,7 @@ fn refuses_a_rename_whose_code_file_changed_before_writing() {
         let project = two_code_files();
         let text = project.read(changed) + "// Changed by another program.\n";
         let before = project.tree_without(changed);
-        let (output, pauses) = paused(&project, &RENAME, |held| match at_check {
+        let (output, pauses) = paused(project.mara(&RENAME, &[]), |held, _| match at_check {
             false if held.is_empty() => project.write(changed, &text),
             true if held == changed => project.write(changed, &text),
             _ => {}
@@ -375,14 +325,9 @@ enum Stop {
 /// row.
 #[test]
 fn stops_a_rename_at_each_code_file() {
-    assert_ne!(
-        // SAFETY: `geteuid` has no preconditions.
-        unsafe { libc::geteuid() },
-        0,
-        "the rename-fails case needs a user without CAP_DAC_OVERRIDE"
-    );
+    needs_file_permissions();
     let learned = two_code_files();
-    let (output, pauses) = paused(&learned, &RENAME, |_| {});
+    let (output, pauses) = paused(learned.mara(&RENAME, &[]), |_, _| {});
     assert!(output.status.success(), "{output:?}");
     assert_eq!(pauses[1..], ORDER, "the write order");
     let new: BTreeMap<&str, Vec<u8>> = ORDER.iter().map(|p| (*p, learned.bytes(p))).collect();
@@ -404,7 +349,7 @@ fn stops_a_rename_at_each_code_file() {
     let project = two_code_files();
     let design = ORDER[3];
     let text = project.read(design) + "\nChanged by another program.\n";
-    let (output, _) = paused(&project, &RENAME, |held| {
+    let (output, _) = paused(project.mara(&RENAME, &[]), |held, _| {
         if held == design {
             project.write(design, &text);
         }
@@ -413,13 +358,9 @@ fn stops_a_rename_at_each_code_file() {
     for path in &ORDER[..3] {
         assert!(project.bytes(path) == new[path], "{path}");
     }
-    let problems = project.problems();
-    assert!(
-        problems
-            .iter()
-            .all(|(code, path, _)| code == "stale-link-text" && path == design),
-        "{problems:?}"
-    );
+    assert_eq!(project.read(design), text, "the other program's change");
+    let stale = ("stale-link-text".to_owned(), design.to_owned(), 13);
+    assert_eq!(project.problems(), [stale]);
     assert_eq!(
         project.code_links("REQ-SIGN-IN"),
         ["src/a.rs:1", "src/b.rs:1"]
@@ -448,41 +389,15 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
         Stop::Killed | Stop::TemporaryFails => {
             let mut command = project.mara(&RENAME, &[]);
             let ignore = stop == Stop::TemporaryFails;
-            let limit = limit as libc::rlim_t;
-            // SAFETY: the closure runs in the child before `exec` and calls only
-            // `getrlimit`, `setrlimit` and `signal`, which are async-signal-safe.
-            unsafe {
-                command.pre_exec(move || {
-                    let size = libc::rlimit {
-                        rlim_cur: limit,
-                        rlim_max: limit,
-                    };
-                    if libc::setrlimit(libc::RLIMIT_FSIZE, &size) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    // A soft core limit of 1 byte where the hard limit allows it: then a piped
-                    // `core_pattern` records no crash for SIGXFSZ.
-                    let mut core = libc::rlimit {
-                        rlim_cur: 0,
-                        rlim_max: 0,
-                    };
-                    if libc::getrlimit(libc::RLIMIT_CORE, &mut core) == 0 && core.rlim_max >= 1 {
-                        core.rlim_cur = 1;
-                        libc::setrlimit(libc::RLIMIT_CORE, &core);
-                    }
-                    let action = if ignore { libc::SIG_IGN } else { libc::SIG_DFL };
-                    libc::signal(libc::SIGXFSZ, action);
-                    Ok(())
-                });
-            }
+            limit_file_size(&mut command, limit, ignore);
             command.output().expect("run mara")
         }
         Stop::Changed => {
-            let text = padded.clone() + "// Changed by another program.\n";
-            changed = Some(text.clone().into_bytes());
-            paused(&project, &RENAME, |held| {
+            let text = padded + "// Changed by another program.\n";
+            let text: &[u8] = changed.insert(text.into_bytes());
+            paused(project.mara(&RENAME, &[]), |held, _| {
                 if held == file {
-                    project.write(file, &text);
+                    project.write(file, text);
                 }
             })
             .0
@@ -491,7 +406,7 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
             let directory = project.path(file).parent().unwrap().to_owned();
             let set =
                 |mode| fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
-            let output = paused(&project, &RENAME, |held| {
+            let output = paused(project.mara(&RENAME, &[]), |held, _| {
                 if held == file {
                     set(0o555);
                 }
@@ -536,11 +451,11 @@ fn stopped(index: usize, stop: Stop, new: &BTreeMap<&str, Vec<u8>>) {
     }
     for (at, path) in ORDER.iter().enumerate() {
         let expected = match at {
-            _ if at < index => new[path].clone(),
-            _ if at == index => changed.clone().unwrap_or_else(|| old[path].clone()),
-            _ => old[path].clone(),
+            _ if at < index => &new[path],
+            _ if at == index => changed.as_ref().unwrap_or(&old[path]),
+            _ => &old[path],
         };
-        assert!(project.bytes(path) == expected, "{case}: {path}");
+        assert!(project.bytes(path) == *expected, "{case}: {path}");
     }
     // Before the rerun, the markers already written name the new ID and do not resolve yet.
     let problems = project.problems();
@@ -598,65 +513,49 @@ fn refuses_to_delete_an_item_that_any_marker_names() {
 /// through the CLI and `mara mcp`.
 #[test]
 fn refuses_to_delete_while_code_cannot_be_read() {
-    type Hide = fn(&Project) -> &'static str;
-    type Restore = fn(&Project);
-    let cases: [(&str, Hide, Restore); 3] = [
-        (
-            "an unreadable code file",
-            |project| {
-                let file = project.path("src/a.rs");
-                fs::set_permissions(file, fs::Permissions::from_mode(0o000)).unwrap();
-                "src/a.rs"
-            },
-            |project| {
-                let file = project.path("src/a.rs");
-                fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
-            },
-        ),
-        (
-            "an unreadable directory",
-            |project| {
-                let directory = project.path("src");
-                fs::set_permissions(directory, fs::Permissions::from_mode(0o000)).unwrap();
-                "src"
-            },
-            |project| {
-                let directory = project.path("src");
-                fs::set_permissions(directory, fs::Permissions::from_mode(0o755)).unwrap();
-            },
-        ),
+    // What Mara cannot read, and its contents if those are why, else its mode is.
+    let cases: [(&str, &str, Option<&[u8]>); 3] = [
+        ("an unreadable code file", "src/a.rs", None),
+        ("an unreadable directory", "src", None),
         (
             "a `.gitignore` that cannot be applied",
-            |project| {
-                project.write("src/.gitignore", b"\xff\n");
-                "src/.gitignore"
-            },
-            |_| {},
+            "src/.gitignore",
+            Some(b"\xff\n"),
         ),
     ];
-    for (case, hide, restore) in cases {
+    for (case, hidden, contents) in cases {
         for mcp in [false, true] {
             let project = Project::new(&["rust"]);
             project.write("src/a.rs", "// @mara implements REQ-LOGIN\n");
-            let hidden = hide(&project);
+            if let Some(contents) = contents {
+                project.write(hidden, contents);
+            }
             let before = project.tree();
-            let refused = match mcp {
-                false => project.json(&["item", "delete", "REQ-LOGIN"], 1),
-                true => {
-                    let mut server = project.mcp();
-                    let answer = server.call("item_delete", json!({"item": "REQ-LOGIN"}));
-                    drop(server);
-                    answer
-                }
-            };
-            let after = project.tree();
-            restore(&project);
             let case = format!("{case}, through MCP: {mcp}");
+            let permissions = || fs::metadata(project.path(hidden)).unwrap().permissions();
+            let delete = || {
+                let held = permissions();
+                let refused = match mcp {
+                    false => project.json(&["item", "delete", "REQ-LOGIN"], 1),
+                    true => {
+                        let mut server = project.mcp();
+                        let answer = server.call("item_delete", json!({"item": "REQ-LOGIN"}));
+                        drop(server);
+                        answer
+                    }
+                };
+                assert_eq!(permissions(), held, "{case}: the mode changed");
+                refused
+            };
+            let refused = match contents {
+                None => project.while_unreadable(hidden, delete),
+                Some(_) => delete(),
+            };
             assert_eq!(refused["error"]["code"], "io-error", "{case}: {refused}");
             let message = refused["error"]["message"].as_str().unwrap();
             assert!(message.contains(hidden), "{case}: {message}");
             assert_eq!(refused["error"]["diagnostics"][0]["path"], hidden, "{case}");
-            unchanged(&before, &after, &case);
+            unchanged(&before, &project.tree(), &case);
             assert!(
                 project
                     .read("docs/req.mara.md")

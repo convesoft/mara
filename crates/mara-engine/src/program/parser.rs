@@ -131,19 +131,6 @@ fn is_comparison(kind: &Kind) -> bool {
     )
 }
 
-fn describe(kind: &Kind) -> String {
-    match kind {
-        Kind::Ident(word) => format!("`{word}`"),
-        Kind::Number { .. } => "a number".to_owned(),
-        Kind::Str(_) => "a string".to_owned(),
-        Kind::Directive(name) => format!("`.{name}`"),
-        Kind::Doc => "a doc comment".to_owned(),
-        Kind::Punct(punct) => format!("`{}`", punct.text()),
-        Kind::End => "the end of the file".to_owned(),
-        Kind::Error(_) => "text that is not admitted".to_owned(),
-    }
-}
-
 /// Why a directive is refused where it stands, unless it is an admitted one out of place.
 fn directive_refusal(name: &str) -> Option<String> {
     Some(match name {
@@ -182,16 +169,26 @@ impl Parser<'_> {
     }
 
     fn unexpected(&self, expected: &str) -> Fault {
-        let found = self.peek();
-        let message = match found {
-            Kind::Error(message) => message.clone(),
+        let at = self.at() as usize;
+        let found = match self.peek() {
+            Kind::Error(message) => return Fault::at(at, message.clone()),
             Kind::Doc => {
-                "a doc comment is admitted only before a declaration, a fact or a rule".to_owned()
+                return Fault::at(
+                    at,
+                    "a doc comment is admitted only before a declaration, a fact or a rule",
+                );
             }
-            Kind::Directive(name) if let Some(refusal) = directive_refusal(name) => refusal,
-            _ => format!("expected {expected}, found {}", describe(found)),
+            Kind::Directive(name) => match directive_refusal(name) {
+                Some(refusal) => return Fault::at(at, refusal),
+                None => format!("`.{name}`"),
+            },
+            Kind::Ident(word) => format!("`{word}`"),
+            Kind::Number { .. } => "a number".to_owned(),
+            Kind::Str(_) => "a string".to_owned(),
+            Kind::Punct(punct) => format!("`{}`", punct.text()),
+            Kind::End => "the end of the file".to_owned(),
         };
-        Fault::at(self.at() as usize, message)
+        Fault::at(at, format!("expected {expected}, found {found}"))
     }
 
     fn is(&self, punct: Punct) -> bool {
@@ -315,22 +312,22 @@ impl Parser<'_> {
                 doc = Some(self.advance().at);
             }
             let item = match self.peek() {
-                Kind::End if top => None,
-                Kind::Punct(Punct::RBrace) if !top => None,
+                Kind::End if top && doc.is_none() => return Ok(items),
+                Kind::Punct(Punct::RBrace) if !top && doc.is_none() => return Ok(items),
                 Kind::Directive("include") if top && doc.is_none() => {
-                    Some(Item::Include(self.include()?))
+                    Item::Include(self.include()?)
                 }
-                Kind::Directive("type") => Some(Item::Type(self.type_decl()?)),
-                Kind::Directive("decl") => Some(Item::Relation(self.relation_decl()?)),
-                Kind::Directive("comp") => Some(Item::Component(self.component()?)),
-                Kind::Directive("init") => Some(Item::Init(self.init()?)),
+                Kind::Directive("type") => Item::Type(self.type_decl()?),
+                Kind::Directive("decl") => Item::Relation(self.relation_decl()?),
+                Kind::Directive("comp") => Item::Component(self.component()?),
+                Kind::Directive("init") => Item::Init(self.init()?),
                 // Soufflé checks that the base declares the relation `overridable`.
                 Kind::Directive("override") if !top => {
                     self.advance();
                     self.name("a relation")?;
                     continue;
                 }
-                Kind::Ident(_) => Some(Item::Clause(self.clause()?)),
+                Kind::Ident(_) => Item::Clause(self.clause()?),
                 Kind::Directive(_) if doc.is_none() => return Err(self.unexpected("")),
                 _ => {
                     return Err(match doc {
@@ -342,16 +339,7 @@ impl Parser<'_> {
                     });
                 }
             };
-            match item {
-                Some(item) => items.push(item),
-                None if doc.is_some() => {
-                    return Err(Fault::at(
-                        doc.unwrap_or_default() as usize,
-                        "a doc comment is admitted only before a declaration, a fact or a rule",
-                    ));
-                }
-                None => return Ok(items),
-            }
+            items.push(item);
         }
     }
 
@@ -391,17 +379,7 @@ impl Parser<'_> {
             TypeDefinition::Subtype(self.qualified("a type")?)
         } else if self.eat(Punct::Eq) {
             if self.eat(Punct::LBracket) {
-                let mut fields = Vec::new();
-                if !self.eat(Punct::RBracket) {
-                    loop {
-                        fields.push(self.attribute()?);
-                        if self.eat(Punct::RBracket) {
-                            break;
-                        }
-                        self.expect(Punct::Comma)?;
-                    }
-                }
-                TypeDefinition::Record(fields)
+                TypeDefinition::Record(self.list(Self::attribute, Punct::RBracket)?)
             } else {
                 let mut members = vec![self.union_member()?];
                 while self.eat(Punct::Pipe) {
@@ -445,16 +423,7 @@ impl Parser<'_> {
             names.push(self.name("a relation")?);
         }
         self.expect(Punct::LParen)?;
-        let mut attributes = Vec::new();
-        if !self.eat(Punct::RParen) {
-            loop {
-                attributes.push(self.attribute()?);
-                if self.eat(Punct::RParen) {
-                    break;
-                }
-                self.expect(Punct::Comma)?;
-            }
-        }
+        let attributes = self.list(Self::attribute, Punct::RParen)?;
         let mut decl = RelationDecl {
             names,
             attributes,
@@ -609,17 +578,7 @@ impl Parser<'_> {
             let version = self.plan_number()?;
             self.expect(Punct::Colon)?;
             self.expect(Punct::LParen)?;
-            let mut order = Vec::new();
-            if !self.eat(Punct::RParen) {
-                loop {
-                    order.push(self.plan_number()?);
-                    if self.eat(Punct::RParen) {
-                        break;
-                    }
-                    self.expect(Punct::Comma)?;
-                }
-            }
-            entries.push((version, order));
+            entries.push((version, self.list(Self::plan_number, Punct::RParen)?));
             if !self.eat(Punct::Comma) {
                 return Ok(Plan { at, entries });
             }
@@ -628,9 +587,6 @@ impl Parser<'_> {
 
     fn atom(&mut self) -> Result<Atom, Fault> {
         let name = self.qualified("a relation")?;
-        if !self.is(Punct::LParen) {
-            return Err(self.unexpected("`(`"));
-        }
         let args = self.args()?;
         Ok(Atom { name, args })
     }
@@ -638,17 +594,27 @@ impl Parser<'_> {
     /// `(` values separated by `,` `)`.
     fn args(&mut self) -> Result<Vec<Expr>, Fault> {
         self.expect(Punct::LParen)?;
-        let mut args = Vec::new();
-        if !self.eat(Punct::RParen) {
+        self.list(Self::value, Punct::RParen)
+    }
+
+    /// What `item` reads, separated by `,`, and `close`: none, or one or more without a `,` after
+    /// the last.
+    fn list<T>(
+        &mut self,
+        item: fn(&mut Self) -> Result<T, Fault>,
+        close: Punct,
+    ) -> Result<Vec<T>, Fault> {
+        let mut items = Vec::new();
+        if !self.eat(close) {
             loop {
-                args.push(self.value()?);
-                if self.eat(Punct::RParen) {
+                items.push(item(self)?);
+                if self.eat(close) {
                     break;
                 }
                 self.expect(Punct::Comma)?;
             }
         }
-        Ok(args)
+        Ok(items)
     }
 
     fn body(&mut self) -> Result<Body, Fault> {
@@ -809,16 +775,7 @@ impl Parser<'_> {
             }
             Kind::Punct(Punct::LBracket) => {
                 self.advance();
-                let mut fields = Vec::new();
-                if !self.eat(Punct::RBracket) {
-                    loop {
-                        fields.push(self.value()?);
-                        if self.eat(Punct::RBracket) {
-                            break;
-                        }
-                        self.expect(Punct::Comma)?;
-                    }
-                }
+                let fields = self.list(Self::value, Punct::RBracket)?;
                 Ok(Operand::Value(Expr::Record(fields)))
             }
             Kind::Punct(Punct::LParen) => {
@@ -851,9 +808,6 @@ impl Parser<'_> {
         };
         if let Some((functor, least, most)) = functor {
             self.advance();
-            if !self.is(Punct::LParen) {
-                return Err(self.unexpected("`(`"));
-            }
             let args = self.args()?;
             if args.len() < least || args.len() > most {
                 return Err(Fault::at(
@@ -932,10 +886,9 @@ impl Parser<'_> {
                     let args = self.args()?;
                     return Ok(Operand::Atom(Atom { name, args }));
                 }
-                if name.parts.len() > 1 {
+                let Ok([text]) = <[String; 1]>::try_from(name.parts) else {
                     return Err(self.unexpected("`(` after a qualified relation name"));
-                }
-                let text = name.parts.into_iter().next().unwrap_or_default();
+                };
                 Ok(Operand::Value(Expr::Var(Name { text, at })))
             }
         }

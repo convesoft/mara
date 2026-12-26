@@ -3,13 +3,14 @@
 //! waits as long as the daemon says that the request still runs, and fails with `daemon-lost`
 //! after 15 s of silence, never running the request again.
 
+use std::io::Write;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::{Test, finish, mara, nothing, signal, stats};
+use crate::{Test, finish, mara, nothing, send_signal, signal, stats};
 
 const READ: &[&str] = &["--debug-stats", "--format", "json", "item", "list"];
 /// The client's silence bound.
@@ -27,7 +28,14 @@ impl Stopped {
 
 impl Drop for Stopped {
     fn drop(&mut self) {
-        signal(self.0, libc::SIGCONT);
+        if let Err(error) = send_signal(self.0, libc::SIGCONT) {
+            // A second panic, which `eprintln!` can cause too, would abort the run.
+            if thread::panicking() {
+                let _ = writeln!(std::io::stderr(), "{error}");
+            } else {
+                panic!("{error}");
+            }
+        }
     }
 }
 
@@ -68,19 +76,7 @@ fn a_request_that_runs_longer_than_the_silence_bound_is_answered() {
     let pauses = test.path().join("pauses");
     std::fs::create_dir(&pauses).unwrap();
     test.start_in(&project, &[("MARA_TEST_PAUSE", pauses.to_str().unwrap())]);
-    let create = [
-        "item",
-        "create",
-        "requirement",
-        "docs/reqs.mara.md",
-        "--title",
-        "Late",
-        "--field",
-        "status=draft",
-        "--body",
-        "Text.",
-    ];
-    let mut client = test.spawn_in(&project, &create);
+    let mut client = test.spawn_in(&project, &crate::create("Late"));
     let paused = pauses.join("paused");
     let started = Instant::now();
     while started.elapsed() < SILENCE + Duration::from_secs(3) {

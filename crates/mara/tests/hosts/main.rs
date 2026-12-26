@@ -13,6 +13,8 @@ mod grammars;
 #[path = "../support/legacy_project.rs"]
 mod legacy_project;
 mod node;
+#[path = "../support/rule_projects.rs"]
+mod rule_projects;
 
 use node::Host;
 
@@ -28,6 +30,7 @@ fn browser_workspace() {
 }
 
 // @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
 #[test]
 fn browser_unavailable() {
     let host = Host::new();

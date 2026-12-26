@@ -206,3 +206,11 @@ Of the edits of the workflow, 231 fail and 54 pass, as they must. Ten runs in a 
 The comparison with Bash 5.3.20 now holds these forms: none of 8,958 accepted scripts ran the stand-in or wrote a file, and 1,434 of those that the version before accepted did.
 
 Of the edits of the workflow, 235 fail and 55 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the twentieth review and the merge of main
+
+- `npm-07/f7`: the scanner reads the format of `printf`. With `-v` or `%n`, Bash runs a command in the subscript of the name that `printf` sets. A format must now be one literal word or string without either, and starts with a `-` only after `--`.
+- `main` is merged, because pull request 424 changed the release workflow and its test. The grammar catalog is checked in its own job. `runs()` keeps the refusal of 424 of an empty condition and of values that the test does not set, and reads the parsed condition, so that no form of it is unreadable.
+- The merge of 424 alone leaves a gap: a quoted key `"if": false` on Prepare, Verify install or Dry run passes the test on `main`. It fails here, on each of the nine jobs.
+
+The whole table was repeated on the merged workflow, with new cases for 424: 274 edits fail and 61 pass, as they must. Of random `printf` commands the scanner accepted 2,426, and none ran the stand-in. The same run finds 4 that the version before accepted. Ten runs in a row of the file and `pnpm run checks:fast` pass.

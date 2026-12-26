@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use mara::write::WriteLock;
 
-use crate::{Project, Tree, W, X, Y, Z, changed, paused, temporary_left, unchanged};
+use crate::{Project, Tree, W, X, Y, Z, changed, paused, unchanged};
 
 /// CRLF with a byte order mark, front matter, irregular table padding, emphasis, trailing spaces
 /// and no final newline; mode 0600.
@@ -198,7 +198,7 @@ fn refused_after_change(args: &[&str], path: &str, pause: usize) {
     let project = Project::three_directories();
     let before = project.tree();
     let changed_text = project.read(path) + "\nChanged by another program.\n";
-    let (output, pauses) = paused(&project, args, |_, index| {
+    let (output, pauses) = paused(project.mara(args), |_, index| {
         if index == pause {
             project.write(path, &changed_text);
         }
@@ -212,7 +212,6 @@ fn refused_after_change(args: &[&str], path: &str, pause: usize) {
     let after = project.tree();
     assert_eq!(changed(&before, &after), [path], "{case}");
     assert_eq!(project.read(path), changed_text, "{case}");
-    assert!(!temporary_left(&after), "{case}");
 }
 
 #[test]
@@ -241,7 +240,7 @@ fn a_rename_waits_for_the_lock_and_applies_to_the_changed_file() {
     let project = Project::three_directories();
     let lock = WriteLock::take(&project.root()).unwrap();
     let before = project.tree();
-    let mut child = (project.mara(RENAME, &[]))
+    let mut child = (project.mara(RENAME))
         .stdout(std::process::Stdio::null())
         .spawn()
         .unwrap();

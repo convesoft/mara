@@ -1,6 +1,7 @@
 //! Grammar loads in the daemon, which every request and project it serves shares.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::thread;
@@ -18,13 +19,8 @@ pub(crate) fn grammar_project(test: &Test, name: &str, language: &str) -> (PathB
     grammar_project_with(test, name, fixture(language))
 }
 
-/// [`grammar_project`] with `grammar`, of `rust` or `python`.
-fn grammar_project_with(test: &Test, name: &str, grammar: Grammar) -> (PathBuf, String) {
-    let (extension, source) = match grammar.language {
-        "rust" => ("rs", "// @mara implements REQ-ONE\npub fn one() {}\n"),
-        "python" => ("py", "# @mara implements REQ-ONE\ndef one():\n    pass\n"),
-        other => panic!("no code of {other} for the project"),
-    };
+/// [`Test::project_in`] whose schema has the relation `implements` from code to requirements.
+pub(crate) fn code_project(test: &Test, name: &str) -> PathBuf {
     let project = test.project_in(name);
     let schema = format!(
         "{}\n[relations.implements]\ninverse = \"implemented_by\"\n\
@@ -33,6 +29,17 @@ fn grammar_project_with(test: &Test, name: &str, grammar: Grammar) -> (PathBuf, 
         crate::SCHEMA
     );
     fs::write(project.join(".mara/schema.toml"), schema).unwrap();
+    project
+}
+
+/// [`grammar_project`] with `grammar`, of `rust` or `python`.
+fn grammar_project_with(test: &Test, name: &str, grammar: Grammar) -> (PathBuf, String) {
+    let (extension, source) = match grammar.language {
+        "rust" => ("rs", "// @mara implements REQ-ONE\npub fn one() {}\n"),
+        "python" => ("py", "# @mara implements REQ-ONE\ndef one():\n    pass\n"),
+        other => panic!("no code of {other} for the project"),
+    };
+    let project = code_project(test, name);
     let home = test.path().join("home");
     fs::create_dir_all(project.join(".mara/rules")).unwrap();
     fs::write(
@@ -65,7 +72,13 @@ const LIMIT: Duration = Duration::from_secs(120);
 /// How many times the daemon recorded `event` in the directory `events`
 /// (`MARA_TEST_GRAMMAR_EVENTS`).
 fn count(events: &Path, event: &str) -> usize {
-    let recorded = fs::read_to_string(events.join("events")).unwrap_or_default();
+    let path = events.join("events");
+    let recorded = match fs::read_to_string(&path) {
+        Ok(recorded) => recorded,
+        // The daemon creates it with its first event.
+        Err(error) if error.kind() == ErrorKind::NotFound => return 0,
+        Err(error) => panic!("read {path:?}: {error}"),
+    };
     recorded.lines().filter(|line| *line == event).count()
 }
 
@@ -100,7 +113,7 @@ fn a_grammar_load_holds_up_only_requests_for_its_grammar() {
         tags: BROKEN_TAGS.to_vec(),
         ..fixture("rust")
     };
-    let (first, home) = grammar_project_with(&test, "first", broken());
+    let (first, _) = grammar_project_with(&test, "first", broken());
     let (second, _) = grammar_project_with(&test, "second", broken());
     let (other, _) = grammar_project(&test, "other", "python");
     let events = test.path().join("events");
@@ -108,7 +121,6 @@ fn a_grammar_load_holds_up_only_requests_for_its_grammar() {
     fs::write(events.join("hold"), "").unwrap();
     let limit = LIMIT.as_millis().to_string();
     let env = [
-        ("HOME", home.as_str()),
         ("MARA_TEST_GRAMMAR_LOAD_STALL", "rust"),
         ("MARA_TEST_GRAMMAR_EVENTS", events.to_str().unwrap()),
         ("MARA_TEST_GRAMMAR_LOAD_MS", limit.as_str()),
@@ -122,7 +134,13 @@ fn a_grammar_load_holds_up_only_requests_for_its_grammar() {
     wait_for(&events, "wait rust", &mut [&mut loading, &mut waiting]);
 
     // Another grammar loads and serves its request while the Rust load is held.
+    let before = test.served();
     let got = test.run_in(&other, &["--format", "json", "get", "src/lib.py:2"], &[]);
+    assert_eq!(
+        test.served(),
+        before + 1,
+        "the daemon did not serve the request for the other grammar"
+    );
     let got = got.json();
     assert_eq!(got["node"]["declaration"], "one", "{got}");
     assert_eq!(unavailable(&got), Vec::<String>::new(), "{got}");
@@ -146,14 +164,6 @@ fn a_grammar_load_holds_up_only_requests_for_its_grammar() {
     assert_eq!(count(&events, "load rust"), 2);
 }
 
-/// `served` of `mara daemon status`: the operation requests that the test's daemon answered.
-fn served(test: &Test) -> u64 {
-    let status = test.status();
-    status["served"]
-        .as_u64()
-        .unwrap_or_else(|| panic!("no daemon: {status}"))
-}
-
 /// A daemon loads a pinned grammar once, reuses it for the requests after, and loads it again only
 /// when the cached files' stats change: the events `MARA_TEST_GRAMMAR_EVENTS` records count the
 /// loads, and each request is one that daemon served.
@@ -163,10 +173,7 @@ fn the_daemon_loads_a_grammar_again_only_when_its_files_change() {
     let (project, home) = grammar_project(&test, "project", "rust");
     let events = test.path().join("events");
     fs::create_dir(&events).unwrap();
-    let env = [
-        ("HOME", home.as_str()),
-        ("MARA_TEST_GRAMMAR_EVENTS", events.to_str().unwrap()),
-    ];
+    let env = [("MARA_TEST_GRAMMAR_EVENTS", events.to_str().unwrap())];
     test.start_in(&project, &env);
     test.wait_for_session(&project);
     let requests: [&[&str]; 2] = [
@@ -175,10 +182,10 @@ fn the_daemon_loads_a_grammar_again_only_when_its_files_change() {
     ];
     // Each request through the daemon: answered by it, at the grammar level.
     let send = |args: &[&str]| {
-        let before = served(&test);
+        let before = test.served();
         let run = test.run_in(&project, args, &[]).succeeded();
         assert_eq!(
-            served(&test),
+            test.served(),
             before + 1,
             "{args:?}: the daemon did not serve it"
         );
@@ -210,7 +217,7 @@ fn the_daemon_loads_a_grammar_again_only_when_its_files_change() {
 #[test]
 fn the_daemon_retries_only_the_timed_out_file_and_replaces_its_facts() {
     let test = Test::new();
-    let (project, home) = grammar_project(&test, "project", "rust");
+    let (project, _) = grammar_project(&test, "project", "rust");
     let config = project.join(".mara/config.toml");
     let mut text = fs::read_to_string(&config).unwrap();
     text.push_str("\n[queries.linked]\nprogram = \".mara/rules/code.dl\"\nrelation = \"linked\"\ndescription = \"Linked items\"\n");
@@ -227,10 +234,7 @@ fn the_daemon_retries_only_the_timed_out_file_and_replaces_its_facts() {
     let timeout = events.join("timeout");
     fs::write(&timeout, "src/lib.rs").unwrap();
     crate::settle();
-    let env = [
-        ("HOME", home.as_str()),
-        ("MARA_TEST_GRAMMAR_EVENTS", events.to_str().unwrap()),
-    ];
+    let env = [("MARA_TEST_GRAMMAR_EVENTS", events.to_str().unwrap())];
     test.start_in(&project, &env);
     let query = [
         "--debug-stats",
@@ -241,9 +245,9 @@ fn the_daemon_retries_only_the_timed_out_file_and_replaces_its_facts() {
         "linked",
     ];
     let send = |args: &[&str]| {
-        let before = served(&test);
+        let before = test.served();
         let run = test.run_in(&project, args, &[]);
-        assert_eq!(served(&test), before + 1);
+        assert_eq!(test.served(), before + 1);
         run
     };
     let failed = send(&query).succeeded();
@@ -257,13 +261,7 @@ fn the_daemon_retries_only_the_timed_out_file_and_replaces_its_facts() {
 
     fs::remove_file(&timeout).unwrap();
     let retry = send(&query).succeeded();
-    let cold = test
-        .run_in(
-            &project,
-            &query,
-            &[("HOME", &home), ("MARA_NO_DAEMON", "1")],
-        )
-        .succeeded();
+    let cold = test.direct(&project, &query).succeeded();
     assert_eq!(retry.json(), cold.json());
     assert_eq!(retry.json()["rows"].as_array().unwrap().len(), 3);
     let work = crate::stats(&retry);

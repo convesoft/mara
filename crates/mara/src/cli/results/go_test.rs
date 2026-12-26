@@ -91,10 +91,11 @@ pub fn cases(report: &Report, packages: &Packages) -> Result<Vec<Case>, String> 
         if started.is_none() {
             started = event["Time"].as_str().map(str::to_owned);
         }
-        // Without one, it is an event of a build.
-        let Some(package) = event["Package"].as_str() else {
+        // The events of a build name no package.
+        if matches!(action, "build-output" | "build-fail") && event["Package"].is_null() {
             continue;
-        };
+        }
+        let package = text(&event, "Package").map_err(it)?;
         let number = runs.len();
         let run = (runs.entry(package.to_owned())).or_insert_with(|| Run {
             package: number,

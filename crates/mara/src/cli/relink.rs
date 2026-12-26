@@ -5,17 +5,17 @@ use std::fmt::Write as _;
 
 use mara_engine::code::{self, CodeEdit};
 use mara_engine::diagnostic::Diagnostic;
-use mara_engine::document::{Document, Item, label_name};
-use mara_engine::json::{self, Object};
-use mara_engine::read;
+use mara_engine::document::Document;
+use mara_engine::json::Object;
+use mara_engine::read::ItemSummary;
 use mara_engine::relink::{self, DocumentEdit, RelinkError};
 use mara_engine::validation::is_id;
 use mara_engine::write::UNREADABLE_EDIT;
 
 use super::author::session::{Edit, Session};
 use super::{
-    Args, Argument, Context, FAILURE, FORMAT_VERSION, Failure, Kind, Operation, Opt, REJECTED,
-    Response, Run, SUCCESS, project_path,
+    Args, Argument, Context, FAILURE, FORMAT_VERSION, Failure, Kind, Operation, Opt, Response, Run,
+    project_path, write_diagnostics,
 };
 
 pub const ITEM_MOVE: Operation = Operation {
@@ -68,27 +68,12 @@ const LINE: Opt = Opt {
     },
 };
 
-/// Rejected arguments, before anything runs.
-fn rejected(message: String) -> Failure {
-    Failure {
-        status: REJECTED,
-        ..Failure::new(
-            "invalid-argument",
-            format!("{message}; run `mara` for the usage"),
-        )
-    }
-}
-
 fn refused(error: RelinkError) -> Failure {
-    let status = match error.code {
-        "invalid-argument" => REJECTED,
-        _ => FAILURE,
-    };
     Failure {
         code: error.code,
         message: error.message,
         diagnostics: error.diagnostics,
-        status,
+        status: FAILURE,
     }
 }
 
@@ -109,8 +94,8 @@ impl Step {
 
 fn item_move(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let reference = args.argument(0);
-    let destination =
-        project_path(args.argument(1)).map_err(|reason| rejected(format!("`<path>`: {reason}")))?;
+    let destination = project_path(args.argument(1))
+        .map_err(|reason| Failure::rejected(format!("`<path>`: {reason}")))?;
     let line = args
         .value(LINE.name)
         .map(|value| value.parse().expect("checked before the operation ran"));
@@ -154,8 +139,13 @@ fn item_move(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         })
         .unwrap_or(item.line);
     let id = item.value("id");
+    let summary = ItemSummary {
+        path: destination.clone(),
+        line,
+        ..ItemSummary::of(snapshot, moved.item)
+    };
     let members = |object: &mut Object<'_>| {
-        summary(object.key("item"), &destination, line, item, id);
+        object.key("item").push_str(&summary.json());
         let mut place = Object::new(object.key("from"));
         place.string("path", from.0);
         place.number("line", from.1 as u64);
@@ -181,7 +171,7 @@ fn item_rename(context: &mut Context, args: &Args) -> Result<Response, Failure> 
     let reference = args.argument(0);
     let new_id = args.argument(1);
     if !is_id(new_id) {
-        return Err(rejected(format!(
+        return Err(Failure::rejected(format!(
             "`{new_id}` is not an ID: uppercase letters and digits in two or more parts joined \
              by `-`, the first starting with a letter, such as `REQ-SIGN-IN`"
         )));
@@ -203,8 +193,6 @@ fn item_rename(context: &mut Context, args: &Args) -> Result<Response, Failure> 
         );
         Failure::new(UNREADABLE_EDIT, message)
     })?;
-    let item = snapshot.item(renamed.item);
-    let path = &snapshot.documents()[snapshot.items()[renamed.item].document].path;
     // Code markers and mention text first, in path order, then the `ID` row, then relation link
     // text.
     let mut edits = renamed.edits.into_iter();
@@ -227,13 +215,17 @@ fn item_rename(context: &mut Context, args: &Args) -> Result<Response, Failure> 
         }
     }
     batch.apply(context.work)?;
+    let summary = ItemSummary {
+        id: Some(new_id.to_owned()),
+        ..ItemSummary::of(snapshot, renamed.item)
+    };
     let members = |object: &mut Object<'_>| {
-        summary(object.key("item"), path, item.line, item, Some(new_id));
+        object.key("item").push_str(&summary.json());
         object.string("old_id", &renamed.old_id);
     };
     let human = format!(
-        "renamed {} to {new_id} at {path}:{}\n",
-        renamed.old_id, item.line
+        "renamed {} to {new_id} at {}:{}\n",
+        renamed.old_id, summary.path, summary.line
     );
     Ok(respond(
         members,
@@ -241,20 +233,6 @@ fn item_rename(context: &mut Context, args: &Args) -> Result<Response, Failure> 
         &files,
         &session.generation.diagnostics,
     ))
-}
-
-/// The item as a result names it, at `path` and `line` and with the ID `id`, in the form of
-/// `get`'s.
-fn summary(out: &mut String, path: &str, line: usize, item: &Item, id: Option<&str>) {
-    let mut object = Object::new(out);
-    object.string("kind", "item");
-    object.string("path", path);
-    object.number("line", line as u64);
-    object.optional_string("id", id);
-    object.string("mid", &item.mid);
-    object.string("type", &label_name(item.value("type").unwrap_or_default()));
-    object.string("title", &item.title);
-    object.end();
 }
 
 /// The result: `format_version`, the `members` of the operation, the files written, in order,
@@ -269,24 +247,8 @@ fn respond(
     let mut object = Object::new(&mut out);
     object.number("format_version", FORMAT_VERSION);
     members(&mut object);
-    let names: Vec<String> = files
-        .iter()
-        .map(|path| {
-            let mut name = String::new();
-            json::string(&mut name, path);
-            name
-        })
-        .collect();
-    object.array("files", names.iter().map(String::as_str));
-    let records: Vec<String> = diagnostics
-        .iter()
-        .map(|diagnostic| {
-            let mut record = String::new();
-            diagnostic.write_json(&mut record);
-            record
-        })
-        .collect();
-    object.array("diagnostics", records.iter().map(String::as_str));
+    object.strings("files", files);
+    write_diagnostics(&mut object, diagnostics);
     object.end();
     match files {
         [] => human.push_str("wrote nothing: the project already reads so\n"),
@@ -294,21 +256,5 @@ fn respond(
             let _ = writeln!(human, "wrote {}", files.join(", "));
         }
     }
-    let shown = read::shown_diagnostics(diagnostics, 0);
-    for diagnostic in &diagnostics[..shown] {
-        let _ = writeln!(human, "{diagnostic}");
-    }
-    if shown < diagnostics.len() {
-        let more = diagnostics.len() - shown;
-        let _ = writeln!(
-            human,
-            "and {more} more problems with the project's inputs: `mara project validate` reports \
-             each of them"
-        );
-    }
-    Response {
-        json: out,
-        human,
-        status: SUCCESS,
-    }
+    super::read::respond(out, |shown| shown.push_str(&human), diagnostics, None)
 }

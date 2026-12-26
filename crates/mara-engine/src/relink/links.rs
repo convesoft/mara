@@ -163,17 +163,18 @@ fn label_end(bytes: &[u8], operation: Operation) -> Option<usize> {
                 continue;
             }
             b'`' if operation == Operation::Relink => {
-                let run = bytes[at..].iter().take_while(|&&byte| byte == b'`').count();
+                let run_at = |start: usize| {
+                    let rest = bytes[start..].iter();
+                    rest.take_while(|&&byte| byte == b'`').count()
+                };
+                let run = run_at(at);
                 at += run;
                 // A code span ends at the next run of as many backticks; without one, the
                 // backticks are text.
                 let mut scan = at;
                 while scan < bytes.len() {
                     if bytes[scan] == b'`' {
-                        let next = bytes[scan..]
-                            .iter()
-                            .take_while(|&&byte| byte == b'`')
-                            .count();
+                        let next = run_at(scan);
                         if next == run {
                             at = scan + next;
                             break;
@@ -234,50 +235,61 @@ mod tests {
 
     const M: &str = "01M7D8DZ2663WP3A037SR2HJH2";
 
+    /// `See <link>.` with `new.md` in place of the path that `link`, which reads as `path`, writes.
     fn inline(link: &str, path: &str) -> Option<String> {
-        let text = format!("See {link}.");
+        let mut text = format!("See {link}.");
         let span = 4..4 + link.len();
-        inline_path(&text, &span, &format!("{path}#{M}")).map(|range| text[range].to_owned())
+        let range = inline_path(&text, &span, &format!("{path}#{M}"))?;
+        text.replace_range(range, "new.md");
+        Some(text)
     }
 
     #[test]
     fn finds_the_path_that_an_inline_link_writes() {
-        for (link, path, written) in [
-            (format!("[a](#{M})"), "", ""),
-            (format!("[a](b.mara.md#{M})"), "b.mara.md", "b.mara.md"),
+        for (link, path, moved) in [
+            (format!("[a](#{M})"), "", format!("[a](new.md#{M})")),
+            (
+                format!("[a](b.mara.md#{M})"),
+                "b.mara.md",
+                format!("[a](new.md#{M})"),
+            ),
             (
                 format!("[a](../x/b.mara.md#{M} \"t\")"),
                 "../x/b.mara.md",
-                "../x/b.mara.md",
+                format!("[a](new.md#{M} \"t\")"),
             ),
-            (format!("[a](  b.mara.md#{M}\n)"), "b.mara.md", "b.mara.md"),
+            (
+                format!("[a](  b.mara.md#{M}\n)"),
+                "b.mara.md",
+                format!("[a](  new.md#{M}\n)"),
+            ),
             (
                 format!("[a](<my b.mara.md#{M}>)"),
                 "my b.mara.md",
-                "my b.mara.md",
+                format!("[a](<new.md#{M}>)"),
             ),
             (
                 format!("[a](d(1)/b.mara.md#{M})"),
                 "d(1)/b.mara.md",
-                "d(1)/b.mara.md",
+                format!("[a](new.md#{M})"),
             ),
             (
                 format!("[a](d\\(/b.mara.md#{M})"),
                 "d(/b.mara.md",
-                "d\\(/b.mara.md",
+                format!("[a](new.md#{M})"),
             ),
             (
                 format!("[x\\](y)](b.mara.md#{M})"),
                 "b.mara.md",
-                "b.mara.md",
+                format!("[x\\](y)](new.md#{M})"),
             ),
             (
                 format!("[a](b.mara.md#{M} \"see #{M})\")"),
                 "b.mara.md",
-                "b.mara.md",
+                format!("[a](new.md#{M} \"see #{M})\")"),
             ),
         ] {
-            assert_eq!(inline(&link, path).as_deref(), Some(written), "{link}");
+            assert_eq!(inline(&link, path), Some(format!("See {moved}.")), "{link}");
         }
         // A reference link writes no destination, and what is found must read as the path.
         assert_eq!(inline("[a][r]", ""), None);
@@ -286,27 +298,29 @@ mod tests {
 
     #[test]
     fn finds_the_path_that_a_definition_writes() {
-        for (definition, path, written) in [
-            (format!("[r]: #{M}"), "", ""),
-            (format!("[r]:b.mara.md#{M}"), "b.mara.md", "b.mara.md"),
+        for (definition, path, moved) in [
+            (format!("[r]: #{M}"), "", format!("[r]: new.md#{M}")),
+            (
+                format!("[r]:b.mara.md#{M}"),
+                "b.mara.md",
+                format!("[r]:new.md#{M}"),
+            ),
             (
                 format!("[r\\]x]:\n  b.mara.md#{M} \"t\""),
                 "b.mara.md",
-                "b.mara.md",
+                format!("[r\\]x]:\n  new.md#{M} \"t\""),
             ),
             (
                 format!("[r]: <a b.mara.md#{M}> 't'"),
                 "a b.mara.md",
-                "a b.mara.md",
+                format!("[r]: <new.md#{M}> 't'"),
             ),
         ] {
             let span = 0..definition.len();
-            let found = definition_path(&definition, &span, &format!("{path}#{M}"));
-            assert_eq!(
-                found.map(|range| &definition[range]),
-                Some(written),
-                "{definition}"
-            );
+            let range = definition_path(&definition, &span, &format!("{path}#{M}")).unwrap();
+            let mut text = definition.clone();
+            text.replace_range(range, "new.md");
+            assert_eq!(text, moved, "{definition}");
         }
         let definition = format!("[r]: other#{M}");
         assert_eq!(
@@ -321,7 +335,7 @@ mod tests {
         let destination = format!("a.md#{M}");
         let link = format!("[x](a\\.md#{M})");
         assert_eq!(inline_destination(&link, 2, &destination), None);
-        assert_eq!(inline(&link, "a.md").as_deref(), Some("a\\.md"));
+        assert_eq!(inline(&link, "a.md"), Some(format!("See [x](new.md#{M}).")));
 
         let definition = format!("[r]: a\\.md#{M}");
         assert_eq!(definition_destination(&definition, &destination), None);

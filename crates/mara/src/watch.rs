@@ -81,13 +81,13 @@ mod linux {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+    use std::sync::{Arc, Mutex, Weak};
     use std::thread;
     use std::time::{Duration, Instant};
 
     use super::{DEBOUNCE, LONGEST_DELAY, Watcher};
     use crate::hooks::{self, Hook};
-    use crate::session::Session;
+    use crate::session::{Session, lock};
 
     /// What a directory's watch reports: entries created, deleted, moved or changed, and the
     /// directory itself deleted or moved.
@@ -128,17 +128,13 @@ mod linux {
         inode: (u64, u64),
     }
 
-    fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
-        state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// The watches of `root` while `session` is the one registered for it.
     fn owned<'s>(
-        state: &'s mut State,
+        sessions: &'s mut HashMap<PathBuf, (Weak<Session>, HashMap<PathBuf, Watched>)>,
         root: &Path,
         session: &Weak<Session>,
     ) -> Option<&'s mut HashMap<PathBuf, Watched>> {
-        let (open, watched) = state.sessions.get_mut(root)?;
+        let (open, watched) = sessions.get_mut(root)?;
         Weak::ptr_eq(open, session).then_some(watched)
     }
 
@@ -202,12 +198,9 @@ mod linux {
                         .or_insert_with(|| (this.clone(), HashMap::new()));
                     entry.0 = this.clone();
                 }
-                let Some((open, watched)) = state.sessions.get(&root) else {
+                let Some(watched) = owned(&mut state.sessions, &root, &this) else {
                     return;
                 };
-                if !Weak::ptr_eq(open, &this) {
-                    return;
-                }
                 (watched.keys())
                     .filter(|directory| !directories.contains(*directory))
                     .cloned()
@@ -215,7 +208,7 @@ mod linux {
             };
             for directory in gone {
                 let mut state = lock(&self.state);
-                let Some(watched) = owned(&mut state, &root, &this) else {
+                let Some(watched) = owned(&mut state.sessions, &root, &this) else {
                     return;
                 };
                 if let Some(watch) = watched.remove(&directory) {
@@ -229,8 +222,9 @@ mod linux {
                 // Looked up before the watch is added: a directory replaced in between is
                 // found by the next sync, whose lookup tells another inode.
                 let now = inode(&directory);
-                let mut state = lock(&self.state);
-                let Some(watched) = owned(&mut state, &root, &this) else {
+                let mut guard = lock(&self.state);
+                let mut state = &mut *guard;
+                let Some(mut watched) = owned(&mut state.sessions, &root, &this) else {
                     return;
                 };
                 let before = watched.get(&directory).copied();
@@ -239,24 +233,22 @@ mod linux {
                     if Some(watch.inode) == now && state.watches.contains_key(&watch.wd) {
                         continue;
                     }
-                    if let Some(watched) = owned(&mut state, &root, &this) {
-                        watched.remove(&directory);
-                    }
-                    self.unwatch(&mut state, watch.wd, &root);
+                    watched.remove(&directory);
+                    self.unwatch(state, watch.wd, &root);
                     // The next watch is a step of its own.
-                    drop(state);
-                    state = lock(&self.state);
-                    if owned(&mut state, &root, &this).is_none() {
+                    drop(guard);
+                    guard = lock(&self.state);
+                    state = &mut *guard;
+                    let Some(still) = owned(&mut state.sessions, &root, &this) else {
                         return;
-                    }
+                    };
+                    watched = still;
                 }
                 if let Some(now) = now
                     && let Some(wd) = self.add(&directory)
                 {
                     state.watches.entry(wd).or_default().insert(root.clone());
-                    if let Some(watched) = owned(&mut state, &root, &this) {
-                        watched.insert(directory, Watched { wd, inode: now });
-                    }
+                    watched.insert(directory, Watched { wd, inode: now });
                 }
             }
         }
@@ -321,8 +313,14 @@ mod linux {
                     i32::try_from(timeout.as_millis().saturating_add(1)).unwrap_or(i32::MAX)
                 });
                 // SAFETY: one pollfd that lives across the call.
-                unsafe { libc::poll(&mut poll, 1, millis) };
-                if let Err(error) = self.read_events(&mut buffer) {
+                let ready = unsafe { libc::poll(&mut poll, 1, millis) };
+                let error = io::Error::last_os_error();
+                // A signal only ends the wait early.
+                let polled = match ready < 0 && error.kind() != io::ErrorKind::Interrupted {
+                    true => Err(error),
+                    false => Ok(()),
+                };
+                if let Err(error) = self.read_events(&mut buffer).and(polled) {
                     // Events may be lost: every session checks all its inputs again.
                     self.everything_changed();
                     if error.kind() != io::ErrorKind::Interrupted {

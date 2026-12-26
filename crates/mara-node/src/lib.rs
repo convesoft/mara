@@ -74,7 +74,7 @@ pub fn call(
 fn answer(call: &Call) -> Result<String> {
     let executable = executable().map_err(Error::from_reason)?;
     // The first call embeds the host; the executable is the same for every later one.
-    mara::system::embed(executable.clone());
+    mara::system::embed(executable);
     let arguments: Value = serde_json::from_str(&call.arguments)
         .map_err(|error| Error::from_reason(format!("the arguments are no JSON: {error}")))?;
     let mut work = WorkCounts::default();

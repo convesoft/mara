@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::derived::{self, Case, Reports, decided, until_settled};
 use crate::fresh::project;
+use crate::reads::wait_for_pause;
 use crate::{Test, WAIT, stats};
 
 const LIST: &[&str] = &["--format", "json", "item", "list"];
@@ -47,9 +48,17 @@ fn start(test: &Test, root: &Path, env: &[(&str, &str)]) -> Reports {
     env.push(("MARA_TEST_DERIVED", reports.path().to_str().unwrap()));
     test.start_in(root, &env);
     test.wait_for_session(root);
-    for args in [LIST, &["--format", "json", "project", "validate"]] {
-        test.run_in(root, args, &[]);
-    }
+    let list = test.run_in(root, LIST, &[]);
+    assert!(list.status.success(), "{LIST:?}: {list:?}");
+    // The project's invariant flags `REQ-ONE`, and nothing else is wrong.
+    let validation = test.run_in(root, &["--format", "json", "project", "validate"], &[]);
+    assert_eq!(validation.status.code(), Some(1), "{validation:?}");
+    let json = validation.json();
+    let diagnostics = json["diagnostics"].as_array();
+    let diagnostics = diagnostics.unwrap_or_else(|| panic!("{validation:?}"));
+    assert_eq!(diagnostics.len(), 1, "{validation:?}");
+    assert_eq!(diagnostics[0]["code"], "flagged", "{validation:?}");
+    assert_eq!(diagnostics[0]["id"], "REQ-ONE", "{validation:?}");
     reports
 }
 
@@ -130,14 +139,7 @@ fn no_derivation_runs_between_a_writes_first_rename_and_its_hand_over() {
         // Before step 2, then in step 3 of each file: the destination, then the source.
         for expected in ["", to.as_str(), from.as_str()] {
             let deadline = Instant::now() + WAIT;
-            let at = loop {
-                if let Ok(at) = fs::read_to_string(&paused) {
-                    break at;
-                }
-                assert!(client.try_wait().unwrap().is_none(), "the client ended");
-                assert!(Instant::now() < deadline, "the writer did not pause");
-                thread::sleep(Duration::from_millis(5));
-            };
+            let at = wait_for_pause(&paused, &mut client, deadline);
             assert_eq!(at, expected);
             if expected == from {
                 thread::sleep(Duration::from_millis(500));

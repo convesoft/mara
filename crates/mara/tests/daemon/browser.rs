@@ -7,7 +7,7 @@
 //! project's word, the CORS headers of an accepted response exactly when its one `Origin` is
 //! allowed, no new session, `served` unchanged and every file of A, B and C byte-identical.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
@@ -276,6 +276,18 @@ impl Browser {
         response
     }
 
+    /// Requires the daemon to serve the read from each allowed origin to each allowed project.
+    fn serves_allowed_reads(&self) {
+        for origin in [ORIGIN, SECOND] {
+            for root in [self.a(), self.c()] {
+                let request = self.read().from(origin).field("project", json!(root));
+                let response = self.served_by_daemon(&request);
+                assert_eq!(response.result(), self.direct(root, &["item", "list"]));
+                response.allows(origin);
+            }
+        }
+    }
+
     /// `--format json <args>` in direct mode in `root`: what the listener must answer.
     fn direct(&self, root: &Path, args: &[&str]) -> Value {
         let mut all = vec!["--format", "json"];
@@ -370,7 +382,13 @@ fn listening(pid: u32) -> Vec<String> {
     let inodes: Vec<String> = fs::read_dir(format!("/proc/{pid}/fd"))
         .unwrap()
         .filter_map(|fd| {
-            let target = fs::read_link(fd.ok()?.path()).ok()?;
+            let fd = fd.unwrap_or_else(|error| panic!("list /proc/{pid}/fd: {error}"));
+            let target = match fs::read_link(fd.path()) {
+                Ok(target) => target,
+                // The daemon closed it after it was listed.
+                Err(error) if error.kind() == ErrorKind::NotFound => return None,
+                Err(error) => panic!("read {:?}: {error}", fd.path()),
+            };
             let target = target.to_str()?;
             Some(
                 target
@@ -456,6 +474,14 @@ fn start_rejects_listener_options_out_of_place() {
     }
 }
 
+/// `status` has the fields `port` and `token`, and both are null.
+#[track_caller]
+fn assert_no_listener(status: &Value) {
+    for name in ["port", "token"] {
+        assert_eq!(status.get(name), Some(&Value::Null), "{name}: {status}");
+    }
+}
+
 #[test]
 fn daemons_started_without_the_listener_never_listen() {
     let test = Test::new();
@@ -471,11 +497,7 @@ fn daemons_started_without_the_listener_never_listen() {
     test.run_in(&root, &["item", "list"], &[]).succeeded();
     let pid = test.wait_for_daemon();
     assert_eq!(listening(pid), Vec::<String>::new());
-    let status = test.status();
-    assert_eq!(
-        (&status["port"], &status["token"]),
-        (&Value::Null, &Value::Null)
-    );
+    assert_no_listener(&test.status());
     // `daemon start --http` while it runs changes nothing.
     let mut args = vec!["daemon", "start"];
     args.extend(options);
@@ -492,11 +514,7 @@ fn daemons_started_without_the_listener_never_listen() {
     // Started by `mara daemon start`.
     let (_, pid) = test.start();
     assert_eq!(listening(pid), Vec::<String>::new());
-    let status = test.status();
-    assert_eq!(
-        (&status["port"], &status["token"]),
-        (&Value::Null, &Value::Null)
-    );
+    assert_no_listener(&test.status());
     test.run(&["daemon", "stop"]).succeeded();
 }
 
@@ -533,14 +551,7 @@ fn the_listener_serves_the_allowed_origins_on_the_allowed_projects() {
     );
     assert_eq!(read.json()["pid"], browser.pid);
     read.allows(ORIGIN);
-    for origin in [ORIGIN, SECOND] {
-        for root in [browser.a(), browser.c()] {
-            let request = browser.read().from(origin).field("project", json!(root));
-            let response = browser.served_by_daemon(&request);
-            assert_eq!(response.result(), browser.direct(root, &["item", "list"]));
-            response.allows(origin);
-        }
-    }
+    browser.serves_allowed_reads();
     // A symbolic link outside A to A names A.
     let link = browser.test.path().join("link-to-a");
     std::os::unix::fs::symlink(browser.a(), &link).unwrap();
@@ -681,8 +692,14 @@ fn every_unauthorized_request_is_refused_alike() {
         assert_eq!(response.json(), project_refusal(), "{case}");
     }
 
-    // Preflights need no token, and open no session.
-    let sessions = browser.test.sessions();
+    // Preflights need no token, open no session, run no operation and change no file.
+    let (sessions, served) = (browser.test.sessions(), browser.served());
+    let files = browser.files();
+    let changes_nothing = |preflight: &str| {
+        assert_eq!(browser.test.sessions(), sessions, "{preflight}");
+        assert_eq!(browser.served(), served, "{preflight}: `served`");
+        assert!(browser.files() == files, "{preflight} changed a file");
+    };
     let preflight = Request {
         method: "OPTIONS",
         target: "/operation".to_owned(),
@@ -701,24 +718,19 @@ fn every_unauthorized_request_is_refused_alike() {
     assert_eq!(allowed.header("access-control-allow-origin"), Some(ORIGIN));
     assert_eq!(allowed.header("vary"), Some("Origin"));
     assert_eq!(allowed.header("access-control-allow-methods"), Some("POST"));
-    let headers = allowed
-        .header("access-control-allow-headers")
-        .unwrap()
-        .to_ascii_lowercase();
-    assert!(
-        headers.contains("authorization") && headers.contains("content-type"),
-        "{headers}"
-    );
+    let headers: BTreeSet<String> = (allowed.header("access-control-allow-headers").unwrap())
+        .split(',')
+        .map(|name| name.trim().to_ascii_lowercase())
+        .collect();
+    let expected = ["authorization", "content-type"].map(str::to_owned);
+    assert_eq!(headers, BTreeSet::from(expected), "the allowed headers");
     assert_eq!(allowed.header("access-control-max-age"), Some("600"));
-    let served = browser.served();
-    let files = browser.files();
+    changes_nothing("the allowed preflight");
     let other = browser.send(&preflight.from(THIRD));
-    assert!(browser.files() == files, "a preflight changed a file");
     assert_eq!(other.status, 403, "{other:?}");
     assert_eq!(other.json(), origin_refusal());
     assert_eq!(other.access_control(), 0, "{other:?}");
-    assert_eq!(browser.test.sessions(), sessions);
-    assert_eq!(browser.served(), served);
+    changes_nothing("the refused preflight");
 }
 
 // @mara verifies REQ-BROWSER-ACCESS-AUTHORIZED
@@ -834,9 +846,7 @@ fn operations_a_browser_cannot_run_are_unavailable() {
         let answer = response.json();
         assert_eq!(answer["status"], 1, "{response:?}");
         assert_eq!(answer["failed"], true, "{response:?}");
-        for (name, count) in mara_engine::work::WorkCounts::default().fields() {
-            assert_eq!(answer["work"][name], count, "{response:?}");
-        }
+        assert_eq!(answer["work"], crate::no_work(), "{response:?}");
         let error = &response.result()["error"];
         assert_eq!(error["code"], "unavailable-operation", "{words:?}: {error}");
         assert!(
@@ -896,32 +906,35 @@ fn a_start_while_the_listener_runs_changes_nothing() {
     let b = browser.refused("project B", &to_b, Some(ORIGIN));
     assert_eq!(b.status, 403, "{b:?}");
     assert_eq!(b.json(), project_refusal());
-    for origin in [ORIGIN, SECOND] {
-        for root in [browser.a(), browser.c()] {
-            let request = browser.read().from(origin).field("project", json!(root));
-            let response = browser.served_by_daemon(&request);
-            assert_eq!(response.result(), browser.direct(root, &["item", "list"]));
-            response.allows(origin);
-        }
-    }
+    browser.serves_allowed_reads();
 }
 
 #[test]
 fn the_listener_outlives_the_idle_period_and_ends_with_stop() {
     let browser = Browser::with_env(&[("MARA_TEST_IDLE_SECONDS", "4")]);
     let expected = browser.direct(browser.a(), &["item", "list"]);
+    let sent = std::time::Instant::now();
     assert_eq!(browser.served_by_daemon(&browser.read()).result(), expected);
-    let deadline = std::time::Instant::now() + crate::WAIT;
-    while !browser.test.sessions().is_empty() {
+    // A release build ignores the shorter idle period.
+    if cfg!(debug_assertions) {
+        let deadline = std::time::Instant::now() + crate::WAIT;
+        while !browser.test.sessions().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "session did not expire"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        // The session was idle for a part of the time since the read was sent. On a machine of
+        // any speed, it is gone only once that time has reached the idle period.
         assert!(
-            std::time::Instant::now() < deadline,
-            "session did not expire"
+            sent.elapsed() >= Duration::from_secs(4),
+            "the read opened no session, or it ended before the idle period"
         );
-        thread::sleep(Duration::from_millis(50));
+        assert_eq!(browser.test.daemons(), [browser.pid]);
+        assert_eq!(browser.test.sessions(), Vec::<PathBuf>::new());
+        assert_eq!(browser.served_by_daemon(&browser.read()).result(), expected);
     }
-    assert_eq!(browser.test.daemons(), [browser.pid]);
-    assert_eq!(browser.test.sessions(), Vec::<PathBuf>::new());
-    assert_eq!(browser.served_by_daemon(&browser.read()).result(), expected);
 
     // The token is in no file of the test, while the daemon runs and after it stopped: its
     // runtime directory, `HOME` and `TMPDIR` are in it.
@@ -1011,10 +1024,9 @@ fn a_body_shorter_than_its_length_is_malformed() {
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
     assert!(answer.starts_with("HTTP/1.1 400 "), "{answer}");
-    assert!(
-        answer.contains("\"error\":\"malformed-request\""),
-        "{answer}"
-    );
+    let (_, body) = answer.split_once("\r\n\r\n").expect("a response head");
+    let body: Value = serde_json::from_str(body).unwrap_or_else(|error| panic!("{error}: {body}"));
+    assert_eq!(body["error"], "malformed-request", "{body}");
     assert_eq!(browser.test.sessions(), Vec::<PathBuf>::new());
 }
 
@@ -1060,7 +1072,7 @@ fn a_write_whose_answer_is_unsent_at_stop_gets_it_before_the_daemon_exits() {
 
 /// Waits until `done` holds, at most 10 s.
 #[cfg(debug_assertions)]
-fn wait_until(what: &str, done: impl Fn() -> bool) {
+pub(crate) fn wait_until(what: &str, done: impl Fn() -> bool) {
     let deadline = std::time::Instant::now() + super::WAIT;
     while !done() {
         assert!(

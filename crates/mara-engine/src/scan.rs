@@ -542,41 +542,67 @@ unavailable = ["unknown"]
     #[test]
     fn a_pin_a_name_and_the_order_of_languages_change_the_hash_and_the_list() {
         let base = config_inputs(CONFIG);
-        for (setting, other, names) in [
+        let pin = |key: &str, prefix: &str, digit: &str, length: usize| {
+            let old = digit.repeat(length);
+            let new = format!("0{}", &old[1..]);
+            let key = format!("code.languages.rust.{key}");
+            vec![format!("{key}: \"{prefix}{old}\" -> \"{prefix}{new}\"")]
+        };
+        // Each setting of a renamed table is gone under the old name and listed under the new.
+        let renamed = |old: &str, new: &str, settings: &[(&str, &str)]| -> Vec<String> {
+            let gone =
+                (settings.iter()).map(|(key, value)| format!("{old}.{key}: {value} -> none"));
+            let listed =
+                (settings.iter()).map(|(key, value)| format!("{new}.{key}: none -> {value}"));
+            gone.chain(listed).collect()
+        };
+        let shell = [
+            ("include", r#"["scripts/*.sh"]"#),
+            ("comment_prefixes", r##"["#"]"##),
+            ("keep_pins", "false"),
+        ];
+        let owners = [
+            ("program", r#"".mara/rules/a.dl""#),
+            ("relation", r#""owner""#),
+            ("description", r#""Owners""#),
+            ("inputs", r#"["team"]"#),
+        ];
+        let mut bash = renamed("code.languages.shell", "code.languages.bash", &shell);
+        bash.push(r#"code.languages: ["rust", "shell"] -> ["rust", "bash"]"#.to_owned());
+        for (setting, other, mut expected) in [
             (
                 "blake3:11",
                 "blake3:01",
-                &["code.languages.rust.grammar.checksum"][..],
+                pin("grammar.checksum", "blake3:", "1", 64),
             ),
             (
                 "commit = \"22",
                 "commit = \"02",
-                &["code.languages.rust.tests.commit"],
+                pin("tests.commit", "", "2", 40),
             ),
             (
                 "blake3:33",
                 "blake3:03",
-                &["code.languages.rust.tests.checksum"],
+                pin("tests.checksum", "blake3:", "3", 64),
             ),
-            (
-                "languages.shell]",
-                "languages.bash]",
-                &["code.languages", "code.languages.shell.include"],
-            ),
+            ("languages.shell]", "languages.bash]", bash),
             (
                 "queries.owners",
                 "queries.owned-by",
-                &["queries.owners.program"],
+                renamed("queries.owners", "queries.owned-by", &owners),
             ),
-            ("[queries", "[views", &["queries.owners.program"]),
+            (
+                "[queries",
+                "[views",
+                renamed("queries.owners", "views.owners", &owners),
+            ),
         ] {
             assert!(CONFIG.contains(setting), "{setting}");
             let changed = config_inputs(&CONFIG.replacen(setting, other, 1));
-            let found = changes(&base, &changed);
-            for name in names {
-                let named = |change: &String| change.starts_with(&format!("{name}: "));
-                assert!(found.iter().any(named), "{name}: {found:?}");
-            }
+            let mut found = changes(&base, &changed);
+            found.sort();
+            expected.sort();
+            assert_eq!(found, expected);
             assert_ne!(
                 scan_hash(&changed),
                 scan_hash(&base),
@@ -668,14 +694,20 @@ unavailable = ["unknown"]
             hashes.push(scan_hash(&other));
         }
         // No test can run another release, parser, scanner or hash.
-        for (index, name) in ["mara", "document_parser", "code_scanner", "scan_hash"]
-            .iter()
-            .enumerate()
+        let release = format!("\"{}\"", env!("CARGO_PKG_VERSION"));
+        for (index, (name, version)) in [
+            ("mara", release),
+            ("document_parser", PARSER_VERSION.to_string()),
+            ("code_scanner", SCANNER_VERSION.to_string()),
+            ("scan_hash", SCAN_VERSION.to_string()),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let mut other = base.clone();
             assert_eq!(
-                (other[index].kind, other[index].name.as_str()),
-                (Kind::Version, *name)
+                (other[index].kind, &*other[index].name, &other[index].value),
+                (Kind::Version, name, &version)
             );
             other[index].value.push('1');
             hashes.push(scan_hash(&other));

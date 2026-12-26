@@ -227,7 +227,7 @@ fn inputs(name: &str, value: &Value) -> Result<Vec<(String, Supplied)>, Failure>
 }
 
 /// Rejected arguments: nothing ran.
-pub(super) fn rejected(message: String) -> Failure {
+pub fn rejected(message: String) -> Failure {
     Failure {
         status: REJECTED,
         ..Failure::new("invalid-argument", message)

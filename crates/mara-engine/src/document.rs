@@ -6,7 +6,7 @@
 mod html;
 mod region;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -178,6 +178,11 @@ impl Item {
             .iter()
             .find(|row| row.name == name)
             .map(|row| row.value.as_str())
+    }
+
+    /// The schema name of the item's type, from its first `Type` row; empty when it has none.
+    pub(crate) fn kind(&self) -> String {
+        self.value("type").map(label_name).unwrap_or_default()
     }
 }
 
@@ -478,7 +483,7 @@ fn parse_within(
     let mut footnote_depth = 0;
     let mut events = Parser::new_ext(&text[start..], options).into_offset_iter();
     while let Some((event, span)) = events.next() {
-        let span = at(span);
+        let mut span = at(span);
         observe(&event, span.clone());
         match &event {
             Event::Start(
@@ -508,7 +513,6 @@ fn parse_within(
                     _ => None,
                 };
                 // The parser's span of a collapsed reference `[label][]` ends before `[]`.
-                let mut span = span.clone();
                 if *link_type == LinkType::Collapsed && text[span.end..].starts_with("[]") {
                     span.end += 2;
                 }
@@ -518,7 +522,7 @@ fn parse_within(
                 references.push(Reference {
                     inline_close: None,
                     kind,
-                    span,
+                    span: span.clone(),
                     destination: dest_url.to_string(),
                     title: title.to_string(),
                     definition,
@@ -700,15 +704,27 @@ pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The line endings in `text`: LF, CRLF or a lone CR each.
+pub(crate) fn line_count(text: &str) -> usize {
+    lines(text)
+        .filter(|line| line.ends_with(['\n', '\r']))
+        .count()
+}
+
+/// Whether `line`, with its line ending, holds only spaces and tabs.
+pub(crate) fn is_blank(line: &str) -> bool {
+    line.trim_matches([' ', '\t', '\n', '\r']).is_empty()
+}
+
 /// 1-based line numbers of byte offsets. A line ends at `\n`, `\r\n` or a lone `\r`, as in
 /// CommonMark.
-struct LineIndex {
+pub(crate) struct LineIndex {
     /// Byte offset of the start of each line.
     starts: Vec<usize>,
 }
 
 impl LineIndex {
-    fn new(bytes: &[u8]) -> LineIndex {
+    pub(crate) fn new(bytes: &[u8]) -> LineIndex {
         let mut starts = vec![0];
         for (offset, &byte) in bytes.iter().enumerate() {
             let ends_line =
@@ -721,7 +737,7 @@ impl LineIndex {
     }
 
     /// The line that holds byte `offset`.
-    fn line(&self, offset: usize) -> usize {
+    pub(crate) fn line(&self, offset: usize) -> usize {
         self.starts.partition_point(|&start| start <= offset)
     }
 }

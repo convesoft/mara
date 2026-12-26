@@ -122,7 +122,7 @@ const RELATION: Opt = Opt {
     check: |_| Ok(()),
 };
 
-const ID: Opt = Opt {
+pub(super) const ID: Opt = Opt {
     name: "id",
     value: "id-or-mid",
     help: "Only the items with this ID or MID.",
@@ -324,14 +324,7 @@ fn get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
             failure.diagnostics.extend(listed);
             failure
         })?;
-        let human = |out: &mut String| portion_lines(out, &portion);
-        let next = portion.next_cursor;
-        return Ok(respond(
-            portion.json.clone(),
-            human,
-            documents.diagnostics,
-            next,
-        ));
+        return Ok(respond_portion(portion, documents.diagnostics));
     };
     let (hash, contents) =
         inputs
@@ -341,6 +334,7 @@ fn get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                 diagnostics: vec![*diagnostic],
                 ..Failure::new("io-error", String::new())
             })?;
+    // `usize::MAX`, a line that no file has, also stands for each larger number.
     let line = match address.len() > path.len() {
         true => Some(address[path.len() + 1..].parse().unwrap_or(usize::MAX)),
         false => None,
@@ -360,10 +354,16 @@ fn get(context: &mut Context, args: &Args) -> Result<Response, Failure> {
         cursor.as_ref(),
         &diagnostics,
     )
+    .map_err(|error| match error {
+        // The number asked for, without leading zeros, so that every host names the same line.
+        ReadError::UnknownNode(_) if line == Some(usize::MAX) => {
+            let asked = address[path.len() + 1..].trim_start_matches('0');
+            ReadError::UnknownNode(format!("{path} has no line {asked}"))
+        }
+        error => error,
+    })
     .map_err(failure)?;
-    let human = |out: &mut String| portion_lines(out, &portion);
-    let next = portion.next_cursor;
-    Ok(respond(portion.json.clone(), human, &diagnostics, next))
+    Ok(respond_portion(portion, &diagnostics))
 }
 
 fn schema_list(context: &mut Context, args: &Args) -> Result<Response, Failure> {
@@ -393,21 +393,21 @@ pub(super) fn respond(
     diagnostics: &[Diagnostic],
     next_cursor: Option<Cursor>,
 ) -> Response {
-    respond_keeping(json, human, diagnostics, 0, next_cursor)
+    respond_keeping(json, human, &[], diagnostics, next_cursor)
 }
 
-/// [`respond`], showing the first `kept` diagnostics whatever their size.
+/// [`respond`], showing the diagnostics `kept` first, whatever their size.
 pub(super) fn respond_keeping(
     json: String,
     human: impl FnOnce(&mut String),
+    kept: &[Diagnostic],
     diagnostics: &[Diagnostic],
-    kept: usize,
     next_cursor: Option<Cursor>,
 ) -> Response {
     let mut out = String::new();
     human(&mut out);
-    let shown = read::shown_diagnostics(diagnostics, kept);
-    for diagnostic in &diagnostics[..shown] {
+    let shown = read::shown_diagnostics(diagnostics, 0);
+    for diagnostic in kept.iter().chain(&diagnostics[..shown]) {
         let _ = writeln!(out, "{diagnostic}");
     }
     if shown < diagnostics.len() {
@@ -491,30 +491,34 @@ fn connection_line(out: &mut String, connection: &Connection) {
     );
 }
 
-fn portion_lines(out: &mut String, portion: &Portion) {
-    let _ = writeln!(out, "{}", node_line(&portion.node));
-    if let NodeSummary::Item(item) = &portion.node {
-        let _ = writeln!(out, "MID: {}", item.mid);
-    }
-    if let Some(revision) = &portion.revision {
-        let _ = writeln!(out, "revision: {revision}");
-    }
-    let path = portion.node.location().0;
-    for row in &portion.rows {
-        let more = if row.partial {
-            " (continued on the next page)"
-        } else {
-            ""
-        };
-        let _ = writeln!(out, "{path}:{}: {}: {}{more}", row.line, row.key, row.value);
-    }
-    if !portion.content.is_empty() {
-        out.push('\n');
-        out.push_str(&portion.content);
-        if !portion.content.ends_with(['\n', '\r']) {
-            out.push('\n');
+/// The result of `get`: one page of a node.
+fn respond_portion(portion: Portion, diagnostics: &[Diagnostic]) -> Response {
+    let human = |out: &mut String| {
+        let _ = writeln!(out, "{}", node_line(&portion.node));
+        if let NodeSummary::Item(item) = &portion.node {
+            let _ = writeln!(out, "MID: {}", item.mid);
         }
-    }
+        if let Some(revision) = &portion.revision {
+            let _ = writeln!(out, "revision: {revision}");
+        }
+        let path = portion.node.location().0;
+        for row in &portion.rows {
+            let more = if row.partial {
+                " (continued on the next page)"
+            } else {
+                ""
+            };
+            let _ = writeln!(out, "{path}:{}: {}: {}{more}", row.line, row.key, row.value);
+        }
+        if !portion.content.is_empty() {
+            out.push('\n');
+            out.push_str(&portion.content);
+            if !portion.content.ends_with(['\n', '\r']) {
+                out.push('\n');
+            }
+        }
+    };
+    respond(portion.json, human, diagnostics, portion.next_cursor)
 }
 
 /// One declaration in one line, as `schema list` shows it.

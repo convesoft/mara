@@ -36,10 +36,7 @@ fn prime_growth_per_doubling() {
     if cfg!(debug_assertions) {
         panic!("scaling tests require a release build");
     }
-    let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| (size, Corpus::generate(size, SEED)))
-        .collect();
+    let corpora = scaling::corpora();
     scaling::check_growth(&corpora, "mara prime", |_, corpus| {
         cli::run(corpus.root(), &["prime"], 0);
     });

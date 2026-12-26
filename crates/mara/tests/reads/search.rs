@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::nodes::get;
 use crate::{Project, document, item, line_of, link, mid, names};
 
 fn search(project: &Project, args: &[&str]) -> Value {
@@ -209,12 +210,26 @@ fn filters_match_exactly() {
             format!("docs/a.mara.md:{notes}")
         ]
     );
-    assert_eq!(found(&project, &["common", "--path", "docs"]).len(), 5);
+    // A directory beside `docs` whose name starts with it, with a hit of its own.
+    project.write("docs-extra/c.mara.md", "Common narrative elsewhere.\n");
+    let below_docs = [
+        "NEED-ONE".to_owned(),
+        "REQ-ONE".to_owned(),
+        format!("docs/a.mara.md:{notes}"),
+        "REQ-TWO".to_owned(),
+        "DES-ONE".to_owned(),
+    ];
+    let everywhere = found(&project, &["common"]);
+    assert_eq!(everywhere.len(), below_docs.len() + 1, "{everywhere:?}");
+    assert!(
+        everywhere.contains(&"docs-extra/c.mara.md:1".to_owned()),
+        "{everywhere:?}"
+    );
     // Paths are read as validation reads them: the same nodes and the same cursor.
-    for path in ["docs/", "./docs", "docs//", "docs/./"] {
+    for path in ["docs", "docs/", "./docs", "docs//", "docs/./"] {
         assert_eq!(
-            found(&project, &["common", "--path", path]).len(),
-            5,
+            found(&project, &["common", "--path", path]),
+            below_docs,
             "{path}"
         );
     }
@@ -222,7 +237,11 @@ fn filters_match_exactly() {
         let args = [
             "item", "list", "--limit", "1", "--path", path, "--format", "json",
         ];
-        project.run(&args).ok().json()["next_cursor"].clone()
+        let page = project.run(&args).ok().json();
+        page["next_cursor"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no cursor after the first of 4 items: {page}"))
+            .to_owned()
     };
     assert_eq!(cursor("./docs/"), cursor("docs"));
     // Values of one filter are alternatives; filters all apply.
@@ -470,10 +489,7 @@ fn text_after_a_merged_anchor_is_searchable_in_its_item() {
     project.write("docs/a.mara.md", &merged);
     let results = &search(&project, &["before"])["results"];
     assert_eq!(names(results), ["docs/a.mara.md:1"]);
-    let unit = project
-        .run(&["get", "docs/a.mara.md:1", "--format", "json"])
-        .ok()
-        .json();
+    let unit = get(&project, "docs/a.mara.md:1");
     assert_eq!(unit["node"]["kind"], "narrative");
     assert_eq!(unit["content"], "before");
     // The text after the anchor starts the item's body: search, the excerpt and `get` show it.
@@ -481,10 +497,7 @@ fn text_after_a_merged_anchor_is_searchable_in_its_item() {
     assert_eq!(names(results), ["REQ-MERGED"]);
     let excerpt = results[0]["excerpt"]["text"].as_str().unwrap();
     assert!(excerpt.contains("afterword"), "{excerpt}");
-    let read = project
-        .run(&["get", "REQ-MERGED", "--format", "json"])
-        .ok()
-        .json();
+    let read = get(&project, "REQ-MERGED");
     let content = read["content"].as_str().unwrap();
     assert!(
         content.starts_with("afterword") && content.ends_with("Body text."),

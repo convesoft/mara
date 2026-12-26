@@ -145,8 +145,8 @@ pub const STOP: Operation = Operation {
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long `daemon start` waits for another process that holds the lock to serve.
 const START_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often `daemon start` looks again meanwhile.
-const START_POLL: Duration = Duration::from_millis(20);
+/// How often `daemon status` and `daemon start` look again meanwhile.
+const POLL: Duration = Duration::from_millis(20);
 
 /// The daemon of this build that answered a status request.
 struct Running {
@@ -168,17 +168,12 @@ struct Listening {
 }
 
 impl Listening {
-    fn of(http: &Value) -> Option<Listening> {
-        let strings = |name: &str| -> BTreeSet<String> {
-            (http[name].as_array().into_iter().flatten())
-                .filter_map(|value| value.as_str().map(str::to_owned))
-                .collect()
-        };
-        Some(Listening {
-            port: http["port"].as_u64()?,
-            token: http["token"].as_str()?.to_owned(),
-            origins: strings("origins"),
-            projects: strings("projects"),
+    fn of(http: &Value) -> io::Result<Listening> {
+        Ok(Listening {
+            port: valid(http["port"].as_u64(), "http.port")?,
+            token: valid(http["token"].as_str(), "http.token")?.to_owned(),
+            origins: strings(&http["origins"], "http.origins")?,
+            projects: strings(&http["projects"], "http.projects")?,
         })
     }
 
@@ -189,6 +184,26 @@ impl Listening {
             self.port, self.token
         )
     }
+}
+
+/// The value of the field `name` of the daemon's answer, or an error when it had none of its type.
+fn valid<T>(value: Option<T>, name: &str) -> io::Result<T> {
+    value.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the daemon's answer holds no valid `{name}`"),
+        )
+    })
+}
+
+/// The strings of the array `value`, the field `name` of the daemon's answer.
+fn strings<C: FromIterator<String>>(value: &Value, name: &str) -> io::Result<C> {
+    let strings = value.as_array().and_then(|values| {
+        (values.iter())
+            .map(|value| value.as_str().map(str::to_owned))
+            .collect()
+    });
+    valid(strings, name)
 }
 
 /// This build, and its runtime directory or why it has none.
@@ -225,33 +240,56 @@ fn ask(stream: &mut UnixStream, build: &Build, request: &str) -> io::Result<Valu
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// The daemon of `build` if one runs and takes requests: none while it stops.
+/// The daemon of `build` if one runs and takes requests: none while it stops. An error that
+/// [`ended`] accepts leaves open whether the daemon ended or only closed the connection.
 fn running(runtime: &Runtime, build: &Build) -> io::Result<Option<Running>> {
     let Some(mut stream) = runtime.connect()? else {
         return Ok(None);
     };
     stream.set_read_timeout(Some(ANSWER_TIMEOUT))?;
     stream.set_write_timeout(Some(ANSWER_TIMEOUT))?;
-    let answer = match ask(&mut stream, build, "status") {
-        Ok(answer) => answer,
-        // It exited between the connection and the answer.
-        Err(error) if ended(&error) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    match answer["error"].as_str() {
-        None => {}
-        Some("stopping") => return Ok(None),
-        Some(_) => return Err(refused(&answer)),
+    let answer = ask(&mut stream, build, "status")?;
+    if !answer["error"].is_null() {
+        return match valid(answer["error"].as_str(), "error")? {
+            "stopping" => Ok(None),
+            _ => Err(refused(&answer)),
+        };
     }
-    let sessions = (answer["sessions"].as_array().into_iter().flatten())
-        .filter_map(|root| root.as_str().map(str::to_owned))
-        .collect();
     Ok(Some(Running {
-        pid: answer["pid"].as_u64().unwrap_or_default(),
-        sessions,
-        served: answer["served"].as_u64().unwrap_or_default(),
-        http: Listening::of(&answer["http"]),
+        pid: valid(answer["pid"].as_u64(), "pid")?,
+        sessions: strings(&answer["sessions"], "sessions")?,
+        served: valid(answer["served"].as_u64(), "served")?,
+        // Null without a listener. Releases up to 0.4.0-rc.1, which had none, leave it out.
+        http: match &answer["http"] {
+            Value::Null => None,
+            http => Some(Listening::of(http)?),
+        },
     }))
+}
+
+/// [`running`], asked again after a connection that closed before the answer, until a daemon
+/// answers or none accepts a connection: only then has it ended. Fails once connections have
+/// closed for [`ANSWER_TIMEOUT`].
+fn running_or_ended(runtime: &Runtime, build: &Build) -> io::Result<Option<Running>> {
+    let mut deadline = None;
+    loop {
+        match running(runtime, build) {
+            Err(error) if ended(&error) => {
+                // From the first that closed: however long that took, another is tried.
+                let deadline = *deadline.get_or_insert_with(|| Instant::now() + ANSWER_TIMEOUT);
+                if Instant::now() >= deadline {
+                    return Err(io::Error::other(format!(
+                        "the daemon on `{}` closed every connection for {} s without an answer: \
+                         {error}",
+                        runtime.socket.display(),
+                        ANSWER_TIMEOUT.as_secs()
+                    )));
+                }
+                std::thread::sleep(POLL);
+            }
+            found => return found,
+        }
+    }
 }
 
 /// Whether `error` means that the daemon closed the connection.
@@ -280,7 +318,7 @@ fn null_or_number(object: &mut Object, name: &str, value: Option<u64>) {
 fn status(_: &mut Context, _: &Args) -> Result<Response, Failure> {
     let (build, runtime) = target()?;
     let found = match &runtime {
-        Ok(runtime) => running(runtime, &build).map_err(io_failure)?,
+        Ok(runtime) => running_or_ended(runtime, &build).map_err(io_failure)?,
         Err(_) => None,
     };
     let human = match (&runtime, &found) {
@@ -308,14 +346,6 @@ fn status(_: &mut Context, _: &Args) -> Result<Response, Failure> {
             text
         }
     };
-    let sessions: Vec<String> = (found.iter())
-        .flat_map(|running| &running.sessions)
-        .map(|root| {
-            let mut out = String::new();
-            mara_engine::json::string(&mut out, root);
-            out
-        })
-        .collect();
     let paths = runtime.as_ref().ok().map(|runtime| {
         (
             runtime.socket.display().to_string(),
@@ -331,7 +361,10 @@ fn status(_: &mut Context, _: &Args) -> Result<Response, Failure> {
         "pid",
         found.as_ref().map(|running| running.pid),
     );
-    object.array("sessions", sessions.iter().map(String::as_str));
+    object.strings(
+        "sessions",
+        found.iter().flat_map(|running| &running.sessions),
+    );
     null_or_number(
         &mut object,
         "served",
@@ -424,8 +457,12 @@ fn start(context: &mut Context, args: &Args) -> Result<Response, Failure> {
     let lock = runtime.open_lock().map_err(io_failure)?;
     let deadline = Instant::now() + START_TIMEOUT;
     let (started, pid, http) = loop {
-        if let Some(running) = running(&runtime, &build).map_err(io_failure)? {
-            break (false, running.pid, running.http);
+        match running(&runtime, &build) {
+            Ok(Some(running)) => break (false, running.pid, running.http),
+            Ok(None) => {}
+            // The lock tells whether it ended.
+            Err(error) if ended(&error) => {}
+            Err(error) => return Err(io_failure(error)),
         }
         if daemon::try_lock(&lock).map_err(io_failure)? {
             let browsers = match &wanted {
@@ -433,7 +470,7 @@ fn start(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                     let caller = Caller {
                         // A relative `TMPDIR` names a directory of the caller's.
                         temp_dir: context.cwd()?.join(&context.caller.temp_dir),
-                        ..context.caller.clone()
+                        umask: context.caller.umask,
                     };
                     let projects = projects.iter().map(Into::into).collect();
                     let origins = origins.iter().cloned().collect();
@@ -452,7 +489,7 @@ fn start(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                         projects,
                     }
                 });
-            let pid = server::launch(&runtime, &build, lock, project.clone(), browsers)
+            let pid = server::launch(&runtime, &build, lock, project, browsers)
                 .map_err(|message| Failure::new("io-error", message))?;
             break (true, u64::from(pid), http);
         }
@@ -472,7 +509,7 @@ fn start(context: &mut Context, args: &Args) -> Result<Response, Failure> {
                 ),
             ));
         }
-        std::thread::sleep(START_POLL);
+        std::thread::sleep(POLL);
     };
     if let Some((origins, projects)) = &wanted
         && !started

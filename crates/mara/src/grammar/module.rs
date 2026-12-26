@@ -122,18 +122,11 @@ struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
     fn byte(&mut self) -> Option<u8> {
-        let (&first, rest) = self.0.split_first()?;
-        self.0 = rest;
-        Some(first)
+        self.0.split_off_first().copied()
     }
 
     fn take(&mut self, length: usize) -> Option<&'a [u8]> {
-        if length > self.0.len() {
-            return None;
-        }
-        let (taken, rest) = self.0.split_at(length);
-        self.0 = rest;
-        Some(taken)
+        self.0.split_off(..length)
     }
 
     /// An unsigned LEB128 number of at most 64 bits.
@@ -283,5 +276,19 @@ mod tests {
         assert!(language(&initializer, "x").is_err());
         assert!(language(b"\0asm\x01\0\0", "x").is_err());
         assert!(language(&fine[..fine.len() - 1], "x").is_err());
+        // Each section ends before a byte or a run of bytes that the reader needs.
+        for sections in [
+            &[7][..],               // no size
+            &[7, 1],                // a size past the end
+            &[1, 0],                // no count of types
+            &[7, 3, 1, 5, b'x'],    // a name past the end of its section
+            &[7, 4, 1, 1, b'x', 0], // no index of the export
+        ] {
+            let wasm = [b"\0asm\x01\0\0\0", sections].concat();
+            assert_eq!(
+                language(&wasm, "x"),
+                Err("its module cannot be read".to_owned())
+            );
+        }
     }
 }

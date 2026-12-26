@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
@@ -34,8 +35,12 @@ fn replace(project: &Project, path: &str, old: &str, new: &str) {
 fn append(project: &Project, path: &str, text: &str) {
     let path = project.path().join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let before = fs::read_to_string(&path).unwrap_or_default();
-    fs::write(path, before + text).unwrap();
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .unwrap_or_else(|error| panic!("append to {}: {error}", path.display()));
 }
 
 fn scan(project: &Project) -> String {
@@ -565,14 +570,14 @@ fn the_output_file_of_an_export_is_a_complete_baseline() {
             "--input=baseline_revision=base",
             "--input=snapshot_revision=now",
         ]);
+        assert_eq!(run.status, 0, "{view}: {run:#?}");
         let rows = run.json["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 1, "{view}: {run:#?}");
-        assert!(
-            rows[0]["values"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("complete")),
-            "{run:#?}"
-        );
+        let columns = run.json["query"]["columns"].as_array().unwrap();
+        let outcome = columns
+            .iter()
+            .position(|column| column["name"] == "outcome");
+        let outcome = &rows[0]["values"][outcome.unwrap()];
+        assert_eq!(outcome, "complete", "{view}: {run:#?}");
     }
 }

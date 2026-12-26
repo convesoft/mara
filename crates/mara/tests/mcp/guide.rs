@@ -4,22 +4,43 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use serde_json::json;
-
 use crate::{Dir, Server, cli};
 
-/// The heading that opens the full guide in both renderings.
-const HEADING: &str = "# Mara workflow\n";
-/// Its sections, in order.
-const SECTIONS: [&str; 5] = [
-    "## Find and read",
-    "## Author",
-    "## Repair after hand edits",
-    "## Link code",
-    "## Validate",
-];
+#[path = "../support/guide.rs"]
+mod shared;
+
+use shared::{HEADING, full_guide};
+
 /// The tools the full guide leaves to the notes.
 const NOTE_TOOLS: [&str; 2] = ["project_init", "project_convert"];
+/// The code spans of the guide and the notes that name no tool, parameter or option, the same in
+/// `mara prime` and the instructions: REQ-AGENT-GUIDE in `docs/agents.mara.md`.
+const PROSE: [&str; 24] = [
+    "---",
+    ".mara/config.toml",
+    ".mara/project.toml",
+    ":::mara",
+    "<path>:<line>",
+    "@mara <relation> <ID>",
+    "REQ-SIGN-IN",
+    "[<ID>](#<MID>)",
+    "[code.languages.<name>]",
+    "code",
+    "diagnostics",
+    "empty",
+    "engineering",
+    "error",
+    "format_version",
+    "include",
+    "invalid-marker",
+    "invalid-project",
+    "key=value",
+    "lean",
+    "message",
+    "status",
+    "status=draft",
+    "unresolved-marker",
+];
 /// The most characters of the instructions.
 const LIMIT: usize = 3_800;
 
@@ -33,21 +54,11 @@ struct Seen {
 impl Seen {
     fn of(directory: &Path, options: &[&str]) -> Seen {
         let mut server = Server::spawn(directory, options);
-        let response = server.request(
-            "initialize",
-            json!({
-                "protocolVersion": "2025-11-25",
-                "capabilities": {},
-                "clientInfo": {"name": "mara-tests", "version": "1"},
-            }),
-        );
+        let response = server.initialize();
         let instructions = response["result"]["instructions"]
             .as_str()
             .unwrap_or_else(|| panic!("no instructions: {response}"))
             .to_owned();
-        server.send_line(
-            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
-        );
         let tools = (server.tools().iter())
             .map(|tool| {
                 let name = tool["name"].as_str().unwrap().to_owned();
@@ -76,13 +87,20 @@ impl Seen {
     }
 
     /// Requires every tool and parameter that the instructions name to be listed: each code
-    /// span absent from `prime` names a tool or parameter, except the MCP result flag.
+    /// span names a tool or parameter, except the MCP result flag and, where `prime` holds it
+    /// too, one of [`PROSE`] or the fenced example. A name such as `--title` that both hold is
+    /// thus still an error: the guide's one template must write it for each surface.
     fn check_names(&self, prime: &str, bound: bool) {
         let listed: BTreeSet<String> = (self.tools.iter())
             .flat_map(|(name, parameters)| parameters.iter().chain([name]))
             .cloned()
             .collect();
-        let mut names: BTreeSet<String> = &spans(&self.instructions) - &spans(prime);
+        let mut shared = spans(prime);
+        // A fence splits into empty spans and one with the lines of its block.
+        shared.retain(|span| {
+            PROSE.contains(&span.as_str()) || span.is_empty() || span.contains('\n')
+        });
+        let mut names: BTreeSet<String> = &spans(&self.instructions) - &shared;
         names.remove("isError");
         if bound {
             // The bound server says that its tools take no `project`, and lists none.
@@ -108,16 +126,6 @@ fn prime(directory: &Path, options: &[&str]) -> String {
     run.json()["text"].as_str().unwrap().to_owned()
 }
 
-fn full_guide(seen: &Seen) {
-    let text = &seen.instructions;
-    assert!(text.starts_with(HEADING), "{text}");
-    let mut at = 0;
-    for section in SECTIONS {
-        let found = text[at..].find(&format!("\n{section}\n"));
-        at += found.unwrap_or_else(|| panic!("no section {section:?} in order:\n{text}"));
-    }
-}
-
 // @mara verifies REQ-AGENT-GUIDE
 #[test]
 fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() {
@@ -131,7 +139,7 @@ fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() 
         (&unbound, false, prime(&root, &[])),
         (&bound, true, prime(&outside.root(), &["--project", named])),
     ] {
-        full_guide(seen);
+        full_guide(&seen.instructions);
         seen.check_names(&prime, bound);
         for rule in [
             "Update and delete also accept `<path>:<line>`, as do the source and target",
@@ -174,10 +182,18 @@ fn in_a_project_the_full_guide_names_every_tool_it_needs_and_only_listed_ones() 
         );
     }
     // Only the sentence on the project differs between the bound and the unbound server.
-    let differing: Vec<_> = (unbound.instructions.lines())
-        .filter(|line| !bound.instructions.lines().any(|other| other == *line))
+    let own_root = "`project` overrides the root found from the server's working directory.";
+    let one_project = "This server uses one project. Its tools take no `project`.";
+    for (seen, sentence) in [(&unbound, own_root), (&bound, one_project)] {
+        let on_project: Vec<&str> = (seen.instructions.lines())
+            .filter(|line| [own_root, one_project].contains(line))
+            .collect();
+        assert_eq!(on_project, [sentence], "{}", seen.instructions);
+    }
+    let expected: Vec<&str> = (unbound.instructions.lines())
+        .map(|line| if line == own_root { one_project } else { line })
         .collect();
-    assert_eq!(differing.len(), 1, "{differing:?}");
+    assert_eq!(bound.instructions.lines().collect::<Vec<_>>(), expected);
     // Found from a subdirectory, the same instructions.
     dir.write("docs/sub/a.mara.md", "Narrative.\n");
     let below = Seen::of(&root.join("docs/sub"), &[]);

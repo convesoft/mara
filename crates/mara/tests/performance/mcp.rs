@@ -4,14 +4,12 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{ChildStdin, ChildStdout, Command, Output, Stdio};
-use std::thread;
+use std::process::{ChildStdin, ChildStdout, Stdio};
 
 use serde_json::{Value, json};
 
-use crate::cli::{Code, Reads, Run, parse};
+use crate::cli::{Code, Process, Reads, Run};
 use crate::corpus::{Corpus, VALIDATION_RUNS};
-use crate::cpu_time;
 
 /// One tool call through `mara mcp`.
 pub struct Case {
@@ -58,7 +56,7 @@ pub fn cases(corpus: &Corpus) -> Vec<Case> {
 /// Runs `mara --debug-stats mcp` in `directory` with an empty environment, as a client does: the
 /// handshake and `tools/list`, then each call, which must succeed, then stdin closed. Requires
 /// exit status 0 and returns the work of the session's stats line, the last line on stderr. The
-/// process's CPU time counts in [`cpu_time::now`].
+/// process's CPU time counts in [`crate::cpu_time::now`].
 pub fn run(directory: &Path, calls: &[(&str, &Value)]) -> Run {
     run_with(directory, calls, &[])
 }
@@ -93,30 +91,10 @@ pub struct Finished {
 /// `MARA_NO_DAEMON=1` unless `env` names a runtime directory of the test, as [`run_with`] does,
 /// whatever its calls and its exit status give.
 pub fn session(directory: &Path, env: &[(&str, &Path)], calls: &[(&str, &Value)]) -> Finished {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mara"))
-        .args(["--debug-stats", "mcp"])
-        .current_dir(directory)
-        .env_clear()
-        // cargo-affected names the file for this test's coverage; without it an instrumented
-        // `mara` writes a profile into the directory it runs in.
-        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-        .envs(
-            (!env.iter().any(|(name, _)| *name == "XDG_RUNTIME_DIR"))
-                .then_some(("MARA_NO_DAEMON", Path::new("1"))),
-        )
-        .envs(env.iter().copied())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start mara mcp");
-    let mut stderr = child.stderr.take().expect("piped stderr");
-    let errors = thread::spawn(move || {
-        let mut buffer = Vec::new();
-        stderr.read_to_end(&mut buffer).map(|_| buffer)
-    });
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let mut stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
+    let args = ["mcp"];
+    let mut process = Process::start(directory, &args, env, Stdio::piped());
+    let mut stdin = process.child.stdin.take().expect("piped stdin");
+    let mut stdout = BufReader::new(process.child.stdout.take().expect("piped stdout"));
     let mut received = Vec::new();
     let initialize = json!({
         "protocolVersion": "2025-11-25", "capabilities": {},
@@ -140,22 +118,10 @@ pub fn session(directory: &Path, env: &[(&str, &Path)], calls: &[(&str, &Value)]
     stdout
         .read_to_end(&mut received)
         .expect("read the rest of mara mcp's stdout");
-    let stderr = errors
-        .join()
-        .expect("read the stderr of mara mcp")
-        .expect("read the stderr of mara mcp");
-    let output = Output {
-        status: cpu_time::wait(child),
-        stdout: received,
-        stderr,
-    };
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let line = stderr.lines().last().unwrap_or_default();
-    let work = parse(line).unwrap_or_else(|problem| panic!("stats line {line:?}: {problem}"));
     Finished {
         tools: tools["result"]["tools"].take(),
         responses,
-        run: Run { output, work },
+        run: process.finish(received, &args),
     }
 }
 

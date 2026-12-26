@@ -4,25 +4,24 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::document::{Document, DocumentKey, is_mid, parse};
-use crate::hash::Hash;
+use crate::document::tests::{parse_text as parsed, problems};
+use crate::document::{Document, is_mid};
 use crate::schema::parse_schema;
-use crate::snapshot::{DocumentInput, ParsedFile, SnapshotInputs};
+use crate::snapshot::tests::input;
+use crate::snapshot::{ParsedFile, SnapshotInputs};
 use crate::validation;
 use crate::work::WorkCounts;
 
 const A: &str = "01M7D8DZ2663WP3A037SR2HJH2";
 const B: &str = "01M7D8DZ2RBHGQBYAV7V3789H7";
 
-fn parsed(text: &str) -> Document {
-    parse(text.as_bytes(), &mut WorkCounts::default())
-}
-
-fn problems(document: &Document) -> Vec<(usize, &'static str)> {
-    document
-        .diagnostics("a.mara.md")
-        .map(|diagnostic| (diagnostic.line, diagnostic.built_in_code()))
-        .collect()
+/// The splice that writes `text` over `range` and promises nothing of how it reads.
+fn bytes(range: Range<usize>, text: &str) -> Splice {
+    Splice {
+        range,
+        text: text.to_owned(),
+        expect: Expect::Bytes,
+    }
 }
 
 /// `contents` after `splices`, read back by [`ReadBack::edit`], which must accept them.
@@ -197,29 +196,20 @@ fn writes_relation_links_that_resolve_and_read_as_written() {
                 row("id", &format!("REQ-{n}")),
                 row("status", "Draft"),
             ];
+            // Each link is a relation row and a mention in the body.
+            let mut body = Vec::new();
             for (m, to) in paths.iter().enumerate().filter(|&(m, _)| m != n) {
-                rows.push(row(
-                    "refines",
-                    &link(&format!("REQ-{m}"), &mids[m], path, to),
-                ));
+                let link = link(&format!("REQ-{m}"), &mids[m], path, to);
+                rows.push(row("refines", &link));
+                body.push(format!("See {link}."));
             }
-            // The same links as mentions in the body.
-            let body: Vec<String> = paths
-                .iter()
-                .enumerate()
-                .filter(|&(m, _)| m != n)
-                .map(|(m, to)| format!("See {}.", link(&format!("REQ-{m}"), &mids[m], path, to)))
-                .collect();
             let mut text = String::new();
             let new = item(&mids[n], 3, "Linked", &rows, &body.join("\n\n"), "\n").unwrap();
             text = spliced(&text, &insert(&text, 0, &new));
-            let document = parsed(&text);
-            assert_eq!(document.items[0].mentions.len(), paths.len() - 1, "{text}");
-            DocumentInput {
-                path: (*path).to_owned(),
-                key: DocumentKey::new(Hash::of_file(text.as_bytes(), &mut work)),
-                file: Arc::new(ParsedFile::parse(text.into_bytes(), &mut work)),
-            }
+            let input = input(path, &text);
+            let mentions = &input.file.document.items[0].mentions;
+            assert_eq!(mentions.len(), paths.len() - 1, "{text}");
+            input
         })
         .collect();
     let schema = Some(Arc::new(schema.unwrap()));
@@ -234,11 +224,13 @@ fn inserts_an_item_as_its_own_region_and_never_starts_a_file_with_a_break() {
     let narrative = "# Page\n\nIntro.\n";
     let one = format!("# Page\n\n---\n\n{}\n", written(A, "Old", "\n"));
     let crlf = one.replace('\n', "\r\n");
-    let cases: Vec<(&str, String, usize, Vec<&str>)> = vec![
-        ("empty", String::new(), 0, vec!["New"]),
+    // The contents, the byte to insert at, where the item then goes, and the items after it.
+    let cases: Vec<(&str, String, usize, usize, Vec<&str>)> = vec![
+        ("empty", String::new(), 0, 0, vec!["New"]),
         (
             "narrative, at its end",
             narrative.into(),
+            narrative.len(),
             narrative.len(),
             vec!["New"],
         ),
@@ -246,39 +238,63 @@ fn inserts_an_item_as_its_own_region_and_never_starts_a_file_with_a_break() {
             "narrative, no final newline",
             "Intro.".into(),
             6,
+            6,
             vec!["New"],
         ),
-        ("narrative, at its start", narrative.into(), 0, vec!["New"]),
-        ("after an item", one.clone(), one.len(), vec!["Old", "New"]),
+        (
+            "narrative, at its start",
+            narrative.into(),
+            0,
+            0,
+            vec!["New"],
+        ),
+        (
+            "after an item",
+            one.clone(),
+            one.len(),
+            one.len(),
+            vec!["Old", "New"],
+        ),
         (
             "before an item, after its break",
             one.clone(),
             12,
+            12,
             vec!["New", "Old"],
         ),
-        (
-            "before the break of an item",
-            one.clone(),
-            8,
-            vec!["New", "Old"],
-        ),
+        ("before the break of an item", one, 8, 8, vec!["New", "Old"]),
         (
             "CRLF, after an item",
             crlf.clone(),
             crlf.len(),
+            crlf.len(),
             vec!["Old", "New"],
         ),
-        ("byte order mark", "\u{feff}Intro.\n".into(), 0, vec!["New"]),
+        (
+            "byte order mark",
+            "\u{feff}Intro.\n".into(),
+            0,
+            3,
+            vec!["New"],
+        ),
         (
             "front matter",
             "---\ntitle: x\n---\nIntro.\n".into(),
             0,
+            17,
             vec!["New"],
         ),
-        ("front matter, empty", "---\n---\n".into(), 0, vec!["New"]),
+        (
+            "front matter, empty",
+            "---\n---\n".into(),
+            0,
+            8,
+            vec!["New"],
+        ),
         (
             "front matter, no final newline",
             "---\nx: 1\n---".into(),
+            12,
             12,
             vec!["New"],
         ),
@@ -286,18 +302,30 @@ fn inserts_an_item_as_its_own_region_and_never_starts_a_file_with_a_break() {
             "front matter, blanks without final newline",
             "---\nx: 1\n---\n  ".into(),
             15,
+            15,
             vec!["New"],
         ),
-        ("byte order mark alone", "\u{feff}".into(), 3, vec!["New"]),
+        (
+            "byte order mark alone",
+            "\u{feff}".into(),
+            3,
+            3,
+            vec!["New"],
+        ),
         (
             "a dangling break",
             "Intro.\n\n---\n".into(),
             12,
+            12,
             vec!["New"],
         ),
     ];
-    for (name, contents, at, expected) in cases {
-        let eol = line_ending(&contents);
+    for (name, contents, at, start, expected) in cases {
+        let eol = if contents.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         let splice = insert(&contents, at, &new(eol));
         let text = spliced(&contents, &splice);
         let document = parsed(&text);
@@ -314,11 +342,13 @@ fn inserts_an_item_as_its_own_region_and_never_starts_a_file_with_a_break() {
             !added.contains("---\n\n---") && !added.contains("\n\n\n"),
             "{name}: {text:?}"
         );
-        if eol == "\r\n" {
-            assert!(!text.replace("\r\n", "").contains('\n'), "{name}: {text:?}");
-        }
-        // Only bytes are added, at the line start given or after the front matter.
-        assert!(splice.range.is_empty(), "{name}");
+        assert!(
+            !text.replace(eol, "").contains(['\r', '\n']),
+            "{name}: {text:?}"
+        );
+        // Only bytes are added, at the line start given or after the byte order mark and front
+        // matter.
+        assert_eq!(splice.range, start..start, "{name}");
         assert_eq!(text.len(), contents.len() + splice.text.len(), "{name}");
     }
 }
@@ -330,76 +360,73 @@ fn removes_an_item_with_one_break_and_never_leaves_a_break_first() {
     let c = written("01M7D8DZ39AMW9NPW9NA17D4S4", "Third", "\n");
     let three = format!("# Page\n\n---\n\n{a}\n\n---\n\n{b}\n\n---\n\n{c}\n");
     let first = format!("{a}\n\n---\n\n{b}\n");
+    // The contents, the item to remove, the items that stay and the text after it.
     let cases = [
         (
             "first of three",
             three.clone(),
             0,
             vec!["Second", "Third"],
-            "# Page\n",
+            format!("# Page\n\n---\n\n{b}\n\n---\n\n{c}\n"),
         ),
         (
             "middle",
             three.clone(),
             1,
             vec!["First", "Third"],
-            "# Page\n",
+            format!("# Page\n\n---\n\n{a}\n\n---\n\n{c}\n"),
         ),
         (
             "last",
             three.clone(),
             2,
             vec!["First", "Second"],
-            "# Page\n",
+            format!("# Page\n\n---\n\n{a}\n\n---\n\n{b}\n"),
         ),
         (
             "first in the file",
             first.clone(),
             0,
             vec!["Second"],
-            "<a id=",
+            format!("{b}\n"),
         ),
         (
             "last after a first",
-            first.clone(),
+            first,
             1,
             vec!["First"],
-            "<a id=",
+            format!("{a}\n"),
         ),
-        ("only", format!("{a}\n"), 0, vec![], ""),
+        ("only", format!("{a}\n"), 0, vec![], String::new()),
         (
             "no final newline",
             format!("Intro.\n\n---\n\n{a}"),
             0,
             vec![],
-            "Intro.",
+            "Intro.\n".to_owned(),
         ),
         (
             "after front matter",
             format!("---\nx: 1\n---\n\n{a}\n\n---\n\n{b}\n"),
             0,
             vec!["Second"],
-            "---\nx: 1\n---\n\n<a id=",
+            format!("---\nx: 1\n---\n\n{b}\n"),
         ),
         (
             "CRLF",
             three.replace('\n', "\r\n"),
             1,
             vec!["First", "Third"],
-            "# Page\r\n",
+            format!("# Page\n\n---\n\n{a}\n\n---\n\n{c}\n").replace('\n', "\r\n"),
         ),
     ];
-    for (name, contents, index, expected, start) in cases {
+    for (name, contents, index, expected, left) in cases {
         let span = parsed(&contents).items[index].span.clone();
         let text = spliced(&contents, &remove(&contents, span));
         let document = parsed(&text);
         assert_eq!(problems(&document), [], "{name}: {text:?}");
         assert_eq!(titles(&document), expected, "{name}: {text:?}");
-        assert!(text.starts_with(start), "{name}: {text:?}");
-        assert!(
-            !text.contains("---\n\n---") && !text.ends_with("\n\n"),
-            "{name}: {text:?}"
-        );
+        assert_eq!(text, left, "{name}");
     }
 }
 
@@ -432,12 +459,12 @@ fn edits_rows_in_place_with_the_table_line_endings() {
         contents.replace(&format!("| Refines | [REQ-B](#{B}) |\r\n"), "")
     );
     // The last row of a file without a final line ending: the file still ends without one.
-    let last = contents[..contents.find("\r\n\r\nBody.").unwrap()].to_owned();
-    let document = parsed(&last);
+    let last = &contents[..contents.find("\r\n\r\nBody.").unwrap()];
+    let document = parsed(last);
     let rows = &document.items[0].rows;
     let text = spliced(
-        &last,
-        &remove_row(&last, &document.items[0], &rows[2]).unwrap(),
+        last,
+        &remove_row(last, &document.items[0], &rows[2]).unwrap(),
     );
     assert_eq!(
         text,
@@ -579,11 +606,6 @@ fn refuses_every_edit_that_does_not_read_back_as_written() {
     let document = parsed(&two);
     let (first, second) = (&document.items[0], &document.items[1]);
     let at = |text: &str| two.find(text).unwrap();
-    let bytes = |range: Range<usize>, text: &str| Splice {
-        range,
-        text: text.to_owned(),
-        expect: Expect::Bytes,
-    };
     let cases: Vec<(&str, Vec<Splice>, &str)> = vec![
         (
             "a removal over two items",
@@ -704,10 +726,7 @@ fn edits_items_that_load_although_they_are_not_well_formed() {
         ),
         (
             "indented table",
-            item_with(
-                &table.replace('|', "  |").replace("  |  |", "  | |"),
-                "\nBody.\n",
-            ),
+            item_with(&table.replace('|', "  |"), "\nBody.\n"),
         ),
         (
             "table without outer pipes",
@@ -832,6 +851,7 @@ fn inserts_at_every_line_and_removes_every_item() {
         ];
         for contents in endings {
             let document = parsed(&contents);
+            assert_eq!(titles(&document), ["First", "Second"]);
             for item in &document.items {
                 let removed = try_edit(&contents, &[remove(&contents, item.span.clone())]);
                 assert!(removed.is_ok(), "{}: {removed:?}", item.title);
@@ -839,6 +859,7 @@ fn inserts_at_every_line_and_removes_every_item() {
             let eol = line_ending(&contents);
             let starts =
                 std::iter::once(0).chain(contents.match_indices(eol).map(|(at, _)| at + eol.len()));
+            let mut tried = 0;
             for (line, at) in starts.enumerate().take(continues.len()) {
                 if document
                     .items
@@ -847,6 +868,7 @@ fn inserts_at_every_line_and_removes_every_item() {
                 {
                     continue;
                 }
+                tried += 1;
                 let new = written("01M7D8DZ39AMW9NPW9NA17D4S4", "New", eol);
                 let result = try_edit(&contents, &[insert(&contents, at, &new)]);
                 let shown = contents[at..].lines().next().unwrap_or_default();
@@ -863,6 +885,9 @@ fn inserts_at_every_line_and_removes_every_item() {
                     );
                 }
             }
+            // Every line but those of the items after their first.
+            let inside = a.lines().count() + b.lines().count() - 2;
+            assert_eq!(tried, continues.len() - inside, "lines tried: {contents:?}");
         }
     }
 }
@@ -1208,11 +1233,6 @@ fn an_identical_footnote_in_another_splice_is_a_different_target() {
 #[test]
 fn refuses_any_change_to_what_unchanged_bytes_read_as() {
     let new_item = |body: &str| with(B, "New", &[], body);
-    let bytes = |_: &str, from: usize, to: usize, by: &str| Splice {
-        range: from..to,
-        text: by.to_owned(),
-        expect: Expect::Bytes,
-    };
     let at = |text: &str, needle: &str| text.find(needle).unwrap();
     let narrative = format!("# Page\n\nBefore [x][r].\n\nAfter [x][r].\n\n[r]: #{A}\n");
     let undefined = "# Page\n\nBefore [x][r].\n\nAfter [x][r].\n".to_owned();
@@ -1260,7 +1280,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "an item between two paragraphs whose definition makes plain text links",
-            undefined.clone(),
+            undefined,
             Box::new(|text: &str| {
                 vec![insert(
                     text,
@@ -1276,7 +1296,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "an insertion and the removal of the item holding the definition",
-            split.clone(),
+            split,
             Box::new(|text: &str| {
                 let document = parsed(text);
                 vec![
@@ -1292,26 +1312,22 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "a definition's label changed inside the item",
-            labelled.clone(),
-            Box::new(|text: &str| {
-                vec![bytes(text, at(text, "[s]:") + 1, at(text, "[s]:") + 2, "r")]
-            }),
+            labelled,
+            Box::new(|text: &str| vec![bytes(at(text, "[s]:") + 1..at(text, "[s]:") + 2, "r")]),
             &["the item `First`", "`[r]`", "would become a link"],
         ),
         (
             "a narrative heading whose link loses its definition",
-            titled.clone(),
-            Box::new(|text: &str| vec![bytes(text, at(text, "[h]:"), text.len(), "")]),
+            titled,
+            Box::new(|text: &str| vec![bytes(at(text, "[h]:")..text.len(), "")]),
             &["`[Heading][h]`", "would no longer be a link"],
         ),
         (
             "an image whose definition changes",
-            images.clone(),
+            images,
             Box::new(|text: &str| {
                 vec![bytes(
-                    text,
-                    at(text, "logo.png"),
-                    at(text, "logo.png") + 8,
+                    at(text, "logo.png")..at(text, "logo.png") + 8,
                     "other.png",
                 )]
             }),
@@ -1322,7 +1338,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "a footnote reference whose footnote an inserted item shadows",
-            notes.clone(),
+            notes,
             Box::new(|text: &str| {
                 vec![insert(
                     text,
@@ -1334,20 +1350,15 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         ),
         (
             "a link to a web page whose definition changes",
-            other.clone(),
-            Box::new(|text: &str| vec![bytes(text, at(text, "one."), at(text, "one.") + 3, "two")]),
+            other,
+            Box::new(|text: &str| vec![bytes(at(text, "one.")..at(text, "one.") + 3, "two")]),
             &["`[site][w]`", "would lead to `https://two.example`"],
         ),
         (
             "two paragraphs joined by changing only the blank line between them",
-            paragraphs.clone(),
+            paragraphs,
             Box::new(|text: &str| {
-                vec![bytes(
-                    text,
-                    at(text, ".\n\nSecond") + 1,
-                    at(text, "Second"),
-                    " ",
-                )]
+                vec![bytes(at(text, ".\n\nSecond") + 1..at(text, "Second"), " ")]
             }),
             &["would join another"],
         ),
@@ -1359,9 +1370,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
             ),
             Box::new(|text: &str| {
                 vec![bytes(
-                    text,
-                    at(text, ".\n\n[r]") + 2,
-                    at(text, ".\n\n[r]") + 3,
+                    at(text, ".\n\n[r]") + 2..at(text, ".\n\n[r]") + 3,
                     "",
                 )]
             }),
@@ -1375,9 +1384,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
             ),
             Box::new(|text: &str| {
                 vec![bytes(
-                    text,
-                    at(text, "\n---\n\nNarrative"),
-                    at(text, "Narrative"),
+                    at(text, "\n---\n\nNarrative")..at(text, "Narrative"),
                     "\n",
                 )]
             }),
@@ -1386,7 +1393,7 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
         (
             "an anchor written before a heading, which turns unchanged rows into an item's",
             incomplete.clone(),
-            Box::new(|text: &str| vec![bytes(text, 0, 0, &format!("<a id=\"{B}\"></a>\n\n"))]),
+            Box::new(|_| vec![bytes(0..0, &format!("<a id=\"{B}\"></a>\n\n"))]),
             &["would make other text read as the `Type` row"],
         ),
     ];
@@ -1400,14 +1407,12 @@ fn refuses_any_change_to_what_unchanged_bytes_read_as() {
     // What an edit means to change, it writes: an anchor written with the whole item it makes,
     // or a definition changed in a splice that holds the links that use it, reads back.
     let whole = vec![bytes(
-        &incomplete,
-        0,
-        incomplete.len(),
+        0..incomplete.len(),
         &format!("<a id=\"{B}\"></a>\n\n{incomplete}"),
     )];
     assert!(try_edit(&incomplete, &whole).is_ok());
     let retargeted = narrative.replace(&format!("#{A}"), &format!("#{C}"));
-    let all = vec![bytes(&narrative, 0, narrative.len(), &retargeted)];
+    let all = vec![bytes(0..narrative.len(), &retargeted)];
     assert!(try_edit(&narrative, &all).is_ok());
 }
 
@@ -1490,11 +1495,6 @@ fn reads_back_many_splices_in_time_proportional_to_the_document() {
 /// stricter rule: they change the bytes of what they mean to change.
 #[test]
 fn accepts_the_edits_that_operations_make() {
-    let bytes = |range: Range<usize>, text: &str| Splice {
-        range,
-        text: text.to_owned(),
-        expect: Expect::Bytes,
-    };
     let at = |text: &str, needle: &str| text.find(needle).unwrap();
     let third = with(C, "Third", &[], "Body of the third.");
     let linking = with(

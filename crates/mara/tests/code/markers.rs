@@ -5,7 +5,7 @@ use std::os::unix::fs::symlink;
 
 use serde_json::{Value, json};
 
-use crate::{Project, documents, unchanged};
+use crate::{Project, diagnostics, documents, unchanged};
 
 /// A project with markers as developers write them. [`LOGIN_LINKS`] locates those of REQ-LOGIN.
 fn written() -> Project {
@@ -91,7 +91,10 @@ fn links_markers_as_developers_write_them() {
         ["implements outgoing REQ-LOGIN @src/login.rs:6"]
     );
     let file = project.json(&["relation", "list", "src/login.rs"], 0);
-    assert_eq!(file["node"]["line"], Value::Null);
+    assert_eq!(
+        file["node"],
+        json!({"kind": "code", "path": "src/login.rs", "line": null, "declaration": null})
+    );
     assert_eq!(
         described(&file),
         [3, 5, 6, 9]
@@ -186,23 +189,25 @@ fn reports_markers_that_do_not_resolve() {
     project.write("src/need.rs", "// @mara implements NEED-ACCESS\n");
     let before = documents(&project.tree());
     let at = |code: &str, path: &str, line: u64| (code.to_owned(), path.to_owned(), line);
-    assert_eq!(
-        project.problems(),
-        [
-            at("disallowed-target", "src/need.rs", 1),
-            at("invalid-marker", "src/invalid.rs", 1),
-            at("invalid-marker", "src/invalid.rs", 2),
-            at("invalid-marker", "src/invalid.rs", 3),
-            at("invalid-marker", "src/invalid.rs", 4),
-            at("unresolved-marker", "src/unresolved.rs", 1),
-        ]
-    );
+    let expected = [
+        at("disallowed-target", "src/need.rs", 1),
+        at("invalid-marker", "src/invalid.rs", 1),
+        at("invalid-marker", "src/invalid.rs", 2),
+        at("invalid-marker", "src/invalid.rs", 3),
+        at("invalid-marker", "src/invalid.rs", 4),
+        at("unresolved-marker", "src/unresolved.rs", 1),
+    ];
+    assert_eq!(project.problems(), expected);
     let result = project.json(&["project", "validate"], 1);
+    let mut found = diagnostics(&result);
+    found.sort();
+    assert_eq!(found, expected);
     for diagnostic in result["diagnostics"].as_array().unwrap() {
-        assert_eq!(diagnostic["id"], Value::Null, "{diagnostic}");
-        assert_eq!(diagnostic["mid"], Value::Null, "{diagnostic}");
+        assert_eq!(diagnostic.get("id"), Some(&Value::Null), "{diagnostic}");
+        assert_eq!(diagnostic.get("mid"), Some(&Value::Null), "{diagnostic}");
     }
     assert_eq!(project.code_links("REQ-LOGIN"), [] as [&str; 0]);
+    unchanged(&before, &documents(&project.tree()), "reporting markers");
 
     // The ID of REQ-AUDIT changed by hand, and REQ-LOGIN-AUDIT removed by hand.
     let text = project.read("docs/req.mara.md");
@@ -215,6 +220,7 @@ fn reports_markers_that_do_not_resolve() {
         "docs/req.mara.md",
         format!("{}{}", &text[..removed], &text[end..]),
     );
+    let edited = documents(&project.tree());
     let unresolved: Vec<u64> = project
         .problems()
         .into_iter()
@@ -226,11 +232,7 @@ fn reports_markers_that_do_not_resolve() {
         .collect();
     assert_eq!(unresolved, [1, 2, 3]);
     assert_eq!(project.code_links("REQ-AUDITED"), [] as [&str; 0]);
-    let mut changed = before;
-    changed.remove("docs/req.mara.md");
-    let mut after = documents(&project.tree());
-    after.remove("docs/req.mara.md");
-    unchanged(&changed, &after, "reporting markers");
+    unchanged(&edited, &documents(&project.tree()), "after the edit");
 }
 
 #[test]
@@ -299,13 +301,15 @@ fn links_copies_and_repeated_ids_to_each() {
         "A second item with the ID.",
     );
     let text = project.read("docs/req.mara.md");
-    project.write("docs/req.mara.md", format!("{text}{twin}"));
-    let codes: Vec<String> = project
-        .problems()
-        .into_iter()
-        .map(|(code, ..)| code)
-        .collect();
-    assert!(codes.iter().all(|code| code == "duplicate-id"), "{codes:?}");
+    let text = text + &twin;
+    project.write("docs/req.mara.md", &text);
+    let second = text.rfind("| ID | REQ-LOGIN |").unwrap();
+    let duplicate = (
+        "duplicate-id".to_owned(),
+        "docs/req.mara.md".to_owned(),
+        text[..second].lines().count() as u64 + 1,
+    );
+    assert_eq!(project.problems(), [duplicate], "at the second holder");
     let file = project.json(&["relation", "list", "src/one/copy.rs:2"], 0);
     let mids: Vec<&str> = file["connections"]
         .as_array()
@@ -375,7 +379,12 @@ fn a_code_table_without_languages_declares_none() {
     );
     assert_eq!(project.problems(), []);
     assert_eq!(project.code_links("REQ-LOGIN"), [] as [&str; 0]);
-    project.json(&["search", "log"], 0);
+    let found = project.json(&["search", "log"], 0);
+    let mut ids: Vec<&str> = (found["results"].as_array().unwrap().iter())
+        .map(|hit| hit["id"].as_str().unwrap())
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["REQ-AUDIT", "REQ-LOGIN", "REQ-LOGIN-AUDIT"]);
 }
 
 /// A code file whose name ends in `.mara.md`, outside the document patterns, is read as code.

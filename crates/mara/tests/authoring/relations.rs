@@ -168,7 +168,6 @@ fn removes_that_row_and_nothing_else() {
     project
         .run(&["relation", "remove", "REQ-SOURCE", "satisfies", &mid(2)])
         .ok();
-    assert_eq!(project.read(REQS), expected.replacen(&here, "", 1));
     assert_eq!(project.read(REQS), reqs);
     assert_eq!(project.read(NEEDS), needs);
     let tree = project.tree();

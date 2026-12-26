@@ -2,13 +2,21 @@
 
 //! Check template selection, write order and conflicts through the CLI in disposable projects.
 
+#[path = "support/command.rs"]
+mod command;
+#[cfg(debug_assertions)]
+#[path = "support/pauses.rs"]
+mod pauses;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Output;
 use std::time::SystemTime;
 
 use serde_json::{Value, json};
+
+use command::mara;
 
 /// The schema and the configuration of every template.
 const SCHEMA: &str = ".mara/schema.toml";
@@ -58,26 +66,9 @@ impl Dir {
     }
 
     fn run(&self, args: &[&str]) -> Run {
-        let child = command(&self.root, args).spawn().expect("start mara");
-        Run::of(child, args)
+        let output = mara(&self.root).args(args).output().expect("run mara");
+        Run::of(output, args)
     }
-}
-
-/// `mara <args>` in `directory` with an empty environment, so it reaches no user configuration.
-fn command(directory: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
-    command
-        .args(args)
-        .current_dir(directory)
-        .env_clear()
-        // cargo-affected names the file for this test's coverage; without it an instrumented
-        // `mara` writes a profile into the directory it runs in.
-        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-        .env("MARA_NO_DAEMON", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    command
 }
 
 /// One finished `mara` process.
@@ -90,8 +81,7 @@ struct Run {
 }
 
 impl Run {
-    fn of(child: Child, args: &[&str]) -> Run {
-        let output = child.wait_with_output().expect("wait for mara");
+    fn of(output: Output, args: &[&str]) -> Run {
         Run {
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             status: output.status.code().expect("mara exits"),
@@ -115,8 +105,16 @@ impl Run {
     }
 }
 
-/// Every entry below `root`: a directory as `None`, a file or link with its bytes and mtime.
-type Tree = BTreeMap<String, Option<(Vec<u8>, SystemTime)>>;
+/// An entry of a directory tree. A symbolic link is recorded by its target, never followed.
+#[derive(PartialEq)]
+enum Entry {
+    Directory,
+    File(Vec<u8>, SystemTime),
+    Link(PathBuf, SystemTime),
+}
+
+/// Every entry below a directory, by its path relative to it.
+type Tree = BTreeMap<String, Entry>;
 
 fn tree(root: &Path) -> Tree {
     fn walk(root: &Path, directory: &Path, out: &mut Tree) {
@@ -129,12 +127,19 @@ fn tree(root: &Path) -> Tree {
                 .to_string_lossy()
                 .into_owned();
             if metadata.is_dir() {
-                out.insert(relative, None);
+                out.insert(relative, Entry::Directory);
                 walk(root, &path, out);
-            } else {
-                let bytes = fs::read(&path).unwrap_or_default();
-                out.insert(relative, Some((bytes, metadata.modified().unwrap())));
+                continue;
             }
+            let modified = metadata.modified().unwrap();
+            let entry = if metadata.is_symlink() {
+                Entry::Link(fs::read_link(&path).unwrap(), modified)
+            } else {
+                let bytes = fs::read(&path)
+                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+                Entry::File(bytes, modified)
+            };
+            out.insert(relative, entry);
         }
     }
     let mut out = Tree::new();
@@ -256,14 +261,13 @@ fn the_engineering_programs_compile_and_are_listed() {
         .run(&["query", "list", "--limit", "100", "--format", "json"])
         .status(0)
         .json();
-    assert_eq!(listed["next_cursor"], Value::Null);
+    assert_eq!(listed.get("next_cursor"), Some(&Value::Null), "{listed}");
     let mut entries: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for entry in listed["entries"].as_array().unwrap() {
         let kind = entry["kind"].as_str().unwrap();
-        entries
-            .entry(kind)
-            .or_default()
-            .insert(entry["name"].as_str().unwrap());
+        let name = entry["name"].as_str().unwrap();
+        let new = entries.entry(kind).or_default().insert(name);
+        assert!(new, "{kind} {name} is listed twice");
     }
     let set = |names: &[&'static str]| names.iter().copied().collect::<BTreeSet<_>>();
     assert_eq!(
@@ -294,7 +298,24 @@ fn the_engineering_programs_compile_and_are_listed() {
         entries["gate"],
         set(&["implementation-ready", "verified", "release-ready"])
     );
-    assert_eq!(entries["invariant"].len(), 13, "{entries:?}");
+    assert_eq!(
+        entries["invariant"],
+        set(&[
+            "requirement-has-basis",
+            "requirement-verified",
+            "design-has-basis",
+            "risk-assessed",
+            "risk-threatens",
+            "verification-has-method",
+            "verification-has-target",
+            "validation-has-method",
+            "validation-has-target",
+            "term-unique",
+            "term-aliases",
+            "links-to-accepted",
+            "supersedes-retired",
+        ])
+    );
     assert_eq!(entries.len(), 4, "{entries:?}");
 }
 
@@ -487,6 +508,7 @@ fn refuses_a_file_created_while_it_waits_and_leaves_nothing_behind() {
             assert_eq!(error["code"], "changed-file", "{error}");
             assert_eq!(error["diagnostics"][0]["path"], file, "{error}");
             assert_eq!(seen, [""]);
+            assert_eq!(dir.read(file), "the other program's contents", "{file}");
             let mut expected = vec![file.to_owned()];
             if file.starts_with(".mara/rules/") {
                 expected.insert(0, ".mara/rules".into());
@@ -538,7 +560,7 @@ fn refuses_a_file_created_while_it_waits_and_leaves_nothing_behind() {
         }
         let before = tree(&dir.root);
         let mara = dir.root.join(".mara");
-        let (run, _) = paused(&dir, |_, index| {
+        let (run, seen) = paused(&dir, |_, index| {
             if index == 0 {
                 fs::set_permissions(&mara, fs::Permissions::from_mode(0o555)).unwrap();
             }
@@ -548,38 +570,17 @@ fn refuses_a_file_created_while_it_waits_and_leaves_nothing_behind() {
         }
         let error = run.status(1).json()["error"].clone();
         assert_eq!(error["code"], "io-error", "{error}");
+        assert_eq!(seen, [""], "{error}");
         assert_eq!(changed(&before, &tree(&dir.root)), [] as [&str; 0]);
     }
 }
 
-/// Runs `project init --format json` in `dir` with the pause points on. At each pause, calls
-/// `at` with the contents of `paused` and the number of earlier pauses, then removes `paused`.
+/// Runs `project init --format json` in `dir` with the pause points on, as [`pauses::paused`] does.
 #[cfg(debug_assertions)]
-fn paused(dir: &Dir, mut at: impl FnMut(&str, usize)) -> (Run, Vec<String>) {
-    use std::time::{Duration, Instant};
-
-    let pauses = tempfile::Builder::new()
-        .prefix("mara-init-pause-")
-        .tempdir()
-        .unwrap();
+fn paused(dir: &Dir, at: impl FnMut(&str, usize)) -> (Run, Vec<String>) {
     let args = ["project", "init", "--format", "json"];
-    let mut child = command(&dir.root, &args)
-        .env("MARA_TEST_PAUSE", pauses.path())
-        .spawn()
-        .expect("start mara");
-    let paused = pauses.path().join("paused");
-    let mut seen = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while child.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "mara neither pauses nor ends");
-        match fs::read_to_string(&paused) {
-            Ok(contents) => {
-                at(&contents, seen.len());
-                seen.push(contents);
-                fs::remove_file(&paused).unwrap();
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(2)),
-        }
-    }
-    (Run::of(child, &args), seen)
+    let mut command = mara(&dir.root);
+    command.args(args);
+    let (output, seen) = pauses::paused(command, at);
+    (Run::of(output, &args), seen)
 }

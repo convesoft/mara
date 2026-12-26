@@ -362,13 +362,6 @@ impl Fault {
     }
 }
 
-/// The offsets where the lines of `text` start.
-fn line_starts(text: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
-        .collect()
-}
-
 /// The location of byte offset `at` of `text`, a file at `path` whose lines start at `lines`.
 fn locate(path: &str, text: &str, lines: &[usize], at: usize) -> Location {
     let at = at.min(text.len());

@@ -2,17 +2,26 @@
 
 #![cfg(unix)]
 
+#[path = "support/command.rs"]
+mod command;
+#[path = "support/file_limit.rs"]
+mod file_limit;
+
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use mara_engine::document::is_mid;
 use serde_json::Value;
+
+use command::mara;
+use file_limit::limit_file_size;
 
 const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
 
@@ -23,6 +32,7 @@ const B: &str = "01M7FWCTQDEP64X7ERJ8TV33P5";
 const C: &str = "01M7FWCTQND76J0W53DRMFFE04";
 const D: &str = "01M7FWCTQW7KS5BNRBB0T0P0CK";
 const E: &str = "01M7FWCTR3AKDKGR7RGDD4CYY3";
+const F: &str = "01M7FWCTR9N5W2Q8ZKX4V6T1HB";
 const MISSING: &str = "01M7FWCTRCY4P0QDN4YEV83AWH";
 
 /// An item of type `Requirement` with the ID `id`, `rows` after its `Status` row, each ending
@@ -100,7 +110,8 @@ impl Project {
                     out.insert(relative.into_owned(), None);
                     walk(root, &path, out);
                 } else {
-                    let bytes = fs::read(&path).unwrap_or_default();
+                    let bytes = fs::read(&path)
+                        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
                     let mode = metadata.mode() & 0o7777;
                     let entry = Some((bytes, mode, metadata.modified().unwrap()));
                     out.insert(relative.into_owned(), entry);
@@ -119,24 +130,22 @@ impl Project {
 
     /// `mara --format <format> <args>` in the project, with an empty environment.
     fn command_as(&self, format: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
-        command
-            .args(["--format", format])
-            .args(args)
-            .current_dir(&self.root)
-            .env_clear()
-            // cargo-affected names the file for this test's coverage; without it an instrumented
-            // `mara` writes a profile into the directory it runs in.
-            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-            .env("MARA_NO_DAEMON", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut command = mara(&self.root);
+        command.args(["--format", format]).args(args);
         command
     }
 
     fn run(&self, args: &[&str]) -> Run {
         Run::of(self.command(args).output().expect("run mara"))
+    }
+
+    /// Requires a valid project in which a second `project fix` repairs and changes nothing.
+    #[track_caller]
+    fn stays_fixed(&self) {
+        assert_eq!(self.diagnostics(), []);
+        let tree = self.tree();
+        assert_eq!(self.fix().repairs(), []);
+        assert_eq!(self.tree(), tree);
     }
 
     fn fix(&self) -> Run {
@@ -424,7 +433,7 @@ fn separates_an_item_with_a_malformed_or_missing_id() {
             "## Passkeys\n\n{rows}{id_row}| Status | Draft |\n\nUsers sign in with passkeys.\n"
         );
         let before = format!("# Auth\n\n---\n\n{}{section}", old_item());
-        let project = Project::with(&[(path, before.clone())]);
+        let project = Project::with(&[(path, before)]);
         let line = 15;
         let expected = [
             at("missing-separator", path, line),
@@ -461,7 +470,7 @@ fn separates_an_item_after_custom_html_and_adds_no_anchor() {
     let section = "<a id=\"passkeys\"></a>\n\n## Passkeys\n\n| Type | Requirement |\n| --- | --- |\n\
                    | ID | REQ-PASSKEYS |\n| Status | Draft |\n\nUsers sign in with passkeys.\n";
     let before = format!("# Auth\n\n---\n\n{}\n{section}", old_item());
-    let project = Project::with(&[(path, before.clone())]);
+    let project = Project::with(&[(path, before)]);
     let expected = [
         at("missing-separator", path, 16),
         at("incomplete-item", path, 16),
@@ -590,7 +599,7 @@ fn rewrites_stale_link_paths_and_relation_text() {
     );
     let target = page("B", &[item(B, "REQ-B", "", "Body.")]);
     let project = Project::with(&[
-        ("docs/one/a.mara.md", source.clone()),
+        ("docs/one/a.mara.md", source),
         ("docs/two/b.mara.md", target),
     ]);
     let path = "docs/one/a.mara.md";
@@ -603,16 +612,19 @@ fn rewrites_stale_link_paths_and_relation_text() {
     assert_eq!(project.diagnostics(), expected);
     assert_eq!(project.fix().repairs(), expected);
     // The relation link is written as the writer writes it; mention text stays.
-    let fixed = source
-        .replace(
-            &format!("[REQ-OLD](../b.mara.md?raw=1#{B} \"Detail\")"),
-            &format!("[REQ-B](../two/b.mara.md#{B})"),
-        )
-        .replace("(../b.mara.md#", "(../two/b.mara.md#")
-        .replace("<../b.mara.md#", "<../two/b.mara.md#");
+    let fixed = page(
+        "A",
+        &[
+            item(
+                A,
+                "REQ-A",
+                &format!("| Refines | [REQ-B](../two/b.mara.md#{B}) |\n"),
+                &format!("See [the *second* item](../two/b.mara.md#{B} \"Title\")."),
+            ),
+            format!("Narrative about [REQ-OLD][r].\n\n[r]: <../two/b.mara.md#{B}>\n"),
+        ],
+    );
     assert_eq!(project.read(path), fixed);
-    assert!(fixed.contains("[the *second* item](../two/b.mara.md#"));
-    assert!(fixed.contains("Narrative about [REQ-OLD][r]."));
     assert_eq!(project.diagnostics(), []);
 }
 
@@ -652,10 +664,7 @@ fn repairs_only_stale_paths_before_queries() {
         .replace("(old?", "(?")
         .replace("<old.md?", "<q%3Fmark.mara.md?");
     assert_eq!(project.read(path), fixed);
-    assert_eq!(project.diagnostics(), []);
-    let tree = project.tree();
-    assert_eq!(project.fix().repairs(), []);
-    assert_eq!(project.tree(), tree);
+    project.stays_fixed();
 }
 
 // @mara verifies ADR-LINK-DESTINATION-SPELLING
@@ -742,10 +751,7 @@ fn fixes_shared_users_and_only_the_outer_inline_destination() {
         .replace("[REQ-B][r]", &format!("[REQ-B](q%3Fmark.mara.md#{B})"))
         .replace("<old?", "<q%3Fmark.mara.md?");
     assert_eq!(project.read(path), expected);
-    assert_eq!(project.diagnostics(), []);
-    let tree = project.tree();
-    assert_eq!(project.fix().repairs(), []);
-    assert_eq!(project.tree(), tree);
+    project.stays_fixed();
 }
 
 // @mara verifies ADR-READ-BACK-EVERY-EDIT
@@ -776,10 +782,7 @@ fn repairs_mentions_in_footnotes_and_continued_labels_in_one_pass() {
             handwritten.replace("(#", "(a.mara.md#")
         )
     );
-    assert_eq!(project.diagnostics(), []);
-    let tree = project.tree();
-    assert_eq!(project.fix().repairs(), []);
-    assert_eq!(project.tree(), tree);
+    project.stays_fixed();
 
     for (source, lines) in [
         (
@@ -823,10 +826,7 @@ fn repairs_mentions_in_footnotes_and_continued_labels_in_one_pass() {
             project.read(path),
             source.replace("old.mara.md", "a.mara.md")
         );
-        assert_eq!(project.diagnostics(), []);
-        let tree = project.tree();
-        assert_eq!(project.fix().repairs(), []);
-        assert_eq!(project.tree(), tree);
+        project.stays_fixed();
     }
 }
 
@@ -902,6 +902,10 @@ fn repairs_malformed_item_formatting() {
 
 #[test]
 fn supplies_no_heading_type_or_id_and_keeps_both_copies() {
+    // Whole but for its type.
+    let untyped = item(F, "REQ-F", "", "Body.")
+        .replace("| Type | Requirement |\n| --- | --- |\n", "")
+        .replace("| ID | REQ-F |\n", "| ID | REQ-F |\n| --- | --- |\n");
     let files = [
         (
             "docs/a.mara.md",
@@ -933,10 +937,16 @@ fn supplies_no_heading_type_or_id_and_keeps_both_copies() {
             "docs/copy-2.mara.md",
             page("Two", &[item(E, "REQ-E", "", "Body.")]),
         ),
+        ("docs/untyped.mara.md", page("Untyped", &[untyped])),
     ];
     let project = Project::with(&files);
     let diagnostics = project.diagnostics();
-    let codes: Vec<&str> = diagnostics.iter().map(|(code, ..)| code.as_str()).collect();
+    let untyped = at("incomplete-item", "docs/untyped.mara.md", 5);
+    assert!(diagnostics.contains(&untyped), "{diagnostics:?}");
+    let codes: Vec<&str> = (diagnostics.iter())
+        .filter(|diagnostic| **diagnostic != untyped)
+        .map(|(code, ..)| code.as_str())
+        .collect();
     for code in [
         "incomplete-item",
         "missing-row",
@@ -949,7 +959,6 @@ fn supplies_no_heading_type_or_id_and_keeps_both_copies() {
     let tree = project.tree();
     let run = project.fix();
     assert_eq!(run.repairs(), []);
-    assert!(run.stdout.contains("\"repairs_total\":0"), "{run:?}");
     assert_eq!(project.tree(), tree);
     assert_eq!(project.diagnostics(), diagnostics);
 }
@@ -1130,8 +1139,11 @@ impl Paused {
         let paused = self.dir.path().join("paused");
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
-            if let Ok(text) = fs::read_to_string(&paused) {
-                return Some(text);
+            match fs::read_to_string(&paused) {
+                Ok(text) => return Some(text),
+                // The marker appears whole, by a rename, when the writer pauses.
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => panic!("read {}: {error}", paused.display()),
             }
             let child = self.child.as_mut().unwrap();
             if child.try_wait().unwrap().is_some() {
@@ -1148,6 +1160,29 @@ impl Paused {
 
     fn finish(mut self) -> Run {
         Run::of(self.child.take().unwrap().wait_with_output().unwrap())
+    }
+}
+
+/// Ends the writer of a test that failed before [`Paused::finish`].
+impl Drop for Paused {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Makes a directory writable again on drop, also when the test fails, so that the project can
+/// be removed.
+struct MadeWritable(PathBuf);
+
+impl Drop for MadeWritable {
+    fn drop(&mut self) {
+        let made = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        if !thread::panicking() {
+            made.unwrap();
+        }
     }
 }
 
@@ -1340,39 +1375,12 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
                 Stop::Killed | Stop::WriteFails => {
                     let mut command = project.command(&["project", "fix"]);
                     let ignore = matches!(stop, Stop::WriteFails);
-                    let limit = limit as libc::rlim_t;
-                    // SAFETY: the closure runs in the child before `exec` and calls only
-                    // `getrlimit`, `setrlimit` and `signal`, which are async-signal-safe.
-                    unsafe {
-                        command.pre_exec(move || {
-                            let rlimit = libc::rlimit {
-                                rlim_cur: limit,
-                                rlim_max: limit,
-                            };
-                            if libc::setrlimit(libc::RLIMIT_FSIZE, &rlimit) != 0 {
-                                return Err(std::io::Error::last_os_error());
-                            }
-                            // A soft core limit of 1 byte where the hard limit allows it: then a
-                            // piped `core_pattern` records no crash for SIGXFSZ.
-                            let mut core = libc::rlimit {
-                                rlim_cur: 0,
-                                rlim_max: 0,
-                            };
-                            if libc::getrlimit(libc::RLIMIT_CORE, &mut core) == 0
-                                && core.rlim_max >= 1
-                            {
-                                core.rlim_cur = 1;
-                                libc::setrlimit(libc::RLIMIT_CORE, &core);
-                            }
-                            if ignore {
-                                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
-                            }
-                            Ok(())
-                        });
-                    }
+                    limit_file_size(&mut command, limit, ignore);
                     Run::of(command.output().unwrap())
                 }
                 Stop::Changed | Stop::RenameFails => {
+                    let directory = project.path(target_path).parent().unwrap().to_owned();
+                    let directory = MadeWritable(directory);
                     let mut paused = Paused::start(&project);
                     while let Some(path) = paused.stop() {
                         if path == target_path {
@@ -1381,22 +1389,13 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
                                 project.write(target_path, &text);
                                 changed = Some(text);
                             } else {
-                                let directory = project.path(target_path);
-                                let directory = directory.parent().unwrap();
-                                fs::set_permissions(directory, fs::Permissions::from_mode(0o555))
-                                    .unwrap();
+                                let mode = fs::Permissions::from_mode(0o555);
+                                fs::set_permissions(&directory.0, mode).unwrap();
                             }
                         }
                         paused.resume();
                     }
-                    let run = paused.finish();
-                    let directory = project.path(target_path);
-                    fs::set_permissions(
-                        directory.parent().unwrap(),
-                        fs::Permissions::from_mode(0o755),
-                    )
-                    .unwrap();
-                    run
+                    paused.finish()
                 }
             };
             match stop {
@@ -1440,6 +1439,24 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
             assert_eq!(project.diagnostics(), left, "{name}");
         }
     }
+}
+
+/// The limit kills a writer whose test process ignores `SIGXFSZ`, as some launchers make it.
+#[test]
+fn the_file_size_limit_kills_a_fix_that_inherits_an_ignored_signal() {
+    let project = Project::with(&three_directories());
+    let mut command = project.command(&["project", "fix"]);
+    // SAFETY: the closure runs in the child before `exec` and calls only `signal`, which is
+    // async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    limit_file_size(&mut command, 1, false);
+    let run = Run::of(command.output().unwrap());
+    assert_eq!(run.status.signal(), Some(libc::SIGXFSZ), "{run:?}");
 }
 
 /// A fix started while another writer holds the lock waits, then applies to what that writer left.

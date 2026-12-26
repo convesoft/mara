@@ -153,11 +153,19 @@ fn evidence_views_read_each_file_once_and_run_one_program() {
             let run = run(&project, args);
             let result: Value = serde_json::from_slice(&run.output.stdout).unwrap();
             assert_eq!(result["diagnostics"], json!([]), "{args:?}");
-            let first = &result["rows"][0]["values"][0];
+            let first = &result["rows"][0]["values"];
             match args {
                 SAVE => assert!(result["rows_written"].as_u64().unwrap() > files),
-                CHANGES => assert_eq!(first, "ambiguous"),
-                _ => assert!(first.is_string(), "{args:?}"),
+                CHANGES => assert_eq!(first[0], "ambiguous"),
+                // The comparison ran. An `unavailable` row would say why it did not.
+                LINKS => assert_eq!(json!([first[0], first[2]]), json!(["", "complete"])),
+                // The path, name, case and state of the first test of the first file. An
+                // `unavailable` row would sort before it.
+                EXECUTION => assert_eq!(
+                    json!([first[0], first[3], first[6], first[7]]),
+                    json!(["src/f0.rs", "t0", "app src/f0.rs new::t0", "pass"])
+                ),
+                _ => assert!(first[0].is_string(), "{args:?}"),
             }
             // The configuration, the schema and the four programs, each hashed too.
             let project_files = 6;

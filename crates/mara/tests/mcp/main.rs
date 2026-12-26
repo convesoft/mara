@@ -3,6 +3,8 @@
 
 #![cfg(unix)]
 
+#[path = "../support/command.rs"]
+mod command;
 mod guide;
 mod parity;
 mod protocol;
@@ -10,8 +12,13 @@ mod writers;
 
 #[path = "../support/requests.rs"]
 mod requests;
+#[path = "../support/parity.rs"]
+mod shared;
 
-pub use requests::{Files, Usage, mcp_request, pair_mids, tool_result, usage};
+pub use requests::{Usage, mcp_request, usage};
+pub use shared::{
+    Files, GATE_PROGRAM, QUERY_ENTRIES, gate_args, pair_mids, same_files, tool_result,
+};
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -55,7 +62,7 @@ impl Dir {
 
     /// Every file below the root with its bytes, and every directory with a trailing `/`.
     pub fn files(&self) -> Files {
-        requests::files(&self.root())
+        shared::files(&self.root())
     }
 
     /// Makes the directory hold exactly `files`, at the same path.
@@ -98,21 +105,20 @@ impl CliRun {
     }
 }
 
-/// Runs `mara --debug-stats --format json <args>` in `directory` in direct mode. Its environment
-/// holds only `MARA_NO_DAEMON`, `LLVM_PROFILE_FILE` when set, and the test process's temporary
-/// directory as `TMPDIR`, so that no evaluation writes under `/tmp` when the test runs elsewhere.
+/// `mara` in `directory` in direct mode, as [`command::mara`] prepares it. Its environment also
+/// holds the test process's temporary directory as `TMPDIR`, so that no evaluation writes under
+/// `/tmp` when the test runs elsewhere.
+pub fn mara(directory: &Path) -> Command {
+    let mut command = command::mara(directory);
+    command.env("TMPDIR", std::env::temp_dir());
+    command
+}
+
+/// Runs `mara --debug-stats --format json <args>` in `directory`.
 pub fn cli(directory: &Path, args: &[&str]) -> CliRun {
-    let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+    let output = mara(directory)
         .args(["--debug-stats", "--format", "json"])
         .args(args)
-        .current_dir(directory)
-        .env_clear()
-        // cargo-affected names the file for this test's coverage; without it an instrumented
-        // `mara` writes a profile into the directory it runs in.
-        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-        .env("MARA_NO_DAEMON", "1")
-        .env("TMPDIR", std::env::temp_dir())
-        .stdin(Stdio::null())
         .output()
         .expect("start mara");
     let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
@@ -160,22 +166,13 @@ impl Call {
 }
 
 impl Server {
-    /// Starts `mara --debug-stats mcp <options>` in `directory` with the environment of [`cli`],
+    /// Starts `mara --debug-stats mcp <options>` in `directory` with the environment of [`mara`],
     /// without initializing it.
     pub fn spawn(directory: &Path, options: &[&str]) -> Server {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_mara"))
+        let mut child = mara(directory)
             .args(["--debug-stats", "mcp"])
             .args(options)
-            .current_dir(directory)
-            .env_clear()
-            // cargo-affected names the file for this test's coverage; without it an instrumented
-            // `mara` writes a profile into the directory it runs in.
-            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-            .env("MARA_NO_DAEMON", "1")
-            .env("TMPDIR", std::env::temp_dir())
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             .spawn()
             .expect("start mara mcp");
         let stdin = child.stdin.take();
@@ -188,10 +185,16 @@ impl Server {
         }
     }
 
-    /// [`Server::spawn`], then the `initialize` handshake.
+    /// [`Server::spawn`], then [`Server::initialize`].
     pub fn start(directory: &Path, options: &[&str]) -> Server {
         let mut server = Server::spawn(directory, options);
-        let response = server.request(
+        server.initialize();
+        server
+    }
+
+    /// The `initialize` handshake. Returns the response to its request.
+    pub fn initialize(&mut self) -> Value {
+        let response = self.request(
             "initialize",
             json!({
                 "protocolVersion": "2025-11-25",
@@ -200,10 +203,10 @@ impl Server {
             }),
         );
         assert_eq!(response["result"]["protocolVersion"], "2025-11-25");
-        server.send_line(
+        self.send_line(
             &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
         );
-        server
+        response
     }
 
     pub fn send_line(&mut self, line: &str) {

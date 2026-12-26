@@ -16,9 +16,10 @@ use mara_engine::facts::{Column, InputDecl, Supplied, check_inputs};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use reporters::report_fixture as fixture;
 use runners::{
-    MalformedOption, NOTES, RUNNERS, Runner, apex, bats_rows, describe, event, lspec, nextest,
-    nextest_rows, pg_prove_rows, pytest, row, runner,
+    MalformedOption, NOTES, RUNNERS, Runner, apex, bats_rows, event, lspec, nextest, nextest_rows,
+    pg_prove_rows, pytest, row, runner, vitest, vitest_test, write_for,
 };
 
 /// A disposable directory with an empty lean project in `project` and a `HOME` of its own.
@@ -125,11 +126,6 @@ impl Dir {
             assert!(message.contains(part), "{args:?}: no {part:?}: {json}");
         }
     }
-}
-
-fn fixture(name: &str) -> String {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/results");
-    fs::read_to_string(directory.join(name)).unwrap()
 }
 
 /// The arguments of `mara results read <reports>` of `reporter` for the candidate `c`, with the
@@ -506,7 +502,7 @@ fn crate_roots_are_found_from_the_canonical_project_root() {
     // The workspace as Cargo names it when it runs through a link to the project.
     let link = dir.root.join("link");
     std::os::unix::fs::symlink(dir.project(), &link).unwrap();
-    describe(&dir, &link);
+    write_for(&dir, "metadata.json", &link);
     assert_eq!(
         dir.rows(&nextest_command(&["junit.xml"])),
         Value::Array(nextest_rows("crates/app"))
@@ -516,7 +512,11 @@ fn crate_roots_are_found_from_the_canonical_project_root() {
     fs::create_dir_all(dir.project().join("shared/crates/app/src")).unwrap();
     fs::create_dir_all(dir.project().join("shared/crates/app/tests/api")).unwrap();
     fs::create_dir(dir.project().join("member")).unwrap();
-    describe(&dir, &dir.project().join("member/../shared"));
+    write_for(
+        &dir,
+        "metadata.json",
+        &dir.project().join("member/../shared"),
+    );
     assert_eq!(
         dir.rows(&nextest_command(&["junit.xml"])),
         Value::Array(nextest_rows("shared/crates/app"))
@@ -1104,6 +1104,45 @@ fn an_apex_case_has_a_row_for_each_file_that_could_declare_its_class() {
             row("OutsideTest.a", "pass", "", "OutsideTest"),
         ])
     );
+}
+
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn an_apex_run_without_an_id_has_its_start_time() {
+    let dir = Dir::with(runner("apex"));
+    let args = runner("apex").command(&["report.json"], runner("apex").value());
+    for id in [None, Some(Value::Null), Some(json!(""))] {
+        let mut report = apex(&[(Value::Null, "GoneTest", "a", "Pass")]);
+        report["summary"] = json!({"testStartTime": "t"});
+        if let Some(id) = id {
+            report["summary"]["testRunId"] = id;
+        }
+        dir.write("report.json", report.to_string());
+        let expected = row("t", "GoneTest.a", (1, "pass"), ("", 0), ("GoneTest", "a"));
+        assert_eq!(dir.rows(&args), json!([expected]), "{report}");
+    }
+}
+
+/// Vitest leaves out the location of a test that it cannot place.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_vitest_case_without_a_location_beside_one_with_it_has_no_line() {
+    let dir = Dir::new();
+    let row = |case: &str, line: u32| row("1", case, (1, "pass"), ("", line), ("", "works"));
+    for location in [None, Some(Value::Null)] {
+        let mut test = vitest_test();
+        test.as_object_mut().unwrap().remove("location");
+        if let Some(location) = location {
+            test["location"] = location;
+        }
+        let report = vitest(&[vitest_test(), test]);
+        dir.write("report.json", report.to_string());
+        assert_eq!(
+            dir.rows(&runner("vitest").command(&["report.json"], "")),
+            json!([row("/a.test.ts:1 works", 1), row("/a.test.ts works", 0)]),
+            "{report}"
+        );
+    }
 }
 
 // @mara verifies REQ-OUTPUT-FILE

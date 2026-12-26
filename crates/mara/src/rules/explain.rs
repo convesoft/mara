@@ -29,7 +29,7 @@ use mara_engine::facts::Relation;
 #[cfg(not(target_arch = "wasm32"))]
 use mara_engine::work::WorkCounts;
 
-use super::{Left, Run, read_rows};
+use super::{Left, Run, printed, read_rows};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{Started, host, private_dir};
 
@@ -191,11 +191,10 @@ impl Replies {
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) struct Exchange<'c> {
     console: &'c mut dyn Console,
+    /// Sends the commands, until the console ends the exchange.
     commands: Option<Sender<String>>,
     output: Receiver<Chunk>,
     replies: Replies,
-    /// Whether the console ended the exchange.
-    ended: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -274,7 +273,6 @@ impl<'c> Exchange<'c> {
             commands: Some(commands),
             output,
             replies: Replies::default(),
-            ended: false,
         })
     }
 
@@ -303,7 +301,7 @@ impl<'c> Exchange<'c> {
                 return;
             }
         };
-        while !self.ended {
+        while self.commands.is_some() {
             match self.replies.next(ended) {
                 Some(reply) => self.receive(reply),
                 None => return,
@@ -312,21 +310,17 @@ impl<'c> Exchange<'c> {
     }
 
     fn receive(&mut self, reply: Reply) {
-        if self.ended {
+        let Some(commands) = &self.commands else {
             return;
-        }
+        };
         match self.console.reply(reply) {
             Some(command) => {
-                if let Some(commands) = &self.commands {
-                    let _ = commands.send(command);
-                }
+                let _ = commands.send(command);
             }
             None => {
-                self.ended = true;
-                if let Some(commands) = self.commands.take() {
-                    // Dropping the sender closes Soufflé's standard input after the command.
-                    let _ = commands.send(EXIT.to_owned());
-                }
+                let _ = commands.send(EXIT.to_owned());
+                // Dropping the sender closes Soufflé's standard input after the command.
+                self.commands = None;
             }
         }
     }
@@ -388,15 +382,16 @@ impl Console for Provenance<'_, '_> {
         match (&mut self.phase, reply) {
             (Phase::Starting, Reply::Json(_)) => {
                 // Soufflé answers only once the evaluation ended and wrote its outputs.
-                let stderr = self.left.printed(evaluation::STDERR);
-                self.stderr_at_ready = stderr.len();
                 let finished = Exit {
                     success: true,
                     limit: None,
                 };
                 let limits = self.run.limits;
-                let rows = evaluation::interpret(self.run.program, finished, &[], &stderr, limits)
-                    .and_then(|()| read_rows(self.left, self.run));
+                let rows = printed(self.left, evaluation::STDERR).and_then(|stderr| {
+                    self.stderr_at_ready = stderr.len();
+                    evaluation::interpret(self.run.program, finished, &[], &stderr, limits)?;
+                    read_rows(self.left, self.run)
+                });
                 match rows {
                     Err(fault) => {
                         self.phase = Phase::Failed(fault);
@@ -440,11 +435,11 @@ impl Provenance<'_, '_> {
     /// The rows and explanations once Soufflé ended as `exit` says, or the fault that left the
     /// evaluation without rows.
     pub(super) fn finish(self, exit: Exit) -> Result<Explained, Fault> {
-        let stderr = self.left.printed(evaluation::STDERR);
         let limits = self.run.limits;
         match self.phase {
             Phase::Failed(fault) => Err(fault),
             Phase::Starting => {
+                let stderr = printed(self.left, evaluation::STDERR)?;
                 #[cfg(target_os = "linux")]
                 if !exit.success
                     && let Some(problem) = super::sandbox::library_fault(self.run.souffle, &stderr)
@@ -463,8 +458,14 @@ impl Provenance<'_, '_> {
                 explainer,
                 broken,
             } => {
-                let after =
-                    String::from_utf8_lossy(&stderr[self.stderr_at_ready.min(stderr.len())..]);
+                let stderr = self.left.printed(evaluation::STDERR);
+                let after = match &stderr {
+                    Ok(stderr) => {
+                        String::from_utf8_lossy(&stderr[self.stderr_at_ready.min(stderr.len())..])
+                    }
+                    // It may hold the message of an abort: the rows stay, the run is not settled.
+                    Err(error) => format!("cannot read what Soufflé printed: {error}").into(),
+                };
                 // How the run ended comes first: a reply cut short by an abort is no JSON.
                 let aborted = aborted(exit, &after);
                 let reason = match (exit.limit, aborted, broken) {
@@ -485,7 +486,7 @@ impl Provenance<'_, '_> {
                         "provenance mode aborted: {}",
                         match after.trim() {
                             "" => "Soufflé failed without a message".to_owned(),
-                            text => quote(text),
+                            text => evaluation::quote(text),
                         }
                     ),
                     (None, false, Some(reason)) => reason,
@@ -519,20 +520,15 @@ fn settled(filled: bool, exit: Exit, after: &str) -> bool {
     filled && exit.limit.is_none() && !aborted(exit, after)
 }
 
-/// At most [`evaluation::QUOTED_BYTES`] of `text`.
-fn quote(text: &str) -> String {
-    let mut end = text.len().min(evaluation::QUOTED_BYTES);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    match end < text.len() {
-        true => format!("{}…", &text[..end]),
-        false => text.to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use mara_engine::evaluation::Limits;
+    use mara_engine::facts::{MARA_DL, Value};
+    use mara_engine::program::{Files, admit};
+
     use super::*;
 
     // @mara verifies REQ-EXPLAIN-OUTCOMES
@@ -560,6 +556,58 @@ mod tests {
             assert_eq!(got, objects, "chunk size {width}");
             assert!(replies.next(true).is_none());
         }
+    }
+
+    /// Standard error that cannot be read once Soufflé answered may hold the message of an abort:
+    /// the rows stay, the row without a proof names the cause, and the run is not settled.
+    // @mara verifies REQ-EXPLAIN-OUTCOMES
+    #[test]
+    fn standard_error_that_cannot_be_read_after_the_rows_leaves_them_unexplained() {
+        let programs = [("p.dl".to_owned(), b".decl r(x: number)\nr(1).\n".to_vec())].into();
+        let files = Files {
+            declarations: MARA_DL.as_bytes(),
+            programs: &programs,
+        };
+        let program = admit("p.dl", &files).expect("admitted");
+        let run = Run {
+            souffle: Path::new("souffle"),
+            program: &program,
+            relations: &[],
+            outputs: &["r"],
+            limits: Limits::with_time(20),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(evaluation::OUTPUT_DIR)).unwrap();
+        fs::write(dir.path().join(evaluation::output_file("r")), "[[1]]").unwrap();
+        let stderr = dir.path().join(evaluation::STDERR);
+        fs::write(&stderr, "").unwrap();
+        let left = dir.path();
+        let mut select = |rows: &Rows| {
+            let values = rows.relations["r"][0].clone();
+            vec![Target {
+                relation: "r".to_owned(),
+                values,
+            }]
+        };
+        let mut console = Provenance::new(&left, &run, &[], &mut select);
+        assert!(console.reply(Reply::Json(serde_json::json!({}))).is_some());
+        fs::remove_file(&stderr).unwrap();
+        // Reading a directory fails.
+        fs::create_dir(&stderr).unwrap();
+        let ended = Exit {
+            success: true,
+            limit: None,
+        };
+        let explained = console.finish(ended).expect("rows");
+        assert_eq!(explained.rows.relations["r"], [[Value::Number(1)]]);
+        let [Err(reason)] = &explained.explanations[..] else {
+            panic!("{:?}", explained.explanations);
+        };
+        assert!(
+            reason.contains("cannot read what Soufflé printed: Is a directory"),
+            "{reason}"
+        );
+        assert!(!explained.settled);
     }
 
     // @mara verifies REQ-EXPLAIN-OUTCOMES

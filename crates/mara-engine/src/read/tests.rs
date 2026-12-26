@@ -1,16 +1,12 @@
 //! Tests of the read operations below every host.
 
-use std::sync::Arc;
+use pulldown_cmark::Options;
 
 use super::distance::within;
 use super::*;
-use crate::document::DocumentKey;
-use crate::hash::Hash;
 use crate::paging::PAGE_BYTES;
-use crate::schema::{Schema, parse_schema};
 use crate::snapshot::edits_allowed;
-use crate::snapshot::{DocumentInput, ParsedFile, SnapshotInputs};
-use crate::work::WorkCounts;
+use crate::snapshot::tests;
 
 const A: &str = "01M7D8DZ2663WP3A037SR2HJH2";
 
@@ -21,12 +17,6 @@ const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\", \"accepted\"]\n
     [relations.satisfies]\ninverse = \"satisfied_by\"\ndescription = \"Satisfies.\"\n\
     targets = { requirement = [\"requirement\"], code = [\"requirement\"] }\nacyclic = true\n";
 
-fn schema() -> Arc<Schema> {
-    let (schema, diagnostics) = parse_schema(".mara/schema.toml", SCHEMA.as_bytes());
-    assert_eq!(diagnostics, []);
-    Arc::new(schema.expect("the schema loads"))
-}
-
 fn item(mid: &str, id: &str, title: &str, rows: &str, body: &str) -> String {
     format!(
         "<a id=\"{mid}\"></a>\n\n### {title}\n\n| Type | Requirement |\n| --- | --- |\n\
@@ -35,18 +25,7 @@ fn item(mid: &str, id: &str, title: &str, rows: &str, body: &str) -> String {
 }
 
 fn snapshot(documents: &[(&str, String)]) -> Snapshot {
-    let inputs = documents
-        .iter()
-        .map(|(path, text)| {
-            let mut work = WorkCounts::default();
-            DocumentInput {
-                path: (*path).to_owned(),
-                key: DocumentKey::new(Hash::of_file(text.as_bytes(), &mut work)),
-                file: Arc::new(ParsedFile::parse(text.as_bytes().to_vec(), &mut work)),
-            }
-        })
-        .collect();
-    SnapshotInputs::new(inputs, Some(schema()), None, None).build(&mut WorkCounts::default())
+    tests::snapshot(documents, Some(tests::schema(SCHEMA)))
 }
 
 fn documents(snapshot: &Snapshot) -> Documents<'_> {
@@ -126,7 +105,7 @@ fn search_matches_exactly_the_words_that_the_rule_allows() {
         variants.push(inserted.clone());
         inserted.insert(0, 'd');
         variants.push(inserted);
-        let mut swapped = base.clone();
+        let mut swapped = base;
         swapped.swap(at, at + 1);
         variants.push(swapped.clone());
         swapped.swap(1, 2);
@@ -203,21 +182,19 @@ fn get_cuts_a_large_node_into_portions_that_concatenate_to_it() {
     );
     let snapshot = snapshot(&[("docs/a.mara.md", text)]);
     let documents = documents(&snapshot);
-    let whole = snapshot.item(0);
     let (mut rows, mut content, mut cursor) = (Vec::<RowPart>::new(), String::new(), None);
     let mut pages = 0;
     loop {
         let portion = get(&documents, "REQ-BIG", cursor.as_ref()).unwrap();
         assert!(portion.json.len() <= PAGE_BYTES);
-        if !content.is_empty() || !portion.content.is_empty() {
-            assert!(
-                portion.rows.is_empty() || content.is_empty(),
-                "rows come first"
-            );
-        }
+        assert!(
+            portion.rows.is_empty() || content.is_empty(),
+            "rows come first"
+        );
         for part in portion.rows {
             match rows.last_mut() {
                 Some(last) if last.partial => {
+                    assert_eq!((&part.key, part.line), (&last.key, last.line));
                     last.value.push_str(&part.value);
                     last.partial = part.partial;
                 }
@@ -232,11 +209,21 @@ fn get_cuts_a_large_node_into_portions_that_concatenate_to_it() {
         }
     }
     assert!(pages > 3);
-    let values: Vec<&str> = rows.iter().map(|row| row.value.as_str()).collect();
-    let expected: Vec<&str> = whole.rows.iter().map(|row| row.value.as_str()).collect();
-    assert_eq!(values, expected);
+    let expected = [
+        ("Type", "Requirement", 5),
+        ("ID", "REQ-BIG", 7),
+        ("Status", "Draft", 8),
+        ("Owner", &long_value, 9),
+    ];
+    let expected = expected.map(|(key, value, line)| RowPart {
+        key: key.to_owned(),
+        value: value.to_owned(),
+        line,
+        partial: false,
+    });
+    assert_eq!(rows, expected);
     let contents = std::str::from_utf8(&snapshot.documents()[0].file.contents).unwrap();
-    assert_eq!(content, &contents[whole.body.clone()]);
+    assert_eq!(content, &contents[snapshot.item(0).body.clone()]);
 }
 
 #[test]
@@ -259,9 +246,10 @@ fn words_that_share_a_hash_slow_only_their_lookups_and_still_match_by_the_rule()
     one[4] = '一';
     let mut two = one.clone();
     two.swap(0, 1);
-    let mut shorter = first.clone();
+    let mut shorter = first;
     shorter.remove(8);
     words.extend([one, two, shorter].map(|chars| chars.into_iter().collect::<String>()));
+    words.push("unrelated".to_owned());
     let text = words.join("\n\n---\n\n");
     let snapshot = snapshot(&[("docs/w.mara.md", text)]);
     let chars = |word: &str| -> Vec<char> { word.chars().collect() };
@@ -273,7 +261,12 @@ fn words_that_share_a_hash_slow_only_their_lookups_and_still_match_by_the_rule()
             colliding.iter().all(|w| candidates.contains(w)),
             "{word}: {candidates:?}"
         );
+        assert!(
+            !candidates.contains(&"unrelated"),
+            "{word} finds a word that shares no hash with it"
+        );
     }
+    assert_eq!(index.candidates(&chars("unrelated")), ["unrelated"]);
     // Search still returns exactly the words within two edits.
     let documents = documents(&snapshot);
     for query in &words {
@@ -295,14 +288,16 @@ fn words_that_share_a_hash_slow_only_their_lookups_and_still_match_by_the_rule()
     }
 }
 
+/// The Markdown that these tests have `pulldown-cmark` read.
+const OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_FOOTNOTES)
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS);
+
 /// What `pulldown-cmark` renders of `range` of `text`, with a space where the parser ends a
 /// word: a break, inline HTML and the edges of a block.
 fn rendered(text: &str, range: std::ops::Range<usize>) -> String {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS;
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
     let inline = |tag: &Tag<'_>| {
         matches!(
             tag,
@@ -320,7 +315,7 @@ fn rendered(text: &str, range: std::ops::Range<usize>) -> String {
         )
     };
     let mut out = String::new();
-    for (event, span) in Parser::new_ext(text, options).into_offset_iter() {
+    for (event, span) in Parser::new_ext(text, OPTIONS).into_offset_iter() {
         if span.start < range.start || span.end > range.end {
             continue;
         }
@@ -341,36 +336,79 @@ fn rendered(text: &str, range: std::ops::Range<usize>) -> String {
 fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source() {
     use crate::document::{Node, Zone, words};
     use std::collections::{BTreeMap, BTreeSet};
-    // Each construct, and whether it runs over lines.
-    let constructs: &[(&str, bool)] = &[
-        ("plain words here", false),
+    // Each construct, whether it runs over lines, and the words that do not start where the
+    // source first spells them, each with the source from where it does: a word that starts in
+    // an entity, a word in a code span over lines, and a word that a label spells before the text.
+    type Construct = (&'static str, bool, &'static [(&'static str, &'static str)]);
+    let constructs: &[Construct] = &[
+        ("plain words here", false, &[]),
         (
             "*em* and **strong** and _under_ and __double__ and ~~struck~~",
             false,
+            &[],
         ),
-        ("an [inline link](https://x.test/destination) here", false),
-        ("a [reference link][r] and [r][] and [shortcut] here", false),
+        (
+            "an [inline link](https://x.test/destination) here",
+            false,
+            &[],
+        ),
+        (
+            "a [reference link][r] and [r][] and [shortcut] here",
+            false,
+            &[("r", "r][] and")],
+        ),
         (
             "an <https://auto.test/path> and <mail@auto.test> here",
             false,
+            &[],
         ),
-        ("an ![image alt](https://x.test/i.png) here", false),
-        ("`one` and ``two `tick` two`` and ```three``three```", false),
-        ("` spaced ` and `   ` and ` a\\|needle `", false),
-        ("x` a\nb `y and `aaaa\nbbbb` tail", true),
-        ("three `a1\nb2\nc3` lines", true),
-        ("`\nnewline first `", true),
-        ("`a\n spaced second`", true),
-        ("caf&eacute; &#233;t&#xe9; &amp; done", false),
-        ("\\*not em\\* and \\[bracket\\] and a\\|pipe", false),
-        ("soft\nbreak and *emphasised\nwrapped* words", true),
+        ("an ![image alt](https://x.test/i.png) here", false, &[]),
+        (
+            "`one` and ``two `tick` two`` and ```three``three```",
+            false,
+            &[],
+        ),
+        ("` spaced ` and `   ` and ` a\\|needle `", false, &[]),
+        (
+            "x` a\nb `y and `aaaa\nbbbb` tail",
+            true,
+            &[
+                ("xa", "x`"),
+                ("by", "` a"),
+                ("aaaa", "`aaaa"),
+                ("bbbb", "`aaaa"),
+            ],
+        ),
+        (
+            "three `a1\nb2\nc3` lines",
+            true,
+            &[("a1", "`a1"), ("b2", "`a1"), ("c3", "`a1")],
+        ),
+        (
+            "`\nnewline first `",
+            true,
+            &[("newline", "`"), ("first", "`")],
+        ),
+        (
+            "`a\n spaced second`",
+            true,
+            &[("a", "`a"), ("spaced", "`a"), ("second", "`a")],
+        ),
+        (
+            "caf&eacute; &#233;t&#xe9; &amp; done",
+            false,
+            &[("café", "caf&eacute;"), ("été", "&#233;")],
+        ),
+        ("\\*not em\\* and \\[bracket\\] and a\\|pipe", false, &[]),
+        ("soft\nbreak and *emphasised\nwrapped* words", true, &[]),
         (
             "hard  \nbreak and *hard  \nwrapped* and back\\\nslash",
             true,
+            &[],
         ),
-        ("[link\ntext over lines](https://x.test/d) tail", true),
-        ("<span title=\"t\">inline html</span> tail", false),
-        ("<span\ntitle=\"x\">wrapped html</span> tail", true),
+        ("[link\ntext over lines](https://x.test/d) tail", true, &[]),
+        ("<span title=\"t\">inline html</span> tail", false, &[]),
+        ("<span\ntitle=\"x\">wrapped html</span> tail", true, &[]),
     ];
     let zones = [
         "title",
@@ -384,12 +422,12 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
     ];
     for nl in ["\n", "\r\n", "\r"] {
         let mut text = String::new();
-        // Case number, zone, construct, the snippet's range, and the words of its zone that
-        // the template adds.
+        // Case number, zone, construct, its words that start elsewhere, the snippet's range, and
+        // the words of its zone that the template adds.
         let mut cases = Vec::new();
         let mut n = 0u32;
         for zone in zones {
-            for &(construct, lines) in constructs {
+            for &(construct, lines, moved) in constructs {
                 if lines && matches!(zone, "title" | "heading" | "metadata") {
                     continue;
                 }
@@ -438,6 +476,7 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
                         n,
                         zone,
                         construct,
+                        moved,
                         start_of..start_of + snippet.len(),
                         vec![],
                     ));
@@ -453,7 +492,7 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
                 if zone == "lead" {
                     text.push_str(&format!("{nl}{nl}### Plain{nl}{nl}| Type | Requirement |{nl}| --- | --- |{nl}| ID | {id} |{nl}| Status | Draft |{nl}{nl}Body text."));
                 }
-                cases.push((n, zone, construct, start..end, fixed.to_vec()));
+                cases.push((n, zone, construct, moved, start..end, fixed.to_vec()));
             }
         }
         text.push_str(&format!(
@@ -467,11 +506,8 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
         };
         let snapshot = snapshot(&[("docs/c.mara.md", text.clone())]);
         let documents = documents(&snapshot);
-        let line_of = |at: usize| 1 + crate::read::tests::breaks(&text[..at]);
-        // The start of each code span over several lines, with the words the parser rendered of
-        // it: a word in one has that position.
-        let code_starts = multi_line_code_spans(&parsed);
-        for (n, zone, construct, range, fixed) in cases {
+        let line_of = |at: usize| 1 + text[..at].matches(nl).count();
+        for (n, zone, construct, moved, range, fixed) in cases {
             let case = format!("{zone}, {construct:?}, {nl:?}");
             let node = match zone {
                 "narrative" => {
@@ -491,7 +527,8 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
                 _ => Zone::Body,
             };
             // The words indexed in the zone are those of what the parser rendered.
-            let mut expected: BTreeSet<String> = words(&rendered(&parsed, range.clone())).collect();
+            let snippet: BTreeSet<String> = words(&rendered(&parsed, range.clone())).collect();
+            let mut expected = snippet.clone();
             expected.extend(fixed.iter().map(|w| (*w).to_owned()));
             let mut postings: BTreeMap<String, Vec<(Zone, usize)>> = BTreeMap::new();
             for word in &snapshot.documents()[0].file.document.words {
@@ -509,20 +546,48 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
                 .map(|(word, _)| word.clone())
                 .collect();
             assert_eq!(indexed, expected, "{case}");
-            // Every posting points at the first character of its word in the original bytes,
-            // or at the start of the entity that renders it.
+            // The posting of a word of the snippet points at its first occurrence there, and every
+            // other one at its word in the line of the node's template that holds its zone.
+            let own = match node {
+                Node::Item(item) => snapshot.item(item).span.clone(),
+                Node::Unit(unit) => snapshot.unit(unit).span.clone(),
+            };
+            let id_row = format!("| ID | REQ-C{n} |");
+            let anchor = format!("<a id=\"{}\"></a>", mid(n));
             for (word, list) in &postings {
-                for &(_, at) in list {
-                    let first = text[at..].chars().next().unwrap();
-                    let lowered: String = first.to_lowercase().collect();
-                    let in_code = code_starts
-                        .get(&at)
-                        .is_some_and(|words| words.contains(word));
-                    assert!(
-                        word.starts_with(&lowered) || first == '&' || in_code,
-                        "{case}: {word} at {at}: {:?}",
-                        &text[at..(at + 12).min(text.len())]
-                    );
+                for &(posted, at) in list {
+                    if posted == zone_of && snippet.contains(word) {
+                        let source = &text[range.clone()];
+                        let first = match moved.iter().find(|(name, _)| name == word) {
+                            Some((_, from)) => source.find(from),
+                            None => (source.match_indices(word.as_str()))
+                                .map(|(at, _)| at)
+                                .find(|&at| spelled(source, at) == word),
+                        };
+                        assert_eq!(
+                            Some(at),
+                            first.map(|first| range.start + first),
+                            "{case}: {word}"
+                        );
+                    } else {
+                        assert_eq!(spelled(&text, at).to_lowercase(), *word, "{case}: {at}");
+                        let start = text[..at].rfind(['\n', '\r']).map_or(0, |end| end + 1);
+                        let line = text[start..].lines().next().unwrap();
+                        let line = line.split('\r').next().unwrap();
+                        let placed = match posted {
+                            Zone::Id => line == id_row || line.contains(&anchor),
+                            Zone::Title => line == "### Plain",
+                            Zone::Metadata => {
+                                ["| Type | Requirement |", "| Status | Draft |"].contains(&line)
+                            }
+                            Zone::Body => line == "Body text.",
+                            Zone::Heading => false,
+                        };
+                        assert!(
+                            placed && own.contains(&at),
+                            "{case}: {word} of {posted:?} in {line:?}"
+                        );
+                    }
                 }
                 // The excerpt for the word is the line of its first occurrence in the node.
                 let first_at = list.iter().map(|&(_, at)| at).min().unwrap();
@@ -564,7 +629,7 @@ fn indexed_text_is_what_the_markdown_parser_renders_with_offsets_in_the_source()
                     .iter()
                     .find(|row| row.name == "owner")
                     .unwrap();
-                let cell = rendered(&parsed, range.clone());
+                let cell = rendered(&parsed, range);
                 assert_eq!(
                     row.text,
                     cell.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -594,16 +659,6 @@ fn node_location(snapshot: &Snapshot, node: crate::document::Node) -> (String, u
             )
         }
     }
-}
-
-/// The line breaks in `text`: LF, CRLF or a lone CR.
-pub(crate) fn breaks(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    (0..bytes.len())
-        .filter(|&at| {
-            bytes[at] == b'\n' || (bytes[at] == b'\r' && bytes.get(at + 1) != Some(&b'\n'))
-        })
-        .count()
 }
 
 /// The `n`th test MID: a canonical uppercase ULID.
@@ -693,7 +748,7 @@ fn no_read_panics_on_random_markdown() {
                     .collect()
             }
         };
-        let snapshot = snapshot(&[("docs/f.mara.md", text.clone())]);
+        let snapshot = snapshot(&[("docs/f.mara.md", text)]);
         let documents = documents(&snapshot);
         let walk = |query: &str| {
             let mut cursor = None;
@@ -727,41 +782,14 @@ fn no_read_panics_on_random_markdown() {
     }
 }
 
-/// The start of each code span of `text` that runs over several lines, with the words of what
-/// `pulldown-cmark` rendered of it, the first of each word starting in it included.
-fn multi_line_code_spans(text: &str) -> std::collections::BTreeMap<usize, Vec<String>> {
-    use pulldown_cmark::{Event, Options, Parser};
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS;
-    let mut starts = std::collections::BTreeMap::new();
-    let mut events = Parser::new_ext(text, options).into_offset_iter().peekable();
-    let mut before = String::new();
-    while let Some((event, span)) = events.next() {
-        match event {
-            Event::Code(code) if text[span.clone()].contains(['\n', '\r']) => {
-                // A word that starts in the span may run on into the text after it.
-                let after = match events.peek() {
-                    Some((Event::Text(after), _)) => after.to_string(),
-                    _ => String::new(),
-                };
-                let joined = format!("{code}{after}");
-                let mut words: Vec<String> = crate::document::words(&joined).collect();
-                // A word that runs from the text before into the span starts before it.
-                if before.ends_with(|c: char| c.is_alphanumeric())
-                    && code.starts_with(|c: char| c.is_alphanumeric())
-                {
-                    words.remove(0);
-                }
-                starts.insert(span.start, words);
-                before = code.to_string();
-            }
-            Event::Text(t) | Event::Code(t) => before = t.to_string(),
-            _ => before.clear(),
-        }
+/// The run of letters and digits of `text` that starts at `at`; empty inside such a run.
+fn spelled(text: &str, at: usize) -> &str {
+    let (before, rest) = text.split_at(at);
+    let end = rest.find(|c: char| !c.is_alphanumeric());
+    match before.ends_with(char::is_alphanumeric) {
+        true => "",
+        false => &rest[..end.unwrap_or(rest.len())],
     }
-    starts
 }
 
 #[test]

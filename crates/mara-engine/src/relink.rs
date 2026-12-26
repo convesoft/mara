@@ -12,7 +12,8 @@ use std::ops::Range;
 
 use crate::diagnostic::Diagnostic;
 use crate::document::{
-    Document, Reference, ReferenceKind, has_scheme, is_mid, label_name, lines, url_path_and_suffix,
+    Document, Reference, ReferenceKind, has_scheme, is_mid, label_name, line_count,
+    url_path_and_suffix,
 };
 use crate::snapshot::{Edge, EdgeSource, Snapshot};
 use crate::validation::{is_id, list, resolve};
@@ -185,7 +186,9 @@ pub fn move_item(
         },
         _ => return Err(ambiguous(snapshot, copies, "MID", mid)),
     };
-    let (moved, references) = moved_text(snapshot, item, destination)?;
+    let source = snapshot.items()[item].document;
+    let source_text = text(snapshot, source)?;
+    let (moved, references) = moved_text(snapshot, item, source_text, destination)?;
     if let Some(copy) = present
         && item_text(snapshot, copy)? != moved
     {
@@ -196,8 +199,6 @@ pub fn move_item(
         );
         return Err(error);
     }
-    let source = snapshot.items()[item].document;
-    let source_text = text(snapshot, source)?;
     let span = snapshot.item(item).span.clone();
     let empty = Document::default();
     let (destination_text, destination_document) = match target {
@@ -372,21 +373,9 @@ pub fn rename(snapshot: &Snapshot, reference: &str, new_id: &str) -> Result<Rena
             }
         };
         let path = &snapshot.documents()[edge.document].path;
-        let (range, label) = links::relabel(contents, &link.span, &link.text, new_id)
+        let splice = links::relabel(contents, &link.span, &link.text, new_id)
+            .and_then(|(range, label)| rewrite(snapshot, edge, contents, range, label))
             .ok_or_else(|| unlocatable(path, link.line, "its text"))?;
-        let splice = match (edge.source, edge.item) {
-            (EdgeSource::Row(row), Some(source)) => {
-                let row = &snapshot.item(source).rows[row];
-                let value = in_value(contents, &row.value_span, &range, &label)
-                    .ok_or_else(|| unlocatable(path, link.line, "its text"))?;
-                set_value(row, &value)
-            }
-            _ => Splice {
-                range,
-                text: label,
-                expect: Expect::Bytes,
-            },
-        };
         let entry = documents.entry(edge.document).or_default();
         entry.0 |= !relation;
         entry.1.push(splice);
@@ -488,15 +477,16 @@ fn unlocatable(path: &str, line: usize, part: &str) -> RelinkError {
     }
 }
 
-/// The bytes of the item at `item` as they go into the document at `destination`: each of its
-/// links to itself names the destination, and each other link the file it named before.
+/// The bytes of the item at `item`, in a document of the text `contents`, as they go into the
+/// document at `destination`: each of its links to itself names the destination, and each other
+/// link the file it named before.
 fn moved_text(
     snapshot: &Snapshot,
     item: usize,
+    contents: &str,
     destination: &str,
 ) -> Result<(String, Vec<LinkReading>), RelinkError> {
     let document = &snapshot.documents()[snapshot.items()[item].document];
-    let contents = text(snapshot, snapshot.items()[item].document)?;
     let parsed = snapshot.item(item);
     let span = parsed.span.clone();
     let from = document.path.as_str();
@@ -506,12 +496,7 @@ fn moved_text(
     let first = references.partition_point(|reference| reference.span.start < span.start);
     let own =
         &references[first..references.partition_point(|reference| reference.span.start < span.end)];
-    let line = |at: usize| {
-        lines(&contents[..at])
-            .filter(|line| line.ends_with(['\n', '\r']))
-            .count()
-            + 1
-    };
+    let line = |at: usize| line_count(&contents[..at]) + 1;
     for reference in own {
         let Some(definition) = &reference.definition else {
             continue;
@@ -682,21 +667,10 @@ fn retarget(
             }
             continue;
         }
-        let range = links::inline_path(contents, &link.span, &reference.destination)
+        let splice = links::inline_path(contents, &link.span, &reference.destination)
+            .and_then(|range| rewrite(snapshot, edge, contents, range, path))
             .ok_or_else(unlocatable)?;
-        splices.push(match (edge.source, edge.item) {
-            (EdgeSource::Row(row), Some(item)) => {
-                let row = &snapshot.item(item).rows[row];
-                let value =
-                    in_value(contents, &row.value_span, &range, &path).ok_or_else(unlocatable)?;
-                set_value(row, &value)
-            }
-            _ => Splice {
-                range,
-                text: path,
-                expect: Expect::Bytes,
-            },
-        });
+        splices.push(splice);
     }
     // What a rewritten definition decides reads differently, so the edit writes it too, as it is.
     for reference in &parsed.references {
@@ -713,6 +687,29 @@ fn retarget(
         }
     }
     Ok(splices)
+}
+
+/// The splice that replaces the bytes `range` of `contents`, in the link of `edge`, by `text`: for
+/// a relation it writes the value of its row, or is `None` when `range` lies outside that value.
+fn rewrite(
+    snapshot: &Snapshot,
+    edge: &Edge,
+    contents: &str,
+    range: Range<usize>,
+    text: String,
+) -> Option<Splice> {
+    match (edge.source, edge.item) {
+        (EdgeSource::Row(row), Some(item)) => {
+            let row = &snapshot.item(item).rows[row];
+            let value = in_value(contents, &row.value_span, &range, &text)?;
+            Some(set_value(row, &value))
+        }
+        _ => Some(Splice {
+            range,
+            text,
+            expect: Expect::Bytes,
+        }),
+    }
 }
 
 /// The value written at `value` of `contents` with its bytes `range` replaced by `text`, or

@@ -4,9 +4,9 @@ use std::fs;
 
 use serde_json::Value;
 
-use crate::{Project, document, item, line_of, link, mid};
+use crate::{CONFIG, Project, document, item, line_of, link, mid};
 
-fn get(project: &Project, node: &str) -> Value {
+pub fn get(project: &Project, node: &str) -> Value {
     project.run(&["get", node, "--format", "json"]).ok().json()
 }
 
@@ -84,12 +84,52 @@ fn by_id_and_by_mid_alike_without_neighbours() {
         ]
     );
     assert_eq!(by_id["content"], "Alpha body, first line.\nSecond line.");
-    assert_eq!(by_id["next_cursor"], Value::Null);
+    assert_eq!(by_id.get("next_cursor"), Some(&Value::Null), "{by_id}");
     let text = by_id.to_string();
     assert!(
         !text.contains("Linked title") && !text.contains("Linked body"),
         "{text}"
     );
+}
+
+/// The error names the line asked for, without leading zeros, also when no `usize` holds it. A file
+/// that is no text is refused as such first, whatever the line.
+#[test]
+fn a_missing_line_of_code_is_named_however_large() {
+    let project = Project::new();
+    let code = "\n[code]\nformat_version = 1\n\n[code.languages.plain]\ninclude = [\"src/**\"]\n\
+                comment_prefixes = [\"#\"]\n";
+    project.write(".mara/config.toml", &format!("{CONFIG}{code}"));
+    project.write("src/step", "first\nsecond\n");
+    fs::write(project.path("src/binary"), b"\xff\n").unwrap();
+    let largest = usize::MAX.to_string();
+    let larger = "123456789012345678901234567890";
+    for (asked, line) in [
+        ("3", "3"),
+        ("003", "3"),
+        (&largest, &largest),
+        (larger, larger),
+        (&format!("00{larger}"), larger),
+    ] {
+        for (path, code, message) in [
+            (
+                "src/step",
+                "unknown-node",
+                format!("src/step has no line {line}"),
+            ),
+            (
+                "src/binary",
+                "invalid-utf8",
+                "src/binary is not UTF-8 text".to_owned(),
+            ),
+        ] {
+            let node = format!("{path}:{asked}");
+            let run = project.run(&["get", &node, "--format", "json"]).status(1);
+            let error = &run.json()["error"];
+            assert_eq!(error["code"], code, "{node}: {error}");
+            assert_eq!(error["message"], message, "{node}: {error}");
+        }
+    }
 }
 
 // @mara verifies REQ-READ-NODE

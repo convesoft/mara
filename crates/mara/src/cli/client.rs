@@ -23,7 +23,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use mara::caller::{self, Caller};
@@ -135,13 +135,20 @@ fn dispatch(operation: &Operation, context: &Context, args: &Args, json: bool) -
     }
     // Dispatched. A long validation may take any time, as it would in-process, while the
     // daemon says that it still runs; silence past `SILENCE` ends the wait.
-    let frame = loop {
-        let answer = stream
+    let answer: Value = loop {
+        let frame = stream
             .set_read_timeout(Some(SILENCE))
             .and_then(|()| daemon::read_frame(&mut stream));
-        match answer {
-            Ok(Some(frame)) if is_heartbeat(&frame) => {}
-            Ok(Some(frame)) => break frame,
+        match frame {
+            Ok(Some(frame)) => match serde_json::from_slice::<Value>(&frame) {
+                // It only says that the daemon still runs the request.
+                Ok(message) if message["working"] == true => {}
+                Ok(answer) => break answer,
+                Err(error) => {
+                    let why = format!("its answer is not JSON: {error}");
+                    return Sent::Lost { pid, why };
+                }
+            },
             Ok(None) => {
                 let why = "it closed the connection before it answered".to_owned();
                 return Sent::Lost { pid, why };
@@ -162,13 +169,6 @@ fn dispatch(operation: &Operation, context: &Context, args: &Args, json: bool) -
                 let why = format!("its answer could not be read: {error}");
                 return Sent::Lost { pid, why };
             }
-        }
-    };
-    let answer: Value = match serde_json::from_slice(&frame) {
-        Ok(answer) => answer,
-        Err(error) => {
-            let why = format!("its answer is not JSON: {error}");
-            return Sent::Lost { pid, why };
         }
     };
     let pid = answer["pid"]
@@ -266,11 +266,6 @@ fn write_request(stream: &mut UnixStream, message: &Value) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether `frame` only says that the daemon still runs the request.
-fn is_heartbeat(frame: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(frame).is_ok_and(|message| message["working"] == true)
-}
-
 /// The reply and work counts of an answer.
 fn reply(answer: &Value) -> Option<Sent> {
     let reply = Reply {
@@ -336,11 +331,19 @@ fn start_daemon(cwd: &Path, project: Option<&Path>) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0);
-    if let Ok(mut child) = command.spawn() {
-        // Reaped by a thread, so that a long-lived MCP server leaves no zombie.
-        let _ = std::thread::Builder::new()
-            .name("mara-daemon-start".to_owned())
-            .spawn(move || child.wait());
+    // The thread that reaps the launcher also starts it, so that a long-lived MCP server leaves no
+    // zombie, also when the thread cannot start.
+    let (spawned, waiting) = mpsc::channel::<()>();
+    let reaper = std::thread::Builder::new()
+        .name("mara-daemon-start".to_owned())
+        .spawn(move || {
+            let child = command.spawn();
+            drop(spawned);
+            child.and_then(|mut child| child.wait())
+        });
+    if reaper.is_ok() {
+        // Ends once the launcher runs: this process may exit right after its request.
+        let _ = waiting.recv();
     }
 }
 
@@ -405,15 +408,19 @@ pub fn answer(
         }
         None => work,
     };
-    let counts: serde_json::Map<String, Value> = (work.fields().into_iter())
-        .map(|(name, value)| (name.to_owned(), Value::from(value)))
-        .collect();
-    Ok(json!({
+    Ok(reply_json(&reply, &work))
+}
+
+/// The answer to an operation request without the version and process that the sender adds:
+/// `reply`, and the `work` it took.
+pub fn reply_json(reply: &Reply, work: &WorkCounts) -> Value {
+    let counts: Value = work.fields().into_iter().collect();
+    json!({
         "text": reply.text,
         "failed": reply.failed,
         "status": reply.status,
         "work": counts,
-    }))
+    })
 }
 
 /// Whether the operation request `request` writes: its operation does, or it names a file for its

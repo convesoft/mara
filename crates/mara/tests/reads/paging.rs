@@ -5,7 +5,7 @@ use std::fs;
 
 use serde_json::Value;
 
-use crate::{CONFIG, Project, SCHEMA, document, item, link, mid};
+use crate::{CONFIG, Project, SCHEMA, document, item, line_of, link, mid};
 
 const PAGE_BYTES: usize = 65_536;
 /// Requirements that each hold `pageword` and satisfy NEED-HUB.
@@ -52,6 +52,15 @@ const READS: [(&[&str], &str, usize); 4] = [
     (&["schema", "list"], "declarations", 3 + EXTRA_TYPES + 2),
 ];
 
+/// The `next_cursor` of `page`, which every page holds: `None` for the null of the last one.
+fn next_cursor(page: &Value) -> Option<String> {
+    match page.get("next_cursor") {
+        Some(Value::String(cursor)) => Some(cursor.clone()),
+        Some(Value::Null) => None,
+        other => panic!("next_cursor is neither a string nor null: {other:?}"),
+    }
+}
+
 /// Every page of `args`, from the first, following each cursor; each page checked against the
 /// limits.
 fn walk(
@@ -79,7 +88,7 @@ fn walk(
         let page = run.json();
         let count = page[records].as_array().unwrap().len();
         assert!((1..=limit).contains(&count), "{args:?}: {count} records");
-        cursor = page["next_cursor"].as_str().map(str::to_owned);
+        cursor = next_cursor(&page);
         pages.push(page);
         if cursor.is_none() {
             return pages;
@@ -111,7 +120,6 @@ fn following_every_cursor_yields_each_record_once() {
                 "{args:?} by {limit}"
             );
             assert_eq!(pages.len(), total.div_ceil(limit), "{args:?} by {limit}");
-            assert_eq!(pages.last().unwrap()["next_cursor"], Value::Null);
         }
     }
 }
@@ -141,6 +149,13 @@ fn a_cursor_goes_stale_only_when_what_its_result_reads_changes() {
         project.write("README.md", "# Not an input\n");
         project.write("docs/notes.txt", "Not a document.\n");
         with_cursor(&project, args, &cursor).ok();
+        // A cursor of another request belongs to another result, before an input changes and after.
+        let refuses_another_request = || {
+            let other = ["item", "list", "--type", "need"];
+            let run = with_cursor(&project, &other, &cursor).status(1);
+            assert!(run.stderr.contains("error[stale-cursor]"), "{}", run.stderr);
+        };
+        refuses_another_request();
         let text = project.read("docs/a.mara.md");
         project.write("docs/a.mara.md", &format!("{text}\n---\n\nAn edit.\n"));
         let after_edit = with_cursor(&project, args, &cursor);
@@ -168,13 +183,7 @@ fn a_cursor_goes_stale_only_when_what_its_result_reads_changes() {
             );
             assert_eq!(run.stdout, "");
         }
-        // A cursor of another request belongs to another result.
-        let other = with_cursor(&project, &["item", "list", "--type", "need"], &cursor).status(1);
-        assert!(
-            other.stderr.contains("error[stale-cursor]"),
-            "{}",
-            other.stderr
-        );
+        refuses_another_request();
         let garbage = with_cursor(&project, args, "not-a-cursor").status(2);
         assert!(
             garbage.stderr.contains("error[invalid-argument]"),
@@ -225,9 +234,9 @@ fn get_returns_a_large_item_in_portions_that_concatenate_to_it() {
         );
         content.push_str(page["content"].as_str().unwrap());
         pages += 1;
-        match page["next_cursor"].as_str() {
-            Some(next) => cursor = Some(next.to_owned()),
-            None => break,
+        cursor = next_cursor(&page);
+        if cursor.is_none() {
+            break;
         }
     }
     assert!(pages >= 3, "{pages} pages");
@@ -260,11 +269,7 @@ fn a_record_larger_than_a_page_fails_with_a_diagnostic_naming_it() {
             ),
         ]),
     );
-    let link_line = 1 + project
-        .read("docs/a.mara.md")
-        .lines()
-        .position(|l| l.starts_with("| Refines"))
-        .unwrap();
+    let link_line = line_of(&project, "docs/a.mara.md", "| Refines");
     let cases: [(&[&str], String); 3] = [
         (
             &["item", "list"],

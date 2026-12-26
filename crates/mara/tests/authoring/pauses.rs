@@ -6,8 +6,8 @@
 #![cfg(debug_assertions)]
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
-use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -84,8 +84,6 @@ fn run_paused(project: &Project, args: &[&str], mut at: impl FnMut(&str, usize))
         .unwrap();
     let mut child = crate::command(&project.root(), args)
         .env("MARA_TEST_PAUSE", pauses.path())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .expect("start mara");
     let paused = pauses.path().join("paused");
@@ -102,7 +100,15 @@ fn run_paused(project: &Project, args: &[&str], mut at: impl FnMut(&str, usize))
                 count += 1;
                 fs::remove_file(&paused).unwrap();
             }
-            Err(_) => thread::sleep(Duration::from_millis(2)),
+            // `paused` exists only while the writer waits at a pause.
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => {
+                // The writer must not go on while the test's directories are deleted.
+                let ended = child.kill().and_then(|()| child.wait());
+                panic!("read {}: {error}; mara: {ended:?}", paused.display());
+            }
         }
     }
     finish(args, child.wait_with_output().unwrap())
@@ -142,11 +148,7 @@ fn refuses_an_edit_whose_file_changed_at_either_pause() {
                     written = Some(change(&project.root(), path, created));
                 }
             });
-            assert_eq!(
-                run.json()["error"]["code"],
-                "changed-file",
-                "{args:?} at {stop}: {run:#?}"
-            );
+            let run = run.refused("changed-file");
             assert!(run.message().contains(path), "{run:#?}");
             let written = written.expect("the writer paused");
             assert_eq!(project.read(path), written, "{args:?} at {stop}");

@@ -1,13 +1,12 @@
 //! The MCP case of concurrent writes: an MCP write takes the same write lock as a CLI write.
 
-use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
 use mara::write::WriteLock;
 use serde_json::{Value, json};
 
-use crate::{cli, engineering_project};
+use crate::{cli, engineering_project, mara};
 
 fn create(title: &str) -> Value {
     json!({
@@ -27,7 +26,7 @@ fn a_cli_write_and_an_mcp_create_at_once() {
     let mut created = 0;
     for round in 0..3 {
         let title = format!("By the CLI {round}");
-        let child = Command::new(env!("CARGO_BIN_EXE_mara"))
+        let child = mara(&dir.root())
             .args([
                 "--format",
                 "json",
@@ -44,21 +43,17 @@ fn a_cli_write_and_an_mcp_create_at_once() {
                 "--body",
                 "Text.",
             ])
-            .current_dir(dir.root())
-            .env_clear()
-            // cargo-affected names the file for this test's coverage; without it an instrumented
-            // `mara` writes a profile into the directory it runs in.
-            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-            .env("MARA_NO_DAEMON", "1")
-            .env("TMPDIR", std::env::temp_dir())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             .spawn()
             .expect("start mara");
         let call = server.call("item_create", create(&format!("By MCP {round}")));
         let output = child.wait_with_output().unwrap();
         let cli_json: Value = serde_json::from_slice(&output.stdout).unwrap();
+        // Both requests are valid, so the only failure is a refused edit, with exit status 1.
+        assert!(
+            matches!(output.status.code(), Some(0 | 1)),
+            "{}: {cli_json}",
+            output.status
+        );
         let document = dir.read("docs/reqs.mara.md");
         for (ok, json) in [
             (output.status.success(), cli_json),
@@ -72,7 +67,7 @@ fn a_cli_write_and_an_mcp_create_at_once() {
                     "{json}"
                 );
             } else {
-                assert!(json["error"]["code"].is_string(), "{json}");
+                assert_eq!(json["error"]["code"], "changed-file", "{json}");
             }
         }
     }

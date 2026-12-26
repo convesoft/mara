@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 #[path = "../support/requests.rs"]
-pub(crate) mod requests;
+mod requests;
+#[path = "../support/parity.rs"]
+pub(crate) mod shared;
 
-use requests::{Files, Usage, files, mcp_request, pair_mids, usage};
+use requests::{Usage, mcp_request, usage};
+use shared::{Files, GATE_PROGRAM, QUERY_ENTRIES, files, gate_args, pair_mids, same_files};
 
 use crate::mcp::Server;
 use crate::{Run, Test, settle};
@@ -218,69 +221,6 @@ fn restore(root: &Path, files: &Files) {
         }
     }
 }
-
-#[track_caller]
-fn same_files(expected: &Files, files: &Files, args: &[&str], host: &str) {
-    let differ: Vec<&String> = (expected.keys().chain(files.keys()))
-        .filter(|path| expected.get(*path) != files.get(*path))
-        .collect();
-    assert!(
-        differ.is_empty(),
-        "{args:?} from {host}: the files differ: {differ:?}"
-    );
-}
-
-/// The program of the queries: every item is a subject; an item fails with a `fail` result, or
-/// without one when the results are complete, and is unavailable without one otherwise.
-const GATE_PROGRAM: &str = r#".include "mara.dl"
-.decl listed(m: Mid, id: Id, status: Status)
-listed(m, i, s) :- item(m, _, i, s, _, _).
-.decl candidate(c: symbol)
-.decl result(m: Mid, outcome: symbol, run: number)
-.decl subject(m: Mid)
-subject(m) :- item(m, _, _, _, _, _), candidate(_).
-.decl has(m: Mid)
-has(m) :- result(m, _, _).
-.decl failed(m: Mid, outcome: symbol)
-failed(m, o) :- subject(m), result(m, o, _), o = "fail".
-failed(m, "missing") :- subject(m), !has(m), source_complete("result").
-.decl missing(m: Mid)
-missing(m) :- subject(m), !has(m), !source_complete("result").
-"#;
-
-const QUERY_ENTRIES: &str = r#"
-[rules]
-programs = [".mara/rules/*.dl"]
-
-[queries.listed]
-program = ".mara/rules/gate.dl"
-relation = "listed"
-description = "Every item with its ID and status"
-
-[views.listed-view]
-program = ".mara/rules/gate.dl"
-relation = "listed"
-description = "The same rows as a table"
-
-[gates.passed]
-program = ".mara/rules/gate.dl"
-description = "Named items pass"
-subjects = ["subject"]
-conditions = ["failed"]
-unavailable = ["missing"]
-inputs = ["candidate", "result"]
-
-[queries.broken]
-program = ".mara/rules/broken.dl"
-relation = "bad"
-description = "A program that does not compile"
-
-[gates.broken-gate]
-program = ".mara/rules/broken.dl"
-description = "A gate over it"
-subjects = ["bad"]
-conditions = ["bad"]
-"#;
 
 /// Rust at the basic level, declared before the template's `[rules]`, which the test later
 /// replaces by hand.
@@ -551,11 +491,19 @@ fn the_daemon_answers_each_document_operation_as_direct_mode() {
          | ID | REQ-HAND-WRITTEN |\n| Status | Draft |\n| Satisfies | NEED-FAST-ANSWERS |\n\n\
          Written without an anchor.\n",
     );
-    assert_ne!(
-        c.expect(&["project", "validate"], 1)["diagnostics"],
-        json!([])
-    );
-    assert_ne!(c.expect(&["project", "fix"], 0)["repairs"], json!([]));
+    // Both name the hand-written item, whose anchor is missing.
+    let invalid = c.expect(&["project", "validate"], 1);
+    let fixed = c.expect(&["project", "fix"], 0);
+    for (result, list) in [(&invalid, "diagnostics"), (&fixed, "repairs")] {
+        let entries = result[list].as_array();
+        let entries = entries.unwrap_or_else(|| panic!("no {list}: {result}"));
+        assert!(
+            (entries.iter()).any(|entry| {
+                entry["code"] == "incomplete-item" && entry["path"] == "docs/hand.mara.md"
+            }),
+            "{list}: {result}"
+        );
+    }
     c.expect(&["project", "validate"], 0);
     // An item validation, a gate and its report over code links, of a requirement that no
     // marker names: with every code file read, `not_implemented` has its row, so the invariant
@@ -660,23 +608,7 @@ fn the_daemon_answers_each_document_operation_as_direct_mode() {
         ".mara/rules/broken.dl",
         ".include \"mara.dl\"\n.decl bad(m: Mid)\nbad(m) :- missing(m).\n",
     );
-    let gate = |extra: &[&'static str]| {
-        let mut args = vec![
-            "query",
-            "gate",
-            "passed",
-            "--id",
-            "NEED-FAST-ANSWERS",
-            "--id",
-            "REQ-COLD-READ-BUDGET",
-            "--input",
-            "candidate=abc",
-            "--input",
-            "result=@results.json",
-        ];
-        args.extend(extra);
-        args
-    };
+    let gate = |extra: &[&'static str]| gate_args("REQ-COLD-READ-BUDGET", extra);
     c.expect(&["query", "list"], 0);
     c.expect(&["query", "execute", "listed"], 0);
     c.expect(&["query", "view", "listed-view"], 0);

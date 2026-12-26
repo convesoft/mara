@@ -1,12 +1,13 @@
 //! Measure grammar installation against a loopback repository and check that other operations
 //! make no remote connections.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use mara_engine::work::WorkCounts;
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use crate::cli::Code;
 use crate::corpus::{CANDIDATE, Corpus};
@@ -15,7 +16,7 @@ use crate::grammars::{cache_tests, checksum, fixture, grammar_pin, pin, tests_pi
 use crate::restore::Written;
 use crate::{PULL_REQUEST_SIZES, SEED, cli, mcp, restore, scaling};
 
-fn temporary(prefix: &str) -> tempfile::TempDir {
+pub fn temporary(prefix: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(prefix)
         .tempdir()
@@ -95,10 +96,7 @@ fn code_add_growth_per_doubling() {
     if cfg!(debug_assertions) {
         panic!("scaling tests require a release build");
     }
-    let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| (size, Corpus::generate(size, SEED)))
-        .collect();
+    let corpora = scaling::corpora();
     let server = GrammarServer::of("rust");
     let url = server.url();
     let args = code_add("rust", &url);
@@ -144,17 +142,11 @@ fn outdated(corpora: &[(usize, Corpus)]) -> tempfile::TempDir {
     home
 }
 
-fn update_corpora() -> Vec<(usize, Corpus)> {
-    (PULL_REQUEST_SIZES.iter())
-        .map(|&size| (size, Corpus::generate(size, SEED)))
-        .collect()
-}
-
 /// As `code add`: the configuration read and hashed once, and no document or code file.
 // @mara verifies REQ-WORK-FOLLOWS-CHANGE
 #[test]
 fn code_update_counts() {
-    let corpora = update_corpora();
+    let corpora = scaling::corpora();
     let home = outdated(&corpora);
     restore::settle(SystemTime::now());
     let expected = WorkCounts {
@@ -182,7 +174,7 @@ fn code_update_growth_per_doubling() {
     if cfg!(debug_assertions) {
         panic!("scaling tests require a release build");
     }
-    let corpora = update_corpora();
+    let corpora = scaling::corpora();
     let home = outdated(&corpora);
     let env = [("HOME", home.path())];
     scaling::check_writes(
@@ -209,7 +201,7 @@ struct Probe {
 /// `mara mcp`, as the harness's cases run them, with the corpus's one grammar pin naming the
 /// counting loopback repository and the per-user cache, valid and empty, inside the test's `HOME`:
 /// no connection, the expected exit status, and `unavailable-grammar` in the result of each one
-/// that reads code and returns diagnostics.
+/// that reads code.
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 #[cfg(target_os = "linux")]
@@ -235,29 +227,25 @@ fn no_other_operation_connects_to_another_machine() {
     let daemons = crate::daemons::Daemons::new(runtime.path(), None);
     let outside = temporary("mara-targets-");
 
-    let probes = probes(&corpus, outside.path());
-    let usage = cli::run(corpus.root(), &[] as &[&str], 0);
-    let usage = String::from_utf8(usage.output.stdout).unwrap();
-    let operations: Vec<String> = (usage.lines())
-        .filter_map(|line| line.strip_prefix("  mara "))
-        .map(|line| {
-            let words = line.split(' ');
-            let words = words.take_while(|word| !word.starts_with(['<', '[']));
-            words.collect::<Vec<_>>().join(" ")
-        })
+    let usages = crate::requests::usage();
+    let operations: Vec<String> = (usages.iter())
+        .map(|usage| usage.words.join(" "))
         .filter(|words| !["code add", "code update"].contains(&words.as_str()))
         .collect();
+    let probes = probes(&corpus, outside.path(), &operations);
+    // The daemon's cycle and the tools of `mcp` follow the loop over the other operations.
+    let probed_apart = ["daemon status", "daemon start", "daemon stop", "mcp"];
+    let listed: BTreeSet<&str> = operations.iter().map(String::as_str).collect();
+    let probed: BTreeSet<&str> = (probes.iter().map(|(words, _)| words.as_str()))
+        .chain(probed_apart)
+        .collect();
+    assert_eq!(listed, probed, "the usage lists the operations probed here");
     let env = [("HOME", home.path())];
     for words in &operations {
-        if words == "mcp" {
-            continue; // Its tools follow.
+        if probed_apart.contains(&words.as_str()) {
+            continue;
         }
-        if words.starts_with("daemon ") {
-            continue; // The daemon's cycle follows.
-        }
-        let found: Vec<&(String, Probe)> = probes.iter().filter(|(w, _)| w == words).collect();
-        assert!(!found.is_empty(), "no probe of `mara {words}`: add one");
-        for (_, probe) in found {
+        for (_, probe) in probes.iter().filter(|(w, _)| w == words) {
             let mut args = vec!["--format".to_owned(), "json".to_owned()];
             args.extend(words.split(' ').map(str::to_owned));
             args.extend(probe.args.iter().cloned());
@@ -273,9 +261,7 @@ fn no_other_operation_connects_to_another_machine() {
             let name = format!("mara {}", args.join(" "));
             assert_eq!(server.connections(), 0, "{name}");
             assert_eq!(status, Some(probe.status), "{name}: {text}");
-            let failed = text.starts_with("{\"format_version\":1,\"error\"");
-            assert_eq!(failed, probe.fails, "{name}: {text}");
-            reports_fallback(&name, probe.code, &text);
+            probe.check(&name, &text);
         }
     }
 
@@ -324,17 +310,14 @@ fn no_other_operation_connects_to_another_machine() {
             String::from_utf8_lossy(&run.output.stderr)
         );
         assert_eq!(server.connections(), 0, "mara {args:?}");
-        reports_fallback(&format!("mara {args:?}"), args == validate, &text);
-    }
-    assert!(daemons.running().is_empty(), "a daemon runs after `stop`");
-    for words in &operations {
-        if words.starts_with("daemon ") {
-            assert!(
-                ["daemon status", "daemon start", "daemon stop"].contains(&words.as_str()),
-                "no probe of `mara {words}`: add one"
-            );
+        if args == validate {
+            let (_, probe) = (probes.iter())
+                .find(|(words, _)| words == "project validate")
+                .expect("a probe of the validation");
+            probe.check("the daemon's validation", &text);
         }
     }
+    assert!(daemons.running().is_empty(), "a daemon runs after `stop`");
 
     // Every tool of `tools/list`, one session each, the server's `HOME` the same.
     let listing = mcp::session(corpus.root(), &env, &[]);
@@ -352,7 +335,10 @@ fn no_other_operation_connects_to_another_machine() {
         let found: Vec<&(String, Probe)> = probes.iter().filter(|(w, _)| *w == words).collect();
         assert!(!found.is_empty(), "no probe of the tool `{name}`: add one");
         for (_, probe) in found {
-            let arguments = arguments(tool, &probe.args, corpus.root());
+            let args: Vec<&str> = (words.split(' '))
+                .chain(probe.args.iter().map(String::as_str))
+                .collect();
+            let (_, arguments) = crate::requests::mcp_request(&usages, tools, &args, corpus.root());
             let mut response = Value::Null;
             let written = Written::learn(corpus.root(), || {
                 let session = mcp::session(corpus.root(), &env, &[(name, &arguments)]);
@@ -368,8 +354,8 @@ fn no_other_operation_connects_to_another_machine() {
             assert_eq!(failed, Some(probe.fails), "{case}: {response}");
             let text = response["result"]["content"][0]["text"]
                 .as_str()
-                .unwrap_or("");
-            reports_fallback(&case, probe.code, text);
+                .unwrap_or_else(|| panic!("{case}: no text in {response}"));
+            probe.check(&case, text);
         }
     }
     let left: Vec<PathBuf> = fs::read_dir(&cache)
@@ -383,34 +369,7 @@ fn no_other_operation_connects_to_another_machine() {
 /// words: the harness's cases, which read code as they say, then `project init` into a directory
 /// below `outside`, which each run empties again, `project convert`, which refuses a project that is
 /// no 0.3.0 one, `prime`, and `results read` of the report fixture.
-fn probes(corpus: &Corpus, outside: &Path) -> Vec<(String, Probe)> {
-    let operations = [
-        "project validate",
-        "project fix",
-        "project init",
-        "project convert",
-        "item validate",
-        "schema validate",
-        "search",
-        "get",
-        "relation list",
-        "item list",
-        "schema list",
-        "schema get",
-        "query list",
-        "query execute",
-        "query view",
-        "query gate",
-        "query report",
-        "item move",
-        "item rename",
-        "item create",
-        "item update",
-        "item delete",
-        "relation add",
-        "relation remove",
-        "prime",
-    ];
+fn probes(corpus: &Corpus, outside: &Path, operations: &[String]) -> Vec<(String, Probe)> {
     let split = |args: &[String]| -> (String, Vec<String>) {
         let words = (operations.iter())
             .filter(|words| {
@@ -488,76 +447,26 @@ fn clear(outside: &Path) {
     }
 }
 
-/// Requires `unavailable-grammar` in the JSON result `text` of an operation that reads code
-/// when that result carries diagnostics, as a failure's `error` does too.
-fn reports_fallback(name: &str, code: bool, text: &str) {
-    let Ok(result) = serde_json::from_str::<Value>(text) else {
-        return;
-    };
-    let diagnostics = match &result["diagnostics"] {
-        Value::Array(diagnostics) => diagnostics,
-        _ => match &result["error"]["diagnostics"] {
-            Value::Array(diagnostics) => diagnostics,
-            _ => return,
-        },
-    };
-    if code {
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d["code"] == "unavailable-grammar"),
-            "{name}: no unavailable-grammar in {text}"
-        );
-    }
-}
-
-/// The MCP arguments of the CLI arguments `args` of `tool`: positional arguments by the names
-/// its schema requires first, each option by its name, a repeated one or one the schema types as
-/// an array as an array, a whole number as a number, and each `--input <name>=<value>` in one
-/// object, a value `@<file>` as the rows that file holds.
-fn arguments(tool: &Value, args: &[String], root: &Path) -> Value {
-    let schema = &tool["inputSchema"];
-    let required: Vec<&str> = (schema["required"].as_array().into_iter().flatten())
-        .filter_map(Value::as_str)
-        .collect();
-    let mut out = Map::new();
-    let mut positional = 0;
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        let Some(option) = arg.strip_prefix("--") else {
-            out.insert(required[positional].to_owned(), json!(arg));
-            positional += 1;
-            continue;
-        };
-        let value = iter.next().expect("an option's value").clone();
-        let property = &schema["properties"][option];
-        match property["type"].as_str() {
-            Some("array") => {
-                let entry = out.entry(option.to_owned()).or_insert_with(|| json!([]));
-                entry.as_array_mut().unwrap().push(json!(value));
-            }
-            Some("integer") => {
-                out.insert(option.to_owned(), json!(value.parse::<i64>().unwrap()));
-            }
-            Some("object") => {
-                let (name, value) = value.split_once('=').expect("<name>=<value>");
-                let value = match value.strip_prefix('@') {
-                    Some(file) => {
-                        let text = fs::read_to_string(root.join(file)).unwrap();
-                        serde_json::from_str(&text).expect("a file of JSON rows")
-                    }
-                    None => json!(value),
-                };
-                let entry = out.entry(option.to_owned()).or_insert_with(|| json!({}));
-                entry
-                    .as_object_mut()
-                    .unwrap()
-                    .insert(name.to_owned(), value);
-            }
-            _ => {
-                out.insert(option.to_owned(), json!(value));
-            }
+impl Probe {
+    /// Requires in `text` the JSON result or failure that the probe expects, with
+    /// `unavailable-grammar` in the diagnostics of an operation that reads code.
+    fn check(&self, name: &str, text: &str) {
+        let result: Value = serde_json::from_str(text)
+            .unwrap_or_else(|error| panic!("{name}: not JSON ({error}): {text}"));
+        assert_eq!(result["format_version"], 1, "{name}: {text}");
+        let failure = result.get("error");
+        let failed = failure.map(Value::is_object);
+        assert_eq!(failed, self.fails.then_some(true), "{name}: {text}");
+        if self.code {
+            let diagnostics = failure.unwrap_or(&result)["diagnostics"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}: no diagnostics in {text}"));
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d["code"] == "unavailable-grammar"),
+                "{name}: no unavailable-grammar in {text}"
+            );
         }
     }
-    Value::Object(out)
 }

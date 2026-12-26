@@ -3,12 +3,14 @@
 //! that cannot be used.
 
 use std::fs;
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::grammars::{fixture, version};
-use crate::{Project, documents, unchanged};
+use crate::{Mcp, Project, documents, unchanged};
 
 /// A Rust file with markers before declarations, inside and after code, in each kind of comment,
 /// and marker-like lines in strings.
@@ -54,14 +56,15 @@ const PYTHON: &str = "#!/usr/bin/env python3\n# @mara implements REQ-LOGIN\ndef 
                       def record(self):\n        # @mara implements REQ-LOGIN-AUDIT\n        \
                       return 1\n";
 
-/// A project with [`RUST`] and [`PYTHON`] and both grammars installed.
-fn with_grammars() -> Project {
+/// A project with [`RUST`] and [`PYTHON`] and both grammars installed; returns the cache directory of
+/// the Rust grammar and its pin's line too.
+fn with_grammars() -> (Project, PathBuf, u64) {
     let mut project = Project::new(&["rust", "python"]);
     project.write("src/login.rs", RUST);
     project.write("scripts/tool.py", PYTHON);
-    project.install_grammar("rust");
+    let (rust, line) = project.install_grammar("rust");
     project.install_grammar("python");
-    project
+    (project, rust, line)
 }
 
 /// The code links that `result` of `relation list` holds, as (location's path, line and declaration,
@@ -109,7 +112,7 @@ pub(super) fn at(
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn owns_markers_by_declaration() {
-    let project = with_grammars();
+    let (project, ..) = with_grammars();
     let before = documents(&project.tree());
     assert_eq!(project.problems(), []);
     let rust = "src/login.rs";
@@ -146,10 +149,11 @@ fn owns_markers_by_declaration() {
 // @mara verifies REQ-CODE-MARKER-LINKS
 #[test]
 fn strings_hold_markers_only_at_the_basic_level() {
-    let project = with_grammars();
+    let (project, ..) = with_grammars();
     assert_eq!(project.problems(), []);
     let raw = links(&project, "src/login.rs:13", "implements");
-    assert!(raw.iter().all(|(.., source)| *source != 13), "{raw:?}");
+    let login = |source| at("src/login.rs", 9, Some("login"), source);
+    assert_eq!(raw, [6, 10, 11].map(login), "line 13 is in a string");
 
     // Without the Rust grammar: the raw string's line links, and the string literal is
     // `invalid-marker`, as in the marker tests.
@@ -170,7 +174,7 @@ fn strings_hold_markers_only_at_the_basic_level() {
 
 #[test]
 fn names_the_declaration_that_holds_a_line() {
-    let project = with_grammars();
+    let (project, ..) = with_grammars();
     let before = documents(&project.tree());
     // A line inside a function names that function, and its markers.
     let inside = project.json(&["relation", "list", "src/login.rs:13"], 0);
@@ -298,9 +302,15 @@ pub(super) fn falls_back(
     assert_eq!(called, relations);
     drop(mcp);
     assert_eq!(links(project, "REQ-AUDIT", "implemented_by"), audit);
-    assert_eq!(got["node"]["path"], file.0);
-    assert_eq!(got["node"]["line"], file.1);
-    assert_eq!(got["node"]["declaration"], Value::Null);
+    assert_eq!(
+        got["node"],
+        json!({"kind": "code", "path": file.0, "line": file.1, "declaration": null})
+    );
+    let text = project.read(file.0);
+    let rest: String = (text.split_inclusive('\n'))
+        .skip(file.1 as usize - 1)
+        .collect();
+    assert_eq!(got["content"], rest, "{}:{}", file.0, file.1);
 }
 
 /// [`falls_back`] of [`RUST`], while Python keeps its grammar.
@@ -312,11 +322,7 @@ fn rust_falls_back(project: &Project, pin: u64, reason: &str) {
 // @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
 #[test]
 fn a_grammar_missing_from_the_cache_falls_back_to_the_basic_level() {
-    let mut project = Project::new(&["rust", "python"]);
-    project.write("src/login.rs", RUST);
-    project.write("scripts/tool.py", PYTHON);
-    let (rust, line) = project.install_grammar("rust");
-    project.install_grammar("python");
+    let (project, rust, line) = with_grammars();
     // The project's daemon loads the grammar before it goes.
     project.json(&["relation", "list", "REQ-AUDIT"], 0);
     fs::remove_dir_all(&rust).unwrap();
@@ -325,11 +331,7 @@ fn a_grammar_missing_from_the_cache_falls_back_to_the_basic_level() {
 
 #[test]
 fn a_damaged_grammar_falls_back_to_the_basic_level() {
-    let mut project = Project::new(&["rust", "python"]);
-    project.write("src/login.rs", RUST);
-    project.write("scripts/tool.py", PYTHON);
-    let (rust, line) = project.install_grammar("rust");
-    project.install_grammar("python");
+    let (project, rust, line) = with_grammars();
     // The project's daemon loads the grammar before it is damaged.
     project.json(&["relation", "list", "REQ-AUDIT"], 0);
     // A truncated `.wasm`, pinned with its own checksum, so that it fails as it loads.
@@ -354,7 +356,7 @@ fn a_damaged_grammar_falls_back_to_the_basic_level() {
 }
 
 /// The configuration line of the grammar pin of `language`.
-fn pin_line(project: &Project, language: &str) -> u64 {
+pub(super) fn pin_line(project: &Project, language: &str) -> u64 {
     let config = project.read(".mara/config.toml");
     let index = config
         .lines()
@@ -364,7 +366,7 @@ fn pin_line(project: &Project, language: &str) -> u64 {
 
 #[test]
 fn a_grammar_out_of_time_falls_back_for_the_file() {
-    let project = with_grammars();
+    let (project, ..) = with_grammars();
     let (rust, python) = (pin_line(&project, "rust"), pin_line(&project, "python"));
     // A parse cancelled at its budget: each file falls back, named with its language.
     let budget = [("MARA_TEST_GRAMMAR_BUDGET_MS", Path::new("0"))];
@@ -400,11 +402,8 @@ fn a_grammar_out_of_time_falls_back_for_the_file() {
 
     // A grammar that never returns from a file: the request ends, the file and the rest of
     // its language fall back, and the other language keeps its grammar.
-    let stall = [
-        ("MARA_TEST_GRAMMAR_STALL", Path::new("struct Session;")),
-        ("MARA_TEST_GRAMMAR_BUDGET_MS", Path::new("200")),
-    ];
-    let started = std::time::Instant::now();
+    let stall = stalling("struct Session;");
+    let started = Instant::now();
     let output = project
         .mara(
             &["--format", "json", "relation", "list", "REQ-AUDIT"],
@@ -412,7 +411,7 @@ fn a_grammar_out_of_time_falls_back_for_the_file() {
         )
         .output()
         .unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    assert!(started.elapsed() < Duration::from_secs(30));
     assert_eq!(output.status.code(), Some(0));
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
     let found = unavailable(&result);
@@ -433,7 +432,7 @@ fn a_grammar_out_of_time_falls_back_for_the_file() {
 
 /// The environment of a grammar that never returns from a file holding `text`, within a
 /// budget of 200 ms: the request waits 1.4 s for it.
-fn stalling(text: &str) -> [(&'static str, &Path); 2] {
+pub(super) fn stalling(text: &str) -> [(&'static str, &Path); 2] {
     [
         ("MARA_TEST_GRAMMAR_STALL", Path::new(text)),
         ("MARA_TEST_GRAMMAR_BUDGET_MS", Path::new("200")),
@@ -606,28 +605,42 @@ fn a_grammar_dropped_during_a_request_leaves_its_language_at_the_basic_level() {
     );
 }
 
-#[test]
-fn a_dropped_grammar_stays_dropped_in_its_process() {
-    let project = stalled();
-    let mut mcp = project.mcp_with(&stalling("stall here"));
+/// Requires that three calls of `mcp` on [`stalled`] each report one `unavailable-grammar`, whose
+/// message holds each of `reasons`, and answer at the basic level, that the first waits for the
+/// grammar at least `wait`, until it drops it, and that the grammar's one thread, left running by
+/// the first call, stays the only one: a later call neither loads the grammar again nor starts a
+/// thread that would stall.
+#[track_caller]
+fn stays_dropped(mcp: &mut Mcp, wait: Duration, reasons: &[&str]) {
     let mut threads = Vec::new();
     for index in 0..3 {
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let answer = mcp.call("relation_list", json!({"node": "REQ-LOGIN"}));
         let elapsed = started.elapsed();
         let found = unavailable(&answer);
         assert_eq!(found.len(), 1, "call {index}: {answer}");
         let message = &found[0].2;
-        assert!(message.contains("src/z.rs"), "call {index}: {message}");
-        // The first call waits for the grammar until it drops it.
+        for reason in reasons {
+            assert!(message.contains(reason), "call {index}: {message}");
+        }
+        // The basic level: the raw string's line is a marker.
+        let basic = [1, 4].map(|line| at("src/a.rs", line, None, line));
+        assert_eq!(code_links(&answer), basic, "call {index}");
         if index == 0 {
-            assert!(
-                elapsed >= std::time::Duration::from_millis(1400),
-                "{elapsed:?}"
-            );
+            assert!(elapsed >= wait, "{elapsed:?}");
         }
         threads.push(grammar_threads(mcp.pid()));
     }
+    assert_eq!(threads[0].len(), 1, "{threads:?}");
+    assert_eq!(threads[1], threads[0], "{threads:?}");
+    assert_eq!(threads[2], threads[0], "{threads:?}");
+}
+
+#[test]
+fn a_dropped_grammar_stays_dropped_in_its_process() {
+    let project = stalled();
+    let mut mcp = project.mcp_with(&stalling("stall here"));
+    stays_dropped(&mut mcp, Duration::from_millis(1400), &["src/z.rs"]);
     project.write("src/a.rs", INLINE);
     let before = project.tree();
     let answer = mcp.call("item_delete", json!({"item": "REQ-LOGIN"}));
@@ -635,51 +648,22 @@ fn a_dropped_grammar_stays_dropped_in_its_process() {
     unchanged(&before, &project.tree(), "dropped grammar");
     assert_eq!(project.json(DELETE, 1)["error"]["code"], "targeted-item");
     unchanged(&before, &project.tree(), "fresh process");
-    // The grammar's one thread, left running by the first call, and no other: a later call
-    // neither loads the grammar again nor starts a thread that would stall on `src/z.rs`.
-    assert_eq!(threads[0].len(), 1, "{threads:?}");
-    assert_eq!(threads[1], threads[0], "{threads:?}");
-    assert_eq!(threads[2], threads[0], "{threads:?}");
 }
 
 #[test]
 fn a_grammar_that_does_not_load_in_time_stays_dropped_in_its_process() {
     let project = stalled();
-    let limit = std::time::Duration::from_secs(1);
+    let limit = Duration::from_secs(1);
     let millis = limit.as_millis().to_string();
     let env = [
         ("MARA_TEST_GRAMMAR_LOAD_STALL", Path::new("rust")),
         ("MARA_TEST_GRAMMAR_LOAD_MS", Path::new(&millis)),
     ];
-    let mut mcp = project.mcp_with(&env);
-    let mut threads = Vec::new();
-    for index in 0..3 {
-        let started = std::time::Instant::now();
-        let answer = mcp.call("relation_list", json!({"node": "REQ-LOGIN"}));
-        let elapsed = started.elapsed();
-        let found = unavailable(&answer);
-        assert_eq!(found.len(), 1, "call {index}: {answer}");
-        let message = &found[0].2;
-        assert!(
-            message.contains("did not load within 1.0 s")
-                && message.contains("no longer used in this process"),
-            "call {index}: {message}"
-        );
-        // The basic level: the raw string's line is a marker.
-        assert_eq!(
-            answer["connections"].as_array().unwrap().len(),
-            2,
-            "{answer}"
-        );
-        if index == 0 {
-            assert!(elapsed >= limit, "{elapsed:?}");
-        }
-        threads.push(grammar_threads(mcp.pid()));
-    }
-    // The stalled load's thread, left running by the first call, and no other.
-    assert_eq!(threads[0].len(), 1, "{threads:?}");
-    assert_eq!(threads[1], threads[0], "{threads:?}");
-    assert_eq!(threads[2], threads[0], "{threads:?}");
+    let reasons = [
+        "did not load within 1.0 s",
+        "no longer used in this process",
+    ];
+    stays_dropped(&mut project.mcp_with(&env), limit, &reasons);
 }
 
 #[test]
@@ -732,14 +716,37 @@ fn a_module_that_is_no_grammar_falls_back() {
     rust_falls_back(&project, line, "is no tree-sitter grammar");
 }
 
+/// The name of the thread whose directory in `/proc` is `task`, or none when the thread has ended:
+/// then the file of its name is gone, or reading it once open gives `ESRCH`.
+fn thread_name(task: &Path) -> Option<String> {
+    let comm = task.join("comm");
+    match fs::read_to_string(&comm) {
+        Ok(name) => Some(name),
+        Err(error)
+            if error.kind() == ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH) =>
+        {
+            None
+        }
+        Err(error) => panic!("read {}: {error}", comm.display()),
+    }
+}
+
+#[test]
+fn a_thread_that_has_ended_has_no_name() {
+    // No thread has the ID 0.
+    assert_eq!(thread_name(Path::new("/proc/self/task/0")), None);
+}
+
 /// The threads of the process `pid` that run a grammar, by thread ID.
-pub(super) fn grammar_threads(pid: u32) -> Vec<String> {
-    let mut threads: Vec<String> = fs::read_dir(format!("/proc/{pid}/task"))
-        .unwrap()
+fn grammar_threads(pid: u32) -> Vec<String> {
+    let tasks = format!("/proc/{pid}/task");
+    let failed = |error| -> ! { panic!("list {tasks}: {error}") };
+    let mut threads: Vec<String> = fs::read_dir(&tasks)
+        .unwrap_or_else(|error| failed(error))
         .filter_map(|task| {
-            let task = task.ok()?.path();
-            let name = fs::read_to_string(task.join("comm")).ok()?;
-            name.starts_with("mara-grammar")
+            let task = task.unwrap_or_else(|error| failed(error)).path();
+            thread_name(&task)?
+                .starts_with("mara-grammar")
                 .then(|| task.file_name().unwrap().to_string_lossy().into_owned())
         })
         .collect();

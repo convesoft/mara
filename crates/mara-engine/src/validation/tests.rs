@@ -1,11 +1,8 @@
 //! Tests of the built-in checks and of validation results.
 
-use std::sync::Arc;
-
 use super::*;
-use crate::document::DocumentKey;
-use crate::schema::{Schema, parse_schema};
-use crate::snapshot::{DocumentInput, ParsedFile, Snapshot, SnapshotInputs};
+use crate::snapshot::Snapshot;
+use crate::snapshot::tests::{schema, snapshot};
 use crate::work::WorkCounts;
 
 const SCHEMA: &str = r#"format_version = 1
@@ -47,30 +44,11 @@ const C: &str = "01M7D8DZ39AMW9NPW9NA17D4S4";
 const N: &str = "01M7D8DZ3MXVBN7QW52PEJCX4N";
 const MISSING: &str = "01M7D8DZ3ZQ6V9M3K8E2X4TJRC";
 
-fn schema() -> Arc<Schema> {
-    let (schema, diagnostics) = parse_schema(".mara/schema.toml", SCHEMA.as_bytes());
-    assert_eq!(diagnostics, []);
-    Arc::new(schema.unwrap())
-}
-
 /// An item with `rows` after its `Type` row.
 fn item(mid: &str, kind: &str, rows: &str) -> String {
     format!(
         "<a id=\"{mid}\"></a>\n\n### Item {mid}\n\n| Type | {kind} |\n| --- | --- |\n{rows}\nBody.\n"
     )
-}
-
-fn snapshot(documents: &[(&str, String)], schema: Option<Arc<Schema>>) -> Snapshot {
-    let mut work = WorkCounts::default();
-    let inputs = documents
-        .iter()
-        .map(|(path, text)| DocumentInput {
-            path: (*path).to_owned(),
-            key: DocumentKey::new(crate::hash::Hash::of_file(text.as_bytes(), &mut work)),
-            file: Arc::new(ParsedFile::parse(text.as_bytes().to_vec(), &mut work)),
-        })
-        .collect();
-    SnapshotInputs::new(inputs, schema, None, None).build(&mut work)
 }
 
 /// The primary findings as (path, line, code), and the item MID of each.
@@ -109,7 +87,7 @@ fn reports_identity_problems_at_the_later_item_and_to_each_item() {
             ("c.mara.md", item(B, "Requirement", &rows("NOTE-B"))),
             ("d.mara.md", item(C, "Requirement", &rows("req-c"))),
         ],
-        Some(schema()),
+        Some(schema(SCHEMA)),
     );
     assert_eq!(
         codes(&snapshot),
@@ -123,12 +101,13 @@ fn reports_identity_problems_at_the_later_item_and_to_each_item() {
     );
     // Each item that shares a MID or an ID has the problem in its own findings.
     let findings = check(&snapshot, &mut WorkCounts::default());
-    let first: Vec<_> = findings
+    let mut first: Vec<_> = findings
         .iter()
         .filter(|finding| finding.item == Some(0))
         .map(|finding| (&*finding.diagnostic.code, finding.primary))
         .collect();
-    assert_eq!(first, [("duplicate-mid", false), ("duplicate-id", false)]);
+    first.sort();
+    assert_eq!(first, [("duplicate-id", false), ("duplicate-mid", false)]);
     assert!(findings[..].iter().all(|f| f.diagnostic.mid.is_some()));
 }
 
@@ -157,7 +136,7 @@ fn reports_link_problems() {
                 format!("[Narrative](a.mara.md#{MISSING}).\n\n---\n\n{b}"),
             ),
         ],
-        Some(schema()),
+        Some(schema(SCHEMA)),
     );
     assert_eq!(
         codes(&snapshot),
@@ -182,7 +161,11 @@ fn reports_link_problems() {
         "{}",
         bare.diagnostic.message
     );
-    let narrative = found(&snapshot).pop().unwrap();
+    let narrative = (found(&snapshot).into_iter())
+        .find(|(path, line, code, _)| {
+            (&**path, *line, *code) == ("docs/b.mara.md", 1, "broken-link")
+        })
+        .unwrap();
     assert_eq!(narrative.3, None, "a narrative link concerns no item");
 }
 
@@ -207,7 +190,7 @@ fn reports_disallowed_targets_and_each_cycle_once() {
         note,
     ]
     .join("\n---\n\n");
-    let snapshot = snapshot(&[("a.mara.md", document)], Some(schema()));
+    let snapshot = snapshot(&[("a.mara.md", document)], Some(schema(SCHEMA)));
     let findings = check(&snapshot, &mut WorkCounts::default());
     let mut reported: Vec<_> = findings
         .iter()
@@ -245,7 +228,7 @@ fn assigns_parse_problems_to_the_item_that_holds_their_line() {
         "| ID | REQ-A |\n| Status | Draft |\n| Priority | Low |\n| Tags |\n",
     );
     let document = format!("Narrative\n===\n\n---\n\n{a}");
-    let snapshot = snapshot(&[("a.mara.md", document)], Some(schema()));
+    let snapshot = snapshot(&[("a.mara.md", document)], Some(schema(SCHEMA)));
     let found = found(&snapshot);
     let parse: Vec<_> = found
         .iter()
@@ -263,14 +246,16 @@ fn without_a_schema_checks_identity_and_links_only() {
         A,
         "Anything",
         &format!("| Whatever | x |\n| Refines | [X](#{MISSING}) |\n"),
-    );
+    ) + &format!("A mention of [none](#{MISSING}).\n");
     let snapshot = snapshot(&[("a.mara.md", a)], None);
-    // No schema: no relation edges, no type or key checks; the missing ID and Status remain.
+    // No schema: no relation edges, no type or key checks; the missing ID and Status and the
+    // broken mention remain.
     assert_eq!(
         codes(&snapshot),
         [
             at("a.mara.md", 1, "missing-row"),
-            at("a.mara.md", 1, "missing-row")
+            at("a.mara.md", 1, "missing-row"),
+            at("a.mara.md", 11, "broken-link")
         ]
     );
 }
@@ -286,7 +271,10 @@ fn counts_two_steps_per_item_one_per_edge_and_more_for_acyclic_relations() {
         &rows("REQ-A", &format!("| Refines | [REQ-B](#{B}) |\n")),
     );
     let b = item(B, "Requirement", &rows("REQ-B", "")) + &format!("See [a](#{A}).\n");
-    let snapshot = snapshot(&[("a.mara.md", format!("{a}\n---\n\n{b}"))], Some(schema()));
+    let snapshot = snapshot(
+        &[("a.mara.md", format!("{a}\n---\n\n{b}"))],
+        Some(schema(SCHEMA)),
+    );
     let mut work = WorkCounts::default();
     check(&snapshot, &mut work);
     // 2 items visited by the facts pass and the item pass, 2 edges, and the cycle pass over 1
@@ -314,4 +302,14 @@ fn lists_ten_names_then_counts_the_rest() {
         format!("{}, and 15 more", ten.join(", "))
     );
     assert_eq!(list(names(0), 0), "");
+}
+
+#[test]
+fn a_path_holds_itself_and_what_is_below_it() {
+    for path in ["docs", "docs/a.md", "docs/x/a.md"] {
+        assert!(within(path, "docs"), "{path}");
+    }
+    for path in ["docs2", "docs.md", "doc", "x/docs", ""] {
+        assert!(!within(path, "docs"), "{path}");
+    }
 }

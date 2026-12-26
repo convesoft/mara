@@ -16,6 +16,8 @@ mod daemons;
 mod declarations;
 mod edits;
 mod facts;
+#[path = "../support/file_limit.rs"]
+mod file_limit;
 mod go;
 mod grammar;
 #[path = "../support/grammar_server.rs"]
@@ -26,24 +28,28 @@ mod html;
 mod languages;
 mod lean;
 mod markers;
+#[path = "../support/pauses.rs"]
+mod pauses;
 mod postgres;
 mod shell;
+#[path = "../support/tree.rs"]
+mod tree;
 mod update;
 mod yaml;
 
-#[cfg(target_os = "linux")]
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::SystemTime;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use grammar_server::{GrammarServer, code_add};
+pub use pauses::paused;
+pub use tree::{Tree, unchanged};
 
 /// Where a project of these tests keeps its files of `language`.
 fn files(language: &str) -> &'static str {
@@ -69,9 +75,6 @@ pub fn item(n: u32, kind: &str, id: &str, rows: &str, body: &str) -> String {
     )
 }
 
-/// Files with their bytes and mtimes.
-pub type Tree = BTreeMap<String, (Vec<u8>, SystemTime)>;
-
 /// The files of a [`Tree`], and the mode of each.
 pub struct Files {
     pub tree: Tree,
@@ -89,6 +92,10 @@ pub struct Project {
     /// It exists from the start, so that a daemon of the project, which finds the cache from the
     /// environment it started with, has it.
     home: TempDir,
+    /// The catalog that its runs, their daemon's included, read instead of the built-in one.
+    catalog: Option<PathBuf>,
+    /// The file or directory that [`Project::while_unreadable`] keeps from being read.
+    unreadable: RefCell<Option<PathBuf>>,
     /// The daemon of the project, started by the first request that [`Project::json`] sends to
     /// one.
     #[cfg(target_os = "linux")]
@@ -99,7 +106,7 @@ pub struct Project {
 impl Drop for Project {
     fn drop(&mut self) {
         if let Some(daemon) = self.daemon.get_mut().take() {
-            daemon.stop(&self.root(), self.home.path());
+            daemon.stop(self);
         }
     }
 }
@@ -138,6 +145,8 @@ impl Project {
         Project {
             dir: temporary("mara-code-"),
             home: temporary("mara-home-"),
+            catalog: None,
+            unreadable: RefCell::new(None),
             #[cfg(target_os = "linux")]
             daemon: RefCell::new(None),
         }
@@ -193,10 +202,25 @@ impl Project {
         fs::read(self.path(relative)).unwrap()
     }
 
+    /// The result of `act`, run while the mode of the file or directory `relative` keeps everyone
+    /// from reading it. Meanwhile [`Project::tree`] holds the file without its bytes, or nothing of
+    /// the directory.
+    pub fn while_unreadable<T>(&self, relative: &str, act: impl FnOnce() -> T) -> T {
+        let path = self.path(relative);
+        let readable = fs::metadata(&path).unwrap().permissions();
+        let unreadable = std::os::unix::fs::PermissionsExt::from_mode(0o000);
+        fs::set_permissions(&path, unreadable).unwrap();
+        self.unreadable.replace(Some(path.clone()));
+        let result = act();
+        self.unreadable.replace(None);
+        fs::set_permissions(&path, readable).unwrap();
+        result
+    }
+
     /// Runs `mara <args>` in the project root without a daemon, in the environment of [`client`]
     /// with `env` added.
     pub fn mara(&self, args: &[&str], env: &[(&str, &Path)]) -> Command {
-        let mut command = client(&self.root(), self.home.path(), args);
+        let mut command = client(self, args);
         command.env("MARA_NO_DAEMON", "1");
         for (name, value) in env {
             command.env(name, value);
@@ -206,15 +230,7 @@ impl Project {
 
     /// Runs `mara <args>` and requires exit status `status`.
     pub fn run(&self, args: &[&str], status: i32) -> Output {
-        let output = self.mara(args, &[]).output().expect("run mara");
-        assert_eq!(
-            output.status.code(),
-            Some(status),
-            "mara {args:?}: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output
+        tree::run_status(self.mara(args, &[]), args, status)
     }
 
     /// Runs `mara --format json <args>`, requires exit status `status` and returns its result.
@@ -237,7 +253,7 @@ impl Project {
     #[cfg(target_os = "linux")]
     fn through_daemon(&self, all: &[&str], direct: &Output, before: &Files) {
         let mut daemon = self.daemon.borrow_mut();
-        let daemon = daemon.get_or_insert_with(|| Daemon::start(&self.root(), self.home.path()));
+        let daemon = daemon.get_or_insert_with(|| Daemon::start(self));
         daemon.compare(self, all, direct, before);
     }
 
@@ -252,15 +268,7 @@ impl Project {
         let output = self.mara(&all, &[]).output().expect("run mara");
         self.through_daemon(&all, &output, &before);
         let result: Value = serde_json::from_slice(&output.stdout).expect("a JSON result");
-        let mut problems: Vec<(String, String, u64)> = result["diagnostics"]
-            .as_array()
-            .unwrap_or_else(|| panic!("no diagnostics in {result}"))
-            .iter()
-            .map(|d| {
-                let field = |name: &str| d[name].as_str().unwrap().to_owned();
-                (field("code"), field("path"), d["line"].as_u64().unwrap())
-            })
-            .collect();
+        let mut problems = diagnostics(&result);
         problems.sort();
         problems
     }
@@ -276,18 +284,32 @@ impl Project {
             .collect()
     }
 
-    /// Every file below the root with its bytes and mtime; a symbolic link as itself.
+    /// Every file below the root with its bytes and mtime; a symbolic link as itself. What
+    /// [`Project::while_unreadable`] hides counts as empty. Any other failed read fails the test.
     pub fn tree(&self) -> Tree {
-        fn walk(root: &Path, directory: &Path, out: &mut Tree) {
-            // A directory a test made unreadable is compared as an empty one.
-            let Ok(entries) = fs::read_dir(directory) else {
+        /// What reading `path` gave, or none when `path` is `hidden` and its mode refused that.
+        fn read<T>(path: &Path, hidden: Option<&Path>, result: io::Result<T>) -> Option<T> {
+            match result {
+                Ok(read) => Some(read),
+                Err(error)
+                    if error.kind() == ErrorKind::PermissionDenied && hidden == Some(path) =>
+                {
+                    None
+                }
+                Err(error) => panic!("read {}: {error}", path.display()),
+            }
+        }
+        fn walk(root: &Path, directory: &Path, hidden: Option<&Path>, out: &mut Tree) {
+            let Some(entries) = read(directory, hidden, fs::read_dir(directory)) else {
                 return;
             };
             for entry in entries {
-                let path = entry.unwrap().path();
+                let entry =
+                    entry.unwrap_or_else(|error| panic!("list {}: {error}", directory.display()));
+                let path = entry.path();
                 let metadata = fs::symlink_metadata(&path).unwrap();
                 if metadata.is_dir() {
-                    walk(root, &path, out);
+                    walk(root, &path, hidden, out);
                 } else {
                     let relative = path.strip_prefix(root).unwrap().to_string_lossy().into();
                     let bytes = match metadata.is_symlink() {
@@ -295,14 +317,15 @@ impl Project {
                             .unwrap()
                             .into_os_string()
                             .into_encoded_bytes(),
-                        false => fs::read(&path).unwrap_or_default(),
+                        false => read(&path, hidden, fs::read(&path)).unwrap_or_default(),
                     };
                     out.insert(relative, (bytes, metadata.modified().unwrap()));
                 }
             }
         }
         let mut out = Tree::new();
-        walk(&self.root(), &self.root(), &mut out);
+        let hidden = self.unreadable.borrow();
+        walk(&self.root(), &self.root(), hidden.as_deref(), &mut out);
         out
     }
 
@@ -327,23 +350,24 @@ impl Project {
 
     /// A running `mara mcp` in the project root, its environment holding `env` too.
     pub fn mcp_with(&self, env: &[(&str, &Path)]) -> Mcp {
-        Mcp::start(&self.root(), Some(self.home.path()), env)
+        Mcp::start(self.mara(&["mcp"], env))
     }
 }
 
-/// `mara <args>` in `root`, isolated from the test's environment but for what is set here. The
+/// `mara <args>` in the root of `project`, with its `HOME` and catalog, isolated from the test's environment but for what is set here. The
 /// test's `TMPDIR` receives the private directories of program runs.
-fn client(root: &Path, home: &Path, args: &[&str]) -> Command {
+fn client(project: &Project, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
     command
         .args(args)
-        .current_dir(root)
+        .current_dir(project.root())
         .env_clear()
         // cargo-affected names the file for this test's coverage; without it an instrumented
         // `mara` writes a profile into the directory it runs in.
         .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
         .env("TMPDIR", std::env::temp_dir())
-        .env("HOME", home)
+        .env("HOME", project.home.path())
+        .envs((project.catalog.as_ref()).map(|file| ("MARA_TEST_GRAMMAR_CATALOG", file)))
         .env(LOAD_MS.0, LOAD_MS.1);
     command
 }
@@ -382,8 +406,8 @@ struct Daemon {
 
 #[cfg(target_os = "linux")]
 impl Daemon {
-    /// Starts a daemon in `root` whose environment holds `home` as `HOME`.
-    fn start(root: &Path, home: &Path) -> Daemon {
+    /// Starts a daemon of `project` in the environment of [`client`].
+    fn start(project: &Project) -> Daemon {
         // Short enough for the socket path, with mode 0700.
         let runtime = tempfile::Builder::new()
             .prefix("mara-run-")
@@ -392,7 +416,7 @@ impl Daemon {
             .expect("create a temporary directory");
         let daemons = daemons::Daemons::new(runtime.path(), None);
         let args = ["--format", "json", "daemon", "start"];
-        let started = Self::run(runtime.path(), root, home, &args);
+        let started = Self::run(runtime.path(), project, &args);
         assert!(started.status.success(), "daemon start: {started:?}");
         let start: Value = serde_json::from_slice(&started.stdout).expect("a JSON start result");
         Daemon {
@@ -403,9 +427,9 @@ impl Daemon {
         }
     }
 
-    /// Runs `mara <args>` in `root` as a client of the daemon.
-    fn run(runtime: &Path, root: &Path, home: &Path, args: &[&str]) -> Output {
-        let mut command = client(root, home, args);
+    /// Runs `mara <args>` in `project` as a client of the daemon.
+    fn run(runtime: &Path, project: &Project, args: &[&str]) -> Output {
+        let mut command = client(project, args);
         command.env("XDG_RUNTIME_DIR", runtime);
         command.stdin(Stdio::null()).output().expect("run mara")
     }
@@ -416,14 +440,14 @@ impl Daemon {
     /// mode left as it was, its mtime included, as it was: for a read, every file.
     #[track_caller]
     fn compare(&mut self, project: &Project, all: &[&str], direct: &Output, before: &Files) {
-        let (root, home) = (project.root(), project.home.path());
+        let root = project.root();
         let expected = project.files();
         restore(&root, &expected, before);
         let start = project.tree();
         let runtime = self.runtime.path();
-        let daemon = Self::run(runtime, &root, home, all);
+        let daemon = Self::run(runtime, project, all);
         let args = ["--format", "json", "daemon", "status"];
-        let status = Self::run(runtime, &root, home, &args);
+        let status = Self::run(runtime, project, &args);
         let status: Value = serde_json::from_slice(&status.stdout).expect("a JSON status");
         assert_eq!(status["pid"], self.pid, "{all:?}: daemon changed: {status}");
         let served = status["served"].as_u64();
@@ -469,9 +493,9 @@ impl Daemon {
     }
 
     /// Stops the daemon, which then removes its socket, and waits once until none runs.
-    fn stop(self, root: &Path, home: &Path) {
-        let _ = Self::run(self.runtime.path(), root, home, &["daemon", "stop"]);
-        self.daemons.kill_once();
+    fn stop(self, project: &Project) {
+        let _ = Self::run(self.runtime.path(), project, &["daemon", "stop"]);
+        drop(self.daemons);
     }
 }
 
@@ -516,63 +540,33 @@ fn restore(root: &Path, now: &Files, wanted: &Files) {
     }
 }
 
-/// Requires that `after` is `before`: names, bytes and mtimes.
-pub fn unchanged(before: &Tree, after: &Tree, case: &str) {
-    assert_eq!(
-        before.keys().collect::<Vec<_>>(),
-        after.keys().collect::<Vec<_>>(),
-        "{case}: files created or deleted"
+/// The code, path and line of each diagnostic of `result`.
+pub fn diagnostics(result: &Value) -> Vec<(String, String, u64)> {
+    (result["diagnostics"].as_array())
+        .unwrap_or_else(|| panic!("no diagnostics in {result}"))
+        .iter()
+        .map(|d| {
+            let field = |name: &str| d[name].as_str().unwrap().to_owned();
+            (field("code"), field("path"), d["line"].as_u64().unwrap())
+        })
+        .collect()
+}
+
+/// Requires a user whom the mode of a file can keep from it.
+#[track_caller]
+pub fn needs_file_permissions() {
+    assert_ne!(
+        // SAFETY: `geteuid` has no preconditions.
+        unsafe { libc::geteuid() },
+        0,
+        "this case needs a user without CAP_DAC_OVERRIDE"
     );
-    for (path, (bytes, mtime)) in before {
-        let (new_bytes, new_mtime) = &after[path];
-        assert!(
-            bytes == new_bytes && mtime == new_mtime,
-            "{case}: {path} changed"
-        );
-    }
 }
 
 /// The documents of `tree`.
 pub fn documents(tree: &Tree) -> Tree {
     let documents = tree.iter().filter(|(path, _)| path.ends_with(".mara.md"));
     documents.map(|(p, v)| (p.clone(), v.clone())).collect()
-}
-
-/// Runs `mara <args>` with the pause points of the debug binary on: at each pause, calls `at` with
-/// what `paused` holds, empty before step 2 and otherwise a file's path, then removes `paused`.
-/// Returns the output and what each pause held.
-pub fn paused(project: &Project, args: &[&str], mut at: impl FnMut(&str)) -> (Output, Vec<String>) {
-    let pauses = tempfile::Builder::new()
-        .prefix("mara-pauses-")
-        .tempdir()
-        .expect("create a temporary directory");
-    let mut child = project
-        .mara(args, &[("MARA_TEST_PAUSE", pauses.path())])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start mara");
-    let paused = pauses.path().join("paused");
-    let mut seen = Vec::new();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while child.try_wait().expect("wait for mara").is_none() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "mara neither pauses nor ends"
-        );
-        match fs::read_to_string(&paused) {
-            Ok(held) => {
-                at(&held);
-                seen.push(held);
-                fs::remove_file(&paused).unwrap();
-            }
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
-        }
-    }
-    (
-        child.wait_with_output().expect("collect mara's output"),
-        seen,
-    )
 }
 
 /// A running `mara mcp`, initialized.
@@ -583,22 +577,8 @@ pub struct Mcp {
 }
 
 impl Mcp {
-    fn start(directory: &Path, home: Option<&Path>, env: &[(&str, &Path)]) -> Mcp {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
-        command
-            .arg("mcp")
-            .current_dir(directory)
-            .env_clear()
-            // cargo-affected names the file for this test's coverage; without it an instrumented
-            // `mara` writes a profile into the directory it runs in.
-            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
-            .env("MARA_NO_DAEMON", "1")
-            .env("TMPDIR", std::env::temp_dir())
-            .env(LOAD_MS.0, LOAD_MS.1);
-        if let Some(home) = home {
-            command.env("HOME", home);
-        }
-        command.envs(env.iter().copied());
+    /// Starts `command`, a `mara mcp`.
+    fn start(mut command: Command) -> Mcp {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

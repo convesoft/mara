@@ -125,9 +125,9 @@ fn programs(project: &Path) {
     fs::write(project.join(".mara/config.toml"), config).unwrap();
 }
 
-/// The private directory of a running evaluation in `temporary`, once Soufflé runs in it, and
-/// the process ID of that Soufflé.
-fn running_evaluation(temporary: &Path) -> (PathBuf, u32) {
+/// The private directory of a running evaluation in `temporary`, once a Soufflé whose process ID
+/// passes `accept` runs in it, and that process ID.
+pub(crate) fn running_evaluation(temporary: &Path, accept: impl Fn(u32) -> bool) -> (PathBuf, u32) {
     let deadline = Instant::now() + WAIT;
     loop {
         for process in fs::read_dir("/proc").unwrap().flatten() {
@@ -140,7 +140,8 @@ fn running_evaluation(temporary: &Path) -> (PathBuf, u32) {
             ) else {
                 continue;
             };
-            if exe.file_name().is_some_and(|name| name == "souffle") && cwd.starts_with(temporary) {
+            let souffle = exe.file_name().is_some_and(|name| name == "souffle");
+            if souffle && cwd.starts_with(temporary) && accept(pid) {
                 return (cwd, pid);
             }
         }
@@ -183,7 +184,7 @@ fn an_evaluation_through_the_daemon_uses_the_clients_temporary_directory_and_uma
 
     let command = test.command_in(&project, &mara(), &["query", "execute", "slow"], &client);
     let mut child = spawn(&mut with_umask(command, 0o077));
-    let (evaluation, souffle) = running_evaluation(&client_tmp);
+    let (evaluation, souffle) = running_evaluation(&client_tmp, |_| true);
     let status = fs::read_to_string(format!("/proc/{souffle}/status")).unwrap();
     // The daemon runs it, with the client's umask.
     assert!(
@@ -223,7 +224,7 @@ fn stop_ends_a_running_evaluation(args: &[&str]) {
     let client = [("TMPDIR", client_tmp.to_str().unwrap())];
     let command = test.command_in(&project, &mara(), args, &client);
     let child = spawn(&mut with_umask(command, 0o022));
-    let (evaluation, souffle) = running_evaluation(&client_tmp);
+    let (evaluation, souffle) = running_evaluation(&client_tmp, |_| true);
     let started = Instant::now();
     let stopped = test.run(&["daemon", "stop"]).succeeded();
     assert!(
@@ -415,7 +416,6 @@ fn an_output_file_through_the_daemon_is_the_clients() {
 /// direct mode: no umask loosens it.
 // @mara verifies REQ-OUTPUT-FILE
 // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
-#[cfg(target_os = "linux")]
 #[test]
 fn a_default_acl_sets_the_mode_of_a_file_through_the_daemon() {
     use std::os::unix::ffi::OsStrExt;

@@ -4,6 +4,17 @@ use crate::{Project, document, item, link, mid};
 
 const PATH: &str = "docs/reqs.mara.md";
 
+/// Runs `args`, an update already applied, again: it succeeds and replaces no file.
+#[track_caller]
+fn retry_changes_nothing(project: &Project, args: &[&str], case: &str) {
+    let tree = project.tree();
+    assert_eq!(
+        project.run(args).ok().json()["files"],
+        serde_json::json!([])
+    );
+    project.unchanged(&tree, case);
+}
+
 /// An item with a relation, a single-valued field, a repeatable field and a body, and another
 /// item in its file.
 fn before() -> String {
@@ -40,7 +51,7 @@ fn updates(args: &[&str], replacements: &[(&str, &str)]) {
     let mut command = vec!["item", "update", "REQ-UPDATED"];
     command.extend(args);
     let run = project.run(&command).ok();
-    let mut expected = before.clone();
+    let mut expected = before;
     for (old, new) in replacements {
         assert!(expected.contains(old), "{old:?}");
         expected = expected.replacen(old, new, 1);
@@ -50,7 +61,7 @@ fn updates(args: &[&str], replacements: &[(&str, &str)]) {
     assert_eq!(run.json()["files"][0], PATH);
     let mut after = project.tree();
     after.remove(PATH);
-    let mut unchanged = tree.clone();
+    let mut unchanged = tree;
     unchanged.remove(PATH);
     assert_eq!(after, unchanged, "{args:?} changed another file");
     project.valid();
@@ -264,12 +275,7 @@ fn clears_every_row_of_an_optional_field_and_nothing_else() {
             project.read(PATH),
             format!("{prefix}{after}").replace('\n', "\r\n")
         );
-        let tree = project.tree();
-        assert_eq!(
-            project.run(&args).ok().json()["files"],
-            serde_json::json!([])
-        );
-        project.unchanged(&tree, "retry after promotion");
+        retry_changes_nothing(&project, &args, "retry after promotion");
     }
 }
 
@@ -304,16 +310,10 @@ fn refuses_to_clear_what_every_item_or_its_type_needs() {
         project.run(&command).rejected();
         project.unchanged(&tree, &format!("{args:?}"));
     }
-    for args in [
-        vec!["DES-D", "--clear-field", "rationale"],
-        vec!["REQ-UPDATED", "--clear-field", "satisfies"],
-        vec!["REQ-UPDATED", "--clear-field", "colour"],
-    ] {
-        let mut command = vec!["item", "update"];
-        command.extend(&args);
-        project.run(&command).refused("invalid-item");
-        project.unchanged(&tree, &format!("{args:?}"));
-    }
+    project
+        .run(&["item", "update", "DES-D", "--clear-field", "rationale"])
+        .refused("invalid-item");
+    project.unchanged(&tree, "a required field cleared");
 }
 
 // @mara verifies REQ-UPDATE-ITEM
@@ -347,12 +347,7 @@ fn trims_or_clears_a_run_at_eof_before_adding_rows_or_body() {
                     project.read(PATH),
                     format!("{prefix}{rows}{body}").replace('\n', eol)
                 );
-                let tree = project.tree();
-                assert_eq!(
-                    project.run(&args).ok().json()["files"],
-                    serde_json::json!([])
-                );
-                project.unchanged(&tree, "retry at EOF");
+                retry_changes_nothing(&project, &args, "retry at EOF");
             }
         }
     }

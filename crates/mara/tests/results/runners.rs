@@ -91,7 +91,7 @@ pub static RUNNERS: [Runner; 8] = [
         name: "nextest",
         write: |dir| {
             dir.write("junit.xml", fixture("nextest.xml"));
-            describe(dir, &dir.project());
+            write_for(dir, "metadata.json", &dir.project());
         },
         reports: &["junit.xml"],
         in_directory: false,
@@ -113,7 +113,7 @@ pub static RUNNERS: [Runner; 8] = [
         },
         outside: Ok(Outside {
             // A workspace beside the project, whose name starts with the project's.
-            write: |dir| describe(dir, &dir.root.join("project-2")),
+            write: |dir| write_for(dir, "metadata.json", &dir.root.join("project-2")),
             cwd: "project",
             reports: &["junit.xml"],
             option: "metadata.json",
@@ -175,7 +175,7 @@ pub static RUNNERS: [Runner; 8] = [
     },
     Runner {
         name: "vitest",
-        write: |dir| write_vitest(dir, &dir.project()),
+        write: |dir| write_for(dir, "vitest.json", &dir.project()),
         reports: &["vitest.json"],
         in_directory: false,
         option: Err(NO_OPTION),
@@ -188,7 +188,7 @@ pub static RUNNERS: [Runner; 8] = [
         },
         outside: Ok(Outside {
             // With the root that the fixture names.
-            write: |dir| write_vitest(dir, Path::new("/workspace")),
+            write: |dir| write_for(dir, "vitest.json", Path::new("/workspace")),
             cwd: "project",
             reports: &["vitest.json"],
             option: "",
@@ -210,7 +210,7 @@ pub static RUNNERS: [Runner; 8] = [
     Runner {
         name: "go-test",
         write: |dir| {
-            write_go_list(dir, &dir.project().join("app"));
+            write_for(dir, "go-list.json", &dir.project().join("app"));
             dir.write("go-test.json", fixture("go-test.json"));
         },
         reports: &["go-test.json"],
@@ -232,7 +232,7 @@ pub static RUNNERS: [Runner; 8] = [
             why: "invalid unicode",
         },
         outside: Ok(Outside {
-            write: |dir| write_go_list(dir, &dir.root.join("project-2")),
+            write: |dir| write_for(dir, "go-list.json", &dir.root.join("project-2")),
             cwd: "project",
             reports: &["go-test.json"],
             option: "go-list.json",
@@ -456,10 +456,10 @@ fn without_paths(mut rows: Vec<Value>) -> Vec<Value> {
     rows
 }
 
-/// Writes `metadata.json` as Cargo prints it for the fixture's workspace at `workspace`.
-pub fn describe(dir: &Dir, workspace: &Path) {
-    let metadata = fixture("metadata.json").replace("/workspace", workspace.to_str().unwrap());
-    dir.write("metadata.json", &metadata);
+/// Writes the fixture `name`, which a tool printed for `/workspace`, as it prints it for `root`.
+pub fn write_for(dir: &Dir, name: &str, root: &Path) {
+    let text = fixture(name).replace("/workspace", root.to_str().unwrap());
+    dir.write(name, &text);
 }
 
 /// A nextest report of the run `r` that holds `cases`.
@@ -682,14 +682,8 @@ fn malformed_pytest() -> Malformed {
     }
 }
 
-/// Writes Vitest's report as it is for the fixture's project at `root`.
-fn write_vitest(dir: &Dir, root: &Path) {
-    let report = fixture("vitest.json").replace("/workspace", root.to_str().unwrap());
-    dir.write("vitest.json", &report);
-}
-
 /// A Vitest report of the run `1` that holds `tests` of one file.
-fn vitest(tests: &[Value]) -> Value {
+pub fn vitest(tests: &[Value]) -> Value {
     json!({
         "startTime": 1,
         "testResults": [{
@@ -699,7 +693,7 @@ fn vitest(tests: &[Value]) -> Value {
 }
 
 /// A test for [`vitest`] that passed.
-fn vitest_test() -> Value {
+pub fn vitest_test() -> Value {
     json!({
         "ancestorTitles": [], "title": "works", "status": "passed", "failureMessages": [],
         "location": {"line": 1, "column": 1},
@@ -759,9 +753,15 @@ fn malformed_vitest() -> Malformed {
     };
     let mut unknown = vitest_test();
     unknown["status"] = json!("focused");
+    // Beside a test with a line, so that only the malformed `location` can refuse the report.
+    let located = |location: Value| {
+        let mut test = vitest_test();
+        test["location"] = location;
+        vitest(&[vitest_test(), test]).to_string()
+    };
     let mut no_run = whole.clone();
     no_run.as_object_mut().unwrap().remove("startTime").unwrap();
-    let broken = vec![
+    let mut broken = vec![
         ("<testsuites/>".into(), &["JSON"][..]),
         ("{\"startTime\": 1}".into(), &["`testResults`"]),
         (no_run.to_string(), &["`startTime`"]),
@@ -771,7 +771,18 @@ fn malformed_vitest() -> Malformed {
         (without("failureMessages"), &["`failureMessages`"]),
         (without("location"), &["`--includeTaskLocation`"]),
         (vitest(&[unknown]).to_string(), &["`focused`"]),
+        (located(json!("a.test.ts:1")), &["`location`"]),
     ];
+    for line in [
+        json!("first"),
+        json!(1.5),
+        json!(-1),
+        json!(0),
+        json!(1_u64 << 31),
+        Value::Null,
+    ] {
+        broken.push((located(json!({"line": line, "column": 1})), &["`location`"]));
+    }
     Malformed {
         whole: whole.to_string(),
         rows: vec![row(
@@ -783,12 +794,6 @@ fn malformed_vitest() -> Malformed {
         )],
         broken,
     }
-}
-
-/// Writes `go-list.json` as Go prints it for the fixture's module at `module`.
-fn write_go_list(dir: &Dir, module: &Path) {
-    let list = fixture("go-list.json").replace("/workspace", module.to_str().unwrap());
-    dir.write("go-list.json", &list);
 }
 
 /// The event `action` of `package` and, unless it is empty, `test`, as `go test -json` writes it.
@@ -845,6 +850,11 @@ fn go_rows() -> Vec<Value> {
 
 fn malformed_go() -> Malformed {
     let whole = event("run", "m/a", "TestA") + &event("pass", "m/a", "TestA");
+    // Without its package, a test that failed would be lost.
+    let unpackaged = |action: &str, package: Value| {
+        let event = json!({"Time": "t", "Action": action, "Package": package, "Test": "TestA"});
+        format!("{whole}{event}\n")
+    };
     let untimed = "{\"Action\":\"build-fail\",\"ImportPath\":\"m/a\"}\n";
     let broken = vec![
         // Without `-json`, and a line that another command wrote.
@@ -854,6 +864,10 @@ fn malformed_go() -> Malformed {
         (whole[..whole.len() - 4].into(), &["JSON"]),
         (whole.clone() + "1\n", &["`Action`"]),
         (whole.replace("Action", "Act"), &["`Action`"]),
+        (unpackaged("fail", Value::Null), &["`Package`"]),
+        (unpackaged("fail", json!(1)), &["`Package`"]),
+        (unpackaged("output", Value::Null), &["`Package`"]),
+        (unpackaged("build-fail", json!(1)), &["`Package`"]),
         (untimed.into(), &["`Time`"]),
         (String::new(), &["`Time`"]),
     ];
@@ -1171,6 +1185,12 @@ fn apex_rows() -> Vec<Value> {
 fn malformed_apex() -> Malformed {
     let whole = fixture("apex.json");
     let no_namespace = "\"NamespacePrefix\": null";
+    // With the start time that a synchronous run has in place of an ID.
+    let with_run = |run: Value| {
+        let mut report = apex(&[(Value::Null, "LoginTest", "works", "Pass")]);
+        report["summary"] = json!({"testRunId": run, "testStartTime": "t"});
+        report.to_string()
+    };
     let broken = vec![
         (whole[..whole.len() - 4].into(), &["JSON"][..]),
         // What `--json` prints around the report.
@@ -1178,6 +1198,8 @@ fn malformed_apex() -> Malformed {
             format!("{{\"status\": 100, \"result\": {whole}}}"),
             &["`testStartTime`"],
         ),
+        (with_run(json!(42)), &["`testRunId`"]),
+        (with_run(json!(["r"])), &["`testRunId`"]),
         (whole.replace("\"tests\"", "\"test\""), &["`tests`"]),
         (whole.replace("MethodName", "Method"), &["`MethodName`"]),
         (whole.replace("\"Outcome\"", "\"Result\""), &["`Outcome`"]),

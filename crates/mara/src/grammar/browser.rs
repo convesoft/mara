@@ -2,6 +2,7 @@
 //! `unavailable-grammar`, and its language's files are scanned at the basic level. The native
 //! hosts' module, `grammar.rs`, loads them with tree-sitter, which this build leaves out.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use mara_engine::code::Syntax;
@@ -45,10 +46,7 @@ pub fn fallback(language: &Language, path: &str, reason: &str) -> Diagnostic {
 
 /// A loaded grammar, of which a browser has none.
 #[derive(Debug)]
-pub struct Grammar(Never);
-
-#[derive(Debug)]
-enum Never {}
+pub struct Grammar(Infallible);
 
 /// Why a file was not scanned at the grammar level.
 #[derive(Debug, PartialEq, Eq)]

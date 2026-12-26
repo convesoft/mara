@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use mara_engine::document::{self, Document, ReferenceKind};
+use mara_engine::validation::is_id;
 use mara_engine::work::WorkCounts;
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 
@@ -157,16 +158,10 @@ pub fn scan(text: &str) -> Scan {
 /// The `:key: value` line `line`, whose number is `number`.
 fn meta(line: &str, number: usize) -> Option<Meta> {
     let rest = line.strip_prefix(':')?;
-    let colon = rest.find(':')?;
-    let key = &rest[..colon];
-    let mut bytes = key.bytes();
-    let starts = bytes.next().is_some_and(|byte| byte.is_ascii_lowercase());
-    if !starts
-        || !bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-    {
+    let (key, value) = rest.split_once(':')?;
+    if !is_snake_name(key) {
         return None;
     }
-    let value = &rest[colon + 1..];
     if !value.is_empty() && !value.starts_with([' ', '\t']) {
         return None;
     }
@@ -344,7 +339,7 @@ pub fn tokens<'t>(
             continue;
         }
         let (relation, target) = match inner.split_once(':') {
-            Some((name, target)) if is_relation_name(name) && !target.is_empty() => {
+            Some((name, target)) if is_snake_name(name) && !target.is_empty() => {
                 (Some(name), target)
             }
             Some(_) => continue,
@@ -366,27 +361,11 @@ pub fn tokens<'t>(
     out
 }
 
-fn is_relation_name(name: &str) -> bool {
+/// Whether `name` can be a metadata key or a relation name of 0.3.0.
+fn is_snake_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-}
-
-/// Whether `text` has the form of an ID: `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+`.
-pub fn is_id(text: &str) -> bool {
-    let mut parts = text.split('-');
-    let first = parts.next().unwrap_or_default();
-    let upper = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
-    };
-    let rest: Vec<&str> = parts.collect();
-    upper(first)
-        && first.as_bytes()[0].is_ascii_uppercase()
-        && !rest.is_empty()
-        && rest.iter().all(|part| upper(part))
 }
 
 #[cfg(test)]

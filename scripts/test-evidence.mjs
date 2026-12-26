@@ -150,10 +150,11 @@ async function main(scratch) {
   // Another run in this checkout can replace the report of a crate, whose path is fixed. nextest
   // prints the ID of its run, and the report holds it.
   const replaced = [];
+  const junit = [];
   for (const suite of suites.filter((suite) => suite !== vitestSuite)) {
     const copy = path.join(scratch, `${suite}.xml`);
     copyFileSync(reports.get(suite), copy);
-    reports.set(suite, copy);
+    junit.push(copy);
     const id = /<testsuites [^>]*\buuid="([^"]+)"/.exec(readFileSync(copy, "utf8"))?.[1];
     if (id === undefined || !output.includes(id)) replaced.push(suite);
   }
@@ -168,7 +169,6 @@ async function main(scratch) {
   writeFileSync(path.join(rows, "metadata.json"), metadata);
   const read = (reporter, ...args) =>
     mara("results", "read", ...args, "--reporter", reporter, "--candidate", candidate);
-  const junit = suites.filter((suite) => suite !== vitestSuite).map((suite) => reports.get(suite));
   const cases = [
     ...(junit.length > 0
       ? read("nextest", ...junit, "--cargo-metadata", path.join(rows, "metadata.json"))

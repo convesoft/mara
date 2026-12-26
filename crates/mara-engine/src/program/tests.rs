@@ -36,18 +36,22 @@ fn admitted(text: &str) -> Program {
     }
 }
 
-/// Asserts that `text` is refused at the place of the first `⟨` in it, which is removed.
+/// Asserts that `text`, next to a declared `q.dl`, is refused at the place of the first `⟨` in it,
+/// which is removed.
 #[track_caller]
 fn refused_at_mark(text: &str) -> Refusal {
     let at = text.find('⟨').expect("a mark");
     let text = text.replacen('⟨', "", 1);
-    let expected = locate("p.dl", &text, &line_starts(&text), at);
-    match admit_text(&text) {
+    // Counted here: both are 1-based, and a column counts characters.
+    let before = &text[..at];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().unwrap().chars().count() + 1;
+    match admit_files(&[("p.dl", &text), ("q.dl", ".decl q(x:number)")]) {
         Ok(_) => panic!("admitted:\n{text}"),
         Err(refusal) => {
             assert_eq!(
                 (refusal.location.line, refusal.location.column),
-                (expected.line, expected.column),
+                (line, column),
                 "{}\n{text}",
                 refusal.message
             );
@@ -77,6 +81,8 @@ fn hash_lines_are_refused_wherever_soufflé_reads_them() {
     ] {
         refused_at_mark(text);
     }
+    let refusal = refused_at_mark(".decl s(x:number)\n/* é */ ⟨# 1 \"secret\"");
+    assert_eq!((refusal.location.line, refusal.location.column), (2, 9));
 }
 
 #[test]
@@ -182,19 +188,43 @@ fn includes_name_only_mara_dl_and_declared_programs() {
             "{path}: {}",
             refusal.message
         );
+        assert!(
+            refusal.message.contains("an included path is relative"),
+            "{path}: {}",
+            refusal.message
+        );
     }
     let refusal = admit_files(&[("p.dl", ".include \"other.dl\"\n")]).unwrap_err();
     assert_eq!(refusal.location.column, 10, "{}", refusal.message);
-    for text in [
-        ".include /* c */ \"q.dl\"",
-        ".include\n\"q.dl\"",
-        ".comp C { .include \"q.dl\" }",
-        "/// doc\n.include \"q.dl\"",
-        ".decl r(x:number)\nr(1) :- .include \"q.dl\"",
+    assert!(
+        refusal
+            .message
+            .contains("`other.dl` is neither `mara.dl` nor a file that a program pattern declares"),
+        "{}",
+        refusal.message
+    );
+    let nested = "`.include` is admitted only outside components";
+    for (text, message) in [
+        (
+            ".include /* c */ ⟨\"q.dl\"",
+            "only spaces and tabs are admitted between `.include` and its path",
+        ),
+        (
+            "⟨.include\n\"q.dl\"",
+            "Soufflé reads `.include` only before a space or a tab",
+        ),
+        (".comp C { ⟨.include \"q.dl\" }", nested),
+        (
+            "⟨/// doc\n.include \"q.dl\"",
+            "a doc comment is admitted only before",
+        ),
+        (".decl r(x:number)\nr(1) :- ⟨.include \"q.dl\"", nested),
     ] {
+        let refusal = refused_at_mark(text);
         assert!(
-            admit_files(&[("p.dl", text), ("q.dl", ".decl q(x:number)")]).is_err(),
-            "{text}"
+            refusal.message.contains(message),
+            "{text}: {}",
+            refusal.message
         );
     }
     let program = admit_files(&[
@@ -310,6 +340,15 @@ fn components_resolve_as_soufflé_resolves_them() {
     let names: Vec<_> = program.relations.keys().map(String::as_str).collect();
     assert_eq!(names, ["b.r", "g", "o.g", "o.i.r", "top"]);
     assert_eq!(program.relations["b.r"].columns[0].kind, ColumnKind::Number);
+    // `min` takes only numbers, so it shows which `g` a nested component reads: the nearest one.
+    let nested = |global: &str, outer: &str, value: &str| {
+        format!(
+            ".decl g(x:{global})\n.comp O {{ .decl g(x:{outer}) .comp I {{ .decl r(n:number) \
+             r(n) :- n = {value}. }} .init i = I }}\n.init o = O"
+        )
+    };
+    refused_at_mark(&nested("number", "symbol", "⟨min x : g(x)"));
+    admitted(&nested("symbol", "number", "min x : g(x)"));
     // An outer component's parameter is not visible in a nested component.
     refused_at_mark(".comp O<T> { .comp I { .decl r(x:⟨T) } .init i = I }\n.init o = O<number>");
     refused_at_mark(".comp A { .init ⟨a = A }\n.init x = A");
@@ -391,6 +430,7 @@ fn texts_that_soufflé_could_read_differently_are_refused() {
         "⟨/*! inner doc */",
         ".decl r(x:number)\nr(1) :- ⟨/// doc\n true.",
         ".decl r(x:number)\n⟨/// doc at the end",
+        ".comp C { .decl r(x:number) ⟨/** doc at the end */ }",
         ".decl r(x:number) ⟨.once",
         ".decl r(x:number) .decl ⟨__r(x:number)",
         ".decl r(x:number)\nr(1) ⟨:: r(2).",
@@ -430,10 +470,58 @@ fn the_admitted_grammar_is_read_in_full() {
         ".decl t(x:number)\nt(0). t(x + 1) :- t(x), x < 5. .plan 0:(1)\n",
         ".decl u(x:number, y:number)\nu(1, 1).\n",
         "u(x, z) :- u(x, y), u(y, z), x < 9. .plan 0:(1,2), 1:(2,1)\n",
+        ".decl v, w(x:number)\nw(x) :- v(x).\n",
+        "v(x) :- t(x). v(x) :- w(x), t(x). .plan 0:(2,1)\n",
         ".comp C<T> {\n  /// doc\n  .decl r(x:T)\n  r(x) :- t(x).\n}\n.init c = C<number>\n",
         "c.r(7).\n",
         ".decl q(x:number)\nq(x) :- c.r(x), x = y, c.r(y).\nq(x) :- t(x), x > 1.\nq(1).\n",
     ));
+}
+
+/// Each list in parentheses or brackets can be empty. After an element comes `,` or the closing
+/// delimiter, and after `,` another element.
+#[test]
+fn lists_take_a_comma_only_between_elements() {
+    let places = [
+        (".type T = [", "a:number", "]", ""),
+        (".decl s(", "a:number", ")", ""),
+        (
+            ".decl r(x:number)\nr(x + 1) :- r(x). .plan 0:(",
+            "1",
+            ")",
+            "",
+        ),
+        (".decl r(x:number)\nr(", "1", ")", "."),
+        (".decl r(x:number)\nr(1) :- nil = [", "1", "]", "."),
+    ];
+    for (before, element, close, after) in places {
+        for (list, message) in [
+            (
+                format!("{element} ⟨{element}{close}"),
+                "expected `,`, found",
+            ),
+            (format!("{element},⟨{close}{after}"), "expected a "),
+            (format!("⟨,{element}{close}{after}"), "expected a "),
+            (
+                format!("{element}⟨"),
+                "expected `,`, found the end of the file",
+            ),
+            (format!("{element},⟨"), ", found the end of the file"),
+            ("⟨".to_owned(), ", found the end of the file"),
+        ] {
+            let refusal = refused_at_mark(&format!("{before}{list}"));
+            let found = &refusal.message;
+            assert!(found.contains(message), "{before}{list}: {found}");
+        }
+    }
+    admitted(".type T = []\n.decl s()\ns().\n.decl r(x:T)\nr([]).");
+    for text in [
+        ".decl r(x:number)\nr ⟨:- true.",
+        ".decl r(x:symbol)\nr(cat⟨).",
+    ] {
+        let refusal = refused_at_mark(text);
+        assert!(refusal.message.starts_with("expected `(`, found"), "{text}");
+    }
 }
 
 #[test]
@@ -566,12 +654,12 @@ fn bounds_the_expansion_of_diamond_inheritance() {
 const DEPTH_REFUSAL: &str = "more than 100 levels deep";
 
 #[track_caller]
-fn refused_for_depth(text: &str) {
+fn refused_for_depth(program: &str, text: &str) {
     match admit_text(text) {
-        Ok(_) => panic!("admitted, {} bytes", text.len()),
+        Ok(_) => panic!("{program}: admitted"),
         Err(refusal) => assert!(
             refusal.message.contains(DEPTH_REFUSAL),
-            "{}",
+            "{program}: {}",
             refusal.message
         ),
     }
@@ -588,7 +676,8 @@ fn aggregate_targets(depth: usize) -> String {
 
 #[test]
 fn refuses_4000_aggregate_target_prefixes() {
-    refused_for_depth(&format!("{AGGREGATED}r({}1).", "sum ".repeat(4000)));
+    let text = format!("{AGGREGATED}r({}1).", "sum ".repeat(4000));
+    refused_for_depth("4000 prefixes", &text);
 }
 
 /// A construct's name, and the program that nests it a given depth deep.
@@ -686,15 +775,7 @@ fn every_nesting_construct_is_bounded() {
     ));
     for (name, program) in nested_constructs() {
         for depth in [150, 100_000] {
-            let text = program(depth);
-            match admit_text(&text) {
-                Ok(_) => panic!("{name} {depth} deep: admitted"),
-                Err(refusal) => assert!(
-                    refusal.message.contains(DEPTH_REFUSAL),
-                    "{name} {depth} deep: {}",
-                    refusal.message
-                ),
-            }
+            refused_for_depth(&format!("{name} {depth} deep"), &program(depth));
         }
         // Shallow nesting is admitted, or refused for another reason than its depth.
         if let Err(refusal) = admit_text(&program(3)) {

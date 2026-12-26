@@ -4,15 +4,13 @@
 use std::collections::HashMap;
 
 use crate::code::{CodeLink, CodeLinks};
-use crate::diagnostic::Diagnostic;
 use crate::document::{Link, Node, label_name};
 use crate::json::Object;
-use crate::paging::PAGE_BYTES;
-use crate::snapshot::{Edge, EdgeSource, Snapshot};
+use crate::snapshot::{Edge, Snapshot};
 
 use super::node::{Named, NodeSummary, resolve};
 use super::page::{self, Envelope, Head};
-use super::{Documents, Page, Paging, ReadError, TOO_LARGE, result_key};
+use super::{Documents, Page, Paging, ReadError, result_key};
 
 /// A connection of the node that `relation list` reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,15 +244,8 @@ fn page_of(
         },
         |connection| {
             let Location { path, line } = &connection.source;
-            let message = format!(
-                "the connection written at {path}:{line} cannot fit a page of {PAGE_BYTES} bytes"
-            );
-            ReadError::TooLarge(Box::new(Diagnostic::error(
-                TOO_LARGE,
-                path.clone(),
-                *line,
-                message,
-            )))
+            let what = format!("the connection written at {path}:{line}");
+            page::too_large(&what, path, *line)
         },
     )?;
     Ok(RelationPage {
@@ -330,18 +321,23 @@ fn outgoing_code(
     }
 }
 
+/// The name of the relation `forward` read from its target: its inverse name, or `forward` when
+/// the schema gives none.
+fn inverse<'s>(snapshot: &'s Snapshot, forward: &'s str) -> &'s str {
+    snapshot
+        .schema()
+        .and_then(|schema| schema.relations.get(forward))
+        .and_then(|relation| relation.inverse.as_deref())
+        .unwrap_or(forward)
+}
+
 /// The connection of a code link that targets the item being read, from its code location.
 fn incoming_code(snapshot: &Snapshot, code: &CodeLinks, link: &CodeLink) -> Connection {
     let path = code.path(link).to_owned();
     let location = code.location(link);
-    let relation = snapshot
-        .schema()
-        .and_then(|schema| schema.relations.get(&link.relation))
-        .and_then(|relation| relation.inverse.clone())
-        .unwrap_or_else(|| link.relation.clone());
     Connection {
         kind: ConnectionKind::Relation,
-        relation: Some(relation),
+        relation: Some(inverse(snapshot, &link.relation).to_owned()),
         direction: Direction::Incoming,
         neighbour: Neighbour::Node(NodeSummary::code(path.clone(), location)),
         source: Location {
@@ -412,23 +408,18 @@ fn targets(
 
 /// The connection of `edge`, which targets the node being read, from its item or unit.
 fn incoming(snapshot: &Snapshot, summaries: &mut Summaries, edge: &Edge) -> Connection {
-    let from = match (edge.item, edge.source) {
-        (Some(item), _) => Some(Node::Item(item)),
-        (None, EdgeSource::Narrative(_)) => snapshot.narrative_unit(edge).map(Node::Unit),
-        (None, _) => None,
+    let from = match edge.item {
+        Some(item) => Some(Node::Item(item)),
+        None => snapshot.narrative_unit(edge).map(Node::Unit),
     };
     let neighbour = match from {
         Some(Node::Item(item)) => Neighbour::Node(summaries.item(snapshot, item)),
         Some(node) => Neighbour::Node(NodeSummary::of(snapshot, Named::Node(node))),
         None => Neighbour::Node(NodeSummary::of(snapshot, Named::Document(edge.document))),
     };
-    let relation = snapshot.relation(edge).map(|forward| {
-        let inverse = snapshot
-            .schema()
-            .and_then(|schema| schema.relations.get(forward))
-            .and_then(|relation| relation.inverse.as_deref());
-        inverse.unwrap_or(forward).to_owned()
-    });
+    let relation = snapshot
+        .relation(edge)
+        .map(|forward| inverse(snapshot, forward).to_owned());
     Connection {
         kind: match relation {
             Some(_) => ConnectionKind::Relation,

@@ -23,7 +23,7 @@ use crate::snapshot::SnapshotKey;
 pub use gate::{GateOutcome, GateRow, ItemOutcome, Outcome, Role, judge};
 pub use invariants::{InvariantFinding, invariant_findings};
 pub use plan::{Plan, Planned, PlannedEntry, Roots, plan};
-pub use souffle::{Exit, interpret, read_output};
+pub use souffle::{Exit, interpret, quote, read_output};
 
 /// The version of what an evaluation derives, part of its key.
 pub const EVALUATION_VERSION: u32 = 2;
@@ -80,21 +80,7 @@ pub struct Rows {
 /// The order of rows in a result: by their values, column by column; a symbol by its text, a
 /// number by its value.
 pub fn compare_rows(a: &[Value], b: &[Value]) -> std::cmp::Ordering {
-    let rank = |value: &Value| match value {
-        Value::Symbol(_) => 0,
-        Value::Number(_) => 1,
-    };
-    for (x, y) in a.iter().zip(b) {
-        let order = match (x, y) {
-            (Value::Symbol(x), Value::Symbol(y)) => x.cmp(y),
-            (Value::Number(x), Value::Number(y)) => x.cmp(y),
-            _ => rank(x).cmp(&rank(y)),
-        };
-        if order.is_ne() {
-            return order;
-        }
-    }
-    a.len().cmp(&b.len())
+    a.cmp(b)
 }
 
 /// A compile diagnostic of Soufflé, at a line of one of the program's files.
@@ -206,10 +192,7 @@ impl Message {
                     .find('\n')
                     .map_or(source.len(), |end| start + end);
                 let offset = start + original_offset(program, file, start..line_end, self.offset);
-                let mut offset = offset.min(line_end);
-                while !source.is_char_boundary(offset) {
-                    offset -= 1;
-                }
+                let offset = source.floor_char_boundary(offset.min(line_end));
                 let location = program.locate(file, offset);
                 let message = format!("{text}\n{}", location.excerpt());
                 Diagnostic::error(code, location.path, location.line, message)

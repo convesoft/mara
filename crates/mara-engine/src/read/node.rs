@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use crate::code::{Owner, ScannedFile};
 use crate::diagnostic::Diagnostic;
-use crate::document::{Node, Row, is_mid, label_name};
+use crate::document::{Item, Node, Row, is_mid};
 use crate::hash::Hash;
 use crate::json::Object;
 use crate::paging::{Cursor, PAGE_BYTES};
@@ -13,7 +13,7 @@ use crate::snapshot::Snapshot;
 use crate::validation::list;
 
 use super::page::{self, text_len};
-use super::{Documents, FORMAT_VERSION, ReadError, TOO_LARGE, result_key};
+use super::{Documents, FORMAT_VERSION, ReadError, result_key};
 
 /// A node that a request names: an item, a narrative unit or a whole document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,15 +57,19 @@ pub enum NodeSummary {
 
 impl ItemSummary {
     pub fn of(snapshot: &Snapshot, item: usize) -> ItemSummary {
-        let entry = &snapshot.items()[item];
-        let parsed = snapshot.item(item);
+        ItemSummary::parsed(snapshot.item_path(item), snapshot.item(item))
+    }
+
+    /// What a result says of `item` in the document at `path`, which can be a parse that no
+    /// snapshot holds yet.
+    pub(crate) fn parsed(path: &str, item: &Item) -> ItemSummary {
         ItemSummary {
-            path: snapshot.documents()[entry.document].path.clone(),
-            line: parsed.line,
-            id: parsed.value("id").map(str::to_owned),
-            mid: parsed.mid.clone(),
-            type_name: parsed.value("type").map(label_name).unwrap_or_default(),
-            title: parsed.title.clone(),
+            path: path.to_owned(),
+            line: item.line,
+            id: item.value("id").map(str::to_owned),
+            mid: item.mid.clone(),
+            type_name: item.kind(),
+            title: item.title.clone(),
         }
     }
 
@@ -79,7 +83,8 @@ impl ItemSummary {
         object.string("title", &self.title);
     }
 
-    pub(crate) fn json(&self) -> String {
+    /// The JSON form of the item in every result that names one.
+    pub fn json(&self) -> String {
         let mut out = String::new();
         let mut object = Object::new(&mut out);
         self.write(&mut object);
@@ -353,8 +358,7 @@ pub fn get(
         }
         Named::Document(index) => {
             let document = &snapshot.documents()[index];
-            let contents = std::str::from_utf8(&document.file.contents)
-                .map_err(|_| ReadError::NotText(format!("{} is not UTF-8 text", document.path)))?;
+            let contents = text(&document.file.contents, &document.path)?;
             (contents, &[], 0..contents.len(), None)
         }
     };
@@ -377,7 +381,6 @@ pub fn get(
 /// line, from its first line to its last, or the file. `key` is the key of what the result depends
 /// on: the file's hash, and its grammar at the grammar level. The content comes in pages as
 /// [`get`] gives them.
-#[allow(clippy::too_many_arguments)]
 pub fn get_code(
     path: &str,
     line: Option<usize>,
@@ -429,7 +432,7 @@ pub fn get_code(
 /// line feed, and a last line without one counts.
 fn line_starts(contents: &[u8], line: usize) -> Option<usize> {
     let mut start = 0;
-    for _ in 1..line.max(1) {
+    for _ in 1..line {
         start += contents[start..].iter().position(|&b| b == b'\n')? + 1;
     }
     (line >= 1 && start < contents.len()).then_some(start)
@@ -465,7 +468,7 @@ fn page_of(
     }
     let starts_inside = match rows.get(row) {
         Some(Row { value, .. }) => value.is_char_boundary(offset),
-        None => at <= content.len() && content.is_char_boundary(at),
+        None => content.is_char_boundary(at),
     };
     if !starts_inside {
         return Err(ReadError::StaleCursor);
@@ -490,10 +493,7 @@ fn page_of(
         out
     };
     let (path, node_line) = node.location();
-    let too_large = |what: String, line: usize| {
-        let message = format!("{what} cannot fit a page of {PAGE_BYTES} bytes");
-        ReadError::TooLarge(Box::new(Diagnostic::error(TOO_LARGE, path, line, message)))
-    };
+    let too_large = |what: String, line: usize| page::too_large(&what, path, line);
     let fixed = write(&[], "", Some(&page::longest_cursor(key))).len();
     let budget = PAGE_BYTES
         .checked_sub(fixed)
@@ -569,12 +569,6 @@ fn page_of(
         }
         if length == 0 && !rest.is_empty() && texts.is_empty() {
             // The line does not fit an empty page: it is cut at a character boundary.
-            if room < LEAST_ROOM {
-                return Err(too_large(
-                    format!("the content of {path}:{node_line}"),
-                    node_line,
-                ));
-            }
             length = cut(rest, room);
         }
         page_content = &rest[..length];

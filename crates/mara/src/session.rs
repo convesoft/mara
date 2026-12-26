@@ -46,7 +46,8 @@ struct Activity {
     active: usize,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+/// `mutex` locked, also after a panic of another holder.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -99,8 +100,6 @@ impl Session {
         if let Some(parent) = schema.as_deref().map(Path::new).and_then(Path::parent) {
             directories.push(self.root.join(parent));
         }
-        directories.sort_unstable();
-        directories.dedup();
         directories
     }
 
@@ -639,12 +638,17 @@ impl Sessions {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use mara_engine::evaluation::{Limit, Limits};
+    use mara_engine::facts::MARA_DL;
+    use mara_engine::program::{Files, Program, admit};
+    use tempfile::TempDir;
 
     use super::*;
 
-    fn rows(text: &str) -> Outcome {
-        Outcome::Evaluation(Arc::new(Ok(some_rows(text))))
+    fn rows(text: &str) -> Evaluation {
+        Arc::new(Ok(some_rows(text)))
     }
 
     fn some_rows(text: &str) -> Rows {
@@ -696,25 +700,73 @@ mod tests {
         (Hash::of_bytes(&[n]), build())
     }
 
-    fn kept(evaluated: &Evaluated) -> Vec<Key> {
-        let kept = lock(&evaluated.0);
-        kept.order.iter().map(|(key, ..)| key.clone()).collect()
+    /// A session's outcomes, with a file in Soufflé's place that no system runs: a request
+    /// whose outcome is not kept gets a fault of the host, which is never kept.
+    struct Store {
+        evaluated: Evaluated,
+        program: Program,
+        dir: TempDir,
+    }
+
+    impl Store {
+        fn new() -> Store {
+            let programs = BTreeMap::from([("p.dl".to_owned(), b".decl r(x: symbol)\n".to_vec())]);
+            let files = Files {
+                declarations: MARA_DL.as_bytes(),
+                programs: &programs,
+            };
+            let program = admit("p.dl", &files).expect("admitted");
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("souffle"), "one build").unwrap();
+            Store {
+                evaluated: Evaluated::default(),
+                program,
+                dir,
+            }
+        }
+
+        fn souffle(&self) -> PathBuf {
+            self.dir.path().join("souffle")
+        }
+
+        fn key(&self, n: u8) -> Key {
+            (Hash::of_bytes(&[n]), Build::of(&self.souffle()).unwrap())
+        }
+
+        fn keep(&self, n: u8, outcome: &Evaluation, budget: usize) {
+            let outcome = Outcome::Evaluation(Arc::clone(outcome));
+            self.evaluated.keep_within(self.key(n), outcome, budget);
+        }
+
+        /// Whether a request for evaluation `n` gets `outcome`.
+        fn gives(&self, n: u8, outcome: &Evaluation) -> bool {
+            let run = Run {
+                souffle: &self.souffle(),
+                program: &self.program,
+                relations: &[],
+                outputs: &[],
+                limits: Limits::with_time(20),
+            };
+            let hash = Hash::of_bytes(&[n]);
+            let given = (self.evaluated).evaluate(hash, &run, &mut WorkCounts::default());
+            given == *outcome
+        }
     }
 
     /// Rows and compile errors are kept, the oldest dropped first past the budget; a fault that
     /// the machine may have caused is never kept, nor an outcome larger than the budget.
     #[test]
     fn only_outcomes_that_the_key_decides_are_kept_within_the_budget() {
-        let evaluated = Evaluated::default();
-        let one = rows("a");
-        let size = super::size(&one).unwrap();
-        let budget = 2 * size;
-        evaluated.keep_within(key(1), one, budget);
-        evaluated.keep_within(key(2), rows("b"), budget);
-        assert_eq!(kept(&evaluated), [key(1), key(2)]);
-        evaluated.keep_within(key(3), rows("c"), budget);
-        assert_eq!(kept(&evaluated), [key(2), key(3)], "the oldest goes first");
-        assert_eq!(lock(&evaluated.0).bytes, budget);
+        let store = Store::new();
+        let (a, b, c) = (rows("a"), rows("b"), rows("c"));
+        let budget = 2 * super::size(&Outcome::Evaluation(Arc::clone(&a))).unwrap();
+        store.keep(1, &a, budget);
+        store.keep(2, &b, budget);
+        assert!(store.gives(1, &a) && store.gives(2, &b));
+        store.keep(3, &c, budget);
+        assert!(!store.gives(1, &a), "the oldest goes first");
+        assert!(store.gives(2, &b) && store.gives(3, &c));
+        assert_eq!(lock(&store.evaluated.0).bytes, budget);
 
         let faults = [
             Fault::Host("cannot run Soufflé".to_owned()),
@@ -729,47 +781,56 @@ mod tests {
             },
         ];
         for (n, fault) in (4..).zip(faults) {
-            evaluated.keep_within(key(n), Outcome::Evaluation(Arc::new(Err(fault))), budget);
+            let fault = Arc::new(Err(fault));
+            store.keep(n, &fault, budget);
+            assert!(!store.gives(n, &fault), "{fault:?} is kept");
         }
-        evaluated.keep_within(key(9), rows(&"x".repeat(budget)), budget);
-        assert_eq!(kept(&evaluated), [key(2), key(3)]);
+        let large = rows(&"x".repeat(budget));
+        store.keep(9, &large, budget);
+        assert!(!store.gives(9, &large), "larger than the budget");
+        assert!(store.gives(2, &b) && store.gives(3, &c));
 
-        let compile = Outcome::Evaluation(Arc::new(Err(Fault::Compile(Vec::new()))));
-        evaluated.keep_within(key(10), compile, budget);
-        assert_eq!(kept(&evaluated).last(), Some(&key(10)));
+        let compile = Arc::new(Err(Fault::Compile(Vec::new())));
+        store.keep(10, &compile, budget);
+        assert!(store.gives(10, &compile));
+        store.keep(11, &a, budget);
+        assert!(store.gives(10, &compile), "the oldest goes first");
+        store.keep(12, &b, budget);
+        assert!(!store.gives(10, &compile), "it was the oldest");
     }
 
     /// An outcome without rows, as of a program run against empty facts with no output, costs
     /// a fixed amount: the budget bounds how many are kept.
     #[test]
     fn outcomes_without_rows_count_against_the_budget() {
-        let evaluated = Evaluated::default();
-        let empty = Outcome::Evaluation(Arc::new(Ok(Rows::default())));
-        assert_eq!(super::size(&empty), Some(ENTRY_BYTES));
+        let store = Store::new();
+        let empty = Arc::new(Ok(Rows::default()));
+        let size = super::size(&Outcome::Evaluation(Arc::clone(&empty)));
+        assert_eq!(size, Some(ENTRY_BYTES));
         for n in 0..10 {
-            evaluated.keep_within(key(n), empty.clone(), 3 * ENTRY_BYTES);
+            store.keep(n, &empty, 3 * ENTRY_BYTES);
         }
-        assert_eq!(kept(&evaluated), [key(7), key(8), key(9)]);
+        let kept: Vec<u8> = (0..10).filter(|&n| store.gives(n, &empty)).collect();
+        assert_eq!(kept, [7, 8, 9]);
     }
 
     /// An outcome kept for one Soufflé executable is not found once the executable at that
     /// path was replaced.
     #[test]
     fn an_outcome_is_kept_for_the_souffle_that_gave_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let souffle = dir.path().join("souffle");
-        fs::write(&souffle, "one build").unwrap();
+        let store = Store::new();
+        let (souffle, aside) = (store.souffle(), store.dir.path().join("aside"));
         let before = Build::of(&souffle).unwrap();
-        let evaluated = Evaluated::default();
-        let hash = Hash::of_bytes(b"evaluation");
-        evaluated.keep_within((hash, before.clone()), rows("a"), EVALUATED_BYTES);
+        let a = rows("a");
+        store.keep(1, &a, EVALUATED_BYTES);
+        assert!(store.gives(1, &a));
+        fs::rename(&souffle, &aside).unwrap();
         fs::write(&souffle, "another build").unwrap();
-        let after = Build::of(&souffle).unwrap();
-        assert_ne!(before, after);
-        let find = |key| lock(&evaluated.0).outcomes.get(&key).cloned();
-        assert!(find((hash, after)).is_none(), "the old outcome was found");
-        assert!(find((hash, before)).is_some());
-        assert!(Build::of(&dir.path().join("missing")).is_none());
+        assert_ne!(before, Build::of(&souffle).unwrap());
+        assert!(!store.gives(1, &a), "the old outcome was found");
+        fs::rename(&aside, &souffle).unwrap();
+        assert!(store.gives(1, &a), "the first executable is back");
+        assert!(Build::of(&store.dir.path().join("missing")).is_none());
     }
 
     /// A run in provenance mode is found by its key and by the rows that the request's
@@ -810,12 +871,14 @@ mod tests {
         evaluated.keep_within(key(1), Outcome::Explanations(Arc::clone(&b)), budget);
         let found = evaluated.find_explained(&key(1), &mut choose(&["b"]));
         assert!(Arc::ptr_eq(&found.unwrap(), &b));
-        evaluated.keep_within(
-            key(1),
-            Outcome::Explanations(explained(&["b"], true)),
-            budget,
-        );
-        assert_eq!(kept(&evaluated).len(), 2, "the same outcome is kept once");
+        // With room for no third outcome, the same one again drops neither.
+        let again = Outcome::Explanations(explained(&["b"], true));
+        let full = 2 * super::size(&again).unwrap();
+        evaluated.keep_within(key(1), again, full);
+        for text in [&["a"], &["b"]] {
+            let found = evaluated.find_explained(&key(1), &mut choose(text));
+            assert!(found.is_some(), "the same outcome is kept once: {text:?}");
+        }
 
         evaluated.keep_within(
             key(3),
@@ -827,7 +890,7 @@ mod tests {
                 .find_explained(&key(3), &mut choose(&["a"]))
                 .is_none()
         );
-        evaluated.keep_within(key(4), rows("a"), budget);
+        evaluated.keep_within(key(4), Outcome::Evaluation(rows("a")), budget);
         assert!(
             evaluated
                 .find_explained(&key(4), &mut choose(&["a"]))
@@ -851,16 +914,21 @@ mod tests {
     /// run is found no more.
     #[test]
     fn explained_outcomes_share_the_budget_with_evaluations() {
-        let evaluated = Evaluated::default();
+        let store = Store::new();
+        let evaluated = &store.evaluated;
+        let (a, b) = (rows("a"), rows("b"));
         let explanations = Outcome::Explanations(explained(&["a"], true));
-        let budget = super::size(&explanations).unwrap() + super::size(&rows("a")).unwrap();
-        evaluated.keep_within(key(1), explanations, budget);
-        evaluated.keep_within(key(2), rows("a"), budget);
-        assert_eq!(kept(&evaluated), [key(1), key(2)]);
-        evaluated.keep_within(key(3), rows("b"), budget);
-        assert_eq!(kept(&evaluated), [key(2), key(3)]);
-        assert!(lock(&evaluated.0).explained.is_empty());
+        let budget = super::size(&explanations).unwrap()
+            + super::size(&Outcome::Evaluation(Arc::clone(&a))).unwrap();
         let mut choose = |_: &Rows| vec![target("a")];
-        assert!(evaluated.find_explained(&key(1), &mut choose).is_none());
+        evaluated.keep_within(store.key(1), explanations, budget);
+        store.keep(2, &a, budget);
+        let found = evaluated.find_explained(&store.key(1), &mut choose);
+        assert!(found.is_some() && store.gives(2, &a));
+        store.keep(3, &b, budget);
+        assert!(store.gives(2, &a) && store.gives(3, &b));
+        assert!(lock(&evaluated.0).explained.is_empty());
+        let found = evaluated.find_explained(&store.key(1), &mut choose);
+        assert!(found.is_none());
     }
 }

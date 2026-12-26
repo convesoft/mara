@@ -11,13 +11,14 @@ use crate::daemons::Daemons;
 use crate::{PULL_REQUEST_SIZES, SEED, cli, scaling};
 
 /// A runtime directory of the test, mode 0700, whose daemons are killed when it is dropped.
-struct Runtime {
-    daemons: Daemons,
-    dir: tempfile::TempDir,
+pub(crate) struct Runtime {
+    /// Declared first, so that they are killed before the directory goes.
+    pub(crate) daemons: Daemons,
+    pub(crate) dir: tempfile::TempDir,
 }
 
 impl Runtime {
-    fn new() -> Runtime {
+    pub(crate) fn new() -> Runtime {
         // Short enough for the socket path.
         let dir = tempfile::Builder::new()
             .prefix("mara-run-")
@@ -31,7 +32,7 @@ impl Runtime {
     }
 
     /// `mara <args>` in `directory` with this runtime directory: the work it reports.
-    fn run(&self, directory: &Path, args: &[&str]) -> WorkCounts {
+    pub(crate) fn run(&self, directory: &Path, args: &[&str]) -> WorkCounts {
         let env = [
             ("XDG_RUNTIME_DIR", self.dir.path()),
             ("TMPDIR", self.dir.path()),
@@ -59,14 +60,15 @@ fn daemon_counts() {
             // Nothing read, hashed, parsed or built, and no other work.
             let work = runtime.run(corpus.root(), args);
             assert_eq!(work, WorkCounts::default(), "mara {args:?} at {size}×");
-            if args[1] == "start" {
-                assert_eq!(runtime.daemons.running().len(), 1);
+            match args[1] {
+                "start" => assert_eq!(runtime.daemons.running().len(), 1),
+                "stop" => assert!(
+                    runtime.daemons.running().is_empty(),
+                    "a daemon runs after `stop`"
+                ),
+                _ => {}
             }
         }
-        assert!(
-            runtime.daemons.running().is_empty(),
-            "a daemon runs after `stop`"
-        );
     }
 }
 
@@ -81,10 +83,7 @@ fn daemon_growth_per_doubling() {
         panic!("scaling tests require a release build");
     }
     let runtime = Runtime::new();
-    let corpora: Vec<(usize, Corpus)> = PULL_REQUEST_SIZES
-        .iter()
-        .map(|&size| (size, Corpus::generate(size, SEED)))
-        .collect();
+    let corpora = scaling::corpora();
     scaling::check_growth(
         &corpora,
         "mara daemon status, start and stop",

@@ -15,9 +15,10 @@
 use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -29,6 +30,7 @@ mod derived;
 #[path = "../support/daemons.rs"]
 mod support;
 
+mod answers;
 mod browser;
 mod caller;
 mod client;
@@ -40,10 +42,13 @@ mod grammars;
 mod mcp;
 mod parity;
 mod reads;
+mod startup;
 mod warm;
+mod watch_failures;
 mod watches;
 mod writes;
 
+use client::{no_work, nothing};
 use support::Daemons;
 
 /// How long a test waits for a process to end, or for a daemon to start or exit.
@@ -117,6 +122,16 @@ impl Test {
         }
     }
 
+    /// A test whose runtime directory has a path too long for the daemon's socket.
+    fn with_long_base() -> Test {
+        Test::with_base(|dir| {
+            // With `/mara/` and a socket name of 21 bytes, a base of 82 bytes passes 107.
+            let base = dir.join("b".repeat(81 - dir.as_os_str().len()));
+            private_directory(&base);
+            base
+        })
+    }
+
     fn path(&self) -> &Path {
         self.dir.path()
     }
@@ -179,6 +194,14 @@ impl Test {
         self.status_of(&mara())
     }
 
+    /// `served` of `mara daemon status`: the operation requests that the daemon answered.
+    fn served(&self) -> u64 {
+        let status = self.status();
+        status["served"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("no daemon: {status}"))
+    }
+
     /// The process ID that `daemon start` of `binary` reports, with whether it started it.
     fn start_of(&self, binary: &Path, env: &[(&str, &str)]) -> (bool, u32) {
         let json = self
@@ -186,7 +209,8 @@ impl Test {
             .succeeded()
             .json();
         let pid = json["pid"].as_u64().expect("a process ID");
-        (json["started"] == true, u32::try_from(pid).unwrap())
+        let started = json["started"].as_bool().expect("a boolean `started`");
+        (started, u32::try_from(pid).unwrap())
     }
 
     fn start(&self) -> (bool, u32) {
@@ -218,21 +242,25 @@ impl Test {
         let (_, pid) = self.start();
         let (socket, _) = self.paths_of(&mara());
         signal(pid, libc::SIGKILL);
+        self.wait_for_stale(&socket);
+        pid
+    }
+
+    /// Waits until no daemon of the test runs and `socket`, which a killed one left, refuses a
+    /// connection: /proc can lose the executable before the kernel closes the listening socket.
+    fn wait_for_stale(&self, socket: &Path) {
         self.wait_for_no_daemon(&[]);
-        // /proc can lose the executable before the kernel closes the listening socket.
         let deadline = Instant::now() + WAIT;
         loop {
-            match std::os::unix::net::UnixStream::connect(&socket) {
-                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => return pid,
+            match std::os::unix::net::UnixStream::connect(socket) {
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => return,
                 Err(error) => panic!("expected a stale socket at {socket:?}: {error}"),
-                Ok(_) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "{socket:?} still accepts connections"
-                    );
-                    thread::sleep(Duration::from_millis(5));
-                }
+                Ok(_) => assert!(
+                    Instant::now() < deadline,
+                    "{socket:?} still accepts connections"
+                ),
             }
+            thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -255,19 +283,7 @@ impl Test {
         fs::write(root.join(".mara/config.toml"), CONFIG).unwrap();
         fs::write(root.join(".mara/schema.toml"), SCHEMA).unwrap();
         for title in ["One", "Two", "Three"] {
-            let args = [
-                "item",
-                "create",
-                "requirement",
-                "docs/reqs.mara.md",
-                "--title",
-                title,
-                "--field",
-                "status=draft",
-                "--body",
-                "Text.",
-            ];
-            self.direct(&root, &args).succeeded();
+            self.direct(&root, &create(title)).succeeded();
         }
         fs::canonicalize(root).unwrap()
     }
@@ -286,7 +302,8 @@ impl Test {
     /// The roots of the daemon's sessions, as `mara daemon status` lists them.
     fn sessions(&self) -> Vec<PathBuf> {
         let status = self.status();
-        (status["sessions"].as_array().into_iter().flatten())
+        let sessions = status["sessions"].as_array().expect("a list of sessions");
+        (sessions.iter())
             .map(|root| PathBuf::from(root.as_str().unwrap()))
             .collect()
     }
@@ -356,11 +373,36 @@ impl Test {
         signal(pid, libc::SIGSTOP);
         let child = spawn(&mut self.command_in(directory, &mara(), args, env));
         let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || sender.send(finish(child)));
+        let finishing = thread::spawn(move || sender.send(finish(child)));
         let run = receiver.recv_timeout(Duration::from_secs(10));
         signal(pid, libc::SIGCONT);
-        run.unwrap_or_else(|_| panic!("mara {args:?} waited for the stopped daemon"))
+        match run {
+            Ok(run) => run,
+            Err(RecvTimeoutError::Timeout) => {
+                panic!("mara {args:?} waited for the stopped daemon")
+            }
+            // `finish` failed: its panic names the cause.
+            Err(RecvTimeoutError::Disconnected) => {
+                resume_unwind(finishing.join().expect_err("a run"))
+            }
+        }
     }
+}
+
+/// The arguments that create the requirement `title` in `docs/reqs.mara.md`.
+fn create(title: &str) -> [&str; 10] {
+    [
+        "item",
+        "create",
+        "requirement",
+        "docs/reqs.mara.md",
+        "--title",
+        title,
+        "--field",
+        "status=draft",
+        "--body",
+        "Text.",
+    ]
 }
 
 /// Waits until files changed now count as settled: a check 2 s after their last change reads them
@@ -373,11 +415,6 @@ fn settle() {
 fn stats(run: &Run) -> Value {
     let line = run.stderr.lines().last().expect("a stats line");
     serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {run:?}"))
-}
-
-/// Whether `stats` counts no work at all.
-fn nothing(stats: &Value) -> bool {
-    (stats.as_object().unwrap().iter()).all(|(name, value)| name == "format_version" || value == 0)
 }
 
 /// The arguments and environment that put a client in direct mode.
@@ -407,9 +444,23 @@ const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[doc
 const SCHEMA: &str = "format_version = 1\nstatuses = [\"draft\"]\n\n[types.requirement]\n\
                       id_prefix = \"REQ-\"\ndescription = \"A requirement.\"\n";
 
+/// Sends `signal` to the process `pid`, which must still exist.
+#[track_caller]
 fn signal(pid: u32, signal: libc::c_int) {
+    if let Err(error) = send_signal(pid, signal) {
+        panic!("{error}");
+    }
+}
+
+/// [`signal`] for a cleanup, which must not panic during another panic: the error says what
+/// was not sent and why.
+fn send_signal(pid: u32, signal: libc::c_int) -> Result<(), String> {
     // SAFETY: kill takes no pointer.
-    unsafe { libc::kill(pid.cast_signed(), signal) };
+    if unsafe { libc::kill(pid.cast_signed(), signal) } == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    Err(format!("send signal {signal} to process {pid}: {error}"))
 }
 
 /// Creates `path` with mode 0700.
@@ -449,16 +500,20 @@ fn finish(mut child: Child) -> Run {
         let mut pipe = pipe;
         thread::spawn(move || {
             let mut text = String::new();
-            let _ = pipe.read_to_string(&mut text);
-            let _ = sender.send((index, text));
+            let read = pipe.read_to_string(&mut text).map(|_| text);
+            // Nobody receives it once the other pipe failed or the wait ended.
+            let _ = sender.send((index, read));
         });
     }
     let mut texts = [String::new(), String::new()];
     for _ in 0..2 {
-        let (index, text) = receiver
+        let (index, read) = receiver
             .recv_timeout(RUN_WAIT)
             .expect("stdout and stderr reach end of file");
-        texts[index] = text;
+        texts[index] = read.unwrap_or_else(|error| {
+            let stream = ["stdout", "stderr"][index];
+            panic!("read the {stream} of process {}: {error}", child.id())
+        });
     }
     let status = child.wait().unwrap();
     let [stdout, stderr] = texts;
@@ -506,7 +561,7 @@ fn status_start_and_stop_with_and_without_a_daemon() {
     let test = Test::new();
     let status = test.status();
     assert_eq!(status["running"], false, "{status}");
-    assert_eq!(status["pid"], Value::Null);
+    assert_eq!(status.get("pid"), Some(&Value::Null), "{status}");
     let stopped = test
         .run(&["--format", "json", "daemon", "stop"])
         .succeeded();
@@ -562,9 +617,9 @@ fn status_during_startup_reports_no_daemon_or_the_one_starting() {
     let starting = test.spawn(&mara(), &["--format", "json", "daemon", "start"], &[]);
     let status = test.status();
     let started = finish(starting).succeeded().json();
-    assert_eq!(status["unavailable"], Value::Null, "{status}");
+    assert_eq!(status.get("unavailable"), Some(&Value::Null), "{status}");
     if status["running"] == false {
-        assert_eq!(status["pid"], Value::Null, "{status}");
+        assert_eq!(status.get("pid"), Some(&Value::Null), "{status}");
     } else {
         assert_eq!(status["running"], true, "{status}");
         assert_eq!(status["pid"], started["pid"], "{status}");
@@ -584,7 +639,7 @@ fn ten_starts_at_once_leave_one_daemon() {
         .collect();
     let started = answers
         .iter()
-        .filter(|json| json["started"] == true)
+        .filter(|json| json["started"].as_bool().expect("a boolean `started`"))
         .count();
     assert_eq!(started, 1, "{answers:?}");
     let pid = &answers[0]["pid"];
@@ -661,12 +716,8 @@ fn sigterm_ends_the_daemon_and_removes_its_socket() {
 #[test]
 fn each_build_has_its_own_daemon() {
     let test = Test::new();
-    let (one, two) = (test.path().join("one/mara"), test.path().join("two/mara"));
     let now = SystemTime::now();
-    for path in [&one, &two] {
-        fs::create_dir(path.parent().unwrap()).unwrap();
-        copy_binary(path, now);
-    }
+    let [one, two] = client::two_builds(&test, now);
     let (_, first) = test.start_of(&one, &[]);
     let (_, second) = test.start_of(&two, &[]);
     assert_ne!(first, second);
@@ -680,11 +731,7 @@ fn each_build_has_its_own_daemon() {
     assert!(started && third != first && third != second);
     assert_eq!(test.status_of(&two)["pid"], third);
     assert_eq!(test.status_of(&one)["pid"], first);
-    let mut daemons = test.daemons();
-    daemons.sort_unstable();
-    let mut expected = vec![first, second, third];
-    expected.sort_unstable();
-    assert_eq!(daemons, expected);
+    client::assert_daemons(&test, [first, second, third]);
 }
 
 #[test]
@@ -705,10 +752,7 @@ fn a_base_that_names_no_directory_runs_no_daemon_and_creates_nothing() {
         let status = test.status();
         assert_eq!(status["running"], false);
         assert!(status["unavailable"].is_string(), "{status}");
-        assert_eq!(
-            test.run(&["daemon", "stop"]).succeeded().status.code(),
-            Some(0)
-        );
+        test.run(&["daemon", "stop"]).succeeded();
         assert!(test.daemons().is_empty());
     }
     assert!(!missing.base.exists());
@@ -717,12 +761,7 @@ fn a_base_that_names_no_directory_runs_no_daemon_and_creates_nothing() {
 
 #[test]
 fn a_base_too_long_for_the_socket_runs_no_daemon_and_creates_nothing() {
-    let test = Test::with_base(|dir| {
-        // With `/mara/` and a socket name of 21 bytes, a base of 82 bytes passes 107.
-        let base = dir.join("b".repeat(81 - dir.as_os_str().len()));
-        private_directory(&base);
-        base
-    });
+    let test = Test::with_long_base();
     assert_eq!(test.base.as_os_str().len(), 82);
     let run = test.run(&["daemon", "start"]);
     assert_eq!(run.status.code(), Some(1));
@@ -754,12 +793,7 @@ fn a_runtime_directory_that_others_could_reach_is_refused() {
         test
     };
     let sticky_mara = mode_mara(0o1700);
-    let open_base = Test::with_base(|dir| {
-        let base = dir.join("run");
-        private_directory(&base);
-        fs::set_permissions(&base, fs::Permissions::from_mode(0o750)).unwrap();
-        base
-    });
+    let open_base = mode_base(0o750);
     let linked_base = Test::with_base(|dir| {
         private_directory(&dir.join("target"));
         std::os::unix::fs::symlink("target", dir.join("run")).unwrap();
@@ -768,13 +802,7 @@ fn a_runtime_directory_that_others_could_reach_is_refused() {
     let linked_mara = Test::new();
     private_directory(&linked_mara.path().join("elsewhere"));
     std::os::unix::fs::symlink("../elsewhere", linked_mara.base.join("mara")).unwrap();
-    let open_mara = Test::new();
-    private_directory(&open_mara.base.join("mara"));
-    fs::set_permissions(
-        open_mara.base.join("mara"),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    let open_mara = mode_mara(0o755);
     for test in [
         &open_base,
         &sticky_base,
@@ -970,7 +998,17 @@ fn the_daemon_answers_stop_before_it_exits() {
         let answer: Value = serde_json::from_slice(&answer).unwrap();
         assert_eq!(answer["stopping"], true, "round {round}: {answer}");
         assert_eq!(answer["pid"], pid);
-        assert!(matches!(read_frame(&mut stream), Ok(None) | Err(_)));
+        // Then only the end of the connection: no other message, whole or cut off.
+        use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+        match read_frame(&mut stream) {
+            Ok(None) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    BrokenPipe | ConnectionAborted | ConnectionReset
+                ) => {}
+            other => panic!("round {round}: the daemon sent more after its answer: {other:?}"),
+        }
         test.wait_for_no_daemon(&[]);
     }
 }

@@ -481,13 +481,14 @@ impl Inputs {
         };
         let documents = patterns(&mut config.include.iter().flatten());
         let programs = patterns(&mut config.rules.iter().flat_map(|rules| &rules.programs));
-        let code = patterns(&mut config.code.iter().flat_map(|language| &language.include));
+        let mut problems = Vec::new();
+        let code = Code::new(config, CodeReads::List, Arc::default(), &mut problems);
         // A path with another role, which the walk below does not tell.
         let name = path.rsplit('/').next().unwrap_or(path);
         let excluded = (name.ends_with(".mara.md") && documents.matches(path))
             || programs.matches(path)
             || name.starts_with(TEMPORARY_PREFIX);
-        if excluded || !code.matches(path) {
+        if excluded || !code.patterns.matches(path) {
             self.forget_code_file(path);
             return (None, Vec::new());
         }
@@ -516,8 +517,6 @@ impl Inputs {
             None => records(&self.state.ancestors),
         };
         let previous = records(&self.state.inventory);
-        let mut problems = Vec::new();
-        let code = Code::new(config, CodeReads::List, Arc::default(), &mut problems);
         let mut reads = Reads::default();
         // The walk lists code only: no document and no program.
         let config = Config::default();
@@ -807,25 +806,14 @@ impl Inputs {
             };
             self.forget_code(listed);
         }
-        let (layer, listed_unread) = match found.reads {
-            Some(CodeReads::Scan) => (
-                Some(Arc::new(CodeLayer::new(
-                    found.files,
-                    found.unread,
-                    found.fallbacks,
-                ))),
-                Vec::new(),
-            ),
-            _ => (None, found.unread),
-        };
         Generation {
             project,
             diagnostics,
             snapshot,
             programs,
-            code: layer,
+            code: None,
             code_paths,
-            listed_unread,
+            listed_unread: found.unread,
             ignores,
             evaluated: None,
             checks,
@@ -1038,7 +1026,6 @@ struct Code {
     /// The language of each pattern.
     languages: Vec<usize>,
     keys: Vec<LanguageKey>,
-    prefixes: Vec<Vec<String>>,
     /// The languages, in the configuration's order, and the grammar that scans each one's files
     /// at the grammar level.
     configured: Vec<Language>,
@@ -1114,7 +1101,6 @@ impl Code {
             patterns: Patterns::new(patterns),
             languages,
             keys,
-            prefixes: config.code.iter().map(|l| l.prefixes.clone()).collect(),
             scanned,
             previous,
             configured: config.code.clone(),
@@ -1126,7 +1112,6 @@ impl Code {
 
     /// The language of the path that led to `at`: that of the first pattern that matches it.
     fn language(&self, at: &Positions) -> Option<usize> {
-        self.reads?;
         Some(self.languages[self.patterns.first_match(at)?])
     }
 }
@@ -1352,8 +1337,8 @@ impl<'w> Walk<'w> {
                 continue;
             }
             let documents = 0..self.document_patterns;
-            let document = entry.name.ends_with(".mara.md")
-                && self.patterns.is_match_among(&next, documents.clone());
+            let document =
+                entry.name.ends_with(".mara.md") && self.patterns.is_match_among(&next, documents);
             let programs = self.document_patterns..usize::MAX;
             let program = self.patterns.is_match_among(&next, programs);
             // A temporary file that an interrupted write left is never a code file.
@@ -1464,11 +1449,7 @@ impl<'w> Walk<'w> {
             }
             let path = file.path.clone();
             let absolute = self.root.join(&path);
-            let checked = fs::symlink_metadata(&absolute).and_then(|metadata| {
-                let (now, work, reads) = (self.now, &mut *self.work, &mut *self.reads);
-                tracked::check::<Scan>(&absolute, &metadata, None, now, work, reads, false)
-            });
-            match checked {
+            match self.check::<Scan>(&absolute, None) {
                 Ok(Check::Read(read)) => {
                     let (key, file) = self.scan(&path, language, read.hash, &read.contents);
                     self.code.files[index] = CodeFile {
@@ -1511,7 +1492,7 @@ impl<'w> Walk<'w> {
             if let Some(file) = self.code.scanned.get(&key) {
                 return (key, Arc::clone(file));
             }
-            let prefixes = &self.code.prefixes[language];
+            let prefixes = &self.code.configured[language].prefixes;
             let file = match &self.code.grammars[language] {
                 None => ScannedFile::scan(contents, prefixes, self.work),
                 Some(grammar) => match grammar.parse(contents, path) {
@@ -1676,7 +1657,7 @@ impl<'w> Walk<'w> {
     /// file.
     fn hiding(&mut self, code: bool, kind: &'static str, path: String, line: usize, text: String) {
         let diagnostic = Diagnostic::error(kind, path, line, text);
-        if code && self.code.reads.is_some() {
+        if code {
             self.code.unread.push(diagnostic.clone());
         }
         self.diagnostics.push(diagnostic);
@@ -1696,7 +1677,7 @@ fn above(path: &str, to: &str) -> bool {
 }
 
 /// `name` in the directory at `directory`, the project root when empty.
-fn join(directory: &str, name: &str) -> String {
+pub(crate) fn join(directory: &str, name: &str) -> String {
     if directory.is_empty() {
         name.to_owned()
     } else {
@@ -1788,27 +1769,18 @@ mod tests {
     fn a_scan_that_a_change_overtook_is_not_kept() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        fs::create_dir_all(root.join(".mara")).unwrap();
-        fs::create_dir_all(root.join("src")).unwrap();
-        let config = format!(
-            "{CONFIG}\n[code]\nformat_version = 1\n\n[code.languages.rust]\n\
-             include = [\"src/**/*.rs\"]\ncomment_prefixes = [\"//\"]\n"
-        );
-        fs::write(root.join(".mara/config.toml"), config).unwrap();
+        let session = code_project(root, &[]);
         let lib = root.join("src/lib.rs");
         fs::write(&lib, "// @mara implements REQ-A\n").unwrap();
-        let session = Arc::new(Mutex::new(Inputs::new(root.to_owned())));
         let root = lock(&session).root.clone();
         let mut work = WorkCounts::default();
         let now = SystemTime::now();
         let hash = |session: &Mutex<Inputs>| lock(session).state.code["src/lib.rs"].hash;
-        let first = Inputs::shared(Arc::clone(&session), Arc::default(), Arc::default())
-            .generation(now, &mut work, CodeReads::Scan);
+        let first = view(&session).generation(now, &mut work, CodeReads::Scan);
         let read_a = hash(&session);
         // A request scans B without the lock; B is replaced by C before it gives back.
         fs::write(&lib, "// @mara implements REQ-B\n").unwrap();
-        let mut view = Inputs::shared(Arc::clone(&session), Arc::default(), Arc::default());
-        let listed = view.generation(now, &mut work, CodeReads::List);
+        let listed = view(&session).generation(now, &mut work, CodeReads::List);
         let previous = lock(&session).state.code.clone();
         let (code, _, _) = scan(&root, &listed, previous, now, &mut work);
         assert_ne!(code.files["src/lib.rs"].hash, read_a, "the scan read B");
@@ -1816,11 +1788,7 @@ mod tests {
         give_back(&session, &root, &code);
         assert_eq!(hash(&session), read_a, "the overtaken scan of B was kept");
         // The next request reads C.
-        let next = Inputs::shared(Arc::clone(&session), Arc::default(), Arc::default()).generation(
-            now,
-            &mut work,
-            CodeReads::Scan,
-        );
+        let next = view(&session).generation(now, &mut work, CodeReads::Scan);
         let markers = |generation: &Generation| format!("{:?}", generation.code.as_ref().unwrap());
         assert!(markers(&next).contains("REQ-CC"), "{}", markers(&next));
         assert!(markers(&first).contains("REQ-A"));
@@ -2111,8 +2079,7 @@ mod tests {
         let session = Arc::new(Mutex::new(Inputs::new(root.to_owned())));
         let mut work = WorkCounts::default();
         let mut documents = |now: SystemTime| {
-            let generation = Inputs::shared(Arc::clone(&session), Arc::default(), Arc::default())
-                .snapshot(now, &mut work);
+            let generation = view(&session).snapshot(now, &mut work);
             generation.snapshot.documents().len()
         };
         let now = SystemTime::now();

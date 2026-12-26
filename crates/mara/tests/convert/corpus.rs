@@ -4,9 +4,10 @@ use std::collections::HashMap;
 use std::fs;
 
 use mara_engine::document::Item;
-use mara_engine::write::label;
 
-use crate::{Project, Step, entries, report};
+use crate::report::stop_at;
+use crate::stops::assert_stopped_at;
+use crate::{Project, entries, report};
 
 /// The relation names of the 0.3.0 schema of this repository.
 const RELATIONS: [&str; 16] = [
@@ -38,6 +39,36 @@ const ENUMS: [&str; 7] = [
     "likelihood",
     "result",
 ];
+
+/// The names of the types, statuses and enum values in that project, and the label of each.
+const LABELS: [(&str, &str); 19] = [
+    ("decision", "Decision"),
+    ("design", "Design"),
+    ("evidence", "Evidence"),
+    ("goal", "Goal"),
+    ("requirement", "Requirement"),
+    ("scenario", "Scenario"),
+    ("verification", "Verification"),
+    ("accepted", "Accepted"),
+    ("behavior", "Behavior"),
+    ("constraint", "Constraint"),
+    ("data", "Data"),
+    ("functional", "Functional"),
+    ("interface", "Interface"),
+    ("structure", "Structure"),
+    ("integration", "Integration"),
+    ("system", "System"),
+    ("inspection", "Inspection"),
+    ("test", "Test"),
+    ("passed", "Passed"),
+];
+
+fn label(name: &str) -> &'static str {
+    let found = LABELS.iter().find(|(written, _)| *written == name);
+    found
+        .unwrap_or_else(|| panic!("`{name}` has no label here: add it"))
+        .1
+}
 
 /// A `:::mara` block as the test reads it: outside fenced code, and closed outside it.
 struct Legacy {
@@ -135,7 +166,7 @@ fn converts_the_0_3_0_project_with_every_identity_value_and_relation() {
         let (path, read) = &converted[item.value("mid")];
         assert_eq!(*path, item.path, "{} stays in its document", item.id);
         assert_eq!(read.value("id"), Some(item.id.as_str()));
-        assert_eq!(read.value("type"), Some(label(&item.flavour).as_str()));
+        assert_eq!(read.value("type"), Some(label(&item.flavour)));
         assert_eq!(
             read.title,
             item.value("title").replace('`', ""),
@@ -145,7 +176,7 @@ fn converts_the_0_3_0_project_with_every_identity_value_and_relation() {
         for (key, value) in &item.metadata {
             match key.as_str() {
                 "mid" | "title" => {}
-                "status" => assert_eq!(read.value("status"), Some(label(value).as_str())),
+                "status" => assert_eq!(read.value("status"), Some(label(value))),
                 relation if RELATIONS.contains(&relation) => {
                     let rows = read.rows.iter().filter(|row| {
                         row.name == relation
@@ -157,7 +188,7 @@ fn converts_the_0_3_0_project_with_every_identity_value_and_relation() {
                 field => {
                     let expected = match ENUMS.contains(&field) {
                         true => label(value),
-                        false => value.clone(),
+                        false => value.as_str(),
                     };
                     let found = read
                         .rows
@@ -238,6 +269,7 @@ fn a_conversion_of_the_corpus_stopped_anywhere_completes_when_rerun() {
     let base = Project::corpus();
     let reference = base.copy();
     let complete = reference.convert();
+    let (before, after) = (base.tree(), reference.tree());
     let order = base.order();
     assert_eq!(
         order.first().map(String::as_str),
@@ -253,44 +285,16 @@ fn a_conversion_of_the_corpus_stopped_anywhere_completes_when_rerun() {
     // after each document: the files before it are replaced.
     for stop in 0..=documents + 1 {
         let project = base.copy();
-        let killed = project.paused(project.command(&["project", "convert"]), |path, _| {
-            match path == order[stop] {
-                true => Step::Kill,
-                false => Step::Go,
-            }
-        });
-        assert!(killed.is_none(), "stopped at {}", order[stop]);
-        assert!(project.is_legacy(), "stopped at {}", order[stop]);
-        match stop {
-            0 => {
-                assert!(!project.exists(".mara/conversion-report.json"));
-                for path in &order[1..=documents] {
-                    assert_eq!(
-                        project.read(path),
-                        base.read(path),
-                        "{path} is not converted"
-                    );
-                }
-            }
-            _ => {
-                // The report file holds every omission of the documents already converted.
-                assert_eq!(report(&project), entries(&complete.json["entries"]));
-                let last = &order[stop - 1];
-                assert_eq!(project.read(last), reference.read(last));
-                let next = &order[stop];
-                if base.exists(next) {
-                    assert_eq!(
-                        project.read(next),
-                        base.read(next),
-                        "{next} is not converted"
-                    );
-                }
-            }
+        stop_at(&project, &order[stop]);
+        assert_stopped_at(&project, &before, &after, &order, stop);
+        if stop > 0 {
+            // The report file holds every omission of the documents already converted.
+            assert_eq!(report(&project), entries(&complete.json["entries"]));
         }
         let rerun = project.convert();
         assert_eq!(
             project.tree(),
-            reference.tree(),
+            after,
             "rerun after a stop at {}",
             order[stop]
         );

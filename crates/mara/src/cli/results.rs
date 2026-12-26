@@ -91,8 +91,9 @@ const INVALID_REPORT: &str = "invalid-report";
 
 // @mara implements REQ-READ-TEST-REPORT
 fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure> {
-    let runner = Runner::named(required(args, &REPORTER)?).map_err(Failure::rejected)?;
-    let candidate = required(args, &CANDIDATE)?;
+    let runner =
+        Runner::named(args.required("results read", &REPORTER)?).map_err(Failure::rejected)?;
+    let candidate = args.required("results read", &CANDIDATE)?;
     let root = context.root()?;
     for other in RUNNERS.iter().filter(|other| other.name != runner.name) {
         let given = other
@@ -137,7 +138,7 @@ fn results_read(context: &mut Context, args: &Args) -> Result<Response, Failure>
     let mut json = String::new();
     let mut object = Object::new(&mut json);
     object.number("format_version", FORMAT_VERSION);
-    object.array("rows", rows.iter().map(String::as_str));
+    object.key("rows").push_str(list.trim_end());
     object.end();
     Ok(Response {
         json,
@@ -160,7 +161,7 @@ fn reader(
             invalid,
             reader,
         } => {
-            let file = required(args, option)?;
+            let file = args.required("results read", option)?;
             let bytes = read(context, file)?;
             let path = context.cwd()?.join(file);
             let description = Description {
@@ -171,7 +172,7 @@ fn reader(
             reader(&description).map_err(|why| Failure::new(invalid, format!("{file} {why}")))
         }
         Placing::Paths { option, reader } => {
-            required(args, option)?;
+            args.required("results read", option)?;
             reader(&Paths {
                 given: args.values(option.name).collect(),
                 cwd: context.cwd()?,
@@ -202,16 +203,6 @@ fn reports_below(
         Ok((file, name))
     });
     named.collect()
-}
-
-/// The value of `option`, which the operation needs.
-fn required<'a>(args: &'a Args, option: &Opt) -> Result<&'a str, Failure> {
-    args.value(option.name).ok_or_else(|| {
-        Failure::rejected(format!(
-            "`results read` needs `--{} <{}>`",
-            option.name, option.value
-        ))
-    })
 }
 
 /// The bytes of `file`, which an argument names from the working directory.

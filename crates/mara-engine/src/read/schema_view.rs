@@ -1,14 +1,12 @@
 //! `schema list` and `schema get` (REQ-SCHEMA-INSPECTION in `docs/project.mara.md`).
 
-use crate::diagnostic::Diagnostic;
 use crate::document::label_name;
 use crate::hash::{Hash, KeyHasher};
 use crate::json::Object;
-use crate::paging::PAGE_BYTES;
 use crate::schema::{FieldKind, RelationDecl, Schema, TypeDecl};
 
-use super::page::{self, Envelope, strings};
-use super::{Page, Paging, READ_VERSION, ReadError, TOO_LARGE, result_key};
+use super::page::{self, Envelope};
+use super::{Page, Paging, READ_VERSION, ReadError, result_key};
 
 /// The schema a read runs on, with the key of its layer ([`schema_layer`]) and its path.
 pub struct SchemaLayer<'s> {
@@ -56,28 +54,9 @@ impl Declaration<'_> {
         }
     }
 
-    /// What `schema list` says: kind, name, ID prefix or inverse name, and description.
-    fn summary_json(&self) -> String {
-        let mut out = String::new();
-        let mut object = Object::new(&mut out);
-        object.string("kind", self.kind());
-        object.string("name", self.name());
-        match self {
-            Declaration::Type { declaration, .. } => {
-                object.optional_string("id_prefix", declaration.id_prefix.as_deref());
-                object.string("description", &declaration.description);
-            }
-            Declaration::Relation { declaration, .. } => {
-                object.optional_string("inverse", declaration.inverse.as_deref());
-                object.string("description", &declaration.description);
-            }
-        }
-        object.end();
-        out
-    }
-
-    /// The whole declaration, as loaded.
-    fn json(&self) -> String {
+    /// What `schema list` says: kind, name, ID prefix or inverse name, and description. When
+    /// `full`, the whole declaration, as loaded.
+    fn json(&self, full: bool) -> String {
         let mut out = String::new();
         let mut object = Object::new(&mut out);
         object.string("kind", self.kind());
@@ -88,46 +67,50 @@ impl Declaration<'_> {
                 statuses,
                 ..
             } => {
-                let fields: Vec<String> = declaration
-                    .fields
-                    .iter()
-                    .map(|(name, field)| {
-                        let mut out = String::new();
-                        let mut object = Object::new(&mut out);
-                        object.string("name", name);
-                        match &field.kind {
-                            FieldKind::Text => {
-                                object.string("kind", "text");
-                                object.key("values").push_str("null");
-                            }
-                            FieldKind::Enum(values) => {
-                                object.string("kind", "enum");
-                                strings(&mut object, "values", values.iter().map(String::as_str));
-                            }
-                        }
-                        object.bool("required", field.required);
-                        object.bool("repeatable", field.repeatable);
-                        object.end();
-                        out
-                    })
-                    .collect();
                 object.optional_string("id_prefix", declaration.id_prefix.as_deref());
                 object.string("description", &declaration.description);
-                strings(&mut object, "statuses", statuses.iter().map(String::as_str));
-                object.array("fields", fields.iter().map(String::as_str));
+                if full {
+                    let fields: Vec<String> = declaration
+                        .fields
+                        .iter()
+                        .map(|(name, field)| {
+                            let mut out = String::new();
+                            let mut object = Object::new(&mut out);
+                            object.string("name", name);
+                            match &field.kind {
+                                FieldKind::Text => {
+                                    object.string("kind", "text");
+                                    object.key("values").push_str("null");
+                                }
+                                FieldKind::Enum(values) => {
+                                    object.string("kind", "enum");
+                                    object.strings("values", values);
+                                }
+                            }
+                            object.bool("required", field.required);
+                            object.bool("repeatable", field.repeatable);
+                            object.end();
+                            out
+                        })
+                        .collect();
+                    object.strings("statuses", *statuses);
+                    object.array("fields", fields.iter().map(String::as_str));
+                }
             }
             Declaration::Relation { declaration, .. } => {
-                let mut targets = String::new();
-                let mut by_source = Object::new(&mut targets);
-                for (source, types) in &declaration.targets {
-                    strings(&mut by_source, source, types.iter().map(String::as_str));
-                }
-                by_source.end();
                 object.optional_string("inverse", declaration.inverse.as_deref());
                 object.string("description", &declaration.description);
-                object.key("targets").push_str(&targets);
-                object.bool("same_type", declaration.same_type);
-                object.bool("acyclic", declaration.acyclic);
+                if full {
+                    let mut targets = String::new();
+                    let mut by_source = Object::new(&mut targets);
+                    for (source, types) in &declaration.targets {
+                        by_source.strings(source, types);
+                    }
+                    by_source.end();
+                    object.key("targets").push_str(&targets);
+                    object.bool("same_type", declaration.same_type);
+                    object.bool("acyclic", declaration.acyclic);
+                }
             }
         }
         object.end();
@@ -160,7 +143,7 @@ pub fn schema_list<'s>(
 ) -> Result<Page<Declaration<'s>>, ReadError> {
     let all: Vec<Declaration<'s>> = declarations(layer.schema).collect();
     let key = result_key(layer.key, "schema list", [], &[]);
-    pages(layer, key, paging, all, Declaration::summary_json)
+    pages(layer, key, paging, all, false)
 }
 
 // @mara implements REQ-SCHEMA-INSPECTION
@@ -186,7 +169,7 @@ pub fn schema_get<'s>(
         )));
     }
     let key = result_key(layer.key, "schema get", [wanted.as_str()], &[]);
-    pages(layer, key, paging, found, Declaration::json)
+    pages(layer, key, paging, found, true)
 }
 
 fn pages<'s>(
@@ -194,7 +177,7 @@ fn pages<'s>(
     key: Hash,
     paging: &Paging<'_>,
     all: Vec<Declaration<'s>>,
-    json: fn(&Declaration<'s>) -> String,
+    full: bool,
 ) -> Result<Page<Declaration<'s>>, ReadError> {
     let envelope = Envelope {
         head: None,
@@ -207,16 +190,10 @@ fn pages<'s>(
         paging,
         all.len(),
         &envelope,
-        |index| (all[index], json(&all[index])),
+        |index| (all[index], all[index].json(full)),
         |declaration| {
-            let message = format!(
-                "the {} `{}` cannot fit a page of {PAGE_BYTES} bytes",
-                declaration.kind(),
-                declaration.name()
-            );
-            ReadError::TooLarge(Box::new(Diagnostic::error(
-                TOO_LARGE, layer.path, 1, message,
-            )))
+            let what = format!("the {} `{}`", declaration.kind(), declaration.name());
+            page::too_large(&what, layer.path, 1)
         },
     )
 }

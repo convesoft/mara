@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 
+use crate::file_limit::limit_file_size;
 use crate::{Project, X, documents, paused, temporary_left};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +104,7 @@ fn stop_everywhere(operation: &Operation) {
     for (index, file) in operation.order.iter().enumerate() {
         // An uninterrupted run gives the order and every file's new contents.
         let learned = padded(file);
-        let (output, pauses) = paused(&learned, operation.args, |_, _| {});
+        let (output, pauses) = paused(learned.mara(operation.args), |_, _| {});
         assert!(output.status.success(), "{output:?}");
         assert_eq!(pauses[0], "", "the pause before step 2 holds nothing");
         assert_eq!(pauses[1..], operation.order, "the write order");
@@ -144,40 +145,14 @@ fn stopped(operation: &Operation, index: usize, stop: Stop, limit: usize, new: &
     let mut changed = None;
     let output = match stop {
         Stop::Killed | Stop::TemporaryFails => {
-            let mut command = project.mara(operation.args, &[]);
+            let mut command = project.mara(operation.args);
             let ignore = stop == Stop::TemporaryFails;
-            let limit = limit as libc::rlim_t;
-            // SAFETY: the closure runs in the child before `exec` and calls only
-            // `getrlimit`, `setrlimit` and `signal`, which are async-signal-safe.
-            unsafe {
-                command.pre_exec(move || {
-                    let size = libc::rlimit {
-                        rlim_cur: limit,
-                        rlim_max: limit,
-                    };
-                    if libc::setrlimit(libc::RLIMIT_FSIZE, &size) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    // A soft core limit of 1 byte where the hard limit allows it: then a piped
-                    // `core_pattern` records no crash for SIGXFSZ.
-                    let mut core = libc::rlimit {
-                        rlim_cur: 0,
-                        rlim_max: 0,
-                    };
-                    if libc::getrlimit(libc::RLIMIT_CORE, &mut core) == 0 && core.rlim_max >= 1 {
-                        core.rlim_cur = 1;
-                        libc::setrlimit(libc::RLIMIT_CORE, &core);
-                    }
-                    let action = if ignore { libc::SIG_IGN } else { libc::SIG_DFL };
-                    libc::signal(libc::SIGXFSZ, action);
-                    Ok(())
-                });
-            }
+            limit_file_size(&mut command, limit, ignore);
             command.output().expect("run mara")
         }
         Stop::Changed => {
             let text = project.read(file) + EXTERNAL;
-            let output = paused(&project, operation.args, |held, _| {
+            let output = paused(project.mara(operation.args), |held, _| {
                 if held == file {
                     project.write(file, &text);
                 }
@@ -195,7 +170,7 @@ fn stopped(operation: &Operation, index: usize, stop: Stop, limit: usize, new: &
             let directory = project.path(file).parent().unwrap().to_owned();
             let set =
                 |mode| fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
-            let output = paused(&project, operation.args, |held, _| {
+            let output = paused(project.mara(operation.args), |held, _| {
                 if held == file {
                     set(mode);
                 }
