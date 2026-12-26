@@ -207,18 +207,18 @@ impl Catalog {
 }
 
 // @mara implements REQ-WARN-OUTDATED-PIN
-/// A warning at each pin of `config` that the catalog has replaced.
+/// A warning at each pin of `config` that the catalog has replaced, or an error at the first pin
+/// when the catalog cannot be read.
 pub fn outdated(config: &Config) -> Vec<Diagnostic> {
-    if config
-        .code
-        .iter()
-        .all(|language| language.grammar.is_none())
-    {
+    let mut pins = config.code.iter().filter_map(|l| l.grammar.as_ref());
+    let Some(first) = pins.next() else {
         return Vec::new();
-    }
-    // Only a debug build's test catalog can fail to load.
-    let Ok(catalog) = load() else {
-        return Vec::new();
+    };
+    let catalog = match load() {
+        Ok(catalog) => catalog,
+        Err(why) => {
+            return vec![Diagnostic::error("io-error", CONFIG_PATH, first.line, why)];
+        }
     };
     let mut warnings = Vec::new();
     for language in &config.code {

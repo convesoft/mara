@@ -220,11 +220,10 @@ fn renames_markers_and_nothing_else_with_grammars() {
 #[test]
 fn refuses_a_rename_while_a_code_file_cannot_be_read() {
     let project = renamed();
-    let unreadable = project.path("src/two/b.rs");
     let before = project.tree();
-    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
-    let refused = project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 1);
-    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644)).unwrap();
+    let refused = project.while_unreadable("src/two/b.rs", || {
+        project.json(&["item", "rename", "REQ-LOGIN", "REQ-SIGN-IN"], 1)
+    });
     assert_eq!(refused["error"]["code"], "io-error", "{refused}");
     assert!(
         refused["error"]["message"]
@@ -532,25 +531,26 @@ fn refuses_to_delete_while_code_cannot_be_read() {
                 project.write(hidden, contents);
             }
             let before = project.tree();
-            let path = project.path(hidden);
-            let permissions = || fs::metadata(&path).unwrap().permissions();
-            let readable = permissions();
-            if contents.is_none() {
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
-            }
-            let held = permissions();
-            let refused = match mcp {
-                false => project.json(&["item", "delete", "REQ-LOGIN"], 1),
-                true => {
-                    let mut server = project.mcp();
-                    let answer = server.call("item_delete", json!({"item": "REQ-LOGIN"}));
-                    drop(server);
-                    answer
-                }
-            };
             let case = format!("{case}, through MCP: {mcp}");
-            assert_eq!(permissions(), held, "{case}: the mode changed");
-            fs::set_permissions(&path, readable).unwrap();
+            let permissions = || fs::metadata(project.path(hidden)).unwrap().permissions();
+            let delete = || {
+                let held = permissions();
+                let refused = match mcp {
+                    false => project.json(&["item", "delete", "REQ-LOGIN"], 1),
+                    true => {
+                        let mut server = project.mcp();
+                        let answer = server.call("item_delete", json!({"item": "REQ-LOGIN"}));
+                        drop(server);
+                        answer
+                    }
+                };
+                assert_eq!(permissions(), held, "{case}: the mode changed");
+                refused
+            };
+            let refused = match contents {
+                None => project.while_unreadable(hidden, delete),
+                Some(_) => delete(),
+            };
             assert_eq!(refused["error"]["code"], "io-error", "{case}: {refused}");
             let message = refused["error"]["message"].as_str().unwrap();
             assert!(message.contains(hidden), "{case}: {message}");

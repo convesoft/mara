@@ -23,22 +23,31 @@ use crate::{Project, Tree, paused, unchanged};
 
 const MARKED: &str = "// @mara implements REQ-LOGIN\npub fn login() {}\n";
 
-/// Every file below `home`'s grammar cache.
+/// Whether something is at `path`. Fails when that cannot be told.
+fn exists(path: &Path) -> bool {
+    path.try_exists()
+        .unwrap_or_else(|error| panic!("examine {}: {error}", path.display()))
+}
+
+/// Every file below `home`'s grammar cache, none when there is no cache yet.
 pub fn cached(home: &Path) -> Vec<PathBuf> {
     fn walk(directory: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = fs::read_dir(directory) else {
-            return;
-        };
-        for entry in entries {
-            let path = entry.unwrap().path();
-            match path.is_dir() {
+        let failed = |error| -> ! { panic!("list {}: {error}", directory.display()) };
+        for entry in fs::read_dir(directory).unwrap_or_else(|error| failed(error)) {
+            let path = entry.unwrap_or_else(|error| failed(error)).path();
+            let metadata = fs::metadata(&path)
+                .unwrap_or_else(|error| panic!("examine {}: {error}", path.display()));
+            match metadata.is_dir() {
                 true => walk(&path, out),
                 false => out.push(path),
             }
         }
     }
     let mut out = Vec::new();
-    walk(&home.join(".cache"), &mut out);
+    let cache = home.join(".cache");
+    if exists(&cache) {
+        walk(&cache, &mut out);
+    }
     out.sort();
     out
 }
@@ -366,7 +375,7 @@ fn adds_the_test_query_of_the_catalog_or_a_given_commit_and_holds_it_to_its_pin(
         "checksum-mismatch"
     );
     unchanged(&before, &project.tree(), "a test query mismatch");
-    assert!(!home.join(".cache/mara/tests").exists());
+    assert!(!exists(&home.join(".cache/mara/tests")));
 
     // The grammar is pinned and cached already: only the query is fetched and pinned.
     let catalog = with_tests(&checksum(&first));
@@ -479,7 +488,7 @@ fn a_pinned_grammar_in_another_form_is_fetched_without_a_test_query() {
     assert!(stdout.contains("no test query was pinned"), "{stdout}");
     assert_eq!(project.read(".mara/config.toml"), config);
     assert_eq!(cached(&home).len(), 2);
-    assert!(!home.join(".cache/mara/tests").exists());
+    assert!(!exists(&home.join(".cache/mara/tests")));
 }
 
 #[test]
