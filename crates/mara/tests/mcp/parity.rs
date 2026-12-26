@@ -1274,7 +1274,8 @@ fn undeclared_or_malformed_arguments_are_rejected_before_anything_runs() {
         let message = error["message"].as_str().unwrap();
         assert!(message.contains("no-such-parameter"), "{name}: {message}");
     }
-    let (_, stats) = server.finish();
+    let (status, stats) = server.finish();
+    assert!(status.success(), "mara mcp ended with {status}");
     assert_eq!(stats, no_work());
     assert_eq!(dir.files(), before);
     // A null stands for a parameter left out.

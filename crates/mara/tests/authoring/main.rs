@@ -114,11 +114,16 @@ impl Project {
                     out.insert(format!("{relative}/"), File::default());
                     walk(root, &path, out);
                 } else {
+                    let bytes = fs::read(&path)
+                        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+                    let modified = metadata.modified().unwrap_or_else(|error| {
+                        panic!("read the mtime of {}: {error}", path.display())
+                    });
                     out.insert(
                         relative,
                         File {
-                            bytes: fs::read(&path).unwrap_or_default(),
-                            modified: metadata.modified().ok(),
+                            bytes,
+                            modified: Some(modified),
                             mode: metadata.permissions().mode() & 0o7777,
                         },
                     );
