@@ -10,7 +10,7 @@ closed_at: 2026-12-26T22:19:18Z
 
 Goal: every defect and open decision that the last pull requests of the cleanup met and did not settle is an issue that someone can pick up without their reports, or this issue says why it needs none.
 
-Context: the pull requests up to #432 left 13 notes outside the scope of each. No code, test or page of `docs/` changes here, and no Mara item.
+Context: the pull requests up to #432 left 14 notes outside the scope of each. No code, test or page of `docs/` changes here, and no Mara item.
 
 - [x] Check each note against `main`
 - [x] File it, add it to the issue that tracks it already, or give the reason for neither
@@ -18,7 +18,7 @@ Context: the pull requests up to #432 left 13 notes outside the scope of each. N
 
 ## Summary of Changes
 
-The 13 notes were checked against `main` at `40e41cec`. 12 became 11 new issues, because the two about the Soufflé build scripts have one reason to wait. One was added to mara-ag4ees. None was dropped.
+The 14 notes were checked against `main` at `40e41cec`. 12 became 11 new issues, because the two about the Soufflé build scripts have one reason to wait. One was added to mara-ag4ees. One was added to mara-6146fq, which now holds every rule finding that waits and the decision of 2026-12-26 to change no rule file in this cleanup. None was dropped.
 
 - Defects and missing tests: mara-gpeas9, mara-sxv883, mara-5drj7w, mara-nh6kbh, mara-0nqjxz, mara-dk04ka, mara-awqw9e.
 - Deferred until the next rebuild of Soufflé: mara-8r4jtg.
