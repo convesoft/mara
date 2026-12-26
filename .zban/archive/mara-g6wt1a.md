@@ -15,19 +15,19 @@ Outcome: each guard whose state cannot occur today is gone, so that a wrong stat
 - [x] Remove each guard whose state is ruled out by a type or by its only writer
 - [x] The same tests run and pass before and after, and no `@mara` marker is lost
 
-Two findings no longer hold, because `main` moved after the audit. Their code stays:
+One finding no longer holds, because `main` moved after the audit. Its code stays:
 
 - `Paused::child` in `fix.rs` (mara-tests-18/f8). #412 added a `Drop` that reads the `None` that `finish` leaves.
-- The `--key=value` branch of `mcp_request` in `support/requests.rs` (mara-tests-38/f6). Since #371 the performance suite passes `--reporter=nextest` for `results read` through it.
 
 ## Summary of Changes
 
-Four of the six guards are gone. No Mara item and no product code changes.
+Five of the six guards are gone. No Mara item and no product code changes.
 
 - `no_temporary_file` in `authoring/main.rs`: `str::rsplit` always yields a segment, so the fallback becomes `expect`.
 - The ACL test in `daemon/caller.rs`: `#![cfg(target_os = "linux")]` in `daemon/main.rs` covers the whole suite, so the second `cfg` goes.
 - `check_cold` in `performance/work_counters.rs`: the same `Reads::Writes` value sets `written` a few lines above, so the zero becomes `expect`.
 - `capitalize` in `support/corpus.rs`: it is private, and its four callers pass at least one word of `WORDS`, so the empty string becomes `expect`.
+- `mcp_request` in `support/requests.rs`: none of its callers passes `--key=value`, so that branch goes. Such an option now fails the test. The performance suite writes `results read` that way, but only for the CLI, because `results read` is no MCP tool.
 
 Proof, on Linux arm64 against the base `50f1dafc`:
 
