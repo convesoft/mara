@@ -44,6 +44,7 @@ mod parity;
 mod reads;
 mod startup;
 mod warm;
+mod watch_failures;
 mod watches;
 mod writes;
 

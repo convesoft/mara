@@ -314,8 +314,14 @@ mod linux {
                     i32::try_from(timeout.as_millis().saturating_add(1)).unwrap_or(i32::MAX)
                 });
                 // SAFETY: one pollfd that lives across the call.
-                unsafe { libc::poll(&mut poll, 1, millis) };
-                if let Err(error) = self.read_events(&mut buffer) {
+                let ready = unsafe { libc::poll(&mut poll, 1, millis) };
+                let error = io::Error::last_os_error();
+                // A signal only ends the wait early.
+                let polled = match ready < 0 && error.kind() != io::ErrorKind::Interrupted {
+                    true => Err(error),
+                    false => Ok(()),
+                };
+                if let Err(error) = self.read_events(&mut buffer).and(polled) {
                     // Events may be lost: every session checks all its inputs again.
                     self.everything_changed();
                     if error.kind() != io::ErrorKind::Interrupted {

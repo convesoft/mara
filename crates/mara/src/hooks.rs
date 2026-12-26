@@ -95,10 +95,13 @@ pub fn pause(hook: Hook, contents: &str) -> io::Result<()> {
     ));
     fs::write(&staged, contents)?;
     fs::rename(&staged, &paused)?;
-    while fs::symlink_metadata(&paused).is_ok() {
-        std::thread::sleep(Duration::from_millis(5));
+    loop {
+        match fs::symlink_metadata(&paused) {
+            Ok(_) => std::thread::sleep(Duration::from_millis(5)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        }
     }
-    Ok(())
 }
 
 /// Appends `line` and a newline, from one buffer, to the file of `hook`'s variable: the file
