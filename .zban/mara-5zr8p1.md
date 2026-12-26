@@ -36,3 +36,13 @@ An independent thermo-nuclear review cleared the head. It found no way to publis
 One gap in the tests, closed in the next commit: the test of what Dry run waits for ran only with `dryRun: true`. A condition on Dry run that asks for the check only in a dry run passed all tests and would let a live run publish after a failed check. The test now runs with both values, and that edit fails it.
 
 Proof: `python3 mutate-release.py` applies eight edits to the workflow one at a time, and each fails a workflow test. The eighth is the one of the review. `pnpm run checks:fast` exits 0.
+
+## Review of `ba9bc8b0`
+
+An independent thermo-nuclear review cleared the workflow again and confirmed that the fix catches the edit of the first review, also for Verify install. It named three more edits that passed every workflow test. All three are gaps of the test model that `main` has too, and the next commit closes them:
+
+- A condition on the line below `if:` was read as no condition. The model now fails on a condition in a form it cannot read.
+- A condition that reads `inputs.dist_tag` saw an undefined value. The model now fails on any value of `github`, `inputs` or `needs` that the test does not set.
+- The Publish cases gave every job before Publish the same result, so Publish could wait for Verify install in place of Dry run. The cases now set the jobs before Dry run apart from it, and one more case has a failed Grammar catalog with a skipped Dry run.
+
+Proof: the mutation script now applies eleven edits, the three of this review among them, and each fails a workflow test. The unedited workflow passes. `pnpm run checks:fast` exits 0, with 255 Vitest cases.

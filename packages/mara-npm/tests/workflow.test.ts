@@ -113,11 +113,24 @@ const ancestorsOf = (job: string): string[] => [
   ...new Set(needsOf(job).flatMap((name) => [name, ...ancestorsOf(name)])),
 ];
 
+// The values that a condition may read. Any other key fails, so that no condition passes on a
+// value that only GitHub knows.
+const only = <T extends object>(name: string, values: T): T =>
+  new Proxy(values, {
+    get(target, key) {
+      assert.ok(typeof key !== "string" || key in target, `the test sets no ${name}.${String(key)}`);
+      return Reflect.get(target, key);
+    },
+  });
+
 // Whether a job runs, from its `needs` and `if` in the workflow. GitHub adds `success()`, that no
 // ancestor failed or was skipped, to a condition without a status function and to a job without `if`.
 function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }: Outcome) {
-  const [, folded, line = "true"] =
-    steps(job).match(/^ {4}if: (?:>-\n((?: {6}.*\n)+)|(.*)\n)/m) ?? [];
+  const block = steps(job);
+  const found = block.match(/^ {4}if: (?:>-\n((?: {6}.*\n)+)|(.*)\n)/m);
+  // A condition in any other form would count as none.
+  assert.ok(found || !/^ {4}if:/m.test(block), `the test cannot read the condition of ${job}`);
+  const [, folded, line = "true"] = found ?? [];
   const condition = (folded ?? line).replace(/\$\{\{|\}\}/g, "").trim();
   const value = new Function(
     "github",
@@ -126,13 +139,22 @@ function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }
     "cancelled",
     `return (${condition.replace(/\bneeds\.([a-z-]+)/g, 'needs["$1"]')});`,
   )(
-    { event_name: "workflow_dispatch" },
-    { dry_run: dryRun },
-    Object.fromEntries(
-      needsOf(job).map((name) => [
-        name,
-        { result: results[name], outputs: name === "prepare" ? { dry_run_id: dryRunId } : {} },
-      ]),
+    only("github", { event_name: "workflow_dispatch" }),
+    only("inputs", { dry_run: dryRun }),
+    only(
+      "needs",
+      Object.fromEntries(
+        needsOf(job).map((name) => [
+          name,
+          only(`needs.${name}`, {
+            result: results[name],
+            outputs: only(
+              `needs.${name}.outputs`,
+              name === "prepare" ? { dry_run_id: dryRunId } : {},
+            ),
+          }),
+        ]),
+      ),
     ),
     () => cancelled,
   );
@@ -143,10 +165,17 @@ function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }
   );
 }
 
+// `before` is the result of the jobs that Dry run waits for, and `catalog` that of Grammar catalog
+// among them. Unless given, they passed when Dry run ran and were skipped when it was.
 for (const [label, expected, outcome] of [
   ["runs after the live run's own Dry run", true, { dry: "success" }],
   ["runs with the dry run that Prepare found", true, { dry: "skipped", dryRunId: "7" }],
-  ["stays off when the live run's Build failed", false, { dry: "skipped" }],
+  ["stays off when the live run's Build failed", false, { dry: "skipped", before: "failure" }],
+  [
+    "stays off when the live run's Grammar catalog failed",
+    false,
+    { dry: "skipped", before: "success", catalog: "failure" },
+  ],
   ["stays off when the live run's Dry run failed", false, { dry: "failure" }],
   ["stays off when the live run's Dry run was cancelled", false, { dry: "cancelled" }],
   ["stays off when Prepare failed", false, { prepare: "failure", dry: "skipped" }],
@@ -162,15 +191,26 @@ for (const [label, expected, outcome] of [
     false,
     { dry: "skipped", dryRunId: "7", dryRun: true },
   ],
-] as [string, boolean, Partial<Outcome> & { prepare?: JobResult; dry: JobResult }][]) {
+] as [
+  string,
+  boolean,
+  Partial<Outcome> & { prepare?: JobResult; dry: JobResult; before?: JobResult; catalog?: JobResult },
+][]) {
   test(`Publish ${label}`, () => {
-    const { prepare = "success", dry, dryRun = false, ...rest } = outcome;
+    const {
+      prepare = "success",
+      dry,
+      before = dry === "skipped" ? "skipped" : "success",
+      catalog = before,
+      dryRun = false,
+      ...rest
+    } = outcome;
     const results = {
       prepare,
-      "pack-dispatcher": dry,
-      build: dry,
-      "grammar-catalog": dry,
-      "verify-install": dry,
+      "pack-dispatcher": before,
+      build: before,
+      "grammar-catalog": catalog,
+      "verify-install": before,
       "dry-run": dry,
     };
     assert.equal(runs("publish", { dryRun, results, ...rest }), expected);
