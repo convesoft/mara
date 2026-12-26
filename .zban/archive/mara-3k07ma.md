@@ -32,7 +32,7 @@ All four places report now. One half of `mara-src-10/f10`, a `.gitignore` that i
 
 Still tolerated: a path or marker that does not exist, a child that a signal ended without JSON, and a section that is absent or null in any case, which 0.3.0 read alike. The review found that the first version reported `NULL`. A quoted `"null"` or `""` stays silent as on `main`, because the YAML tree of `convert/yaml.rs` keeps no quotes. The pause loop ends its child and the failed-rename test makes its directory writable again when a test fails.
 
-A directory whose name is not UTF-8 refuses nothing by itself. The conversion now looks below it with the ignore rules and refuses each document it finds. It also refuses when it cannot list a directory there in which an include pattern can match. A `.gitignore` that cannot be applied there, or a `.mara` that is a link, refuses nothing without a document. The first version refused both, also where no pattern could match. The review found that. A file whose own name is not UTF-8 stays skipped, because 0.3.0 did not read it either.
+A directory whose name is not UTF-8 refuses nothing by itself. When the conversion meets one, it walks the project as 0.3.0 did, with the `ignore` crate and the same settings, and refuses each document it finds below such a directory. It also refuses when it cannot list a directory there in which an include pattern can match. A `.gitignore` that cannot be applied there, or a `.mara` that is a link, refuses nothing without a document. The first version refused both, also where no pattern could match. The review found that. A file whose own name is not UTF-8 stays skipped, because 0.3.0 did not read it either.
 
 ## Proof
 
@@ -40,4 +40,4 @@ A directory whose name is not UTF-8 refuses nothing by itself. The conversion no
 - 167 projects, each captured as the `convert` suite converts it, were converted with a build of `main` and with this one. For 157 the trees, modes, replies and exit statuses are equal, with generated MIDs numbered. The other 10 are the malformed ones of the new tests.
 - `verification-changes` and `test-changes` report only their `complete` rows. No marker was lost or moved.
 
-Ruled out: refusing every directory whose name is not UTF-8, which would stop projects that convert whole, and matching ignore rules on the replaced name, where `caf?/` no longer matches.
+Ruled out: refusing every directory whose name is not UTF-8, which would stop projects that convert whole, matching ignore rules on the replaced name, where `caf?/` no longer matches, and matching them in the conversion itself. The second review found that this misses the ignore files above the project and the valid patterns of a file with an invalid one, which 0.3.0 applied.

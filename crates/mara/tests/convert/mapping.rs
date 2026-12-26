@@ -674,7 +674,7 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
 
     let new = "# New\n";
     type Files<'a> = &'a [(&'a [u8], &'a str)];
-    let beside: [(&str, Files); 7] = [
+    let beside: [(&str, Files); 8] = [
         ("no document", &[(b"docs/caf\xe9/notes.md", new)]),
         ("no include pattern", &[(b"caf\xe9/new.mara.md", new)]),
         (
@@ -688,6 +688,13 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
             "ignored by the directory",
             &[
                 (b"docs/caf\xe9/.gitignore", "*.mara.md\n"),
+                (b"docs/caf\xe9/new.mara.md", new),
+            ],
+        ),
+        (
+            "ignored beside a pattern that is none",
+            &[
+                (b"docs/caf\xe9/.gitignore", "*.mara.md\na{b\n"),
                 (b"docs/caf\xe9/new.mara.md", new),
             ],
         ),
@@ -716,6 +723,25 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
         }
         assert_eq!(project.convert().json["files"], files, "{what}");
     }
+
+    // 0.3.0 applied the ignore files above the project, and a file's other patterns when one is none.
+    let outer = Project::empty();
+    write(&outer, b".gitignore", "new.mara.md\n");
+    let project = Project {
+        root: outer.path("inner"),
+        _dir: outer._dir,
+    };
+    for (path, contents) in fixture().tree() {
+        project.write(&path, contents);
+    }
+    write(&project, b"docs/caf\xe9/new.mara.md", new);
+    let included = project
+        .root
+        .join(OsStr::from_bytes(b"docs/caf\xe9/.gitignore"));
+    fs::write(&included, "!new.mara.md\na{b\n").unwrap();
+    assert_eq!(project.mara(&["project", "convert"]).status, 1);
+    fs::remove_file(included).unwrap();
+    assert_eq!(project.convert().json["files"], files);
 
     // A document is refused also where Mara cannot tell what applies to it. Without one, nothing is.
     let unclear: [(&[u8], &str); 2] = [
