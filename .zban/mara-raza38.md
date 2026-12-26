@@ -1,6 +1,6 @@
 ---
 title: Index Blood declarations, tests and comment markers
-status: todo
+status: in-progress
 type: feature
 tags:
   - languages
@@ -33,11 +33,22 @@ What reading the grammar and Mara's code showed:
 
 Follow [Add a built-in language](../docs/code.mara.md#add-a-built-in-language), [Grammar assets](../docs/code.mara.md#grammar-assets) and [Test declarations](../docs/results.mara.md#test-declarations). The catalog names the queries, and the module that Mara builds, at a commit of `main`. Merge them before the catalog entry.
 
-- [ ] Choose the grammar source and the Blood release that it matches, and record both in a decision, as ADR-LEAN-LAZY-GRAMMAR does. Build the module with a script that gives the same bytes each time.
-- [ ] Parse the `.blood` files of that Blood release and record how many have no syntax error.
+- [x] Choose the grammar source and the Blood release that it matches, and record both in a decision, as ADR-LEAN-LAZY-GRAMMAR does. Build the module with a script that gives the same bytes each time.
+- [x] Parse the `.blood` files of that Blood release and record how many have no syntax error.
 - [ ] Merge the module, its license, `tags.scm` and `tests.scm`. Then add the catalog entry with both pins.
-- [ ] Decide what a `///` marker does at grammar level, and document it. A `//` marker above a documented declaration belongs to that declaration.
-- [ ] Show each marker's owner through `get` and `relation list` in a disposable project. Check attributes, dotted names, marker-like text in plain and raw strings, `test` and `prop`.
-- [ ] Check the fallback with a missing grammar, and document the supported forms in [code links](../docs/code.mara.md) and the test rule in [test declarations](../docs/results.mara.md#test-declarations).
+- [x] Decide what a `///` marker does at grammar level, and document it. A `//` marker above a documented declaration belongs to that declaration.
+- [x] Show each marker's owner through `get` and `relation list` in a disposable project. Check attributes, dotted names, marker-like text in plain and raw strings, `test` and `prop`.
+- [x] Check the fallback with a missing grammar, and document the supported forms in [code links](../docs/code.mara.md) and the test rule in [test declarations](../docs/results.mara.md#test-declarations).
 
 Implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD, REQ-CODE-MARKER-LINKS and REQ-TEST-DECLARATIONS.
+
+## Results of the first pull request
+
+- ADR-BLOOD-GRAMMAR takes the grammar from `editors/tree-sitter` of Blood at v0.0.24. It fails on 12 of the 6,248 `.blood` files of that tag. The mirror at `5386830` fails on 22 of them, and on 7 of the 5,764 files of its own release v0.0.19.
+- `scripts/build-grammar.sh blood` gives the same bytes from separate fetches. The script replaces `build-lean-grammar.sh`, and gives the committed Lean module again. A module holds the name of its output file, so a build under another name differs.
+- Over the 6,248 files, the tags query finds every item node of the parse but one, and the test query finds all 40,379 tests.
+- A `///` line can hold a marker and does not separate a `//` marker from its declaration. `doc_comment` was not added to `COMMENTS`, because it would also give links to the documentation blocks of Lean 4. A `doc_comment` counts only where it starts with `//`.
+- The review found that a comment between a name and the next token lost the declaration. The tags query now allows it. Over the 6,248 files it finds the same 188,229 declarations as before, and one more in a file with syntax errors. Ruled out: a repeated comment node in place of each anchor, which took 12.8 s instead of 1.2 s on the five largest files.
+- `SCANNER_VERSION` stays 4, because 0.4.0 holds 3 (ADR-SCANNER-VERSION).
+
+What the catalog entry needs: the pins at the merge commit, the rows in `docs/code.mara.md` and `crates/mara/tests/code/languages.rs`, and the sentence about the missing entry removed from "Blood files".
