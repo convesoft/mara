@@ -57,12 +57,16 @@ test("a publication publishes the native packages, waits until npm shows them, t
   for (const entry of packages) {
     assert.equal(registry.shasum(entry.name, version), sha1(bytes(entry)));
   }
-  assert.match(result.stdout, /npm does not show .* yet/);
-  // Every native package is read as shown before the first package for any platform is published.
+  // Every native package is read as shown before the first package for any platform is published:
+  // the first two reads after its publication do not show it yet, and a third does.
   const firstOther = registry.log.indexOf(`PUT ${others[0].name}`);
-  for (const entry of natives) {
-    const lastRead = registry.log.lastIndexOf(`GET ${entry.name}`);
+  for (const { name } of natives) {
+    assert.ok(result.stdout.includes(`npm does not show ${name}@${version} yet`), result.stdout);
+    const waited = registry.log.slice(registry.log.indexOf(`PUT ${name}`), firstOther);
+    const reads = waited.filter((line) => line === `GET ${name}`).length;
+    const lastRead = registry.log.lastIndexOf(`GET ${name}`);
     assert.ok(lastRead >= 0 && lastRead < firstOther, registry.log.join("\n"));
+    assert.ok(reads >= 3, `${name} was read ${reads} times:\n${registry.log.join("\n")}`);
   }
 });
 

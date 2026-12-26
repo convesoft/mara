@@ -46,7 +46,10 @@ async function distTags(
 const baseline: Record<string, DistTags> = Object.fromEntries(
   packages.map((entry, index): [string, DistTags] => [
     entry.name,
-    index === 0 ? {} : { latest: "0.3.0", next: "0.0.0" },
+    // None, one and two tags beside `next`.
+    [{}, { latest: "0.3.0", next: "0.0.0" }, { latest: "0.3.0", next: "0.0.0", old: "0.2.0" }][
+      Math.min(index, 2)
+    ],
   ]),
 );
 
@@ -95,7 +98,7 @@ function writeBaseline(file: string) {
 function published(registry: Registry, { changed }: { changed?: string } = {}) {
   for (const [name, tags] of Object.entries(baseline)) {
     // Another order of the keys than the baseline's: the comparison is by JSON value.
-    const after: DistTags = { next: version, ...tags };
+    const after: DistTags = Object.fromEntries(Object.entries(tags).reverse());
     after.next = version;
     if (name === changed) {
       after.latest = "9.9.9";
@@ -118,15 +121,15 @@ test("check waits until the dist-tag names the version and the others are unchan
 });
 
 test("check fails when another dist-tag changed", async (t) => {
-  const { result } = await distTags(t, "check", (registry, file) => {
-    writeBaseline(file);
-    published(registry, { changed: others.at(-1)!.name });
-  });
-  assert.equal(result.status, 1, result.output);
-  assert.match(
-    result.stdout,
-    new RegExp(`::error::the other dist-tags of ${others.at(-1)!.name} changed`),
-  );
+  // With one tag beside `next`, and with two.
+  for (const changed of [packages[1].name, others.at(-1)!.name]) {
+    const { result } = await distTags(t, "check", (registry, file) => {
+      writeBaseline(file);
+      published(registry, { changed });
+    });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.stdout, new RegExp(`::error::the other dist-tags of ${changed} changed`));
+  }
 });
 
 test("check gives up when the dist-tag does not name the version in time", async (t) => {
@@ -160,18 +163,39 @@ test("check fails at once on a registry error", async (t) => {
   assert.doesNotMatch(result.stdout, /::error::next of/);
 });
 
+interface NpxOptions {
+  answers?: RegistryAnswer[];
+  // How many runs of the dispatcher fail, as one does whose native package npm did not serve yet.
+  failures?: number;
+  waitSeconds?: string;
+}
+
+// `ran` has each run of the dispatcher: its arguments, and whether an earlier run had the same
+// working directory or npm cache.
 async function npxCheck(
   t: TestContext,
   printed: string,
-  { answers = [], waitSeconds = "60" }: { answers?: RegistryAnswer[]; waitSeconds?: string } = {},
+  { answers = [], failures = 0, waitSeconds = "60" }: NpxOptions = {},
 ) {
   const directory = temporaryDirectory(t);
+  const log = path.join(directory, "ran");
+  fs.writeFileSync(log, "");
+  const program = `const fs = require("node:fs");
+const path = require("node:path");
+const log = ${JSON.stringify(log)};
+const args = process.argv.slice(2);
+const left = [".", process.env.npm_config_cache].map((directory) => path.join(directory, "left"));
+fs.appendFileSync(log, JSON.stringify({ args, reused: left.some(fs.existsSync) }) + "\\n");
+for (const file of left) fs.writeFileSync(file, "");
+if (fs.readFileSync(log, "utf8").trim().split("\\n").length <= ${failures}) process.exit(1);
+console.log(args.join(" ") === "--version" ? ${JSON.stringify(printed)} : "another command");
+`;
   const registry = await startRegistry(t);
   const dispatcher = others.at(-1)!.name;
   registry.add(
     dispatcher,
     { version, bin: { mara: "bin/mara.cjs" } },
-    pack(directory, dispatcher, { printed }),
+    pack(directory, dispatcher, { program }),
   );
   registry.answer(dispatcher, ...answers);
   const env = environment(directory, {
@@ -180,7 +204,8 @@ async function npxCheck(
     RELEASE_WAIT_SECONDS: waitSeconds,
   });
   const result = await run("release-npx-check.sh", [], { cwd: directory, env });
-  return { registry, result };
+  const ran = fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
+  return { registry, result, ran: ran.map((line) => JSON.parse(line)) };
 }
 
 test("npx runs the dispatcher of the version from the registry", async (t) => {
@@ -194,11 +219,18 @@ test("npx runs the dispatcher of the version from the registry", async (t) => {
 });
 
 test("npx is tried again, in an empty directory and cache, while the registry lacks the version", async (t) => {
-  const { result } = await npxCheck(t, `mara ${version}`, {
-    answers: Array.from({ length: 5 }, () => ({ status: 404, body: { error: "Not found" } })),
-  });
-  assert.equal(result.status, 0, result.output);
-  assert.match(result.stdout, /^(printed: nothing\n)+mara 0\.0\.1\n$/);
+  for (const failures of [0, 1]) {
+    const { result, ran } = await npxCheck(t, `mara ${version}`, {
+      answers: Array.from({ length: 5 }, () => ({ status: 404, body: { error: "Not found" } })),
+      failures,
+    });
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.stdout, /^(printed: nothing\n)+mara 0\.0\.1\n$/);
+    assert.deepEqual(
+      ran,
+      Array.from({ length: failures + 1 }, () => ({ args: ["--version"], reused: false })),
+    );
+  }
 });
 
 test("npx that prints another version fails once the time is up", async (t) => {
