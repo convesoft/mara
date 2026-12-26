@@ -1,0 +1,27 @@
+// A package whose tests have the names of those in `other`, in the forms that Blood's lexer allows.
+namespace forms
+
+// @mara verifies REQ-LETTER
+test "is \x41" { assert true }
+
+// @mara verifies REQ-COMMENT
+test // Blood reads on after a comment.
+    "follows a comment" { assert true }
+
+// @mara verifies REQ-SCALAR
+test "is \u{1F642}" { assert true }
+
+// The namespace `forms.below.test`.
+namespace forms // Its name goes on
+    // below comments.
+    .below
+    .r#test
+
+// @mara verifies REQ-PARTS
+test "is below" { assert true }
+
+// @mara verifies REQ-ALONE
+test "is \"alone\"" { assert true }
+
+// Blood's grammar does not know this title.
+test r#"is "raw""# { assert true }

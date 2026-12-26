@@ -1,0 +1,6 @@
+/// Notes and their titles.
+namespace notes.store
+
+pub fn double(n: u64) -> u64 { n * 2 }
+
+pub fn title(text: str) -> str { std.text.trim(text) }
