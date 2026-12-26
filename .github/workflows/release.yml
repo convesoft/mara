@@ -1,11 +1,11 @@
 # Builds, packs, verifies and publishes the npm packages of one commit (docs/distribution.mara.md
 # (Release workflow), ADR-DISPATCHED-RELEASE in docs/decisions.mara.md). It starts only by a manual
 # dispatch, and a dispatch is a dry run unless its input says otherwise. CI runs the checks on every
-# commit of `main`, on the same build images. Only Dry run downloads the whole grammar catalog. A live
-# run publishes the packages of the dry run on its commit when Prepare finds one, and otherwise
-# builds, verifies and dry-runs its own. The tag, the GitHub release and its notes come from
-# `nx release changelog` with the `release` block of nx.json. The Trusted Publisher entries of the
-# packages name this file, release.yml.
+# commit of `main`, on the same build images. Only Grammar catalog downloads the whole grammar
+# catalog. A live run publishes the packages of the dry run on its commit when Prepare finds one,
+# and otherwise builds, verifies and dry-runs its own. The tag, the GitHub release and its notes
+# come from `nx release changelog` with the `release` block of nx.json. The Trusted Publisher
+# entries of the packages name this file, release.yml.
 #
 # GitHub skips a job when any of its ancestors was skipped, unless its `if` calls a status function.
 # Publish, Registry check and Tag therefore call `cancelled()` and name the results that they need.
@@ -84,7 +84,8 @@ jobs:
   pack-dispatcher:
     name: Pack dispatcher
     needs: prepare
-    # Verify install and Dry run are skipped with it. Build has the same condition.
+    # Verify install and Dry run are skipped with it. Build and Grammar catalog have the same
+    # condition.
     if: needs.prepare.outputs.dry_run_id == ''
     # The image on which CI builds Soufflé's WebAssembly module with the same script.
     runs-on: ubuntu-22.04
@@ -154,6 +155,30 @@ jobs:
           path: dist/npm/*.tgz
           if-no-files-found: error
 
+  grammar-catalog:
+    name: Grammar catalog
+    # Beside the builds, none of which it needs. Dry run waits for it, so that no dry run passes
+    # without it.
+    needs: prepare
+    if: needs.prepare.outputs.dry_run_id == ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # Downloads each grammar of the built-in catalog from its real repository, holds it to its pins
+      # and resolves a sample marker. A release build has no catalog override. nextest fails when the
+      # filter matches no ignored test.
+      - name: Check the grammar catalog against its real repositories
+        run: >-
+          cargo nextest run --locked --release --package mara --test code --run-ignored only
+          --no-tests fail -E 'test(=add::adds_each_catalog_language_from_its_real_repository)'
+
   verify-install:
     name: Verify install (${{ matrix.os }})
     needs: [prepare, pack-dispatcher, build]
@@ -199,7 +224,7 @@ jobs:
 
   dry-run:
     name: Dry run
-    needs: [prepare, verify-install]
+    needs: [prepare, verify-install, grammar-catalog]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -235,13 +260,6 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: .github/scripts/release-tag.sh --dry-run
-      # Downloads each grammar of the built-in catalog from its real repository, holds it to its pins
-      # and resolves a sample marker. A release build has no catalog override. nextest fails when the
-      # filter matches no ignored test.
-      - name: Check the grammar catalog against its real repositories
-        run: >-
-          cargo nextest run --locked --release --package mara --test code --run-ignored only
-          --no-tests fail -E 'test(=add::adds_each_catalog_language_from_its_real_repository)'
 
   publish:
     name: Publish
