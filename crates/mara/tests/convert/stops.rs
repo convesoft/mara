@@ -4,7 +4,9 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
+use std::path::PathBuf;
 use std::process::Command;
+use std::thread;
 
 use crate::file_limit::limit_file_size;
 use crate::{Project, Step, Tree};
@@ -194,6 +196,19 @@ fn stopped_by_a_file_changed_at_its_pause_point_then_rerun() {
     }
 }
 
+/// Makes a directory writable again on drop, also when the test fails, so that the project can
+/// be removed.
+pub struct MadeWritable(pub PathBuf);
+
+impl Drop for MadeWritable {
+    fn drop(&mut self) {
+        let made = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        if !thread::panicking() {
+            made.unwrap();
+        }
+    }
+}
+
 /// F's rename fails: its directory is not writable.
 #[test]
 fn stopped_by_a_failed_rename_at_each_file_then_rerun() {
@@ -210,15 +225,14 @@ fn stopped_by_a_failed_rename_at_each_file_then_rerun() {
         let project = base_project.copy();
         let path = order[at].as_str();
         let directory = project.path(path).parent().unwrap().to_owned();
-        let mode =
-            |mode| fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
+        let directory = MadeWritable(directory);
         let run = project.paused(project.command(&["project", "convert"]), |paused, _| {
             if paused == path {
-                mode(0o555);
+                fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o555)).unwrap();
             }
             Step::Go
         });
-        mode(0o755);
+        drop(directory);
         let run = run.unwrap();
         assert_eq!((run.status, run.code()), (1, "io-error"), "{run:?}");
         assert_eq!(run.diagnostics()[0].0, path);

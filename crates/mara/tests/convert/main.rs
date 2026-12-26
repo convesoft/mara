@@ -15,8 +15,9 @@ mod writes;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -138,7 +139,11 @@ impl Project {
     }
 
     pub fn exists(&self, relative: &str) -> bool {
-        fs::symlink_metadata(self.path(relative)).is_ok()
+        match fs::symlink_metadata(self.path(relative)) {
+            Ok(_) => true,
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) => panic!("{relative}: {error}"),
+        }
     }
 
     /// A new project with the same files.
@@ -171,7 +176,8 @@ impl Project {
                         .unwrap()
                         .to_string_lossy()
                         .into_owned();
-                    let bytes = fs::read(&path).unwrap_or_default();
+                    let bytes = fs::read(&path)
+                        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
                     let mode = metadata.permissions().mode() & 0o7777;
                     out.insert(relative, (bytes, metadata.modified().unwrap(), mode));
                 }
@@ -235,26 +241,32 @@ impl Project {
             .tempdir()
             .unwrap();
         command.env("MARA_TEST_PAUSE", pauses.path());
-        let mut child = command.spawn().expect("start mara");
+        let mut child = Running(Some(command.spawn().expect("start mara")));
         let paused = pauses.path().join("paused");
         let deadline = Instant::now() + Duration::from_secs(120);
         let mut seen = 0;
         loop {
             assert!(Instant::now() < deadline, "mara neither pauses nor ends");
-            if child.try_wait().unwrap().is_some() {
-                return Some(finish(child));
+            let running = child.0.as_mut().unwrap();
+            if running.try_wait().unwrap().is_some() {
+                return Some(finish(child.0.take().unwrap()));
             }
-            let Ok(contents) = fs::read_to_string(&paused) else {
-                thread::sleep(Duration::from_millis(2));
-                continue;
+            let contents = match fs::read_to_string(&paused) {
+                Ok(contents) => contents,
+                // The marker appears whole, by a rename, when the writer pauses.
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                Err(error) => panic!("read {}: {error}", paused.display()),
             };
             let step = at(&contents, seen);
             seen += 1;
             match step {
                 Step::Go => fs::remove_file(&paused).unwrap(),
                 Step::Kill => {
-                    child.kill().unwrap();
-                    child.wait().unwrap();
+                    running.kill().unwrap();
+                    running.wait().unwrap();
                     return None;
                 }
             }
@@ -288,12 +300,29 @@ impl Project {
     }
 }
 
+/// A paused `mara`, ended on drop, also when the test fails.
+struct Running(Option<Child>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// The run of `child`. One that a signal ended may have printed no JSON.
 fn finish(child: Child) -> Run {
     let output = child.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json = match serde_json::from_slice(&output.stdout) {
+        Ok(json) => json,
+        Err(_) if output.status.signal().is_some() => Value::Null,
+        Err(error) => panic!("the stdout of mara is not JSON ({error}): {output:?}"),
+    };
     Run {
         status: output.status.code().unwrap_or(-1),
-        json: serde_json::from_str(&stdout).unwrap_or(Value::Null),
+        json,
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     }
 }
