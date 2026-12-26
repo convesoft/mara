@@ -93,7 +93,23 @@ test("a dispatch records the commit, the version, the tag, the dist-tag and the 
     packages: JSON.stringify(releasePackages("0.4.0-rc.2")),
   });
   const packages: ReturnType<typeof releasePackages> = JSON.parse(recorded.packages);
-  assert.ok(packages.length >= 2);
+  // Written out, because the script takes its list from `releasePackages`.
+  assert.deepEqual(
+    packages.toSorted((a, b) => (a.name < b.name ? -1 : 1)),
+    [
+      { name: "@convesoft/mara", native: false, tarball: "convesoft-mara-0.4.0-rc.2.tgz" },
+      {
+        name: "@convesoft/mara-linux-arm64-gnu",
+        native: true,
+        tarball: "convesoft-mara-linux-arm64-gnu-0.4.0-rc.2.tgz",
+      },
+      {
+        name: "@convesoft/mara-linux-x64-gnu",
+        native: true,
+        tarball: "convesoft-mara-linux-x64-gnu-0.4.0-rc.2.tgz",
+      },
+    ],
+  );
   // Native packages first, the dispatcher last.
   assert.deepEqual(
     packages.map((entry) => entry.native),

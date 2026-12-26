@@ -124,9 +124,9 @@ export function outputs(env: Environment): Record<string, string> {
   );
 }
 
-// Packs a package of the version with `npm pack`, with `bin/mara` printing `printed` when given,
-// and returns the tarball's bytes.
-export function pack(directory: string, name: string, { printed }: { printed?: string } = {}) {
+// Packs a package of the version with `npm pack`, with the Node script `program` as its `bin/mara`
+// when given, and returns the tarball's bytes.
+export function pack(directory: string, name: string, { program }: { program?: string } = {}) {
   const source = fs.mkdtempSync(path.join(directory, "package-"));
   const manifest: Record<string, unknown> = {
     name,
@@ -134,14 +134,12 @@ export function pack(directory: string, name: string, { printed }: { printed?: s
     description: "test ",
     license: "MIT",
   };
-  if (printed !== undefined) {
+  if (program !== undefined) {
     manifest.bin = { mara: "bin/mara.cjs" };
     fs.mkdirSync(path.join(source, "bin"));
-    fs.writeFileSync(
-      path.join(source, "bin", "mara.cjs"),
-      `#!/usr/bin/env node\nconsole.log(${JSON.stringify(printed)});\n`,
-      { mode: 0o755 },
-    );
+    fs.writeFileSync(path.join(source, "bin", "mara.cjs"), `#!/usr/bin/env node\n${program}`, {
+      mode: 0o755,
+    });
   }
   fs.writeFileSync(path.join(source, "package.json"), JSON.stringify(manifest));
   const output = execFileSync(

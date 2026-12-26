@@ -51,6 +51,7 @@ test("a version that the document lacks, or a package that npm does not know, pr
   assert.equal(unknown.result.status, 0, unknown.result.output);
   assert.equal(unknown.result.stdout, "");
   const tags = await read(t, () => {}, "dist-tags", name);
+  assert.equal(tags.result.status, 0, tags.result.output);
   assert.equal(tags.result.stdout, "{}\n");
 });
 

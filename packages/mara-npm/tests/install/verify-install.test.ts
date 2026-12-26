@@ -211,11 +211,16 @@ const ranProgram = ({ stderr }: Ran) =>
   stderr.split("\n").some((line) => parsed(line)?.program_runs >= 1);
 
 // Fails the case unless `reply` is what `mara --format json project validate` prints for the project
-// in direct mode, which the other hosts must give.
+// in direct mode, which the other hosts must give: the violation of the rule, with exit status 1.
 async function checkSameAsPrinted(reply: unknown, ...details: (Ran | string)[]) {
   const printed = await maraInProject(["--no-daemon", "--format", "json", "project", "validate"]);
   const expected = parsed(printed.stdout);
-  check(expected !== undefined, "mara --format json project validate printed no JSON", printed);
+  check(
+    printed.status === 1 &&
+      expected?.diagnostics?.some(({ code }: { code: string }) => code === "requirement-has-basis"),
+    "mara --format json project validate printed no requirement-has-basis with exit 1",
+    printed,
+  );
   check(
     JSON.stringify(reply) === JSON.stringify(expected),
     "the result differs from what mara --format json project validate prints",
@@ -476,7 +481,8 @@ test("the Node library runs an operation embedded through the addon", async () =
   check(ran.status === 0 && answer !== undefined, "expected exit 0 and the answer as JSON", ran);
   check(answer.mapped.includes(addon), `the process mapped no ${addon}`, ran);
   check(answer.stats?.program_runs >= 1, "the stats count no program run", ran);
-  await checkSameAsPrinted(answer.result ?? answer.error?.reply, ran);
+  check(answer.error === undefined, "the library rejected the validation's result", ran);
+  await checkSameAsPrinted(answer.result, ran);
 });
 
 interface PageGlobals {
@@ -571,7 +577,8 @@ import(${JSON.stringify(`${dispatcherName}/browser`)}).then(
       "the stats count no program run of Soufflé's module",
       details,
     );
-    await checkSameAsPrinted(answer.result ?? answer.error?.reply, details);
+    check(answer.error === undefined, "the workspace rejected the validation's result", details);
+    await checkSameAsPrinted(answer.result, details);
   } finally {
     await browser?.close();
     await server.close();
@@ -598,9 +605,9 @@ async function checkRefused(env: NodeJS.ProcessEnv) {
   check(
     ran.status === 1 &&
       ran.stdout === "" &&
-      ran.stderr.includes(platform.name) &&
-      ran.stderr.includes("optional dependencies"),
-    "expected exit 1 and a message naming the native package and optional dependencies",
+      ran.stderr.includes(`${platform.name}@${version}`) &&
+      ran.stderr.includes(`Reinstall ${dispatcherName}@${version} with optional dependencies`),
+    "expected exit 1 and a message naming the native package and how to reinstall, with the version",
     ran,
   );
 }
@@ -612,7 +619,13 @@ test("the dispatcher refuses a native package found only through NODE_PATH", () 
 
 test.runIf(glibc).each([
   { name: "glibc 2.34", reported: "2.34", expected: [minimumGlibc, "2.34"] },
-  { name: "no glibc", reported: undefined, expected: [`glibc ${minimumGlibc} or later`] },
+  {
+    name: "no glibc",
+    reported: undefined,
+    expected: ["x64", "arm64"]
+      .map((cpu) => `Linux ${cpu} with glibc ${minimumGlibc} or later`)
+      .concat("Node reports no glibc"),
+  },
 ])("the dispatcher on $name", async ({ name, reported, expected }) => {
   const preload = path.join(work, `${name}.cjs`);
   writeFileSync(
@@ -797,6 +810,7 @@ describe.runIf(registry === null)("staged npx", () => {
       `expected serverInfo mara ${version} and exit 0`,
       ran,
     );
+    check(!result(2)?.isError, "project_validate answered with an error", ran);
     const reply = parsed(result(2)?.content?.[0]?.text ?? "");
     check(reply !== undefined, "expected a response of project_validate", ran);
     await checkSameAsPrinted(reply, ran);

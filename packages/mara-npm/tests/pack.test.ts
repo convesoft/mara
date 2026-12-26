@@ -194,6 +194,11 @@ test("the dispatcher holds the Node library, the browser workspace with both mod
     ".": { types: "./lib/index.d.ts", default: "./lib/index.js" },
     "./browser": { types: "./browser/index.d.ts", default: "./browser/index.js" },
   });
+  const packed = listing(result.tarball, fixture);
+  const exported = Object.values<Record<string, string>>(manifest.exports);
+  for (const file of exported.flatMap((entry) => Object.values(entry))) {
+    assert.ok(packed.includes(path.posix.normalize(file)), `the package exports no file ${file}`);
+  }
   assert.equal(manifest.scripts, undefined);
   assert.equal(manifest.dependencies, undefined);
   const same = (file: string, source: string) =>
