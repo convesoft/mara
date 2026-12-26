@@ -181,6 +181,66 @@ fn blood_without_its_grammar_links_by_line() {
     assert_eq!(login, basic("REQ-LOGIN"));
 }
 
+/// Declarations with comments between a name, its parts and the token after it.
+const COMMENTED: &str = "\
+// @mara implements REQ-AUDIT
+namespace // the login
+app // of the app
+.login
+// @mara implements REQ-LOGIN
+fn greet // a greeting
+() -> str { \"a\" }
+// @mara implements REQ-LOGIN
+struct Session // a session
+/// of a user
+{ id: u64 }
+// @mara implements REQ-LOGIN
+const LIMIT // the limit
+: u64 = 1
+// @mara implements REQ-LOGIN
+type Id // an ID
+= u64
+// @mara implements REQ-LOGIN
+fn User. // of a user
+check() {}
+// @mara implements REQ-LOGIN
+fn One // a
+.two // b
+/// c
+.three. // d
+four() {}
+";
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+#[test]
+fn a_comment_after_a_blood_name_keeps_the_declaration() {
+    let mut project = Project::new(&[]);
+    project.declare("blood", &["**/*.blood"]);
+    project.write(PATH, COMMENTED);
+    project.install_grammar("blood");
+    assert_eq!(
+        links(&project, "REQ-LOGIN", "implemented_by"),
+        [
+            at(PATH, 6, Some("greet"), 5),
+            at(PATH, 9, Some("Session"), 8),
+            at(PATH, 13, Some("LIMIT"), 12),
+            at(PATH, 16, Some("Id"), 15),
+            // The name is the text from its first part to its last.
+            at(PATH, 19, Some("User. // of a user check"), 18),
+            at(
+                PATH,
+                22,
+                Some("One // a .two // b /// c .three. // d four"),
+                21
+            ),
+        ]
+    );
+    assert_eq!(
+        links(&project, "REQ-AUDIT", "implemented_by"),
+        [at(PATH, 2, Some("app // of the app .login"), 1)]
+    );
+}
+
 /// Each way to write a Blood test, and text that only looks like one.
 const TESTS: &str = r##"namespace app.login
 
