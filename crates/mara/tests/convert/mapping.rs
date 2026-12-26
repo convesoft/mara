@@ -640,6 +640,8 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
     use std::fs;
     use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::fs::{PermissionsExt as _, symlink};
+    use std::path::PathBuf;
+    use std::process::Command;
 
     use crate::stops::MadeWritable;
 
@@ -741,6 +743,27 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
     fs::write(&included, "!new.mara.md\na{b\n").unwrap();
     assert_eq!(project.mara(&["project", "convert"]).status, 1);
     fs::remove_file(included).unwrap();
+    assert_eq!(project.convert().json["files"], files);
+
+    // Opening a FIFO blocks, so none is opened, also through a link, in a directory or at the root.
+    let fifo = |path: PathBuf| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    };
+    let project = fixture();
+    write(&project, b"docs/caf\xe9/notes.md", new);
+    fifo(project.path("other/.gitignore"));
+    fs::create_dir(project.path("linked")).unwrap();
+    symlink("../other/.gitignore", project.path("linked/.gitignore")).unwrap();
+    assert_eq!(project.convert().json["files"], files);
+    let project = fixture();
+    write(&project, b"docs/caf\xe9/new.mara.md", new);
+    fifo(project.path("other/.gitignore"));
+    assert_eq!(project.mara(&["project", "convert"]).status, 1);
+    let project = fixture();
+    write(&project, b"docs/caf\xe9/notes.md", new);
+    fifo(project.path("other/fifo"));
+    symlink("other/fifo", project.path(".gitignore")).unwrap();
     assert_eq!(project.convert().json["files"], files);
 
     // A document is refused also where Mara cannot tell what applies to it. Without one, nothing is.

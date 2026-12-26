@@ -130,6 +130,10 @@ pub fn documents(
 /// The documents that 0.3.0 read below directories whose names are not UTF-8, found by its walk, and
 /// each such directory that cannot be listed and in which a document could lie.
 fn unreadable(root: &Path, include: &[(String, usize)], patterns: &GlobSet) -> Vec<Diagnostic> {
+    let mut problems = Vec::new();
+    if !root.ancestors().all(ignore_file_ends) {
+        return problems;
+    }
     let walk = WalkBuilder::new(root)
         .hidden(false)
         .ignore(false)
@@ -144,10 +148,10 @@ fn unreadable(root: &Path, include: &[(String, usize)], patterns: &GlobSet) -> V
             entry.depth() == 0
                 || entry.file_name() != ".git"
                     && !(entry.file_type().is_some_and(|kind| kind.is_dir())
-                        && matches!(recognize(entry.path()), Ok(Some(_))))
+                        && (matches!(recognize(entry.path()), Ok(Some(_)))
+                            || !ignore_file_ends(entry.path())))
         })
         .build();
-    let mut problems = Vec::new();
     let mut report = |path: &Path, message: String| {
         problems.push(Diagnostic::error(
             "io-error",
@@ -191,6 +195,15 @@ fn unreadable(root: &Path, include: &[(String, usize)], patterns: &GlobSet) -> V
         }
     }
     problems
+}
+
+/// Whether the walk can open the `.gitignore` of `directory`, if any, and reach its end. It follows a
+/// link and opens what is there, which blocks for a FIFO, so it stays out of such a directory.
+fn ignore_file_ends(directory: &Path) -> bool {
+    match fs::metadata(directory.join(".gitignore")) {
+        Ok(metadata) => metadata.is_file() || metadata.is_dir(),
+        Err(_) => true,
+    }
 }
 
 /// The path that an error of the walk names, and its cause.

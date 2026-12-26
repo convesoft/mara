@@ -28,6 +28,8 @@ created_at: 2026-12-26T08:44:38Z
 2. Follow the link and apply its patterns, as 0.3.0 did. No project is refused, but the conversion then reads through a link, which no other command does.
 3. Convert as today and add an entry to the conversion report. The ignored document is still rewritten.
 
+A FIFO or a device needs a refusal under each option, because opening one can block, as it did in 0.3.0. Below a directory with such a `.gitignore`, the conversion also leaves out a document whose directory name is not UTF-8 without a word.
+
 **Recommendation.** Option 1. It writes nothing before the user has fixed what the converted project rejects, and it never rewrites a document that 0.3.0 ignored.
 
 - [ ] Choose an option and state it under "Conversion mapping".
