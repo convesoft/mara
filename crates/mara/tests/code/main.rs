@@ -37,11 +37,10 @@ mod tree;
 mod update;
 mod yaml;
 
-#[cfg(target_os = "linux")]
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -95,6 +94,8 @@ pub struct Project {
     home: TempDir,
     /// The catalog that its runs, their daemon's included, read instead of the built-in one.
     catalog: Option<PathBuf>,
+    /// The file or directory that [`Project::while_unreadable`] keeps from being read.
+    unreadable: RefCell<Option<PathBuf>>,
     /// The daemon of the project, started by the first request that [`Project::json`] sends to
     /// one.
     #[cfg(target_os = "linux")]
@@ -145,6 +146,7 @@ impl Project {
             dir: temporary("mara-code-"),
             home: temporary("mara-home-"),
             catalog: None,
+            unreadable: RefCell::new(None),
             #[cfg(target_os = "linux")]
             daemon: RefCell::new(None),
         }
@@ -198,6 +200,21 @@ impl Project {
 
     pub fn bytes(&self, relative: &str) -> Vec<u8> {
         fs::read(self.path(relative)).unwrap()
+    }
+
+    /// The result of `act`, run while the mode of the file or directory `relative` keeps everyone
+    /// from reading it. Meanwhile [`Project::tree`] holds the file without its bytes, or nothing of
+    /// the directory.
+    pub fn while_unreadable<T>(&self, relative: &str, act: impl FnOnce() -> T) -> T {
+        let path = self.path(relative);
+        let readable = fs::metadata(&path).unwrap().permissions();
+        let unreadable = std::os::unix::fs::PermissionsExt::from_mode(0o000);
+        fs::set_permissions(&path, unreadable).unwrap();
+        self.unreadable.replace(Some(path.clone()));
+        let result = act();
+        self.unreadable.replace(None);
+        fs::set_permissions(&path, readable).unwrap();
+        result
     }
 
     /// Runs `mara <args>` in the project root without a daemon, in the environment of [`client`]
@@ -267,18 +284,30 @@ impl Project {
             .collect()
     }
 
-    /// Every file below the root with its bytes and mtime; a symbolic link as itself.
+    /// Every file below the root with its bytes and mtime; a symbolic link as itself. What
+    /// [`Project::while_unreadable`] hides counts as empty. Any other failed read fails the test.
     pub fn tree(&self) -> Tree {
-        fn walk(root: &Path, directory: &Path, out: &mut Tree) {
-            // A directory a test made unreadable is compared as an empty one.
-            let Ok(entries) = fs::read_dir(directory) else {
+        /// What reading `path` gave, or none when `path` is `hidden` and its mode refused that.
+        fn read<T>(path: &Path, hidden: Option<&Path>, result: io::Result<T>) -> Option<T> {
+            match result {
+                Ok(read) => Some(read),
+                Err(error)
+                    if error.kind() == ErrorKind::PermissionDenied && hidden == Some(path) =>
+                {
+                    None
+                }
+                Err(error) => panic!("read {}: {error}", path.display()),
+            }
+        }
+        fn walk(root: &Path, directory: &Path, hidden: Option<&Path>, out: &mut Tree) {
+            let Some(entries) = read(directory, hidden, fs::read_dir(directory)) else {
                 return;
             };
             for entry in entries {
                 let path = entry.unwrap().path();
                 let metadata = fs::symlink_metadata(&path).unwrap();
                 if metadata.is_dir() {
-                    walk(root, &path, out);
+                    walk(root, &path, hidden, out);
                 } else {
                     let relative = path.strip_prefix(root).unwrap().to_string_lossy().into();
                     let bytes = match metadata.is_symlink() {
@@ -286,14 +315,15 @@ impl Project {
                             .unwrap()
                             .into_os_string()
                             .into_encoded_bytes(),
-                        false => fs::read(&path).unwrap_or_default(),
+                        false => read(&path, hidden, fs::read(&path)).unwrap_or_default(),
                     };
                     out.insert(relative, (bytes, metadata.modified().unwrap()));
                 }
             }
         }
         let mut out = Tree::new();
-        walk(&self.root(), &self.root(), &mut out);
+        let hidden = self.unreadable.borrow();
+        walk(&self.root(), &self.root(), hidden.as_deref(), &mut out);
         out
     }
 

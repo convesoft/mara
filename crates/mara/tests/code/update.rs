@@ -198,6 +198,34 @@ fn outdated_pins_are_named_and_replaced_for_one_language_or_all() {
     assert_eq!(code(&two, 2), "invalid-argument");
 }
 
+/// A catalog that cannot be read leaves no answer about the pins, so the validation fails. A project
+/// without a pin does not read it.
+// @mara verifies REQ-WARN-OUTDATED-PIN
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the catalog hook of debug builds"
+)]
+fn a_catalog_that_cannot_be_read_fails_the_validation_of_a_pin() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("catalog.toml");
+    let validate = |project: &Project| run(project, &["project", "validate"], &missing);
+
+    let pinned = project(&[("rust", grammar_pin("0.0.1", &old_grammar(), None))]);
+    let (status, result) = validate(&pinned);
+    assert_eq!(status, Some(1), "{result}");
+    assert_eq!(result["error"]["code"], "io-error", "{result}");
+    let message = result["error"]["message"].as_str().unwrap();
+    assert!(message.contains(missing.to_str().unwrap()), "{message}");
+
+    let (status, result) = validate(&project(&[("rust", String::new())]));
+    assert_eq!(
+        (status, &result["valid"]),
+        (Some(0), &json!(true)),
+        "{result}"
+    );
+}
+
 /// A later Mara may have written a pin that this one's catalog does not know: to replace it could
 /// bring a repaired fault back.
 // @mara verifies REQ-UPDATE-OUTDATED-PINS

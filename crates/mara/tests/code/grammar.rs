@@ -3,6 +3,7 @@
 //! that cannot be used.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -715,14 +716,35 @@ fn a_module_that_is_no_grammar_falls_back() {
     rust_falls_back(&project, line, "is no tree-sitter grammar");
 }
 
+/// The name of the thread whose directory in `/proc` is `task`, or none when the thread has ended:
+/// then the file of its name is gone, or reading it once open gives `ESRCH`.
+fn thread_name(task: &Path) -> Option<String> {
+    let comm = task.join("comm");
+    match fs::read_to_string(&comm) {
+        Ok(name) => Some(name),
+        Err(error)
+            if error.kind() == ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH) =>
+        {
+            None
+        }
+        Err(error) => panic!("read {}: {error}", comm.display()),
+    }
+}
+
+#[test]
+fn a_thread_that_has_ended_has_no_name() {
+    // No thread has the ID 0.
+    assert_eq!(thread_name(Path::new("/proc/self/task/0")), None);
+}
+
 /// The threads of the process `pid` that run a grammar, by thread ID.
 fn grammar_threads(pid: u32) -> Vec<String> {
     let mut threads: Vec<String> = fs::read_dir(format!("/proc/{pid}/task"))
         .unwrap()
         .filter_map(|task| {
-            let task = task.ok()?.path();
-            let name = fs::read_to_string(task.join("comm")).ok()?;
-            name.starts_with("mara-grammar")
+            let task = task.unwrap().path();
+            thread_name(&task)?
+                .starts_with("mara-grammar")
                 .then(|| task.file_name().unwrap().to_string_lossy().into_owned())
         })
         .collect();

@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
 
@@ -172,12 +171,13 @@ fn a_code_file_that_cannot_be_read_leaves_code_incomplete() {
     needs_file_permissions();
     let project = project();
     let readable = rows(&project, "r_link").0;
-    let unreadable = project.path("scripts/audit.py");
-    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
-    let (complete_rows, _) = rows(&project, "r_complete");
-    let (links, _) = rows(&project, "r_link");
-    let result = project.json(&["query", "execute", "r_link"], 0);
-    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644)).unwrap();
+    let (complete_rows, links, result) = project.while_unreadable("scripts/audit.py", || {
+        (
+            rows(&project, "r_complete").0,
+            rows(&project, "r_link").0,
+            project.json(&["query", "execute", "r_link"], 0),
+        )
+    });
     assert_eq!(complete_rows, BTreeSet::new());
     let without: BTreeSet<_> = readable
         .into_iter()
@@ -590,10 +590,8 @@ fn item_validate_reports_the_problems_of_the_code_it_read() {
 
     needs_file_permissions();
     project.write("src/hidden.rs", "fn hidden() {}\n");
-    let hidden = project.path("src/hidden.rs");
-    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
-    let (found, ..) = item_validate(&project, "REQ-LOGIN");
-    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o644)).unwrap();
+    let (found, ..) =
+        project.while_unreadable("src/hidden.rs", || item_validate(&project, "REQ-LOGIN"));
     let unreadable = ("io-error".to_owned(), "src/hidden.rs".to_owned(), 1);
     assert!(found.contains(&unreadable), "{found:?}");
 }
