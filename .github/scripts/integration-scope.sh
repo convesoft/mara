@@ -74,11 +74,9 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
           scope=affected
           release=true
         fi ;;
-      crates/mara/*) scope=affected; release=true; wasm=true ;;
       crates/mara-engine/tests/*|crates/docs-checks/*) scope=affected ;;
-      crates/mara-engine/*) scope=affected; release=true; wasm=true ;;
+      crates/mara/*|crates/mara-engine/*) scope=affected; release=true; wasm=true ;;
       crates/mara-wasm/*) scope=affected; wasm=true ;;
-      crates/*) scope=full; break ;;
       *) scope=full; break ;;
     esac
   done < "$RUNNER_TEMP/changes"

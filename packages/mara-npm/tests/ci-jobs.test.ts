@@ -13,7 +13,16 @@ import { environment, temporaryDirectory } from "./support.ts";
 
 const read = (name: string) =>
   fs.readFileSync(path.join(root, ".github", "workflows", name), "utf8");
-const workflow = read("ci.yml");
+const source = read("ci.yml");
+// The workflow with each alias of a job's steps replaced by the steps that its anchor names.
+const workflow = source.replace(
+  /^( {4}steps:) \*([\w-]+)\n/gm,
+  (_, key: string, name: string) =>
+    `${key}\n${
+      source.match(new RegExp(`^ {4}steps: &${name}\\n((?: {6}.*\\n)+)`, "m"))?.[1] ??
+      assert.fail(`no job's steps have the anchor ${name}`)
+    }`,
+);
 // The jobs of each suite that a full run starts on one architecture.
 const layout = { hosts: 2, native: 4, release: 1 };
 
