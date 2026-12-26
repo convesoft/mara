@@ -28,5 +28,5 @@ See REQ-PROGRAM-FAULTS-REPORTED in [evaluation](../docs/rules/evaluation.mara.md
 Checked: reproduced at `9c3a8261`. The product code is the same at `ac3da879`.
 
 - [ ] A run under this umask leaves nothing in the temporary directory, `out/` and the files included
-- [ ] The validation either succeeds under this umask or still names the file that it cannot read. This issue says which of the two was chosen
+- [ ] The validation either succeeds under this umask or keeps today's diagnostic. This issue says which of the two was chosen
 - [ ] A test covers it. `crates/mara/tests/programs/faults.rs` now makes the directories listable itself, and that step goes

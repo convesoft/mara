@@ -17,7 +17,7 @@ There is no command that shows it without a failing assertion. To see the first,
 
 `MadeWritable` in `crates/mara/tests/fix.rs` shows a guard that gives a mode back when it is dropped.
 
-Checked: read at `ac3da879`, not reproduced. No Mara item is concerned.
+Checked: read at `ac3da879`, not reproduced. The second test verifies REQ-WRITERS-SERIALIZED in [writes.mara.md](../docs/authoring/writes.mara.md) and keeps its marker.
 
 - [ ] The mode is given back when the closure panics
 - [ ] The child process is ended and waited for when an assertion fails
