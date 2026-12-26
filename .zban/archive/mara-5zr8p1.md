@@ -1,8 +1,9 @@
 ---
 title: Run the grammar catalog check of a release beside its builds
-status: in-progress
+status: done
 type: task
 created_at: 2026-12-26T10:55:26Z
+closed_at: 2026-12-26T11:26:39Z
 ---
 
 ## Goal
@@ -27,7 +28,7 @@ Ruled out before building:
 
 - [x] Move the check into a job that starts after Prepare, and let Dry run need it
 - [x] Keep the tests of the workflow true for the new order: the whole step, no bypass, and Publish off when the check failed
-- [ ] Measure a dry run of the branch against the dry runs of `main`
+- [x] Measure a dry run of the branch against the dry runs of `main`
 
 ## Review of `21ea5a88`
 
@@ -46,3 +47,33 @@ An independent thermo-nuclear review cleared the workflow again and confirmed th
 - The Publish cases gave every job before Publish the same result, so Publish could wait for Verify install in place of Dry run. The cases now set the jobs before Dry run apart from it, and one more case has a failed Grammar catalog with a skipped Dry run.
 
 Proof: the mutation script now applies eleven edits, the three of this review among them, and each fails a workflow test. The unedited workflow passes. `pnpm run checks:fast` exits 0, with 255 Vitest cases.
+
+## Review of `b4ea2239`
+
+An independent thermo-nuclear review cleared the workflow a third time and confirmed that the three edits of the second review now fail. It found no harmless edit that the stricter model rejects. Two more edits passed the tests, and the next commit closes both:
+
+- The case of a failed Build gave Verify install the result `failure`, where GitHub skips it. That weakened a case of `main`: Publish could take a skipped Verify install for a found dry run. The case now sets Build failed and Verify install skipped.
+- A condition that goes on in a deeper line after `if:` was read up to the end of its first line. `main` has that gap too, and the new job makes it matter for Dry run. The model now fails on such a condition.
+
+## Measurement
+
+Four dry runs on 2026-12-26, started within five seconds at 11:02 UTC, on throwaway refs that add only the unpublished version `0.4.1-rc.99` (deleted after the runs). Seconds.
+
+| Run | Side | Start to end of Dry run | Build x64 | End of Verify install to end of Dry run | Dry run job | Grammar catalog job |
+| --- | --- | --- | --- | --- | --- | --- |
+| 51938347733 | `main` at `49b46e88` | 835 | 452 | 275 | 273 | within Dry run |
+| 51938353831 | `main` at `49b46e88` | 718 | 329 | 207 | 205 | within Dry run |
+| 51938344824 | `21ea5a88` | 628 | 457 | 51 | 49 | 258, ends 287 before Verify install |
+| 51938350863 | `21ea5a88` | 616 | 473 | 36 | 35 | 254, ends 299 before Verify install |
+
+Verdict: a release is shorter by the time of the check, 776.5 s to 622 s in the means (20%). The x64 build differs between runners, so the time after Verify install is the steadier measure: 207 to 275 s on `main`, with 223, 232 and 252 s in the three dry runs of 2026-12-25, against 36 and 51 s. All four runs passed every job through Dry run and skipped Publish, Registry check and Tag.
+
+Four earlier dispatches failed in Prepare, because npm has the version of `main`. They are deleted, so that no failed check stays on the commit of `main`.
+
+## Summary of Changes
+
+- `.github/workflows/release.yml`: the job Grammar catalog holds the check and starts after Prepare. Dry run needs it beside Verify install.
+- `packages/mara-npm/tests/workflow.test.ts`: the tests hold the new order in a dry run and in a live run. The model fails on a condition it cannot read whole and on a value the test does not set. The Publish cases set each job before Dry run by itself.
+- `docs/distribution.mara.md`, the comment in `crates/mara/tests/code/add.rs` and the test counts in `AGENTS.md` follow.
+
+Proof: a script applies thirteen edits to the workflow one at a time, the six of the three reviews among them, and each fails a workflow test, while the unedited workflow passes. `pnpm run checks:fast` exits 0 with 1,095 nextest and 255 Vitest cases. ADR-DISPATCHED-RELEASE holds unchanged.

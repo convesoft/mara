@@ -127,8 +127,9 @@ const only = <T extends object>(name: string, values: T): T =>
 // ancestor failed or was skipped, to a condition without a status function and to a job without `if`.
 function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }: Outcome) {
   const block = steps(job);
-  const found = block.match(/^ {4}if: (?:>-\n((?: {6}.*\n)+)|(.*)\n)/m);
-  // A condition in any other form would count as none.
+  // Folded after `>-`, or on the line of `if:` alone, with no deeper line after it that continues it.
+  const found = block.match(/^ {4}if: (?:>-\n((?: {6}.*\n)+)|(.+)\n(?!\n* {5}))/m);
+  // A condition in any other form would count as none, or lose its later lines.
   assert.ok(found || !/^ {4}if:/m.test(block), `the test cannot read the condition of ${job}`);
   const [, folded, line = "true"] = found ?? [];
   const condition = (folded ?? line).replace(/\$\{\{|\}\}/g, "").trim();
@@ -165,16 +166,20 @@ function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }
   );
 }
 
-// `before` is the result of the jobs that Dry run waits for, and `catalog` that of Grammar catalog
-// among them. Unless given, they passed when Dry run ran and were skipped when it was.
+// `before` is the result of the jobs before Dry run, and `jobs` that of single ones among them.
+// Unless given, they passed when Dry run ran and were skipped when it was.
 for (const [label, expected, outcome] of [
   ["runs after the live run's own Dry run", true, { dry: "success" }],
   ["runs with the dry run that Prepare found", true, { dry: "skipped", dryRunId: "7" }],
-  ["stays off when the live run's Build failed", false, { dry: "skipped", before: "failure" }],
+  [
+    "stays off when the live run's Build failed",
+    false,
+    { dry: "skipped", before: "success", jobs: { build: "failure", "verify-install": "skipped" } },
+  ],
   [
     "stays off when the live run's Grammar catalog failed",
     false,
-    { dry: "skipped", before: "success", catalog: "failure" },
+    { dry: "skipped", before: "success", jobs: { "grammar-catalog": "failure" } },
   ],
   ["stays off when the live run's Dry run failed", false, { dry: "failure" }],
   ["stays off when the live run's Dry run was cancelled", false, { dry: "cancelled" }],
@@ -194,14 +199,19 @@ for (const [label, expected, outcome] of [
 ] as [
   string,
   boolean,
-  Partial<Outcome> & { prepare?: JobResult; dry: JobResult; before?: JobResult; catalog?: JobResult },
+  Partial<Outcome> & {
+    prepare?: JobResult;
+    dry: JobResult;
+    before?: JobResult;
+    jobs?: Record<string, JobResult>;
+  },
 ][]) {
   test(`Publish ${label}`, () => {
     const {
       prepare = "success",
       dry,
       before = dry === "skipped" ? "skipped" : "success",
-      catalog = before,
+      jobs = {},
       dryRun = false,
       ...rest
     } = outcome;
@@ -209,8 +219,9 @@ for (const [label, expected, outcome] of [
       prepare,
       "pack-dispatcher": before,
       build: before,
-      "grammar-catalog": catalog,
+      "grammar-catalog": before,
       "verify-install": before,
+      ...jobs,
       "dry-run": dry,
     };
     assert.equal(runs("publish", { dryRun, results, ...rest }), expected);
