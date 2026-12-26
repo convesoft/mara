@@ -19,7 +19,7 @@ berth --exclusive taskset -c 0-7 cargo test --release --package mara --test perf
 
 The machine was busy with other work, although the runs were under `berth --exclusive`, which holds back only other Berth commands. 4 of 14 runs with the test of pull request 409 missed the limit, and 1 of 4 with the test before it. So that change is not the cause.
 
-The test can also stop because Soufflé ends before the read starts, and then it says nothing about the limit. That happened once with each version.
+The test can also stop because Soufflé ends before the read finishes, and then it says nothing about the limit. That happened once with each version.
 
 See REQ-TIME-BUDGETS and REQ-READS-DURING-VALIDATION in [performance](../docs/performance.mara.md). mara-4dr2p2 names the rebuild of the snapshot as the first thing to profile when the limit is missed.
 

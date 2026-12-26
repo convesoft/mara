@@ -34,6 +34,9 @@ No issue, with the reason:
 - Recovery from a poisoned session lock has no test. It needs a panic under the lock, and the recovery is one standard call.
 - A test in `validation/nested.rs` could read the status of the wrong document of two, because both hold it on the same line. The two documents have different paths, and the test compares the path as well.
 - The helper that compares directory trees in `crates/mara/tests/init.rs` treats a link to `missing` and one to `missing/` as equal, and a failed `read_link` panics without the path. The first needs `project init` to rewrite a link by one slash and keep its time, which no code does. The second fails the test with its cause and line.
+- `daemon status` gives a daemon that closes every connection 10 s, and no test holds where they start. The first request would have to last almost 10 s, as mara-j9fkvv says.
+- The two failures of `set_nonblocking` in `connect_within` have no test. Both are returned as errors by `?`, and no case is known in which the call fails on an open socket.
+- Only macOS reaches `wait_writable` from `connect_within`. The unit test `a_wait_for_a_connection_ends_when_it_is_made_or_times_out_or_fails` covers its three outcomes on every Unix system.
 - Observations about the audit's own tools and logs. They concern no file of this repository.
 - Already fixed. Pull requests 383, 404, 409 and 418.
 - Two checks in `session.rs` read private state, and the written list of guide words needs upkeep. Both are kept on purpose.

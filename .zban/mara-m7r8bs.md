@@ -17,7 +17,7 @@ cargo nextest run --release --no-fail-fast -p mara --test code --test relink
 cargo clippy --release -p mara --test daemon -- -D warnings
 ```
 
-Cause: the tests stop `mara` at points that only a debug build has, through variables such as `MARA_TEST_PAUSE`, and carry no `#[cfg(debug_assertions)]`. Other tests with the same need carry it. The two imports are used only by tests that do.
+Cause: the tests need hooks that only a debug build has, and carry no `#[cfg(debug_assertions)]`. Some stop a write at a pause point. Others make a grammar stall, fail to load or run out of time, such as `crates/mara/tests/code/grammar.rs:670-687` and `code/facts.rs:722-750`. Other tests with the same needs carry the attribute. The two imports are used only by tests that do.
 
 The test `facts::a_process_loads_a_grammar_once_and_only_for_code_links` (`crates/mara/tests/code/facts.rs:474`) passes in an optimized build without checking how often the grammar is loaded, because `MARA_TEST_GRAMMAR_EVENTS` is also a hook of debug builds.
 
