@@ -70,7 +70,8 @@ collect() {
   # for one name would mean that the jobs verified different files under it. A line of sha256sum is 64
   # hexadecimal digits, a space, a space or `*`, and the name.
   for record in "${records[@]}"; do
-    while IFS= read -r line; do
+    # `read` fails on a last line without a newline, but sets it.
+    while IFS= read -r line || [ -n "$line" ]; do
       if ! [[ $line =~ ^([0-9a-f]{64})\ [\ *](.+)$ ]]; then
         echo "::error::$record has a line that is not sha256sum's: $line"
         exit 1

@@ -240,6 +240,38 @@ test("collect fails on a record line that is not sha256sum's", async (t) => {
   assert.match(result.stdout, /::error::verified-os-0\.sha256 has a line that is not sha256sum's/);
 });
 
+// verified-os-0 records the same tarball, so only the unterminated line tells of the fault.
+for (const [label, last, message] of [
+  [
+    "another checksum",
+    `${"0".repeat(64)}  ${others.at(-1)!.tarball}`,
+    `::error::the Verify install jobs verified different tarballs named ${others.at(-1)!.tarball}`,
+  ],
+  [
+    "a cut checksum",
+    "0".repeat(63),
+    `::error::verified-os-1.sha256 has a line that is not sha256sum's: ${"0".repeat(63)}`,
+  ],
+] as const) {
+  test(`collect fails on ${label} in a last record line without a newline`, async (t) => {
+    const directory = temporaryDirectory(t);
+    const merged = await artifacts(directory);
+    fs.appendFileSync(path.join(merged, "verified-os-1.sha256"), last);
+    const { result } = await collect(directory, merged);
+    assert.equal(result.status, 1, result.output);
+    assert.ok(result.stdout.includes(message), result.output);
+  });
+}
+
+test("collect takes a whole last record line without a newline", async (t) => {
+  const directory = temporaryDirectory(t);
+  const merged = await artifacts(directory);
+  const record = path.join(merged, "verified-os-1.sha256");
+  fs.writeFileSync(record, fs.readFileSync(record, "utf8").trimEnd());
+  const { result } = await collect(directory, merged);
+  assert.equal(result.status, 0, result.output);
+});
+
 test("record takes a table without packages for any platform, and one native tarball", async (t) => {
   const directory = temporaryDirectory(t);
   const dist = distribution(directory, "n", [natives[0]], [], natives);

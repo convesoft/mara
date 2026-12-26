@@ -34,9 +34,11 @@ answer() {
   }
   case "$status" in
     200)
-      if ! jq -e --arg name "$package" \
-        'type == "object" and .name == $name and (.versions | type == "object")
-          and ((."dist-tags" // {}) | type == "object")' "$body" >/dev/null 2>&1; then
+      # `-s` counts the documents: `-e` alone judges only the last, and jq 1.6 passes an empty body.
+      if ! jq -se --arg name "$package" \
+        'length == 1 and (.[0] | type == "object" and .name == $name
+          and (.versions | type == "object")
+          and (."dist-tags" | type == "object" or . == null))' "$body" >/dev/null 2>&1; then
         echo "HTTP 200 without the document of $package" >&2
         return 1
       fi
@@ -54,7 +56,7 @@ answer() {
       fi
       ;;
     404)
-      if ! jq -e '. == {"error": "Not found"}' "$body" >/dev/null 2>&1; then
+      if ! jq -se '. == [{"error": "Not found"}]' "$body" >/dev/null 2>&1; then
         echo "HTTP 404 without npm's \"Not found\" document" >&2
         return 1
       fi
