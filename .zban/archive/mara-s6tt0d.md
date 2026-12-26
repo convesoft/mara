@@ -264,3 +264,12 @@ Of the chosen edits of the workflow, 414 fail and 83 pass, as they must. Ten run
 The test knows no output of an action from a marketplace. A reference to one needs a line in `hasOutput`.
 
 Of the chosen edits of the workflow, 453 fail and 94 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the twenty-seventh review
+
+- `npm-07/f7`: the step that runs `release-prepare.sh` is compared whole, so that no `if`, `continue-on-error` or other variable changes it.
+- `npm-07/f7`: the test lists the four commands that write outputs, each with its outputs, and compares the whole command. The search in the text of a script, from the round before, took `cache_directory=` for `directory`. A step whose condition is a constant false has no output.
+
+A new command or marketplace action whose output the workflow reads needs a line in that list. The test does not hold the steps that neither `main` nor the table checks, such as those that publish and attach: one of them can still be disabled without a failure here, as on `main`.
+
+Of the chosen edits of the workflow, 489 fail and 93 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.

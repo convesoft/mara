@@ -582,17 +582,26 @@ test("Publish and Tag take the tarballs of the dry run that Prepare found, with 
   );
 });
 
-// Whether a step has an output: its local action declares it, or its script writes it, which may be
-// one of this repository. Of any other action the test knows no output.
-function hasOutput({ uses, run = "" }: Step, output: string) {
-  if (uses) {
-    return uses.startsWith("./") && output in (readAction(uses).outputs ?? {});
+// The outputs of the commands that write any. Another command, or an action of a marketplace, needs
+// its own line here before the workflow reads an output of it.
+const written: Record<string, string[]> = {
+  ".github/scripts/release-prepare.sh": ["sha", "version", "tag", "dist_tag", "packages"],
+  ".github/scripts/release-find-dry-run.sh": ["dry_run_id", "dry_run_artifacts"],
+  '.github/scripts/release-dist-tags.sh record "$RUNNER_TEMP/dist-tags/dist-tags-before.json"': [
+    "recorded",
+  ],
+  '"$GITHUB_WORKSPACE/.github/scripts/release-tarballs.sh" collect "$DIRECTORY"': ["directory"],
+};
+
+// Whether a step has an output: its local action declares it, or its command writes it. A step that
+// never runs has none.
+function hasOutput({ uses, run = "", if: condition }: Step, output: string) {
+  if (/^(?:\$\{\{)?\s*(?:false|!\s*true)\s*(?:\}\})?$/.test(String(condition))) {
+    return false;
   }
-  const file = withoutMessages(run).match(
-    /^"?(?:\$GITHUB_WORKSPACE\/)?(\.github\/scripts\/[\w-]+\.sh)\b/,
-  )?.[1];
-  const written = file ? fs.readFileSync(path.join(root, file), "utf8") : run;
-  return written.includes("GITHUB_OUTPUT") && written.includes(`${output}=`);
+  return uses
+    ? uses.startsWith("./") && output in (readAction(uses).outputs ?? {})
+    : Boolean(written[withoutMessages(run)]?.includes(output));
 }
 
 // The references to an output of a step in the expressions of `value`, which must name one of
@@ -638,16 +647,22 @@ test("a live run's Prepare looks for the dry run and hands on what it found", ()
   assert.equal(runs("prepare", { dryRun: false, results: {} }), true);
   const all = stepsOf("prepare");
   // The step that runs the script, and none that only names it, such as a check of its syntax.
-  const prepare = all.find(
-    ({ run }) => run && withoutMessages(run) === ".github/scripts/release-prepare.sh",
-  );
+  const command = ".github/scripts/release-prepare.sh";
+  const prepare = all.find(({ run }) => run && withoutMessages(run) === command);
+  assert.ok(prepare, `no step runs ${command}`);
+  const [, prepares] = script(command, command, {
+    DIST_TAG: "${{ inputs.dist_tag }}",
+    DRY_RUN: "${{ inputs.dry_run }}",
+    REF: "${{ github.ref }}",
+  });
+  assert.deepEqual(effect(prepare), effect(prepares));
   const [words, find] = script(
     "release-find-dry-run.sh",
     ".github/scripts/release-find-dry-run.sh",
     {
       GH_TOKEN: "${{ github.token }}",
       GH_REPO: "${{ github.repository }}",
-      SHA: `\${{ steps.${prepare?.id}.outputs.sha }}`,
+      SHA: `\${{ steps.${prepare.id}.outputs.sha }}`,
     },
   );
   // A dry run that reused another would check nothing.
