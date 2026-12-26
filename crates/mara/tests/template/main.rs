@@ -187,9 +187,12 @@ impl Project {
             .env("MARA_TEST_GRAMMAR_LOAD_MS", "60000")
             .output()
             .expect("start mara");
+        let json = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+            panic!("the stdout of mara {args:?} is not JSON ({error}): {output:?}")
+        });
         Run {
             status: output.status.code().unwrap_or(-1),
-            json: serde_json::from_slice(&output.stdout).unwrap_or(Value::Null),
+            json,
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         }
     }
@@ -267,8 +270,7 @@ impl Project {
         let run = self.mara(&["project", "validate"]);
         let diagnostics = run.json["diagnostics"]
             .as_array()
-            .cloned()
-            .unwrap_or_default();
+            .unwrap_or_else(|| panic!("no array of diagnostics: {run:#?}"));
         let found: BTreeSet<(String, String)> = diagnostics
             .iter()
             .map(|d| {

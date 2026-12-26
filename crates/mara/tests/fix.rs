@@ -9,6 +9,7 @@ mod file_limit;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -109,7 +110,8 @@ impl Project {
                     out.insert(relative.into_owned(), None);
                     walk(root, &path, out);
                 } else {
-                    let bytes = fs::read(&path).unwrap_or_default();
+                    let bytes = fs::read(&path)
+                        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
                     let mode = metadata.mode() & 0o7777;
                     let entry = Some((bytes, mode, metadata.modified().unwrap()));
                     out.insert(relative.into_owned(), entry);
@@ -1137,8 +1139,11 @@ impl Paused {
         let paused = self.dir.path().join("paused");
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
-            if let Ok(text) = fs::read_to_string(&paused) {
-                return Some(text);
+            match fs::read_to_string(&paused) {
+                Ok(text) => return Some(text),
+                // The marker appears whole, by a rename, when the writer pauses.
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => panic!("read {}: {error}", paused.display()),
             }
             let child = self.child.as_mut().unwrap();
             if child.try_wait().unwrap().is_some() {
