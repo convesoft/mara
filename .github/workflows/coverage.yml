@@ -82,7 +82,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           # The paths a baseline is saved with, or no entry matches.
-          path: |
+          path: &baseline-paths |
             target/affected/bin/cargo-affected
             target/affected/coverage.db
             target/affected/nx-rust-context.json
@@ -92,7 +92,7 @@ jobs:
         id: builds
         if: env.FULL != 'true'
         uses: actions/cache/restore@v6
-        with:
+        with: &builds-cache
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
@@ -103,7 +103,7 @@ jobs:
       - name: Restore cargo-affected
         id: tool
         uses: actions/cache/restore@v6
-        with:
+        with: &tool-cache
           path: target/affected/bin/cargo-affected
           key: cargo-affected-${{ matrix.os }}-${{ runner.arch }}-${{ env.AFFECTED_REV }}
       - name: Build cargo-affected
@@ -113,9 +113,7 @@ jobs:
             --rev "$AFFECTED_REV" --root "$PWD/target/affected"
       - if: steps.tool.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
-        with:
-          path: target/affected/bin/cargo-affected
-          key: cargo-affected-${{ matrix.os }}-${{ runner.arch }}-${{ env.AFFECTED_REV }}
+        with: *tool-cache
 
       - name: Collect coverage
         id: collect
@@ -127,13 +125,7 @@ jobs:
           collect() { pnpm nx run cargo-workspace:coverage-baseline --output-style=static "$@"; }
           record=target/affected/nx-rust-context.json
           log=$RUNNER_TEMP/collect.log
-          # Whether nextest's last summary in the log counts as many passed tests as tests run.
-          all_passed() {
-            local summary
-            summary=$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E 'Summary \[' | tail -n 1)
-            [[ $summary =~ ([0-9]+)\ tests?\ run:\ ([0-9]+)\ passed ]] \
-              && [[ ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]]
-          }
+          source scripts/coverage-baseline-kept.sh
           if [[ "$FULL" == true ]]; then
             collect --fullCollect
             echo "full=true" >> "$GITHUB_OUTPUT"
@@ -147,11 +139,9 @@ jobs:
             echo "the refresh lost the baseline; collecting every test" >&2
             collect --fullCollect
             echo "full=true" >> "$GITHUB_OUTPUT"
-          # As scripts/refresh-coverage-baseline.sh: a merge that changes no test's coverage stores
-          # nothing, which cargo-affected reports as a failure with the baseline intact. It reports
-          # the same when a test failed, so every test that ran must also have passed.
-          elif grep -q 'refusing to overwrite stored coverage' "$log" \
-            && grep -q 'and stored nothing' "$log" && all_passed; then
+          # A merge that changes no test's coverage stores nothing, which cargo-affected reports as
+          # a failure with the baseline intact.
+          elif baseline_kept "$log"; then
             echo "nothing new to store; the baseline is kept"
             echo "kept=true" >> "$GITHUB_OUTPUT"
           else
@@ -179,7 +169,14 @@ jobs:
           if [[ $GITHUB_EVENT_NAME == push ]] \
             || [[ $GITHUB_RUN_ATTEMPT -gt 1 && $GITHUB_REF == refs/heads/main ]]; then
             git fetch --quiet origin refs/heads/main
-            if ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- . ':(exclude).zban'; then
+            # 1 means other code. A higher status means that Git could not compare the two.
+            status=0
+            git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- . ':(exclude).zban' || status=$?
+            if (( status > 1 )); then
+              echo "cannot compare $GITHUB_SHA with main: git diff ended with status $status" >&2
+              exit "$status"
+            fi
+            if (( status == 1 )); then
               echo "main is at $(git rev-parse FETCH_HEAD), with other code than $GITHUB_SHA; this baseline is not published"
               exit 0
             fi
@@ -190,15 +187,12 @@ jobs:
       - if: steps.publish.outputs.go == 'true'
         uses: actions/cache/save@v6
         with:
-          path: |
-            target/affected/bin/cargo-affected
-            target/affected/coverage.db
-            target/affected/nx-rust-context.json
+          path: *baseline-paths
           key: affected-v2-${{ runner.arch }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       # Once per lockfile and toolchain. A fresh checkout rebuilds the workspace's own crates, so
       # only the dependencies are worth keeping.
       - name: Remove workspace artifacts before saving dependencies
-        if: env.FULL != 'true' && steps.builds.outputs.cache-hit != 'true'
+        if: &builds-missing env.FULL != 'true' && steps.builds.outputs.cache-hit != 'true'
         env:
           CARGO_TARGET_DIR: target/affected/build
           CARGO_BUILD_BUILD_DIR: target/affected/build-local
@@ -206,12 +200,6 @@ jobs:
           du -sh target/affected/build-local
           cargo clean --locked --workspace
           du -sh target/affected/build-local
-      - if: env.FULL != 'true' && steps.builds.outputs.cache-hit != 'true'
+      - if: *builds-missing
         uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target/affected/build-local
-          key: affected-build-v2-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/workspace-hack/Cargo.toml') }}
+        with: *builds-cache
