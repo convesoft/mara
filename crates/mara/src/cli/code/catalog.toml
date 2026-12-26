@@ -26,6 +26,15 @@ extensions = ["cls", "trigger", "apex"]
 comment_prefixes = ["//", "*"]
 tests = { commit = "72c1dcedba30c8fd2f658a1243b7606bc432117f", checksum = "blake3:788d2e1ad4ae1599d374d52b4ef9276546e04c6b14edc305077942ea004e0f75" }
 
+[languages.blood]
+version = "0.0.24"
+wasm = "https://raw.githubusercontent.com/convesoft/mara/8ac9f3d0390eaea43993214d7074988eaf3d368b/crates/mara/tests/fixtures/grammars/blood/tree-sitter-blood.wasm"
+tags = ["https://raw.githubusercontent.com/convesoft/mara/8ac9f3d0390eaea43993214d7074988eaf3d368b/queries/blood/tags.scm"]
+checksum = "blake3:412c06e46d6556e127f84d04a76532bd3f531bba674d28d18155b02753a237e7"
+extensions = ["blood"]
+comment_prefixes = ["//", "///"]
+tests = { commit = "8ac9f3d0390eaea43993214d7074988eaf3d368b", checksum = "blake3:575186f7fb902833f7587c50641a76d794b13aae570b4b4f9337eb3c496b3a03" }
+
 [languages.go]
 version = "0.25.0"
 wasm = "https://github.com/tree-sitter/tree-sitter-go/releases/download/v0.25.0/tree-sitter-go.wasm"
