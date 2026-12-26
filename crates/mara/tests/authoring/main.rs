@@ -268,7 +268,7 @@ pub fn no_temporary_file(tree: &Tree) -> bool {
         !path
             .rsplit('/')
             .next()
-            .unwrap_or(path)
+            .expect("a last segment")
             .starts_with(".mara-tmp-")
     })
 }
