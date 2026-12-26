@@ -23,7 +23,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use mara::caller::{self, Caller};
@@ -331,11 +331,19 @@ fn start_daemon(cwd: &Path, project: Option<&Path>) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0);
-    if let Ok(mut child) = command.spawn() {
-        // Reaped by a thread, so that a long-lived MCP server leaves no zombie.
-        let _ = std::thread::Builder::new()
-            .name("mara-daemon-start".to_owned())
-            .spawn(move || child.wait());
+    // The thread that reaps the launcher also starts it, so that a long-lived MCP server leaves no
+    // zombie, also when the thread cannot start.
+    let (spawned, waiting) = mpsc::channel::<()>();
+    let reaper = std::thread::Builder::new()
+        .name("mara-daemon-start".to_owned())
+        .spawn(move || {
+            let child = command.spawn();
+            drop(spawned);
+            child.and_then(|mut child| child.wait())
+        });
+    if reaper.is_ok() {
+        // Ends once the launcher runs: this process may exit right after its request.
+        let _ = waiting.recv();
     }
 }
 
