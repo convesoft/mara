@@ -604,6 +604,13 @@ test("every output of a step that the workflow and the tarball action read is on
     ...Object.entries(jobs).map(([job, { steps, outputs }]) => [job, steps, outputs] as const),
     ["release-tarballs", composite.steps, outputs] as const,
   ]) {
+    // GitHub refuses any other id, and two that differ only in case.
+    const ids = all.flatMap(({ id }) => (id === undefined ? [] : [id]));
+    for (const id of ids) {
+      assert.match(id, /^[A-Za-z_][\w-]*$/, `${where} has a step with an invalid id`);
+    }
+    const distinct = new Set(ids.map((id) => id.toLowerCase()));
+    assert.equal(distinct.size, ids.length, `${where} has two steps with one id: ${ids}`);
     assertOutputs(results, all, `the outputs of ${where}`);
     all.forEach((step, at) => {
       // An `if` is an expression without the braces too.

@@ -239,3 +239,11 @@ Of the edits of the workflow, 357 fail and 66 pass, as they must. The comparison
 To find such losses together, each value, key, step and job of `release.yml` and of the tarball action was changed in generic ways: as a list or map, longer, empty, in the other case, with a hard space, removed, and with an added key such as `if: false`. The test of `main` refuses 10 of the 2,501 edits that this one accepts. In three, a single job in `needs` is written as a list, which means the same. The other seven are a hard space after a condition and a longer runner name. There `main` reacts to the quotes around the new value: it accepts each of the seven without them.
 
 Of the chosen edits of the workflow, 396 fail and 70 pass, as they must. The comparison with Bash on 656,410 scripts was repeated and found nothing. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the twenty-fourth review
+
+- `npm-07/f7`: each step id of the workflow and of the tarball action must be one that GitHub accepts, and no job may use one twice, also in another case. A rename of an id with its references was free, so an invalid or repeated id passed, although GitHub refuses the workflow.
+
+An id is the only name that this test lets change together with its references. The names of jobs, artifacts, inputs and variables stay written out.
+
+Of the chosen edits of the workflow, 409 fail and 73 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
