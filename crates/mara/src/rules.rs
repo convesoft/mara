@@ -151,13 +151,13 @@ pub fn arguments(provenance: bool) -> Vec<&'static str> {
 pub(crate) trait Left {
     /// At most the first 64 KiB of what it printed on the stream whose file is `name`,
     /// [`evaluation::STDERR`] or [`evaluation::STDOUT`]; nothing when it printed nothing.
-    fn printed(&self, name: &str) -> Vec<u8>;
+    fn printed(&self, name: &str) -> io::Result<Vec<u8>>;
     /// The file at `path` relative to the private directory, such as an output relation's.
     fn read(&self, path: &str) -> io::Result<Vec<u8>>;
 }
 
 impl Left for &Path {
-    fn printed(&self, name: &str) -> Vec<u8> {
+    fn printed(&self, name: &str) -> io::Result<Vec<u8>> {
         bounded_read(&self.join(name))
     }
 
@@ -224,7 +224,7 @@ fn run_in(run: &Run, dir: &Path, work: &mut WorkCounts) -> Result<Rows, Fault> {
 
 /// The rows of a run of Soufflé that ended as `exit` and left `left`, or its fault.
 fn outcome(run: &Run, exit: Exit, left: &dyn Left) -> Result<Rows, Fault> {
-    let stderr = left.printed(evaluation::STDERR);
+    let stderr = printed(left, evaluation::STDERR)?;
     #[cfg(target_os = "linux")]
     if !exit.success
         && let Some(problem) = sandbox::library_fault(run.souffle, &stderr)
@@ -234,7 +234,7 @@ fn outcome(run: &Run, exit: Exit, left: &dyn Left) -> Result<Rows, Fault> {
     evaluation::interpret(
         run.program,
         exit,
-        &left.printed(evaluation::STDOUT),
+        &printed(left, evaluation::STDOUT)?,
         &stderr,
         run.limits,
     )
@@ -262,8 +262,15 @@ fn arity_fault(mut fault: Fault, provenance: bool) -> Fault {
     fault
 }
 
+// @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
+/// What Soufflé printed on the stream `name` ([`Left::printed`]), or the fault that it cannot be
+/// read: it may hold a fault of the program.
+fn printed(left: &dyn Left, name: &str) -> Result<Vec<u8>, Fault> {
+    left.printed(name)
+        .map_err(|error| host("cannot read what Soufflé printed", &error))
+}
+
 /// A fault of the host, from `error` while doing `what`.
-#[cfg(not(target_arch = "wasm32"))]
 fn host(what: &str, error: &dyn std::fmt::Display) -> Fault {
     Fault::Host(format!("{what}: {error}"))
 }
@@ -324,13 +331,15 @@ fn prepare(dir: &Path, run: &Run) -> io::Result<()> {
     caller::create_dir(&dir.join(evaluation::OUTPUT_DIR))
 }
 
-/// The first 64 KiB of the file at `path`; nothing when it cannot be read.
-fn bounded_read(path: &Path) -> Vec<u8> {
+/// The first 64 KiB of the file at `path`; nothing when it was never created.
+fn bounded_read(path: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    if let Ok(file) = fs::File::open(path) {
-        let _ = file.take(64 << 10).read_to_end(&mut bytes);
-    }
-    bytes
+    match fs::File::open(path) {
+        Ok(file) => file.take(64 << 10).read_to_end(&mut bytes)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+        Err(error) => return Err(error),
+    };
+    Ok(bytes)
 }
 
 // @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
@@ -674,7 +683,50 @@ fn output_limit(_: &std::process::ExitStatus) -> Option<Limit> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use mara_engine::facts::MARA_DL;
+    use mara_engine::program::{Files, admit};
+
     use super::*;
+
+    /// What Soufflé printed may hold a warning, a fault although it exits with 0: rows whose
+    /// stream cannot be read are no outcome. A stream that was never created printed nothing.
+    // @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+    #[test]
+    fn a_stream_that_cannot_be_read_is_a_fault_and_never_rows() {
+        let programs = [("p.dl".to_owned(), b".decl r(x: number)\nr(1).\n".to_vec())].into();
+        let files = Files {
+            declarations: MARA_DL.as_bytes(),
+            programs: &programs,
+        };
+        let program = admit("p.dl", &files).expect("admitted");
+        let run = Run {
+            souffle: Path::new("souffle"),
+            program: &program,
+            relations: &[],
+            outputs: &["r"],
+            limits: Limits::with_time(20),
+        };
+        let ended = Exit {
+            success: true,
+            limit: None,
+        };
+        for stream in [evaluation::STDERR, evaluation::STDOUT] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir(dir.path().join(evaluation::OUTPUT_DIR)).unwrap();
+            fs::write(dir.path().join(evaluation::output_file("r")), "[[1]]").unwrap();
+            let rows = outcome(&run, ended, &dir.path()).expect("no stream was created");
+            assert_eq!(rows.relations["r"].len(), 1);
+            // Reading a directory fails.
+            fs::create_dir(dir.path().join(stream)).unwrap();
+            let Err(Fault::Host(problem)) = outcome(&run, ended, &dir.path()) else {
+                panic!("{stream}: not a fault of the host");
+            };
+            assert_eq!(
+                problem,
+                "cannot read what Soufflé printed: Is a directory (os error 21)"
+            );
+        }
+    }
 
     /// A soft core limit of 0 would still leave a crash record where `core_pattern` is a pipe;
     /// the hard limit stays as inherited.

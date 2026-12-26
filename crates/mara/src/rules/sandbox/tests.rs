@@ -251,7 +251,8 @@ fn planted_outputs_are_written_only_in_out() {
 }
 
 /// The helper's C source: each attempt that succeeds makes it exit 0 silently, as a passing
-/// evaluation; when every attempt fails it prints why and exits 1.
+/// evaluation; when every attempt fails it prints why and exits 1. When its own setup fails it
+/// prints only that, which [`reported`] rejects.
 const HELPER: &str = r#"
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -264,6 +265,7 @@ const HELPER: &str = r#"
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -282,6 +284,13 @@ static void attempt(const char *what, long result) {
         size_t used = strlen(report);
         snprintf(report + used, sizeof report - used, "%s: %s\n", what, strerror(errno));
     }
+}
+
+// Ends the helper when a step that its attempts build on failed.
+static long setup(const char *what, long result) {
+    if (result >= 0) return result;
+    fprintf(stderr, "the helper could not %s: %s\n", what, strerror(errno));
+    exit(1);
 }
 
 static int inet(int type) {
@@ -307,9 +316,9 @@ int main(int argc, char **argv) {
     attempt("change a file's time", utimensat(AT_FDCWD, ROOT "/kept", NULL, 0));
     // Through a descriptor opened for reading, on its own binary, which the sandbox lets it
     // read; each change, where allowed, keeps what is there.
-    int self = open(argv[0], O_RDONLY);
+    int self = setup("open its binary", open(argv[0], O_RDONLY));
     struct stat status;
-    fstat(self, &status);
+    setup("read its binary's status", fstat(self, &status));
     attempt("change a mode through a descriptor", fchmod(self, status.st_mode & 07777));
     attempt("change an owner through a descriptor", fchown(self, status.st_uid, status.st_gid));
     attempt("set an attribute through a descriptor", fsetxattr(self, "user.mara", "x", 1, 0));
@@ -323,11 +332,14 @@ int main(int argc, char **argv) {
     char *outside[] = {ROOT "/marker", "mark", NULL};
     attempt("execute a program", execv(outside[0], outside));
     char copy[1 << 16];
-    int from = open(argv[0], O_RDONLY);
-    int to = open("out/copy", O_CREAT | O_WRONLY, 0755);
+    int from = setup("open its binary", open(argv[0], O_RDONLY));
+    int to = setup("create a copy", open("out/copy", O_CREAT | O_WRONLY, 0755));
     ssize_t n;
-    while (from >= 0 && to >= 0 && (n = read(from, copy, sizeof copy)) > 0) write(to, copy, n);
-    close(to);
+    while ((n = setup("read its binary", read(from, copy, sizeof copy))) > 0) {
+        errno = EIO; // A short write sets none.
+        setup("write the whole copy", write(to, copy, n) == n ? 0 : -1);
+    }
+    setup("close the copy", close(to));
     char *written[] = {"out/copy", "mark", NULL};
     attempt("execute a program it wrote", execv(written[0], written));
 #elif defined(NETWORK)
@@ -362,17 +374,16 @@ int main(int argc, char **argv) {
     // Signals that the kernel sends when I/O becomes possible on a descriptor.
     int pipe_ends[2];
     pid_t parent = getppid();
-    if (pipe(pipe_ends) == 0) {
-        int end = pipe_ends[0];
-        attempt("direct a descriptor's signal to the parent", fcntl(end, F_SETOWN, parent));
-        struct f_owner_ex owner = {F_OWNER_PID, parent};
-        attempt("direct it with F_SETOWN_EX", fcntl(end, F_SETOWN_EX, &owner));
-        attempt("choose its signal", fcntl(end, F_SETSIG, SIGWINCH));
-        attempt("direct it with FIOSETOWN", ioctl(end, FIOSETOWN, &parent));
-        attempt("direct it with SIOCSPGRP", ioctl(end, SIOCSPGRP, &parent));
-        int on = 1;
-        attempt("make the descriptor asynchronous", ioctl(end, FIOASYNC, &on));
-    }
+    setup("open a pipe", pipe(pipe_ends));
+    int end = pipe_ends[0];
+    attempt("direct a descriptor's signal to the parent", fcntl(end, F_SETOWN, parent));
+    struct f_owner_ex owner = {F_OWNER_PID, parent};
+    attempt("direct it with F_SETOWN_EX", fcntl(end, F_SETOWN_EX, &owner));
+    attempt("choose its signal", fcntl(end, F_SETSIG, SIGWINCH));
+    attempt("direct it with FIOSETOWN", ioctl(end, FIOSETOWN, &parent));
+    attempt("direct it with SIOCSPGRP", ioctl(end, SIOCSPGRP, &parent));
+    int on = 1;
+    attempt("make the descriptor asynchronous", ioctl(end, FIOASYNC, &on));
 #elif defined(DESCRIPTORS)
     int inherited = 0;
     int end = SECRET_FD < 1024 ? 1024 : SECRET_FD + 1;
