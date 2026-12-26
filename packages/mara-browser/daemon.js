@@ -11,7 +11,7 @@ const PROTOCOL_VERSION = 1;
 
 // Each document operation's parameters by MCP tool name: its positional arguments in order,
 // then each option with its kind, as `mara mcp`'s tool list declares them, and the options it
-// requires. `strings` and `integers` repeat; `input` holds the inputs of a `query` request.
+// requires. `strings` repeats; `input` holds the inputs of a `query` request.
 const PAGED = { limit: "integer", cursor: "string" };
 const FILTERS = {
   ...PAGED,
@@ -65,7 +65,7 @@ const LARGEST = 2n ** 64n - 1n;
 
 /** One value of an option of `kind`, as the CLI reads it. */
 function scalar(name, kind, value, stats) {
-  if (kind === "integer" || kind === "integers") {
+  if (kind === "integer") {
     // As the JSON text that `mara mcp` would read: digits only, within 64 bits.
     const text = typeof value === "number" ? JSON.stringify(value) : "";
     if (!/^-?\d+$/.test(text) || BigInt(text) < SMALLEST || BigInt(text) > LARGEST) {
@@ -134,11 +134,9 @@ function request(name, args, project, stats) {
           throw refuse();
         }
       }
-    } else if (kind === "strings" || kind === "integers") {
+    } else if (kind === "strings") {
       if (!Array.isArray(value)) {
-        throw rejected(
-          `\`${parameter}\` is an array of ${kind === "integers" ? "integers" : "strings"}`,
-        );
+        throw rejected(`\`${parameter}\` is an array of strings`);
       }
       for (const one of value) {
         options.push([parameter, scalar(parameter, kind, one, stats)]);
