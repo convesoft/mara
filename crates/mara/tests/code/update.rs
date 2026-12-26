@@ -229,7 +229,10 @@ fn a_catalog_that_cannot_be_read_fails_the_validation_of_a_pin() {
     let mut all = result["diagnostics"].as_array().unwrap().iter();
     let unread = all.find(|d| d["code"] == "io-error").unwrap();
     let message = unread["message"].as_str().unwrap();
-    assert!(message.contains(missing.to_str().unwrap()), "{message}");
+    assert!(
+        message.contains(&missing.display().to_string()),
+        "{message}"
+    );
 
     let (status, result) = validate(&project(&[("rust", String::new())]));
     assert_eq!(
