@@ -1,0 +1,43 @@
+---
+title: Index Blood declarations, tests and comment markers
+status: todo
+type: feature
+tags:
+  - languages
+  - blood
+  - indexing
+related:
+  - mara-yp4pek
+created_at: 2026-12-26T21:59:35Z
+---
+
+The maintainer is writing a new tool in [Blood](https://github.com/anomalyco/blood). Its `.blood` files are indexed at the [basic level](../docs/code.mara.md#index-code-comments) with `comment_prefixes = ["//", "///"]`. Mara finds and validates their markers, but knows no declaration or test there.
+
+**Outcome.** `mara code add blood` pins a grammar, a tags query and a test query. A marker in a `.blood` file belongs to its declaration, and `test-execution` lists the Blood tests in source.
+
+**The grammar.** [tree-sitter-blood](https://github.com/anomalyco/tree-sitter-blood) (MIT) is the generated mirror of `editors/tree-sitter` in the Blood repository. On 2026-12-26 its head was `5386830`, and it had no release, tag or `.wasm`. Mara would build the module, as it does for [Lean 4](../docs/code.mara.md#build-the-lean-grammar-from-tree-sitter-lean-lazy) with `scripts/build-lean-grammar.sh`. `src/scanner.c` is an external scanner. `src/parser.c` has ABI version 15.
+
+**The queries.** The grammar has no `tags.scm`, so Mara needs its own (ADR-OWN-TAGS-QUERIES). `queries/outline.scm` is a start for `queries/blood/tags.scm`. It captures functions, structs, enums, traits, types, constants, services, layers, bundles, impls, namespaces and tests. A `test_item` node, whose `name` is a string, is the start for `queries/blood/tests.scm`.
+
+What reading the grammar and Mara's code showed:
+
+- `///` comments are `doc_comment` nodes. Mara takes only `comment`, `line_comment` and `block_comment` nodes for comments (`COMMENTS` in `crates/mara/src/grammar.rs`). Without a change, a `/// @mara` marker that the basic level finds is lost at grammar level, and a `///` line between a `//` marker and its declaration can keep the marker from that declaration.
+- `test_item` also covers `prop "…"`, a property test.
+- A `namespace` is a statement that encloses nothing, so a query cannot capture it as the suite around a test. Blood reports a test as `<namespace>.<title>`.
+- `fn_item` and `namespace_item` can have dotted names, as `fn Type.method`. The outline query captures single identifiers, so check that such a declaration gets one full name.
+
+**Risks.**
+
+- Blood is pre-alpha and its syntax changes between releases. The mirror also lags: `grammar.js` and `src/scanner.c` at `5386830` equal those of Blood v0.0.19, while v0.0.24 has another version of both. The Blood repository does not commit `parser.c`. Record which Blood release the pinned grammar matches.
+- Not verified: nobody has built the WebAssembly module or run these queries yet.
+
+Follow [Add a built-in language](../docs/code.mara.md#add-a-built-in-language), [Grammar assets](../docs/code.mara.md#grammar-assets) and [Test declarations](../docs/results.mara.md#test-declarations). The catalog names the queries, and the module that Mara builds, at a commit of `main`. Merge them before the catalog entry.
+
+- [ ] Choose the grammar source and the Blood release that it matches, and record both in a decision, as ADR-LEAN-LAZY-GRAMMAR does. Build the module with a script that gives the same bytes each time.
+- [ ] Parse the `.blood` files of that Blood release and record how many have no syntax error.
+- [ ] Merge the module, its license, `tags.scm` and `tests.scm`. Then add the catalog entry with both pins.
+- [ ] Decide what a `///` marker does at grammar level, and document it. A `//` marker above a documented declaration belongs to that declaration.
+- [ ] Show each marker's owner through `get` and `relation list` in a disposable project. Check attributes, dotted names, marker-like text in plain and raw strings, `test` and `prop`.
+- [ ] Check the fallback with a missing grammar, and document the supported forms in [code links](../docs/code.mara.md) and the test rule in [test declarations](../docs/results.mara.md#test-declarations).
+
+Implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD, REQ-CODE-MARKER-LINKS and REQ-TEST-DECLARATIONS.
