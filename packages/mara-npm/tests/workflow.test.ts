@@ -52,16 +52,30 @@ function platformOf(image: string) {
   throw new Error(`no platform is known for the runner image ${image}`);
 }
 
-// A line of a script that only prints messages to the log: `echo` and `printf` with words and quoted
-// strings that run no other command and set no variable.
-const variable = String.raw`\$(?!\(|\[|\{(?!\{|\w+\}))`;
-const word = String.raw`(?!#)(?:[^\s\\"'\`$|&;<>()]|\\.|${variable}|"(?:[^"\\\`$]|\\.|${variable})*"|'[^']*')+`;
-const print = String.raw`(?:echo|printf(?![ \t]+["'\\]*[-$]))(?:[ \t]+${word})*(?:[ \t]*1?>&2)?`;
-const message = new RegExp(
-  String.raw`^[ \t]*${print}(?:[ \t]*(?:;|&&|\|\|)[ \t]*${print})*[ \t]*;?(?:[ \t]*(?<=[ \t;])#.*)?[ \t]*(?:\n|$)`,
-  "gm",
-);
+// Lines of a script that only print to the log: these commands, with words and quoted strings that
+// run no other command and hold only the given expansions.
+function printing(command: string, expansion: string) {
+  const word = String.raw`(?!#)(?:[^\s\\"'\`$|&;<>()]|\\.|${expansion}|"(?:[^"\\\`$]|\\.|${expansion})*"|'[^']*')+`;
+  const print = String.raw`${command}(?:[ \t]+${word})*(?:[ \t]*1?>&2)?`;
+  return new RegExp(
+    String.raw`^[ \t]*${print}(?:[ \t]*(?:;|&&|\|\|)[ \t]*${print})*[ \t]*;?(?:[ \t]*(?<=[ \t;])#.*)?[ \t]*(?:\n|$)`,
+    "gm",
+  );
+}
+
+// The messages of a checked script. The commands after them see no change: `printf` and some
+// expansions can set a variable, and are none.
+const message = printing("echo", String.raw`\$(?!\(|\[|\{(?!\{|\w+\}))`);
 const withoutMessages = (script: string) => script.replace(message, "").trim();
+
+// Whether a step does nothing but print. Its variables end with it.
+const printed = printing("(?:echo|printf)", String.raw`\$(?!\()`);
+const onlyPrints = ({ run }: Step) =>
+  run !== undefined &&
+  !run
+    .replace(/^[ \t]*#.*$/gm, "")
+    .replace(printed, "")
+    .trim();
 
 // GitHub passes every value of `with` and `env` as a string.
 const strings = (values: Record<string, unknown> = {}) =>
@@ -88,12 +102,10 @@ const text = (value: unknown): string =>
     : String(value);
 
 // Whether a step has the words of a checked one. Only a step with an action does the work of an
-// action, and a script that only prints does none.
+// action, and one that only prints does none.
 function mentions({ id: _id, name: _name, ...step }: Step, [words, expected]: Checked) {
-  const comments = /^[ \t]*#.*$/gm;
-  const prints = step.run !== undefined && !withoutMessages(step.run.replace(comments, ""));
   const other = expected.uses !== undefined && step.uses === undefined;
-  return !prints && !other && text(step).includes(words);
+  return !onlyPrints(step) && !other && text(step).includes(words);
 }
 
 // A step that a test checks, and the words by which it is found, whatever its name and place.
@@ -619,7 +631,12 @@ test("the workflow and its actions set none of the scripts' variables for tests"
     path.join(root, ".github", "actions", "emscripten", "action.yml"),
   ];
   for (const file of files) {
-    const text = fs.readFileSync(file, "utf8");
+    // Neither the name of a step nor a step that only prints sets a variable.
+    const text = JSON.stringify(readYamlFile(file), (_key, value) =>
+      typeof (value?.run ?? value?.uses) === "string"
+        ? { ...(onlyPrints(value) ? {} : value), name: undefined }
+        : value,
+    );
     for (const name of [
       "NPM_REGISTRY",
       "NPM_REGISTRY_RETRY_SECONDS",

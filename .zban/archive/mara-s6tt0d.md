@@ -163,3 +163,10 @@ Of the edits of the workflow, 180 fail and 22 pass, as they must. The breaks of 
 - `npm-07/f7`: a checked action or artifact is looked for only in steps with an action, so that no script is taken for it. Printing scripts may join their commands with `;`, `&&` or `||` and end in a comment.
 
 Of the edits of the workflow, 189 fail and 33 pass, as they must. A check of the dist-tags that ignores a change when one tag is left fails on `main` and here, and passed the version before. Ten runs in a row of both files and `pnpm run checks:fast` pass.
+
+## Changes after the fifteenth review
+
+- `npm-07/f7`: inside a checked script only `echo` lines count as messages, because `printf` can set a variable that the next command reads. A step that does nothing but print may use any `echo` or `printf` that runs no other command, because its variables end with it.
+- `npm-07/f7`: the test that the workflow sets none of the scripts' variables for tests ignores the names of steps and steps that only print. The test on `main` refused them.
+
+Of the edits of the workflow, 198 fail and 40 pass, as they must. Ten runs in a row of the file and `pnpm run checks:fast` pass.
