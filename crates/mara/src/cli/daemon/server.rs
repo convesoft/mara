@@ -92,7 +92,8 @@ pub(super) fn launch(
     }
 }
 
-/// The forked process: reports `ready` or `error: <why>` on `ready`, then serves.
+/// The forked process: serves, once it has reported `ready` on `ready`, or reports `error: <why>`
+/// there and exits.
 fn child(
     runtime: &Runtime,
     build: &Build,
@@ -109,11 +110,7 @@ fn child(
             .map(|browsers| browsers.socket.as_raw_fd()),
     );
     match listen(runtime, lock, &keep) {
-        Ok((listener, signals)) => {
-            let _ = ready.write_all(b"ready");
-            drop(ready);
-            serve(listener, runtime, build, signals, idle, project, browsers)
-        }
+        Ok(listening) => serve(listening, ready, runtime, build, idle, project, browsers),
         Err(message) => {
             let _ = ready.write_all(format!("error: {message}").as_bytes());
             // SAFETY: ends the forked process without running the parent's exit handlers.
@@ -181,9 +178,12 @@ fn detach(keep: &[RawFd]) -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
     }
-    let open: Vec<RawFd> = fs::read_dir("/dev/fd")?
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
-        .collect();
+    let mut open: Vec<RawFd> = Vec::new();
+    for entry in fs::read_dir("/dev/fd")? {
+        if let Some(Ok(fd)) = entry?.file_name().to_str().map(str::parse) {
+            open.push(fd);
+        }
+    }
     for fd in open {
         if fd > 2 && fd != null.as_raw_fd() && !keep.contains(&fd) {
             // SAFETY: closes a descriptor that nothing in this process uses; the listing's own,
@@ -357,12 +357,13 @@ impl Daemon {
     }
 }
 
-/// Serves until the daemon stops, then exits.
+/// Starts the daemon's threads, reports `ready`, serves until the daemon stops, then exits. When a
+/// thread cannot start, reports that instead, once the socket is gone and the requests have ended.
 fn serve(
-    listener: UnixListener,
+    (listener, signals): (UnixListener, Signals),
+    mut ready: PipeWriter,
     runtime: &Runtime,
     build: &Build,
-    signals: Signals,
     idle: Duration,
     project: Option<PathBuf>,
     browsers: Option<Listener>,
@@ -422,14 +423,24 @@ fn serve(
         }
         None => Ok(None),
     });
-    if let Ok(browsers) = browsers {
-        wait_until_stopping(&daemon);
-        // Closed before the process exits, so that a connection after `stop` returned is
-        // refused.
-        if let Some(browsers) = browsers {
-            let _ = browsers.join();
+    let failed = match browsers {
+        Ok(browsers) => {
+            let _ = ready.write_all(b"ready");
+            drop(ready);
+            wait_until_stopping(&daemon);
+            // Closed before the process exits, so that a connection after `stop` returned is
+            // refused.
+            if let Some(browsers) = browsers {
+                let _ = browsers.join();
+            }
+            None
         }
-    }
+        Err(error) => {
+            // A thread that did start takes no new request.
+            daemon.stop();
+            Some((ready, error))
+        }
+    };
     // Reads end with the process; rule evaluations end first, each killing its child and
     // removing its directory; writes run to their end. Cancelled before the socket goes, so
     // that whoever finds it gone finds the evaluations cancelled.
@@ -449,6 +460,10 @@ fn serve(
             .wait_timeout(state, Duration::from_millis(10))
             .unwrap_or_else(PoisonError::into_inner)
             .0;
+    }
+    if let Some((mut ready, error)) = failed {
+        let _ = ready.write_all(format!("error: cannot start a thread: {error}").as_bytes());
+        std::process::exit(1)
     }
     std::process::exit(0)
 }

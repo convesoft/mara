@@ -41,6 +41,7 @@ mod grammars;
 mod mcp;
 mod parity;
 mod reads;
+mod startup;
 mod warm;
 mod watches;
 mod writes;
