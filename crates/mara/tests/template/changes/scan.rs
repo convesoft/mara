@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
@@ -34,8 +35,12 @@ fn replace(project: &Project, path: &str, old: &str, new: &str) {
 fn append(project: &Project, path: &str, text: &str) {
     let path = project.path().join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let before = fs::read_to_string(&path).unwrap_or_default();
-    fs::write(path, before + text).unwrap();
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .unwrap_or_else(|error| panic!("append to {}: {error}", path.display()));
 }
 
 fn scan(project: &Project) -> String {

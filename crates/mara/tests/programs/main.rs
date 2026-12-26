@@ -75,13 +75,16 @@ pub struct Run {
 }
 
 impl Run {
+    #[track_caller]
     pub fn diagnostics(&self) -> &[Value] {
-        self.json["diagnostics"]
-            .as_array()
-            .map_or(&[], Vec::as_slice)
+        let Some(diagnostics) = self.json["diagnostics"].as_array() else {
+            panic!("no array of diagnostics: {self:#?}");
+        };
+        diagnostics
     }
 
     /// The diagnostics with `code`.
+    #[track_caller]
     pub fn with_code(&self, code: &str) -> Vec<&Value> {
         let diagnostics = self.diagnostics().iter();
         diagnostics.filter(|d| d["code"] == code).collect()
@@ -174,7 +177,9 @@ impl Sandbox {
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         let stats = stderr.lines().last().unwrap_or_default();
         let stats = serde_json::from_str(stats).unwrap_or_else(|_| panic!("no stats: {stderr}"));
-        let json = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        let json = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+            panic!("the stdout of mara {args:?} is not JSON ({error}): {output:?}")
+        });
         Run {
             status: output.status.code().unwrap_or(-1),
             json,
@@ -203,7 +208,8 @@ impl Sandbox {
                 if metadata.is_dir() {
                     pending.push(entry.path());
                 } else {
-                    let bytes = fs::read(entry.path()).unwrap_or_default();
+                    let bytes = fs::read(entry.path())
+                        .unwrap_or_else(|error| panic!("read {}: {error}", entry.path().display()));
                     files.insert(entry.path(), (bytes, metadata.modified().unwrap()));
                 }
             }
