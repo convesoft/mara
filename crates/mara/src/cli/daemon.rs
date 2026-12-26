@@ -249,10 +249,11 @@ fn running(runtime: &Runtime, build: &Build) -> io::Result<Option<Running>> {
     stream.set_read_timeout(Some(ANSWER_TIMEOUT))?;
     stream.set_write_timeout(Some(ANSWER_TIMEOUT))?;
     let answer = ask(&mut stream, build, "status")?;
-    match &answer["error"] {
-        Value::Null => {}
-        Value::String(code) if code == "stopping" => return Ok(None),
-        _ => return Err(refused(&answer)),
+    if !answer["error"].is_null() {
+        return match valid(answer["error"].as_str(), "error")? {
+            "stopping" => Ok(None),
+            _ => Err(refused(&answer)),
+        };
     }
     Ok(Some(Running {
         pid: valid(answer["pid"].as_u64(), "pid")?,
@@ -267,16 +268,19 @@ fn running(runtime: &Runtime, build: &Build) -> io::Result<Option<Running>> {
 }
 
 /// [`running`], asked again after a connection that closed before the answer, until a daemon
-/// answers or none accepts a connection: only then has it ended. Fails after [`ANSWER_TIMEOUT`].
+/// answers or none accepts a connection: only then has it ended. Fails once connections have
+/// closed for [`ANSWER_TIMEOUT`].
 fn running_or_ended(runtime: &Runtime, build: &Build) -> io::Result<Option<Running>> {
-    let deadline = Instant::now() + ANSWER_TIMEOUT;
+    let mut deadline = None;
     loop {
         match running(runtime, build) {
             Err(error) if ended(&error) => {
+                // From the first that closed: however long that took, another is tried.
+                let deadline = *deadline.get_or_insert_with(|| Instant::now() + ANSWER_TIMEOUT);
                 if Instant::now() >= deadline {
                     return Err(io::Error::other(format!(
-                        "a daemon still accepts connections on `{}`, but none gave an answer \
-                         within {} s: {error}",
+                        "the daemon on `{}` closed every connection for {} s without an answer: \
+                         {error}",
                         runtime.socket.display(),
                         ANSWER_TIMEOUT.as_secs()
                     )));

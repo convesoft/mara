@@ -2,7 +2,7 @@
 //! daemon made up from a malformed answer, and take none for absent while it still accepts
 //! connections. A thread of the test stands in for the daemon where a real one never answers so.
 
-use std::fs;
+use std::fs::{self, File};
 use std::net::Shutdown;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -14,7 +14,17 @@ use std::thread::{self, JoinHandle};
 use mara::daemon::{PROTOCOL_VERSION, read_frame, write_frame};
 use serde_json::{Value, json};
 
-use crate::{STOPPED, Test, finish, hold_lock, mara, private_directory, signal};
+use crate::{STOPPED, Test, finish, hold_lock, mara, private_directory};
+
+/// Listens on the socket of the binary under test and holds its lock, as a daemon does.
+fn listen(test: &Test) -> (UnixListener, File) {
+    let (socket, lock) = test.paths_of(&mara());
+    private_directory(socket.parent().unwrap());
+    let held = hold_lock(&lock);
+    let listener = UnixListener::bind(&socket).unwrap();
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+    (listener, held)
+}
 
 /// A thread that listens on the socket of the binary under test and holds its lock, as a daemon
 /// does, until it is dropped.
@@ -28,11 +38,9 @@ impl StandIn {
     /// Answers the first request of connection `n`, counted from 0, with `answer(n)`, or closes
     /// the connection instead.
     fn new(test: &Test, answer: impl Fn(usize) -> Option<Value> + Send + 'static) -> StandIn {
-        let (socket, lock) = test.paths_of(&mara());
-        private_directory(socket.parent().unwrap());
-        let held = hold_lock(&lock);
-        let listener = UnixListener::bind(&socket).unwrap();
-        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+        let (listener, held) = listen(test);
+        let address = listener.local_addr().unwrap();
+        let socket = address.as_pathname().unwrap().to_owned();
         let ended = Arc::new(AtomicBool::new(false));
         let on_connection = Arc::clone(&ended);
         let thread = thread::spawn(move || {
@@ -90,6 +98,7 @@ fn answer() -> Value {
 #[test]
 fn status_and_start_refuse_a_malformed_answer_and_name_its_field() {
     let cases = [
+        ("error", json!(false)),
         ("pid", Value::Null),
         ("pid", json!("4242")),
         ("sessions", Value::Null),
@@ -167,7 +176,7 @@ fn status_reports_a_daemon_that_closes_every_connection_as_an_error() {
     assert_eq!(run.status.code(), Some(1), "{run:?}");
     assert!(run.stdout.is_empty(), "{run:?}");
     let expected = format!(
-        "a daemon still accepts connections on `{}`",
+        "the daemon on `{}` closed every connection for 10 s",
         daemon.socket.display()
     );
     assert!(run.stderr.contains("error[io-error]"), "{run:?}");
@@ -187,17 +196,19 @@ fn status_and_start_ask_again_after_a_connection_that_closed() {
     }
 }
 
-/// A daemon that ends after `status` was sent and before it answered no longer runs.
+/// A daemon that ends after `status` was sent and before it answered no longer runs. Its socket may
+/// accept connections for a moment after it closed the one that asked.
 #[test]
 fn status_reports_a_daemon_that_ends_before_it_answers_as_absent() {
     let test = Test::new();
-    let (_, pid) = test.start();
-    signal(pid, libc::SIGSTOP);
+    let (listener, _held) = listen(&test);
     let asking = test.spawn(&mara(), &["--format", "json", "daemon", "status"], &[]);
+    let (mut stream, _) = listener.accept().unwrap();
+    read_frame(&mut stream).unwrap().expect("a request");
+    drop(stream);
     thread::sleep(STOPPED);
-    signal(pid, libc::SIGKILL);
+    drop(listener);
     let json = finish(asking).succeeded().json();
     assert_eq!(json["running"], false, "{json}");
     assert_eq!(json["pid"], Value::Null, "{json}");
-    test.wait_for_no_daemon(&[]);
 }

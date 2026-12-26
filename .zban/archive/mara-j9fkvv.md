@@ -41,3 +41,9 @@ The `stop` half of mara-src-04/f13 is a question for the maintainer, because the
 - Proof of the end by the daemon's lock: `status` would take the lock for a moment or create it, and could race a `start`.
 - A check of the answer's `version`: an answer of another release with the same fields would become unreadable.
 - The same check in `stop`: mara-cxa3hz asks the maintainer, because the daemon page states the present behavior.
+
+## Changes after the review of `925b5c10`
+
+- The 10 s of `status` run from the first connection that closed. Counted from the start, a slow first request could use them up, and `status` then reported a daemon that had just ended as an error without another try.
+- An `error` field that is no text is named as malformed.
+- The test of a daemon that ends before it answers waits for the request, where it slept, and closes the socket after the connection. No test holds the start of the 10 s, because the first request would have to last almost 10 s after a slow connection.
