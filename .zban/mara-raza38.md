@@ -48,6 +48,7 @@ Implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD, REQ-CODE-MARKER-LINKS and REQ-TEST-D
 - `scripts/build-grammar.sh blood` gives the same bytes from separate fetches. The script replaces `build-lean-grammar.sh`, and gives the committed Lean module again. A module holds the name of its output file, so a build under another name differs.
 - Over the 6,248 files, the tags query finds every item node of the parse but one, and the test query finds all 40,379 tests.
 - A `///` line can hold a marker and does not separate a `//` marker from its declaration. `doc_comment` was not added to `COMMENTS`, because it would also give links to the documentation blocks of Lean 4. A `doc_comment` counts only where it starts with `//`.
+- The review found that a comment between a name and the next token lost the declaration. The tags query now allows it. Over the 6,248 files it finds the same 188,229 declarations as before, and one more in a file with syntax errors. Ruled out: a repeated comment node in place of each anchor, which took 12.8 s instead of 1.2 s on the five largest files.
 - `SCANNER_VERSION` stays 4, because 0.4.0 holds 3 (ADR-SCANNER-VERSION).
 
 What the catalog entry needs: the pins at the merge commit, the rows in `docs/code.mara.md` and `crates/mara/tests/code/languages.rs`, and the sentence about the missing entry removed from "Blood files".
