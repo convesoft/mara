@@ -68,7 +68,7 @@ test("dist-tags prints the package's dist-tags", async (t) => {
 
 test("dist-tags reads a document without the field, or with null in it, as no tags", async (t) => {
   for (const fields of [{}, { "dist-tags": null }]) {
-    const { result } = await read(
+    const { registry, result } = await read(
       t,
       (registry) => registry.answer(name, { status: 200, body: { name, versions: {}, ...fields } }),
       "dist-tags",
@@ -76,6 +76,8 @@ test("dist-tags reads a document without the field, or with null in it, as no ta
     );
     assert.equal(result.status, 0, result.output);
     assert.equal(result.stdout, "{}\n");
+    // A second try would get the stub's 404, which also prints `{}`.
+    assert.equal(registry.log.length, 1);
   }
 });
 
