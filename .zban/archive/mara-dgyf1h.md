@@ -38,7 +38,7 @@ All six findings are applied. Temporary tests and switches, now removed, made ea
 
 No reply without JSON needs tolerance. Every caller of `Project::mara` and `Sandbox::mara_with` asks for JSON. The tests that read the human form or end `mara` by a signal start it through `Sandbox::command`. The file made unreadable on purpose and the dangling link in `programs` are in tests that never call `files()`.
 
-A panic in the pause loop leaves no process. Dropping `Paused` removes the directory of the marker, so the writer goes on and ends.
+A panic in the pause loop leaves nothing behind. Dropping `Paused` ends the writer, and the case "Rename fails" makes its directory writable again on drop. The review found that the first version left a project directory that could not be removed. A read that fails while the directory is not writable showed it, and leaves nothing now. The review also found that a message inside a closure named the line of the helper. The two checks for the array of diagnostics now name the line of the caller.
 
 ## Proof
 

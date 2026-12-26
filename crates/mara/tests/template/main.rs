@@ -268,9 +268,9 @@ impl Project {
     #[track_caller]
     pub fn validate(&self) -> BTreeSet<(String, String)> {
         let run = self.mara(&["project", "validate"]);
-        let diagnostics = run.json["diagnostics"]
-            .as_array()
-            .unwrap_or_else(|| panic!("no array of diagnostics: {run:#?}"));
+        let Some(diagnostics) = run.json["diagnostics"].as_array() else {
+            panic!("no array of diagnostics: {run:#?}");
+        };
         let found: BTreeSet<(String, String)> = diagnostics
             .iter()
             .map(|d| {

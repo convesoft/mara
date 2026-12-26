@@ -77,9 +77,10 @@ pub struct Run {
 impl Run {
     #[track_caller]
     pub fn diagnostics(&self) -> &[Value] {
-        self.json["diagnostics"]
-            .as_array()
-            .unwrap_or_else(|| panic!("no array of diagnostics: {self:#?}"))
+        let Some(diagnostics) = self.json["diagnostics"].as_array() else {
+            panic!("no array of diagnostics: {self:#?}");
+        };
+        diagnostics
     }
 
     /// The diagnostics with `code`.

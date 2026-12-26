@@ -1163,6 +1163,29 @@ impl Paused {
     }
 }
 
+/// Ends the writer of a test that failed before [`Paused::finish`].
+impl Drop for Paused {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Makes a directory writable again on drop, also when the test fails, so that the project can
+/// be removed.
+struct MadeWritable(PathBuf);
+
+impl Drop for MadeWritable {
+    fn drop(&mut self) {
+        let made = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        if !thread::panicking() {
+            made.unwrap();
+        }
+    }
+}
+
 /// The files that a fix of a copy of `files` replaces, in the order it replaces them, with their
 /// new contents.
 fn uninterrupted(files: &[(&str, String)]) -> Vec<(String, String)> {
@@ -1356,6 +1379,8 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
                     Run::of(command.output().unwrap())
                 }
                 Stop::Changed | Stop::RenameFails => {
+                    let directory = project.path(target_path).parent().unwrap().to_owned();
+                    let directory = MadeWritable(directory);
                     let mut paused = Paused::start(&project);
                     while let Some(path) = paused.stop() {
                         if path == target_path {
@@ -1364,22 +1389,13 @@ fn an_interrupted_fix_leaves_each_file_old_or_new_and_reports_what_is_left() {
                                 project.write(target_path, &text);
                                 changed = Some(text);
                             } else {
-                                let directory = project.path(target_path);
-                                let directory = directory.parent().unwrap();
-                                fs::set_permissions(directory, fs::Permissions::from_mode(0o555))
-                                    .unwrap();
+                                let mode = fs::Permissions::from_mode(0o555);
+                                fs::set_permissions(&directory.0, mode).unwrap();
                             }
                         }
                         paused.resume();
                     }
-                    let run = paused.finish();
-                    let directory = project.path(target_path);
-                    fs::set_permissions(
-                        directory.parent().unwrap(),
-                        fs::Permissions::from_mode(0o755),
-                    )
-                    .unwrap();
-                    run
+                    paused.finish()
                 }
             };
             match stop {
