@@ -1287,7 +1287,7 @@ impl<'w> Walk<'w> {
                     self.hiding(code_here, SYMBOLIC_LINK, file, 1, message);
                     None
                 }
-                Ok(Kind::Directory | Kind::Other) => {
+                Ok(Kind::Directory | Kind::Other | Kind::Unknown) => {
                     let message = format!("{file} is not a regular file, {consequence}");
                     self.hiding(code_here, "io-error", file, 1, message);
                     None
@@ -1313,14 +1313,21 @@ impl<'w> Walk<'w> {
                 })
             };
             let mut kind = entry.kind;
-            if !(on_the_way(kind) || kind == Kind::Other && on_the_way(Kind::Directory)) {
+            if !(on_the_way(kind) || kind == Kind::Unknown && on_the_way(Kind::Directory)) {
                 continue;
             }
             let next = self.patterns.advance(&at, &entry.name);
             let code_next = self.code.patterns.advance(&code_at, &entry.name);
-            if kind == Kind::Other && entry.utf8 {
-                let code = self.code.patterns.can_continue(&code_next);
-                if (self.patterns.can_continue(&next) || code) && !ignored(&ignores, &child, true) {
+            if kind == Kind::Unknown {
+                let below = self.code.patterns.can_continue(&code_next);
+                if (self.patterns.can_continue(&next) || below) && !ignored(&ignores, &child, true)
+                {
+                    // It may hold a code file or be one.
+                    let code = below || self.code.language(&code_next).is_some();
+                    if !entry.utf8 {
+                        self.unnamed(child, code);
+                        continue;
+                    }
                     match self.resolve(kind, &child, code) {
                         Some(resolved) => kind = resolved,
                         None => continue,
@@ -1408,7 +1415,7 @@ impl<'w> Walk<'w> {
                 (Some(language), Kind::File) => self.code_file(child, language),
                 // A link is no code input, and code files are not checked for links.
                 (Some(_), Kind::SymbolicLink) => {}
-                (language, Kind::Directory | Kind::Other) => {
+                (language, Kind::Directory | Kind::Other | Kind::Unknown) => {
                     let message = format!("cannot read {child}: it is not a regular file");
                     self.hiding(language.is_some(), "io-error", child, 1, message);
                 }
@@ -1420,7 +1427,7 @@ impl<'w> Walk<'w> {
     /// cannot be determined, which is reported, also of the code layer when `code` says it may
     /// hide a code file.
     fn resolve(&mut self, kind: Kind, path: &str, code: bool) -> Option<Kind> {
-        if kind != Kind::Other {
+        if kind != Kind::Unknown {
             return Some(kind);
         }
         match kind.resolve(&self.root.join(path)) {
@@ -1954,6 +1961,67 @@ mod tests {
         let scan = |code: &CodeScans, path: &str| Arc::clone(&code[path].value.file);
         assert!(Arc::ptr_eq(&scan(&code, lib.0), &scan(&code_after, lib.0)));
         assert!(format!("{:?}", scan(&code_after, other.0)).contains("REQ-CC"));
+    }
+
+    /// What each entry of `src/` whose type its listing could not determine gives: the
+    /// diagnostics of the next request and those that say code may be missing, by path. Here the
+    /// kept listing is made to hold the entry, and a name longer than a file system takes makes
+    /// the lookup fail.
+    #[test]
+    fn an_entry_of_unknown_type_is_an_input_or_reported() {
+        let long = "x".repeat(300);
+        let request = |name: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let session = code_project(dir.path(), &[]);
+            let config = "format_version = 1\n\n[documents]\nformat_version = 1\n\
+                          include = [\"**/*.mara.md\"]\n\n[code]\nformat_version = 1\n\n\
+                          [code.languages.rust]\ninclude = [\"src/*.rs\"]\n\
+                          comment_prefixes = [\"//\"]\n";
+            fs::write(dir.path().join(".mara/config.toml"), config).unwrap();
+            fs::write(dir.path().join(".gitignore"), "ignored*\n").unwrap();
+            fs::create_dir(dir.path().join("src/deep")).unwrap();
+            fs::write(dir.path().join("src/deep/a.mara.md"), "# A\n").unwrap();
+            // Late enough that every check settles what it lists.
+            let now = SystemTime::now() + Duration::from_secs(3600);
+            let mut work = WorkCounts::default();
+            view(&session).generation(now, &mut work, CodeReads::Scan);
+            {
+                let mut session = lock(&session);
+                let State {
+                    inventory,
+                    ancestors,
+                    ..
+                } = &mut session.state;
+                for inventory in [Arc::make_mut(inventory), ancestors] {
+                    if let Some(listing) = inventory.directories.get_mut("src") {
+                        *listing = listing.with_unknown(name);
+                    }
+                }
+            }
+            let next = view(&session).generation(now, &mut work, CodeReads::Scan);
+            let paths = |diagnostics: &[Diagnostic]| {
+                let of = |diagnostic: &Diagnostic| {
+                    assert_eq!(diagnostic.code, "io-error", "{diagnostic:?}");
+                    diagnostic.path.clone()
+                };
+                diagnostics.iter().map(of).collect::<Vec<_>>()
+            };
+            let documents = next.snapshot.documents().len();
+            let unread = &next.code.as_ref().unwrap().unread;
+            (documents, paths(&next.diagnostics), paths(unread))
+        };
+
+        // Documents may lie below it, and it may be a code file itself.
+        let code = format!("{long}.rs");
+        let at = vec![format!("src/{code}")];
+        assert_eq!(request(&code), (1, at.clone(), at));
+        // Only documents may lie below it.
+        let other = vec![format!("src/{long}")];
+        assert_eq!(request(&long), (1, other, Vec::new()));
+        // It is a directory after all, ignored, or gone.
+        for name in ["deep", &format!("ignored{long}"), "gone"] {
+            assert_eq!(request(name), (1, Vec::new(), Vec::new()), "{name}");
+        }
     }
 
     /// The paths that the session `session` keeps of code files: in its record of the scanned

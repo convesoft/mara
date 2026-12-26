@@ -284,9 +284,10 @@ pub(crate) enum Kind {
     Directory,
     File,
     SymbolicLink,
-    /// A socket, pipe or device, or a type that the listing could not determine
-    /// ([`Kind::resolve`] looks again).
+    /// A socket, pipe or device.
     Other,
+    /// A type that the listing could not determine: [`Kind::resolve`] looks again.
+    Unknown,
 }
 
 impl Kind {
@@ -303,10 +304,10 @@ impl Kind {
     }
 
     /// The type of the entry at `path`, which its directory lists as this kind. One listed as
-    /// [`Kind::Other`] is looked up on each call, since a kept listing never determines its type.
-    /// An entry that is gone stays [`Kind::Other`].
+    /// [`Kind::Unknown`] is looked up on each call, since a kept listing never determines its
+    /// type. An entry that is gone is [`Kind::Other`], which holds no input.
     pub(crate) fn resolve(self, path: &Path) -> io::Result<Kind> {
-        if self != Kind::Other {
+        if self != Kind::Unknown {
             return Ok(self);
         }
         match fs::symlink_metadata(path) {
@@ -321,6 +322,28 @@ impl Listing {
     /// [`Tracked::holds`] for a directory: a check keeps this listing.
     pub(crate) fn holds(&self, metadata: &Metadata) -> bool {
         kept_by(metadata, self.stat, self.checked)
+    }
+}
+
+#[cfg(test)]
+impl Listing {
+    /// This listing with an entry `name` whose type it could not determine.
+    pub(crate) fn with_unknown(&self, name: &str) -> Listing {
+        let entry = |name: &str, utf8, kind| Entry {
+            name: name.to_owned(),
+            utf8,
+            kind,
+        };
+        let others = self.entries.iter().filter(|other| other.name != name);
+        let mut entries: Vec<Entry> = others
+            .map(|other| entry(&other.name, other.utf8, other.kind))
+            .collect();
+        entries.push(entry(name, true, Kind::Unknown));
+        entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        Listing {
+            entries: entries.into(),
+            ..self.clone()
+        }
     }
 }
 
@@ -345,7 +368,7 @@ pub(crate) fn list(
     let mut entries = Vec::new();
     for entry in fs::read_dir(path)? {
         let entry = entry?;
-        let kind = entry.file_type().map_or(Kind::Other, Kind::of);
+        let kind = entry.file_type().map_or(Kind::Unknown, Kind::of);
         let name: OsString = entry.file_name();
         let (name, utf8) = match name.into_string() {
             Ok(name) => (name, true),
@@ -422,7 +445,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("file");
         fs::write(&file, "").unwrap();
-        let resolved = |path: &Path| Kind::Other.resolve(path).map_err(|error| error.kind());
+        let resolved = |path: &Path| Kind::Unknown.resolve(path).map_err(|error| error.kind());
 
         assert_eq!(resolved(dir.path()), Ok(Kind::Directory));
         assert_eq!(resolved(&file), Ok(Kind::File));
@@ -431,6 +454,9 @@ mod tests {
             resolved(&file.join("below")),
             Err(io::ErrorKind::NotADirectory)
         );
+        // A socket, pipe or device is known, so nothing is looked up.
+        let known = Kind::Other.resolve(&file.join("below"));
+        assert_eq!(known.unwrap(), Kind::Other);
     }
 
     /// The same for a directory, as each request lists one: an entry added, removed or renamed

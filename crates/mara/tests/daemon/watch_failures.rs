@@ -12,7 +12,8 @@ use std::ptr;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::derived::Reports;
+use crate::derived::{Reports, decided};
+use crate::watches::{inode, wait_for_watches};
 use crate::{Test, WAIT};
 
 /// How long `poll` fails. A burst is derived at most 500 ms after its first change, so the
@@ -80,18 +81,27 @@ fn watcher_cpu(pid: u32) -> Duration {
     Duration::from_millis(ticks * 1000 / u64::try_from(per_second).unwrap())
 }
 
+/// Whether the recovery derives once the failures end depends on when they end: a limit restored
+/// between the watcher's last derivation, which could open nothing, and its next `poll` leaves
+/// nothing to derive. No test can see that moment, so such a run is repeated with a new daemon.
 #[test]
 fn a_failing_poll_rescans_every_session_and_does_not_spin() {
+    decided("a watcher whose `poll` fails", |_| rescanned());
+}
+
+/// `Err` when no derivation followed the failures.
+fn rescanned() -> Result<(), String> {
     let test = Test::new();
     let project = test.project();
+    let docs = project.join("docs");
     let reports = Reports::new(test.path().join("derived"));
     let derived = reports.path().to_str().unwrap();
     let pid = test.start_in(&project, &[("MARA_TEST_DERIVED", derived)]);
     // The derivation of `daemon start`.
     reports.wait_after(0);
-    crate::watches::wait_for_watches(pid, &[crate::watches::inode(&project.join("docs"))], &[]);
+    wait_for_watches(pid, &[inode(&docs)], &[]);
 
-    let document = project.join("docs/reqs.mara.md");
+    let document = docs.join("reqs.mara.md");
     let text = fs::read_to_string(&document).unwrap();
     // The daemon can open nothing now, so the test sends it no request and it reports no
     // derivation. The first failure comes once the edit wakes the watcher.
@@ -103,6 +113,10 @@ fn a_failing_poll_rescans_every_session_and_does_not_spin() {
     let used = watcher_cpu(pid) - cpu;
     assert_eq!(reports.seen(), seen, "the daemon opened a file");
     drop(limited);
+    assert!(
+        used < FAILING / 4,
+        "the watcher used {used:?} of CPU time in {FAILING:?} of failures"
+    );
 
     // Nothing changes any more: only the recovery derives, and it reads the edit.
     let deadline = Instant::now() + WAIT;
@@ -110,16 +124,12 @@ fn a_failing_poll_rescans_every_session_and_does_not_spin() {
         .iter()
         .any(|derived| derived.parses > 0)
     {
-        assert!(
-            Instant::now() < deadline,
-            "no rescan after the failures, in which the watcher used {used:?} of CPU time"
-        );
+        if Instant::now() >= deadline {
+            return Err("no rescan after the failures".to_owned());
+        }
         thread::sleep(Duration::from_millis(5));
     }
     // It watches the directories again too.
-    crate::watches::wait_for_watches(pid, &[crate::watches::inode(&project.join("docs"))], &[]);
-    assert!(
-        used < FAILING / 4,
-        "the watcher used {used:?} of CPU time in {FAILING:?} of failures"
-    );
+    wait_for_watches(pid, &[inode(&docs)], &[]);
+    Ok(())
 }
