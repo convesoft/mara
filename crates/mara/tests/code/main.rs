@@ -8,6 +8,7 @@
 
 mod add;
 mod apex;
+mod blood;
 mod catalog;
 mod css;
 #[cfg(target_os = "linux")]

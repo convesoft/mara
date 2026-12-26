@@ -33,6 +33,7 @@ type Row = (
 #[rustfmt::skip]
 const GRAMMARS: &[Row] = &[
     ("apex", "3.0.2", "tree-sitter-apex.wasm", Own, &["//", "*"]),
+    ("blood", "0.0.24", "tree-sitter-blood.wasm", Own, &["//", "///"]),
     ("css", "0.25.0", "tree-sitter-css.wasm", Own, &["/*", "/**", "*"]),
     ("go", "0.25.0", "tree-sitter-go.wasm", Release, &["//"]),
     ("html", "0.23.2", "tree-sitter-html.wasm", Own, &["<!--"]),

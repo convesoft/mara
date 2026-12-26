@@ -28,7 +28,7 @@ grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4
 - At basic level a comment starts at the first of the language's comment prefixes on a line that stands at the line's start or after a space or tab, so `"// @mara …"` holds none. Where several prefixes start there, the longest one is the comment start, so `/// @mara …` is a marker when `///` is a prefix. A prefix that is also an operator, such as `*`, starts a comment after a space too, so `a * b; // @mara …` holds no marker. After a `*/` or `-->` that ends a comment, the next comment on the line counts too. A prefix after a space inside a string literal is read as a comment start; only the grammar level tells strings apart.
 - A comment start followed by `@mara` and a space, a tab or the line's end, but not by one forward name that the schema declares and one word of the form of an ID ([Human-readable IDs](identity.mara.md#human-readable-ids)), is `invalid-marker`. A marker whose ID no item has is `unresolved-marker`, and one whose relation does not lead from `code` to the target's type is `disallowed-target` ([Built-in checks](validation.mara.md#built-in-checks)). Each is an error at the marker's path and line, without an item's ID or MID. A `disallowed-target` marker still links.
 - Code files are read as bytes, in lines that end at a line feed. A marker is ASCII, so the rest of a file need not be UTF-8.
-- At grammar level, declarations are the nodes that `tags.scm` captures as `@definition.*`, each named by its match's `@name` capture with each run of whitespace as one space, and comments are recognized by node kind (`comment`, `line_comment`, `block_comment`). A comment starts where its node starts, or on a later line of a block comment at a prefix that is the line's first text; text in a string is never a comment there, so a marker-like string is a marker at basic level only.
+- At grammar level, declarations are the nodes that `tags.scm` captures as `@definition.*`, each named by the text from the first to the last `@name` capture of its match, with each run of whitespace as one space. Comments are recognized by node kind: `comment`, `line_comment`, `block_comment`, and a `doc_comment` that starts with `//`. A comment starts where its node starts, or on a later line of a block comment at a prefix that is the line's first text; text in a string is never a comment there, so a marker-like string is a marker at basic level only.
 - At grammar level, a marker has the same owner as its source line in `get` and `relation list`. Start at the line's first text, even for a trailing marker. A declaration owns the line if it starts there or its parent starts there and the declaration starts on the same line, as in `export function f() {}`. Otherwise the innermost declaration that contains the first text owns the line, or the file if none does.
 - If the first text is in a comment or attribute, use the owner of the line where that node starts. When the node starts at that line's first text, skip the run of comments, attributes and whitespace. Apply the same declaration start rule at the next token. If none starts there, a declaration that starts with those attributes owns the line, as an annotated Apex method does. Otherwise, use the innermost declaration that contains the node's start, or the file. A test of a [test query](results.mara.md#test-declarations) that starts with its attributes, as a decorated Python test, is one declaration with the function below them. Attributes are nodes of the kinds `attribute_item`, `inner_attribute_item`, `decorator`, `annotation`, `marker_annotation` and `attribute_list`.
 - At grammar level, a declaration ends before the blank space and comments at its end, except comments that share a line with its text or are indented deeper than it. YAML's grammar, for example, puts the comment above the next key inside the key before it.
@@ -109,7 +109,7 @@ An operation reads code only when its result holds something from code.
 The catalog entry names Mara's own queries at a commit of `main`, so merge the queries before the entry.
 
 1. Write the queries in `queries/<language>/`: `tags.scm` if the grammar's release has none or lacks declarations, and `tests.scm` if Mara finds the language's [tests](results.mara.md#test-declarations).
-2. Put the grammar's module and `LICENSE` in `crates/mara/tests/fixtures/grammars/<language>/`, with the release's `tags.scm` if Mara uses it. Add a row to `GRAMMARS` in `crates/mara/tests/support/grammars.rs`.
+2. Put the grammar's module and `LICENSE` in `crates/mara/tests/fixtures/grammars/<language>/`, with the release's `tags.scm` if Mara uses it. Add a row to `GRAMMARS` in `crates/mara/tests/support/grammars.rs`. For a grammar that publishes no module, add its commit to `scripts/build-grammar.sh`.
 3. Add the entry to `crates/mara/src/cli/code/catalog.toml`. Add the language to the [table above](#built-in-languages).
 4. Add a row to `CASES` in `crates/mara/tests/code/languages.rs`. It holds the include patterns and comment prefixes that `code add` declares, and a file with one declaration, two markers and marker-like text in strings.
 
@@ -141,6 +141,33 @@ public static void login(String name) {}
 - Overloads share a name and differ by line. `get` shows their parameters.
 - To link a whole anonymous script, put the marker above its first statement.
 - In a `/* … */` comment, start the marker's line with `*`. `/* @mara … */` on one line is no marker.
+
+## Blood files
+
+Mara has queries and a [grammar](#01MAT8H4B6EN04Y2RP8PXNRWZX) for Blood 0.0.24. The [built-in catalog](#built-in-languages) has no entry for them yet, so Mara reads `.blood` files at the basic level. At grammar level, put a marker in a `//` comment above a declaration or inside it:
+
+```rust
+// @mara implements REQ-LOGIN
+/// Checks a password.
+@inline
+pub fn User.check(input: str) -> bool { input != "" }
+```
+
+| Marker above | Owner |
+| --- | --- |
+| A `fn`, `struct`, `enum`, `trait`, `type`, `const`, `service`, `layer` or `bundle` | That declaration, by its name as source writes it, such as `User.check` |
+| An `impl` | That implementation, by its header, such as `Show for User` |
+| A `fn` or `const` in a trait, an implementation, a service or a layer | That function or constant |
+| A `test` or `prop` | That [test](results.mara.md#test-declarations), by its title |
+| A `namespace` | The namespace, which owns only its own line |
+| A field, a variant or a `let` of a layer | The declaration around it |
+
+- Documentation and attributes can stand between the marker and its declaration. A marker between two attributes belongs to the declaration too.
+- A `///` line can hold a marker, as `/// @mara implements REQ-LOGIN`, with the same owner. Prefer `//`, because `///` text is documentation.
+- A declaration starts at its first attribute, so `get` gives that line. It leaves out the documentation above.
+- A declaration's name leaves out the namespace.
+- Marker-like text in a plain, raw or block string is no marker.
+- Blood changes its syntax between releases. Where the grammar does not know a form, it can miss a declaration near it. Check a new marker with `relation list`.
 
 ## Go files
 
@@ -549,6 +576,25 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 | Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
 
 - **Decision** Use [tree-sitter-lean-lazy](https://github.com/travitch/tree-sitter-lean-lazy) for Lean 4. It leaves terms and proofs mostly unparsed. In December 2026, it parsed 97% of 897 mathlib files without a syntax error.
-- **Decision** Build its unmodified source with `scripts/build-lean-grammar.sh`, because no Lean grammar publishes a `.wasm`. Keep the module among the test fixtures. A catalog entry names it at a merged commit of `main`.
+- **Decision** Build its unmodified source with `scripts/build-grammar.sh lean`, because no Lean grammar publishes a `.wasm`. Keep the module among the test fixtures. A catalog entry names it at a merged commit of `main`.
 - **Rejected** [Julian/tree-sitter-lean](https://github.com/Julian/tree-sitter-lean), which parsed 15% of those files without an error and gives a module of 8 MB instead of 0.9 MB.
 - **Rejected** The Lean grammar of Exercism, which parsed 7%. Syntax errors lose declarations.
+
+---
+
+<a id="01MAT8H4B6EN04Y2RP8PXNRWZX"></a>
+
+### Build the Blood grammar from Blood's repository
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-BLOOD-GRAMMAR |
+| Status | Accepted |
+| Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
+
+- **Decision** Use the tree-sitter grammar in `editors/tree-sitter` of [Blood](https://github.com/anomalyco/blood) at the tag v0.0.24, the release of December 2026. It parsed 6,236 of the 6,248 `.blood` files at that tag without a syntax error.
+- **Decision** Build it with `scripts/build-grammar.sh blood`. The repository leaves out the generated parser, so the script generates it with the pinned tree-sitter CLI. Two builds from separate fetches gave the same bytes. Keep the module among the test fixtures. A catalog entry names it at a merged commit of `main`.
+- **Decision** Give the pin the version of the Blood release, `0.0.24`. Blood changes its syntax between releases, and a syntax error can hide a declaration near it. Compare the grammar again when Mara supports a later release.
+- **Decision** Read a `///` line as a comment that can hold a marker, as at the basic level. A documentation comment of another form, such as `/-- … -/` in Lean 4, stays without markers.
+- **Decision** Name an implementation by its header, as `Show for User`, because it has no name of its own.
+- **Rejected** The mirror [tree-sitter-blood](https://github.com/anomalyco/tree-sitter-blood) at `5386830`, which holds the parser but matches v0.0.19. It failed on 7 of the 5,764 files of that release and on 22 of those of v0.0.24.
