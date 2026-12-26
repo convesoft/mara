@@ -31,7 +31,7 @@ flock "$lock"
 force=false
 if [[ ${1:-} == --force ]]; then force=true; fi
 
-scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+scripts=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 cd "$main"
 # Assigned on their own, so that a failure of Git ends the script and does not read as a clean tree.
