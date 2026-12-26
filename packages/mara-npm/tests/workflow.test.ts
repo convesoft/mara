@@ -77,6 +77,21 @@ const parts = new RegExp(
   "y",
 );
 
+// Whether `printf` only prints with a word as its format. With `-v` or `%n` it sets a variable, and
+// runs a command in the subscript of its name. So the format is one plain word or string without a
+// variable, which could hold either, and starts with a `-` only after `--`.
+function onlyFormats(word: string, afterDashes: boolean) {
+  const format = word
+    .match(/^(?:'([^']*)'|"([^"$`]*)"|([^\s"'$`{}*?[\]~]+))$/)
+    ?.slice(1)
+    .join("");
+  return (
+    format !== undefined &&
+    (afterDashes || !/^\\?-/.test(format)) &&
+    !/%[-+ #\d.*'\\]*[hlLjzt]*n/.test(format.replaceAll("%%", ""))
+  );
+}
+
 // Whether a step does nothing but print to the log. This is no shell parser: it knows `echo` and
 // `printf`, their separators, comments, braces and the redirect to standard error, and takes a
 // script with anything else, or for another shell, for one that does something.
@@ -84,7 +99,7 @@ function onlyPrints({ run, shell = "bash" }: Step) {
   if (run === undefined || shell !== "bash" || otherExpression.test(run)) {
     return false;
   }
-  let expected: "command" | "argument" | "separator" = "command";
+  let expected: "command" | "format" | "format after --" | "argument" | "separator" = "command";
   parts.lastIndex = 0;
   while (parts.lastIndex < run.length) {
     const found = parts.exec(run)?.groups;
@@ -95,10 +110,17 @@ function onlyPrints({ run, shell = "bash" }: Step) {
     if (found.separator) {
       expected = "command";
     } else if (word && expected === "command" && word !== "{") {
-      if (!["echo", "printf", "}"].includes(word)) {
+      if (word !== "echo" && word !== "printf" && word !== "}") {
         return false;
       }
-      expected = word === "}" ? "separator" : "argument";
+      expected = word === "echo" ? "argument" : word === "printf" ? "format" : "separator";
+    } else if (word === "--" && expected === "format") {
+      expected = "format after --";
+    } else if (word && (expected === "format" || expected === "format after --")) {
+      if (!onlyFormats(word, expected === "format after --")) {
+        return false;
+      }
+      expected = "argument";
     } else if (word && expected === "separator") {
       return false;
     }
