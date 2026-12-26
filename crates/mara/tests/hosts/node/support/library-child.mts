@@ -13,6 +13,12 @@ const { createClient, MaraError } = await import(library);
 const send = (answer: Json) => process.send!(answer);
 const client = createClient(JSON.parse(options));
 
+/** What a call failed with, for the parent. */
+const failure = (error: Json) => {
+  const { code, message, diagnostics, reply, stats } = error;
+  return { maraError: error instanceof MaraError, code, message, diagnostics, reply, stats };
+};
+
 process.on("message", async ({ id, name, args, options, timed, chdir }: Request) => {
   if (chdir !== undefined) {
     process.chdir(chdir);
@@ -20,17 +26,18 @@ process.on("message", async ({ id, name, args, options, timed, chdir }: Request)
     return;
   }
   let promise: Json;
-  let threw: string | undefined;
   const callbacks: number[] = [];
   const timer = timed ? setInterval(() => callbacks.push(performance.now()), 10) : undefined;
   const called = performance.now();
   try {
     promise = client.run(name, args ?? undefined, options ?? undefined);
   } catch (error) {
-    threw = String(error);
+    clearInterval(timer);
+    send({ id, promised: false, error: failure(error) });
+    return;
   }
   const returned = timed ? performance.now() : undefined;
-  const promised = promise instanceof Promise && threw === undefined;
+  const promised = promise instanceof Promise;
   const times = () => {
     clearInterval(timer);
     return timed ? { called, returned, callbacks, settled: performance.now() } : undefined;
@@ -39,12 +46,6 @@ process.on("message", async ({ id, name, args, options, timed, chdir }: Request)
     const result = await promise;
     send({ id, promised, result, times: times() });
   } catch (error) {
-    const { code, message, diagnostics, reply, stats } = error as Json;
-    send({
-      id,
-      promised,
-      times: times(),
-      error: { maraError: error instanceof MaraError, code, message, diagnostics, reply, stats, threw },
-    });
+    send({ id, promised, times: times(), error: failure(error) });
   }
 });

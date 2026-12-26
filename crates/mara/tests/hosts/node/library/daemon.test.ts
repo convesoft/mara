@@ -17,7 +17,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, describe, test } from "vitest";
 
@@ -263,9 +263,7 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
 
   test("a loaded addon starts no daemon of a mara that replaced its own", async () => {
     const root = project();
-    if (!status(installation.mara).running) {
-      daemon(installation.mara, ["start"]);
-    }
+    daemon(installation.mara, ["start"]);
     const client = startClient(installation, { cwd: root });
     const original = `${installation.mara}.original`;
     try {
@@ -296,12 +294,20 @@ function pausedDaemon(installation: Installation) {
   return { pid: status(installation.mara).pid, paused: join(pauses, "paused") };
 }
 
+/** Ends the writer's pause and every later one: a client waits for its call before it closes. */
+function release(paused: string) {
+  rmSync(dirname(paused), { recursive: true, force: true });
+}
+
 /** What the writer's pause holds, once it waits there. */
 async function pausedAt(paused: string) {
   return waitFor("the daemon's writer to pause", () => {
     try {
       return readFileSync(paused, "utf8");
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new Error(`cannot read the pause ${paused}: ${error}`);
+      }
       return undefined;
     }
   });
@@ -337,8 +343,8 @@ describe.runIf(pausePoints)("a Node write whose daemon is killed fails with daem
       assert.equal(answer.error?.code, "daemon-lost", JSON.stringify(answer));
       assert.match(answer.error.message, new RegExp(`^the daemon \\(process ${pid}\\) gave no answer to`));
     } finally {
+      release(paused);
       await client.close();
-      rmSync(paused, { force: true });
     }
     await waitFor("no daemon", () => (daemonsOfTest().length === 0 ? true : undefined));
     unchanged(root, before);
@@ -365,8 +371,8 @@ describe.runIf(pausePoints)("a Node write whose daemon is killed fails with daem
       const answer = await call;
       assert.equal(answer.error?.code, "daemon-lost", JSON.stringify(answer));
     } finally {
+      release(paused);
       await client.close();
-      rmSync(paused, { force: true });
     }
     await waitFor("no daemon", () => (daemonsOfTest().length === 0 ? true : undefined));
     const moved = readFileSync(join(root, "docs/moved.mara.md"), "utf8");
