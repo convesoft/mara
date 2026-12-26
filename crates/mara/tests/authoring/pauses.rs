@@ -104,7 +104,11 @@ fn run_paused(project: &Project, args: &[&str], mut at: impl FnMut(&str, usize))
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 thread::sleep(Duration::from_millis(2));
             }
-            Err(error) => panic!("read {}: {error}", paused.display()),
+            Err(error) => {
+                // The writer must not go on while the test's directories are deleted.
+                let ended = child.kill().and_then(|()| child.wait());
+                panic!("read {}: {error}; mara: {ended:?}", paused.display());
+            }
         }
     }
     finish(args, child.wait_with_output().unwrap())

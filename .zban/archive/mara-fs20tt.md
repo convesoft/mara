@@ -26,7 +26,7 @@ All five findings are applied. Temporary switches in the tests, now removed, pro
 | --- | --- | --- | --- |
 | `mara-tests-01/f9` | A file with mode 0 whose text changed and whose modification time did not | `unchanged` passed | "read <project>/docs/u.txt: Permission denied (os error 13)" |
 | `mara-tests-01/f9` | The modification time, replaced by EIO | Not run. `.ok()` made it `None` | "read the mtime of <project>/.mara/config.toml: Input/output error (os error 5)" |
-| `mara-tests-01/f12` | `paused` with mode 0 | Failed after 120 s with "neither pauses nor ends" | "read <pauses>/paused: Permission denied (os error 13)" in under 0.2 s |
+| `mara-tests-01/f12` | `paused` with mode 0 | Failed after 120 s with "neither pauses nor ends" | "read <pauses>/paused: Permission denied (os error 13); mara: Ok(ExitStatus(unix_wait_status(9)))" in under a second |
 | `mara-tests-21/f9` | A server that ends with status 1 after a valid stats line | Passed | "mara mcp ended with exit status: 1" |
 | `mara-tests-33/f5` | SIGKILL after the whole report | All three tests that validate passed | "mara ended with signal: 9 (SIGKILL)" and the output |
 | `mara-tests-33/f6` | A file with mode 0 whose text changed and whose modification time did not | `unchanged` passed | "read <project>/u.txt: Permission denied (os error 13)" |
@@ -34,7 +34,7 @@ All five findings are applied. Temporary switches in the tests, now removed, pro
 
 The tolerated cases still pass: a `paused` that does not exist yet in both tests of `authoring/pauses.rs`, the link to a directory in `refuses_a_destination_that_would_be_no_input_and_writes_nothing`, and the invalid projects in `leaves_the_problems_it_does_not_edit` and `stops_a_move_at_each_file_in_each_way`.
 
-`Server::finish` closes the server's input and waits for its end before the new assertion, so a failure leaves no server behind. No process of the build was left after the provoked failures.
+`Server::finish` closes the server's input and waits for its end before the new assertion, so a failure leaves no server behind. `run_paused` kills the writer and waits for its end before it reports the read error, so the writer does not go on while the test deletes the project. No process of the build was left after the provoked failures.
 
 ## Proof
 
