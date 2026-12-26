@@ -31,9 +31,13 @@ flock "$lock"
 force=false
 if [[ ${1:-} == --force ]]; then force=true; fi
 
+scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 cd "$main"
-if [[ $(git branch --show-current) != main || -n $(git status --porcelain) ]]; then
+# Assigned on their own, so that a failure of Git ends the script and does not read as a clean tree.
+branch=$(git branch --show-current)
+changes=$(git status --porcelain)
+if [[ $branch != main || -n $changes ]]; then
     echo "refresh-coverage-baseline: $main is not on a clean main; nothing collected" >&2
     exit 0
 fi
@@ -74,14 +78,6 @@ collect() {
     NX_DAEMON=false NX_USE_LOCAL=true NEXTEST_TEST_THREADS=8 ${queue[@]+"${queue[@]}"} \
         pnpm nx run cargo-workspace:coverage-baseline --output-style=static "$@"
 }
-# Whether nextest's last summary in the log counts as many passed tests as tests run, as in
-# .github/workflows/coverage.yml.
-all_passed() {
-    local summary
-    summary=$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E 'Summary \[' | tail -n 1)
-    [[ $summary =~ ([0-9]+)\ tests?\ run:\ ([0-9]+)\ passed ]] \
-        && [[ ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]]
-}
 pnpm install --frozen-lockfile > /dev/null
 warm
 if [[ $force == true ]]; then
@@ -93,8 +89,7 @@ else
         if [[ ! -s $record ]]; then
             echo "refresh-coverage-baseline: the refresh lost the baseline; collecting every test" >&2
             collect --fullCollect
-        elif grep -q 'refusing to overwrite stored coverage' "$log" \
-            && grep -q 'and stored nothing' "$log" && all_passed; then
+        elif "$scripts/coverage-baseline-kept.sh" "$log"; then
             echo "refresh-coverage-baseline: nothing new to store; the baseline is kept"
         else
             echo "refresh-coverage-baseline: the refresh failed, as its output above says; the baseline is as it was" >&2
