@@ -1,0 +1,30 @@
+---
+title: Run the grammar catalog check of a release beside its builds
+status: in-progress
+type: task
+created_at: 2026-12-26T10:55:26Z
+---
+
+## Goal
+
+Shorten a release by about three minutes. The grammar catalog check runs as the last step of the Dry run job, after every build and both installation checks, although it needs nothing from them.
+
+## Context
+
+The dry run 51840694487 of 2026-12-25 took 902 s. Its longest path is Prepare (23 s), Build on x64 (559 s), Verify install on x64 (79 s) and Dry run (220 s). The grammar catalog check takes 179 s of the Dry run job. 161 s of that compile the `code` test binary in the release profile from scratch, and the test takes 16.5 s.
+
+As a job of its own that starts after Prepare, the check ends long before Verify install. Dry run then needs it beside Verify install, so that Dry run still cannot pass without it and `release-find-dry-run.sh` and the condition of Publish stay as they are.
+
+Touches ADR-DISPATCHED-RELEASE, which this change keeps: a full run passes its own Dry run job before Publish.
+
+Ruled out before building:
+
+- Soufflé beside the Rust build inside the Build job. The release profile has no LTO and 16 codegen units, so the Rust build uses all four cores, and the jobs of CI showed that a rearrangement inside a job that is bound by the CPU moves time without removing it (mara-f8q0w3).
+- Caches for the release. It builds every package from source by design.
+- The check as a step of Pack dispatcher or of a Build job. It needs no new job, but it puts the check into a job with another purpose and leaves the Dry run job as the only place a reader looks for it.
+
+## Tasks
+
+- [ ] Move the check into a job that starts after Prepare, and let Dry run need it
+- [ ] Keep the tests of the workflow true for the new order: the whole step, no bypass, and Publish off when the check failed
+- [ ] Measure a dry run of the branch against the dry runs of `main`
