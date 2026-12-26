@@ -226,10 +226,10 @@ fn a_catalog_that_cannot_be_read_fails_the_validation_of_a_pin() {
     found.sort();
     let expected = [at_pin("io-error"), at_pin("unavailable-grammar")];
     assert_eq!(found, expected, "{result}");
-    assert!(
-        result.to_string().contains(missing.to_str().unwrap()),
-        "{result}"
-    );
+    let mut all = result["diagnostics"].as_array().unwrap().iter();
+    let unread = all.find(|d| d["code"] == "io-error").unwrap();
+    let message = unread["message"].as_str().unwrap();
+    assert!(message.contains(missing.to_str().unwrap()), "{message}");
 
     let (status, result) = validate(&project(&[("rust", String::new())]));
     assert_eq!(
