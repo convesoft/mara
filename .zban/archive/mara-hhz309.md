@@ -44,3 +44,11 @@ Proof, before and after:
 `berth --exclusive pnpm run checks` passes with 1,079 nextest cases (1,078 before, one new) and 253 Vitest cases, and 49 performance tests. The daemon suite passed 10 of 10 runs in a row, 91 tests each. `verification-changes` and `test-changes` return only their `complete` rows.
 
 Ruled out: a new test hook in the product, and applying f7 without a test that drives its path.
+
+## Review
+
+The first review of pull request 415 found that a failed start could hang. The thread for clients started before the one for browsers, so the daemon could admit a write that waits on a project lock, and the failure waited for that write. The thread for clients now starts last, so no client's request is admitted before every thread runs.
+
+Proof: a temporary switch let the browser thread, then the client thread, fail after one second while a write and a second `daemon start --http` waited. Each time the start failed right after that second with the cause, and the second start started its own daemon. The waiting write failed with `daemon-lost`, as the daemon page says for a daemon that ends before it answers.
+
+Checks on this code: the daemon suite passed 10 of 10 runs in a row, 91 tests each. `pnpm run checks` passed all but `results_read_growth_per_doubling`, which measured 2.33x per doubling on a loaded machine. It does not use the daemon. The whole performance suite then passed alone, 49 of 49.

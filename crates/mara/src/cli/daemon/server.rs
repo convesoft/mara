@@ -358,7 +358,7 @@ impl Daemon {
 }
 
 /// Starts the daemon's threads, reports `ready`, serves until the daemon stops, then exits. When a
-/// thread cannot start, reports that instead, once the socket is gone and the requests have ended.
+/// thread cannot start, reports that instead, once the socket is gone.
 fn serve(
     (listener, signals): (UnixListener, Signals),
     mut ready: PipeWriter,
@@ -406,12 +406,6 @@ fn serve(
             signals.wait();
             on_signal.stop();
         });
-    let on_connection = Arc::clone(&daemon);
-    let spawned = spawned.and_then(|_| {
-        thread::Builder::new()
-            .name("mara-accept".to_owned())
-            .spawn(move || accept(&on_connection, &listener))
-    });
     // The listener for browsers closes its socket once the daemon stops.
     let browsers = spawned.and_then(|_| match browsers {
         Some(browsers) => {
@@ -422,6 +416,15 @@ fn serve(
             spawned.map(Some)
         }
         None => Ok(None),
+    });
+    // Last, so that the daemon admits no request before every thread runs: a start that fails
+    // would wait for a write. A browser gets its token only once `start` returns.
+    let on_connection = Arc::clone(&daemon);
+    let browsers = browsers.and_then(|browsers| {
+        thread::Builder::new()
+            .name("mara-accept".to_owned())
+            .spawn(move || accept(&on_connection, &listener))
+            .map(|_| browsers)
     });
     let failed = match browsers {
         Ok(browsers) => {
@@ -436,7 +439,7 @@ fn serve(
             None
         }
         Err(error) => {
-            // A thread that did start takes no new request.
+            // The listener for browsers, if it runs, takes no new request.
             daemon.stop();
             Some((ready, error))
         }
