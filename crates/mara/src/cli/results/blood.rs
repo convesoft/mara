@@ -32,16 +32,21 @@ impl Tests {
     pub fn add(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8")?;
         for test in tests(text)? {
-            let Some(title) = test.title else {
-                self.hidden.insert(test.name);
-                continue;
-            };
-            self.places.entry(test.name).or_default().push(Place {
-                path: path.to_owned(),
-                line: test.line,
-                suite: String::new(),
-                test: title.to_owned(),
-            });
+            // Blood gives the files of its standard library this namespace when they name none, and
+            // the source does not show whether it is one of them.
+            let in_std = test.is_bare.then(|| format!("std.{}", test.name));
+            for name in in_std.into_iter().chain([test.name]) {
+                let Some(title) = test.title else {
+                    self.hidden.insert(name);
+                    continue;
+                };
+                self.places.entry(name).or_default().push(Place {
+                    path: path.to_owned(),
+                    line: test.line,
+                    suite: String::new(),
+                    test: title.to_owned(),
+                });
+            }
         }
         Ok(())
     }
@@ -151,10 +156,10 @@ fn outcome(
         false => Err("it has a test without a verdict that is not in `refusals`".to_owned()),
     };
     let is_cached = (choice["cached"].as_bool()).ok_or("it has a test without `cached`")?;
+    let observation = (choice.get("observation")).ok_or("it has a test without `observation`")?;
     if !text(choice, "refusal").map_err(it)?.is_empty() {
         return no_verdict();
     }
-    let observation = (choice.get("observation")).ok_or("it has a test without `observation`")?;
     if observation.is_null() {
         return match is_refused {
             true => no_verdict(),
@@ -206,8 +211,8 @@ fn outcome(
 
 /// What the scanner of [`tests`] is in.
 enum Within {
-    /// Braces, brackets or parentheses.
-    Group,
+    /// Braces, brackets or parentheses, up to this character.
+    Group(char),
     /// `${…}` in a string, or braces in it. Blood finds its end by the braces alone.
     Hole,
     /// A string that ends with this text. Only one that `interpolates` has code in `${…}`.
@@ -222,6 +227,8 @@ struct Test<'t> {
     /// As the report has it: the namespace, a dot and the title without its escapes. Above the
     /// first `namespace` line, only the title.
     name: String,
+    /// Whether it stands above the first `namespace` line.
+    is_bare: bool,
     /// As source writes it, with its escapes. `None` for a raw string, whose test Blood's grammar
     /// does not know.
     title: Option<&'t str>,
@@ -264,6 +271,7 @@ fn tests(text: &str) -> Result<Vec<Test<'_>>, String> {
                 {
                     found.push(Test {
                         name: test.name + until(test.unread, rest),
+                        is_bare: namespace.is_empty(),
                         title: Some(until(test.title, rest)),
                         line: test.line,
                     });
@@ -334,6 +342,7 @@ fn tests(text: &str) -> Result<Vec<Test<'_>>, String> {
                 if let Some((raw, after)) = raw {
                     found.push(Test {
                         name: format!("{namespace}{raw}"),
+                        is_bare: namespace.is_empty(),
                         title: None,
                         line,
                     });
@@ -372,9 +381,19 @@ fn tests(text: &str) -> Result<Vec<Test<'_>>, String> {
             }),
             '{' if in_hole => within.push(Within::Hole),
             '[' | '(' | ']' | ')' if in_hole => {}
-            '{' | '[' | '(' => within.push(Within::Group),
-            '}' | ']' | ')' if within.pop().is_none() => {
-                return Err(format!("has a `{next}` that closes nothing"));
+            '{' => within.push(Within::Group('}')),
+            '[' => within.push(Within::Group(']')),
+            '(' => within.push(Within::Group(')')),
+            '}' | ']' | ')' => {
+                let is_closed = match within.pop() {
+                    Some(Within::Group(end)) => next == end,
+                    // Only a `}` comes here from one.
+                    Some(Within::Hole) => true,
+                    _ => false,
+                };
+                if !is_closed {
+                    return Err(format!("has a `{next}` that closes nothing"));
+                }
             }
             _ => {}
         }

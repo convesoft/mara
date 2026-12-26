@@ -1301,6 +1301,10 @@ test "last" {}
 "##,
         ),
         ("same.blood", "namespace a.b\ntest \"t\" {}"),
+        (
+            "std.blood",
+            "namespace other\ntest \"u\" {}\nnamespace std\ntest \"t\" {}",
+        ),
     ];
     let mut options = Vec::new();
     for (path, source) in sources {
@@ -1311,6 +1315,8 @@ test "last" {}
     options.push(("--source", "./one.blood"));
     for (name, title, places) in [
         ("t", "t", &["two.blood|1"][..]),
+        // Blood gives a file of its standard library the namespace `std` when it names none.
+        ("std.t", "t", &["two.blood|1", "std.blood|4"]),
         ("a.b.c.t", "t", &["two.blood|4"]),
         ("a.b.c.d", "c.d", &["one.blood|5"]),
         ("a.b.d $e", "d $e", &["two.blood|6"]),

@@ -1423,6 +1423,15 @@ fn malformed_blood() -> Malformed {
             }),
             &["a test without `observation`"],
         ),
+        // Also for a test that did not compile.
+        (
+            changed(|r| {
+                let mut choices = r["choices"].as_array_mut().unwrap().iter_mut();
+                let refused = choices.find(|choice| choice["refusal"] != "").unwrap();
+                drop(refused.as_object_mut().unwrap().remove("observation"))
+            }),
+            &["a test without `observation`"],
+        ),
         (
             changed(|r| r["choices"][0]["observation"]["budget_reached"] = Value::Null),
             &["an `observation` without `budget_reached`"],
@@ -1496,6 +1505,10 @@ fn malformed_blood_source() -> Malformed {
         ),
         (whole.clone() + "test \"a\" {", &["or a bracket"]),
         (whole.clone() + "}", &["has a `}` that closes nothing"]),
+        (
+            whole.clone() + "fn more() { ]",
+            &["has a `]` that closes nothing"],
+        ),
         // Blood refuses each of these escapes.
         (
             whole.clone() + r#"test "\q" {}"#,

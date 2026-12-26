@@ -72,3 +72,9 @@ The reader also refuses a pass that did not run all its cases, or did not use up
 **Proof.** The scanner and the grammar agree on the line and title of all 40,058 tests in the 6,236 `.blood` files of the tag v0.0.24 that the grammar parses. In the 12 others, the scanner finds the grammar's 321 tests and 5 more. For 34 files, `blood test --list` of 0.0.24 gives the names that the scanner gives, 1,298 tests with 75 escaped titles among them.
 
 Ruled out: dropping titles with escapes, which hid a name that occurs twice, and a place for a test with a raw title, which left the other test of its name as the only one.
+
+## Findings of the third review
+
+- Blood gives a file of its standard library the namespace `std` when it names none. A pass of `std.t` there counted for a test `t` of another package's namespace `std`. A test above the first `namespace` line now has a place under both names.
+- A bracket closed by another kind refuses the source, and a test that did not compile needs the field `observation` too.
+- Not changed: a report that was edited to name another `engine` than its observation. Blood refuses such a test itself, so its reports have no such pass, and Mara cannot detect an edited report in general.
