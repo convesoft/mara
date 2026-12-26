@@ -1323,7 +1323,8 @@ impl<'w> Walk<'w> {
                 if (self.patterns.can_continue(&next) || below) && !ignored(&ignores, &child, true)
                 {
                     // It may hold a code file or be one.
-                    let code = below || self.code.language(&code_next).is_some();
+                    let (_, _, language) = self.roles(&entry.name, &next, &code_next);
+                    let code = below || language.is_some() && !ignored(&ignores, &child, false);
                     if !entry.utf8 {
                         self.unnamed(child, code);
                         continue;
@@ -1375,16 +1376,7 @@ impl<'w> Walk<'w> {
                 }
                 continue;
             }
-            let documents = 0..self.document_patterns;
-            let document =
-                entry.name.ends_with(".mara.md") && self.patterns.is_match_among(&next, documents);
-            let programs = self.document_patterns..usize::MAX;
-            let program = self.patterns.is_match_among(&next, programs);
-            // A temporary file that an interrupted write left is never a code file.
-            let language = match document || program || entry.name.starts_with(TEMPORARY_PREFIX) {
-                true => None,
-                false => self.code.language(&code_next),
-            };
+            let (document, program, language) = self.roles(&entry.name, &next, &code_next);
             if !(document || program || language.is_some()) || ignored(&ignores, &child, false) {
                 continue;
             }
@@ -1421,6 +1413,27 @@ impl<'w> Walk<'w> {
                 }
             }
         }
+    }
+
+    /// What a file `name` is, where the document and program patterns stand at `at` and the code
+    /// patterns at `code_at`: whether it is a document, whether it is a program, and its language
+    /// when it is a code file, which neither of those is.
+    fn roles(
+        &self,
+        name: &str,
+        at: &Positions,
+        code_at: &Positions,
+    ) -> (bool, bool, Option<usize>) {
+        let documents = 0..self.document_patterns;
+        let document = name.ends_with(".mara.md") && self.patterns.is_match_among(at, documents);
+        let programs = self.document_patterns..usize::MAX;
+        let program = self.patterns.is_match_among(at, programs);
+        // A temporary file that an interrupted write left is never a code file.
+        let language = match document || program || name.starts_with(TEMPORARY_PREFIX) {
+            true => None,
+            false => self.code.language(code_at),
+        };
+        (document, program, language)
     }
 
     /// [`Kind::resolve`] of the entry at `path`, where an input could be: `None` when its type
@@ -1975,7 +1988,8 @@ mod tests {
             let session = code_project(dir.path(), &[]);
             let config = "format_version = 1\n\n[documents]\nformat_version = 1\n\
                           include = [\"**/*.mara.md\"]\n\n[code]\nformat_version = 1\n\n\
-                          [code.languages.rust]\ninclude = [\"src/*.rs\"]\n\
+                          [code.languages.rust]\n\
+                          include = [\"src/*.rs\", \"src/*.mara.md\"]\n\
                           comment_prefixes = [\"//\"]\n";
             fs::write(dir.path().join(".mara/config.toml"), config).unwrap();
             fs::write(dir.path().join(".gitignore"), "ignored*\n").unwrap();
@@ -2015,9 +2029,14 @@ mod tests {
         let code = format!("{long}.rs");
         let at = vec![format!("src/{code}")];
         assert_eq!(request(&code), (1, at.clone(), at));
-        // Only documents may lie below it.
-        let other = vec![format!("src/{long}")];
-        assert_eq!(request(&long), (1, other, Vec::new()));
+        // Only documents may lie below it, and as a file it is no code: no pattern matches it, or
+        // it is a document or what an interrupted write left.
+        let document = format!("{long}.mara.md");
+        let temporary = format!("{TEMPORARY_PREFIX}{long}.rs");
+        for name in [&long, &document, &temporary] {
+            let at = vec![format!("src/{name}")];
+            assert_eq!(request(name), (1, at, Vec::new()), "{name}");
+        }
         // It is a directory after all, ignored, or gone.
         for name in ["deep", &format!("ignored{long}"), "gone"] {
             assert_eq!(request(name), (1, Vec::new(), Vec::new()), "{name}");

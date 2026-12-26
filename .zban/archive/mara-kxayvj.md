@@ -36,4 +36,4 @@ Ruled out:
 
 Known gap: no test overflows the watcher's event queue.
 
-The review of the first version found three defects, which are fixed: the entry's code flag, the known pipe above and a race in the watcher's test.
+The review of the first version found three defects, which are fixed: the entry's code flag, the known pipe above and a race in the watcher's test. The second review found that a document, a program or a temporary file of unknown type counted as missing code; the walk now asks one function for the role of a file in both places.
