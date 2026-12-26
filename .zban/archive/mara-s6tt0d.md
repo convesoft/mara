@@ -230,3 +230,12 @@ Of the edits of the workflow, 282 fail and 65 pass, as they must. Ten runs in a 
 The new cases put each of the 22 other characters that `trim` drops before and after the command of Dry run. The version before accepts them. The other `trim` in the file reads a condition, as on `main`.
 
 Of the edits of the workflow, 357 fail and 66 pass, as they must. The comparison with Bash on 656,410 scripts was repeated and found nothing. Ten runs in a row of the file and `pnpm run checks:fast` pass.
+
+## Changes after the twenty-third review
+
+- `npm-07/f7`: a value of `with` or `env`, a condition and a name in `needs` must be a single value. `String` turned a list of one into its element, which GitHub refuses.
+- `npm-07/f7`: a string inside an expression, such as `${{ 'Read steps.tarballs.outputs.directory' }}` in a step name, is no reference to an output.
+
+To find such losses together, each value, key, step and job of `release.yml` and of the tarball action was changed in generic ways: as a list or map, longer, empty, in the other case, with a hard space, removed, and with an added key such as `if: false`. The test of `main` refuses 10 of the 2,501 edits that this one accepts. In three, a single job in `needs` is written as a list, which means the same. The other seven are a hard space after a condition and a longer runner name. There `main` reacts to the quotes around the new value: it accepts each of the seven without them.
+
+Of the chosen edits of the workflow, 396 fail and 70 pass, as they must. The comparison with Bash on 656,410 scripts was repeated and found nothing. Ten runs in a row of the file and `pnpm run checks:fast` pass.

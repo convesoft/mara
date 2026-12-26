@@ -46,7 +46,7 @@ const readAction = (directory: string) =>
 
 // The platform that a GitHub-hosted runner image builds for, by its name.
 function platformOf(image: string) {
-  if (image.startsWith("ubuntu-")) {
+  if (/^ubuntu-[\w.-]+$/.test(image)) {
     return { os: "linux", cpu: image.endsWith("-arm") ? "arm64" : "x64" };
   }
   throw new Error(`no platform is known for the runner image ${image}`);
@@ -98,7 +98,7 @@ function onlyFormats(word: string, afterDashes: boolean) {
 // `printf`, their separators, comments, braces and the redirect to standard error, and takes a
 // script with anything else, or for another shell, for one that does something.
 function onlyPrints({ run, shell = "bash" }: Step) {
-  if (run === undefined || shell !== "bash" || otherExpression.test(run)) {
+  if (typeof run !== "string" || shell !== "bash" || otherExpression.test(run)) {
     return false;
   }
   let expected: "command" | "format" | "format after --" | "argument" | "separator" = "command";
@@ -136,9 +136,14 @@ function onlyPrints({ run, shell = "bash" }: Step) {
   return true;
 }
 
-// GitHub passes every value of `with` and `env` as a string.
+// GitHub passes every value of `with` and `env` as a string, and refuses a list or a map.
 const strings = (values: Record<string, unknown> = {}) =>
-  Object.fromEntries(Object.entries(values).map(([key, value]) => [key, String(value)]));
+  Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [
+      key,
+      typeof value === "object" ? value : String(value),
+    ]),
+  );
 
 // What a step does: all its keys but its `id` and `name`, without the messages of its script. An
 // action of a marketplace may have any version, except the upload, which must match the download of
@@ -335,7 +340,14 @@ interface Outcome {
 }
 
 // The jobs that a job names in `needs`.
-const needsOf = (job: string) => [jobs[job].needs ?? []].flat();
+function needsOf(job: string) {
+  const needs = [jobs[job].needs ?? []].flat();
+  assert.ok(
+    needs.every((name) => typeof name === "string"),
+    `the needs of ${job} are no names`,
+  );
+  return needs;
+}
 // Those, and the jobs that they need in turn.
 const ancestorsOf = (job: string): string[] => [
   ...new Set(needsOf(job).flatMap((name) => [name, ...ancestorsOf(name)])),
@@ -358,8 +370,11 @@ const only = <T extends object>(name: string, values: T): T =>
 // ancestor failed or was skipped, to a condition without a status function and to a job without `if`.
 function runs(job: string, { dryRun, results, dryRunId = "", cancelled = false }: Outcome) {
   const { if: written = true } = jobs[job];
-  // An empty condition would count as none.
-  assert.ok(written !== null && written !== "", `the test cannot read the condition of ${job}`);
+  // An empty condition would count as none, and GitHub refuses a list.
+  assert.ok(
+    typeof written !== "object" && written !== "",
+    `the test cannot read the condition of ${job}`,
+  );
   const condition = String(written)
     .replace(/\$\{\{|\}\}/g, "")
     .trim();
@@ -568,11 +583,12 @@ test("Publish and Tag take the tarballs of the dry run that Prepare found, with 
 });
 
 // The references to an output of a step in the expressions of `value`, which must name one of
-// `steps`. A local action must also have the output.
+// `steps`. A local action must also have the output. A string in an expression is no reference.
 function assertOutputs(value: unknown, steps: Step[], where: string) {
-  const expressions = text(value).match(/\$\{\{.*?\}\}/gs) ?? [];
+  const expressions = text(value).match(/\$\{\{(?:'[^']*'|[^'])*?\}\}/g) ?? [];
   for (const [reference, id, output] of expressions
     .join("\n")
+    .replace(/'[^']*'/g, "''")
     .matchAll(/\bsteps\.([\w-]+)\.outputs\.([\w-]+)/g)) {
     const step = steps.find((entry) => entry.id === id);
     assert.ok(step, `${where} reads ${reference}, but no step before it has that id`);
