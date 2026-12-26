@@ -191,11 +191,10 @@ impl Replies {
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) struct Exchange<'c> {
     console: &'c mut dyn Console,
+    /// Sends the commands, until the console ends the exchange.
     commands: Option<Sender<String>>,
     output: Receiver<Chunk>,
     replies: Replies,
-    /// Whether the console ended the exchange.
-    ended: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -274,7 +273,6 @@ impl<'c> Exchange<'c> {
             commands: Some(commands),
             output,
             replies: Replies::default(),
-            ended: false,
         })
     }
 
@@ -303,7 +301,7 @@ impl<'c> Exchange<'c> {
                 return;
             }
         };
-        while !self.ended {
+        while self.commands.is_some() {
             match self.replies.next(ended) {
                 Some(reply) => self.receive(reply),
                 None => return,
@@ -312,21 +310,17 @@ impl<'c> Exchange<'c> {
     }
 
     fn receive(&mut self, reply: Reply) {
-        if self.ended {
+        let Some(commands) = &self.commands else {
             return;
-        }
+        };
         match self.console.reply(reply) {
             Some(command) => {
-                if let Some(commands) = &self.commands {
-                    let _ = commands.send(command);
-                }
+                let _ = commands.send(command);
             }
             None => {
-                self.ended = true;
-                if let Some(commands) = self.commands.take() {
-                    // Dropping the sender closes Soufflé's standard input after the command.
-                    let _ = commands.send(EXIT.to_owned());
-                }
+                let _ = commands.send(EXIT.to_owned());
+                // Dropping the sender closes Soufflé's standard input after the command.
+                self.commands = None;
             }
         }
     }

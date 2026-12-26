@@ -127,7 +127,6 @@ impl Tree {
 
     /// Takes the node at `path` out of its directory.
     fn take(&mut self, path: &Path) -> io::Result<Node> {
-        self.get(path)?;
         let (parent, name) = split(path)?;
         if let Some(Node {
             kind: Contents::Directory(entries),
@@ -137,7 +136,7 @@ impl Tree {
             entries.remove(name);
         }
         self.touch(parent);
-        Ok(self.nodes.remove(path).expect("looked up"))
+        self.nodes.remove(path).ok_or_else(not_found)
     }
 
     /// Removes `directory` if it is empty and not the root, then each emptied directory above.

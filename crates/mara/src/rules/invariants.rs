@@ -2,6 +2,8 @@
 //! diagnostics (`docs/rules/index.mara.md` (Programs and their consumers),
 //! `docs/rules/evaluation.mara.md` (Evaluation limits and errors)).
 
+use std::sync::Arc;
+
 use mara_engine::config::EntryKind;
 use mara_engine::diagnostic::Diagnostic;
 use mara_engine::evaluation::{self, Fault, InvariantFinding, Limits, Roots};
@@ -12,7 +14,7 @@ use mara_engine::hash::Hash;
 use mara_engine::program::Files;
 use mara_engine::work::WorkCounts;
 
-use super::{Evaluations, Run};
+use super::Run;
 use crate::inputs::Generation;
 
 /// What validation evaluates.
@@ -68,7 +70,6 @@ pub fn invariants(
         .iter()
         .map(|name| Relation::new(name, Vec::new()))
         .collect();
-    let mut evaluations = Evaluations::default();
     let souffle = super::souffle();
     let mut code_facts: Option<CodeFacts> = None;
     let unread_places = generation.unread_documents();
@@ -142,15 +143,11 @@ pub fn invariants(
         );
         outcome.keys.push(key);
         // A session's request reads what an earlier request of the session ran.
-        let kept;
         let evaluated = match &generation.evaluated {
-            Some(evaluated) => {
-                kept = evaluated.evaluate(key, &run, work);
-                &*kept
-            }
-            None => evaluations.evaluate(key, &run, work),
+            Some(evaluated) => evaluated.evaluate(key, &run, work),
+            None => Arc::new(super::evaluate(&run, work)),
         };
-        match evaluated {
+        match &*evaluated {
             Ok(rows) => {
                 for entry in invariants {
                     let relation = &entry.relations()[0].name;
