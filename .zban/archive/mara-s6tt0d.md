@@ -147,3 +147,11 @@ Ruled out: comparing the whole list of steps, because it refuses harmless edits.
 - `npm-05/f2`: the assertion of `main` on the order of the recorded packages is back beside the list written out in the test.
 
 The breaks and harmless edits of `workflow.test.ts` were repeated with those of the review: 175 fail and 15 pass, as they must. Two natives in another order and a missing arm64 package both fail the test of Prepare. Ten runs in a row of both files and `pnpm run checks:fast` pass.
+
+## Changes after the thirteenth review
+
+- `npm-07/f7`: a step is passed over only when its whole script prints to the log. An `echo` that writes a checked command to `$GITHUB_ENV` or pipes it to a shell now counts. Messages of `echo` and `printf` may hold any words and quoted strings that run no other command.
+- `npm-03/f10`: the cases of `main` are back beside the new ones: the newest run first in the list, and exactly two artifacts of one name.
+- The same comparison of every other changed fixture with `main` brought back four more cases: a worktree's own build without files (`npm-03/f4`), dist-tags with one tag beside `next` (`npm-05/f5`), an `npx` whose first run of the program succeeds (`npm-05/f6`), and a missing report after a run that already missed it (`npm-07/f4`).
+
+Of the edits of the workflow, 180 fail and 22 pass, as they must. The breaks of the review in `release-find-dry-run.sh`, and one of `copy-dependency-builds.sh` that replaces a build without files, fail on `main` and here, and passed the version before. Ten runs in a row of the five changed files and `pnpm run checks:fast` pass.

@@ -175,11 +175,14 @@ test("the report of an earlier run never stands for a suite that wrote none", as
   ] as const) {
     for (const status of [0, 1]) {
       assert.equal((await run(passing)).status, 0);
-      const result = await run({ ...passing, writes, status });
-      assert.equal(result.status, 1, result.output);
-      assert.match(result.stderr, new RegExp(`no evidence: no report of ${missing}$`, "m"));
-      assert.equal(fs.existsSync(evidence), false);
-      assert.equal(result.calls.length, 1, "nothing was read");
+      // After a run that wrote every report, and again after one that did not.
+      for (let repeat = 0; repeat < 2; repeat++) {
+        const result = await run({ ...passing, writes, status });
+        assert.equal(result.status, 1, result.output);
+        assert.match(result.stderr, new RegExp(`no evidence: no report of ${missing}$`, "m"));
+        assert.equal(fs.existsSync(evidence), false);
+        assert.equal(result.calls.length, 1, "nothing was read");
+      }
     }
   }
 });

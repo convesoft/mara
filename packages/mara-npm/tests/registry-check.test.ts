@@ -46,7 +46,10 @@ async function distTags(
 const baseline: Record<string, DistTags> = Object.fromEntries(
   packages.map((entry, index): [string, DistTags] => [
     entry.name,
-    index === 0 ? {} : { latest: "0.3.0", next: "0.0.0", old: "0.2.0" },
+    // None, one and two tags beside `next`.
+    [{}, { latest: "0.3.0", next: "0.0.0" }, { latest: "0.3.0", next: "0.0.0", old: "0.2.0" }][
+      Math.min(index, 2)
+    ],
   ]),
 );
 
@@ -216,16 +219,18 @@ test("npx runs the dispatcher of the version from the registry", async (t) => {
 });
 
 test("npx is tried again, in an empty directory and cache, while the registry lacks the version", async (t) => {
-  const { result, ran } = await npxCheck(t, `mara ${version}`, {
-    answers: Array.from({ length: 5 }, () => ({ status: 404, body: { error: "Not found" } })),
-    failures: 1,
-  });
-  assert.equal(result.status, 0, result.output);
-  assert.match(result.stdout, /^(printed: nothing\n)+mara 0\.0\.1\n$/);
-  assert.deepEqual(ran, [
-    { args: ["--version"], reused: false },
-    { args: ["--version"], reused: false },
-  ]);
+  for (const failures of [0, 1]) {
+    const { result, ran } = await npxCheck(t, `mara ${version}`, {
+      answers: Array.from({ length: 5 }, () => ({ status: 404, body: { error: "Not found" } })),
+      failures,
+    });
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.stdout, /^(printed: nothing\n)+mara 0\.0\.1\n$/);
+    assert.deepEqual(
+      ran,
+      Array.from({ length: failures + 1 }, () => ({ args: ["--version"], reused: false })),
+    );
+  }
 });
 
 test("npx that prints another version fails once the time is up", async (t) => {

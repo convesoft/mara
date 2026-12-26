@@ -31,8 +31,7 @@ function repository(t: TestContext) {
     TMPDIR: directory,
     PATH: `${bin}:${process.env.PATH}`,
   };
-  const git = (cwd: string, ...args: string[]) =>
-    execFileSync("git", args, { cwd, env });
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env });
   fs.mkdirSync(bin);
   const standIn = (name: string, text: string) =>
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
@@ -77,10 +76,10 @@ mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >targe
     assert.equal(result.status, 0, result.stderr);
     const from = path.join(root, "target", "debug", "build");
     const names = fs.existsSync(from) ? fs.readdirSync(from) : [];
-    const builds = names.map((name) => [
-      name,
-      fs.readFileSync(path.join(from, name, "out"), "utf8"),
-    ]);
+    const builds = names.map((name) => {
+      const out = path.join(from, name, "out");
+      return [name, fs.existsSync(out) ? fs.readFileSync(out, "utf8") : "empty"];
+    });
     return { builds: Object.fromEntries(builds), said: result.stderr };
   };
   const refresh = (extra: NodeJS.ProcessEnv = {}) => {
@@ -179,6 +178,7 @@ test("a worktree that has a debug build keeps it", (t) => {
   const own = worktree("own");
   const serde = path.join(own, "target", "debug", "build", "serde");
   fs.mkdirSync(serde, { recursive: true });
+  assert.deepEqual(copy(own), { builds: { serde: "empty" }, said: "" });
   fs.writeFileSync(path.join(serde, "out"), "built here");
   assert.deepEqual(copy(own), { builds: { serde: "built here" }, said: "" });
 });

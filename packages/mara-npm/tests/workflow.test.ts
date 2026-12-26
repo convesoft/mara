@@ -52,9 +52,11 @@ function platformOf(image: string) {
   throw new Error(`no platform is known for the runner image ${image}`);
 }
 
-// A line of a script that only prints a message.
+// A line of a script that only prints a message: `echo` or `printf` with words and quoted strings
+// that run no other command, to the log.
 const message =
-  /^[ \t]*echo(?: (?:"(?:[^"`$\\]|\$(?!\())*"|'[^']*'|[\w.,:/-]+))*(?: >&2)?[ \t]*(?:\n|$)/gm;
+  /^[ \t]*(?:echo|printf)(?:[ \t]+(?:[^\s\\"'`$|&;<>()]|\\.|\$(?!\()|"(?:[^"\\`$]|\\.|\$(?!\())*"|'[^']*')+)*(?:[ \t]*1?>&2)?[ \t]*(?:\n|$)/gm;
+const withoutMessages = (script: string) => script.replace(message, "").trim();
 
 // GitHub passes every value of `with` and `env` as a string.
 const strings = (values: Record<string, unknown> = {}) =>
@@ -68,7 +70,7 @@ function effect({ id: _id, name: _name, uses, run, ...step }: Step) {
   return {
     ...step,
     uses: action ? { anyVersionOf: action } : uses,
-    run: run?.replace(message, "").trim(),
+    run: run && withoutMessages(run),
     with: strings(step.with),
     env: strings(step.env),
   };
@@ -80,14 +82,21 @@ const text = (value: unknown): string =>
     ? Object.values(value).map(text).join("\n")
     : String(value);
 
+// Whether a step has the words, in its script too, unless the whole script only prints.
+function mentions({ id: _id, name: _name, ...step }: Step, words: string) {
+  const comments = /^[ \t]*#.*$/gm;
+  const prints = step.run !== undefined && !withoutMessages(step.run.replace(comments, ""));
+  return !prints && text(step).includes(words);
+}
+
 // A step that a test checks, and the words by which it is found, whatever its name and place.
 type Checked = [words: string, expected: Step];
 
 // The place of the first step that has the words. It must do what the expected one does and nothing
 // else, so that no `if`, `continue-on-error`, `shell` or other input changes it, and no other step
-// does its work before it. A step that only prints has no words.
+// does its work before it.
 function stepAt(all: Step[], [words, expected]: Checked) {
-  const at = all.findIndex((step) => text(effect(step)).includes(words));
+  const at = all.findIndex((step) => mentions(step, words));
   assert.ok(at >= 0, `no step has ${words}`);
   assert.deepEqual(effect(all[at]), effect(expected), `the step with ${words} does something else`);
   return at;
@@ -229,7 +238,7 @@ test("Dry run checks the grammar catalog against its real repositories and canno
         `--no-tests fail -E 'test(=add::${name})'`,
     ),
   );
-  assert.equal(all.filter((step) => text(effect(step)).includes(name)).length, 1);
+  assert.equal(all.filter((step) => mentions(step, name)).length, 1);
   assert.doesNotMatch(JSON.stringify(jobs["dry-run"]), /"continue-on-error":/);
   // Ignored, so that local and pull request tests fetch nothing.
   assert.match(
