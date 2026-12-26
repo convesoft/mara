@@ -24,6 +24,7 @@ import { afterAll, describe, test } from "vitest";
 import {
   type Arguments,
   type Json,
+  NO_WORK,
   cliStats,
   copy,
   env,
@@ -121,13 +122,16 @@ describe("the Node client is a client of its package's daemon", { timeout: 600_0
     // Only the first answer includes the work of opening the session.
     const client = startClient(installation, { cwd: root });
     try {
+      const before = status(installation.mara);
       const first = await client.run(...READ, { debugStats: true });
       assert.deepEqual(first.result.stats, cold(root), "the daemon's first answer: a cold request");
-      const before = status(installation.mara);
+      const between = status(installation.mara);
+      assert.equal(between.served - before.served, 1, "the daemon served the first read");
       const second = await client.run(...READ, { debugStats: true });
+      assert.deepEqual(second.result.stats, NO_WORK, "the session answered the same read again");
       const now = status(installation.mara);
-      assert.equal(now.served - before.served, 1, "the daemon served the second read");
-      assert.equal(now.pid, before.pid, "the CLI's status names the process that served it");
+      assert.equal(now.served - between.served, 1, "the daemon served the second read");
+      assert.deepEqual([between.pid, now.pid], [before.pid, before.pid], "the CLI's status names the process that served them");
       assert.deepEqual(second.result.result, first.result.result);
       assert.deepEqual(daemonsOfTest(), [now.pid], "another daemon of the test started");
     } finally {
@@ -407,6 +411,8 @@ test("an embedded Node write and a CLI write at once land as two CLI writes do",
         client.run("item_create", create(`By Node ${round}`)),
         new Promise((resolve) => cli.on("exit", resolve)),
       ]);
+      // Both requests are valid, so the only failure is a refused edit, with exit status 1.
+      assert.ok(code === 0 || code === 1, `the CLI ended with ${code}: ${printed}`);
       const document = readFileSync(join(root, "docs/reqs.mara.md"), "utf8");
       for (const [ok, json] of [
         [code === 0, JSON.parse(printed)],
@@ -416,7 +422,7 @@ test("an embedded Node write and a CLI write at once land as two CLI writes do",
           created += 1;
           assert.ok(document.includes(`<a id="${json.item.mid}"></a>`), JSON.stringify(json));
         } else {
-          assert.equal(typeof json.error.code, "string", JSON.stringify(json));
+          assert.equal(json?.error?.code, "changed-file", JSON.stringify(json ?? call));
         }
       }
     }
