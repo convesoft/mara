@@ -19,6 +19,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(target_os = "linux")]
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -181,7 +183,8 @@ fn naming(path: &Path) -> Vec<(u32, String)> {
     let needle = path.as_os_str().as_encoded_bytes();
     let own = std::process::id();
     let mut found = Vec::new();
-    for entry in fs::read_dir("/proc").expect("list /proc").flatten() {
+    for entry in fs::read_dir("/proc").expect("list /proc") {
+        let entry = entry.expect("read an entry of /proc");
         let Some(pid) = entry
             .file_name()
             .to_str()
@@ -193,7 +196,17 @@ fn naming(path: &Path) -> Vec<(u32, String)> {
             continue;
         }
         // A process that ended meanwhile, or another user's, holds nothing to read.
-        let read = |file: &str| fs::read(entry.path().join(file)).unwrap_or_default();
+        let read = |file: &str| {
+            let path = entry.path().join(file);
+            fs::read(&path).unwrap_or_else(|error| {
+                let expected = matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::PermissionDenied
+                ) || error.raw_os_error() == Some(libc::ESRCH);
+                assert!(expected, "read {}: {error}", path.display());
+                Vec::new()
+            })
+        };
         let (command, environment) = (read("cmdline"), read("environ"));
         let holds = |bytes: &[u8]| bytes.windows(needle.len()).any(|window| window == needle);
         if holds(&command) || holds(&environment) {
@@ -211,6 +224,12 @@ fn naming(path: &Path) -> Vec<(u32, String)> {
         .args(["-A", "-E", "-ww", "-o", "pid=,command="])
         .output()
         .expect("run ps");
+    assert!(
+        output.status.success(),
+        "ps failed, {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     let own = std::process::id();
     let needle = path.to_string_lossy();
     String::from_utf8_lossy(&output.stdout)
