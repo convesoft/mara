@@ -227,6 +227,46 @@ describe("an evaluation stopped in Soufflé's worker loses nothing of the worksp
     });
   }
 
+  test("an output that cannot be read after exit status 0 is a fault that names it; the next evaluation works", async () => {
+    // The real module, whose first instance cannot read a file through the filesystem's own API.
+    suite.server.answer("/package/real-souffle.js", (response) => {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(readFileSync(join(env("MARA_BROWSER_PACKAGE"), "souffle.js")));
+    });
+    suite.server.answer("/package/souffle.js", (response) => {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(`
+        import create from "./real-souffle.js";
+        let failing = true;
+        export default (instance) => {
+          if (failing) {
+            failing = false;
+            instance.preRun.push(({ FS }) => {
+              FS.readFile = () => {
+                throw new FS.ErrnoError(29);
+              };
+            });
+          }
+          return create(instance);
+        };
+      `);
+    });
+    const fresh = await openPage(suite.browser, suite.server);
+    try {
+      const { workspace, before } = await faulted(
+        fresh,
+        /Soufflé's worker failed: cannot read Soufflé's output \/run\/out\/\S+: error 29 of the in-memory filesystem/,
+      );
+      assert.deepEqual(await workspace.export(), before);
+      await workspace.request("project_validate");
+      await workspace.sameFiles();
+    } finally {
+      suite.server.answer("/package/souffle.js", null);
+      suite.server.answer("/package/real-souffle.js", null);
+      await fresh.close();
+    }
+  });
+
   test("a load of Soufflé's module that does not end stops at the time limit; the workspace goes on", async () => {
     // The server never answers the module: its worker waits for it.
     suite.server.answer("/package/souffle.wasm", () => {});

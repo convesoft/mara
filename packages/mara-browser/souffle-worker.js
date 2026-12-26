@@ -156,12 +156,13 @@ async function evaluate({ factory, compiled }, run) {
     limit = "memory";
   }
   const outputs = [];
+  let path = "/run/out";
   try {
-    for (const name of instance.FS.readdir("/run/out")) {
+    for (const name of instance.FS.readdir(path)) {
       if (name === "." || name === "..") {
         continue;
       }
-      const path = `/run/out/${name}`;
+      path = `/run/out/${name}`;
       // Also checked after the run, should a write have passed `limitWrites`.
       if (instance.FS.stat(path).size > run.output_bytes) {
         limit = "output";
@@ -170,8 +171,14 @@ async function evaluate({ factory, compiled }, run) {
       }
       outputs.push({ path: `out/${name}`, contents: instance.FS.readFile(path) });
     }
-  } catch {
-    // An instance that stopped before its filesystem existed wrote no output.
+  } catch (error) {
+    // An instance that stopped before its filesystem existed wrote no output, and a run that
+    // failed keeps its own cause.
+    if (status === 0 && limit === null) {
+      // The filesystem's errors hold a number and no message.
+      const cause = error?.message ?? `error ${error?.errno} of the in-memory filesystem`;
+      throw new Error(`cannot read Soufflé's output ${path}: ${cause}`);
+    }
   }
   // A module that could not grow its memory past the memory limit aborts with "OOM".
   if (status === null && decoder.decode(stderr.bytes()).includes("Aborted(OOM)")) {

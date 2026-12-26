@@ -125,11 +125,15 @@ export function removeFile(root: string, path: string) {
 /** The fixture `name`: its root, its files but `.git`, and their BLAKE3 hashes, if it has them. */
 export function fixture(name: string) {
   const root = join(fixturesDir, name);
+  const sidecar = join(fixturesDir, `${name}.hashes.json`);
   let hashes: Record<string, string> = {};
   try {
-    hashes = JSON.parse(readFileSync(join(fixturesDir, `${name}.hashes.json`), "utf8"));
-  } catch {
-    // A fixture without hashes.
+    hashes = JSON.parse(readFileSync(sidecar, "utf8"));
+  } catch (error) {
+    // A fixture without hashes has no such file.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new Error(`cannot read the hashes ${sidecar}: ${error}`);
+    }
   }
   return { root, files: filesOf(root), hashes };
 }
