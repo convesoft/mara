@@ -20,6 +20,8 @@ created_at: 2026-12-26T08:44:38Z
 | Dangling link | Reads every document | Correct, exit 0 | `symbolic-link` at `.gitignore` |
 | Directory named `.gitignore` | Reads every document | Correct, exit 0 | `io-error` at `.gitignore` |
 
+Since mara-3k07ma, a project with a directory whose name is not UTF-8 gets a second walk, which looks only for the documents that 0.3.0 read below such a directory. That walk follows a link to a regular file, as 0.3.0 did, so a document that the linked patterns ignore refuses nothing. What the conversion rewrites does not change.
+
 **What the project settles.** The pages disagree. "Conversion mapping" says "Documents are found as 0.3.0 found them", with "`.gitignore` files applied", which means following the link. It also says that symbolic links "are skipped, as in the input inventory". "Project inputs" says that a `.gitignore` that is a link or no regular file "is an error at its path, and nothing in its directory or below is an input". A refusal stops three of the four layouts, which convert correctly today.
 
 **Options.**

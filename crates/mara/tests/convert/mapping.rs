@@ -653,7 +653,7 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
     // No ignore file above the temporary directory hides a document of this one.
     let fixture_to_refuse = || {
         let project = fixture();
-        project.write(".gitignore", "!*.mara.md\n");
+        project.write(".gitignore", "!*\n");
         project
     };
     let project = fixture_to_refuse();
@@ -734,7 +734,7 @@ fn refuses_a_document_below_a_directory_whose_name_is_not_utf8() {
 
     // 0.3.0 applied the ignore files above the project, and a file's other patterns when one is none.
     let outer = Project::empty();
-    write(&outer, b".gitignore", "new.mara.md\n");
+    write(&outer, b".gitignore", "!*\nnew.mara.md\n");
     let project = Project {
         root: outer.path("inner"),
         _dir: outer._dir,
