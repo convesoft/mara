@@ -2,7 +2,8 @@
 //! per failure path, without repeating expensive resource exhaustion for each command.
 
 use crate::{
-    GATE, PROGRAMS_LINE, QUERY, Sandbox, assert_fault, assert_unavailable, both_severities,
+    GATE, PROGRAMS_LINE, QUERY, REPORT, Sandbox, assert_diagnostic, assert_fault,
+    assert_unavailable, both_severities,
 };
 
 /// The compile errors of the Soufflé trial: each program declares `bad(m: Mid)` and has the error
@@ -316,4 +317,62 @@ fn a_hard_core_limit_of_0_changes_no_result() {
         String::from_utf8_lossy(&limited.stdout),
         String::from_utf8_lossy(&normal.stdout)
     );
+}
+
+/// Under a umask that takes the owner's right to read, Mara cannot read what Soufflé printed: every
+/// consumer names that cause, not a failure of Soufflé without a message.
+// @mara verifies REQ-PROGRAM-FAULTS-REPORTED
+#[cfg(target_os = "linux")]
+#[test]
+fn what_soufflé_printed_that_cannot_be_read_is_a_fault_that_names_the_cause() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `geteuid` has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        // Root reads a file whatever its mode.
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let program = ".include \"mara.dl\"\n.decl bad(m: Mid)\n\
+                   bad(m) :- item(m, _, _, \"accepted\", _, _).\n";
+    sandbox.program("p.dl", program, &both_severities("p.dl", "bad"));
+    let run = |args: &[&str]| {
+        let mut command = sandbox.command(args);
+        command.args(["--format", "json"]);
+        // SAFETY: the closure runs in the child before `exec` and calls only `umask`, which is
+        // async-signal-safe.
+        unsafe {
+            command.pre_exec(|| {
+                libc::umask(0o400);
+                Ok(())
+            });
+        }
+        let output = command.output().expect("start mara");
+        // The private directory and its `out/` cannot be listed, so `mara` leaves them: make them
+        // listable, or the sandbox stays too.
+        for name in sandbox.tmp_entries() {
+            for directory in [
+                sandbox.tmp().join(&name),
+                sandbox.tmp().join(&name).join("out"),
+            ] {
+                let mode = std::fs::Permissions::from_mode(0o700);
+                std::fs::set_permissions(directory, mode).unwrap();
+            }
+        }
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), json)
+    };
+    let parts = ["cannot read what Soufflé printed: Permission denied"];
+    for args in [&["project", "validate"][..], &REPORT] {
+        let (status, json) = run(args);
+        assert_eq!(status, Some(1), "{json:#}");
+        let diagnostics = json["diagnostics"].as_array().unwrap();
+        assert_diagnostic(
+            diagnostics,
+            "program-fault",
+            ".mara/config.toml",
+            PROGRAMS_LINE,
+            &parts,
+        );
+    }
 }

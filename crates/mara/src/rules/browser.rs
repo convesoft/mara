@@ -234,13 +234,13 @@ struct Supplied<'a> {
 }
 
 impl Left for Supplied<'_> {
-    fn printed(&self, name: &str) -> Vec<u8> {
+    fn printed(&self, name: &str) -> io::Result<Vec<u8>> {
         let printed = match name {
             evaluation::STDERR => &self.ran.stderr[..self.stderr.get().min(self.ran.stderr.len())],
             evaluation::STDOUT => &self.ran.stdout[..],
             _ => &[],
         };
-        printed[..printed.len().min(PRINTED_BYTES)].to_vec()
+        Ok(printed[..printed.len().min(PRINTED_BYTES)].to_vec())
     }
 
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
