@@ -30,6 +30,7 @@ fn browser_workspace() {
 }
 
 // @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
 #[test]
 fn browser_unavailable() {
     let host = Host::new();

@@ -105,8 +105,16 @@ impl Run {
     }
 }
 
-/// Every entry below `root`: a directory as `None`, a file or link with its bytes and mtime.
-type Tree = BTreeMap<String, Option<(Vec<u8>, SystemTime)>>;
+/// An entry of a directory tree. A symbolic link is recorded by its target, never followed.
+#[derive(PartialEq)]
+enum Entry {
+    Directory,
+    File(Vec<u8>, SystemTime),
+    Link(PathBuf, SystemTime),
+}
+
+/// Every entry below a directory, by its path relative to it.
+type Tree = BTreeMap<String, Entry>;
 
 fn tree(root: &Path) -> Tree {
     fn walk(root: &Path, directory: &Path, out: &mut Tree) {
@@ -119,12 +127,19 @@ fn tree(root: &Path) -> Tree {
                 .to_string_lossy()
                 .into_owned();
             if metadata.is_dir() {
-                out.insert(relative, None);
+                out.insert(relative, Entry::Directory);
                 walk(root, &path, out);
-            } else {
-                let bytes = fs::read(&path).unwrap_or_default();
-                out.insert(relative, Some((bytes, metadata.modified().unwrap())));
+                continue;
             }
+            let modified = metadata.modified().unwrap();
+            let entry = if metadata.is_symlink() {
+                Entry::Link(fs::read_link(&path).unwrap(), modified)
+            } else {
+                let bytes = fs::read(&path)
+                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+                Entry::File(bytes, modified)
+            };
+            out.insert(relative, entry);
         }
     }
     let mut out = Tree::new();
