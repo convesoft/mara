@@ -30,6 +30,7 @@ mod derived;
 #[path = "../support/daemons.rs"]
 mod support;
 
+mod answers;
 mod browser;
 mod caller;
 mod client;

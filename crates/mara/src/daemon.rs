@@ -341,27 +341,22 @@ fn connect_within(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: the descriptor was just opened and nothing else owns it.
-        let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+        let socket = UnixStream::from(unsafe { OwnedFd::from_raw_fd(fd) });
         // SAFETY: fcntl on an open descriptor.
-        unsafe {
-            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-            let flags = libc::fcntl(fd, libc::F_GETFL);
-            libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+            return Err(io::Error::last_os_error());
         }
+        socket.set_nonblocking(true)?;
         // SAFETY: the address is initialized and `length` does not pass it.
         let connected = unsafe { libc::connect(fd, (&raw const address).cast(), length) };
         let error = io::Error::last_os_error();
         let pending = connected != 0 && error.raw_os_error() == Some(libc::EINPROGRESS);
         if connected == 0 || pending {
             if pending {
-                wait_writable(fd, deadline)?;
+                wait_writable(&socket, deadline)?;
             }
-            // SAFETY: fcntl on an open descriptor.
-            unsafe {
-                let flags = libc::fcntl(fd, libc::F_GETFL);
-                libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
-            }
-            return Ok(UnixStream::from(socket));
+            socket.set_nonblocking(false)?;
+            return Ok(socket);
         }
         if error.raw_os_error() != Some(libc::EAGAIN) {
             return Err(error);
@@ -379,38 +374,34 @@ fn connect_within(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
     }
 }
 
-/// Waits until a connection in progress on `fd` is made, at most until `deadline`.
-fn wait_writable(fd: std::os::fd::RawFd, deadline: Instant) -> io::Result<()> {
-    let left = deadline.saturating_duration_since(Instant::now());
+/// Waits until the connection in progress on `socket` is made, at most until `deadline`.
+fn wait_writable(socket: &UnixStream, deadline: Instant) -> io::Result<()> {
     let mut poll = libc::pollfd {
-        fd,
+        fd: socket.as_raw_fd(),
         events: libc::POLLOUT,
         revents: 0,
     };
-    let millis = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
-    // SAFETY: one pollfd that lives across the call.
-    if unsafe { libc::poll(&mut poll, 1, millis) } <= 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "the daemon accepted no connection in time",
-        ));
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let millis = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
+        // SAFETY: one pollfd that lives across the call.
+        match unsafe { libc::poll(&mut poll, 1, millis) } {
+            0 => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the daemon accepted no connection in time",
+                ));
+            }
+            -1 => {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+            _ => break,
+        }
     }
-    let mut status: libc::c_int = 0;
-    let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-    // SAFETY: getsockopt writes at most `size` bytes into `status`.
-    unsafe {
-        libc::getsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_ERROR,
-            (&raw mut status).cast(),
-            &mut size,
-        );
-    }
-    match status {
-        0 => Ok(()),
-        error => Err(io::Error::from_raw_os_error(error)),
-    }
+    socket.take_error()?.map_or(Ok(()), Err)
 }
 
 /// Takes the lock without waiting: `false` when another process holds it.
@@ -665,6 +656,28 @@ mod tests {
         assert_eq!(names, ["key.lock"]);
         let mode = fs::metadata(&runtime.lock).unwrap().mode() & 0o7777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn a_wait_for_a_connection_ends_when_it_is_made_or_times_out_or_fails() {
+        let soon = || Instant::now() + Duration::from_millis(50);
+        let (mut writer, _reader) = UnixStream::pair().unwrap();
+        wait_writable(&writer, soon()).unwrap();
+        // A full buffer: not writable before the deadline.
+        writer.set_nonblocking(true).unwrap();
+        let full = loop {
+            if let Err(error) = writer.write(&[0; 4096]) {
+                break error;
+            }
+        };
+        assert_eq!(full.kind(), io::ErrorKind::WouldBlock);
+        let late = wait_writable(&writer, soon()).unwrap_err();
+        assert_eq!(late.kind(), io::ErrorKind::TimedOut, "{late}");
+        // `/dev/null` is writable but no socket, so its state as one cannot be read.
+        let null = File::options().write(true).open("/dev/null").unwrap();
+        let null = UnixStream::from(std::os::fd::OwnedFd::from(null));
+        let failed = wait_writable(&null, soon()).unwrap_err();
+        assert_eq!(failed.raw_os_error(), Some(libc::ENOTSOCK), "{failed}");
     }
 
     #[test]
