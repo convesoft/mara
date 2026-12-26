@@ -69,6 +69,7 @@ test("a version that npm has before its dry run is left out with a warning", asy
     result.stdout,
     new RegExp(`::warning::npm has ${natives[0].name}@${version}, so its dry run is left out`),
   );
+  assert.doesNotMatch(result.output, new RegExp(`\\+ ${natives[0].name}@`));
   assert.deepEqual(done(result.output), allButTheFirst);
   assert.deepEqual(registry.puts(), []);
 });

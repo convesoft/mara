@@ -122,3 +122,20 @@ All breakages of `workflow.test.ts` were repeated on the new version, with the o
 - The upload action must have the version that the test on `main` required.
 
 All breakages of `workflow.test.ts` were repeated on the new version, with the one of the review and an older upload action, and so were its ten runs and the local checks.
+
+## Changes after the eleventh review
+
+This round replaces the comparison of whole step lists from the ninth and tenth reviews, and adds one test, so "no test was added" above no longer holds.
+
+- `npm-07/f7`: each checked step of the release workflow and of the tarball action is found by the command, action or artifact it uses. It is compared by everything it does, without its `name`, its `id` and the messages that its script prints. Other steps may stand around it, unless one of them names the same command, action or artifact before it. The order is checked only where the test on `main` checked it.
+- `npm-07/f7`: the whole test file reads the parsed workflow, so that a quoted `if: "false"` on a job counts, and the order of keys and the names of steps do not.
+- `npm-07/f7`: the new test "every output of a step that the workflow and the tarball action read is one of a step before" fails when a step's `id` changes and a reference to it does not.
+- `npm-03/f9`, `npm-05/f4`, `npm-06/f11`: three assertions of `main` are back beside the new ones. The skipped package has no success line of any version, no native package is read after the dispatcher's publication, and a recovery leaves the release without assets.
+
+Proof:
+
+- 172 deliberate breaks of the workflow and the action fail: other runners, steps and jobs disabled with a plain or quoted `false`, commented commands, wrong or missing download inputs, renamed ids, swapped steps and another shell. 13 harmless edits pass, among them new names for all steps, `echo` steps before every step, and the keys of every map reversed.
+- The three breaks of the review for the assertions of `main` pass the version before and fail this one.
+- Ten runs in a row of the four changed files passed, and so does `pnpm run checks:fast`. No marker was lost or moved.
+
+Ruled out: comparing the whole list of steps, because it refuses harmless edits. The checks for other steps, job variables and job keys that `main` did not have are gone with it.

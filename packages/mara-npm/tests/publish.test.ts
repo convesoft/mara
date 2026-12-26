@@ -64,6 +64,8 @@ test("a publication publishes the native packages, waits until npm shows them, t
     assert.ok(result.stdout.includes(`npm does not show ${name}@${version} yet`), result.stdout);
     const waited = registry.log.slice(registry.log.indexOf(`PUT ${name}`), firstOther);
     const reads = waited.filter((line) => line === `GET ${name}`).length;
+    const lastRead = registry.log.lastIndexOf(`GET ${name}`);
+    assert.ok(lastRead >= 0 && lastRead < firstOther, registry.log.join("\n"));
     assert.ok(reads >= 3, `${name} was read ${reads} times:\n${registry.log.join("\n")}`);
   }
 });

@@ -121,6 +121,7 @@ for (const local of [true, false]) {
         "local tag: no\nuser:  <>\nstdin: empty\n",
     );
     assert.match(f.remoteTag(), new RegExp(`^${f.env.SHA}\\s+refs/tags/${tag}$`, "m"));
+    assert.equal(f.github.assets(tag).length, 0);
     assert.equal(
       f.github.log.filter((line) => line === "POST api.github.localhost/repos/o/r/releases").length,
       1,
