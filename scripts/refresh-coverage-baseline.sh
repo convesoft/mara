@@ -23,6 +23,10 @@
 # on the machine goes on.
 set -euo pipefail
 
+# First, because the worktree of this script can be removed or switched while the script waits for
+# the lock or collects.
+source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/coverage-baseline-kept.sh"
+
 # One refresh at a time: another waits, then finds the work done. The commands that this starts
 # inherit the lock, so that a collection keeps it when this script is killed.
 exec {lock}> "$(git rev-parse --path-format=absolute --git-common-dir)/refresh-coverage-baseline.lock"
@@ -31,8 +35,6 @@ flock "$lock"
 force=false
 if [[ ${1:-} == --force ]]; then force=true; fi
 
-# Before the collection, during which the worktree of this script can be removed.
-source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/coverage-baseline-kept.sh"
 main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 cd "$main"
 # Assigned on their own, so that a failure of Git ends the script and does not read as a clean tree.

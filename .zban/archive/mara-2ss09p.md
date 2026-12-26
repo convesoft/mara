@@ -29,7 +29,7 @@ Unit `coverage:build-ci` of the cleanup: findings `build-ci-02/f2`, `f3`, `f4`, 
 ## Summary of Changes
 
 - **f2.** The save steps of `coverage.yml` take the baseline paths, the two identical `with` blocks and the condition from YAML anchors. The key that publishes a baseline stays its own.
-- **f3.** `scripts/coverage-baseline-kept.sh` holds the one check that a failed refresh only had nothing to store. The Collect coverage step and `scripts/refresh-coverage-baseline.sh` load it before they collect, because the worktree of the refresh script can be removed during a collection. The two copies were equal in behavior.
+- **f3.** `scripts/coverage-baseline-kept.sh` holds the one check that a failed refresh only had nothing to store. The Collect coverage step and `scripts/refresh-coverage-baseline.sh` load it before they collect. The refresh script loads it first, because its worktree can be removed or switched while it waits for the lock or collects. The two copies were equal in behavior.
 - **f4.** The publish step fails with the status of `git diff` when that is above 1. Before, it printed that `main` holds other code and ended green.
 - **f8.** `scripts/check-coverage-selection.sh` prints what cargo-nextest reported when it cannot list the suite. Before, it ended with status 101 and no reason. It now ends with status 1, as its other failures do.
 - **f9.** `scripts/refresh-coverage-baseline.sh` ends with the error of Git when `git branch` fails, or `git status` on `main`. Before, a failed `git status` read as a clean tree, and the refresh pulled and collected.
