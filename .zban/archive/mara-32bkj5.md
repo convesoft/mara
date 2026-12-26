@@ -45,3 +45,7 @@ Ruled out:
 Not changed: a user who runs a command within milliseconds of killing the daemon gets `daemon-lost`. Its message already says that the request was not run again.
 
 Touched Mara IDs: none. The test verifies REQ-INTERRUPTED-EDIT-LOSES-NOTHING and keeps its marker.
+
+## Correction
+
+The last line under "Ruled out" is wrong as written. The build of `414fced3` holds pull requests 388 and 389, so it cannot show that the test fails without them. The measurement that shows it is a build of `41226c6c`, which holds neither: 32 of 640 runs failed, with the panic of the CI run. The conclusion stays: neither pull request is the cause.

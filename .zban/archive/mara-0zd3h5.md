@@ -51,3 +51,8 @@ Gaps in the tests, which were there before. The hosts suite passes when:
 - a number past 32 bits counts as absent
 
 Ruled out: treating a number past 32 bits as absent in the shared function, because an overflow of Soufflé's replies would no longer show.
+
+## Correction
+
+- The ticked task "Show that a named test fails when each changed line is broken" says too much. For four breaks no test fails: the ones listed under "Gaps in the tests". mara-g6csxr tracks them.
+- The first of those gaps misplaces the refusal of a boxed string. In `packages/mara-browser/errors.js`, only a date is refused before the check of a positional argument, by `cloneArgs`. A boxed string passes `cloneArgs`. Without the check, `stringify` refuses it later, when the request is written.
