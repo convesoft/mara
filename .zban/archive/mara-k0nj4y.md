@@ -36,7 +36,7 @@ Each helper now says which ending a test expects.
 - `02/f2`: `stats` requires that the call succeeded. No call of the module expects a failure.
 - `01/f8`: each reply that rests on code must hold its own `unavailable-grammar` diagnostic, and the error of an edit is no diagnostic. The request for line 5000000000 is the exception: it fails with `unknown-node` and no diagnostics.
 - `02/f7`: the daemon's count must rise by one for the first and for the second read, and the second must do no work. A refused concurrent write must have the code `changed-file`, as in the MCP test, and the CLI must exit with 0 or 1.
-- `03/f1`: init and convert must succeed, and a running daemon must serve none of them. An unbound client must read the new directory after `chdir`.
+- `03/f1`: init and convert must succeed. Without a daemon of the package they must start none, and a running one must serve none of them. An unbound client must read the new directory after `chdir`.
 - `03/f2`: the assertion on the path that `install` always returns is gone.
 - `pairMids` pairs valid MIDs only, and a `:mid:` value of a 0.3.0 item has no pair, as in `support/parity.rs`.
 

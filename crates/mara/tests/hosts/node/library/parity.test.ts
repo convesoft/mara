@@ -448,14 +448,20 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
 
   test("project init and convert run in the Node client's process as in direct mode", async () => {
     const { embedded, through } = await node();
-    // A daemon that could serve the requests runs, and must serve none.
-    daemon(through.mara, ["start"]);
-    const { served } = status(through.mara);
-    const daemons = daemonsOfTest();
-    for (const [installation, noDaemon] of [
-      [embedded, true],
-      [through, false],
+    const stopped = status(through.mara);
+    daemon(through.mara, ["stop"]);
+    await waitFor("the package's daemon to end", () => (daemonsOfTest().includes(stopped.pid) ? undefined : true));
+    // Without the package's daemon the requests must start none, and with it they must not reach it.
+    for (const [installation, noDaemon, running] of [
+      [embedded, true, false],
+      [through, false, false],
+      [through, false, true],
     ] as const) {
+      if (running) {
+        daemon(through.mara, ["start"]);
+      }
+      const { served } = status(through.mara);
+      const daemons = daemonsOfTest();
       for (const [name, source] of [
         ["project_init", null],
         ["project_convert", legacy.root],
@@ -475,8 +481,8 @@ describe("the Node and browser hosts answer as CLI direct mode", { timeout: 1_80
         }
         unchanged(root, filesOf(expectedRoot));
       }
-      assert.equal(status(through.mara).served, served, "a request that runs in-process reached a daemon");
       assert.deepEqual(daemonsOfTest(), daemons, "a request that runs in-process started a daemon");
+      assert.equal(status(through.mara).served, served, "a request that runs in-process reached a daemon");
     }
   });
 
