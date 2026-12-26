@@ -33,3 +33,7 @@ Tasks:
 - [ ] The macOS check of REQ-BROWSER-ACCESS-AUTHORIZED: `lsof -a -p <pid> -iTCP -sTCP:LISTEN` lists no listening socket of a daemon started on demand or by plain `mara daemon start`, beside the Linux check in `crates/mara/tests/daemon/browser.rs` (mara-fkkcad)
 
 See REQ-RUN-WITHOUT-TOOLCHAIN, ADR-SCRIPT-FREE-NPM-PACKAGES.
+
+Added from #431:
+
+- [ ] Run the branch of `naming` in `crates/mara/tests/hosts/node.rs:221-244` for systems other than Linux. It lists processes with `ps -A -E -ww -o pid=,command=` and fails the host tests when `ps` fails. It was compiled and run on Linux only, with its `cfg` switched, where `ps` refuses these options.
