@@ -22,3 +22,12 @@ The other 50 tests of that run passed. The run was the first after a full build 
 - [ ] If the measurement is noisy, make it robust without loosening the limit; if the growth is real, fix it
 
 Seen again on 2026-12-26 on an 8-core arm64 laptop, at commit 50f1dafc, under `berth --exclusive`. Two full runs of the release performance suite both failed this test: `RepeatedType` at 2.45× from 1× to 4×, and `RepeatedStatus` at 2.48× from 4× to 16×. The first also failed `results::results_read_growth_per_doubling` at 2.49×. Run alone, this test passed 5 of 5 times, so the failure appears when the other tests of the suite run beside it.
+
+More measurements from pull requests 415 and 426, both on 2026-12-26:
+
+- On a busy 32-thread machine, under `berth --exclusive`, `results::results_read_growth_per_doubling` failed once at 2.33×. The suite took 258 s in place of 51 s. The rerun passed 49 of 49. Berth holds back only its own commands, so other work can still run beside the suite.
+- On a processor with slow and fast cores, `per_row_growth_per_doubling` failed at 2.31× and 2.41×, and `results_read_growth_per_doubling` at 2.35×, also with the engine of `main`. With `taskset` on the fast cores alone all 49 passed. "Measure work and scaling" in [performance](../docs/performance.mara.md) describes such a run.
+
+So a local failure without `taskset` on such a processor says nothing about the code. The failure of the first paragraph was on a machine of the other kind and stays open.
+
+- [ ] Do the same for `results::results_read_growth_per_doubling`, which measures another workload: find whether 2.33× on the 32-thread machine was an outlier, then make the measurement robust without loosening the limit, or fix the growth

@@ -82,3 +82,12 @@ Checked: The audit at `11355cbd` reported 409 bugs and checked a sample of 72 a 
 
 - [ ] The conversion refuses a directory whose name is not UTF-8 with a diagnostic that says to rename it, and writes nothing
 - [ ] A test on Linux covers it
+
+Pull request 419 (mara-3k07ma) made the conversion refuse. `refuses_a_document_below_a_directory_whose_name_is_not_utf8` in `crates/mara/tests/convert/mapping.rs` covers it on Linux. With the project of this issue, `project convert` now ends with an `io-error` and exit status 1. Checked with a build of `9c3a8261`, whose code is that of `main` at `ac3da879`.
+
+Two things are left:
+
+- "Conversion mapping" in [migration](../docs/migration.mara.md) does not name the refusal.
+- Below a directory whose `.gitignore` is a FIFO or a device, such a document is still left out without a word. mara-635kdh covers that case.
+
+- [ ] "Conversion mapping" says that a document below a directory whose name is not UTF-8 refuses the conversion
