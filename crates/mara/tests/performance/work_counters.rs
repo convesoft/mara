@@ -275,7 +275,8 @@ fn check_cold(
             parses: documents - 1
                 + written
                     .as_ref()
-                    .map_or(0, |written| written.distinct(".mara.md")),
+                    .expect("what the write wrote")
+                    .distinct(".mara.md"),
             snapshot_builds: 1,
             ..WorkCounts::default()
         },

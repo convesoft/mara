@@ -416,7 +416,6 @@ fn an_output_file_through_the_daemon_is_the_clients() {
 /// direct mode: no umask loosens it.
 // @mara verifies REQ-OUTPUT-FILE
 // @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
-#[cfg(target_os = "linux")]
 #[test]
 fn a_default_acl_sets_the_mode_of_a_file_through_the_daemon() {
     use std::os::unix::ffi::OsStrExt;

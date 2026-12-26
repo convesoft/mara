@@ -20,3 +20,5 @@ The other 50 tests of that run passed. The run was the first after a full build 
 
 - [ ] Find whether the growth of `RepeatedRelation` from 4× to 16× is near its limit in every run, or was an outlier
 - [ ] If the measurement is noisy, make it robust without loosening the limit; if the growth is real, fix it
+
+Seen again on 2026-12-26 on an 8-core arm64 laptop, at commit 50f1dafc, under `berth --exclusive`. Two full runs of the release performance suite both failed this test: `RepeatedType` at 2.45× from 1× to 4×, and `RepeatedStatus` at 2.48× from 4× to 16×. The first also failed `results::results_read_growth_per_doubling` at 2.49×. Run alone, this test passed 5 of 5 times, so the failure appears when the other tests of the suite run beside it.

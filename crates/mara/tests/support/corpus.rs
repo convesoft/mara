@@ -540,10 +540,8 @@ fn phrase(rng: &mut Rng, low: usize, high: usize) -> String {
 
 fn capitalize(text: &str) -> String {
     let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
+    let first = chars.next().expect("a word");
+    first.to_uppercase().chain(chars).collect()
 }
 
 /// Renders document `index` in the item format of `docs/format.mara.md`.
