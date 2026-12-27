@@ -6,29 +6,29 @@ Mara keeps goals, requirements, decisions and risks in Markdown and checks their
 
 ## Commands
 
-Run from the repository root with `NX_DAEMON=false NX_USE_LOCAL=true`. Each check is an Nx target ([ADR-NX-RUST-TASKS](docs/decisions.mara.md#01M8094G2DV9JZ35C8VRMFPWYV)) and must exit 0. Register every command for a skill in [t3.json](t3.json) with `/set-up-project-commands`. Durations are uncached runs on a 32-thread machine with warm builds.
+`dev` runs the commands of [dev.toml](dev.toml) ([ADR-DEV-COMMANDS](docs/decisions.mara.md#01MAVE7890ZSQFAGAFHH5EFQDG)). `dev list` prints them, and each must exit 0. Add a command there with `/set-up-project-commands`. Where `dev` is missing, run the commands of `dev.toml` directly with its `[env]`. Durations are uncached runs on a 32-thread machine with warm builds.
 
-Build with `pnpm nx run mara:build`, which writes `target/debug/mara`. Run one test suite with `pnpm nx run mara:test --test <suite>`, which first builds what that suite needs.
+Build with `dev build`, which writes `target/debug/mara`. Run one test suite with `NX_DAEMON=false NX_USE_LOCAL=true pnpm nx run mara:test --test <suite>`, which first builds what that suite needs.
 
-| Name | Tools and environment | Duration | Tests run | Report format and path if any |
+| Command | Tools and environment | Duration | Tests run | Report format and path if any |
 | --- | --- | --- | --- | --- |
-| `test` | `pnpm run test`: the full suites of every project. | 92 s | 1,095 nextest and 255 Vitest cases. The ignored `_64x` tests stay out. | JUnit per crate in `target/nx-rust/junit/<crate>.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
-| `test:affected` | `pnpm run test:affected`: the tests that a change can affect. Needs cargo-affected and a baseline. | 41 to 88 s | 55 and 67 of `mara`'s 777 nextest cases for two narrow edits, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `test`. | Those of `test`, for the suites that ran. |
-| `test:evidence` | `pnpm run test:evidence`: `test`, then its reports as Mara evidence of the candidate. | `test` and 26 s | Those of `test`, or of the projects you name. | Rows of the result views as JSON in `target/evidence/`, [combined from those of `test`](docs/distribution.mara.md#combine-the-local-test-reports). |
-| `check` | Formatting, lint and types. | 17 s | None. | None. |
-| `check:assumptions` | `mara project validate` on a fresh build, and `zban check`. | 16 s | None. | None. |
+| `dev test` | The full suites of every project. | 60 to 80 s | 1,107 nextest and 279 Vitest cases. The ignored `_64x` tests stay out. | JUnit per crate in `target/nx-rust/junit/<crate>.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
+| `dev test --affected` | The tests that a change since `origin/main` can affect, or since `--base <revision>`. Needs cargo-affected and a baseline. | 28 to 88 s | 102 of `mara`'s 812 nextest cases for a narrow edit, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `dev test`. | Those of `dev test`, for the suites that ran. |
+| `dev test --variant evidence` | `dev test`, then its reports as Mara evidence of the candidate. | `dev test` and 26 s | Those of `dev test`, or of the projects you name. | Rows of the result views as JSON in `target/evidence/`, [combined from those of `dev test`](docs/distribution.mara.md#combine-the-local-test-reports). |
+| `dev check` | Formatting, lint and types. | 17 s | None. | None. |
+| `dev check --variant assumptions` | `mara project validate` on a fresh build, and `zban check`. | 16 s | None. | None. |
 
-- `pnpm run checks:fast` runs `test`, `check` and `check:assumptions` together before submission, with `NEXTEST_PROFILE` unset. Run `pnpm install --frozen-lockfile` once in a fresh worktree.
+- `dev checks` runs `dev test`, `dev check` and `dev check --variant assumptions` as one Nx run before submission. Leave `NEXTEST_PROFILE` unset. Run `dev setup` once in a fresh worktree that T3 Code did not set up.
 - When you begin an issue, start `scripts/refresh-coverage-baseline.sh` in the background. Merges from other machines leave this machine's main checkout stale. When that is current, it only pulls `main`.
 - A new machine needs the [test dependencies](docs/distribution.mara.md#continuous-integration). Cache the grammars with `mara code add rust`, then the same with `typescript`.
 - The checks copy Soufflé and its WebAssembly module from a [per-user cache](docs/distribution.mara.md#build-soufflé). Only a cache miss needs the Emscripten SDK, installed outside the checkout.
-- Berth hooks apply [the checkout rules](.berth.toml). Without hooks, use `berth --exclusive pnpm run checks` so the performance test runs alone.
+- `dev` queues its tasks through Berth itself, so never put `berth` before it. `dev setup` does not queue, so it can build Soufflé beside a performance run when the per-user cache misses. For commands that you run directly, the Berth hooks apply [the checkout rules](.berth.toml).
 
 ## Verification
 
 - For changed paths, `mara query view affected-tests --input path=<path>` lists the test files that carry `@mara verifies <ID>` for the contracts of those paths.
-- For changes to performance-sensitive code, run `pnpm run checks`. It adds both `wasm32` checks and `mara:test:performance`, which writes its JUnit reports below `target/nx-rust/junit/configurations/performance/`. Required CI otherwise covers them ([ADR-CI-CHECKS](docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES)).
-- To see what the tests prove for a candidate, run `test:evidence`. Read other reports with [`mara results read`](docs/results.mara.md).
+- For changes to performance-sensitive code, run `dev checks --variant performance`, which waits to run alone. It adds both `wasm32` checks and `mara:test:performance`, which writes its JUnit reports below `target/nx-rust/junit/configurations/performance/`. Required CI otherwise covers them ([ADR-CI-CHECKS](docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES)).
+- To see what the tests prove for a candidate, run `dev test --variant evidence`. Read other reports with [`mara results read`](docs/results.mara.md).
 
 ## Work & intent tracking
 
@@ -61,7 +61,7 @@ Build with `pnpm nx run mara:build`, which writes `target/debug/mara`. Run one t
 - Default hand-in: a pull request to `main` that merges by squash auto-merge. You may push your issue branch, open its pull request and enable squash auto-merge without asking. Follow each pull request through merge.
 
 1. Cut one branch and worktree per zban issue from `origin/main`. Set the issue `in-progress` in the first commit.
-2. When `pnpm run checks:fast` passes, push and open a pull request to `main` from [the template](.github/pull_request_template.md). Give it a title that follows the commit rules. Write each paragraph of the description on one line and complete the `Refs:` footer with the issue ID.
+2. When `dev checks` passes, push and open a pull request to `main` from [the template](.github/pull_request_template.md). Give it a title that follows the commit rules. Write each paragraph of the description on one line and complete the `Refs:` footer with the issue ID.
 3. Get an independent review of the pushed head. Review against the issue, the Mara items it names and the real workflow. Report only defects with a concrete impact.
 4. When the review clears the change, enable squash auto-merge with the title and description as the commit subject and body. GitHub merges it when required CI passes, even if the branch is [behind `main`](docs/distribution.mara.md#merge-without-the-latest-main).
 

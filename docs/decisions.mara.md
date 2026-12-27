@@ -199,7 +199,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 
 - Validate the project and zban on both Linux architectures for every pull request and push to `main`. Require affected functional tests, lint, formatting, WebAssembly and optimized checks on pull requests. Run the full set on `main` for every push that changes more than `.zban/`. The code of any other push has its full run on an earlier commit.
-- Before submission, run `pnpm run checks:fast` locally: formatting, lint, types, the full functional suites and validation. The required pull request checks already cover WebAssembly and optimized behavior for the changes that need them. Repeating them locally added a release build and an exclusive performance run to every push. CPU growth tests run nightly and in `pnpm run checks`, which remains for changes to performance-sensitive code.
+- Before submission, run `dev checks` locally: formatting, lint, types, the full functional suites and validation. The required pull request checks already cover WebAssembly and optimized behavior for the changes that need them. Repeating them locally added a release build and an exclusive performance run to every push. CPU growth tests run nightly and in `dev checks --variant performance`, which remains for changes to performance-sensitive code.
 - Run the Hosts, Native and Release jobs concurrently on each architecture. Give each a job of its own name and require every result explicitly, so that a skipped or cancelled job cannot satisfy branch protection.
 - For broad changes, keep on Hosts only the CLI integration binary that needs the builds of the hosts and Chromium. Run every other test of the debug build in the Native jobs, the unit tests of each crate among them. They compile all of these tests and need no browser setup. One filter defines Hosts and Native runs its complement, so that no test falls between them. A runner's four cores bound how fast it runs its tests, so more shards shorten the run and more tests on one runner do not.
 - Give each test to a Native job by a hash of its name. Each test then runs in exactly one job, and a new test or binary needs no assignment. The hash ignores durations, so compare the jobs' elapsed times before changing their number.
@@ -392,6 +392,23 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - On pull requests, select projects with Nx and Rust tests with nx-rust. Collect coverage nightly per architecture to keep instrumentation off the push path. Run full suites on shared changes and on `main` because coverage can miss compile-time dependencies.
 - Select tests by coverage, those that start the CLI among them: since cargo-affected follows the executables that tests start and nx-rust 1.0.0-rc.5 trusts that coverage, a one-line change to the CLI runs about 50 of its 777 tests. Select by path what coverage misses, with rules beside the workspace manifest: the host tests, whose code runs inside Node or a browser, and the tests that end `mara` by a signal, which then writes no coverage. Keep path selection for a change confined to a CLI suite, to the packages or to the Node addon, where it is exact and needs no baseline. Run full suites when no baseline matches.
 - Run `mara:validate` with `--bin mara` so Cargo resolves the same workspace features as nextest. Selecting `--package mara` can replace the executable during a test and change which daemon serves it.
+
+---
+
+<a id="01MAVE7890ZSQFAGAFHH5EFQDG"></a>
+
+## Run the local commands through dev
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-DEV-COMMANDS |
+| Status | Accepted |
+
+- Declare the commands that people and agents run locally in `dev.toml`. [`dev`](https://github.com/convesoft/dev) runs them and queues them through Berth. The package scripts and Nx targets stay, and `dev.toml` calls them, so a machine without `dev` can run the same commands directly.
+- CI calls the scripts and Nx targets directly, because `dev` is not installed there.
+- Run `dev checks` as one Nx run. Nx then orders all its tasks, and they take one slot.
+- Keep only the worktree hook in `t3.json`. It runs `dev setup`.
+- **Rejected** `needs` for `dev checks`. It starts one Nx run for each group of checks, and each waits for a slot of its own.
 
 ---
 
