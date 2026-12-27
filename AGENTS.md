@@ -22,7 +22,7 @@ Build with `dev build`, which writes `target/debug/mara`. Run one test suite wit
 - When you begin an issue, start `scripts/refresh-coverage-baseline.sh` in the background. Merges from other machines leave this machine's main checkout stale. When that is current, it only pulls `main`.
 - A new machine needs the [test dependencies](docs/distribution.mara.md#continuous-integration). Cache the grammars with `mara code add rust`, then the same with `typescript`.
 - The checks copy Soufflé and its WebAssembly module from a [per-user cache](docs/distribution.mara.md#build-soufflé). Only a cache miss needs the Emscripten SDK, installed outside the checkout.
-- `dev` queues its commands through Berth itself, so never put `berth` before it. For commands that you run directly, the Berth hooks apply [the checkout rules](.berth.toml).
+- `dev` queues its tasks through Berth itself, so never put `berth` before it. `dev setup` does not queue, so it can build Soufflé beside a performance run when the per-user cache misses. For commands that you run directly, the Berth hooks apply [the checkout rules](.berth.toml).
 
 ## Verification
 
