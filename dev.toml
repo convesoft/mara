@@ -21,7 +21,9 @@ run = "pnpm nx run mara:build"
 
 [task.test]
 run = "pnpm run test"
-affected = "pnpm run test:affected --base={base}"
+
+[task.test.variant.affected]
+run = "pnpm run test:affected --base=origin/main"
 
 [task.test.variant.evidence]
 run = "pnpm run test:evidence"
