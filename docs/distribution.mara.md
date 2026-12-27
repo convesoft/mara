@@ -215,10 +215,10 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 
 ### Select tests locally
 
-`pnpm run test:affected`, which is `nx affected -t test` with `NX_RUST_TEST_MODE=affected`, runs the tests that coverage and the two rules select for the change of a worktree, against the baseline in its `target/affected`. Without a baseline it runs the whole suites of the affected projects. It needs cargo-affected at the commit that the nightly pins, and never stands for the full suites before submission.
+`dev test --affected`, which is `nx affected -t test` with `NX_RUST_TEST_MODE=affected`, runs the tests that coverage and the two rules select for the change of a worktree, against the baseline in its `target/affected`. Without a baseline it runs the whole suites of the affected projects. It needs cargo-affected at the commit that the nightly pins, and never stands for the full suites before submission.
 
 - After cloning, run `scripts/refresh-coverage-baseline.sh` once. It collects the baseline in the main checkout under the default profile: the target `coverage-artifacts` first links Soufflé and the Node addon beside the instrumented `mara` in `target/affected/build`. A worktree never collects.
-- A new worktree runs `scripts/copy-coverage-baseline.sh` in its setup, after installing the dependencies and copying Soufflé. [t3.json](../t3.json) defines that setup as the script `Set up a worktree`. T3 Code runs it only after it is imported once in the project's settings on each machine. It offers no import for a script whose name or command a saved one already has, so after a change here, edit the saved script or delete it and import again. The script copies the database and nx-rust's record of its context from the main checkout, or nothing when that has none. A baseline of an older commit stays valid: the changes since count as changes of the worktree, so selection only widens.
+- A new worktree runs `scripts/copy-coverage-baseline.sh` in its setup, after installing the dependencies and copying Soufflé. `[setup]` in [dev.toml](../dev.toml) lists the steps, which `dev setup` runs. [t3.json](../t3.json) calls it in the script `Set up a worktree`. T3 Code runs that script only after it is imported once in the project's settings on each machine. It offers no import for a script whose name or command a saved one already has, so after a change here, edit the saved script or delete it and import again. The script copies the database and nx-rust's record of its context from the main checkout, or nothing when that has none. A baseline of an older commit stays valid: the changes since count as changes of the worktree, so selection only widens.
 - After a pull request merges, the agent that followed it runs `scripts/refresh-coverage-baseline.sh` again. An agent that begins an issue runs it too, because each machine has its own main checkout and the merge may have come from another one. It refreshes when the last refresh is 10 or more commits behind `main`, not counting those that change only `.zban/`, or when a commit since changed `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`, and only if the main checkout is on a clean `main`, which it fast-forwards. Refreshes of one checkout run one after the other, and each records the commit at which it started, because `main` can move during a collection.
 - A refresh re-collects the tests that the commits since the last one affect, with 8 test threads and through Berth where installed, so that other work on the machine goes on. It took 30 s after a one-line edit, and the first collection of every test 4 minutes, against 90 s with all threads. After commits that change no Rust code only the six tests whose `mara` is stopped on purpose run, they yield no coverage, and cargo-affected ends with an error. nx-rust then keeps the baseline and its record, and the script accepts that failure by the two messages that name it if every test that ran passed. After another failure it collects every test if the record is gone, and otherwise fails without counting the refresh as done. `--force` collects every test in any case.
 - Read `target/affected/coverage.db` only through cargo-affected. Another reader can leave a `-wal` file beside it, and nx-rust then runs the full suites.
@@ -226,9 +226,9 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 
 ### Combine the local test reports
 
-`pnpm run test:evidence` runs the suites of `pnpm run test`, gives their reports to Mara for one candidate and prints what they prove. It writes the rows of [`test-results`, `test-execution` and `unmatched-cases`](results.mara.md#read-the-states) to `target/evidence/`. For partial evidence, name the Nx projects to run, as in `pnpm run test:evidence mara-npm`.
+`dev test --variant evidence` runs the suites of `dev test`, gives their reports to Mara for one candidate and prints what they prove. It writes the rows of [`test-results`, `test-execution` and `unmatched-cases`](results.mara.md#read-the-states) to `target/evidence/`. For partial evidence, name the Nx projects to run, as in `dev test --variant evidence mara-npm`.
 
-`pnpm run test` writes these reports:
+`dev test` writes these reports:
 
 | Suite | Report |
 | --- | --- |
@@ -236,7 +236,7 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 | `mara-npm` | `target/vitest/mara-npm.json` |
 
 - The candidate is the commit. With uncommitted changes, it is the commit and the Git tree of the files, as `<commit>+tree.<tree>`.
-- Another test run in the same checkout can replace the report of a crate. `test:evidence` then stops without evidence. Run it again.
+- Another test run in the same checkout can replace the report of a crate. The command then stops without evidence. Run it again.
 - The run fails when a suite fails, a linked test has the state `fail`, `error`, `flaky`, `ambiguous`, `stale` or `not_a_test`, or a case fits no test. It lists linked tests that are `not_run` or `skipped` and counts those that are `unavailable`, without failing.
 - The tests of the [installed packages](#release-workflow) need packed tarballs, so they are `not_run` here. Their own report, `dist/verify-install.json`, stays apart.
 - `mara-engine::diagnostic_memory` has its own test harness, so no test in source fits its case. The script names it as the one accepted unmatched case and fails if its suite ran without reporting it.
@@ -258,7 +258,7 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 - Name the candidate before the run and again after the queries. Discard the evidence when they differ.
 - Take only reports of this run. Give Vitest a file in a new directory, which no other run writes or removes. The path of a crate's report is fixed, so require that the output of the run names the run ID in the report.
 - Run every suite without the Nx cache. When the same inputs ran twice, Nx can restore the report of one run with the output of the other, and the run IDs then differ.
-- **Rejected** Combining the reports of an earlier `pnpm run test`. No report names the source that it tested, so an old one would count for the new candidate.
+- **Rejected** Combining the reports of an earlier `dev test`. No report names the source that it tested, so an old one would count for the new candidate.
 - **Rejected** Comparing the times of reports and files. A checkout changes the times of files, and a report that another run wrote is as recent.
 
 ---
