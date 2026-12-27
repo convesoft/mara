@@ -1,0 +1,42 @@
+# The local commands of this repository, which `dev` runs (docs/decisions.mara.md, ADR-DEV-COMMANDS).
+format = 1
+
+[env]
+NX_DAEMON = "false"
+NX_USE_LOCAL = "true"
+
+[setup]
+run = [
+  "pnpm install --frozen-lockfile",
+  "pnpm nx run-many -p cargo-workspace -t souffle souffle-wasm --output-style=static",
+  "scripts/copy-coverage-baseline.sh",
+  "scripts/copy-dependency-builds.sh",
+]
+
+[doctor]
+programs = ["git", "node", "pnpm", "cargo", "cargo-nextest", "cargo-hakari", "cargo-affected"]
+
+[task.build]
+run = "pnpm nx run mara:build"
+
+[task.test]
+run = "pnpm run test"
+affected = "pnpm run test:affected --base={base}"
+
+[task.test.variant.evidence]
+run = "pnpm run test:evidence"
+
+[task.check]
+run = "pnpm nx run-many -t fmt-check lint typecheck --output-style=static"
+
+[task.check.variant.assumptions]
+run = "pnpm nx run-many -t validate zban-check --output-style=static"
+
+# One Nx run in place of `needs`, so that Nx orders all the tasks and they take one slot.
+[task.checks]
+run = "pnpm run checks:fast"
+
+# Adds the wasm32 checks and the performance test, which measures time.
+[task.checks.variant.performance]
+run = "pnpm run checks"
+weight = "exclusive"
