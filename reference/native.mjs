@@ -577,7 +577,7 @@ async function checkLicenses(target) {
   row(`licenses/${target}/glibc`, true, read("glibc.txt").includes("GNU C Library"));
 
   // Every crate in the standard library that is not Rust's own is in one of these two files.
-  const listing = await must("tar", ["-tJf", source("rust-std.tar.xz")]);
+  const listing = await must("tar", ["-tJf", await source("rust-std.tar.xz")]);
   const libraries = new Set(
     [...listing.matchAll(/\/lib(\w+)-[0-9a-f]+\.rlib$/gm)].map(([, crate]) => crate),
   );

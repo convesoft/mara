@@ -92,7 +92,8 @@ declare -A outputs=(
     [sysroot]="sysroot build/clang"
     [openssl]="include/openssl lib/libssl.a lib/libcrypto.a licenses/openssl.txt"
     [libcurl]="include/curl lib/libcurl.a licenses/curl.txt"
-    [grammars]="include/tree_sitter include/wasmtime include/wasmtime.h include/wasm.h
+    [grammars]="include/tree_sitter include/wasmtime include/wasmtime.h include/wasmtime.hh
+        include/wasm.h include/wasm.hh include/wasi.h include/doc-wasm.h
         lib/libmara_grammars.a licenses/rust-library.html licenses/rust-COPYRIGHT.txt
         licenses/rust-LICENSE-APACHE.txt licenses/rust-LICENSE-MIT.txt
         work/crates work/metadata.json work/cargo.json"
