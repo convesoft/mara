@@ -83,4 +83,6 @@ runs:
           699a3193a9bd1a8d914b970d3f50f3385f24fbd8b1294d0c0ff31fbe7c2c9f48 \
           c92f6c556e84f00da1ea0a26217eea5be3d701f1ee9d24a04066a46b65886fbc
     - shell: bash
-      run: pnpm install --frozen-lockfile
+      run: |
+        pnpm install --frozen-lockfile
+        echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"

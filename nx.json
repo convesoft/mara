@@ -40,34 +40,7 @@
     "@convesoft/nx-rust:cargo": {},
     "@convesoft/nx-rust:cargo-outputs": {},
     "@convesoft/nx-rust:run": {},
-    "@convesoft/nx-rust:lockfile": {},
-    "@convesoft/nx-rust:release-publish": {}
+    "@convesoft/nx-rust:lockfile": {}
   },
-  "analytics": false,
-  "release": {
-    "projects": ["mara"],
-    "conventionalCommits": {
-      "useCommitScope": false
-    },
-    "releaseTag": {
-      "pattern": "v{version}"
-    },
-    "changelog": {
-      "automaticFromRef": true,
-      "workspaceChangelog": {
-        "createRelease": "github",
-        "file": false,
-        "renderer": "{workspaceRoot}/.github/scripts/release-notes.cjs",
-        "renderOptions": {
-          "applyUsernameToAuthors": false
-        }
-      },
-      "projectChangelogs": false,
-      "git": {
-        "commit": false,
-        "tag": true,
-        "push": true
-      }
-    }
-  }
+  "analytics": false
 }

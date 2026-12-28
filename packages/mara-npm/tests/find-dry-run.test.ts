@@ -45,7 +45,6 @@ function jobs(dry: string, publish: string) {
     { name: "Dry run", conclusion: dry },
     { name: "Publish", conclusion: publish },
     { name: "Registry check (${{ matrix.os }})", conclusion: publish },
-    { name: "Tag", conclusion: publish },
   ];
 }
 

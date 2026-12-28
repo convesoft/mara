@@ -3,24 +3,20 @@
 # dispatch, and a dispatch is a dry run unless its input says otherwise. CI runs the checks on every
 # commit of `main`, on the same build images. Only Grammar catalog downloads the whole grammar
 # catalog. A live run publishes the packages of the dry run on its commit when Prepare finds one,
-# and otherwise builds, verifies and dry-runs its own. The tag, the GitHub release and its notes
-# come from `nx release changelog` with the `release` block of nx.json. The Trusted Publisher
-# entries of the packages name this file, release.yml.
+# and otherwise builds, verifies and dry-runs its own. Publish runs `dev release publish`, which
+# tags the commit, publishes the staged tarballs, and creates the GitHub release with its notes and
+# assets from dev.toml and packages/mara-npm/dev.toml. The Trusted Publisher entries of the packages
+# name this file, release.yml.
 #
 # GitHub skips a job when any of its ancestors was skipped, unless its `if` calls a status function.
-# Publish, Registry check and Tag therefore call `cancelled()` and name the results that they need.
+# Publish and Registry check therefore call `cancelled()` and name the results that they need.
 name: Release
 
 on:
   workflow_dispatch:
     inputs:
-      dist_tag:
-        description: The npm dist-tag to publish under; `latest` is refused for a prerelease version
-        required: true
-        default: next
-        type: string
       dry_run:
-        description: Build, pack, verify and run npm publish --dry-run, without publishing or tagging
+        description: Build, pack, verify and dry-run the release, without publishing or tagging
         required: false
         default: true
         type: boolean
@@ -50,8 +46,6 @@ jobs:
     outputs:
       sha: ${{ steps.prepare.outputs.sha }}
       version: ${{ steps.prepare.outputs.version }}
-      tag: ${{ steps.prepare.outputs.tag }}
-      dist_tag: ${{ steps.prepare.outputs.dist_tag }}
       packages: ${{ steps.prepare.outputs.packages }}
       dry_run_id: ${{ steps.find-dry-run.outputs.dry_run_id }}
       dry_run_artifacts: ${{ steps.find-dry-run.outputs.dry_run_artifacts }}
@@ -65,10 +59,9 @@ jobs:
         with:
           node-version: "^26.1.0"
           package-manager-cache: false
-      - name: Record the commit, the version and the dist-tag
+      - name: Record the commit, the version and the packages
         id: prepare
         env:
-          DIST_TAG: ${{ inputs.dist_tag }}
           DRY_RUN: ${{ inputs.dry_run }}
           REF: ${{ github.ref }}
         run: .github/scripts/release-prepare.sh
@@ -230,36 +223,31 @@ jobs:
       contents: read
     timeout-minutes: 20
     steps:
-      # With every tag, from which `nx release changelog` takes the previous release.
+      # Keeps the read-only job token so `git ls-remote origin` works, and fetches every tag for
+      # `dev release publish --dry-run`.
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
           fetch-tags: true
-          persist-credentials: false
-      # nx-rust builds the project graph with cargo when `nx release changelog` runs.
       - uses: ./.github/actions/setup
       - id: tarballs
         uses: ./.github/actions/release-tarballs
         with:
           packages: ${{ needs.prepare.outputs.packages }}
-      # Leaves out, with a warning, a version that npm has by then, published after Prepare's check.
-      - name: npm publish --dry-run, native packages first
+      - name: Stage the verified tarballs and checksums
         env:
-          PACKAGES: ${{ needs.prepare.outputs.packages }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          DIST_TAG: ${{ needs.prepare.outputs.dist_tag }}
           DIRECTORY: ${{ steps.tarballs.outputs.directory }}
-        run: .github/scripts/release-dry-run.sh "$DIRECTORY"
-      # Prints the notes that Tag would publish, and the tag, push and release it would make, with the
-      # push arguments of Tag. The release lookup uses the read-only job token.
-      - name: nx release changelog --dry-run
+        run: |
+          rm -rf dist/npm
+          mkdir -p dist/npm
+          cp -- "$DIRECTORY"/*.tgz "$DIRECTORY"/SHA256SUMS dist/npm/
+          (cd dist/npm && sha256sum --check --strict SHA256SUMS)
+      - name: Dry-run the release with dev
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-          NX_DAEMON: "false"
-          VERSION: ${{ needs.prepare.outputs.version }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: .github/scripts/release-tag.sh --dry-run
+        run: dev release publish --dry-run
 
   publish:
     name: Publish
@@ -275,60 +263,38 @@ jobs:
       name: release
       url: https://www.npmjs.com/package/@convesoft/mara/v/${{ needs.prepare.outputs.version }}
     permissions:
-      contents: read
+      contents: write
       actions: read
       id-token: write
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
+      # Keeps credentials so `dev release publish` pushes the tag, and fetches every tag.
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-          persist-credentials: false
-      # Without `registry-url`, so that no npm token is configured: npm authenticates through
-      # Trusted Publishing with the job's OIDC token.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "^26.1.0"
-          package-manager-cache: false
+          fetch-depth: 0
+          fetch-tags: true
+      # Sets up Node without `registry-url` so npm authenticates through Trusted Publishing with
+      # the job's OIDC token, and puts `dev` and its extensions on PATH.
+      - uses: ./.github/actions/setup
       - id: tarballs
         uses: ./.github/actions/release-tarballs
         with:
           packages: ${{ needs.prepare.outputs.packages }}
           run-id: ${{ needs.prepare.outputs.dry_run_id }}
           artifact-ids: ${{ needs.prepare.outputs.dry_run_artifacts }}
-      # The dist-tags before the run's first publication attempt, which Registry check compares.
-      # An earlier attempt of this run uploaded them before it published anything; a re-run finds
-      # that artifact and keeps it. Without one, no attempt has published, and the tags are read
-      # now. The action passes a `pattern` that matches nothing, but fails on a missing `name`, so
-      # that only a failed download stops the job here.
-      - name: Find the dist-tags that an earlier attempt recorded
-        uses: actions/download-artifact@v8
-        with:
-          pattern: dist-tags-before
-          path: ${{ runner.temp }}/dist-tags
-          merge-multiple: true
-      - name: Record the dist-tags of every package before the first publication
-        id: dist-tags
+      - name: Stage the verified tarballs and checksums
         env:
-          PACKAGES: ${{ needs.prepare.outputs.packages }}
-        run: .github/scripts/release-dist-tags.sh record "$RUNNER_TEMP/dist-tags/dist-tags-before.json"
-      - if: steps.dist-tags.outputs.recorded == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: dist-tags-before
-          path: ${{ runner.temp }}/dist-tags/dist-tags-before.json
-          if-no-files-found: error
-      # Requires npm 11.5.1 or later, the first with Trusted Publishing. A re-run continues a partial
-      # publication: a version that npm has with the tarball's SHA-1 is skipped, one with another
-      # fails, and only a version that npm reports absent is published. The packages for any
-      # platform follow once npm shows every native package.
-      - name: Publish the native packages, then the dispatcher
-        env:
-          PACKAGES: ${{ needs.prepare.outputs.packages }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          DIST_TAG: ${{ needs.prepare.outputs.dist_tag }}
           DIRECTORY: ${{ steps.tarballs.outputs.directory }}
-        run: .github/scripts/release-publish.sh "$DIRECTORY" --provenance
+        run: |
+          rm -rf dist/npm
+          mkdir -p dist/npm
+          cp -- "$DIRECTORY"/*.tgz "$DIRECTORY"/SHA256SUMS dist/npm/
+          (cd dist/npm && sha256sum --check --strict SHA256SUMS)
+      - name: Publish the release with dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: dev release publish
 
   registry-check:
     name: Registry check (${{ matrix.os }})
@@ -360,61 +326,3 @@ jobs:
         env:
           NX_DAEMON: "false"
           VERSION: ${{ needs.prepare.outputs.version }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: dist-tags-before
-          path: ${{ runner.temp }}/dist-tags
-      # The other dist-tags are compared as JSON values, so that their order does not matter.
-      - name: Check every package's dist-tags
-        env:
-          PACKAGES: ${{ needs.prepare.outputs.packages }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          DIST_TAG: ${{ needs.prepare.outputs.dist_tag }}
-        run: .github/scripts/release-dist-tags.sh check "$RUNNER_TEMP/dist-tags/dist-tags-before.json"
-
-  tag:
-    name: Tag
-    needs: [prepare, registry-check]
-    if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.dry_run
-      && needs.registry-check.result == 'success'
-    runs-on: ubuntu-24.04
-    environment:
-      name: release
-    permissions:
-      contents: write
-      actions: read
-    timeout-minutes: 20
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      SHA: ${{ needs.prepare.outputs.sha }}
-      VERSION: ${{ needs.prepare.outputs.version }}
-      TAG: ${{ needs.prepare.outputs.tag }}
-      NX_DAEMON: "false"
-    steps:
-      # With the job's token in Git's configuration, which pushes the tag, and with every tag, from
-      # which `nx release changelog` takes the previous release.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          fetch-depth: 0
-          fetch-tags: true
-      # nx-rust builds the project graph with cargo when `nx release changelog` runs.
-      - uses: ./.github/actions/setup
-      - id: tarballs
-        uses: ./.github/actions/release-tarballs
-        with:
-          packages: ${{ needs.prepare.outputs.packages }}
-          run-id: ${{ needs.prepare.outputs.dry_run_id }}
-          artifact-ids: ${{ needs.prepare.outputs.dry_run_artifacts }}
-      # Makes only what a re-run finds missing: the tag, pushed alone, and the release with its notes,
-      # or the release alone; an existing release and its notes are kept.
-      - name: Tag and create the GitHub release with nx release changelog
-        run: .github/scripts/release-tag.sh
-      # An asset of the release in another state than `uploaded` is an interrupted upload, which is
-      # deleted and attached again; an uploaded one must have this run's SHA-256.
-      - name: Attach the tarballs and SHA256SUMS to the GitHub release
-        env:
-          DIRECTORY: ${{ steps.tarballs.outputs.directory }}
-        run: .github/scripts/release-attach.sh "$DIRECTORY"

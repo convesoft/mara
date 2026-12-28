@@ -2,9 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "vitest";
-import { createNxReleaseConfig } from "nx/src/command-line/release/config/config";
-import { resolveChangelogRenderer } from "nx/src/command-line/release/utils/resolve-changelog-renderer";
-import type { NxJsonConfiguration } from "nx/src/config/nx-json";
 import { readYamlFile } from "nx/src/utils/fileutils";
 import { platforms, root } from "../scripts/packages.mjs";
 
@@ -24,6 +21,7 @@ interface Job {
   needs?: string | string[];
   if?: unknown;
   "runs-on": string;
+  environment?: string | { name: string; url?: string };
   strategy?: { matrix: Record<string, unknown> };
   permissions?: Record<string, string>;
   outputs?: Record<string, string>;
@@ -36,11 +34,20 @@ interface Action {
   runs: { steps: Step[] };
 }
 
-const { defaults, env, jobs } = readYamlFile<{
+interface Workflow {
+  on?: {
+    workflow_dispatch?: {
+      inputs?: Record<string, Record<string, unknown>>;
+    };
+  };
   defaults: Job["defaults"];
   env?: Step["env"];
   jobs: Record<string, Job>;
-}>(path.join(root, ".github", "workflows", "release.yml"));
+}
+
+const { on, defaults, env, jobs } = readYamlFile<Workflow>(
+  path.join(root, ".github", "workflows", "release.yml"),
+);
 const readAction = (directory: string) =>
   readYamlFile<Action>(path.join(root, directory, "action.yml"));
 
@@ -257,10 +264,33 @@ const verifyPacked = script(
   "pnpm nx run mara-npm:verify-install --output-style=static",
   { NX_DAEMON: "false" },
 );
+const npxCheck = script("release-npx-check.sh", ".github/scripts/release-npx-check.sh", {
+  VERSION: "${{ needs.prepare.outputs.version }}",
+});
 const verifyPublished = script(
   "mara-npm:verify-install",
   'pnpm nx run mara-npm:verify-install "--registry=$VERSION" --output-style=static',
   { NX_DAEMON: "false", VERSION: "${{ needs.prepare.outputs.version }}" },
+);
+const checkoutWithTags: Checked = [
+  "actions/checkout",
+  {
+    uses: "actions/checkout@v7",
+    with: {
+      ref: "${{ needs.prepare.outputs.sha }}",
+      "fetch-depth": 0,
+      "fetch-tags": true,
+    },
+  },
+];
+const setupAction: Checked = ["./.github/actions/setup", { uses: "./.github/actions/setup" }];
+const stageTarballs = script(
+  "sha256sum --check --strict SHA256SUMS",
+  `rm -rf dist/npm
+mkdir -p dist/npm
+cp -- "$DIRECTORY"/*.tgz "$DIRECTORY"/SHA256SUMS dist/npm/
+(cd dist/npm && sha256sum --check --strict SHA256SUMS)`,
+  { DIRECTORY: "${{ steps.tarballs.outputs.directory }}" },
 );
 
 // The `os` entries of a job's matrix, which nothing else in the matrix adds to or excludes.
@@ -270,6 +300,14 @@ function matrix(job: string) {
   assert.deepEqual(others, {}, `the matrix of ${job} has more than os`);
   return os as string[];
 }
+
+test("workflow_dispatch accepts only dry_run", () => {
+  const inputs = on?.workflow_dispatch?.inputs;
+  assert.ok(inputs, "release.yml has no workflow_dispatch inputs");
+  assert.deepEqual(Object.keys(inputs), ["dry_run"]);
+  assert.equal(inputs.dry_run.default, true);
+  assert.equal(inputs.dry_run.type, "boolean");
+});
 
 for (const job of ["build", "verify-install", "registry-check"]) {
   test(`the matrix of ${job} has a runner for every native package`, () => {
@@ -298,17 +336,89 @@ test("both native builds check the release compilers before packing", () => {
   stepAt(stepsOf("build"), packNative);
 });
 
-test("Dry run and Tag use the workspace changelog, including recovery", () => {
-  stepAt(
+test("Dry run stages dist/npm from release-tarballs and dry-runs dev release publish on main", () => {
+  assert.deepEqual(jobs["dry-run"].permissions, { contents: "read" });
+  assertInOrder(
     stepsOf("dry-run"),
-    script("release-tag.sh", ".github/scripts/release-tag.sh --dry-run", {
+    checkoutWithTags,
+    setupAction,
+    [
+      "./.github/actions/release-tarballs",
+      {
+        uses: "./.github/actions/release-tarballs",
+        with: {
+          packages: "${{ needs.prepare.outputs.packages }}",
+        },
+      },
+    ],
+    stageTarballs,
+    [
+      "dev release publish --dry-run",
+      {
+        shell: "bash",
+        if: "github.ref == 'refs/heads/main'",
+        env: { GH_TOKEN: "${{ github.token }}" },
+        run: "dev release publish --dry-run",
+      },
+    ],
+  );
+});
+
+test("Publish runs dev release publish in the release environment with staged tarballs", () => {
+  assert.equal(jobs.tag, undefined);
+  assert.deepEqual(jobs.publish.environment, {
+    name: "release",
+    url: "https://www.npmjs.com/package/@convesoft/mara/v/${{ needs.prepare.outputs.version }}",
+  });
+  assert.deepEqual(jobs.publish.permissions, {
+    contents: "write",
+    actions: "read",
+    "id-token": "write",
+  });
+  assertInOrder(
+    stepsOf("publish"),
+    checkoutWithTags,
+    setupAction,
+    [
+      "./.github/actions/release-tarballs",
+      {
+        uses: "./.github/actions/release-tarballs",
+        with: {
+          packages: "${{ needs.prepare.outputs.packages }}",
+          "run-id": "${{ needs.prepare.outputs.dry_run_id }}",
+          "artifact-ids": "${{ needs.prepare.outputs.dry_run_artifacts }}",
+        },
+      },
+    ],
+    stageTarballs,
+    script("dev release publish", "dev release publish", {
       GH_TOKEN: "${{ github.token }}",
-      NX_DAEMON: "false",
-      VERSION: "${{ needs.prepare.outputs.version }}",
-      TAG: "${{ needs.prepare.outputs.tag }}",
     }),
   );
-  stepAt(stepsOf("tag"), script("release-tag.sh", ".github/scripts/release-tag.sh"));
+  // The second step reads the directory that the first fills.
+  assertInOrder(
+    readAction(".github/actions/release-tarballs").runs.steps,
+    [
+      "actions/download-artifact",
+      {
+        uses: "actions/download-artifact@v8",
+        with: {
+          // Without the token the download ignores `run-id`.
+          "github-token": "${{ inputs.run-id && github.token }}",
+          "run-id": "${{ inputs.run-id }}",
+          "artifact-ids": "${{ inputs.artifact-ids }}",
+          pattern: "npm-*",
+          path: "${{ runner.temp }}/npm",
+          "merge-multiple": true,
+        },
+      },
+    ],
+    script(
+      "release-tarballs.sh",
+      '"$GITHUB_WORKSPACE/.github/scripts/release-tarballs.sh" collect "$DIRECTORY"',
+      { PACKAGES: "${{ inputs.packages }}", DIRECTORY: "${{ runner.temp }}/npm" },
+    ),
+  );
 });
 
 test("Grammar catalog checks the catalog against its real repositories and cannot pass without it", () => {
@@ -490,7 +600,14 @@ for (const [job, before] of [
 test("no failure of a job or step before Publish is ignored", () => {
   for (const job of ["pack-dispatcher", "build", "grammar-catalog", "verify-install", "dry-run"]) {
     assert.doesNotMatch(JSON.stringify(jobs[job]), /"continue-on-error":/, job);
-    assert.ok(!jobs[job].steps.some((step) => "if" in step), job);
+    for (const step of jobs[job].steps) {
+      if (!("if" in step)) {
+        continue;
+      }
+      assert.equal(job, "dry-run", `${job} has a conditional step`);
+      assert.equal(step.if, "github.ref == 'refs/heads/main'");
+      assert.equal(step.run && withoutMessages(step.run), "dev release publish --dry-run");
+    }
   }
 });
 
@@ -511,85 +628,41 @@ test("Verify install checks the packages of both builds, then records and upload
     ),
     upload("actions/upload-artifact", "npm-${{ matrix.os }}", "${{ runner.temp }}/out/"),
   );
-  // Dry run, Publish and Tag download `npm-*`, which holds only what Verify install recorded and
-  // the dispatcher that it checked.
+  // Dry run and Publish download `npm-*`, which holds only what Verify install recorded and the
+  // dispatcher that it checked.
   assert.ok(!stepsOf("build").some((step) => String(step.with?.name).startsWith("npm-")));
 });
 
-for (const [job, before] of [
-  ["registry-check", "publish"],
-  ["tag", "registry-check"],
-]) {
-  test(`${job} runs after ${before} passed, although the reused dry run left jobs skipped`, () => {
-    for (const [result, expected] of [
-      ["success", true],
-      ["failure", false],
-      ["skipped", false],
-      ["cancelled", false],
-    ] as const) {
-      const results = {
-        prepare: "success",
-        "pack-dispatcher": "skipped",
-        build: "skipped",
-        "grammar-catalog": "skipped",
-        "verify-install": "skipped",
-        "dry-run": "skipped",
-        [before]: result,
-      } as const;
-      assert.equal(runs(job, { dryRun: false, results, dryRunId: "7" }), expected);
-    }
-  });
-}
-
-test("Publish and Tag take the tarballs of the dry run that Prepare found, with read access", () => {
-  for (const job of ["publish", "tag"]) {
-    stepAt(stepsOf(job), [
-      "./.github/actions/release-tarballs",
-      {
-        uses: "./.github/actions/release-tarballs",
-        with: {
-          packages: "${{ needs.prepare.outputs.packages }}",
-          "run-id": "${{ needs.prepare.outputs.dry_run_id }}",
-          "artifact-ids": "${{ needs.prepare.outputs.dry_run_artifacts }}",
-        },
-      },
-    ]);
-    assert.equal(jobs[job].permissions?.actions, "read", job);
+test("registry-check runs after publish passed, although the reused dry run left jobs skipped", () => {
+  assert.deepEqual(needsOf("registry-check"), ["prepare", "publish"]);
+  for (const [result, expected] of [
+    ["success", true],
+    ["failure", false],
+    ["skipped", false],
+    ["cancelled", false],
+  ] as const) {
+    const results = {
+      prepare: "success",
+      "pack-dispatcher": "skipped",
+      build: "skipped",
+      "grammar-catalog": "skipped",
+      "verify-install": "skipped",
+      "dry-run": "skipped",
+      publish: result,
+    } as const;
+    assert.equal(runs("registry-check", { dryRun: false, results, dryRunId: "7" }), expected);
   }
-  // The second step reads the directory that the first fills.
-  assertInOrder(
-    readAction(".github/actions/release-tarballs").runs.steps,
-    [
-      "actions/download-artifact",
-      {
-        uses: "actions/download-artifact@v8",
-        with: {
-          // Without the token the download ignores `run-id`.
-          "github-token": "${{ inputs.run-id && github.token }}",
-          "run-id": "${{ inputs.run-id }}",
-          "artifact-ids": "${{ inputs.artifact-ids }}",
-          pattern: "npm-*",
-          path: "${{ runner.temp }}/npm",
-          "merge-multiple": true,
-        },
-      },
-    ],
-    script(
-      "release-tarballs.sh",
-      '"$GITHUB_WORKSPACE/.github/scripts/release-tarballs.sh" collect "$DIRECTORY"',
-      { PACKAGES: "${{ inputs.packages }}", DIRECTORY: "${{ runner.temp }}/npm" },
-    ),
-  );
+});
+
+test("Registry check runs release-npx-check.sh and verify-install after Chromium", () => {
+  assertInOrder(stepsOf("registry-check"), npxCheck, chromium, verifyPublished);
 });
 
 // The outputs of the commands that write any. Another command, or an action of a marketplace, needs
 // its own line here before the workflow reads an output of it.
 const written: Record<string, string[]> = {
-  ".github/scripts/release-prepare.sh": ["sha", "version", "tag", "dist_tag", "packages"],
+  ".github/scripts/release-prepare.sh": ["sha", "version", "packages"],
   ".github/scripts/release-find-dry-run.sh": ["dry_run_id", "dry_run_artifacts"],
-  '.github/scripts/release-dist-tags.sh record "$RUNNER_TEMP/dist-tags/dist-tags-before.json"': [
-    "recorded",
-  ],
   '"$GITHUB_WORKSPACE/.github/scripts/release-tarballs.sh" collect "$DIRECTORY"': ["directory"],
 };
 
@@ -651,7 +724,6 @@ test("a live run's Prepare looks for the dry run and hands on what it found", ()
   const prepare = all.find(({ run }) => run && withoutMessages(run) === command);
   assert.ok(prepare, `no step runs ${command}`);
   const [, prepares] = script(command, command, {
-    DIST_TAG: "${{ inputs.dist_tag }}",
     DRY_RUN: "${{ inputs.dry_run }}",
     REF: "${{ github.ref }}",
   });
@@ -667,25 +739,14 @@ test("a live run's Prepare looks for the dry run and hands on what it found", ()
   );
   // A dry run that reused another would check nothing.
   const { id } = all[stepAt(all, [words, { ...find, if: "${{ !inputs.dry_run }}" }])];
-  for (const name of ["dry_run_id", "dry_run_artifacts"]) {
-    assert.equal(jobs.prepare.outputs?.[name], `\${{ steps.${id}.outputs.${name} }}`, name);
-  }
+  assert.deepEqual(jobs.prepare.outputs, {
+    sha: `\${{ steps.${prepare.id}.outputs.sha }}`,
+    version: `\${{ steps.${prepare.id}.outputs.version }}`,
+    packages: `\${{ steps.${prepare.id}.outputs.packages }}`,
+    dry_run_id: `\${{ steps.${id}.outputs.dry_run_id }}`,
+    dry_run_artifacts: `\${{ steps.${id}.outputs.dry_run_artifacts }}`,
+  });
   assert.equal(jobs.prepare.permissions?.actions, "read");
-});
-
-test("Publish looks for the recorded dist-tags without failing or hiding a failure", () => {
-  // A missing `name` is an error of the action; a `pattern` without a match is none.
-  stepAt(stepsOf("publish"), [
-    "dist-tags-before",
-    {
-      uses: "actions/download-artifact@v8",
-      with: {
-        pattern: "dist-tags-before",
-        path: "${{ runner.temp }}/dist-tags",
-        "merge-multiple": true,
-      },
-    },
-  ]);
 });
 
 test("the jobs and artifacts have the names that release-find-dry-run.sh reads", () => {
@@ -703,78 +764,14 @@ test("the jobs and artifacts have the names that release-find-dry-run.sh reads",
   }
 });
 
-const author = { name: "Ada Example", email: "ada@example.invalid" };
-
-async function renderNotes(release: NxJsonConfiguration["release"]) {
-  const mara = { name: "mara", type: "app" as const, data: { root: "crates/mara" } };
-  const { error, nxReleaseConfig } = await createNxReleaseConfig(
-    { nodes: { mara }, dependencies: { mara: [] } },
-    { mara: [] },
-    release,
-  );
-  assert.equal(error, null);
-  // The fields that Nx's types leave optional and its resolved configuration has.
-  assert.ok(nxReleaseConfig?.changelog && nxReleaseConfig.groups);
-  const { workspaceChangelog, projectChangelogs } = nxReleaseConfig.changelog;
-  assert.equal(projectChangelogs, false);
-  for (const [name, group] of Object.entries(nxReleaseConfig.groups)) {
-    assert.equal(
-      group.changelog,
-      false,
-      `Release group ${name} must use only the workspace changelog`,
-    );
-  }
-  assert.ok(typeof workspaceChangelog === "object");
-  assert.ok(typeof workspaceChangelog.createRelease === "object");
-  assert.equal(workspaceChangelog.createRelease.provider, "github");
-  const Renderer = resolveChangelogRenderer(workspaceChangelog.renderer);
-  const lookups: string[][] = [];
-  // The parts of the configuration that the renderer reads.
-  const config = {
-    changes: [{ type: "fix", description: "correct a path", authors: [author] }],
-    project: null,
-    changelogEntryVersion: "0.4.0",
-    changelogRenderOptions: workspaceChangelog.renderOptions,
-    conventionalCommitsConfig: nxReleaseConfig.conventionalCommits,
-    remoteReleaseClient: {
-      remoteReleaseProviderName: "GitHub",
-      getRemoteRepoData: () => ({ repo: "fixture" }),
-      applyUsernameToAuthors: (authors: Map<string, { email: Set<string> }>) =>
-        lookups.push([...(authors.get(author.name)?.email ?? [])]),
-    },
-  };
-  const notes = await new Renderer(
-    config as unknown as ConstructorParameters<typeof Renderer>[0],
-  ).render();
-  return { lookups, notes };
-}
-
-test("workspace notes credit authors without looking up or printing commit emails", async () => {
-  const { release } = JSON.parse(fs.readFileSync(path.join(root, "nx.json"), "utf8"));
-  const defaults = structuredClone(release);
-  delete defaults.changelog.workspaceChangelog.renderOptions?.applyUsernameToAuthors;
-  const control = await renderNotes(defaults);
-  assert.deepEqual(control.lookups, [[author.email]]);
-
-  const { lookups, notes } = await renderNotes(release);
-  assert.deepEqual(lookups, []);
-  assert.ok(notes.includes(author.name));
-  assert.ok(!notes.includes(author.email));
-});
-
 test("Pack dispatcher installs the Emscripten SDK before it packs", () => {
   const action = "./.github/actions/emscripten";
   assertInOrder(stepsOf("pack-dispatcher"), [action, { uses: action }], packDispatcher);
 });
 
-for (const [job, verification] of [
-  ["verify-install", verifyPacked],
-  ["registry-check", verifyPublished],
-] as const) {
-  test(`${job} installs Chromium before the install verification`, () => {
-    assertInOrder(stepsOf(job), chromium, verification);
-  });
-}
+test("verify-install installs Chromium before the install verification", () => {
+  assertInOrder(stepsOf("verify-install"), chromium, verifyPacked);
+});
 
 test("the workflow and its actions set none of the scripts' variables for tests", () => {
   const files = [
