@@ -2,6 +2,11 @@
 # Runs the Blood that blood/workspace.blood pins, in blood/, such as `scripts/blood test`. Standard
 # output is Blood's own, so `scripts/blood --json test` prints one JSON document.
 #
+# `scripts/blood program debug|release -o OUT [--dev | --release] [--opt LEVEL] [--symbols]
+# [--target TRIPLE]` builds the program with or without the test hooks: Blood makes a static library,
+# and Clang (BLOOD_CC, or `clang`) links it below blood/mara/host.c. OUT is relative to blood/, as for
+# `blood build`, and changes only when both have succeeded.
+#
 # Each checkout has its own store in ${XDG_CACHE_HOME:-~/.cache}/mara-build/blood/, because Blood
 # refuses one inside the checkout. A store remembers the checkout that created it: Blood would read
 # the sources of that one, with only a warning, when another checkout used it. Nothing here touches
@@ -26,6 +31,36 @@ for argument; do
     --) break ;;
     esac
 done
+
+# The options of `program`. Others would need the link to agree with them.
+entry='' mode='' out='' options=() link=() strip=()
+if [[ ${1:-} == program ]]; then
+    entry=${2:-}
+    case $entry in
+    debug) mode=--dev ;;
+    release) mode=--release strip=("-Wl,-s") ;;
+    *) fail "program takes debug or release" ;;
+    esac
+    set -- program "${@:3}"
+    while (($# > 1)); do
+        case $2 in
+        -o | --opt | --target)
+            (($# > 2)) && [[ -n $3 && $3 != -* ]] || fail "program needs a value after $2"
+            case $2 in
+            -o) out=$3 ;;
+            --opt) options+=("$2" "$3") ;;
+            --target) options+=("$2" "$3") link+=("--target=$3") ;;
+            esac
+            set -- program "${@:4}"
+            ;;
+        --dev | --release) mode=$2 && set -- program "${@:3}" ;;
+        --symbols) options+=("$2") strip=() && set -- program "${@:3}" ;;
+        *) fail "program does not take $2" ;;
+        esac
+    done
+    [[ -n $out ]] || fail "program needs -o OUT"
+    command -v "${BLOOD_CC:-clang}" >/dev/null || fail "Clang is not installed"
+fi
 
 pin=$(sed -n 's/^ *toolchain: "\([0-9][0-9.]*\)"$/\1/p' "$root/blood/workspace.blood")
 [[ $pin =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "blood/workspace.blood pins no version of Blood"
@@ -91,14 +126,66 @@ if [[ -z $lock ]]; then exec "${command[@]}"; fi
 
 # This shell holds the lock until Blood ends. Blood does not get it, since a process that it leaves
 # behind, such as its daemon, would keep it. A signal goes on to Blood, as if it ran in this place.
-"${command[@]}" <&0 {lock}<&- &
-child=$!
-trap 'kill -TERM "$child" 2>/dev/null || true' HUP INT TERM
-status=0
-wait "$child" || status=$?
-# A signal also ends the wait, but Blood may still be writing.
-while kill -0 "$child" 2>/dev/null; do
-    status=0
+child='' stopped=''
+stop() {
+    stopped=1
+    if [[ -n $child ]]; then kill -TERM "$child" 2>/dev/null || true; fi
+}
+trap stop HUP INT QUIT TERM
+run() {
+    local status=0
+    "$@" <&0 {lock}<&- &
+    child=$!
+    # A signal may have come before `child` was set.
+    if [[ -n $stopped ]]; then stop; fi
     wait "$child" || status=$?
-done
-exit "$status"
+    # A signal also ends the wait, but Blood may still be writing.
+    while kill -0 "$child" 2>/dev/null; do
+        status=0
+        wait "$child" || status=$?
+    done
+    return "$status"
+}
+if [[ -z $entry ]]; then
+    status=0
+    run "${command[@]}" || status=$?
+    exit "$status"
+fi
+
+# One step of `program`, in a process group of its own. When it fails, nothing that it started there,
+# such as the linker of Clang, may go on writing beside OUT.
+step() {
+    local status=0 try
+    run setsid "$@" || status=$?
+    if [[ -n $stopped ]]; then status=143; fi
+    if ((status)); then
+        for ((try = 0; try < 100; try++)); do
+            kill -KILL -- "-$child" 2>/dev/null || break
+            sleep 0.05
+        done
+        exit "$status"
+    fi
+}
+
+if [[ $out != /* ]]; then out=./$out; fi
+# Beside OUT, so that the rename replaces the program at once. The name belongs to this checkout,
+# whose turn this is, so what is there was left by a run that was killed.
+parts=$(dirname "$out")/.program.${store##*/}
+clean() {
+    trap '' HUP INT QUIT TERM
+    # Blood starts its compilers and archiver in groups of their own. One that outlives it can add a
+    # file while this removes the others, and none once the directory is gone.
+    rm -rf "$parts" 2>/dev/null || { sleep 0.2 && rm -rf "$parts"; }
+}
+trap clean EXIT
+rm -rf "$parts"
+mkdir -p "$parts"
+step blood --frozen build "mara.$entry" "$mode" "${options[@]}" --emit staticlib \
+    --emit-header "$parts/mara.h" -o "$parts/mara.a"
+# As Blood links an executable. BLOOD_NO_RELR does not reach this link (ADR-PORT-TARGETS).
+step "${BLOOD_CC:-clang}" "${link[@]}" -O2 -Wall -Wextra -Werror "-I$parts" mara/host.c \
+    "$parts/mara.a" -static-libgcc \
+    -Wl,-z,now,-z,nopack-relative-relocs,--gc-sections,--as-needed "${strip[@]}" \
+    -lm -ldl -lpthread -o "$parts/mara"
+mv -fT "$parts/mara" "$out"
+echo "ok: linked $out"

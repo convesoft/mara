@@ -1,8 +1,8 @@
-/// The `mara` executable. `mara.main` is the release program and `mara.debug.main` the one for the
-/// suites that set test hooks.
+/// The `mara` program, a static library below `host.c`. `mara.release` is the release program and
+/// `mara.debug` the one for the suites that set test hooks. `scripts/blood program` builds both.
 Package {
     name: "mara"
-    entry: "mara.main"
     deps: [Dep { name: "engine", caps: [] }]
     caps: [.Env, .Process, .Stdio]
+    ffi: Ffi { symbols: ["mara_main"] }
 }

@@ -19,3 +19,12 @@ test "bytes that are no UTF-8 do not ask for the version" {
     argument.push_byte(255)
     assert !is_version_request([argument])
 }
+
+test "arguments keep every byte, and empty ones count" {
+    assert split_arguments([]).is_empty()
+    let arguments = split_arguments([0, 255, 10, 0, 'a', 0, 0])
+    assert arguments.len() == 4
+    assert arguments[0].is_empty() && arguments[3].is_empty()
+    assert arguments[1].view_of() == [255, 10]
+    assert arguments[2].view_of() == ['a']
+}
