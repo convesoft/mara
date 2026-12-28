@@ -1,0 +1,369 @@
+/// Reads JSON as serde_json 1.0.154 reads a `Value` with its default features, which every Mara host uses.
+///
+/// The result is a [[std.json.Value]], so its accessors and `std.json.encode` apply. In contrast to
+/// `std.json.Value.parse_bytes`: an object holds each key once, with its last value, in byte order; a number holds the
+/// text that serde_json prints for the `u64`, `i64` or `f64` it reads; 128 nested containers, a lone surrogate and a
+/// number out of range are refused; and a refusal has the message, line and column of serde_json.
+///
+/// The logic follows `de.rs` and `read.rs` of serde_json (MIT or Apache-2.0). `reference/json.mjs` compares the two.
+// @mara implements ADR-PORT-JSON
+namespace engine.json
+
+@derive(Copy, std.Eq)
+pub enum Reason {
+    EofList,
+    EofObject,
+    EofString,
+    EofValue,
+    Colon,
+    ListCommaOrEnd,
+    ObjectCommaOrEnd,
+    Ident,
+    Value,
+    Escape,
+    Number,
+    NumberRange,
+    CodePoint,
+    ControlCharacter,
+    Key,
+    Surrogate,
+    TrailingComma,
+    TrailingCharacters,
+    HexEscapeEnd,
+    Recursion,
+}
+
+/// Why and where reading stopped. `line` is 1-based. `column` counts bytes.
+@derive(Copy)
+pub struct Fault { pub reason: Reason, pub line: u64, pub column: u64 }
+
+/// The text of serde_json's error.
+pub fn Fault.message(f: Fault) -> str {
+    let what = match f.reason {
+        .EofList => "EOF while parsing a list",
+        .EofObject => "EOF while parsing an object",
+        .EofString => "EOF while parsing a string",
+        .EofValue => "EOF while parsing a value",
+        .Colon => "expected `:`",
+        .ListCommaOrEnd => "expected `,` or `]`",
+        .ObjectCommaOrEnd => "expected `,` or `}`",
+        .Ident => "expected ident",
+        .Value => "expected value",
+        .Escape => "invalid escape",
+        .Number => "invalid number",
+        .NumberRange => "number out of range",
+        .CodePoint => "invalid unicode code point",
+        .ControlCharacter => "control character (\\u0000-\\u001F) found while parsing a string",
+        .Key => "key must be a string",
+        .Surrogate => "lone leading surrogate in hex escape",
+        .TrailingComma => "trailing comma",
+        .TrailingCharacters => "trailing characters",
+        .HexEscapeEnd => "unexpected end of hex escape",
+        .Recursion => "recursion limit exceeded",
+    }
+    "$what at line ${f.line} column ${f.column}"
+}
+/// Whether more input could complete the document.
+pub fn Fault.is_eof(f: Fault) -> bool { f.reason is .EofList | .EofObject | .EofString | .EofValue }
+
+/// The document that `bytes` hold.
+pub fn read(bytes: [u8]) -> std.json.Value fails { Fault } {
+    let at: u64 = 0
+    let v = value(bytes, mut at, 0)?
+    at = std.json.skip_ws(bytes, at)
+    if at < bytes.len { fail peek(bytes, at, .TrailingCharacters) }
+    move v
+}
+
+/// Reads documents that follow each other, as `serde_json::StreamDeserializer` does.
+pub struct Stream { priv at: u64, priv offset: u64, priv ended: bool }
+
+pub fn Stream.new() -> Stream { Stream { at: 0, offset: 0, ended: false } }
+/// The bytes before the end of the last document, or before the one that failed.
+pub fn Stream.byte_offset(s: Stream) -> u64 { s.offset }
+/// The next document of `bytes`, which must be the same at each call. After a fault in a document there is none. After
+/// one that only names the byte behind a number, `true`, `false` or `null`, reading goes on at that byte.
+pub fn Stream.next(mut s: Stream, bytes: [u8]) -> Option<std.json.Value> fails { Fault } {
+    if s.ended { return .None }
+    s.at = std.json.skip_ws(bytes, s.at)
+    s.offset = s.at
+    if s.at == bytes.len { return .None }
+    let first = bytes[s.at]
+    s.ended = true
+    let at = s.at
+    let v = value(bytes, mut at, 0)?
+    s.ended = false
+    s.at = at
+    s.offset = at
+    if first != '[' && first != '"' && first != '{' && at < bytes.len {
+        match bytes[at] {
+            ' ' | '\n' | '\t' | '\r' | '"' | '[' | ']' | '{' | '}' | ',' | ':' => {},
+            _ => fail peek(bytes, at, .TrailingCharacters),
+        }
+    }
+    .Some(v)
+}
+
+/// The value of `key` in an object that [[read]] gave, found by halving because its keys are in order.
+pub fn member(v: std.json.Value, key: str) -> Option<view std.json.Value> {
+    match v {
+        .Object { keys, values } => {
+            let low: u64 = 0
+            let high = keys.len()
+            while low < high {
+                let middle = low + (high - low) / 2
+                if keys.get(middle).cmp(key) is .Less { low = middle + 1 } else { high = middle }
+            }
+            if low < keys.len() && keys.get(low) == key { .Some(values.get(low)) } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+/// The fault once the bytes before `at` are read.
+priv fn fault(s: [u8], at: u64, reason: Reason) -> Fault {
+    let line: u64 = 1
+    let start: u64 = 0
+    for i in 0..at { if s[i] == '\n' { line += 1; start = i + 1 } }
+    Fault { reason, line, column: at - start }
+}
+/// The fault at the byte `at`, which is not read yet.
+priv fn peek(s: [u8], at: u64, reason: Reason) -> Fault { fault(s, std.num.min(s.len, at + 1), reason) }
+
+priv fn value(s: [u8], mut at: u64, depth: u64) -> std.json.Value fails { Fault } {
+    at = std.json.skip_ws(s, at)
+    if at == s.len { fail peek(s, at, .EofValue) }
+    let c = s[at]
+    if c == '[' || c == '{' {
+        if depth == 127 { fail peek(s, at, .Recursion) }
+        at += 1
+        return if c == '[' { list(s, mut at, depth + 1)? } else { object(s, mut at, depth + 1)? }
+    }
+    if c >= '0' && c <= '9' { return number(s, mut at, false)? }
+    at += 1
+    match c {
+        '"' => .Str(string(s, mut at)?),
+        '-' => number(s, mut at, true)?,
+        'n' => { ident(s, mut at, "ull")?; .Null },
+        't' => { ident(s, mut at, "rue")?; .Bool(true) },
+        'f' => { ident(s, mut at, "alse")?; .Bool(false) },
+        _ => fail fault(s, at, .Value),
+    }
+}
+priv fn ident(s: [u8], mut at: u64, rest: str) fails { Fault } {
+    for i in 0..rest.len() {
+        if at == s.len { fail fault(s, at, .EofValue) }
+        at += 1
+        if s[at - 1] != rest.byte(i) { fail fault(s, at, .Ident) }
+    }
+}
+priv fn list(s: [u8], mut at: u64, depth: u64) -> std.json.Value fails { Fault } {
+    let items = std.buf.new<std.json.Value>()
+    loop {
+        at = std.json.skip_ws(s, at)
+        if at == s.len { fail peek(s, at, .EofList) }
+        if s[at] == ']' { at += 1; break }
+        if items.len() > 0 {
+            if s[at] != ',' { fail peek(s, at, .ListCommaOrEnd) }
+            at = std.json.skip_ws(s, at + 1)
+            if at == s.len { fail peek(s, at, .EofValue) }
+            if s[at] == ']' { fail peek(s, at, .TrailingComma) }
+        }
+        items.push(value(s, mut at, depth)?)
+    }
+    .List(items)
+}
+priv struct Member { key: str, value: std.json.Value }
+priv fn object(s: [u8], mut at: u64, depth: u64) -> std.json.Value fails { Fault } {
+    let members: Vec<Member> = []
+    loop {
+        at = std.json.skip_ws(s, at)
+        if at == s.len { fail peek(s, at, .EofObject) }
+        if s[at] == '}' { at += 1; break }
+        if members.len() > 0 {
+            if s[at] != ',' { fail peek(s, at, .ObjectCommaOrEnd) }
+            at = std.json.skip_ws(s, at + 1)
+            if at == s.len { fail peek(s, at, .EofValue) }
+            if s[at] == '}' { fail peek(s, at, .TrailingComma) }
+        }
+        if s[at] != '"' { fail peek(s, at, .Key) }
+        at += 1
+        let key = string(s, mut at)?
+        at = std.json.skip_ws(s, at)
+        if at == s.len { fail peek(s, at, .EofObject) }
+        if s[at] != ':' { fail peek(s, at, .Colon) }
+        at += 1
+        members.push(Member { key, value: value(s, mut at, depth)? })
+    }
+    // The sort is stable, so the last of equal keys came last.
+    members.sort_by { a, b => a.key.cmp(b.key) }
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    for m in move members {
+        let n = keys.len()
+        if n > 0 && keys.get(n - 1) == m.key {
+            values[n - 1] = m.value
+        } else {
+            keys.push(m.key)
+            values.push(m.value)
+        }
+    }
+    .Object { keys, values }
+}
+
+/// The string whose opening quote is before `at`.
+priv fn string(s: [u8], mut at: u64) -> str fails { Fault } {
+    let out = std.bytes.Bytes.new()
+    let start = at
+    loop {
+        at = std.json.find_escape(s, at)
+        if at == s.len { fail fault(s, at, .EofString) }
+        at += 1
+        match s[at - 1] {
+            '"' => {
+                if out.is_empty() { return text(s, at, s[start..at - 1])? }
+                out.push_bytes(s[start..at - 1])
+                return text(s, at, out.view_of())?
+            },
+            '\\' => {
+                out.push_bytes(s[start..at - 1])
+                escape(s, mut at, mut out)?
+                start = at
+            },
+            _ => fail fault(s, at, .ControlCharacter),
+        }
+    }
+}
+/// `bytes` as text. serde_json counts the column of a fault back from the closing quote in decoded bytes.
+priv fn text(s: [u8], at: u64, bytes: [u8]) -> str fails { Fault } {
+    try { std.text.from_utf8_slice(bytes)? } catch {
+        std.Malformed { at: bad } => {
+            while bad > 0 && !std.bytes.is_valid_utf8(bytes[0..bad]) { bad -= 1 }
+            let end = fault(s, at, .CodePoint)
+            let back = bytes.len - bad
+            fail Fault { reason: .CodePoint, line: end.line, column: if end.column > back { end.column - back } else { 0 } }
+        }
+    }
+}
+priv fn escape(s: [u8], mut at: u64, mut out: std.bytes.Bytes) fails { Fault } {
+    if at == s.len { fail fault(s, at, .EofString) }
+    at += 1
+    match s[at - 1] {
+        '"' => out.push_byte('"'),
+        '\\' => out.push_byte('\\'),
+        '/' => out.push_byte('/'),
+        'b' => out.push_byte(8),
+        'f' => out.push_byte(12),
+        'n' => out.push_byte('\n'),
+        'r' => out.push_byte('\r'),
+        't' => out.push_byte('\t'),
+        'u' => {
+            let unit = hex(s, mut at)?
+            if unit >= 0xDC00 && unit <= 0xDFFF { fail fault(s, at, .Surrogate) }
+            if unit >= 0xD800 && unit <= 0xDBFF {
+                for i in 0..2 {
+                    if at == s.len { fail fault(s, at, .EofString) }
+                    at += 1
+                    if s[at - 1] != "\\u".byte(i) { fail fault(s, at, .HexEscapeEnd) }
+                }
+                let low = hex(s, mut at)?
+                if low < 0xDC00 || low > 0xDFFF { fail fault(s, at, .Surrogate) }
+                unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
+            }
+            let _ = out.push_scalar(unit)
+        },
+        _ => fail fault(s, at, .Escape),
+    }
+}
+priv fn hex(s: [u8], mut at: u64) -> u32 fails { Fault } {
+    if s.len - at < 4 { at = s.len; fail fault(s, at, .EofString) }
+    at += 4
+    let .Some(unit) = std.json.decode_hex4(s, at - 4) else { fail fault(s, at, .Escape) }
+    unit
+}
+
+priv fn digit(s: [u8], at: u64) -> Option<u64> {
+    if at < s.len && s[at] >= '0' && s[at] <= '9' { .Some((s[at] - '0').to_u64()) } else { .None }
+}
+priv fn is_exponent(s: [u8], at: u64) -> bool { at < s.len && (s[at] == 'e' || s[at] == 'E') }
+/// Whether `n * 10 + d` exceeds a `u64`.
+priv fn overflows(n: u64, d: u64) -> bool { n > (std.u64.MAX - d) / 10 }
+priv fn printed(text: str) -> std.json.Value { .Number(std.json.Number { text: text.clone() }) }
+priv fn printed_f64(x: f64) -> std.json.Value { .Number(std.json.Number { text: std.json.encode(x) }) }
+
+/// The number whose digits start at `at`. serde_json scales a `u64` by a power of ten, which is not always the
+/// nearest `f64`, so `std.num.parse_f64` would give other digits.
+priv fn number(s: [u8], mut at: u64, negative: bool) -> std.json.Value fails { Fault } {
+    if at == s.len { fail fault(s, at, .EofValue) }
+    let .Some(first) = digit(s, at) else { fail fault(s, at + 1, .Number) }
+    at += 1
+    let n = first
+    if n == 0 {
+        if digit(s, at).is_some() { fail peek(s, at, .Number) }
+    } else {
+        while digit(s, at) is .Some(d) {
+            if overflows(n, d) { return printed_f64(long_integer(s, mut at, negative, n)?) }
+            at += 1
+            n = n * 10 + d
+        }
+    }
+    if at < s.len && s[at] == '.' { return printed_f64(decimal(s, mut at, negative, n, 0)?) }
+    if is_exponent(s, at) { return printed_f64(exponent(s, mut at, negative, n, 0)?) }
+    if !negative { printed("$n") } else if n == 0 || n > 9223372036854775808 { printed_f64(-n.to_f64()) } else { printed("-$n") }
+}
+priv fn long_integer(s: [u8], mut at: u64, negative: bool, n: u64) -> f64 fails { Fault } {
+    let dropped: i64 = 0
+    while digit(s, at).is_some() { at += 1; dropped += 1 }
+    if at < s.len && s[at] == '.' { decimal(s, mut at, negative, n, dropped)? }
+    else if is_exponent(s, at) { exponent(s, mut at, negative, n, dropped)? }
+    else { scaled(s, at, negative, n, dropped)? }
+}
+priv fn decimal(s: [u8], mut at: u64, negative: bool, digits: u64, dropped: i64) -> f64 fails { Fault } {
+    let n = digits
+    at += 1
+    let from = at
+    let scale = dropped
+    while digit(s, at) is .Some(d) {
+        if overflows(n, d) {
+            while digit(s, at).is_some() { at += 1 }
+            break
+        }
+        at += 1
+        n = n * 10 + d
+        scale -= 1
+    }
+    if at == from { fail peek(s, at, if at < s.len { .Number } else { .EofValue }) }
+    if is_exponent(s, at) { exponent(s, mut at, negative, n, scale)? } else { scaled(s, at, negative, n, scale)? }
+}
+priv fn exponent(s: [u8], mut at: u64, negative: bool, n: u64, scale: i64) -> f64 fails { Fault } {
+    at += 1
+    let down = at < s.len && s[at] == '-'
+    if down || (at < s.len && s[at] == '+') { at += 1 }
+    if at == s.len { fail fault(s, at, .EofValue) }
+    let .Some(first) = digit(s, at) else { fail fault(s, at + 1, .Number) }
+    at += 1
+    let e = first.to_i64()
+    while digit(s, at) is .Some(d) {
+        at += 1
+        if e * 10 + d.to_i64() > 2147483647 {
+            if n != 0 && !down { fail fault(s, at, .NumberRange) }
+            while digit(s, at).is_some() { at += 1 }
+            return if negative { -0.0 } else { 0.0 }
+        }
+        e = e * 10 + d.to_i64()
+    }
+    scaled(s, at, negative, n, if down { scale - e } else { scale + e })?
+}
+priv fn scaled(s: [u8], at: u64, negative: bool, n: u64, power_of_ten: i64) -> f64 fails { Fault } {
+    let scale = power_of_ten
+    let x = n.to_f64()
+    while scale < -308 && x != 0.0 { x = x / 1e308; scale += 308 }
+    if x != 0.0 {
+        if scale > 308 { fail fault(s, at, .NumberRange) }
+        if scale >= 0 { x = x * power(scale) } else { x = x / power(-scale) }
+        if x.to_bits() == 0x7ff0_0000_0000_0000 { fail fault(s, at, .NumberRange) }
+    }
+    if negative { -x } else { x }
+}
+/// The `f64` nearest to 10 to the power `e`.
+priv fn power(e: i64) -> f64 { std.num.parse_f64("1e$e") ?? 0.0 }

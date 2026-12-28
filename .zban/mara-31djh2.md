@@ -1,6 +1,6 @@
 ---
 title: Read JSON values once for all Blood hosts
-status: todo
+status: in-progress
 type: task
 tags:
   - blood
