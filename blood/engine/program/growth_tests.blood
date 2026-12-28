@@ -1,0 +1,57 @@
+namespace engine.program
+
+// How the work of reading a program grows with its text, in steps of Blood's own machine. They depend
+// only on the program and its input. Only a test with a tape runs in that machine, and these draw
+// nothing from it. Blood keeps no verdict of a test that reads the count, so they stand apart.
+
+/// Repeated to make a text: the lines of a program, and one clause, list or token that goes on.
+priv struct Growing { start: str, part: str, end: str }
+
+const GROWING: [Growing; 8] = [
+    Growing { start: "", part: ".decl r(x:number)\nr(x) :- a(x, -7), !b(cat(\"é\\n\", x)), x + 1 * 2 < 3. .plan 0:(1)\n", end: "" },
+    Growing { start: "", part: ".comp C<T> : B<T> { .decl r(x:T) }\r\n.init c = C<number>\r\n", end: "" },
+    Growing { start: "r(1) :- a(1)", part: ", (a(x); x = count : { b(x), c(x) })", end: "." },
+    Growing { start: "r(1", part: ", [1, x]", end: ")." },
+    Growing { start: "r(\"", part: "é\\n", end: "\")." },
+    Growing { start: "", part: "// é\n/* * */", end: "" },
+    Growing { start: ".type T = a", part: " | b.c", end: "" },
+    Growing { start: "a", part: ".b", end: "(1)." },
+]
+
+priv fn Growing.repeated(g: Growing, count: u64) -> str { "${g.start}${g.part.repeat(count)}${g.end}" }
+
+/// The steps to read `text`, which has no fault.
+priv fn reading(text: str) -> u64 fails { Fault } {
+    let start = std.perf.steps()
+    let _ = parse(text)?
+    std.perf.steps() - start
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "parse_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    let growing = GROWING[seed % GROWING.len()]
+    let before = reading(growing.repeated(128))?
+    assert before > 128 * growing.part.len()
+    for count in [256u64, 512, 1024] {
+        let steps = reading(growing.repeated(count))?
+        assert steps * 10 <= before * 23
+        before = steps
+    }
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "places_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    let before: u64 = 0
+    // One place in every line: a scan of the text for each would be quadratic.
+    for count in [128u64, 256, 512, 1024] {
+        let text = "r(1). // é\r\n".repeat(count)
+        let start = std.perf.steps()
+        let lines = Lines.new(text)
+        for i in 0..count { assert lines.place(text, (i * 13).to_u32()).line == i + 1 }
+        let steps = std.perf.steps() - start
+        assert steps > count && (before == 0 || steps * 10 <= before * 23)
+        before = steps
+    }
+}

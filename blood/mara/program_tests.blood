@@ -50,3 +50,12 @@ test "no operation of the table answers before it is ported" {
         assert needs_option || refused.text == "mara: error[unavailable-operation]: this build in Blood does not run `${operation.name()}` yet; use the Rust build\n"
     }
 }
+
+test "arguments keep every byte, and empty ones count" {
+    assert split_arguments([]).is_empty()
+    let arguments = split_arguments([0, 255, 10, 0, 'a', 0, 0])
+    assert arguments.len() == 4
+    assert arguments[0].is_empty() && arguments[3].is_empty()
+    assert arguments[1].view_of() == [255, 10]
+    assert arguments[2].view_of() == ['a']
+}
