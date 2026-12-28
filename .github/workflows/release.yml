@@ -291,10 +291,54 @@ jobs:
           mkdir -p dist/npm
           cp -- "$DIRECTORY"/*.tgz "$DIRECTORY"/SHA256SUMS dist/npm/
           (cd dist/npm && sha256sum --check --strict SHA256SUMS)
+      - name: Check that an existing tag names this commit
+        env:
+          SHA: ${{ needs.prepare.outputs.sha }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          remote=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}")
+          if [ -n "$remote" ]; then
+            commit=$(awk -v peeled="refs/tags/v$VERSION^{}" '$2 == peeled { print $1 }' <<<"$remote")
+            commit=${commit:-$(awk '{ print $1; exit }' <<<"$remote")}
+            if [ "$commit" != "$SHA" ]; then
+              echo "::error::the tag v$VERSION names $commit, not $SHA; bump the version before publishing"
+              exit 1
+            fi
+          fi
       - name: Publish the release with dev
         env:
           GH_TOKEN: ${{ github.token }}
         run: dev release publish
+      - name: Verify the GitHub release assets and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          release=$(gh api "repos/$GH_REPO/releases/tags/v$VERSION")
+          if [ "$(jq -r '.draft' <<<"$release")" != false ]; then
+            echo "::error::the GitHub release v$VERSION is still a draft"
+            exit 1
+          fi
+          cd dist/npm
+          shopt -s nullglob
+          files=(*.tgz SHA256SUMS)
+          if [ "${#files[@]}" -lt 2 ]; then
+            echo "::error::dist/npm is missing staged release files"
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            expected="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+            actual=$(jq -r --arg name "$file" \
+              '[.assets[] | select(.name == $name and .state == "uploaded") | .digest // ""] | first // ""' \
+              <<<"$release")
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::the GitHub release v$VERSION lacks a matching uploaded asset for $file (got $actual, expected $expected)"
+              exit 1
+            fi
+          done
 
   registry-check:
     name: Registry check (${{ matrix.os }})

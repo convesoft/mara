@@ -391,9 +391,53 @@ test("Publish runs dev release publish in the release environment with staged ta
       },
     ],
     stageTarballs,
+    script(
+      'git ls-remote origin "refs/tags/v$VERSION"',
+      `set -euo pipefail
+remote=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}")
+if [ -n "$remote" ]; then
+  commit=$(awk -v peeled="refs/tags/v$VERSION^{}" '$2 == peeled { print $1 }' <<<"$remote")
+  commit=\${commit:-$(awk '{ print $1; exit }' <<<"$remote")}
+  if [ "$commit" != "$SHA" ]; then
+    exit 1
+  fi
+fi`,
+      {
+        SHA: "${{ needs.prepare.outputs.sha }}",
+        VERSION: "${{ needs.prepare.outputs.version }}",
+      },
+    ),
     script("dev release publish", "dev release publish", {
       GH_TOKEN: "${{ github.token }}",
     }),
+    script(
+      'gh api "repos/$GH_REPO/releases/tags/v$VERSION"',
+      `set -euo pipefail
+release=$(gh api "repos/$GH_REPO/releases/tags/v$VERSION")
+if [ "$(jq -r '.draft' <<<"$release")" != false ]; then
+  exit 1
+fi
+cd dist/npm
+shopt -s nullglob
+files=(*.tgz SHA256SUMS)
+if [ "\${#files[@]}" -lt 2 ]; then
+  exit 1
+fi
+for file in "\${files[@]}"; do
+  expected="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+  actual=$(jq -r --arg name "$file" \\
+    '[.assets[] | select(.name == $name and .state == "uploaded") | .digest // ""] | first // ""' \\
+    <<<"$release")
+  if [ "$actual" != "$expected" ]; then
+    exit 1
+  fi
+done`,
+      {
+        GH_TOKEN: "${{ github.token }}",
+        GH_REPO: "${{ github.repository }}",
+        VERSION: "${{ needs.prepare.outputs.version }}",
+      },
+    ),
   );
   // The second step reads the directory that the first fills.
   assertInOrder(
