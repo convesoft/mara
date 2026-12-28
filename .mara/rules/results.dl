@@ -1,6 +1,7 @@
 .once
 // Results of the tests in source, linked by `verifies` markers or not, for one candidate. A case
-// proves a test only when exactly one declaration fits it.
+// proves a test only when exactly one declaration fits it, and its reader found no other test that it
+// could be.
 
 .include "mara.dl"
 
@@ -61,7 +62,18 @@ generating_test(P, L, S, T, cat(S, cat("::", cat(T, "::")))) :-
     test_declaration(P, L, _, S, T, "derived"),
     S != "".
 
+// Each place that one attempt of a case has with a line. There, the reader found a test of its name,
+// whether Mara knows that test or not. Places without a line are only where it could be.
+.decl found_place(run: symbol, case: symbol, attempt: number, path: Path, line: number, suite: symbol, test: symbol)
+found_place(R, C, A, P, L, S, T) :- the_candidate(N), test_case(R, N, C, A, _, P, L, S, T), L > 0.
+
+.decl found_several(case: symbol)
+found_several(C) :- found_place(R, C, A, P, _, _, _), found_place(R, C, A, Q, _, _, _), P != Q.
+found_several(C) :- found_place(R, C, A, P, L, _, _), found_place(R, C, A, P, K, _, _), L != K.
+found_several(C) :- found_place(R, C, A, P, L, S, T), found_place(R, C, A, P, L, S, U), T != U.
+
 .decl fits_several(case: symbol)
+fits_several(C) :- the_candidate(N), fits(N, C, _, _, _, _), found_several(C).
 fits_several(C) :- the_candidate(N), fits(N, C, P, _, _, _), fits(N, C, Q, _, _, _), P != Q.
 fits_several(C) :- the_candidate(N), fits(N, C, P, L, _, _), fits(N, C, P, K, _, _), L != K.
 fits_several(C) :- the_candidate(N), fits(N, C, P, L, S, _), fits(N, C, P, L, Z, _), S != Z.

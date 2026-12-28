@@ -1,10 +1,11 @@
 ---
 title: A case with several places passes a test when Mara knows only one of them
-status: todo
+status: in-progress
 type: bug
 tags:
   - test-results
   - blood
+parent: mara-2h3wx1
 related:
   - mara-eztx4n
 discovered_from: mara-eztx4n
@@ -23,5 +24,11 @@ LSpec's reader places its cases in each `--source` too, so the same rule applies
 
 The guide for Blood tells the user to name only indexed files. A fix changes the rule or the rows, and pytest and other runners can name places that hold no test on purpose, so look at each reader first.
 
-- [ ] Decide how a query learns that a case has a place without a known test, and record it in a decision.
-- [ ] Keep such a case from passing any test, with a regression test for a file that is not indexed and one that the grammar cannot parse.
+- [x] Decide how a query learns that a case has a place without a known test, and record it in a decision.
+- [x] Keep such a case from passing any test, with a regression test for a file that is not indexed and one that the grammar cannot parse.
+
+ADR-BLOOD-CASE-LOCATIONS keeps distinct locations within one reported attempt ambiguous. A file without a line can be a candidate without holding a test. Keep those readers and the report rows unchanged. Counting only fitted declarations made the unfound test disappear. Treating every file as a declaration would reject valid LSpec runs. Track the latter reader in mara-7adw0m.
+
+In disposable projects, an unindexed source and a test the grammar misses both gave the other test a pass on c63a0547. Both now show `ambiguous` and fail the gate. The one-source controls pass. `dev checks` passed 1,110 nextest and 220 Vitest cases. `dev checks --variant performance` also passed all 49 enabled performance cases and both wasm checks.
+
+Both comparisons with f7e7369c report `unavailable`. The only changed scan input is the intended rule in `.mara/rules/results.dl`. Inspection of the two complete snapshots retained all 1,279 tests, 795 links, 194 items and 187 relations. The change adds three tests, nine checks and one decision. With that rule in both disposable copies the two comparison views are complete with no losses. The shipped template matches the project copy.

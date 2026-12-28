@@ -302,7 +302,7 @@ Query the rows as for nextest. See [what Mara reads from each runner](#what-mara
 
 - Blood does not run a test again when nothing that it reaches has changed. It reports the last pass as `cached`, which is `pass` here. In CI, set `BLOOD_NO_VERDICT_CACHE=1`, so that every test runs there.
 - Blood names a test by its namespace and title, as `notes.store.keeps v1.2 names`, but no file. Mara finds the test of that namespace and title in the `--source` files, and reads the escapes of a title as Blood does: the case of `"costs $$5"` is `costs $5`. A test above the first `namespace` line of a file has only its title as a name, or `std.` before it in Blood's own standard library. Mara cannot tell the two apart, so it takes either name for such a test. A test `"t"` and a test `"std.t"` above that line are therefore `ambiguous` for the case `std.t`. Give the file a namespace, or one of them another title.
-- Name every file with tests that ran, and only files that Mara [indexes as code](code.mara.md#index-code-comments). The test of a file that you leave out, that is not indexed or that Blood's grammar cannot parse can give its result to a test of the same name in another file.
+- Name every file with tests that ran. A test in a file you leave out can give its result to a test of the same name in another file. If you name both files, the [lean rules](#01MAYPBBVMSK3XHZ7VAJ6YPHE6) keep the case ambiguous even when Mara [indexes](code.mara.md#index-code-comments) only one file or the grammar misses one test.
 - Two tests with one namespace and title are `ambiguous`, as in two packages that ran on their own. In one run, also of a workspace, Blood refuses them and runs nothing, as it does when a file has a syntax error. `mara results read` then refuses the report and gives Blood's reason. It also refuses the output of `--list`, a report whose counts are not those of its tests, and one with a pass that did not run all its cases. With a time to search, as in `--fuzz 30s`, a pass has to use up that time instead.
 - `--replay` and `--seeds` run a test with inputs of your choice. Leave them out of a run that is to prove a contract.
 
@@ -818,3 +818,18 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 - **Rejected** Splitting a case's name at its last dot. The title `keeps v1.2 names` would lose its start.
 - **Rejected** The namespace as the suite of a test. In Blood's grammar a `namespace` line encloses nothing, so the test query cannot capture it.
 - **Rejected** The place that a failure prints. A test that passed has none.
+
+---
+
+<a id="01MAYPBBVMSK3XHZ7VAJ6YPHE6"></a>
+
+## Keep distinct Blood test locations ambiguous
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-BLOOD-CASE-LOCATIONS |
+| Status | Accepted |
+
+- **Decision** A Blood case with two distinct test locations in the named sources proves neither. Keep the case ambiguous if the scan misses one location. A missing declaration does not tell us which test ran.
+- **Decision** Keep each [reported place](#01MAT8N0R7FFFXJX81AAQNN79Q) and attempt. Count the same place once. Keep the current report columns and the [matching rules](#01MAFH527C2BWJ88XK696QHSZR) for suites that name possible files without locating a declaration.
+- **Rejected** Counting all candidate files as known tests. LSpec names every source file for each case. Only one of those files may contain the test.
