@@ -40,6 +40,7 @@ const PURE_TESTS = [
   "engine/diagnostic_tests.blood",
   "engine/edit_tests.blood",
   "engine/files_tests.blood",
+  "engine/json/read_tests.blood",
   "engine/span_tests.blood",
   "engine/work_tests.blood",
   "mara/guide_tests.blood",
@@ -47,7 +48,7 @@ const PURE_TESTS = [
   "mara/program_tests.blood",
   "mara/resources_tests.blood",
 ];
-const PURE_COUNT = 28;
+const PURE_COUNT = 40;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));

@@ -74,6 +74,11 @@ weight = "light"
 needs = [{ project = "crates", task = "build" }]
 run = "node reference/blood.mjs {args}"
 
+# The JSON reader of the port, beside the serde_json that Cargo.lock pins.
+[task.verify.variant.json]
+needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
+run = "node reference/json.mjs {args}"
+
 # Whole processes, timed alone. The performance suite checks work counts and limits instead.
 [task.benchmark.variant.cli]
 needs = [
