@@ -11,6 +11,7 @@ blocked_by:
   - mara-1gwhd8
   - mara-ry0jzx
   - mara-9014t6
+  - mara-dme363
 created_at: 2026-12-28T16:35:09Z
 ---
 
@@ -23,3 +24,5 @@ Check in disposable projects. Run all executable suites, compare both Rust basel
 Keep the reproductions for ADR-PORT-REFERENCE-DEFECTS. The reference remains unchanged. Show the separate Blood regressions that satisfy the original deletion and conversion contracts.
 
 Keep ordinary conversion work independent. Final executable proof must also cover the indistinguishable interrupted projects and the maintainer’s decision on preserving pending assertions in mara-9014t6.
+
+Retain the download controls in mara-dme363. Finish independent client work in mara-19zxmv, then require the settled outcomes before accepting the executable.
