@@ -8,21 +8,21 @@ Mara keeps goals, requirements, decisions and risks in Markdown and checks their
 
 `dev` runs the commands of [dev.toml](dev.toml) ([ADR-DEV-COMMANDS](docs/decisions.mara.md#01MAVE7890ZSQFAGAFHH5EFQDG)). `dev list` prints them, and each must exit 0. Add a command there with `/set-up-project-commands`. Where `dev` is missing, run the commands of `dev.toml` directly with its `[env]`. Durations are on a 32-thread machine with warm builds.
 
-Build with `dev build`, which writes `target/debug/mara`. Run one test suite with `cargo nextest run --locked -p mara --test <suite>` after `dev build` (and `dev addon` and `dev browser` for `hosts`).
+Build with `dev build`, which writes `target/debug/mara`. Run one Rust suite with `dev test --project crates -- --test <suite>` (which first prepares Soufflé, the addon and the browser package), or one npm test file with `dev test --project packages/mara-npm -- tests/<file>.test.ts`.
 
 | Command | Tools and environment | Duration | Tests run | Report format and path if any |
 | --- | --- | --- | --- | --- |
-| `dev test` | The full suites of every project. | 60 to 80 s | 1,107 nextest and 219 Vitest cases. The ignored `_64x` tests stay out. | JUnit in `target/nextest/default/junit.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
-| `dev test --changed --variant affected` | The tests that a change since `origin/main` can affect. For [another base](docs/distribution.mara.md#select-tests-locally), add `--base <ref>`. Needs cargo-affected and a baseline. | 28 to 88 s | 102 of `mara`'s 812 nextest cases for a narrow edit, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `dev test`. | Those of `dev test`, for the suites that ran. |
+| `dev test` | The full suites of every project. | 45 to 60 s | 1,107 nextest and 219 Vitest cases. The ignored `_64x` tests stay out. | JUnit in `target/nextest/default/junit.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
+| `dev test --changed --variant affected` | The tests that a change since `origin/main` can affect. `--base <ref>` changes the base for `dev`'s project selection; inside `crates/`, `cargo-affected` ignores `--base` and `DEV_BASE` and diffs against [the baseline](docs/distribution.mara.md#select-tests-locally). Needs cargo-affected and a baseline. | 28 to 88 s | 102 of `mara`'s 812 nextest cases for a narrow edit, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `dev test`. | Those of `dev test`, for the suites that ran. |
 | `dev evidence` | `dev test`, then its reports as Mara evidence of the candidate. | `dev test` and 26 s | Those of `dev test`, or of the projects you name. | Rows of the result views as JSON in `target/evidence/`, [combined from those of `dev test`](docs/distribution.mara.md#combine-the-local-test-reports). |
 | `dev check` | Formatting, lint and types. | 17 s | None. | None. |
-| `dev assumptions` | `mara project validate` on a fresh build, and `zban check`. | 16 s | None. | None. |
+| `dev check --root --variant assumptions` | `mara project validate` on a fresh build, and `zban check` (shorthand: `dev assumptions`). | 16 s | None. | None. |
 
-- `dev checks` runs `dev test`, `dev check` and `dev assumptions` before submission. Leave `NEXTEST_PROFILE` unset. Run `dev setup` once in a fresh worktree that T3 Code did not set up.
+- `dev checks` runs `dev test`, `dev check` and `dev assumptions` before submission (about 50 s warm). Leave `NEXTEST_PROFILE` unset. Run `dev setup` once in a fresh worktree that T3 Code did not set up.
 - When you begin an issue, start `scripts/refresh-coverage-baseline.sh` in the background. Merges from other machines leave this machine's main checkout stale. When that is current, it only pulls `main`.
 - A new machine needs the [test dependencies](docs/distribution.mara.md#continuous-integration). Cache the grammars with `mara code add rust`, then the same with `typescript`.
 - The checks copy Soufflé and its WebAssembly module from a [per-user cache](docs/distribution.mara.md#build-soufflé). Only a cache miss needs the Emscripten SDK, installed outside the checkout.
-- `dev` queues its tasks through Berth itself, so never put `berth` before it. `dev setup` does not queue, so it can build Soufflé beside a performance run when the per-user cache misses. For commands that you run directly, the Berth hooks apply [the checkout rules](.berth.toml).
+- `dev` queues its tasks itself (`~/.config/dev/config.toml`), so never put `berth` before it. `dev setup` does not queue, so it can build Soufflé beside a performance run when the per-user cache misses. `dev` ignores `.berth.toml`; for commands that you run directly, the Berth hooks apply [the checkout rules](.berth.toml).
 
 ## Verification
 

@@ -61,7 +61,7 @@ needs = ["lint", "types"]
 cwd = ".."
 needs = [{ project = "souffle", task = "native" }, "addon", "browser"]
 run = [
-  "cargo nextest run --locked --workspace",
+  "cargo nextest run --locked --workspace {args}",
   "cargo test --locked --workspace --doc",
 ]
 

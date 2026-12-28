@@ -176,14 +176,14 @@ importers:
   .:
     devDependencies:
       '@convesoft/dev':
-        specifier: 0.5.0
-        version: 0.5.0
+        specifier: 0.5.1
+        version: 0.5.1
       '@convesoft/dev-cargo':
-        specifier: 0.5.0
-        version: 0.5.0
+        specifier: 0.5.1
+        version: 0.5.1
       '@convesoft/dev-npm':
-        specifier: 0.5.0
-        version: 0.5.0
+        specifier: 0.5.1
+        version: 0.5.1
       '@convesoft/zban':
         specifier: 1.0.0
         version: 1.0.0
@@ -213,48 +213,48 @@ importers:
 
 packages:
 
-  '@convesoft/dev-cargo-linux-arm64@0.5.0':
-    resolution: {integrity: sha512-cOkAHji51KY9rDYf9bhKspx1jicS/7ceMItd3u0Am82VhByN3Yp9N19PZXKc2ux/LLOIxAbO13WCAbXzTnuJ7g==}
+  '@convesoft/dev-cargo-linux-arm64@0.5.1':
+    resolution: {integrity: sha512-hUIT8MUzO8KtGCSBSKlUfAkdDD1UK3Bj1en856qTkHdXz50QvNKnBSrYdw5v+M0UXfphcvZc2D30qGhh0XL+AA==}
     cpu: [arm64]
     os: [linux]
 
-  '@convesoft/dev-cargo-linux-x64@0.5.0':
-    resolution: {integrity: sha512-oMt3v2Fd6BQK/jpqZiQqqJu+rmnOICSZYXTzU5ACaIhLrAH4IdorCtY5o7oDngCHFjpqZymjY50DoZZ+0HVtHw==}
+  '@convesoft/dev-cargo-linux-x64@0.5.1':
+    resolution: {integrity: sha512-1eYQ8fpmtdEE+9AOlNXcZ+NptbJhXpcdyyGVGoZGBI7QJG7nZhSe6H+WJZfKmOxO0dbHKGn80klX2qBDEXsazg==}
     cpu: [x64]
     os: [linux]
 
-  '@convesoft/dev-cargo@0.5.0':
-    resolution: {integrity: sha512-NhQnao+lgcUCW4dAn5SkmtjN4o60IZsB2uqzQdVAwmEwwKHtdM0TIpZYTgZgGz9WELOjsrwQG1Ee9GliPDuUVA==}
+  '@convesoft/dev-cargo@0.5.1':
+    resolution: {integrity: sha512-de1gIyv843pnMimkg/XAHx6tOEAILk9yeBawSSkdP0/WDQcojNyfucj0CuVS/VUBJ1mSL6RhATiwxtFyqmBLNQ==}
     os: ['!win32']
     hasBin: true
 
-  '@convesoft/dev-linux-arm64@0.5.0':
-    resolution: {integrity: sha512-DCFzItm60jN4H8txEj/toBYIa0uV7OOFZ4E64Uv93ymTgcTqnD+0HyJd1cAzGU2wSBttS5mplabhCaV62iYXYA==}
+  '@convesoft/dev-linux-arm64@0.5.1':
+    resolution: {integrity: sha512-gkT6SDtlGlKgPyOyWN3DJV3PJWKjLtbRCyAkuTYPd6iOxMyUSpV8Rn8InhtCcTYoqH0NVA78Q3poc9hqiviysQ==}
     cpu: [arm64]
     os: [linux]
 
-  '@convesoft/dev-linux-x64@0.5.0':
-    resolution: {integrity: sha512-Ty2VeOsIWWtaR5CYIncBCsYkIhZSOlsSL8PlGYgLcyFvov//wDEW91sq3ZgGolO6qCzL+vBKD0TwDwg/Qgvt6g==}
+  '@convesoft/dev-linux-x64@0.5.1':
+    resolution: {integrity: sha512-WLLXReLJwSL6o8UxeJAY3gPTus34JUbVcAJI+Y9K5JrDSK2116LVeFQJ/zQhuAWwKEHL9TRyoE7AycOv+MA7lQ==}
     cpu: [x64]
     os: [linux]
 
-  '@convesoft/dev-npm-linux-arm64@0.5.0':
-    resolution: {integrity: sha512-6ABIrtNGtyPnvDYqlCbs7clwsy3o9MNT8BHXn0v3+L8wjoBeiNPksgYYq8PfTaHyZs+Mtj1puF/8+Uj7/2gLOQ==}
+  '@convesoft/dev-npm-linux-arm64@0.5.1':
+    resolution: {integrity: sha512-vjJvlLgxx5MtAmMfPEjvlLEC7Ps/wpNQ+5/KTIIqvzPCMkM02EplKta5kKaHypuzked/kfKvc8o8YH3JKlWy6A==}
     cpu: [arm64]
     os: [linux]
 
-  '@convesoft/dev-npm-linux-x64@0.5.0':
-    resolution: {integrity: sha512-64/yNxl8kiBje8b860p7ZxxmLnvFrjjePXVMQAEXpeWYjqWXrE0DCycEC1z5x6ZkDzCZqarTkETceL3z8uMoRw==}
+  '@convesoft/dev-npm-linux-x64@0.5.1':
+    resolution: {integrity: sha512-AjdgblRQh7p4nTzAEOIKXjg8720Sgal6PKVDTr+BECoGaNbJI2asM48sSTDUyuPTZsJViexXDjVwFskTR/q8zg==}
     cpu: [x64]
     os: [linux]
 
-  '@convesoft/dev-npm@0.5.0':
-    resolution: {integrity: sha512-j9xsBXIxneXN6DRDZ1Hoq094JqzL6AMCUGiUiUyQ4j2zFtNlP0TWaMUmH9IfAm4zW48VHtGryxdyNF9CFRy4Ow==}
+  '@convesoft/dev-npm@0.5.1':
+    resolution: {integrity: sha512-vq/Cz40mHHehk5ZQTuhrVPQMg3kGz3a3RYv+Yj65oIFHHYvfU4N24Abl4KOxeHpd9q/jj4e4razaWK8BchiBNg==}
     os: ['!win32']
     hasBin: true
 
-  '@convesoft/dev@0.5.0':
-    resolution: {integrity: sha512-08l15D9pkvd1duUosMdKY7MQvgjQQfMeJMu35bKmjxZ/tbIEDK9xOz+J5Fnn9xeru38MYmiPzFJKR5imAREVvg==}
+  '@convesoft/dev@0.5.1':
+    resolution: {integrity: sha512-h1inVgVVreHUZFmVesRwUbRfIwhcTcsud17pVe7QByHmE+YdAN15hfp2ZjC/Bz2eLBP/Tlkgkym9RCGeJuIohQ==}
     os: ['!win32']
     hasBin: true
 
@@ -980,38 +980,38 @@ packages:
 
 snapshots:
 
-  '@convesoft/dev-cargo-linux-arm64@0.5.0':
+  '@convesoft/dev-cargo-linux-arm64@0.5.1':
     optional: true
 
-  '@convesoft/dev-cargo-linux-x64@0.5.0':
+  '@convesoft/dev-cargo-linux-x64@0.5.1':
     optional: true
 
-  '@convesoft/dev-cargo@0.5.0':
+  '@convesoft/dev-cargo@0.5.1':
     optionalDependencies:
-      '@convesoft/dev-cargo-linux-arm64': 0.5.0
-      '@convesoft/dev-cargo-linux-x64': 0.5.0
+      '@convesoft/dev-cargo-linux-arm64': 0.5.1
+      '@convesoft/dev-cargo-linux-x64': 0.5.1
 
-  '@convesoft/dev-linux-arm64@0.5.0':
+  '@convesoft/dev-linux-arm64@0.5.1':
     optional: true
 
-  '@convesoft/dev-linux-x64@0.5.0':
+  '@convesoft/dev-linux-x64@0.5.1':
     optional: true
 
-  '@convesoft/dev-npm-linux-arm64@0.5.0':
+  '@convesoft/dev-npm-linux-arm64@0.5.1':
     optional: true
 
-  '@convesoft/dev-npm-linux-x64@0.5.0':
+  '@convesoft/dev-npm-linux-x64@0.5.1':
     optional: true
 
-  '@convesoft/dev-npm@0.5.0':
+  '@convesoft/dev-npm@0.5.1':
     optionalDependencies:
-      '@convesoft/dev-npm-linux-arm64': 0.5.0
-      '@convesoft/dev-npm-linux-x64': 0.5.0
+      '@convesoft/dev-npm-linux-arm64': 0.5.1
+      '@convesoft/dev-npm-linux-x64': 0.5.1
 
-  '@convesoft/dev@0.5.0':
+  '@convesoft/dev@0.5.1':
     optionalDependencies:
-      '@convesoft/dev-linux-arm64': 0.5.0
-      '@convesoft/dev-linux-x64': 0.5.0
+      '@convesoft/dev-linux-arm64': 0.5.1
+      '@convesoft/dev-linux-x64': 0.5.1
 
   '@convesoft/zban-darwin-arm64@1.0.0':
     optional: true
