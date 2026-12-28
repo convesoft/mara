@@ -9,13 +9,19 @@ blocked_by:
   - mara-4q8znw
   - mara-ms0djk
   - mara-f6r7jf
+  - mara-dme363
+  - mara-dtdxsb
 created_at: 2026-12-28T16:34:11Z
 ---
 
 Integrate the verified C client for code add and update only. Preserve root and hostname checks, proxy and NO_PROXY patterns, redirects, URLs, limits including DNS timing, cache placement, user repository decisions and checksums.
 
-Mara items: ADR-UREQ-RUSTLS-FETCH, ADR-PORT-LIBRARIES, ADR-GRAMMAR-TRUST-ON-FIRST-USE, REQ-ONLY-CODE-COMMANDS-DOWNLOAD, REQ-UPDATE-OUTDATED-PINS.
+Mara items: ADR-PORT-DOWNLOADS, ADR-UREQ-RUSTLS-FETCH, ADR-PORT-LIBRARIES, ADR-GRAMMAR-TRUST-ON-FIRST-USE, REQ-ONLY-CODE-COMMANDS-DOWNLOAD, REQ-UPDATE-OUTDATED-PINS.
 
 Check in disposable projects. Compare real Rust and TypeScript downloads, loopback certificates, truncation, Unicode, proxy wildcard, bad pin, expired trust and refusal cases. Confirm unchanged cache and project after every failure. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
 
 Use ADR-PORT-FETCH. Include the precise NO_PROXY semantics, the start of the connection budget after DNS resolution, and non-ASCII URI cases.
+
+Exercise a missing TLS close on an HTTPS body with no declared length, conflicting redirect targets and an immediate pause after the Location line over loopback. Keep the redirect successful when the next complete header arrives before the pause. Check an ordinary successful retry after each refusal, first use and an existing cache, byte preservation, module validation, durable staging, deadlines, size and pin checks. These are the only three approved changes.
+
+Preserve the 200 response decision independently of redirects. The additional refusal requires its own approval and regression cases. See mara-dtdxsb.
