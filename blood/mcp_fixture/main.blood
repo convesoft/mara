@@ -1,0 +1,44 @@
+/// Serves the production session with operations that echo, wait and trap.
+namespace mcp_fixture
+
+/// Serves the session that the JSON document `given` describes: `release`, `instructions` and `tools`,
+/// each with `name`, `description` and `inputSchema`. `reference/mcp.mjs` takes them from the answers of
+/// the server to compare with.
+@export("mcp_fixture_main") pub fn entry(given: [u8]) -> i32 {
+    provide {
+        std.sys.SystemStdio, std.sys.SystemProcess, std.sys.SystemFs, std.sys.Threads.Live, mara.mcp.Memory, Steps, Echo
+    } { serve(given) }
+}
+
+priv fn serve(given: [u8]) -> i32
+    needs { mara.mcp.Operations, std.sys.Process, std.sys.Stdio, std.sys.Threads }
+{
+    std.sys.Process.ignore_sigpipe()
+    let session = engine.json.read(given) catch {
+        fault => {
+            std.sys.Stdio.eprintln("mcp_fixture: ${fault.message()}")
+            return 2
+        }
+    }
+    let tools: Vec<mara.mcp.Tool> = []
+    if engine.json.member(session, "tools") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let tool = items.get(i)
+            let schema = if engine.json.member(tool, "inputSchema") is .Some(value) { value.to_owned() } else { std.json.Value.Null }
+            tools.push(mara.mcp.Tool { name: text(tool, "name"), description: text(tool, "description"), input_schema: schema })
+        }
+    }
+    // The layer holds no state, so the settings carry the instructions to it.
+    let settings = mara.mcp.Settings { project: .Some(text(session, "instructions")), direct: true }
+    try { mara.mcp.serve(mara.mcp.Session.new(text(session, "release"), move tools), settings)? } catch {
+        mara.mcp.SessionError { message } => {
+            std.sys.Stdio.eprintln("mara: error[io-error]: the MCP session failed: $message")
+            return 1
+        }
+    }
+    0
+}
+
+priv fn text(object: std.json.Value, name: str) -> str {
+    if engine.json.member(object, name) is .Some(value) { value.as_str() ?? "" } else { "" }
+}

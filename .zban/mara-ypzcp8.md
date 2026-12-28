@@ -1,6 +1,6 @@
 ---
 title: Accept and frame Mara MCP requests at the pinned protocol versions
-status: todo
+status: in-progress
 type: task
 tags:
   - blood

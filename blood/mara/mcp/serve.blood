@@ -1,0 +1,203 @@
+/// Serves one MCP session on standard input and output. The main thread only reads and answers what
+/// needs no work, so a call that runs, or a client that does not read, never delays the next message.
+namespace mara.mcp
+
+/// The most calls that run at once, as many as Tokio runs blocking tasks. Further calls wait.
+priv const MAX_WORKERS: u64 = 512
+/// How long the server still sends answers after the end of the input.
+priv const DRAIN_NS: u64 = 5 * 1_000_000_000
+
+/// What the threads share.
+priv struct State {
+    session: Session
+    /// The calls that run or wait for a worker.
+    load: u64
+    /// Whether the input ended, so that the last answer is worth a signal.
+    ending: bool
+    /// Whether the time for answers is over. Calls that did not start are dropped.
+    over: bool
+}
+
+/// What the server was started with.
+pub struct Settings {
+    /// The project of `--project`, which every call runs against.
+    pub project: Option<str>
+    /// Whether every call runs in this process and starts no daemon.
+    pub direct: bool
+}
+
+/// The operations behind the tools. The worker threads use the layer, so it holds no state.
+///
+/// Both functions supervise: they own what a failure could strand, and run what can trap in a step, as
+/// `Outcome.of_step` describes. A trap outside a step ends the worker, and its call gets no answer.
+// @mara implements ADR-PORT-CALLS
+pub shareable service Operations {
+    /// Runs one call to its end, beside other calls.
+    fn run(settings: Settings, call: Call) -> Outcome;
+    /// The instructions of the server. Runs on the thread that reads, outside the lock of the session.
+    fn instructions(settings: Settings) -> Guide;
+}
+
+priv linear struct Worker {
+    calls: std.sync.Receiver<Call>
+    state: std.sync.Shared<std.sync.Mutex<State>>
+    answers: std.sync.Sink<std.bytes.Bytes>
+    drained: std.sync.Sink<()>
+    settings: Settings
+}
+
+/// Serves `session` until the input ends and the calls that started have finished.
+///
+/// Fails with the text of the error when the client does not begin with a request, or when an answer
+/// before the session is open cannot be written.
+// @mara implements ADR-RMCP-SERVER
+pub fn serve(
+    move session: Session,
+    settings: Settings,
+) needs { Operations, std.sys.Stdio, std.sys.Threads } fails { SessionError } {
+    let answers = std.sync.Channel.unbounded<std.bytes.Bytes>()
+    let queue = answers.with_receiver { r => r.share() }
+    let writer = match std.sys.Thread.spawn(move queue, { move q => write_answers(move q) }) {
+        .Ok(thread) => thread,
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            std.sync.Receiver.release(move arg)
+            std.sync.Channel.release(move answers)
+            fail SessionError { message: "cannot start a thread: $error" }
+        },
+    }
+    let calls = std.sync.Channel.unbounded<Call>()
+    let drained = std.sync.Channel.new<()>(1)
+    let state = std.sync.Shared.new_mutex(State { session, load: 0, ending: false, over: false })
+    let workers = Vec.new_linear<std.sys.Thread<()>>()
+    let stopped: Option<str> = .None
+
+    let lines = Lines.new()
+    let chunk = std.bytes.Bytes.new()
+    while stopped.is_none() {
+        chunk.clear()
+        // As in Rust, an input that cannot be read has ended.
+        let count = std.sys.Stdio.read_in_max(mut chunk, CHUNK) catch { std.sys.IoError { .. } => 0 }
+        if count == 0 { break }
+        let at: u64 = 0
+        while stopped.is_none() && lines.next(chunk, mut at) {
+            if lines.line().is_empty() { continue }
+            let incoming = read_message(lines.line())
+            let guide: Guide = if incoming.asks_guide() { Operations.instructions(settings) } else { .Ready { text: .None } }
+            let action = state.with_mutex { mut s => s.session.receive(move incoming, guide) }
+            match move action {
+                .Wait => {},
+                .Send { message } => { let _ = answers.send(move message) },
+                .Greet { message } => {
+                    message.push_byte('\n')
+                    try { std.sys.Stdio.write_out_no_sigpipe(message)? } catch {
+                        e => { stopped = .Some("$e") }
+                    }
+                },
+                .Stop { reason } => { stopped = .Some(reason) },
+                .Run { call } => {
+                    let load = state.with_mutex { mut s =>
+                        s.load += 1
+                        s.load
+                    }
+                    if load > workers.len() && workers.len() < MAX_WORKERS {
+                        let worker = Worker {
+                            calls: calls.with_receiver { r => r.share() },
+                            state: state.share(),
+                            answers: answers.sink(),
+                            drained: drained.sink(),
+                            settings: settings.clone(),
+                        }
+                        match std.sys.Thread.spawn(worker, { move w => work(move w) }) {
+                            .Ok(thread) => workers.push_linear(move thread),
+                            .Err(refused) => {
+                                let std.sys.Thread.SpawnError { arg, error } = move refused
+                                release_worker(move arg)
+                                // The workers that run take the call when one of them is free.
+                                if workers.len() == 0 {
+                                    let answer = call.ticket.failure("$error")
+                                    let wanted = state.with_mutex { mut s =>
+                                        s.load -= 1
+                                        s.session.settle(call.ticket)
+                                    }
+                                    if wanted { let _ = answers.send(move answer) }
+                                    continue
+                                }
+                            },
+                        }
+                    }
+                    let _ = calls.send(move call)
+                },
+            }
+        }
+    }
+
+    let waits = state.with_mutex { mut s =>
+        s.ending = true
+        s.session.waiting() > 0
+    }
+    if waits { let _ = drained.recv_timeout(DRAIN_NS) }
+    state.with_mutex { mut s => s.over = true }
+    calls.close()
+    // The answers that are on time are queued by now, and no later one is.
+    answers.close()
+    workers.drain_with { move thread => std.sys.Thread.join(move thread) }
+    std.sys.Thread.join(move writer)
+    std.sync.Channel.release(move calls)
+    std.sync.Channel.release(move answers)
+    std.sync.Channel.release(move drained)
+    std.sync.Shared.release_mutex(move state)
+    if stopped is .Some(message) { fail SessionError { message } }
+}
+
+/// Why a session could not open.
+@derive(Eq, Show)
+pub struct SessionError {
+    pub message: str
+}
+
+/// How much one read takes at most.
+priv const CHUNK: u64 = 64 * 1024
+
+/// Runs calls until there are no more.
+priv fn work(move worker: Worker) needs { Operations } {
+    loop {
+        let call = worker.calls.recv() catch { std.sync.ChannelClosed { .. } => { break } }
+        let over = worker.state.with_mutex { mut s => s.over }
+        if over { continue }
+        let ticket = call.ticket.clone()
+        let answer = match Operations.run(worker.settings, call) {
+            .Done { reply } => ticket.reply(reply),
+            .Stopped { reason } => ticket.failure(reason),
+        }
+        // The lock covers the send, so that the end of the session sees either both or neither.
+        worker.state.with_mutex { mut s =>
+            s.load -= 1
+            if s.session.settle(ticket) && !s.over { let _ = worker.answers.send(move answer) }
+            if s.ending && s.session.waiting() == 0 { let _ = worker.drained.try_send(()) }
+        }
+    }
+    release_worker(move worker)
+}
+
+priv fn release_worker(move worker: Worker) {
+    let Worker { calls, state, answers, drained, .. } = move worker
+    std.sync.Receiver.release(move calls)
+    std.sync.Shared.release_mutex(move state)
+    std.sync.Sink.release(move answers)
+    std.sync.Sink.release(move drained)
+}
+
+/// Writes the answers in their order, one a line. As in Rust, a client that closed its end loses them
+/// and the session goes on until the input ends. After a failed write none follows, since the client
+/// could take it for the rest of the line that broke off.
+priv fn write_answers(move queue: std.sync.Receiver<std.bytes.Bytes>) needs { std.sys.Stdio } {
+    let readable = true
+    loop {
+        let message = queue.recv() catch { std.sync.ChannelClosed { .. } => { break } }
+        if !readable { continue }
+        message.push_byte('\n')
+        readable = (try std.sys.Stdio.write_out_no_sigpipe(message)).is_ok()
+    }
+    std.sync.Receiver.release(move queue)
+}

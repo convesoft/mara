@@ -1,0 +1,186 @@
+/// The state of one MCP session, without I/O: lines go in, actions come out, and the caller reports
+/// each finished call. It keeps the choices of the Rust server on rmcp 3.10.0 (`ADR-PORT-MCP`).
+// @mara implements ADR-PORT-MCP
+namespace mara.mcp
+
+/// The protocol versions that the server speaks, oldest first.
+pub const VERSIONS: [str; 5] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", MODERN]
+/// The newest version with the `initialize` handshake, which answers a request for an unknown one.
+priv const NEWEST_HANDSHAKE: str = "2025-11-25"
+/// The first version without a handshake: each request carries its version and capabilities.
+priv const MODERN: str = "2026-07-28"
+
+@derive(Copy, Eq)
+priv enum Phase {
+    /// No lifecycle is chosen yet.
+    Opening
+    /// `initialize` opened the session, so a request may leave out its metadata.
+    Handshaken
+    /// The session began with a request that carried its own metadata, as each later one must.
+    Inline
+}
+
+pub struct Session {
+    priv release: str
+    priv tools: Vec<Tool>
+    priv phase: Phase
+    /// The calls that wait for an answer: for each ID the number of the first call that may give it.
+    priv pending: std.BTreeMap<Id, u64>
+    priv next: u64
+}
+
+/// The right to answer one call.
+pub struct Ticket {
+    priv id: Id
+    priv number: u64
+    priv modern: bool
+}
+
+/// A tool call to run. Any number of them can run at once and finish in any order.
+pub struct Call {
+    pub ticket: Ticket
+    /// One of the session's tools.
+    pub name: str
+    /// An object, as `engine.json.read` gives it.
+    pub arguments: std.json.Value
+}
+
+pub enum Action {
+    /// Nothing to do.
+    Wait
+    /// Send this message.
+    Send { message: std.bytes.Bytes }
+    /// Send this message before the session goes on, which ends if that fails.
+    Greet { message: std.bytes.Bytes }
+    /// Run this call, then send its answer if `Session.settle` allows it.
+    Run { call: Call }
+    /// End the session with this error: the client did not begin with a request.
+    Stop { reason: str }
+}
+
+/// A session of the server of version `release` that offers `tools`.
+pub fn Session.new(release: str, move tools: Vec<Tool>) -> Session {
+    Session { release: release.clone(), tools, phase: .Opening, pending: std.BTreeMap.new(), next: 0 }
+}
+
+/// The calls that wait for an answer.
+pub fn Session.waiting(s: Session) -> u64 { s.pending.len() }
+
+/// Takes what one line of the client holds. `guide` is read only when `incoming.asks_guide()`. The
+/// caller finds it out before, since that is work of a project and the session has a lock around it.
+// @mara implements REQ-CLI-MCP-PARITY
+pub fn Session.receive(mut s: Session, move incoming: Incoming, guide: Guide) -> Action {
+    match move incoming {
+        .Ignored => .Wait,
+        .Invalid => if s.phase is .Opening { .Greet(invalid_request()) } else { .Send(invalid_request()) },
+        .Message(message) => match move message {
+            .Request { id, meta, method } => {
+                if s.phase is .Opening { s.open(move id, meta, move method, guide) } else { s.answer(move id, meta, move method, guide) }
+            },
+            .Cancelled { id } => {
+                if s.phase is .Opening { return not_a_request("a notification") }
+                let _ = s.pending.remove(id)
+                .Wait
+            },
+            .Notification => if s.phase is .Opening { not_a_request("a notification") } else { .Wait },
+            .Answer => if s.phase is .Opening { not_a_request("an answer") } else { .Wait },
+        },
+    }
+}
+
+priv fn not_a_request(received: str) -> Action {
+    .Stop { reason: "expected the request `initialize`, but received $received" }
+}
+
+/// The first requests: `ping` and `server/discover` leave the choice of the lifecycle open.
+priv fn Session.open(mut s: Session, move id: Id, meta: Meta, move method: Method, guide: Guide) -> Action {
+    match method {
+        .Ping => return .Greet(result(id) { mut _w => {} }),
+        .Initialize { version } => return .Greet(s.initialize(id, version, guide)),
+        _ => {},
+    }
+    let .Some(version) = meta.version else { return .Greet(missing_metadata(id, meta)) }
+    if !meta.missing.is_empty() { return .Greet(missing_metadata(id, meta)) }
+    if !is_one_of(version, VERSIONS) { return .Greet(unsupported_version(id, version)) }
+    if method is .Discover { return .Greet(discovered(id, s.release, guide)) }
+    s.phase = .Inline
+    s.answer(move id, meta, move method, guide)
+}
+
+priv fn Session.initialize(mut s: Session, id: Id, requested: str, guide: Guide) -> std.bytes.Bytes {
+    // The client may ask again, so nothing has changed.
+    if guide is .Stopped { reason } { return instructions_failure(id, reason) }
+    let version = if requested < MODERN && is_one_of(requested, VERSIONS) { requested.clone() } else { NEWEST_HANDSHAKE }
+    let message = initialized(id, version, s.release, guide)
+    // Without a handshake at first, each request goes on to carry its metadata.
+    if s.phase is .Opening { s.phase = .Handshaken }
+    move message
+}
+
+priv fn instructions_failure(id: Id, reason: str) -> std.bytes.Bytes {
+    error(id, INTERNAL_ERROR, "the instructions stopped: $reason")
+}
+
+priv fn missing_metadata(id: Id, meta: Meta) -> std.bytes.Bytes {
+    let names = std.text.join(meta.missing, ", ")
+    error(id, INVALID_PARAMS, "request _meta is missing or has malformed required fields: $names")
+}
+
+/// Answers a request of an open session, or gives the call to run.
+priv fn Session.answer(mut s: Session, move id: Id, meta: Meta, move method: Method, guide: Guide) -> Action {
+    if method is .Initialize { version } {
+        let message = s.initialize(id, version, guide)
+        return s.send(id, move message)
+    }
+    let own = s.phase is .Inline || method is .Discover
+    if meta.version is .Some(version) {
+        if !is_one_of(version, VERSIONS) { return s.send(id, unsupported_version(id, version)) }
+        own = own || version >= MODERN
+    }
+    if own && !meta.missing.is_empty() { return s.send(id, missing_metadata(id, meta)) }
+    let modern = if meta.version is .Some(version) { version >= MODERN } else { false }
+    match move method {
+        .Ping => s.send(id, if own { error(id, METHOD_NOT_FOUND, "ping") } else { result(id) { mut _w => {} } }),
+        .Discover => s.send(id, discovered(id, s.release, guide)),
+        .Complete => s.send(id, completion(id, modern)),
+        .ListPrompts => s.send(id, empty_list(id, "prompts", modern)),
+        .ListResources => s.send(id, empty_list(id, "resources", modern)),
+        .ListResourceTemplates => s.send(id, empty_list(id, "resourceTemplates", modern)),
+        .ListTools => s.send(id, tool_list(id, s.tools, modern)),
+        .Unknown { method: name } => s.send(id, error(id, METHOD_NOT_FOUND, name)),
+        .Initialize { .. } => .Wait,
+        .CallTool { name, arguments } => {
+            let known = false
+            for tool in s.tools { if tool.name == name { known = true } }
+            if !known { return s.send(id, error(id, INVALID_PARAMS, "unknown tool `$name`")) }
+            let number = s.next
+            s.next += 1
+            // A second call with an ID that waits already shares its one answer, which goes to the
+            // first of them that finishes.
+            if !s.pending.contains(id) { s.pending.insert(id.clone(), number) }
+            .Run { call: Call { ticket: Ticket { id, number, modern }, name, arguments } }
+        },
+    }
+}
+
+/// Answers `id` at once. A call that waits with the same ID gets no second answer.
+priv fn Session.send(mut s: Session, id: Id, move message: std.bytes.Bytes) -> Action {
+    let _ = s.pending.remove(id)
+    .Send(message)
+}
+
+/// Ends the wait for the answer to a call, and says whether to send it. The client may have cancelled
+/// the call, or have an answer to its ID already. A cancelled call never answers a later one that
+/// reuses its ID.
+pub fn Session.settle(mut s: Session, ticket: Ticket) -> bool {
+    let .Some(first) = s.pending.get_cloned(ticket.id) else { return false }
+    if ticket.number < first { return false }
+    let _ = s.pending.remove(ticket.id)
+    true
+}
+
+/// The answer to a call that ran.
+pub fn Ticket.reply(t: Ticket, reply: Reply) -> std.bytes.Bytes { tool_reply(t.id, reply, t.modern) }
+
+/// The answer to a call that could not run.
+pub fn Ticket.failure(t: Ticket, reason: str) -> std.bytes.Bytes { error(t.id, INTERNAL_ERROR, "the tool stopped: $reason") }

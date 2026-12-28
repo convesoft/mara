@@ -3,6 +3,7 @@
 Package {
     name: "mara"
     deps: [Dep { name: "engine", caps: [] }]
-    caps: [.Env, .Process, .Stdio]
-    ffi: Ffi { symbols: ["mara_main"] }
+    caps: [.Env, .Process, .Scheduler, .Stdio]
+    // `mara.mcp` reads the answers of its steps from memory of C.
+    ffi: Ffi { symbols: ["blood_last_trap_msg", "free", "malloc", "mara_main", "memcpy"] }
 }

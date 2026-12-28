@@ -1,0 +1,248 @@
+/// The rules of the session, without threads or I/O. The transport has its checks in `reference/mcp.mjs`.
+namespace mara.mcp
+
+priv fn schema() -> std.json.Value { engine.json.read(std.bytes.of_str(r#"{"type":"object","properties":{}}"#)) catch { engine.json.Fault { .. } => .Null } }
+
+priv fn session() -> Session {
+    Session.new("1.2.3", [Tool { name: "get", description: "Reads", input_schema: schema() }])
+}
+
+priv fn text(message: std.bytes.Bytes) -> str { "< ${message.to_str() ?? "no text"}" }
+
+/// What the session does with `line`, as text: `<` before an answer and `!` before the end.
+priv fn say(mut s: Session, line: str) -> str {
+    match s.receive(read_message(std.bytes.of_str(line)), .Ready { text: .Some("Guide") }) {
+        .Wait => "",
+        .Send { message } => text(message),
+        .Greet { message } => text(message),
+        .Run { call } => "run ${call.name} ${std.json.encode(call.arguments)}",
+        .Stop { reason } => "! $reason",
+    }
+}
+
+priv fn call(mut s: Session, line: str) -> Option<Ticket> {
+    match s.receive(read_message(std.bytes.of_str(line)), .Ready { text: .None }) {
+        .Run { call } => .Some(call.ticket),
+        _ => .None,
+    }
+}
+
+priv fn hello(version: str) -> str {
+    r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"@","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#.replace("@", version)
+}
+
+priv fn opened() -> Session {
+    let s = session()
+    let _ = say(mut s, hello("2025-06-18"))
+    s
+}
+
+priv const META: str = r#"{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#
+
+// @mara verifies ADR-PORT-MCP
+// @mara verifies REQ-CLI-MCP-PARITY
+test "initialize negotiates each version" {
+    for (asked, given) in [("2024-11-05", "2024-11-05"), ("2025-03-26", "2025-03-26"), ("2025-06-18", "2025-06-18"),
+        ("2025-11-25", "2025-11-25"), ("2026-07-28", "2025-11-25"), ("1999-01-01", "2025-11-25")]
+    {
+        let s = session()
+        let expected = r#"< {"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"@","capabilities":{"tools":{}},"serverInfo":{"name":"mara","version":"1.2.3"},"instructions":"Guide"}}"#.replace("@", given)
+        assert say(mut s, hello(asked)) == expected
+        // The version that the client was given holds, not the one that it asked for.
+        assert say(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#) == r#"< {"jsonrpc":"2.0","id":1,"result":{}}"#
+    }
+}
+
+// @mara verifies ADR-PORT-MCP
+test "parameters may be left out, null or empty" {
+    let s = opened()
+    for params in ["", r#","params":null"#, r#","params":{}"#, r#","params":{"_meta":null}"#] {
+        assert say(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"ping"@}"#.replace("@", params)) == r#"< {"jsonrpc":"2.0","id":1,"result":{}}"#
+        assert say(mut s, r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"@}"#.replace("@", params))
+            == r#"< {"jsonrpc":"2.0","id":"a","result":{"tools":[{"name":"get","description":"Reads","inputSchema":{"properties":{},"type":"object"}}]}}"#
+    }
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get"}}"#) == "run get {}"
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get","arguments":null}}"#) == "run get {}"
+}
+
+// @mara verifies ADR-PORT-MCP
+test "the session goes on after lines that are no message" {
+    let s = opened()
+    let invalid = r#"< {"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request"}}"#
+    for line in ["{", "nothing", r#"{"jsonrpc":"2.0","method":"x"}"#, r#"{"jsonrpc":"2.0","method":"notifications/other","params":[]}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"} x"#]
+    {
+        assert say(mut s, line) == ""
+    }
+    for id in ["null", "1.5", "true", "[]", "{}", "9223372036854775808", "9007199254740992.0"] {
+        assert say(mut s, r#"{"jsonrpc":"2.0","id":@,"method":"ping"}"#.replace("@", id)) == invalid
+    }
+    for line in ["[]", "1 2", r#"{"id":1,"method":"ping"}"#, r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"id":1,"method":"ping"}"#, r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":[]}"#]
+    {
+        assert say(mut s, line) == invalid
+    }
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":-0.0,"method":"ping"}"#) == r#"< {"jsonrpc":"2.0","id":0,"result":{}}"#
+}
+
+test "an error answer needs a code of 32 bits and a message" {
+    assert read_message(std.bytes.of_str(r#"{"jsonrpc":"2.0","error":{"code":-1,"message":"m"}}"#)) is .Message(.Answer)
+    assert read_message(std.bytes.of_str(r#"{"jsonrpc":"2.0","id":3,"error":{"code":2147483648,"message":"m"}}"#)) is .Invalid
+    assert read_message(std.bytes.of_str(r#"{"jsonrpc":"2.0","id":3,"error":{"code":1}}"#)) is .Invalid
+}
+
+// @mara verifies ADR-PORT-MCP
+test "unknown methods and tools are refused" {
+    let s = opened()
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tasks/list"}"#) == r#"< {"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"tasks/list"}}"#
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x"}}"#)
+        == r#"< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown tool `x`"}}"#
+    // A name given twice has not the form of the parameters, so the method is not recognized.
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","name":"get"}}"#)
+        == r#"< {"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"tools/call"}}"#
+}
+
+// @mara verifies ADR-PORT-MCP
+test "a request with its own metadata opens a session without a handshake" {
+    let s = session()
+    let missing = "request _meta is missing or has malformed required fields"
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+        == r#"< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"@"}}"#.replace("@", "$missing: $VERSION_KEY, $CAPABILITIES_KEY")
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":@}}"#.replace("@", META)).contains(r#""supportedVersions":["2024-11-05","2025-03-26","2025-06-18","2025-11-25","2026-07-28"]"#)
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":2,"method":"prompts/list","params":{"_meta":@}}"#.replace("@", META))
+        == r#"< {"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","ttlMs":0,"cacheScope":"private","prompts":[]}}"#
+    // Each later request needs the metadata too, and `ping` left the protocol.
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#).contains(missing)
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":4,"method":"ping","params":{"_meta":@}}"#.replace("@", META)) == r#"< {"jsonrpc":"2.0","id":4,"error":{"code":-32601,"message":"ping"}}"#
+    // A handshake is answered, but it does not lift that rule.
+    assert say(mut s, hello("2025-06-18")).contains(r#""protocolVersion":"2025-06-18""#)
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#).contains(missing)
+}
+
+// @mara verifies ADR-PORT-MCP
+test "a client that begins with no request ends the session" {
+    let s = session()
+    assert say(mut s, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).starts_with("! ")
+    let other = session()
+    assert say(mut other, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#).starts_with("! ")
+}
+
+// @mara verifies ADR-PORT-MCP
+test "calls finish in any order and a cancelled one gives no answer" {
+    let s = opened()
+    let .Some(first) = call(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get"}}"#) else { assert false; return }
+    let .Some(second) = call(mut s, r#"{"jsonrpc":"2.0","id":"1","method":"tools/call","params":{"name":"get"}}"#) else { assert false; return }
+    let .Some(third) = call(mut s, r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get"}}"#) else { assert false; return }
+    assert s.waiting() == 3
+    assert say(mut s, r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":1}}"#) == ""
+    assert s.waiting() == 3
+    assert say(mut s, r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":"late"}}"#) == ""
+    assert s.settle(third)
+    assert !s.settle(first)
+    assert s.settle(second)
+    assert !s.settle(second)
+    assert s.waiting() == 0
+    assert (second.reply(Reply { text: "\"a\"", failed: true }).to_str() ?? "") == r#"{"jsonrpc":"2.0","id":"1","result":{"content":[{"type":"text","text":"\"a\""}],"isError":true}}"#
+}
+
+// @mara verifies ADR-PORT-MCP
+test "a cancelled call does not answer a later one with its ID" {
+    let s = opened()
+    let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get"}}"#
+    let .Some(old) = call(mut s, line) else { assert false; return }
+    let _ = say(mut s, r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#)
+    let .Some(new) = call(mut s, line) else { assert false; return }
+    assert !s.settle(old)
+    assert s.settle(new)
+}
+
+// @mara verifies ADR-PORT-MCP
+test "calls that share an ID share one answer" {
+    let s = opened()
+    let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get"}}"#
+    let .Some(first) = call(mut s, line) else { assert false; return }
+    let .Some(second) = call(mut s, line) else { assert false; return }
+    assert s.settle(second)
+    assert !s.settle(first)
+}
+
+priv fn split(chunks: [str]) -> Vec<str> {
+    let l = Lines.new()
+    let found: Vec<str> = []
+    for chunk in chunks {
+        let bytes = std.bytes.of_str(chunk)
+        let at: u64 = 0
+        while l.next(bytes, mut at) { found.push(std.text.from_utf8_slice(l.line()) ?? "?") }
+    }
+    found
+}
+
+// @mara verifies ADR-PORT-MCP
+test "lines arrive in any pieces" {
+    assert split(["a\nb\r\n\n\r\nc"]) == ["a", "b", "", ""]
+    assert split(["{\"a", "\":", "1}", "\n", "x\r", "\ny\n"]) == ["{\"a\":1}", "x", "y"]
+}
+
+// @mara verifies ADR-PORT-MCP
+test "a line over the limit is dropped and the next one is read" {
+    let l = Lines.new()
+    let block = Vec.filled<u8>(1024 * 1024, 'a')
+    for longer in [false, true] {
+        for _i in 0..16 {
+            let at: u64 = 0
+            // The last block leaves room for the line end, or for nothing.
+            let part = if _i == 15 && !longer { block[1..block.len()] } else { block[0..block.len()] }
+            assert !l.next(part, mut at)
+        }
+        let at: u64 = 0
+        assert l.next(std.bytes.of_str("\nok\n"), mut at)
+        assert l.line().len() == if longer { 2 } else { MAX_LINE - 1 }
+        if !longer {
+            assert l.next(std.bytes.of_str("\nok\n"), mut at)
+            assert l.line().len() == 2
+        }
+    }
+}
+
+// @mara verifies ADR-PORT-MCP
+test "a repeated handshake keeps the version that the client was given" {
+    let s = opened()
+    assert say(mut s, hello("2099-01-01")).contains(r#""protocolVersion":"2025-11-25""#)
+    assert say(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#) == r#"< {"jsonrpc":"2.0","id":1,"result":{}}"#
+}
+
+// @mara verifies ADR-PORT-CALLS
+test "instructions that stop refuse the handshake and leave the session as it was" {
+    let s = session()
+    let failed = r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32603,"message":"the instructions stopped: why"}}"#
+    let incoming = read_message(std.bytes.of_str(hello("2025-06-18")))
+    assert incoming.asks_guide()
+    match s.receive(move incoming, .Stopped { reason: "why" }) {
+        .Greet { message } => { assert text(message) == "< $failed" },
+        _ => { assert false },
+    }
+    assert !read_message(std.bytes.of_str(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)).asks_guide()
+    assert say(mut s, hello("2025-06-18")).contains(r#""protocolVersion":"2025-06-18""#)
+}
+
+// @mara verifies ADR-PORT-CALLS
+test "a stopped call is answered once and never after a cancellation" {
+    let s = opened()
+    let .Some(ticket) = call(mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get"}}"#) else { assert false; return }
+    assert text(ticket.failure("why")) == r#"< {"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"the tool stopped: why"}}"#
+    let _ = say(mut s, r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#)
+    assert !s.settle(ticket)
+}
+
+// @mara verifies ADR-PORT-CALLS
+test "a step counts only with a complete reply" {
+    for failed in [false, true] {
+        match unpack(Reply { text: "é", failed }.pack()) {
+            .Done { reply } => { assert reply.text == "é" && reply.failed == failed },
+            .Stopped { .. } => { assert false },
+        }
+    }
+    assert unpack([]) is .Stopped { .. }
+    assert unpack([2, 'a']) is .Stopped { .. }
+    assert unpack([0, 0xff]) is .Stopped { .. }
+}
