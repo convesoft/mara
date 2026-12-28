@@ -104,18 +104,107 @@ export const linkOf = ([, id, path, line, test, name, state]) => ({
   state,
 });
 
+/** The results of each case, by its name, in the rows of `mara results read`. */
+const resultsOf = (rows) =>
+  new Map(
+    [...Map.groupBy(rows, ([, , name]) => name)].map(([name, all]) => [
+      name,
+      all
+        .map(([, , , , result]) => result)
+        .sort()
+        .join(", "),
+    ]),
+  );
+
+/** Why the report of a suite, as Mara's `rows`, has other cases than the `enabled` tests. */
+export function suiteProblems(suite, enabled, rows) {
+  const reported = resultsOf(rows);
+  const expected = new Set(enabled);
+  return [
+    ...(expected.size === 0 ? [`the suite ${suite} has no test`] : []),
+    ...enabled.filter((name) => !reported.has(name)).map((name) => `no result: ${suite}: ${name}`),
+    ...[...reported.keys()]
+      .filter((name) => !expected.has(name))
+      .map((name) => `stale report: ${suite}: no test ${name}`),
+  ];
+}
+
+/** Why the `saved` report of a suite is not one of the source that gave the rows `fresh`. */
+export function changedCases(suite, saved, fresh) {
+  const [before, now] = [resultsOf(saved), resultsOf(fresh)];
+  return [...new Set([...before.keys(), ...now.keys()])]
+    .filter((name) => before.get(name) !== now.get(name))
+    .map(
+      (name) =>
+        `stale report: ${suite}: ${name} is ${before.get(name) ?? "absent"}, ` +
+        `and this source gives ${now.get(name) ?? "no result"}`,
+    );
+}
+
+const binaryOf = (name) => name.split(" ")[0];
+
+/**
+ * Which tests no suite runs. Every enabled test of the debug build must run in it. So must every
+ * enabled test of the release build whose binary has a release run, or a test for that build alone.
+ */
+export function coverageProblems({ debug, release }, suites) {
+  const ranIn = (isRelease) =>
+    new Set(
+      Object.values(suites)
+        .filter((suite) => suite.release === isRelease)
+        .flatMap(({ enabled }) => enabled),
+    );
+  const [ranDebug, ranRelease] = [ranIn(false), ranIn(true)];
+  const inDebug = new Set(debug.enabled);
+  const binaries = new Set(
+    [...ranRelease, ...release.enabled.filter((name) => !inDebug.has(name))].map(binaryOf),
+  );
+  return [
+    ...debug.enabled
+      .filter((name) => !ranDebug.has(name))
+      .map((name) => `no suite runs in the debug build: ${name}`),
+    ...release.enabled
+      .filter((name) => binaries.has(binaryOf(name)) && !ranRelease.has(name))
+      .map((name) => `no suite runs in the release build: ${name}`),
+  ];
+}
+
+/**
+ * Gives whether Cargo's debug or release build has a test that a file below crates/mara/tests
+ * declares. The binary of the file's directory has it, or any for a directory that they share.
+ */
+function builtTests({ debug, release }) {
+  const binaries = new Map();
+  for (const name of [...debug.all, ...release.all]) {
+    const [binary, test] = name.split(" ");
+    if (!binaries.has(binary)) binaries.set(binary, new Set());
+    // The name of a declared function is a module of the cases that a macro makes of it.
+    for (const part of test.split("::")) binaries.get(binary).add(part);
+  }
+  return ({ path, test }) => {
+    const [, name] = /^crates\/mara\/tests\/([^/.]+)/.exec(path);
+    const own = binaries.get(`mara::${name}`);
+    return own ? own.has(test) : [...binaries.values()].some((tests) => tests.has(test));
+  };
+}
+
 /**
  * What Mara's rows leave unproven: a case without exactly one test, a Blood test that did not pass,
- * a case that did not pass, and source that Mara could not read.
+ * a case that did not pass, and source that Mara could not read. With every test of Cargo's builds
+ * in `built`, also a declared integration test that no build has.
  */
-export function rowProblems({ execution, unmatched, ranBloodTests, complete }) {
+export function rowProblems({ execution, unmatched, ranBloodTests, complete, built }) {
   const problems = unmatched.map(([name, state]) => `unmatched case: ${state} ${name}`);
-  for (const { path, line, name, state, missing } of execution) {
+  const isBuilt = built === undefined ? () => true : builtTests(built);
+  for (const { path, line, test, name, state, missing } of execution) {
     if (path === "") {
       if (missing !== "test_case" || complete) problems.push(`Mara lacks ${missing}`);
       continue;
     }
     const isBlood = path.startsWith("blood/");
+    if (name === "" && path.startsWith("crates/mara/tests/") && !isBuilt({ path, test })) {
+      problems.push(`no build has the test: ${path}:${line} ${test}`);
+    }
     if (state === "pass" || (name === "" && !(isBlood && ranBloodTests))) continue;
     // A partial run says what it skipped. Only a full proof needs it.
     if (state === "skipped" && !complete) continue;

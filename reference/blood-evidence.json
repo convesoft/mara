@@ -24,6 +24,11 @@
       "args": ["--package", "mara"],
       "filter": "binary(hosts)"
     },
+    "performance-debug": {
+      "needs": ["test"],
+      "args": ["--package", "mara"],
+      "filter": "binary(performance)"
+    },
     "performance": {
       "needs": ["release"],
       "args": ["--release", "--package", "mara"],
