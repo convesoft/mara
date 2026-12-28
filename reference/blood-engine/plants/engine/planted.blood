@@ -158,7 +158,6 @@ priv trait Own { fn same(value: Self) -> u64 }
 // pure
 impl Own for One { fn same(value: One) -> u64 { value.at } }
 
-@derive(Clone)
 pub struct Sized { pub text: str, pub count: u64 }
 
 // refused: uses std.mem.size_of, whose answer depends on the target
