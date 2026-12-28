@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { item, LEAN_RUST, mid } from "./cases.mjs";
 import { command, write } from "./support.mjs";
 
@@ -65,6 +66,16 @@ export function generate(root, size) {
 
 /** What a case appends to a document between two runs, as another program would. */
 export const SAVED = "Another program saved this line.";
+
+/**
+ * Waits until the files of `root` have been unchanged for more than 2 s. Until then a daemon reads
+ * and hashes them again for each request (docs/engine.mara.md, Project inputs).
+ */
+export async function settle(root) {
+  const entries = fs.readdirSync(root, { recursive: true });
+  const newest = Math.max(...entries.map((name) => fs.statSync(path.join(root, name)).ctimeMs));
+  await setTimeout(Math.max(0, newest + 2100 - Date.now()));
+}
 
 /** The daemons that `withDaemon` has not stopped yet. */
 const running = new Set();

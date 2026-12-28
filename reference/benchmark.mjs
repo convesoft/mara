@@ -33,6 +33,7 @@ import {
   rounds,
   SAVED,
   scratchDirectory,
+  settle,
   SIZES,
   withDaemon,
 } from "./timing.mjs";
@@ -172,8 +173,8 @@ async function sessions(executable, root, test, runs) {
     const sample = { time_wall_clock: { value: (performance.now() - start) / 1000 } };
     assert.equal(answer.status, 0, `${executable.name}: a timed session failed: ${answer.stderr}`);
     withoutVersion(answer, executable.version);
-    // Every session of a project must give the same answers.
-    const answers = JSON.stringify(answer.mcp);
+    // Every session of a project must give the same answers, and print nothing else.
+    const answers = JSON.stringify(answer);
     test.sessions ??= new Map();
     if (!test.sessions.has(root)) test.sessions.set(root, answers);
     assert.equal(
@@ -260,6 +261,7 @@ async function main() {
         const file = test.edits ?? test.saved;
         const pristine = path.join(scratch, "pristine.md");
         if (file) fs.copyFileSync(path.join(root, file), pristine);
+        await settle(root);
         for (let round = 0; round < count; round++) {
           for (let turn = 0; turn < executables.length; turn++) {
             const executable = executables[(turn + round) % executables.length];

@@ -29,6 +29,7 @@ import {
   rounds,
   SAVED,
   scratchDirectory,
+  settle,
   SIZES,
   withDaemon,
 } from "./timing.mjs";
@@ -139,7 +140,7 @@ function addonHost(builds, scratch) {
           : await inChild(build, root, test, sent);
         return { ...result, files: test.checked && changes(before, snapshot(root)) };
       } finally {
-        fs.writeFileSync(file, original);
+        if (fs.readFileSync(file, "utf8") !== original) fs.writeFileSync(file, original);
       }
     },
     close() {},
@@ -319,6 +320,7 @@ async function main() {
         const measured = builds.map(() => ({ times: [], memory: [] }));
         // Every round sends the same calls, so each one must give the answers of the first.
         let expected;
+        await settle(root);
         for (let round = 0; round < count; round++) {
           for (let turn = 0; turn < builds.length; turn++) {
             const index = (turn + round) % builds.length;
