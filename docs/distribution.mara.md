@@ -424,16 +424,17 @@ On each native platform that [Packages](#packages) lists for a published version
 
 <a id="01MAYP88EZXKDCWP1EFCPF1RH5"></a>
 
-### Verify downloads and checksums with audited C libraries
+### Use Blood’s BLAKE3 and an audited C library for TLS
 
 | Type | Decision |
 | --- | --- |
 | ID | ADR-PORT-LIBRARIES |
 | Status | Accepted |
 
-- **Decision** Call audited C implementations of TLS and BLAKE3 through FFI. Check certificate and host identity and verify each pinned checksum before using the bytes. Keep the existing download limits and refusal behavior.
-- **Decision** Record which library versions and code the audits cover. A correct answer on a test vector alone cannot establish that coverage.
-- **Rejected** Blood's TLS and BLAKE3 implementations. Blood 0.0.25 identifies both as unaudited and unsuitable for production.
+- **Decision** Use `std.hash.Blake3` from Blood 0.0.25 for every BLAKE3 digest. The maintainer accepted this implementation after reading its [unaudited status](https://github.com/anomalyco/blood/blob/v0.0.25/std/hash.blood#L1-L2). This exception applies only to BLAKE3.
+- **Decision** Preserve every digest input, byte, length, spelling and comparison. Verify the checksum of each grammar and query before using the bytes. A failed verification must leave the project and cache unchanged. Check official vectors, the Rust results, real pins and refusals on every target.
+- **Decision** Call an audited C implementation of TLS through FFI. Record the library versions and code the audits cover. Check certificate and host identity. Keep the existing download limits and refusal behavior.
+- **Rejected** Blood's TLS implementation. The maintainer's approval did not extend to it. Passing test vectors establishes compatibility only.
 
 ---
 
