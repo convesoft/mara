@@ -3,4 +3,5 @@
 Package {
     name: "engine"
     caps: []
+    deps: [Dep { name: "cmark", caps: [] }, Dep { name: "textnorm", caps: [] }]
 }

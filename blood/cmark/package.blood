@@ -1,0 +1,11 @@
+/// Reads Markdown with the events and byte ranges of pulldown-cmark 0.13.6, the parser of the Rust
+/// build, with the options that Mara sets: tables, footnotes, strikethrough and task lists. A port of
+/// the parts that those need, under the license of the original (LICENSE-PULLDOWN-CMARK). It has no
+/// host access.
+// @mara implements ADR-PORT-SPANS
+// @mara implements ADR-PORT-ENGINE
+Package {
+    name: "cmark"
+    caps: []
+    deps: [Dep { name: "textnorm", caps: [] }]
+}

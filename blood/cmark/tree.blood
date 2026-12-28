@@ -1,0 +1,141 @@
+/// The node tree that the block pass builds and the inline pass rewrites. Nodes sit in one vector and name each other by
+/// index. Index 0 is a dummy, so 0 means "none".
+namespace cmark
+
+@derive(Copy, Eq)
+priv enum Body {
+    Root
+    // Possible inline markup. `n` is a run length. `x` and `y` are can-open and can-close.
+    MaybeEmphasis, MaybeCode, MaybeHtml, MaybeLinkOpen, MaybeLinkClose, MaybeImage
+    Emphasis, Strong, Strikethrough, Code, Link, Image, FootnoteReference, Task
+    InlineHtml, OwnedHtml, Synthetic, Html, Text, SoftBreak, HardBreak
+    // Blocks. `n` is a level, an indent, a column count or an index into `Parse.owned`.
+    Paragraph, TightParagraph, Rule, Heading, Fenced, Indented, HtmlBlock, Quote, List, Item, Footnote
+    Table, TableHead, TableRow, TableCell
+}
+
+@derive(Copy)
+priv struct Node { body: Body, s: u64, e: u64, child: u64 = 0, next: u64 = 0, n: u64 = 0, x: bool = false, y: bool = false, mark: u8 = 0 }
+
+/// `spine` is the path of open nodes. `cur` is the last child of its end, or 0.
+/// `plain` leaves out tables and footnotes, so that `[^a]: b` is a link reference definition.
+/// `quotes` holds the places in `spine` of the block quotes, in order.
+priv struct Tree { nodes: Vec<Node>, spine: Vec<u64>, quotes: Vec<u64> = [], cur: u64, plain: bool = false }
+
+priv fn node(body: Body, s: u64, e: u64) -> Node { Node { body, s, e } }
+
+priv fn create(mut t: Tree, n: Node) -> u64 {
+    t.nodes.push(n)
+    t.nodes.len() - 1
+}
+
+priv fn append(mut t: Tree, n: Node) -> u64 {
+    let ix = create(mut t, n)
+    if t.cur != 0 { t.nodes[t.cur].next = ix }
+    else if t.spine.len() > 0 { let up = t.spine[t.spine.len() - 1]; t.nodes[up].child = ix }
+    t.cur = ix
+    ix
+}
+
+priv fn append_text(mut t: Tree, s: u64, e: u64, escaped: bool) {
+    if e <= s { return }
+    if t.cur != 0 && t.nodes[t.cur].body == .Text && t.nodes[t.cur].e == s { t.nodes[t.cur].e = e; return }
+    let n = node(.Text, s, e)
+    n.x = escaped
+    let _ = append(mut t, n)
+}
+
+priv fn descend(mut t: Tree) {
+    if t.nodes[t.cur].body == .Quote { t.quotes.push(t.spine.len()) }
+    t.spine.push(t.cur)
+    t.cur = t.nodes[t.cur].child
+}
+
+/// Closes the innermost open node and returns it, or 0 when none is open.
+priv fn ascend(mut t: Tree) -> u64 {
+    if t.spine.len() == 0 { return 0 }
+    let last = t.spine.len() - 1
+    t.cur = t.spine[last]
+    t.spine.truncate(last)
+    let quotes = t.quotes.len()
+    if quotes > 0 && t.quotes[quotes - 1] == last { t.quotes.truncate(quotes - 1) }
+    t.cur
+}
+
+priv fn parent(t: Tree) -> u64 { if t.spine.len() == 0 { 0 } else { t.spine[t.spine.len() - 1] } }
+priv fn parent_is(t: Tree, body: Body) -> bool { t.nodes[parent(t)].body == body }
+
+/// Whether text here is in a table, where `\|` stands for `|`.
+priv fn in_table(t: Tree) -> bool {
+    let i = t.spine.len()
+    while i > 0 {
+        i -= 1
+        let b = t.nodes[t.spine[i]].body
+        if b == .Table { return true }
+        let inside = b is .MaybeEmphasis | .MaybeCode | .MaybeHtml | .MaybeLinkOpen | .MaybeLinkClose | .MaybeImage | .Emphasis | .Strong
+            | .Strikethrough | .Code | .Link | .Image | .FootnoteReference | .Task | .InlineHtml | .OwnedHtml | .Synthetic | .Html | .Text
+            | .SoftBreak | .HardBreak | .TableHead | .TableRow | .TableCell
+        if !inside { return false }
+    }
+    false
+}
+
+/// The first of `at` and its siblings that ends after `ix`, or 0.
+priv fn sibling_after(t: Tree, at: u64, ix: u64) -> u64 {
+    let i = at
+    while i != 0 && t.nodes[i].e <= ix { i = t.nodes[i].next }
+    i
+}
+
+/// Passes the marker or indentation of one open container. False leaves `line` where it was.
+priv fn pass(n: Node, b: [u8], mut line: Line) -> bool {
+    let save = line
+    if n.body == .Quote {
+        let _ = space(b, mut line, 3)
+        if quote_marker(b, mut line) { return true }
+    } else {
+        let want: u64 = if n.body == .Item { n.n } else if n.body == .Footnote { 4 } else { return true }
+        if space(b, mut line, want) || at_eol(b, line) { return true }
+    }
+    line = save
+    false
+}
+
+/// Passes the open containers that go on in this line and returns their count. An empty rest of the line
+/// goes on with every container but a quote, so many empty lines in deep lists do not visit each of them.
+priv fn containers(t: Tree, b: [u8], mut line: Line) -> u64 {
+    for i in 0..t.spine.len() {
+        if line.spaces == 0 && at_eol(b, line) {
+            let next = t.quotes.view_of().partition_point({ place => place < i })
+            return if next < t.quotes.len() { t.quotes[next] } else { t.spine.len() }
+        }
+        if !pass(t.nodes[t.spine[i]], b, mut line) { return i }
+    }
+    t.spine.len()
+}
+
+/// The same at the start of a block. It also notes in each list (`y`) that its last line was empty, so that a run of
+/// empty lines does not walk deeply nested lists again.
+priv fn containers_of_block(mut t: Tree, b: [u8], mut line: Line) -> u64 {
+    let count = t.spine.len()
+    for i in 0..count {
+        let at = t.spine[i]
+        if t.nodes[at].body == .List {
+            let eol = at_eol(b, line)
+            if eol && t.nodes[at].y && line.spaces == 0 { return count }
+            t.nodes[at].y = eol
+        }
+        if !pass(t.nodes[at], b, mut line) {
+            for k in i + 1..count { let rest = t.spine[k]; if t.nodes[rest].body == .List { t.nodes[rest].y = false } }
+            return i
+        }
+    }
+    count
+}
+
+/// Where the text of a line starts, after the markers of the open containers.
+priv fn skip_prefix(t: Tree, b: [u8], at: u64) -> u64 {
+    let line = line_at(at)
+    let _ = containers(t, b, mut line)
+    line.ix
+}

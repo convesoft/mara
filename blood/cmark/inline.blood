@@ -1,0 +1,421 @@
+/// The second pass: code spans, HTML and links, then emphasis. It runs on one block when its first possible markup is reached.
+namespace cmark
+
+@derive(Copy, Eq)
+priv enum Opener { Link, Image, Disabled }
+@derive(Copy)
+priv struct Bracket { at: u64, kind: Opener }
+/// An open delimiter run: its first node, what is left of it, its whole length, its byte and whether it could also close.
+@derive(Copy)
+priv struct Run { at: u64, left: u64, whole: u64, c: u8, both: bool }
+/// Backtick runs of one length in source order. Those before `head` are used.
+priv struct Ticks { nodes: Vec<u64>, head: u64 }
+
+priv struct Inlines {
+    /// How much more text references may copy from definitions, against quadratic growth.
+    copies: u64
+    brackets: Vec<Bracket> = []
+    /// The brackets before this one are disabled already.
+    disabled: u64 = 0
+    runs: Vec<Run> = []
+    /// Below these indices of `runs` no match exists: `_` and `*` that cannot do both, then each with length mod 3, then `~`.
+    floors: [u64; 9] = [0; 9]
+    ticks: Vec<Ticks> = []
+    ticks_of: std.BTreeMap<u64, u64>
+    first_tick: bool = true
+    guard: Guard = Guard {}
+}
+
+priv fn resolve(mut p: Parse, b: [u8]) {
+    links(mut p, b[0..p.tree.nodes[parent(p.tree)].e])
+    emphasis(mut p, b)
+}
+
+priv fn as_text(mut t: Tree, at: u64) { t.nodes[at].body = .Text; t.nodes[at].x = false }
+/// Cuts what a link or tag has used off the start of the node after it.
+priv fn start_after(mut t: Tree, at: u64, ix: u64) { if at != 0 && t.nodes[at].s < ix { t.nodes[at].s = ix } }
+
+/// `b` ends where the block ends.
+priv fn links(mut p: Parse, b: [u8]) {
+    let at = p.tree.cur
+    let prev: u64 = 0
+    while at != 0 {
+        let n = p.tree.nodes[at]
+        if n.body == .MaybeHtml { html_or_autolink(mut p, b, at) }
+        else if n.body == .MaybeCode { code_span(mut p, b, at) }
+        else if n.body == .MaybeLinkOpen || n.body == .MaybeImage {
+            as_text(mut p.tree, at)
+            p.inline.brackets.push(Bracket { at, kind: if n.body == .MaybeImage { .Image } else { .Link } })
+        } else if n.body == .MaybeLinkClose { at = close_bracket(mut p, b, at, prev, n.x) }
+        prev = at
+        at = p.tree.nodes[at].next
+    }
+    p.inline.brackets.clear()
+    p.inline.disabled = 0
+    clear_ticks(mut p.inline)
+}
+
+priv fn html_or_autolink(mut p: Parse, b: [u8], at: u64) {
+    let next = p.tree.nodes[at].next
+    if next == 0 { as_text(mut p.tree, at); return }
+    let s = p.tree.nodes[next].s
+    let end: u64 = 0
+    if autolink(b, s) is .Some((after, mail)) {
+        end = after
+        let label = create(mut p.tree, node(.Text, p.tree.nodes[at].s + 1, after - 1))
+        p.targets.push(Target { form: if mail { .Email } else { .Autolink }, dest: text_of(b, s, after - 1), title: "", label: "" })
+        p.tree.nodes[at].body = .Link
+        p.tree.nodes[at].n = p.targets.len() - 1
+        p.tree.nodes[at].child = label
+    } else if is_at(b, s, '!') || is_at(b, s, '?') {
+        let found = if b[s] == '!' { html_declaration(b, s + 1, mut p.inline.guard) } else { html_processing(b, s + 1, mut p.inline.guard) }
+        let .Some(after) = found else { as_text(mut p.tree, at); return }
+        end = after
+        p.tree.nodes[at].body = .InlineHtml
+    } else {
+        let .Some((after, kept)) = html_tag(p.tree, b, s - 1, true) else { as_text(mut p.tree, at); return }
+        end = after
+        p.tree.nodes[at].body = .InlineHtml
+        if !kept.is_empty() { p.owned.push(move kept); p.tree.nodes[at].body = .OwnedHtml; p.tree.nodes[at].n = p.owned.len() - 1 }
+    }
+    let rest = sibling_after(p.tree, next, end)
+    p.tree.nodes[at].e = end
+    p.tree.nodes[at].next = rest
+    start_after(mut p.tree, rest, end)
+}
+
+// Code spans
+
+priv fn clear_ticks(mut i: Inlines) { i.ticks.clear(); i.ticks_of.clear(); i.first_tick = true }
+
+priv fn next_ticks(mut i: Inlines, open: u64, n: u64) -> u64 {
+    let .Some(which) = i.ticks_of.get_cloned(n) else { return 0 }
+    while i.ticks[which].head < i.ticks[which].nodes.len() {
+        let head = i.ticks[which].head
+        i.ticks[which].head = head + 1
+        let found = i.ticks[which].nodes[head]
+        if found > open { return found }
+    }
+    0
+}
+
+priv fn code_span(mut p: Parse, b: [u8], at: u64) {
+    let escaped = p.tree.nodes[at].x
+    let n = if escaped { p.tree.nodes[at].n - 1 } else { p.tree.nodes[at].n }
+    let found: u64 = 0
+    if n > 0 && p.inline.ticks.len() > 0 { found = next_ticks(mut p.inline, at, n) }
+    else if n > 0 {
+        // The first search notes the runs that it passes. If it fails, they serve every later one.
+        let i = p.tree.nodes[at].next
+        while i != 0 {
+            let x = p.tree.nodes[i]
+            if x.body == .MaybeCode {
+                if x.n == n { found = i; clear_ticks(mut p.inline); break }
+                if p.inline.first_tick { p.inline.first_tick = false } else {
+                    let which = p.inline.ticks_of.get_cloned(x.n) ?? p.inline.ticks.len()
+                    if which == p.inline.ticks.len() { p.inline.ticks.push(Ticks { nodes: [], head: 0 }); p.inline.ticks_of.insert(x.n, which) }
+                    p.inline.ticks[which].nodes.push(i)
+                }
+            }
+            i = x.next
+        }
+    }
+    if found == 0 { as_text(mut p.tree, at); return }
+    let text = code_text(p.tree, b, p.tree.nodes[at].e, p.tree.nodes[found].s)
+    p.owned.push(move text)
+    let which = p.owned.len() - 1
+    if escaped {
+        // The first backtick is escaped, and the span starts with the second.
+        let s = p.tree.nodes[at].s + 1
+        as_text(mut p.tree, at)
+        p.tree.nodes[at].e = s
+        p.tree.nodes[at].next = found
+        p.tree.nodes[found].body = .Code
+        p.tree.nodes[found].n = which
+        p.tree.nodes[found].s = s
+    } else {
+        p.tree.nodes[at].body = .Code
+        p.tree.nodes[at].n = which
+        p.tree.nodes[at].e = p.tree.nodes[found].e
+        p.tree.nodes[at].next = p.tree.nodes[found].next
+    }
+}
+
+priv fn code_text(t: Tree, whole: [u8], s: u64, e: u64) -> str {
+    let b = whole[0..e]
+    let table = in_table(t)
+    let out = std.bytes.Bytes.new()
+    let mark = s
+    let i = s
+    while i < e {
+        if b[i] == '\r' || b[i] == '\n' {
+            out.push_bytes(b[mark..i])
+            out.push_byte(' ')
+            i = skip_prefix(t, b, i + 1)
+            mark = i
+        } else if table && b[i] == '\\' && is_at(b, i + 1, '|') {
+            out.push_bytes(b[mark..i])
+            out.push_byte('|')
+            i += 2
+            mark = i
+        } else { i += 1 }
+    }
+    out.push_bytes(b[mark..e])
+    let text = out.view_of()
+    let n = text.len
+    let spaces = for c in text { if c != ' ' { break false } } else { true }
+    if !spaces && text[0] == ' ' && text[n - 1] == ' ' { text_of(text, 1, n - 1) } else { text_of(text, 0, n) }
+}
+
+// Links and images
+
+/// Handles `]` and returns the node after which the pass goes on.
+priv fn close_bracket(mut p: Parse, b: [u8], at: u64, prev: u64, fresh: bool) -> u64 {
+    as_text(mut p.tree, at)
+    let count = p.inline.brackets.len()
+    if count == 0 { return at }
+    let open = p.inline.brackets[count - 1]
+    p.inline.brackets.truncate(count - 1)
+    p.inline.disabled = std.num.min(p.inline.disabled, count - 1)
+    if open.kind == .Disabled || (open.kind == .Link && parent_is(p.tree, .Link)) { return at }
+    let next = p.tree.nodes[at].next
+    let close = p.tree.nodes[at].e
+    if inline_target(p.tree, b, close, next) is .Some((end, target)) {
+        if prev != 0 { p.tree.nodes[prev].next = 0 }
+        let rest = sibling_after(p.tree, next, end)
+        p.tree.nodes[open.at].child = p.tree.nodes[open.at].next
+        make_link(mut p, open, move target, end, rest)
+        start_after(mut p.tree, rest, end)
+        return open.at
+    }
+
+    // `[text][label]`, `[label][]` or `[label]`.
+    let form = Form.Shortcut
+    let rest = next
+    let end = close
+    let label = ""
+    let note = false
+    if next != 0 {
+        let s = p.tree.nodes[next].s
+        if has(b, s, "[]") { form = .Collapsed; rest = p.tree.nodes[p.tree.nodes[next].next].next }
+        else if bracket_label(p.tree, b, s) is .Some((after, text, false)) {
+            form = .Reference
+            end = after
+            label = text.clone()
+            let last = sibling_after(p.tree, next, after - 1)
+            if last == 0 { return at }
+            // Its own `]` is no reference to try again.
+            p.tree.nodes[last].body = .MaybeLinkClose
+            p.tree.nodes[last].x = false
+            rest = p.tree.nodes[last].next
+        }
+    }
+    if form != .Reference {
+        if !fresh { return at }
+        let s = p.tree.nodes[open.at].e - 1
+        let .Some((after, text, is_note)) = bracket_label(p.tree, b[0..close], s) else { return at }
+        if after != close { return at }
+        label = text.clone()
+        note = is_note
+    }
+    let key = textnorm.label_key(label)
+    if note {
+        if !p.notes.contains(key) { return at }
+        let which = open.at
+        if open.kind == .Image {
+            // The `!` is text before the reference.
+            let s = p.tree.nodes[open.at].s
+            p.owned.push("!")
+            p.tree.nodes[open.at].body = .Synthetic
+            p.tree.nodes[open.at].n = p.owned.len() - 1
+            p.tree.nodes[open.at].next = at
+            p.tree.nodes[open.at].child = 0
+            p.tree.nodes[open.at].e = s + 1
+            p.tree.nodes[at].s = s + 1
+            which = at
+        }
+        p.owned.push(move label)
+        p.tree.nodes[which].body = .FootnoteReference
+        p.tree.nodes[which].n = p.owned.len() - 1
+        p.tree.nodes[which].next = next
+        p.tree.nodes[which].child = 0
+        p.tree.nodes[which].e = end
+        p.inline.brackets.clear()
+        p.inline.disabled = 0
+        return which
+    }
+    if p.inline.copies == 0 { return at }
+    let .Some(def) = p.defs.get_view(key) else { return at }
+    let target = Target { form, dest: def.dest.clone(), title: def.title.clone(), label: move label }
+    p.inline.copies -= std.num.min(p.inline.copies, target.dest.len() + target.title.len())
+    let first = p.tree.nodes[open.at].next
+    if first != at {
+        p.tree.nodes[open.at].child = first
+        if prev != 0 { p.tree.nodes[prev].next = 0 }
+    }
+    make_link(mut p, open, move target, end, rest)
+    open.at
+}
+
+priv fn make_link(mut p: Parse, open: Bracket, move target: Target, end: u64, rest: u64) {
+    p.targets.push(move target)
+    p.tree.nodes[open.at].body = if open.kind == .Image { .Image } else { .Link }
+    p.tree.nodes[open.at].n = p.targets.len() - 1
+    p.tree.nodes[open.at].e = end
+    p.tree.nodes[open.at].next = rest
+    if open.kind == .Image { return }
+    // A link holds no other link.
+    for i in p.inline.disabled..p.inline.brackets.len() { if p.inline.brackets[i].kind == .Link { p.inline.brackets[i].kind = .Disabled } }
+    p.inline.disabled = p.inline.brackets.len()
+}
+
+/// The `[label]` at `at`: the offset after it, its text and whether it is of a footnote.
+priv fn bracket_label(t: Tree, b: [u8], at: u64) -> Option<(u64, str, bool)> {
+    if at + 2 > b.len || b[at] != '[' { return .None }
+    let table = in_table(t)
+    if b[at + 1] == '^' && !is_at(b, at + 2, ']') {
+        if label_at(t, b, at + 2, .Refuse, table) is .Some((n, text)) { return .Some((at + n + 3, text.clone(), true)) }
+    }
+    if label_at(t, b, at + 1, .Skip, table) is .Some((n, text)) { .Some((at + n + 2, text.clone(), false)) } else { .None }
+}
+
+priv fn separator(t: Tree, b: [u8], at: u64) -> u64 {
+    let i = past_blanks(b, at)
+    if eol(b, i) is .Some(n) { i = skip_prefix(t, b, i + n) }
+    past_blanks(b, i)
+}
+
+/// `(destination "title")` at `at`. `next` is the node after the closing bracket.
+priv fn inline_target(t: Tree, b: [u8], at: u64, next: u64) -> Option<(u64, Target)> {
+    if !is_at(b, at, '(') { return .None }
+    let .Some(dest) = link_dest(b, separator(t, b, at + 1)) else { return .None }
+    let i = separator(t, b, dest.after)
+    let title = ""
+    if inline_title(t, b, i, next) is .Some((after, text)) { title = text.clone(); i = separator(t, b, after) }
+    if !is_at(b, i, ')') { return .None }
+    .Some((i + 1, Target { form: .Inline, dest: unescape(b, dest.s, dest.e, in_table(t)), title, label: "" }))
+}
+
+priv fn inline_title(t: Tree, b: [u8], at: u64, next: u64) -> Option<(u64, str)> {
+    if at >= b.len || (b[at] != '\'' && b[at] != '"' && b[at] != '(') { return .None }
+    let end: u8 = if b[at] == '(' { ')' } else { b[at] }
+    let table = in_table(t)
+    let out = std.bytes.Bytes.new()
+    let i = at + 1
+    let mark = i
+    // Nodes and offsets only go up, so each search goes on from the last.
+    let line = next
+    while i < b.len {
+        let c = b[i]
+        if c == end { out.push_bytes(b[mark..i]); return .Some((i + 1, std.text.from_utf8_lossy(out.view_of()))) }
+        if c == b[at] { return .None }
+        if c == '\n' || c == '\r' {
+            line = sibling_after(t, line, i + 1)
+            if line != 0 && t.nodes[line].s > i { out.push_bytes(b[mark..i]); out.push_byte('\n'); i = t.nodes[line].s; mark = i; continue }
+        }
+        if c == '&' {
+            let (n, value) = entity(b, i)
+            if n > 0 { out.push_bytes(b[mark..i]); out.push_str(value); i += n; mark = i; continue }
+        }
+        if table && c == '\\' && has(b, i + 1, "\\|") { out.push_bytes(b[mark..i]); i += 2; mark = i }
+        if c == '\\' && i + 1 < b.len && is_ascii_punctuation(b[i + 1]) { out.push_bytes(b[mark..i]); i += 1; mark = i }
+        i += 1
+    }
+    .None
+}
+
+// Emphasis
+
+priv fn floor(i: Inlines, c: u8, n: u64, both: bool) -> u64 {
+    if c == '~' { return i.floors[8] }
+    let (one, three): (u64, u64) = if c == '_' { (0, 2) } else { (1, 5) }
+    if both { i.floors[three + n % 3] } else { std.num.min(i.floors[three + n % 3], i.floors[one]) }
+}
+priv fn raise_floor(mut i: Inlines, c: u8, n: u64, both: bool) {
+    let to = i.runs.len()
+    if c == '~' { i.floors[8] = to; return }
+    let (one, three): (u64, u64) = if c == '_' { (0, 2) } else { (1, 5) }
+    i.floors[three + n % 3] = to
+    if !both { i.floors[one] = to }
+}
+priv fn run_as_text(mut t: Tree, r: Run) { for k in 0..r.left { as_text(mut t, r.at + k) } }
+
+/// Takes the nearest open run that the closing run matches. The runs after it become text.
+priv fn opening(mut i: Inlines, mut t: Tree, c: u8, n: u64, both: bool) -> Option<Run> {
+    let low = std.num.min(i.runs.len(), floor(i, c, n, both))
+    let k = i.runs.len()
+    while k > low {
+        k -= 1
+        let r = i.runs[k]
+        if r.c != c || (c == '~' && n != r.whole) { continue }
+        if (!both && !r.both) || (n + r.whole) % 3 != 0 || n % 3 == 0 {
+            for later in k + 1..i.runs.len() { run_as_text(mut t, i.runs[later]) }
+            i.runs.truncate(k)
+            for f in 0..9 { if i.floors[f] > k { i.floors[f] = k } }
+            return .Some(r)
+        }
+    }
+    raise_floor(mut i, c, n, both)
+    .None
+}
+priv fn push_run(mut i: Inlines, r: Run) {
+    if r.c == '~' { i.floors[8] = std.num.min(i.floors[8], i.runs.len()) }
+    i.runs.push(r)
+}
+
+priv fn emphasis(mut p: Parse, b: [u8]) {
+    let prev: u64 = 0
+    let cur = p.tree.cur
+    while cur != 0 {
+        let n = p.tree.nodes[cur]
+        if n.body != .MaybeEmphasis {
+            if n.body == .HardBreak && n.x && n.next == 0 {
+                p.owned.push("\\")
+                p.tree.nodes[cur].body = .Synthetic
+                p.tree.nodes[cur].n = p.owned.len() - 1
+            }
+            prev = cur
+            cur = n.next
+            continue
+        }
+        let whole = n.n
+        let left = whole
+        let c = b[n.s]
+        let both = n.x && n.y
+        let at = cur
+        while n.y && left > 0 {
+            let .Some(r) = opening(mut p.inline, mut p.tree, c, whole, both) else { break }
+            if prev != 0 { p.tree.nodes[prev].next = 0 }
+            let used = std.num.min(left, r.left)
+            let outer = r.at + r.left - used
+            // From the inside out, two delimiters at a time.
+            let start = r.at + r.left
+            let end = at - 1
+            while start > outer {
+                let step: u64 = if start > outer + 1 { 2 } else { 1 }
+                let root = start - step
+                end += step
+                p.tree.nodes[root].body = if c == '~' { .Strikethrough } else if step == 2 { .Strong } else { .Emphasis }
+                p.tree.nodes[root].e = p.tree.nodes[end].e
+                p.tree.nodes[root].child = start
+                p.tree.nodes[root].next = 0
+                start = root
+            }
+            prev = outer
+            cur = p.tree.nodes[at + used - 1].next
+            p.tree.nodes[outer].next = cur
+            if r.left > used { push_run(mut p.inline, Run { at: r.at, left: r.left - used, whole: r.whole, c, both: r.both }) }
+            left -= used
+            if left > 0 { at = cur }
+        }
+        if left > 0 {
+            if n.x { push_run(mut p.inline, Run { at, left, whole, c, both }) }
+            else { for k in 0..left { as_text(mut p.tree, at + k) } }
+            prev = at + left - 1
+            cur = p.tree.nodes[prev].next
+        }
+    }
+    for r in p.inline.runs { run_as_text(mut p.tree, r) }
+    p.inline.runs.clear()
+    p.inline.floors = [0; 9]
+}

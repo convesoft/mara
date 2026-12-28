@@ -1,0 +1,7 @@
+/// The WebAssembly module of `docprobe`.
+Package {
+    name: "docprobe_web"
+    caps: []
+    deps: [Dep { name: "docprobe", caps: [] }]
+    ffi: Ffi { symbols: ["docprobe_run"] }
+}

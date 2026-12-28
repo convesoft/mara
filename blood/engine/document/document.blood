@@ -1,0 +1,433 @@
+/// A Markdown document as items, metadata rows, links and problems, as in
+/// `crates/mara-engine/src/document.rs`. It is read once with `cmark`, and the result depends only on
+/// its bytes: the schema and the path are applied later. Every byte range is of the document as
+/// supplied.
+namespace engine.document
+
+/// The version of everything that `parse` derives from the bytes of a document, search words included,
+/// as `PARSER_VERSION` of the Rust engine, which gives the same. A change to any of it takes a new
+/// version, which changes every `DocumentKey`.
+pub const PARSER_VERSION: u32 = 17
+
+/// The most bytes of a document, so that every offset fits the `at` of a `Posting`. A longer document is
+/// refused before it is read.
+pub const MAX_DOCUMENT_BYTES: u64 = 0xffff_ffff
+
+/// The key of a parsed document: the parser version and the hash of the file.
+@derive(Copy, Eq, Show)
+pub struct DocumentKey {
+    pub parser_version: u32
+    pub file: [u8; 32]
+}
+
+/// The key of the document whose contents hash to `file`.
+pub fn DocumentKey.new(file: [u8; 32]) -> DocumentKey { DocumentKey { parser_version: PARSER_VERSION, file } }
+
+/// A parsed document.
+@derive(Eq)
+pub struct Document {
+    /// In source order.
+    pub items: Vec<Item> = []
+    /// In source order.
+    pub units: Vec<Unit> = []
+    /// The mentions outside every item, in source order.
+    pub mentions: Vec<Link> = []
+    /// The search words of the items and narrative units, each once, in the order of their bytes.
+    pub words: Vec<Word> = []
+    /// Each top-level block, in source order.
+    pub blocks: Vec<engine.Span> = []
+    /// Each link reference definition that a link can resolve to, the first of its label, in source order.
+    pub definitions: Vec<engine.Span> = []
+    /// Every link, image and footnote reference, in source order, as resolved.
+    pub references: Vec<Reference> = []
+    /// The Markdown of shared notes, for the read-back of an edit that replaces their source.
+    pub footnotes: Footnotes = Footnotes {}
+    /// Each region that lacks only its MID anchor, in source order. Fix adds the anchor.
+    pub anchorless: Vec<Anchorless> = []
+    /// Where reading started a region without a `---` before it: at a heading followed by the table of an
+    /// item, or at the paragraph of inline HTML right before that heading. Fix inserts the `---` there.
+    pub unseparated: Vec<u64> = []
+    /// Whether none of the contents was read, for the reason that the one problem gives.
+    priv refused: bool = false
+    /// In the order of their lines.
+    priv problems: Vec<Problem> = []
+}
+
+/// A search word and the items and narrative units whose text holds it.
+@derive(Eq)
+pub struct Word {
+    pub text: str
+    /// Each node and zone once, in source order of the nodes and then in the order of the zones.
+    pub postings: Vec<Posting>
+}
+
+/// A node that holds a word, the zone of the node that holds it, and where it first occurs there.
+@derive(Copy, Eq)
+pub struct Posting {
+    pub node: Node
+    pub zone: Zone
+    /// Where the first occurrence starts in the document. For a word that starts in a decoded entity, or
+    /// in a code span over several lines, where that entity or code span starts.
+    pub at: u32
+}
+
+/// An item or a narrative unit, by its index in `Document.items` or `Document.units`.
+@derive(Copy, Eq)
+pub enum Node { Item(u64), Unit(u64) }
+
+/// Where in a node a search word occurs. The variants stand in the order of the postings.
+@derive(Copy, Eq)
+pub enum Zone {
+    /// The MID or an `ID` value of an item.
+    Id
+    /// The heading of an item.
+    Title
+    /// A heading in the body of an item, or the heading that starts a narrative unit.
+    Heading
+    /// Another metadata value of an item. Of a link, its text.
+    Metadata
+    /// Any other text, but neither HTML nor link destinations.
+    Body
+}
+
+/// Whether a match here outranks one in the body or a field (REQ-SEARCH-RANKING).
+pub fn Zone.ranks_high(zone: Zone) -> bool { zone is .Id | .Title | .Heading }
+
+/// A complete item: anchor, heading and a metadata table with a `Type` row.
+@derive(Eq)
+pub struct Item {
+    pub mid: str
+    /// The text of the heading, without its Markdown syntax.
+    pub title: str
+    /// The metadata rows that have a key and a value, in source order, the header row first. A row with
+    /// more than two cells holds its first two.
+    pub rows: Vec<Row>
+    /// The mentions in the heading and the body.
+    pub mentions: Vec<Link>
+    /// From the anchor to the end of the last block.
+    pub span: engine.Span
+    /// Where the region ends: after trailing white space and link definitions, but before the separator or
+    /// the first block of the next region.
+    pub region_end: u64
+    /// The line of the anchor.
+    pub line: u64
+    /// The line of the last byte.
+    pub end_line: u64
+    /// The text after the anchor in its paragraph, when the anchor is merged into one, which starts the
+    /// body. Empty at the start of the item otherwise.
+    pub lead: engine.Span
+    /// The metadata table, from its first `|` to the end of the text of its last row.
+    pub table: engine.Span
+    /// The blocks after the metadata table. Empty at the end of the table when there are none.
+    pub body: engine.Span
+}
+
+/// The value of the first row whose key matches the schema name `name`.
+pub fn Item.value(item: Item, name: str) -> Option<view str> from { item } {
+    let at = item.rows.view_of().find_index({ row => row.name == name }) ?? { return .None }
+    .Some(item.rows[at].value)
+}
+
+/// The schema name of the type of the item, from its first `Type` row.
+pub fn Item.kind(item: Item) -> str {
+    if item.value("type") is .Some(value) { textnorm.label_name(value) } else { "" }
+}
+
+/// A region that would be an item but for its MID anchor: a heading, then a metadata table with a
+/// `Type` row.
+@derive(Eq)
+pub struct Anchorless {
+    /// From the heading to the end of the last block.
+    pub span: engine.Span
+    pub heading: engine.Span
+    /// The metadata rows, read as those of an item.
+    pub rows: Vec<Row>
+    /// The line of the heading.
+    pub line: u64
+}
+
+/// A narrative unit: in a region that is no item, a heading and the blocks up to the next heading, or
+/// the blocks before the first heading.
+@derive(Eq)
+pub struct Unit {
+    /// The text of the heading that starts the unit, without its Markdown syntax.
+    pub heading: Option<str>
+    pub span: engine.Span
+    pub line: u64
+    /// Its mentions in `Document.mentions`.
+    pub mentions: Indices
+}
+
+/// The places from `start` up to but not including `end` in a list.
+@derive(Copy, Eq, Show)
+pub struct Indices { pub start: u64, pub end: u64 }
+
+/// One `Key | Value` row of a metadata table.
+@derive(Eq)
+pub struct Row {
+    /// The key as written.
+    pub key: str
+    /// The schema name that the key matches (`textnorm.label_name`).
+    pub name: str
+    /// The value as written, with `\|` read as `|`.
+    pub value: str
+    /// The text of the value without Markdown syntax: of a link its text without its destination, and no
+    /// HTML. Each run of white space, and each HTML tag, is one space.
+    pub text: str
+    /// The link that is the whole value, if it is one.
+    pub link: Option<Link>
+    pub line: u64
+    /// The text of the row, without the spaces and the line ending around it.
+    pub span: engine.Span
+    /// The value as written, without the spaces around it.
+    pub value_span: engine.Span
+}
+
+/// A Markdown link.
+@derive(Eq)
+pub struct Link {
+    /// The text of the link, without its Markdown syntax.
+    pub text: str
+    /// The destination before its first `#`, including any query.
+    pub path: str
+    /// The destination after its first `#`.
+    pub fragment: Option<str>
+    /// The whole link.
+    pub span: engine.Span
+    pub line: u64
+}
+
+/// The Markdown inside the footnote definitions, each event once, also where definitions nest.
+@derive(Eq)
+pub struct Footnotes {
+    /// The first definition of each label, in source order.
+    pub first: Vec<Footnote> = []
+    /// With an empty `at` and no `definition`, so that equal notes at other places are equal.
+    pub events: Vec<cmark.Event> = []
+}
+
+@derive(Copy, Eq)
+pub struct Footnote {
+    /// The byte where the definition starts.
+    pub start: u64
+    /// How many definitions the label has, this one included.
+    pub matches: u64
+    /// In `Footnotes.events`.
+    pub events: Indices
+    /// In `Document.references`.
+    pub references: Indices
+}
+
+/// The first definition of a label, if one starts at byte `start`.
+pub fn Footnotes.at(notes: Footnotes, start: u64) -> Option<Footnote> {
+    let index = notes.first.view_of().binary_search_by({ note => note.start.cmp(start) }) ?? { return .None }
+    .Some(notes.first[index])
+}
+
+/// A link, an image or a footnote reference, as the parser resolves it. Definitions count for the whole
+/// document, so what it reads as can depend on text elsewhere.
+@derive(Eq)
+pub struct Reference {
+    pub kind: ReferenceKind
+    /// The whole link, image or footnote reference.
+    pub span: engine.Span
+    /// Of an inline link, the closing bracket of its text.
+    pub inline_close: Option<u64> = .None
+    /// Where a link or an image leads, as resolved. Of a footnote reference, its label.
+    pub destination: str
+    /// The title of a link or an image, as resolved.
+    pub title: str = ""
+    /// The definition that decides it: the first of its label. `.None` for an inline link or image, and for
+    /// an autolink.
+    pub definition: Option<engine.Span> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ReferenceKind { Link, Image, Footnote }
+
+/// The end of a raw HTML block for GitHub but not for Mara, so what follows it is not read.
+@derive(Eq)
+pub struct MissedEnd {
+    /// Where the line with the end tag starts.
+    pub offset: u64
+    pub line: u64
+    pub message: str
+}
+
+@derive(Eq)
+priv struct Problem { code: str, message: str, offset: u64, line: u64 }
+
+/// The HTML endings that Mara misses, in the order of their lines.
+pub fn Document.missed_ends(document: Document) -> Vec<MissedEnd> {
+    [MissedEnd { offset: problem.offset, line: problem.line, message: problem.message.clone() }
+        for problem in document.problems if problem.code == END_TAG_CASE || problem.code == END_TAG_MISMATCH]
+}
+
+/// Whether the gap between two blocks, `gap` of `text`, can be split at byte `at` of it without cutting a
+/// link definition in two. Only definitions and white space in the gap produce no blocks.
+pub fn Document.definition_boundary(document: Document, text: str, gap: engine.Span, at: u64) -> bool {
+    let right = trim(text, at, gap.end()).start()
+    if right == gap.end() || is_blank(text[gap.start()..at]) { return true }
+    // A destination or title on a line of its own can go on with the definition before it. So the next
+    // line that is not blank must start a new label.
+    if text.byte(right) != '[' { return false }
+    let definitions = document.definitions.view_of()
+    let next = definitions.partition_point({ span => span.start() < at })
+    if next < definitions.len() && definitions[next].start() == right { return true }
+    // The parser reports only the first definition of a label. For a shadowed one, look only at the text
+    // that no definition accounts for: a part of a definition makes a block.
+    let start = gap.start()
+    if next > 0 {
+        let previous = definitions[next - 1].end()
+        if previous > at { return false }
+        start = std.num.max(start, previous)
+    }
+    if trim(text, start, at).len() == 0 { return true }
+    let rest = text[start..at].clone()
+    cmark.is_empty(lone_cr_as_lf(rest))
+}
+
+/// The problems found, as diagnostics of the document at `path`, in the order of their lines. Every one is
+/// an error.
+pub fn Document.diagnostics(document: Document, path: str) -> Vec<engine.Diagnostic> {
+    [engine.Diagnostic.error(problem.code, path, problem.line, problem.message.clone()) for problem in document.problems]
+}
+
+/// Why nothing of the document at `path` was read, or `.None` when it was read, with or without problems
+/// in its contents.
+pub fn Document.refusal(document: Document, path: str) -> Option<engine.Diagnostic> {
+    if !document.refused { return .None }
+    let problem: view Problem = document.problems[0]
+    .Some(engine.Diagnostic.error(problem.code, path, problem.line, problem.message.clone()))
+}
+
+// @mara implements REQ-SOURCE-IS-PUBLISHED-FORM
+// @mara implements ADR-READ-BACK-EVERY-EDIT
+/// Parses the contents of one document and counts one parse in `work`.
+pub fn parse(contents: [u8], mut work: engine.WorkCounts) -> Document { parse_within(contents, MAX_DOCUMENT_BYTES, mut work) }
+
+/// The same, refusing a document of more than `limit` bytes, at most `MAX_DOCUMENT_BYTES`.
+priv fn parse_within(contents: [u8], limit: u64, mut work: engine.WorkCounts) -> Document {
+    work.parses += 1
+    let size = contents.len()
+    if size > std.num.min(limit, MAX_DOCUMENT_BYTES) {
+        let message = "the document holds $size bytes, more than the $limit Mara reads, so none of its items is read: split it into smaller documents"
+        return Document { refused: true, problems: [Problem { code: "document-too-large", message, offset: 0, line: 1 }] }
+    }
+    let lines = engine.LineIndex.new(contents)
+    let text = try { std.text.from_utf8_slice(contents)? } catch {
+        std.Malformed { at } => {
+            // `at` can lie inside the character that is none.
+            let offset = std.bytes.utf8_safe_prefix_len(contents, at)
+            let message = "the document is not UTF-8 text, so none of its items is read"
+            return Document { refused: true, problems: [Problem { code: "invalid-utf8", message, offset, line: lines.line(offset) }] }
+        }
+    }
+    read(lone_cr_as_lf(text), lines)
+}
+
+/// What the references of a document need until its last event.
+priv struct Resolver {
+    /// The place in `Footnotes.first` of each folded label. An ordered map, so that no labels can be chosen
+    /// to collide.
+    labels: std.BTreeMap<str, u64>
+    /// The definition of each entry of `Footnotes.first`, without the white space after it.
+    notes: Vec<engine.Span> = []
+    /// Each footnote reference by its place in `Document.references`, with its folded label.
+    pending: Vec<(u64, str)> = []
+    /// The open footnote definitions: the place in `Footnotes.first`, or `.None` for a later one of a label.
+    open: Vec<Option<u64>> = []
+    /// The open links: the place in `Document.references` of an inline one, `.None` for another.
+    links: Vec<Option<u64>> = []
+    /// Where the last event ended.
+    previous: u64 = 0
+}
+
+priv fn read(text: str, move lines: engine.LineIndex) -> Document {
+    // Front matter is not Markdown, so an item in it would be lost without a word.
+    let (start, anchors) = front_matter(text)
+    let skipped = [Problem {
+        code: "item-in-front-matter"
+        message: "the anchor of MID ${anchor.mid} is inside the front matter that the `---` on the first line opens, so its item is not read; a file never starts with `---`"
+        offset: anchor.offset
+        line: lines.line(anchor.offset)
+    } for anchor in anchors]
+    let reader = new_reader(lines)
+    let resolver = Resolver { labels: std.BTreeMap.new() }
+    let definitions = cmark.each(text[start..text.len()]) { move event =>
+        event.at = cmark.Range { start: event.at.start + start, end: event.at.end + start }
+        // The parser's range of a collapsed reference `[label][]` ends before `[]`.
+        if event.form == .Collapsed && text.matches_at(event.at.end, "[]") { event.at.end += 2 }
+        resolve(mut resolver, mut reader.document, text, event, start)
+        read_event(mut reader, text, move event)
+    }
+    let document = finish_reader(move reader, text)
+    for (index, label) in resolver.pending {
+        if resolver.labels.get_cloned(label) is .Some(note) { document.references[index].definition = .Some(resolver.notes[note]) }
+    }
+    document.definitions = [span_of(each.start + start, each.end + start) for each in definitions]
+    // The front matter precedes every other line, so its problems come first.
+    if skipped.len() > 0 {
+        for problem in move std.mem.take(mut document.problems) { skipped.push(problem) }
+        document.problems = move skipped
+    }
+    document
+}
+
+/// Records what `event` tells of the references and footnotes. The Markdown starts at byte `start`.
+priv fn resolve(mut r: Resolver, mut document: Document, text: str, event: cmark.Event, start: u64) {
+    let at = span_of(event.at.start, event.at.end)
+    let place = document.references.len()
+    let ends = event.edge == .End
+    if event.kind == .Link && ends {
+        if r.links.try_pop() is .Some(.Some(index)) { document.references[index].inline_close = .Some(r.previous) }
+    } else if event.kind is .Link | .Image && !ends {
+        if event.kind == .Link { r.links.push(if event.form == .Inline { .Some(place) } else { .None }) }
+        let definition: Option<engine.Span> = .None
+        if event.definition is .Some(range) { definition = .Some(span_of(range.start + start, range.end + start)) }
+        document.references.push(Reference {
+            kind: if event.kind == .Link { .Link } else { .Image }
+            span: at
+            destination: event.text.clone()
+            title: event.title.clone()
+            definition
+        })
+    } else if event.kind == .FootnoteReference {
+        r.pending.push((place, event.label.clone()))
+        document.references.push(Reference { kind: .Footnote, span: at, destination: event.text.clone() })
+    } else if event.kind == .Footnote && !ends {
+        if r.labels.get_cloned(event.label) is .Some(first) {
+            document.footnotes.first[first].matches += 1
+            r.open.push(.None)
+        } else {
+            let first = r.notes.len()
+            r.labels.insert(event.label.clone(), first)
+            // Without the blank lines after it, as the reader keeps a block.
+            r.notes.push(span_of(at.start(), at.start() + textnorm.trim_end(text[at.start()..at.end()])))
+            let events = document.footnotes.events.len()
+            document.footnotes.first.push(Footnote {
+                start: at.start()
+                matches: 1
+                events: Indices { start: events, end: events }
+                references: Indices { start: place, end: place }
+            })
+            r.open.push(.Some(first))
+        }
+    } else if event.kind == .Footnote {
+        if r.open.try_pop() is .Some(.Some(first)) {
+            document.footnotes.first[first].events.end = document.footnotes.events.len()
+            document.footnotes.first[first].references.end = place
+        }
+    }
+    if !r.open.is_empty() {
+        let kept = event.clone()
+        kept.at = cmark.Range { start: 0, end: 0 }
+        kept.definition = .None
+        document.footnotes.events.push(kept)
+    }
+    // An empty label has no event of its own. The range of a collapsed image leaves out its final `[]`,
+    // also where it ends the text of a link.
+    r.previous = if event.kind == .Link && !ends { at.start() + 1 }
+        else if event.kind == .Image && ends && text.matches_at(at.end(), "[]") { at.end() + 2 }
+        else { at.end() }
+}

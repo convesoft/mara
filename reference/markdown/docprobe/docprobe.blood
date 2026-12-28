@@ -1,0 +1,255 @@
+/// The answers that oracle.rs also prints, byte for byte.
+namespace docprobe
+
+/// Reads the records of `input`, each its length in four bytes, the lowest first, and then its bytes. The
+/// answer to a record is the digest of all that is read from it, or with `full` that text after its length.
+pub fn run(input: [u8], full: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < input.len {
+        let size = input[at].to_u64() | input[at + 1].to_u64() << 8 | input[at + 2].to_u64() << 16 | input[at + 3].to_u64() << 24
+        at += 4
+        let answer = std.bytes.Bytes.new()
+        push_answer(mut answer, input[at..at + size])
+        at += size
+        if full {
+            out.push_u32_le(answer.len().to_u32())
+            out.push_bytes(answer.view_of())
+        } else { out.push_u64_le(digest(answer.view_of())) }
+    }
+    out
+}
+
+/// FNV-1a.
+@overflow(wrap)
+priv fn digest(bytes: [u8]) -> u64 {
+    let hash: u64 = 0xcbf29ce484222325
+    for byte in bytes { hash = (hash ^ byte.to_u64()) * 0x100000001b3 }
+    hash
+}
+
+priv fn number(mut out: std.bytes.Bytes, value: u64) {
+    out.push_u64(value)
+    out.push_byte(' ')
+}
+priv fn text(mut out: std.bytes.Bytes, value: str) {
+    number(mut out, value.len())
+    out.push_str(value)
+    out.push_byte(' ')
+}
+priv fn flag(mut out: std.bytes.Bytes, value: bool) { out.push_str(if value { "yes " } else { "no " }) }
+priv fn maybe(mut out: std.bytes.Bytes, value: Option<u64>) { if value is .Some(n) { number(mut out, n) } else { out.push_str("- ") } }
+priv fn span(mut out: std.bytes.Bytes, value: engine.Span) {
+    number(mut out, value.start())
+    number(mut out, value.end())
+}
+priv fn spans(mut out: std.bytes.Bytes, name: str, values: [engine.Span]) {
+    out.push_str(name)
+    for value in values { span(mut out, value) }
+    out.push_byte('\n')
+}
+
+priv fn push_answer(mut out: std.bytes.Bytes, record: [u8]) {
+    let source = try { std.text.from_utf8_slice(record)? } catch { std.Malformed { .. } => "" }
+    push_events(mut out, source)
+    flag(mut out, cmark.is_empty(source))
+    let work = engine.WorkCounts {}
+    push_document(mut out, source, engine.document.parse(record, mut work))
+    number(mut out, work.parses)
+    push_lines(mut out, source)
+}
+
+priv fn kind_name(kind: cmark.Kind) -> str {
+    match kind {
+        .Paragraph => "paragraph", .Heading => "heading", .Quote => "quote", .CodeBlock => "code-block"
+        .HtmlBlock => "html-block", .List => "list", .Item => "item", .Footnote => "footnote", .Table => "table"
+        .TableHead => "head", .TableRow => "row", .TableCell => "cell", .Emphasis => "emphasis", .Strong => "strong"
+        .Strikethrough => "strikethrough", .Link => "link", .Image => "image", .Text => "text", .Code => "code"
+        .Html => "html", .InlineHtml => "inline-html", .FootnoteReference => "note", .SoftBreak => "soft"
+        .HardBreak => "hard", .Rule => "rule", .Task => "task"
+    }
+}
+
+priv fn form_name(form: cmark.Form) -> str {
+    match form {
+        .None => "none", .Inline => "inline", .Reference => "reference", .Collapsed => "collapsed"
+        .Shortcut => "shortcut", .Autolink => "autolink", .Email => "email"
+    }
+}
+
+priv fn push_content(mut out: std.bytes.Bytes, event: cmark.Event) {
+    out.push_str(kind_name(event.kind))
+    out.push_byte(' ')
+    if event.edge == .End { out.push_str("end "); return }
+    match event.kind {
+        .Text | .Code | .Html | .InlineHtml | .FootnoteReference | .Footnote => text(mut out, event.text)
+        .Link | .Image => {
+            out.push_str(form_name(event.form))
+            out.push_byte(' ')
+            text(mut out, event.text)
+            text(mut out, event.title)
+            text(mut out, event.label)
+        }
+        .Heading | .List | .Task => maybe(mut out, event.number)
+        .Table => text(mut out, event.label)
+        .CodeBlock => {
+            flag(mut out, event.number.is_some())
+            text(mut out, event.text)
+        }
+        _ => {}
+    }
+}
+
+priv fn push_events(mut out: std.bytes.Bytes, source: str) {
+    let definitions = cmark.each(source) { move event =>
+        number(mut out, event.at.start)
+        number(mut out, event.at.end)
+        push_content(mut out, event)
+        if event.definition is .Some(range) {
+            number(mut out, range.start)
+            number(mut out, range.end)
+        }
+        out.push_byte('\n')
+    }
+    out.push_str("definitions ")
+    for range in definitions {
+        number(mut out, range.start)
+        number(mut out, range.end)
+    }
+    out.push_byte('\n')
+}
+
+priv fn push_link(mut out: std.bytes.Bytes, link: engine.document.Link) {
+    out.push_str("link ")
+    text(mut out, link.text)
+    text(mut out, link.path)
+    if link.fragment is .Some(fragment) { text(mut out, fragment) } else { out.push_str("- ") }
+    span(mut out, link.span)
+    number(mut out, link.line)
+    flag(mut out, engine.document.has_scheme(link.path))
+    out.push_byte('\n')
+}
+
+priv fn push_row(mut out: std.bytes.Bytes, row: engine.document.Row) {
+    out.push_str("row ")
+    text(mut out, row.key)
+    text(mut out, row.name)
+    text(mut out, row.value)
+    text(mut out, row.text)
+    number(mut out, row.line)
+    span(mut out, row.span)
+    span(mut out, row.value_span)
+    out.push_byte('\n')
+    if row.link is .Some(link) { push_link(mut out, link) }
+}
+
+priv fn push_document(mut out: std.bytes.Bytes, source: str, document: engine.document.Document) {
+    for item in document.items {
+        out.push_str("item ")
+        text(mut out, item.mid)
+        text(mut out, item.title)
+        text(mut out, item.kind())
+        span(mut out, item.span)
+        number(mut out, item.region_end)
+        number(mut out, item.line)
+        number(mut out, item.end_line)
+        span(mut out, item.lead)
+        span(mut out, item.table)
+        span(mut out, item.body)
+        out.push_byte('\n')
+        for row in item.rows { push_row(mut out, row) }
+        for link in item.mentions { push_link(mut out, link) }
+    }
+    for unit in document.units {
+        out.push_str("unit ")
+        if unit.heading is .Some(heading) { text(mut out, heading) } else { out.push_str("- ") }
+        span(mut out, unit.span)
+        number(mut out, unit.line)
+        number(mut out, unit.mentions.start)
+        number(mut out, unit.mentions.end)
+        out.push_byte('\n')
+    }
+    for link in document.mentions { push_link(mut out, link) }
+    for word in document.words {
+        out.push_str("word ")
+        text(mut out, word.text)
+        for posting in word.postings {
+            match posting.node {
+                .Item(index) => { out.push_str("item "); number(mut out, index) }
+                .Unit(index) => { out.push_str("unit "); number(mut out, index) }
+            }
+            number(mut out, match posting.zone { .Id => 0, .Title => 1, .Heading => 2, .Metadata => 3, .Body => 4 })
+            number(mut out, posting.at.to_u64())
+        }
+        out.push_byte('\n')
+    }
+    spans(mut out, "blocks ", document.blocks)
+    spans(mut out, "definitions ", document.definitions)
+    for reference in document.references {
+        out.push_str(match reference.kind { .Link => "link ", .Image => "image ", .Footnote => "note " })
+        span(mut out, reference.span)
+        maybe(mut out, reference.inline_close)
+        text(mut out, reference.destination)
+        text(mut out, reference.title)
+        if reference.definition is .Some(range) { span(mut out, range) }
+        number(mut out, engine.document.path_len(reference.destination))
+        out.push_byte('\n')
+    }
+    for note in document.footnotes.first {
+        out.push_str("first ")
+        for value in [note.start, note.matches, note.events.start, note.events.end, note.references.start, note.references.end] { number(mut out, value) }
+        out.push_byte('\n')
+    }
+    for event in document.footnotes.events { push_content(mut out, event); out.push_byte('\n') }
+    for region in document.anchorless {
+        out.push_str("anchorless ")
+        span(mut out, region.span)
+        span(mut out, region.heading)
+        number(mut out, region.line)
+        out.push_byte('\n')
+        for row in region.rows { push_row(mut out, row) }
+    }
+    out.push_str("unseparated ")
+    for at in document.unseparated { number(mut out, at) }
+    out.push_byte('\n')
+    for problem in document.diagnostics("a.md") { out.push_str("$problem\n") }
+    if document.refusal("a.md") is .Some(problem) { out.push_str("refused $problem\n") }
+    for end in document.missed_ends() {
+        number(mut out, end.offset)
+        number(mut out, end.line)
+    }
+    push_boundaries(mut out, source, document)
+}
+
+/// Where the first gaps between blocks can be split.
+priv fn push_boundaries(mut out: std.bytes.Bytes, source: str, document: engine.document.Document) {
+    out.push_str("boundaries ")
+    let blocks = document.blocks.view_of()
+    for i in 1..std.num.min(std.num.max(blocks.len, 1), 9) {
+        let (start, end) = (blocks[i - 1].end(), blocks[i].start())
+        let .Some(gap) = engine.Span.new(start, end) else { continue }
+        for at in start..std.num.min(end, start + 48) + 1 {
+            if at <= end && source.is_char_boundary(at) { out.push_byte(if document.definition_boundary(source, gap, at) { '1' } else { '0' }) }
+        }
+    }
+    out.push_byte('\n')
+}
+
+priv fn push_lines(mut out: std.bytes.Bytes, source: str) {
+    number(mut out, engine.document.line_count(source))
+    let (start, anchors) = engine.document.front_matter(source)
+    number(mut out, start)
+    for anchor in anchors {
+        text(mut out, anchor.mid)
+        number(mut out, anchor.offset)
+    }
+    let at: u64 = 0
+    for _ in 0..8 {
+        if at == source.len() { break }
+        let end = engine.document.line_end(source, at)
+        number(mut out, end)
+        flag(mut out, engine.document.is_blank(source[at..end]))
+        flag(mut out, engine.document.anchor_line(source[at..end]).is_some())
+        at = end
+    }
+}
