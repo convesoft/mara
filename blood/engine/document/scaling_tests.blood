@@ -49,10 +49,11 @@ test "document_parse_emphasis_growth_per_doubling" (seed: u64, mut t: std.Tape) 
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
 test "document_parse_code_and_html_growth_per_doubling" (seed: u64, mut t: std.Tape) {
-    // The long words make a second look at the rest of the text cost more than all other work.
+    // No line starts with `<`, which would make all of it one HTML block. The long words
+    // make a second look at the rest of the text cost more than all other work.
     let long = "a".repeat(200)
     assert repeated(seed, mut t, [
-        ("`a``b", ""), ("<!-- $long ", ""), ("<?$long ", ""), ("<!X$long ", ""), ("<![CDATA[$long", ""), ("<a b='$long", ""), ("&amp", ""), ("\\", "")
+        ("`a``b", ""), ("a <!-- $long ", ""), ("a <?$long ", ""), ("a <!X$long ", ""), ("a <![CDATA[$long", ""), ("<a b='$long", ""), ("&amp", ""), ("\\", "")
     ])
 }
 

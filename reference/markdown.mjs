@@ -117,10 +117,10 @@ const FAULTS = [
     "byte == '\\r'",
   ],
   [
-    "a word in an entity starts at the entity",
+    "a word after an escape keeps its offset",
     "engine/document/prose",
-    "if mark.exact && distance <",
-    "if distance <",
+    "run = Run { from: i, to: i, start: at,",
+    "run = Run { from: i, to: i, start: at - 1,",
   ],
   ["a code span of spaces keeps them", "cmark/inline", "if !spaces && text[0]", "if text[0]"],
   [
@@ -390,13 +390,18 @@ async function checkFaults(copy, { oracle, samples, seed }) {
       const damaged = new Copy(copy.scratch, name);
       damaged.edit(`blood/${file}.blood`, from, to);
       const [program] = await buildProbes(damaged, [NATIVE]);
-      const found = differing(
-        await wanted,
-        await askProgram(program)(input, false),
-        documents.length,
-      );
-      if (found.length) console.error(`${name}: ${found.length} documents differ`);
-      copy.row(`faults/${name}`, { found: true }, { found: found.length > 0 });
+      let found;
+      try {
+        const given = await askProgram(program)(input, false);
+        found = differing(await wanted, given, documents.length).length;
+        if (found) console.error(`${name}: ${found} documents differ`);
+      } catch (error) {
+        // A fault may also stop the reader. The reader without a fault answered the same documents.
+        if (!error.message.includes("blood trap:")) throw error;
+        found = 1;
+        console.error(`${name}: ${error.message.split("\n")[0].split("/").at(-1)}`);
+      }
+      copy.row(`faults/${name}`, { found: true }, { found: found > 0 });
     }),
   );
 }
