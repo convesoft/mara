@@ -74,6 +74,10 @@ run = "node reference/blood.mjs {args}"
 # The native libraries of the port, in the stock Ubuntu 22.04 for x64 and arm64.
 [task.verify.variant.native]
 run = "node reference/native.mjs {args}"
+# The JSON reader of the port, beside the serde_json that Cargo.lock pins.
+[task.verify.variant.json]
+needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
+run = "node reference/json.mjs {args}"
 
 # Whole processes, timed alone. The performance suite checks work counts and limits instead.
 [task.benchmark.variant.cli]

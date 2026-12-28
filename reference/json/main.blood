@@ -1,0 +1,9 @@
+namespace jsonmain
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        std.sys.Stdio.write_out(jsontrial.run(a[0], std.sys.Fs.read_text(a[1])?)?)?
+        0
+    }
+}
