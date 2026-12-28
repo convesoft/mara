@@ -1,0 +1,112 @@
+/// `fixture status | stop | start [ORIGIN]`, and `fixture [--no-daemon] [--wait] [--project PATH] OPERATION ARGUMENT`,
+/// which prints the reply after `daemon: ` or `direct: `, as whoever ran it.
+namespace fixture
+
+@export("fixture_main") pub fn entry(arguments: [u8]) -> i32 {
+    provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, mara.daemon.C, Steps, Json.Std, Handler.Test } {
+        let hooks = mara.debug.hook_values(std.sys.Env.vars_bytes())
+        std.sys.Process.ignore_sigpipe()
+        match provide { mara.Hooks.Environment(move hooks) } { try command(words_in(arguments)) } {
+            .Ok((text, status)) => {
+                let _ = try std.sys.Stdio.write_out("$text\n")
+                status
+            }
+            .Err(why) => {
+                std.sys.Stdio.eprintln("error: ${why.message}")
+                1
+            }
+        }
+    }
+}
+
+priv fn words_in(arguments: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..arguments.len() {
+        if arguments[i] != 0 { continue }
+        out.push(mara.daemon.shown(arguments[from..i]))
+        from = i + 1
+    }
+    out
+}
+
+priv fn command(all: Vec<str>) -> (str, i32)
+    needs {
+        mara.daemon.Handler, mara.daemon.Json, mara.daemon.C, mara.Hooks, Steps, std.os.Libc, std.sys.Env, std.sys.Signals,
+        std.sys.Threads, std.sys.Clock, std.sys.Process, std.sys.Stdio,
+    }
+    fails { mara.daemon.Fault }
+{
+    let direct = false
+    let wait = false
+    let project: Option<str> = .None
+    let words: Vec<str> = []
+    let i: u64 = 0
+    while i < all.len() {
+        if all[i] == "--no-daemon" { direct = true } else if all[i] == "--wait" { wait = true } else if all[i] == "--project" && i + 1 < all.len() {
+            i += 1
+            project = .Some(all[i].clone())
+        } else { words.push(all[i].clone()) }
+        i += 1
+    }
+    // The start that a client makes in the background names the command as `mara` does.
+    if !words.is_empty() && words[0] == "daemon" { words = words.slice(1, words.len()) }
+    if words.is_empty() { fail mara.daemon.fault("no command") }
+    if words[0] == "status" || words[0] == "start" || words[0] == "stop" {
+        let key = mara.daemon.Build.current()?.key()
+        let runtime = mara.daemon.Runtime.find(key)?
+        return match words[0] {
+            "status" => match mara.daemon.status(runtime, key)? {
+                .None => ("none", 0i32)
+                .Some(running) => ("${running.pid} ${running.served} ${std.text.join(running.sessions, ":")}", 0i32)
+            }
+            "start" => {
+                if words.len() > 1 && mara.daemon.origin_fault(words[1]) is .Some(why) { fail mara.daemon.fault(why) }
+                let root: Option<Vec<u8>> = match project { .Some(root) => .Some(std.bytes.of_str(root)), .None => .None }
+                let started = mara.daemon.start(runtime, key, root)?
+                (if started.started { "started ${started.pid}" } else { "running ${started.pid}" }, 0i32)
+            }
+            _ => match mara.daemon.stop(runtime, key)? {
+                .None => ("none", 0i32)
+                .Some(stopped) => ("stopped ${stopped.pid ?? 0}", 0i32)
+            }
+        }
+    }
+    if words.len() != 2 { fail mara.daemon.fault("an operation has one argument") }
+    let operation = mara.daemon.Operation {
+        words: [words[0].clone()], arguments: [words[1].clone()], options: [], supplied: []
+        project: match project { .Some(path) => .Some(std.bytes.of_str(path)), .None => .None }
+        cwd: working_directory()?, caller: mara.daemon.Caller.unchanged() ?? mara.daemon.Caller.current(), json: false
+    }
+    let starting: Option<mara.daemon.Starting> = .None
+    if !mara.daemon.direct_mode(direct) {
+        match mara.daemon.dispatch(operation, ["runs"]) {
+            .Answered(reply) => return ("daemon: ${reply.text}", reply.status.to_i32())
+            .Lost { pid, why } => fail mara.daemon.fault("daemon-lost: ${mara.daemon.lost_message(operation.words, pid, why)}")
+            .Not { start } => if start {
+                starting = mara.daemon.start_daemon(project)
+                if starting is .None { std.sys.Stdio.eprintln("no start") }
+            }
+        }
+    }
+    let outcome = run(plan_of(operation))
+    // As a client that lives on, such as the MCP server.
+    let reaped = if wait && starting is .Some(launcher) {
+        while !launcher.reap() { mara.daemon.pause(5) }
+        "\nlauncher reaped"
+    } else { "" }
+    match outcome {
+        .Done(reply) => ("direct: ${reply.text}$reaped", reply.status.to_i32())
+        .Lost => fail mara.daemon.fault("trapped")
+    }
+}
+
+priv fn working_directory() -> Vec<u8> needs { std.os.Libc } fails { mara.daemon.Fault } {
+    let process = std.os.DirFd.open_dir("/proc/self") catch { std.os.Errno { code } => fail mara.daemon.os_fault(code) }
+    defer std.os.DirFd.close_quiet(move process)
+    let path = Vec.filled<u8>(4096, 0u8)
+    let length = std.os.readlinkat(process, "cwd", mut path.items.slice_mut(0, 4096)) catch {
+        std.os.Errno { code } => fail mara.daemon.os_fault(code)
+    }
+    path.slice(0, length)
+}

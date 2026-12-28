@@ -1,6 +1,6 @@
 ---
 title: Serve the Unix daemon wire protocol and lifecycle in Blood
-status: todo
+status: in-progress
 type: task
 tags:
   - blood

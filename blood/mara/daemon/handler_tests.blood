@@ -1,0 +1,31 @@
+namespace mara.daemon
+
+test "what a step answers comes back whole" {
+    let head = Head.Request { version: .Some(1), build: .Some("k"), name: .Some("operation"), write: true }
+    assert Head.unpack(head.pack())? is .Request { version: .Some(1), build: .Some("k"), name: .Some("operation"), write: true }
+    assert Head.unpack(Head.Request { version: .None, build: .None, name: .None, write: false }.pack())? is .Request { build: .None, name: .None, write: false, .. }
+    assert Head.unpack(Head.Malformed("why").pack())? is .Malformed("why")
+    assert Prepared.unpack(Prepared.Refused("why").pack())? is .Refused("why")
+    assert Prepared.unpack(Prepared.Ready { root: .Some([0xff]), plan: [1, 2] }.pack())? is .Ready { root: .Some(root), plan } && root == [0xffu8] && plan == [1u8, 2]
+    let reply = Reply.unpack(Reply { text: "é", failed: true, status: 255, work: [("a", 1), ("b", 2)] }.pack())?
+    assert reply.text == "é" && reply.failed && reply.status == 255 && reply.work == [("a", 1), ("b", 2)]
+}
+
+test "bytes that are no reply are refused at every cut" {
+    let whole = Reply { text: "é", failed: true, status: 255, work: [("a", 1)] }.pack()
+    for cut in 0..whole.len() { assert (try Reply.unpack(whole.slice(0, cut))).is_err() }
+}
+
+/// A missing version must not pass for the known one.
+test "a request without a version has no known one" {
+    let head = Head.unpack(Head.Request { version: .None, build: .None, name: .None, write: false }.pack())?
+    assert head is .Request { version, .. } && version != .Some(PROTOCOL_VERSION)
+}
+
+test "a step's memory crosses C, and a trapped step has none" {
+    provide { C } {
+        assert step_bytes(step_result([1, 2, 3])) == .Some([1, 2, 3])
+        assert step_bytes(step_result([])) == .Some([])
+        assert step_bytes(0) is .None
+    }
+}

@@ -1,0 +1,20 @@
+namespace mara.daemon
+
+priv fn direct(move variables: Vec<(str, str)>, flag: bool) -> bool {
+    provide { std.sys.Env.Fixed(environment(move variables)) } { direct_mode(flag) }
+}
+
+test "CI, the variable and the flag each select direct mode" {
+    assert !direct([], false)
+    assert direct([], true)
+    assert direct([("CI", "false")], false)
+    assert !direct([("CI", "")], false)
+    assert direct([("MARA_NO_DAEMON", "1")], false)
+    assert !direct([("MARA_NO_DAEMON", "true")], false)
+}
+
+test "a lost request names its daemon and its operation" {
+    let rest = "The request was not run again; a write may be left interrupted, which `mara project validate` reports"
+    assert lost_message(["item", "delete"], .Some(7), "why") == "the daemon (process 7) gave no answer to `item delete`: why. $rest"
+    assert lost_message(["get"], .None, "why") == "the daemon gave no answer to `get`: why. $rest"
+}

@@ -1,0 +1,156 @@
+namespace mara.daemon
+
+/// The JSON reader of std in place of the engine's.
+priv layer Json.Std: Json {
+    fn read(bytes: [u8]) -> Result<std.json.Value, str> {
+        match (try std.json.Value.parse_bytes(bytes)) { .Ok(value) => .Ok(value), .Err(_) => .Err("no JSON") }
+    }
+}
+
+priv layer Registry.Two: Registry {
+    fn arguments(words: Vec<str>) -> Option<u64> {
+        match std.text.join(words, " ") { "get" => .Some(1u64), "item delete" => .Some(1u64), _ => .None }
+    }
+    fn option_fault(_words: Vec<str>, earlier: Vec<(str, str)>, name: str, _value: str) -> Option<str> {
+        if name != "depth" { return .Some("unknown option `$name`") }
+        if !earlier.is_empty() { return .Some("`depth`: given twice") }
+        .None
+    }
+    fn takes_inputs(words: Vec<str>) -> bool { words == ["get"] }
+    fn writes(words: Vec<str>, options: Vec<str>) -> bool { words == ["item", "delete"] || options.contains("output") }
+}
+
+priv fn operation() -> Operation {
+    Operation {
+        words: ["get"], arguments: ["REQ-Ä\n"], options: [("depth", "2")]
+        supplied: [("a", .Inline("x")), ("b", .Rows(std.json.Value.parse("[[1]]") ?? .Null))]
+        project: .Some(bytes("p")), cwd: bytes("/w"), caller: Caller { umask: 0o027u32, temp_dir: bytes("t") }, json: true
+    }
+}
+
+test "an operation reaches the daemon as its client asked for it" {
+    provide { Json.Std, Registry.Two } {
+        let .Some(request) = operation_request(operation(), "k") else { assert false; return }
+        assert read_head(bytes(request)) is .Request { version: .Some(1), write: false, .. }
+        let read = read_operation(bytes(request))?
+        assert read.words == ["get"] && read.arguments == ["REQ-Ä\n"] && read.options == [("depth", "2")]
+        assert read.project == .Some(bytes("p")) && read.cwd == bytes("/w") && read.json
+        assert read.caller.umask == 0o027u32
+        // A relative directory is the client's.
+        assert read.caller.temp_dir == bytes("/w/t")
+        assert read.supplied.len() == 2
+        assert read.supplied[0].1 is .Inline("x")
+        assert read.supplied[1].1 is .Rows(rows) && rows.encode() == "[[1]]"
+    }
+}
+
+test "a path that is no text keeps the request in the client's process" {
+    let one = operation()
+    one.cwd = [47, 0xff]
+    assert operation_request(one, "k") is .None
+    let two = operation()
+    two.caller.temp_dir = [47, 0xff]
+    assert operation_request(two, "k") is .None
+    let three = operation()
+    three.project = .Some([0xff])
+    assert operation_request(three, "k") is .None
+}
+
+test "a request that writes is known before it runs" {
+    provide { Json.Std, Registry.Two } {
+        for (request, expected) in [
+            ("{\"request\":\"operation\",\"words\":[\"item\",\"delete\"]}", true),
+            ("{\"request\":\"operation\",\"words\":[\"get\"],\"options\":[[\"output\",\"f\"]]}", true),
+            ("{\"request\":\"operation\",\"words\":[\"get\"],\"options\":[[],5]}", false),
+            ("{\"request\":\"status\",\"words\":[\"item\",\"delete\"]}", false),
+            ("[]", false),
+        ] {
+            assert read_head(bytes(request)) is .Request { write, .. } && write == expected
+        }
+        assert read_head(bytes("{")) is .Malformed("no JSON")
+    }
+}
+
+/// Why `request` is refused, with `from` replaced by `to`.
+priv fn refused(from: str, to: str) -> str {
+    provide { Json.Std, Registry.Two } {
+        let request = operation_request(operation(), "k") ?? ""
+        assert request.contains(from)
+        match (try read_operation(bytes(request.replace(from, to)))) { .Ok(_) => "", .Err(why) => why.message }
+    }
+}
+
+test "a request that no client sends is refused with its reason" {
+    assert refused("[\"get\"]", "[\"get\",1]") == "a word is no string"
+    assert refused("[\"get\"]", "[\"daemon\",\"stop\"]") == "the daemon serves no operation `daemon stop`"
+    assert refused("\"arguments\":[\"REQ-Ä\\n\"]", "\"arguments\":1") == "`arguments` is no array"
+    assert refused("\"arguments\":[\"REQ-Ä\\n\"]", "\"arguments\":[1]") == "`arguments` holds no strings"
+    assert refused("\"arguments\":[\"REQ-Ä\\n\"]", "\"arguments\":[]") == "the request has another number of arguments"
+    assert refused("[[\"depth\",\"2\"]]", "null") == "`options` is no array"
+    assert refused("[[\"depth\",\"2\"]]", "[[\"depth\"]]") == "an option is no pair of strings"
+    assert refused("[[\"depth\",\"2\"]]", "[[\"deep\",\"2\"]]") == "unknown option `deep`"
+    assert refused("[[\"depth\",\"2\"]]", "[[\"depth\",\"2\"],[\"depth\",\"3\"]]") == "`depth`: given twice"
+    assert refused("\"supplied\":", "\"other\":") == "`supplied` is no array"
+    assert refused("{\"inline\":\"x\"}", "1") == "an input must pair its name with a value"
+    assert refused("{\"inline\":\"x\"}", "{\"inline\":\"x\",\"rows\":[]}") == "input `a` needs one `inline` string or `rows` array"
+    assert refused("\"cwd\":\"/w\"", "\"cwd\":1") == "the request names no working directory"
+    assert refused("\"project\":\"p\"", "\"project\":1") == "`project` is no string"
+    assert refused("\"json\":true", "\"json\":1") == "`json` is no boolean"
+    assert refused("\"umask\":23", "\"umask\":512") == "`umask` is no umask"
+    assert refused("\"umask\":23", "\"umask\":-1") == "`umask` is no umask"
+    assert refused("\"temp_dir\":\"/w/t\"", "\"temp_dir\":null") == "the request names no temporary directory"
+    // A project of null selects the one that holds the directory.
+    assert refused("\"project\":\"p\"", "\"project\":null") == ""
+}
+
+test "each answer has the bytes of the Rust daemon" {
+    assert heartbeat(7) == "{\"version\":1,\"pid\":7,\"working\":true}"
+    assert stop_answer(7) == "{\"version\":1,\"pid\":7,\"stopping\":true}"
+    assert refusal_answer(7, "stopping", "the daemon is stopping") == "{\"version\":1,\"pid\":7,\"error\":\"stopping\",\"message\":\"the daemon is stopping\"}"
+    assert status_answer(Running { pid: 7, sessions: ["/a"], served: 2, http: .None }) == "{\"version\":1,\"pid\":7,\"sessions\":[\"/a\"],\"served\":2,\"http\":null}"
+    assert reply_answer(7, Reply { text: "é\n", failed: false, status: 0, work: [("parses", 3)] }) == "{\"text\":\"é\\n\",\"failed\":false,\"status\":0,\"work\":{\"parses\":3},\"version\":1,\"pid\":7}"
+    assert plain_request("k", "stop") == "{\"version\":1,\"build\":\"k\",\"request\":\"stop\"}"
+}
+
+test "a client tells a reply from a refusal, a heartbeat and anything else" {
+    provide { Json.Std } {
+        let reply = Reply { text: "x", failed: true, status: 1, work: [("hashes", 1), ("parses", 3)] }
+        let answer = bytes(reply_answer(7, reply))
+        assert read_answer(answer, ["parses", "hashes"]) is .Done(read) && read.text == "x" && read.failed && read.status == 1 && read.work == [("parses", 3), ("hashes", 1)]
+        // A count that is missing makes it no reply.
+        assert read_answer(answer, ["runs"]) is .NoReply(.Some(7))
+        assert read_answer(bytes("{\"pid\":7,\"text\":\"x\",\"failed\":false,\"status\":256,\"work\":{}}"), []) is .NoReply(.Some(7))
+        assert read_answer(bytes(heartbeat(7)), []) is .Working
+        assert read_answer(bytes(refusal_answer(7, "stopping", "")), []) is .Refused
+        assert read_answer(bytes("{"), []) is .Unreadable(_)
+        assert read_answer(bytes("[]"), []) is .NoReply(.None)
+    }
+}
+
+/// What the status `answer` says, or why it is no status.
+priv fn running_in(answer: str) -> Result<Running, str> {
+    provide { Json.Std } {
+        match (try read_control(bytes(answer))) {
+            .Ok(.Answered(value)) => match (try read_running(value)) { .Ok(running) => .Ok(running), .Err(why) => .Err(why.message) }
+            .Ok(.Refused(why)) => .Err(why)
+            .Ok(.Stopping { .. }) => .Err("stopping")
+            .Err(why) => .Err(why.message)
+        }
+    }
+}
+
+test "a status comes back as it was, and says what it lacks" {
+    let listening = Listening { port: 8, token: "t", origins: ["http://a"], projects: ["/p"] }
+    let listeners: Vec<Option<Listening>> = [.None, .Some(listening)]
+    for http in listeners {
+        let running = Running { pid: 7, sessions: ["/a", "/b"], served: 2, http: http.clone() }
+        assert running_in(status_answer(running)) is .Ok(read) && read == running
+    }
+    // Releases up to 0.4.0-rc.1 leave the listener out.
+    assert running_in("{\"pid\":7,\"sessions\":[],\"served\":0}") is .Ok(_)
+    assert running_in("{\"pid\":7,\"sessions\":[1],\"served\":0}") is .Err("the daemon's answer holds no valid `sessions`")
+    assert running_in("{\"pid\":7,\"sessions\":[],\"served\":0,\"http\":{\"port\":1}}") is .Err("the daemon's answer holds no valid `http.token`")
+    assert running_in("{\"error\":\"stopping\"}") is .Err("stopping")
+    assert running_in("{\"error\":1}") is .Err("the daemon's answer holds no valid `error`")
+    assert running_in("{\"error\":\"other-build\"}") is .Err("the daemon refused the request: no reason given")
+}

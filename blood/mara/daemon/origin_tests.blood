@@ -1,0 +1,69 @@
+namespace mara.daemon
+
+// @mara verifies REQ-BROWSER-ACCESS-AUTHORIZED
+test "accepts origins only in a form browsers send" {
+    for good in [
+        "http://127.0.0.1:5173",
+        "https://example.com",
+        "http://localhost",
+        "http://example.com.",
+        "http://example.com.:8080",
+        "http://[::1]:8080",
+        "https://[2001:db8::1]",
+        "https://a-b.example.com:8443",
+        "http://xn--bcher-kva.example",
+        "http://1:65535",
+    ] {
+        assert origin_fault(good) is .None
+    }
+    for bad in [
+        // Scheme.
+        "null",
+        "",
+        "*",
+        "file:///",
+        "ws://example.com",
+        "HTTP://example.com",
+        "127.0.0.1:5173",
+        // No host.
+        "http://",
+        "http://:8080",
+        // Forbidden characters after the scheme.
+        "http://127.0.0.1:5173/",
+        "http://127.0.0.1:5173/path",
+        "http://example.com?x",
+        "http://example.com#x",
+        "http://user@example.com",
+        "http://*.example.com",
+        "http://exa mple.com",
+        "http://example.com\t",
+        "http://example.com\u{7f}",
+        "http://Example.com",
+        // Ports.
+        "http://example.com:",
+        "http://example.com:0",
+        "http://example.com:08080",
+        "http://example.com:65536",
+        "http://example.com:123456",
+        "http://example.com:+80",
+        "http://example.com:80",
+        "https://example.com:443",
+        "http://a:b:80",
+        // Brackets.
+        "http://[::1",
+        "http://[]:80",
+        "http://[abc]",
+        "http://[::1]x",
+        "http://[::1]:80",
+    ] {
+        assert origin_fault(bad) is .Some(_)
+    }
+}
+
+test "an origin holds no Unicode white space, control character or IPv6 zone" {
+    for bad in ["http://a\u{85}b", "http://a\u{a0}b", "http://a\u{2003}b", "http://a\u{3000}", "http://[fe80::1%25eth0]", "http://[fe80::1%eth0]"] {
+        assert !is_origin(bad)
+    }
+    assert is_origin("http://bücher.example")
+    assert is_origin("http://[::ffff:127.0.0.1]")
+}

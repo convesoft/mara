@@ -1,0 +1,412 @@
+/// The JSON messages of the protocol, typed. A request names the version, the build and what it asks
+/// for. An answer carries the daemon's process ID, and `error` with `message` when it refuses.
+namespace mara.daemon
+
+/// The version of the messages. Only one build talks to its own daemon, so a change needs no
+/// compatibility: the field marks the format.
+pub const PROTOCOL_VERSION: u64 = 1
+
+/// Reads JSON as serde_json does. The owner provides the engine's reader. A failure is its message.
+pub shareable service Json {
+    fn read(bytes: [u8]) -> Result<std.json.Value, str>;
+}
+
+/// What the daemon must know of the operations to check a request, which the command line owns.
+pub shareable service Registry {
+    /// How many arguments the operation `words` takes, or `.None` when the daemon serves none.
+    fn arguments(words: Vec<str>) -> Option<u64>;
+    /// Why the operation does not take the option `name` with `value` after the options `earlier`.
+    fn option_fault(words: Vec<str>, earlier: Vec<(str, str)>, name: str, value: str) -> Option<str>;
+    /// Whether the operation takes supplied inputs.
+    fn takes_inputs(words: Vec<str>) -> bool;
+    /// Whether a request with these words and option names writes.
+    fn writes(words: Vec<str>, options: Vec<str>) -> bool;
+}
+
+/// An input that the client passes instead of a file.
+pub enum Supplied {
+    Inline(str)
+    /// A JSON array.
+    Rows(std.json.Value)
+}
+
+/// A document operation as its client asks for it.
+pub struct Operation {
+    pub words: Vec<str>
+    pub arguments: Vec<str>
+    /// Without `--project` and `--format`, which have their own fields.
+    pub options: Vec<(str, str)>
+    pub supplied: Vec<(str, Supplied)>
+    pub project: Option<Vec<u8>>
+    /// The client's working directory, which is absolute.
+    pub cwd: Vec<u8>
+    pub caller: Caller
+    pub json: bool
+}
+
+/// What an operation prints and how it exits, with the work that it took.
+pub struct Reply {
+    pub text: str
+    pub failed: bool
+    pub status: u8
+    /// The engine's counts by name, in its order.
+    pub work: Vec<(str, u64)>
+}
+
+/// Why the daemon refuses a request that it can read, without running anything.
+pub struct Refusal { pub message: str }
+
+priv fn refuse(move message: str) -> Refusal { Refusal { message } }
+
+priv fn text(value: str) -> std.json.Value { .Str { value: value.clone() } }
+
+priv fn number(value: u64) -> std.json.Value { std.json.Value.from_u64(value) }
+
+priv fn flag(value: bool) -> std.json.Value { .Bool { value } }
+
+priv fn list(items: Vec<std.json.Value>) -> std.json.Value {
+    let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for item in items { std.buf.push(mut out, item.clone()) }
+    .List { items: out }
+}
+
+priv fn texts(items: Vec<str>) -> std.json.Value { list([text(item) for item in items]) }
+
+priv fn text_at(value: std.json.Value, name: str) -> Option<str> {
+    match value.get_view(name) { .Some(v) => v.as_str(), .None => .None }
+}
+
+priv fn number_at(value: std.json.Value, name: str) -> Option<u64> {
+    match value.get_view(name) { .Some(v) => v.as_u64(), .None => .None }
+}
+
+priv fn flag_at(value: std.json.Value, name: str) -> Option<bool> {
+    match value.get_view(name) { .Some(v) => v.as_bool(), .None => .None }
+}
+
+/// The items of the array `name`, or `.None` when it is no array.
+priv fn items_at(value: std.json.Value, name: str) -> Option<Vec<std.json.Value>> {
+    match value.get_view(name) { .Some(v) => items_of(v), .None => .None }
+}
+
+priv fn items_of(value: std.json.Value) -> Option<Vec<std.json.Value>> {
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() { out.push(items[i].clone()) }
+            .Some(out)
+        }
+        _ => .None
+    }
+}
+
+/// The array `name` when all of it is text.
+priv fn texts_at(value: std.json.Value, name: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for item in items_at(value, name)? { out.push(item.as_str()?) }
+    .Some(out)
+}
+
+// What a client writes.
+
+priv fn request(key: str, name: str) -> std.json.ObjectBuilder {
+    let out = std.json.object()
+    out.push("version", number(PROTOCOL_VERSION))
+    out.push("build", text(key))
+    out.push("request", text(name))
+    out
+}
+
+/// The request `status` or `stop`.
+pub fn plain_request(key: str, name: str) -> str { std.json.ObjectBuilder.finish(move request(key, name)).encode() }
+
+priv fn as_text(path: [u8]) -> Option<str> { (try std.text.from_utf8_slice(path)).ok() }
+
+/// The request for `operation`, or `.None` when a part of it cannot travel as JSON text, such as a
+/// working directory that is not UTF-8: then it runs in the client's process.
+pub fn operation_request(operation: Operation, key: str) -> Option<str> {
+    let cwd = as_text(operation.cwd)?
+    // A relative `TMPDIR` names a directory of the client's.
+    let temp_dir = as_text(resolved(operation.cwd, operation.caller.temp_dir))?
+    let project: std.json.Value = match operation.project { .Some(path) => text(as_text(path)?), .None => .Null }
+    let supplied: Vec<std.json.Value> = []
+    for (name, value) in operation.supplied {
+        let input = std.json.object()
+        match value {
+            .Inline(inline) => input.push("inline", text(inline))
+            .Rows(rows) => input.push("rows", rows.clone())
+        }
+        supplied.push(list([text(name), std.json.ObjectBuilder.finish(move input)]))
+    }
+    let out = request(key, "operation")
+    out.push("words", texts(operation.words))
+    out.push("arguments", texts(operation.arguments))
+    out.push("options", list([texts([name.clone(), value.clone()]) for (name, value) in operation.options]))
+    out.push("supplied", list(supplied))
+    out.push("project", project)
+    out.push("cwd", text(cwd))
+    out.push("umask", number(operation.caller.umask.to_u64()))
+    out.push("temp_dir", text(temp_dir))
+    out.push("json", flag(operation.json))
+    .Some(std.json.ObjectBuilder.finish(move out).encode())
+}
+
+// What the daemon reads.
+
+/// What the daemon must know of a frame before it runs anything.
+pub enum Head {
+    /// The frame holds no JSON.
+    Malformed(str)
+    Request {
+        version: Option<u64>
+        build: Option<str>
+        name: Option<str>
+        /// An operation that writes, which a stop lets finish.
+        write: bool
+    }
+}
+
+pub fn read_head(frame: [u8]) -> Head needs { Json, Registry } {
+    match Json.read(frame) {
+        .Err(why) => .Malformed(why)
+        .Ok(value) => {
+            let name = text_at(value, "request")
+            .Request {
+                version: number_at(value, "version")
+                build: text_at(value, "build")
+                write: name == .Some("operation") && writes(value)
+                name
+            }
+        }
+    }
+}
+
+priv fn writes(request: std.json.Value) -> bool needs { Registry } {
+    let words: Vec<str> = []
+    for word in items_at(request, "words") ?? [] { if word.as_str() is .Some(word) { words.push(word) } }
+    let options: Vec<str> = []
+    for pair in items_at(request, "options") ?? [] {
+        let parts = items_of(pair) ?? []
+        if !parts.is_empty() && parts[0].as_str() is .Some(name) { options.push(name) }
+    }
+    Registry.writes(words, options)
+}
+
+/// The operation that the request in `frame` names, checked again as its client checked it, so that
+/// none runs with arguments that it does not take.
+pub fn read_operation(frame: [u8]) -> Operation needs { Json, Registry } fails { Refusal } {
+    let request = match Json.read(frame) { .Ok(value) => value, .Err(why) => fail refuse(why) }
+    let words: Vec<str> = []
+    for word in items_at(request, "words") ?? [] {
+        let .Some(word) = word.as_str() else { fail refuse("a word is no string") }
+        words.push(word)
+    }
+    let named = std.text.join(words, " ")
+    let .Some(count) = Registry.arguments(words) else { fail refuse("the daemon serves no operation `$named`") }
+    let .Some(values) = items_at(request, "arguments") else { fail refuse("`arguments` is no array") }
+    let arguments: Vec<str> = []
+    for value in values {
+        let .Some(value) = value.as_str() else { fail refuse("`arguments` holds no strings") }
+        arguments.push(value)
+    }
+    if arguments.len() != count { fail refuse("the request has another number of arguments") }
+    let .Some(pairs) = items_at(request, "options") else { fail refuse("`options` is no array") }
+    let options: Vec<(str, str)> = []
+    for pair in pairs {
+        let parts = items_of(pair) ?? []
+        if parts.len() != 2 { fail refuse("an option is no pair of strings") }
+        let .Some(name) = parts[0].as_str() else { fail refuse("an option is no pair of strings") }
+        let .Some(value) = parts[1].as_str() else { fail refuse("an option is no pair of strings") }
+        if Registry.option_fault(words, options, name, value) is .Some(why) { fail refuse(why) }
+        options.push((name, value))
+    }
+    let .Some(inputs) = items_at(request, "supplied") else { fail refuse("`supplied` is no array") }
+    if !inputs.is_empty() && !Registry.takes_inputs(words) { fail refuse("`$named` takes no supplied inputs") }
+    let supplied: Vec<(str, Supplied)> = []
+    for pair in inputs { supplied.push(read_supplied(pair)?) }
+    let .Some(cwd) = text_at(request, "cwd") else { fail refuse("the request names no working directory") }
+    let project: Option<Vec<u8>> = match request.get_view("project") {
+        .Some(value) if !value.is_null() => {
+            let .Some(path) = value.as_str() else { fail refuse("`project` is no string") }
+            .Some(std.bytes.of_str(path))
+        }
+        _ => .None
+    }
+    let .Some(json) = flag_at(request, "json") else { fail refuse("`json` is no boolean") }
+    let umask = number_at(request, "umask") ?? 0o1000
+    if umask > 0o777 { fail refuse("`umask` is no umask") }
+    let .Some(temp_dir) = text_at(request, "temp_dir") else { fail refuse("the request names no temporary directory") }
+    let caller = Caller { umask: umask.to_u32(), temp_dir: std.bytes.of_str(temp_dir) }
+    Operation { words, arguments, options, supplied, project, cwd: std.bytes.of_str(cwd), caller, json }
+}
+
+priv fn read_supplied(pair: std.json.Value) -> (str, Supplied) fails { Refusal } {
+    let parts = items_of(pair) ?? []
+    if parts.len() != 2 || !(parts[1] is .Object { .. }) { fail refuse("an input must pair its name with a value") }
+    let .Some(name) = parts[0].as_str() else { fail refuse("an input must pair its name with a value") }
+    if parts[1].len() == 1 {
+        if text_at(parts[1], "inline") is .Some(inline) { return (name, .Inline(inline)) }
+        if parts[1].get_view("rows") is .Some(rows) && rows is .List { .. } { return (name, .Rows(rows.to_owned())) }
+    }
+    fail refuse("input `$name` needs one `inline` string or `rows` array")
+}
+
+// What the daemon writes.
+
+priv fn answer(pid: u64) -> std.json.ObjectBuilder {
+    let out = std.json.object()
+    out.push("version", number(PROTOCOL_VERSION))
+    out.push("pid", number(pid))
+    out
+}
+
+pub fn refusal_answer(pid: u64, code: str, message: str) -> str {
+    let out = answer(pid)
+    out.push("error", text(code))
+    out.push("message", text(message))
+    std.json.ObjectBuilder.finish(move out).encode()
+}
+
+/// Says that the daemon still runs the request.
+pub fn heartbeat(pid: u64) -> str {
+    let out = answer(pid)
+    out.push("working", flag(true))
+    std.json.ObjectBuilder.finish(move out).encode()
+}
+
+pub fn stop_answer(pid: u64) -> str {
+    let out = answer(pid)
+    out.push("stopping", flag(true))
+    std.json.ObjectBuilder.finish(move out).encode()
+}
+
+pub fn status_answer(running: Running) -> str {
+    let out = answer(running.pid)
+    out.push("sessions", texts(running.sessions))
+    out.push("served", number(running.served))
+    out.push("http", match running.http {
+        .None => .Null
+        .Some(listening) => {
+            let http = std.json.object()
+            http.push("port", number(listening.port))
+            http.push("token", text(listening.token))
+            http.push("origins", texts(listening.origins))
+            http.push("projects", texts(listening.projects))
+            std.json.ObjectBuilder.finish(move http)
+        }
+    })
+    std.json.ObjectBuilder.finish(move out).encode()
+}
+
+pub fn reply_answer(pid: u64, reply: Reply) -> str {
+    let work = std.json.object()
+    for (name, count) in reply.work { work.push(name, number(count)) }
+    let out = std.json.object()
+    out.push("text", text(reply.text))
+    out.push("failed", flag(reply.failed))
+    out.push("status", number(reply.status.to_u64()))
+    out.push("work", std.json.ObjectBuilder.finish(move work))
+    out.push("version", number(PROTOCOL_VERSION))
+    out.push("pid", number(pid))
+    std.json.ObjectBuilder.finish(move out).encode()
+}
+
+// What a client reads.
+
+/// An answer to an operation request.
+pub enum Answer {
+    /// The daemon still runs it.
+    Working
+    /// The daemon refused it and ran nothing.
+    Refused
+    Done(Reply)
+    /// The answer is no JSON.
+    Unreadable(str)
+    /// It holds no reply. The process ID is the one that it names.
+    NoReply(Option<u64>)
+}
+
+/// Reads an answer whose work must have a count of each of `counts`.
+pub fn read_answer(frame: [u8], counts: Vec<str>) -> Answer needs { Json } {
+    let value = match Json.read(frame) {
+        .Ok(value) => value
+        .Err(why) => return .Unreadable(why)
+    }
+    if flag_at(value, "working") == .Some(true) { return .Working }
+    if text_at(value, "error") is .Some(_) { return .Refused }
+    match reply_in(value, counts) {
+        .Some(reply) => .Done(reply)
+        .None => .NoReply(number_at(value, "pid"))
+    }
+}
+
+priv fn reply_in(value: std.json.Value, counts: Vec<str>) -> Option<Reply> {
+    let status = number_at(value, "status")?
+    if status > 255 { return .None }
+    let held = value.get_view("work")?
+    let work: Vec<(str, u64)> = []
+    for name in counts { work.push((name.clone(), number_at(held, name)?)) }
+    .Some(Reply { text: text_at(value, "text")?, failed: flag_at(value, "failed")?, status: status.to_u8(), work })
+}
+
+/// A listener for browsers, as a daemon reports it.
+@derive(Eq)
+pub struct Listening {
+    pub port: u64
+    pub token: str
+    pub origins: Vec<str>
+    /// Canonical roots.
+    pub projects: Vec<str>
+}
+
+/// The daemon of this build that answered a status request.
+@derive(Eq)
+pub struct Running {
+    pub pid: u64
+    pub sessions: Vec<str>
+    /// Operation requests that it has run and answered.
+    pub served: u64
+    pub http: Option<Listening>
+}
+
+/// An answer to `status` or `stop`.
+pub enum Control {
+    /// The daemon stops and takes no request.
+    Stopping { pid: Option<u64> }
+    Refused(str)
+    Answered(std.json.Value)
+}
+
+pub fn read_control(frame: [u8]) -> Control needs { Json } fails { Fault } {
+    let value = match Json.read(frame) { .Ok(value) => value, .Err(why) => fail Fault { why: .Invalid, code: 0, message: why } }
+    let .Some(error) = value.get_view("error") else { return .Answered(value) }
+    if error.is_null() { return .Answered(value) }
+    let .Some(code) = error.as_str() else { fail invalid("error") }
+    if code == "stopping" { return .Stopping { pid: pid_in(value) } }
+    .Refused("the daemon refused the request: ${text_at(value, "message") ?? "no reason given"}")
+}
+
+priv fn invalid(name: str) -> Fault { Fault { why: .Invalid, code: 0, message: "the daemon's answer holds no valid `$name`" } }
+
+pub fn read_running(value: std.json.Value) -> Running fails { Fault } {
+    let .Some(pid) = number_at(value, "pid") else { fail invalid("pid") }
+    let .Some(sessions) = texts_at(value, "sessions") else { fail invalid("sessions") }
+    let .Some(served) = number_at(value, "served") else { fail invalid("served") }
+    // Null without a listener. Releases up to 0.4.0-rc.1, which had none, leave it out.
+    let http: Option<Listening> = match value.get_view("http") {
+        .Some(http) if !http.is_null() => .Some(read_listening(http)?)
+        _ => .None
+    }
+    Running { pid, sessions, served, http }
+}
+
+priv fn read_listening(http: std.json.Value) -> Listening fails { Fault } {
+    let .Some(port) = number_at(http, "port") else { fail invalid("http.port") }
+    let .Some(token) = text_at(http, "token") else { fail invalid("http.token") }
+    let .Some(origins) = texts_at(http, "origins") else { fail invalid("http.origins") }
+    let .Some(projects) = texts_at(http, "projects") else { fail invalid("http.projects") }
+    Listening { port, token, origins, projects }
+}
+
+/// The process ID in an answer to `stop`.
+pub fn pid_in(value: std.json.Value) -> Option<u64> { number_at(value, "pid") }

@@ -1,0 +1,115 @@
+/// The client's side of an operation request. A request is dispatched once its frame is written in
+/// full: from then on nothing runs it again, and a daemon that ends before it answers gives
+/// `daemon-lost`. Before that, any failure, and a refusal, leave it to run in the client's process.
+namespace mara.daemon
+
+/// How long a client waits to hand over a request, in all.
+priv const SEND_TIMEOUT: u64 = 10 * SECOND
+
+/// How long a client waits for a sign of a request that it dispatched. The daemon sends one every
+/// `HEARTBEAT`, so only one that stopped or hangs stays silent this long.
+priv const SILENCE: u64 = 15 * SECOND
+
+/// Whether a client neither reaches a daemon nor starts one: `CI` set to any value but an empty one,
+/// `MARA_NO_DAEMON=1` or the flag `--no-daemon`.
+pub fn direct_mode(flag: bool) -> bool needs { std.sys.Env } {
+    if flag { return true }
+    if std.os.env_bytes("CI") is .Some(ci) && !ci.is_empty() { return true }
+    match std.os.env_bytes("MARA_NO_DAEMON") { .Some(value) => value.view_of() == std.bytes.of_str("1").view_of(), .None => false }
+}
+
+/// What became of a request that was offered to the daemon.
+pub enum Sent {
+    /// The daemon ran it and answered.
+    Answered(Reply)
+    /// It was dispatched, and the daemon ended, or its answer could not be read. It may have run.
+    Lost { pid: Option<u64>, why: str }
+    /// It did not run. `start` when no daemon of this build runs, so that the client starts one.
+    Not { start: bool }
+}
+
+/// Offers `operation` to the daemon of this build. `counts` names the work that its answer reports. A
+/// client in direct mode does not call this.
+// @mara implements REQ-FIRST-CALL-IN-PROCESS
+pub fn dispatch(operation: Operation, counts: Vec<str>) -> Sent needs { Json, std.os.Libc, C, std.sys.Env, std.sys.Clock } {
+    let build = Build.current() catch { Fault { .. } => return .Not { start: false } }
+    let key = build.key()
+    let runtime = Runtime.find(key) catch { Fault { .. } => return .Not { start: false } }
+    dispatch_to(runtime, key, operation, counts)
+}
+
+pub fn dispatch_to(runtime: Runtime, key: str, operation: Operation, counts: Vec<str>) -> Sent needs { Json, std.os.Libc, C, std.sys.Clock } {
+    let stream: std.os.Fd = match move (try runtime.connect()) {
+        .Ok(.Some(stream)) => move stream
+        .Ok(.None) => return .Not { start: true }
+        // A runtime directory or socket that is not ours: `mara daemon status` says why.
+        .Err(_) => return .Not { start: false }
+    }
+    defer std.os.close_quiet(move stream)
+    let fd = stream.borrow().raw_fd()
+    let .Some(request) = operation_request(operation, key) else { return .Not { start: false } }
+    let holder = runtime.lock_holder()
+    if (try send_frame(fd, std.bytes.of_str(request), .Until(now() + SEND_TIMEOUT))) is .Err(_) {
+        // Not written in full: the daemon cannot have read the request, so it ran nothing.
+        return .Not { start: false }
+    }
+    // A long validation may take any time while the daemon says that it still runs.
+    loop {
+        let frame = read_frame(fd, .Some(SILENCE)) catch {
+            why => {
+                if why.why == .TimedOut { return .Lost { pid: holder, why: "it sent nothing for ${SILENCE / SECOND} s, so it has stopped or hangs" } }
+                return .Lost { pid: holder, why: "its answer could not be read: ${why.message}" }
+            }
+        }
+        let .Some(frame) = frame else { return .Lost { pid: holder, why: "it closed the connection before it answered" } }
+        match read_answer(frame, counts) {
+            .Working => continue
+            .Refused => return .Not { start: false }
+            .Done(reply) => return .Answered(reply)
+            .Unreadable(why) => return .Lost { pid: holder, why: "its answer is not JSON: $why" }
+            .NoReply(pid) => return .Lost { pid, why: "its answer holds no reply" }
+        }
+    }
+}
+
+/// The message of `daemon-lost` for the operation `words`.
+pub fn lost_message(words: Vec<str>, pid: Option<u64>, why: str) -> str {
+    let daemon = match pid { .Some(known) => "the daemon (process $known)", .None => "the daemon" }
+    "$daemon gave no answer to `${std.text.join(words, " ")}`: $why. The request was not run again; a write may be left interrupted, which `mara project validate` reports"
+}
+
+/// `mara daemon start` that runs in the background. A client that exits now leaves it to the system.
+pub struct Starting { pid: i32 }
+
+/// Starts `mara daemon start` for this build, detached from the client's streams and process group, in
+/// the client's directory and environment, and with its `--project`. `.None` when it cannot start, which
+/// is no failure of the request: that runs in the client's process all the same.
+pub fn start_daemon(project: Option<str>) -> Option<Starting> needs { std.os.Libc, std.sys.Env, C } {
+    let path = executable_path() catch { Fault { .. } => return .None }
+    let arguments: Vec<Vec<u8>> = [path]
+    if project is .Some(root) {
+        arguments.push(std.bytes.of_str("--project"))
+        arguments.push(std.bytes.of_str(root))
+    }
+    arguments.push(std.bytes.of_str("daemon"))
+    arguments.push(std.bytes.of_str("start"))
+    let environment: Vec<Vec<u8>> = []
+    for entry in std.sys.Env.vars_bytes() {
+        let variable = std.bytes.Bytes.new()
+        variable.push_bytes(entry.key.view_of())
+        variable.push_byte('=')
+        variable.push_bytes(entry.value.view_of())
+        environment.push(std.bytes.Bytes.into_vec(move variable))
+    }
+    let pid = spawn(arguments, environment) catch { std.os.Errno { .. } => return .None }
+    .Some(Starting { pid })
+}
+
+/// Reaps the launcher once it has exited, and tells whether it has. A client that lives long, such as
+/// the MCP server, asks until it has.
+pub fn Starting.reap(starting: Starting) -> bool needs { C } {
+    let status: i32 = 0
+    // WNOHANG. An error means that nothing is left to reap.
+    let ended = C.waitpid(starting.pid, mut status, 1) catch { std.os.Errno { .. } => return true }
+    ended != 0
+}

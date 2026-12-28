@@ -1,0 +1,93 @@
+namespace mara.daemon
+
+priv const SOON: u64 = 50 * MILLI
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+// @mara verifies ADR-ON-DEMAND-DAEMON
+test "frames carry their payload and end cleanly" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (writer, reader) = std.os.unix_pair_nonblocking()?
+        defer std.os.close_quiet(move writer)
+        defer std.os.close_quiet(move reader)
+        let to = writer.borrow().raw_fd()
+        let from = reader.borrow().raw_fd()
+        send_frame(to, bytes("{}"), .PerWrite(SOON))?
+        send_frame(to, [], .PerWrite(SOON))?
+        // The length of a third frame, cut.
+        std.os.write_all(writer, [0, 0, 0])?
+        let _ = std.os.Libc.shutdown(to, 1)?
+        assert read_frame(from, .None)? == .Some(bytes("{}"))
+        assert read_frame(from, .None)? == .Some([])
+        assert (try read_frame(from, .None)) is .Err(Fault { why: .Ended, .. })
+        assert read_frame(from, .None)? is .None
+    }
+}
+
+test "a frame past the largest is refused by its length alone" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (writer, reader) = std.os.unix_pair_nonblocking()?
+        defer std.os.close_quiet(move writer)
+        defer std.os.close_quiet(move reader)
+        let head = std.bytes.Bytes.new()
+        head.push_u32_be((MAX_FRAME + 1).to_u32())
+        std.os.write_all(writer, head.view_of())?
+        assert (try read_frame(reader.borrow().raw_fd(), .None)) is .Err(Fault { why: .Invalid, .. })
+    }
+}
+
+// @mara verifies ADR-ON-DEMAND-DAEMON
+test "a frame cut after its length ends the connection for writing" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Process.ignore_sigpipe()
+        let (writer, reader) = std.os.unix_pair_nonblocking()?
+        defer std.os.close_quiet(move writer)
+        defer std.os.close_quiet(move reader)
+        let to = writer.borrow().raw_fd()
+        // Larger than any socket buffer, and never read while it is written: it times out after its
+        // length and part of its payload.
+        let payload = Vec.filled<u8>(16 << 20, 32)
+        assert (try send_frame(to, payload, .PerWrite(SOON))) is .Err(Fault { why: .TimedOut, .. })
+        // Nothing more is written: not a frame that the reader would take for the payload.
+        assert (try send_frame(to, bytes("{}"), .PerWrite(SOON))) is .Err(Fault { why: .Ended, .. })
+        // The reader finds the frame cut short by the end of the stream.
+        assert (try read_frame(reader.borrow().raw_fd(), .None)) is .Err(Fault { why: .Ended, .. })
+    }
+}
+
+test "a client's silence and a frame's whole time are bounded" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (writer, reader) = std.os.unix_pair_nonblocking()?
+        defer std.os.close_quiet(move writer)
+        defer std.os.close_quiet(move reader)
+        let from = now()
+        assert (try read_frame(reader.borrow().raw_fd(), .Some(SOON))) is .Err(Fault { why: .TimedOut, .. })
+        assert now() - from >= SOON
+        let payload = Vec.filled<u8>(16 << 20, 32)
+        let from = now()
+        assert (try send_frame(writer.borrow().raw_fd(), payload, .Until(from + SOON))) is .Err(Fault { why: .TimedOut, .. })
+        assert now() - from >= SOON
+    }
+}
+
+// @mara verifies REQ-FIRST-CALL-IN-PROCESS
+test "a wait for a connection ends when it is made or times out or fails" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (writer, reader) = std.os.unix_pair_nonblocking()?
+        defer std.os.close_quiet(move writer)
+        defer std.os.close_quiet(move reader)
+        let raw = writer.borrow().raw_fd()
+        wait_connected(raw, now() + SOON)?
+        // A full buffer: not writable before the deadline.
+        let block = Vec.filled<u8>(4096, 0)
+        let full: i32 = 0
+        while full == 0 { if (try std.os.Libc.write(raw, block)) is .Err(e) { full = e.code } }
+        assert full == std.os.EAGAIN
+        assert (try wait_connected(raw, now() + SOON)) is .Err(Fault { why: .TimedOut, .. })
+        // `/dev/null` is writable but no socket, so its state as one cannot be read.
+        let null = std.os.open("/dev/null", std.os.O_WRONLY, 0u32)?
+        defer std.os.close_quiet(move null)
+        let failed = try wait_connected(null.borrow().raw_fd(), now() + SOON)
+        assert failed is .Err(why) && why.code == std.os.ENOTSOCK
+    }
+}

@@ -1,0 +1,487 @@
+/// The daemon process. `launch` forks it while holding the build's lock, which it keeps until it
+/// exits. One thread waits for signals, one accepts connections, each connection has its own, and
+/// each operation one more, so that its connection can say every second that it still runs. The main
+/// thread waits for the daemon to stop and then ends it in order.
+namespace mara.daemon
+
+/// How long a session lasts without a request, and the daemon while it opened none.
+priv const IDLE_PERIOD: u64 = 1800 * SECOND
+
+/// How often the daemon tells a client that its request still runs.
+pub const HEARTBEAT: u64 = SECOND
+
+/// How long the daemon waits for a client to take a part of an answer.
+priv const WRITE_TIMEOUT: u64 = 10 * SECOND
+
+/// In a debug build, the test hook's whole number of seconds (`ADR-TEST-IDLE-PERIOD`).
+priv fn idle_period() -> u64 needs { mara.Hooks } {
+    let .Some(value) = mara.Hooks.value(.IdleSeconds) else { return IDLE_PERIOD }
+    let text = value.to_str() catch { std.Malformed { .. } => return IDLE_PERIOD }
+    let seconds = std.text.parse_u64(text) catch { std.Malformed { .. } => return IDLE_PERIOD, std.Overflow { .. } => 1 << 33 }
+    // A period past the clock's range never ends.
+    if seconds > 1 << 32 { return (1 << 32) * SECOND }
+    seconds * SECOND
+}
+
+/// `RUST_MIN_STACK` sets the stacks of the Rust daemon's threads, and `startup.rs` makes a start fail
+/// with one that no address space holds. The same variable applies here.
+priv fn stack_size() -> Option<u64> needs { std.sys.Env } {
+    let text = std.sys.Env.var("RUST_MIN_STACK")?
+    (try std.text.parse_u64(text)).ok()
+}
+
+/// What the daemon's threads share.
+linear struct Daemon {
+    state: Shared<Mutex<State>>
+    /// Wakes the main thread. It holds one ring, so a full bell rings already.
+    bell: std.sync.Sink<u8>
+    pid: u64
+    /// The build's key, which every request must carry.
+    key: str
+    stack: Option<u64>
+}
+
+priv fn Daemon.share(d: Daemon) -> Daemon {
+    Daemon { state: d.state.share(), bell: d.bell.share(), pid: d.pid, key: d.key.clone(), stack: d.stack }
+}
+
+priv fn Daemon.release(move d: Daemon) {
+    let Daemon { state, bell, .. } = move d
+    std.sync.Sink.release(move bell)
+    Shared.release_mutex(move state)
+}
+
+priv fn Daemon.ring(d: Daemon) { let _ = d.bell.try_send(1u8) }
+
+priv fn Daemon.stop(d: Daemon) {
+    Shared.with_mutex(d.state) { mut s => s.stopping = true }
+    d.ring()
+}
+
+priv fn Daemon.is_stopping(d: Daemon) -> bool { Shared.with_mutex(d.state) { mut s => s.stopping } }
+
+priv fn Daemon.touch(d: Daemon) {
+    let at = now()
+    Shared.with_mutex(d.state) { mut s => s.last_request = at }
+    d.ring()
+}
+
+priv fn Daemon.thread(d: Daemon, name: str) -> std.sys.Thread.Options {
+    std.sys.Thread.Options { name: .Some(name.clone()), stack_bytes: d.stack }
+}
+
+/// Forks the daemon, which gets `lock`, already taken, and opens the session of `project`, a
+/// canonical root. Gives its process ID once it listens. The calling process must run no other thread.
+pub fn launch(runtime: Runtime, key: str, move lock: std.os.Fd, project: Option<Vec<u8>>) -> u64
+    needs { Handler, mara.Hooks, std.os.Libc, C, std.sys.Env, std.sys.Signals, std.sys.Threads, std.sys.Clock, std.sys.Process }
+    fails { Fault }
+{
+    let idle = idle_period()
+    let stack = stack_size()
+    let ends = Ends { read: -1, write: -1 }
+    if (try C.pipe(mut ends)) is .Err(e) {
+        std.os.close_quiet(move lock)
+        fail fault("cannot start the daemon: ${os_text(e.code)}")
+    }
+    let reader = std.os.from_raw(ends.read)
+    let pid: i32 = C.fork() catch {
+        std.os.Errno { code } => {
+            std.os.close_quiet(move lock)
+            std.os.close_quiet(move reader)
+            std.os.close_quiet(std.os.from_raw(ends.write))
+            fail fault("cannot start the daemon: ${os_text(code)}")
+        }
+    }
+    if pid == 0 {
+        std.sys.Process.ignore_sigpipe()
+        let status = serve(runtime, key, lock, ends.write, project, idle, stack)
+        // Without the exit handlers of the process that forked it.
+        C.quit(status)
+    }
+    std.os.close_quiet(std.os.from_raw(ends.write))
+    std.os.close_quiet(move lock)
+    let report = read_all(reader)
+    std.os.close_quiet(move reader)
+    let text = shown(report)
+    if text == "ready" { return pid.to_u64() }
+    // It exits after its report, and this process is its parent.
+    reap(pid)
+    if text.starts_with("error: ") { fail fault("the daemon could not start: ${text[7..text.len()]}") }
+    fail fault("the daemon exited while it started")
+}
+
+/// Waits until the child `pid` has exited.
+priv fn reap(pid: i32) needs { C } {
+    let status: i32 = 0
+    while (try C.waitpid(pid, mut status, 0)) is .Err(e) && e.code == std.os.EINTR {}
+}
+
+priv fn read_all(fd: std.os.Fd) -> Vec<u8> needs { std.os.Libc } {
+    let out = std.bytes.Bytes.new()
+    let part = Vec.filled<u8>(4096, 0u8)
+    loop {
+        let got = std.os.read(fd, mut part.items.slice_mut(0, 4096)) catch {
+            std.os.Errno { code } => if code == std.os.EINTR { continue } else { 0 }
+        }
+        if got == 0 { return std.bytes.Bytes.into_vec(move out) }
+        out.push_bytes(part[0..got])
+    }
+}
+
+/// Leaves the caller's session, streams and directory, and closes every descriptor but `keep`, so
+/// that the caller's pipes end when it exits.
+priv fn detach(keep: [i32; 2]) needs { std.os.Libc, C } fails { std.os.Errno } {
+    let _ = C.chdir(c"/")?
+    let _ = C.setsid()?
+    let null = std.os.open("/dev/null", std.os.O_RDWR | std.os.O_CLOEXEC, 0u32)?
+    let raw = std.os.into_raw(move null)
+    for stream in 0i32..3i32 { let _ = C.dup2(raw, stream)? }
+    for entry in std.os.list_dir("/proc/self/fd")? {
+        let fd = std.text.parse_u64(entry.name) catch { std.Malformed { .. } => continue, std.Overflow { .. } => continue }
+        // The listing's own is closed already, which fails harmlessly.
+        if fd > 2 && fd != keep[0].to_u64() && fd != keep[1].to_u64() { std.os.close_quiet(std.os.from_raw(fd.to_i32())) }
+    }
+}
+
+/// Replaces a stale socket, binds the new one and records this process in the lock.
+priv fn listen(runtime: Runtime, lock: std.os.Fd) -> std.os.Fd needs { std.os.Libc, C } fails { Fault } {
+    let _ = runtime.check()?
+    // The lock is ours, so a socket left here belongs to a daemon that ended.
+    let found = look(runtime.socket) catch { std.os.Errno { code } => fail fault("cannot examine the socket: ${os_text(code)}") }
+    if found is .Some(st) {
+        if !is_socket(st) { fail fault("`${shown(runtime.socket)}` is no socket; remove it") }
+        std.os.unlink_bytes(runtime.socket) catch { std.os.Errno { code } => fail fault("cannot remove the stale socket: ${os_text(code)}") }
+    }
+    let listener = runtime.bind()?
+    let recorded = try {
+        let _ = C.ftruncate(lock.borrow().raw_fd(), 0)?
+        std.os.write_all(lock, std.bytes.of_str("${std.os.current_pid()}"))?
+    }
+    if recorded is .Err(e) {
+        // No client may find the socket from here on.
+        std.os.unlink_bytes_quiet(runtime.socket)
+        std.os.close_quiet(move listener)
+        fail fault("cannot write the lock: ${os_text(e.code)}")
+    }
+    listener
+}
+
+/// The file at `path` by its device and number.
+priv fn identity(path: [u8]) -> Option<(u64, u64)> needs { std.os.Libc } {
+    match (try std.os.lstat_bytes(path)) {
+        .Ok(st) => .Some((std.sys.stat_dev(st), std.sys.stat_ino(st)))
+        .Err(_) => .None
+    }
+}
+
+/// Tells the process that forked this one how the start went, and closes the pipe `ready` to it.
+priv fn report(ready: i32, text: str) needs { std.os.Libc } {
+    let pipe = std.os.from_raw(ready)
+    let _ = try std.os.write_all(pipe, std.bytes.of_str(text))
+    std.os.close_quiet(move pipe)
+}
+
+linear struct Signalled { daemon: Daemon, fd: i32 }
+
+linear struct Accepting { daemon: Daemon, fd: i32 }
+
+linear struct Connected { daemon: Daemon, fd: std.os.Fd }
+
+/// The forked process, to the status that it exits with. Whatever still runs then ends with it.
+priv fn serve(runtime: Runtime, key: str, lock: std.os.Fd, ready: i32, project: Option<Vec<u8>>, idle: u64, stack: Option<u64>) -> i32
+    needs { Handler, std.os.Libc, C, std.sys.Signals, std.sys.Threads, std.sys.Clock }
+{
+    if (try detach([lock.borrow().raw_fd(), ready])) is .Err(e) {
+        report(ready, "error: cannot detach: ${os_text(e.code)}")
+        return 1
+    }
+    // Blocked in this thread and in every thread that it starts.
+    let signals: std.sys.SignalWatcher = std.sys.Signals.open([.Term, .Int, .Hup]) catch {
+        e => {
+            report(ready, "error: cannot block signals: ${e.kind.message()}")
+            return 1
+        }
+    }
+    let listener: std.os.Fd = listen(runtime, lock) catch {
+        why => {
+            report(ready, "error: ${why.message}")
+            let _ = try std.sys.Signals.close(move signals)
+            return 1
+        }
+    }
+    let socket = identity(runtime.socket)
+    let bell: std.sync.Channel<u8> = std.sync.Channel.new<u8>(1)
+    let daemon = Daemon {
+        state: Shared.new_mutex<State>(State.new(now()))
+        bell: bell.sink()
+        pid: std.os.current_pid().to_u64()
+        key: key.clone()
+        stack
+    }
+    if project is .Some(root) {
+        let at = now()
+        Shared.with_mutex(daemon.state) { mut s => s.enter(root, 0, at) }
+        Handler.open(root)
+    }
+    let threads: Vec<std.sys.Thread<()>> = Vec.new_linear()
+    let failed: Option<str> = .None
+    let wake: i32 = match std.sys.Signals.poll_fd(signals) { .Some(fd) => fd.raw_fd(), .None => -1 }
+    match move std.sys.Thread.spawn(Signalled { daemon: daemon.share(), fd: wake }, daemon.thread("mara-signals"), { move s => wait_signal(move s) }) {
+        .Ok(t) => threads.push_linear(move t)
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, error } = move e
+            let Signalled { daemon: shared, .. } = move arg
+            Daemon.release(move shared)
+            failed = .Some(thread_fault(error))
+        }
+    }
+    // Last, so that the daemon admits no request before every thread runs: a start that fails would
+    // wait for a write.
+    if failed is .None {
+        match move std.sys.Thread.spawn(Accepting { daemon: daemon.share(), fd: listener.borrow().raw_fd() }, daemon.thread("mara-accept"), { move a => accept(move a) }) {
+            .Ok(t) => threads.push_linear(move t)
+            .Err(e) => {
+                let std.sys.Thread.SpawnError { arg, error } = move e
+                let Accepting { daemon: shared, .. } = move arg
+                Daemon.release(move shared)
+                failed = .Some(thread_fault(error))
+            }
+        }
+    }
+    if failed is .None {
+        report(ready, "ready")
+        wait_until_stopping(daemon, bell, idle)
+    }
+    // Reads end with the process. Evaluations end first, and writes run to their end.
+    Shared.with_mutex(daemon.state) { mut s =>
+        s.stopping = true
+        s.cancelled = true
+    }
+    // No new client finds the daemon from here on. A socket that another daemon has bound stays.
+    if socket is .Some(_) && identity(runtime.socket) == socket { std.os.unlink_bytes_quiet(runtime.socket) }
+    while Shared.with_mutex(daemon.state, { mut s => s.is_busy() }) { let _ = bell.recv_timeout(10 * MILLI) }
+    if failed is .Some(why) { report(ready, "error: cannot start a thread: $why") }
+    // The process ends here, and with it every connection and every thread that still runs: joining
+    // them would wait for clients. Their handles go with it.
+    C.quit(if failed is .Some(_) { 1 } else { 0 })
+    threads.drain_with { move t => std.sys.Thread.join(move t) }
+    Daemon.release(move daemon)
+    std.sync.Channel.release(move bell)
+    std.os.close_quiet(move listener)
+    let _ = try std.sys.Signals.close(move signals)
+    0
+}
+
+priv fn thread_fault(e: std.sys.IoError) -> str {
+    match e.kind {
+        .Other { code } => os_text(code)
+        .WouldBlock => os_text(std.os.EAGAIN)
+        kind => kind.message()
+    }
+}
+
+/// Returns once the daemon stops. Drops each session that was idle for the idle period.
+priv fn wait_until_stopping(d: Daemon, bell: std.sync.Channel<u8>, idle: u64) needs { Handler } {
+    loop {
+        let at = now()
+        let turn = Shared.with_mutex(d.state) { mut s => s.turn(idle, at) }
+        for root in turn.dropped { Handler.forget(root) }
+        let .Some(sleep) = turn.sleep else { return }
+        let _ = bell.recv_timeout(sleep)
+    }
+}
+
+priv fn wait_signal(move s: Signalled) needs { std.os.Libc } {
+    let Signalled { daemon, fd } = move s
+    let _ = try wait_ready(fd, std.os.POLLIN, .None)
+    daemon.stop()
+    Daemon.release(move daemon)
+}
+
+/// Accepts connections of this user, each on a thread of its own. The threads that ended are joined
+/// before the next connection is accepted.
+// @mara implements REQ-READS-DURING-VALIDATION
+priv fn accept(move a: Accepting) needs { Handler, std.os.Libc, std.sys.Threads, std.sys.Clock } {
+    let Accepting { daemon, fd } = move a
+    let listener = std.os.from_raw(fd)
+    let threads: Vec<std.sys.Thread<()>> = Vec.new_linear()
+    while true {
+        let stream: std.os.Fd = match move (try std.os.unix_accept(listener)) {
+            .Ok(stream) => move stream
+            .Err(_) => {
+                // Out of descriptors, for instance: let connections end before the next.
+                pause(10)
+                join_ended(mut threads)
+                continue
+            }
+        }
+        join_ended(mut threads)
+        let ours = match (try std.os.unix_peer(stream)) { .Ok(peer) => peer.uid() == user(), .Err(_) => false }
+        if !ours || (try set_nonblocking(stream.borrow().raw_fd())).is_err() {
+            std.os.close_quiet(move stream)
+            continue
+        }
+        match move std.sys.Thread.spawn(Connected { daemon: daemon.share(), fd: move stream }, daemon.thread("mara-connection"), { move c => connection(move c) }) {
+            .Ok(t) => threads.push_linear(move t)
+            .Err(e) => {
+                let std.sys.Thread.SpawnError { arg, .. } = move e
+                let Connected { daemon: shared, fd: stream } = move arg
+                Daemon.release(move shared)
+                std.os.close_quiet(move stream)
+            }
+        }
+    }
+    threads.drain_with { move t => std.sys.Thread.join(move t) }
+    std.os.close_quiet(move listener)
+    Daemon.release(move daemon)
+}
+
+priv fn join_ended(mut threads: Vec<std.sys.Thread<()>>) {
+    let i: u64 = 0
+    while i < threads.len_linear() {
+        if threads.view_linear()[i].is_finished() {
+            match move (try threads.swap_remove(i)) {
+                .Ok(t) => std.sys.Thread.join(move t)
+                .Err(_) => ()
+            }
+        } else { i += 1 }
+    }
+}
+
+priv fn connection(move c: Connected) needs { Handler, std.os.Libc, std.sys.Threads, std.sys.Clock } {
+    let Connected { daemon, fd } = move c
+    answer_all(daemon, fd.borrow().raw_fd())
+    std.os.close_quiet(move fd)
+    Daemon.release(move daemon)
+}
+
+/// Answers the requests of one connection in order, until it ends or a request fails.
+priv fn answer_all(d: Daemon, fd: i32) needs { Handler, std.os.Libc, std.sys.Threads, std.sys.Clock } {
+    loop {
+        let frame = read_frame(fd, .None) catch { Fault { .. } => return }
+        let .Some(frame) = frame else { return }
+        // A request that cannot be classified ends unanswered, before it is admitted.
+        let .Some(head) = Handler.head(frame) else { return }
+        let write = head is .Request { write: true, .. }
+        let admitted = Shared.with_mutex(d.state) { mut s => s.admit(write) }
+        if !admitted {
+            if !send(fd, refusal_answer(d.pid, "stopping", "the daemon is stopping")) { return }
+            continue
+        }
+        let answered = answer_one(d, fd, frame, head)
+        Shared.with_mutex(d.state) { mut s => s.finish(write) }
+        d.ring()
+        match answered {
+            .Sent => ()
+            .Ended => return
+            .Stop => {
+                d.stop()
+                // The open connection tells the client that the daemon has not exited yet.
+                while true { pause(3_600_000) }
+            }
+        }
+    }
+}
+
+/// What became of a request that the daemon admitted.
+@derive(Copy)
+enum Answered {
+    Sent
+    /// It gets no answer, or its client is gone.
+    Ended
+    /// The answer to `stop` is sent.
+    Stop
+}
+
+priv fn send(fd: i32, answer: str) -> bool needs { std.os.Libc } {
+    (try send_frame(fd, std.bytes.of_str(answer), .PerWrite(WRITE_TIMEOUT))).is_ok()
+}
+
+priv fn sent(fd: i32, answer: str) -> Answered needs { std.os.Libc } { if send(fd, answer) { .Sent } else { .Ended } }
+
+priv fn answer_one(d: Daemon, fd: i32, frame: Vec<u8>, head: Head) -> Answered needs { Handler, std.os.Libc, std.sys.Threads } {
+    match head {
+        .Malformed(why) => sent(fd, refusal_answer(d.pid, "malformed-request", why))
+        .Request { version, build, name, write } => {
+            if version != .Some(PROTOCOL_VERSION) { return sent(fd, refusal_answer(d.pid, "malformed-request", "the request has another version")) }
+            if build != .Some(d.key.clone()) { return sent(fd, refusal_answer(d.pid, "other-build", "this daemon serves another build of Mara")) }
+            match name ?? "" {
+                "status" => {
+                    let (sessions, served) = Shared.with_mutex(d.state) { mut s => (s.roots(), s.served) }
+                    sent(fd, status_answer(Running { pid: d.pid, sessions, served, http: .None }))
+                }
+                // Sent before the daemon stops, so the client gets it before the process can exit.
+                "stop" => if send(fd, stop_answer(d.pid)) { .Stop } else {
+                    d.stop()
+                    .Ended
+                }
+                "operation" => {
+                    d.touch()
+                    let answer = operate(d, fd, frame)
+                    d.touch()
+                    // A stopping daemon ends its reads unanswered. Writes run to their end and are answered.
+                    if !write && d.is_stopping() { return .Ended }
+                    match answer { .Some(answer) => sent(fd, answer), .None => .Ended }
+                }
+                _ => sent(fd, refusal_answer(d.pid, "unknown-request", "the daemon knows no such request"))
+            }
+        }
+    }
+}
+
+/// Runs the operation that `frame` asks for in its project's session. `.None` when it was lost.
+priv fn operate(d: Daemon, fd: i32, frame: Vec<u8>) -> Option<str> needs { Handler, std.os.Libc, std.sys.Threads } {
+    match Handler.prepare(frame)? {
+        .Refused(why) => .Some(refusal_answer(d.pid, "malformed-request", why))
+        .Ready { root, plan } => {
+            let at = now()
+            if root is .Some(root) { Shared.with_mutex(d.state) { mut s => s.enter(root, 1, at) } }
+            let outcome = run_working(d, fd, plan)
+            let at = now()
+            if root is .Some(root) { Shared.with_mutex(d.state) { mut s => s.leave(root, at) } }
+            match outcome {
+                .Lost => .None
+                .Done(reply) => {
+                    // Counted before the answer is sent, so a client that has it sees it in `status`.
+                    Shared.with_mutex(d.state) { mut s => s.served += 1 }
+                    .Some(reply_answer(d.pid, reply))
+                }
+            }
+        }
+    }
+}
+
+linear struct Work { plan: Vec<u8>, evaluations: Evaluations, done: std.sync.Sink<u8> }
+
+priv fn work(move w: Work) -> Outcome needs { Handler } {
+    let Work { plan, evaluations, done } = move w
+    let outcome = Handler.run(plan, evaluations)
+    Evaluations.release(move evaluations)
+    // Closes the channel, which wakes the connection's thread.
+    std.sync.Sink.release(move done)
+    outcome
+}
+
+/// Runs a plan on a thread of its own, while this one tells the client every second that it still
+/// runs: a client takes silence for a daemon that stopped or hangs.
+priv fn run_working(d: Daemon, fd: i32, plan: Vec<u8>) -> Outcome needs { Handler, std.os.Libc, std.sys.Threads } {
+    let done: std.sync.Channel<u8> = std.sync.Channel.new<u8>(1)
+    let evaluations = Evaluations { state: d.state.share(), bell: d.bell.share() }
+    let outcome: Outcome = match move std.sys.Thread.spawn(Work { plan: plan.clone(), evaluations: move evaluations, done: done.sink() }, d.thread("mara-request"), { move w => work(move w) }) {
+        .Ok(thread) => {
+            let beating = true
+            while done.recv_timeout(HEARTBEAT) is .Err(.Timeout) {
+                // A client that is gone changes nothing: the operation runs to its end.
+                if beating { beating = send(fd, heartbeat(d.pid)) }
+            }
+            std.sys.Thread.join(move thread)
+        }
+        .Err(e) => {
+            // No thread to spare: it runs here, without heartbeats.
+            let std.sys.Thread.SpawnError { arg, .. } = move e
+            work(move arg)
+        }
+    }
+    std.sync.Channel.release(move done)
+    outcome
+}

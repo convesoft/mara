@@ -1,0 +1,177 @@
+namespace mara.daemon
+
+priv const KEY: str = "0123456789abcdef0123456789abcdef"
+
+test "a base loses what would make its last link followed" {
+    assert plain(bytes("/run/user/1000/")) == bytes("/run/user/1000")
+    assert plain(bytes("//run/./user//x/.")) == bytes("/run/user/x")
+    // A parent stays: a link before it would change what it names.
+    assert plain(bytes("/run/../x")) == bytes("/run/../x")
+    assert plain(bytes("/")) == bytes("/")
+}
+
+test "a build's lock and socket carry its name" {
+    let runtime = Runtime.of([47, 0xff], "ab")
+    assert runtime.lock == [47u8, 0xff, 47, 97, 98, 46, 108, 111, 99, 107]
+    assert shown(runtime.socket) == "/\u{fffd}/ab.sock"
+}
+
+/// A directory whose path leaves room for a socket's, which has at most 107 bytes.
+priv fn short_dir(prefix: str) -> std.r#test.TempDir needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(base) = std.sys.Env.var("XDG_RUNTIME_DIR") else { return std.r#test.TempDir.with_prefix(prefix)? }
+    provide { std.sys.Env.Fixed(environment([("TMPDIR", base)])) } { std.r#test.TempDir.with_prefix(prefix)? }
+}
+
+/// The reason that no daemon can run with the runtime directory's base `base`.
+priv fn reason(base: str) -> str needs { std.os.Libc } {
+    provide { std.sys.Env.Fixed(environment([("XDG_RUNTIME_DIR", base.clone())])) } {
+        match (try Runtime.find(KEY)) { .Ok(_) => "", .Err(why) => why.message }
+    }
+}
+
+test "a daemon needs a private base and a short path" {
+    provide { std.sys.Host, std.os.Libc, C } {
+        let dir = short_dir("b")?
+        defer std.r#test.TempDir.close(move dir)?
+        let base = dir.path()
+        set_mode(bytes(base), 0o755u32)?
+        assert reason(base) == "the runtime directory's base `$base` has mode 0755, not 0700"
+        set_mode(bytes(base), 0o1700u32)?
+        assert reason(base).ends_with("has mode 1700, not 0700")
+        set_mode(bytes(base), 0o700u32)?
+        assert reason(base) == ""
+        assert reason("$base/none").ends_with("does not exist")
+        assert reason("run") == "the runtime directory's base `run` is not absolute"
+        std.sys.write_text("$base/file", "")?
+        assert reason("$base/file").ends_with("is no directory")
+        std.os.symlink(base, "$base/link")?
+        // Also with a `/` behind it.
+        assert reason("$base/link/").ends_with("is a symbolic link")
+        let long = "$base/${std.text.repeat("d", 100)}"
+        std.sys.Fs.make_dir_all(long)?
+        set_mode(bytes(long), 0o700u32)?
+        assert reason(long).ends_with("more than a socket path can hold (107 bytes)")
+    }
+}
+
+linear struct Opening { runtime: Runtime, numbers: Numbers, start: Shared<std.sync.Atomic<u64>> }
+
+/// Waits for the other threads, then opens the lock.
+priv fn open_together(move o: Opening) -> Option<str> needs { std.os.Libc } {
+    let Opening { runtime, numbers, start } = move o
+    let _ = Shared.with(start, { n => n.fetch_add(1, .AcqRel) })
+    while Shared.with(start, { n => n.load(.Acquire) }) < 16 {}
+    let out: Option<str> = match move (try runtime.open_lock(numbers)) {
+        .Ok(lock) => {
+            std.os.close_quiet(move lock)
+            .None
+        }
+        .Err(why) => .Some(why.message)
+    }
+    Numbers.release(move numbers)
+    Shared.release_atomic(move start)
+    out
+}
+
+// @mara verifies ADR-ON-DEMAND-DAEMON
+test "threads of one process create the lock at once" {
+    provide { std.sys.Host, std.os.Libc, C, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.with_prefix("mara-lock")?
+        defer std.r#test.TempDir.close(move dir)?
+        let runtime = Runtime.of(bytes(dir.join("mara")?), "key")
+        runtime.create()?
+        let numbers = Numbers.new()
+        defer Numbers.release(move numbers)
+        // Each staged name is new, so no call removes the file that another thread links.
+        assert runtime.staged_lock(numbers) != runtime.staged_lock(numbers)
+        let start = Shared.new_atomic<u64>(0)
+        defer Shared.release_atomic(move start)
+        let threads: Vec<std.sys.Thread<Option<str>>> = Vec.new_linear()
+        for _ in 0..16u64 {
+            match move std.sys.Thread.spawn(Opening { runtime: runtime.clone(), numbers: Numbers { next: numbers.next.share() }, start: start.share() }, std.sys.Thread.Options {}, { move o => open_together(move o) }) {
+                .Ok(thread) => threads.push_linear(move thread)
+                .Err(e) => {
+                    let std.sys.Thread.SpawnError { arg, .. } = move e
+                    // Opens it here, so that the others do not wait for a thread that never started.
+                    assert open_together(move arg) is .None
+                }
+            }
+        }
+        let faults: Vec<str> = []
+        threads.drain_with { move t => if std.sys.Thread.join(move t) is .Some(why) { faults.push(why) } }
+        assert faults == []
+        let names = [entry.name.clone() for entry in std.sys.Fs.list(dir.join("mara")?)?]
+        assert names == ["key.lock"]
+        assert std.sys.stat_mode(std.os.lstat_bytes(runtime.lock)?).to_u32() & 0o7777u32 == 0o600u32
+    }
+}
+
+test "a lock or directory with another mode is refused, and one holder at a time has the lock" {
+    provide { std.sys.Host, std.os.Libc, C } {
+        let dir = std.r#test.TempDir.with_prefix("mara-lock")?
+        defer std.r#test.TempDir.close(move dir)?
+        let runtime = Runtime.of(bytes(dir.join("mara")?), "key")
+        assert !runtime.check()?
+        runtime.create()?
+        let numbers = Numbers.new()
+        defer Numbers.release(move numbers)
+        let two = runtime.open_lock(numbers)?
+        defer std.os.close_quiet(move two)
+        {
+            let one = runtime.open_lock(numbers)?
+            defer std.os.close_quiet(move one)
+            assert try_lock(one)?
+            assert !try_lock(two)?
+            std.os.write_all(one, bytes("42"))?
+            assert runtime.lock_holder() == .Some(42u64)
+        }
+        assert try_lock(two)?
+        // One that cannot be opened for writing is named like the others.
+        for mode in [0o644u32, 0o400u32] {
+            set_mode(runtime.lock, mode)?
+            let refused = try runtime.open_lock(numbers)
+            assert refused is .Err(why) && why.message.contains("is not a file of this user with mode 0600 (mode 0${octal(mode)[1..4]})")
+            match move refused { .Ok(fd) => std.os.close(move fd)?, .Err(_) => () }
+        }
+        set_mode(runtime.directory, 0o750u32)?
+        assert (try runtime.check()) is .Err(why) && why.message.ends_with("has mode 0750, not 0700; remove it, and Mara creates it again")
+        set_mode(runtime.directory, 0o700u32)?
+    }
+}
+
+priv fn connects(runtime: Runtime) -> bool needs { std.os.Libc, C, std.sys.Clock } fails { Fault } {
+    match move runtime.connect()? {
+        .Some(stream) => {
+            std.os.close_quiet(move stream)
+            true
+        }
+        .None => false
+    }
+}
+
+test "a socket is private whatever the umask, and none that listens is no daemon" {
+    provide { std.sys.Host, std.os.Libc, C } {
+        let dir = short_dir("s")?
+        defer std.r#test.TempDir.close(move dir)?
+        // A name that is no UTF-8.
+        let directory = bytes(dir.join("m")?)
+        directory.push(0xff)
+        let runtime = Runtime.of(directory, "key")
+        runtime.create()?
+        assert !connects(runtime)?
+        let umask = C.umask(0o777u32)
+        let bound = try runtime.bind()
+        let _ = C.umask(umask)
+        {
+            let listener = bound?
+            defer std.os.close_quiet(move listener)
+            assert connects(runtime)?
+        }
+        // Stale: nothing accepts there any more.
+        assert !connects(runtime)?
+        set_mode(runtime.socket, 0o666u32)?
+        assert (try connects(runtime)) is .Err(why) && why.message.ends_with("has mode 0666, not 0600; remove it")
+        std.os.unlink_bytes(runtime.socket)?
+        std.os.rmdir_bytes(runtime.directory)?
+    }
+}

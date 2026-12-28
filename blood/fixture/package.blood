@@ -1,0 +1,9 @@
+/// A program that serves test operations through `mara.daemon`, for `reference/daemon.mjs`. Its
+/// operations wait, trap, write and evaluate on request, which no operation of Mara does. Nothing of
+/// `mara` depends on it.
+Package {
+    name: "fixture"
+    deps: [Dep { name: "mara", caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio] }]
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+    ffi: Ffi { symbols: ["fixture_main", "fixture_step"] }
+}
