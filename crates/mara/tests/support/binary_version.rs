@@ -13,8 +13,14 @@ pub fn mara_version() -> &'static str {
         return env!("CARGO_PKG_VERSION");
     }
     VERSION.get_or_init(|| {
+        // In a directory of its own, so that no executable can write to the checkout.
+        let directory = tempfile::tempdir().expect("a directory for MARA_BIN --version");
         let output = Command::new(mara_bin())
             .arg("--version")
+            .current_dir(directory.path())
+            .env_clear()
+            .env("HOME", directory.path())
+            .env("TMPDIR", directory.path())
             .output()
             .expect("run MARA_BIN --version");
         let text = String::from_utf8(output.stdout).expect("a UTF-8 version");

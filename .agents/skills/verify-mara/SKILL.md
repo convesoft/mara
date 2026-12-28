@@ -5,7 +5,7 @@ description: "Drive a real `mara` executable (the Rust build or a port) in a dis
 
 # Drive `mara` as a user does
 
-A test suite proves a requirement and [`dev verify cli`](../../../docs/distribution.mara.md#check-a-port) compares whole outputs with a release. This skill is for the change that you just made: run the command, look at the files, keep the transcript. The browser package and the Node library are outside it. Their suites are `dev test --project packages/mara-npm`.
+A test suite proves a requirement and [`dev verify cli`](../../../docs/distribution.mara.md#check-a-port) compares whole outputs with a release. This skill is for the change that you just made: run the command, look at the files, keep the transcript. The browser package and the Node library are outside it. Their tests are `dev test --project crates -- --test hosts`, and those of the npm package are `dev test --project packages/mara-npm`.
 
 [scripts/session](scripts/session) does the setup. Each session has its own project, home, runtime directory and daemon, so sessions can run side by side. It never reaches your own projects or daemon.
 

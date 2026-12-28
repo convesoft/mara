@@ -85,7 +85,7 @@ function write(root, files) {
   }
 }
 
-/** Every file and directory below `root`: its mode and its bytes, as text or as hex. */
+/** `root` and every file and directory below it: its mode and its bytes, as text or as hex. */
 function snapshot(root) {
   const files = {};
   const visit = (directory) => {
@@ -108,6 +108,7 @@ function snapshot(root) {
       }
     }
   };
+  files["./"] = (fs.statSync(root).mode & 0o7777).toString(8);
   visit(root);
   return files;
 }
@@ -304,18 +305,6 @@ async function main() {
   });
   if (positionals.length > 1) throw new Error("name one candidate");
   const candidate = path.resolve(checkout, positionals[0] ?? "target/debug/mara");
-  const executable = (file) => {
-    fs.accessSync(file, fs.constants.X_OK);
-    const answer = execFileSync(file, ["--version"], { encoding: "utf8" });
-    const version = answer.match(/^mara (\S+)\n$/)?.[1];
-    if (!version) throw new Error(`${file} --version printed ${JSON.stringify(answer)}`);
-    return { file, version };
-  };
-  const pinned = executable(await reference());
-  if (pinned.version !== REFERENCE.version)
-    throw new Error(`the reference calls itself ${pinned.version}`);
-  const tested = executable(candidate);
-
   const ids = new Set(cases.map((test) => test.id));
   if (ids.size !== cases.length) throw new Error("two cases have one ID");
   const selected = cases.filter(
@@ -332,6 +321,20 @@ async function main() {
   const rows = Array.from({ length: selected.length });
   let failed = 0;
   try {
+    const executable = (file) => {
+      fs.accessSync(file, fs.constants.X_OK);
+      // In a directory of its own, so that no executable can write to the checkout.
+      const cwd = fs.mkdtempSync(path.join(scratch, "version-"));
+      const env = { PATH: "/usr/bin:/bin", HOME: cwd, TMPDIR: cwd };
+      const answer = execFileSync(file, ["--version"], { cwd, env, encoding: "utf8" });
+      const version = answer.match(/^mara (\S+)\n$/)?.[1];
+      if (!version) throw new Error(`${file} --version printed ${JSON.stringify(answer)}`);
+      return { file, version };
+    };
+    const pinned = executable(await reference());
+    if (pinned.version !== REFERENCE.version)
+      throw new Error(`the reference calls itself ${pinned.version}`);
+    const tested = executable(candidate);
     // A home for each, so that neither executable reads what the other cached.
     pinned.home = path.join(scratch, "home-pinned");
     tested.home = path.join(scratch, "home-tested");

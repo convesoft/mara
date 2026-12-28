@@ -59,3 +59,5 @@ Two reviewers found eight defects, all fixed:
 - Two wrong lines in the skills.
 
 **Proof.** A build of Mara with the version 0.1.0 matches in all 322 cases, and started through a link it passes all 660 tests outside `hosts` and `performance`. `dev verify cli` rejects the release behind a wrapper that writes a stray file, sets a sticky bit or adds text after the last MCP answer.
+
+A second review, of b8b5d9b6, confirmed these fixes and found three more defects, also fixed: `--version` of a candidate ran in the checkout, the mode of the project's own directory was not compared, and `verify-mara` named the wrong suite for the browser package and the Node library.
