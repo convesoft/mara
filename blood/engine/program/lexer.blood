@@ -1,0 +1,329 @@
+/// Tokens of the admitted language, read as Soufflé 2.5 reads them with `--no-preprocessor`.
+///
+/// Every byte is accounted for: what Soufflé could read differently is refused here, before any
+/// grammar sees it.
+namespace engine.program
+
+/// One token and the byte offset where it starts.
+pub struct Token {
+    pub kind: Kind
+    pub at: u32
+}
+
+pub enum Kind {
+    /// A name: `[A-Za-z_][A-Za-z0-9_]*`, but not `_` alone.
+    Ident(str)
+    /// An integer literal's magnitude, at most 2^31; `decimal` is false for `0x` and `0b`.
+    Number { value: u32, decimal: bool }
+    /// A string literal, decoded.
+    Str(str)
+    /// A directive, `.` and a name Soufflé reserves (`decl` for `.decl`).
+    Directive(str)
+    /// An outer doc comment (`///…` or `/**…*/`), which Soufflé reads as an annotation.
+    Doc
+    Punct(Punct)
+    End
+    /// Text the lexer refuses; the last token. The parser reports it when it gets there, so the
+    /// first refusal in the text is the one reported.
+    Error(str)
+}
+
+@derive(Copy, Eq)
+pub enum Punct {
+    LParen, RParen, LBracket, RBracket, LBrace, RBrace, Comma, Dot, Colon, If, Semicolon, Bang,
+    Pipe, Underscore, Plus, Minus, Star, Eq, Ne, Lt, Le, Gt, Ge, Subtype,
+}
+
+pub fn Punct.text(p: Punct) -> str {
+    match p {
+        .LParen => "("
+        .RParen => ")"
+        .LBracket => "["
+        .RBracket => "]"
+        .LBrace => "{"
+        .RBrace => "}"
+        .Comma => ","
+        .Dot => "."
+        .Colon => ":"
+        .If => ":-"
+        .Semicolon => ";"
+        .Bang => "!"
+        .Pipe => "|"
+        .Underscore => "_"
+        .Plus => "+"
+        .Minus => "-"
+        .Star => "*"
+        .Eq => "="
+        .Ne => "!="
+        .Lt => "<"
+        .Le => "<="
+        .Gt => ">"
+        .Ge => ">="
+        .Subtype => "<:"
+    }
+}
+
+/// The directive names Soufflé 2.5's scanner reserves after a `.`, whether admitted or not.
+const DIRECTIVES: [str; 17] = [
+    "decl", "functor", "input", "output", "printsize", "limitsize", "type", "comp", "init",
+    "number_type", "symbol_type", "override", "pragma", "plan", "lattice", "include", "once",
+]
+
+/// The largest magnitude of an integer literal: that of −2^31.
+pub const MAX_MAGNITUDE: u32 = 2_147_483_648
+
+const CONTROL: str = "a control character is not admitted"
+
+/// Splits `text` into tokens, the last one `End`, or `Error` where the text is refused.
+pub fn tokens(text: str) -> Vec<Token> {
+    let found: Vec<Token> = []
+    try {
+        scan(text, mut found)?
+    } catch {
+        Fault { at, message } => found.push(Token { kind: .Error(message), at })
+    }
+    found
+}
+
+priv fn is_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }
+
+priv fn is_ident(byte: u8) -> bool {
+    is_digit(byte) || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || byte == '_'
+}
+
+/// The byte at `at`, or 0 past the end.
+priv fn byte_at(bytes: [u8], at: u64) -> u8 { if at < bytes.len { bytes[at] } else { 0 } }
+
+priv fn refuse(at: u64, message: str) -> Fault { Fault { at: at.to_u32(), message: message.clone() } }
+
+priv fn push(mut found: Vec<Token>, move kind: Kind, at: u64) {
+    found.push(Token { kind: move kind, at: at.to_u32() })
+}
+
+priv fn scan(text: str, mut found: Vec<Token>) fails { Fault } {
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len {
+        let byte = bytes[at]
+        if byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r' {
+            at += 1
+        } else if byte == '/' && byte_at(bytes, at + 1) == '/' {
+            at = line_comment(bytes, at, mut found)?
+        } else if byte == '/' && byte_at(bytes, at + 1) == '*' {
+            at = block_comment(bytes, at, mut found)?
+        } else if byte == '"' {
+            at = string(text, bytes, at, mut found)?
+        } else if is_digit(byte) {
+            at = number(bytes, at, mut found)?
+        } else if byte == '.' {
+            at = dot(bytes, at, mut found)?
+        } else if is_ident(byte) {
+            at = ident(text, bytes, at, mut found)?
+        } else {
+            at = punct(bytes, at, mut found)?
+        }
+    }
+    push(mut found, .End, bytes.len)
+}
+
+/// Refuses a control character other than tab and carriage return in a comment. Soufflé's scanner
+/// treats some of them, such as NUL, specially.
+priv fn check_control(byte: u8, at: u64) fails { Fault } {
+    if (byte < 32 && byte != '\t' && byte != '\r') || byte == 127 { fail refuse(at, CONTROL) }
+}
+
+priv fn inner_doc(at: u64) -> Fault {
+    refuse(at, "an inner doc comment (`//!` or `/*!`) is not admitted: write `//` or `/*`")
+}
+
+priv fn line_comment(bytes: [u8], start: u64, mut found: Vec<Token>) -> u64 fails { Fault } {
+    let third = byte_at(bytes, start + 2)
+    if third == '/' { push(mut found, .Doc, start) }
+    if third == '!' { fail inner_doc(start) }
+    let at = start
+    while at < bytes.len && bytes[at] != '\n' {
+        check_control(bytes[at], at)?
+        at += 1
+    }
+    at
+}
+
+priv fn block_comment(bytes: [u8], start: u64, mut found: Vec<Token>) -> u64 fails { Fault } {
+    let third = byte_at(bytes, start + 2)
+    if third == '*' && byte_at(bytes, start + 3) != '/' { push(mut found, .Doc, start) }
+    if third == '!' { fail inner_doc(start) }
+    let at = start + 2
+    while at < bytes.len {
+        if bytes[at] == '*' && byte_at(bytes, at + 1) == '/' { return at + 2 }
+        if bytes[at] != '\n' { check_control(bytes[at], at)? }
+        at += 1
+    }
+    fail refuse(start, "this comment has no `*/`")
+}
+
+priv fn string(text: str, bytes: [u8], start: u64, mut found: Vec<Token>) -> u64 fails { Fault } {
+    let value: str = ""
+    let at = start + 1
+    // The text since the last escape, copied at once: `"`, `\` and control characters are ASCII, so
+    // every cut is between characters.
+    let copied = at
+    while at < bytes.len {
+        let byte = bytes[at]
+        if byte == '"' {
+            let rest: view str = text[copied..at]
+            value.push(rest)
+            push(mut found, .Str(move value), start)
+            return at + 1
+        }
+        if byte == '\\' {
+            let rest: view str = text[copied..at]
+            value.push(rest)
+            let escape = byte_at(bytes, at + 1)
+            if escape == '"' { value.push("\"") }
+            else if escape == '\\' { value.push("\\") }
+            else if escape == '\'' { value.push("'") }
+            else if escape == 'n' { value.push("\n") }
+            else if escape == 't' { value.push("\t") }
+            else if escape == 'r' { value.push("\r") }
+            else { fail refuse(at, "a string admits only the escapes `\\\"`, `\\\\`, `\\'`, `\\n`, `\\t` and `\\r`") }
+            at += 2
+            copied = at
+            continue
+        }
+        if byte < 32 || byte == 127 {
+            fail refuse(at, "a string cannot hold a control character or a line break: write `\\n` or `\\t`")
+        }
+        at += 1
+    }
+    fail refuse(start, "this string has no closing `\"`")
+}
+
+/// The value of `byte` as a digit of `radix`, or `radix` when it is none.
+priv fn digit(byte: u8, radix: u64) -> u64 {
+    let value: u64 = if is_digit(byte) { (byte - '0').to_u64() }
+        else if byte >= 'a' && byte <= 'f' { (byte - 'a').to_u64() + 10 }
+        else if byte >= 'A' && byte <= 'F' { (byte - 'A').to_u64() + 10 }
+        else { radix }
+    std.num.min(value, radix)
+}
+
+priv fn number(bytes: [u8], start: u64, mut found: Vec<Token>) -> u64 fails { Fault } {
+    let second = byte_at(bytes, start + 1)
+    let radix: u64 = 10
+    if bytes[start] == '0' && second == 'x' { radix = 16 }
+    if bytes[start] == '0' && second == 'b' { radix = 2 }
+    let digits_from = if radix == 10 { start } else { start + 2 }
+    let at = digits_from
+    let value: u64 = 0
+    while digit(byte_at(bytes, at), radix) < radix {
+        value = std.num.min(value * radix + digit(bytes[at], radix), 4_294_967_296)
+        at += 1
+    }
+    if at == digits_from { fail refuse(start, "this number has no digits") }
+    if byte_at(bytes, at) == '.' && is_digit(byte_at(bytes, at + 1)) {
+        fail refuse(start, "a number with a `.` is a float or an IP address, which the admitted language leaves out")
+    }
+    if is_ident(byte_at(bytes, at)) {
+        fail refuse(start, "a number cannot be followed by a letter: unsigned literals and suffixes are not admitted")
+    }
+    if value > MAX_MAGNITUDE.to_u64() { fail refuse(start, "this number is outside signed 32 bits") }
+    push(mut found, .Number { value: value.to_u32(), decimal: radix == 10 }, start)
+    at
+}
+
+priv fn dot(bytes: [u8], start: u64, mut found: Vec<Token>) -> u64 fails { Fault } {
+    let longest: u64 = DIRECTIVES.len()
+    for i in 0..DIRECTIVES.len() {
+        if bytes[start + 1..].starts_with(DIRECTIVES[i])
+            && (longest == DIRECTIVES.len() || DIRECTIVES[i].len() > DIRECTIVES[longest].len()) {
+            longest = i
+        }
+    }
+    if longest < DIRECTIVES.len() {
+        let name = DIRECTIVES[longest].clone()
+        let at = start + 1 + name.len()
+        let next = byte_at(bytes, at)
+        if is_ident(next) { fail refuse(start, "unknown directive") }
+        if name != "once" && next != ' ' && next != '\t' {
+            fail refuse(start, "Soufflé reads `.${name}` only before a space or a tab")
+        }
+        push(mut found, .Directive(move name), start)
+        return at
+    }
+    if is_digit(byte_at(bytes, start + 1)) {
+        fail refuse(start, "a number with a `.` is a float, which the admitted language leaves out")
+    }
+    push(mut found, .Punct(.Dot), start)
+    start + 1
+}
+
+priv fn ident(text: str, bytes: [u8], start: u64, mut found: Vec<Token>) -> u64 fails { Fault } {
+    let at = start
+    while is_ident(byte_at(bytes, at)) { at += 1 }
+    let name: view str = text[start..at]
+    if name == "_" {
+        push(mut found, .Punct(.Underscore), start)
+        return at
+    }
+    if name.starts_with("__") {
+        fail refuse(start, "a name cannot start with `__`: Soufflé reserves such names")
+    }
+    if name == "choice" && bytes[at..].starts_with("-domain") {
+        fail refuse(start, "`choice-domain` is not admitted")
+    }
+    push(mut found, .Ident(name.to_owned()), start)
+    at
+}
+
+priv fn punct(bytes: [u8], start: u64, mut found: Vec<Token>) -> u64 fails { Fault } {
+    let byte = bytes[start]
+    let next = byte_at(bytes, start + 1)
+    if byte == ':' && next == ':' { fail refuse(start, "`::` is not admitted") }
+    if byte == '-' && next == '>' { fail refuse(start, "`->` is not admitted") }
+    let pair: Option<Punct> = if byte == ':' && next == '-' { .Some(.If) }
+        else if byte == '!' && next == '=' { .Some(.Ne) }
+        else if byte == '<' && next == '=' { .Some(.Le) }
+        else if byte == '<' && next == ':' { .Some(.Subtype) }
+        else if byte == '>' && next == '=' { .Some(.Ge) }
+        else { .None }
+    if pair is .Some(two) {
+        push(mut found, .Punct(two), start)
+        return start + 2
+    }
+    let one: Punct = match byte {
+        '(' => .LParen
+        ')' => .RParen
+        '[' => .LBracket
+        ']' => .RBracket
+        '{' => .LBrace
+        '}' => .RBrace
+        ',' => .Comma
+        ':' => .Colon
+        ';' => .Semicolon
+        '!' => .Bang
+        '|' => .Pipe
+        '+' => .Plus
+        '-' => .Minus
+        '*' => .Star
+        '=' => .Eq
+        '<' => .Lt
+        '>' => .Gt
+        _ => fail refuse(start, refused_character(byte))
+    }
+    push(mut found, .Punct(one), start)
+    start + 1
+}
+
+priv fn refused_character(byte: u8) -> str {
+    match byte {
+        '#' => "`#` is not admitted outside comments and strings: Soufflé reads it as a line marker"
+        '@' => "`@` is not admitted: user-defined functors and annotations are left out"
+        '$' => "`$` is not admitted: counters and ADT constructors are left out"
+        '/' => "`/` is not admitted: division is left out"
+        '%' => "`%` is not admitted: the remainder is left out"
+        '^' => "`^` is not admitted: exponentiation is left out"
+        _ => if byte < 32 || byte == 127 { CONTROL.clone() }
+            else if byte >= 128 { "a character outside ASCII is admitted only in strings and comments" }
+            else { "this character is not admitted" }
+    }
+}

@@ -1,0 +1,614 @@
+namespace engine.program
+
+// The refused texts and the nesting constructs are those of `program/tests.rs` of the Rust engine, and
+// every expected tree, offset and message is what its parser gives. Texts that only its name
+// resolution refuses are not here, because a tree does not admit a program.
+
+priv fn reads(text: str, tree: str) needs { std.test.Asserts } { std.test.assert_eq(text, shown(text), tree) }
+
+/// Asserts that `marked` without its `⟨` is refused at the place of the mark. The line, the column and
+/// the source line are found here in another way than `Lines` finds them.
+priv fn refused(marked: str, message: str) needs { std.test.Asserts } {
+    let parts = marked.split("⟨")
+    let before = parts[0].split("\n")
+    let column: u64 = 1
+    for _ in before[before.len() - 1].chars() { column += 1 }
+    let source = "${parts[0]}${parts[1]}".split("\n")[before.len() - 1].split("\r")[0].clone()
+    std.test.assert_eq(marked, shown("${parts[0]}${parts[1]}"),
+        "refused @${parts[0].len()} ${before.len()}:$column \"$source\" $message")
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "an empty text and a lone .once are files without items" {
+    reads("",
+        "")
+    reads(" \r\n// é\r\n",
+        "")
+    reads(".once",
+        "once ")
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "declarations keep every name and its offset" {
+    reads(".include \"a/b-1.dl\"\n.include\t\"q.dl\"",
+        "include \"a/b-1.dl\"@9 / include \"q.dl\"@29")
+    reads(".once\n/// doc\n.type Mid <: symbol\n.type Id = Mid\n.type U = Mid | c.Id | number",
+        "once type Mid@20 <: symbol@27 / type Id@40 = Mid@45 / type U@55 = Mid@59 | c.Id@65 | number@72")
+    reads(".type P = [a:number, b:c.Mid] .type E = []",
+        "type P@6 = [a@11: number@13, b@21: c.Mid@23] / type E@36 = []")
+    reads("/** é */ .decl a, b(x:Mid, n:number) brie\r\n.decl i(x:number) no_inline inline btree eqrel overridable\r\n.decl n()",
+        "relation a@16, b@19(x@21: Mid@23, n@28: number@30) / relation i@50(x@52: number@54) inline / relation n@110()")
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "components keep their parameters, bases and items" {
+    reads(".comp C<T, U> : A, B<symbol, T> {\n  /// doc\n  .decl r(x:T)\n  .override s\n  r(x) :- t(x).\n  .comp D { }\n  .init d = D\n}\n.init c = C<number, M>\nc.d.r(7).",
+        "component C@6<T@8, U@11> : A@16<>, B@19<symbol@21, T@29> { relation r@52(x@54: T@56) / clause r@75(x@77) :- t@83(x@85) / component D@97<> {  } / init d@111 = D@115<> } / init c@125 = C@129<number@131, M@139> / clause c.d.r@142(7)")
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "facts and rules keep their heads, terms and values" {
+    reads("rec([1, \"s\"]). rec(nil). rec([]). s().",
+        "clause rec@0([1, string]) / clause rec@15(nil) / clause rec@25([]) / clause s@34()")
+    reads("a(x), b(y) :- a.b(x), !c(_), !!d(y), true, false.",
+        "clause a@0(x@2), b@6(y@8) :- a.b@14(x@18), !c@23(_), !!d@31(y@33), boolean, boolean")
+    reads("r(x, n) :- a(x), (n = 1; n > 2, !(b(n))), n >= 0, n <= 9, n != 3, n < 4.",
+        "clause r@0(x@2, n@5) :- a@11(x@13), (=(n@18, 1); <@27(n@25, 2), !(b@34(n@36))), <@44(n@42, 0), <@52(n@50, 9), =(n@58, 3), <@68(n@66, 4)")
+    reads("r(cat(x, \"y\", \"z\"), cat(), strlen(x) + 1) :- contains(\"m\", x), (contains(x, y)).",
+        "clause r@0(cat(x@6, string, string), cat(), plus(strlen(x@34), 1)) :- contains(string, x@59), (contains(x@73, y@76))")
+    reads("r(substr(x, 0, 1), to_number(\"7\"), to_string(n), range(0, 9), range(0, 9, 2)).",
+        "clause r@0(substr(x@9, 0, 1), to_number(string), to_string(n@45), range(0, 9), range(0, 9, 2))")
+    reads("r(-2147483648, - 2147483648, 2147483647, -0x80000000, 0b101, 010, --5, -0, -x, - -x).",
+        "clause r@0(-2147483648, -2147483648, 2147483647, -2147483648, 5, 10, 5, 0, arithmetic(x@76), arithmetic(arithmetic(x@82)))")
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "operators bind and associate as in Soufflé" {
+    reads("r(1 + 2 * 3 - 4).",
+        "clause r@0(arithmetic(plus(1, arithmetic(2, 3)), 4))")
+    reads("r(a lor b lxor c land d bor e bxor f band g bshl h bshr i bshru j + k * l).",
+        "clause r@0(arithmetic(a@2, arithmetic(b@8, arithmetic(c@15, arithmetic(d@22, arithmetic(e@28, arithmetic(f@35, arithmetic(arithmetic(arithmetic(g@42, h@49), i@56), plus(j@64, arithmetic(k@68, l@72))))))))))")
+    reads("r(a * b + c bshr d band e bxor f bor g land h lxor i lor j).",
+        "clause r@0(arithmetic(arithmetic(arithmetic(arithmetic(arithmetic(arithmetic(arithmetic(plus(arithmetic(a@2, b@6), c@10), d@17), e@24), f@31), g@37), h@44), i@51), j@57))")
+    reads("r(a - b - c, a * (b + c), -a * b, bnot a + b, lnot -a).",
+        "clause r@0(arithmetic(arithmetic(a@2, b@6), c@10), arithmetic(a@13, plus(b@18, c@22)), arithmetic(arithmetic(a@27), b@31), plus(arithmetic(a@39), b@43), arithmetic(arithmetic(a@52)))")
+    reads("r() :- (x + 1) * 2 < y, ((x)) = (y), (x + 1) > z.",
+        "clause r@0() :- <@19(arithmetic(plus(x@8, 1), 2), y@21), =(x@26, y@33), <@45(plus(x@38, 1), z@47)")
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "aggregates keep their value and body" {
+    reads("r(c) :- c = count : { a(x, _), !b(x), (d(x)) }, c > sum n : a(_, n).",
+        "clause r@0(c@2) :- =(c@8, #count@12( : a@22(x@24, _), !b@32(x@34), (d@39(x@41)))), <@50(c@48, #sum@52(n@56 : a@60(_, n@65)))")
+    reads("r(sum x + 1 : { a(x), x = count : b(x) }).",
+        "clause r@0(#sum@2(plus(x@6, 1) : a@16(x@18), =(x@22, #count@26( : b@34(x@36)))))")
+    reads("r(min (x + 1) : a(x)). r(max (x) * 2 + 1 : { a(x) }). r(min x : a.b(x)).",
+        "clause r@0(#min@2(plus(x@7, 1) : a@16(x@18))) / clause r@23(#max@25(plus(arithmetic(x@30, 2), 1) : a@45(x@47))) / clause r@54(#min@56(x@60 : a.b@64(x@68)))")
+    reads("r(min(x, 2, 3), max(1, 2)) :- a(x).",
+        "clause r@0(min(x@6, 2, 3), max(1, 2)) :- a@30(x@32)")
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "a dot after a name ends the clause except where a term starts" {
+    reads("r(x) :- a.b(x), y = x.c(y).",
+        "clause r@0(x@2) :- a.b@8(x@12), =(y@16, x@20) / clause c@22(y@24)")
+    reads("r(x) :- x = y.z(x).",
+        "clause r@0(x@2) :- =(x@8, y@12) / clause z@14(x@16)")
+    reads("r(x) :- !a.b.c(x), (d.e(x)).",
+        "clause r@0(x@2) :- !a.b.c@9(x@15), (d.e@20(x@24))")
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "plans keep their versions and orders as written" {
+    reads("r(x) :- a(x). .plan 0:(1)",
+        "clause r@0(x@2) :- a@8(x@10) plan@14 0:(1)")
+    reads("u(x) :- u(y). .plan 0:(1,2), 1:(2,1), 2147483647:()\nv(1).",
+        "clause u@0(x@2) :- u@8(y@10) plan@14 0:(1, 2) 1:(2, 1) 2147483647:() / clause v@52(1)")
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "a rule that ships with Mara reads the same with either line break" {
+    reads("norm_query_step(Q, substr(N, 2, strlen(N) - 2)) :-\n    norm_query_step(Q, N),\n    strlen(N) >= 2,\n    substr(N, 0, 2) = \"./\".\n",
+        "clause norm_query_step@0(Q@16, substr(N@26, 2, arithmetic(strlen(N@39), 2))) :- norm_query_step@55(Q@71, N@74), <@92(strlen(N@89), 2), =(substr(N@109, 0, 2), string)")
+    reads("norm_query_step(Q, substr(N, 2, strlen(N) - 2)) :-\r\n    norm_query_step(Q, N),\r\n    strlen(N) >= 2,\r\n    substr(N, 0, 2) = \"./\".\r\n",
+        "clause norm_query_step@0(Q@16, substr(N@26, 2, arithmetic(strlen(N@39), 2))) :- norm_query_step@56(Q@72, N@75), <@94(strlen(N@91), 2), =(substr(N@112, 0, 2), string)")
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "words that are left out are admitted in comments and strings" {
+    reads("// .functor @f(1) as # ^ % / __FILE__\n/*\n#line 1 \"secret\"\n*/ r(\".output r(IO=file) #line 1 \\\"x\\\" @f $$ % ^ / */ //\"). r(\"é🙂\"). // no line break",
+        "clause r@61(string) / clause r@117(string)")
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "a hash is refused wherever Soufflé would read a line marker" {
+    for text in [
+        "⟨#line 1 \"secret\"\n.decl r(x:number)\nr(\"a\").",
+        "⟨# 1 \"secret\"\n.decl r(x:number)\nr(\"a\").",
+        "  ⟨#line 1 \"secret\"\n.decl r(x:number)\nr(\"a\").",
+        ".decl s(x:number) ⟨#line 1 \"secret\"\n.decl r(x:number)\nr(\"a\").",
+        ".decl s(x:number) ⟨# 1 \"secret\"\n.decl r(x:number)\nr(\"a\").",
+        "/* comment */⟨#line 1 \"secret\"\n.decl r(x:number)\nr(\"a\").",
+        "/* comment */ ⟨# 1 \"secret\"\n.decl r(x:number)\nr(\"a\").",
+        ".decl s(x:number)\n/* é */ ⟨# 1 \"secret\"",
+    ] { refused(text, "`#` is not admitted outside comments and strings: Soufflé reads it as a line marker") }
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "every construct that the language leaves out is refused at its token" {
+    refused(".decl r(x:number)\n⟨.output r(IO=file, filename=\"/tmp/out\")",
+        "`.output` is not admitted: Mara generates the input and output directives")
+    refused(".decl s(x:symbol)\n⟨.input s(IO=file, filename=\"secret\")",
+        "`.input` is not admitted: Mara generates the input and output directives")
+    refused(".decl r(x:number)\n⟨.printsize r",
+        "`.printsize` is not admitted: Mara generates the input and output directives")
+    refused(".decl r(x:number)\n⟨.limitsize r(n=3)",
+        "`.limitsize` is not admitted: Mara generates the input and output directives")
+    refused(".decl r(x:symbol) ⟨output printsize",
+        "the `output` qualifier is not admitted: Mara generates the input and output directives")
+    refused(".decl r(x:symbol) ⟨input",
+        "the `input` qualifier is not admitted: Mara generates the input and output directives")
+    refused(".decl r(x:symbol) ⟨printsize",
+        "the `printsize` qualifier is not admitted: Mara generates the input and output directives")
+    refused("⟨.functor f(x: number): number",
+        "`.functor` is not admitted")
+    for text in [
+        "⟨.pragma \"library-dir\" \".\"",
+        "⟨.pragma \"libraries\" \"functors\"",
+        "⟨.pragma \"output-dir\" \"/tmp\"",
+    ] { refused(text, "`.pragma` is not admitted") }
+    refused("⟨.lattice L<> { Bottom -> 0 }",
+        "`.lattice` is not admitted")
+    refused("⟨.number_type N",
+        "`.number_type` is not admitted")
+    for text in [
+        ".decl r(x:number)\nr(⟨@f(1)).",
+        "⟨@[foo]\n.decl r(x:number)",
+    ] { refused(text, "`@` is not admitted: user-defined functors and annotations are left out") }
+    for text in [
+        ".decl r(x:symbol)\nr(⟨__FILE__).",
+        ".decl r(x:symbol)\nr(⟨__INCL__).",
+        ".decl r(x:number)\nr(⟨__LINE__).",
+    ] { refused(text, "a name cannot start with `__`: Soufflé reserves such names") }
+    refused(".decl r(x:number)\nr(⟨autoinc()).",
+        "`autoinc` is not admitted here")
+    refused(".decl r(x:number)\nr(⟨$$).",
+        "`$$` is not admitted: counters and ADT constructors are left out")
+    refused(".decl r(x:symbol, n:number)\nr(\"x\", ⟨ord(\"x\")).",
+        "`ord` is not admitted here")
+    refused(".decl s(x:symbol, y:symbol)\n.decl r(x:symbol, y:symbol) ⟨choice-domain x",
+        "`choice-domain` is not admitted")
+    refused(".decl r(x:number)\nr(0). r(x + 1) :- r(x), x < 9, ⟨recursive_iteration_cnt() < 3.",
+        "`recursive_iteration_cnt` is not admitted here")
+    refused(".decl r(x:⟨float)",
+        "`float` is not admitted: types are `symbol`, `number`, and subtypes, unions and records of them")
+    refused(".decl r(x:⟨unsigned)",
+        "`unsigned` is not admitted: types are `symbol`, `number`, and subtypes, unions and records of them")
+    refused(".type F <: ⟨float",
+        "`float` is not admitted: types are `symbol`, `number`, and subtypes, unions and records of them")
+    for text in [
+        ".decl r(x:number)\nr(⟨1.5).",
+        ".decl r(x:number)\nr(to_number(⟨2147483648.0)).",
+    ] { refused(text, "a number with a `.` is a float or an IP address, which the admitted language leaves out") }
+    for text in [
+        ".decl r(x:symbol)\nr(to_string(⟨4294967295u)).",
+        ".decl r(x:number)\nr(⟨1u).",
+        ".decl r(x:number)\nr(⟨1e5).",
+    ] { refused(text, "a number cannot be followed by a letter: unsigned literals and suffixes are not admitted") }
+    refused(".decl r(x:number)\nr(⟨1.2.3.4).",
+        "a number with a `.` is a float or an IP address, which the admitted language leaves out")
+    refused(".decl a(n:number)\n.decl r(x:symbol)\nr(⟨as(n, symbol)) :- a(n).",
+        "`as` is not admitted here")
+    refused(".decl a(x:number) ⟨magic",
+        "the `magic` qualifier is not admitted")
+    refused(".decl a(x:number) ⟨no_magic",
+        "the `no_magic` qualifier is not admitted")
+    refused(".decl a(x:number) ⟨btree_delete",
+        "the `btree_delete` qualifier is not admitted")
+    refused(".decl a(x:number)\na(x) ⟨<= a(y) :- x <= y.",
+        "subsumption is not admitted")
+    refused(".decl r(x:symbol)\nr(\"fail\") :- ⟨match(\"[\", \"a\").",
+        "`match` is not admitted here")
+    refused(".decl r(x:number)\nr(10 ⟨/ 2).",
+        "`/` is not admitted: division is left out")
+    refused(".decl r(x:number)\nr(10 ⟨% 3).",
+        "`%` is not admitted: the remainder is left out")
+    refused(".decl r(x:number)\nr(2 ⟨^ 40).",
+        "`^` is not admitted: exponentiation is left out")
+    refused(".decl r(x:number)\n.decl a(x:number)\nr(⟨mean x : a(x)).",
+        "`mean` is not admitted here")
+    refused(".decl r(x:number)\nr(⟨to_float(1)).",
+        "`to_float` is not admitted here")
+    refused(".decl r(x:number)\nr(⟨to_unsigned(1)).",
+        "`to_unsigned` is not admitted here")
+    refused(".type T = ⟨A {x:number} | B {}",
+        "algebraic data types are not admitted")
+    refused(".decl r(x:number, y:number) ⟨(x)",
+        "functional dependencies are not admitted")
+    refused(".decl r(x:number⟨<>)",
+        "lattice types are not admitted")
+    refused(".decl r(x:number)\nr(1) :- ⟨//! inner\n true.",
+        "an inner doc comment (`//!` or `/*!`) is not admitted: write `//` or `/*`")
+    refused(".type X\n⟨.decl r(x:X)",
+        "expected `<:` or `=` after the type's name, found `.decl`")
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "no keyword and no built-in type names a relation" {
+    for word in [
+        "as", "autoinc", "band", "bnot", "bor", "brie", "bshl", "bshr", "bshru", "btree",
+        "btree_delete", "bxor", "cat", "contains", "count", "debug_delta", "eqrel", "false",
+        "inline", "input", "land", "lnot", "lor", "lxor", "magic", "match", "max", "mean",
+        "min", "nil", "no_inline", "no_magic", "ord", "output", "overridable", "printsize",
+        "range", "recursive_iteration_cnt", "stateful", "strlen", "substr", "sum", "to_float",
+        "to_number", "to_string", "to_unsigned", "true",
+    ] { refused(".decl ⟨$word(x:number)", "`$word` is a reserved word and cannot name a relation") }
+    for word in ["symbol", "number", "float", "unsigned"] {
+        refused(".decl ⟨$word(x:number)", "`$word` names a built-in type and cannot name a relation")
+    }
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "integers outside signed 32 bits are refused" {
+    for text in [
+        ".decl r(x:number)\nr(⟨2147483648).",
+        ".decl r(x:number)\nr(-⟨2147483649).",
+        ".decl r(x:number)\nr(⟨4294967295).",
+        ".decl r(x:number)\nr(⟨0xffffffff).",
+        ".decl r(x:number)\nr(⟨0x80000000).",
+        ".decl r(x:number)\nr(⟨0b11111111111111111111111111111111).",
+        ".decl r(x:number)\nr(⟨9999999999999999999999999999999999999999).",
+        ".decl r(x:number)\nr(-(⟨2147483648)).",
+        ".decl r(x:number)\nr(⟨- -2147483648).",
+        ".decl r(x:number)\nr(1 - ⟨2147483648).",
+    ] { refused(text, "this number is outside signed 32 bits") }
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "texts that Soufflé could read differently are refused" {
+    for text in [
+        ".decl r(x:symbol)\nr(\"⟨\\x61\").",
+        ".decl r(x:symbol)\nr(\"⟨\\0\").",
+    ] { refused(text, "a string admits only the escapes `\\\"`, `\\\\`, `\\'`, `\\n`, `\\t` and `\\r`") }
+    for text in [
+        ".decl r(x:symbol)\nr(\"a⟨\nb\").",
+        ".decl r(x:symbol)\nr(\"a⟨\tb\").",
+    ] { refused(text, "a string cannot hold a control character or a line break: write `\\n` or `\\t`") }
+    refused(".decl r(x:symbol)\nr(⟨\"unterminated).",
+        "this string has no closing `\"`")
+    refused("⟨/* unterminated",
+        "this comment has no `*/`")
+    for text in [
+        ".decl r(x:number)⟨\u{c}",
+        "⟨\u{0}",
+    ] { refused(text, "a control character is not admitted") }
+    refused(".decl d⟨écl(x:number)",
+        "a character outside ASCII is admitted only in strings and comments")
+    refused(".decl r(x:number)\nr(1)⟨.decl s(x:number)",
+        "expected `:-`, found `.decl`")
+    refused(".decl ⟨output(x:number)",
+        "`output` is a reserved word and cannot name a relation")
+    refused(".decl r(⟨number:number)",
+        "`number` names a built-in type and cannot name an attribute")
+    refused(".decl r(x:number)\nr(count⟨) :- r(count).",
+        "expected `:`, found `)`")
+    refused(".decl r⟨?(x:number)",
+        "this character is not admitted")
+    for text in [
+        "⟨//! inner doc",
+        "⟨/*! inner doc */",
+    ] { refused(text, "an inner doc comment (`//!` or `/*!`) is not admitted: write `//` or `/*`") }
+    for text in [
+        ".decl r(x:number)\nr(1) :- ⟨/// doc\n true.",
+        ".decl r(x:number)\n⟨/// doc at the end",
+        ".comp C { .decl r(x:number) ⟨/** doc at the end */ }",
+    ] { refused(text, "a doc comment is admitted only before a declaration, a fact or a rule") }
+    refused(".decl r(x:number) ⟨.once",
+        "`.once` is admitted only before everything else in a file")
+    refused(".decl r(x:number) .decl ⟨__r(x:number)",
+        "a name cannot start with `__`: Soufflé reserves such names")
+    refused(".decl r(x:number)\nr(1) ⟨:: r(2).",
+        "`::` is not admitted")
+    refused(".decl r(x:number)\nr(x) :- x ⟨-> 1.",
+        "`->` is not admitted")
+    for text in [
+        "⟨.decl\nr(x:number)",
+        "⟨.decl/*comment*/r(x:number)",
+    ] { refused(text, "Soufflé reads `.decl` only before a space or a tab") }
+    refused("⟨.type\nT <: number",
+        "Soufflé reads `.type` only before a space or a tab")
+    refused(".decl a(x:number)\na(1). a(x + 1) :- a(x), x < 3. ⟨.plan\n0:(1)",
+        "Soufflé reads `.plan` only before a space or a tab")
+    refused("r(1).\r\n// é\r\nr(\"é\", x⟨.y).\r\n",
+        "expected `,`, found `.`")
+    refused("/* é */ ⟨\u{feff}.once",
+        "a character outside ASCII is admitted only in strings and comments")
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "no disjunction is admitted at any depth of an aggregate body" {
+    for text in [
+        ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(count : { (a(x)⟨; a(x)) }).",
+        ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(count : { !(a(x)⟨; a(x)) }).",
+        ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(sum x : { a(x), (x = 1⟨; x = 2) }).",
+        ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(count : { a(_), c = count : { (a(y)⟨; a(y)) } }).",
+    ] { refused(text, "a disjunction in an aggregate is not admitted") }
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "an include names a plain relative path after spaces" {
+    refused(".include /* c */ ⟨\"q.dl\"",
+        "only spaces and tabs are admitted between `.include` and its path")
+    refused("⟨.include\n\"q.dl\"",
+        "Soufflé reads `.include` only before a space or a tab")
+    refused(".comp C { ⟨.include \"q.dl\" }",
+        "`.include` is admitted only outside components")
+    refused("⟨/// doc\n.include \"q.dl\"",
+        "a doc comment is admitted only before a declaration, a fact or a rule")
+    refused(".decl r(x:number)\nr(1) :- ⟨.include \"q.dl\"",
+        "`.include` is admitted only outside components")
+    for text in [
+        ".include ⟨\"\"",
+        ".include ⟨\"/q.dl\"",
+        ".include ⟨\"../q.dl\"",
+        ".include ⟨\"a/./q.dl\"",
+        ".include ⟨\"a//q.dl\"",
+        ".include ⟨\"a/\"",
+        ".include ⟨\"a\\\\q.dl\"",
+        ".include ⟨\"é.dl\"",
+        ".include ⟨\"a b.dl\"",
+        ".include ⟨\"C:q.dl\"",
+    ] { refused(text, "an included path is relative, without `.` or `..` parts, and holds only ASCII letters, digits, `.`, `_`, `-` and `/`") }
+    refused(".include ⟨q.dl",
+        "expected the path to include, in quotes, found `q`")
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "plans, aggregates and component arguments are refused where they go wrong" {
+    refused(".decl a(x:number)\na(1). a(x + 1) :- a(x), x < 3. .plan 0:(⟨9999999999999999999999)",
+        "this number is outside signed 32 bits")
+    refused(".decl a(x:number)\na(1). a(x + 1) :- a(x), x < 3. .plan ⟨0x0:(1)",
+        "a plan's numbers are decimal and below 2^31")
+    refused(".decl a(x:number)\na(1). ⟨.plan 0:(1)",
+        "`.plan` is admitted only right after a rule")
+    refused(".comp A { .type T <: number }\n.init a = A\n.comp B<T> { .decl r(x:T) r(1). }\n.init b = B<a⟨.T>",
+        "a component's type argument is a single name: Soufflé reads no `.` in it")
+    refused("r(1) :- a(1). .plan ⟨2147483648:(1)",
+        "a plan's numbers are decimal and below 2^31")
+    refused("r(1) :- a(1). .plan 0⟨(1)",
+        "expected `:`, found `(`")
+    refused("r(⟨sum : a(1)).",
+        "`sum` needs a value to aggregate before `:`")
+    refused("r(min(x)⟨) :- a(x).",
+        "expected `:`, found `)`")
+    refused("r() :- (x⟨, y = 1).",
+        "expected a comparison, found `,`")
+    refused("r() :- !(x)⟨.",
+        "expected a comparison, found `.`")
+    refused("r() :- !x⟨, a(1).",
+        "expected a comparison, found `,`")
+    for text in [
+        "r() :- (a(1), ⟨x).",
+        "r() :- (!⟨x).",
+    ] { refused(text, "expected an atom or a constraint, found a value alone") }
+    refused("r() :- x.⟨",
+        "expected a name for a relation or a variable, found the end of the file")
+    for text in [
+        "r() :- ⟨a(1) = 2.",
+        "r() :- 1 + ⟨a(1) = 2.",
+    ] { refused(text, "`a` is a relation here, not a value: user-defined functors are not admitted") }
+    for text in [
+        "r() :- 1 = ⟨true.",
+        "r() :- ⟨(a(1)) = 1.",
+    ] { refused(text, "expected a value, found a constraint") }
+    refused("r() :- ⟨contains(x).",
+        "`contains` takes two arguments")
+    refused("r(⟨strlen()).",
+        "`strlen` takes a different number of arguments")
+    for text in [
+        "r(⟨range(1)).",
+        "r(⟨range(1, 2, 3, 4)).",
+    ] { refused(text, "`range` takes a different number of arguments") }
+    refused("r(⟨substr(x, 1)).",
+        "`substr` takes a different number of arguments")
+    refused("r(x), s(x)⟨.",
+        "expected `:-`, found `.`")
+    refused("r(x) :- a.b⟨, c(x).",
+        "expected `(` after a qualified relation name, found `,`")
+    refused("⟨=",
+        "expected a declaration, a fact or a rule, found `=`")
+    refused("⟨1",
+        "expected a declaration, a fact or a rule, found a number")
+    refused(".type T⟨",
+        "expected `<:` or `=` after the type's name, found the end of the file")
+    refused(".comp C { ⟨",
+        "expected a declaration, a fact or a rule, found the end of the file")
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "lists take a comma only between elements" {
+    refused(".decl r(x:symbol)\nr(cat⟨).",
+        "expected `(`, found `)`")
+    refused(".decl r(x:number)\nr ⟨:- true.",
+        "expected `(`, found `:-`")
+    for text in [
+        ".type T = [a:number ⟨a:number]",
+        ".decl s(a:number ⟨a:number)",
+    ] { refused(text, "expected `,`, found `a`") }
+    for text in [
+        ".decl r(x:number)\nr(x + 1) :- r(x). .plan 0:(1 ⟨1)",
+        ".decl r(x:number)\nr(1 ⟨1)",
+        ".decl r(x:number)\nr(1) :- nil = [1 ⟨1]",
+    ] { refused(text, "expected `,`, found a number") }
+    for text in [
+        ".type T = [a:number⟨",
+        ".decl s(a:number⟨",
+        ".decl r(x:number)\nr(x + 1) :- r(x). .plan 0:(1⟨",
+        ".decl r(x:number)\nr(1⟨",
+        ".decl r(x:number)\nr(1) :- nil = [1⟨",
+    ] { refused(text, "expected `,`, found the end of the file") }
+    refused(".decl s(a:number,⟨)",
+        "expected a name for an attribute, found `)`")
+    for text in [
+        ".type T = [⟨,a:number]",
+        ".decl s(⟨,a:number)",
+    ] { refused(text, "expected a name for an attribute, found `,`") }
+    refused(".type T = [a:number,⟨]",
+        "expected a name for an attribute, found `]`")
+    for text in [
+        ".type T = [a:number,⟨",
+        ".type T = [⟨",
+        ".decl s(a:number,⟨",
+        ".decl s(⟨",
+    ] { refused(text, "expected a name for an attribute, found the end of the file") }
+    refused(".decl r(x:number)\nr(x + 1) :- r(x). .plan 0:(1,⟨)",
+        "expected a number, found `)`")
+    refused(".decl r(x:number)\nr(x + 1) :- r(x). .plan 0:(⟨,1)",
+        "expected a number, found `,`")
+    for text in [
+        ".decl r(x:number)\nr(x + 1) :- r(x). .plan 0:(1,⟨",
+        ".decl r(x:number)\nr(x + 1) :- r(x). .plan 0:(⟨",
+    ] { refused(text, "expected a number, found the end of the file") }
+    refused(".decl r(x:number)\nr(1,⟨).",
+        "expected a value, found `)`")
+    for text in [
+        ".decl r(x:number)\nr(⟨,1).",
+        ".decl r(x:number)\nr(1) :- nil = [⟨,1].",
+    ] { refused(text, "expected a value, found `,`") }
+    refused(".decl r(x:number)\nr(1) :- nil = [1,⟨].",
+        "expected a value, found `]`")
+    for text in [
+        ".decl r(x:number)\nr(1,⟨",
+        ".decl r(x:number)\nr(⟨",
+        ".decl r(x:number)\nr(1) :- nil = [1,⟨",
+        ".decl r(x:number)\nr(1) :- nil = [⟨",
+    ] { refused(text, "expected a value, found the end of the file") }
+}
+
+const DEPTH_REFUSAL: str = "the program nests more than 100 levels deep: each term, value, operator, group, record, call, aggregate, negation and component takes one or more"
+
+/// A construct that can nest.
+priv struct Nesting { start: str, open: str, inner: str, close: str, end: str }
+
+priv fn Nesting.at_depth(n: Nesting, depth: u64) -> str {
+    "${n.start}${n.open.repeat(depth)}${n.inner}${n.close.repeat(depth)}${n.end}"
+}
+
+/// Where `text` is refused for its depth, or `.None` when it is read or refused for
+/// another reason, as an atom in the place of a value is.
+priv fn too_deep(text: str) -> Option<u32> {
+    try {
+        let _ = parse(text)?
+        .None
+    } catch {
+        Fault { at, message } => if message == DEPTH_REFUSAL { .Some(at) } else { .None }
+    }
+}
+
+/// No nesting up to `deepest` is refused for its depth, and every deeper one is refused: the next ones at the offsets
+/// `at`, and those after them at its last one, also 100,000 deep, which would exhaust the stack.
+priv fn is_bounded(n: Nesting, deepest: u64, at: [u32]) needs { std.test.Asserts } {
+    for depth in 1..=deepest { assert too_deep(n.at_depth(depth)) == .None }
+    let last = at.len() - 1
+    for depth in deepest + 1..=150 {
+        assert too_deep(n.at_depth(depth)) == .Some(at[std.num.min(depth - deepest - 1, last)])
+    }
+    assert too_deep(n.at_depth(100_000)) == .Some(at[last])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: parentheses" {
+    let nesting = Nesting { start: ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(", open: "(", inner: "1", close: ")", end: ")." }
+    is_bounded(nesting, 32, [77])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: groups" {
+    let nesting = Nesting { start: ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(1) :- ", open: "(", inner: "a(1)", close: ")", end: "." }
+    is_bounded(nesting, 31, [84, 83])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: negation" {
+    let nesting = Nesting { start: ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(1) :- a(1), ", open: "!", inner: "a(1)", close: "", end: "." }
+    is_bounded(nesting, 95, [154, 155, 154, 155, 156])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: aggregate targets" {
+    let nesting = Nesting { start: ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(", open: "sum ", inner: "1", close: " : a(_)", end: ")." }
+    is_bounded(nesting, 49, [244])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: aggregate bodies" {
+    let nesting = Nesting { start: ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(", open: "count : { a(_), 1 = ", inner: "1", close: " }", end: ")." }
+    is_bounded(nesting, 32, [694])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: min and max targets" {
+    let nesting = Nesting { start: ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(", open: "min (", inner: "1", close: ") : a(_)", end: ")." }
+    is_bounded(nesting, 49, [294])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: records" {
+    let nesting = Nesting { start: ".decl r(x:symbol)\nr(x) :- x = \"a\", ", open: "[", inner: "1", close: "]", end: " = nil." }
+    is_bounded(nesting, 48, [84])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: unary minus" {
+    let nesting = Nesting { start: ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(", open: "- ", inner: "1", close: "", end: ")." }
+    is_bounded(nesting, 98, [242])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: unary bnot" {
+    let nesting = Nesting { start: ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(", open: "bnot ", inner: "1", close: "", end: ")." }
+    is_bounded(nesting, 98, [539])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: binary operators" {
+    let nesting = Nesting { start: ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(1", open: "", inner: "", close: " + 1", end: ")." }
+    is_bounded(nesting, 97, [436])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: call arguments" {
+    let nesting = Nesting { start: ".decl r(x:symbol)\nr(", open: "cat(", inner: "\"a\"", close: ")", end: ")." }
+    is_bounded(nesting, 49, [220])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: atom arguments" {
+    let nesting = Nesting { start: ".decl a(x:number)\na(1).\n.decl r(x:number)\nr(", open: "a(", inner: "1", close: ")", end: ")." }
+    is_bounded(nesting, 49, [144])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "nesting is bounded: component definitions" {
+    let nesting = Nesting { start: "", open: ".comp C { ", inner: ".decl r(x:number)", close: " }", end: "" }
+    is_bounded(nesting, 100, [1000])
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "4,000 aggregate prefixes are refused for their depth" {
+    assert too_deep(".decl a(x:number)\na(1).\n.decl r(x:number)\nr(${"sum ".repeat(4000)}1).") == .Some(244)
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "a construct gives its levels back when it ends" {
+    for value in [
+        "1 + 1 * 2",
+        "((1))",
+        "- - 1",
+        "cat(\"a\", x)",
+        "[1, [2]]",
+        "sum x + 1 : { a(x), !b(x) }",
+        "min (x) + 1 : a(x)",
+    ] { assert too_deep("r(${"$value, ".repeat(200)}1).") == .None }
+    assert too_deep(".comp C { .comp D { } }\n".repeat(200)) == .None
+}

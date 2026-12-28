@@ -1,0 +1,148 @@
+namespace engine.program
+
+// Every expected text here is what `lexer::tokens` of the Rust engine gives.
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "names, directives and marks have the offset where they start" {
+    assert shown_tokens("")
+        == "0 end"
+    assert shown_tokens(".once\n.decl r(x:number) r(x1, _, _y) :- Z_9.")
+        == "0 directive once, 6 directive decl, 12 name r, 13 `(`, 14 name x, 15 `:`, 16 name number, 22 `)`, 24 name r, 25 `(`, 26 name x1, 28 `,`, 30 `_`, 31 `,`, 33 name _y, 35 `)`, 37 `:-`, 40 name Z_9, 43 `.`, 44 end"
+    assert shown_tokens("( ) [ ] { } , . : :- ; ! | + - * = != < <= > >= <:")
+        == "0 `(`, 2 `)`, 4 `[`, 6 `]`, 8 `{`, 10 `}`, 12 `,`, 14 `.`, 16 `:`, 18 `:-`, 21 `;`, 23 `!`, 25 `|`, 27 `+`, 29 `-`, 31 `*`, 33 `=`, 35 `!=`, 38 `<`, 40 `<=`, 43 `>`, 45 `>=`, 48 `<:`, 50 end"
+    assert shown_tokens("<<:<==!==:-:")
+        == "0 `<`, 1 `<:`, 3 `<=`, 5 `=`, 6 `!=`, 8 `=`, 9 `:-`, 11 `:`, 12 end"
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "a directive is the longest name that Soufflé reserves" {
+    assert shown_tokens(".number_type N .symbol_type S .type T .input i")
+        == "0 directive number_type, 13 name N, 15 directive symbol_type, 28 name S, 30 directive type, 36 name T, 38 directive input, 45 name i, 46 end"
+    assert shown_tokens(".once.plan\t0")
+        == "0 directive once, 5 directive plan, 11 decimal 0, 12 end"
+    assert shown_tokens(".foo .o")
+        == "0 `.`, 1 name foo, 5 `.`, 6 name o, 7 end"
+    assert shown_tokens(".typed x")
+        == "0 error unknown directive"
+    assert shown_tokens(".decl")
+        == "0 error Soufflé reads `.decl` only before a space or a tab"
+    assert shown_tokens(".decl\r\nr()")
+        == "0 error Soufflé reads `.decl` only before a space or a tab"
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "every reserved directive but .once needs a space or a tab after it" {
+    for name in [
+        "decl", "functor", "input", "output", "printsize", "limitsize", "type", "comp", "init",
+        "number_type", "symbol_type", "override", "pragma", "plan", "lattice", "include",
+    ] {
+        let end = 3 + name.len()
+        assert shown_tokens("a.$name b") == "0 name a, 1 directive $name, $end name b, ${end + 1} end"
+        assert shown_tokens("a.$name")
+            == "0 name a, 1 error Soufflé reads `.$name` only before a space or a tab"
+    }
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "numbers are read in three bases up to 2^31" {
+    assert shown_tokens("0 007 2147483648 0x80000000 0xAbC 0b101")
+        == "0 decimal 0, 2 decimal 7, 6 decimal 2147483648, 17 number 2147483648, 28 number 2748, 34 number 5, 39 end"
+    assert shown_tokens("2147483649")
+        == "0 error this number is outside signed 32 bits"
+    assert shown_tokens("99999999999999999999999999999999999999999")
+        == "0 error this number is outside signed 32 bits"
+    assert shown_tokens("0x")
+        == "0 error this number has no digits"
+    assert shown_tokens("0b2")
+        == "0 error this number has no digits"
+    assert shown_tokens("0xg")
+        == "0 error this number has no digits"
+    assert shown_tokens("1.5")
+        == "0 error a number with a `.` is a float or an IP address, which the admitted language leaves out"
+    assert shown_tokens(".5")
+        == "0 error a number with a `.` is a float, which the admitted language leaves out"
+    assert shown_tokens("1.x")
+        == "0 decimal 1, 1 `.`, 2 name x, 3 end"
+    assert shown_tokens("1u")
+        == "0 error a number cannot be followed by a letter: unsigned literals and suffixes are not admitted"
+    assert shown_tokens("0X1")
+        == "0 error a number cannot be followed by a letter: unsigned literals and suffixes are not admitted"
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "a string holds its decoded escapes and its other characters" {
+    assert shown_tokens("r(\"a\\\"b\\\\c\\'d\\ne\\tf\\rg\", \"é🙂//#\")")
+        == "0 name r, 1 `(`, 2 string \"a\"b\\c'd\ne\tf\rg\", 23 `,`, 25 string \"é🙂//#\", 36 `)`, 37 end"
+    assert shown_tokens("\"\"")
+        == "0 string \"\", 2 end"
+    assert shown_tokens("\"\\x61\"")
+        == "1 error a string admits only the escapes `\\\"`, `\\\\`, `\\'`, `\\n`, `\\t` and `\\r`"
+    assert shown_tokens("\"é\\")
+        == "3 error a string admits only the escapes `\\\"`, `\\\\`, `\\'`, `\\n`, `\\t` and `\\r`"
+    assert shown_tokens("\"a\tb\"")
+        == "2 error a string cannot hold a control character or a line break: write `\\n` or `\\t`"
+    assert shown_tokens("\"é\nb\"")
+        == "3 error a string cannot hold a control character or a line break: write `\\n` or `\\t`"
+    assert shown_tokens("\"é\u{7f}\"")
+        == "3 error a string cannot hold a control character or a line break: write `\\n` or `\\t`"
+    assert shown_tokens("\"open")
+        == "0 error this string has no closing `\"`"
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "comments are left out, and doc comments are one token each" {
+    assert shown_tokens("// a // b\n/* c\n * d */ x /**/ /***/ /** e */ y /// f")
+        == "23 name x, 30 doc, 36 doc, 45 name y, 47 doc, 52 end"
+    assert shown_tokens("/// f\r\n/* é\r\n */ z")
+        == "0 doc, 18 name z, 19 end"
+    assert shown_tokens("//! a")
+        == "0 error an inner doc comment (`//!` or `/*!`) is not admitted: write `//` or `/*`"
+    assert shown_tokens("x /*! a */")
+        == "0 name x, 2 error an inner doc comment (`//!` or `/*!`) is not admitted: write `//` or `/*`"
+    assert shown_tokens("x /* open")
+        == "0 name x, 2 error this comment has no `*/`"
+    assert shown_tokens("x /*/")
+        == "0 name x, 2 error this comment has no `*/`"
+    assert shown_tokens("// é\u{0}")
+        == "5 error a control character is not admitted"
+    assert shown_tokens("/* é\n\u{b} */")
+        == "6 error a control character is not admitted"
+    assert shown_tokens("x // tab\t and return\r")
+        == "0 name x, 21 end"
+}
+
+// @mara verifies ADR-PORT-RULE-TREE
+test "a refused character ends the tokens" {
+    assert shown_tokens("a # b")
+        == "0 name a, 2 error `#` is not admitted outside comments and strings: Soufflé reads it as a line marker"
+    assert shown_tokens("a @ b")
+        == "0 name a, 2 error `@` is not admitted: user-defined functors and annotations are left out"
+    assert shown_tokens("a $$ b")
+        == "0 name a, 2 error `$$` is not admitted: counters and ADT constructors are left out"
+    assert shown_tokens("a / b")
+        == "0 name a, 2 error `/` is not admitted: division is left out"
+    assert shown_tokens("a % b")
+        == "0 name a, 2 error `%` is not admitted: the remainder is left out"
+    assert shown_tokens("a ^ b")
+        == "0 name a, 2 error `^` is not admitted: exponentiation is left out"
+    assert shown_tokens("a ? b")
+        == "0 name a, 2 error this character is not admitted"
+    assert shown_tokens("a é b")
+        == "0 name a, 2 error a character outside ASCII is admitted only in strings and comments"
+    assert shown_tokens("\u{feff}a")
+        == "0 error a character outside ASCII is admitted only in strings and comments"
+    assert shown_tokens("a \u{7f}")
+        == "0 name a, 2 error a control character is not admitted"
+    assert shown_tokens("a \u{c} b")
+        == "0 name a, 2 error a control character is not admitted"
+    assert shown_tokens("a :: b")
+        == "0 name a, 2 error `::` is not admitted"
+    assert shown_tokens("a -> b")
+        == "0 name a, 2 error `->` is not admitted"
+    assert shown_tokens("__a")
+        == "0 error a name cannot start with `__`: Soufflé reserves such names"
+    assert shown_tokens("choice-domain")
+        == "0 error `choice-domain` is not admitted"
+    assert shown_tokens("choice - domain, choice_-domain")
+        == "0 name choice, 7 `-`, 9 name domain, 15 `,`, 17 name choice_, 24 `-`, 25 name domain, 31 end"
+}

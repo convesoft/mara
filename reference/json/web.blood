@@ -1,0 +1,9 @@
+namespace jsonweb
+
+/// Writes the lines for `text` to `out`, where they fit, and returns their length.
+@export("trial_run")
+pub fn trial_run(text: [u8], mut out: [u8]) -> u64 {
+    let lines = try { jsontrial.run("read", std.text.from_utf8_slice(text)?)? } catch { _ => return 0 }
+    if lines.len() <= out.len { let _ = std.slice.copy_bytes(mut out, lines) }
+    lines.len()
+}
