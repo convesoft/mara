@@ -28,6 +28,7 @@ Proof, on 2026-12-28, with `cargo nextest run --locked --package mara --test hos
 - The published 0.4.1-rc.5: 9 of 10. `library_daemon` needs the test hooks, which a release build lacks.
 - The addon of 0.4.0: 3 fail. The module of 0.4.0: 4 fail. So the suite tests the named files.
 - A path that names no file: all fail with the name of the variable.
+- `dev evidence` with all three variables naming files that do not exist: exit 0, so it ignores them. Before that fix, results of another addon or module counted for this checkout.
 - `dev checks`: exit 0.
 
 Ruled out: taking `mara` from the folder of the addon. The suite compares with the CLI in any case, so one variable names the executable for both.
