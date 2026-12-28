@@ -3,10 +3,18 @@
 // package `mara`, whose integration tests start the Blood executable with real Cargo and nextest.
 
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { type TestContext, describe, test } from "vitest";
-import { coverageProblems, rowProblems, suiteProblems } from "../../../scripts/blood-checks.mjs";
+import {
+  coverageProblems,
+  placedRows,
+  profileProblems,
+  rowProblems,
+  suiteProblems,
+} from "../../../scripts/blood-checks.mjs";
+import { buildSubstitute } from "../../../scripts/blood-substitutes.mjs";
 import {
   CONTRACT,
   MARKED,
@@ -71,6 +79,8 @@ const configured = (suites: Record<string, unknown>) =>
   JSON.stringify({ ...JSON.parse(sources["reference/blood-evidence.json"]), suites });
 
 const cargo: Record<string, string> = {
+  // The toolchain that also builds for WebAssembly.
+  "rust-toolchain.toml": fs.readFileSync(path.join(repository, "rust-toolchain.toml"), "utf8"),
   "Cargo.toml": '[workspace]\nmembers = ["crates/mara"]\nresolver = "3"\n',
   "Cargo.lock": 'version = 4\n\n[[package]]\nname = "mara"\nversion = "0.0.0"\n',
   ".config/nextest.toml": '[profile.default.junit]\npath = "junit.xml"\n',
@@ -122,8 +132,8 @@ test("a report of a suite has exactly the enabled tests", () => {
 // @mara verifies ADR-PORT-PROOF
 test("each build's enabled tests need a suite of that build", () => {
   const [both, debugOnly, releaseOnly, other] = ["p a", "p b", "p c", "q a"];
-  const debug = { enabled: [both, debugOnly, other], all: [both, debugOnly, other] };
-  const release = { enabled: [both, releaseOnly, other], all: [both, releaseOnly, other] };
+  const debug = { enabled: [both, debugOnly, other], places: [] };
+  const release = { enabled: [both, releaseOnly, other], places: [] };
   const problems = (inDebug: string[], inRelease: string[]) =>
     coverageProblems(
       { debug, release },
@@ -148,33 +158,90 @@ test("each build's enabled tests need a suite of that build", () => {
 
 // @mara verifies ADR-PORT-PROOF
 test("a declared integration test that no build has is a problem", () => {
-  const problems = (path: string, ...all: string[]) =>
-    rowProblems({
-      execution: [{ path, line: 3, suite: "", test: "a", name: "", state: "not_run", missing: "" }],
-      unmatched: [],
-      ranBloodTests: true,
-      complete: true,
-      built: { debug: { enabled: [], all }, release: { enabled: [], all: [] } },
-    });
+  type Place = [name: string, path: string, line: number];
+  const row = { line: 3, suite: "", test: "a", name: "", state: "not_run", missing: "" };
+  const check = (changes: Partial<typeof row> & { path: string }, places: Place[]) => {
+    // Another declaration of the file starts at line 9.
+    const { path } = changes;
+    const other = { ...row, path, line: 9, test: "z", name: "mara::value z", state: "pass" };
+    const execution = placedRows(
+      [{ ...row, ...changes }, other],
+      [...places, ["mara::value z", path, 10] as Place].map(([name, path, line]) => ({
+        name,
+        path,
+        line,
+      })),
+    );
+    return rowProblems({ execution, unmatched: [], ranBloodTests: true, complete: true });
+  };
+  const problems = (path: string, ...places: Place[]) => check({ path }, places);
   const absent = (path: string) => [`no build has the test: ${path}:3 a`];
-  assert.deepEqual(problems(TESTS, "mara::value a"), []);
-  assert.deepEqual(problems(TESTS, "mara::value a::case_1"), []);
-  assert.deepEqual(problems(TESTS, "mara::value b", "mara::other a"), absent(TESTS));
-  // Also when no binary has the name of the file.
-  assert.deepEqual(problems(TESTS, "mara::other a"), absent(TESTS));
+  // The compiler gives the line of the name, which attributes can precede.
+  assert.deepEqual(problems(TESTS, ["mara::value a", TESTS, 5]), []);
+  assert.deepEqual(problems(TESTS, ["mara::value a::case_1", TESTS, 4]), []);
+  assert.deepEqual(problems(TESTS, ["mara::value b", TESTS, 5]), absent(TESTS));
+  // The name of the test, in another declaration of the file or in another file.
+  assert.deepEqual(problems(TESTS, ["mara::value inner::a", TESTS, 12]), absent(TESTS));
+  for (const path of ["value/mod.rs", "value/unused.rs", "support/shared.rs"]) {
+    const file = `crates/mara/tests/${path}`;
+    const [other, inFile]: Place[] = [
+      ["mara::value unused::a", TESTS, 5],
+      ["mara::value anywhere::a", file, 5],
+    ];
+    assert.deepEqual(problems(file, other), absent(file));
+    // Whatever module a `#[path]` makes of it.
+    assert.deepEqual(problems(file, inFile), []);
+  }
+  const inner = { path: TESTS, suite: "deep::inner" };
+  assert.deepEqual(check(inner, [["mara::value deep::inner::a", TESTS, 5]]), []);
+  assert.deepEqual(check(inner, [["mara::value inner::a", TESTS, 5]]), absent(TESTS));
+  // A case counts only for the declaration that the build made it of.
+  const ran = { path: TESTS, name: "mara::value a", state: "pass" };
+  assert.deepEqual(check(ran, [["mara::value a", TESTS, 5]]), []);
+  assert.deepEqual(check(ran, [["mara::value a", "crates/mara/tests/b.rs", 5]]), [
+    `misplaced: ${TESTS}:3 mara::value a`,
+  ]);
+});
 
-  const nested = "crates/mara/tests/value/reads/names.rs";
-  assert.deepEqual(problems(nested, "mara::value reads::names::a"), []);
-  assert.deepEqual(problems(nested, "mara::value reads::names::tests::a::case_1"), []);
-  const elsewhere = ["mara::value a", "mara::value reads::a", "mara::names a"];
-  assert.deepEqual(problems(nested, ...elsewhere), absent(nested));
-  assert.deepEqual(problems("crates/mara/tests/value/main.rs", "mara::value a"), []);
-  assert.deepEqual(problems("crates/mara/tests/value/reads/mod.rs", "mara::value reads::a"), []);
+// @mara verifies ADR-PORT-REPORTS
+test("a test build has the settings of its profile", () => {
+  const built = (test: boolean, debug_assertions: boolean, opt_level = "3") => ({
+    reason: "compiler-artifact",
+    target: { name: "value" },
+    profile: { test, opt_level, debug_assertions, overflow_checks: debug_assertions },
+  });
+  const finished = { reason: "build-finished" };
+  assert.deepEqual(profileProblems([built(true, false), finished], true), []);
+  assert.deepEqual(profileProblems([built(true, true, "0"), finished], false), []);
+  // A dependency has settings of its own.
+  assert.deepEqual(profileProblems([built(false, true), built(true, false)], true), []);
+  assert.match(profileProblems([built(true, true)], true).join(), /`debug_assertions` true/);
+  assert.match(profileProblems([built(true, false, "0")], false).join(), /`overflow_checks` false/);
+  assert.match(profileProblems([built(true, false, "1")], true).join(), /`opt_level` "1"/);
+  assert.deepEqual(profileProblems([finished], true), ["Cargo names no test executable"]);
+});
 
-  // Any suite can include a file of support/.
-  const shared = "crates/mara/tests/support/shared.rs";
-  assert.deepEqual(problems(shared, "mara::other inner::a"), []);
-  assert.deepEqual(problems(shared, "mara::other b"), absent(shared));
+// @mara verifies ADR-PORT-REPORTS
+test("a substitute addon loads with the exports of the artifact and fails each call", async (t) => {
+  const directory = temporary(t);
+  const [none, first, second] = ["none", "first", "second"].map((name) =>
+    path.join(directory, `${name}.node`),
+  );
+  const callOf = (file: string) => {
+    const script =
+      "const at = { exports: {} }; process.dlopen(at, process.argv[1]); at.exports.call('{}')";
+    return spawnSync(process.execPath, ["-e", script, file], { encoding: "utf8" });
+  };
+  fs.writeFileSync(none, "no addon");
+  await buildSubstitute(repository, "addon", none, first);
+  assert.match(callOf(first).stderr, /at\.exports\.call is not a function/);
+  // A supported build with an export, and then the substitute for that.
+  const source = fs.readFileSync(`${first}.rs`, "utf8");
+  fs.writeFileSync(`${first}.rs`, source.replace("CStr] = &[]", 'CStr] = &[c"call"]'));
+  const options = ["--edition", "2024", "--crate-name", "first", "--crate-type", "cdylib"];
+  execFileSync("rustc", [...options, "-o", first, `${first}.rs`], { cwd: repository });
+  await buildSubstitute(repository, "addon", first, second);
+  assert.match(callOf(second).stderr, /Error: a substitute answers nothing/);
 });
 
 describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () => {
@@ -252,17 +319,113 @@ describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () 
     const filtered = await project.evidence("--package", tarball, "--filter", "all()");
     assert.equal(filtered.status, 1);
     assert.match(filtered.stderr, /--filter gives only partial evidence/);
+  });
 
-    // Cargo compiles neither file, and each has the name of a test that ran.
-    const test = "#[test]\nfn needs_a_debug_build() {}\n";
-    const orphans = ["crates/mara/tests/orphan/checks.rs", "crates/mara/tests/value/unused.rs"];
-    project.commit(Object.fromEntries(orphans.map((file) => [file, test])));
+  // @mara verifies ADR-PORT-PROOF
+  test("a full proof needs each integration test in a build, and those of contracts in a run", async (t) => {
+    const project = withSuites(t, { functional: debugSuite, performance: releaseSuite });
+    const packed = await project.evidence("release", "addon", "browser");
+    assert.equal(packed.status, 0, packed.output);
+    const tarball = project.pack();
+    // Cargo compiles none of these files, and each has the name of a test that ran. A test can also
+    // embed one, and then Cargo names it as an input.
+    const test = "#[test]\nfn needs_a_debug_build() { panic!() }\n";
+    const other = "mod other {\n    #[test]\n    fn present() {}\n}\n";
+    const orphanFiles = {
+      "crates/mara/tests/orphan/checks.rs": test,
+      "crates/mara/tests/value/mod.rs": test,
+      "crates/mara/tests/value/unused.rs": other,
+      "crates/mara/tests/value/embedded.rs": test,
+    };
+    const orphans = Object.keys(orphanFiles);
+    const compiled =
+      `mod unused {\n${other}}\n#[path = "support/shared.rs"]\nmod shared;\n` +
+      'const _: &str = include_str!("value/embedded.rs");\n' +
+      "// @mara verifies REQ-TWO\n#[test]\n#[ignore]\nfn starts_never() {}\n";
+    project.commit({
+      ...orphanFiles,
+      [TESTS]: rustTests + compiled,
+      "crates/mara/tests/support/shared.rs": "#[test]\nfn is_included() {}\n",
+    });
     const uncompiled = await project.evidence("--package", tarball);
     assert.equal(uncompiled.status, 1, uncompiled.output);
     for (const file of orphans) {
       assert.ok(uncompiled.stderr.includes(`no build has the test: ${file}:`), uncompiled.stderr);
     }
+    const named = uncompiled.stderr.match(/no build has the test: .*/g);
+    assert.equal(named?.length, orphans.length, uncompiled.stderr);
+    // The proof of a contract also needs each of its tests to run.
+    assert.match(uncompiled.stderr, /no run has the test of REQ-TWO: .*value\.rs:\d+ starts_never/);
     assert.equal(project.json("result.json").complete, false);
+  });
+
+  // @mara verifies ADR-PORT-PROOF
+  // @mara verifies ADR-PORT-REPORTS
+  test("a test without an answer of the artifact proves nothing", async (t) => {
+    const tests = `
+fn checked() -> std::path::PathBuf {
+    let file = std::path::PathBuf::from(std::env::var("MARA_BIN").unwrap());
+    assert!(file.is_file());
+    file
+}
+
+// @mara verifies REQ-TWO
+#[test]
+fn starts_the_rust_build() {
+    checked();
+    let status = Command::new(env!("CARGO_BIN_EXE_mara")).status().unwrap();
+    assert!(status.success());
+}
+
+// @mara verifies REQ-TWO
+#[test]
+fn starts_the_build() {
+    Command::new(checked()).output().unwrap();
+}
+
+// @mara verifies REQ-TWO
+#[test]
+#[ignore = "runs nightly"]
+fn prints_nightly() {
+    assert_eq!(printed(), "2\\n");
+}
+`;
+    const names = ["starts_the_rust_build", "starts_the_build", "prints_two"];
+    const only = { ...debugSuite, args: [...debugSuite.args, "--run-ignored", "only"] };
+    const nightly = { ...only, filter: "test(=prints_nightly)" };
+    const project = withSuites(
+      t,
+      { functional: debugSuite, nightly, performance: releaseSuite },
+      {
+        [TESTS]: rustTests + tests,
+        "reference/blood-checks.tsv":
+          HEADING + names.map((name) => `${CONTRACT}\tnextest\tmara::value ${name}\n`).join(""),
+      },
+    );
+    const borrowed = await project.evidence("suite:functional");
+    assert.equal(borrowed.status, 1, borrowed.output);
+    assert.match(borrowed.stderr, /fail: .*value\.rs:\d+ mara::value starts_the_rust_build/);
+    assert.match(borrowed.stdout, /Contracts of Rust alone: 0 proven, 1 not/);
+    assert.deepEqual(project.json("contracts.json")[0].why, [
+      "mara::value starts_the_rust_build is fail",
+      "mara::value starts_the_build passes on a substitute that answers nothing",
+    ]);
+
+    // A suite can run the tests that others ignore.
+    const table = `${HEADING}${CONTRACT}\tnextest\tmara::value prints_nightly\n`;
+    project.commit({ "reference/blood-checks.tsv": table });
+    const ignored = await project.evidence("suite:nightly");
+    assert.equal(ignored.status, 0, ignored.output);
+    assert.match(ignored.stdout, /Cases: 1 of 1 passed/);
+    assert.match(ignored.stdout, /Contracts of Rust alone: 1 proven, 0 not/);
+
+    // With debug assertions, the release build ignores the test that is for it alone.
+    const profile = "\n[profile.release]\ndebug-assertions = true\n";
+    project.commit({ "Cargo.toml": cargo["Cargo.toml"] + profile });
+    const debugged = await project.evidence("suite:performance");
+    assert.equal(debugged.status, 1, debugged.output);
+    assert.match(debugged.stderr, /Cargo builds value for release with `debug_assertions` true/);
+    assert.doesNotMatch(debugged.stdout, /proven/);
   });
 
   // @mara verifies ADR-PORT-PROOF
@@ -317,6 +480,14 @@ describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () 
       `release=${release}`,
     );
     assert.equal(same.status, 0, same.output);
+
+    // An archive without an artifact, beside a valid one.
+    const unrelated = path.join(temporary(t), "unrelated.tgz");
+    execFileSync("tar", ["-czf", unrelated, "-C", project.directory, "docs"]);
+    const beside = await project.evidence(...parts, "--package", tarball, "--package", unrelated);
+    assert.equal(beside.status, 1, beside.output);
+    assert.match(beside.stderr, /unrelated\.tgz holds no artifact/);
+    assert.doesNotMatch(beside.stderr, /same\.tgz/);
 
     fs.copyFileSync(debug, project.file("artifacts/release/mara"));
     const other = project.pack();
@@ -392,6 +563,10 @@ fn starts_the_tools() {
     assert!(!package.join("mara.wasm").exists());
     let module = std::fs::read(std::env::var("MARA_BROWSER_MODULE").unwrap()).unwrap();
     assert!(module.starts_with(b"\\0asm"));
+    let script = "WebAssembly.instantiate(fs.readFileSync(process.env.MARA_BROWSER_MODULE), {})
+        .then(({ instance }) => console.log(String(instance.exports.mara_value())))";
+    let answer = Command::new("node").args(["-e", script]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&answer.stdout), "2\\n", "{answer:?}");
     assert!(Path::new(&std::env::var("MARA_NODE_ADDON").unwrap()).is_file());
 }
 `;

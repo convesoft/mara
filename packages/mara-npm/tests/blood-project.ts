@@ -70,7 +70,13 @@ export const sources: Record<string, string> = {
   }),
 };
 
-const scripts = ["blood-evidence.mjs", "blood-checks.mjs", "blood-process.mjs", "blood-suites.mjs"];
+const scripts = [
+  "blood-evidence.mjs",
+  "blood-checks.mjs",
+  "blood-process.mjs",
+  "blood-substitutes.mjs",
+  "blood-suites.mjs",
+];
 
 // Beside no checkout, as a store has to be.
 export function temporary(t: TestContext) {

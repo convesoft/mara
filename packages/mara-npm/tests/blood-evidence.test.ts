@@ -51,7 +51,7 @@ test("a contract is proven only by linked cases that passed and ran the artifact
       replacements: [{ rust_suite: "mara", rust_test: "wire::reads", runner, case: ran.name }],
       execution: [rust, row, ...(twice ? [{ ...row, line: 9 }] : [])],
       links: ids.map(link),
-      unreached: new Set(unreached),
+      unreached: new Map(unreached.map((name) => [name, "does not run the artifact"])),
       files: new Set([contract.path]),
     });
     assert.deepEqual(problems, []);

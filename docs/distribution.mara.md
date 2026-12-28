@@ -615,8 +615,14 @@ On each native platform that [Packages](#packages) lists for a published version
 
 - **Decision** Capture the clean Git tree, evaluated Blood source and dependencies, compiler, profile, target, artifact digests and fresh report together. Compare the source, generated sources and artifacts again at the end of the same run, before crediting a result. All artifacts of a run come from the same evaluated source.
 - **Decision** Never credit saved evidence. Run again instead. Each run writes a new directory and changes none of an earlier run. For a test with an old passing report and new failing source, refuse the old report.
+- **Decision** Count an integration test only at the file and line that the compiler recorded in the test binary. Neither a matching name nor Cargo's list of input files shows that a build has the test, because a test can embed a source file as text.
+- **Decision** Build the tests once, remove the `mara` that Cargo built beside them, and start them without Cargo. Refuse a build whose `debug_assertions`, `overflow_checks` or `opt_level`, as Cargo reports them, are not the defaults of its profile. In a full proof, each integration test that verifies a Mara item must run in some suite.
+- **Decision** Repeat the tests that prove contracts without the artifacts, and then on substitutes that load with the same exported functions and answer nothing. A test that passes either way proves nothing.
+- **Decision** Each npm package given to a run must hold an artifact of that run.
+- **Decision** Leave to review what these controls cannot show. A test that fails on the substitutes needs an answer of some artifact, but maybe not for each assertion, nor of each artifact it is given. It can still take a result from the Rust library in its own process, or from another Rust build that it finds by itself.
 - **Decision** Record separate test and release executables, the addon and the browser module at one commit. Select the test build for controlled failures and the release build for timings, absence of hooks and the release comparison. Exercise the assembled npm package too.
 - **Rejected** Relying on the candidate label or on Blood's head and generation. A trial changed one function, kept the same head and generation in the reports, and passed the gate by labeling the older report with the newer commit.
+- **Rejected** Searching the tests for `CARGO_BIN_EXE_mara`. The host tests use it to find the directory of the build, and a test can find the executable without it.
 - **Rejected** A command that judges saved evidence again. It repeated the judging of a run, had to guard and replace saved files, and caused most defects that four reviews found.
 
 ---

@@ -39,6 +39,7 @@ import {
   executionOf,
   identityOf,
   linkOf,
+  placedRows,
   readTable,
   replacementColumns,
   reportFaults,
@@ -317,6 +318,7 @@ async function packageProblems(packages, artifacts, configuration, scratch, comp
   const problems = [];
   const found = new Set();
   for (const tarball of packages) {
+    let holdsArtifact = false;
     const directory = fs.mkdtempSync(path.join(scratch, "package-"));
     await run("tar", ["-xzf", tarball, "-C", directory]);
     for (const name of artifactNames) {
@@ -325,14 +327,15 @@ async function packageProblems(packages, artifacts, configuration, scratch, comp
       const file = path.join(directory, "package", packaged);
       if (!fs.existsSync(file)) continue;
       found.add(name);
+      holdsArtifact = true;
       if (artifacts[name] === undefined) {
         problems.push(`${path.basename(tarball)} holds ${packaged}, which this run did not build`);
       } else if (fileHash(file) !== artifacts[name].sha256) {
         problems.push(`${path.basename(tarball)} holds another ${packaged} than this run built`);
       }
     }
+    if (!holdsArtifact) problems.push(`${path.basename(tarball)} holds no artifact`);
   }
-  if (packages.length > 0 && found.size === 0) problems.push("the packages hold no artifact");
   if (complete) {
     for (const name of artifactNames.filter((name) => name !== "test" && !found.has(name))) {
       problems.push(`no package holds the artifact ${name}: name it with --package`);
@@ -401,18 +404,25 @@ async function judge(project, evidence, ran, directory) {
     ];
     cases.push(...(await read("cases-blood", ["results", "read", ...args])));
   }
-  const unreached = new Set();
+  const unreached = new Map();
+  const reached = {
+    absent: "does not run the artifact",
+    substitute: "passes on a substitute that answers nothing",
+  };
   const nextest = ["--reporter", "nextest", "--cargo-metadata", project.metadata];
   const readSuite = (name, file) =>
     read(name, ["results", "read", path.join(directory, file), ...nextest, "--candidate", label]);
-  for (const [name, { report, control, enabled }] of Object.entries(ran.results)) {
+  for (const [name, { report, controls, enabled }] of Object.entries(ran.results)) {
     const rows = await readSuite(`cases-${name}`, report);
     cases.push(...rows);
     problems.push(...suiteProblems(name, enabled, rows));
-    if (control === undefined) continue;
-    const without = await readSuite(`control-${name}`, control);
-    problems.push(...suiteProblems(`${name} without artifacts`, enabled, without));
-    for (const [, , name, , result] of without) if (result === "pass") unreached.add(name);
+    for (const { kind, report: file, enabled: tests } of controls) {
+      const without = await readSuite(`${kind}-${name}`, file);
+      problems.push(...suiteProblems(`${name} with ${kind} artifacts`, tests, without));
+      for (const [, , test, , result] of without) {
+        if (result === "pass") unreached.set(test, reached[kind]);
+      }
+    }
   }
   if (ran.everyTest !== undefined) problems.push(...coverageProblems(ran.everyTest, ran.results));
   const all = path.join(directory, "cases.json");
@@ -422,19 +432,14 @@ async function judge(project, evidence, ran, directory) {
   // A failed run was to have every case, but its reports can lack some (ADR-TEST-EVIDENCE).
   if (full && problems.length === 0) inputs.push("--complete", "test_case");
   const query = (kind, name) => read(name, ["query", kind, name, ...inputs]);
-  const [execution, links, unmatched] = await Promise.all([
+  const [rows, links, unmatched] = await Promise.all([
     query("view", "test-execution").then((all) => all.map(executionOf)),
     query("view", "test-results").then((all) => all.map(linkOf)),
     query("execute", "unmatched-cases"),
   ]);
+  const execution = placedRows(rows, ran.places);
   problems.push(
-    ...rowProblems({
-      execution,
-      unmatched,
-      ranBloodTests: hasTests,
-      complete: full,
-      built: ran.everyTest,
-    }),
+    ...rowProblems({ execution, unmatched, ranBloodTests: hasTests, complete: full, links }),
   );
 
   let contracts;
@@ -635,15 +640,26 @@ async function record(options, given, named, scratch) {
       artifacts,
       directory,
       filter: options.filter,
-      withControls: replacements.some(({ runner }) => runner === "nextest"),
+      credited: new Set(
+        replacements.filter(({ runner }) => runner === "nextest").map((check) => check.case),
+      ),
       full: complete,
     },
   );
-  for (const [name, { command, report, control, passed }] of Object.entries(ran.results)) {
+  for (const [name, { command, report, controls, passed }] of Object.entries(ran.results)) {
     if (!passed) ofReports.push(`the suite ${name} failed`);
     const hashOf = (file) => fileHash(path.join(directory, file));
-    evidence.suites[name] = { report, command, passed, report_sha256: hashOf(report) };
-    if (control) Object.assign(evidence.suites[name], { control, control_sha256: hashOf(control) });
+    evidence.suites[name] = {
+      report,
+      command,
+      passed,
+      report_sha256: hashOf(report),
+      controls: controls.map(({ kind, report: file }) => ({
+        kind,
+        report: file,
+        report_sha256: hashOf(file),
+      })),
+    };
   }
 
   evidence.label = labelOf(evidence);

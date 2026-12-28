@@ -54,3 +54,16 @@ Each run now writes a new directory `target/blood-evidence/<time>-<uuid>/`, whic
 **Commands** `dev exec node scripts/blood-evidence.mjs tests test release` gives partial evidence of the workspace and both executables. Add `suite:<name>`, `--filter <expression>`, `--artifact <name>=<file>`, `--package <tarball>` or `--mara <file>` as needed. Without a part it is the full proof, which needs a clean tree and the packages, and still refuses the missing addon and browser builds.
 
 **Proof** On a disposable copy of the branch with main 36fe36e5, `dev checks` passed 1,110 nextest and 251 Vitest cases, including all 31 evidence tests. The tests of both defects fail on e8fa232f, where a full proof with an uncompiled test file passed. On the real workspace `tests test release` passed 12 of 12 Blood cases, credited 2 of the 415 contracts and stayed partial. Both original version tests failed on the unfinished executable, and that run exited 1. The new rule for test files finds all 758 declared integration tests of `mara` in the debug build.
+
+**Fifth review** Four runs passed or gave credit without proof. Each is reproduced in the tests of the script, which fail on the scripts of bb5acc56.
+
+- An uncompiled test file borrowed the name of another test. A test now counts only at the file and line that the compiler recorded in the test binary. Cargo's dep-info would not do: it also lists a file that a test embeds with `include_str!`.
+- A test checked the path in `MARA_BIN` and then started Cargo's `mara`. The run now builds once, removes that `mara` and starts the tests through nextest's reuse of a build. The tests that prove contracts also run on substitutes that load and answer nothing, built with rustc. One that passes there gets no credit.
+- `debug-assertions = true` in the release profile left release-only tests ignored. The run now refuses a test build whose settings, as Cargo reports them, are not those of its profile. A full proof also refuses an integration test that verifies a Mara item and that no suite runs. A suite can run ignored tests with `--run-ignored only` in its `args`.
+- An unrelated package passed beside a valid one. Each package must now hold an artifact.
+
+**Open for the full proof** `reference_budgets` is the only test of REQ-TIME-BUDGETS, and every configured suite ignores it because it needs the reference host. A full proof fails until a suite runs it.
+
+**Rejected** Searching the tests for `CARGO_BIN_EXE_mara`. The host tests use it to find the directory of the build, and a test can find the executable without it.
+
+**Controls** With Rust's own builds in place of the artifacts, all 663 functional and 10 hosts cases passed with Cargo's `mara` removed. On the substitutes no hosts case passed, and 9 functional cases did, the same 9 that pass without any artifact. Each guard, removed alone, fails its test.

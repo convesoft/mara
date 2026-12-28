@@ -177,46 +177,85 @@ export function coverageProblems({ debug, release }, suites) {
   ];
 }
 
+// The settings that decide which tests run, and what their arithmetic and timings mean.
+const cargoProfiles = {
+  debug: { opt_level: "0", debug_assertions: true, overflow_checks: true },
+  release: { opt_level: "3", debug_assertions: false, overflow_checks: false },
+};
+
+/** Why the test executables of Cargo's `messages` have other settings than their profile's own. */
+export function profileProblems(messages, isRelease) {
+  const profile = isRelease ? "release" : "debug";
+  const tests = messages.filter(
+    (message) => message.reason === "compiler-artifact" && message.profile.test,
+  );
+  if (tests.length === 0) return ["Cargo names no test executable"];
+  return tests.flatMap(({ target, profile: actual }) =>
+    Object.entries(cargoProfiles[profile])
+      .filter(([key, expected]) => actual[key] !== expected)
+      .map(
+        ([key]) =>
+          `wrong profile: Cargo builds ${target.name} for ${profile} with ` +
+          `\`${key}\` ${JSON.stringify(actual[key])}`,
+      ),
+  );
+}
+
+const integrationTests = "crates/mara/tests/";
+
 /**
- * Gives whether Cargo's debug or release build has a test that a file below crates/mara/tests
- * declares: in the binary and the module of the file, or in any for a file of support/, which the
- * suites include by path. A test of the same name elsewhere says nothing of a file that none compiles.
+ * The rows of `execution`, each of an integration test with `built`: whether a build has this very
+ * declaration. The compiler gives the file and line of each test in `places`. The test is of the
+ * last declaration at or above that line, so a name that another place shares decides nothing. A case
+ * whose test is elsewhere gets the state `misplaced`.
  */
-function builtTests({ debug, release }) {
-  const cases = [...debug.all, ...release.all].map((name) => {
-    const [binary, test] = name.split(" ");
-    // The name of a declared function is a module of the cases that a macro makes of it.
-    return { binary, parts: test.split("::") };
+export function placedRows(execution, places) {
+  const lines = new Map(
+    [...Map.groupBy(execution, ({ path }) => path)].map(([path, rows]) => [
+      path,
+      [...new Set(rows.map(({ line }) => line))].sort((a, b) => a - b),
+    ]),
+  );
+  const at = Map.groupBy(places, ({ path, line }) => {
+    const declared = (lines.get(path) ?? []).findLast((first) => first <= line);
+    return `${path}:${declared}`;
   });
-  return ({ path, test }) => {
-    const [target, ...modules] = path.replace(/^crates\/mara\/tests\/|\.rs$/g, "").split("/");
-    if (["main", "mod"].includes(modules.at(-1))) modules.pop();
-    return cases.some(({ binary, parts }) =>
-      target === "support"
-        ? parts.includes(test)
-        : binary === `mara::${target}` &&
-          modules.every((module, at) => parts[at] === module) &&
-          parts.slice(modules.length).includes(test),
+  return execution.map((row) => {
+    if (!row.path.startsWith(integrationTests)) return row;
+    const declared = `::${row.suite === "" ? "" : `${row.suite}::`}${row.test}::`;
+    const built = (at.get(`${row.path}:${row.line}`) ?? []).some(
+      // The name of a declared function is a module of the cases that a macro makes of it.
+      ({ name }) =>
+        (row.name === "" || row.name === name) &&
+        `::${name.slice(name.indexOf(" ") + 1)}::`.includes(declared),
     );
-  };
+    return { ...row, built, state: row.name === "" || built ? row.state : "misplaced" };
+  });
 }
 
 /**
  * What Mara's rows leave unproven: a case without exactly one test, a Blood test that did not pass,
- * a case that did not pass, and source that Mara could not read. With every test of Cargo's builds
- * in `built`, also a declared integration test that no build has.
+ * a case that did not pass, and source that Mara could not read. In a full proof, whose rows come
+ * from `placedRows`, also a declared integration test that no build has, and one that proves a Mara
+ * item of `links` and that no run started, as when each build ignores it.
  */
-export function rowProblems({ execution, unmatched, ranBloodTests, complete, built }) {
+export function rowProblems({ execution, unmatched, ranBloodTests, complete, links = [] }) {
   const problems = unmatched.map(([name, state]) => `unmatched case: ${state} ${name}`);
-  const isBuilt = built === undefined ? () => true : builtTests(built);
-  for (const { path, line, test, name, state, missing } of execution) {
+  const place = ({ path, line, test }) => `${path}:${line} ${test}`;
+  const linked = Map.groupBy(links, place);
+  for (const row of execution) {
+    const { path, line, name, state, missing } = row;
     if (path === "") {
       if (missing !== "test_case" || complete) problems.push(`Mara lacks ${missing}`);
       continue;
     }
     const isBlood = path.startsWith("blood/");
-    if (name === "" && path.startsWith("crates/mara/tests/") && !isBuilt({ path, test })) {
-      problems.push(`no build has the test: ${path}:${line} ${test}`);
+    if (complete && name === "" && path.startsWith(integrationTests)) {
+      const ids = new Set((linked.get(place(row)) ?? []).map(({ id }) => id));
+      if (!row.built) problems.push(`no build has the test: ${place(row)}`);
+      else if (ids.size > 0) {
+        problems.push(`no run has the test of ${[...ids].join(", ")}: ${place(row)}`);
+      }
     }
     if (state === "pass" || (name === "" && !(isBlood && ranBloodTests))) continue;
     // A partial run says what it skipped. Only a full proof needs it.
@@ -254,7 +293,7 @@ export const replacementColumns = ["rust_suite", "rust_test", "runner", "case"];
 // The files whose Rust tests never start the executable that `MARA_BIN` names.
 const isRustOnly = (path) =>
   /^crates\/[^/]+\/src\//.test(path) ||
-  (/^crates\/[^/]+\/tests\//.test(path) && !path.startsWith("crates/mara/tests/"));
+  (/^crates\/[^/]+\/tests\//.test(path) && !path.startsWith(integrationTests));
 
 // A binary with a test harness of its own, which source declares nowhere as a test.
 const ownHarness = {
@@ -268,8 +307,8 @@ const keyOf = ({ rust_suite, rust_test }) => `${rust_suite} ${rust_test}`;
  * Compares the list of contracts that only Rust checked with the replacements that ran
  * (ADR-PORT-PROOF). A plan proves nothing. A contract is proven when each replacement named for it
  * passed, as the one test that Mara found for the case, and has a `verifies` marker for each Mara
- * item of the contract. `unreached` holds the nextest cases that also passed without the artifacts,
- * and `files` the paths of the source.
+ * item of the contract. `unreached` says of each nextest case that passed in a control why it proves
+ * nothing, and `files` has the paths of the source.
  */
 export function contractResults({ contracts, replacements, execution, links, unreached, files }) {
   const problems = [];
@@ -312,7 +351,7 @@ export function contractResults({ contracts, replacements, execution, links, unr
     if (runner !== "blood" && runner !== "nextest") problems.push(`unknown runner: ${line}`);
   }
 
-  const inRunner = { blood: "blood/", nextest: "crates/mara/tests/" };
+  const inRunner = { blood: "blood/", nextest: integrationTests };
   const reasons = (contract, { runner, case: name }) => {
     const rows = execution.filter((row) => row.name === name && row.path !== "");
     if (rows.length === 0) return [`${name} did not run`];
@@ -320,7 +359,7 @@ export function contractResults({ contracts, replacements, execution, links, unr
     if (rows.length > 1) return [`${name} fits several tests`];
     if (state !== "pass") return [`${name} is ${state}`];
     if (!path.startsWith(inRunner[runner] ?? "\0")) return [`${name} is no ${runner} test`];
-    if (runner === "nextest" && unreached.has(name)) return [`${name} does not run the artifact`];
+    if (runner === "nextest" && unreached.has(name)) return [`${name} ${unreached.get(name)}`];
     const linked = new Set(
       links
         .filter((row) => row.path === path && row.line === line && row.test === test)
