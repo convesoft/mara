@@ -1,0 +1,91 @@
+namespace engine
+
+// How the work of reading the configuration, the schema and include patterns grows with what they declare and
+// with the problems in them, in steps of Blood's own machine. They depend only on the program and its input. Only
+// a test with a tape runs in that machine, and these draw nothing from it. Blood keeps no verdict of a test that
+// reads the count, so they stand apart from the pure tests.
+
+/// A file that goes on: `#` in `part` stands for the number of the part.
+priv struct GrowingFile { schema: bool, start: str, part: str, end: str }
+
+const GROWING_FILES: [GrowingFile; 24] = [
+    GrowingFile { schema: false, start: "format_version = 1\n[documents]\nformat_version = 1\ninclude = [", part: "'a#/**/*.md',\n", end: "]" },
+    GrowingFile { schema: false, start: "format_version = 1\n[code]\nformat_version = 1\n", part: "[code.languages.l#]\ninclude = ['*.rs']\ncomment_prefixes = ['//']\n", end: "" },
+    GrowingFile { schema: false, start: "format_version = 1\n[code]\nformat_version = 1\n[code.languages.l]\ninclude = []\ncomment_prefixes = [", part: "'#', ", end: "'1000']" },
+    GrowingFile { schema: false, start: "format_version = 1\n[rules]\nprograms = ['r/*.dl']\n", part: "[queries.q#]\nprogram = 'r/a.dl'\ndescription = 'd'\nrelation = 'r'\n", end: "" },
+    GrowingFile { schema: false, start: "format_version = 1\n[rules]\nprograms = ['r/*.dl']\n", part: "[views.q#]\n[gates.q#]\nsubjects = 1\n", end: "" },
+    GrowingFile { schema: false, start: "format_version = 1\n[rules]\nprograms = ['r/*.dl']\n[gates.g]\nprogram = 'r/a.dl'\ndescription = 'd'\nconditions = []\nsubjects = [", part: "'r#', ", end: "'r1000']" },
+    GrowingFile { schema: false, start: "", part: "k# = 1\n", end: "" },
+    GrowingFile { schema: false, start: "format_version = 1\nschema = 's'\n[documents]\nformat_version = 1\ninclude = [", part: "1, '../#', ", end: "]" },
+    GrowingFile { schema: true, start: "format_version = 1\nstatuses = [", part: "'s#', ", end: "'s1000']" },
+    GrowingFile { schema: true, start: "format_version = 1\nstatuses = [", part: "'S#', 1, ", end: "]" },
+    GrowingFile { schema: true, start: "format_version = 1\nstatuses = ['a']\n", part: "[types.t#]\nid_prefix = 'T#-'\ndescription = 'd'\nfields = { a = { kind = 'text' } }\n", end: "" },
+    GrowingFile { schema: true, start: "format_version = 1\nstatuses = ['a']\n[types.t]\nid_prefix = 'T-'\ndescription = 'd'\n", part: "[types.t.fields.f#]\nkind = 'enum'\nvalues = ['a', 'b', 'a']\n", end: "" },
+    GrowingFile { schema: true, start: "format_version = 1\nstatuses = ['a']\n[types.t]\nid_prefix = 'T-'\ndescription = 'd'\n", part: "[relations.r#]\ninverse = 'i#'\ndescription = 'd'\ntargets = { t = ['t'], code = ['t'] }\n", end: "" },
+    // The same inverse everywhere, and inverses that repeat a relation of the file.
+    GrowingFile { schema: true, start: "format_version = 1\nstatuses = ['a']\n", part: "[relations.r#]\ninverse = 'i'\n[relations.i#]\ninverse = 'r#'\n", end: "" },
+    // Each type with a field that has the name of a relation from it.
+    GrowingFile { schema: true, start: "format_version = 1\nstatuses = ['a']\n", part: "[types.t#.fields.r#]\nkind = 'text'\n[relations.r#.targets]\nt# = ['t#']\n", end: "" },
+    GrowingFile { schema: true, start: "format_version = 1\nstatuses = ['a']\n[types.t]\nid_prefix = 'T-'\ndescription = 'd'\n[relations.r]\ninverse = 'i'\ndescription = 'd'\nsame_type = true\n[relations.r.targets]\nt = [", part: "'t#', 't', ", end: "]" },
+    GrowingFile { schema: true, start: "format_version = 1\nstatuses = ['a']\n[relations.r.targets]\n", part: "t# = ['t#']\n", end: "" },
+    GrowingFile { schema: true, start: "# ", part: "é", end: "\n= 1" },
+    GrowingFile { schema: true, start: "a = 1\n", part: "\n", end: "a = 1" },
+    GrowingFile { schema: true, start: "format_version = 1", part: "\r\n# é", end: "\nstatuses = []" },
+    GrowingFile { schema: true, start: "format_version = 1\nstatuses = ['a", part: "-b", end: "-']" },
+    GrowingFile { schema: true, start: "format_version = 1\n[types.t]\nid_prefix = 'A", part: "-B", end: "'" },
+    GrowingFile { schema: false, start: "format_version = 1\nschema = 'a", part: "/b", end: "//'" },
+    GrowingFile { schema: false, start: "format_version = 1\n[code]\nformat_version = 1\n[code.languages.l]\ngrammar.repository = 'https://a", part: ".b", end: "/x///'" },
+]
+
+priv fn GrowingFile.repeated(g: GrowingFile, count: u64) -> str {
+    let text = g.start.clone()
+    for i in 0..count { text.push(g.part.replace("#", "${1000 + i}")) }
+    text.push(g.end)
+    text
+}
+
+priv fn GrowingFile.reading(g: GrowingFile, count: u64) -> u64 {
+    let text = g.repeated(count)
+    let start = std.perf.steps()
+    if g.schema { let _ = schema.parse_schema("s", text) } else { let _ = config.parse_config(text) }
+    std.perf.steps() - start
+}
+
+// Blood runs each test with the seeds 0 to 7, and each has a share of the files.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "project_files_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    let slow = Vec.new<str>()
+    let share = GROWING_FILES.len() / 8
+    for i in 0..share {
+        let growing = GROWING_FILES[(seed * share + i) % GROWING_FILES.len()]
+        let before = growing.reading(80)
+        assert before > 80
+        for count in [160u64, 320] {
+            let steps = growing.reading(count)
+            if steps * 10 > before * 23 { slow.push("`${growing.part}` $count times: $steps after $before") }
+            before = steps
+        }
+    }
+    assert std.text.join(slow, ", ") == ""
+}
+
+// One path against a growing number of patterns, a growing path, and a pattern whose parts all stay open.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "patterns_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed >= 3 { return }
+    let before: u64 = 0
+    for count in [80u64, 160, 320] {
+        let patterns: Vec<str> = if seed == 0 { ["a/${1000 + i}/*.md" for i in 0..count] }
+            else if seed == 1 { ["**/a/*.md"] }
+            else { ["${"a/".repeat(count)}*.md"] }
+        let path = if seed == 0 { "a/1000/b.md" } else { "${"a/".repeat(count)}b.md" }
+        let start = std.perf.steps()
+        let all = pattern.Patterns.new(patterns)
+        assert all.matches(path)
+        let steps = std.perf.steps() - start
+        assert steps > count && (before == 0 || steps * 10 <= before * 23)
+        before = steps
+    }
+}

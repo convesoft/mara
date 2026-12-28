@@ -1,0 +1,71 @@
+namespace tomlread
+
+// How the work of reading a document grows with its text, in steps of Blood's own machine. They depend only on
+// the document. Only a test with a tape runs in that machine, and this one draws nothing from it. Blood keeps no
+// verdict of a test that reads the count, so it stands apart.
+
+/// A document that goes on: `#` in `part` stands for the number of the part.
+priv struct Growing { start: str, part: str, end: str }
+
+/// What a rescan or an unindexed lookup would make quadratic: the keys of one table, the tables that headers
+/// open, name again and imply, the items of arrays, and long texts.
+const GROWING: [Growing; 24] = [
+    Growing { start: "", part: "k# = 1\n", end: "" },
+    Growing { start: "", part: "\"é#\" = 'é' # é\r\n", end: "" },
+    Growing { start: "a = {", part: "k# = 1, ", end: "}" },
+    Growing { start: "", part: "a.k# = 1\n", end: "" },
+    Growing { start: "", part: "k#.b.c = 1\n", end: "" },
+    Growing { start: "", part: "[k#]\nx = 1\n", end: "" },
+    Growing { start: "", part: "[a.k#.b]\n", end: "" },
+    Growing { start: "", part: "[k#.b]\n[k#]\n", end: "" },
+    Growing { start: "", part: "[[a]]\nx = 1\n", end: "" },
+    Growing { start: "", part: "[[a]]\n[a.b]\n[[a.c]]\n", end: "" },
+    Growing { start: "a = [", part: "1, ", end: "]" },
+    Growing { start: "a = [", part: "{b = [1]},\n# é\n", end: "]" },
+    Growing { start: "a = \"", part: "é\\n\\u00e9", end: "\"" },
+    Growing { start: "a = '''", part: "é\r\n''", end: "x'''" },
+    Growing { start: "a = \"\"\"", part: "\\\n  \n", end: "\"\"\"" },
+    Growing { start: "# ", part: "é", end: "" },
+    Growing { start: "", part: "\n \t\r\n", end: "" },
+    Growing { start: "a = ", part: "1_0", end: "" },
+    Growing { start: "a = 0.", part: "10", end: "" },
+    Growing { start: "k", part: "é", end: " = 1" },
+    // Faults that show only at the end, or that stop the grammar and not the search for its first fault.
+    Growing { start: "", part: "k# = 1\n", end: "k1000 = 1\n" },
+    Growing { start: "", part: "a = [1 2 {]\n", end: "" },
+    Growing { start: "a = ", part: "[{a = ", end: "" },
+    Growing { start: "a = \"", part: "\\\"", end: "" },
+]
+
+priv fn Growing.repeated(g: Growing, count: u64) -> str {
+    let text = g.start.clone()
+    for i in 0..count { text.push(g.part.replace("#", "${1000 + i}")) }
+    text.push(g.end)
+    text
+}
+
+/// The steps to read `text`, or to refuse it.
+priv fn reading(text: str) -> u64 {
+    let start = std.perf.steps()
+    let _ = try { parse(text)?.tables.len() } catch { Fault { .. } => 0 }
+    std.perf.steps() - start
+}
+
+// Blood runs each test with the seeds 0 to 7, and each has a share of the documents.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "reading_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    let slow = Vec.new<str>()
+    let share = GROWING.len() / 8
+    for i in 0..share {
+        let growing = GROWING[(seed * share + i) % GROWING.len()]
+        let before = reading(growing.repeated(80))
+        assert before > 80
+        for count in [160u64, 320] {
+            let steps = reading(growing.repeated(count))
+            if steps * 10 > before * 23 { slow.push("`${growing.part}` $count times: $steps after $before") }
+            before = steps
+        }
+    }
+    assert std.text.join(slow, ", ") == ""
+}

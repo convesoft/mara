@@ -57,6 +57,22 @@ test "no document of a newer document syntax is read" {
     assert schema_path(config) == "s.toml"
 }
 
+// @mara verifies ADR-TOML-PROJECT-FILES
+test "bytes that are not UTF-8 have their line, also inside a character" {
+    let cases: [([u8], u64)] = [
+        ([0xFFu8], 1)
+        ([0x61u8, 0x0A, 0x23, 0xE2, 0x82], 2)
+        ([0x61u8, 0x0A, 0x0A, 0xE2, 0x82, 0x0A, 0x0A], 3)
+        ([0xC3u8, 0xA9, 0x0D, 0x0A, 0xED, 0xA0, 0x80], 2)
+    ]
+    for (bytes, line) in cases {
+        let (config, problems) = parse_config(bytes)
+        assert config == Config {}
+        assert problems.len() == 1
+        assert "${problems[0]}" == ".mara/config.toml:$line: error[toml-syntax]: the file is not UTF-8 text"
+    }
+}
+
 // @mara verifies REQ-REPORT-EVERY-PROBLEM
 test "syntax errors have their line" {
     let (config, problems) = parse_config("format_version = 1\n\nschema = \n")

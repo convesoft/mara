@@ -1,0 +1,6 @@
+/// Prints what the engine reads of TOML documents, for reference/toml.mjs. Not part of the port.
+Package {
+    name: "tomlprobe"
+    caps: []
+    deps: [Dep { name: "engine", caps: [] }, Dep { name: "tomlread", caps: [] }]
+}

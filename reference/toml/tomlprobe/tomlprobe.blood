@@ -1,0 +1,226 @@
+/// The answers that oracle.rs also prints, byte for byte.
+namespace tomlprobe
+
+/// The answer to each record of `input`: a kind, the length of its contents in four bytes, the lowest first, and
+/// the contents. Each answer ends with the byte 0xff, which no text holds.
+pub fn run(input: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at + 5 <= input.len() {
+        let length: u64 = 0
+        for i in 0..4u64 { length = length * 256 + input[at + 4 - i].to_u64() }
+        let kind = input[at]
+        let contents = input[at + 5..at + 5 + length]
+        at += 5 + length
+        match kind {
+            'd' => document(mut out, contents)
+            'p' => patterns(mut out, std.text.from_utf8_lossy(contents))
+            _ => repository(mut out, std.text.from_utf8_lossy(contents))
+        }
+        out.push_byte(0xff)
+    }
+    out
+}
+
+priv fn text(mut out: std.bytes.Bytes, s: str) { out.push_str(" ${s.len()}[$s]") }
+
+priv fn document(mut out: std.bytes.Bytes, bytes: [u8]) {
+    let (_, doc) = engine.TomlFile.read("", bytes)
+    if doc is .Some(d) { tree(mut out, d) } else if std.bytes.is_valid_utf8(bytes) {
+        try { let _ = tomlread.parse(std.text.from_utf8_lossy(bytes))? } catch {
+            tomlread.Fault { at: .Some(at), message } => out.push_str("fault ${at.start}..${at.end} $message\n")
+            tomlread.Fault { message, .. } => out.push_str("fault nowhere $message\n")
+        }
+    }
+    let (config, problems) = engine.config.parse_config(bytes)
+    configuration(mut out, config)
+    for problem in problems { out.push_str("$problem\n") }
+    let (schema, others) = engine.schema.parse_schema(".mara/schema.toml", bytes)
+    if schema is .Some(s) { vocabulary(mut out, s) }
+    for problem in others { out.push_str("$problem\n") }
+}
+
+/// What is left to print: the entries of a table or the items of an array from `next` on.
+@derive(Copy)
+priv struct Rest { table: bool, id: u64, next: u64 }
+
+/// Every value with its spans. Without recursion, since a document can nest thousands of tables.
+priv fn tree(mut out: std.bytes.Bytes, d: tomlread.Doc) {
+    let open: Vec<Rest> = [Rest { table: true, id: d.root, next: 0 }]
+    while open.len() > 0 {
+        let last = open.len() - 1
+        let rest = open[last]
+        let count = if rest.table { d.tables[rest.id].entries.len() } else { d.arrays[rest.id].items.len() }
+        if rest.next == count { open.truncate(last); continue }
+        open[last].next = rest.next + 1
+        out.push_str("$last ")
+        let node: Option<Rest> = .None
+        if rest.table {
+            let entry = d.tables[rest.id].entries[rest.next]
+            out.push_str("key ${entry.key_at.start}..${entry.key_at.end}")
+            text(mut out, entry.key)
+            node = value(mut out, entry.value)
+        } else { node = value(mut out, d.arrays[rest.id].items[rest.next]) }
+        if node is .Some(inside) { open.push(inside) }
+    }
+}
+
+/// The value itself, and what is in it.
+priv fn value(mut out: std.bytes.Bytes, v: tomlread.Value) -> Option<Rest> {
+    out.push_str(" ${v.type_name()} ${v.at.start}..${v.at.end}")
+    let inside: Option<Rest> = .None
+    match v.node {
+        .Scalar(.Text(s)) => text(mut out, s)
+        .Scalar(.Integer { digits, radix }) => {
+            text(mut out, digits)
+            out.push_str(" radix $radix")
+            if v.integer() is .Some(n) { out.push_str(" is $n") }
+        }
+        .Scalar(.Float(s)) => text(mut out, s)
+        .Scalar(.Boolean(b)) => out.push_str(" $b")
+        .Scalar(.Datetime(s)) => text(mut out, s)
+        .Array(id) => inside = .Some(Rest { table: false, id, next: 0 })
+        .Table(id) => inside = .Some(Rest { table: true, id, next: 0 })
+    }
+    out.push_byte('\n')
+    inside
+}
+
+priv fn hex(mut out: std.bytes.Bytes, hash: [u8; 32]) {
+    let digits = "0123456789abcdef"
+    out.push_byte(' ')
+    for i in 0..32u64 {
+        out.push_byte(digits.byte((hash[i] >> 4).to_u64()))
+        out.push_byte(digits.byte((hash[i] & 15).to_u64()))
+    }
+}
+
+priv fn settings(mut out: std.bytes.Bytes, name: str, all: [engine.config.PathSetting]) {
+    out.push_str(name)
+    for each in all {
+        text(mut out, each.path)
+        out.push_str(" at ${each.line}")
+    }
+    out.push_byte('\n')
+}
+
+priv fn names(mut out: std.bytes.Bytes, all: [engine.config.Named]) {
+    out.push_str(" (")
+    for each in all {
+        text(mut out, each.name)
+        out.push_str(" at ${each.line}")
+    }
+    out.push_str(" )")
+}
+
+priv fn configuration(mut out: std.bytes.Bytes, config: engine.config.Config) {
+    if config.schema is .Some(s) { settings(mut out, "schema", [s.clone()]) }
+    if config.include is .Some(all) { settings(mut out, "include", all) }
+    for language in config.code {
+        out.push_str("language")
+        text(mut out, language.name)
+        out.push_str(" ${language.keep_pins}")
+        for prefix in language.prefixes { text(mut out, prefix) }
+        if language.grammar is .Some(pin) {
+            out.push_str(" grammar ${pin.line}")
+            text(mut out, pin.version)
+            hex(mut out, pin.checksum)
+            if pin.repository is .Some(url) { text(mut out, url) }
+        }
+        if language.tests is .Some(pin) {
+            out.push_str(" tests ${pin.line}")
+            text(mut out, pin.commit)
+            hex(mut out, pin.checksum)
+        }
+        if language.grammar_key() is .Some(key) { hex(mut out, key) }
+        settings(mut out, " include", language.include)
+    }
+    let .Some(rules) = config.rules else { return }
+    out.push_str("rules ${rules.line} limit ${rules.time_limit_seconds()}")
+    if rules.time_limit is .Some(limit) { out.push_str(" ${limit.seconds} at ${limit.line}") }
+    for path in ["r/a.dl", "r/b.dl", "a.dl", "é.dl"] { out.push_str(" ${rules.declaring_line(path)}") }
+    settings(mut out, " programs", rules.programs)
+    for entry in rules.entries {
+        out.push_str("${entry.kind.name()} ${entry.kind.table()} ${entry.line}")
+        text(mut out, entry.name)
+        text(mut out, entry.program.path)
+        out.push_str(" at ${entry.program.line}")
+        text(mut out, entry.description)
+        names(mut out, entry.inputs)
+        names(mut out, entry.relations())
+        match entry.consumer {
+            .Rows { relation } => names(mut out, [relation.clone()])
+            .Invariant { relation, severity, message } => {
+                names(mut out, [relation.clone()])
+                out.push_str(" ${severity.as_str()}")
+                text(mut out, message)
+            }
+            .Gate { subjects, conditions, unavailable } => {
+                names(mut out, subjects)
+                names(mut out, conditions)
+                names(mut out, unavailable)
+            }
+        }
+        out.push_byte('\n')
+    }
+}
+
+priv fn vocabulary(mut out: std.bytes.Bytes, schema: engine.schema.Schema) {
+    out.push_str("statuses")
+    for status in schema.statuses { text(mut out, status) }
+    out.push_byte('\n')
+    for each in schema.types {
+        out.push_str("type")
+        text(mut out, each.name)
+        if each.id_prefix is .Some(prefix) { text(mut out, prefix) }
+        out.push_str(" says")
+        text(mut out, each.description)
+        for field in each.fields {
+            out.push_str(" field ${field.required} ${field.repeatable}")
+            text(mut out, field.name)
+            if field.kind is .Enum(values) { for v in values { text(mut out, v) } }
+        }
+        out.push_byte('\n')
+    }
+    for each in schema.relations {
+        out.push_str("relation ${each.same_type} ${each.acyclic}")
+        text(mut out, each.name)
+        if each.inverse is .Some(inverse) { text(mut out, inverse) }
+        out.push_str(" says")
+        text(mut out, each.description)
+        for target in each.targets {
+            out.push_str(" from")
+            text(mut out, target.source)
+            out.push_str(" ${schema.relation_from(target.source, each.name).is_some()}")
+            for t in target.types { text(mut out, t) }
+        }
+        out.push_byte('\n')
+    }
+}
+
+/// Lines of patterns, an empty line, and lines of paths: where the patterns stand after each part of each path.
+priv fn patterns(mut out: std.bytes.Bytes, record: str) {
+    let split = record.find("\n\n") ?? record.len()
+    let given = Vec.new<str>()
+    let listed: str = record[0..split].clone()
+    for line in listed.split("\n") { given.push(line.clone()) }
+    let all = engine.pattern.Patterns.new(given)
+    if split == record.len() { return }
+    let paths: str = record[split + 2..record.len()].clone()
+    for path in paths.split("\n") {
+        let at = all.start()
+        for part in path.split("/") {
+            at = all.advance(at, part)
+            let first = if all.first_match(at) is .Some(i) { "$i" } else { "-" }
+            out.push_str("$first ${all.is_match(at)} ${all.can_continue(at)} ${all.is_match_among(at, 1, 2)} ")
+        }
+        out.push_str("${all.matches(path)}\n")
+    }
+}
+
+priv fn repository(mut out: std.bytes.Bytes, url: str) {
+    try {
+        let read = engine.config.Repository.read(url)?
+        out.push_str("${read.url} ${read.secure} ${read.host} ${read.port}")
+    } catch { engine.config.RefusedUrl { reason } => out.push_str("refused: $reason") }
+}
