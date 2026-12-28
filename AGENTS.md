@@ -34,7 +34,7 @@ Build with `dev build`, which writes `target/debug/mara`. Run one Rust suite wit
 - For changes to performance-sensitive code, run `dev checks --variant performance`, which waits to run alone. It adds both `wasm32` checks and `mara`'s release `performance` suite, which writes its JUnit report to `target/nextest/default/junit.xml`. Required CI otherwise covers them ([ADR-CI-CHECKS](docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES)).
 - To see a change work as a user does, drive `mara` with [verify-mara](.agents/skills/verify-mara/SKILL.md).
 - For a change to `crates/mara/src/write.rs` or the order of an edit's files, follow [verify-writes](.agents/skills/verify-writes/SKILL.md).
-- To test a port, set `MARA_BIN` for the suites and pass it to `dev verify cli` ([Check a port](docs/distribution.mara.md#check-a-port)).
+- To test a port, set `MARA_BIN` for the suites, and `MARA_NODE_ADDON` and `MARA_BROWSER_MODULE` for `hosts`, and pass the executable to `dev verify cli` ([Check a port](docs/distribution.mara.md#check-a-port)).
 - To see what the tests prove for a candidate, run `dev evidence`. Read other reports with [`mara results read`](docs/results.mara.md).
 
 ## Work & intent tracking

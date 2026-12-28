@@ -2,16 +2,19 @@
 //! a module compares against, and one run of a module by Vitest, after which no process
 //! that names the directory may run, except Vitest's own watchdog.
 //!
+//! `MARA_BIN`, `MARA_NODE_ADDON` and `MARA_BROWSER_MODULE` name other builds of `mara`, the Node
+//! addon and the browser's `mara.wasm` to test, each by its absolute path.
+//!
 //! The module gets, in its environment:
 //!
 //! | Variable | Value |
 //! | --- | --- |
 //! | `MARA_HOSTS_DIR` | The test's temporary directory |
 //! | `MARA_HOSTS_FIXTURES` | Its `fixtures/`, one directory per fixture project, with `<name>.hashes.json` beside each that [`Host::hash`] wrote |
-//! | `MARA_BIN` | The `mara` binary of the build, for CLI direct mode |
-//! | `MARA_BROWSER_PACKAGE` | The browser package's directory, `packages/mara-browser` |
+//! | `MARA_BIN` | The `mara` binary under test, for CLI direct mode and beside the addon |
+//! | `MARA_BROWSER_PACKAGE` | The browser package's directory, `packages/mara-browser`, or a copy with the module of `MARA_BROWSER_MODULE` |
 //! | `MARA_DISPATCHER` | The dispatcher's directory, `packages/mara-npm`, which holds the Node library |
-//! | `MARA_NODE_ADDON` | The Node addon of the build, `libmara_node.so` beside `MARA_BIN`, which `dev addon` builds |
+//! | `MARA_NODE_ADDON` | The Node addon under test, or else `libmara_node.so` beside this build's `mara`, which `dev addon` builds |
 //! | `MARA_SOUFFLE` | The pinned Soufflé that `souffle/build.sh` builds beside the build's directory |
 //! | `MARA_TSC` | TypeScript's compiler of the workspace's `node_modules` |
 //! | `MARA_HOSTS_DEBUG` | `1` for a debug build, whose test hooks exist ([`mara::hooks`]), else `0` |
@@ -25,6 +28,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use tempfile::TempDir;
+
+use crate::binary::{mara_bin, named_build};
 
 /// The oldest Node that the packages support.
 const NODE_MINIMUM: (u32, u32) = (26, 1);
@@ -90,8 +95,7 @@ impl Host {
     pub fn run(&self, module: &str) {
         let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/hosts/node");
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let package = fs::canonicalize(workspace.join("packages/mara-browser"))
-            .expect("the browser package's directory");
+        let package = self.browser_package(&workspace);
         let dispatcher = fs::canonicalize(workspace.join("packages/mara-npm"))
             .expect("the dispatcher's directory");
         let binary = Path::new(env!("CARGO_BIN_EXE_mara"));
@@ -104,14 +108,17 @@ impl Host {
             .arg(tests.join(module))
             .env("MARA_HOSTS_DIR", self.path())
             .env("MARA_HOSTS_FIXTURES", self.path().join("fixtures"))
-            .env("MARA_BIN", env!("CARGO_BIN_EXE_mara"))
+            .env("MARA_BIN", mara_bin())
             .env("MARA_BROWSER_PACKAGE", &package)
             .env("MARA_DISPATCHER", &dispatcher)
             .env(
                 "MARA_HOSTS_DEBUG",
                 if cfg!(debug_assertions) { "1" } else { "0" },
             )
-            .env("MARA_NODE_ADDON", builds.join("libmara_node.so"))
+            .env(
+                "MARA_NODE_ADDON",
+                named_build("MARA_NODE_ADDON").unwrap_or_else(|| builds.join("libmara_node.so")),
+            )
             .env("MARA_SOUFFLE", builds.join("../souffle-2.5/souffle"))
             .env(
                 "MARA_TSC",
@@ -140,6 +147,19 @@ impl Host {
             self.path().display()
         );
         assert!(output.status.success(), "`vitest run {module}` failed");
+    }
+
+    /// The browser package, or a copy of it with the module that `MARA_BROWSER_MODULE` names.
+    fn browser_package(&self, workspace: &Path) -> PathBuf {
+        let package = fs::canonicalize(workspace.join("packages/mara-browser"))
+            .expect("the browser package's directory");
+        let Some(module) = named_build("MARA_BROWSER_MODULE") else {
+            return package;
+        };
+        let copy = self.path().join("package");
+        crate::fixtures::copy(&package, &copy);
+        fs::copy(module, copy.join("mara.wasm")).expect("copy MARA_BROWSER_MODULE");
+        copy
     }
 }
 

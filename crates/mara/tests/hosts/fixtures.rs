@@ -210,7 +210,7 @@ pub fn copy(from: &Path, to: &Path) {
 /// Runs `mara <args>` in direct mode in `directory`, with the test's directory as `HOME`, which
 /// must succeed.
 fn mara(host: &Host, directory: &Path, args: &[&str]) {
-    let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+    let output = Command::new(crate::binary::mara_bin())
         .args(args)
         .current_dir(directory)
         .env_clear()
