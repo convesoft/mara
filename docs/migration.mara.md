@@ -136,3 +136,21 @@ A one-shot converter rewrites a 0.3.0 project (its `:::mara` documents, schema a
 - **Decision** Before writing any document, the converter writes the whole report to a file in the project with its own format version. The file stays as the record of the conversion, and a rerun keeps the entries of documents already converted and returns the whole report. It is complete on every surface and survives a power loss, at the cost of one persisted file in every converted project.
 - **Rejected** Printing the report before the first write. With `--format json`, through MCP or with a lost terminal, an interrupted run would still lose the omissions of the documents it had converted.
 - **Rejected** Keeping the dropped text in the converted document as an HTML comment. Every conversion's output would carry it.
+
+---
+
+<a id="01MAYZ93CKJG651JYQ7P2AH7CG"></a>
+
+### Keep pending inverse relations in the conversion report
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-REPLAY |
+| Status | Accepted |
+| Justifies | [REQ-CONVERT-DIRECTIVE-CORPUS](#01M7BF6H30RYJTH5Z2YERBJ690) |
+| Justifies | [REQ-INTERRUPTED-EDIT-LOSES-NOTHING](authoring/writes.mara.md#01M7BF6HJ3758Y06V61901ZSKK) |
+
+- **Decision** In Blood, before replacing a document, preserve each inverse assertion whose link would otherwise disappear before a later document receives it. Add entries to the [version 1 report](#01M7FCAD62YSR955FCEE8AEDR7) with its existing path, line and message fields. Record the two MIDs, the forward relation and enough source order to reproduce the uninterrupted result. Keep the report first in the write order.
+- **Decision** On a rerun, verify the identities and replay only links still pending. Respect assertions that remain in source documents and rows already written. If a partial conversion from an older version leaves the answer ambiguous, stop before writing and explain how to restore the missing source from a backup. Never infer a relation from a mention alone.
+- **Decision** The maintainer approved the extra report entries in the file and successful command result as an exception to [byte parity](distribution.mara.md#01MAYP88FBNBSZQ5QSV6HVH908). Keep every final document, schema and configuration byte identical to the uninterrupted conversion. Keep the Rust reference unchanged.
+- **Rejected** Relying on the next temporary file. After a handled failure the converter removes it. Two different inputs can then leave identical files even though only one needs a link.
