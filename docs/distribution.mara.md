@@ -372,3 +372,20 @@ On each native platform that [Packages](#packages) lists for a published version
 - **Decision** Hold each to the Rust one by its interface: the answers and times of [`dev benchmark addon` and `dev benchmark browser`](performance.mara.md#compare-addons-and-browser-modules), and the suite `hosts` with `MARA_NODE_ADDON` and `MARA_BROWSER_MODULE`.
 - **Rejected** Leaving them in Rust for good. The engine would be maintained twice, and the two could answer differently.
 - **Rejected** Moving them together with the executable. Both embed the same engine, so its faults are easier to find in the executable, which has the most checks.
+
+---
+
+<a id="01MAYKGQDFA1GVMKB94S6F60V5"></a>
+
+### Load the pinned grammars through tree-sitter and Wasmtime in a port
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-GRAMMARS |
+| Status | Accepted |
+
+- **Decision** A port to Blood calls the C libraries of tree-sitter and Wasmtime through FFI, and loads the same pinned `.wasm` grammars and queries as the Rust code. The maintainer decided this on 2026-12-28.
+- **Decision** The port evaluates the text predicates of the queries itself, as the Rust binding of tree-sitter does now, because the C library does not.
+- **Decision** The port keeps the checksum of each grammar, the check of its functions, and the limits after which Mara abandons a grammar that does not answer. The prototype has none of these. Try abandoning a grammar first, because a damaged grammar hung the prototype.
+- **Why** A prototype on Linux x86-64 loaded all 13 pinned grammars unchanged. Its output was identical to that of Mara's grammar code on 4,581 source files. Its source is on the branch `prototype/blood-grammars`, which is not merged.
+- **Rejected** Blood's own `pkg/tree_sitter`. At v0.0.25 it needs tables extracted ahead of time, does not recover from syntax errors at minimum cost, and runs no external scanner except JavaScript's.
