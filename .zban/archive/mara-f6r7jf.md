@@ -28,3 +28,9 @@ Use ADR-PORT-TARGETS. Native dependencies must load on Ubuntu 22.04. A GLIBC_2.3
 **Ruled out** Judging a program by its highest numbered symbol version, which misses `GLIBC_ABI_DT_RELR`.
 
 **Remaining** arm64 ran under QEMU, not on an arm64 kernel. No audit covers the exact versions of curl and OpenSSL. The choice of root certificates belongs to mara-19zxmv. Packing the license texts belongs to whoever packs the Blood program.
+
+**Review repair** A review of 2873c16c found three defects, which are fixed at their causes. Flags of the caller, such as `CFLAGS=-march=x86-64-v3`, reached OpenSSL and curl: the script now starts again with a short list of allowed variables, and neither Cargo's nor Clang's configuration files count. Cargo trusted a changed archive in `~/.cargo/registry/`: the build now downloads each crate by the checksum of `Cargo.lock`, checks all of them before it unpacks one, and gives Cargo only what it unpacked itself. A failed image pull left the HTTPS servers of `dev verify native` open, so that it never ended: it now closes them and exits with 2.
+
+**Repair proof** In a disposable copy, after both cold builds, `dev verify native` passed 53 of 53 checks twice, `dev verify blood` 99 of 99, and `dev checks` 1,110 nextest and 220 Vitest cases. With the scripts of 2873c16c, the same check fails `controls/settings-of-the-user` in all four libraries and `sources/recompressed-crate`, and its start with docker.io blocked was still running after a minute.
+
+**Also ruled out** Naming the variables to unset, because the compilers and build tools read too many. Giving Cargo a home of its own that it fills itself, because each build would then need the network. Unpacking the crates inside the repository without hiding Git, because Cranelift then embeds Mara's commit, which the new control found.

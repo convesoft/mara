@@ -3,13 +3,17 @@
 //
 //   dev verify native
 //
+// With the argument `startup` it only starts the servers, pulls the images and cleans up, which the
+// check of a failed start uses.
+//
 // It builds what is missing in target/native/, then `mara` and scripts/native/probe/ with
 // scripts/blood in disposable copies, and runs both in the stock Ubuntu 22.04 for x64 and arm64,
 // one of them under QEMU. The probe parses with every pinned grammar and connects to servers on
 // this machine. It compares the collected license texts with the pinned archives. Controls that must
 // fail: programs for a newer glibc, with relative relocations or for a newer CPU, and changed
-// sources. This does not show that the kernel of a real arm64 machine accepts `mara`, nor which code
-// of curl and OpenSSL was audited.
+// sources. A build elsewhere, among settings of the user that change code, must give the same files.
+// This does not show that the kernel of a real arm64 machine accepts `mara`, nor which code of curl
+// and OpenSSL was audited.
 //
 // It prints one JSON array with a row {id, expected, actual} for each check and exits as
 // `dev verify cli` does. Needs the tools of scripts/native/build.sh, a glibc above 2.35, Blood,
@@ -27,6 +31,7 @@ import fs from "node:fs";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { copyWorkspace } from "./blood-workspace.mjs";
 import { checkout } from "./support.mjs";
 
@@ -51,6 +56,11 @@ const TARGETS = {
   },
 };
 const ROWS = path.join(checkout, "target/verify/native.json");
+/** Where scripts/native/build.sh keeps each archive, by its checksum. */
+const DOWNLOADS = path.join(
+  process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"),
+  "mara-build/native",
+);
 const PROBE = "blood/native_probe";
 
 /** A source for each pinned grammar, which it reads without an error. */
@@ -90,6 +100,14 @@ function command(file, args, { env = process.env, cwd = checkout, timeout = 300_
     });
     child.stdin.end();
   });
+}
+
+/** As Promise.all, but after a failure waits for the others, so that none outlives its cleanup. */
+async function all(promises) {
+  const settled = await Promise.allSettled(promises);
+  const broken = settled.find(({ status }) => status === "rejected");
+  if (broken) throw broken.reason;
+  return settled.map(({ value }) => value);
 }
 
 async function must(file, args, options) {
@@ -174,13 +192,14 @@ class Containers {
 
   async remove() {
     // Files of other users of the image, which only podman's own namespace can delete.
-    await command("podman", ["unshare", "rm", "-rf", this.storage]);
+    if (fs.existsSync(this.storage))
+      await command("podman", ["unshare", "rm", "-rf", this.storage]);
     fs.rmSync(this.state, { recursive: true, force: true });
   }
 }
 
-/** Throwaway certificates in `folder`, and servers that use them. Returns the port of each. */
-async function serve(folder) {
+/** Writes throwaway certificates into `folder`. */
+async function certificates(folder) {
   const openssl = (text, ...more) =>
     must("openssl", [...text.split(" "), ...more], { cwd: folder });
   const key = "-newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes";
@@ -201,38 +220,48 @@ async function serve(folder) {
       `x509 -req -in ${name}.csr ${signer} -out ${name}.pem -extfile ${name}.ext ${dates}`,
     );
   };
-  await Promise.all([authority("roots"), authority("other-roots")]);
-  await Promise.all([
+  await all([authority("roots"), authority("other-roots")]);
+  await all([
     leaf("trusted", "localhost", "-days 2"),
     leaf("wrong-name", "other.example", "-days 2"),
     leaf("expired", "localhost", "-not_before 20200101000000Z -not_after 20200201000000Z"),
   ]);
+}
 
-  const answer = (_, response) => response.end("hello");
-  const read = (name) => ({
-    key: fs.readFileSync(path.join(folder, `${name}.key`)),
-    cert: fs.readFileSync(path.join(folder, `${name}.pem`)),
-  });
-  // Node offers TLS 1.1 only below its default level of security.
-  const old = { minVersion: "TLSv1", maxVersion: "TLSv1.1", ciphers: "DEFAULT@SECLEVEL=0" };
-  const servers = {
-    trusted: https.createServer(read("trusted"), answer),
-    "wrong-name": https.createServer(read("wrong-name"), answer),
-    expired: https.createServer(read("expired"), answer),
-    "old-tls": https.createServer({ ...read("trusted"), ...old }, answer),
-  };
-  for (const server of Object.values(servers))
-    await once(server.listen(0, "127.0.0.1"), "listening");
-  const ports = Object.entries(servers).map(([name, server]) => [name, server.address().port]);
-  return {
-    ports: Object.fromEntries(ports),
-    close() {
-      for (const server of Object.values(servers)) {
-        server.close();
-        server.closeAllConnections();
-      }
-    },
-  };
+/** The HTTPS servers that the probe asks. */
+class Servers {
+  started = [];
+  ports = {};
+
+  /** Starts them with the certificates in `folder`. Some may run when this fails. */
+  async start(folder) {
+    await certificates(folder);
+    const read = (name) => ({
+      key: fs.readFileSync(path.join(folder, `${name}.key`)),
+      cert: fs.readFileSync(path.join(folder, `${name}.pem`)),
+    });
+    // Node offers TLS 1.1 only below its default level of security.
+    const old = { minVersion: "TLSv1", maxVersion: "TLSv1.1", ciphers: "DEFAULT@SECLEVEL=0" };
+    const settings = {
+      trusted: read("trusted"),
+      "wrong-name": read("wrong-name"),
+      expired: read("expired"),
+      "old-tls": { ...read("trusted"), ...old },
+    };
+    for (const [name, options] of Object.entries(settings)) {
+      const server = https.createServer(options, (_, response) => response.end("hello"));
+      this.started.push(server);
+      await once(server.listen(0, "127.0.0.1"), "listening");
+      this.ports[name] = server.address().port;
+    }
+  }
+
+  close() {
+    for (const server of this.started) {
+      server.close();
+      server.closeAllConnections();
+    }
+  }
 }
 
 const REFUSED = "fetch refused 60: SSL peer certificate or SSH remote key was not OK";
@@ -319,7 +348,7 @@ async function checkTarget(scratch, target, containers, args, folder) {
   fs.copyFileSync(mara, path.join(inside, "mara"));
   const env = { SSL_CERT_FILE: "/w/roots.pem" };
   const { cpu } = TARGETS[target];
-  const [stock, oldest, version] = await Promise.all([
+  const [stock, oldest, version] = await all([
     containers.run(target, folder, [`/w/${target}/probe`, ...args], { env }),
     containers.run(target, folder, [`/w/${target}/probe`, ...args], { env, cpu }),
     containers.run(target, folder, [`/w/${target}/mara`, "--version"]),
@@ -404,7 +433,7 @@ async function checkControls(scratch, containers, folder) {
     // SIGILL
     row("controls/run-newer-cpu", { status: 128 + 4, stdout: "" }, { status, stdout });
   };
-  await Promise.all([relocations(), newer(), processor()]);
+  await all([relocations(), newer(), processor()]);
 }
 
 /** The libraries of rust-std that Rust itself is the source of. */
@@ -445,15 +474,14 @@ async function checkLicenses(target) {
   const crates = packages.filter(({ id }) => built.has(id));
   const changed = [];
   const texts = [];
-  await Promise.all(
-    crates.map(async ({ name, version, manifest_path: manifest }) => {
-      const source = path.dirname(manifest);
-      const archive = `${source.replace("/registry/src/", "/registry/cache/")}.crate`;
+  await all(
+    crates.map(async ({ name, version }) => {
       const [, pin] = lock.match(
         new RegExp(
           `name = "${name}"\nversion = "${RegExp.escape(version)}"\n.*\nchecksum = "(\\w+)"`,
         ),
       );
+      const archive = path.join(DOWNLOADS, pin);
       if (sha256(archive) !== pin) changed.push(`${name} ${version}`);
       const files = (await must("tar", ["-tzf", archive])).split("\n");
       for (const file of files.filter((file) => LICENSE.test(file) && !file.endsWith(".rs")))
@@ -482,16 +510,15 @@ async function checkLicenses(target) {
   );
 
   const pins = fs.readFileSync(path.join(checkout, "scripts/native/sources.tsv"), "utf8");
-  const cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
   const source = (name) => {
     const [, sum] = pins.match(new RegExp(`^(?:any|${target})\t(\\w+)\t${name}\t`, "m"));
-    const file = path.join(cache, "mara-build/native", sum);
+    const file = path.join(DOWNLOADS, sum);
     if (sha256(file) !== sum) throw new Error(`${file} is damaged`);
     return file;
   };
   const member = (name, pattern) =>
     must("tar", ["-xOf", source(name), "--wildcards", "--no-wildcards-match-slash", pattern]);
-  const [curl, openssl, ...rust] = await Promise.all([
+  const [curl, openssl, ...rust] = await all([
     member("curl.tar.xz", "*/COPYING"),
     member("openssl.tar.gz", "*/LICENSE.txt"),
     member("rust-std.tar.xz", "*/COPYRIGHT"),
@@ -545,17 +572,91 @@ const BUILD_INPUTS = [
   "scripts/native",
   "Cargo.lock",
   "rust-toolchain.toml",
-  "packages/mara-npm/licenses/gcc",
+  "packages/mara-npm/licenses",
   "packages/mara-npm/scripts/third-party-licenses.mjs",
 ];
+
+/** Copies BUILD_INPUTS below `root`, and returns the function that gives a path there. */
+function copyBuild(root) {
+  const file = (name) => path.join(root, name);
+  for (const input of BUILD_INPUTS)
+    fs.cpSync(path.join(checkout, input), file(input), { recursive: true });
+  return file;
+}
+
+/** The files below `folder` that two directories do not have in common, byte for byte. */
+function differences(one, other, folder) {
+  const read = (root) => {
+    const base = path.join(root, folder);
+    if (!fs.existsSync(base)) return new Map();
+    const files = fs.readdirSync(base, { recursive: true, withFileTypes: true });
+    return new Map(
+      files
+        .filter((entry) => entry.isFile())
+        .map((entry) => path.join(entry.parentPath, entry.name))
+        .map((file) => [path.relative(root, file), fs.readFileSync(file)]),
+    );
+  };
+  const [a, b] = [read(one), read(other)];
+  const names = [...new Set([...a.keys(), ...b.keys()])].sort();
+  return names.filter((name) => !a.has(name) || !b.has(name) || !a.get(name).equals(b.get(name)));
+}
+
+/**
+ * A whole build for x64 in another directory, outside any repository, and among settings of the
+ * user, each of which would change its code. It must give the files of the build without them.
+ */
+async function checkSettings(scratch, jobs) {
+  const file = copyBuild(path.join(scratch, "settings"));
+  const newer = "-march=x86-64-v3";
+  const env = { ...process.env, JOBS: jobs, CARGO_HOME: file("cargo-home") };
+  for (const name of ["CFLAGS", "CPPFLAGS", "CXXFLAGS", "CFLAGS_x86_64_unknown_linux_gnu"])
+    env[name] = newer;
+  env.CCC_OVERRIDE_OPTIONS = `+${newer}`;
+  env.RUSTFLAGS = env.CARGO_ENCODED_RUSTFLAGS = "-Ctarget-cpu=x86-64-v3";
+  env.CARGO_PROFILE_RELEASE_OPT_LEVEL = "1";
+  // Cargo reads both files: in its home, and in a directory above the crate.
+  for (const name of ["cargo-home/config.toml", ".cargo/config.toml"]) {
+    fs.mkdirSync(path.dirname(file(name)));
+    fs.writeFileSync(
+      file(name),
+      `[env]\nCFLAGS_x86_64-unknown-linux-gnu = { value = "${newer}", force = true }\n` +
+        "[profile.release]\npanic = 'abort'\n",
+    );
+  }
+  const build = file("scripts/native/build.sh");
+  const { status, stderr } = await command(build, ["x64"], { env, timeout: 1_800_000 });
+  if (status !== 0) console.error(stderr);
+  const different = ["lib", "include", "licenses"].flatMap((folder) =>
+    differences(native("x64"), file("target/native/x64"), folder),
+  );
+  row("controls/settings-of-the-user", { status: 0, different: [] }, { status, different });
+}
+
+/** A start that fails because podman may not pull the images. It must end and leave nothing. */
+async function checkStartup(scratch) {
+  const folder = path.join(scratch, "startup");
+  fs.mkdirSync(folder);
+  const registries = path.join(scratch, "registries.conf");
+  fs.writeFileSync(registries, '[[registry]]\nlocation = "docker.io"\nblocked = true\n');
+  const env = { ...process.env, TMPDIR: folder, CONTAINERS_REGISTRIES_CONF: registries };
+  const args = [path.join(checkout, "reference/native.mjs"), "startup"];
+  const ended = command(process.execPath, args, { env, timeout: 60_000 });
+  const { status, stderr } = await ended.catch((error) => {
+    if (!error.killed) throw error;
+    return { status: "still running after a minute", stderr: "" };
+  });
+  row(
+    "controls/failed-start",
+    { status: 2, says: true, left: [] },
+    { status, says: stderr.includes("blocked"), left: fs.readdirSync(folder) },
+  );
+}
 
 /** scripts/native/build.sh with changed sources, in copies that hold its finished build. */
 async function checkSources(scratch) {
   const refusal = async (id, says, change) => {
-    const root = path.join(scratch, `sources-${id}`);
-    const file = (name) => path.join(root, name);
-    for (const input of BUILD_INPUTS)
-      fs.cpSync(path.join(checkout, input), file(input), { recursive: true });
+    const file = copyBuild(path.join(scratch, `sources-${id}`));
     // Without the parts that take time to copy, so that only a changed one runs.
     const work = native("x64", "work");
     fs.mkdirSync(file("target/native/x64/work"), { recursive: true });
@@ -585,9 +686,11 @@ async function checkSources(scratch) {
   };
   const pins = fs.readFileSync(path.join(checkout, "scripts/native/sources.tsv"), "utf8");
   const sum = pins.match(/^x64\t(\w+)\tlibc6\.deb\t/m)[1];
+  const lock = fs.readFileSync(path.join(checkout, "Cargo.lock"), "utf8");
+  const [, crate] = lock.match(/name = "tree-sitter"\n.*\n.*\nchecksum = "(\w+)"/);
   const unbuilt = ({ file }) => fs.rmSync(file("target/native/x64/work/sysroot.stamp"));
 
-  await Promise.all([
+  await all([
     refusal("damaged-download", "checksum mismatch for", (copy) => {
       unbuilt(copy);
       fs.writeFileSync(path.join(copy.downloads, sum), "damaged");
@@ -598,14 +701,28 @@ async function checkSources(scratch) {
       edit(copy.file("scripts/native/sources.tsv"), sum, "0".repeat(64));
     }).then((kept) => row("sources/other-checksum-keeps-nothing", [], kept)),
     refusal("other-compiler", "but rust-toolchain.toml has 1.0.0", (copy) => {
-      copy.env.XDG_CACHE_HOME = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+      copy.env.XDG_CACHE_HOME = path.join(DOWNLOADS, "../..");
       edit(copy.file("rust-toolchain.toml"), 'channel = "', 'channel = "1.0.0" # "');
     }),
-    refusal("other-crate", "checksum for `tree-sitter v", (copy) => {
-      copy.env.XDG_CACHE_HOME = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
-      const lock = fs.readFileSync(copy.file("Cargo.lock"), "utf8");
-      const [, checksum] = lock.match(/name = "tree-sitter"\n.*\n.*\nchecksum = "(\w+)"/);
-      edit(copy.file("Cargo.lock"), checksum, "0".repeat(64));
+    refusal("other-crate", "checksum mismatch for https://static.crates.io/", (copy) => {
+      copy.env.XDG_CACHE_HOME = path.join(DOWNLOADS, "../..");
+      edit(copy.file("Cargo.lock"), crate, "0".repeat(64));
+    }),
+    // The same files in other bytes, among good archives.
+    refusal("recompressed-crate", `/${crate}: delete it`, ({ file, downloads }) => {
+      fs.rmSync(file("target/native/x64/work/grammars.stamp"));
+      for (const name of fs.readdirSync(DOWNLOADS).filter((name) => name !== crate))
+        fs.symlinkSync(path.join(DOWNLOADS, name), path.join(downloads, name));
+      const bytes = gunzipSync(fs.readFileSync(path.join(DOWNLOADS, crate)));
+      fs.writeFileSync(path.join(downloads, crate), gzipSync(bytes, { level: 1 }));
+    }).then(() => {
+      const work = path.join(scratch, "sources-recompressed-crate/target/native/x64/work");
+      const unpacked = ["crates", "rust", "rust.new", "cargo"];
+      row(
+        "sources/recompressed-crate-unpacks-nothing",
+        [],
+        unpacked.filter((name) => fs.existsSync(path.join(work, name))),
+      );
     }),
   ]);
 }
@@ -619,7 +736,7 @@ async function main() {
   const targets = Object.keys(TARGETS);
   const build = path.join(checkout, "scripts/native/build.sh");
   const env = { ...process.env, JOBS: String(Math.ceil(os.availableParallelism() / 2)) };
-  await Promise.all(
+  await all(
     targets.map(async (target) => {
       // Longer than a check may take, when nothing is built yet.
       const { status, stderr } = await command(build, [target], { env, timeout: 1_800_000 });
@@ -629,22 +746,21 @@ async function main() {
 
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-native-")));
   const containers = new Containers(scratch);
-  let server;
+  const servers = new Servers();
   try {
     const folder = path.join(scratch, "inputs");
     fs.mkdirSync(folder);
-    [server] = await Promise.all([serve(folder), containers.pull()]);
-    const args = requests(folder, server.ports);
-    const finished = await Promise.allSettled([
+    await all([servers.start(folder), containers.pull()]);
+    if (process.argv[2] === "startup") return;
+    const args = requests(folder, servers.ports);
+    const [x64, arm64] = await all([
       ...targets.map((target) => checkTarget(scratch, target, containers, args, folder)),
       checkControls(scratch, containers, folder),
       checkSources(scratch),
+      checkSettings(scratch, env.JOBS),
+      checkStartup(scratch),
       ...targets.map(checkLicenses),
     ]);
-    // All of them end before the copies go.
-    const broken = finished.find(({ status }) => status === "rejected");
-    if (broken) throw broken.reason;
-    const [x64, arm64] = finished.map(({ value }) => value);
     row("arm64/same-trees-as-x64", x64.parsed, arm64.parsed);
     // Each check of the format refuses the program of the other target.
     const { refused } = await elf("arm64", x64.probe);
@@ -658,7 +774,7 @@ async function main() {
       other.filter((text) => refused.includes(text)),
     );
   } finally {
-    server?.close();
+    servers.close();
     await containers.remove();
     fs.rmSync(scratch, { recursive: true, force: true });
   }

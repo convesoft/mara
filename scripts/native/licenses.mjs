@@ -1,8 +1,9 @@
 // Prints the licence texts of every crate in libmara_grammars.a, for scripts/native/build.sh.
 //
-//   licenses.mjs CRATE_DIRECTORY TRIPLE MESSAGES
+//   licenses.mjs METADATA TRIPLE MESSAGES
 //
-// The texts come from the source directories that Cargo compiled, through the generator and the
+// METADATA is what `cargo metadata` said of the build. The texts come from the source directories that
+// Cargo compiled, through the generator and the
 // reviewed exceptions of the npm packages, and then from the folders inside a crate that those
 // exceptions do not name, such as the lock that tracing-core took from spin. It fails for a crate without a licence file, and for one
 // that Cargo's MESSAGES of the build name but the list does not.
@@ -14,8 +15,14 @@ import {
   thirdPartyLicenses,
 } from "../../packages/mara-npm/scripts/third-party-licenses.mjs";
 
-const [directory, triple, messages] = process.argv.slice(2);
-const text = thirdPartyLicenses(directory, ["mara-grammars"], "0.0.0", triple);
+const [metadata, triple, messages] = process.argv.slice(2);
+const text = thirdPartyLicenses(
+  path.dirname(metadata),
+  ["mara-grammars"],
+  "0.0.0",
+  triple,
+  JSON.parse(readFileSync(metadata, "utf8")),
+);
 // The generator ends with the notices of Soufflé, which is no part of these libraries.
 const souffle = souffleLicenses(triple);
 if (!text.endsWith(souffle)) throw new Error("the generator no longer ends with Soufflé's notices");

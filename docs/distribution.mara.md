@@ -304,11 +304,13 @@ BLOOD_CC="$PWD/target/native/x64/bin/clang" scripts/blood build ENTRY --release 
 - The build needs Cargo and rustc of `rust-toolchain.toml`, Node, Clang, LLD, `llvm-ar`, `llvm-ranlib`, CMake, Make, Perl, curl, jq, tar, xz and zstd. The first build needs the network.
 - A part whose inputs did not change is not built again. Builds of one target in one checkout take turns, and the two targets can build at once. `bin/clang` is missing until every part is built, so no program can link an unfinished build. Run the script again after a failure or an interruption.
 
-**Pins.** [`sources.tsv`](../scripts/native/sources.tsv) holds the URL and SHA-256 of each archive. The build checks the checksum before each use, also for a cached download in `${XDG_CACHE_HOME:-~/.cache}/mara-build/native/`, and stops on a mismatch.
+**Pins.** [`sources.tsv`](../scripts/native/sources.tsv) holds the URL and SHA-256 of each archive. The build downloads these archives and the crates of `Cargo.lock` to `${XDG_CACHE_HOME:-~/.cache}/mara-build/native/`, checks the checksum of each before it unpacks it, also when it was already there, and stops on a mismatch. It unpacks the crates into `target/native/<target>/work/` and gives Cargo no other source, so an altered crate in `~/.cargo/registry/` cannot reach the libraries.
+
+**Settings.** The script decides everything that can change the code. It keeps only `PATH`, `HOME`, `TMPDIR`, `XDG_CACHE_HOME`, `RUSTUP_HOME`, `JOBS` and the variables of a proxy from the environment, so flags such as `CFLAGS` and `RUSTFLAGS` have no effect. It also ignores Cargo's and Clang's configuration files. `JOBS` limits the jobs of each part, and is the number of processors by default.
 
 | Source | Version | Pinned in |
 | --- | --- | --- |
-| tree-sitter, Wasmtime, Cranelift | 0.27.2, 48.0.8, 0.135.8 | `Cargo.lock`, as for the Rust build. Cargo checks the crates when it downloads them. |
+| tree-sitter, Wasmtime, Cranelift | 0.27.2, 48.0.8, 0.135.8 | `Cargo.lock`, as for the Rust build |
 | curl | 8.24.0 | `sources.tsv` |
 | OpenSSL | 3.5.10 | `sources.tsv` |
 | Rust standard library for the target | 1.100.0, the version of `rust-toolchain.toml` | `sources.tsv` |
@@ -316,7 +318,7 @@ BLOOD_CC="$PWD/target/native/x64/bin/clang" scripts/blood build ENTRY --release 
 
 The compilers and build tools of the machine are not pinned. When you change the Rust toolchain, update `rust-std` and the `std-*.crate` rows of `sources.tsv` with it. The build refuses a `rust-std` of another version or commit.
 
-**Checks.** `dev verify native` builds both targets and runs programs that link the libraries in the stock Ubuntu 22.04, arm64 under QEMU. They parse a source with every pinned grammar and check the certificate and host name of TLS servers. Programs with relative relocations, for a newer glibc or for a newer CPU must fail, and so must a build with a changed source. The check also needs Blood, OpenSSL, a glibc above 2.35, rootless Podman and QEMU's static user emulation with its arm64 binfmt entry. It does not show that an arm64 kernel accepts the executable. [`scripts/native/check-elf.sh`](../scripts/native/check-elf.sh) checks one program without running it.
+**Checks.** `dev verify native` builds both targets and runs programs that link the libraries in the stock Ubuntu 22.04, arm64 under QEMU. They parse a source with every pinned grammar and check the certificate and host name of TLS servers. Programs with relative relocations, for a newer glibc or for a newer CPU must fail, and so must a build with a changed source or crate archive. A second x64 build, among settings such as `CFLAGS` and in another directory, must give the same files. The check also needs Blood, OpenSSL, a glibc above 2.35, rootless Podman and QEMU's static user emulation with its arm64 binfmt entry. It does not show that an arm64 kernel accepts the executable. [`scripts/native/check-elf.sh`](../scripts/native/check-elf.sh) checks one program without running it.
 
 **Audit scope.** curl and OpenSSL have been audited, but no audit covers the exact versions that Mara links.
 

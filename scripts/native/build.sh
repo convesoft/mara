@@ -14,13 +14,27 @@
 #   sysroot/      the C library and headers of Ubuntu 22.04
 #
 # Everything comes from sources.tsv and Cargo.lock, by checksum. Downloads stay in
-# ${XDG_CACHE_HOME:-~/.cache}/mara-build/native/. A part whose inputs did not change is not built
-# again. Needs cargo, node, clang, lld, llvm-ar, llvm-ranlib, cmake, make, perl, curl, jq, tar, xz and zstd.
+# ${XDG_CACHE_HOME:-~/.cache}/mara-build/native/. No flags or other settings of the caller reach the
+# build, and neither do the configuration and the crates of the user's Cargo. JOBS sets the number of
+# jobs. A part whose inputs did not change is not built again. Needs cargo, node, clang, lld, llvm-ar,
+# llvm-ranlib, cmake, make, perl, curl, jq, tar, xz and zstd.
 set -euo pipefail
 unset CDPATH
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
 fail() { echo "build-native: $*" >&2; exit 1; }
+
+# Starts again with these variables alone. The compilers and build tools read too many others to name
+# them, and one CFLAGS is enough for a library that not every CPU runs. OpenSSL writes the date into
+# its library, and Cranelift the commit of a repository that Git finds around its source, as this one.
+if [[ ${2:-} != --clean ]]; then
+    clean=(PATH="$PATH" HOME="$HOME" LC_ALL=C SOURCE_DATE_EPOCH=0 GIT_DIR=/nonexistent)
+    for name in TMPDIR XDG_CACHE_HOME RUSTUP_HOME JOBS \
+        http_proxy https_proxy HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY; do
+        [[ -z ${!name:-} ]] || clean+=("$name=${!name}")
+    done
+    exec env -i "${clean[@]}" "$BASH" "$here/build.sh" "${1:-}" --clean
+fi
 # Where rust-toolchain.toml selects the compiler.
 cd "$root"
 
@@ -43,16 +57,19 @@ mkdir -p "$out"/{bin,build,lib,include,licenses} "$work" "$downloads"
 exec {lock}>"$work/lock"
 flock "$lock"
 jobs=${JOBS:-$(nproc)}
-# The date that OpenSSL writes into its library.
-export SOURCE_DATE_EPOCH=0 LC_ALL=C
 
-# Prints the path of a source, whose bytes have the checksum of sources.tsv.
+# Prints the path of a source of sources.tsv.
 source_file() {
-    local sum url file new
+    local sum url
     IFS=$'\t' read -r sum url < <(awk -F'\t' -v t="$target" -v f="$1" \
         '($1 == t || $1 == "any") && $3 == f { print $2 "\t" $4 }' "$here/sources.tsv") ||
         fail "sources.tsv has no $1 for $target"
-    file=$downloads/$sum
+    download "$sum" "$url"
+}
+
+# download SUM URL: prints the path of a file whose bytes have this checksum.
+download() {
+    local sum=$1 url=$2 file=$downloads/$1 new
     if [[ ! -f $file ]]; then
         new=$(mktemp "$downloads/new.XXXXXXXX")
         if ! curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$new" "$url"; then
@@ -113,9 +130,11 @@ sysroot() {
     # Finds everything beside itself. What it compiles names no path of this machine.
     cat >"$out/build/clang" <<EOF
 #!/bin/sh
-# Written by scripts/native/build.sh: Clang for $triple with glibc 2.35.
+# Written by scripts/native/build.sh: Clang for $triple with glibc 2.35. No
+# variable, such as CPATH, and no configuration file of the user changes what it compiles.
 here=\$(cd "\$(dirname "\$0")/.." && pwd -P)
-exec "$(command -v clang)" --target=$triple --sysroot="\$here/sysroot" \\
+exec env -i PATH="\$PATH" LC_ALL=C SOURCE_DATE_EPOCH=0 \${TMPDIR:+"TMPDIR=\$TMPDIR"} \\
+    "$(command -v clang)" --no-default-config --target=$triple --sysroot="\$here/sysroot" \\
     --gcc-install-dir="\$here/sysroot/usr/lib/gcc/$gnu/11" -fuse-ld=lld -static-libgcc \\
     -isystem "\$here/include" -L"\$here/lib" -ffile-prefix-map="\$here"=/native \\
     -Wno-unused-command-line-argument "\$@"
@@ -182,8 +201,16 @@ locked() {
 }
 
 grammars() {
-    local crate=$work/grammars rust=$work/rust metadata=$work/metadata.json
-    local channel added name cargo_home=${CARGO_HOME:-$HOME/.cargo} variable=${triple//-/_} flags
+    local crate=$work/grammars crates=$work/crates rust=$work/rust metadata=$work/metadata.json
+    local channel added name sum url file variable=${triple//-/_} flags
+    # Every archive has its checksum before one of them is unpacked. Cargo itself trusts an archive
+    # that it finds in its cache, and a source that it finds unpacked.
+    node "$here/crates.mjs" "$root/Cargo.lock" tree-sitter >"$work/crates.tsv"
+    while IFS=$'\t' read -r sum name url; do
+        file=$(download "$sum" "$url")
+        printf '%s\t%s\t%s\n' "$sum" "$name" "$file"
+    done <"$work/crates.tsv" >"$work/archives.tsv"
+
     channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$root/rust-toolchain.toml")
     unpack "$(source_file rust-std.tar.xz)" "$rust.new"
     grep -q "^$channel " "$rust.new/version" ||
@@ -195,30 +222,47 @@ grammars() {
     for name in COPYRIGHT LICENSE-APACHE LICENSE-MIT; do
         cp "$rust.new/$name" "$out/licenses/rust-$name.txt"
     done
-    rm -rf "${rust:?}" "${crate:?}"
+    rm -rf "${rust:?}" "${crate:?}" "${crates:?}" "${work:?}"/{cargo,cargo-home}
     mv "$rust.new/rust-std-$triple" "$rust"
     rm -rf "${rust:?}.new"
     mkdir "$crate"
     cp "$here/grammars/"{Cargo.toml,lib.rs} "$root/Cargo.lock" "$root/rust-toolchain.toml" "$crate/"
-    cd "$crate"
+    while IFS=$'\t' read -r sum name file; do
+        unpack "$file" "$crates/$name"
+        printf '{"files":{},"package":"%s"}\n' "$sum" >"$crates/$name/.cargo-checksum.json"
+    done <"$work/archives.tsv"
 
-    # Flags of the caller would replace these, and a CPU of its choice would not run everywhere.
-    unset RUSTFLAGS CARGO_BUILD_RUSTFLAGS CFLAGS TARGET_CFLAGS CARGO_BUILD_TARGET
+    # A home of its own, whose only sources are these crates. The path is relative to $work.
+    export CARGO_HOME=$work/cargo-home
+    mkdir "$CARGO_HOME"
+    cat >"$CARGO_HOME/config.toml" <<'EOF'
+[source.crates-io]
+replace-with = "pinned"
+[source.pinned]
+directory = "crates"
+[net]
+offline = true
+EOF
+    # Cargo also reads the configuration in every directory above the current one, such as ~/.cargo.
+    # rust-toolchain.toml does not reach here, so the variable selects the compiler.
+    export RUSTUP_TOOLCHAIN=$channel
+    cd /
+    [[ ! -e /.cargo ]] || fail "Cargo would read the configuration in /.cargo"
+
     # Drops from the copy of the lock file what tree-sitter does not need. What stays must be what
     # `mara` in Rust uses.
-    cargo metadata --format-version 1 --filter-platform "$triple" >"$metadata"
-    added=$(comm -23 <(locked Cargo.lock) <(locked "$root/Cargo.lock"))
+    cargo metadata --manifest-path "$crate/Cargo.toml" --format-version 1 \
+        --filter-platform "$triple" >"$metadata"
+    added=$(comm -23 <(locked "$crate/Cargo.lock") <(locked "$root/Cargo.lock"))
     [[ -z $added ]] || fail "Cargo.lock of the repository does not hold: $added"
 
     export CARGO_TARGET_DIR=$work/cargo
     export "CC_$variable=$out/build/clang" "AR_$variable=$(command -v llvm-ar)"
-    export "CFLAGS_$variable=-ffile-prefix-map=$cargo_home=/cargo"
     # The standard library of the target comes from sources.tsv, so rustup needs no other target.
-    printf -v flags '%s\x1f' "--sysroot=$rust" "--remap-path-prefix=$work=/native" \
-        "--remap-path-prefix=$cargo_home=/cargo"
+    printf -v flags '%s\x1f' "--sysroot=$rust" "--remap-path-prefix=$work=/native"
     export CARGO_ENCODED_RUSTFLAGS=${flags%$'\x1f'}
-    cargo build --locked --release --target "$triple" --jobs "$jobs" \
-        --message-format=json-render-diagnostics >"$work/cargo.json"
+    cargo build --manifest-path "$crate/Cargo.toml" --locked --release --target "$triple" \
+        --jobs "$jobs" --message-format=json-render-diagnostics >"$work/cargo.json"
     cp "$CARGO_TARGET_DIR/$triple/release/libmara_grammars.a" "$out/lib/"
 
     # The headers of this build: Wasmtime writes its own for the features that tree-sitter selects.
@@ -228,7 +272,7 @@ grammars() {
     rm -rf "${out:?}"/include/{tree_sitter,wasmtime,wasmtime.h,wasmtime.hh,wasm.h,wasm.hh,wasi.h,doc-wasm.h}
     cp -r "$tree_sitter/include/tree_sitter" "$wasmtime/include/." "$out/include/"
     # More than a gigabyte.
-    rm -rf "${work:?}"/{cargo,rust}
+    rm -rf "${work:?}"/{cargo,cargo-home,rust}
 }
 
 notices() {
@@ -249,14 +293,14 @@ notices() {
             echo
         done
     done >"$out/licenses/rust-library-more.txt"
-    node "$here/licenses.mjs" "$work/grammars" "$triple" "$work/cargo.json" >"$work/crates.txt"
+    node "$here/licenses.mjs" "$work/metadata.json" "$triple" "$work/cargo.json" >"$work/crates.txt"
     mv -f "$work/crates.txt" "$out/licenses/crates.txt"
 }
 
 step sysroot
 # curl needs OpenSSL. The grammars need neither.
-crates=("$here/grammars/Cargo.toml" "$here/grammars/lib.rs" "$root/Cargo.lock"
-    "$root/rust-toolchain.toml")
+crates=("$here/crates.mjs" "$here/grammars/Cargo.toml" "$here/grammars/lib.rs"
+    "$root/Cargo.lock" "$root/rust-toolchain.toml")
 step grammars "${crates[@]}" &
 grammars=$!
 {
