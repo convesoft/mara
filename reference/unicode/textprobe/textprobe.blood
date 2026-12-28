@@ -35,7 +35,8 @@ priv fn push_record(s: str, mut out: std.bytes.Bytes) {
     field(mut out, "name ", textnorm.label_name(s))
     field(mut out, "mid ", if textnorm.is_mid(s) { "1" } else { "0" })
     let t = textnorm.trimmed(s)
-    field(mut out, "trim ", "${t.start} ${t.end}")
+    field(mut out, "trim ", s[t.start..t.end])
+    field(mut out, "ends ", "${textnorm.trim_start(s)} ${textnorm.trim_end(s)}")
     let at: u64 = 0
     while textnorm.next_word(s, at) is .Some(w) {
         field(mut out, "at ", "${w.start} ${w.end}")

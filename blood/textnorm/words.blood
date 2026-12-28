@@ -36,23 +36,34 @@ pub fn words(s: str) -> Vec<str> {
     out
 }
 
-/// What is left of `s` without Unicode white space at both ends, as Rust's `str::trim`. `trim` of
-/// Blood's std removes only five ASCII characters. For `trim_start` and `trim_end`, take one end.
-pub fn trimmed(s: str) -> Span {
+/// Where `s` starts after its Unicode white space, as Rust's `str::trim_start`: its length when it
+/// is blank. `trim` of Blood's std removes only five ASCII characters.
+pub fn trim_start(s: str) -> u64 {
     let start: u64 = 0
     while start < s.len() {
         let d = s.decode_char(start)
         if !std.text.is_whitespace(d.c) { break }
         start += d.len
     }
+    start
+}
+
+/// Where `s` ends before its Unicode white space, as Rust's `str::trim_end`: 0 when it is blank.
+pub fn trim_end(s: str) -> u64 {
     let end = s.len()
-    while end > start {
+    while end > 0 {
         let at = end - 1
         while !s.is_char_boundary(at) { at -= 1 }
         if !std.text.is_whitespace(s.decode_char(at).c) { break }
         end = at
     }
-    Span { start, end }
+    end
+}
+
+/// What is left of `s` without Unicode white space at both ends, as Rust's `str::trim`.
+pub fn trimmed(s: str) -> Span {
+    let start = trim_start(s)
+    if start == s.len() { Span { start, end: start } } else { Span { start, end: trim_end(s) } }
 }
 
 /// The schema name that a label matches (`document::label_name`): ASCII lowercase, with `_` for a
