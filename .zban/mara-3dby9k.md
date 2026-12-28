@@ -18,3 +18,5 @@ Mara items: REQ-SOURCE-IS-PUBLISHED-FORM, REQ-REPORT-EVERY-PROBLEM, ADR-MARKDOWN
 Check in disposable projects. Port the document tests and compare item and link events on the full trial corpus, all reference markdown cases, varied line endings, escaped punctuation, multibyte offsets, HTML and adversarial nesting. Fail on any semantic difference. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
 
 Use ADR-PORT-SPANS. Check real projects, generated documents, and the escaped and Unicode examples in addition to the curated cases. A comparison of 2,079 files alone failed to detect two seeded reader faults.
+
+Check in a real document, against Rust, that the link `[a \u{1df95}]` and the footnote `[^\u{1df95}]` resolve to definitions whose labels hold `SS` in place of that character. mara-b0dx9q tested only the folding of the label.
