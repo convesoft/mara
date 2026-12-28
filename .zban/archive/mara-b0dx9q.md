@@ -1,6 +1,6 @@
 ---
 title: Preserve Unicode comparisons and byte offsets in Blood
-status: in-progress
+status: done
 type: task
 tags:
   - blood
@@ -10,6 +10,7 @@ blocked_by:
   - mara-kmkkvf
 discovered_from: mara-kmkkvf
 created_at: 2026-12-28T17:59:35Z
+closed_at: 2026-12-28T20:48:29Z
 ---
 
 Provide the three distinct operations for search words, folded facts and Markdown labels. Share Unicode white space, label and MID handling. Include licensed data and deterministic regeneration from checked sources. Preserve all original byte spans.
