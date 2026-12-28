@@ -193,12 +193,17 @@ function askModule(module, input, scalars) {
   return Buffer.from(exports.memory.buffer, to, length);
 }
 
-const recordsOf = (answer) => answer.toString("latin1").split("\xff").slice(0, -1);
+/** The records of an answer, each of which ends with 0xff. An answer that was cut has none. */
+function recordsOf(answer) {
+  const records = answer.toString("latin1").split("\xff");
+  return records.pop() === "" ? records : [];
+}
 const decoded = (field) => Buffer.from(field, "latin1").toString("utf8");
 
-/** How many records of an answer differ from those of Rust. Explains the first. */
-function difference(id, expected, answer) {
+/** How many of the `count` records of an answer differ from those of Rust. Explains the first. */
+function difference(id, count, expected, answer) {
   const [wanted, given] = [recordsOf(expected), recordsOf(answer)];
+  if (wanted.length !== count) throw new Error(`${id}: Rust gives ${wanted.length} of ${count}`);
   const differing = wanted.flatMap((record, index) => (record === given[index] ? [] : [index]));
   if (differing.length) {
     const [index] = differing;
@@ -206,6 +211,28 @@ function difference(id, expected, answer) {
     console.error(`${id}: record ${index}\n  ${show(wanted[index])}\n  ${show(given[index])}`);
   }
   return { records: given.length, different: differing.length };
+}
+
+/** The control: an answer that was cut or goes on after its last record is no answer. */
+function checkFraming(copy, count, whole) {
+  const more = (text) => Buffer.concat([whole, Buffer.from(text, "latin1")]);
+  const given = [whole, more("x\xff"), more("x"), whole.subarray(0, -1)];
+  const passes = (expected, answer) => {
+    try {
+      const { records, different } = difference("control", count, expected, answer);
+      return records === count && different === 0;
+    } catch {
+      return false;
+    }
+  };
+  copy.row(
+    "control/framing",
+    { port: [true, false, false, false], rust: [true, false, false, false] },
+    {
+      port: given.map((answer) => passes(whole, answer)),
+      rust: given.map((answer) => passes(answer, whole)),
+    },
+  );
 }
 
 /** Compares the port and Rust with the files of Unicode themselves. */
@@ -293,9 +320,10 @@ async function checkAnswers(copy, database, seed) {
       answers[name] = blood;
       const expected = { records: records?.length ?? 0x110000 - 0x800, different: 0 };
       const id = `answers/${name}`;
-      copy.row(`${id}-native`, expected, difference(`${id}-native`, rust, blood));
+      copy.row(`${id}-native`, expected, difference(`${id}-native`, expected.records, rust, blood));
       const given = askModule(module, bytes, !records);
-      copy.row(`${id}-wasm`, expected, difference(`${id}-wasm`, rust, given));
+      if (name === "examples") checkFraming(copy, records.length, rust);
+      copy.row(`${id}-wasm`, expected, difference(`${id}-wasm`, expected.records, rust, given));
     }),
   );
   checkUnicode(copy, database, answers);

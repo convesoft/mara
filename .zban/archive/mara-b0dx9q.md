@@ -23,7 +23,7 @@ Checks: Check the Unicode 18 conformance records, all scalar values in context, 
 
 Run on 09f0fe81 in disposable copies, except where noted:
 
-- `dev verify unicode`: 33 of 33 checks with the seeds 1, 7 and 20261228. The seeds 1 and 20261228 ran on the same sources just before that commit. Native Blood and WebAssembly without imports each gave the answers of Rust for all 1,112,064 scalar values in context, 100,855 texts of the Unicode 18 conformance records, 16,648 canonical pairs, 6,762 document lines, 60,000 random texts and 65 examples.
+- `dev verify unicode`: 34 of 34 checks with the seeds 1, 7 and 20261228. The seeds 1 and 20261228 ran on the same sources just before that commit. Native Blood and WebAssembly without imports each gave the answers of Rust for all 1,112,064 scalar values in context, 100,855 texts of the Unicode 18 conformance records, 16,648 canonical pairs, 6,762 document lines, 60,000 random texts and 65 examples.
 - The seven planted faults and the changed fold of U+1DF95 each failed the tests of `textnorm`. The rescan failed only the work count test.
 - `node scripts/unicode-tables.mjs --check`: exit 0 after a download into an empty cache, exit 1 with a changed table. For each of the six Unicode files, a changed download and a changed cached file gave exit 2 before any table was written, and the changed download was not kept (before that commit, with the same script).
 - `dev blood test`: 25 of 25 cold, then 24 cached. The work count test reads the step counter and runs each time.
