@@ -11,7 +11,7 @@ run = [
 ]
 
 [doctor]
-programs = ["git", "node", "pnpm", "cargo", "cargo-nextest", "cargo-hakari"]
+programs = ["git", "node", "pnpm", "cargo", "cargo-nextest", "cargo-hakari", "emcc"]
 
 [task.format]
 run = ["cargo fmt --all -- --check", "pnpm exec oxfmt --check ."]
