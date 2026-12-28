@@ -6,17 +6,18 @@ import fs from "node:fs";
 
 process.once("message", async ({ calls, root }) => {
   const times = [];
-  let answer;
+  const answers = [];
   const loading = performance.now();
   const addon = { exports: {} };
   process.dlopen(addon, process.argv[2]);
   for (const { name, args, direct, save } of calls) {
     if (save) fs.writeFileSync(save.file, save.contents);
     const start = times.length ? performance.now() : loading;
-    answer = await addon.exports.call(name, JSON.stringify(args), root, root, direct);
+    const answer = await addon.exports.call(name, JSON.stringify(args), root, root, direct);
     times.push(performance.now() - start);
+    // The stats count work and are no part of the result.
+    const { stats: _, ...result } = JSON.parse(answer);
+    answers.push(result);
   }
-  // The stats count work and are no part of the result.
-  const { stats: _, ...result } = JSON.parse(answer);
-  process.send({ times, answer: result });
+  process.send({ times, answers });
 });

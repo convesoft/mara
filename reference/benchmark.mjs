@@ -29,6 +29,7 @@ import {
   median,
   named,
   peakMemory,
+  remove,
   rounds,
   SAVED,
   scratchDirectory,
@@ -96,15 +97,21 @@ async function verify(executables, root, tests) {
             await run();
             fs.appendFileSync(path.join(root, test.saved), `\n${SAVED}\n`);
           }
-          const first = await run();
-          assert.ok(
-            (await daemon("status")).served > 0,
-            `${executable.name}: ${name} used no daemon`,
-          );
-          return first;
+          // Only the requests of the run that is checked count.
+          const { served } = await daemon("status");
+          const checked = await run();
+          const reads = (await daemon("status")).served - served;
+          const expected = test.mcp?.filter(({ method }) => method === "tools/call").length ?? 1;
+          assert.ok(reads >= expected, `${executable.name}: ${name} used no daemon`);
+          return checked;
         });
       } else answer = await run();
-      if (test.saved) fs.writeFileSync(path.join(root, test.saved), before[test.saved][1]);
+      if (test.saved) {
+        const file = path.join(root, test.saved);
+        const saved = `${before[test.saved][1]}\n${SAVED}\n`;
+        assert.equal(fs.readFileSync(file, "utf8"), saved, `${executable.name}: ${name} wrote`);
+        fs.writeFileSync(file, before[test.saved][1]);
+      }
       const files = changes(before, snapshot(root));
       if (test.edits) {
         assert.deepEqual(Object.keys(files), [test.edits], `${executable.name}: ${name}`);
@@ -131,8 +138,12 @@ function hyperfine(executable, root, test, runs, scratch) {
     options.push("--prepare", ["cp", copy, path.join(root, test.edits)].map(quote).join(" "));
   }
   if (test.saved) {
-    // Every save differs from the one before, as the daemon may ignore an unchanged file.
-    const save = `echo '${SAVED}' >> ${quote(path.join(root, test.saved))}`;
+    // Every save has the same length and another text, as the daemon may ignore an unchanged file.
+    const next = quote(path.join(scratch, "next.md"));
+    const line = `echo "${SAVED} $(date +%N)"`;
+    const save =
+      `{ cat ${quote(path.join(scratch, "pristine.md"))}; ${line}; } > ${next}` +
+      ` && mv ${next} ${quote(path.join(root, test.saved))}`;
     options.push("--prepare", ["sh", "-c", save].map(quote).join(" "));
   }
   const line = [executable.file, ...words(test)].map(quote).join(" ");
@@ -152,8 +163,18 @@ async function sessions(executable, root, test, runs) {
   // The first is a warm-up.
   for (let run = 0; run <= runs; run++) {
     const start = performance.now();
-    await session(executable.file, root, test.mcp, env);
+    const answer = await session(executable.file, root, test.mcp, env);
     const sample = { time_wall_clock: { value: (performance.now() - start) / 1000 } };
+    assert.equal(answer.status, 0, `${executable.name}: a timed session failed: ${answer.stderr}`);
+    // The first message names the version. The others must be those of every other session.
+    const reads = JSON.stringify(answer.mcp.slice(1));
+    test.reads ??= new Map();
+    if (!test.reads.has(root)) test.reads.set(root, reads);
+    assert.equal(
+      reads,
+      test.reads.get(root),
+      `${executable.name}: wrong answer in a timed session`,
+    );
     if (run > 0) samples.push(sample);
   }
   return samples;
@@ -257,7 +278,7 @@ async function main() {
       }
     }
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    remove(scratch);
   }
 }
 

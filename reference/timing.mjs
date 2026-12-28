@@ -2,6 +2,7 @@
 // projects, the daemon of each build and the order of the runs.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,11 +66,40 @@ export function generate(root, size) {
 /** What a case appends to a document between two runs, as another program would. */
 export const SAVED = "Another program saved this line.";
 
-/** A new directory outside the checkout, because the path of a daemon's socket must stay short. */
+/** The daemons that `withDaemon` has not stopped yet. */
+const running = new Set();
+
+/**
+ * A new directory outside the checkout, because the path of a daemon's socket must stay short. An
+ * interrupt stops the daemons and removes the directory, as the end of a run does.
+ */
 export function scratchDirectory() {
   const temporary = process.env.TMPDIR || path.join(os.homedir(), ".tmp");
   fs.mkdirSync(temporary, { recursive: true, mode: 0o700 });
-  return fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-bench-")));
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-bench-")));
+  for (const [signal, status] of Object.entries({ SIGHUP: 129, SIGINT: 130, SIGTERM: 143 })) {
+    process.once(signal, () => {
+      // The children first, because one that still calls Mara could start a new daemon.
+      const children = fs.readFileSync(`/proc/self/task/${process.pid}/children`, "utf8");
+      for (const pid of children.match(/\d+/g) ?? []) {
+        try {
+          process.kill(Number(pid), "SIGKILL");
+        } catch {
+          // It ended by itself.
+        }
+      }
+      for (const { file, root, env } of running)
+        spawnSync(file, ["daemon", "stop"], { cwd: root, env, timeout: 10_000 });
+      remove(scratch);
+      process.exit(status);
+    });
+  }
+  return scratch;
+}
+
+/** Removes `scratch`, also while a process that was just ended still leaves files in it. */
+export function remove(scratch) {
+  fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
 export function median(values) {
@@ -96,10 +126,13 @@ export async function withDaemon(executable, root, use) {
     assert.equal(answer.status, 0, `${executable.name}: daemon ${operation}: ${answer.stderr}`);
     return JSON.parse(answer.stdout);
   };
+  const started = { file: executable.file, root, env };
+  running.add(started);
   try {
     return await use((await daemon("start")).pid, daemon);
   } finally {
     await daemon("stop");
+    running.delete(started);
   }
 }
 

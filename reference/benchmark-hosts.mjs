@@ -25,6 +25,7 @@ import {
   median,
   named,
   peakMemory,
+  remove,
   rounds,
   SAVED,
   scratchDirectory,
@@ -216,12 +217,13 @@ async function inPage({ project, document, calls, load }) {
   const loading = performance.now();
   const workspace = await createWorkspace(files);
   const times = [];
-  let answer;
+  const answers = [];
   for (const { name, args, contents } of calls) {
     if (contents !== undefined) await workspace.write(document, encoder.encode(contents));
     const start = load ? loading : performance.now();
-    answer = await workspace.run(name, args);
+    const answer = await workspace.run(name, args);
     times.push(performance.now() - start);
+    answers.push(answer);
   }
   const decoder = new TextDecoder();
   const exported = (await workspace.export()).map(({ path, contents, base }) => [
@@ -230,7 +232,20 @@ async function inPage({ project, document, calls, load }) {
     base,
   ]);
   workspace.close();
-  return { times, answer, files: exported };
+  return { times, answers, files: exported };
+}
+
+/** Runs a case and fails unless every one of its calls succeeded and read the last edit. */
+async function run(host, build, root, [name, test], count) {
+  const result = await host.run(build, root, test, count);
+  assert.equal(result.answers.length, count, `${build.name}: ${name} has missing answers`);
+  for (const [n, answer] of result.answers.entries()) {
+    const text = JSON.stringify(answer);
+    assert.ok(!answer.failed, `${build.name}: ${name} failed: ${text}`);
+    if (test.name === READ_SAVED.name && test.saved)
+      assert.ok(text.includes(`${SAVED} ${n}`), `${build.name}: old answer`);
+  }
+  return result;
 }
 
 /** Fails unless each build answers and writes as the first one does. */
@@ -240,15 +255,9 @@ async function verify(host, builds, root, tests) {
     let expected;
     for (const build of builds) {
       const count = test.load ? 1 : 2;
-      const { answer, files } = await host.run(build, root, { ...test, checked: true }, count);
-      const text = JSON.stringify([answer, files], null, 1);
-      assert.ok(!answer.failed, `${build.name}: ${name} failed: ${text}`);
-      if (test.name === READ_SAVED.name && test.saved)
-        assert.ok(
-          JSON.stringify(answer).includes(`${SAVED} ${count - 1}`),
-          `${build.name}: old answer`,
-        );
-      const actual = normalize(text, root, supplied);
+      const checked = { ...test, checked: true };
+      const { answers, files } = await run(host, build, root, [name, checked], count);
+      const actual = normalize(JSON.stringify([answers, files], null, 1), root, supplied);
       expected ??= actual;
       assert.equal(actual, expected, `${build.name}: wrong result of \`${name}\``);
     }
@@ -282,6 +291,8 @@ async function main() {
   for (const file of files) fs.accessSync(file);
 
   const scratch = scratchDirectory();
+  // The profile of the browser goes there too.
+  process.env.TMPDIR = scratch;
   let host;
   try {
     host = await { addon: addonHost, browser: browserHost }[kind](builds, scratch);
@@ -292,10 +303,12 @@ async function main() {
       console.log(`${name}: ${files[index]}, ${size} MiB`);
     }
     const memory = kind === "addon";
-    for (const [size, runs] of sizes) {
-      const root = path.join(scratch, size);
+    const plans = sizes.map(([size, runs]) => ({ size, runs, root: path.join(scratch, size) }));
+    for (const { size, root } of plans) {
       generate(root, Number(size));
       await verify(host, builds, root, tests);
+    }
+    for (const { size, runs, root } of plans) {
       const count = rounds(builds.length);
       console.log(`\n${size} items, times in ms\n`);
       console.log(
@@ -304,6 +317,8 @@ async function main() {
       console.log(`| --- | --- | --- | --- | --- |${memory ? " --- |" : ""} --- |`);
       for (const [name, test] of tests) {
         const measured = builds.map(() => ({ times: [], memory: [] }));
+        // Every round sends the same calls, so each one must give the answers of the first.
+        let expected;
         for (let round = 0; round < count; round++) {
           for (let turn = 0; turn < builds.length; turn++) {
             const index = (turn + round) % builds.length;
@@ -311,7 +326,14 @@ async function main() {
             const parts = test.load ? runs : 1;
             for (let part = 0; part < parts; part++) {
               const calls = test.load ? 1 : WARM_UP + (test.quick ? QUICK * runs : runs);
-              const result = await host.run(builds[index], root, test, calls);
+              const result = await run(host, builds[index], root, [name, test], calls);
+              const answers = JSON.stringify(result.answers);
+              expected ??= answers;
+              assert.equal(
+                answers,
+                expected,
+                `${builds[index].name}: wrong answer in a timed run of \`${name}\``,
+              );
               measured[index].times.push(...result.times.slice(test.load ? 0 : WARM_UP));
               measured[index].memory.push(result.memory);
             }
@@ -334,7 +356,7 @@ async function main() {
     }
   } finally {
     await host?.close();
-    fs.rmSync(scratch, { recursive: true, force: true });
+    remove(scratch);
   }
 }
 
