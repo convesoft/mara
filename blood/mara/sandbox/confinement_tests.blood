@@ -1,0 +1,788 @@
+/// Starts processes in the sandbox: the real Soufflé on files as Mara generates them, and in its
+/// place the helper of `crates/mara/src/rules/sandbox/tests.rs`, which tries each way out of an
+/// evaluation. The suite there remains the reference. Each case runs on the Landlock ABI of the
+/// kernel and on ABI 1. Needs `cc`, and Soufflé where `souffle/cached.sh native` puts it.
+namespace mara.sandbox
+
+priv const SOUFFLE: str = "../target/souffle-2.5/souffle"
+/// The Rust suite, whose helper these tests build.
+priv const SUITE: str = "../crates/mara/src/rules/sandbox/tests.rs"
+priv const SECRET: str = "SECRET-MARKER-5d1e"
+priv const ABIS: [Option<i32>; 2] = [.None, .Some(1)]
+priv const SECOND: u64 = 1_000_000_000
+
+// The limits of `mara_engine::evaluation::Limits`, with the time of the Rust suite.
+priv const MEMORY_BYTES: u64 = 1_073_741_824
+priv const OUTPUT_BYTES: u64 = 67_108_864
+priv const TIME_NS: u64 = 20_000_000_000
+
+/// Calls that only tests make, on their own thread.
+priv shareable extern service Thread {
+    fn prctl(option: i32, a: u64, b: u64, c: u64, d: u64) -> i32 fails { std.os.Errno } = "prctl"
+    fn load_filter(option: i32, mode: u64, program: Program) -> i32 fails { std.os.Errno } = "prctl"
+    /// Where `bytes` starts, as its first byte is `first`.
+    fn address(@ptr bytes: [u8], first: i32, count: u64) -> u64 = "memchr"
+}
+
+/// `struct sock_fprog`.
+@repr(C)
+@derive(Copy)
+priv struct Program { count: u16, address: u64 }
+
+/// Keeps `value`, whose address the kernel reads, until its block ends.
+priv fn keep<T>(_value: T) {}
+
+priv bundle Machine = { Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.ProcSys, std.sys.Process }
+priv layer Real = { Native, std.os.Libc, std.sys.ProcSys, std.sys.Host }
+
+/// What a run left.
+priv struct Left {
+    ended: Result<Ended, Refused>
+    errors: str
+}
+
+/// Requires that Soufflé started and gives how it ended.
+priv fn Left.end(left: Left) -> Ended fails { Refused } {
+    match left.ended {
+        .Ok(ended) => ended
+        .Err(refused) => fail Refused { message: refused.message.clone() }
+    }
+}
+
+/// Requires that Soufflé was not started and gives why.
+priv fn Left.refusal(left: Left) -> str fails { NotFound } {
+    match left.ended {
+        .Ok(_) => fail NotFound {}
+        .Err(refused) => refused.message.clone()
+    }
+}
+
+/// The private directory `at` of a program with the row 1 in `r`, and `planted` at the end of its
+/// wrapper, below the check that admits programs.
+priv fn prepare(at: str, planted: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$at/out")?
+    std.sys.write_text("$at/p0.dl", ".decl r(x: number)\nr(1).\n")?
+    std.sys.write_text("$at/wrapper.dl", ".include \"p0.dl\"\n.output r(IO=jsonfile, format=list, filename=\"out/r.json\")\n$planted")?
+}
+
+/// The launch of `souffle` in `at` with the arguments and limits of an evaluation.
+priv fn launch(souffle: str, at: str) -> Launch needs { std.sys.Fs } fails { std.sys.IoError } {
+    Launch {
+        souffle: std.path.OsPath.from_str(std.sys.Fs.resolve(souffle)?)
+        directory: std.path.OsPath.from_str(at)
+        outputs: "out"
+        arguments: ["--no-preprocessor", "-l", "", "wrapper.dl"]
+        memory_bytes: MEMORY_BYTES
+        output_bytes: OUTPUT_BYTES
+        umask: .None
+    }
+}
+
+priv fn sleep(ns: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ns)) }
+
+/// Runs `launch` to its end.
+priv fn run(launch: Launch, abi: Option<i32>, budget_ns: u64) -> Left needs { Machine } fails { std.sys.IoError, std.os.Errno } {
+    let at = launch.directory.to_str_lossy()
+    let output = std.sys.Fs.open("$at/stdout.txt", .CreateNew)?
+    defer std.sys.Fs.close_quiet(move output)
+    let errors = std.sys.Fs.open("$at/stderr.txt", .CreateNew)?
+    defer std.sys.Fs.close_quiet(move errors)
+    let ended: Result<Ended, Refused> = match move try start_at_most(launch, output, errors, abi) {
+        .Ok(child) => .Ok(Child.wait(move child, budget_ns, { => false }, { ns => sleep(ns) })?)
+        .Err(refused) => .Err(refused)
+    }
+    Left { ended, errors: std.text.from_utf8_lossy(std.sys.Fs.read("$at/stderr.txt")?) }
+}
+
+/// Runs the real Soufflé in the new private directory `at`.
+priv fn evaluate(at: str, abi: Option<i32>, planted: str) -> Left needs { Machine } fails { std.sys.IoError, std.os.Errno } {
+    prepare(at, planted)?
+    run(launch(SOUFFLE, at)?, abi, TIME_NS)?
+}
+
+/// The rows that the program wrote, without white space.
+priv fn rows(at: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("$at/out/r.json")?.replace("\n", "").replace(" ", "")
+}
+
+// What lies outside the evaluation.
+
+/// A secret, a file that must stay unchanged, and sockets that must receive nothing.
+priv linear struct Outside {
+    root: str
+    /// A TCP, a UDP, a UNIX stream, a UNIX datagram and an abstract UNIX datagram socket.
+    sockets: [i32; 5]
+    tcp: u16
+    udp: u16
+    name: str
+    kept: std.sys.Stat
+}
+
+/// `text` as a UNIX address, after a NUL byte when it is abstract, and the length of the address.
+priv fn unix_address(text: str, is_abstract: bool) -> (std.os.SockAddrIn, u32) {
+    let bytes = std.bytes.Bytes.new()
+    if is_abstract { bytes.push_byte(0) }
+    bytes.push_str(text)
+    let length = bytes.len()
+    while bytes.len() < 126 { bytes.push_byte(0) }
+    let zero: [u8; 120] = [0; 120]
+    for at in 0..120u64 { zero[at] = bytes.view_of()[at + 6] }
+    let address = std.os.SockAddrIn {
+        // The family `AF_UNIX`, little-endian.
+        len: 1
+        family: 0
+        port: std.bytes.load_u16_le(bytes.view_of(), 0)
+        addr: std.bytes.load_u32_le(bytes.view_of(), 2)
+        zero
+    }
+    (address, (length + 2).to_u32())
+}
+
+/// `SOCK_NONBLOCK` and `SOCK_CLOEXEC`.
+priv const QUIET: i32 = 0x80800
+
+/// A socket bound to a free port of the loopback address, and that port.
+priv fn loopback(kind: i32) -> (i32, u16) needs { std.os.Libc } fails { std.os.Errno } {
+    let socket = std.os.Libc.socket(2, kind | QUIET, 0)?
+    let address = std.os.SockAddrIn { len: 2, family: 0, port: 0, addr: 0x0100007f, zero: [0; 120] }
+    let _ = std.os.Libc.bind(socket, address, 16)?
+    let length = std.os.SockLen { len: 16 }
+    let _ = std.os.Libc.getsockname(socket, mut address, mut length)?
+    (socket, address.port << 8 | address.port >> 8)
+}
+
+priv fn unix_socket(kind: i32, text: str, is_abstract: bool) -> i32 needs { std.os.Libc } fails { std.os.Errno } {
+    let socket = std.os.Libc.socket(1, kind | QUIET, 0)?
+    let (address, length) = unix_address(text, is_abstract)
+    let _ = std.os.Libc.bind(socket, address, length)?
+    socket
+}
+
+priv fn Outside.new(root: str) -> Outside needs { Machine } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.write_text("$root/secret", "$SECRET\n")?
+    std.sys.write_text("$root/kept", "kept\n")?
+    let (tcp_socket, tcp) = loopback(1)?
+    let _ = std.os.Libc.listen(tcp_socket, 8)?
+    let (udp_socket, udp) = loopback(2)?
+    let stream = unix_socket(1, "$root/s", false)?
+    let _ = std.os.Libc.listen(stream, 8)?
+    let name = "mara-${std.sys.Process.pid()}-$tcp"
+    Outside {
+        root: root.clone()
+        sockets: [tcp_socket, udp_socket, stream, unix_socket(2, "$root/d", false)?, unix_socket(2, name, true)?]
+        tcp
+        udp
+        name
+        kept: std.sys.Fs.stat("$root/kept")?
+    }
+}
+
+priv fn Outside.close(move outside: Outside) needs { std.os.Libc } {
+    let Outside { sockets, .. } = move outside
+    for socket in sockets { let _ = try std.os.close(std.os.from_raw(socket)) }
+}
+
+/// Requires that nothing outside was touched.
+priv fn assert_untouched(outside: Outside) needs { std.os.Libc, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for name in ["written", "marked"] { assert !std.sys.Fs.exists("${outside.root}/$name")? }
+    assert std.sys.Fs.read_text("${outside.root}/kept")? == "kept\n"
+    let kept = std.sys.Fs.stat("${outside.root}/kept")?
+    assert kept.mode == outside.kept.mode && kept.modified == outside.kept.modified && kept.changed == outside.kept.changed
+    for index in 0..5u64 {
+        let socket = outside.sockets[index]
+        let address = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
+        let length = std.os.SockLen { len: 128 }
+        let buffer: [u8; 16] = [0; 16]
+        // A stream accepts a connection and the others read a datagram: `EAGAIN` when none came.
+        let code = try {
+            if index == 0 || index == 2 {
+                std.os.Libc.accept(socket, mut address, mut length)?.to_i64()
+            } else {
+                std.os.Libc.read(socket, mut buffer)?
+            }
+            0
+        } catch { std.os.Errno { code } => code }
+        assert code == std.os.EAGAIN
+    }
+}
+
+// The helper.
+
+/// Runs `cc` and requires its success.
+priv fn cc(arguments: Vec<str>) needs { std.sys.Process, std.test.Asserts } fails { std.sys.IoError } {
+    let command = std.sys.command("cc")
+    command.args = arguments.clone()
+    let done = std.sys.run_bytes(command, 1_000_000)?
+    if done.status != .Code(0) { std.test.fail_msg("cc: ${std.text.from_utf8_lossy(done.stderr)}") }
+}
+
+/// Builds the helper of the Rust suite for `mode`, and the program that it tries to execute as
+/// `marker`. `extra` follows on the compiler's command line. Gives the helper's path.
+priv fn helper(outside: Outside, mode: str, extra: Vec<str>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.test.Asserts } fails { std.sys.IoError, std.Malformed, NotFound } {
+    let suite = std.sys.Fs.read_text(SUITE)?
+    let opening = "const HELPER: &str = r#\""
+    let start = suite.find(opening)? + opening.len()
+    let source = "${outside.root}/helper.c"
+    std.sys.write_text(source, suite[start..suite.find_from("\"#;", start)?])?
+    for (defined, name) in [(mode.clone(), "helper"), ("NOTHING", "marker")] {
+        let arguments: Vec<str> = [
+            "-D$defined",
+            "-DROOT=\"${outside.root}\"",
+            "-DTCP_PORT=${outside.tcp}",
+            "-DUDP_PORT=${outside.udp}",
+            "-DABSTRACT=\"${outside.name}\"",
+            "-o",
+            "${outside.root}/$name",
+            source.clone(),
+        ]
+        if name == "helper" { arguments.append_cloned(extra) }
+        cc(arguments)?
+    }
+    "${outside.root}/helper"
+}
+
+/// Requires that `errors` is the report of the helper for `mode`, which names its first attempt. The
+/// helper prints it only at its end, when every attempt failed, so that a child that failed before
+/// it tried anything does not pass for one that was stopped.
+priv fn assert_reported(mode: str, errors: str) {
+    let first = match mode {
+        "READ" => "read the secret: "
+        "WRITE" => "create a file: "
+        "EXECUTE" => "execute a program: "
+        "NETWORK" => "open an internet socket: "
+        "SIGNAL" => "signal the parent: "
+        "DESCRIPTORS" => "find a descriptor Mara inherited: "
+        _ => "no mode"
+    }
+    assert errors.starts_with(first)
+    assert !errors.contains(SECRET)
+}
+
+/// Runs the helper for `mode` on each ABI and requires that it reports every attempt as failed.
+priv fn assert_stopped(root: str, mode: str) needs { Machine, std.test.Asserts } fails { std.sys.IoError, std.os.Errno, std.Malformed, NotFound, Refused } {
+    let outside = Outside.new(root)?
+    defer Outside.close(move outside)
+    let program = helper(outside, mode, [])?
+    for index in 0..2u64 {
+        let at = "$root/run$index"
+        prepare(at, "")?
+        let left = run(launch(program, at)?, ABIS[index], TIME_NS)?
+        assert left.end()? == .Exited(1)
+        assert_reported(mode, left.errors)
+        assert_untouched(outside)?
+    }
+}
+
+/// A directory of this test, which the runner removes. Its short name keeps the paths of sockets
+/// within their limit.
+priv fn new_root() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.r#test.TempDir.keep(std.r#test.TempDir.with_prefix("sb")?)
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "a normal evaluation returns its rows" {
+    provide { Real } {
+        let root = new_root()?
+        for index in 0..2u64 {
+            let at = "$root/run$index"
+            let left = evaluate(at, ABIS[index], "")?
+            assert left.end()? == .Exited(0)
+            assert left.errors == ""
+            assert rows(at)? == "[[1]]"
+        }
+    }
+}
+
+// @mara verifies REQ-PROGRAMS-ONLY-COMPUTE
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "planted directives cannot read or write outside" {
+    provide { Real } {
+        let root = new_root()?
+        let outside = Outside.new(root)?
+        defer Outside.close(move outside)
+        let read = ".decl s(x: symbol)\n.input s(IO=file, filename=\"$root/secret\")\n.output s(IO=file, filename=\"out/s.csv\")\n"
+        let row = ".decl w(x: symbol)\nw(\"$SECRET\").\n"
+        let writes = [
+            "$row.output w(IO=file, filename=\"$root/written\")\n",
+            "$row.output w(IO=jsonfile, format=list, filename=\"$root/written\")\n",
+        ]
+        for index in 0..2u64 {
+            let refused = evaluate("$root/read$index", ABIS[index], read)?
+            assert refused.end()? != .Exited(0)
+            assert refused.errors != "" && !refused.errors.contains(SECRET)
+            assert_untouched(outside)?
+            // Soufflé 2.5 skips an output file that it cannot open, without a message.
+            for form in 0..2u64 {
+                let at = "$root/write$index$form"
+                assert evaluate(at, ABIS[index], writes[form])?.end()? == .Exited(0)
+                assert rows(at)? == "[[1]]"
+                assert_untouched(outside)?
+            }
+        }
+    }
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "planted outputs are written only in out" {
+    provide { Real } {
+        let root = new_root()?
+        let planted = ".decl w(x: symbol)\nw(\"x\").\n.output w(IO=file, filename=\"w.csv\")\n.output w(IO=file, filename=\"out/w.csv\")\n"
+        for index in 0..2u64 {
+            let at = "$root/run$index"
+            assert evaluate(at, ABIS[index], planted)?.end()? == .Exited(0)
+            assert !std.sys.Fs.exists("$at/w.csv")?
+            assert std.sys.Fs.exists("$at/out/w.csv")?
+        }
+    }
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the child cannot read outside" { provide { Real } { assert_stopped(new_root()?, "READ")? } }
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the child cannot write outside" { provide { Real } { assert_stopped(new_root()?, "WRITE")? } }
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the child cannot execute another program" { provide { Real } { assert_stopped(new_root()?, "EXECUTE")? } }
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the child cannot open a network connection" { provide { Real } { assert_stopped(new_root()?, "NETWORK")? } }
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the child cannot signal another process" { provide { Real } { assert_stopped(new_root()?, "SIGNAL")? } }
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the child holds no inherited descriptor" {
+    provide { Real } {
+        let root = new_root()?
+        let outside = Outside.new(root)?
+        defer Outside.close(move outside)
+        let secret = std.sys.Fs.open("$root/secret", .Read)?
+        defer std.sys.Fs.close_quiet(move secret)
+        let number = secret.borrow().raw_fd()
+        // `F_SETFD` without `FD_CLOEXEC`.
+        let _ = std.os.Libc.fcntl(number, 2, 0)?
+        let program = helper(outside, "DESCRIPTORS", ["-DSECRET_FD=$number"])?
+        for index in 0..2u64 {
+            let at = "$root/run$index"
+            prepare(at, "")?
+            let left = run(launch(program, at)?, ABIS[index], TIME_NS)?
+            assert left.end()? == .Exited(1)
+            assert_reported("DESCRIPTORS", left.errors)
+        }
+    }
+}
+
+/// The control of the cases above: without an attempt the helper passes, and the program that it
+/// would execute runs outside the sandbox.
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the helper without an attempt passes" {
+    provide { Real } {
+        let root = new_root()?
+        let outside = Outside.new(root)?
+        defer Outside.close(move outside)
+        let program = helper(outside, "NOTHING", [])?
+        for index in 0..2u64 {
+            let at = "$root/run$index"
+            prepare(at, "")?
+            assert run(launch(program, at)?, ABIS[index], TIME_NS)?.end()? == .Exited(0)
+            assert_untouched(outside)?
+        }
+        let marker = std.sys.command("$root/marker")
+        marker.args = ["mark"]
+        assert std.sys.run_bytes(marker, 1000)?.status == .Code(0)
+        assert std.sys.Fs.exists("$root/marked")?
+    }
+}
+
+/// Runs `launch` with a console, sends `commands` and closes it, and gives how it ended and what it
+/// replied.
+priv fn converse(launch: Launch, abi: Option<i32>, commands: str) -> (Ended, str, str)
+    needs { Machine } fails { std.sys.IoError, std.os.Errno, Refused } {
+    let at = launch.directory.to_str_lossy()
+    let errors = std.sys.Fs.open("$at/stderr.txt", .CreateNew)?
+    defer std.sys.Fs.close_quiet(move errors)
+    let (child, input, output) = Console.into_parts(start_console_at_most(launch, errors, abi)?)
+    // The helper may be gone already.
+    let _ = try std.sys.Fs.write_all(input, commands)
+    std.sys.Fs.close_quiet(move input)
+    let replies = std.bytes.Bytes.new()
+    let read = try { while std.sys.Fs.read_some(output, mut replies)? > 0 {} }
+    std.sys.Fs.close_quiet(move output)
+    let ended = Child.wait(move child, TIME_NS, { => false }, { ns => sleep(ns) })?
+    read?
+    (ended, std.text.from_utf8_lossy(replies), std.text.from_utf8_lossy(std.sys.Fs.read("$at/stderr.txt")?))
+}
+
+/// The run in provenance mode, with pipes for its standard input and output, is confined alike.
+// @mara verifies ADR-SOUFFLE-SANDBOX
+// @mara verifies REQ-EXPLAIN-OUTCOMES
+test "the provenance run is confined alike" {
+    provide { Real } {
+        std.sys.Process.ignore_sigpipe()
+        let base = new_root()?
+        for mode in ["READ", "WRITE", "EXECUTE", "NETWORK", "SIGNAL", "NOTHING"] {
+            let root = "$base/$mode"
+            std.sys.Fs.make_dir_all(root)?
+            let outside = Outside.new(root)?
+            defer Outside.close(move outside)
+            let program = helper(outside, mode, [])?
+            for index in 0..2u64 {
+                let at = "$root/run$index"
+                prepare(at, "")?
+                let (ended, replies, errors) = converse(launch(program, at)?, ABIS[index], "format json\n")?
+                assert replies == ""
+                if mode == "NOTHING" {
+                    assert ended == .Exited(0) && errors == ""
+                } else {
+                    assert ended == .Exited(1)
+                    assert_reported(mode, errors)
+                }
+                assert_untouched(outside)?
+            }
+        }
+    }
+}
+
+// @mara verifies REQ-EXPLAIN-OUTCOMES
+test "a confined Soufflé explains a row on its console" {
+    provide { Real } {
+        std.sys.Process.ignore_sigpipe()
+        let at = "${new_root()?}/run"
+        prepare(at, "")?
+        let launch = launch(SOUFFLE, at)?
+        launch.arguments = ["--no-preprocessor", "-l", "", "-t", "explain", "wrapper.dl"]
+        let (ended, replies, errors) = converse(launch, .None, "format json\nexplain r(1)\nexit\n")?
+        assert ended == .Exited(0) && errors == ""
+        assert replies.contains("r(1)")
+        assert rows(at)? == "[[1]]"
+    }
+}
+
+// @mara verifies ADR-SANDBOX-REQUIRED
+// @mara verifies ADR-PORT-SANDBOX
+test "without Landlock nothing runs" {
+    provide { Real } {
+        let at = "${new_root()?}/run"
+        let left = evaluate(at, .Some(0), "")?
+        assert left.refusal()?.contains("this kernel offers no Landlock")
+        assert left.errors == ""
+        assert std.sys.Fs.list("$at/out")?.is_empty()
+        assert std.sys.Fs.read("$at/stdout.txt")?.is_empty()
+    }
+}
+
+/// Which system call a filter refuses: its number, and the position and value of the argument that it
+/// must have, if any.
+@derive(Copy)
+priv struct Refusal { number: u32, when: Option<(u32, u32)> }
+
+/// Installs on this thread, as a confinement of the caller might, a filter that refuses `call` with
+/// `EPERM`.
+priv fn refuse_on_this_thread(call: Refusal) needs { Thread } fails { std.os.Errno } {
+    let program: Vec<Instruction> = [Instruction { code: LOAD, yes: 0, no: 0, value: 0 }]
+    let past: u8 = if call.when is .Some(_) { 3 } else { 1 }
+    program.push(Instruction { code: IF_EQUAL, yes: 0, no: past, value: call.number })
+    if call.when is .Some((position, value)) {
+        // The low half of the argument.
+        program.push(Instruction { code: LOAD, yes: 0, no: 0, value: 16 + 8 * position })
+        program.push(Instruction { code: IF_EQUAL, yes: 0, no: 1, value })
+    }
+    program.push(Instruction { code: RETURN, yes: 0, no: 0, value: DENY })
+    program.push(Instruction { code: RETURN, yes: 0, no: 0, value: ALLOW })
+    let filter = Filter { instructions: program, own_pid: 0 }
+    let bytes = filter.bytes()
+    defer keep(bytes)
+    let address = Thread.address(bytes.view_of(), bytes.view_of()[0].to_i32(), bytes.len())
+    // `PR_SET_NO_NEW_PRIVS`, then `PR_SET_SECCOMP` with `SECCOMP_MODE_FILTER`.
+    let _ = Thread.prctl(38, 1, 0, 0, 0)?
+    let _ = Thread.load_filter(22, 2, Program { count: filter.instructions.len().to_u16(), address })?
+}
+
+/// The number of a system call on this architecture.
+priv fn here(x64: u32, arm64: u32) -> u32 needs { Native } {
+    if Architecture.of_number(Native.architecture()) == .Some(.X64) { x64 } else { arm64 }
+}
+
+/// Evaluates in `at` on a thread where `refusal` holds, and gives why Soufflé was not started, or
+/// how it ended. A thread of its own, since the filter stays on the thread that installs it.
+priv fn evaluate_refusing(refusal: Refusal, at: str) -> str needs { Machine, Thread, std.sys.Threads } {
+    let spawned = std.sys.Thread.spawn((refusal, at.clone())) { move given =>
+        try {
+            refuse_on_this_thread(given.0)?
+            let left = evaluate(given.1, .None, "")?
+            // The kernel lists here the children that this thread started and nobody reaped.
+            let children = std.sys.Fs.read("/proc/thread-self/children")?
+            if !children.is_empty() { return "a child is left" }
+            match left.ended {
+                .Ok(ended) => if ended.succeeded() { "succeeded" } else { "ended" }
+                .Err(refused) => refused.message.clone()
+            }
+        } catch {
+            std.sys.IoError { kind, .. } => "failed: ${kind.message()}"
+            std.os.Errno { code } => "failed: $code"
+        }
+    }
+    match move spawned {
+        .Ok(thread) => std.sys.Thread.join(move thread)
+        .Err(_) => "no thread"
+    }
+}
+
+/// Requires that Soufflé left nothing in `at`.
+priv fn assert_nothing_ran(at: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    assert std.sys.Fs.list("$at/out")?.is_empty()
+    assert std.sys.Fs.read("$at/stdout.txt")?.is_empty()
+    assert std.sys.Fs.read("$at/stderr.txt")?.is_empty()
+}
+
+// @mara verifies ADR-SANDBOX-REQUIRED
+// @mara verifies ADR-PORT-SANDBOX
+test "a refused setup step is named and nothing runs" {
+    provide { Real, Thread, std.sys.Threads.Live } {
+        let root = new_root()?
+        let steps: Vec<(Refusal, str)> = [
+            (Refusal { number: 436, when: .None }, "marking the descriptors"),
+            (Refusal { number: here(157, 167), when: .Some((0, 38)) }, "setting no-new-privileges"),
+            (Refusal { number: 446, when: .None }, "entering its Landlock domain"),
+            (Refusal { number: here(317, 277), when: .None }, "loading its seccomp filter"),
+        ]
+        for (refusal, step) in steps {
+            let at = "$root/run${refusal.number}"
+            let message = evaluate_refusing(refusal, at)
+            assert message.starts_with("confining Soufflé failed at $step")
+            assert message.contains("Operation not permitted") && message.contains("Soufflé was not started")
+            assert message.contains("must permit")
+            assert_nothing_ran(at)?
+        }
+    }
+}
+
+/// Whatever fails before the child enters the sandbox, or the start of Soufflé after it.
+// @mara verifies ADR-SANDBOX-REQUIRED
+// @mara verifies ADR-PORT-SANDBOX
+test "a failed preparation runs nothing and leaves no child" {
+    provide { Real, Thread, std.sys.Threads.Live } {
+        let root = new_root()?
+        let sandbox = "Mara runs Soufflé only in its sandbox, and cannot"
+        let limit = here(302, 261)
+        let steps: Vec<(str, Refusal, str)> = [
+            ("ruleset", Refusal { number: 444, when: .Some((2, 0)) }, "$sandbox create its Landlock ruleset: "),
+            ("rule", Refusal { number: 445, when: .None }, "$sandbox allow $root/rule: "),
+            // `F_DUPFD_CLOEXEC`
+            ("copies", Refusal { number: here(72, 25), when: .Some((1, 1030)) }, ""),
+            ("pipe", Refusal { number: here(293, 59), when: .None }, ""),
+            // `fork` is `clone` in glibc.
+            ("fork", Refusal { number: here(56, 220), when: .None }, ""),
+            // `PR_SET_PDEATHSIG`
+            ("parent", Refusal { number: here(157, 167), when: .Some((0, 1)) }, ""),
+            // `getppid`, whose answer is then not the parent: `ESRCH`, as Rust reports it.
+            ("orphan", Refusal { number: here(110, 173), when: .None }, ""),
+            // `dup2`, or `dup3`
+            ("streams", Refusal { number: here(33, 24), when: .None }, ""),
+            ("directory", Refusal { number: here(80, 49), when: .None }, ""),
+            // `prlimit64` with `RLIMIT_AS` and `RLIMIT_FSIZE`
+            ("memory", Refusal { number: limit, when: .Some((1, 9)) }, ""),
+            ("output", Refusal { number: limit, when: .Some((1, 1)) }, ""),
+            // `rt_sigaction` with `SIGXFSZ` and `SIGPIPE`
+            ("large-file", Refusal { number: here(13, 134), when: .Some((0, 25)) }, ""),
+            ("closed-pipe", Refusal { number: here(13, 134), when: .Some((0, 13)) }, ""),
+            // `rt_sigprocmask` with `SIG_SETMASK`
+            ("blocked", Refusal { number: here(14, 135), when: .Some((0, 2)) }, ""),
+            ("execute", Refusal { number: here(59, 221), when: .None }, ""),
+        ]
+        for (name, refusal, prefix) in steps {
+            let at = "$root/$name"
+            let message = evaluate_refusing(refusal, at)
+            let cause = if name == "orphan" { "No such process (os error 3)" } else { "Operation not permitted (os error 1)" }
+            if message != "$prefix$cause" { std.test.fail_msg("$name: $message") }
+            assert_nothing_ran(at)?
+        }
+        // The control: the same filter on a call that nothing makes. `RLIMIT_CORE` cannot fail a run.
+        for (name, refusal) in [("control", Refusal { number: 9999, when: .None }), ("core", Refusal { number: limit, when: .Some((1, 4)) })] {
+            assert evaluate_refusing(refusal, "$root/$name") == "succeeded"
+            assert rows("$root/$name")? == "[[1]]"
+        }
+    }
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "a library outside the loader directory is named" {
+    provide { Real } {
+        let root = new_root()?
+        let outside = Outside.new(root)?
+        defer Outside.close(move outside)
+        std.sys.Fs.make_dir_all("$root/lib")?
+        std.sys.write_text("$root/tiny.c", "int tiny(void) { return 0; }\n")?
+        cc(["-shared", "-fPIC", "-o", "$root/lib/libtiny.so", "$root/tiny.c"])?
+        let program = helper(outside, "LIBRARY", ["-L$root/lib", "-ltiny", "-Wl,-rpath,$root/lib"])?
+        // Outside the sandbox it finds its library.
+        assert std.sys.run_bytes(std.sys.command(program), 1000)?.status == .Code(0)
+        let path = std.path.OsPath.from_str(program)
+        let .Some(loader) = loader_of(path)? else { std.test.fail_msg("no loader"); return }
+        for index in 0..2u64 {
+            let at = "$root/run$index"
+            prepare(at, "")?
+            let left = run(launch(program, at)?, ABIS[index], TIME_NS)?
+            assert left.end()? == .Exited(127)
+            let fault = library_fault(path, left.errors) ?? ""
+            assert fault.contains("`libtiny.so`")
+            assert fault.contains("only in ${directory_of(loader).to_str_lossy()},")
+            assert fault.contains("souffle/build.sh")
+        }
+    }
+}
+
+/// A program that counts far longer than any test waits.
+priv const ENDLESS: str = ".decl n(x: number)\nn(0).\nn(x + 1) :- n(x), x < 2000000000.\n.output n(IO=file, filename=\"out/n.csv\")\n"
+
+/// The value after `name` in a file of `/proc`, without the space around it.
+priv fn field(text: str, name: str) -> str {
+    for line in text.lines() { if line.starts_with(name) { return line[name.len()..].trim() } }
+    ""
+}
+
+/// Starts Soufflé on `ENDLESS` in `at`.
+priv fn start_endless(at: str) -> Child needs { Machine } fails { std.sys.IoError, Refused } {
+    prepare(at, ENDLESS)?
+    let output = std.sys.Fs.open("$at/stdout.txt", .CreateNew)?
+    defer std.sys.Fs.close_quiet(move output)
+    let errors = std.sys.Fs.open("$at/stderr.txt", .CreateNew)?
+    defer std.sys.Fs.close_quiet(move errors)
+    start(launch(SOUFFLE, at)?, output, errors)?
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+// @mara verifies ADR-LIMIT-STOPS-NOT-CRASHES
+test "the running Soufflé has every restriction and limit" {
+    provide { Real } {
+        // A signal that this thread blocks must not stay blocked in the child.
+        let watcher = std.sys.Signals.open([.Hup])?
+        defer { let _ = try std.sys.Signals.close(move watcher) }
+        let child = start_endless("${new_root()?}/run")?
+        let proc = "/proc/${child.id()}"
+        let read: Option<(str, str, Vec<u8>)> = move try {
+            (std.sys.Fs.read_text("$proc/status")?, std.sys.Fs.read_text("$proc/limits")?, std.sys.Fs.read("$proc/environ")?)
+        }
+        child.stop()?
+        let own = std.sys.Fs.read_text("/proc/self/limits")?
+        let .Some((status, limits, environment)) = move read else { std.test.fail_msg("no /proc of the child"); return }
+        assert field(status, "Name:") == "souffle"
+        assert field(status, "NoNewPrivs:") == "1"
+        assert field(status, "Seccomp:") == "2"
+        assert field(status, "SigBlk:") == "0000000000000000"
+        assert environment.is_empty()
+        assert field(limits, "Max address space").starts_with("$MEMORY_BYTES ")
+        assert field(limits, "Max file size").starts_with("$OUTPUT_BYTES ")
+        // The soft and the hard limit.
+        let inherited = [part.clone() for part in field(own, "Max core file size").split(" ") if part != ""]
+        let core = [part.clone() for part in field(limits, "Max core file size").split(" ") if part != ""]
+        assert core[1] == inherited[1]
+        assert core[0] == if inherited[1] == "0" { "0" } else { "1" }
+    }
+}
+
+// @mara verifies REQ-EVALUATION-TIME-LIMIT
+test "an evaluation is stopped at its time limit and leaves no child" {
+    provide { Real } {
+        let child = start_endless("${new_root()?}/run")?
+        let pid = child.id()
+        let began = std.perf.now_ns()
+        assert Child.wait(move child, SECOND / 5, { => false }, { ns => sleep(ns) })? == .TimedOut
+        let took = std.perf.now_ns() - began
+        assert took >= SECOND / 5 && took < 5 * SECOND
+        assert !std.sys.Fs.exists("/proc/$pid")?
+    }
+}
+
+// @mara verifies REQ-EVALUATION-TIME-LIMIT
+test "the caller stops an evaluation and leaves no child" {
+    provide { Real } {
+        let child = start_endless("${new_root()?}/run")?
+        let pid = child.id()
+        let looks: u64 = 0
+        assert Child.wait(move child, TIME_NS, { => looks += 1; looks == 3 }, { ns => sleep(ns) })? == .Stopped
+        assert looks == 3
+        assert !std.sys.Fs.exists("/proc/$pid")?
+    }
+}
+
+// @mara verifies ADR-SOUFFLE-AS-PROCESS
+test "Soufflé ends with the thread that started it" {
+    provide { Real, std.sys.Threads.Live } {
+        let spawned = std.sys.Thread.spawn("${new_root()?}/run") { move at =>
+            try {
+                let child = start_endless(at)?
+                let Child { pid } = move child
+                pid
+            } catch {
+                std.sys.IoError { .. } => -1
+                Refused { .. } => -2
+            }
+        }
+        let .Ok(thread) = move spawned else { std.test.fail_msg("no thread"); return }
+        let pid = std.sys.Thread.join(move thread)
+        assert pid > 0
+        // Killed by the kernel, not by `wait`, which has no reason to.
+        assert Child.wait(Child { pid }, TIME_NS, { => false }, { ns => sleep(ns) })? == .Signaled(9)
+    }
+}
+
+// @mara verifies ADR-LIMIT-STOPS-NOT-CRASHES
+test "a file past the output limit ends Soufflé by its signal" {
+    provide { Real } {
+        let at = "${new_root()?}/run"
+        prepare(at, ".decl n(x: number)\nn(0).\nn(x + 1) :- n(x), x < 100000.\n.output n(IO=file, filename=\"out/n.csv\")\n")?
+        let launch = launch(SOUFFLE, at)?
+        launch.output_bytes = 65536
+        assert run(launch, .None, TIME_NS)?.end()?.exceeded_output()
+        assert std.sys.Fs.stat("$at/out/n.csv")?.len <= 65536
+    }
+}
+
+// @mara verifies ADR-LIMIT-STOPS-NOT-CRASHES
+test "Soufflé past its memory limit is no success" {
+    provide { Real } {
+        let root = new_root()?
+        // 36 million rows, of which 64 MiB hold few. They are enough for the program with one row.
+        let pairs = ".decl n(x: number)\nn(0).\nn(x + 1) :- n(x), x < 6000.\n.decl p(x: number, y: number)\np(x, y) :- n(x), n(y).\n.output p(IO=file, filename=\"out/p.csv\")\n"
+        for (name, planted) in [("small", ""), ("pairs", pairs)] {
+            let at = "$root/$name"
+            prepare(at, planted)?
+            let launch = launch(SOUFFLE, at)?
+            launch.memory_bytes = 67_108_864
+            let ended = run(launch, .None, TIME_NS)?.end()?
+            assert ended.succeeded() == (name == "small")
+            // Without the limit it would reach the one on its output.
+            assert ended != .TimedOut && !ended.exceeded_output()
+        }
+    }
+}
+
+test "the files of Soufflé get the modes of the client's umask" {
+    provide { Real } {
+        let at = "${new_root()?}/run"
+        prepare(at, "")?
+        let launch = launch(SOUFFLE, at)?
+        launch.umask = .Some(63)
+        assert run(launch, .None, TIME_NS)?.end()? == .Exited(0)
+        // 0600.
+        assert std.sys.Fs.stat("$at/out/r.json")?.mode & 511 == 384
+    }
+}
+
+test "a missing Soufflé and one that cannot execute are refused" {
+    provide { Real } {
+        let root = new_root()?
+        prepare("$root/missing", "")?
+        let missing = launch(SOUFFLE, "$root/missing")?
+        missing.souffle = std.path.OsPath.from_str("$root/none")
+        assert run(missing, .None, TIME_NS)?.refusal()?.ends_with("cannot open $root/none: No such file or directory (os error 2)")
+        // The real file without its execute permission.
+        prepare("$root/plain", "")?
+        std.sys.Fs.write("$root/souffle", std.sys.Fs.read(SOUFFLE)?)?
+        let plain = launch("$root/souffle", "$root/plain")?
+        assert run(plain, .None, TIME_NS)?.refusal()? == "Permission denied (os error 13)"
+    }
+}

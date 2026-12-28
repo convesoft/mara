@@ -1,0 +1,129 @@
+namespace mara.sandbox
+
+/// Runs `filter` as the kernel does on a system call, and gives what it returns.
+priv fn answer(filter: Filter, own_pid: u32, audit: u32, number: u32, first: u32, second: u32) -> u32 {
+    let loaded: u32 = 0
+    let at: u64 = 0
+    // Every jump goes forward, so each instruction runs at most once.
+    for _ in 0..filter.instructions.len() {
+        let instruction = filter.instructions[at]
+        let value = if at == filter.own_pid { own_pid } else { instruction.value }
+        at += 1
+        if instruction.code == RETURN { return value }
+        if instruction.code == LOAD {
+            loaded = match value { 0 => number, 4 => audit, 16 => first, 24 => second, _ => 0xffffffff }
+            continue
+        }
+        let taken = if instruction.code == IF_EQUAL { loaded == value } else { loaded >= value }
+        at += if taken { instruction.yes.to_u64() } else { instruction.no.to_u64() }
+    }
+    assert false
+    0
+}
+
+priv const OWN: u32 = 4242
+
+priv fn answered(architecture: Architecture, call: Call, first: u32, second: u32) -> Option<u32> {
+    let .Some(number) = call.number(architecture) else { return .None }
+    .Some(answer(filter(architecture), OWN, architecture.audit(), number, first, second))
+}
+
+priv fn assert_denied_calls(architecture: Architecture, expected: u64) {
+    let found: u64 = 0
+    for call in DENIED {
+        if answered(architecture, call, 0, 0) is .Some(got) {
+            assert got == DENY
+            found += 1
+        }
+    }
+    assert found == expected
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the x64 filter denies every call that reaches outside" { assert_denied_calls(.X64, 28) }
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the arm64 filter denies every call that reaches outside" { assert_denied_calls(.Arm64, 22) }
+
+priv fn assert_signals(architecture: Architecture) {
+    for call in SELF_ONLY {
+        assert answered(architecture, call, OWN, 0) == .Some(ALLOW)
+        for other in [0u32, 1, OWN + 1, 0xffffffff] { assert answered(architecture, call, other, 0) == .Some(DENY) }
+    }
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the x64 filter lets the child signal only itself" { assert_signals(.X64) }
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the arm64 filter lets the child signal only itself" { assert_signals(.Arm64) }
+
+priv fn assert_descriptor_commands(architecture: Architecture) {
+    // `F_GETFD` and `F_DUPFD_CLOEXEC` pass, the owner and the signal of a descriptor do not.
+    for command in [1u32, 1030] { assert answered(architecture, FCNTL, 3, command) == .Some(ALLOW) }
+    for command in FCNTL_DENIED { assert answered(architecture, FCNTL, 3, command) == .Some(DENY) }
+    assert answered(architecture, IOCTL, 1, IOCTL_ALLOWED) == .Some(ALLOW)
+    // `FIOSETOWN`, `SIOCSPGRP`, `FIOASYNC` and `FS_IOC_SETFLAGS`.
+    for request in [0x8901u32, 0x8902, 0x5452, 0x40086602] {
+        assert answered(architecture, IOCTL, 1, request) == .Some(DENY)
+    }
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the x64 filter limits fcntl and ioctl" { assert_descriptor_commands(.X64) }
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the arm64 filter limits fcntl and ioctl" { assert_descriptor_commands(.Arm64) }
+
+test "each filter lets Soufflé read, write and exit" {
+    // `read`, `write` and `exit_group`.
+    for number in [0u32, 1, 231] { assert answer(filter(.X64), OWN, Architecture.X64.audit(), number, 0, 0) == ALLOW }
+    for number in [63u32, 64, 94] { assert answer(filter(.Arm64), OWN, Architecture.Arm64.audit(), number, 0, 0) == ALLOW }
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "each filter denies the calls of another architecture" {
+    assert answer(filter(.X64), OWN, Architecture.Arm64.audit(), 63, 0, 0) == DENY
+    // `AUDIT_ARCH_I386`, whose numbers mean other calls.
+    assert answer(filter(.X64), OWN, 0x40000003, 0, 0, 0) == DENY
+    assert answer(filter(.Arm64), OWN, Architecture.X64.audit(), 0, 0, 0) == DENY
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "the x64 filter denies the x32 ABI" {
+    assert answer(filter(.X64), OWN, Architecture.X64.audit(), 0x40000000, 0, 0) == DENY
+    assert answer(filter(.X64), OWN, Architecture.X64.audit(), 0x3fffffff, 0, 0) == ALLOW
+}
+
+test "a filter has the layout of C and fits the buffer of launch.c" {
+    for architecture in [Architecture.X64, Architecture.Arm64] {
+        let filter = filter(architecture)
+        assert filter.instructions.len() <= 64
+        assert filter.instructions[filter.own_pid] == Instruction { code: IF_EQUAL, yes: 1, no: 0, value: 0 }
+        let bytes = filter.bytes()
+        assert bytes.len() == filter.instructions.len() * 8
+        // Load the architecture, then compare it.
+        let start: Vec<u8> = [0x20, 0, 0, 0, 4, 0, 0, 0, 0x15, 0, 0]
+        assert bytes.view_of()[0..11] == start.view_of()
+        assert filter.instructions[1].value == architecture.audit()
+    }
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "a domain handles every right that its ABI knows" {
+    assert handled(1) == Rights { files: 0x1fff, network: 0, scopes: 0 }
+    assert handled(2) == Rights { files: 0x3fff, network: 0, scopes: 0 }
+    assert handled(3) == Rights { files: 0x7fff, network: 0, scopes: 0 }
+    assert handled(4) == Rights { files: 0x7fff, network: 3, scopes: 0 }
+    assert handled(5) == Rights { files: 0xffff, network: 3, scopes: 0 }
+    assert handled(6) == Rights { files: 0xffff, network: 3, scopes: 3 }
+    assert handled(9) == Rights { files: 0x1ffff, network: 3, scopes: 3 }
+    assert handled(10) == Rights { files: 0x1ffff, network: 15, scopes: 3 }
+    assert handled(99) == handled(10)
+}
+
+test "an unknown architecture has no filter" {
+    assert Architecture.of_number(1) == .Some(.X64)
+    assert Architecture.of_number(2) == .Some(.Arm64)
+    for number in [-1i32, 0, 3] { assert Architecture.of_number(number) is .None }
+}

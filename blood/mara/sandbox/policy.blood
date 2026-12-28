@@ -1,0 +1,267 @@
+/// What Soufflé may do in its sandbox: the access rights of its Landlock domain and its seccomp
+/// filter. Plain data for both architectures. The kernel gets it in `launch.blood`.
+namespace mara.sandbox
+
+/// The architectures that Mara has a filter for, by the number that `launch.c` gives them.
+@derive(Copy, Eq)
+pub enum Architecture {
+    X64
+    Arm64
+}
+
+pub fn Architecture.of_number(number: i32) -> Option<Architecture> {
+    match number {
+        1 => .Some(.X64)
+        2 => .Some(.Arm64)
+        _ => .None
+    }
+}
+
+// Landlock's access rights, from `linux/landlock.h`.
+pub const EXECUTE: u64 = 0x1
+pub const WRITE_FILE: u64 = 0x2
+pub const READ_FILE: u64 = 0x4
+pub const READ_DIR: u64 = 0x8
+pub const MAKE_REG: u64 = 0x100
+priv const FIRST_ABI: u64 = 0x1fff
+priv const REFER: u64 = 0x2000
+pub const TRUNCATE: u64 = 0x4000
+priv const IOCTL_DEV: u64 = 0x8000
+priv const RESOLVE_UNIX: u64 = 0x10000
+priv const NET_TCP: u64 = 0x3
+priv const NET_UDP: u64 = 0xc
+priv const SCOPE_ALL: u64 = 0x3
+
+/// The rights that a ruleset handles.
+@derive(Copy, Eq, Show)
+pub struct Rights {
+    pub files: u64
+    pub network: u64
+    pub scopes: u64
+}
+
+/// Every right that Landlock ABI `abi` knows, so that each is denied unless a rule allows it.
+// @mara implements ADR-SOUFFLE-SANDBOX
+pub fn handled(abi: i32) -> Rights {
+    let files = FIRST_ABI
+    if abi >= 2 { files |= REFER }
+    if abi >= 3 { files |= TRUNCATE }
+    if abi >= 5 { files |= IOCTL_DEV }
+    if abi >= 9 { files |= RESOLVE_UNIX }
+    let network: u64 = 0
+    if abi >= 4 { network |= NET_TCP }
+    if abi >= 10 { network |= NET_UDP }
+    Rights { files, network, scopes: if abi >= 6 { SCOPE_ALL } else { 0 } }
+}
+
+/// A system call and its number on x64 and on arm64, which lacks some of the older ones.
+pub struct Call {
+    pub name: str
+    pub x64: u32
+    pub arm64: Option<u32>
+}
+
+pub fn Call.number(call: Call, architecture: Architecture) -> Option<u32> {
+    match architecture {
+        .X64 => .Some(call.x64)
+        .Arm64 => call.arm64
+    }
+}
+
+/// System calls that reach outside the evaluation and that Landlock does not cover on every ABI:
+/// sockets and `io_uring`, which opens sockets past this filter; signals through a pidfd; changes
+/// to the mode, owner, times or extended attributes of a file and to its size by path; keyrings.
+pub const DENIED: [Call; 28] = [
+    Call { name: "socket", x64: 41, arm64: .Some(198) },
+    Call { name: "socketpair", x64: 53, arm64: .Some(199) },
+    Call { name: "io_uring_setup", x64: 425, arm64: .Some(425) },
+    Call { name: "pidfd_send_signal", x64: 424, arm64: .Some(424) },
+    Call { name: "fchmod", x64: 91, arm64: .Some(52) },
+    Call { name: "fchmodat", x64: 268, arm64: .Some(53) },
+    Call { name: "fchmodat2", x64: 452, arm64: .Some(452) },
+    Call { name: "fchown", x64: 93, arm64: .Some(55) },
+    Call { name: "fchownat", x64: 260, arm64: .Some(54) },
+    Call { name: "utimensat", x64: 280, arm64: .Some(88) },
+    Call { name: "setxattr", x64: 188, arm64: .Some(5) },
+    Call { name: "lsetxattr", x64: 189, arm64: .Some(6) },
+    Call { name: "fsetxattr", x64: 190, arm64: .Some(7) },
+    Call { name: "removexattr", x64: 197, arm64: .Some(14) },
+    Call { name: "lremovexattr", x64: 198, arm64: .Some(15) },
+    Call { name: "fremovexattr", x64: 199, arm64: .Some(16) },
+    Call { name: "setxattrat", x64: 463, arm64: .Some(463) },
+    Call { name: "removexattrat", x64: 466, arm64: .Some(466) },
+    Call { name: "truncate", x64: 76, arm64: .Some(45) },
+    Call { name: "keyctl", x64: 250, arm64: .Some(219) },
+    Call { name: "add_key", x64: 248, arm64: .Some(217) },
+    Call { name: "request_key", x64: 249, arm64: .Some(218) },
+    Call { name: "chmod", x64: 90, arm64: .None },
+    Call { name: "chown", x64: 92, arm64: .None },
+    Call { name: "lchown", x64: 94, arm64: .None },
+    Call { name: "utime", x64: 132, arm64: .None },
+    Call { name: "utimes", x64: 235, arm64: .None },
+    Call { name: "futimesat", x64: 261, arm64: .None },
+]
+
+/// System calls that send a signal, allowed only to the child itself, since `abort` signals itself.
+pub const SELF_ONLY: [Call; 5] = [
+    Call { name: "kill", x64: 62, arm64: .Some(129) },
+    Call { name: "tkill", x64: 200, arm64: .Some(130) },
+    Call { name: "tgkill", x64: 234, arm64: .Some(131) },
+    Call { name: "rt_sigqueueinfo", x64: 129, arm64: .Some(138) },
+    Call { name: "rt_tgsigqueueinfo", x64: 297, arm64: .Some(240) },
+]
+
+pub const FCNTL: Call = Call { name: "fcntl", x64: 72, arm64: .Some(25) }
+pub const IOCTL: Call = Call { name: "ioctl", x64: 16, arm64: .Some(29) }
+
+/// `F_SETOWN`, `F_SETSIG` and `F_SETOWN_EX`, which make the kernel signal a chosen process when I/O
+/// is possible.
+pub const FCNTL_DENIED: [u32; 3] = [8, 10, 15]
+
+/// `TCGETS`, by which the C library asks whether a stream is a terminal. Others direct signals or
+/// change the attributes of a file.
+pub const IOCTL_ALLOWED: u32 = 0x5401
+
+// Classic BPF over `struct seccomp_data`, from `linux/filter.h` and `linux/seccomp.h`.
+pub const LOAD: u16 = 0x20
+pub const IF_EQUAL: u16 = 0x15
+pub const IF_AT_LEAST: u16 = 0x35
+pub const RETURN: u16 = 0x06
+pub const ALLOW: u32 = 0x7fff0000
+/// Fails the call with `EPERM`.
+pub const DENY: u32 = 0x00050001
+priv const NUMBER_AT: u32 = 0
+priv const ARCHITECTURE_AT: u32 = 4
+priv const FIRST_ARGUMENT_AT: u32 = 16
+priv const SECOND_ARGUMENT_AT: u32 = 24
+/// The numbers of the x32 ABI have this bit.
+priv const X32_BIT: u32 = 0x40000000
+
+/// `AUDIT_ARCH_X86_64` or `AUDIT_ARCH_AARCH64`.
+pub fn Architecture.audit(architecture: Architecture) -> u32 {
+    match architecture {
+        .X64 => 0xc000003e
+        .Arm64 => 0xc00000b7
+    }
+}
+
+/// Where a jump goes.
+@derive(Copy, Eq)
+priv enum To {
+    Next
+    Fcntl
+    Ioctl
+    OwnPid
+    Deny
+    Allow
+}
+
+@derive(Copy)
+priv struct Draft {
+    code: u16
+    value: u32
+    yes: To = .Next
+    no: To = .Next
+}
+
+/// A `struct sock_filter`.
+@derive(Copy, Eq)
+pub struct Instruction {
+    pub code: u16
+    pub yes: u8
+    pub no: u8
+    pub value: u32
+}
+
+pub struct Filter {
+    pub instructions: Vec<Instruction>
+    /// The instruction whose value the child replaces with its process ID.
+    pub own_pid: u64
+}
+
+/// The filter: system calls of another architecture or ABI and those of `DENIED` fail with `EPERM`;
+/// so do those of `SELF_ONLY` unless their first argument is the child's process ID, `fcntl` with a
+/// command of `FCNTL_DENIED` and `ioctl` with any request but `IOCTL_ALLOWED`.
+// @mara implements ADR-SOUFFLE-SANDBOX
+pub fn filter(architecture: Architecture) -> Filter {
+    let drafts: Vec<Draft> = []
+    drafts.push(Draft { code: LOAD, value: ARCHITECTURE_AT })
+    drafts.push(Draft { code: IF_EQUAL, value: architecture.audit(), no: .Deny })
+    drafts.push(Draft { code: LOAD, value: NUMBER_AT })
+    if architecture is .X64 { drafts.push(Draft { code: IF_AT_LEAST, value: X32_BIT, yes: .Deny }) }
+    for call in DENIED { branch(mut drafts, call, architecture, .Deny) }
+    for call in SELF_ONLY { branch(mut drafts, call, architecture, .OwnPid) }
+    branch(mut drafts, FCNTL, architecture, .Fcntl)
+    branch(mut drafts, IOCTL, architecture, .Ioctl)
+    drafts.push(Draft { code: RETURN, value: ALLOW })
+    let fcntl = drafts.len()
+    drafts.push(Draft { code: LOAD, value: SECOND_ARGUMENT_AT })
+    for command in FCNTL_DENIED { drafts.push(Draft { code: IF_EQUAL, value: command, yes: .Deny }) }
+    drafts.push(Draft { code: RETURN, value: ALLOW })
+    let ioctl = drafts.len()
+    drafts.push(Draft { code: LOAD, value: SECOND_ARGUMENT_AT })
+    drafts.push(Draft { code: IF_EQUAL, value: IOCTL_ALLOWED, yes: .Allow, no: .Deny })
+    let signal = drafts.len()
+    drafts.push(Draft { code: LOAD, value: FIRST_ARGUMENT_AT })
+    let own_pid = drafts.len()
+    drafts.push(Draft { code: IF_EQUAL, value: 0, yes: .Allow, no: .Deny })
+    let deny = drafts.len()
+    drafts.push(Draft { code: RETURN, value: DENY })
+    let allow = drafts.len()
+    drafts.push(Draft { code: RETURN, value: ALLOW })
+    let labels = Labels { fcntl, ioctl, signal, deny, allow }
+    let instructions: Vec<Instruction> = []
+    for at in 0..drafts.len() {
+        let draft = drafts[at]
+        instructions.push(Instruction {
+            code: draft.code
+            yes: labels.skipped(at, draft.yes)
+            no: labels.skipped(at, draft.no)
+            value: draft.value
+        })
+    }
+    Filter { instructions, own_pid }
+}
+
+/// Where the parts of a filter begin.
+@derive(Copy)
+priv struct Labels {
+    fcntl: u64
+    ioctl: u64
+    signal: u64
+    deny: u64
+    allow: u64
+}
+
+/// How many instructions the jump at `at` skips. Every jump goes forward, and `to_u8` traps for one
+/// too far.
+priv fn Labels.skipped(labels: Labels, at: u64, to: To) -> u8 {
+    let target = match to {
+        .Next => at + 1
+        .Fcntl => labels.fcntl
+        .Ioctl => labels.ioctl
+        .OwnPid => labels.signal
+        .Deny => labels.deny
+        .Allow => labels.allow
+    }
+    (target - at - 1).to_u8()
+}
+
+/// Adds a jump to `to` for `call`, where the architecture has it.
+priv fn branch(mut drafts: Vec<Draft>, call: Call, architecture: Architecture, to: To) {
+    if call.number(architecture) is .Some(number) {
+        drafts.push(Draft { code: IF_EQUAL, value: number, yes: to })
+    }
+}
+
+/// The bytes of the instructions as C lays them out.
+pub fn Filter.bytes(filter: Filter) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.new()
+    for instruction in filter.instructions {
+        bytes.push_u16_le(instruction.code)
+        bytes.push_byte(instruction.yes)
+        bytes.push_byte(instruction.no)
+        bytes.push_u32_le(instruction.value)
+    }
+    bytes
+}

@@ -21,7 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { Copy, REFUSED, refusal, RESOURCES, run } from "./blood-copy.mjs";
 import { checkResources } from "./blood-resources.mjs";
-import { copyWorkspace } from "./blood-workspace.mjs";
+import { copyWorkspace, SANDBOX_SUITE } from "./blood-workspace.mjs";
 import { checkout } from "./support.mjs";
 
 /** The compiler that ADR-PORT-BASELINE names, and the commit of its release. */
@@ -43,18 +43,27 @@ const PURE_TESTS = [
   "mara/hooks_tests.blood",
   "mara/program_tests.blood",
   "mara/resources_tests.blood",
+  "mara/sandbox/interpreter_tests.blood",
+  "mara/sandbox/launch_tests.blood",
+  "mara/sandbox/policy_tests.blood",
 ];
-const PURE_COUNT = 12;
+const PURE_COUNT = 37;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
+
+/** The tests that start Soufflé, and the one that builds the helper of the Rust suite to pass. */
+const SANDBOX_TESTS = ["mara/sandbox/confinement_tests.blood"];
+const SANDBOX_CONTROL = "mara.sandbox.the helper without an attempt passes";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
 const counts = (report) => pick(report, "status", "executed", "cached", "failed", "refused");
-/** What became of the test that a change to the version line must break. */
-function versionTest({ choices, status }) {
-  const found = choices.find(({ name }) => name === VERSION_TEST);
-  if (!found) throw new Error(`no test has the name ${VERSION_TEST}`);
+/** What became of the test `test`. */
+function testNamed({ choices, status }, test) {
+  const found = choices.find(({ name }) => name === test);
+  if (!found) throw new Error(`no test has the name ${test}`);
   return { status, cached: found.cached, stop: found.observation?.stop };
 }
+/** What became of the test that a change to the version line must break. */
+const versionTest = (report) => testNamed(report, VERSION_TEST);
 const COLD = ["status", "failed", "refused", "skipped", "executed", "cached"];
 const UNPORTED = "mara: this build in Blood answers only `mara --version`";
 const BROKEN = { status: 1, cached: false, stop: "Failed" };
@@ -331,6 +340,15 @@ test "${name} ${index}" {
     "inputs/ignored-tests",
     { status: 0, picked: picked * 2, mostCached: false },
     { ...pick(warm, "status", "picked"), mostCached: mostCached(warm) },
+  );
+
+  // The tests of the sandbox build the helper of their own copy.
+  const main = "int main(int argc, char **argv) {";
+  copy.edit(SANDBOX_SUITE, main, `${main} return 3;`);
+  source.row(
+    "inputs/changed-helper",
+    BROKEN,
+    testNamed(await copy.test(SANDBOX_TESTS), SANDBOX_CONTROL),
   );
 
   // A check that edits its copy must not reach a file outside through a link.

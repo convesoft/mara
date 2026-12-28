@@ -59,6 +59,7 @@ run = "scripts/blood build mara.main --release -o ../target/blood/release/mara {
 weight = "light"
 
 [task.blood.variant.test]
+needs = [{ project = "souffle", task = "native" }]
 run = "scripts/blood test {args}"
 weight = "light"
 
@@ -68,7 +69,7 @@ weight = "light"
 
 # The workspace of the port, on disposable copies.
 [task.verify.variant.blood]
-needs = [{ project = "crates", task = "build" }]
+needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
 run = "node reference/blood.mjs {args}"
 
 # Whole processes, timed alone. The performance suite checks work counts and limits instead.

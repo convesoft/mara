@@ -1,0 +1,49 @@
+/// The parts of launching that need no host.
+namespace mara.sandbox
+
+priv const NOT_PERMITTED: std.os.Errno = std.os.Errno { code: 1 }
+
+// @mara verifies ADR-SANDBOX-REQUIRED
+test "each step of the sandbox that fails is named with what must be permitted" {
+    let steps = ["marking the descriptors", "setting no-new-privileges", "entering its Landlock domain", "loading its seccomp filter"]
+    for index in 0..steps.len() {
+        let problem = start_problem(index.to_i32() + 1, NOT_PERMITTED)
+        assert problem.starts_with("confining Soufflé failed at ${steps[index]}")
+        assert problem.contains("(Operation not permitted (os error 1)), so Soufflé was not started")
+        assert problem.contains("must permit `close_range`, no-new-privileges, Landlock and seccomp filters")
+    }
+}
+
+test "a failure before or after the sandbox is that of the system" {
+    for step in [0i32, 5] { assert start_problem(step, std.os.Errno { code: 2 }) == "No such file or directory (os error 2)" }
+}
+
+test "an end is an exit status or a signal" {
+    assert ended_as(0) == .Exited(0)
+    assert ended_as(255) == .Exited(255)
+    assert ended_as(-9) == .Signaled(9)
+}
+
+test "only an exit with status 0 is a success" {
+    assert Ended.Exited(0).succeeded()
+    for ended in [Ended.Exited(1), .Exited(127), .Signaled(9), .TimedOut, .Stopped] { assert !ended.succeeded() }
+}
+
+test "only the signal for a large file is the output limit" {
+    assert Ended.Signaled(25).exceeded_output()
+    for ended in [Ended.Exited(25), .Signaled(6), .Signaled(9), .TimedOut, .Stopped] { assert !ended.exceeded_output() }
+}
+
+test "the line of a missing library is found among other output" {
+    let line = "libtiny.so: cannot open shared object file: Permission denied"
+    let marker = "helper: error while loading shared libraries: "
+    assert library_line("$marker$line") == .Some(line.clone())
+    assert library_line("before\n$marker$line\nafter\n") == .Some(line)
+    assert library_line("") is .None
+    assert library_line("Error: another problem\n") is .None
+}
+
+test "the directory of a loader is its parent" {
+    assert directory_of(std.path.OsPath.from_str("/usr/lib/ld.so")).to_str_lossy() == "/usr/lib"
+    assert directory_of(std.path.OsPath.from_str("/ld.so")).to_str_lossy() == "/"
+}
