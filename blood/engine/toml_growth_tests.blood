@@ -96,7 +96,7 @@ test "a_pattern_after_the_declaring_one_costs_nothing" (seed: u64, mut t: std.Ta
     if seed > 0 { return }
     let before: u64 = 0
     for count in [80u64, 640] {
-        let programs = [
+        let programs: Vec<config.PathSetting> = [
             config.PathSetting { path: "**", line: 2 },
             config.PathSetting { path: "${"**/".repeat(count)}x", line: 3 },
         ]
