@@ -278,7 +278,7 @@ dev verify cli /path/to/mara
 - The unit tests in `crates/*/src` and the suites of `mara-engine` and `mara-in-process` test only Rust code. A port needs tests of its own for what they cover. [ADR-SOUFFLE-SANDBOX](rules/decisions.mara.md#01M7K4XZPESXME0JGJMP2CAXPS) and [ADR-SANDBOX-REQUIRED](rules/decisions.mara.md#01M7K4XZRS4DDAREPZSWC0WZF7) have no other proof.
 - `dev verify cli` runs the cases of `reference/cases.mjs` with the executable and with the published release that `reference/cli.mjs` pins, on the same disposable projects. It compares output, exit status, files and modes. Without an executable it compares `target/debug/mara`. After `--`, `--only <prefix>` selects cases by ID, and `--whole` prints long texts instead of their hashes. The first run downloads the release and checks its integrity.
 - It replaces only the directory, the version in the answers of `mara --version` and the MCP server, the scan hash of a verification snapshot, which covers that version, the cursor after its page, each new MID and, where a new MID exists, hashes. It runs in direct mode, so the daemon, timing and the debug hooks are left to the suites.
-- To compare its speed and memory with those of the Rust version, use [`dev benchmark cli`](performance.mara.md#compare-executables).
+- To compare its speed and memory with those of the Rust version, use [`dev benchmark cli`](performance.mara.md#compare-executables). For the Node addon and the browser module, use [`dev benchmark addon` and `dev benchmark browser`](performance.mara.md#compare-addons-and-browser-modules).
 - The cases `wording/` hold the messages of the TOML library, and `markdown/` generated documents, on which a parser of another library can differ.
 
 ---
@@ -348,3 +348,19 @@ On each native platform that [Packages](#packages) lists for a published version
 ## Open questions
 
 - Can we build the pinned Soufflé for macOS arm64 in a later release (mara-ag4ees)?
+
+---
+
+<a id="01MAYFF7QE7MYQJB0Z4A9X4YJ6"></a>
+
+### Move the Node addon and the browser module after the executable
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-HOSTS |
+| Status | Accepted |
+
+- **Decision** A port to Blood replaces the Node addon and the browser module too, after its executable passes [the checks of a port](#check-a-port). Until then both stay built from the Rust code. The maintainer decided this on 2026-12-28.
+- **Decision** Hold each to the Rust one by its interface: the answers and times of [`dev benchmark addon` and `dev benchmark browser`](performance.mara.md#compare-addons-and-browser-modules), and the suite `hosts`, which needs a way to take another build first.
+- **Rejected** Leaving them in Rust for good. The engine would be maintained twice, and the two could answer differently.
+- **Rejected** Moving them together with the executable. Both embed the same engine, so its faults are easier to find in the executable, which has the most checks.

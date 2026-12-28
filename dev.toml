@@ -58,6 +58,20 @@ needs = [
 run = "node reference/benchmark.mjs {args}"
 weight = "exclusive"
 
+[task.benchmark.variant.addon]
+needs = [
+  { project = "crates", task = "build", variant = "release" },
+  { project = "crates", task = "addon", variant = "release" },
+  { project = "souffle", task = "native" },
+]
+run = "node reference/benchmark-hosts.mjs addon {args}"
+weight = "exclusive"
+
+[task.benchmark.variant.browser]
+needs = [{ project = "crates", task = "browser" }]
+run = "node reference/benchmark-hosts.mjs browser {args}"
+weight = "exclusive"
+
 [task.evidence]
 run = "node scripts/test-evidence.mjs"
 

@@ -13,7 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { item, LEAN_RUST, mid } from "./cases.mjs";
+import { LEAN_RUST } from "./cases.mjs";
 import {
   cacheGrammars,
   changes,
@@ -22,61 +22,19 @@ import {
   normalize,
   snapshot,
   session,
-  write,
 } from "./support.mjs";
-
-/** The sizes of 1× and 16× in the performance tests, and the runs of each round. */
-const SIZES = { 200: 5, 3200: 3 };
-const MIN_ROUNDS = 4;
-/** A goal, six requirements, two decisions and a risk, in one document with one source file. */
-const CLUSTER = 10;
-
-/** Writes a valid lean project of `size` items, with its code at grammar level. */
-function generate(root, size) {
-  const files = Object.fromEntries(
-    Object.entries(LEAN_RUST).filter(([name]) => name.startsWith(".mara/")),
-  );
-  for (let c = 0; c < size / CLUSTER; c++) {
-    const at = c * CLUSTER;
-    const link = (id, n) => `[${id}](#${mid(at + n)})`;
-    const text = (what) =>
-      `${what} ${c} keeps the original text when another process replaces a file.\n\n` +
-      `- It reports the path of \`file ${c}\`.\n- It leaves **every other file** as it is.\n`;
-    const items = [
-      item(at, `Goal ${c}`, ["Goal", `ID | GOAL-${c}`, "Status | Accepted"], text("Goal")),
-    ];
-    for (let n = 1; n <= 6; n++) {
-      const parent =
-        n === 1
-          ? `Contributes to | ${link(`GOAL-${c}`, 0)}`
-          : `Derives from | ${link(`REQ-${c}-${n - 1}`, n - 1)}`;
-      const rows = ["Status | Accepted", "Enforcement | Behavioral", parent];
-      const body = text("Requirement") + (n === 3 && c % 10 === 7 ? "\nThe needle is here.\n" : "");
-      items.push(
-        item(at + n, `Rule ${c} ${n}`, ["Requirement", `ID | REQ-${c}-${n}`, ...rows], body),
-      );
-    }
-    for (const n of [7, 8]) {
-      const rows = [`ID | ADR-${c}-${n}`, "Status | Accepted"];
-      const target = `Justifies | ${link(`REQ-${c}-${n - 6}`, n - 6)}`;
-      items.push(item(at + n, `Choice ${c} ${n}`, ["Decision", ...rows, target], text("Decision")));
-    }
-    const threat = ["Kind | Operational", `Threatens | ${link(`GOAL-${c}`, 0)}`];
-    const risk = ["Risk", `ID | RISK-${c}`, "Status | Accepted", ...threat];
-    items.push(item(at + 9, `Danger ${c}`, risk, text("Risk")));
-    files[`docs/area${c % 8}/part${c}.mara.md`] =
-      `# Part ${c}\n\n---\n\n${items.join("\n---\n\n")}`;
-    files[`src/part${c}.rs`] = [1, 2, 3, 4, 5, 6]
-      .map(
-        (n) =>
-          `// @mara implements REQ-${c}-${n}\npub fn rule_${n}(value: u64) -> u64 {\n    value + ${n}\n}\n\n` +
-          `// @mara verifies REQ-${c}-${n}\n#[test]\nfn keeps_rule_${n}() {\n    assert_eq!(rule_${n}(1), ${n + 1});\n}\n`,
-      )
-      .join("\n");
-  }
-  fs.mkdirSync(root);
-  write(root, files);
-}
+import {
+  environment,
+  generate,
+  median,
+  named,
+  peakMemory,
+  rounds,
+  SAVED,
+  scratchDirectory,
+  SIZES,
+  withDaemon,
+} from "./timing.mjs";
 
 /** The messages of an MCP session: the handshake, then 20 reads, as an agent sends them. */
 const SESSION = [
@@ -94,7 +52,6 @@ const SESSION = [
     params: { name: "get", arguments: { node: `REQ-${n}-2` } },
   })),
 ];
-const SAVED = "Another program saved this line.";
 
 /**
  * The timed commands by name. `warm` runs against a daemon, `mcp` holds a session of `mara mcp`,
@@ -119,38 +76,7 @@ const CASES = {
 
 const quote = (word) => `'${word.replaceAll("'", "'\\''")}'`;
 
-function median(values) {
-  const sorted = values.toSorted((a, b) => a - b);
-  return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
-}
-
-/** The environment of a run: a home and a daemon of its own for each executable. */
-function environment({ home }, test) {
-  const env = { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: home, XDG_RUNTIME_DIR: `${home}/run` };
-  return test.warm ? env : { ...env, MARA_NO_DAEMON: "1" };
-}
-
 const words = (test) => (test.plain ? test.args : ["--format", "json", ...test.args]);
-
-/** Runs `use` while the daemon of `executable` serves the project, and passes its process ID. */
-async function withDaemon(executable, root, use) {
-  const env = environment(executable, { warm: true });
-  const daemon = async (operation) => {
-    const answer = await command(
-      executable.file,
-      root,
-      ["--format", "json", "daemon", operation],
-      env,
-    );
-    assert.equal(answer.status, 0, `${executable.name}: daemon ${operation}: ${answer.stderr}`);
-    return JSON.parse(answer.stdout);
-  };
-  try {
-    return await use((await daemon("start")).pid, daemon);
-  } finally {
-    await daemon("stop");
-  }
-}
 
 /** Fails unless each executable answers and writes as the first one does. */
 async function verify(executables, root, tests) {
@@ -233,12 +159,6 @@ async function sessions(executable, root, test, runs) {
   return samples;
 }
 
-/** The most memory that the process `pid` has used, in MiB. */
-function peakMemory(pid) {
-  const status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
-  return Number(status.match(/^VmHWM:\s+(\d+) kB$/m)[1]) / 1024;
-}
-
 function row(name, executable, { samples, daemon }, reference) {
   const values = (metric) => samples.map((sample) => sample[metric]?.value);
   const wall = values("time_wall_clock").map((seconds) => seconds * 1000);
@@ -280,10 +200,7 @@ async function main() {
   const hyperfineVersion = execFileSync("hyperfine", ["--version"], { encoding: "utf8" }).trim();
   assert.match(hyperfineVersion, /^hyperfine 2\./, "needs Hyperfine 2");
 
-  // The path of a daemon's socket must stay short, so this is no directory of the checkout.
-  const temporary = process.env.TMPDIR || path.join(os.homedir(), ".tmp");
-  fs.mkdirSync(temporary, { recursive: true, mode: 0o700 });
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-bench-")));
+  const scratch = scratchDirectory();
   try {
     for (const [index, executable] of executables.entries()) {
       executable.home = path.join(scratch, `home-${index}`);
@@ -306,10 +223,9 @@ async function main() {
       "Warm file cache, times in ms, peak memory in MiB. `get-warm`, `get-after-edit` and `mcp` have the daemon's memory.",
     );
     for (const { name, version, file } of executables) console.log(`${name}: ${version}, ${file}`);
-    // Whole rotations, so that each executable runs equally often in each position.
-    const rounds = Math.ceil(MIN_ROUNDS / executables.length) * executables.length;
+    const count = rounds(executables.length);
     for (const { size, runs, root } of plans) {
-      console.log(`\n${size} items, ${rounds * runs} runs per row\n`);
+      console.log(`\n${size} items, ${count * runs} runs per row\n`);
       console.log("| Case | Executable | Median | Range | CPU | Memory | Time against mara |");
       console.log("| --- | --- | --- | --- | --- | --- | --- |");
       for (const [name, test] of tests) {
@@ -317,7 +233,7 @@ async function main() {
         const file = test.edits ?? test.saved;
         const pristine = path.join(scratch, "pristine.md");
         if (file) fs.copyFileSync(path.join(root, file), pristine);
-        for (let round = 0; round < rounds; round++) {
+        for (let round = 0; round < count; round++) {
           for (let turn = 0; turn < executables.length; turn++) {
             const executable = executables[(turn + round) % executables.length];
             const { samples, daemon } = measured.get(executable);
@@ -343,12 +259,6 @@ async function main() {
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
-}
-
-function named(argument) {
-  const [, name, file] = argument.match(/^([^=]+)=(.+)$/) ?? [];
-  assert.ok(name, `expected NAME=PATH, got ${argument}`);
-  return [name, file];
 }
 
 await main();
