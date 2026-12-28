@@ -613,9 +613,11 @@ On each native platform that [Packages](#packages) lists for a published version
 | ID | ADR-PORT-REPORTS |
 | Status | Accepted |
 
-- **Decision** Capture the clean Git tree, evaluated Blood source and dependencies, compiler, profile, target, artifact digests and fresh report together. Check them again before crediting a result. For a test with an old passing report and new failing source, refuse the old report.
+- **Decision** Capture the clean Git tree, evaluated Blood source and dependencies, compiler, profile, target, artifact digests and fresh report together. Compare the source, generated sources and artifacts again at the end of the same run, before crediting a result. All artifacts of a run come from the same evaluated source.
+- **Decision** Never credit saved evidence. Run again instead. Each run writes a new directory and changes none of an earlier run. For a test with an old passing report and new failing source, refuse the old report.
 - **Decision** Record separate test and release executables, the addon and the browser module at one commit. Select the test build for controlled failures and the release build for timings, absence of hooks and the release comparison. Exercise the assembled npm package too.
 - **Rejected** Relying on the candidate label or on Blood's head and generation. A trial changed one function, kept the same head and generation in the reports, and passed the gate by labeling the older report with the newer commit.
+- **Rejected** A command that judges saved evidence again. It repeated the judging of a run, had to guard and replace saved files, and caused most defects that four reviews found.
 
 ---
 
