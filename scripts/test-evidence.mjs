@@ -41,6 +41,7 @@ const standaloneChecks = {
   "reference/cli.mjs": "dev verify cli",
   "reference/blood.mjs": "dev verify blood",
   "reference/unicode.mjs": "dev verify unicode",
+  "reference/markdown.mjs": "dev verify markdown",
   ".agents/skills/verify-writes/Writes.tla": "dev verify writes",
 };
 

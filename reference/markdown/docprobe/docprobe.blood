@@ -201,13 +201,13 @@ priv fn push_document(mut out: std.bytes.Bytes, source: str, document: engine.do
         out.push_byte('\n')
     }
     for event in document.footnotes.events { push_content(mut out, event); out.push_byte('\n') }
-    for region in document.anchorless {
+    for found in document.anchorless {
         out.push_str("anchorless ")
-        span(mut out, region.span)
-        span(mut out, region.heading)
-        number(mut out, region.line)
+        span(mut out, found.span)
+        span(mut out, found.heading)
+        number(mut out, found.line)
         out.push_byte('\n')
-        for row in region.rows { push_row(mut out, row) }
+        for row in found.rows { push_row(mut out, row) }
     }
     out.push_str("unseparated ")
     for at in document.unseparated { number(mut out, at) }
