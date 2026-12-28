@@ -1,0 +1,323 @@
+namespace engine.code
+
+// The tests of `crates/mara-engine/src/code/tests.rs`, with their inputs and assertions.
+
+/// The markers of `text` at the basic level: the line and ID of each, `?` for an invalid one. Each relation is
+/// `implements`, and each ID stands where its marker says.
+priv fn scan(text: [u8], prefixes: [str]) -> str {
+    let work = engine.WorkCounts {}
+    let file = ScannedFile.scan(text, prefixes, mut work)
+    assert work == engine.WorkCounts { code_scans: 1 }
+    let found: Vec<str> = []
+    for marker in file.markers {
+        if marker.link is .Some(link) {
+            assert text[link.id_start..].starts_with(link.id) && link.relation == "implements"
+            found.push("${marker.line} ${link.id}")
+        } else { found.push("${marker.line} ?") }
+    }
+    std.text.join(found, ", ")
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "markers are read as developers write them" {
+    let rust = "// @mara implements REQ-A\nfn a() {\n    // @mara implements REQ-B\n    check(); // @mara implements REQ-C\n}\n/// @mara implements REQ-D\n\t//@mara\timplements\tREQ-E\t\n"
+    assert scan(rust, ["//", "///", "*"]) == "1 REQ-A, 3 REQ-B, 4 REQ-C, 6 REQ-D, 7 REQ-E"
+    assert scan("// @mara implements REQ-A\r\nfn a() {}\r\n", ["//"]) == "1 REQ-A"
+    assert scan("/**\n * Signs in.\n * @mara implements REQ-A\n */\n", ["//", "*"]) == "3 REQ-A"
+    assert scan("#!/usr/bin/env python3\n# @mara implements REQ-A\n", ["#"]) == "2 REQ-A"
+    assert scan(b"// caf\xe9\n// @mara implements REQ-A", ["//"]) == "2 REQ-A"
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "malformed markers are reported and what is no marker is ignored" {
+    let text = "// @mara implements\n// @mara implements REQ-A REQ-B\n// @mara implements req-a\n// @mara\nlet s = \" // @mara implements REQ-A\";\n"
+    assert scan(text, ["//"]) == "1 ?, 2 ?, 3 ?, 4 ?, 5 ?"
+    let none = "// see @mara implements REQ-A\nlet s = \"// @mara implements REQ-A\";\n// @marax implements REQ-A\n/// @mara implements REQ-A\nx // y // @mara implements REQ-A\n"
+    assert scan(none, ["//"]) == ""
+    // A prefix that is also an operator starts a comment where it stands after a space.
+    assert scan("a * b; // @mara implements REQ-A\n", ["//", "*"]) == ""
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "a marker ends at the closing delimiter of its comment" {
+    let css: [str; 3] = ["/*", "/**", "*"]
+    let text = "/* @mara implements REQ-A */\n/**@mara implements REQ-B*/\r\na { } /* @mara implements REQ-C */ b { }\n/* @mara implements REQ-D\n*/\n/* a *//* @mara implements REQ-E */ /* @mara implements REQ-F */\n/*\n * @mara implements REQ-G */\n"
+    assert scan(text, css) == "1 REQ-A, 2 REQ-B, 3 REQ-C, 4 REQ-D, 6 REQ-E, 6 REQ-F, 8 REQ-G"
+    // The `*` of the start can be the one that ends the comment.
+    let empty = "/**/ a { } /* @mara implements REQ-A */\n/*\n*/ /* @mara implements REQ-B */\n/**//** @mara implements REQ-C */\n/*/ @mara implements REQ-D */\n"
+    assert scan(empty, css) == "1 REQ-A, 3 REQ-B, 4 REQ-C"
+    let malformed = "/* @mara implements */\n/* @mara implements REQ-A REQ-B */\n/* @mara implements REQ-A * /\n"
+    assert scan(malformed, css) == "1 ?, 2 ?, 3 ?"
+    let none = "a { content: \"/* @mara implements REQ-A */\" }\n/* see @mara implements REQ-A */\n/* a */ @mara implements REQ-A\n"
+    assert scan(none, css) == ""
+    // The delimiter of another kind of comment ends no marker.
+    assert scan("// @mara implements REQ-A */\n", ["//"]) == "1 ?"
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "a marker ends at the end of its HTML comment" {
+    let html = "<!-- @mara implements REQ-A -->\n<!--@mara implements REQ-B-->\r\n<p>x</p> <!-- @mara implements REQ-C --><p>-->\n<!-- @mara implements REQ-D\n-->\n<!-- a --><!-- @mara implements REQ-E --> <!-- @mara implements REQ-F -->\n"
+    assert scan(html, ["<!--"]) == "1 REQ-A, 2 REQ-B, 3 REQ-C, 4 REQ-D, 6 REQ-E, 6 REQ-F"
+    let malformed = "<!-- @mara implements -->\n<!-- @mara implements REQ-A REQ-B -->\n<!-- @mara implements REQ-A -- >\n"
+    assert scan(malformed, ["<!--"]) == "1 ?, 2 ?, 3 ?"
+    let none = "<p title=\"<!-- @mara implements REQ-A -->\">\n<!-- see @mara implements REQ-A -->\n<!-- a --> @mara implements REQ-A\n"
+    assert scan(none, ["<!--"]) == ""
+    // The delimiter of another language's comment ends no marker.
+    assert scan("// @mara implements REQ-A -->\n", ["//"]) == "1 ?"
+}
+
+// The part of `keys_markers_by_prefixes_and_contents` that is about the scan. The keys come with the digests.
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "a file without markers keeps no contents and counts its lines" {
+    let work = engine.WorkCounts {}
+    let empty = ScannedFile.scan("fn main() {}\n", ["//"], mut work)
+    assert empty.markers.is_empty() && empty.contents is .None && empty.lines == 1
+    assert ScannedFile.scan("a\n\nb", ["//"], mut work).lines == 3
+    assert ScannedFile.scan("", ["//"], mut work).lines == 0
+}
+
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+test "a file that its grammar cannot scan keeps its contents and the reason" {
+    let work = engine.WorkCounts {}
+    let file = ScannedFile.fallback("x\n", ["//"], "it stopped", mut work)
+    assert work == engine.WorkCounts { code_scans: 1 }
+    assert file.fallback == Option.Some("it stopped") && file.outline is .None
+    assert file.markers.is_empty() && file.contents == Option.Some(b"x\n")
+    let marked = ScannedFile.fallback("# @mara a B-C\n", ["#"], "", mut work)
+    assert marked.contents == Option.Some(b"# @mara a B-C\n") && marked.owner(1) == marked.markers[0].owner
+}
+
+/// The bytes of `text` from the start of the first `needle` to the end of the first `end` at or after that.
+priv fn span(text: str, needle: str, end: str) -> engine.Span fails { NotFound } {
+    let start = text.find(needle)?
+    engine.Span.new(start, text.find_from(end, start)? + end.len()) ?? fail NotFound {}
+}
+
+priv fn declaration(name: str, at: engine.Span, parent_start: Option<u64>) -> SyntaxDeclaration {
+    SyntaxDeclaration { name: name.clone(), span: at, parent_start }
+}
+
+priv fn bytes(start: u64, end: u64) -> engine.Span {
+    let .Some(at) = engine.Span.new(start, end) else { assert false; return bytes(0, 0) }
+    at
+}
+
+/// Each marker of `file`: its line, its ID, and the line and name of its location.
+priv fn owned(file: ScannedFile) -> str {
+    let found: Vec<str> = []
+    for marker in file.markers {
+        let id = if marker.link is .Some(link) { link.id.clone() } else { "?" }
+        let name = if file.declaration(marker.owner) is .Some(held) { held.name.clone() } else { "-" }
+        found.push("${marker.line} $id ${file.location(marker.owner).line} $name")
+    }
+    std.text.join(found, ", ")
+}
+
+/// The owner of each line of `file`: the index of its declaration, or `-` for the file.
+priv fn owners(file: ScannedFile) -> str {
+    let found: Vec<str> = []
+    for line in 1..=file.lines {
+        found.push(match file.owner(line) {
+            .Declaration(index) => "$index"
+            .File => "-"
+            .Line(_) => "line"
+        })
+    }
+    std.text.join(found, " ")
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "a marker belongs to the declaration that it precedes or stands in" {
+    let text = "// @mara implements REQ-A\nexport function f() { // @mara implements REQ-WRAP\n  g(); // @mara implements REQ-B\n}\nmod m {\n    #[b] struct S; // @mara implements REQ-C\n}\n/*\n * @mara implements REQ-D\n */ // @mara implements REQ-RUN\n#[a]\n\nfn h() {}\n// @mara implements REQ-E\nlet x = 1;\n// @mara implements REQ-F"
+    let export = span(text, "export", "}\n")?
+    let module = span(text, "mod m", "}\n")?
+    let syntax = Syntax {
+        comments: [
+            span(text, "// @mara implements REQ-A", "A")?
+            span(text, "// @mara implements REQ-WRAP", "WRAP")?
+            span(text, "// @mara implements REQ-B", "B")?
+            span(text, "// @mara implements REQ-C", "C")?
+            span(text, "/*", "*/")?
+            span(text, "// @mara implements REQ-RUN", "RUN")?
+            span(text, "// @mara implements REQ-E", "E")?
+            span(text, "// @mara implements REQ-F", "F")?
+        ]
+        attributes: [span(text, "#[a]", "]")?, span(text, "#[b]", "]")?]
+        declarations: [
+            declaration("f", span(text, "function f", "}\n")?, .Some(export.start()))
+            declaration("m", module, .Some(0))
+            declaration("S", span(text, "struct S", ";")?, .Some(module.start()))
+            declaration("h", span(text, "fn h", "}")?, .Some(0))
+            // Out of the file: cut to it, then dropped as empty.
+            declaration("gone", bytes(10_000, 10_010), .None)
+        ]
+    }
+    let work = engine.WorkCounts {}
+    let scanned = ScannedFile.scan_syntax(text, ["//", "*"], syntax, mut work)
+    assert work == engine.WorkCounts { code_scans: 1 }
+    // The function of the `export` statement on the next line. The attributed struct owns the line inside the
+    // module. A block comment's later line, then an attribute and a blank line before `h`. Before a statement
+    // that is no declaration, and at the end of the file.
+    assert owned(scanned) == "1 REQ-A 2 f, 2 REQ-WRAP 2 f, 3 REQ-B 2 f, 6 REQ-C 6 S, 9 REQ-D 13 h, 10 REQ-RUN 13 h, 14 REQ-E 1 -, 16 REQ-F 1 -"
+    assert owners(scanned) == "0 0 0 0 1 2 1 3 3 3 3 - 3 - - -"
+    assert scanned.location(.Declaration(0)) == Location { line: 2, last_line: .Some(4) }
+    // Lines and declarations that the file does not have.
+    assert scanned.owner(0) == .File && scanned.owner(17) == .File
+    assert scanned.location(.Declaration(9)) == Location { line: 1, last_line: .None }
+}
+
+// As in Java and Apex, where a declaration's node starts with its annotations.
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "a declaration that starts with its attributes owns the markers before them" {
+    let text = "// @mara implements REQ-A\n@a\nclass C {\n  // @mara implements REQ-B\n  @a @b\n  // @mara implements REQ-C\n  @c\n  void f() {}\n  @a void g() {}\n}\n"
+    let class = span(text, "@a\nclass", "\n}")?
+    let pair = text.find("@a @b")?
+    let single = text.find("@c")?
+    let inline = text.find("@a void")?
+    let syntax = Syntax {
+        comments: [
+            span(text, "// @mara implements REQ-A", "A")?
+            span(text, "// @mara implements REQ-B", "B")?
+            span(text, "// @mara implements REQ-C", "C")?
+        ]
+        attributes: [
+            bytes(class.start(), class.start() + 2)
+            bytes(pair, pair + 2)
+            bytes(pair + 3, pair + 5)
+            bytes(single, single + 2)
+            bytes(inline, inline + 2)
+        ]
+        declarations: [
+            declaration("C", class, .None)
+            declaration("f", span(text, "@a @b", "{}")?, .Some(class.start() + 11))
+            declaration("g", span(text, "@a void", "{}")?, .Some(class.start() + 11))
+        ]
+    }
+    let scanned = ScannedFile.scan_syntax(text, ["//"], syntax, mut engine.WorkCounts {})
+    // The last one is between two attributes of the declaration.
+    assert owned(scanned) == "1 REQ-A 2 C, 4 REQ-B 5 f, 6 REQ-C 5 f"
+    assert owners(scanned) == "0 0 0 1 1 1 1 1 2 0"
+}
+
+/// The owners of the lines of `text` with one attribute and `spans` as declarations.
+priv fn owners_with(text: str, attribute: engine.Span, spans: [engine.Span]) -> str {
+    let syntax = Syntax { attributes: [attribute], declarations: [declaration("d", each, .None) for each in spans] }
+    owners(ScannedFile.scan_syntax(text, ["//"], syntax, mut engine.WorkCounts {}))
+}
+
+// The text after the attributes that start a declaration belongs to a declaration that starts or ends there as it
+// does without the attributes.
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "attributes that start a declaration claim no text of another" {
+    // A declaration below the attributes of the one around it.
+    assert owners_with("@a\nfn f() {}\n", bytes(0, 2), [bytes(0, 12), bytes(3, 12)]) == "1 1"
+    // Two that start with the same attributes.
+    assert owners_with("@a\nbody\nrest\n", bytes(0, 2), [bytes(0, 12), bytes(0, 7)]) == "0 1 0"
+    // One whose parent ends before the text.
+    assert owners_with("a\n@b\nc\n", bytes(2, 4), [bytes(0, 4), bytes(2, 6)]) == "0 1 -"
+}
+
+// An excluded node hides the tests that start in it, and a namespace the modules, also where a shorter range inside
+// it has ended. What starts where a range ends is outside it.
+// @mara verifies REQ-TEST-DECLARATIONS
+test "excluded nodes hide tests and namespaces hide modules" {
+    let syntax = Syntax {
+        tests: [NamedTest { node: Named { name: "${9 - i}", span: bytes(9 - i, 10 - i) }, derived: false } for i in 0..10]
+        excluded: [bytes(6, 8), bytes(1, 5), bytes(2, 3)]
+        namespaces: [Named { name: "n", span: each } for each in [bytes(4, 8), bytes(0, 3), bytes(1, 2)]]
+        modules: [NamedModule { module: Named { name: "$i", span: bytes(i, i + 1) }, file: "f" } for i in 0..10]
+    }
+    let scanned = ScannedFile.scan_syntax("0123456789", [], syntax, mut engine.WorkCounts {})
+    let .Some(outline) = scanned.outline else { assert false; return }
+    assert std.text.join([each.name.clone() for each in outline.tests], " ") == "0 5 8 9"
+    assert std.text.join([each.name.clone() for each in outline.modules], " ") == "3 8 9"
+}
+
+// A grammar of a language that nests by indentation can put the comments after a declaration inside it. Those that
+// are indented no deeper than the declaration are not its own.
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "a declaration ends before the comments that are not indented below it" {
+    let text = "a:\n  b:\n    c: 1 # C\n    # in b\n\n  # in a  \r\n  # also in a\n\n# out\nd: 2\n"
+    let comments: Vec<engine.Span> = []
+    for comment in ["# C", "# in b", "# in a  ", "# also in a", "# out"] { comments.push(span(text, comment, comment)?) }
+    // Each of the nested declarations reaches to the next one, as the grammar gives them.
+    let next = text.find("d:")?
+    let b = text.find("b:")?
+    let c = text.find("c:")?
+    let syntax = Syntax {
+        comments
+        declarations: [
+            declaration("a", bytes(0, next), .None)
+            declaration("b", bytes(b, next), .Some(0))
+            declaration("c", bytes(c, next), .Some(b))
+            declaration("d", bytes(next, text.len()), .None)
+        ]
+    }
+    let scanned = ScannedFile.scan_syntax(text, ["#"], syntax, mut engine.WorkCounts {})
+    let .Some(outline) = scanned.outline else { assert false; return }
+    assert std.text.join(["${each.name} ${each.first_line} ${each.last_line}" for each in outline.declarations], ", ") == "a 1 7, b 2 4, c 3 3, d 10 10"
+}
+
+// A grammar can let a declaration run on to the next token over blank lines.
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "a declaration ends with its last text" {
+    let text = "a\n  b\n\n\nc -- c\n\n"
+    let b = text.find("b")?
+    let c = text.find("c")?
+    let syntax = Syntax {
+        comments: [span(text, "-- c", "c")?]
+        declarations: [
+            declaration("a", bytes(0, c), .None)
+            declaration("b", bytes(b, c), .Some(0))
+            declaration("c", bytes(c, text.len()), .None)
+        ]
+    }
+    let scanned = ScannedFile.scan_syntax(text, ["--"], syntax, mut engine.WorkCounts {})
+    assert scanned.location(.Declaration(0)).last_line == Option.Some(2)
+    assert scanned.location(.Declaration(1)).last_line == Option.Some(2)
+    assert scanned.location(.Declaration(2)).last_line == Option.Some(5)
+    assert scanned.owner(3) == .File
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "only comment nodes hold markers at the grammar level" {
+    let text = "let s = \"// @mara implements REQ-A\";\nlet t = \" // @mara implements REQ-A\";\n/* @mara implements REQ-B */\n// @mara implements\n/// @mara implements REQ-C\n"
+    let syntax = Syntax {
+        comments: [span(text, "/* @mara", "*/")?, span(text, "// @mara implements\n", "\n")?, span(text, "/// @mara", "C")?]
+    }
+    let work = engine.WorkCounts {}
+    let scanned = ScannedFile.scan_syntax(text, ["//", "///"], syntax, mut work)
+    // The strings hold none. `/*` is no prefix. An invalid marker is one.
+    assert owned(scanned) == "4 ? 1 -, 5 REQ-C 1 -"
+    let .Some(renamed) = scanned.markers[1].link else { assert false; return }
+    assert text[renamed.id_start..renamed.id_start + 5] == "REQ-C"
+    // At the basic level a prefix after a space starts a comment, also in a string. The first string's does not, as a
+    // quote directly precedes it. The location is the marker's line.
+    let basic = ScannedFile.scan(text, ["//", "///"], mut work)
+    assert ["${each.line} ${basic.location(each.owner).line}" for each in basic.markers] == ["2 2", "4 4", "5 5"]
+    assert basic.owner(5) == basic.markers[2].owner
+}
+
+priv fn named(name: str, start: u64, end: u64, derived: bool) -> NamedTest {
+    NamedTest { node: Named { name: name.clone(), span: bytes(start, end) }, derived }
+}
+
+// A name that repeats in the same suite on one line counts up. Of two matches of one test, one that says so makes it
+// derived.
+// @mara verifies REQ-TEST-DECLARATIONS
+test "the tests of one line with one name count up" {
+    let syntax = Syntax {
+        tests: [named("a", 4, 6, false), named("a", 2, 4, false), named("a", 2, 4, true), named("b", 2, 4, false), named("a", 9, 10, false)]
+        namespaces: [Named { name: "m", span: bytes(0, 11) }, Named { name: "n", span: bytes(1, 6) }]
+    }
+    let scanned = ScannedFile.scan_syntax("01234567\n9\n", [], syntax, mut engine.WorkCounts {})
+    let .Some(outline) = scanned.outline else { assert false; return }
+    let found = ["${each.suite} ${each.name} ${each.derived} ${each.first_line}-${each.last_line} ${each.occurrence}" for each in outline.tests]
+    assert found == ["m::n a true 1-1 1", "m::n b false 1-1 1", "m::n a false 1-1 2", "m a false 2-2 1"]
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "the form of an ID" {
+    for id in ["REQ-A", "REQ-SIGN-IN", "A1-2", "X-1-B2"] { assert is_id(id) }
+    for id in ["REQ", "REQ-", "-A", "req-a", "1A-B", "REQ--A", "REQ-a", "REQ_A", ""] { assert !is_id(id) }
+}

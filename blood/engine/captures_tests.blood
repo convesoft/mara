@@ -1,0 +1,131 @@
+namespace engine.code
+
+priv const CAPTURES: [str; 14] = [
+    "test.definition", "test.name", "test.derived", "test.open", "test.close", "test.excluded", "namespace.definition",
+    "namespace.name", "test.module.definition", "test.module.name", "test.module.path", "name", "definition.function", "doc",
+]
+
+/// The match of `pattern` that captures each name with its bytes. A parent starts one byte before its node.
+priv fn match_of(pattern: u64, captures: [(str, u64, u64)]) -> GrammarMatch {
+    let found: Vec<GrammarCapture> = []
+    for each in captures {
+        let name = CAPTURES.find_index({ name => name == each.0 }) ?? CAPTURES.len
+        if engine.Span.new(each.1, each.2) is .Some(span) {
+            found.push(GrammarCapture { name, span, parent_start: if each.1 == 0 { .None } else { .Some(each.1 - 1) } })
+        }
+    }
+    GrammarMatch { pattern, captures: found }
+}
+
+/// What `matches` give in `text`. Pattern 1 has quoted names, pattern 2 starts its line, and the others have no
+/// setting that counts.
+priv fn read(text: [u8], matches: [GrammarMatch]) -> Syntax {
+    let query = GrammarQuery.new(CAPTURES, [["other"], ["test.name.quoted", "namespace.name.quoted"], ["line.start"]])
+    syntax_of(text, query, [], matches)
+}
+
+priv fn place(span: engine.Span) -> str { "${span.start()}..${span.end()}" }
+
+priv fn declared(syntax: Syntax) -> Vec<str> {
+    ["${each.name} ${place(each.span)} ${each.parent_start ?? 99}" for each in syntax.declarations]
+}
+
+priv fn tests_in(syntax: Syntax) -> Vec<str> { ["${each.node.name} ${place(each.node.span)} ${each.derived}" for each in syntax.tests] }
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "the kinds of nodes that the scan reads" {
+    for name in ["comment", "line_comment", "block_comment"] { assert NodeKind.of(name, "") == .Comment }
+    assert NodeKind.of("doc_comment", "/// a") == .Comment && NodeKind.of("doc_comment", "/-- a -/") == .Other
+    for name in ["attribute_item", "inner_attribute_item", "decorator", "annotation", "marker_annotation", "attribute_list"] {
+        assert NodeKind.of(name, "") == .Attribute
+    }
+    for name in ["start_tag", "self_closing_tag", "end_tag"] { assert NodeKind.of(name, "") == .Tag }
+    assert NodeKind.of("comments", "//") == .Other
+    let nodes: Vec<GrammarNode> = []
+    for kind in [NodeKind.Tag, .Attribute, .Other, .Comment] {
+        if engine.Span.new(nodes.len(), 9) is .Some(span) { nodes.push(GrammarNode { kind, span }) }
+    }
+    let syntax = syntax_of("0123456789", GrammarQuery.new([], []), nodes, [])
+    assert [place(each) for each in syntax.attributes] == ["1..9"] && [place(each) for each in syntax.comments] == ["3..9"]
+}
+
+// @mara verifies REQ-TEST-DECLARATIONS
+test "a match gives a test, a suite, a module and a declaration by its captures" {
+    let text = "ab \"cd\" ef"
+    let syntax = read(text, [
+        match_of(0, [("test.definition", 0, 9), ("test.name", 0, 2), ("test.derived", 3, 4)])
+        // From the first to the last node that has the name.
+        match_of(0, [("test.name", 0, 2), ("test.definition", 0, 9), ("test.name", 8, 10)])
+        match_of(1, [("test.definition", 2, 9), ("test.name", 3, 7)])
+        match_of(1, [("namespace.definition", 3, 9), ("namespace.name", 3, 7)])
+        match_of(0, [("test.module.definition", 0, 3), ("test.module.name", 0, 2), ("test.module.path", 4, 6)])
+        match_of(0, [("definition.function", 1, 9), ("name", 0, 10)])
+        match_of(0, [("test.excluded", 5, 6), ("test.excluded", 7, 8)])
+        // None of these has both its node and its name.
+        match_of(0, [("test.definition", 0, 9), ("namespace.name", 0, 2), ("definition.function", 0, 1), ("test.module.path", 0, 1), ("doc", 0, 1), ("unknown", 0, 1)])
+        match_of(9, [("test.module.definition", 0, 9), ("test.module.name", 0, 2)])
+    ])
+    assert tests_in(syntax) == ["ab 0..9 true", "ab \"cd\" ef 0..9 false", "cd 2..9 false"]
+    assert declared(syntax) == ["ab 0..9 99", "ab \"cd\" ef 0..9 99", "cd 2..9 1", "cd 3..9 2", "ab \"cd\" ef 1..9 0"]
+    assert ["${each.name} ${place(each.span)}" for each in syntax.namespaces] == ["cd 3..9"]
+    assert ["${each.module.name} ${place(each.module.span)} ${each.file}" for each in syntax.modules] == ["ab 0..3 cd"]
+    assert [place(each) for each in syntax.excluded] == ["5..6"]
+}
+
+// @mara verifies REQ-TEST-DECLARATIONS
+test "names are read as text" {
+    // Two characters, one, and none between the quotes. A byte that is no text is replaced.
+    let quoted = read("éaé\"\"x", [match_of(1, [("test.definition", 0, 8), ("test.name", start, end)]) for (start, end) in [(0u64, 5u64), (5, 7), (7, 8), (7, 7)]])
+    assert [each.node.name.clone() for each in quoted.tests] == ["a", "", "", ""]
+    let lossy = read(b"a\xffb", [match_of(0, [("test.definition", 0, 3), ("test.name", 0, 3)])])
+    assert lossy.tests[0].node.name == "a\u{fffd}b"
+    // A definition's name can take several lines, also with a space outside ASCII. A test's name stays as it is.
+    let text = " a,\n\t b\u{2003}c "
+    let wide = read(text, [match_of(0, [("definition.function", 0, 3), ("name", 0, text.len()), ("test.definition", 0, 3), ("test.name", 0, text.len())])])
+    assert [each.name.clone() for each in wide.declarations] == [text, "a, b c"]
+    // A last node that ends before the first one starts, and one past the end, name nothing.
+    let none = read("abc", [match_of(0, [("test.definition", 0, 3), ("test.name", 2, 3), ("test.name", 0, 1)]), match_of(0, [("test.definition", 0, 3), ("test.name", 2, 9)])])
+    assert [each.node.name.clone() for each in none.tests] == ["", ""]
+}
+
+// @mara verifies REQ-TEST-DECLARATIONS
+test "a pattern can ask for the first text of a line" {
+    let text = "a b\n \tc\n"
+    let matches = [match_of(2, [("test.definition", at, at + 1), ("test.name", at, at + 1)]) for at in [0u64, 2, 4, 5, 6, 7]]
+    assert [place(each.node.span) for each in read(text, matches).tests] == ["0..1", "4..5", "5..6", "6..7"]
+    // At the end of the file, on the line after the last line feed.
+    assert read(text, [match_of(2, [("test.excluded", 8, 8)])]).excluded.len() == 1
+    assert read(text, [match_of(2, [])]) == Syntax {}
+}
+
+/// Where the tests of `text` that start with `@t` end, when each `}` can end a body.
+priv fn bodies(text: str) -> Vec<str> {
+    let matches: Vec<GrammarMatch> = []
+    let bytes: [u8] = text
+    for at in 0..bytes.len() {
+        if bytes[at..].starts_with("@t") { matches.push(match_of(0, [("test.definition", at, at + 2), ("test.name", at, at + 2), ("test.open", at, at + 2)])) }
+        if bytes[at] == '}' { matches.push(match_of(0, [("test.close", at, at + 1)])) }
+    }
+    let syntax = read(text, matches)
+    assert [place(each.span) for each in syntax.declarations] == [place(each.node.span) for each in syntax.tests]
+    [place(each.node.span) for each in syntax.tests]
+}
+
+// @mara verifies REQ-TEST-DECLARATIONS
+test "a test without its body reaches to the end of the body" {
+    assert bodies("@t {\n  a }\n}\n") == ["0..12"]
+    // On the same line.
+    assert bodies("@t { a } b }\n") == ["0..8"]
+    // Blank lines count for nothing. The first line that is not indented deeper decides.
+    assert bodies("  @t {\n\n   a\n  }\n}\n") == ["2..16"]
+    assert bodies("@t {\nb\n}\n") == ["0..2"]
+    assert bodies("@t {\n b}\n") == ["0..2"]
+    // The next test ends the search, and so does its text in the body.
+    assert bodies("@t {\n@t {\n}\n") == ["0..2", "5..11"]
+    assert bodies("@t {\n  a") == ["0..2"]
+    let hidden = read("@t {\n @t\n}\n", [
+        match_of(0, [("test.definition", 0, 2), ("test.name", 0, 2), ("test.open", 0, 2)])
+        match_of(0, [("test.close", 9, 10)])
+    ])
+    assert tests_in(hidden) == ["@t 0..2 false"]
+}

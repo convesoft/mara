@@ -1,0 +1,101 @@
+namespace engine.code
+
+priv fn code_file(path: str, text: [u8]) -> CodeFile {
+    CodeFile { path: path.clone(), scanned: ScannedFile.scan(text, ["//"], mut engine.WorkCounts {}), pinned: false }
+}
+
+// @mara verifies REQ-MINIMAL-REWRITE
+test "a rename changes only the bytes of the old ID in markers" {
+    let text = "// @mara implements REQ-A\r\nlet s = \"REQ-A\"; // @mara implements REQ-A-B\nx(); // @mara implements REQ-A"
+    let layer = CodeLayer.new([code_file("src/a.rs", text)], [], [])
+    let edits = rename(layer, "REQ-A", "REQ-SIGN-IN")?
+    assert edits.len() == 1 && edits[0].path == "src/a.rs"
+    assert std.text.from_utf8_lossy(edits[0].contents) == "// @mara implements REQ-SIGN-IN\r\nlet s = \"REQ-A\"; // @mara implements REQ-A-B\nx(); // @mara implements REQ-SIGN-IN"
+    assert rename(layer, "REQ-C", "REQ-D")?.is_empty()
+    assert rename(layer, "REQ-A", "REQ-A")?.is_empty()
+    assert refused(layer, "REQ-A", "not an id") == "src/a.rs"
+}
+
+/// The path that a refused rename names.
+priv fn refused(layer: CodeLayer, old_id: str, new_id: str) -> str {
+    try { let _ = rename(layer, old_id, new_id)?; "" } catch { RenameRefused { path } => path.clone() }
+}
+
+// Rust stops here with a panic. A grammar gives no such comments.
+// @mara verifies REQ-MINIMAL-REWRITE
+test "a marker of two comments that overlap is renamed once" {
+    let text = "/*\n// @mara a B-C\n*/"
+    let comments: Vec<engine.Span> = []
+    for start in [0u64, 3] { if engine.Span.new(start, text.len()) is .Some(span) { comments.push(span) } }
+    let scanned = ScannedFile.scan_syntax(text, ["//"], Syntax { comments }, mut engine.WorkCounts {})
+    assert scanned.markers.len() == 2
+    let edits = rename(CodeLayer.new([CodeFile { path: "a", scanned, pinned: true }], [], []), "B-C", "D-E")?
+    assert std.text.from_utf8_lossy(edits[0].contents) == "/*\n// @mara a D-E\n*/"
+}
+
+// @mara verifies REQ-MINIMAL-REWRITE
+test "contents that no longer hold the ID are not rewritten" {
+    let file = code_file("a", "// @mara a B-C\n")
+    file.scanned.contents = .Some(b"// @mara a B-")
+    assert refused(CodeLayer.new([file], [], []), "B-C", "D-E") == "a"
+    let gone = code_file("b", "// @mara a B-C\n")
+    gone.scanned.contents = .None
+    assert refused(CodeLayer.new([gone], [], []), "B-C", "D-E") == "b"
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "a layer is in path order and its fallbacks in line order" {
+    let problem = engine.Diagnostic.error("c", "p", 2, "first")
+    let layer = CodeLayer.new([code_file("b", ""), code_file("a/b", ""), code_file("a", "")], [], [problem, engine.Diagnostic.error("c", "p", 1, "x"), engine.Diagnostic.error("c", "p", 2, "second")])
+    assert [file.path.clone() for file in layer.files()] == ["a", "a/b", "b"]
+    assert layer.file("a/b") == Option.Some(1) && layer.file("c") is .None
+    assert [each.message.clone() for each in layer.fallbacks] == ["x", "first", "second"]
+    let file = code_file("a", "")
+    assert !file.fell_back()
+    file.pinned = true
+    assert file.fell_back()
+}
+
+priv const SCHEMA: str = "format_version = 1\nstatuses = ['draft']\n[types.decision]\nid_prefix = 'ADR-'\ndescription = 'd'\n[types.goal]\nid_prefix = 'GOAL-'\ndescription = 'd'\n[types.requirement]\nid_prefix = 'REQ-'\ndescription = 'd'\n[relations.implements]\ninverse = 'implemented_by'\ndescription = 'd'\ntargets = { code = ['requirement', 'decision'] }\n[relations.refines]\ninverse = 'refined_by'\ndescription = 'd'\ntargets = { requirement = ['goal'] }\n[relations.verifies]\ninverse = 'verified_by'\ndescription = 'd'\ntargets = { code = ['requirement'] }\n"
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "each marker becomes a link or a problem in path and line order" {
+    let targets = CodeTargets.new()
+    targets.add("requirement", ["REQ-A", "REQ-A", "REQ-OLD"])
+    targets.add("goal", ["GOAL-A"])
+    // An ID that two items have.
+    targets.add("goal", ["REQ-A"])
+    let layer = CodeLayer.new([
+        code_file("b", "// @mara implements REQ-OLD\n// @mara refines GOAL-A\n// @mara verifies GOAL-A\n")
+        code_file("a", "// @mara implements\n// @mara implements REQ-B\n// @mara implemented_by REQ-A\n// @mara implements REQ-A\n")
+    ], [], [])
+    let (schema, problems) = engine.schema.parse_schema("s", SCHEMA)
+    assert problems.is_empty()
+    let all = CodeLinks.new(layer, schema, targets)
+    assert ["$problem" for problem in all.problems] == [
+        "a:1: error[invalid-marker]: a marker is `@mara`, a relation's forward name and an ID, and nothing after them, such as `@mara implements REQ-LOGIN`"
+        "a:2: error[unresolved-marker]: no item has the ID `REQ-B`: correct the marker, or rename it with the item if its ID changed"
+        "a:3: error[invalid-marker]: `implemented_by` is no relation that the schema declares; the relations from code are `implements`, `verifies`"
+        "a:4: error[disallowed-target]: `implements` leads from code to `requirement`, `decision`, not to `goal` `REQ-A`"
+        "b:2: error[disallowed-target]: `refines` does not lead from code; the relations from code are `implements`, `verifies`"
+        "b:3: error[disallowed-target]: `verifies` leads from code to `requirement`, not to `goal` `GOAL-A`"
+    ]
+    assert ["${link.file} ${link.marker} ${link.line} ${link.relation} ${link.items.len()}" for link in all.links] == ["0 3 4 implements 2", "1 0 1 implements 1", "1 1 2 refines 1", "1 2 3 verifies 1"]
+    assert all.links[0].items == [0, 2] && all.links[0].owner == .Line(4)
+    assert all.incoming(0).to_vec() == [0, 1] && all.incoming(1).to_vec() == [2, 3] && all.incoming(2).to_vec() == [0] && all.incoming(3).is_empty()
+    assert all.naming("REQ-A").to_vec() == [MarkerPlace { file: 0, line: 3 }, MarkerPlace { file: 0, line: 4 }]
+    assert all.naming("REQ-C").is_empty()
+    assert all.in_file(0).len() == 1 && all.in_file(1).len() == 3 && all.in_file(2).is_empty()
+
+    // Without a schema only malformed markers are problems, but every ID counts as named.
+    let bare = CodeLinks.new(layer, .None, targets)
+    assert bare.links.is_empty() && bare.problems.len() == 1 && bare.naming("REQ-B").len() == 1
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "a message lists ten names" {
+    assert names([]) == "none"
+    let many = ["n$i" for i in 0..12]
+    assert names(many[0..10]) == "`n0`, `n1`, `n2`, `n3`, `n4`, `n5`, `n6`, `n7`, `n8`, `n9`"
+    assert names(many) == "`n0`, `n1`, `n2`, `n3`, `n4`, `n5`, `n6`, `n7`, `n8`, `n9`, and 2 more"
+}

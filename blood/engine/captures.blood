@@ -1,0 +1,308 @@
+/// From the nodes and query captures of a grammar to the `Syntax` that the scan reads, as `Worker::outline`
+/// in `crates/mara/src/grammar.rs`. The host runs the grammar and copies what it answers.
+///
+/// What the host owes:
+///   - It walks the tree from the root in document order and gives each node whose `NodeKind` is not
+///     `Other`. It goes into the children of an `Other` node alone, so no such node is inside another.
+///   - It runs the grammar's `tags.scm` followed by Mara's test query as one query, and gives the matches
+///     whose text predicates hold, in the order of the cursor, each with its captures in their order.
+///   - Its time limits, and a grammar that gives no tree, are its own: then it calls `ScannedFile.fallback`.
+namespace engine.code
+
+/// What a node is to the scan.
+@derive(Copy, Eq, Show)
+pub enum NodeKind {
+    Comment
+    /// An attribute, decorator or annotation, which may stand between a marker's comment and its declaration.
+    Attribute
+    /// An HTML tag. It holds no comment, but tree-sitter-html finds one where an attribute value starts
+    /// with `<!--`.
+    Tag
+    Other
+}
+
+priv const COMMENTS: [str; 3] = ["comment", "line_comment", "block_comment"]
+/// The kind of a documentation comment that is no part of a node in `COMMENTS`. It counts as a comment only
+/// where it is a line comment, as `/// …` in Blood. The documentation blocks of Lean 4 have the same kind
+/// and hold no markers.
+priv const DOC_COMMENT: str = "doc_comment"
+priv const ATTRIBUTES: [str; 6] = [
+    "attribute_item",
+    "inner_attribute_item",
+    "decorator",
+    "annotation",
+    "marker_annotation",
+    "attribute_list",
+]
+priv const TAGS: [str; 3] = ["start_tag", "self_closing_tag", "end_tag"]
+
+/// The kind of a node that its grammar names `name` and that covers `text`.
+pub fn NodeKind.of(name: str, text: [u8]) -> NodeKind {
+    if engine.is_among(name, COMMENTS) || (name == DOC_COMMENT && text.starts_with("//")) { return .Comment }
+    if engine.is_among(name, ATTRIBUTES) { return .Attribute }
+    if engine.is_among(name, TAGS) { .Tag } else { .Other }
+}
+
+/// A node of the tree.
+@derive(Copy, Eq)
+pub struct GrammarNode { pub kind: NodeKind, pub span: engine.Span }
+
+/// A match of the query.
+@derive(Eq)
+pub struct GrammarMatch {
+    /// The index of its pattern in the query.
+    pub pattern: u64
+    pub captures: Vec<GrammarCapture>
+}
+
+@derive(Copy, Eq)
+pub struct GrammarCapture {
+    /// The index of its name in the query.
+    pub name: u64
+    /// The bytes of the captured node.
+    pub span: engine.Span
+    /// Where the parent of that node starts, `.None` for the root.
+    pub parent_start: Option<u64>
+}
+
+/// What a capture stands for, by its name in the query.
+@derive(Copy, Eq)
+priv enum Role {
+    Test
+    TestName
+    /// Marks a test whose cases can have other names than the test.
+    Derived
+    /// Marks a test whose node ends before its body.
+    Open
+    /// The end of such a body.
+    Close
+    /// Marks a node whose tests the runner does not run.
+    Excluded
+    Namespace
+    NamespaceName
+    Module
+    ModuleName
+    ModulePath
+    Name
+    Definition
+    Other
+}
+
+priv const ROLES: [(str, Role); 12] = [
+    ("test.definition", .Test),
+    ("test.name", .TestName),
+    ("test.derived", .Derived),
+    ("test.open", .Open),
+    ("test.close", .Close),
+    ("test.excluded", .Excluded),
+    ("namespace.definition", .Namespace),
+    ("namespace.name", .NamespaceName),
+    ("test.module.definition", .Module),
+    ("test.module.name", .ModuleName),
+    ("test.module.path", .ModulePath),
+    ("name", .Name),
+]
+
+priv fn role_of(name: str) -> Role {
+    for role in ROLES { if role.0 == name { return role.1 } }
+    if name.starts_with("definition.") { .Definition } else { .Other }
+}
+
+/// What the scan needs to know of a query, once for each grammar.
+pub struct GrammarQuery { priv roles: Vec<Role>, priv patterns: Vec<Settings> }
+
+/// The settings of a pattern.
+@derive(Copy)
+priv struct Settings {
+    /// Its name captures the quotes around the name too, where the grammar has no node for the text
+    /// between them.
+    quoted_test: bool
+    quoted_namespace: bool
+    /// Its matches count only when their first capture is the first text of its line, where the runner
+    /// reads lines and not the language's syntax.
+    line_start: bool
+}
+
+/// The query whose captures are named `names`, by index, and whose patterns have the `#set!` keys
+/// `settings`, by index.
+pub fn GrammarQuery.new(names: [str], settings: [Vec<str>]) -> GrammarQuery {
+    GrammarQuery {
+        roles: [role_of(name) for name in names]
+        patterns: [Settings {
+            quoted_test: engine.is_among("test.name.quoted", keys)
+            quoted_namespace: engine.is_among("namespace.name.quoted", keys)
+            line_start: engine.is_among("line.start", keys)
+        } for keys in settings]
+    }
+}
+
+priv fn GrammarQuery.role(query: GrammarQuery, capture: GrammarCapture) -> Role {
+    if capture.name < query.roles.len() { query.roles[capture.name] } else { .Other }
+}
+
+/// The first of `captures` with `role`.
+priv fn GrammarQuery.first(query: GrammarQuery, captures: [GrammarCapture], role: Role) -> Option<GrammarCapture> {
+    for capture in captures { if query.role(capture) == role { return .Some(capture) } }
+    .None
+}
+
+/// The text from the first to the last of `captures` with `role`, when there is one.
+priv fn GrammarQuery.text(query: GrammarQuery, contents: [u8], captures: [GrammarCapture], role: Role) -> Option<str> {
+    let first = query.first(captures, role)?
+    let end = first.span.end()
+    for capture in captures { if query.role(capture) == role { end = capture.span.end() } }
+    .Some(text_at(contents, first.span.start(), end))
+}
+
+/// The text of the bytes `start..end`, empty when the contents do not have them.
+priv fn text_at(contents: [u8], start: u64, end: u64) -> str {
+    if start > end || end > contents.len() { "" } else { std.text.from_utf8_lossy(contents[start..end]) }
+}
+
+/// The node with the role `node` and its name, when `captures` have both. A `quoted` name loses its quotes.
+priv fn GrammarQuery.named(query: GrammarQuery, contents: [u8], captures: [GrammarCapture], node: Role, name: Role, quoted: bool) -> Option<(GrammarCapture, str)> {
+    let found = query.first(captures, node)?
+    let text = query.text(contents, captures, name)?
+    .Some((found, if quoted { unquoted(text) } else { text }))
+}
+
+/// A test whose node ends before its body: its index in the tests and the declarations.
+@derive(Copy)
+priv struct Opened { start: u64, index: u64, declaration: u64 }
+
+// @mara implements REQ-TEST-DECLARATIONS
+/// What the grammar found in `contents`: its nodes and the matches of `query`.
+pub fn syntax_of(contents: [u8], query: GrammarQuery, nodes: [GrammarNode], matches: [GrammarMatch]) -> Syntax {
+    let syntax = Syntax {}
+    for node in nodes {
+        match node.kind {
+            .Comment => syntax.comments.push(node.span)
+            .Attribute => syntax.attributes.push(node.span)
+            .Tag | .Other => {}
+        }
+    }
+    let starts = engine.line_starts(contents)
+    let first_text = first_texts(contents, starts)
+    let opened: Vec<Opened> = []
+    let closes: Vec<u64> = []
+    for found in matches {
+        let captures = found.captures.view_of()
+        let settings = query.patterns.get_cloned(found.pattern) ?? Settings { quoted_test: false, quoted_namespace: false, line_start: false }
+        if settings.line_start && captures.len() > 0 {
+            let at = captures[0].span.start()
+            if at > first_text[line_at(starts, at) - 1] { continue }
+        }
+        // A test or suite that `tags.scm` does not define, as a call in JavaScript, still owns the markers
+        // on it.
+        if query.named(contents, captures, .Test, .TestName, settings.quoted_test) is .Some((node, name)) {
+            if query.first(captures, .Open) is .Some(_) {
+                opened.push(Opened { start: node.span.start(), index: syntax.tests.len(), declaration: syntax.declarations.len() })
+            }
+            syntax.declarations.push(SyntaxDeclaration { name: name.clone(), span: node.span, parent_start: node.parent_start })
+            let derived = query.first(captures, .Derived).is_some()
+            syntax.tests.push(NamedTest { node: Named { name: name.clone(), span: node.span }, derived })
+        }
+        if query.named(contents, captures, .Namespace, .NamespaceName, settings.quoted_namespace) is .Some((node, name)) {
+            syntax.declarations.push(SyntaxDeclaration { name: name.clone(), span: node.span, parent_start: node.parent_start })
+            syntax.namespaces.push(Named { name: name.clone(), span: node.span })
+        }
+        if query.first(captures, .Close) is .Some(close) { closes.push(close.span.end()) }
+        if query.first(captures, .Excluded) is .Some(node) { syntax.excluded.push(node.span) }
+        if query.first(captures, .ModulePath) is .Some(path) {
+            if query.named(contents, captures, .Module, .ModuleName, false) is .Some((node, name)) {
+                let file = text_at(contents, path.span.start(), path.span.end())
+                syntax.modules.push(NamedModule { module: Named { name: name.clone(), span: node.span }, file })
+            }
+        }
+        if query.named(contents, captures, .Definition, .Name, false) is .Some((node, text)) {
+            // A selector list in CSS can take several lines.
+            syntax.declarations.push(SyntaxDeclaration { name: one_line(text), span: node.span, parent_start: node.parent_start })
+        }
+    }
+    extend(mut syntax, contents, starts, first_text, opened, closes)
+    syntax
+}
+
+/// `text` without its first and its last character.
+priv fn unquoted(text: str) -> str {
+    if text.is_empty() { return "" }
+    let start = std.text.decode_char(text, 0).len
+    let end = text.floor_char_boundary(text.len() - 1)
+    let inside = ""
+    if start < end { inside.push(text[start..end]) }
+    inside
+}
+
+/// The words of `text` with one space between them.
+priv fn one_line(text: str) -> str {
+    let line = ""
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let decoded = std.text.decode_char(text, at)
+        if std.text.is_whitespace(decoded.c) {
+            push_word(mut line, text[start..at])
+            start = at + decoded.len
+        }
+        at += decoded.len
+    }
+    push_word(mut line, text[start..])
+    line
+}
+
+priv fn push_word(mut line: str, word: str) {
+    if word.is_empty() { return }
+    if !line.is_empty() { line.push(" ") }
+    line.push(word)
+}
+
+/// Extends each test in `opened` over its body to one of `closes`, the ends of the nodes that can end one: a
+/// grammar that does not know the runner's syntax can read the first line of a test, the lines of its body
+/// and its end as nodes side by side. Such a grammar can also hide the end, or the start of the next test,
+/// so the lines decide what the body is. A test without a body keeps the lines of its own node.
+priv fn extend(mut syntax: Syntax, contents: [u8], starts: [u64], first_text: [u64], move opened: Vec<Opened>, move closes: Vec<u64>) {
+    opened.sort_by({ a, b => a.start.cmp(b.start) })
+    closes.sort()
+    for i in 0..opened.len() {
+        let each = opened[i]
+        let own = cut(syntax.tests[each.index].node.span, contents.len())
+        let until = if i + 1 < opened.len() { std.num.min(opened[i + 1].start, contents.len()) } else { contents.len() }
+        let line = line_at(starts, own.start)
+        let indent = first_text[line - 1] - starts[line - 1]
+        if body_end(contents, own, indent, until, closes) is .Some(end) {
+            if engine.Span.new(own.start, end) is .Some(span) {
+                syntax.tests[each.index].node.span = span
+                syntax.declarations[each.declaration].span = span
+            }
+        }
+    }
+}
+
+/// The end of the body of the test at `own`, whose line is indented by `indent`, before `until`: the first of
+/// `closes` on the same line, else the one that ends with the first text of the first line that is not
+/// indented deeper than the test. The body holds no other text of `own`, as `@test`.
+priv fn body_end(contents: [u8], own: Range, indent: u64, until: u64, closes: [u64]) -> Option<u64> {
+    let word = contents[own.start..own.end]
+    let start = own.end
+    while start < until {
+        let feed = std.bytes.find_byte(contents, start, until, '\n')
+        let end = std.num.min(feed + 1, until)
+        let next = closes.partition_point({ close => close <= start })
+        let close: Option<u64> = if next < closes.len() { .Some(closes[next]) } else { .None }
+        if start == own.end {
+            if close is .Some(at) { if at <= end { return close } }
+        } else {
+            let text = start
+            while text < end && is_gap(contents[text]) { text += 1 }
+            let first = text
+            while first < end && is_blank(contents[first]) { first += 1 }
+            if first < end {
+                let length = word.len()
+                if length > 0 && length <= end - start && std.bytes.find(contents, start, end, word) < end { return .None }
+                if text - start <= indent { return if close == Option.Some(text + 1) { close } else { .None } }
+            }
+        }
+        start = end
+    }
+    .None
+}

@@ -1,6 +1,6 @@
 ---
 title: Index code links and test declarations from grammar events
-status: todo
+status: in-progress
 type: task
 tags:
   - blood
