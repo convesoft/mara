@@ -561,6 +561,10 @@ async function checkSources(scratch) {
     fs.mkdirSync(file("target/native/x64/work"), { recursive: true });
     for (const name of fs.readdirSync(work).filter((name) => name.endsWith(".stamp")))
       fs.copyFileSync(path.join(work, name), file(`target/native/x64/work/${name}`));
+    // The compiler of the finished build, which must not outlive a failed one.
+    const compiler = file("target/native/x64/bin/clang");
+    fs.mkdirSync(path.dirname(compiler));
+    fs.copyFileSync(native("x64", "bin/clang"), compiler);
     const env = { ...process.env, XDG_CACHE_HOME: file("cache") };
     const downloads = file("cache/mara-build/native");
     fs.mkdirSync(downloads, { recursive: true });
@@ -569,8 +573,13 @@ async function checkSources(scratch) {
     const libraries = file("target/native/x64/lib");
     row(
       `sources/${id}`,
-      { refused: true, says: true, libraries: [] },
-      { refused: status !== 0, says: stderr.includes(says), libraries: fs.readdirSync(libraries) },
+      { refused: true, says: true, libraries: [], compiler: false },
+      {
+        refused: status !== 0,
+        says: stderr.includes(says),
+        libraries: fs.readdirSync(libraries),
+        compiler: fs.existsSync(compiler),
+      },
     );
     return fs.readdirSync(downloads);
   };

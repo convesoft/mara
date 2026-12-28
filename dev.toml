@@ -71,6 +71,10 @@ weight = "light"
 needs = [{ project = "crates", task = "build" }]
 run = "node reference/blood.mjs {args}"
 
+# The native libraries of the port, in the stock Ubuntu 22.04 for x64 and arm64.
+[task.verify.variant.native]
+run = "node reference/native.mjs {args}"
+
 # Whole processes, timed alone. The performance suite checks work counts and limits instead.
 [task.benchmark.variant.cli]
 needs = [

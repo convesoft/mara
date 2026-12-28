@@ -5,6 +5,8 @@
 #
 #   bin/clang     Clang for this target, with the headers and libraries below. Give it to
 #                 scripts/blood as BLOOD_CC. The directory may be copied or moved as a whole.
+#                 Missing until every part is built, so that no program links parts of an
+#                 unfinished build
 #   include/, lib/lib{mara_grammars,curl,ssl,crypto}.a
 #   licenses/     the license texts of all that a program links from here: every file belongs in a
 #                 package with such a program. From the sources that were built, but for those of
@@ -37,7 +39,7 @@ done
 out=$root/target/native/$target
 work=$out/work
 downloads=${XDG_CACHE_HOME:-$HOME/.cache}/mara-build/native
-mkdir -p "$out"/{bin,lib,include,licenses} "$work" "$downloads"
+mkdir -p "$out"/{bin,build,lib,include,licenses} "$work" "$downloads"
 exec {lock}>"$work/lock"
 flock "$lock"
 jobs=${JOBS:-$(nproc)}
@@ -73,7 +75,7 @@ step() {
     shift
     key=$({ clang --version; cat "$here/build.sh" "$here/sources.tsv" "$@"; } | sha256sum)
     if [[ -f $work/$name.stamp && $(<"$work/$name.stamp") == "$key" ]]; then return; fi
-    rm -f "${work:?}/${name:?}.stamp"
+    rm -f "${work:?}/${name:?}.stamp" "${out:?}/bin/clang"
     # Not in a condition, where `set -e` would not hold inside the function.
     ("$name") >"$work/$name.log" 2>&1 &
     if ! wait $!; then
@@ -109,7 +111,7 @@ sysroot() {
     mv "$new" "$out/sysroot"
 
     # Finds everything beside itself. What it compiles names no path of this machine.
-    cat >"$out/bin/clang.new" <<EOF
+    cat >"$out/build/clang" <<EOF
 #!/bin/sh
 # Written by scripts/native/build.sh: Clang for $triple with glibc 2.35.
 here=\$(cd "\$(dirname "\$0")/.." && pwd -P)
@@ -118,8 +120,7 @@ exec "$(command -v clang)" --target=$triple --sysroot="\$here/sysroot" \\
     -isystem "\$here/include" -L"\$here/lib" -ffile-prefix-map="\$here"=/native \\
     -Wno-unused-command-line-argument "\$@"
 EOF
-    chmod +x "$out/bin/clang.new"
-    mv -f "$out/bin/clang.new" "$out/bin/clang"
+    chmod +x "$out/build/clang"
 }
 
 # TLS 1.2 and 1.3 only. The library reads no openssl.cnf and loads no provider from the disk.
@@ -127,7 +128,7 @@ openssl() {
     unpack "$(source_file openssl.tar.gz)" "$work/openssl"
     cd "$work/openssl"
     # By its name alone: OpenSSL writes the command of the compiler into the library.
-    export PATH=$out/bin:$PATH CC=clang AR=llvm-ar RANLIB=llvm-ranlib
+    export PATH=$out/build:$PATH CC=clang AR=llvm-ar RANLIB=llvm-ranlib
     ./Configure "$openssl_target" --prefix=/nonexistent/mara --libdir=lib \
         --openssldir=/nonexistent/mara no-shared no-tests no-docs no-apps no-module no-engine \
         no-legacy no-autoload-config no-ssl3 no-tls1 no-tls1_1 no-dtls no-quic no-comp -fPIC
@@ -153,7 +154,7 @@ libcurl() {
     export PKG_CONFIG_LIBDIR=/nonexistent
     cmake -S "$work/curl" -B "$work/curl-build" "${off[@]}" \
         -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR="$machine" \
-        -DCMAKE_C_COMPILER="$out/bin/clang" -DCMAKE_AR="$(command -v llvm-ar)" \
+        -DCMAKE_C_COMPILER="$out/build/clang" -DCMAKE_AR="$(command -v llvm-ar)" \
         -DCMAKE_RANLIB="$(command -v llvm-ranlib)" -DCMAKE_FIND_ROOT_PATH="$out;$out/sysroot" \
         -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
         -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY \
@@ -210,7 +211,7 @@ grammars() {
     [[ -z $added ]] || fail "Cargo.lock of the repository does not hold: $added"
 
     export CARGO_TARGET_DIR=$work/cargo
-    export "CC_$variable=$out/bin/clang" "AR_$variable=$(command -v llvm-ar)"
+    export "CC_$variable=$out/build/clang" "AR_$variable=$(command -v llvm-ar)"
     export "CFLAGS_$variable=-ffile-prefix-map=$cargo_home=/cargo"
     # The standard library of the target comes from sources.tsv, so rustup needs no other target.
     printf -v flags '%s\x1f' "--sysroot=$rust" "--remap-path-prefix=$work=/native" \
@@ -269,4 +270,8 @@ wait "$transport" || status=1
 [[ $status == 0 ]] || exit 1
 step notices "${crates[@]}" "$here/licenses.mjs" "$root/packages/mara-npm/licenses/gcc/"* \
     "$root/packages/mara-npm/scripts/third-party-licenses.mjs"
+if [[ ! -f $out/bin/clang ]]; then
+    cp "$out/build/clang" "$out/bin/clang.new"
+    mv -f "$out/bin/clang.new" "$out/bin/clang"
+fi
 echo "$out/bin/clang"
