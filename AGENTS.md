@@ -12,7 +12,7 @@ Build with `dev build`, which writes `target/debug/mara`. Run one Rust suite wit
 
 | Command | Tools and environment | Duration | Tests run | Report format and path if any |
 | --- | --- | --- | --- | --- |
-| `dev test` | The full suites of every project. | 45 to 60 s | 1,107 nextest and 219 Vitest cases. The ignored `_64x` tests stay out. | JUnit in `target/nextest/default/junit.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
+| `dev test` | The full suites of every project. | 45 to 60 s | 1,107 nextest and 220 Vitest cases. The ignored `_64x` tests stay out. | JUnit in `target/nextest/default/junit.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
 | `dev test --changed --variant affected` | The tests that a change since `origin/main` can affect. `--base <ref>` changes the base for `dev`'s project selection; inside `crates/`, `cargo-affected` ignores `--base` and `DEV_BASE` and diffs against [the baseline](docs/distribution.mara.md#select-tests-locally). Needs cargo-affected and a baseline. | 28 to 88 s | 102 of `mara`'s 812 nextest cases for a narrow edit, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `dev test`. | Those of `dev test`, for the suites that ran. |
 | `dev evidence` | `dev test`, then its reports as Mara evidence of the candidate. | `dev test` and 26 s | Those of `dev test`, or of the projects you name. | Rows of the result views as JSON in `target/evidence/`, [combined from those of `dev test`](docs/distribution.mara.md#combine-the-local-test-reports). |
 | `dev check` | Formatting, lint and types. | 17 s | None. | None. |
