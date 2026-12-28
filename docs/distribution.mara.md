@@ -449,6 +449,7 @@ On each native platform that [Packages](#packages) lists for a published version
 
 - **Decision** Review differences in library diagnostics case by case. Record both messages and the reason each change is harmless. Preserve Mara's diagnostic codes, locations, exit status and structured results.
 - **Decision** Require identical items, links and written bytes, including Markdown and TOML outside the edited spans. Keep the [existing comparison](#01MAYBZGPH9R19GWBBYAW04QP7) and inspect every difference.
+- **Decision** Compare the complete case list, including [the command that remains in Rust](migration.mara.md#01MAZ0CWMY8XPPYNPQ1QR0NDFP). Identify where its absence changes a listing, instructions or an attempted invocation. Keep every other assertion in the same case.
 - **Rejected** Skipping a group of reference cases. A different parser can accept the same input but attach a link to another item.
 
 ---
@@ -477,7 +478,7 @@ On each native platform that [Packages](#packages) lists for a published version
 | ID | ADR-PORT-PROOF |
 | Status | Accepted |
 
-- **Decision** List each contract that only Rust checks at the pinned revision. For each, name the replacement check and record its result on the same Blood revision as the other suites.
+- **Decision** List each contract that only Rust checks at the pinned revision. For every shared contract, name the replacement check and record its result on the same Blood revision as the other suites. Keep [conversion](migration.mara.md#01MAZ0CWMY8XPPYNPQ1QR0NDFP) results with Rust. An assertion about shared behavior still needs Blood evidence even when the test also exercises conversion.
 - **Decision** Test through the executable when the effect is observable there. Test the pure engine on in-memory inputs for the remaining behavior. Replace a compiler guarantee with a check of the same restriction.
 - **Rejected** Treating every pass under `MARA_BIN` as evidence for Blood. The unit tests and the suites of `mara-engine` and `mara-in-process` still call Rust.
 
@@ -688,7 +689,7 @@ On each native platform that [Packages](#packages) lists for a published version
 
 - **Decision** Leave the Rust implementation and its tests unchanged. When the pinned build demonstrably violates a Mara contract, reproduce the defect on a disposable project and check the Blood result against that contract. Keep both results and the regression case. Keep all existing suites, limits and comparisons.
 - **Decision** A final UTF-8 character may occupy several bytes. An otherwise permitted item deletion must remove the intended range without panicking or changing any unrelated byte. Keep all checks for incoming references and for changes during the edit.
-- **Decision** After an interruption, a conversion must preserve each inverse relation whether the document that asserts it sorts before or after its target. Compare the rerun with every byte of an uninterrupted conversion, including the report. Keep the approved file formats and write order.
+- **Decision** Keep the interrupted conversion cases as evidence about Rust. The maintainer has kept [project conversion in Rust alone](migration.mara.md#01MAZ0CWMY8XPPYNPQ1QR0NDFP). No Blood recovery changes or report entries are required.
 - **Rejected** Fixing the Rust reference first or accepting the loss of a relation to match a successful Rust exit. The reference remains available for comparison. An unexplained difference still needs [review](#01MAYP88FBNBSZQ5QSV6HVH908).
 
 ---
