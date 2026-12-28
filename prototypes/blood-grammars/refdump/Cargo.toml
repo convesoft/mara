@@ -1,0 +1,8 @@
+[package]
+name = "refdump"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+mara = { path = "../../../crates/mara" }
+mara-engine = { path = "../../../crates/mara-engine" }
+[workspace]

@@ -1,0 +1,9 @@
+Package {
+    name: "proto"
+    entry: "proto.main"
+    deps: [Dep { name: "regex", source: .Blood }]
+    ffi: Ffi {
+        symbols: ["ts_*", "wasm_engine_new", "malloc", "free", "memcpy", "mara_*"]
+        linux: Link { libs: ["tree-sitter", "wasmtime", "m", "dl", "pthread"], ld_flags: ["-Lvendor/lib", "-pthread"] }
+    }
+}

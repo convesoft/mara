@@ -1,0 +1,409 @@
+/// proto <language> <wasm> <tags> <tests|-> <list> [budget_ms]: what the grammar finds in each file.
+namespace proto
+
+enum Failure { Load { why: str } }
+
+struct Range { from: u64, to: u64 }
+struct Declaration { from: u64, to: u64, parent: i64, name: str }
+struct Test { from: u64, to: u64, name: str, derived: bool }
+struct Named { from: u64, to: u64, name: str, file: str }
+
+enum Arg { Capture { id: u32 }, Text { value: str } }
+/// One predicate. `operator` is without `not-`, `any-` and `?`.
+struct Predicate { operator: str, positive: bool, any: bool, capture: u32, args: Vec<Arg>, matcher: Option<regex.Matcher> }
+struct Pattern { predicates: Vec<Predicate>, settings: Vec<str> }
+struct Query { raw: u64, names: Vec<str>, patterns: Vec<Pattern> }
+
+struct Found { pattern: u64, captures: Vec<QueryCapture> }
+
+fn c_bytes(at: u64, len: u64) -> Vec<u8> needs { std.Unsafe } {
+    let out = Vec.with_capacity<u8>(len)
+    for i in 0..len { out.push(std.ffi.Ptr.read_at(std.ffi.Ptr.from_raw<u8>(at), i)) }
+    out
+}
+
+fn c_text(at: u64) -> str needs { std.Unsafe } {
+    if at == 0 { return "" }
+    let len = 0u64
+    while std.ffi.Ptr.read_at(std.ffi.Ptr.from_raw<u8>(at), len) != 0u8 { len += 1 }
+    std.text.from_utf8(c_bytes(at, len)) ?? "?"
+}
+
+fn new_query(language: u64, source: str) -> Query needs { Ts, std.Unsafe } fails { Failure } {
+    let offset = 0u32
+    let error = 0u32
+    let raw = Ts.query_new(language, std.bytes.of_str(source), source.len().to_u32(), mut offset, mut error)
+    if raw == 0 { fail .Load { why: "query error $error at $offset" } }
+    let names: Vec<str> = []
+    for i in 0..Ts.capture_count(raw) {
+        let len = 0u32
+        let at = Ts.capture_name(raw, i, mut len)
+        names.push(std.text.from_utf8(c_bytes(at, len.to_u64())) ?? "?")
+    }
+    let patterns: Vec<Pattern> = []
+    for i in 0..Ts.pattern_count(raw) {
+        let count = 0u32
+        let steps = Ts.predicates(raw, i, mut count)
+        let pattern = Pattern { predicates: [], settings: [] }
+        let args: Vec<Arg> = []
+        for s in 0..count {
+            let step = std.ffi.Ptr.read_at(std.ffi.Ptr.from_raw<Step>(steps), s.to_u64())
+            if step.kind == 1 { args.push(.Capture { id: step.value }) }
+            if step.kind == 2 {
+                let len = 0u32
+                let at = Ts.string_value(raw, step.value, mut len)
+                args.push(.Text { value: std.text.from_utf8(c_bytes(at, len.to_u64())) ?? "?" })
+            }
+            if step.kind == 0 {
+                add_predicate(mut pattern, args)?
+                args = []
+            }
+        }
+        patterns.push(pattern)
+    }
+    Query { raw, names, patterns }
+}
+
+fn add_predicate(mut pattern: Pattern, args: Vec<Arg>) fails { Failure } {
+    let .Text { value: written } = args[0] else { return }
+    if written == "set!" {
+        for a in args[1..args.len()] { if a is .Text { value } { pattern.settings.push(value.clone()); return } }
+        return
+    }
+    if !written.ends_with("?") { return }
+    let operator = written[0..written.len() - 1].clone()
+    let any = false
+    let positive = true
+    if operator == "any-of" || operator == "not-any-of" {
+        positive = operator == "any-of"
+        operator = "any-of"
+    } else {
+        if operator.starts_with("any-") { any = true; operator = operator[4..operator.len()].clone() }
+        if operator.starts_with("not-") { positive = false; operator = operator[4..operator.len()].clone() }
+    }
+    if operator != "eq" && operator != "match" && operator != "any-of" { return }
+    let .Capture { id } = args[1] else { return }
+    let matcher: Option<regex.Matcher> = .None
+    if operator == "match" {
+        if args[2] is .Text { value } {
+            matcher = .Some(regex.Matcher.compile(value, regex.CompileOptions { budget: .Runtime }) catch {
+                regex.Refused { why, .. } => fail Failure.Load { why: "regex refused: $value" }
+            })
+        }
+    }
+    pattern.predicates.push(Predicate { operator, positive, any, capture: id, args: args.slice(2, args.len()), matcher })
+}
+
+fn node_text(node: Node, contents: [u8]) -> Vec<u8> needs { Ts } {
+    contents[Ts.start_byte(node).to_u64()..Ts.end_byte(node).to_u64()].to_vec()
+}
+
+fn holds(p: Predicate, found: Found, contents: [u8]) -> bool needs { Ts } {
+    let texts: Vec<Vec<u8>> = []
+    for c in found.captures { if c.index == p.capture { texts.push(node_text(c.node, contents)) } }
+    let others: Vec<Vec<u8>> = []
+    let paired = false
+    if p.operator == "eq" {
+        if p.args[0] is .Capture { id } {
+            paired = true
+            for c in found.captures { if c.index == id { others.push(node_text(c.node, contents)) } }
+        }
+    }
+    let count = if paired { std.num.min(texts.len(), others.len()) } else { texts.len() }
+    for i in 0..count {
+        let same = if p.operator == "match" {
+            if p.matcher is .Some(m) { regex.is_match_bytes(m, texts[i]) } else { false }
+        } else if paired { texts[i] == others[i] } else {
+            let any = false
+            for a in p.args { if a is .Text { value } { if texts[i] == std.bytes.of_str(value).view_of() { any = true } } }
+            any
+        }
+        if same != p.positive && !p.any { return false }
+        if same == p.positive && p.any { return true }
+    }
+    !paired || texts.len() == others.len()
+}
+
+struct Worker {
+    parser: u64, query: Query, definitions: Vec<bool>, name: i64,
+    case: i64, test_name: i64, derived: i64, open: i64, close: i64, excluded: i64,
+    space: i64, space_name: i64, module: i64, module_name: i64, module_path: i64,
+}
+
+fn index_of(names: Vec<str>, name: str) -> i64 {
+    for i in 0..names.len() { if names[i] == name { return i.to_i64() } }
+    -1
+}
+
+fn load(language: str, wasm: Vec<u8>, tags: str, tests: str) -> Worker needs { Ts, std.Unsafe, std.mem.Arena } fails { Failure } {
+    let error = WasmError { kind: 0, message: 0 }
+    let store = Ts.store_new(Ts.engine_new(), mut error)
+    if store == 0 { fail .Load { why: c_text(error.message) } }
+    let name = std.ffi.CStr.from_str(language) catch { std.Malformed { .. } => fail Failure.Load { why: "name" } }
+    let grammar = Ts.load_language(store, name, wasm, wasm.len().to_u32(), mut error)
+    if grammar == 0 { fail .Load { why: "${c_text(error.message)}" } }
+    let abi = Ts.abi_version(grammar)
+    if abi < 13 || abi > 15 { fail .Load { why: "ABI $abi" } }
+    let query = new_query(grammar, if tests == "" { tags.clone() } else { "$tags\n$tests" })?
+    let parser = Ts.parser_new()
+    Ts.set_store(parser, store)
+    if !Ts.set_language(parser, grammar) { fail .Load { why: "set_language" } }
+    let definitions: Vec<bool> = []
+    for n in query.names { definitions.push(n.starts_with("definition.")) }
+    Worker {
+        parser, definitions, name: index_of(query.names, "name"), case: index_of(query.names, "test.definition"), test_name: index_of(query.names, "test.name"),
+        derived: index_of(query.names, "test.derived"), open: index_of(query.names, "test.open"), close: index_of(query.names, "test.close"), excluded: index_of(query.names, "test.excluded"),
+        space: index_of(query.names, "namespace.definition"), space_name: index_of(query.names, "namespace.name"),
+        module: index_of(query.names, "test.module.definition"), module_name: index_of(query.names, "test.module.name"), module_path: index_of(query.names, "test.module.path"),
+        query,
+    }
+}
+
+fn captured(found: Found, index: i64) -> Option<Node> {
+    for c in found.captures { if c.index.to_i64() == index { return .Some(c.node) } }
+    .None
+}
+
+/// The text from the first to the last node of the capture.
+fn capture_text(found: Found, index: i64, contents: [u8]) -> Option<str> needs { Ts } {
+    let from: Option<u64> = .None
+    let to = 0u64
+    for c in found.captures {
+        if c.index.to_i64() == index {
+            if from is .None { from = .Some(Ts.start_byte(c.node).to_u64()) }
+            to = Ts.end_byte(c.node).to_u64()
+        }
+    }
+    let .Some(start) = from else { return .None }
+    .Some(std.text.from_utf8(contents[start..to].to_vec()) ?? "?")
+}
+
+fn declaration(node: Node, name: str) -> Declaration needs { Ts } {
+    let parent = Ts.parent(node)
+    Declaration {
+        from: Ts.start_byte(node).to_u64(), to: Ts.end_byte(node).to_u64(),
+        parent: if parent.id == 0 { -1 } else { Ts.start_byte(parent).to_i64() }, name: name.clone(),
+    }
+}
+
+fn starts_line(contents: [u8], at: u64) -> bool {
+    let i = at
+    while i > 0 && (contents[i - 1] == ' ' || contents[i - 1] == '\t') { i -= 1 }
+    i == 0 || contents[i - 1] == '\n'
+}
+
+/// Prints what the file holds, in the order and form of the Rust program.
+fn outline(w: Worker, contents: Vec<u8>, budget_ms: u64, mut out: std.bytes.Bytes) needs { Ts, std.Unsafe } {
+    // Blood gives no address of a buffer, so C gets a copy of the file in memory of its own.
+    let copy = Ts.malloc(contents.len() + 1)
+    let _ = Ts.copy(copy, contents, contents.len())
+    defer Ts.free(copy)
+    let payload = Ts.malloc(24)
+    defer Ts.free(payload)
+    let deadline = std.perf.now_ns() + budget_ms * 1_000_000
+    std.ffi.MutPtr.write(std.ffi.MutPtr.from_raw<Job>(payload), Job { at: copy, len: contents.len(), deadline })
+    let input = Input { payload, read: Ts.read_callback().raw(), encoding: 0, decode: 0 }
+    let limit = Progress { payload, callback: Ts.progress_callback().raw() }
+    let tree = Ts.parse(w.parser, 0, input, limit)
+    Ts.parser_reset(w.parser)
+    if tree == 0 { out.push_str("failed\n"); return }
+    defer Ts.tree_delete(tree)
+
+    let comments: Vec<Range> = []
+    let attributes: Vec<Range> = []
+    let cursor = Ts.walk(Ts.root(tree))
+    let walking = true
+    while walking {
+        let node = Ts.walk_node(cursor)
+        let kind = c_text(Ts.node_type(node))
+        let from = Ts.start_byte(node).to_u64()
+        let to = Ts.end_byte(node).to_u64()
+        let leaf = true
+        match kind {
+            "comment" | "line_comment" | "block_comment" => comments.push(Range { from, to }),
+            "attribute_item" | "inner_attribute_item" | "decorator" | "annotation" | "marker_annotation" | "attribute_list" => attributes.push(Range { from, to }),
+            "start_tag" | "self_closing_tag" | "end_tag" => (),
+            _ => {
+                if kind == "doc_comment" && to - from >= 2 && contents[from] == '/' && contents[from + 1] == '/' {
+                    comments.push(Range { from, to })
+                } else { leaf = false }
+            }
+        }
+        if !leaf && Ts.first_child(mut cursor) { continue }
+        while !Ts.next_sibling(mut cursor) {
+            if !Ts.to_parent(mut cursor) { walking = false; break }
+        }
+    }
+    Ts.walk_delete(mut cursor)
+
+    let declarations: Vec<Declaration> = []
+    let tests: Vec<Test> = []
+    let excluded: Vec<Range> = []
+    let spaces: Vec<Named> = []
+    let modules: Vec<Named> = []
+    let opened: Vec<(u64, u64)> = []
+    let closes: Vec<Range> = []
+    let matches = Ts.cursor_new()
+    defer Ts.cursor_delete(matches)
+    Ts.exec(matches, w.query.raw, Ts.root(tree), limit)
+    let raw = QueryMatch { id: 0, pattern: 0, count: 0, captures: 0 }
+    while Ts.next_match(matches, mut raw) {
+        let found = Found { pattern: raw.pattern.to_u64(), captures: [] }
+        for i in 0..raw.count { found.captures.push(std.ffi.Ptr.read_at(std.ffi.Ptr.from_raw<QueryCapture>(raw.captures), i.to_u64())) }
+        let pattern = w.query.patterns[found.pattern]
+        let all = true
+        for p in pattern.predicates { if !holds(p, found, contents) { all = false; break } }
+        if !all { continue }
+        if pattern.settings.contains("line.start") && found.captures.len() > 0 {
+            if !starts_line(contents, Ts.start_byte(found.captures[0].node).to_u64()) { continue }
+        }
+        if captured(found, w.case) is .Some(node) {
+            if capture_text(found, w.test_name, contents) is .Some(text) {
+                let name = unquote(text, pattern.settings.contains("test.name.quoted"))
+                declarations.push(declaration(node, name))
+                if captured(found, w.open).is_some() { opened.push((tests.len(), declarations.len() - 1)) }
+                tests.push(Test { from: Ts.start_byte(node).to_u64(), to: Ts.end_byte(node).to_u64(), name, derived: captured(found, w.derived).is_some() })
+            }
+        }
+        if captured(found, w.space) is .Some(node) {
+            if capture_text(found, w.space_name, contents) is .Some(text) {
+                let name = unquote(text, pattern.settings.contains("namespace.name.quoted"))
+                declarations.push(declaration(node, name))
+                spaces.push(Named { from: Ts.start_byte(node).to_u64(), to: Ts.end_byte(node).to_u64(), name, file: "" })
+            }
+        }
+        if captured(found, w.close) is .Some(node) { closes.push(Range { from: Ts.start_byte(node).to_u64(), to: Ts.end_byte(node).to_u64() }) }
+        if captured(found, w.excluded) is .Some(node) { excluded.push(Range { from: Ts.start_byte(node).to_u64(), to: Ts.end_byte(node).to_u64() }) }
+        if captured(found, w.module) is .Some(node) {
+            if capture_text(found, w.module_name, contents) is .Some(name) {
+                if captured(found, w.module_path) is .Some(path) {
+                    modules.push(Named { from: Ts.start_byte(node).to_u64(), to: Ts.end_byte(node).to_u64(), name, file: std.text.from_utf8(node_text(path, contents)) ?? "?" })
+                }
+            }
+        }
+        for c in found.captures {
+            if w.definitions[c.index.to_u64()] {
+                if capture_text(found, w.name, contents) is .Some(name) { declarations.push(declaration(c.node, one_line(name))) }
+                break
+            }
+        }
+    }
+    if std.perf.now_ns() >= deadline { out.push_str("failed\n"); return }
+    extend(mut tests, mut declarations, contents, mut opened, mut closes)
+
+    for x in comments { out.push_str("comment ${x.from} ${x.to}\n") }
+    for x in attributes { out.push_str("attribute ${x.from} ${x.to}\n") }
+    for x in declarations { out.push_str("declaration ${x.from} ${x.to} ${x.parent} ${escaped(x.name)}\n") }
+    for x in tests { out.push_str("test ${x.from} ${x.to} ${x.derived} ${escaped(x.name)}\n") }
+    for x in excluded { out.push_str("excluded ${x.from} ${x.to}\n") }
+    for x in spaces { out.push_str("namespace ${x.from} ${x.to} ${escaped(x.name)}\n") }
+    for x in modules { out.push_str("module ${x.from} ${x.to} ${escaped(x.name)} ${escaped(x.file)}\n") }
+}
+
+fn unquote(text: str, quoted: bool) -> str {
+    if !quoted { return text.clone() }
+    let out = ""
+    let count = 0u64
+    for _ in text.chars() { count += 1 }
+    if count < 2 { return "" }
+    let from = text.floor_char_boundary(std.text.decode_char(text, 0).len)
+    let to = text.floor_char_boundary(text.len() - 1)
+    out.push(text[from..to])
+    out
+}
+
+fn one_line(text: str) -> str {
+    let words: Vec<str> = []
+    let word = ""
+    for line in text.replace("\t", " ").replace("\r", " ").replace("\n", " ").split(" ") { if line != "" { words.push(line.clone()) } }
+    std.text.join(words, " ")
+}
+
+fn escaped(text: str) -> str {
+    let hex = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(text) {
+        if b >= 33 && b < 127 && b != '%' { out.push_byte(b) } else {
+            out.push_byte('%')
+            out.push_byte(hex.byte((b >> 4).to_u64()))
+            out.push_byte(hex.byte((b & 15).to_u64()))
+        }
+    }
+    out.to_str() ?? "?"
+}
+
+fn extend(mut tests: Vec<Test>, mut declarations: Vec<Declaration>, contents: [u8], mut opened: Vec<(u64, u64)>, mut closes: Vec<Range>) {
+    opened.sort_by { a, b => tests[a.0].from.cmp(tests[b.0].from) }
+    closes.sort_by { a, b => a.to.cmp(b.to) }
+    for i in 0..opened.len() {
+        let (which, declared) = opened[i]
+        let until = if i + 1 < opened.len() { tests[opened[i + 1].0].from } else { contents.len() }
+        if body_end(contents, tests[which].from, tests[which].to, until, closes) is .Some(end) {
+            tests[which].to = end
+            declarations[declared].to = end
+        }
+    }
+}
+
+fn indent(line: [u8]) -> u64 {
+    let i = 0u64
+    while i < line.len() && (line[i] == ' ' || line[i] == '\t') { i += 1 }
+    i
+}
+
+fn body_end(contents: [u8], from: u64, to: u64, until: u64, closes: Vec<Range>) -> Option<u64> {
+    let line = from
+    while line > 0 && contents[line - 1] != '\n' { line -= 1 }
+    let test_indent = indent(contents[line..contents.len()])
+    if to > until { return .None }
+    let start = to
+    let first = true
+    while start < until {
+        let end = start
+        while end < until && contents[end] != '\n' { end += 1 }
+        if end < until { end += 1 }
+        let depth = indent(contents[start..end])
+        let close: Option<u64> = .None
+        for c in closes { if c.to > start { close = .Some(c.to); break } }
+        let blank = true
+        for b in contents[start..end] { if b != ' ' && b != '\t' && b != '\n' && b != '\r' && b != 12 { blank = false; break } }
+        if first {
+            if close is .Some(c) { if c <= end { return close } }
+        } else if !blank {
+            let size = to - from
+            let at = start
+            while at + size <= end { if contents[at..at + size] == contents[from..to] { return .None }; at += 1 }
+            if depth <= test_indent {
+                if close is .Some(c) { if c == start + depth + 1 { return close } }
+                return .None
+            }
+        }
+        first = false
+        start = end
+    }
+    .None
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, Ts, std.Unsafe, std.mem.Arena } {
+        let a = std.os.args()
+        let budget = if a.len() > 5 { std.num.parse_u64(a[5]) ?? 60_000 } else { 60_000 }
+        let started = std.perf.now_ns()
+        let wasm = std.sys.Fs.read(a[1])?
+        let tags = std.sys.Fs.read_text(a[2])?
+        let cases = if a[3] == "-" { "" } else { std.sys.Fs.read_text(a[3])? }
+        let worker = load(a[0], wasm, tags, cases) catch {
+            Failure.Load { why } => { std.sys.Stdio.write_out("unavailable $why\n")?; return 1 }
+        }
+        std.sys.Stdio.eprintln("load_ms ${(std.perf.now_ns() - started) / 1_000_000}")
+        let out = std.bytes.Bytes.new()
+        let begun = std.perf.now_ns()
+        for file in std.sys.Fs.read_text(a[4])?.lines() {
+            out.push_str("file $file\n")
+            outline(worker, std.sys.Fs.read(file)?, budget, mut out)
+        }
+        std.sys.Stdio.write_out(out.view_of())?
+        std.sys.Stdio.eprintln("parse_ms ${(std.perf.now_ns() - begun) / 1_000_000}")
+        0
+    }
+}

@@ -1,0 +1,72 @@
+/// tree-sitter's C interface with its WebAssembly store. Pointers to C objects are plain `u64`.
+namespace proto
+
+@repr(C) @derive(Copy) pub struct WasmError { kind: u32, message: u64 }
+@repr(C) @derive(Copy) pub struct Node { context: [u32; 4], id: u64, tree: u64 }
+@repr(C) @derive(Copy) pub struct TreeCursor { tree: u64, id: u64, context: [u32; 3] }
+@repr(C) @derive(Copy) pub struct QueryCapture { node: Node, index: u32 }
+@repr(C) @derive(Copy) pub struct QueryMatch { id: u32, pattern: u16, count: u16, captures: u64 }
+@repr(C) @derive(Copy) pub struct Step { kind: u32, value: u32 }
+@repr(C) @derive(Copy) pub struct Input { payload: u64, read: u64, encoding: u32, decode: u64 }
+@repr(C) @derive(Copy) pub struct Progress { payload: u64, callback: u64 }
+/// What the callbacks get: the file and when to stop.
+@repr(C) @derive(Copy) pub struct Job { at: u64, len: u64, deadline: u64 }
+
+pub extern service Ts {
+    fn malloc(size: u64) -> u64 = "malloc"
+    fn free(at: u64) = "free"
+    fn copy(to: u64, @ptr from: [u8], size: u64) -> u64 = "memcpy"
+    fn engine_new() -> u64 = "wasm_engine_new"
+    fn store_new(engine: u64, mut error: WasmError) -> u64 = "ts_wasm_store_new"
+    fn load_language(store: u64, name: std.ffi.CStr, @ptr wasm: [u8], len: u32, mut error: WasmError) -> u64 = "ts_wasm_store_load_language"
+    fn abi_version(language: u64) -> u32 = "ts_language_abi_version"
+    fn parser_new() -> u64 = "ts_parser_new"
+    fn set_store(parser: u64, store: u64) = "ts_parser_set_wasm_store"
+    fn set_language(parser: u64, language: u64) -> bool = "ts_parser_set_language"
+    fn parse(parser: u64, old: u64, move input: Input, move options: Progress) -> u64 = "ts_parser_parse_with_options"
+    fn parser_reset(parser: u64) = "ts_parser_reset"
+    fn tree_delete(tree: u64) = "ts_tree_delete"
+    fn root(tree: u64) -> Node = "ts_tree_root_node"
+    fn node_type(move node: Node) -> u64 = "ts_node_type"
+    fn start_byte(move node: Node) -> u32 = "ts_node_start_byte"
+    fn end_byte(move node: Node) -> u32 = "ts_node_end_byte"
+    fn parent(move node: Node) -> Node = "ts_node_parent"
+    fn walk(move node: Node) -> TreeCursor = "ts_tree_cursor_new"
+    fn walk_delete(mut cursor: TreeCursor) = "ts_tree_cursor_delete"
+    fn walk_node(cursor: TreeCursor) -> Node = "ts_tree_cursor_current_node"
+    fn first_child(mut cursor: TreeCursor) -> bool = "ts_tree_cursor_goto_first_child"
+    fn next_sibling(mut cursor: TreeCursor) -> bool = "ts_tree_cursor_goto_next_sibling"
+    fn to_parent(mut cursor: TreeCursor) -> bool = "ts_tree_cursor_goto_parent"
+    fn query_new(language: u64, @ptr source: [u8], len: u32, mut offset: u32, mut error: u32) -> u64 = "ts_query_new"
+    fn pattern_count(query: u64) -> u32 = "ts_query_pattern_count"
+    fn capture_count(query: u64) -> u32 = "ts_query_capture_count"
+    fn capture_name(query: u64, id: u32, mut len: u32) -> u64 = "ts_query_capture_name_for_id"
+    fn string_value(query: u64, id: u32, mut len: u32) -> u64 = "ts_query_string_value_for_id"
+    fn predicates(query: u64, pattern: u32, mut count: u32) -> u64 = "ts_query_predicates_for_pattern"
+    fn cursor_new() -> u64 = "ts_query_cursor_new"
+    fn cursor_delete(cursor: u64) = "ts_query_cursor_delete"
+    fn exec(cursor: u64, query: u64, move node: Node, options: Progress) = "ts_query_cursor_exec_with_options"
+    fn next_match(cursor: u64, mut found: QueryMatch) -> bool = "ts_query_cursor_next_match"
+    @c_symbol("mara_read") fn read_callback() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
+    @c_symbol("mara_progress") fn progress_callback() -> std.ffi.CFn<fn(u64) -> bool>
+}
+
+/// Gives tree-sitter the rest of the file. `TSPoint` is one 8-byte register.
+@c_fn("mara_read")
+pub fn mara_read(payload: u64, at: u32, _point: u64, count: u64) -> u64 {
+    provide { std.Unsafe } {
+        let job = std.ffi.Ptr.read(std.ffi.Ptr.from_raw<Job>(payload))
+        let from = std.num.min(at.to_u64(), job.len)
+        std.ffi.MutPtr.write(std.ffi.MutPtr.from_raw<u32>(count), (job.len - from).to_u32())
+        job.at + from
+    }
+}
+
+/// Stops the parse or the query once its time is over.
+@c_fn("mara_progress")
+pub fn mara_progress(state: u64) -> bool {
+    provide { std.Unsafe } {
+        let payload = std.ffi.Ptr.read(std.ffi.Ptr.from_raw<u64>(state))
+        std.perf.now_ns() >= std.ffi.Ptr.read(std.ffi.Ptr.from_raw<Job>(payload)).deadline
+    }
+}
