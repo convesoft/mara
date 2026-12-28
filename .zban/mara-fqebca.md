@@ -21,3 +21,7 @@ Check in disposable projects. Compare all 13 grammars, corpus and malformed inpu
 Use ADR-PORT-CALLS. Set completion only after a callback succeeded. Exercise failure, late completion and unrelated success with the same worker registry.
 
 Use the predicate reader and matcher from mara-yfpyaf for the actual grammar queries. Check the profile, load budget and abandonment with real queries as well as modules. Keep all module checks and the existing contract assignment.
+
+## Pins (from mara-4q8znw)
+
+Pass the cached files to `GrammarPin.check(wasm, tags)` and `TestsPin.check(query)` of `blood/engine/config.blood` before anything else reads them. A failure gives the checksum found, for the message of `load` in `crates/mara/src/grammar.rs`. The UTF-8 checks come after the pin checks.

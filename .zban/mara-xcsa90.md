@@ -23,3 +23,10 @@ ADR-PORT-CONVERSION leaves project convert exclusively in Rust. Keep legacy proj
 Run the host checks of mara-7j7vjx on the Blood browser module, including client typing, Chromium parity and unavailable operations. Require every shared assertion that also mentions conversion. Retain all original checks on Rust.
 
 The engine's file snapshot accepts a path with a NUL character and a file below another file, as Rust's engine does. Refuse both in the browser host before it makes the snapshot, with the messages of `Workspace::new` and `checked` in `crates/mara/src/cli/workspace.rs`.
+
+## Digests (from mara-4q8znw)
+
+- The identity of a run (`identity` in `crates/mara/src/rules/browser.rs`) uses `KeyHasher.unnamed()` and `bytes` of `blood/engine/digest.blood` for each part: one byte, 1 in provenance mode and otherwise 0, the project path of each file of the program, then the name and the contents of each file of the private directory, then the time limit in four bytes and the memory and output limits in eight bytes each, the lowest byte first. Use `bytes` for the time limit, not `u32`, which adds no length. No number of files counts.
+- Read the `id` of a supplied run with `Digest.from_hex`, which refuses capitals and any other length.
+- `base` of a write is the text of `Digest.of_bytes` of the supplied contents.
+- `dev verify digest` compares the form of the stream with Rust, not the values of a run.

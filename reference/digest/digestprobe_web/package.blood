@@ -1,0 +1,7 @@
+/// The WebAssembly module of `digestprobe`.
+Package {
+    name: "digestprobe_web"
+    caps: []
+    deps: [Dep { name: "digestprobe", caps: [] }]
+    ffi: Ffi { symbols: ["digestprobe_run"] }
+}

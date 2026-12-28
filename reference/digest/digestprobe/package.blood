@@ -1,0 +1,6 @@
+/// Prints digests and keys of the engine, for reference/digest.mjs. Not part of the port.
+Package {
+    name: "digestprobe"
+    caps: []
+    deps: [Dep { name: "engine", caps: [] }]
+}
