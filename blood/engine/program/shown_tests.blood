@@ -1,0 +1,254 @@
+/// The tokens and trees of the tests as text. Every field and every byte offset shows, after `@`.
+namespace engine.program
+
+priv fn shown_tokens(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for token in tokens(text) {
+        if !out.is_empty() { out.push_str(", ") }
+        out.push_u64(token.at.to_u64())
+        out.push_str(" ")
+        match token.kind {
+            .Ident(name) => out.push_str("name $name")
+            .Number { value, decimal } => {
+                out.push_str(if decimal { "decimal " } else { "number " })
+                out.push_u64(value.to_u64())
+            }
+            .Str(value) => out.push_str("string \"$value\"")
+            .Directive(name) => out.push_str("directive $name")
+            .Doc => out.push_str("doc")
+            .Punct(punct) => out.push_str("`${punct.text()}`")
+            .End => out.push_str("end")
+            .Error(message) => out.push_str("error $message")
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// The whole tree, or `refused`, the offset, the line and column, the source line and the message.
+priv fn shown(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    try {
+        let file = parse(text)?
+        if file.once { out.push_str("once ") }
+        show_items(mut out, file, file.items)
+    } catch {
+        Fault { at, message } => {
+            let place = Lines.new(text).place(text, at)
+            out.push_str("refused @$at ${place.line}:${place.column} \"${place.source_line}\" $message")
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn show_name(mut out: std.bytes.Bytes, name: Name) { out.push_str("${name.text}@${name.at}") }
+
+priv fn show_qualified(mut out: std.bytes.Bytes, name: QualifiedName) {
+    out.push_str("${name.text()}@${name.at}")
+}
+
+priv fn separate(mut out: std.bytes.Bytes, index: u64, separator: str) {
+    if index > 0 { out.push_str(separator) }
+}
+
+priv fn show_attributes(mut out: std.bytes.Bytes, attributes: [Attribute]) {
+    for i in 0..attributes.len() {
+        separate(mut out, i, ", ")
+        show_name(mut out, attributes[i].name)
+        out.push_str(": ")
+        show_qualified(mut out, attributes[i].ty)
+    }
+}
+
+priv fn show_names(mut out: std.bytes.Bytes, names: [Name]) {
+    for i in 0..names.len() {
+        separate(mut out, i, ", ")
+        show_name(mut out, names[i])
+    }
+}
+
+priv fn show_reference(mut out: std.bytes.Bytes, reference: ComponentRef) {
+    show_name(mut out, reference.name)
+    out.push_str("<")
+    for i in 0..reference.args.len() {
+        separate(mut out, i, ", ")
+        show_qualified(mut out, reference.args[i])
+    }
+    out.push_str(">")
+}
+
+priv fn show_items(mut out: std.bytes.Bytes, file: File, items: [Item]) {
+    for i in 0..items.len() {
+        separate(mut out, i, " / ")
+        match items[i] {
+            .Include(include) => out.push_str("include \"${include.path}\"@${include.at}")
+            .Type(decl) => {
+                out.push_str("type ")
+                show_name(mut out, decl.name)
+                match decl.definition {
+                    .Subtype(base) => {
+                        out.push_str(" <: ")
+                        show_qualified(mut out, base)
+                    }
+                    .Union(members) => {
+                        out.push_str(" = ")
+                        for m in 0..members.len() {
+                            separate(mut out, m, " | ")
+                            show_qualified(mut out, members[m])
+                        }
+                    }
+                    .Record(fields) => {
+                        out.push_str(" = [")
+                        show_attributes(mut out, fields)
+                        out.push_str("]")
+                    }
+                }
+            }
+            .Relation(decl) => {
+                out.push_str("relation ")
+                show_names(mut out, decl.names)
+                out.push_str("(")
+                show_attributes(mut out, decl.attributes)
+                out.push_str(if decl.inlined { ") inline" } else { ")" })
+            }
+            .Component(component) => {
+                out.push_str("component ")
+                show_name(mut out, component.name)
+                out.push_str("<")
+                show_names(mut out, component.params)
+                out.push_str(">")
+                for b in 0..component.bases.len() {
+                    out.push_str(if b == 0 { " : " } else { ", " })
+                    show_reference(mut out, component.bases[b])
+                }
+                out.push_str(" { ")
+                show_items(mut out, file, component.body)
+                out.push_str(" }")
+            }
+            .Init(init) => {
+                out.push_str("init ")
+                show_name(mut out, init.name)
+                out.push_str(" = ")
+                show_reference(mut out, init.component)
+            }
+            .Clause(clause) => show_clause(mut out, file, clause)
+        }
+    }
+}
+
+priv fn show_clause(mut out: std.bytes.Bytes, file: File, clause: Clause) {
+    out.push_str("clause ")
+    for i in 0..clause.heads.len() {
+        separate(mut out, i, ", ")
+        show_atom(mut out, file, clause.heads[i])
+    }
+    if clause.body is .Some(body) {
+        out.push_str(" :- ")
+        show_body(mut out, file, body)
+    }
+    if clause.plan is .Some(plan) {
+        out.push_str(" plan@${plan.at}")
+        for entry in plan.entries {
+            out.push_str(" ${entry.version}:(")
+            for i in 0..entry.order.len() {
+                separate(mut out, i, ", ")
+                out.push_u64(entry.order[i].to_u64())
+            }
+            out.push_str(")")
+        }
+    }
+}
+
+priv fn show_atom(mut out: std.bytes.Bytes, file: File, atom: Atom) {
+    show_qualified(mut out, atom.name)
+    show_exprs(mut out, file, "(", atom.args, ")")
+}
+
+priv fn show_body(mut out: std.bytes.Bytes, file: File, body: Body) {
+    for i in 0..body.disjuncts.len() {
+        separate(mut out, i, "; ")
+        show_terms(mut out, file, body.disjuncts[i])
+    }
+}
+
+priv fn show_terms(mut out: std.bytes.Bytes, file: File, terms: [TermId]) {
+    for i in 0..terms.len() {
+        separate(mut out, i, ", ")
+        show_term(mut out, file, terms[i])
+    }
+}
+
+/// A comparison shows as `=(…)` when nothing depends on an order, and else as `<@7(…)` with the
+/// position of its operator.
+priv fn show_term(mut out: std.bytes.Bytes, file: File, id: TermId) {
+    match file.terms[id.raw] {
+        .Atom(atom) => show_atom(mut out, file, atom)
+        .Negation(inner) => {
+            out.push_str("!")
+            show_term(mut out, file, inner)
+        }
+        .Group(body) => {
+            out.push_str("(")
+            show_body(mut out, file, body)
+            out.push_str(")")
+        }
+        .Compare { left, right, ordered } => {
+            out.push_str(if ordered is .Some(at) { "<@$at" } else { "=" })
+            show_exprs(mut out, file, "(", [left, right], ")")
+        }
+        .Contains { part, whole } => show_exprs(mut out, file, "contains(", [part, whole], ")")
+        .Boolean => out.push_str("boolean")
+    }
+}
+
+priv fn show_exprs(mut out: std.bytes.Bytes, file: File, open: str, exprs: [ExprId], close: str) {
+    out.push_str(open)
+    for i in 0..exprs.len() {
+        separate(mut out, i, ", ")
+        show_expr(mut out, file, exprs[i])
+    }
+    out.push_str(close)
+}
+
+priv fn functor_name(functor: Functor) -> str {
+    match functor {
+        .Cat => "cat"
+        .Strlen => "strlen"
+        .Substr => "substr"
+        .ToString => "to_string"
+        .ToNumber => "to_number"
+        .Range => "range"
+        .Min => "min"
+        .Max => "max"
+    }
+}
+
+priv fn aggregator_name(aggregator: Aggregator) -> str {
+    match aggregator {
+        .Count => "count"
+        .Sum => "sum"
+        .Min => "min"
+        .Max => "max"
+    }
+}
+
+/// A variable shows with its position. A name without one is a function, and `#` starts an aggregate.
+priv fn show_expr(mut out: std.bytes.Bytes, file: File, id: ExprId) {
+    match file.exprs[id.raw] {
+        .Number(value) => out.push_i64(value)
+        .Str => out.push_str("string")
+        .Var(name) => show_name(mut out, name)
+        .Wildcard => out.push_str("_")
+        .Nil => out.push_str("nil")
+        .Record(fields) => show_exprs(mut out, file, "[", fields, "]")
+        .Plus { left, right } => show_exprs(mut out, file, "plus(", [left, right], ")")
+        .Arithmetic(operands) => show_exprs(mut out, file, "arithmetic(", operands, ")")
+        .Call { functor, args } => show_exprs(mut out, file, "${functor_name(functor)}(", args, ")")
+        .Aggregate { aggregator, target, body, at } => {
+            out.push_str("#${aggregator_name(aggregator)}@$at(")
+            if target is .Some(value) { show_expr(mut out, file, value) }
+            out.push_str(" : ")
+            show_terms(mut out, file, body)
+            out.push_str(")")
+        }
+    }
+}

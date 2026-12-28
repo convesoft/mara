@@ -26,7 +26,7 @@ A build that fails or is stopped leaves the last program, without partial files.
 
 Proof, on disposable copies:
 
-- `dev verify blood`: 133 of 133 checks pass. The new rows are `calls/*`, `program/*` and `options/*`.
+- `dev verify blood`: 136 of 136 checks pass. The new rows are `calls/*`, `program/*` and `options/*`.
 - `dev checks`: passes, with 1,110 nextest and 220 Vitest cases.
 - `dev blood test`: 13 of 13, cold and warm. `dev blood check` passes.
 - Failing controls: an ordinary executable ends at the trap, a link with packed relocations is found, and `scripts/blood` without its group kill, stop flag or cleanup fails the `program/*` rows.
