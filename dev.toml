@@ -71,6 +71,11 @@ weight = "light"
 needs = [{ project = "crates", task = "build" }]
 run = "node reference/blood.mjs {args}"
 
+# The command line and the tools of the port, beside those of Rust.
+[task.verify.variant.blood-cli]
+needs = [{ project = "crates", task = "build" }]
+run = "node reference/blood-cli.mjs {args}"
+
 # Whole processes, timed alone. The performance suite checks work counts and limits instead.
 [task.benchmark.variant.cli]
 needs = [

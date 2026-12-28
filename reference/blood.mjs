@@ -19,7 +19,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Copy, REFUSED, refusal, RESOURCES, run } from "./blood-copy.mjs";
+import { Copy, REFUSED, refusal, RESOURCES, run, usageOfPort } from "./blood-copy.mjs";
 import { checkResources } from "./blood-resources.mjs";
 import { copyWorkspace } from "./blood-workspace.mjs";
 import { checkout } from "./support.mjs";
@@ -39,12 +39,16 @@ const VERSION_TESTS = ["engine/version_tests.blood"];
  */
 const PURE_TESTS = [
   ...VERSION_TESTS,
+  "mara/cli/checks_tests.blood",
+  "mara/cli/parse_tests.blood",
+  "mara/cli/reply_tests.blood",
+  "mara/cli/tool_tests.blood",
   "mara/guide_tests.blood",
   "mara/hooks_tests.blood",
   "mara/program_tests.blood",
   "mara/resources_tests.blood",
 ];
-const PURE_COUNT = 12;
+const PURE_COUNT = 37;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
@@ -60,13 +64,6 @@ const UNPORTED = "mara: error[unavailable-operation]: this build in Blood does n
 const BROKEN = { status: 1, cached: false, stop: "Failed" };
 
 const names = ({ choices }) => choices.map(({ name }) => name).sort();
-
-/** The usage of the Rust build without the line of `project convert`, which must be there once. */
-function withoutConvert(usage) {
-  const parts = usage.split(/^ {2}mara project convert .*\n/m);
-  if (parts.length !== 2) throw new Error("the usage of Rust lists `project convert` not once");
-  return parts.join("");
-}
 
 /** The version of the workspace in Cargo.toml. */
 const VERSION = /^\[workspace\.package\]\nversion = "([^"]+)"$/m;
@@ -539,7 +536,7 @@ async function checkVersion(copy) {
       ported.status === 2 && ported.stdout === "" && ported.stderr.startsWith(UNPORTED);
     const expected = unported ? ported : await answer(args, rust);
     // The usage of the port lacks the one operation that stays in Rust.
-    if (!args.length) expected.stdout = withoutConvert(expected.stdout);
+    if (!args.length) expected.stdout = usageOfPort(expected.stdout);
     copy.row(`version/refuses-or-answers ${args.join(" ")}`, expected, ported);
   }
 

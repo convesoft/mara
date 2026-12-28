@@ -16,21 +16,21 @@
 // It prints the counts of what it compared, explains each difference on stderr, and exits with 0
 // only when there is none. A control changes one text of the table and must be found.
 //
-// @mara enforces REQ-CLI-MCP-PARITY
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies ADR-PORT-CONVERSION
 
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { copyWorkspace } from "./blood-workspace.mjs";
+import { Copy, run, RUST_ONLY, usageOfPort, without } from "./blood-copy.mjs";
 import { cases } from "./cases.mjs";
 import { changes, checkout, snapshot, write } from "./support.mjs";
 
 const DEADLINE = 300_000;
 const PARALLEL = 8;
-/** The operation that stays in Rust. */
-const RUST_ONLY = "project convert";
+/** The tool of the operation that stays in Rust. */
 const RUST_ONLY_TOOL = "project_convert";
 
 /**
@@ -68,17 +68,6 @@ const GLOBAL_LINES = [
   ["query", "x"], ["--limit", "1", "item", "list"], ["item", "--limit", "1", "list"],
   ["--project", "a", "item", "--no-daemon", "list", "--format=json"], ["item list"],
 ]; // prettier-ignore
-
-function run(file, args, options = {}) {
-  return new Promise((resolve, reject) => {
-    const settings = { timeout: DEADLINE, maxBuffer: 2 ** 28, ...options };
-    const child = execFile(file, args, settings, (error, stdout, stderr) => {
-      if (error && typeof error.code !== "number") reject(error);
-      else resolve({ status: error?.code ?? 0, stdout, stderr });
-    });
-    child.stdin.end();
-  });
-}
 
 /** The operations of a usage: the words, the arguments and the options of each. */
 function operationsOf(usage) {
@@ -199,15 +188,6 @@ function namesOperation(line) {
   return undefined;
 }
 
-/** `text` of Rust without `part`, which it must hold once. */
-function without(text, part) {
-  const parts = text.split(part);
-  if (parts.length !== 2)
-    throw new Error(`Rust has ${JSON.stringify(part)} ${parts.length - 1} times in: ${text}`);
-  return parts.join("");
-}
-const usageOfPort = (usage) => without(usage, `  mara ${RUST_ONLY} [--status <status>]\n`);
-
 /** An MCP session with Rust that lists its tools and answers `calls`. */
 async function session(rust, args, calls, scratch) {
   const cwd = fs.mkdtempSync(path.join(scratch, "mcp-"));
@@ -299,26 +279,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
 `,
 };
 
-/** Builds the port and the probe from a copy of the sources, after \`edit\` changed it. */
-async function build(scratch, name, targets, edit = () => {}) {
-  const root = path.join(scratch, name);
-  copyWorkspace(checkout, root);
-  for (const [file, text] of Object.entries(PROBE)) {
-    if (fs.existsSync(path.join(root, file))) throw new Error(`${file} is a file of the port`);
-    fs.writeFileSync(path.join(root, file), text);
-  }
-  edit(root);
-  const env = { ...process.env, XDG_CACHE_HOME: path.join(scratch, `${name}-cache`) };
-  for (const entry of targets) {
-    const args = ["build", entry, "--dev", "-o", `../${entry}`];
-    const { status, stdout, stderr } = await run(path.join(root, "scripts/blood"), args, {
-      cwd: root,
-      env,
-    });
-    if (status !== 0) throw new Error(`cannot build ${entry}: ${stdout}${stderr}`);
-  }
-  return (entry) => path.join(root, entry);
+/** A copy of the sources with the probe, in a directory and a cache of its own. */
+function copyWithProbe(scratch, name) {
+  const copy = new Copy(path.join(scratch, name), "copy");
+  for (const [file, text] of Object.entries(PROBE)) copy.add(file, text);
+  return copy;
 }
+
+const buildOf = (copy, entry) => copy.build(["build", entry, "--dev", "-o", `../${entry}`]);
 
 /** Compares the tools and what both make of the same calls. */
 async function compareTools(result, rust, probe, scratch) {
@@ -333,14 +301,10 @@ async function compareTools(result, rust, probe, scratch) {
     const tools = expected.tools.filter(({ name }) => name !== RUST_ONLY_TOOL);
     if (tools.length !== expected.tools.length - 1)
       throw new Error(`Rust lists \`${RUST_ONLY_TOOL}\` not once`);
-    const child = execFile(probe, [mode], { maxBuffer: 2 ** 28 });
-    const output = [];
-    child.stdout.on("data", (text) => output.push(text));
     const asked = [...calls, [RUST_ONLY_TOOL, {}]];
-    child.stdin.end(asked.map(([name, given]) => `${name} ${JSON.stringify(given)}\n`).join(""));
-    await new Promise((resolve) => child.on("close", resolve));
+    const input = asked.map(([name, given]) => `${name} ${JSON.stringify(given)}\n`).join("");
+    const { stdout: printed } = await run(probe, [mode], {}, input);
     // The first empty line ends the tools. An accepted call prints an empty line too.
-    const printed = output.join("");
     const end = printed.indexOf("\n\n");
     const [listed, answers] = [printed.slice(0, end), printed.slice(end + 2)];
     const actual = listed.split("\n").map((line) => JSON.parse(line));
@@ -401,15 +365,13 @@ async function main() {
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-blood-cli-")));
   try {
     fs.writeFileSync(path.join(scratch, "file"), "");
-    const [built, changed] = await Promise.all([
-      build(scratch, "port", ["mara.main", "mara.probe"]),
-      build(scratch, "control", ["mara.probe"], (root) => {
-        const file = path.join(root, "blood/mara/cli/operations.blood");
-        const text = fs.readFileSync(file, "utf8");
-        const other = text.replace("Records per page, 1 to 100.", "Records per page, 1 to 10.");
-        if (other === text) throw new Error("the control changes nothing");
-        fs.writeFileSync(file, other);
-      }),
+    const copy = copyWithProbe(scratch, "port");
+    const broken = copyWithProbe(scratch, "control");
+    broken.edit("blood/mara/cli/operations.blood", "page, 1 to 100.", "page, 1 to 10.");
+    const [[port, probe], brokenProbe] = await Promise.all([
+      // One after the other, because runs in one checkout take turns.
+      buildOf(copy, "mara.main").then(async (main) => [main, await buildOf(copy, "mara.probe")]),
+      buildOf(broken, "mara.probe"),
     ]);
     const cwd = scratch;
     const env = { HOME: cwd, TMPDIR: cwd, MARA_NO_DAEMON: "1" };
@@ -421,7 +383,7 @@ async function main() {
       throw new Error("the usage of Rust has an operation that is not read");
 
     const lines = new Comparison();
-    lines.same("usage", wantedUsage, (await run(built("mara.main"), [], { cwd, env })).stdout);
+    lines.same("usage", wantedUsage, (await run(port, [], { cwd, env })).stdout);
     const bytes = Buffer.from([0x61, 0xff, 0xe2, 0x82, 0x62]);
     // Rust serves until its input ends, and starts what it is asked to start: neither is a refusal.
     const all = [
@@ -433,7 +395,6 @@ async function main() {
       ...operations.flatMap(linesOf),
     ];
     const pending = all.values();
-    const port = built("mara.main");
     await Promise.all(
       Array.from({ length: PARALLEL }, async () => {
         for (const line of pending) await compareLine(lines, { rust, port }, line, scratch);
@@ -448,9 +409,9 @@ async function main() {
     await compareConvert(convert, { rust, port }, scratch);
 
     const tools = new Comparison();
-    await compareTools(tools, rust, built("mara.probe"), scratch);
+    await compareTools(tools, rust, probe, scratch);
     const control = new Comparison();
-    await compareTools(control, rust, changed("mara.probe"), scratch);
+    await compareTools(control, rust, brokenProbe, scratch);
     if (!control.differences.some(({ id }) => id === "per-call: item_list"))
       throw new Error("the control was not found");
 
