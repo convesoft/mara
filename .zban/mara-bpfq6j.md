@@ -9,7 +9,6 @@ blocked_by:
   - mara-p49ytm
   - mara-p0w5qd
   - mara-7rbtxb
-  - mara-ayc6xg
   - mara-jpg7cn
   - mara-jnm5dj
   - mara-rx15fk
@@ -22,3 +21,5 @@ Join the typed CLI registry with the native session and writer for every command
 Mara items: REQ-CLI-MCP-PARITY, REQ-OUTPUT-FILE, REQ-READS-NEVER-WRITE, REQ-REFUSED-EDIT-CHANGES-NOTHING, ADR-PORT-CHECKS, ADR-PORT-HOOKS.
 
 Check in disposable projects. Drive all direct CLI suites with MARA_BIN, rerun dev verify cli against the release build and check every version, help, refusal, output and file effect against the Rust pin and later changes. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
+
+ADR-PORT-CONVERSION leaves project convert exclusively in Rust. Keep legacy project detection, refusal without changes and accurate guidance to the Rust command. Do not expose a Blood conversion command, tool or API, or call Rust from Blood. Run the shared assertions and record conversion evidence separately under mara-7j7vjx.
