@@ -1,6 +1,6 @@
 //! The answers of Mara's Rust code to the questions of textprobe.blood, byte for byte.
-//! reference/unicode.mjs builds it as an example of `mara-engine` in a disposable copy, so that it
-//! has the locked versions of the crates.
+//! reference/unicode.mjs builds it in target/verify/ with `mara-engine` and the crate versions of
+//! Cargo.lock.
 
 use mara_engine::document::{is_mid, label_name, word_spans, words};
 use mara_engine::facts::fold;
