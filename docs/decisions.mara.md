@@ -405,11 +405,11 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Supersedes | [ADR-NX-RUST-TASKS](#01M8094G2DV9JZ35C8VRMFPWYV) |
 
 - Declare the repository's tasks directly in four `dev.toml` files: the root (`format`, `lint-js`, `assumptions`, `check`, `checks`, `evidence`, `setup`, `doctor`, `[release]`), `crates/` (`build`, `addon`, `wasm`, `browser`, `lint`, `types`, `test`, `test --variant affected`, `check`, `checks`, `wasm-check`, `checks --variant performance`), `packages/mara-npm/` (`types`, `test`, `check`, `checks`, `pack-dispatcher`, `pack-native`, `verify-install`, `publish`), and `souffle/` (`native`, `wasm`).
-- [`dev`](https://github.com/convesoft/dev) 0.5.0 orders tasks with `needs`, runs independent steps side by side through Berth's slots, selects affected projects with `--changed` and `affected_by`, and invokes Cargo, nextest, cargo-affected, TypeScript, oxlint, oxfmt, Vitest and the packaging scripts directly without Nx or `@convesoft/nx-rust`.
+- [`dev`](https://github.com/convesoft/dev) 0.5.1 orders tasks with `needs`, runs independent steps side by side through its own slot queue (`~/.config/dev/config.toml`), selects affected projects with `--changed` and `affected_by`, and invokes Cargo, nextest, cargo-affected, TypeScript, oxlint, oxfmt, Vitest and the packaging scripts directly without Nx or `@convesoft/nx-rust`.
 - Local repeat runs without changes no longer reuse an Nx task cache; Cargo's incremental/dependency artifacts and Soufflé's per-user cache remain.
 - Keep `crates/mara` validation on `cargo run --locked --quiet --bin mara -- --no-daemon project validate` so Cargo resolves the same workspace features as nextest.
 - Keep only the worktree hook in `t3.json`, running `dev setup`.
-- **Rejected** Keeping Nx and `@convesoft/nx-rust` solely for task ordering, caching and test selection now that `dev` 0.5.0 handles multi-project task graphs and `cargo-affected` selects Rust tests directly.
+- **Rejected** Keeping Nx and `@convesoft/nx-rust` solely for task ordering, caching and test selection now that `dev` 0.5.1 handles multi-project task graphs and `cargo-affected` selects Rust tests directly.
 
 ---
 
