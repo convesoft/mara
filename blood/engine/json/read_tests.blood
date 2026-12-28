@@ -143,14 +143,14 @@ test "documents that follow each other are read with the offset after each" {
 }
 
 // @mara verifies ADR-PORT-JSON
-test "nothing follows a document that could not be read, but the bytes after a scalar are read" {
+test "a stream ends at its first fault, also at one behind a scalar" {
     let s = Stream.new()
     assert try { s.next("[1,] 2")?.is_some() } catch { f => f.reason == .TrailingComma }
     assert s.next("[1,] 2")?.is_none()
     let t = Stream.new()
     assert try { t.next("1x")?.is_some() } catch { f => f.reason == .TrailingCharacters }
     assert t.byte_offset() == 1
-    assert try { t.next("1x")?.is_some() } catch { f => f.reason == .Value }
+    assert t.next("1x")?.is_none()
 }
 
 // @mara verifies ADR-PORT-JSON

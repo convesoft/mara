@@ -75,14 +75,14 @@ pub fn read(bytes: [u8]) -> std.json.Value fails { Fault } {
     move v
 }
 
-/// Reads documents that follow each other, as `serde_json::StreamDeserializer` does.
+/// Reads documents that follow each other, as `serde_json::StreamDeserializer` does up to its first fault. It ends there,
+/// as every caller in Mara does, so a caller cannot repeat the count of lines for each fault.
 pub struct Stream { priv at: u64, priv offset: u64, priv ended: bool }
 
 pub fn Stream.new() -> Stream { Stream { at: 0, offset: 0, ended: false } }
 /// The bytes before the end of the last document, or before the one that failed.
 pub fn Stream.byte_offset(s: Stream) -> u64 { s.offset }
-/// The next document of `bytes`, which must be the same at each call. After a fault in a document there is none. After
-/// one that only names the byte behind a number, `true`, `false` or `null`, reading goes on at that byte.
+/// The next document of `bytes`, which must be the same at each call. After a fault there is none.
 pub fn Stream.next(mut s: Stream, bytes: [u8]) -> Option<std.json.Value> fails { Fault } {
     if s.ended { return .None }
     s.at = std.json.skip_ws(bytes, s.at)
@@ -92,7 +92,6 @@ pub fn Stream.next(mut s: Stream, bytes: [u8]) -> Option<std.json.Value> fails {
     s.ended = true
     let at = s.at
     let v = value(bytes, mut at, 0)?
-    s.ended = false
     s.at = at
     s.offset = at
     if first != '[' && first != '"' && first != '{' && at < bytes.len {
@@ -101,6 +100,7 @@ pub fn Stream.next(mut s: Stream, bytes: [u8]) -> Option<std.json.Value> fails {
             _ => fail peek(bytes, at, .TrailingCharacters),
         }
     }
+    s.ended = false
     .Some(v)
 }
 
