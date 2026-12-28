@@ -1,6 +1,6 @@
 ---
 title: Generate the shipped texts from Mara's existing sources
-status: todo
+status: in-progress
 type: task
 tags:
   - blood
