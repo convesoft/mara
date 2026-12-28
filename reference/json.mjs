@@ -14,7 +14,8 @@
 // because a process ended early or a rule was not evaluated, is reported as unavailable and fails.
 //
 // It prints one JSON array with a row {id, expected, actual} for each check and exits as
-// `dev verify cli` does. It needs Blood, Cargo and Python 3, and `perf` for --growth.
+// `dev verify cli` does. It needs Blood, Cargo, Python 3 and the full Git
+// history, and `perf` for --growth.
 //
 // @mara verifies ADR-PORT-JSON
 
@@ -244,7 +245,7 @@ const LOST = "unavailable: ";
  * Runs `mara` with `args`. With `messages` it is a server, which gets the next one after the answer
  * to the one before. Tells how it ended, also when that was at the deadline or by a signal.
  */
-async function capture(mara, args, { cwd, env, messages = [], deadline = DEADLINE, seen }) {
+async function capture(mara, args, { cwd, env, messages = [], deadline = DEADLINE, silent, seen }) {
   const child = spawn(mara, args, { cwd, env, stdio: ["pipe", "pipe", "ignore"] });
   const asked = [];
   const wanted = [];
@@ -272,7 +273,7 @@ async function capture(mara, args, { cwd, env, messages = [], deadline = DEADLIN
     const { notification, ...body } = message;
     const request = notification ? {} : { id: ++id };
     asked.push(JSON.stringify({ jsonrpc: "2.0", ...request, ...body }));
-    child.stdin.write(`${asked.at(-1)}\n`);
+    if (!silent) child.stdin.write(`${asked.at(-1)}\n`);
     if (notification) continue;
     wanted.push(id);
     while (count < wanted.length && !ended) await new Promise((resolve) => (wake = resolve));
@@ -438,8 +439,8 @@ async function checkReplies(scratch, mara, says, row) {
   const env = { PATH: "/usr/bin:/bin", HOME: cwd, TMPDIR: cwd, MARA_NO_DAEMON: "1" };
   const options = { cwd, env, messages: steps[0].mcp };
   const all = (seen) => Object.values(repliesOf("x", seen)).map(said);
-  // The deadline has passed when the server gets its first message.
-  const late = await capture(mara, ["mcp"], { ...options, deadline: 1 });
+  // The server gets no message, so it cannot answer before the deadline, however fast it is.
+  const late = await capture(mara, ["mcp"], { ...options, deadline: 1, silent: true });
   const requests = steps[0].mcp.filter(({ notification }) => !notification).length;
   // One more than the requests: the end of the server.
   row("control/deadline", Array(requests + 1).fill(`${LOST}no answer in 1 ms`), all(late));

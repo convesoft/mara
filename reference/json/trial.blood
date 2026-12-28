@@ -29,19 +29,14 @@ priv fn describe(mut out: std.bytes.Bytes, id: str, v: std.json.Value) {
 priv fn stream(mut out: std.bytes.Bytes, id: str, bytes: [u8]) {
     out.push_str("$id stream")
     let s = engine.json.Stream.new()
-    let faults: u64 = 0
-    while faults < 2 {
+    loop {
         let next = try { s.next(bytes)? } catch {
             f => {
                 out.push_str(" ${s.byte_offset()} ${if f.is_eof() { "cut" } else { "wrong" }}: ${f.message()}")
-                faults += 1
-                continue
+                break
             }
         }
-        let .Some(v) = next else {
-            if faults == 0 { out.push_str(" ${s.byte_offset()} end") }
-            break
-        }
+        let .Some(v) = next else { out.push_str(" ${s.byte_offset()} end"); break }
         out.push_str(" ${s.byte_offset()}:${std.json.encode(v)}")
     }
     out.push_str("\n")

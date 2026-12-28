@@ -38,9 +38,8 @@ fn describe(out: &mut String, id: &str, bytes: &[u8]) {
     }
     *out += &format!("{id} stream");
     let mut stream = Deserializer::from_slice(bytes).into_iter::<Value>();
-    // Once more after the first fault, since a caller can go on.
-    let mut faults = 0;
-    while faults < 2 {
+    // Up to the first fault. No caller in Mara goes on after it, and `engine.json` ends there.
+    loop {
         let next = stream.next();
         let at = stream.byte_offset();
         match next {
@@ -48,10 +47,8 @@ fn describe(out: &mut String, id: &str, bytes: &[u8]) {
             Some(Err(error)) => {
                 let kind = if error.is_eof() { "cut" } else { "wrong" };
                 *out += &format!(" {at} {kind}: {error}");
-                faults += 1;
+                break;
             }
-            // After a fault within a document serde_json gives the offset of the fault here.
-            None if faults > 0 => break,
             None => {
                 *out += &format!(" {at} end");
                 break;
