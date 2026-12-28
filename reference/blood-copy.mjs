@@ -1,0 +1,112 @@
+// Disposable copies of the Blood workspace, and runs of Blood in them, for the checks of blood.mjs.
+
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { copyWorkspace, inputsOf } from "./blood-workspace.mjs";
+import { checkout } from "./support.mjs";
+
+const DEADLINE = 300_000;
+
+/** What scripts/blood generates from the texts of the Rust program. */
+export const RESOURCES = "blood/mara/resources.blood";
+
+/** Runs `file` to its end, whatever its status, with `input` on stdin. */
+export function run(file, args, options, input) {
+  return new Promise((resolve, reject) => {
+    const settings = { timeout: DEADLINE, maxBuffer: 2 ** 28, ...options };
+    const child = execFile(file, args, settings, (error, stdout, stderr) => {
+      if (error && typeof error.code !== "number") reject(error);
+      else resolve({ status: error?.code ?? 0, stdout, stderr });
+    });
+    child.stdin.end(input);
+  });
+}
+
+/** A copy of the inputs of the Blood workspace in a checkout, by default this one. */
+export class Copy {
+  constructor(scratch, name, from = checkout) {
+    this.root = path.join(scratch, name);
+    this.scratch = scratch;
+    this.rows = [];
+    // A cache of its own, so that no store or verdict of this checkout is used.
+    this.env = { ...process.env, XDG_CACHE_HOME: path.join(scratch, "cache") };
+    // Blood keeps its packages below that directory too. Those are checked by their hash.
+    this.env.BLOOD_PKG_CACHE ??= path.join(
+      process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"),
+      "blood/v1/pkgs",
+    );
+    copyWorkspace(from, this.root);
+  }
+
+  /** Records a check and explains a mismatch. */
+  row(id, expected, actual) {
+    this.rows.push({ id, expected, actual });
+    if (JSON.stringify(expected) !== JSON.stringify(actual))
+      console.error(
+        `${id}\n  expected: ${JSON.stringify(expected)}\n  actual:   ${JSON.stringify(actual)}`,
+      );
+  }
+
+  file(name) {
+    return path.join(this.root, name);
+  }
+
+  blood(args, env = {}) {
+    return run(this.file("scripts/blood"), args, {
+      cwd: this.root,
+      env: { ...this.env, ...env },
+    });
+  }
+
+  /** The report of `blood test` on `targets`, or on the whole workspace, and its exit status. */
+  async test(targets = [], env = {}) {
+    const { status, stdout, stderr } = await this.blood(["--json", "test", ...targets], env);
+    try {
+      return { ...JSON.parse(stdout), status };
+    } catch {
+      throw new Error(`scripts/blood --json test printed no JSON: ${stdout}${stderr}`);
+    }
+  }
+
+  async build(args, env) {
+    const { status, stdout, stderr } = await this.blood(args, env);
+    if (status !== 0) throw new Error(`scripts/blood ${args.join(" ")}: ${stdout}${stderr}`);
+    return this.file(args.at(-1).replace("../", ""));
+  }
+
+  /** A name for code of a check, which no path and no text of the workspace holds yet. */
+  fresh() {
+    const files = inputsOf(this.root);
+    const held = files.map((file) => `${file}\n${fs.readFileSync(this.file(file), "utf8")}`);
+    for (let index = 0; ; index += 1) {
+      const name = `verify_probe_${index}`;
+      if (!held.some((text) => text.includes(name))) return name;
+    }
+  }
+
+  /** Writes a file that the workspace does not have. */
+  add(name, text) {
+    fs.writeFileSync(this.file(name), text, { flag: "wx" });
+  }
+
+  /** Replaces the only occurrence of `from`, and returns a function that takes it back. */
+  edit(name, from, to) {
+    const before = fs.readFileSync(this.file(name), "utf8");
+    if (before.split(from).length !== 2)
+      throw new Error(`${name} does not hold ${JSON.stringify(from)} once`);
+    fs.writeFileSync(
+      this.file(name),
+      before.replace(from, () => to),
+    );
+    return () => fs.writeFileSync(this.file(name), before);
+  }
+}
+
+/** Whether a run refused with `message` on stderr. */
+export const refusal = ({ status, stdout, stderr }, message) => ({
+  refused: status !== 0,
+  says: (stdout + stderr).includes(message),
+});
+export const REFUSED = { refused: true, says: true };

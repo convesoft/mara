@@ -7,6 +7,9 @@
 // them, and refuses a source that it cannot read in full. An unchanged file keeps its time, and
 // Blood its cached verdicts.
 //
+// The catalog says which of Mara's own queries it ships, so a missing one stops the build. A query
+// that it does not name yet, as while a language is added, is left out with a note.
+//
 // @mara implements ADR-GUIDE-IN-BINARY
 
 import fs from "node:fs";
@@ -16,26 +19,41 @@ const root = path.join(import.meta.dirname, "..");
 const OUTPUT = "blood/mara/resources.blood";
 const RUST = "crates/mara/src/cli";
 const TEMPLATES = "crates/mara/templates";
+const CATALOG = `${RUST}/code/catalog.toml`;
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** Refuses a link or another special file at `file` or above it, as reference/blood-workspace.mjs. */
+function refuseSpecial(file) {
+  const parts = file.split("/");
+  for (let end = 1; end <= parts.length; end += 1) {
+    const part = parts.slice(0, end).join("/");
+    const stat = fs.lstatSync(path.join(root, part));
+    if (!stat.isDirectory() && !stat.isFile())
+      throw new Error(`${part} is a link or another special file; use a regular file`);
+  }
+}
 
 /** The text of a file of the repository, with every byte of it. */
 function read(file) {
   try {
+    refuseSpecial(file);
     return utf8.decode(fs.readFileSync(path.join(root, file)));
   } catch (error) {
     throw new Error(`cannot read ${file}: ${error.message}`, { cause: error });
   }
 }
 
-/** The files below `directory`, sorted. Refuses a link, as reference/blood.mjs does. */
+/** The files below `directory` but the hidden ones, sorted: those that a copy of the inputs has. */
 function filesOf(directory) {
+  refuseSpecial(directory);
   return fs
     .readdirSync(path.join(root, directory), { withFileTypes: true })
+    .filter(({ name }) => !name.startsWith("."))
     .flatMap((entry) => {
       const file = `${directory}/${entry.name}`;
       if (entry.isDirectory()) return filesOf(file);
-      if (!entry.isFile()) throw new Error(`${file} is no regular file`);
+      refuseSpecial(file);
       return [file];
     })
     .sort();
@@ -91,6 +109,80 @@ function templates() {
   return found;
 }
 
+/**
+ * The settings of each language of the catalog, by its name. Reads only the forms of TOML that the
+ * catalog uses: one that it cannot read is an error, so that no query is overlooked.
+ */
+function catalog() {
+  const string = String.raw`"[^"\\]*"`;
+  const forms = [
+    new RegExp(`^${string}$`),
+    new RegExp(`^\\[(?:\\s*${string}\\s*,)*(?:\\s*${string})?\\s*\\]$`),
+    new RegExp(`^\\{ [a-z]+ = ${string}(?:, [a-z]+ = ${string})* \\}$`),
+  ];
+  const settings = {};
+  const languages = {};
+  // Where the next setting belongs.
+  let table = settings;
+  const lines = read(CATALOG)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+  for (let index = 0; index < lines.length; index += 1) {
+    const unreadable = () => new Error(`${CATALOG}: cannot read \`${lines[index]}\``);
+    const header = lines[index].match(/^\[languages(?:\.([a-z0-9_-]+)(\.tests)?)?\]$/);
+    if (header) {
+      const [, name, tests] = header;
+      if (!name) table = {};
+      else if (tests) {
+        if (!languages[name] || languages[name].tests) throw unreadable();
+        table = languages[name].tests = {};
+      } else {
+        if (languages[name]) throw unreadable();
+        table = languages[name] = {};
+      }
+      continue;
+    }
+    const [, key, start] = lines[index].match(/^([a-z_]+) = (.+)$/) ?? [];
+    if (!key || Object.hasOwn(table, key)) throw unreadable();
+    let value = start;
+    // An array may take several lines.
+    if (start === "[")
+      while (!value.endsWith("]") && index + 1 < lines.length) value += lines[(index += 1)];
+    if (!forms.some((form) => form.test(value))) throw unreadable();
+    table[key] = value;
+  }
+  return { settings, languages };
+}
+
+/** Mara's own queries that the catalog names, each at some commit, as paths of the repository. */
+function queries() {
+  const { settings, languages } = catalog();
+  const strings = (value = "") => [...value.matchAll(/"([^"]*)"/g)].map(([, text]) => text);
+  const [own] = strings(settings.tests);
+  if (!own || !Object.keys(languages).length) throw new Error(`${CATALOG} names no queries`);
+  const base = `${own.replace(/\/+$/, "")}/`;
+  const named = Object.entries(languages).flatMap(([language, { tags, tests }]) => {
+    const urls = strings(tags);
+    if (!urls.length) throw new Error(`${CATALOG}: \`${language}\` has no \`tags\``);
+    const files = urls
+      .filter((url) => url.startsWith(base))
+      .map((url) => {
+        const [, file] = url.slice(base.length).match(/^[0-9a-f]{40}\/(.+)$/) ?? [];
+        if (file !== `queries/${language}/tags.scm`)
+          throw new Error(`${CATALOG}: ${url} is no tags query of \`${language}\``);
+        return file;
+      });
+    return tests === undefined ? files : [...files, `queries/${language}/tests.scm`];
+  });
+  const unnamed = filesOf("queries").filter(
+    (file) => file.endsWith(".scm") && !named.includes(file),
+  );
+  for (const file of unnamed)
+    console.error(`scripts/blood-resources.mjs: left out ${file}, which ${CATALOG} does not name`);
+  return named.sort().map((file) => ({ path: file, source: file }));
+}
+
 /** `text` as a literal of Blood, on one line. */
 function literal(text) {
   const escapes = { "\\": "\\\\", '"': '\\"', $: "$$", "\n": "\\n" };
@@ -112,7 +204,6 @@ function generate() {
     });
     return `/// ${about}\npub const ${name}: [${type}; ${files.length}] = [\n${rows.join("")}]\n`;
   };
-  const queries = filesOf("queries").map((file) => ({ path: file, source: file }));
   return [
     `/// Written by scripts/blood-resources.mjs from the files that each text names. Do not edit.
 namespace mara.resources
@@ -129,11 +220,7 @@ pub struct Query { pub path: str, pub text: str }
       `The guide outside every project: \`NO_PROJECT\` of ${RUST}/guide.rs.`,
       rustText(`${RUST}/guide.rs`, "NO_PROJECT"),
     ),
-    text(
-      "CATALOG",
-      `The built-in grammar catalog: ${RUST}/code/catalog.toml.`,
-      read(`${RUST}/code/catalog.toml`),
-    ),
+    text("CATALOG", `The built-in grammar catalog: ${CATALOG}.`, read(CATALOG)),
     text(
       "REPORTERS",
       `The reporter profiles: ${RUST}/results/reporters.toml.`,
@@ -149,7 +236,7 @@ pub struct Query { pub path: str, pub text: str }
       "QUERIES",
       "The queries of this revision. The catalog pins some at an earlier commit, with other bytes.",
       "Query",
-      queries,
+      queries(),
     ),
   ].join("\n");
 }

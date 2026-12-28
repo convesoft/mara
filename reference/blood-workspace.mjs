@@ -22,6 +22,8 @@ const INPUTS = [
   "crates/mara/templates",
   "queries",
 ];
+/** Whether scripts/blood ignores `file`, as a note beside the queries. */
+const ignored = (file) => file.startsWith("queries/") && !file.endsWith(".scm");
 /** What scripts/blood writes there, also while it does. */
 const GENERATED = /^blood\/(engine\/release|mara\/resources)\.blood(\.\d+)?$/;
 
@@ -40,8 +42,8 @@ function requireAbsolute(root) {
 
 /**
  * The files that a build of the workspace in the project at `from` reads, as paths relative to it
- * and as Blood finds them: also those that Git ignores, but no hidden ones, and none that
- * scripts/blood generates. Refuses a link, also in place of a directory above an input, as Blood
+ * and as Blood and scripts/blood find them: also those that Git ignores, but no hidden ones, no
+ * other files beside the queries, and none that scripts/blood generates. Refuses a link, also in place of a directory above an input, as Blood
  * does, since a check that edits a copy could write through it.
  */
 export function inputsOf(from) {
@@ -65,7 +67,7 @@ export function inputsOf(from) {
   const visit = (file) => {
     if (GENERATED.test(file)) return;
     if (known(file).isFile()) {
-      files.push(file);
+      if (!ignored(file)) files.push(file);
       return;
     }
     for (const name of fs.readdirSync(path.join(from, file)))

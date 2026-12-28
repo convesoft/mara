@@ -3,127 +3,33 @@
 //
 //   dev verify blood
 //
-// The tests in blood/ prove what the code answers. This proves that they run on the sources of
-// their own checkout, with the pinned compiler, packages and version, also from a warm store and
-// beside another run, that the release program holds no test hook, and that the texts it embeds are
-// those of the Rust program. Each check has a control that must fail. It prints one JSON array with a row {id, expected, actual} for each check and exits as
-// `dev verify cli` does. The first run downloads one package of Blood.
+// Check the source checkout, pin, packages and version on a cold and a warm store and during
+// concurrent builds. Check that release builds omit test hooks. Compare embedded texts with
+// Rust in blood-resources.mjs. Include controls that must fail. Print one JSON array of rows
+// {id, expected, actual} and exit as `dev verify cli` does. The first run downloads one Blood
+// package.
 //
 // @mara verifies ADR-PORT-BASELINE
 // @mara verifies ADR-PORT-HOOKS
 // @mara verifies ADR-GUIDE-IN-BINARY
 // @mara verifies REQ-AGENT-GUIDE
 
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { copyWorkspace, inputsOf } from "./blood-workspace.mjs";
+import { Copy, REFUSED, refusal, RESOURCES, run } from "./blood-copy.mjs";
+import { checkResources } from "./blood-resources.mjs";
+import { copyWorkspace } from "./blood-workspace.mjs";
 import { checkout } from "./support.mjs";
 
 /** The compiler that ADR-PORT-BASELINE names, and the commit of its release. */
 const PIN = "0.0.25";
 const UPSTREAM = "427981f4d5a53da52eaa1f70b75170bd23c2de46";
-const DEADLINE = 300_000;
 const ROWS = path.join(checkout, "target/verify/blood.json");
 const DEBUG = ["build", "mara.debug.main", "--dev", "-o", "../debug-mara"];
 const RELEASE = ["build", "mara.main", "--release", "-o", "../release-mara"];
-
-/** What scripts/blood generates from the texts of the Rust program. */
-const RESOURCES = "blood/mara/resources.blood";
-
-/** Runs `file` to its end, whatever its status, with `input` on stdin. */
-function run(file, args, options, input) {
-  return new Promise((resolve, reject) => {
-    const settings = { timeout: DEADLINE, maxBuffer: 2 ** 28, ...options };
-    const child = execFile(file, args, settings, (error, stdout, stderr) => {
-      if (error && typeof error.code !== "number") reject(error);
-      else resolve({ status: error?.code ?? 0, stdout, stderr });
-    });
-    child.stdin.end(input);
-  });
-}
-
-/** A copy of the inputs of the Blood workspace in a checkout, by default this one. */
-class Copy {
-  constructor(scratch, name, from = checkout) {
-    this.root = path.join(scratch, name);
-    this.scratch = scratch;
-    this.rows = [];
-    // A cache of its own, so that no store or verdict of this checkout is used.
-    this.env = { ...process.env, XDG_CACHE_HOME: path.join(scratch, "cache") };
-    // Blood keeps its packages below that directory too. Those are checked by their hash.
-    this.env.BLOOD_PKG_CACHE ??= path.join(
-      process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"),
-      "blood/v1/pkgs",
-    );
-    copyWorkspace(from, this.root);
-  }
-
-  /** Records a check and explains a mismatch. */
-  row(id, expected, actual) {
-    this.rows.push({ id, expected, actual });
-    if (JSON.stringify(expected) !== JSON.stringify(actual))
-      console.error(
-        `${id}\n  expected: ${JSON.stringify(expected)}\n  actual:   ${JSON.stringify(actual)}`,
-      );
-  }
-
-  file(name) {
-    return path.join(this.root, name);
-  }
-
-  blood(args, env = {}) {
-    return run(this.file("scripts/blood"), args, {
-      cwd: this.root,
-      env: { ...this.env, ...env },
-    });
-  }
-
-  /** The report of `blood test` on `targets`, or on the whole workspace, and its exit status. */
-  async test(targets = [], env = {}) {
-    const { status, stdout, stderr } = await this.blood(["--json", "test", ...targets], env);
-    try {
-      return { ...JSON.parse(stdout), status };
-    } catch {
-      throw new Error(`scripts/blood --json test printed no JSON: ${stdout}${stderr}`);
-    }
-  }
-
-  async build(args, env) {
-    const { status, stdout, stderr } = await this.blood(args, env);
-    if (status !== 0) throw new Error(`scripts/blood ${args.join(" ")}: ${stdout}${stderr}`);
-    return this.file(args.at(-1).replace("../", ""));
-  }
-
-  /** A name for code of a check, which no path and no text of the workspace holds yet. */
-  fresh() {
-    const files = inputsOf(this.root);
-    const held = files.map((file) => `${file}\n${fs.readFileSync(this.file(file), "utf8")}`);
-    for (let index = 0; ; index += 1) {
-      const name = `verify_probe_${index}`;
-      if (!held.some((text) => text.includes(name))) return name;
-    }
-  }
-
-  /** Writes a file that the workspace does not have. */
-  add(name, text) {
-    fs.writeFileSync(this.file(name), text, { flag: "wx" });
-  }
-
-  /** Replaces the only occurrence of `from`, and returns a function that takes it back. */
-  edit(name, from, to) {
-    const before = fs.readFileSync(this.file(name), "utf8");
-    if (before.split(from).length !== 2)
-      throw new Error(`${name} does not hold ${JSON.stringify(from)} once`);
-    fs.writeFileSync(
-      this.file(name),
-      before.replace(from, () => to),
-    );
-    return () => fs.writeFileSync(this.file(name), before);
-  }
-}
 
 /** The tests of the engine's version line. */
 const VERSION_TESTS = ["engine/version_tests.blood"];
@@ -152,13 +58,6 @@ function versionTest({ choices, status }) {
 const COLD = ["status", "failed", "refused", "skipped", "executed", "cached"];
 const UNPORTED = "mara: this build in Blood answers only `mara --version`";
 const BROKEN = { status: 1, cached: false, stop: "Failed" };
-
-/** Whether a run refused with `message` on stderr. */
-const refusal = ({ status, stdout, stderr }, message) => ({
-  refused: status !== 0,
-  says: (stdout + stderr).includes(message),
-});
-const REFUSED = { refused: true, says: true };
 
 const names = ({ choices }) => choices.map(({ name }) => name).sort();
 
@@ -684,220 +583,6 @@ pub fn ${probe}() needs { Hooks, std.sys.Stdio } {
     "hooks/leaking-release-is-found",
     { stderr: "hook\n", found: true },
     { stderr: await obeys(leaking), found: hooksIn(leaking).length > 0 },
-  );
-}
-
-/** The pairs of path and text that the Rust `mara project init` writes, in its order. */
-async function initialized(rust, directory, template) {
-  fs.mkdirSync(directory);
-  const args = ["--format", "json", "project", "init", "--template", template];
-  const { status, stdout, stderr } = await rust(args, directory);
-  if (status !== 0) throw new Error(`mara project init --template ${template}: ${stderr}`);
-  const { created } = JSON.parse(stdout);
-  return created.map((name) => [name, fs.readFileSync(path.join(directory, name), "utf8")]);
-}
-
-/** The instructions of the Rust MCP server started in `cwd` with `args`. */
-async function instructions(rust, args, cwd) {
-  const params = {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "verify", version: "1" },
-  };
-  const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params });
-  const { stdout } = await rust([...args, "mcp"], cwd, `${request}\n`);
-  return JSON.parse(stdout.split("\n")[0]).result.instructions;
-}
-
-/** The texts that the port embeds, printed by a program of the workspace, against the Rust ones. */
-async function checkResources(copy) {
-  const surfaces = ["Cli", "McpBound", "McpUnbound"];
-  const guides = ["Project", "Nothing"].flatMap((found) =>
-    surfaces.map((surface) => ({ key: `${found} ${surface}`, args: `.${found}, .${surface}` })),
-  );
-  const probe = copy.fresh();
-  // The guide is private to its namespace, and a second `main` needs one of its own.
-  copy.add(
-    `blood/mara/${probe}.blood`,
-    `namespace mara
-
-@derive(std.Json)
-pub struct ProbeText { pub group: str, pub key: str, pub text: str }
-
-pub fn ${probe}() -> Vec<ProbeText> {
-    let all = [
-        ProbeText { group: "shared", key: "catalog", text: mara.resources.CATALOG.clone() },
-        ProbeText { group: "shared", key: "reporters", text: mara.resources.REPORTERS.clone() },
-${guides.map(({ key, args }) => `        ProbeText { group: "guide", key: "${key}", text: render_guide(${args}) },`).join("\n")}
-    ]
-    for file in mara.resources.TEMPLATES {
-        all.push(ProbeText { group: file.template.clone(), key: file.path.clone(), text: file.text.clone() })
-    }
-    for file in mara.resources.QUERIES {
-        all.push(ProbeText { group: "queries", key: file.path.clone(), text: file.text.clone() })
-    }
-    all
-}
-`,
-  );
-  copy.add(
-    `blood/mara/${probe}_main.blood`,
-    `namespace mara.${probe}_main
-
-pub fn main() -> u8 needs { std.sys.Stdio } {
-    let written = try std.sys.Stdio.write_out(std.json.encode(mara.${probe}()))
-    if written.is_ok() { 0 } else { 1 }
-}
-`,
-  );
-  const build = ["build", `mara.${probe}_main.main`, "--dev", "-o", "../resources-mara"];
-  /** The pairs of key and text of each group, in the order of the program. */
-  const embedded = async () => {
-    const { status, stdout } = await run(await copy.build(build), [], { cwd: copy.scratch });
-    if (status !== 0) throw new Error("the program that prints the resources failed");
-    const groups = {};
-    for (const { group, key, text } of JSON.parse(stdout)) (groups[group] ??= []).push([key, text]);
-    return groups;
-  };
-  const textOf = (groups, group, key) => Object.fromEntries(groups[group])[key];
-  const source = (file) => fs.readFileSync(copy.file(file), "utf8");
-  /** Whether both are the same bytes; two long texts would hide the difference in the report. */
-  const same = (id, expected, actual) =>
-    copy.row(
-      id,
-      true,
-      expected !== undefined && JSON.stringify(expected) === JSON.stringify(actual),
-    );
-
-  const cold = await embedded();
-  const generated = source(RESOURCES);
-  const catalog = "crates/mara/src/cli/code/catalog.toml";
-  same("resources/catalog", source(catalog), textOf(cold, "shared", "catalog"));
-  same(
-    "resources/reporters",
-    source("crates/mara/src/cli/results/reporters.toml"),
-    textOf(cold, "shared", "reporters"),
-  );
-  const queries = inputsOf(copy.root).filter((file) => file.startsWith("queries/"));
-  same(
-    "resources/queries",
-    queries.sort().map((file) => [file, source(file)]),
-    cold.queries,
-  );
-
-  // The Rust program of this checkout, in projects of its own.
-  const home = path.join(copy.scratch, "projects");
-  fs.mkdirSync(home);
-  const env = { HOME: home, TMPDIR: home, MARA_NO_DAEMON: "1" };
-  const rust = (args, cwd, input) =>
-    run(path.join(checkout, "target/debug/mara"), args, { cwd, env }, input);
-  for (const name of ["lean", "engineering", "empty"])
-    same(
-      `resources/template-${name}`,
-      await initialized(rust, path.join(home, name), name),
-      cold[name],
-    );
-  const [project, nothing] = [path.join(home, "lean"), path.join(home, "none")];
-  fs.mkdirSync(nothing);
-  for (const [found, cwd] of Object.entries({ Project: project, Nothing: nothing })) {
-    const shown = {
-      Cli: (await rust(["prime"], cwd)).stdout,
-      McpBound: await instructions(rust, ["--project", cwd], home),
-      McpUnbound: await instructions(rust, [], cwd),
-    };
-    for (const [surface, text] of Object.entries(shown))
-      same(
-        `resources/guide-${found}-${surface}`,
-        text,
-        textOf(cold, "guide", `${found} ${surface}`),
-      );
-  }
-
-  // The same sources give the same file, whatever was there: nothing, or a damaged one.
-  const states = [];
-  for (const damage of [
-    () => fs.rmSync(copy.file(RESOURCES)),
-    () => fs.writeFileSync(copy.file(RESOURCES), generated.replace("# Mara workflow", "# Stale")),
-  ]) {
-    damage();
-    const { status } = await copy.blood(["check"]);
-    states.push({ status, same: source(RESOURCES) === generated });
-  }
-  copy.row("resources/regenerated", Array(2).fill({ status: 0, same: true }), states);
-  // An unchanged file keeps its time, so that Blood keeps its verdicts.
-  const time = () => fs.statSync(copy.file(RESOURCES)).mtimeMs;
-  const before = time();
-  await copy.blood(["check"]);
-  copy.row("resources/unchanged-file", before, time());
-
-  // One changed source, with every kind of character that a literal must escape, reaches the program.
-  const odd = '\n# \\ \\n "$x" ${y} $$ \t \r\n \u0001 \u007f \u00e9 \ufeff \u2028 \u{1f600}';
-  const template = "crates/mara/templates/lean/rules/results.dl";
-  for (const [id, file, at] of [
-    ["catalog", catalog, ["shared", "catalog"]],
-    ["template", template, ["lean", ".mara/rules/results.dl"]],
-    ["query", "queries/go/tests.scm", ["queries", "queries/go/tests.scm"]],
-  ]) {
-    const kept = source(file);
-    fs.writeFileSync(copy.file(file), kept + odd);
-    const text = textOf(await embedded(), ...at);
-    // The control: the text before the change is another one.
-    copy.row(
-      `resources/changed-${id}`,
-      { same: true, stale: false },
-      { same: text === kept + odd, stale: text === kept },
-    );
-    fs.writeFileSync(copy.file(file), kept);
-  }
-
-  // A source that the generator cannot read in full stops Blood, and the last file stays.
-  const refuses = async (id, damage, message) => {
-    const restore = damage();
-    const answer = refusal(await copy.blood(["check"]), message);
-    copy.row(
-      `resources/${id}`,
-      { ...REFUSED, kept: true },
-      { ...answer, kept: source(RESOURCES) === generated },
-    );
-    restore();
-  };
-  await copy.blood(["check"]);
-  await refuses(
-    "missing-source",
-    () => {
-      const [file, aside] = [copy.file(catalog), copy.file("aside")];
-      fs.renameSync(file, aside);
-      return () => fs.renameSync(aside, file);
-    },
-    `cannot read ${catalog}`,
-  );
-  await refuses(
-    "not-utf8",
-    () => {
-      const kept = source(catalog);
-      fs.writeFileSync(copy.file(catalog), Buffer.concat([Buffer.from(kept), Buffer.of(255)]));
-      return () => fs.writeFileSync(copy.file(catalog), kept);
-    },
-    `cannot read ${catalog}`,
-  );
-  await refuses(
-    "template-not-embedded",
-    () => {
-      const extra = "crates/mara/templates/lean/rules/extra.dl";
-      copy.add(extra, "");
-      return () => fs.rmSync(copy.file(extra));
-    },
-    "does not embed each file",
-  );
-  await refuses(
-    "unknown-rust-form",
-    () =>
-      copy.edit(
-        "crates/mara/src/cli/init.rs",
-        '"empty" => Some(EMPTY),',
-        '"empty" => EMPTY_FILES,',
-      ),
-    "cannot read",
   );
 }
 
