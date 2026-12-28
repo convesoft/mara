@@ -509,3 +509,153 @@ On each native platform that [Packages](#packages) lists for a published version
 - **Decision** A Blood implementation may replace a library or tool named in a Rust decision. Record the replacement and the check that demonstrates the same behavior and safety. Keep the Rust decision in effect for the Rust build.
 - **Decision** Preserve public and persisted formats, crash safety, checksums and the sandbox. Refer any exception beyond [library message wording](#01MAYP88FBNBSZQ5QSV6HVH908) to the maintainer.
 - **Rejected** Retiring a Rust decision when a port first builds. Rust remains in use until the maintainer decides to switch.
+
+---
+
+<a id="01MAYRB8KK0Z4AX5R64DZPRGNS"></a>
+
+### Keep file access outside the Blood engine
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-ENGINE |
+| Status | Accepted |
+
+- **Decision** Give the engine a snapshot of supplied paths, bytes, errors and file identities. Pass in time, random values and the results of external calls. Return typed answers, diagnostics, work counts and ordered write plans. Keep the engine free of host capabilities and FFI. Check its dependencies and its WebAssembly imports.
+- **Decision** Run most new tests over file values in memory. Keep the cases that need processes, file permissions, races, deadlines or actual artifacts in a small host suite.
+- **Why** A second unchanged run cached all four file-map cases in the trial. Neither in-memory system service cached its three cases. An empty capability list alone also let callers supply effects.
+
+---
+
+<a id="01MAYRBFPXHY8BNN5V91Z0PP6N"></a>
+
+### Group cycles by the first edge, independently of component numbers
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-GRAPH |
+| Status | Accepted |
+
+- **Decision** Use the [pinned graph package](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/graph) for relation cycles and recursive rule plans. Give just the nodes in the graph consecutive numbers after checking the width. Compute strongly connected components without recursion.
+- **Decision** Count the original nodes and edges. Visit the edges again in input order to report the same items and lines, regardless of component numbers.
+- **Rejected** Sorting by component number. Changing only node numbers changed the numbering of 2,830 of 3,010 trial graphs. Using the original order kept the answers identical in native code and WebAssembly.
+
+---
+
+<a id="01MAYRBFQHWDJT5Z7A09BBGSTG"></a>
+
+### Edit the original Markdown and TOML bytes
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-SPANS |
+| Status | Accepted |
+
+- **Decision** Read Markdown in Blood with source ranges for tables, links, references, notes and HTML. Keep the Rust parser as a comparison during the port. Use the concrete syntax ranges of the [TOML package](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/toml) for the forms the reference accepts.
+- **Decision** Keep all bytes outside the selected edits. Check ownership before the change, then read the result and compare it with the requested change before writing. Follow the Rust order of checks and file replacements. A replacement keeps the mode. Other hard links retain the old contents. Leave untouched files and their metadata alone.
+- **Rejected** Editing the output of a generic renderer. The Markdown package changed which links Mara found. The TOML setter changed comments and indentation and accepted forms that Mara refuses.
+
+---
+
+<a id="01MAYRBG0ENF3N7S5X619BR20H"></a>
+
+### Check the Linux loader as well as symbol versions
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-TARGETS |
+| Status | Accepted |
+
+- **Decision** Build both Linux targets against glibc 2.35 with a baseline CPU, static libgcc and `BLOOD_NO_RELR=1`. Check the loader, architecture, shared dependencies, symbol versions and relocation tags. Run the resulting binaries on both architectures at that floor.
+- **Rejected** Looking only at the largest numbered symbol. An x64 control needed no symbol later than `GLIBC_2.34`, yet the 2.35 loader refused `GLIBC_ABI_DT_RELR`.
+- **Rejected** Counting a skipped kernel check in user-mode emulation. The trial reported no Landlock there. The same arm64 program ran with the required restrictions in full system guests.
+
+---
+
+<a id="01MAYRBG0Y634VE2YMJTGJT4R8"></a>
+
+### Bind proof to the source and artifact that ran
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-REPORTS |
+| Status | Accepted |
+
+- **Decision** Capture the clean Git tree, evaluated Blood source and dependencies, compiler, profile, target, artifact digests and fresh report together. Check them again before crediting a result. For a test with an old passing report and new failing source, refuse the old report.
+- **Decision** Record separate test and release executables, the addon and the browser module at one commit. Select the test build for controlled failures and the release build for timings, absence of hooks and the release comparison. Exercise the assembled npm package too.
+- **Rejected** Relying on the candidate label or on Blood's head and generation. A trial changed one function, kept the same head and generation in the reports, and passed the gate by labeling the older report with the newer commit.
+
+---
+
+<a id="01MAYRBG1H2WQ4ZBJ13R8H1R9V"></a>
+
+### Keep a failed call from affecting the next one
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-CALLS |
+| Status | Accepted |
+
+- **Decision** Keep ownership of resources in a supervisor while a request works on private data. Confirm completion before publishing a result. Keep fallible work outside locks shared with other requests. Reap children and close descriptors after success, cancellation, timeout or failure.
+- **Decision** Treat a callback as failed until it marks its answer complete. A zero value returned across a foreign call can also mean the callback trapped.
+- **Rejected** Catching a trap only at the outermost export. A trapped owner left a mutex unusable. A read callback that stopped early let a partial parse look complete.
+
+---
+
+<a id="01MAYRBG21WC7AXM0AGHE6Y6RX"></a>
+
+### Keep Mara’s protocol choices when replacing the Rust MCP server
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-MCP |
+| Status | Accepted |
+
+- **Decision** In the Blood executable, use the framing and JSON primitives that match the [Rust server](hosts.mara.md#01M7J0N6M9GKB113E35X5QPTZY). Keep Mara’s negotiation, tool definitions, request validation, cancellation and response ordering. Read new messages while a handler is busy.
+- **Decision** Preserve older protocol revisions, including `2024-11-05` and `2025-03-26`. For `ping` and `tools/list`, accept omitted parameters, `null` and an empty object as the reference does.
+- **Rejected** Passing every message straight to the pinned MCP session. It refused both of those versions and rejected the two requests with `null` parameters.
+
+---
+
+<a id="01MAYRBG2NC0940909E92AJBWP"></a>
+
+### Preserve the grammar client’s trust and refusal rules
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-FETCH |
+| Status | Accepted |
+
+- **Decision** Replace the Rust download client in the port with a C transport through FFI, subject to the [audit requirement](#01MAYP88EZXKDCWP1EFCPF1RH5). Keep the root set, peer and hostname verification, proxy matching, URL behavior, redirect rules, byte bounds, deadline start points and checksum order. Give the engine only verified bytes.
+- **Rejected** Taking the trial client's defaults. Its connection limit included name resolution and it did not match a wildcard in `NO_PROXY` as the reference does.
+
+---
+
+<a id="01MAYRBG39TF5WZZKXTGRNW6VN"></a>
+
+### Keep the host interfaces independent of the Rust build tools
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-ABI |
+| Status | Accepted |
+
+- **Decision** After the executable passes, use Blood exports and a small Node-API adapter in place of the Cargo and napi-rs build. Keep the same module name, declarations, messages and memory ownership. Check failures on the calling thread.
+- **Decision** After the addon passes, build the existing browser ABI with Blood and a freestanding host adapter. Keep the existing clock and random imports separate from the import-free engine check. The native file timestamp window does not apply to a browser workspace with its own logical clock.
+- **Rejected** Linking native host services into the browser engine. A trial asked the WebAssembly linker for `getentropy`. The two explicit browser imports suffice.
+
+---
+
+<a id="01MAYSHT3EE2EFQ3Y0Z049VESM"></a>
+
+### Keep the Rust reference intact when a defect contradicts a contract
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-REFERENCE-DEFECTS |
+| Status | Accepted |
+
+- **Decision** Leave the Rust implementation and its tests unchanged. When the pinned build demonstrably violates a Mara contract, reproduce the defect on a disposable project and check the Blood result against that contract. Keep both results and the regression case. Keep all existing suites, limits and comparisons.
+- **Decision** A final UTF-8 character may occupy several bytes. An otherwise permitted item deletion must remove the intended range without panicking or changing any unrelated byte. Keep all checks for incoming references and for changes during the edit.
+- **Decision** After an interruption, a conversion must preserve each inverse relation whether the document that asserts it sorts before or after its target. Compare the rerun with every byte of an uninterrupted conversion, including the report. Keep the approved file formats and write order.
+- **Rejected** Fixing the Rust reference first or accepting the loss of a relation to match a successful Rust exit. The reference remains available for comparison. An unexplained difference still needs [review](#01MAYP88FBNBSZQ5QSV6HVH908).
