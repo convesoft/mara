@@ -617,3 +617,21 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 - **Decision** When a complete additional header follows the Location line and the server then pauses, follow the valid redirect as before. Keep every other redirect rule, the five-redirect limit, the 30-second connection budget after name resolution, the overall deadline and the 64 MiB limit. Preserve certificate and hostname checks, proxy selection, checksums and module validation.
 - **Decision** Report a refused transfer as `fetch-failed`. Leave every project and cache byte intact on failure. An ordinary retry must work on first use and in a populated cache. Keep Rust unchanged.
 - **Rejected** Waiting for the entire header block on every redirect. That also delays a request that both clients can already complete.
+
+---
+
+<a id="01MAZ1E04S8BE5CH23PHK3YQ2P"></a>
+
+### Evaluate grammar query predicates on captured bytes in Blood
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-PREDICATES |
+| Status | Accepted |
+| Justifies | [REQ-TEST-DECLARATIONS](results.mara.md#01MAF9GSPEPVZKQPP9YXZ8Z090) |
+| Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
+
+- **Decision** For the native [grammar loader](distribution.mara.md#01MAYKGQDFA1GVMKB94S6F60V5), pass the query steps, capture ranges and source bytes to a pure Blood matcher. Preserve the Rust binding's treatment of absent and repeated captures, quoted strings, properties and byte matches. Return a query error at the same stage as Rust.
+- **Decision** Use the compatible Unicode tables of Blood 0.0.25 and supply the missing break properties. Parse each expression once. Apply the nesting limit of 250 and the 10 MiB compiled size limit separately to each automaton the Rust library would build. Search the parsed expression without backtracking. The grammar's time and memory limits still apply.
+- **Why** A query can change which test or marker belongs to a declaration. In the trial, an extra class, capture or long expression could make Blood's regex package refuse a query that the pinned Rust binding accepted. Checking the syntax tree also lets us count the compiled size without allocating an oversized automaton.
+- **Rejected** Passing the expression directly to `pkg/regex` or raising a limit after a refusal. Both would let the choice of library change which queries run.
