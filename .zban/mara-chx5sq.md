@@ -29,3 +29,8 @@ Use ADR-PORT-CALLS. Verify the supervisor retains cleanup records when a request
 - `blood/fixture` as a member of the workspace: Blood then gives the `main`s of `mara` no access to the host, which breaks the probes of `dev verify blood` and `dev verify blood-cli`. `reference/daemon.mjs` adds it in its copies.
 - A second check of origins in `mara.daemon`: `mara.cli` has the only one.
 - Starting a daemon for `--http` without its listener: it is refused as unavailable until mara-9dg99c.
+
+## Later fixes to the check
+
+- A run that hangs or is interrupted kills its daemons and removes its directories. Shown with an added case that never ends, and with SIGTERM.
+- The case of a daemon that closes every connection reads the request first. Without that, Rust itself answered with either `Broken pipe` or `Connection reset by peer`, and one run in the set failed for it.

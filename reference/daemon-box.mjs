@@ -75,6 +75,22 @@ export class Peer {
   }
 }
 
+const boxes = new Set();
+
+/** Ends at once what cases that did not end have left, for a run that is over. */
+export const abandon = () => {
+  for (const box of boxes) {
+    for (const pid of box.processes()) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // It has ended meanwhile.
+      }
+    }
+    fs.rmSync(box.root, { recursive: true, force: true });
+  }
+};
+
 /** Directories of one case, and the processes that it started. */
 export class Box {
   /** `words` go before `start`, `status` and `stop` on the command line of `program`. */
@@ -94,6 +110,7 @@ export class Box {
       XDG_RUNTIME_DIR: this.runtime,
     };
     this.peers = [];
+    boxes.add(this);
   }
 
   options(env = {}) {
@@ -214,6 +231,7 @@ export class Box {
     for (const pid of left) process.kill(pid, "SIGKILL");
     await until(() => this.processes().length === 0);
     fs.rmSync(this.root, { recursive: true, force: true });
+    boxes.delete(this);
   }
 }
 

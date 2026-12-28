@@ -481,7 +481,11 @@ export const CASES = {
   },
 
   "a daemon that closes every connection is reported after 10 s": async (box) => {
-    await box.stand((peer) => peer.socket.destroy());
+    // After the request, since the error of a client that still writes depends on the moment.
+    await box.stand(async (peer) => {
+      await peer.read();
+      peer.socket.destroy();
+    });
     const from = Date.now();
     const answer = await box.daemon("status");
     return [answer, Date.now() - from >= 10_000];

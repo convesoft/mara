@@ -24,6 +24,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Copy, DEBUG, RELEASE } from "./blood-copy.mjs";
+import { abandon } from "./daemon-box.mjs";
 import * as fixture from "./daemon-fixture.mjs";
 import * as mara from "./daemon-mara.mjs";
 import { checkout } from "./support.mjs";
@@ -55,11 +56,21 @@ const turn = limited();
 
 /** The cases that have begun and not ended. */
 const open = new Set();
+/** The directory of the copies, once it is there. */
+let scratch;
 // Node exits with 0 when nothing is left to wait for, also while a promise is pending.
 process.exitCode = 2;
 process.on("exit", () => {
   if (open.size) console.error(`daemon: never ended: ${[...open].join(", ")}`);
+  abandon();
+  if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
 });
+for (const [signal, status] of [
+  ["SIGHUP", 129],
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+])
+  process.on(signal, () => process.exit(status));
 
 /** What `run` gives in a box of `suite` for `program`, or the error that ended it. */
 const inBox = (suite, program, name, run) =>
@@ -97,7 +108,7 @@ async function main() {
     temporary = path.join(os.homedir(), ".tmp");
     fs.mkdirSync(temporary, { recursive: true, mode: 0o700 });
   }
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-daemon-")));
+  scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-daemon-")));
   const rows = [];
   try {
     // Each in a cache of its own, so that they build side by side.
