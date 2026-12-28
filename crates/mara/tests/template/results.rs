@@ -1504,6 +1504,123 @@ fn a_blood_test_of_the_same_name_in_two_packages_proves_neither() {
     }
 }
 
+/// The test in `fixtures/results/blood/src/bare_tests.blood` with a body that Blood's grammar gives
+/// up on, reduced from `pkg/html/render_tests.blood` of Blood 0.0.24. It is not compiled here.
+const MISSED: &str = r##"// The reader finds this test.
+test "has no namespace" {
+    let items: Vec<html.Html> = [html"<li>$x</li>" for x in ["a", "b&c"]]
+    assert html.strict"<ul>$items</ul>"?.as_str() == "<ul><li>a</li><li>b&amp;c</li></ul>"
+    let borrowed = render_borrowed_user(user)
+    let want_json = "<script type=\"application/json\">{\"name\":\"\\u003c/script\\u003e"
+    let inline = html.strict"<script>const u = ${html.json(user)};</script>"?
+    assert inline.as_str().contains("\\u003c/script\\u003e")
+    assert !inline.as_str().contains("<!--")
+}
+"##;
+
+/// Mara finds no test in a file that it does not index.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-EXECUTION
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_case_that_could_be_a_test_in_a_file_that_is_not_indexed_proves_nothing() {
+    let other = report_fixture("blood/src/bare_tests.blood");
+    proves_nothing_beside("b/**/*.blood", other);
+}
+
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-EXECUTION
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_case_that_could_be_a_test_that_the_grammar_misses_proves_nothing() {
+    proves_nothing_beside("**/*.blood", MISSED.to_owned());
+}
+
+/// Holds that a passed case gives its pass to the one test that Mara finds, in `b`, only while the
+/// source `other`, in `a`, is not named. The reader finds a test of that name there too, and the
+/// report does not say which of them passed. The project indexes `include`.
+#[track_caller]
+fn proves_nothing_beside(include: &str, other: String) {
+    const FILES: [&str; 2] = ["a/x_tests.blood", "b/x_tests.blood"];
+    const NAME: &str = "has no namespace";
+    let known = report_fixture("blood/src/bare_tests.blood");
+    let code = [(FILES[0].to_owned(), other), (FILES[1].to_owned(), known)];
+    let project = linked("blood", include, &code);
+    let report = beside(&project, "blood.json", &project.path());
+    let args = [&*report, "--reporter", "blood", "--source", FILES[1]];
+    let with_other = [&args[..], &["--source", FILES[0]]].concat();
+    for (args, state, outcome) in [
+        (&args[..], "pass", "passed"),
+        (&with_other, "ambiguous", "failed"),
+    ] {
+        let cases = read(&project, args, "now");
+        assert_eq!(
+            states(&project, &cases),
+            [format!("REQ-BARE|{}|2|{NAME}|{NAME}|{state}", FILES[1])]
+        );
+        let supplied = supply(&project, &cases, "now", true);
+        let supplied: Vec<&str> = supplied.iter().map(String::as_str).collect();
+        // Mara finds no other test.
+        assert_eq!(
+            project.rows("view", "test-execution", &supplied),
+            rows(&[[FILES[1], "2", "", NAME, "1", "1", NAME, state, ""]])
+        );
+        assert_eq!(gate(&project, "REQ-BARE", &supplied).0, outcome);
+        if state == "ambiguous" {
+            // The case keeps a row for each place.
+            let found = cases.as_array().unwrap().iter();
+            let found: Vec<&Value> = found.filter(|row| row[2] == NAME).collect();
+            let place = |file| case_in("", "now", (NAME, 1, "pass"), (file, 2, "", NAME));
+            assert_eq!(found, [&place(FILES[1]), &place(FILES[0])]);
+            let ambiguous = Vec::from([NAME, state].map(str::to_owned));
+            assert!(unmatched(&project, &cases).contains(&ambiguous));
+        }
+    }
+}
+
+/// One attempt of a run with several lines is a case of several tests. Attempts and runs with a line
+/// each can differ in where they say that one test is, and files without a line are only those that
+/// could declare it.
+// @mara verifies REQ-LEAN-TEST-RESULTS
+#[test]
+fn only_an_attempt_with_several_lines_has_several_tests() {
+    let mut project = project();
+    project.write(&[accepted("REQ-A")]);
+    let source = "// @mara verifies REQ-A\n#[test]\nfn one() {\n    helper();\n}\n";
+    project.code(&[(LIB, source.into())]);
+    const NONE: &str = "crates/app/src/none.rs";
+    let own = (LIB, 3, "", "one");
+    let row = |run, attempt, result, place| case_in(run, "now", ("one", attempt, result), place);
+    let first = row("1", 1, "pass", own);
+    for (other, state) in [
+        (row("1", 1, "pass", (NONE, 3, "", "one")), "ambiguous"),
+        // In one file, also when Mara takes both lines for those of one test.
+        (row("1", 1, "pass", (LIB, 9, "", "one")), "ambiguous"),
+        (row("1", 1, "pass", (LIB, 4, "", "one")), "ambiguous"),
+        (row("1", 1, "pass", (LIB, 3, "", "two")), "ambiguous"),
+        (row("1", 2, "pass", (LIB, 4, "", "one")), "pass"),
+        (row("2", 1, "pass", (LIB, 4, "", "one")), "pass"),
+        (row("2", 1, "fail", own), "flaky"),
+        (row("1", 1, "pass", (NONE, 0, "", "one")), "pass"),
+        (row("1", 1, "pass", own), "pass"),
+    ] {
+        let cases = json!([first, other]);
+        assert_eq!(
+            results(&project, &cases, "now", true),
+            one("one", state),
+            "{other}"
+        );
+    }
+
+    // A case that fits no test has its reason once.
+    let places = [(NONE, 3, "", "gone"), (NONE, 9, "", "gone")];
+    let gone = places.map(|place| case_in("1", "now", ("gone", 1, "fail"), place));
+    let expected = rows(&[["gone", "no_declaration"]]);
+    assert_eq!(unmatched(&project, &json!(gone)), expected);
+}
+
 /// The project in `fixtures/results/apex`, with its markers, and its reports, made by the
 /// Salesforce CLI 2.162.7 in a scratch org: one of the whole project, and one after a method that
 /// `RatesTest` calls was removed.
