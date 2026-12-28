@@ -1,6 +1,6 @@
 ---
 title: Build a pinned Blood workspace beside Rust
-status: todo
+status: in-progress
 type: task
 tags:
   - blood

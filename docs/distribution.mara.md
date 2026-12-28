@@ -659,3 +659,18 @@ On each native platform that [Packages](#packages) lists for a published version
 - **Decision** A final UTF-8 character may occupy several bytes. An otherwise permitted item deletion must remove the intended range without panicking or changing any unrelated byte. Keep all checks for incoming references and for changes during the edit.
 - **Decision** After an interruption, a conversion must preserve each inverse relation whether the document that asserts it sorts before or after its target. Compare the rerun with every byte of an uninterrupted conversion, including the report. Keep the approved file formats and write order.
 - **Rejected** Fixing the Rust reference first or accepting the loss of a relation to match a successful Rust exit. The reference remains available for comparison. An unexplained difference still needs [review](#01MAYP88FBNBSZQ5QSV6HVH908).
+
+---
+
+<a id="01MAYTN4TGFE3ZKBQ253D0108J"></a>
+
+### Give each checkout a Blood store and two native entry points
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-WORKSPACE |
+| Status | Accepted |
+
+- **Decision** Pin the [compiler](#01MAYP88E25197373N1TXPXJBZ) and declare the packages in `blood/workspace.blood`. Generate the version constant from the workspace version in `Cargo.toml`. Run the compiler through `scripts/blood`, which uses a separate store outside each checkout. Check its owner before use. Lock package dependencies at the compiler revision and use the frozen lock for builds and tests.
+- **Decision** Use `dev blood build` for `target/blood/debug/mara` with [test hooks](#01MAYP88FPTNYVCFZZHSN44D4Z) and `dev blood release` for `target/blood/release/mara` without them. Keep `dev build` and the installed executable on Rust. Run `dev blood check` and `dev blood test` for the workspace. Exercise the compiler pin, version, stores and entry points with `dev verify blood`.
+- **Rejected** Sharing a store across worktrees. Blood 0.0.25 can warn and then evaluate the file from the first checkout. Two branches with different sources can appear to pass the same test.
