@@ -1,6 +1,6 @@
 ---
 title: Compute Mara’s digests with Blood’s built-in BLAKE3
-status: todo
+status: in-progress
 type: task
 tags:
   - blood

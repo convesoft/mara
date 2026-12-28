@@ -136,3 +136,25 @@ test "edit_plan_growth_per_doubling" (seed: u64, mut t: std.Tape) {
         steps
     }?
 }
+
+/// The steps to derive a key of each kind from `size` parts.
+priv fn keying(size: u64) -> u64 {
+    let parts = paths(size, 0)
+    let problems = [Diagnostic.error("code", path, 1, "message") for path in parts]
+    let digests: Vec<Option<Digest>> = [.Some(Digest { bytes: [1; 32] }) for _ in 0..size]
+    let inputs = [ScanInput { kind: .File, name: "program", path: path.clone(), value: "1" } for path in parts]
+    let layer = Digest { bytes: [0; 32] }
+    let start = std.perf.steps()
+    let _ = read_key(layer, "get", parts, problems)
+    let _ = validation_key(parts, digests, problems)
+    let _ = scan_hash(inputs)
+    let _ = ignore_patterns_key(parts)
+    std.perf.steps() - start
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "keys_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed > 0 { return }
+    assert near_linear(8) { size => keying(size) }
+}

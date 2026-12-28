@@ -1,10 +1,5 @@
 namespace engine
 
-const EMPTY: [u8; 32] = [
-    0xaf, 0x13, 0x49, 0xb9, 0xf5, 0xf9, 0xa1, 0xa6, 0xa0, 0x40, 0x4d, 0xea, 0x36, 0xdc, 0xc9, 0x49,
-    0x9b, 0xcb, 0x25, 0xc9, 0xad, 0xc1, 0x12, 0xb7, 0xcc, 0x9a, 0x93, 0xca, 0xe4, 0x1f, 0x32, 0x62,
-]
-
 priv fn stat_of(size: u64) -> Stat { Stat { size, modified: .Some(5), changed: .None, device: 1, inode: 2 } }
 
 priv fn read(contents: [u8], mut work: WorkCounts) -> Observation {
@@ -39,7 +34,7 @@ test "a snapshot gives back every byte, in the order of the paths" {
     assert files.text("empty.md")? == ""
     assert [file.path.clone() for file in files.files()] == ["docs/binary.md", "empty.md", "gone.md", "locked.md", "é.md"]
     let version = files.file("empty.md")?.version
-    assert version == Version { hash: EMPTY, stat: stat_of(0), checked: 9 }
+    assert version == Version { hash: Digest.of_bytes(""), stat: stat_of(0), checked: 9 }
     // Each file is hashed once, and the read is the host's to count.
     assert work == WorkCounts { hashes: 3 }
 }
