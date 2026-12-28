@@ -77,8 +77,13 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
   // Outside such a call a trap ends the program, with its reason.
   undo.reverse().forEach((restore) => restore());
   before(`let _ = mara.${probe}.step(1)`);
+  // A standard error without a reader: the end that this shell held to open it is closed again.
+  const unread = 'mkfifo "$1"; exec 4<>"$1" 3>"$1" 4<&-; rm "$1"; "$0" --version 2>&3';
   for (const [name, args] of Object.entries({ debug: DEBUG, release: RELEASE })) {
-    const ended = await start(await copy.build(args));
+    const file = await copy.build(args);
+    const ended = await start(file);
+    const alone = await run("bash", ["-c", unread, file, copy.file(`unread-${name}`)], {});
+    copy.row(`calls/outside-unread-${name}`, 101, alone.status);
     copy.row(
       `calls/outside-ends-${name}`,
       { status: 101, answered: false, trapped: true },
@@ -293,6 +298,17 @@ export async function checkOptions(copy) {
     { status: 0, answered: true, named: true, without: false },
     { status, answered: stdout.startsWith("mara "), named, without: symbols() },
   );
+
+  // The kind of the build decides on the symbols, not its entry.
+  const crossed = [];
+  for (const [entry, kind] of [
+    ["release", "--dev"],
+    ["debug", "--release"],
+  ]) {
+    const built = await copy.build(["program", entry, kind, "-o", "../crossed"]);
+    crossed.push(fs.readFileSync(built, "latin1").includes("\0mara_main\0"));
+  }
+  copy.row("options/symbols-by-kind", [true, false], crossed);
 
   // Only a loader of glibc 2.36 or later reads packed relocations. The control asks for them.
   const programs = [await copy.build(DEBUG), await copy.build(RELEASE)];

@@ -629,9 +629,10 @@ On each native platform that [Packages](#packages) lists for a published version
 | Status | Accepted |
 
 - **Decision** Keep ownership of resources in a supervisor while a request works on private data. Confirm completion before publishing a result. Keep fallible work outside locks shared with other requests. Reap children and close descriptors after success, cancellation, timeout or failure.
+- **Decision** Open no file and start no process in a step. A trap runs no `defer`, so what a step opened would stay open until the process ends. The supervisor opens it and passes its bytes to the step.
 - **Decision** Treat a callback as failed until it marks its answer complete. A zero value returned across a foreign call can also mean the callback trapped.
 - **Decision** Build the program as a Blood static library below a small C `main`, [as the workspace does](#01MAYTN4TGFE3ZKBQ253D0108J). Run fallible work in an exported step that Blood calls through C. Blood 0.0.25 contains a trap only in an exported call of a library. In the trial, an executable that called its own export did not link or ended at the first trap.
-- **Accepted limit** A failed step can lose the heap that it held. A step that held 1,000 strings of 100 bytes lost 169 KB each time. A trap is a defect of Mara, so the servers do not restart after a number of failures. Exhausting the stack ends the process, as it does in Rust. The depth limits of each parser keep input from reaching it.
+- **Accepted limit** A failed step can lose the heap that it held. A step that held 1,000 strings of 100 bytes lost 169 KB each time. A trap is a defect of Mara, so the servers do not restart after a number of failures. A broken contract also prints a line that starts with `blood blame:` on standard error. Exhausting the stack ends the process, as it does in Rust. The depth limits of each parser keep input from reaching it.
 - **Rejected** Catching a trap only at the outermost export. A trapped owner left a mutex unusable. A read callback that stopped early let a partial parse look complete.
 
 ---

@@ -7,9 +7,7 @@ priv const SUCCESS: u8 = 0
 priv const REJECTED: u8 = 2
 
 /// Answers the arguments, without the program's name, and returns the exit status.
-pub fn run_program(arguments: Vec<std.bytes.Bytes>) -> u8 needs { std.sys.Process, std.sys.Stdio } {
-    // As in Rust: a closed reader is a failed write, which `print` ignores, not a signal.
-    std.sys.Process.ignore_sigpipe()
+pub fn run_program(arguments: Vec<std.bytes.Bytes>) -> u8 needs { std.sys.Stdio } {
     if is_version_request(arguments) {
         let _ = try std.sys.Stdio.write_out(engine.version_line())
         return SUCCESS

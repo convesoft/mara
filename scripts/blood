@@ -33,12 +33,12 @@ for argument; do
 done
 
 # The options of `program`. Others would need the link to agree with them.
-entry='' mode='' out='' options=() link=() strip=()
+entry='' mode='' out='' options=() link=() strip=("-Wl,-s")
 if [[ ${1:-} == program ]]; then
     entry=${2:-}
     case $entry in
     debug) mode=--dev ;;
-    release) mode=--release strip=("-Wl,-s") ;;
+    release) mode=--release ;;
     *) fail "program takes debug or release" ;;
     esac
     set -- program "${@:3}"
@@ -58,6 +58,8 @@ if [[ ${1:-} == program ]]; then
         *) fail "program does not take $2" ;;
         esac
     done
+    # As `blood build`: a development build keeps its symbols, whatever its entry.
+    if [[ $mode == --dev ]]; then strip=(); fi
     [[ -n $out ]] || fail "program needs -o OUT"
     command -v "${BLOOD_CC:-clang}" >/dev/null || fail "Clang is not installed"
 fi
