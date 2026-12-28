@@ -7,6 +7,9 @@
 # the sources of that one, with only a warning, when another checkout used it. Nothing here touches
 # the store of another checkout. First writes the version of Cargo.toml to
 # blood/engine/release.blood.
+#
+# Runs in one checkout take turns, because a run that opens the store can end another with "source
+# was superseded by a newer owner". Other checkouts have other locks.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 fail() {
@@ -43,6 +46,18 @@ owner=$(cat "$store/checkout") || fail "$store names no checkout"
 [[ $owner == "$root" ]] || fail "$store belongs to $owner"
 export BLOOD_DB=$store/db
 
+# These use no store.
+case ${1:-} in
+--version | --help | --help-all | -h) lock= ;;
+*)
+    exec {lock}<"$store/checkout"
+    if ! flock --nonblock "$lock"; then
+        echo "scripts/blood: waiting for another run in this checkout" >&2
+        flock "$lock"
+    fi
+    ;;
+esac
+
 # The version has one source. Unchanged, the file keeps its time and Blood its cached verdicts.
 release=$(awk '/^\[/ { inside = $0 == "[workspace.package]" }
     inside && /^version = "[^"]*"$/ { gsub(/^version = "|"$/, ""); print }' "$root/Cargo.toml")
@@ -64,6 +79,21 @@ fi
 # that glibc 2.35 refuses (ADR-PORT-TARGETS).
 export BLOOD_CPU=generic BLOOD_NO_RELR=1
 cd "$root/blood"
-# `pkg` alone may change the lock or download a package.
-if [[ ${1:-} == pkg ]]; then exec blood "$@"; fi
-exec blood --frozen "$@"
+command=(blood --frozen "$@")
+# `pkg` alone may change the lock file or download a package.
+if [[ ${1:-} == pkg ]]; then command=(blood "$@"); fi
+if [[ -z $lock ]]; then exec "${command[@]}"; fi
+
+# This shell holds the lock until Blood ends. Blood does not get it, since a process that it leaves
+# behind, such as its daemon, would keep it. A signal goes on to Blood, as if it ran in this place.
+"${command[@]}" <&0 {lock}<&- &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null || true' HUP INT TERM
+status=0
+wait "$child" || status=$?
+# A signal also ends the wait, but Blood may still be writing.
+while kill -0 "$child" 2>/dev/null; do
+    status=0
+    wait "$child" || status=$?
+done
+exit "$status"

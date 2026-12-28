@@ -4,15 +4,16 @@
 //   dev verify blood
 //
 // The tests in blood/ prove what the code answers. This proves that they run on the sources of
-// their own checkout, with the pinned compiler, packages and version, also from a warm store, and
-// that the release program holds no test hook. Each check has a control that must fail.
-// It prints one JSON array with a row {id, expected, actual} for each check and exits as
+// their own checkout, with the pinned compiler, packages and version, also from a warm store and
+// beside another run, and that the release program holds no test hook. Each check has a control that
+// must fail. It prints one JSON array with a row {id, expected, actual} for each check and exits as
 // `dev verify cli` does. The first run downloads one package of Blood.
 //
 // @mara verifies ADR-PORT-BASELINE
 // @mara verifies ADR-PORT-HOOKS
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,6 +27,12 @@ const ROWS = path.join(checkout, "target/verify/blood.json");
 const DEBUG = ["build", "mara.debug.main", "--dev", "-o", "../debug-mara"];
 const RELEASE = ["build", "mara.main", "--release", "-o", "../release-mara"];
 
+/**
+ * All that a build of the Blood workspace reads, as Git paths. A new input of scripts/blood, such as
+ * the source of another generated file, belongs here too.
+ */
+const INPUTS = ["blood", "scripts/blood", "Cargo.toml"];
+
 /** Runs `file` to its end, whatever its status. */
 function run(file, args, options) {
   return new Promise((resolve, reject) => {
@@ -38,7 +45,7 @@ function run(file, args, options) {
   });
 }
 
-/** A copy of the files of this checkout, any of which the Blood workspace can be built from. */
+/** A copy of the inputs of the Blood workspace in this checkout, also of those not yet in Git. */
 class Copy {
   constructor(scratch, name) {
     this.root = path.join(scratch, name);
@@ -51,7 +58,9 @@ class Copy {
       process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"),
       "blood/v1/pkgs",
     );
-    const listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard");
+    const inputs = INPUTS.map((input) => `:(top,literal)${input}`);
+    const shown = ["--cached", "--others", "--exclude-standard"];
+    const listed = git("ls-files", "-z", ...shown, "--", ...inputs);
     const options = { mode: fs.constants.COPYFILE_FICLONE, verbatimSymlinks: true };
     for (const file of new Set(listed.toString().split("\0").filter(Boolean))) {
       // Git still lists a file that the working tree no longer has.
@@ -117,6 +126,7 @@ const VERSION_TESTS = ["engine/version_tests.blood"];
  */
 const PURE_TESTS = [...VERSION_TESTS, "mara/hooks_tests.blood", "mara/program_tests.blood"];
 const PURE_COUNT = 5;
+const HOST_TEST = "mara.the host has a search path";
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
@@ -140,6 +150,13 @@ const REFUSED = { refused: true, says: true };
 
 const names = ({ choices }) => choices.map(({ name }) => name).sort();
 
+/** The version of the workspace in Cargo.toml. */
+const VERSION = /^\[workspace\.package\]\nversion = "([^"]+)"$/m;
+
+/** The variables of test hooks that a program names. */
+const hooksIn = (file) =>
+  [...new Set(fs.readFileSync(file, "latin1").match(/MARA_TEST_[A-Z_]*/g))].sort();
+
 /** What a run of the whole workspace from its warm store must give for the tests of `before`. */
 const warmed = (before) => ({
   status: 0,
@@ -151,22 +168,27 @@ const warmed = (before) => ({
   sameTests: true,
   enoughPure: true,
   uncachedPure: [],
-  mostCached: true,
 });
 
-/** Runs the unchanged workspace again after the run `before`, and tells which verdicts it kept. */
+/** Whether most verdicts of a warm run come from the store. */
+const mostCached = ({ cached, picked }) => cached * 2 > picked;
+
+/**
+ * Runs the unchanged workspace again after the run `before`. Gives what `warmed` expects of it, and
+ * its report.
+ */
 async function warmRun(copy, before) {
   const warm = await copy.test();
   // Blood reports no file for a test, so a run of the pure files alone names theirs.
   const pure = names(await copy.test(PURE_TESTS));
   const kept = new Set(names({ choices: warm.choices.filter(({ cached }) => cached) }));
-  return {
+  const kinds = {
     ...pick(warm, "status", "failed", "refused", "skipped", "omitted", "passed"),
     sameTests: JSON.stringify(names(warm)) === JSON.stringify(names(before)),
     enoughPure: pure.length >= PURE_COUNT,
     uncachedPure: pure.filter((name) => !kept.has(name)),
-    mostCached: warm.cached * 2 > warm.picked,
   };
+  return { kinds, warm };
 }
 
 async function checkStore(copy) {
@@ -179,7 +201,13 @@ async function checkStore(copy) {
     { status: 0, failed: 0, refused: 0, skipped: 0, executed: cold.picked, cached: 0 },
     pick(cold, ...COLD),
   );
-  copy.row("store/warm", warmed(cold), await warmRun(copy, cold));
+  // Of the tests that the workspace has, without those that this file adds below.
+  const own = await warmRun(copy, cold);
+  copy.row(
+    "store/warm",
+    { ...warmed(cold), mostCached: true },
+    { ...own.kinds, mostCached: mostCached(own.warm) },
+  );
   // Nothing of the version tests runs again until their source changes.
   const versions = await copy.test(VERSION_TESTS);
   const cached = { status: 0, executed: 0, cached: versions.picked, failed: 0, refused: 0 };
@@ -193,7 +221,8 @@ async function checkStore(copy) {
   restore();
   copy.row("store/restored-source", cached, counts(await copy.test(VERSION_TESTS)));
 
-  // A new test of the host runs each time, which the check of the warm store allows.
+  // A new test of the host runs each time. However many the workspace has, it changes no other
+  // verdict of the warm store.
   const probe = "blood/mara/host_probe_tests.blood";
   fs.writeFileSync(
     copy.file(probe),
@@ -205,11 +234,17 @@ test "the host has a search path" {
 `,
   );
   const grown = await copy.test();
-  copy.row("store/host-test-added", warmed(grown), await warmRun(copy, grown));
+  const ran = ({ choices }) => names({ choices: choices.filter(({ cached }) => !cached) });
+  const beside = await warmRun(copy, grown);
+  copy.row(
+    "store/host-test-added",
+    { ...warmed(grown), ran: [...ran(own.warm), HOST_TEST].sort() },
+    { ...beside.kinds, ran: ran(beside.warm) },
+  );
   const added = (await copy.test([path.relative("blood", probe)])).choices;
   copy.row(
     "store/host-test-runs",
-    [{ name: "mara.the host has a search path", cached: false }],
+    [{ name: HOST_TEST, cached: false }],
     added.map((choice) => pick(choice, "name", "cached")),
   );
   fs.rmSync(copy.file(probe));
@@ -222,7 +257,7 @@ test "the host has a search path" {
   copy.row(
     "store/effect-is-found",
     { passed: cold.picked, uncachedPure: [`mara.${title}`] },
-    pick(await warmRun(copy, impure), "passed", "uncachedPure"),
+    pick((await warmRun(copy, impure)).kinds, "passed", "uncachedPure"),
   );
   pureAgain();
 
@@ -269,6 +304,61 @@ test "the host has a search path" {
   copy.row("store/others-stay", [copy.root, second.root, third.root].sort(), kept.sort());
 }
 
+/** Builds both programs at once, as `dev blood build` and `dev blood release` in two terminals. */
+async function buildTogether(copy) {
+  const programs = { debug: DEBUG, release: RELEASE };
+  const runs = Object.entries(programs).map(async ([name, args]) => {
+    const { status, stderr } = await copy.blood(args);
+    if (status !== 0) return [name, { status, stderr }];
+    const file = copy.file(args.at(-1).replace("../", ""));
+    const { stdout } = await run(file, ["--version"], { cwd: copy.scratch });
+    return [name, { status, stdout, hooks: hooksIn(file).length > 0 }];
+  });
+  return Object.fromEntries(await Promise.all(runs));
+}
+
+async function checkTurns(copy) {
+  // Each time from an empty store, where a second run would end the first.
+  const [, version] = fs.readFileSync(copy.file("Cargo.toml"), "utf8").match(VERSION);
+  const built = { status: 0, stdout: `mara ${version}\n` };
+  const both = { debug: { ...built, hooks: true }, release: { ...built, hooks: false } };
+  // Another checkout of the same user, so below the same cache.
+  const other = new Copy(copy.scratch, "second");
+  copy.row("turns/cold-builds", both, await buildTogether(copy));
+  copy.row("turns/cold-builds-again", both, await buildTogether(other));
+
+  // While a run has the turn of this checkout, another waits, but not in another checkout.
+  const stores = path.join(copy.env.XDG_CACHE_HOME, "mara-build/blood", PIN);
+  const owned = fs
+    .readdirSync(stores)
+    .map((name) => path.join(stores, name, "checkout"))
+    .find((file) => fs.readFileSync(file, "utf8") === `${copy.root}\n`);
+  const holding = ["--no-fork", owned, "sh", "-c", "echo; read -r _"];
+  const holder = spawn("flock", holding, { stdio: ["pipe", "pipe", "inherit"] });
+  const gone = once(holder, "exit");
+  try {
+    if (!(await Promise.race([once(holder.stdout, "data"), gone.then(() => null)])))
+      throw new Error("cannot take the turn of a checkout");
+    let ended = false;
+    const waiting = copy.test(VERSION_TESTS).finally(() => (ended = true));
+    // Awaited below. Until then, a failure of another run must not leave this one unhandled.
+    waiting.catch(() => {});
+    const elsewhere = (await other.test(VERSION_TESTS)).status;
+    const asked = (await copy.blood(["--version"])).status;
+    const held = { elsewhere, asked, ended };
+    holder.stdin.end();
+    const { status } = await waiting;
+    copy.row(
+      "turns/one-checkout",
+      { elsewhere: 0, asked: 0, ended: false, status: 0 },
+      { ...held, status },
+    );
+  } finally {
+    holder.stdin.end();
+    await gone;
+  }
+}
+
 async function checkCompiler(copy) {
   const pinned = fs.readFileSync(copy.file("blood/workspace.blood"), "utf8");
   copy.row("compiler/pin", PIN, pinned.match(/toolchain: "([^"]*)"/)?.[1]);
@@ -286,7 +376,7 @@ async function checkCompiler(copy) {
 
 async function checkVersion(copy) {
   const cargo = fs.readFileSync(copy.file("Cargo.toml"), "utf8");
-  const version = cargo.match(/^\[workspace\.package\]\nversion = "([^"]+)"$/m)?.[1];
+  const version = cargo.match(VERSION)?.[1];
   // An empty directory: the programs must not find the project of this checkout.
   const cwd = path.join(copy.scratch, "empty");
   fs.mkdirSync(cwd);
@@ -347,10 +437,8 @@ async function checkHooks(copy) {
   const source = fs.readFileSync(path.join(checkout, "crates/mara/src/hooks.rs"), "utf8");
   const names = [...new Set(source.match(/"MARA_TEST_\w+"/g))].map((name) => name.slice(1, -1));
   if (!names.length) throw new Error("hooks.rs names no variable");
-  const held = (file) =>
-    [...new Set(fs.readFileSync(file, "latin1").match(/MARA_TEST_[A-Z_]*/g))].sort();
-  copy.row("hooks/debug", names.toSorted(), held(await copy.build(DEBUG)));
-  copy.row("hooks/release", [], held(await copy.build(RELEASE)));
+  copy.row("hooks/debug", names.toSorted(), hooksIn(await copy.build(DEBUG)));
+  copy.row("hooks/release", [], hooksIn(await copy.build(RELEASE)));
 
   // With code that acts on a hook in both programs, the test build alone obeys the variable.
   fs.writeFileSync(
@@ -372,14 +460,14 @@ pub fn probe_hook() needs { Hooks, std.sys.Stdio } {
   const obeys = async (file) => (await run(file, ["--version"], { env })).stderr;
   copy.row("hooks/debug-obeys", "hook\n", await obeys(await copy.build(DEBUG)));
   const release = await copy.build(RELEASE);
-  const ignored = { stderr: await obeys(release), held: held(release) };
+  const ignored = { stderr: await obeys(release), held: hooksIn(release) };
   copy.row("hooks/release-ignores", { stderr: "", held: [] }, ignored);
   // The control: the same check finds the names in a release build of the program with the hooks.
   const leaking = await copy.build(["build", "mara.debug.main", ...RELEASE.slice(2)]);
   copy.row(
     "hooks/leaking-release-is-found",
     { stderr: "hook\n", found: true },
-    { stderr: await obeys(leaking), found: held(leaking).length > 0 },
+    { stderr: await obeys(leaking), found: hooksIn(leaking).length > 0 },
   );
 }
 
@@ -435,7 +523,7 @@ async function main() {
   let rows;
   try {
     // Side by side, each on a copy and a cache of its own.
-    const groups = [checkCompiler, checkStore, checkVersion, checkHooks, checkPackages];
+    const groups = [checkCompiler, checkStore, checkTurns, checkVersion, checkHooks, checkPackages];
     // All of them end before the copies go.
     const finished = await Promise.allSettled(
       groups.map(async (check) => {
