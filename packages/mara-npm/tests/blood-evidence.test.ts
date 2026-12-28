@@ -2,8 +2,12 @@
 // real Blood compiler, `mara`, Git and npm. Its nextest suites are in blood-suites.test.ts.
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { describe, test } from "vitest";
 import { contractResults, identityOf, reportProblems } from "../../../scripts/blood-checks.mjs";
 import {
@@ -43,6 +47,7 @@ test("a contract is proven only by linked cases that passed and ran the artifact
       execution: [rust, row, ...(twice ? [{ ...row, line: 9 }] : [])],
       links: ids.map(link),
       unreached: new Set(unreached),
+      files: new Set([contract.path]),
     });
     assert.deepEqual(problems, []);
     assert.equal(results[0].proven, results[0].why.length === 0);
@@ -308,4 +313,134 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
     assert.match(planned.stdout, /Contracts of Rust alone: 0 proven, 1 not/);
     assert.deepEqual(project.json("contracts.json")[0].why, ["no replacement ran"]);
   });
+
+  // @mara verifies ADR-PORT-PROOF
+  test("a test with a harness of its own needs its contract", async (t) => {
+    const harness = "crates/mara-engine/tests/diagnostic_memory.rs";
+    const project = new Project(t, { [harness]: "fn main() {}\n" });
+    const unlisted = await project.evidence("tests");
+    assert.equal(unlisted.status, 1);
+    assert.match(unlisted.stderr, /Rust-only test without a contract: .*diagnostic_memory/);
+    const row = `mara-aaaaaa\tREQ-TWO\tmara-engine::diagnostic_memory\tdiagnostic_memory\t${harness}`;
+    const contracts = `${sources[".audit/blood-contracts.tsv"]}${row}\tNo growth\tA Blood test\n`;
+    project.commit({ ".audit/blood-contracts.tsv": contracts });
+    const listed = await project.evidence("tests");
+    assert.equal(listed.status, 0, listed.output);
+    assert.match(listed.stdout, /Contracts of Rust alone: 1 proven, 1 not/);
+    fs.rmSync(path.join(project.directory, harness));
+    const gone = await project.evidence("tests");
+    assert.equal(gone.status, 1);
+    assert.match(gone.stderr, /contract of no Rust test in source: .*diagnostic_memory/);
+  });
+
+  // @mara verifies ADR-PORT-REPORTS
+  test("artifacts alone are also evidence of one Blood source", async (t) => {
+    const project = new Project(t);
+    assert.equal((await project.evidence("release")).status, 0);
+    // The executable has the same bytes, because only a test changes.
+    const file = "blood/engine/value_tests.blood";
+    project.commit({ [file]: sources[file].replace("value() < 10", "value() < 11") });
+    project.relabel();
+    const stale = await project.evidence("check");
+    assert.equal(stale.status, 1);
+    assert.match(stale.stderr, /stale evidence: Blood gives another `evaluated` for this source/);
+  });
+
+  // @mara verifies ADR-PORT-REPORTS
+  // @mara verifies ADR-TEST-EVIDENCE
+  test("a check rebuilds the saved rows from the saved reports", async (t) => {
+    const project = new Project(t);
+    assert.equal((await project.evidence("tests")).status, 0);
+    assert.match(project.gate(), /gate tests-passed: passed/);
+    for (const name of ["cases.json", "test-execution.json", "contracts.json"]) {
+      const rows = fs.readFileSync(project.file(name), "utf8");
+      fs.rmSync(project.file(name));
+      const missing = await project.evidence("check");
+      assert.equal(missing.status, 1, name);
+      assert.match(missing.stderr, new RegExp(`no evidence: ${name} is missing`));
+      fs.writeFileSync(project.file(name), JSON.stringify(JSON.parse(rows).slice(1)));
+      const other = await project.evidence("check");
+      assert.equal(other.status, 1, name);
+      assert.match(other.stderr, new RegExp(`${name} has other rows than the saved reports give`));
+      fs.writeFileSync(project.file(name), rows);
+    }
+    const restored = await project.evidence("check");
+    assert.equal(restored.status, 0, restored.output);
+  });
 });
+
+/**
+ * Runs `check` and makes `change` while it is paused in `phase`, which starts with the directory of
+ * that name in the scratch directory of the run.
+ */
+async function changeDuring(project: Project, phase: string, change: () => void) {
+  const script = path.join(project.directory, "scripts/blood-evidence.mjs");
+  const child = spawn(process.execPath, [script, "check"], {
+    cwd: project.directory,
+    env: project.environment,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let [stdout, stderr] = ["", ""];
+  child.stdout.on("data", (chunk) => (stdout += chunk));
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const closed = once(child, "close");
+  const cache = process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache");
+  const runs = path.join(cache, "mara-build/blood-evidence");
+  // The copy of the source borrows the objects of its project, which tells this run from others.
+  const isIn = (run: string) => {
+    const borrowed = path.join(runs, run, "source/.git/objects/info/alternates");
+    return (
+      fs.existsSync(path.join(runs, run, phase)) &&
+      fs.existsSync(borrowed) &&
+      fs.readFileSync(borrowed, "utf8").includes(project.directory)
+    );
+  };
+  try {
+    while (!(fs.existsSync(runs) && fs.readdirSync(runs).some(isIn))) {
+      assert.equal(child.exitCode, null, `the check ended before ${phase}: ${stderr}`);
+      await setTimeout(2);
+    }
+    child.kill("SIGSTOP");
+    await setTimeout(20);
+    assert.equal(child.exitCode, null, `the check ended during ${phase}: ${stderr}`);
+    assert.equal(stdout, "");
+    change();
+  } finally {
+    child.kill("SIGCONT");
+    await closed;
+  }
+  assert.equal(child.exitCode, 1, `${phase}: ${stdout}`);
+  assert.doesNotMatch(stdout, /Contracts of Rust alone/);
+  return stderr;
+}
+
+// Not beside the tests above, whose synchronous commands would delay the pause.
+// @mara verifies ADR-PORT-REPORTS
+// @mara verifies ADR-TEST-EVIDENCE
+test.skipIf(!isInstalled)(
+  "a source or evidence that changes during a check is refused",
+  async (t) => {
+    const project = new Project(t);
+    assert.equal((await project.evidence("tests")).status, 0);
+    const source = path.join(project.directory, "blood/engine/value.blood");
+    const added = path.join(project.directory, "added.txt");
+    const [report, rows] = [project.file("blood.json"), project.file("cases.json")];
+    const ofSource = /no evidence: the source changed during the run/;
+    const ofEvidence = /no evidence: the saved evidence changed during the check/;
+    const cases: [string, string, () => void, RegExp][] = [
+      ["stores", source, () => write(project.directory, failing), ofSource],
+      ["saved-rows", source, () => write(project.directory, failing), ofSource],
+      ["rows", added, () => fs.writeFileSync(added, ""), ofSource],
+      ["saved-rows", report, () => fs.appendFileSync(report, "\n"), ofEvidence],
+      ["rows", rows, () => fs.rmSync(rows), ofEvidence],
+    ];
+    for (const [phase, file, change, reason] of cases) {
+      const before = fs.existsSync(file) ? fs.readFileSync(file) : undefined;
+      assert.match(await changeDuring(project, phase, change), reason, `${phase}: ${file}`);
+      if (before === undefined) fs.rmSync(file);
+      else fs.writeFileSync(file, before);
+    }
+    const unchanged = await project.evidence("check");
+    assert.equal(unchanged.status, 0, unchanged.output);
+  },
+);

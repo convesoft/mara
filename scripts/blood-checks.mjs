@@ -244,7 +244,10 @@ const isRustOnly = (path) =>
   (/^crates\/[^/]+\/tests\//.test(path) && !path.startsWith("crates/mara/tests/"));
 
 // A binary with a test harness of its own, which source declares nowhere as a test.
-const ownHarness = "mara-engine::diagnostic_memory diagnostic_memory";
+const ownHarness = {
+  key: "mara-engine::diagnostic_memory diagnostic_memory",
+  path: "crates/mara-engine/tests/diagnostic_memory.rs",
+};
 
 const keyOf = ({ rust_suite, rust_test }) => `${rust_suite} ${rust_test}`;
 
@@ -252,9 +255,10 @@ const keyOf = ({ rust_suite, rust_test }) => `${rust_suite} ${rust_test}`;
  * Compares the list of contracts that only Rust checked with the replacements that ran
  * (ADR-PORT-PROOF). A plan proves nothing. A contract is proven when each replacement named for it
  * passed, as the one test that Mara found for the case, and has a `verifies` marker for each Mara
- * item of the contract. `unreached` holds the nextest cases that also passed without the artifacts.
+ * item of the contract. `unreached` holds the nextest cases that also passed without the artifacts,
+ * and `files` the paths of the source.
  */
-export function contractResults({ contracts, replacements, execution, links, unreached }) {
+export function contractResults({ contracts, replacements, execution, links, unreached, files }) {
   const problems = [];
   const listed = new Map();
   for (const contract of contracts) {
@@ -263,11 +267,13 @@ export function contractResults({ contracts, replacements, execution, links, unr
   }
   const place = (path, test) => `${path} ${test}`;
   const declared = new Set(execution.map(({ path, test }) => place(path, test)));
+  const hasHarness = files.has(ownHarness.path);
   const covered = new Set();
   for (const contract of contracts) {
     const at = place(contract.path, contract.rust_test.split("::").at(-1));
     covered.add(at);
-    if (!declared.has(at) && keyOf(contract) !== ownHarness) {
+    const isHarness = keyOf(contract) === ownHarness.key && contract.path === ownHarness.path;
+    if (!declared.has(at) && !(isHarness && hasHarness)) {
       problems.push(`contract of no Rust test in source: ${keyOf(contract)}`);
     }
   }
@@ -276,6 +282,10 @@ export function contractResults({ contracts, replacements, execution, links, unr
       problems.push(`Rust-only test without a contract: ${path} ${test}`);
       covered.add(place(path, test));
     }
+  }
+
+  if (hasHarness && !listed.has(ownHarness.key)) {
+    problems.push(`Rust-only test without a contract: ${ownHarness.key}`);
   }
 
   const checks = Map.groupBy(replacements, keyOf);

@@ -250,6 +250,7 @@ describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () 
 
   // @mara verifies ADR-PORT-PROOF
   // @mara verifies ADR-PORT-REPORTS
+  // @mara verifies ADR-TEST-EVIDENCE
   test("a full proof runs every enabled test of both builds", async (t) => {
     const narrow = { ...debugSuite, filter: "kind(test) & not test(prints_a_line)" };
     const project = withSuites(t, { functional: narrow });
@@ -265,6 +266,11 @@ describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () 
     assert.doesNotMatch(omitted.stdout, /Parts: all of the full proof/);
     assert.equal(project.json("run.json").requested, "full");
     assert.equal(project.json("result.json").complete, false);
+    // Its rows claim no more than its summary: a case that they lack is not known to be absent.
+    const stateOf = (name: string) =>
+      project.json("test-execution.json").find((row: unknown[]) => row[3] === name)[7];
+    assert.equal(stateOf("prints_a_line"), "unavailable");
+    assert.equal(stateOf("prints_two"), "pass");
 
     const suites = { functional: debugSuite, performance: releaseSuite };
     project.commit({ "reference/blood-evidence.json": configured(suites) });
@@ -272,6 +278,8 @@ describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () 
     assert.equal(passed.status, 0, passed.output);
     assert.match(passed.stdout, /Parts: all of the full proof/);
     assert.equal(project.json("result.json").complete, true);
+    assert.equal(stateOf("prints_a_line"), "pass");
+    assert.equal(stateOf("runs_nightly_64x"), "not_run");
     const checked = await project.evidence("check", "--package", tarball);
     assert.equal(checked.status, 0, checked.output);
   });
@@ -293,6 +301,20 @@ describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () 
     const wrong = await project.evidence("tests");
     assert.equal(wrong.status, 1);
     assert.match(wrong.stderr, /suite wrong tests the release executable in another profile/);
+
+    // MARA_BIN could name either of two executables.
+    for (const [suite, needs] of [
+      [debugSuite, ["test", "release"]],
+      [releaseSuite, ["release", "test"]],
+      [debugSuite, ["addon", "test"]],
+    ] as const) {
+      project.commit({
+        "reference/blood-evidence.json": configured({ wrong: { ...suite, needs } }),
+      });
+      const conflicting = await project.evidence("tests");
+      assert.equal(conflicting.status, 1, needs.join(" "));
+      assert.match(conflicting.stderr, /`needs` of the suite wrong is not one executable/);
+    }
   });
 
   // @mara verifies ADR-PORT-REPORTS
@@ -324,6 +346,15 @@ describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () 
       assert.equal(result.status, 1, args.join(" "));
       assert.match(result.stderr, reason);
     }
+
+    // The evidence keeps its packages, so a check without options also reads them.
+    const parts = ["test", "release", "addon", "browser"];
+    assert.equal((await project.evidence(...parts, "--package", other)).status, 1);
+    const result = { ...project.json("result.json"), problems: [] };
+    fs.writeFileSync(project.file("result.json"), JSON.stringify(result));
+    const cleared = await check();
+    assert.equal(cleared.status, 1);
+    assert.match(cleared.stderr, /holds another bin\/mara than this run built/);
   });
 
   // @mara verifies ADR-PORT-PROOF

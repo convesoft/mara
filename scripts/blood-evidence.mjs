@@ -208,10 +208,14 @@ function configurationOf(checkout) {
     }
   }
   for (const [name, suite] of Object.entries(suites ?? wrong("no `suites`"))) {
-    const known = strings(suite.needs) && suite.needs.every((need) => artifactNames.includes(need));
-    const executable = suite.needs?.[0];
-    if (!known || (executable !== "test" && executable !== "release")) {
-      wrong(`the suite ${name} needs \`needs\`, with the executable first`);
+    const [executable, ...modules] = strings(suite.needs) ? suite.needs : [];
+    // MARA_BIN selects one executable, so a second one would replace the first.
+    if (
+      !["test", "release"].includes(executable) ||
+      !modules.every((need) => ["addon", "browser"].includes(need)) ||
+      new Set(modules).size !== modules.length
+    ) {
+      wrong(`\`needs\` of the suite ${name} is not one executable, then addon or browser`);
     }
     if (!strings(suite.args) || typeof suite.filter !== "string") {
       wrong(`the suite ${name} needs \`args\` and \`filter\``);
@@ -294,9 +298,8 @@ function executableProblems(executables, artifacts) {
 async function packageProblems(packages, artifacts, configuration, scratch, complete) {
   const problems = [];
   const found = new Set();
-  for (const [index, tarball] of packages.entries()) {
-    const directory = path.join(scratch, `package-${index}`);
-    fs.mkdirSync(directory);
+  for (const tarball of packages) {
+    const directory = fs.mkdtempSync(path.join(scratch, "package-"));
     await run("tar", ["-xzf", tarball, "-C", directory]);
     for (const name of artifactNames) {
       const packaged = configuration.artifacts[name]?.packaged;
@@ -320,35 +323,20 @@ async function packageProblems(packages, artifacts, configuration, scratch, comp
   return problems;
 }
 
-/**
- * Has Mara match the reports of `evidence` with the tests of `source`, and judges the result. The
- * reports of the suites are those of `ran`, from the directory `ran.reports`. `ran.saved` is the
- * directory of an earlier run's reports, which must give the same results.
- */
-async function judge(evidence, directory, source, scratch, mara, ran) {
-  const { label } = evidence;
-  const complete = evidence.requested === "full";
-  const project = await copyOf(source, path.join(scratch, "project"));
-  const rows = path.join(scratch, "rows");
-  fs.mkdirSync(rows);
-  const maraRun = (args) => run(mara, ["--no-daemon", ...args], { cwd: project });
-  const read = async (name, args) => {
-    const output = path.join(rows, `${name}.json`);
-    await maraRun([...args, "--output", output]);
-    return readJson(output);
-  };
-
-  const sources = (await git(project, ["ls-files", "-z", "--", "blood"]))
+/** A copy of `source` that Mara reads: with the Blood sources indexed, and what Cargo says of it. */
+async function projectOf(source, scratch, mara, hasSuites) {
+  const directory = await copyOf(source, path.join(scratch, "project"));
+  const sources = (await git(directory, ["ls-files", "-z", "--", "blood"]))
     .split("\0")
     .filter((file) => file.endsWith(".blood") && path.basename(file) !== "package.blood")
     .filter((file) => path.basename(file) !== "workspace.blood");
   // The port's own configuration decides, once it indexes Blood.
-  const configuration = path.join(project, ".mara", "config.toml");
+  const configuration = path.join(directory, ".mara", "config.toml");
   if (
     sources.length > 0 &&
     !/^\[code\.languages\.blood\]/m.test(fs.readFileSync(configuration, "utf8"))
   ) {
-    await maraRun(["code", "add", "blood"]);
+    await run(mara, ["--no-daemon", "code", "add", "blood"], { cwd: directory });
     const added = fs.readFileSync(configuration, "utf8");
     // The fixtures of Mara's own tests hold Blood files whose markers name no item.
     const narrowed = added.replace('include = ["**/*.blood"]', 'include = ["blood/**/*.blood"]');
@@ -356,40 +344,58 @@ async function judge(evidence, directory, source, scratch, mara, ran) {
     fs.writeFileSync(configuration, narrowed);
   }
 
+  const metadata = path.join(scratch, "metadata.json");
+  if (hasSuites) {
+    const args = ["metadata", "--format-version", "1", "--no-deps"];
+    fs.writeFileSync(metadata, (await run("cargo", args, { cwd: directory })).stdout);
+  }
+  return { directory, sources, metadata, mara };
+}
+
+/**
+ * Has Mara match the reports of `ran` with the tests of `project`, and judges the result. The rows
+ * go to the new directory `rows`. `ran` has the paths of the reports: `tests` of Blood, and those of
+ * the suites in `results`, below `reports`. Its `problems` say why these are not of a run that passed.
+ */
+async function judge(project, evidence, ran, rows) {
+  const { label } = evidence;
+  const full = evidence.requested === "full";
+  fs.mkdirSync(rows);
+  const read = async (name, args) => {
+    const output = path.join(rows, `${name}.json`);
+    const command = ["--no-daemon", ...args, "--output", output];
+    await run(project.mara, command, { cwd: project.directory });
+    return readJson(output);
+  };
+
   const cases = [];
-  const problems = [];
-  if (evidence.tests !== undefined) {
-    const report = path.join(directory, evidence.tests.report);
-    const args = [report, "--reporter", "blood", ...sources.flatMap((file) => ["--source", file])];
-    cases.push(...(await read("cases-blood", ["results", "read", ...args, "--candidate", label])));
+  const problems = [...ran.problems];
+  if (ran.tests !== undefined) {
+    const named = project.sources.flatMap((file) => ["--source", file]);
+    const args = [ran.tests, "--reporter", "blood", ...named, "--candidate", label];
+    cases.push(...(await read("cases-blood", ["results", "read", ...args])));
   }
   const unreached = new Set();
-  if (Object.keys(ran.results).length > 0) {
-    const metadata = path.join(scratch, "metadata.json");
-    const args = ["metadata", "--format-version", "1", "--no-deps"];
-    fs.writeFileSync(metadata, (await run("cargo", args, { cwd: project })).stdout);
-    const nextest = ["--reporter", "nextest", "--cargo-metadata", metadata, "--candidate", label];
-    const readSuite = (name, file) => read(name, ["results", "read", file, ...nextest]);
-    for (const [name, { report, control, enabled }] of Object.entries(ran.results)) {
-      const fresh = await readSuite(`cases-${name}`, path.join(ran.reports, report));
-      cases.push(...fresh);
-      problems.push(...suiteProblems(name, enabled, fresh));
-      if (ran.saved !== undefined) {
-        const file = path.join(ran.saved, evidence.suites[name].report);
-        problems.push(...changedCases(name, await readSuite(`saved-${name}`, file), fresh));
-      }
-      if (control === undefined) continue;
-      const without = await readSuite(`control-${name}`, path.join(ran.reports, control));
-      problems.push(...suiteProblems(`${name} without artifacts`, enabled, without));
-      for (const [, , name, , result] of without) if (result === "pass") unreached.add(name);
-    }
+  const suites = {};
+  const nextest = ["--reporter", "nextest", "--cargo-metadata", project.metadata];
+  const readSuite = (name, file) =>
+    read(name, ["results", "read", path.join(ran.reports, file), ...nextest, "--candidate", label]);
+  for (const [name, { report, control, enabled }] of Object.entries(ran.results)) {
+    suites[name] = await readSuite(`cases-${name}`, report);
+    cases.push(...suites[name]);
+    problems.push(...suiteProblems(name, enabled, suites[name]));
+    if (control === undefined) continue;
+    const without = await readSuite(`control-${name}`, control);
+    problems.push(...suiteProblems(`${name} without artifacts`, enabled, without));
+    for (const [, , name, , result] of without) if (result === "pass") unreached.add(name);
   }
   if (ran.everyTest !== undefined) problems.push(...coverageProblems(ran.everyTest, ran.results));
   const all = path.join(rows, "cases.json");
   writeJson(all, cases);
 
   const inputs = ["--input", `candidate=${label}`, "--input", `test_case=@${all}`];
-  if (complete) inputs.push("--complete", "test_case");
+  // A failed run was to have every case, but its reports can lack some (ADR-TEST-EVIDENCE).
+  if (full && problems.length === 0) inputs.push("--complete", "test_case");
   const query = (kind, name) => read(name, ["query", kind, name, ...inputs]);
   const [execution, links, unmatched] = await Promise.all([
     query("view", "test-execution").then((all) => all.map(executionOf)),
@@ -400,32 +406,34 @@ async function judge(evidence, directory, source, scratch, mara, ran) {
     ...rowProblems({
       execution,
       unmatched,
-      ranBloodTests: evidence.tests !== undefined,
-      complete,
+      ranBloodTests: ran.tests !== undefined,
+      complete: full,
       built: ran.everyTest,
     }),
   );
 
   let contracts;
-  if (fs.existsSync(path.join(project, contractsFile))) {
-    const text = fs.readFileSync(path.join(project, contractsFile), "utf8");
+  if (fs.existsSync(path.join(project.directory, contractsFile))) {
+    const files = await git(project.directory, ["ls-files", "-z", "--", "crates"]);
+    const text = fs.readFileSync(path.join(project.directory, contractsFile), "utf8");
     contracts = contractResults({
       contracts: readTable(text, contractsFile, contractColumns),
       replacements: ran.replacements,
       execution,
       links,
       unreached,
+      files: new Set(files.split("\0")),
     });
     problems.push(...contracts.problems);
     writeJson(path.join(rows, "contracts.json"), contracts.results);
     const unproven = contracts.results.filter(({ proven }) => !proven);
-    if (complete) {
+    if (full) {
       problems.push(...unproven.map(({ contract, why }) => `unproven: ${contract}: ${why}`));
     }
-  } else if (complete) {
+  } else if (full) {
     problems.push(`no contract list: ${contractsFile} is missing`);
   }
-  return { rows, problems, execution, contracts: contracts?.results };
+  return { rows, problems, execution, suites, contracts: contracts?.results };
 }
 
 /** The identity of evidence: its commit, and a hash of all it says about what ran and came out. */
@@ -462,6 +470,13 @@ function report(evidence, { problems, execution, contracts }, directory) {
   console.log(`Saved: ${path.relative(root, directory)}/`);
   for (const problem of problems) console.error(`blood-evidence: ${problem}`);
   if (problems.length > 0) process.exitCode = 1;
+}
+
+/** Stops unless the files of this checkout are still those of `source`. */
+async function requireUnchanged(source, scratch) {
+  if (!same(await sourceOf(root, scratch), source)) {
+    stop("no evidence: the source changed during the run");
+  }
 }
 
 async function record(options, given, named, scratch) {
@@ -501,6 +516,7 @@ async function record(options, given, named, scratch) {
   const blood = new Blood(checkout, scratch);
   const identity = await blood.identity();
   const problems = [];
+  const ofReports = [];
 
   const evidence = {
     format_version: 1,
@@ -526,7 +542,7 @@ async function record(options, given, named, scratch) {
       cached: value.cached,
       executed: value.executed,
     };
-    problems.push(...reportProblems(value, identity));
+    ofReports.push(...reportProblems(value, identity));
   }
   for (const name of wanted) {
     evidence.artifacts[name] = await blood.build(
@@ -546,7 +562,13 @@ async function record(options, given, named, scratch) {
   problems.push(...hookProblems(checkout, artifacts, directory, complete));
   problems.push(...executableProblems(given.executables, artifacts));
   const { packages } = given;
-  for (const file of packages) evidence.packages[path.basename(file)] = fileHash(file);
+  fs.mkdirSync(path.join(directory, "packages"));
+  for (const file of packages) {
+    const name = path.basename(file);
+    if (evidence.packages[name] !== undefined) stop(`two packages are named ${name}`);
+    fs.copyFileSync(file, path.join(directory, "packages", name));
+    evidence.packages[name] = fileHash(file);
+  }
   problems.push(...(await packageProblems(packages, artifacts, configuration, scratch, complete)));
 
   const ran = await runSuites(
@@ -562,9 +584,9 @@ async function record(options, given, named, scratch) {
     },
   );
   for (const [name, { command, report, control, passed }] of Object.entries(ran.results)) {
-    if (!passed) problems.push(`the suite ${name} failed`);
+    if (!passed) ofReports.push(`the suite ${name} failed`);
     const hashOf = (file) => fileHash(path.join(directory, file));
-    evidence.suites[name] = { report, command, report_sha256: hashOf(report) };
+    evidence.suites[name] = { report, command, passed, report_sha256: hashOf(report) };
     if (control) Object.assign(evidence.suites[name], { control, control_sha256: hashOf(control) });
   }
 
@@ -577,14 +599,20 @@ async function record(options, given, named, scratch) {
   }
   evidence.label = labelOf(evidence);
   const version = (await run(options.mara, ["--version"])).stdout.trim();
-  const judged = await judge(evidence, directory, source, scratch, options.mara, {
-    ...ran,
-    reports: directory,
-    replacements,
-  });
-  if (!same(await sourceOf(root, scratch), source)) {
-    stop("no evidence: the source changed during the run");
-  }
+  const project = await projectOf(source, scratch, options.mara, suites.length > 0);
+  const judged = await judge(
+    project,
+    evidence,
+    {
+      ...ran,
+      ...(evidence.tests && { tests: path.join(directory, evidence.tests.report) }),
+      reports: directory,
+      replacements,
+      problems: ofReports,
+    },
+    path.join(scratch, "rows"),
+  );
+  await requireUnchanged(source, scratch);
   judged.problems.unshift(...problems);
   writeJson(path.join(directory, "run.json"), evidence);
   writeJson(path.join(directory, "result.json"), {
@@ -600,9 +628,22 @@ async function record(options, given, named, scratch) {
   report(evidence, judged, saved);
 }
 
+/** The hash of each file below `directory`, by its path. */
+const hashesOf = (directory) =>
+  Object.fromEntries(
+    fs
+      .readdirSync(directory, { recursive: true })
+      .sort()
+      .filter((name) => fs.statSync(path.join(directory, name)).isFile())
+      .map((name) => [name, fileHash(path.join(directory, name))]),
+  );
+
 /** Whether saved evidence is of the source that is here now, by reading and building it again. */
-async function recheck(options, given, directory, scratch) {
+async function recheck(options, given, original, scratch) {
   if (options.filter !== undefined) stop("check runs all that the evidence has: omit --filter");
+  // Every step reads one copy, which has to be the evidence still at the end.
+  const directory = path.join(scratch, "saved");
+  await run("cp", ["-a", "--reflink=auto", `${original}/.`, directory]);
   const evidence = readJson(path.join(directory, "run.json"));
   if (evidence.format_version !== 1) stop("run.json has another `format_version`");
   const { label, ...rest } = evidence;
@@ -615,6 +656,7 @@ async function recheck(options, given, directory, scratch) {
       [suite.report, suite.report_sha256],
       ...(suite.control ? [[suite.control, suite.control_sha256]] : []),
     ]),
+    ...Object.entries(evidence.packages).map(([name, hash]) => [`packages/${name}`, hash]),
   ];
   for (const [file, hash] of saved) {
     const full = path.join(directory, file);
@@ -625,6 +667,9 @@ async function recheck(options, given, directory, scratch) {
   const resultFile = path.join(directory, "result.json");
   if (!fs.existsSync(resultFile)) stop("no evidence: result.json is missing");
   const result = readJson(resultFile);
+  if (result.complete !== (full && result.problems.length === 0)) {
+    problems.push("result.json contradicts its problems or run.json");
+  }
 
   const source = await sourceOf(root, scratch);
   if (!same(source, evidence.source)) {
@@ -636,47 +681,50 @@ async function recheck(options, given, directory, scratch) {
   const checkout = await copyOf(source, path.join(scratch, "source"));
   const configuration = configurationOf(checkout);
   const replacements = replacementsOf(checkout);
+  const present = [
+    ...(evidence.tests ? ["tests"] : []),
+    ...artifactNames.filter((name) => evidence.artifacts[name]),
+    ...Object.keys(evidence.suites).map((name) => `suite:${name}`),
+  ];
+  for (const part of evidence.parts.filter((part) => !present.includes(part))) {
+    problems.push(`no evidence: run.json has no result of ${part}`);
+  }
   if (full || result.complete) {
-    const present = [
-      ...(evidence.tests ? ["tests"] : []),
-      ...artifactNames.filter((name) => evidence.artifacts[name]),
-      ...Object.keys(evidence.suites).map((name) => `suite:${name}`),
-    ];
-    if (
-      !full ||
-      evidence.filter !== null ||
-      !same(present, partsOf(configuration)) ||
-      Object.keys(evidence.packages).length === 0
-    ) {
+    if (!full || evidence.filter !== null || !same(present, partsOf(configuration))) {
       problems.push("partial evidence is marked as the full proof");
     }
     if (!source.clean) problems.push("the full proof needs a clean Git tree");
   }
   const blood = new Blood(checkout, scratch);
   const identity = await blood.identity();
-  if (identity.version !== evidence.blood.version) problems.push("another version of Blood");
-  if (evidence.tests !== undefined) {
-    const report = readJson(path.join(directory, evidence.tests.report));
-    problems.push(...reportProblems(report, identity));
+  for (const key of Object.keys(identity)) {
+    if (!same(evidence.blood[key], identity[key])) {
+      problems.push(`stale evidence: Blood gives another \`${key}\` for this source`);
+    }
   }
+  const tests = evidence.tests && path.join(directory, evidence.tests.report);
+  const ofTests = tests ? reportProblems(readJson(tests), identity) : [];
   if (!same(await blood.generated(), evidence.generated)) {
     problems.push("stale evidence: the generated sources differ");
   }
   const again = path.join(scratch, "again");
   const artifacts = {};
-  for (const [name, { sha256: hash }] of Object.entries(evidence.artifacts)) {
+  for (const [name, artifact] of Object.entries(evidence.artifacts)) {
     const definition = configuration.artifacts[name];
-    if (definition === null) {
+    if (!definition) {
       problems.push(`${configurationFile} has no build of ${name}`);
       continue;
     }
     artifacts[name] = await blood.build(name, definition, path.join(again, "artifacts"));
-    if (artifacts[name].sha256 !== hash)
+    if (!same(artifacts[name], artifact)) {
       problems.push(`stale artifact: this source builds another ${name}`);
+    }
   }
   problems.push(...hookProblems(checkout, evidence.artifacts, directory, full));
   problems.push(...executableProblems(given.executables, artifacts));
+  const kept = Object.keys(evidence.packages).map((name) => path.join(directory, "packages", name));
   problems.push(
+    ...(await packageProblems(kept, artifacts, configuration, scratch, full)),
     ...(await packageProblems(given.packages, artifacts, configuration, scratch, false)),
   );
   const ofRun = Object.values(evidence.packages);
@@ -700,24 +748,74 @@ async function recheck(options, given, directory, scratch) {
     withControls: replacements.some(({ runner }) => runner === "nextest"),
     full,
   });
-  for (const [name, { command, passed }] of Object.entries(ran.results)) {
-    if (!passed) problems.push(`the suite ${name} fails for this source`);
-    if (!same(command, evidence.suites[name].command)) {
+  const failed = [];
+  const before = {};
+  for (const [name, { command, report, control, passed, ...tested }] of Object.entries(
+    ran.results,
+  )) {
+    if (!passed) failed.push(`the suite ${name} fails for this source`);
+    const suite = evidence.suites[name];
+    if (!same([suite.command, suite.report, suite.control], [command, report, control])) {
       problems.push(`stale evidence: the suite ${name} is another command`);
     }
+    before[name] = { ...tested, report: suite.report, control: suite.control };
   }
   if ((await sourceOf(checkout, scratch)).tree !== source.tree) {
     stop("no evidence: the run changed its own source");
   }
-  const judged = await judge(evidence, directory, source, scratch, options.mara, {
-    ...ran,
-    reports,
-    replacements,
-    saved: directory,
-  });
-  problems.push(...result.problems);
+
+  // Nextest names each run anew, so the saved rows can only be those of the saved reports. Only the
+  // fresh reports earn credit.
+  const project = await projectOf(source, scratch, options.mara, Object.keys(suites).length > 0);
+  const { everyTest } = ran;
+  const earlier = await judge(
+    project,
+    evidence,
+    {
+      tests,
+      reports: directory,
+      results: before,
+      everyTest,
+      replacements,
+      problems: [
+        ...ofTests,
+        ...Object.keys(before)
+          .filter((name) => !evidence.suites[name].passed)
+          .map((name) => `the suite ${name} failed`),
+      ],
+    },
+    path.join(scratch, "saved-rows"),
+  );
+  for (const name of fs.readdirSync(earlier.rows)) {
+    const file = path.join(directory, name);
+    if (!fs.existsSync(file)) stop(`no evidence: ${name} is missing`);
+    if (fileHash(file) !== fileHash(path.join(earlier.rows, name))) {
+      problems.push(`${name} has other rows than the saved reports give for this source`);
+    }
+  }
+  const judged = await judge(
+    project,
+    evidence,
+    {
+      tests,
+      reports,
+      results: ran.results,
+      everyTest,
+      replacements,
+      problems: [...ofTests, ...failed],
+    },
+    path.join(scratch, "rows"),
+  );
+  for (const [name, fresh] of Object.entries(judged.suites)) {
+    problems.push(...changedCases(name, earlier.suites[name], fresh));
+  }
+  problems.push(...result.problems, ...earlier.problems);
   judged.problems = [...new Set([...problems, ...judged.problems])];
-  report(evidence, judged, directory);
+  await requireUnchanged(source, scratch);
+  if (!fs.existsSync(original) || !same(hashesOf(original), hashesOf(directory))) {
+    stop("no evidence: the saved evidence changed during the check");
+  }
+  report(evidence, judged, original);
 }
 
 const { values, positionals } = (() => {
