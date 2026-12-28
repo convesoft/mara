@@ -109,16 +109,21 @@ priv fn texts_at(value: std.json.Value, name: str) -> Option<Vec<str>> {
 
 // What a client writes.
 
-priv fn request(key: str, name: str) -> std.json.ObjectBuilder {
+/// An object with its members by name, as serde_json writes them.
+priv fn object(move members: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let names = [name.clone() for (name, _) in members]
+    names.sort()
     let out = std.json.object()
-    out.push("version", number(PROTOCOL_VERSION))
-    out.push("build", text(key))
-    out.push("request", text(name))
-    out
+    for wanted in names { for (name, value) in members { if name == wanted { out.push(name.clone(), value.clone()) } } }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn request(key: str, name: str) -> Vec<(str, std.json.Value)> {
+    [("version", number(PROTOCOL_VERSION)), ("build", text(key)), ("request", text(name))]
 }
 
 /// The request `status` or `stop`.
-pub fn plain_request(key: str, name: str) -> str { std.json.ObjectBuilder.finish(move request(key, name)).encode() }
+pub fn plain_request(key: str, name: str) -> str { object(request(key, name)).encode() }
 
 priv fn as_text(path: [u8]) -> Option<str> { (try std.text.from_utf8_slice(path)).ok() }
 
@@ -131,24 +136,23 @@ pub fn operation_request(operation: Operation, key: str) -> Option<str> {
     let project: std.json.Value = match operation.project { .Some(path) => text(as_text(path)?), .None => .Null }
     let supplied: Vec<std.json.Value> = []
     for (name, value) in operation.supplied {
-        let input = std.json.object()
-        match value {
-            .Inline(inline) => input.push("inline", text(inline))
-            .Rows(rows) => input.push("rows", rows.clone())
+        let input = match value {
+            .Inline(inline) => object([("inline", text(inline))])
+            .Rows(rows) => object([("rows", rows.clone())])
         }
-        supplied.push(list([text(name), std.json.ObjectBuilder.finish(move input)]))
+        supplied.push(list([text(name), input]))
     }
     let out = request(key, "operation")
-    out.push("words", texts(operation.words))
-    out.push("arguments", texts(operation.arguments))
-    out.push("options", list([texts([name.clone(), value.clone()]) for (name, value) in operation.options]))
-    out.push("supplied", list(supplied))
-    out.push("project", project)
-    out.push("cwd", text(cwd))
-    out.push("umask", number(operation.caller.umask.to_u64()))
-    out.push("temp_dir", text(temp_dir))
-    out.push("json", flag(operation.json))
-    .Some(std.json.ObjectBuilder.finish(move out).encode())
+    out.push(("words", texts(operation.words)))
+    out.push(("arguments", texts(operation.arguments)))
+    out.push(("options", list([texts([name.clone(), value.clone()]) for (name, value) in operation.options])))
+    out.push(("supplied", list(supplied)))
+    out.push(("project", project))
+    out.push(("cwd", text(cwd)))
+    out.push(("umask", number(operation.caller.umask.to_u64())))
+    out.push(("temp_dir", text(temp_dir)))
+    out.push(("json", flag(operation.json)))
+    .Some(object(out).encode())
 }
 
 // What the daemon reads.
@@ -253,62 +257,35 @@ priv fn read_supplied(pair: std.json.Value) -> (str, Supplied) fails { Refusal }
 
 // What the daemon writes.
 
-priv fn answer(pid: u64) -> std.json.ObjectBuilder {
-    let out = std.json.object()
-    out.push("version", number(PROTOCOL_VERSION))
-    out.push("pid", number(pid))
-    out
+priv fn answer(pid: u64, move members: Vec<(str, std.json.Value)>) -> str {
+    members.push(("version", number(PROTOCOL_VERSION)))
+    members.push(("pid", number(pid)))
+    object(members).encode()
 }
 
-pub fn refusal_answer(pid: u64, code: str, message: str) -> str {
-    let out = answer(pid)
-    out.push("error", text(code))
-    out.push("message", text(message))
-    std.json.ObjectBuilder.finish(move out).encode()
-}
+pub fn refusal_answer(pid: u64, code: str, message: str) -> str { answer(pid, [("error", text(code)), ("message", text(message))]) }
 
 /// Says that the daemon still runs the request.
-pub fn heartbeat(pid: u64) -> str {
-    let out = answer(pid)
-    out.push("working", flag(true))
-    std.json.ObjectBuilder.finish(move out).encode()
-}
+pub fn heartbeat(pid: u64) -> str { answer(pid, [("working", flag(true))]) }
 
-pub fn stop_answer(pid: u64) -> str {
-    let out = answer(pid)
-    out.push("stopping", flag(true))
-    std.json.ObjectBuilder.finish(move out).encode()
-}
+pub fn stop_answer(pid: u64) -> str { answer(pid, [("stopping", flag(true))]) }
 
 pub fn status_answer(running: Running) -> str {
-    let out = answer(running.pid)
-    out.push("sessions", texts(running.sessions))
-    out.push("served", number(running.served))
-    out.push("http", match running.http {
+    let http: std.json.Value = match running.http {
         .None => .Null
-        .Some(listening) => {
-            let http = std.json.object()
-            http.push("port", number(listening.port))
-            http.push("token", text(listening.token))
-            http.push("origins", texts(listening.origins))
-            http.push("projects", texts(listening.projects))
-            std.json.ObjectBuilder.finish(move http)
-        }
-    })
-    std.json.ObjectBuilder.finish(move out).encode()
+        .Some(listening) => object([
+            ("port", number(listening.port)), ("token", text(listening.token))
+            ("origins", texts(listening.origins)), ("projects", texts(listening.projects))
+        ])
+    }
+    answer(running.pid, [("sessions", texts(running.sessions)), ("served", number(running.served)), ("http", http)])
 }
 
 pub fn reply_answer(pid: u64, reply: Reply) -> str {
-    let work = std.json.object()
-    for (name, count) in reply.work { work.push(name, number(count)) }
-    let out = std.json.object()
-    out.push("text", text(reply.text))
-    out.push("failed", flag(reply.failed))
-    out.push("status", number(reply.status.to_u64()))
-    out.push("work", std.json.ObjectBuilder.finish(move work))
-    out.push("version", number(PROTOCOL_VERSION))
-    out.push("pid", number(pid))
-    std.json.ObjectBuilder.finish(move out).encode()
+    let work = object([(name.clone(), number(count)) for (name, count) in reply.work])
+    answer(pid, [
+        ("text", text(reply.text)), ("failed", flag(reply.failed)), ("status", number(reply.status.to_u64())), ("work", work)
+    ])
 }
 
 // What a client reads.
@@ -380,8 +357,8 @@ pub enum Control {
 pub fn read_control(frame: [u8]) -> Control needs { Json } fails { Fault } {
     let value = match Json.read(frame) { .Ok(value) => value, .Err(why) => fail Fault { why: .Invalid, code: 0, message: why } }
     let .Some(error) = value.get_view("error") else { return .Answered(value) }
-    if error.is_null() { return .Answered(value) }
-    let .Some(code) = error.as_str() else { fail invalid("error") }
+    // `stop` takes an error that is no text for none, and `read_running` refuses it.
+    let .Some(code) = error.as_str() else { return .Answered(value) }
     if code == "stopping" { return .Stopping { pid: pid_in(value) } }
     .Refused("the daemon refused the request: ${text_at(value, "message") ?? "no reason given"}")
 }
@@ -389,6 +366,7 @@ pub fn read_control(frame: [u8]) -> Control needs { Json } fails { Fault } {
 priv fn invalid(name: str) -> Fault { Fault { why: .Invalid, code: 0, message: "the daemon's answer holds no valid `$name`" } }
 
 pub fn read_running(value: std.json.Value) -> Running fails { Fault } {
+    if value.get_view("error") is .Some(error) && !error.is_null() { fail invalid("error") }
     let .Some(pid) = number_at(value, "pid") else { fail invalid("pid") }
     let .Some(sessions) = texts_at(value, "sessions") else { fail invalid("sessions") }
     let .Some(served) = number_at(value, "served") else { fail invalid("served") }

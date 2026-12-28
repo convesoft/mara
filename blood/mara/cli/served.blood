@@ -1,0 +1,87 @@
+/// What the daemon knows of the operations, and how one runs, whoever asked for it.
+namespace mara.cli
+
+/// The operations that write project files: a daemon that stops lets them finish.
+priv fn is_write(id: OperationId) -> bool {
+    match id {
+        .ItemCreate | .ItemUpdate | .ItemDelete | .ItemMove | .ItemRename | .RelationAdd | .RelationRemove | .ProjectFix => true
+        _ => false
+    }
+}
+
+priv fn find_operation(words: Vec<str>) -> Option<Operation> {
+    for operation in operations() { if operation.words == words { return .Some(operation.clone()) } }
+    .None
+}
+
+/// The operation `words` if the daemon runs it.
+priv fn find_served(words: Vec<str>) -> Option<Operation> {
+    let operation = find_operation(words)?
+    if is_served(operation) { .Some(operation) } else { .None }
+}
+
+priv fn given_of(options: Vec<(str, str)>) -> Vec<Given> {
+    [Given { option: name.clone(), value: value.clone() } for (name, value) in options]
+}
+
+/// The table of operations, as the daemon checks a request with it.
+// @mara implements REQ-SAME-RESULT-ON-EVERY-HOST
+pub layer Registry.Table: mara.daemon.Registry {
+    fn arguments(words: Vec<str>) -> Option<u64> { .Some(find_served(words)?.arguments.len()) }
+    fn option_fault(words: Vec<str>, earlier: Vec<(str, str)>, name: str, value: str) -> Option<str> {
+        let operation = find_served(words)?
+        let .Some(option) = find_option(operation.options, name) else { return .Some("unknown option `$name`") }
+        let args = Args { options: given_of(earlier) }
+        match (try args.push(option, value)) { .Ok(_) => .None, .Err(refused) => .Some("`$name`: ${refused.why}") }
+    }
+    fn takes_inputs(words: Vec<str>) -> bool {
+        match find_served(words) { .Some(operation) => operation.options.any({ option => option.kind == .Inputs }), .None => false }
+    }
+    fn writes(words: Vec<str>, options: Vec<str>) -> bool {
+        if options.contains("output") { return true }
+        match find_operation(words) { .Some(operation) => is_write(operation.id), .None => false }
+    }
+}
+
+/// The names of the engine's work counts, in the order in which every reply has them.
+pub fn work_counts() -> Vec<str> {
+    ["file_reads", "hashes", "parses", "snapshot_builds", "code_scans", "subprocess_spawns", "check_steps", "program_runs"]
+}
+
+/// The request for `operation` with `args`, as the client's process and the daemon both run it.
+pub fn request_of(operation: Operation, args: Args, move cwd: Vec<u8>, move caller: mara.daemon.Caller, json: bool) -> mara.daemon.Operation {
+    let options: Vec<(str, str)> = []
+    for given in args.options {
+        // These two have their own fields.
+        if given.option != "project" && given.option != "format" { options.push((given.option.clone(), given.value.clone())) }
+    }
+    let supplied: Vec<(str, mara.daemon.Supplied)> = []
+    for (name, input) in args.supplied {
+        supplied.push((name.clone(), match input {
+            .Inline(text) => mara.daemon.Supplied.Inline(text.clone())
+            .Rows(rows) => mara.daemon.Supplied.Rows(rows.clone())
+        }))
+    }
+    let project: Option<Vec<u8>> = match value_of(args, "project") { .Some(path) => .Some(std.bytes.of_str(path)), .None => .None }
+    mara.daemon.Operation {
+        words: operation.words.clone(), arguments: args.arguments.clone(), options, supplied, project, cwd, caller, json
+    }
+}
+
+/// Runs `request` and gives its reply. Every host ends here, so that each gives the same bytes. An
+/// operation that is not ported is refused by its name, so none can answer for another.
+pub fn run_request(request: mara.daemon.Operation) -> mara.daemon.Reply {
+    let outcome: Result<Response, Failure> = try {
+        let .Some(operation) = find_operation(request.words) else {
+            fail Failure.usage("unknown operation `${std.text.join(request.words, " ")}`")
+        }
+        let args = Args { options: given_of(request.options), arguments: request.arguments.clone() }
+        args.check_options(operation)?
+        fail Failure.not_ported(operation)
+    }
+    let reply = Reply.new(outcome, request.json)
+    mara.daemon.Reply {
+        text: reply.text.clone(), failed: reply.failed, status: reply.status
+        work: [(name.clone(), 0u64) for name in work_counts()]
+    }
+}

@@ -17,3 +17,15 @@ Mara items: ADR-ON-DEMAND-DAEMON, ADR-DAEMON-PER-VERSION, REQ-FIRST-CALL-IN-PROC
 Check in disposable projects. Run real multi-client start and restart, framing, caller, lost-daemon, stop, idle and stale socket cases. Verify descriptor and process cleanup, invalid frames, recovery and no additional work on a direct first call. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
 
 Use ADR-PORT-CALLS. Verify the supervisor retains cleanup records when a request traps. Forty controlled failures in a preliminary trial left 80 open descriptors and 40 unreaped children. Do not solve this by accepting process exit.
+
+## Evidence
+
+- `dev verify daemon`: 90 of 90 checks. The debug and release programs answer as `target/debug/mara` in the same cases, and 8 injected faults are found.
+- After 40 trapped requests, and after 40 failed ones, the daemon holds the 6 descriptors, 3 threads and 0 children that it held before.
+- `dev verify blood`, `dev verify blood-cli`, `dev blood check`, `dev blood test` and `dev checks` pass. Of the Rust `daemon` suite, the 6 tests that need only the daemon's commands pass with `MARA_BIN` set to the port.
+
+## Approaches ruled out
+
+- `blood/fixture` as a member of the workspace: Blood then gives the `main`s of `mara` no access to the host, which breaks the probes of `dev verify blood` and `dev verify blood-cli`. `reference/daemon.mjs` adds it in its copies.
+- A second check of origins in `mara.daemon`: `mara.cli` has the only one.
+- Starting a daemon for `--http` without its listener: it is refused as unavailable until mara-9dg99c.

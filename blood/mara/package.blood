@@ -6,11 +6,9 @@ Package {
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
     // `mara.daemon` is a Unix server: std has no fork, session, umask or byte-named socket.
     ffi: Ffi {
-        symbols: [
-            "_exit", "bind", "chdir", "chmod", "connect", "dup2", "fork", "free", "ftruncate", "getxattr", "malloc",
-            "memcpy", "pipe", "posix_spawn", "posix_spawn_file_actions_addopen", "posix_spawn_file_actions_destroy",
-            "posix_spawn_file_actions_init", "posix_spawnattr_destroy", "posix_spawnattr_init", "posix_spawnattr_setflags",
-            "setsid", "umask", "waitpid",
-        ]
+        symbols: ["mara_main", "mara_step", "_exit", "bind", "chdir", "chmod", "connect", "dup2", "fork", "free", "ftruncate", "getxattr",
+            "malloc", "memcpy", "pipe", "posix_spawn", "posix_spawn_file_actions_addopen",
+            "posix_spawn_file_actions_destroy", "posix_spawn_file_actions_init", "posix_spawnattr_destroy",
+            "posix_spawnattr_init", "posix_spawnattr_setflags", "setsid", "umask", "waitpid"]
     }
 }

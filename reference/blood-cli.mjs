@@ -7,7 +7,8 @@
 // answers yet. Every command line comes from the usage that RUST prints: each operation with too few
 // and too many arguments, and each option without a value, twice, inline and with every value below.
 // A refusal must have the same bytes and status. A line that Rust accepts then fails there for want
-// of a project, and the port must name the same operation as not ported.
+// of a project, and the port must name the same operation as not ported. The commands of the daemon are
+// ported: they answer as in Rust that no daemon can run here. `dev verify daemon` runs one.
 //
 // `project convert` stays in Rust (ADR-PORT-CONVERSION). Rust must list it in the usage, among the
 // operations of `project` and as a tool, each once, before the comparison leaves it out. The port
@@ -24,7 +25,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { Copy, run, RUST_ONLY, usageOfPort, without } from "./blood-copy.mjs";
+import { Copy, DEBUG, run, RUST_ONLY, usageOfPort, without } from "./blood-copy.mjs";
 import { cases } from "./cases.mjs";
 import { changes, checkout, snapshot, write } from "./support.mjs";
 
@@ -115,6 +116,9 @@ class Comparison {
   differences = [];
   refused = 0;
   accepted = 0;
+  /** Those of `accepted` that the port runs, and the operations that they name. */
+  ported = 0;
+  commands = new Set();
   /** Those of `accepted` that Rust refuses with the operation. */
   leftToOperation = 0;
 
@@ -159,6 +163,12 @@ async function compareLine(result, { rust, port }, line, scratch) {
     return;
   }
   result.accepted += 1;
+  if (namesOperation(line).startsWith("daemon ")) {
+    result.ported += 1;
+    result.commands.add(namesOperation(line));
+    result.same(line.map(String), expected, actual);
+    return;
+  }
   if (later) result.leftToOperation += 1;
   const words = namesOperation(line);
   const refusal = `this build in Blood does not run \`${words}\` yet; use the Rust build`;
@@ -374,7 +384,7 @@ async function main() {
     broken.edit("blood/mara/cli/operations.blood", "page, 1 to 100.", "page, 1 to 10.");
     const [[port, probe], brokenProbe] = await Promise.all([
       // One after the other, because runs in one checkout take turns.
-      buildOf(copy, "mara.main").then(async (main) => [main, await buildOf(copy, "mara.probe")]),
+      copy.build(DEBUG).then(async (main) => [main, await buildOf(copy, "mara.probe")]),
       buildOf(broken, "mara.probe"),
     ]);
     const cwd = scratch;
@@ -424,9 +434,14 @@ async function main() {
       console.error(
         `${JSON.stringify(id)}\n  expected: ${JSON.stringify(wanted)}\n  actual:   ${JSON.stringify(actual)}`,
       );
-    const count = ({ refused, accepted, leftToOperation }) => ({
+    if (lines.commands.size !== 3)
+      throw new Error(
+        `the lines run only ${[...lines.commands].join(", ") || "no command"} of the daemon`,
+      );
+    const count = ({ refused, accepted, ported, leftToOperation }) => ({
       refused,
       accepted,
+      ported,
       leftToOperation,
     });
     const report = { operations: operations.length, lines: count(lines), calls: count(tools) };

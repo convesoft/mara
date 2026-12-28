@@ -4,9 +4,14 @@ namespace mara.debug
 
 /// `host.c` enters here with the arguments of the process, each ending in a NUL.
 @export("mara_main") pub fn entry(arguments: [u8]) -> i32 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, mara.daemon.C, mara.Steps, mara.Json.Engine, mara.Handler.Mara } {
         provide { mara.Hooks.Environment(mara.debug.hook_values(std.sys.Env.vars_bytes())) } {
             mara.run_program(mara.split_arguments(arguments)).to_i32()
         }
     }
+}
+
+/// `mara.Steps` calls this through C, where a trap ends only the step (`ADR-PORT-CALLS`).
+@export("mara_step") pub fn step(which: u32, input: [u8]) -> u64 {
+    provide { mara.daemon.C } { mara.answer_step(which, input) }
 }

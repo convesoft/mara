@@ -21,7 +21,16 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Copy, DEBUG, REFUSED, refusal, RELEASE, RESOURCES, run, usageOfPort } from "./blood-copy.mjs";
+import {
+  Copy,
+  DEBUG,
+  REFUSED,
+  refusal,
+  RELEASE,
+  RESOURCES,
+  run,
+  usageOfPort,
+} from "./blood-copy.mjs";
 import { checkCalls, checkOptions, checkProgram } from "./blood-program.mjs";
 import { checkResources } from "./blood-resources.mjs";
 import { copyWorkspace } from "./blood-workspace.mjs";
@@ -41,15 +50,21 @@ const VERSION_TESTS = ["engine/version_tests.blood"];
 const PURE_TESTS = [
   ...VERSION_TESTS,
   "mara/cli/checks_tests.blood",
+  "mara/cli/daemon_tests.blood",
   "mara/cli/parse_tests.blood",
   "mara/cli/reply_tests.blood",
+  "mara/cli/served_tests.blood",
   "mara/cli/tool_tests.blood",
+  "mara/daemon/build_tests.blood",
+  "mara/daemon/message_tests.blood",
+  "mara/daemon/pack_tests.blood",
+  "mara/daemon/state_tests.blood",
   "mara/guide_tests.blood",
   "mara/hooks_tests.blood",
   "mara/program_tests.blood",
   "mara/resources_tests.blood",
 ];
-const PURE_COUNT = 38;
+const PURE_COUNT = 63;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));

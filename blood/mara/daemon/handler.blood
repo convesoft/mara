@@ -182,3 +182,74 @@ pub fn Reply.unpack(move bytes: Vec<u8>) -> Reply fails { BadPack } {
     }
     Reply { text, failed, status: status.to_u8(), work }
 }
+
+/// The request in the form that a step takes. `unpack` gives it back.
+pub fn Operation.pack(operation: Operation) -> Vec<u8> {
+    let p = Packer.new()
+    push_texts(mut p, operation.words)
+    push_texts(mut p, operation.arguments)
+    p.number(operation.options.len())
+    for (name, value) in operation.options {
+        p.text(name)
+        p.text(value)
+    }
+    p.number(operation.supplied.len())
+    for (name, input) in operation.supplied {
+        p.text(name)
+        match input {
+            .Inline(text) => {
+                p.flag(false)
+                p.text(text)
+            }
+            .Rows(rows) => {
+                p.flag(true)
+                p.text(rows.encode())
+            }
+        }
+    }
+    push_optional(mut p, operation.project)
+    p.bytes(operation.cwd)
+    p.number(operation.caller.umask.to_u64())
+    p.bytes(operation.caller.temp_dir)
+    p.flag(operation.json)
+    Packer.finish(move p)
+}
+
+pub fn Operation.unpack(bytes: [u8]) -> Operation needs { Json } fails { BadPack } {
+    let u = Unpacker.new(bytes.to_vec())
+    let words = texts_in(mut u)?
+    let arguments = texts_in(mut u)?
+    let options: Vec<(str, str)> = []
+    for _ in 0..u.number()? {
+        let name = u.text()?
+        options.push((name, u.text()?))
+    }
+    let supplied: Vec<(str, Supplied)> = []
+    for _ in 0..u.number()? {
+        let name = u.text()?
+        let is_rows = u.flag()?
+        let text = u.text()?
+        if !is_rows {
+            supplied.push((name, .Inline(text)))
+            continue
+        }
+        match Json.read(std.bytes.of_str(text)) { .Ok(rows) => supplied.push((name, .Rows(rows))), .Err(_) => fail BadPack {} }
+    }
+    let project = optional(mut u)?
+    let cwd = u.bytes()?
+    let umask = u.number()?
+    if umask > 0o777 { fail BadPack {} }
+    let caller = Caller { umask: umask.to_u32(), temp_dir: u.bytes()? }
+    Operation { words, arguments, options, supplied, project, cwd, caller, json: u.flag()? }
+}
+
+priv fn push_texts(mut p: Packer, texts: Vec<str>) {
+    p.number(texts.len())
+    for text in texts { p.text(text) }
+}
+
+priv fn texts_in(mut u: Unpacker) -> Vec<str> fails { BadPack } {
+    let out: Vec<str> = []
+    for _ in 0..u.number()? { out.push(u.text()?) }
+    out
+}

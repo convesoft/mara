@@ -1,4 +1,4 @@
-/// `fixture status | stop | start [ORIGIN]`, and `fixture [--no-daemon] [--wait] [--project PATH] OPERATION ARGUMENT`,
+/// `fixture status | stop | start`, and `fixture [--no-daemon] [--wait] [--project PATH] OPERATION ARGUMENT`,
 /// which prints the reply after `daemon: ` or `direct: `, as whoever ran it.
 namespace fixture
 
@@ -61,7 +61,6 @@ priv fn command(all: Vec<str>) -> (str, i32)
                 .Some(running) => ("${running.pid} ${running.served} ${std.text.join(running.sessions, ":")}", 0i32)
             }
             "start" => {
-                if words.len() > 1 && mara.daemon.origin_fault(words[1]) is .Some(why) { fail mara.daemon.fault(why) }
                 let root: Option<Vec<u8>> = match project { .Some(root) => .Some(std.bytes.of_str(root)), .None => .None }
                 let started = mara.daemon.start(runtime, key, root)?
                 (if started.started { "started ${started.pid}" } else { "running ${started.pid}" }, 0i32)

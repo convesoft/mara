@@ -1,0 +1,81 @@
+/// Directories as the system names them: the working directory, a canonical path and the root of a
+/// project.
+namespace mara
+
+/// `O_PATH` of Linux: names a file without opening it, so it needs no permission to read it.
+priv const O_PATH: i32 = 0o10000000
+
+priv const TYPE: u32 = 0xf000u32
+priv const DIRECTORY: u32 = 0x4000u32
+
+priv fn is_directory(st: std.sys.CStat) -> bool { std.sys.stat_mode(st).to_u32() & TYPE == DIRECTORY }
+
+/// The absolute path of `path` without links, `.` and `..`, and whether it is a directory. It must exist.
+pub fn canonical(path: [u8]) -> (Vec<u8>, bool) needs { std.os.Libc } fails { std.os.Errno } {
+    let file = std.os.open_bytes(path, O_PATH | std.os.O_CLOEXEC, 0u32)?
+    defer std.os.close_quiet(move file)
+    let st = file.fstat()?
+    let open = std.os.DirFd.open_dir("/proc/self/fd")?
+    defer std.os.DirFd.close_quiet(move open)
+    let name = Vec.filled<u8>(4096, 0u8)
+    let length = std.os.readlinkat(open, "${file.borrow().raw_fd()}", mut name.items.slice_mut(0, 4096))?
+    let found = name.slice(0, length)
+    // The kernel gives a removed file a name that is not its own.
+    let named = std.os.lstat_bytes(found)?
+    if std.sys.stat_ino(named) != std.sys.stat_ino(st) || std.sys.stat_dev(named) != std.sys.stat_dev(st) {
+        fail std.os.Errno { code: std.os.ENOENT }
+    }
+    (found, is_directory(st))
+}
+
+/// The working directory of this process.
+pub fn working_directory() -> Vec<u8> needs { std.os.Libc } fails { std.os.Errno } {
+    let (path, _) = canonical(std.bytes.of_str("."))?
+    path
+}
+
+/// The canonical root of the project that a request selects: the directory `project`, resolved in
+/// `cwd`, or else the nearest of `cwd` and the directories above it that is a root. `.None` when it
+/// selects none, for any reason, which the operation itself reports. A project of Mara 0.3.0 is none.
+// @mara implements REQ-ONE-PROJECT-PER-OPERATION
+pub fn find_root(cwd: [u8], project: Option<Vec<u8>>) -> Option<Vec<u8>> needs { std.os.Libc } {
+    let (start, _) = (try canonical(cwd)).ok()?
+    if project is .Some(project) {
+        let (named, _) = (try canonical(mara.daemon.resolved(start, project))).ok()?
+        return if (try is_root(named)).ok()? == .Current { .Some(named) } else { .None }
+    }
+    let end = start.len()
+    while true {
+        let directory = if end == 0 { std.bytes.of_str("/") } else { start.slice(0, end) }
+        match (try is_root(directory)).ok()? {
+            .Current => return .Some(directory)
+            .Old => return .None
+            .NoRoot => ()
+        }
+        if end <= 1 { return .None }
+        end -= 1
+        while end > 0 && start[end] != '/' { end -= 1 }
+    }
+    .None
+}
+
+/// Whether a directory is the root of a project.
+@derive(Copy, Eq)
+enum Root { Current, Old, NoRoot }
+
+priv fn exists(path: [u8]) -> Option<std.sys.CStat> needs { std.os.Libc } fails { std.os.Errno } {
+    match (try std.os.lstat_bytes(path)) {
+        .Ok(st) => .Some(st)
+        .Err(e) => if e.code == std.os.ENOENT || e.code == std.os.ENOTDIR { .None } else { fail e }
+    }
+}
+
+/// Fails for a `.mara` that is a link or that cannot be examined: neither is followed nor skipped.
+priv fn is_root(directory: [u8]) -> Root needs { std.os.Libc } fails { std.os.Errno } {
+    let .Some(st) = exists(mara.daemon.joined(directory, std.bytes.of_str(".mara")))? else { return .NoRoot }
+    if std.sys.stat_mode(st).to_u32() & TYPE == 0xa000u32 { fail std.os.Errno { code: std.os.ELOOP } }
+    if !is_directory(st) { return .NoRoot }
+    if exists(mara.daemon.joined(directory, std.bytes.of_str(".mara/config.toml")))? is .Some(_) { return .Current }
+    if exists(mara.daemon.joined(directory, std.bytes.of_str(".mara/project.toml")))? is .Some(_) { return .Old }
+    .NoRoot
+}

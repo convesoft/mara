@@ -104,12 +104,12 @@ test "a request that no client sends is refused with its reason" {
 }
 
 test "each answer has the bytes of the Rust daemon" {
-    assert heartbeat(7) == "{\"version\":1,\"pid\":7,\"working\":true}"
-    assert stop_answer(7) == "{\"version\":1,\"pid\":7,\"stopping\":true}"
-    assert refusal_answer(7, "stopping", "the daemon is stopping") == "{\"version\":1,\"pid\":7,\"error\":\"stopping\",\"message\":\"the daemon is stopping\"}"
-    assert status_answer(Running { pid: 7, sessions: ["/a"], served: 2, http: .None }) == "{\"version\":1,\"pid\":7,\"sessions\":[\"/a\"],\"served\":2,\"http\":null}"
-    assert reply_answer(7, Reply { text: "é\n", failed: false, status: 0, work: [("parses", 3)] }) == "{\"text\":\"é\\n\",\"failed\":false,\"status\":0,\"work\":{\"parses\":3},\"version\":1,\"pid\":7}"
-    assert plain_request("k", "stop") == "{\"version\":1,\"build\":\"k\",\"request\":\"stop\"}"
+    assert heartbeat(7) == "{\"pid\":7,\"version\":1,\"working\":true}"
+    assert stop_answer(7) == "{\"pid\":7,\"stopping\":true,\"version\":1}"
+    assert refusal_answer(7, "stopping", "the daemon is stopping") == "{\"error\":\"stopping\",\"message\":\"the daemon is stopping\",\"pid\":7,\"version\":1}"
+    assert status_answer(Running { pid: 7, sessions: ["/a"], served: 2, http: .None }) == "{\"http\":null,\"pid\":7,\"served\":2,\"sessions\":[\"/a\"],\"version\":1}"
+    assert reply_answer(7, Reply { text: "é\n", failed: false, status: 0, work: [("parses", 3), ("hashes", 1)] }) == "{\"failed\":false,\"pid\":7,\"status\":0,\"text\":\"é\\n\",\"version\":1,\"work\":{\"hashes\":1,\"parses\":3}}"
+    assert plain_request("k", "stop") == "{\"build\":\"k\",\"request\":\"stop\",\"version\":1}"
 }
 
 test "a client tells a reply from a refusal, a heartbeat and anything else" {
@@ -151,6 +151,6 @@ test "a status comes back as it was, and says what it lacks" {
     assert running_in("{\"pid\":7,\"sessions\":[1],\"served\":0}") is .Err("the daemon's answer holds no valid `sessions`")
     assert running_in("{\"pid\":7,\"sessions\":[],\"served\":0,\"http\":{\"port\":1}}") is .Err("the daemon's answer holds no valid `http.token`")
     assert running_in("{\"error\":\"stopping\"}") is .Err("stopping")
-    assert running_in("{\"error\":1}") is .Err("the daemon's answer holds no valid `error`")
+    assert running_in("{\"error\":1,\"pid\":7,\"sessions\":[],\"served\":0}") is .Err("the daemon's answer holds no valid `error`")
     assert running_in("{\"error\":\"other-build\"}") is .Err("the daemon refused the request: no reason given")
 }

@@ -1,0 +1,43 @@
+namespace mara
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+priv fn place(base: Vec<u8>, name: str) -> str { mara.daemon.shown(mara.daemon.joined(base, bytes(name))) }
+
+// @mara verifies REQ-ONE-PROJECT-PER-OPERATION
+test "a request selects the project it names or the nearest above it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.with_prefix("mara-root")?
+        defer std.r#test.TempDir.close(move dir)?
+        let (base, _) = canonical(bytes(dir.path()))?
+        for made in ["a/.mara", "a/b/c", "old/.mara", "old/x", "linked/x", "none/.mara"] { std.sys.Fs.make_dir_all(place(base, made))? }
+        std.sys.write_text(place(base, "a/.mara/config.toml"), "")?
+        std.sys.write_text(place(base, "old/.mara/project.toml"), "")?
+        std.os.symlink(place(base, "a/.mara"), place(base, "linked/.mara"))?
+        std.os.symlink(place(base, "a/b"), place(base, "to-b"))?
+        let root: Option<Vec<u8>> = .Some(bytes(place(base, "a")))
+        assert find_root(bytes(place(base, "a")), .None) == root
+        assert find_root(bytes(place(base, "a/b/c")), .None) == root
+        // The directory behind a link counts, not the one that holds the link.
+        assert find_root(bytes(place(base, "to-b")), .None) == root
+        assert find_root(bytes(place(base, "none")), .Some(bytes("../to-b/.."))) == root
+        assert find_root(bytes("/"), .Some(bytes(place(base, "a")))) == root
+        // A named directory must be the root itself.
+        assert find_root(bytes(place(base, "a")), .Some(bytes("b"))) is .None
+        for start in ["old/x", "linked/x", "none", "missing"] { assert find_root(bytes(place(base, start)), .None) is .None }
+    }
+}
+
+test "a canonical path has no link, and a removed directory has none" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.with_prefix("mara-path")?
+        defer std.r#test.TempDir.close(move dir)?
+        let (base, _) = canonical(bytes(dir.path()))?
+        std.sys.write_text("${dir.path()}/file", "")?
+        std.os.symlink("file", "${dir.path()}/link")?
+        let (file, is_directory) = canonical(bytes("${dir.path()}/./link"))?
+        assert file == mara.daemon.joined(base, bytes("file")) && !is_directory
+        assert (try canonical(bytes("${dir.path()}/none"))) is .Err(e) && e.code == std.os.ENOENT
+        assert (try canonical(bytes("${dir.path()}/file/x"))) is .Err(e) && e.code == std.os.ENOTDIR
+    }
+}
