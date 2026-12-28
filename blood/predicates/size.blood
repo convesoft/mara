@@ -23,13 +23,15 @@ const LINK_BYTES: u64 = 4
 @derive(Copy)
 pub struct Size { pub bytes: u64, pub literal: bool }
 
-/// Refuses the tree of an expression of `len` bytes that is too large for the crate.
-fn fits(hir: Hir, root: u64, len: u64) fails { regex.Refused } {
+/// Refuses the tree of an expression of `len` bytes that is too large for the crate. Tells whether
+/// it is past the limit and passes because the crate only searches its literals.
+fn fits(hir: Hir, root: u64, len: u64) -> bool fails { regex.Refused } {
     let size = size_of_tree(hir, root, SIZE_LIMIT)
     if size.bytes > SIZE_LIMIT && !size.literal {
         let why = "the compiled expression exceeds the limit of $SIZE_LIMIT bytes"
         fail regex.Refused { from: 0, to: len, why }
     }
+    size.literal
 }
 
 /// The size of `written`, exact up to `limit`. `literal` is only told past the limit. No caller

@@ -7,6 +7,10 @@ namespace predicates
 /// before it builds a program.
 pub fn expression(written: str) -> Matcher fails { regex.Refused } {
     let (hir, root) = parsed(written)?
-    fits(hir, root, written.len())?
+    if fits(hir, root, written.len())? {
+        // Too large to build whole, and the crate does not.
+        let (literals, either) = literal_search(move hir, root)
+        return matcher(move literals, either)
+    }
     matcher(move hir, root)
 }

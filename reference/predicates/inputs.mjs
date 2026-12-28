@@ -631,6 +631,9 @@ export function sizes() {
   out.push(long, `^${long}`, `(${long})`, `${long}[ab]`, `${long}[a-z]`, `${long}?`);
   const never = "a|[^\\s\\S]{200000}";
   out.push(never, `^(?:${never})`, `(${never})`, `(?:${never})[a-z]`);
+  // Every match of a later branch begins with an earlier one, which is all that the crate looks for.
+  for (const behind of ["a|ab[bc]{400000}", "ab|ac|a[bc]x{400000}", "é|éa?[xy]{400000}"])
+    out.push(behind, `^(?:${behind})`, `(?:${behind})b`, `x?(?:${behind})`);
   const words = range(0, 3000).map((i) => {
     return `test_${String(i).padStart(5, "0")}_${"abcdefghij".repeat(11)}`;
   });

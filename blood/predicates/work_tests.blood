@@ -41,3 +41,13 @@ test "reading grows in step with the expression" (seed: u64, mut t: std.Tape) {
 
 /// `part` again and again, between ends that keep it from matching the empty text.
 priv fn repeated(part: str, count: u64) -> str { "x${nested(part, "", "", count)}y" }
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a branch behind a literal costs nothing" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    // Every match of the second branch begins with the first, so the crate only looks for `a`.
+    let last = ["b[bc]", "[bc]", "(?:bc|cb)", "b?"][seed % 4]
+    let once = work("a|a${last}{400000}", b"bc")?.0
+    let most = work("a|a${last}{800000}", b"bc")?.0
+    assert most * 10 <= once * 11
+}

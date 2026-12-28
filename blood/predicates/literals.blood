@@ -23,14 +23,28 @@ fn only_literals(h: Hir, root: u64) -> bool {
     if n.at_start || n.captures || n.looks { return false }
     let found = prefixes(h, root)
     found.optimize()
-    if found.finite && found.exact() && found.all.len() > 0 {
-        let empty = false
-        for p in found.all { if p.bytes.len() == 0 { empty = true } }
-        if !empty { return true }
-    }
+    if found.whole() { return true }
     if n.kind != EITHER || n.to - n.from < MANY_LITERALS { return false }
     for k in n.from..n.to { if h.nodes[h.kids[k]].kind != LITERAL { return false } }
     true
+}
+
+/// The literals that the crate searches for `root`, of which `only_literals` holds, as an
+/// alternation of their own. They leave out what the expression repeats behind an earlier literal,
+/// which can be of any size.
+fn literal_search(move h: Hir, root: u64) -> (Hir, u64) {
+    let found = prefixes(h, root)
+    found.optimize()
+    // An alternation of many literals, which is no larger than it is written.
+    if !found.whole() { return (h, root) }
+    let out = new_hir()
+    for p in found.all {
+        let word = out.literal(p.bytes)
+        out.kids.push(word)
+    }
+    let to = out.kids.len()
+    let either = out.add(Node { kind: EITHER, from: 0, to })
+    (out, either)
 }
 
 fn one(move bytes: Vec<u8>) -> Prefixes {
@@ -41,6 +55,13 @@ fn anything() -> Prefixes { Prefixes { all: [], finite: false } }
 fn Prefixes.exact(s: Prefixes) -> bool {
     for p in s.all { if !p.exact { return false } }
     s.finite
+}
+
+/// Whether finding one of them is a match and nothing else is.
+fn Prefixes.whole(s: Prefixes) -> bool {
+    if !s.exact() || s.all.len() == 0 { return false }
+    for p in s.all { if p.bytes.len() == 0 { return false } }
+    true
 }
 
 fn Prefixes.inexact(s: Prefixes) -> bool {
