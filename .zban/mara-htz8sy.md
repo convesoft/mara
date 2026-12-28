@@ -22,8 +22,8 @@ Tasks:
 - [x] Update Mara decisions and docs (`ADR-DISPATCHED-RELEASE`, `docs/distribution.mara.md`)
 - [x] Configure `dev.toml`, `packages/mara-npm/dev.toml`, `workspace-hack`, and pinned `dev` 0.5.0 packages
 - [x] Update `release.yml`, `release-prepare.sh`, and `packages/mara-npm/tests/`, and remove superseded scripts and `nx.json` release block
-- [ ] Pass `dev checks`, independent thermo-nuclear-review, merge to `main`, and pass `main` CI
-- [ ] Pass a dry run of `release.yml` on `main`
+- [x] Pass `dev checks`, independent thermo-nuclear-review, merge to `main`, and pass `main` CI
+- [x] Pass a dry run of `release.yml` on `main`
 - [ ] Run the next real prerelease of mara through `dev release publish` (maintainer)
 
 ## Progress (Step 1)

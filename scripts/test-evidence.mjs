@@ -2,8 +2,8 @@
 // Runs the test suites and gives their reports to Mara as the evidence of one candidate, as
 // docs/distribution.mara.md (Combine the local test reports) specifies.
 //
-//   test-evidence.mjs                every suite of `pnpm run test`
-//   test-evidence.mjs <project>...   only the suites of these Nx projects: partial evidence
+//   test-evidence.mjs              every suite of `dev test` (`crates` and `mara-npm`)
+//   test-evidence.mjs <suite>...   only these suites (`crates`, `mara-npm`, or crate names): partial evidence
 //
 // It writes the rows of `test-results`, `test-execution` and `unmatched-cases` to target/evidence/
 // and exits 1 if a suite failed or left no report of this run, the source changed during the run, a linked
@@ -27,10 +27,12 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const target = path.join(root, "target");
 const evidence = path.join(target, "evidence");
+const rustSuite = "crates";
 const vitestSuite = "mara-npm";
+const nextestReport = path.join(target, "nextest", "default", "junit.xml");
 
 // Cases of a binary with a test harness of its own, which source declares nowhere as a test, by
-// the project that runs them. Each must be reported when its project ran.
+// the crate that runs them. Each must be reported when its crate ran.
 const harnessCases = { "mara-engine": ["mara-engine::diagnostic_memory diagnostic_memory"] };
 
 // States of a linked test that contradict its contract. `not_run`, `unavailable` and `skipped` are
@@ -38,7 +40,7 @@ const harnessCases = { "mara-engine": ["mara-engine::diagnostic_memory diagnosti
 const contradictions = ["fail", "error", "flaky", "ambiguous", "stale", "not_a_test"];
 
 const env = { ...process.env };
-// Another profile can leave out tests.
+// Another profile can leave out tests or write the JUnit report to another folder.
 delete env.NEXTEST_PROFILE;
 
 const capture = (command, args, more = {}) =>
@@ -67,8 +69,8 @@ function sourceName(scratch) {
 
 const mara = (...args) =>
   JSON.parse(
-    // The binary of this checkout, with the features that nextest builds (ADR-NX-RUST-TASKS). Its
-    // daemon keeps the rows of a query for the next page, which `--no-daemon` would evaluate again.
+    // The binary of this checkout. Its daemon keeps the rows of a query for the next page, which
+    // `--no-daemon` would evaluate again.
     capture("cargo", ["run", "--locked", "--quiet", "--bin", "mara", "--", ...args]),
   );
 
@@ -101,9 +103,9 @@ const count = (states) =>
     .sort()
     .join(", ") || "none";
 
-/** Runs the suites and gives their status and output, which it also prints. */
-async function runSuites(args, more) {
-  const child = spawn("pnpm", ["run", "test", ...args], {
+/** Runs a command and gives its status and output, which it also prints. */
+async function runCommand(command, args, more = {}) {
+  const child = spawn(command, args, {
     cwd: root,
     env: { ...env, ...more },
     stdio: ["inherit", "pipe", "pipe"],
@@ -119,50 +121,87 @@ async function runSuites(args, more) {
   return { passed: status === 0, output: Buffer.concat(output).toString() };
 }
 
+/** Builds the native Soufflé binary, Node addon and browser module needed by `mara` host tests. */
+function prepareHosts() {
+  const run = (command, args) => execFileSync(command, args, { cwd: root, env, stdio: "inherit" });
+  run(path.join(root, "souffle", "cached.sh"), ["native"]);
+  run("cargo", ["build", "--locked", "-p", "mara-node"]);
+  run(path.join(root, "souffle", "cached.sh"), ["wasm"]);
+  run("cargo", [
+    "build",
+    "--locked",
+    "--release",
+    "-p",
+    "mara-wasm",
+    "--target",
+    "wasm32-unknown-unknown",
+  ]);
+  run("node", [path.join(root, "packages", "mara-browser", "copy-module.mjs")]);
+}
+
 async function main(scratch) {
   const metadata = capture("cargo", ["metadata", "--format-version", "1", "--no-deps"]);
   const crates = JSON.parse(metadata).packages.map((crate) => crate.name);
-  const reports = new Map(
-    crates.map((crate) => [crate, path.join(target, "nx-rust", "junit", `${crate}.xml`)]),
-  );
-  reports.set(vitestSuite, path.join(scratch, `${vitestSuite}.json`));
+  const validSuites = new Set([rustSuite, vitestSuite, ...crates]);
 
   const named = process.argv.slice(2);
-  const unknown = named.filter((project) => !reports.has(project));
+  const unknown = named.filter((suite) => !validSuites.has(suite));
   if (unknown.length > 0) {
-    stop(`no suite of ${unknown.join(", ")}: name some of ${[...reports.keys()].join(", ")}`, 2);
+    stop(`no suite of ${unknown.join(", ")}: name some of ${[...validSuites].join(", ")}`, 2);
   }
-  const suites = named.length > 0 ? [...new Set(named)] : [...reports.keys()];
+  const suites = named.length > 0 ? [...new Set(named)] : [rustSuite, vitestSuite];
+  const runAllRust = suites.includes(rustSuite);
+  const rustCrates = runAllRust ? [] : suites.filter((suite) => suite !== vitestSuite);
+  const runRust = runAllRust || rustCrates.length > 0;
+  const runVitest = suites.includes(vitestSuite);
+  const rustLabel = runAllRust ? rustSuite : rustCrates.join(", ");
+  const vitestReport = path.join(scratch, `${vitestSuite}.json`);
 
   // Neither evidence nor a report of an earlier run may stand for this one.
   rmSync(evidence, { recursive: true, force: true });
-  for (const suite of suites) rmSync(reports.get(suite), { force: true });
+  if (runRust) rmSync(nextestReport, { force: true });
 
   const candidate = sourceName(scratch);
-  const selection = named.length > 0 ? [`--projects=${suites.join(",")}`] : [];
-  // Nx can restore the report of one run with the output of another run of the same inputs.
-  const { passed, output } = await runSuites(["--skip-nx-cache", ...selection], {
-    MARA_NPM_TEST_REPORT: reports.get(vitestSuite),
-  });
+  if (crates.includes("mara") && (runAllRust || rustCrates.includes("mara"))) {
+    prepareHosts();
+  }
 
-  const missing = suites.filter((suite) => !existsSync(reports.get(suite)));
+  let passed = true;
+  let rustOutput = "";
+  if (runRust) {
+    const scope = runAllRust ? ["--workspace"] : rustCrates.flatMap((crate) => ["-p", crate]);
+    const rust = await runCommand("cargo", ["nextest", "run", "--locked", ...scope]);
+    passed &&= rust.passed;
+    rustOutput = rust.output;
+  }
+  if (runVitest) {
+    const vitest = await runCommand(
+      "pnpm",
+      ["exec", "vitest", "run", "--config", "packages/mara-npm/vitest.config.ts"],
+      { MARA_NPM_TEST_REPORT: vitestReport },
+    );
+    passed &&= vitest.passed;
+  }
+
+  const missing = [
+    ...(runRust && !existsSync(nextestReport) ? [rustLabel] : []),
+    ...(runVitest && !existsSync(vitestReport) ? [vitestSuite] : []),
+  ];
   if (missing.length > 0) stop(`no evidence: no report of ${missing.join(", ")}`);
-  // Another run in this checkout can replace the report of a crate, whose path is fixed. nextest
+
+  // Another run in this checkout can replace the nextest report, whose path is fixed. nextest
   // prints the ID of its run, and the report holds it.
-  const replaced = [];
-  const junit = [];
-  for (const suite of suites.filter((suite) => suite !== vitestSuite)) {
-    const copy = path.join(scratch, `${suite}.xml`);
-    copyFileSync(reports.get(suite), copy);
-    junit.push(copy);
-    const id = /<testsuites [^>]*\buuid="([^"]+)"/.exec(readFileSync(copy, "utf8"))?.[1];
-    if (id === undefined || !output.includes(id)) replaced.push(suite);
-  }
-  if (replaced.length > 0) {
-    stop(`no evidence: another run replaced the report of ${replaced.join(", ")}; run again`);
+  let junitCopy = null;
+  if (runRust) {
+    junitCopy = path.join(scratch, "nextest.xml");
+    copyFileSync(nextestReport, junitCopy);
+    const id = /<testsuites [^>]*\buuid="([^"]+)"/.exec(readFileSync(junitCopy, "utf8"))?.[1];
+    if (id === undefined || !rustOutput.includes(id)) {
+      stop(`no evidence: another run replaced the report of ${rustLabel}; run again`);
+    }
   }
 
-  capture(path.join(root, "scripts", "cached-souffle.sh"), ["native"]);
+  capture(path.join(root, "souffle", "cached.sh"), ["native"]);
   const rows = path.join(scratch, "evidence");
   mkdirSync(rows);
   const write = (name, value) => writeFileSync(path.join(rows, name), `${JSON.stringify(value)}\n`);
@@ -170,18 +209,20 @@ async function main(scratch) {
   const read = (reporter, ...args) =>
     mara("results", "read", ...args, "--reporter", reporter, "--candidate", candidate);
   const cases = [
-    ...(junit.length > 0
-      ? read("nextest", ...junit, "--cargo-metadata", path.join(rows, "metadata.json"))
+    ...(junitCopy !== null
+      ? read("nextest", junitCopy, "--cargo-metadata", path.join(rows, "metadata.json"))
       : []),
-    ...(suites.includes(vitestSuite) ? read("vitest", reports.get(vitestSuite)) : []),
+    ...(runVitest ? read("vitest", vitestReport) : []),
   ];
   write("cases.json", cases);
 
   // After a failed run a report can lack cases, as of an error that no Vitest test caught.
   const complete = passed && named.length === 0;
   const inputs = [
-    ...["--input", `test_case=@${path.join(rows, "cases.json")}`],
-    ...["--input", `candidate=${candidate}`],
+    "--input",
+    `test_case=@${path.join(rows, "cases.json")}`,
+    "--input",
+    `candidate=${candidate}`,
     ...(complete ? ["--complete", "test_case"] : []),
   ];
   const results = rowsOf("view", "test-results", inputs);
@@ -197,7 +238,8 @@ async function main(scratch) {
   renameSync(rows, evidence);
 
   const reported = new Set(cases.map((row) => row[2]));
-  const listed = suites.flatMap((suite) => harnessCases[suite] ?? []);
+  const testedCrates = runAllRust ? crates : rustCrates;
+  const listed = testedCrates.flatMap((crate) => harnessCases[crate] ?? []);
   const problems = [
     ...(passed ? [] : ["a suite failed, so its report can lack cases"]),
     ...results
@@ -211,12 +253,15 @@ async function main(scratch) {
   // A partial run leaves most linked tests `unavailable`, which the count below tells.
   const counted = ["pass", "unavailable", ...contradictions];
   const unproven = results.filter((row) => !counted.includes(row[6]));
+  const reportCount = (runRust ? 1 : 0) + (runVitest ? 1 : 0);
 
   console.log(`\nTest evidence of ${candidate}`);
   console.log(
-    complete ? "Suites: all of `pnpm run test`" : `PARTIAL evidence, only of ${suites.join(", ")}`,
+    complete ? "Suites: all of `dev test`" : `PARTIAL evidence, only of ${suites.join(", ")}`,
   );
-  console.log(`Cases: ${reported.size} from ${suites.length} reports`);
+  console.log(
+    `Cases: ${reported.size} from ${reportCount} ${reportCount === 1 ? "report" : "reports"}`,
+  );
   console.log(`Linked tests (test-results): ${count(results.map((row) => row[6]))}`);
   for (const [, id, file, line, , , state] of unproven) {
     console.log(`  ${state} ${id} ${file}:${line}`);

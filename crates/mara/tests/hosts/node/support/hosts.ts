@@ -358,7 +358,7 @@ const TYPES: Record<string, string> = {
 /**
  * The files of `@convesoft/mara/browser`, which `packages/mara-npm/scripts/packages.mjs` lists by
  * their packed paths under `browser/`: the sources in the package's folder, and the modules and the
- * operations' types that `mara-browser:build` copies there.
+ * operations' types that `dev browser` copies there.
  */
 const SOUFFLE_MODULE = ["souffle.js", "souffle.wasm"];
 const packageFiles = Object.keys(browserFiles).map((file) => file.slice("browser/".length));
@@ -372,7 +372,7 @@ export function requireSouffle() {
     if (!existsSync(join(packageDir, name))) {
       throw new Error(
         `the browser package has no ${name} of Soufflé's module: build it with ` +
-          "`nx run mara-browser:build`",
+          "`dev browser`",
       );
     }
   }

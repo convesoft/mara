@@ -1,4 +1,4 @@
-// The smoke run of scripts/build-souffle-wasm.sh: `node souffle-wasm-smoke.mjs <dir>` runs the
+// The smoke run of souffle/build-wasm.sh: `node souffle/wasm-smoke.mjs <dir>` runs the
 // module `<dir>/souffle.js` with `<dir>/souffle.wasm` as the browser workspace's Soufflé worker
 // does: compiled once, a fresh instance on an in-memory filesystem, Mara's arguments, JSON facts
 // and outputs, and the exit status of `main`. It fails unless the program's rows are those that

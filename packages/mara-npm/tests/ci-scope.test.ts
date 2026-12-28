@@ -32,9 +32,27 @@ for (const [event, name, files, base, expected] of [
   ["push", "issues, without a previous commit", [".zban/a.md"], "0".repeat(40), everything],
   ["push", "only the agent rules", ["AGENTS.md"], "HEAD~1", everything],
   ["pull_request", "only the agent rules", ["AGENTS.md"], "HEAD~1", validation],
-  ["pull_request", "the agent rules, documents and issues", ["AGENTS.md", "docs/index.mara.md", ".zban/a.md"], "HEAD~1", validation],
-  ["pull_request", "the agent rules and a workflow", ["AGENTS.md", ".github/workflows/ci.yml"], "HEAD~1", everything],
-  ["pull_request", "a file named like the agent rules in a directory", ["packages/AGENTS.md"], "HEAD~1", everything],
+  [
+    "pull_request",
+    "the agent rules, documents and issues",
+    ["AGENTS.md", "docs/index.mara.md", ".zban/a.md"],
+    "HEAD~1",
+    validation,
+  ],
+  [
+    "pull_request",
+    "the agent rules and a workflow",
+    ["AGENTS.md", ".github/workflows/ci.yml"],
+    "HEAD~1",
+    everything,
+  ],
+  [
+    "pull_request",
+    "a file named like the agent rules in a directory",
+    ["packages/AGENTS.md"],
+    "HEAD~1",
+    everything,
+  ],
   ["pull_request", "another file of the root", ["README.md"], "HEAD~1", everything],
 ] as const) {
   test(`a ${event} of ${name} runs the checks of scope ${expected.scope}`, async (t) => {
@@ -97,11 +115,17 @@ async function selected(
 test("a change to any support file of this checkout runs the suites that include it", async (t) => {
   const tree: Record<string, string> = {};
   const users = new Map<string, Set<string>>();
-  for (const entry of fs.readdirSync(path.join(root, tests), { recursive: true, withFileTypes: true })) {
+  for (const entry of fs.readdirSync(path.join(root, tests), {
+    recursive: true,
+    withFileTypes: true,
+  })) {
     const file = path.relative(root, path.join(entry.parentPath, entry.name));
     if (!entry.isFile() || file.startsWith(`${tests}/fixtures/`)) continue;
     tree[file] = fs.readFileSync(path.join(root, file), "utf8");
-    const user = file.slice(tests.length + 1).split("/")[0].replace(/\.rs$/, "");
+    const user = file
+      .slice(tests.length + 1)
+      .split("/")[0]
+      .replace(/\.rs$/, "");
     // Support files quote names in backticks only in comments.
     const quotes = user === "support" ? /[^\s"'`]+(?=["'])/g : /[^\s"'`]+(?=["'`])/g;
     for (const [quoted] of tree[file].matchAll(quotes)) {
@@ -134,7 +158,8 @@ const suites = {
   [`${tests}/results/main.rs`]: include("nested/shared.rs"),
   [`${tests}/init.rs`]: `#[path = "support/shared.rs"]\nmod shared;\n`,
   [`${tests}/performance/main.rs`]: include("counts.rs"),
-  [`${support}/shared.rs`]: "//! A comment that names `shared.rs` and `facts.dl` includes neither.\n",
+  [`${support}/shared.rs`]:
+    "//! A comment that names `shared.rs` and `facts.dl` includes neither.\n",
   [`${support}/facts.dl`]: "",
   [`${support}/counts.rs`]: "",
   [`${support}/unused.rs`]: "",
@@ -153,13 +178,41 @@ const only = (names: string, extra = {}) => ({
 
 for (const [name, files, expected] of [
   ["a support file runs its suites", { "shared.rs": "//" }, only("daemon init")],
-  ["a support file in a directory runs its own suites", { "nested/shared.rs": "//" }, only("hosts results", { browser: "true" })],
-  ["a support file of the hosts needs the browser", { "facts.dl": "a" }, only("facts hosts", { browser: "true" })],
-  ["a support file of the performance suite runs the optimized tests", { "counts.rs": "//" }, only("performance", { release: "true" })],
-  ["two support files run the suites of both", { "shared.rs": "//", "facts.dl": "a" }, only("daemon facts hosts init", { browser: "true" })],
-  ["a support file that no suite includes falls back to the affected tests", { "unused.rs": "//" }, fallback],
-  ["a support file that a suite and another support file include falls back", { "inner.rs": "//" }, fallback],
-  ["a deleted support file falls back, though a suite still names it", { "shared.rs": undefined }, fallback],
+  [
+    "a support file in a directory runs its own suites",
+    { "nested/shared.rs": "//" },
+    only("hosts results", { browser: "true" }),
+  ],
+  [
+    "a support file of the hosts needs the browser",
+    { "facts.dl": "a" },
+    only("facts hosts", { browser: "true" }),
+  ],
+  [
+    "a support file of the performance suite runs the optimized tests",
+    { "counts.rs": "//" },
+    only("performance", { release: "true" }),
+  ],
+  [
+    "two support files run the suites of both",
+    { "shared.rs": "//", "facts.dl": "a" },
+    only("daemon facts hosts init", { browser: "true" }),
+  ],
+  [
+    "a support file that no suite includes falls back to the affected tests",
+    { "unused.rs": "//" },
+    fallback,
+  ],
+  [
+    "a support file that a suite and another support file include falls back",
+    { "inner.rs": "//" },
+    fallback,
+  ],
+  [
+    "a deleted support file falls back, though a suite still names it",
+    { "shared.rs": undefined },
+    fallback,
+  ],
   ["a renamed support file falls back", { "unused.rs": undefined, "-1.txt": "" }, fallback],
 ] as const) {
   // @mara verifies ADR-TEST-SUPPORT-MODULES

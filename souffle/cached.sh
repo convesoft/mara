@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# `cached-souffle.sh native|wasm` puts the pinned Soufflé in target/, as docs/distribution.mara.md
+# `souffle/cached.sh native|wasm` puts the pinned Soufflé in target/, as docs/distribution.mara.md
 # (ADR-SOUFFLE-USER-CACHE) specifies: it copies a build of the same script and patches from the
-# user's cache when target/ has none, then runs scripts/build-souffle.sh or
-# scripts/build-souffle-wasm.sh, which checks the copy, or builds Soufflé when there is none. It
-# keeps each build that passes in ${XDG_CACHE_HOME:-~/.cache}/mara-build/souffle/. The cache logic
-# stays out of the build scripts because their own text is part of the key.
+# user's cache when target/ has none, then runs souffle/build.sh or souffle/build-wasm.sh, which
+# checks the copy, or builds Soufflé when there is none. It keeps each build that passes in
+# ${XDG_CACHE_HOME:-~/.cache}/mara-build/souffle/. The cache logic stays out of the build scripts
+# because their own text is part of the key.
 set -euo pipefail
 
-scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-target="$scripts/../target"
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+target="$dir/../target"
 
 note() { echo "cached-souffle: $*" >&2; }
 sha() { cat "$@" | sha256sum | cut -d ' ' -f 1; }
@@ -18,22 +18,22 @@ sha() { cat "$@" | sha256sum | cut -d ' ' -f 1; }
 declare -A stamps
 case "${1:-}" in
 native)
-    script="$scripts/build-souffle.sh"
+    script="$dir/build.sh"
     out="$target/souffle-2.5"
-    stamps[build.sha256]=$(sha "$script" "$scripts/souffle-records.patch")
+    stamps[build.sha256]=$(sha "$script" "$dir/records.patch")
     key="native-$(uname -m)-${stamps[build.sha256]}"
     files=(LICENSE souffle build.sha256)
     ;;
 wasm)
-    script="$scripts/build-souffle-wasm.sh"
+    script="$dir/build-wasm.sh"
     out="$target/souffle-2.5-wasm"
-    stamps[build.sha256]=$(sha "$script" "$scripts/souffle-records.patch")
-    stamps[souffle-emscripten.patch.sha256]=$(sha "$scripts/souffle-emscripten.patch")
+    stamps[build.sha256]=$(sha "$script" "$dir/records.patch")
+    stamps[souffle-emscripten.patch.sha256]=$(sha "$dir/emscripten.patch")
     key="wasm-${stamps[build.sha256]}-${stamps[souffle-emscripten.patch.sha256]}"
     files=(LICENSE souffle.js souffle.wasm souffle-emscripten.patch.sha256 build.sha256)
     ;;
 *)
-    note "usage: cached-souffle.sh native|wasm"
+    note "usage: cached.sh native|wasm"
     exit 2
     ;;
 esac

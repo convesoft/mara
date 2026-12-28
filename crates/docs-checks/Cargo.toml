@@ -18,11 +18,3 @@ tempfile = "3.27"
 
 [dependencies]
 workspace-hack = { version = "0.4.1-rc.4", path = "../workspace-hack" }
-
-# The tests read the shipped templates and create projects under TMPDIR.
-[package.metadata.nx.targets.test]
-inputs = [
-  "...",
-  "{workspaceRoot}/crates/mara/templates/**/*",
-  { env = "TMPDIR" },
-]

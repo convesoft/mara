@@ -11,8 +11,8 @@
 //! | `MARA_BIN` | The `mara` binary of the build, for CLI direct mode |
 //! | `MARA_BROWSER_PACKAGE` | The browser package's directory, `packages/mara-browser` |
 //! | `MARA_DISPATCHER` | The dispatcher's directory, `packages/mara-npm`, which holds the Node library |
-//! | `MARA_NODE_ADDON` | The Node addon of the build, `libmara_node.so` beside `MARA_BIN`, which `mara-node:build` builds |
-//! | `MARA_SOUFFLE` | The pinned Soufflé that `scripts/build-souffle.sh` builds beside the build's directory |
+//! | `MARA_NODE_ADDON` | The Node addon of the build, `libmara_node.so` beside `MARA_BIN`, which `dev addon` builds |
+//! | `MARA_SOUFFLE` | The pinned Soufflé that `souffle/build.sh` builds beside the build's directory |
 //! | `MARA_TSC` | TypeScript's compiler of the workspace's `node_modules` |
 //! | `MARA_HOSTS_DEBUG` | `1` for a debug build, whose test hooks exist ([`mara::hooks`]), else `0` |
 //! | `TMPDIR` | Its `tmp/`, where Playwright puts the browser's new profile |

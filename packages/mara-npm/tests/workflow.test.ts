@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "vitest";
-import { readYamlFile } from "nx/src/utils/fileutils";
+import { parse as parseYaml } from "yaml";
 import { platforms, root } from "../scripts/packages.mjs";
+
+const readYamlFile = <T>(file: string) => parseYaml(fs.readFileSync(file, "utf8")) as T;
 
 interface Step {
   id?: string;
@@ -239,38 +241,30 @@ const inventory = (triple: string) =>
     `--filter-platform ${triple}`,
     `cargo metadata --format-version 1 --locked --filter-platform ${triple} > /dev/null`,
   );
-const packDispatcher = script(
-  "mara-npm:pack-dispatcher",
-  "pnpm nx run mara-npm:pack-dispatcher --output-style=static",
-  { NX_DAEMON: "false" },
-);
+const packDispatcher = script("dev pack-dispatcher", "dev pack-dispatcher");
 // The whole script, so that nothing skips the check of the compilers on one of the platforms.
 const packNative = script(
-  "mara-npm:pack-native",
+  "dev pack-native",
   `for compiler in "$CC" "$CXX"; do
   "$compiler" -v 2>&1 | grep '^gcc version 11\\.' || {
     exit 1
   }
 done
-pnpm nx run mara-npm:pack-native:release --output-style=static`,
-  { CC: "gcc-11", CXX: "g++-11", NX_DAEMON: "false" },
+dev pack-native`,
+  { CC: "gcc-11", CXX: "g++-11" },
 );
 const chromium = script(
   "playwright install --with-deps --no-shell chromium",
   "pnpm exec playwright install --with-deps --no-shell chromium",
 );
-const verifyPacked = script(
-  "mara-npm:verify-install",
-  "pnpm nx run mara-npm:verify-install --output-style=static",
-  { NX_DAEMON: "false" },
-);
+const verifyPacked = script("dev verify-install", "dev verify-install");
 const npxCheck = script("release-npx-check.sh", ".github/scripts/release-npx-check.sh", {
   VERSION: "${{ needs.prepare.outputs.version }}",
 });
 const verifyPublished = script(
-  "mara-npm:verify-install",
-  'pnpm nx run mara-npm:verify-install "--registry=$VERSION" --output-style=static',
-  { NX_DAEMON: "false", VERSION: "${{ needs.prepare.outputs.version }}" },
+  "dev verify-install",
+  'dev verify-install -- "--registry=$VERSION"',
+  { VERSION: "${{ needs.prepare.outputs.version }}" },
 );
 const checkoutWithTags: Checked = [
   "actions/checkout",

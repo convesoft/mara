@@ -1,0 +1,7 @@
+format = 1
+
+[task.native]
+run = "./cached.sh native"
+
+[task.wasm]
+run = "./cached.sh wasm"

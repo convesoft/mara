@@ -46,13 +46,13 @@ runs:
         echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
         "$RUNNER_TEMP/pnpm/pnpm" --version
     # Node 26, the oldest major that "Packages" supports. Both images have every tool that
-    # scripts/build-souffle.sh names, so no build tool is installed.
+    # souffle/build.sh names, so no build tool is installed.
     - uses: actions/setup-node@v7
       with:
         node-version: "^26.1.0"
         package-manager-cache: false
-    # cargo-nextest, which runs every `test` task (ADR-NX-RUST-TASKS), and cargo-hakari, with which
-    # every run of a cached Rust task checks crates/workspace-hack (ADR-HAKARI-FEATURES): the prebuilt
+    # cargo-nextest, which runs every `test` task (ADR-DEV-COMMANDS), and cargo-hakari, with which
+    # the lint check verifies crates/workspace-hack (ADR-HAKARI-FEATURES): the prebuilt
     # releases for the runner's architecture, each checked against its pinned SHA-256. Moving a pin
     # changes its version and both checksums.
     - name: Install cargo-nextest and cargo-hakari

@@ -385,7 +385,7 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Type | Decision |
 | --- | --- |
 | ID | ADR-NX-RUST-TASKS |
-| Status | Accepted |
+| Status | Retired |
 
 - Use Nx and `@convesoft/nx-rust` to order and cache Cargo, JS and WASM tasks per worktree. Run crate tests with nextest and doctests with Cargo. Cache Cargo dependencies separately for debug and optimized builds. Omit workspace binaries that a fresh checkout rebuilds. Run selected optimized tests uncached.
 - On pull requests, select projects with Nx and Rust tests with nx-rust. Collect coverage nightly per architecture to keep instrumentation off the push path. Run full suites on shared changes and on `main` because coverage can miss compile-time dependencies.
@@ -396,18 +396,20 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 
 <a id="01MAVE7890ZSQFAGAFHH5EFQDG"></a>
 
-## Run the local commands through dev
+## Run the repository's tasks directly through dev
 
 | Type | Decision |
 | --- | --- |
 | ID | ADR-DEV-COMMANDS |
 | Status | Accepted |
+| Supersedes | [ADR-NX-RUST-TASKS](#01M8094G2DV9JZ35C8VRMFPWYV) |
 
-- Declare the commands that people and agents run locally in `dev.toml`. [`dev`](https://github.com/convesoft/dev) runs them and queues them through Berth. The package scripts and Nx targets stay, and `dev.toml` calls them, so a machine without `dev` can run the same commands directly.
-- CI calls the scripts and Nx targets directly, because `dev` is not installed there.
-- Run `dev checks` as one Nx run. Nx then orders all its tasks, and they take one slot.
-- Keep only the worktree hook in `t3.json`. It runs `dev setup`.
-- **Rejected** `needs` for `dev checks`. It starts one Nx run for each group of checks, and each waits for a slot of its own.
+- Declare the repository's tasks directly in four `dev.toml` files: the root (`format`, `lint-js`, `assumptions`, `check`, `checks`, `evidence`, `setup`, `doctor`, `[release]`), `crates/` (`build`, `addon`, `wasm`, `browser`, `lint`, `types`, `test`, `test --variant affected`, `check`, `checks`, `wasm-check`, `checks --variant performance`), `packages/mara-npm/` (`types`, `test`, `check`, `checks`, `pack-dispatcher`, `pack-native`, `verify-install`, `publish`), and `souffle/` (`native`, `wasm`).
+- [`dev`](https://github.com/convesoft/dev) 0.5.0 orders tasks with `needs`, runs independent steps side by side through Berth's slots, selects affected projects with `--changed` and `affected_by`, and invokes Cargo, nextest, cargo-affected, TypeScript, oxlint, oxfmt, Vitest and the packaging scripts directly without Nx or `@convesoft/nx-rust`.
+- Local repeat runs without changes no longer reuse an Nx task cache; Cargo's incremental/dependency artifacts and Soufflé's per-user cache remain.
+- Keep `crates/mara` validation on `cargo run --locked --quiet --bin mara -- --no-daemon project validate` so Cargo resolves the same workspace features as nextest.
+- Keep only the worktree hook in `t3.json`, running `dev setup`.
+- **Rejected** Keeping Nx and `@convesoft/nx-rust` solely for task ordering, caching and test selection now that `dev` 0.5.0 handles multi-project task graphs and `cargo-affected` selects Rust tests directly.
 
 ---
 
@@ -421,11 +423,10 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 
 - Every crate depends on the generated `crates/workspace-hack`, which selects the features that the whole workspace needs of each third-party crate. A command for one crate then uses the builds of a workspace command. Before, `napi` alone made `cargo nextest run -p mara` compile 43 third-party crates again.
-- nx-rust uses it because `.config/hakari.toml` exists. Its task `hakari-check` fails when the crate is stale. Then run `cargo hakari generate` and `cargo hakari manage-deps`.
+- `crates:lint` and CI run `cargo hakari generate --diff` and `cargo hakari manage-deps --dry-run` so stale features fail checks. When they fail, run `cargo hakari generate` and `cargo hakari manage-deps`.
 - The keys of the Cargo caches in CI include the manifest of `crates/workspace-hack`, because a change of features there can leave `Cargo.lock` as it is. CI downloads cargo-hakari as a prebuilt binary without a cache, as it does cargo-nextest.
 - Keep `unify-target-host = "none"`. The default adds the features of build scripts to what ships. The build script of tree-sitter uses `serde_json` with `preserve_order`, which changed the order of keys in the tools that `mara mcp` lists.
 - Leave `wasm32-unknown-unknown` out of the platforms. The browser module then keeps its own small set of features.
-- Never exclude a crate in `.config/hakari.toml`. An exclusion makes nx-rust fall back to its strategy `workspace-build` with only a warning, and `hakari-check` then never runs.
 - Cargo's `unused_dependencies` lint stays on, except in `workspace-hack`, which uses none of its dependencies, and in `mara-wasm`, which is empty on the host. A crate that the lint reports for `workspace-hack` imports it with `use workspace_hack as _;`.
 - **Rejected** Cargo's `resolver.feature-unification`. It needs a nightly toolchain.
 
@@ -441,9 +442,9 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 | Status | Accepted |
 
 - Run every JavaScript test of this repository with Vitest and write it in TypeScript. Projects that use Mara run Vitest, so Mara has to read its reports. With the same runner here, one reporter profile covers both and these tests exercise it.
-- Check the types with `tsc --noEmit` in the `typecheck` target, because Vitest removes types without checking them.
+- Check the types with `tsc --noEmit` in the `types` tasks of `crates/dev.toml` and `packages/mara-npm/dev.toml`, because Vitest removes types without checking them.
 - Keep the published files and the packaging scripts in JavaScript, which Node runs without a build.
-- Run the tests of the installed packages in `mara-npm:verify-install`, not in `mara-npm:test`, because they need the packed tarballs. A script starts Vitest for them, because Vitest's command line refuses `--registry`.
+- Run the tests of the installed packages in `dev verify-install`, not in `dev test`, because they need the packed tarballs. A script starts Vitest for them, because Vitest's command line refuses `--registry`.
 - The Rust tests of `mara::hosts` prepare the fixtures and run one Vitest file each. They keep the markers, so nextest reports the host tests. A file in which no test ran fails.
 - **Rejected** `node:test` with TypeScript. It needs no dependency, but Mara would need a second JavaScript reporter profile.
 

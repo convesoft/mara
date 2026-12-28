@@ -2,33 +2,20 @@
   "name": "@convesoft/mara-source",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "scripts": {
-    "checks": "pnpm run checks:fast && nx run mara-engine:build:wasm32 --output-style=static && nx run mara-wasm:lint:wasm32 --output-style=static && nx run mara:test:performance --skip-nx-cache --output-style=static",
-    "checks:fast": "NX_RUST_TEST_MODE=full nx run-many -t fmt-check lint typecheck test validate zban-check --output-style=static",
-    "test": "NX_RUST_TEST_MODE=full nx run-many -t test --output-style=static",
-    "test:affected": "NX_RUST_TEST_MODE=affected nx affected -t test --output-style=static",
-    "test:evidence": "node scripts/test-evidence.mjs"
-  },
+  "scripts": {},
   "dependencies": {},
   "devDependencies": {
     "@convesoft/dev": "0.5.0",
     "@convesoft/dev-cargo": "0.5.0",
     "@convesoft/dev-npm": "0.5.0",
-    "@convesoft/nx-rust": "1.0.0-rc.8",
     "@convesoft/zban": "1.0.0",
-    "@nx/js": "24.0.6",
-    "@nx/oxlint": "24.0.6",
-    "@swc-node/register": "1.11.1",
-    "@swc/core": "1.15.8",
-    "@swc/helpers": "0.5.18",
     "@types/node": "^24.0.0",
-    "nx": "24.0.6",
     "oxfmt": "^0.79.0",
     "oxlint": "^1.75.0",
     "playwright": "1.64.1",
-    "tslib": "^2.3.0",
     "typescript": "~6.0.3",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "yaml": "^2.9.0"
   },
   "packageManager": "pnpm@12.21.0"
 }

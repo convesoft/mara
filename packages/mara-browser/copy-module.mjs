@@ -1,14 +1,14 @@
-// `nx run mara-browser:build`: copies the WebAssembly module that `mara-wasm:build` wrote into
-// this folder for the host tests, with Soufflé's module that `cargo-workspace:souffle-wasm` built
-// (ADR-NX-RUST-TASKS), and the operations' types of the Node library, which the folder shares.
-// `mara-npm:pack-dispatcher` packs the same builds from where they were built.
+// `dev browser` (`crates/dev.toml`): copies the WebAssembly module that `mara-wasm` built into
+// this folder for the host tests, with Soufflé's module that `souffle/dev.toml` built, and the
+// operations' types of the Node library, which the folder shares. `dev pack-dispatcher` packs the
+// same builds from where they were built.
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync } from "node:fs";
-import { join } from "node:path";
+import path from "node:path";
 import { targetDirectoryProblem } from "../mara-npm/scripts/target-directory.mjs";
 
-const root = process.cwd();
+const root = path.resolve(import.meta.dirname, "../..");
 const metadata = JSON.parse(
   execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps", "--locked"], {
     cwd: root,
@@ -22,19 +22,19 @@ const problem = targetDirectoryProblem(
   "Build the browser package",
 );
 if (problem !== undefined) {
-  console.error(`mara-browser:build: ${problem}`);
+  console.error(`dev browser: ${problem}`);
   process.exit(1);
 }
-const target = join(root, "target");
-const packageDir = join(root, "packages", "mara-browser");
+const target = path.join(root, "target");
+const packageDir = path.join(root, "packages", "mara-browser");
 copyFileSync(
-  join(target, "wasm32-unknown-unknown", "release", "mara_wasm.wasm"),
-  join(packageDir, "mara.wasm"),
+  path.join(target, "wasm32-unknown-unknown", "release", "mara_wasm.wasm"),
+  path.join(packageDir, "mara.wasm"),
 );
 copyFileSync(
-  join(root, "packages", "mara-npm", "lib", "operations.d.ts"),
-  join(packageDir, "operations.d.ts"),
+  path.join(root, "packages", "mara-npm", "lib", "operations.d.ts"),
+  path.join(packageDir, "operations.d.ts"),
 );
 for (const name of ["souffle.js", "souffle.wasm"]) {
-  copyFileSync(join(target, "souffle-2.5-wasm", name), join(packageDir, name));
+  copyFileSync(path.join(target, "souffle-2.5-wasm", name), path.join(packageDir, name));
 }

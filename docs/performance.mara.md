@@ -16,7 +16,7 @@ Run `mara --debug-stats project validate` to see the work behind validation. Com
 Use the seeded engineering corpus in `crates/mara/tests/performance`. Each cluster contributes 25 items. The 1× case has eight clusters. Larger cases add clusters at bounded depth. At 64×, check work counts and report post-edit latency for diagnosis.
 
 - Check counters in disposable projects. Reset writes to identical inputs for every run. Include cold and warm reads, shared targets, and code scans. Conversion uses a fixed 0.3.0 input.
-- Run `pnpm nx run mara:test:performance --skip-nx-cache` alone for release CPU measurements. Compare adjacent sizes against [REQ-NEAR-LINEAR-SCALING](#01M7BF6H3K1M4HMG6CW2B85VQK). Never use a cached timing.
+- Run `dev performance` (`cargo nextest run --locked --release --package mara --test performance`) alone for release CPU measurements. Compare adjacent sizes against [REQ-NEAR-LINEAR-SCALING](#01M7BF6H3K1M4HMG6CW2B85VQK). Never use a cached timing.
 - Leave `NEXTEST_PROFILE` unset for the local checks. For the performance binary, the [release job](distribution.mara.md#continuous-integration) leaves out only tests ending in `_growth_per_doubling`. The nightly job runs that set with the same samples and limits, then runs the ignored `_64x` tests.
 
 ### Keep a local run on one CPU class
@@ -34,7 +34,7 @@ Set `cpus` to allowed CPU IDs with the same capacity. If Linux omits capacities,
 
 ```sh
 cpus=4-7  # Example only. Use your own list.
-NX_DAEMON=false NX_USE_LOCAL=true berth --exclusive taskset -c "$cpus" pnpm nx run mara:test:performance --skip-nx-cache
+berth --exclusive taskset -c "$cpus" cargo nextest run --locked --release --package mara --test performance
 ```
 
 While the tests run, use `pgrep -af '[/]performance-.*growth_per_doubling'` in another terminal. Run `taskset -apc PID` with a test PID from the output. Each thread should list only the CPUs you chose.
@@ -58,7 +58,7 @@ Run each benchmark with `berth --exclusive taskset -c 0-7`. After preparing the 
 
 ```sh
 berth --exclusive taskset -c 0-7 cargo test --release --package mara --test performance -- --ignored 64x
-NX_DAEMON=false NX_USE_LOCAL=true berth --exclusive taskset -c 0-7 pnpm run checks
+taskset -c 0-7 dev checks --variant performance
 ```
 
 [Check the scaling test threads](#keep-a-local-run-on-one-cpu-class) for affinity `0-7`. Neither the work counts nor the scaling ratios measure the [absolute time budgets](#01M7BF6H47MJ8H16R3B4S7750T).

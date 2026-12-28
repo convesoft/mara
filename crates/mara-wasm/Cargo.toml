@@ -29,16 +29,3 @@ serde_json = "1.0.154"
 
 [dependencies]
 workspace-hack = { version = "0.4.1-rc.4", path = "../workspace-hack" }
-
-# `build` builds the module, in release, so that the target that copies it into the package can
-# depend on it: Nx's `dependsOn` cannot name a configuration.
-[package.metadata.nx.targets.build.options]
-targetTriple = "wasm32-unknown-unknown"
-profile = "release"
-
-# The lint of the WebAssembly build, which the native lint never compiles: `nx run
-# mara-wasm:lint:wasm32` lints this crate with the `mara` library and the engine for
-# `wasm32-unknown-unknown`, their libraries only, as the module builds them (ADR-NX-RUST-TASKS).
-[package.metadata.nx.targets.lint.configurations.wasm32]
-targetTriple = "wasm32-unknown-unknown"
-allTargets = false

@@ -1,0 +1,80 @@
+format = 1
+affected_by = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain.toml",
+  ".config/**",
+  "queries/**",
+  "package.json",
+  "pnpm-lock.yaml",
+  "tsconfig.base.json",
+  "packages/mara-npm/bin/**",
+  "packages/mara-npm/lib/**",
+  "packages/mara-npm/scripts/**",
+  "packages/mara-browser/**",
+  "souffle/**",
+]
+
+[task.build]
+run = "cargo build --locked --bin mara"
+
+[task.build.variant.release]
+args = ["--release"]
+
+[task.addon]
+run = "cargo build --locked -p mara-node"
+
+[task.addon.variant.release]
+args = ["--release"]
+
+[task.wasm]
+run = "cargo build --locked --release -p mara-wasm --target wasm32-unknown-unknown"
+
+[task.browser]
+needs = ["wasm", { project = "souffle", task = "wasm" }]
+run = "node ../packages/mara-browser/copy-module.mjs"
+
+[task.lint]
+env = { CARGO_BUILD_WARNINGS = "deny" }
+run = [
+  "cargo clippy --locked --workspace --all-targets",
+  "cargo hakari generate --diff",
+  "cargo hakari manage-deps --dry-run",
+]
+
+[task.types]
+run = "pnpm exec tsc --noEmit --project mara/tests/hosts/node/tsconfig.json"
+weight = "light"
+
+[task.check]
+needs = ["lint", "types"]
+
+[task.test]
+needs = [{ project = "souffle", task = "native" }, "addon", "browser"]
+run = [
+  "cargo nextest run --locked --workspace",
+  "cargo test --locked --workspace --doc",
+]
+
+[task.test.variant.affected]
+needs = [{ project = "souffle", task = "native" }, "addon", "browser"]
+cwd = ".."
+run = "cargo affected run -- --workspace --locked"
+
+[task.wasm-check]
+env = { CARGO_BUILD_WARNINGS = "deny" }
+run = [
+  "cargo build --locked -p mara-engine --target wasm32-unknown-unknown",
+  "cargo clippy --locked -p mara-wasm --lib --target wasm32-unknown-unknown",
+]
+
+[task.performance]
+needs = [{ project = "souffle", task = "native" }]
+run = "cargo nextest run --locked --release --package mara --test performance"
+weight = "exclusive"
+
+[task.checks]
+needs = ["check", "test"]
+
+[task.checks.variant.performance]
+needs = ["checks", "wasm-check", "performance"]

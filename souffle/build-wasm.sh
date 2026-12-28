@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the pinned Soufflé with Emscripten for the browser workspace, with the shared record patch
-# and scripts/souffle-emscripten.patch, as docs/distribution.mara.md (Build Soufflé) specifies. Output:
+# and souffle/emscripten.patch, as docs/distribution.mara.md (Build Soufflé) specifies. Output:
 # target/souffle-<version>-wasm/ with souffle.js, souffle.wasm and Soufflé's LICENSE. A rerun needs
 # sha256sum to check both patches and node to smoke test the module before reuse.
 # A build also needs curl, tar, patch, cmake, flex, bison, and emcc and emcmake of
@@ -13,8 +13,8 @@ SHA256=5d009ad6c74ccec10207d865c059716afac625759bff7c8070e529bd80385067
 EMSDK_VERSION=6.0.12
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-patch_file="$root/scripts/souffle-emscripten.patch"
-records="$root/scripts/souffle-records.patch"
+patch_file="$root/souffle/emscripten.patch"
+records="$root/souffle/records.patch"
 out="$root/target/souffle-$VERSION-wasm"
 work="$out/work"
 
@@ -33,7 +33,7 @@ stamp="$out/build.sha256"
 # Mara's invocation of the module in a fresh instance on an in-memory
 # filesystem, as the browser workspace's Soufflé worker runs it.
 smoke() {
-    node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$root/scripts/souffle-wasm-smoke.mjs" "$1" </dev/null
+    node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$root/souffle/wasm-smoke.mjs" "$1" </dev/null
 }
 
 if [[ -f $out/souffle.js && -f $out/souffle.wasm ]]; then
@@ -80,7 +80,7 @@ patch -d "$work/souffle-$VERSION" -p1 --quiet <"$patch_file" \
 # status (EXIT_RUNTIME); its memory grows up to the memory limit of an
 # evaluation, 1 GiB, past which it aborts with "OOM" (ABORTING_MALLOC), with a
 # stack of 8 MiB, as Linux gives a process. Link the exception runtime for the interpreter's
-# conversion errors (scripts/souffle-emscripten.patch).
+# conversion errors (souffle/emscripten.patch).
 flags=(
     -fexceptions
     -sEXPORT_ES6=1
