@@ -1,0 +1,9 @@
+/// Reads TOML as Rust's `toml` crate 1.1.8 does: the same documents accepted, the same values, byte spans, first
+/// error and message. It has no host access and no dependency. The code follows `toml`, `toml_parser` 1.1.5
+/// and `toml_datetime` 1.1.2 by the toml-rs authors (LICENSE-MIT-TOML or LICENSE-APACHE-TOML).
+// @mara implements ADR-PORT-ENGINE
+// @mara implements ADR-PORT-SPANS
+Package {
+    name: "tomlread"
+    caps: []
+}

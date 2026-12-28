@@ -1,0 +1,229 @@
+/// The URL of a grammar repository, as `repository` in `crates/mara-engine/src/config.rs`.
+namespace engine.config
+
+/// A URL that `code add` fetches from.
+@derive(Eq)
+pub struct Repository {
+    /// Its one form: the scheme and the host in lowercase, an IPv6 address in its shortest form, the scheme's
+    /// default port left out and no `/` at the end. Two URLs of the same form name the same repository.
+    pub url: str
+    /// Whether the scheme is `https`.
+    pub secure: bool
+    /// The host in lowercase. An IPv6 address has no brackets.
+    pub host: str
+    /// The port, the scheme's default when the URL names none.
+    pub port: u16
+}
+
+/// Why a URL is no grammar repository.
+@derive(Eq, Show)
+pub struct RefusedUrl { pub reason: str }
+
+// @mara implements REQ-ONLY-CODE-COMMANDS-DOWNLOAD
+/// Reads a grammar repository, or a file URL of the catalog: an `https://` URL, or an `http://` URL whose host
+/// is a loopback address (`127.0.0.0/8` or `[::1]`). Its host is a name of letters, digits, `-` and `.`, or an
+/// IP address, a port is 1 to 65535 in at most 5 digits, and it has no credentials, query, fragment, backslash,
+/// space or control character, since `code add` appends file paths to it and pins it. Anything else is refused,
+/// with a reason that names no option.
+pub fn Repository.read(url: str) -> Repository fails { RefusedUrl } {
+    let secure = has_scheme(url, "https://")
+    if !secure && !has_scheme(url, "http://") {
+        fail refused(url, "give an `https://` URL, or an `http://` URL of a loopback address")
+    }
+    let from: u64 = if secure { 8 } else { 7 }
+    for c in url.chars() {
+        let control = c < 0x20 || (c >= 0x7F && c < 0xA0)
+        if control || c == '?' || c == '#' || c == '\\' || std.text.is_whitespace(std.text.Char(c)) {
+            fail refused(url, "it holds a space, a backslash, a query or a fragment")
+        }
+    }
+    let slash = url.find_from("/", from) ?? url.len()
+    let authority: view str = url[from..slash]
+    if authority.contains("@") { fail refused(url, "it holds credentials, which a pin would publish") }
+    let host = ""
+    // Where the host ends and `:` and the port follow.
+    let end: u64 = 0
+    if authority.starts_with("[") {
+        end = authority.find("]") ?? { fail refused(url, "its host is no IPv6 address") }
+        let .Some(address) = Ipv6.read(authority[1..end]) else { fail refused(url, "its host is no IPv6 address") }
+        host = "$address"
+        end += 1
+    } else {
+        end = authority.find(":") ?? authority.len()
+        // A final root dot names the same host.
+        let length = if end > 0 && authority.byte(end - 1) == '.' { end - 1 } else { end }
+        if !is_host_name(authority[0..length]) {
+            fail refused(url, "its host is no name of letters, digits, `-` and `.`, and no IP address")
+        }
+        host = authority[0..length].lower()
+    }
+    let standard: u16 = if secure { 443 } else { 80 }
+    let port = standard
+    if end < authority.len() {
+        let .Some(given) = port_of(authority[end..authority.len()]) else { fail refused(url, "its port is not 1 to 65535") }
+        port = given
+    }
+    if !secure && !is_loopback(host) {
+        fail RefusedUrl { reason: "`$url` is plain HTTP to a host that is not a loopback address, which anyone on the path could answer: use `https://`" }
+    }
+    let scheme = if secure { "https" } else { "http" }
+    let shown = if host.contains(":") { "[$host]" } else { host.clone() }
+    let port_text = if port == standard { "" } else { ":$port" }
+    let path_end = url.len()
+    while path_end > slash && url.byte(path_end - 1) == '/' { path_end -= 1 }
+    let path: view str = url[slash..path_end]
+    Repository { url: "$scheme://$shown$port_text$path", secure, host, port }
+}
+
+priv fn refused(url: str, why: str) -> RefusedUrl { RefusedUrl { reason: "`$url` is no grammar repository: $why" } }
+
+/// Whether `url` starts with `scheme`, which is lowercase, in any case of its letters.
+priv fn has_scheme(url: [u8], scheme: [u8]) -> bool {
+    if url.len() < scheme.len() { return false }
+    for i in 0..scheme.len() {
+        let b = url[i]
+        if (if b >= 'A' && b <= 'Z' { b + 32 } else { b }) != scheme[i] { return false }
+    }
+    true
+}
+
+/// Letters, digits and `-` in parts joined by single `.`.
+priv fn is_host_name(host: [u8]) -> bool {
+    let start = true
+    for i in 0..host.len() {
+        let b = host[i]
+        if b == '.' && start { return false }
+        if !(is_digit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '.') { return false }
+        start = b == '.'
+    }
+    !start
+}
+
+/// The port that `text`, which is `:` and 1 to 5 digits, names. `.None` for another text and for 0.
+priv fn port_of(text: [u8]) -> Option<u16> {
+    if text.len() < 2 || text.len() > 6 || text[0] != ':' { return .None }
+    let port: u32 = 0
+    for i in 1..text.len() {
+        if !is_digit(text[i]) { return .None }
+        port = port * 10 + (text[i] - '0').to_u32()
+    }
+    if port == 0 || port > 65535 { return .None }
+    .Some(port.to_u16())
+}
+
+/// Whether `host` is a loopback address: an IPv4 address in `127.0.0.0/8` or the IPv6 address `::1`. A name such
+/// as `localhost` is none: what it resolves to is not the URL's to say.
+priv fn is_loopback(host: str) -> bool {
+    if host == "::1" { return true }
+    let bytes: [u8] = host
+    if read_ipv4(bytes, 0) is .Some((address, end)) { return end == bytes.len() && address[0] == 127 }
+    false
+}
+
+/// The IPv4 address at `from`, four numbers of at most three digits without leading zeros, and where it ends.
+priv fn read_ipv4(text: [u8], from: u64) -> Option<([u32; 4], u64)> {
+    let parts: [u32; 4] = [0; 4]
+    let at = from
+    for i in 0..4u64 {
+        if i > 0 {
+            if at >= text.len() || text[at] != '.' { return .None }
+            at += 1
+        }
+        let start = at
+        while at < text.len() && at - start < 4 && is_digit(text[at]) {
+            parts[i] = parts[i] * 10 + (text[at] - '0').to_u32()
+            at += 1
+        }
+        let digits = at - start
+        if digits == 0 || digits > 3 || (digits > 1 && text[start] == '0') || parts[i] > 255 { return .None }
+    }
+    .Some((parts, at))
+}
+
+/// An IPv6 address, as eight numbers of 16 bits.
+priv struct Ipv6 { groups: [u32; 8] }
+
+/// The address that all of `text` writes, as `Ipv6Addr` of Rust reads it: one `::` stands for one or more groups
+/// of zero, and the last two groups can be an IPv4 address.
+priv fn Ipv6.read(text: [u8]) -> Option<Ipv6> {
+    let groups: [u32; 8] = [0; 8]
+    let (head, after, whole) = read_groups(text, 0, 8)
+    for i in 0..head.len() { groups[i] = head[i] }
+    let at = after
+    if head.len() < 8 {
+        // An IPv4 address ends the text, so that no `::` can follow it.
+        if whole || at + 1 >= text.len() || text[at] != ':' || text[at + 1] != ':' { return .None }
+        let (tail, end, _) = read_groups(text, at + 2, 7 - head.len())
+        for i in 0..tail.len() { groups[8 - tail.len() + i] = tail[i] }
+        at = end
+    }
+    if at != text.len() { return .None }
+    .Some(Ipv6 { groups })
+}
+
+/// At most `limit` groups from `from` on, where they end, and whether the last two are an IPv4 address.
+priv fn read_groups(text: [u8], from: u64, limit: u64) -> (Vec<u32>, u64, bool) {
+    let groups: Vec<u32> = []
+    let at = from
+    while groups.len() < limit {
+        let next = at
+        if groups.len() > 0 {
+            if next >= text.len() || text[next] != ':' { break }
+            next += 1
+        }
+        if groups.len() + 1 < limit {
+            if read_ipv4(text, next) is .Some((address, end)) {
+                groups.push(address[0] * 256 + address[1])
+                groups.push(address[2] * 256 + address[3])
+                return (groups, end, true)
+            }
+        }
+        let start = next
+        let value: u32 = 0
+        while next < text.len() && next - start < 5 {
+            let b = text[next]
+            let digit = if is_digit(b) { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { break }
+            value = value * 16 + digit.to_u32()
+            next += 1
+        }
+        if next == start || next - start > 4 { break }
+        groups.push(value)
+        at = next
+    }
+    (groups, at, false)
+}
+
+/// The shortest form: lowercase, `::` for the first of the longest runs of two or more groups of zero, and an
+/// address that stands for an IPv4 address with that at its end.
+impl Show for Ipv6 {
+    fn show(address: Ipv6, mut out: str) {
+        let g = address.groups
+        if g[0] + g[1] + g[2] + g[3] + g[4] == 0 && g[5] == 0xFFFF {
+            out.push("::ffff:${g[6] / 256}.${g[6] % 256}.${g[7] / 256}.${g[7] % 256}")
+            return
+        }
+        let (best, longest): (u64, u64) = (0, 1)
+        let run: u64 = 0
+        for i in 0..8u64 {
+            run = if g[i] == 0 { run + 1 } else { 0 }
+            if run > longest {
+                longest = run
+                best = i + 1 - run
+            }
+        }
+        for i in 0..8u64 {
+            if longest > 1 && i >= best && i < best + longest {
+                if i == best { out.push("::") }
+                continue
+            }
+            if i > 0 && !(longest > 1 && i == best + longest) { out.push(":") }
+            let begun = false
+            for shift in [12u32, 8, 4, 0] {
+                let digit = (g[i] >> shift) & 15
+                if digit == 0 && !begun && shift > 0 { continue }
+                begun = true
+                out.push(if digit < 10 { "$digit" } else { ["a", "b", "c", "d", "e", "f"][(digit - 10).to_u64()] })
+            }
+        }
+    }
+}

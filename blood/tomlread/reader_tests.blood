@@ -1,0 +1,58 @@
+namespace tomlread
+
+/// Each test writes its offsets out by hand, so that neither this reader nor the crate is the judge.
+priv fn fault_of(text: str) -> str {
+    try { let _ = parse(text)?; "none" } catch {
+        Fault { at: .Some(span), message } => "${span.start}..${span.end} $message"
+        Fault { message, .. } => message
+    }
+}
+priv fn spans(d: Doc, table: u64, key: str) -> str {
+    let e = d.tables[table].entries[d.tables[table].find(key) ?? 99]
+    "${e.key_at.start}..${e.key_at.end} ${e.value.type_name()} ${e.value.at.start}..${e.value.at.end}"
+}
+priv fn child(d: Doc, table: u64, key: str) -> u64 {
+    if d.tables[table].entries[d.tables[table].find(key) ?? 99].value.node is .Table(id) { id } else { 99 }
+}
+
+test "offsets are bytes of the file, after a BOM, CRLF and letters outside ASCII" {
+    let d = parse("\u{feff}# é\r\n\"é\" = 'ü' # x\r\nb=[1]\r\n")?
+    // 3 bytes of BOM, `# é` is 4 and CRLF is 2.
+    assert spans(d, d.root, "é") == "9..13 string 16..20"
+    assert spans(d, d.root, "b") == "26..27 array 28..31"
+}
+test "a header is the span of its table, and a key segment that of an implied one" {
+    let d = parse("[a.b]\nx.y = 1\n[a]\n")?
+    assert spans(d, d.root, "a") == "15..16 table 14..17"
+    assert spans(d, child(d, d.root, "a"), "b") == "3..4 table 0..5"
+    assert spans(d, child(d, child(d, d.root, "a"), "b"), "x") == "6..7 table 6..7"
+}
+test "an array of tables has the span of its first header" {
+    let d = parse("[[a]]\n[[a]]\nx=1\n")?
+    assert spans(d, d.root, "a") == "2..3 array 0..5"
+    assert d.arrays[0].items[1].at.start == 6 && d.arrays[0].items[1].at.end == 11
+}
+test "an escaped key is the same key" {
+    assert fault_of("\"\\u0061\" = 1\na = 2\n") == "13..14 duplicate key"
+}
+test "a grammar error is found before an earlier bad string, and a bad string before a later duplicate" {
+    assert fault_of("a = \"\\q\"\nb\n") == "10..10 key with no value, expected `=`"
+    assert fault_of("x = 1\ny = \"\\q\"\nx = 2\n").starts_with("12..12 missing escaped value")
+}
+test "a bad array-of-tables header waits for the keys under it" {
+    assert fault_of("a = 1\n[[a]]\nx = 1\nx = 2\n") == "18..19 duplicate key"
+}
+test "entries are in key order" {
+    let d = parse("b = 1\na = 2\n_ = 3\nB = 4\n")?
+    assert std.text.join([e.key.clone() for e in d.tables[d.root].entries], "") == "B_ab"
+}
+test "a large integer is read and has no 64-bit value" {
+    let d = parse("a = 99999999999999999999\nb = -9223372036854775808\nc = 0xff\n")?
+    assert d.tables[d.root].entries[0].value.integer().is_none()
+    assert d.tables[d.root].entries[1].value.integer() is .Some(-9223372036854775808)
+    assert d.tables[d.root].entries[2].value.integer() is .Some(255)
+}
+test "a multi-line string keeps CRLF" {
+    let d = parse("a = '''\r\nx\r\ny'''\r\n")?
+    assert d.tables[d.root].entries[0].value.node is .Scalar(.Text("x\r\ny"))
+}

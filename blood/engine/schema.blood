@@ -1,0 +1,416 @@
+/// The project's schema: types, fields, statuses and relations, as `crates/mara-engine/src/schema.rs`.
+namespace engine.schema
+
+/// The relation source that stands for code markers. No type has this name.
+pub const CODE_SOURCE: str = "code"
+
+/// Names that Mara builds in as the `Type`, `ID` and `Status` keys.
+priv const BUILT_IN_KEYS: [str; 3] = ["type", "id", "status"]
+
+/// The declarations of a schema. An invalid declaration is left out, and so is an invalid part of one.
+@derive(Eq)
+pub struct Schema {
+    /// The `Status` values of every type, in declared order.
+    pub statuses: Vec<str> = []
+    /// By name, in the order of its bytes.
+    pub types: Vec<TypeDecl> = []
+    /// By forward name, in the order of its bytes.
+    pub relations: Vec<RelationDecl> = []
+}
+
+@derive(Eq)
+pub struct TypeDecl {
+    pub name: str
+    pub id_prefix: Option<str> = .None
+    pub description: str = ""
+    /// By name, in the order of its bytes.
+    pub fields: Vec<FieldDecl> = []
+}
+
+@derive(Eq)
+pub struct FieldDecl {
+    pub name: str
+    pub kind: FieldKind
+    pub required: bool
+    pub repeatable: bool
+}
+
+@derive(Eq)
+pub enum FieldKind {
+    Text
+    /// The allowed values, in declared order.
+    Enum(Vec<str>)
+}
+
+@derive(Eq)
+pub struct RelationDecl {
+    /// The forward name.
+    pub name: str
+    pub inverse: Option<str> = .None
+    pub description: str = ""
+    /// The allowed target types of each source type, by the source in the order of its bytes. The source
+    /// `CODE_SOURCE` stands for code markers.
+    pub targets: Vec<Targets> = []
+    /// The target has the type of the source.
+    pub same_type: bool
+    /// No chain of the relation leads back to its start.
+    pub acyclic: bool
+}
+
+@derive(Eq)
+pub struct Targets { pub source: str, pub types: Vec<str> }
+
+/// The type `name`.
+pub fn Schema.type_named(schema: Schema, name: str) -> Option<view TypeDecl> from { schema } {
+    let types = schema.types.view_of()
+    let at = types.binary_search_by({ each => each.name.cmp(name) }) ?? { return .None }
+    .Some(types[at])
+}
+
+/// The relation with the forward name `name`.
+pub fn Schema.relation_named(schema: Schema, name: str) -> Option<view RelationDecl> from { schema } {
+    let relations = schema.relations.view_of()
+    let at = relations.binary_search_by({ each => each.name.cmp(name) }) ?? { return .None }
+    .Some(relations[at])
+}
+
+/// The relation `name` when an item of type `source` may have it: the type is declared and is a source of the
+/// relation. A row of any other item that is keyed by `name` is no relation of that item.
+pub fn Schema.relation_from(schema: Schema, source: str, name: str) -> Option<view RelationDecl> from { schema } {
+    let .Some(relation) = schema.relation_named(name) else { return .None }
+    if schema.type_named(source).is_none() || relation.targets_of(source).is_none() { return .None }
+    .Some(relation)
+}
+
+/// The field `name`.
+pub fn TypeDecl.field(declaration: TypeDecl, name: str) -> Option<view FieldDecl> from { declaration } {
+    let fields = declaration.fields.view_of()
+    let at = fields.binary_search_by({ each => each.name.cmp(name) }) ?? { return .None }
+    .Some(fields[at])
+}
+
+/// The allowed target types of `source`, or `.None` when it is no source of the relation.
+pub fn RelationDecl.targets_of(declaration: RelationDecl, source: str) -> Option<[str]> from { declaration } {
+    let targets = declaration.targets.view_of()
+    let at = targets.binary_search_by({ each => each.source.cmp(source) }) ?? { return .None }
+    .Some(targets[at].types.view_of())
+}
+
+// @mara implements REQ-SCHEMA-DEFINES-VOCABULARY
+// @mara implements REQ-REPORT-EVERY-PROBLEM
+/// Reads the contents of the schema file at `path`, relative to the project root. Every problem becomes a
+/// diagnostic. There is no schema when the file is not TOML or has another format version.
+pub fn parse_schema(path: str, bytes: [u8]) -> (Option<Schema>, Vec<engine.Diagnostic>) {
+    let (file, doc) = engine.TomlFile.read(path, bytes)
+    let schema: Option<Schema> = .None
+    if doc is .Some(d) { schema = read(mut file, d) }
+    (schema, file.finish())
+}
+
+/// What name collisions leave out of the declarations that are otherwise valid.
+priv struct Collisions {
+    /// Relations whose inverse name is left out.
+    inverses: std.BTreeSet<str>
+    /// Fields left out of each type.
+    fields: std.BTreeMap<str, std.BTreeSet<str>>
+}
+
+priv fn read(mut file: engine.TomlFile, doc: tomlread.Doc) -> Option<Schema> {
+    let place = "the schema"
+    let root = doc.top()
+    if !file.format_version(root, 0, place) { return .None }
+    file.unknown_keys(root, ["format_version", "statuses", "types", "relations"], place)
+    let left_out = collisions(mut file, doc)
+    let schema = Schema {}
+    if file.required(root, "statuses", 0, place) is .Some(value) { schema.statuses = names(mut file, doc, "statuses", value) }
+    if root.get("types") is .Some(entry) {
+        if file.table(doc, "types", entry.value) is .Some(types) {
+            // The entries of a table are in the order of their keys, and so are the declarations.
+            for each in types.entries {
+                let valid = check_name(mut file, each.key, "type name", each.key_at.start, [CODE_SOURCE])
+                if type_decl(mut file, doc, each, left_out) is .Some(read) { if valid { schema.types.push(move read) } }
+            }
+        }
+    }
+    if root.get("relations") is .Some(entry) {
+        if file.table(doc, "relations", entry.value) is .Some(relations) {
+            for each in relations.entries {
+                let valid = check_name(mut file, each.key, "relation name", each.key_at.start, BUILT_IN_KEYS)
+                if relation_decl(mut file, doc, each, schema) is .Some(read) {
+                    if left_out.inverses.contains(each.key) { read.inverse = .None }
+                    if valid { schema.relations.push(move read) }
+                }
+            }
+        }
+    }
+    .Some(schema)
+}
+
+priv fn type_decl(mut file: engine.TomlFile, doc: tomlread.Doc, entry: tomlread.Entry, left_out: Collisions) -> Option<TypeDecl> {
+    let name: view str = entry.key
+    let at = entry.value.at.start
+    let .Some(table) = file.table(doc, name, entry.value) else { return .None }
+    let place = "type `$name`"
+    file.unknown_keys(table, ["id_prefix", "description", "fields"], place)
+    let declaration = TypeDecl { name: name.to_owned() }
+    if file.required(table, "id_prefix", at, place) is .Some(value) {
+        if file.string("id_prefix", value) is .Some(prefix) {
+            if is_id_prefix(prefix) { declaration.id_prefix = .Some(prefix.to_owned()) } else {
+                let form = "must be uppercase letters and digits in parts that each end with `-`, like `REQ-`"
+                file.error("invalid-value", value.at.start, "`id_prefix` of $place $form: `$prefix`")
+            }
+        }
+    }
+    declaration.description = description(mut file, table, at, place)
+    let .Some(held) = table.get("fields") else { return .Some(declaration) }
+    let .Some(fields) = file.table(doc, "fields", held.value) else { return .Some(declaration) }
+    let taken = left_out.fields.get_view(name)
+    for each in fields.entries {
+        let valid = check_name(mut file, each.key, "field name", each.key_at.start, BUILT_IN_KEYS)
+        if field_decl(mut file, doc, name, each) is .Some(field) {
+            if taken is .Some(relations) { if relations.contains(each.key) { valid = false } }
+            if valid { declaration.fields.push(move field) }
+        }
+    }
+    .Some(declaration)
+}
+
+priv fn field_decl(mut file: engine.TomlFile, doc: tomlread.Doc, type_name: str, entry: tomlread.Entry) -> Option<FieldDecl> {
+    let name: view str = entry.key
+    let at = entry.value.at.start
+    let .Some(table) = file.table(doc, name, entry.value) else { return .None }
+    let place = "field `$name` of type `$type_name`"
+    file.unknown_keys(table, ["kind", "values", "required", "repeatable"], place)
+    let required = flag(mut file, table, "required")
+    let repeatable = flag(mut file, table, "repeatable")
+    let written = ""
+    // Where the kind is, when it is a string.
+    let kind_at: Option<u64> = .None
+    if file.required(table, "kind", at, place) is .Some(value) {
+        if file.string("kind", value) is .Some(text) {
+            written = text.to_owned()
+            kind_at = .Some(value.at.start)
+        }
+    }
+    let values = table.get("values")
+    let kind: Option<FieldKind> = .None
+    if kind_at is .Some(_) && written == "text" {
+        kind = .Some(.Text)
+        if values is .Some(held) {
+            file.error("invalid-value", held.value.at.start, "$place has kind `text`, which takes no `values`")
+        }
+    } else if kind_at is .Some(_) && written == "enum" {
+        if values is .Some(held) {
+            let allowed = names(mut file, doc, "values", held.value)
+            if !allowed.is_empty() { kind = .Some(.Enum(allowed)) }
+        } else { file.error("missing-key", at, "$place has kind `enum` and no `values`") }
+    } else {
+        if kind_at is .Some(start) {
+            file.error("invalid-value", start, "`kind` of $place must be `text` or `enum`: `$written`")
+        }
+        if values is .Some(held) { let _ = names(mut file, doc, "values", held.value) }
+    }
+    .Some(FieldDecl { name: name.to_owned(), kind: kind?, required, repeatable })
+}
+
+/// `schema` holds the types already.
+priv fn relation_decl(mut file: engine.TomlFile, doc: tomlread.Doc, entry: tomlread.Entry, schema: Schema) -> Option<RelationDecl> {
+    let name: view str = entry.key
+    let at = entry.value.at.start
+    let .Some(table) = file.table(doc, name, entry.value) else { return .None }
+    let place = "relation `$name`"
+    file.unknown_keys(table, ["inverse", "description", "targets", "same_type", "acyclic"], place)
+    let same_type = flag(mut file, table, "same_type")
+    let acyclic = flag(mut file, table, "acyclic")
+    let declaration = RelationDecl { name: name.to_owned(), same_type, acyclic }
+    if file.required(table, "inverse", at, place) is .Some(value) {
+        if file.string("inverse", value) is .Some(inverse) {
+            if check_name(mut file, inverse, "inverse name", value.at.start, BUILT_IN_KEYS) {
+                declaration.inverse = .Some(inverse.to_owned())
+            }
+        }
+    }
+    declaration.description = description(mut file, table, at, place)
+    let .Some(held) = file.required(table, "targets", at, place) else { return .None }
+    let .Some(targets) = file.table(doc, "targets", held) else { return .None }
+    if targets.entries.is_empty() {
+        file.error("invalid-value", held.at.start, "`targets` of $place names no source type")
+    }
+    for each in targets.entries {
+        let source: view str = each.key
+        let source_valid = true
+        if source != CODE_SOURCE && schema.type_named(source).is_none() {
+            undeclared(mut file, each.key_at.start, source, place)
+            source_valid = false
+        } else if same_type && source == CODE_SOURCE {
+            file.error("invalid-value", each.key_at.start, "$place requires the same type, which code does not have")
+            source_valid = false
+        }
+        let .Some(list) = file.array(doc, source, each.value) else { continue }
+        if list.is_empty() {
+            file.error("invalid-value", each.value.at.start, "source `$source` of $place lists no target type")
+        }
+        let written: std.BTreeSet<str> = std.BTreeSet.new()
+        let kept: Vec<str> = []
+        for item in list {
+            let .Some(target) = file.string(source, item) else { continue }
+            let start = item.at.start
+            let repeated = !written.insert(target.to_owned())
+            if repeated { file.error("duplicate-name", start, "$place lists target `$target` of source `$source` twice") }
+            if schema.type_named(target).is_none() {
+                undeclared(mut file, start, target, place)
+            } else if source_valid && same_type && target != source {
+                let why = "requires the same type, but source `$source` lists target `$target`"
+                file.error("invalid-value", start, "$place $why")
+            } else if !repeated { kept.push(target.to_owned()) }
+        }
+        if source_valid && !kept.is_empty() { declaration.targets.push(Targets { source: source.to_owned(), types: kept }) }
+    }
+    .Some(declaration)
+}
+
+/// A relation's forward or inverse name, where it is declared.
+priv struct RelationName { name: str, start: u64, relation: str, inverse: bool }
+
+priv fn RelationName.describe(name: RelationName) -> str {
+    if name.inverse { "inverse name `${name.name}` of relation `${name.relation}`" } else { "relation name `${name.name}`" }
+}
+
+/// The table at `key` of `table`, without a word about another value.
+priv fn table_at(doc: tomlread.Doc, table: tomlread.Table, key: str) -> Option<view tomlread.Table> from { doc } {
+    let .Some(entry) = table.get(key) else { return .None }
+    doc.table(entry.value)
+}
+
+/// Reports every collision between declared names, read from the tables as written before any declaration is
+/// validated, so that each is reported whether or not its declarations are kept. A repetition is reported at
+/// its later occurrence in the file. An inverse name that repeats a relation name or an earlier inverse name is
+/// left out, and so is a field that has the name of a relation its type is a source of.
+priv fn collisions(mut file: engine.TomlFile, doc: tomlread.Doc) -> Collisions {
+    let left_out = Collisions { inverses: std.BTreeSet.new(), fields: std.BTreeMap.new() }
+    let root = doc.top()
+    let .Some(relations) = table_at(doc, root, "relations") else { return left_out }
+    let names: Vec<RelationName> = []
+    for entry in relations.entries {
+        let relation: view str = entry.key
+        names.push(RelationName { name: relation.to_owned(), start: entry.key_at.start, relation: relation.to_owned(), inverse: false })
+        let .Some(table) = doc.table(entry.value) else { continue }
+        let .Some(inverse) = table.get("inverse") else { continue }
+        let .Some(name) = inverse.value.as_str() else { continue }
+        names.push(RelationName { name: name.to_owned(), start: inverse.value.at.start, relation: relation.to_owned(), inverse: true })
+    }
+    let items = names.items.slice_mut(0, names.len())
+    items.sort_indexed_by { a, b => a.start.cmp(b.start) }
+    let first: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    for index in 0..names.len() {
+        let name = names[index]
+        let earlier = first.get_cloned(name.name)
+        if earlier is .Some(i) {
+            file.error("duplicate-name", name.start, "${name.describe()} repeats ${names[i].describe()}")
+        } else { first.insert(name.name.clone(), index) }
+        if name.inverse && (earlier.is_some() || relations.get(name.name).is_some()) {
+            let _ = left_out.inverses.insert(name.relation.clone())
+        }
+    }
+    let .Some(types) = table_at(doc, root, "types") else { return left_out }
+    for entry in types.entries {
+        let type_name: view str = entry.key
+        let .Some(table) = doc.table(entry.value) else { continue }
+        let .Some(fields) = table_at(doc, table, "fields") else { continue }
+        let taken: std.BTreeSet<str> = std.BTreeSet.new()
+        for each in fields.entries {
+            let field: view str = each.key
+            let .Some(relation) = relations.get(field) else { continue }
+            let .Some(declared) = doc.table(relation.value) else { continue }
+            let .Some(targets) = table_at(doc, declared, "targets") else { continue }
+            if targets.get(type_name).is_none() { continue }
+            if each.key_at.start > relation.key_at.start {
+                let what = "repeats relation name `$field`, which the type is a source of"
+                file.error("duplicate-name", each.key_at.start, "field `$field` of type `$type_name` $what")
+            } else {
+                let what = "repeats field `$field` of type `$type_name`, a source of the relation"
+                file.error("duplicate-name", relation.key_at.start, "relation name `$field` $what")
+            }
+            let _ = taken.insert(field.to_owned())
+        }
+        if !taken.is_empty() { left_out.fields.insert(type_name.to_owned(), move taken) }
+    }
+    left_out
+}
+
+/// Whether `name` is valid and not in `reserved`. `what` it names, for a message.
+priv fn check_name(mut file: engine.TomlFile, name: str, what: str, start: u64, reserved: [str]) -> bool {
+    if !is_name(name) {
+        let form = "must be lowercase letters and digits, in parts joined by single `_` or `-`"
+        file.error("invalid-value", start, "$what `$name` $form")
+        return false
+    }
+    if reserved.contains(name) {
+        file.error("reserved-name", start, "$what `$name` is reserved")
+        return false
+    }
+    true
+}
+
+/// The valid, distinct names of an array, in order.
+priv fn names(mut file: engine.TomlFile, doc: tomlread.Doc, key: str, value: tomlread.Value) -> Vec<str> {
+    let .Some(items) = file.array(doc, key, value) else { return [] }
+    if items.is_empty() { file.error("invalid-value", value.at.start, "`$key` must list at least one name") }
+    let written: std.BTreeSet<str> = std.BTreeSet.new()
+    let names: Vec<str> = []
+    let what = "`$key` value"
+    for item in items {
+        let .Some(name) = file.string(key, item) else { continue }
+        let repeated = !written.insert(name.to_owned())
+        if repeated { file.error("duplicate-name", item.at.start, "`$key` lists `$name` twice") }
+        if check_name(mut file, name, what, item.at.start, []) && !repeated { names.push(name.to_owned()) }
+    }
+    names
+}
+
+priv fn description(mut file: engine.TomlFile, table: tomlread.Table, at: u64, place: str) -> str {
+    let .Some(value) = file.required(table, "description", at, place) else { return "" }
+    let .Some(text) = file.text("description", value) else { return "" }
+    text.to_owned()
+}
+
+priv fn flag(mut file: engine.TomlFile, table: tomlread.Table, key: str) -> bool {
+    let .Some(entry) = table.get(key) else { return false }
+    file.boolean(key, entry.value) ?? false
+}
+
+priv fn undeclared(mut file: engine.TomlFile, start: u64, name: str, place: str) {
+    let message = if name == CODE_SOURCE { "$place lists `code` as a target; code can only be a source" }
+        else { "$place names type `$name`, which the schema does not declare" }
+    file.error("undeclared-type", start, message)
+}
+
+/// Lowercase ASCII letters and digits in parts joined by single `_` or `-`.
+pub fn is_name(name: str) -> bool { is_joined(name, { b => b == '_' || b == '-' }, { b => b >= 'a' && b <= 'z' }) }
+
+/// An uppercase letter, then uppercase letters and digits in parts that each end with `-`: the start of an ID
+/// matching `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+`.
+priv fn is_id_prefix(prefix: str) -> bool { prefix.ends_with("-") && is_id_stem(prefix[0..prefix.len() - 1]) }
+
+/// Whether `text` matches `[A-Z][A-Z0-9]*(-[A-Z0-9]+)*`: what an ID and an ID prefix without its last `-` share.
+/// An ID also has a `-`.
+pub fn is_id_stem(text: str) -> bool {
+    let bytes: [u8] = text
+    !bytes.is_empty() && bytes[0] >= 'A' && bytes[0] <= 'Z' && is_joined(bytes, { b => b == '-' }, { b => b >= 'A' && b <= 'Z' })
+}
+
+/// Whether `text` is letters and digits in parts, none empty, with one byte that `joins` between two of them.
+priv fn is_joined(text: [u8], joins: (u8) -> bool, letter: (u8) -> bool) -> bool {
+    let start = true
+    for i in 0..text.len() {
+        let b = text[i]
+        if joins(b) {
+            if start { return false }
+            start = true
+        } else {
+            if !letter(b) && !(b >= '0' && b <= '9') { return false }
+            start = false
+        }
+    }
+    !start
+}
