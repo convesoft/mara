@@ -112,7 +112,11 @@ function encoded(records) {
   );
 }
 
-const answersOf = (bytes) => bytes.toString("latin1").split("\n").slice(0, -1);
+/** The answers in an output, each of which ends its line. An output that was cut has none. */
+function answersOf(bytes) {
+  const answers = bytes.toString("latin1").split("\n");
+  return answers.pop() === "" ? answers : [];
+}
 
 async function ask(program, input) {
   const { status, stdout, stderr } = await run(program, [], { encoding: "buffer" }, input);
@@ -266,6 +270,7 @@ async function compare(copy, all, oracle, native, module) {
     ask(native, input),
     askInThread(module, input),
   ]);
+  if (rust.length !== flat.length) throw new Error("Rust does not answer each record once");
   /** The answers of each group. */
   const by = (answers) => {
     let at = 0;
