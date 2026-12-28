@@ -424,6 +424,188 @@ function limitTexts(apart) {
   return [...bytes.map((b) => Buffer.from(b)), ...unique(texts).map((t) => Buffer.from(t))];
 }
 
+/** Each flag alone, turned on and off. `x` also changes what a blank or a `#` in a class is. */
+const FLAGS = [..."imsUuRx"].flatMap((flag) => [flag, `-${flag}`]);
+/** Parts that one flag or another reads in another way, or that none does. */
+const PARTS = [
+  "[a ]",
+  "[^a ]",
+  "[ a]",
+  "[a #\n]",
+  "[a#b\n]",
+  "[a- # b\nk]",
+  "[a [k ]]",
+  "[a k&&[k ]]",
+  "[a k--[k ]]",
+  "[a k~~[k ]]",
+  "[k]",
+  "[^k]",
+  "[a-k]",
+  "[ks]",
+  "[[:lower:] ]",
+  "[[:^lower:] ]",
+  "[\\w ]",
+  "[^\\w ]",
+  "[\\x{212a} ]",
+  "[é]",
+  "[\\n]",
+  "[^\\n]",
+  "[\\r\\n ]",
+  "\\w",
+  "\\W",
+  "\\s",
+  "\\d",
+  "\\p{Lu}",
+  "\\P{Lu}",
+  "\\p{L l}",
+  "\\pL",
+  "\\p L",
+  ".",
+  "k",
+  "K",
+  " ",
+  "#",
+  "a b",
+  "a#b\n",
+  "é",
+  "\\x{e9}",
+  "\\xe9",
+  "\\ ",
+  "^",
+  "$",
+  "\\b",
+  "\\B",
+  "a{1, 2}",
+  "a+?",
+  "(a )",
+  "(?:a |k)",
+];
+
+/**
+ * Expressions that hold the same part more than once, each time under other flags, so that nothing
+ * learned from one can stand for another.
+ */
+export function flags(seed) {
+  const { below, pick, chance } = random(seed);
+  const out = [];
+  for (const part of PARTS)
+    for (const flag of FLAGS)
+      out.push(
+        `^${part}(?${flag}:${part})$`,
+        `^(?${flag}:${part})${part}$`,
+        `^(?:(?${flag})${part})${part}$`,
+        `^${part}(?${flag})${part}$`,
+        `(?${flag}:${part})|${part}${part}`,
+      );
+  // Any flags together, some of them turned off again.
+  const some = () => {
+    const chosen = [..."imsUuRx"].filter(() => chance(35));
+    const off = chosen.filter(() => chance(40));
+    const on = chosen.filter((flag) => !off.includes(flag)).join("");
+    return chosen.length ? on + (off.length ? `-${off.join("")}` : "") : pick(FLAGS);
+  };
+  // Few different parts in one expression, so that they repeat.
+  const tree = (parts, depth) => {
+    const next = () => tree(parts, depth + 1);
+    const kind = below(100);
+    if (depth > 4 || kind < 30) return pick(parts);
+    if (kind < 55) return `(?${some()}:${next()}${next()})`;
+    if (kind < 65) return `(?:(?${some()})${next()})${next()}`;
+    if (kind < 73) return `(?${some()})${next()}`;
+    if (kind < 80) return `(?:${next()})${pick(["*", "+", "?", "{2}", "??", "{0,2}?"])}`;
+    if (kind < 87) return `(?:${next()}|${next()})`;
+    return next() + next();
+  };
+  for (let i = 0; i < 4000; i += 1) {
+    const parts = range(0, 1 + below(2)).map(() => pick(PARTS));
+    const start = pick(["^", "^", "", `(?${some()})`, `(?${some()})^`]);
+    out.push(start + tree(parts, 0) + tree(parts, 1) + pick(["$", "$", ""]));
+  }
+  const letters = [..."akKbs #\n\ré1", "\u212a", "\u017f"].map((each) => Buffer.from(each));
+  letters.push(Buffer.of(0xe9), Buffer.of(0x80));
+  const texts = [Buffer.alloc(0), ...letters];
+  for (const first of letters)
+    for (const second of letters) texts.push(Buffer.concat([first, second]));
+  for (let i = 0; i < 400; i += 1)
+    texts.push(Buffer.concat(range(0, 3 + below(4)).map(() => pick(letters))));
+  return { expressions: unique(out), texts: uniqueBytes(texts) };
+}
+
+const uniqueBytes = (texts) => [...new Map(texts.map((t) => [t.toString("latin1"), t])).values()];
+
+/** What can stand beside a boundary: characters of every length, in \w and not, and broken ones. */
+const PIECES = [
+  // Of one to four bytes, a letter and another.
+  "61 23 c3a9 c2a1 eab080 e29883 f09d929c f09f9880",
+  // Cut after each byte.
+  "c3 ea eab0 f0 f09d f09d92",
+  // Bytes that continue nothing, up to more than one character has.
+  "80 a9 8080 808080 80808080 8080808080",
+  // A character or a cut one, and bytes that continue it no more.
+  "6180 2380 618080 23808080 2380808080 c3a980 c2a18080 eab08080 e2988380 f09d929c80 eab061 f09d9261",
+  // Too long, a surrogate, past the last character, and bytes that no character has.
+  "c080 c1a1 e08080 e081a1 f0808080 eda080 f4908080 f5808080 f8 ff 0a 0d 0d0a",
+]
+  .join(" ")
+  .split(" ")
+  .map((hex) => Buffer.from(hex, "hex"));
+
+const LOOKS = "\\b \\B \\< \\> \\b{start} \\b{end} \\b{start-half} \\b{end-half} ^ $ \\A \\z".split(
+  " ",
+);
+
+/** Every kind of boundary at every place in and between valid, cut and invalid characters. */
+export function boundaries(seed) {
+  const { below, pick, chance } = random(seed);
+  const looks = LOOKS.flatMap((look) =>
+    ["", "-u", "m", "mR", "mR-u"].map((f) => `(?${f}:${look})`),
+  );
+  const out = [];
+  for (const look of looks) {
+    out.push(look);
+    // Anchored, so that one place alone decides.
+    for (const n of range(0, 9)) out.push(`^(?s-u:.{${n}})${look}`);
+    for (const n of range(0, 9)) out.push(`${look}(?s-u:.{${n}})$`);
+    // Beside bytes that the crate looks for first.
+    for (const byte of ["\\x80", "\\xa9", "\\xc3", "\\xea", "\\xff", "a", "#"])
+      out.push(`(?-u:${byte})${look}`, `${look}(?-u:${byte})`, `(?-u:${byte})${look}(?-u:[^a])`);
+    for (const other of ["é", "가", ".", "\\w", "\\W", "[^a]"])
+      out.push(other + look, look + other, `(?s-u:.)${look}${other}`, `${other}${look}(?s-u:.)`);
+  }
+  // How a boundary is written, also in a class and where a brace begins a count or nothing.
+  const names = "start,end,start-half,end-half,START,start-,-start,half,start_half,st art, start ,";
+  const braces = [...names.split(","), "1", "0,1", " 1 ", ",2", "a1", "é", "start\n", "# \nstart"];
+  for (const inner of braces)
+    for (const start of ["", "(?x)", "(?-u)"])
+      for (const [open, close] of [
+        ["", ""],
+        ["", "+"],
+        ["a", "a"],
+        ["[", "]"],
+        ["(?:", "){2}"],
+      ])
+        out.push(`${start}${open}\\b{${inner}}${close}`, `${start}${open}\\b{${inner}${close}`);
+  out.push("\\b {start}", "(?x)\\b {start}", "\\B{start}", "\\<{end}", "[\\b]", "[\\B]", "[a-\\b]");
+  const step = () => {
+    if (chance(45)) return pick(looks);
+    const part = pick(["(?s-u:.)", "(?-u:\\x80)", "(?-u:[\\x80-\\xff])", "\\w", "\\W", "a", "é"]);
+    return part + pick(["", "", "*", "+", "?", "{2}"]);
+  };
+  for (let i = 0; i < 1500; i += 1) {
+    const steps = () =>
+      range(0, 1 + below(4))
+        .map(step)
+        .join("");
+    const one = chance(25) ? `(?:${steps()}|${steps()})${steps()}` : steps();
+    out.push(pick(["", "^"]) + one + pick(["", "$"]));
+  }
+  const texts = [Buffer.alloc(0), ...PIECES];
+  for (const left of PIECES) for (const right of PIECES) texts.push(Buffer.concat([left, right]));
+  for (let i = 0; i < 600; i += 1)
+    texts.push(Buffer.concat(range(0, 3 + below(2)).map(() => pick(PIECES))));
+  return { expressions: unique(out), texts: uniqueBytes(texts) };
+}
+
 /** Expressions whose size or nesting is near what the crate allows, or which have no size. */
 export function sizes() {
   const out = [];

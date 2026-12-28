@@ -226,12 +226,13 @@ fn char_at(d: [u8], at: u64) -> (u32, u64) {
     (c, n)
 }
 
-/// The same for the character that ends before `at`, which is not 0.
+/// The same for the character before `at`, which is not 0: `decode_last` of `util/utf8.rs`. It need
+/// not end at `at`, because the crate also takes the one before up to three bytes that continue
+/// nothing. A character that goes on past `at` is none.
 fn char_before(d: [u8], at: u64) -> (u32, u64) {
     let from = at - 1
     while from > 0 && at - from < 4 && d[from] & 0xc0 == 0x80 { from -= 1 }
-    let (c, n) = char_at(d, from)
-    if from + n == at { (c, n) } else { (0, 0) }
+    char_at(d[0..at], from)
 }
 
 fn word_byte(b: u8) -> bool { b == '_' || std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) }

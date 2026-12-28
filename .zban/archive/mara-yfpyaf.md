@@ -27,3 +27,15 @@ Mara items: ADR-PORT-GRAMMARS, ADR-PORT-PREDICATES, ADR-PORT-ENGINE, ADR-LIMIT-S
 A search follows all ways through the expression at each byte, so it takes at most the steps of the program times the bytes. The crate caches sets of steps instead. It is up to about 180 times faster where a few sets repeat (250 nested stars on 256 KiB: 55 ms against 0.3 ms), and slower than Blood on the expressions with the most steps (`[ab]{0,20000}c` on 20,000 bytes: 0.9 s against 1.5 s). The slowest expression to read is a class that repeats `\w`: 17 µs for each against 1.1 µs, in step with its length.
 
 Ruled out: giving the expression to `pkg/regex`, which has smaller limits and lacks the break properties, and raising a limit after a refusal.
+
+## Review of 2111d9aa
+
+An independent review found three defects, and the comparison had missed the first two, because no input repeated a class under another flag or put a character and stray bytes before a boundary.
+
+- The nodes of classes were shared without regard to `x`, so `^[a ](?x:[a ])$` and the size of `(?:[a ](?x:[a ])){93621}` were wrong. The key now holds every flag that changes a class: `i`, `s`, `R`, `x` and, as the kind, `u`. Leaving out any one of the five changes answers of the new inputs.
+- The character before a boundary had to end at the boundary. `decode_last` of regex-automata also takes one that is followed by bytes that continue nothing. This decides `\b`, `\B`, `\>`, `\<` and all four `\b{...}` with Unicode. The character after a boundary was right.
+- With an empty package cache every Blood command but `pkg` failed. `scripts/blood` now fetches the locked packages when `blood --frozen pkg fetch` finds one missing. The lock file stays as it is, a wrong hash stops the run, and a full cache needs no network and 4 ms.
+
+`dev verify predicates` passes 33 of 33 checks with the seeds 1, 2 and 3, comparing 41,121, 41,104 and 41,112 answers, and finds all 21 planted faults, among them both defects. The new inputs find 128 and 771 differing expressions on 2111d9aa and none now, also not with 40 more seeds. `dev verify blood` passes 103 of 103, `dev blood test` 59 tests cold and warm. `dev blood check` and `dev checks` pass.
+
+Ruled out: no longer sharing the nodes of classes, which would give up the bound on repeated classes, and fetching packages in `dev setup`, which would leave direct runs of `scripts/blood` broken.

@@ -48,3 +48,9 @@ test "syntax nests 250 deep at most" {
         assert !accepts(nested(pair.0, "a", pair.1, 251))
     }
 }
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a class that is written twice has the size of each place" {
+    assert bytes_of("(?:[a ](?x:[a ])){93621}")? == SIZE_LIMIT
+    assert accepts("(?:[a ](?x:[a ])){93621}") && !accepts("(?:(?x:[a ])[a ]){93622}")
+}

@@ -11,8 +11,9 @@ struct Bracket { set: Vec<(u32, u32)>, count: u64, height: u64, op: u8, negated:
 /// written the same.
 fn Reader.class_node(mut r: Reader, kind: u8, set: [(u32, u32)], from: u64) -> u64 {
     let key = std.bytes.Bytes.new()
-    // The flags that change what a class means. The rest of the key is its text.
-    let flags = [r.m.fold, r.m.dot_all, r.m.crlf]
+    // Every flag that changes what a class means: `u` is in `kind`, and `m` and `U` change none. The
+    // rest of the key is its text, where `x` leaves out blanks and comments.
+    let flags = [r.m.fold, r.m.dot_all, r.m.crlf, r.m.spaced]
     let mode = kind
     for i in 0..flags.len() { if flags[i] { mode += 8u8 << i.to_u8() } }
     key.push_byte(mode)
@@ -21,8 +22,6 @@ fn Reader.class_node(mut r: Reader, kind: u8, set: [(u32, u32)], from: u64) -> u
         key.push_bytes(bytes[0..n])
     }
     let text = key.to_str() catch { Malformed { .. } => return r.hir.class(kind, set) }
-    // With `x` a comment may end what is read as one class and not another; its text is part of the
-    // key.
     if r.seen.lookup(text) is .Some(node) { return node }
     let node = r.hir.class(kind, set)
     r.seen.insert(move text, node)

@@ -6,10 +6,11 @@
 //
 // The tests in blood/predicates/ prove single cases. This asks Blood and Rust about the queries of
 // all shipped grammars on real sources, faulty queries, every Unicode property on every scalar
-// value, expressions at the limits of the crate and random ones, and checks that the generated
-// table is that of the locked crate. Each planted fault must change an answer. SEED, a number, gives
-// other random expressions. It prints one JSON array with a row {id, expected, actual} for each
-// check and exits as `dev verify cli` does. It needs Blood, Clang and Cargo.
+// value, expressions at the limits of the crate and random ones, equal parts under different flags
+// and boundaries beside broken UTF-8, and checks that the generated table is that of the locked
+// crate. Each planted fault must change an answer. SEED, a number, gives other random expressions.
+// It prints one JSON array with a row {id, expected, actual} for each check and exits as
+// `dev verify cli` does. It needs Blood, Clang and Cargo.
 //
 // @mara verifies ADR-PORT-PREDICATES
 
@@ -20,7 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { generate, readCrate } from "../scripts/break-tables.mjs";
 import { copyWorkspace } from "./blood-workspace.mjs";
-import { breaks, everyProperty, limits, sizes } from "./predicates/inputs.mjs";
+import { boundaries, breaks, everyProperty, flags, limits, sizes } from "./predicates/inputs.mjs";
 import { checkout } from "./support.mjs";
 
 const DEADLINE = 600_000;
@@ -53,6 +54,14 @@ const FAULTS = [
     "if !r.names.insert(move text) && false {",
   ],
   ["one-byte-character", "matcher", "{ takes = len }", "{ takes = 1 }"],
+  ["class-cache-without-x", "classes", "r.m.crlf, r.m.spaced]", "r.m.crlf]"],
+  [
+    "character-ends-at-boundary",
+    "matcher",
+    "    char_at(d[0..at], from)\n",
+    "    let (c, n) = char_at(d, from)\n    if from + n == at { (c, n) } else { (0, 0) }\n",
+  ],
+  ["character-past-boundary", "matcher", "char_at(d[0..at], from)", "char_at(d, from)"],
   ["torn-boundary", "matcher", "if n == 0 && (kind == 1 || kind == 4) { return false }", ""],
   ["one-copy-less", "matcher", "for _ in 0..least {", "for _ in 1..std.num.max(least, 1) {"],
   ["impossible-part", "matcher", "REPEAT => n.min > 0 && out", "REPEAT => out"],
@@ -254,6 +263,8 @@ async function collect(scratch, seed) {
   const every = everyProperty(crate, seed + 3);
   const ofBreaks = breaks(crate, seed);
   const ofLimits = limits(seed + 2);
+  const ofFlags = flags(seed + 4);
+  const ofBoundaries = boundaries(seed + 5);
   const cases = [{ name: "queries", mode: "queries", input: file("queries.in") }];
   const add = (name, mode, lines, extra = []) => {
     // Each part of `expressions` needs all texts. A slow line is seldom beside another.
@@ -277,9 +288,13 @@ async function collect(scratch, seed) {
   add("properties", "expressions", asked(texts, every.expressions));
   add("breaks", "expressions", asked(ofBreaks.texts, ofBreaks.expressions));
   add("limits", "expressions", asked(ofLimits.texts, ofLimits.expressions));
+  add("flags", "expressions", asked(ofFlags.texts, ofFlags.expressions));
+  add("boundaries", "expressions", asked(ofBoundaries.texts, ofBoundaries.expressions));
   add("scalars", "scalars", [...linesOf("scalars.txt"), ...every.scalars].map(word));
   const ordinary = [...own.map(word), ...suiteLines];
-  const sized = [...ordinary, ...answersOf(file("edges")), ...sizes().map(word)];
+  // A size takes the crate many builds, so only some of these. Each form is among them.
+  const flagged = ofFlags.expressions.filter((_, index) => index % 21 === 0);
+  const sized = [...ordinary, ...answersOf(file("edges")), ...[...sizes(), ...flagged].map(word)];
   add("sizes", "sizes", [...new Set(sized)], [checkout]);
   await Promise.all(
     cases.map(async (each) => {
@@ -341,7 +356,7 @@ function checkTable() {
 /** The cases for the planted faults: all but the slow ones. */
 function quickCases(scratch, cases) {
   const quick = cases.filter(({ name }) =>
-    ["queries", "expressions", "breaks", "properties"].includes(name),
+    ["queries", "expressions", "breaks", "properties", "flags", "boundaries"].includes(name),
   );
   const short = (name, limit, keep) => {
     const pairs = cases
