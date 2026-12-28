@@ -38,6 +38,8 @@ const TARGET = new Set([
   "std.os.target_os",
 ]);
 const PURE = new Set([...TARGET, "std.test.Asserts"]);
+/** Functions that give the memory layout of a type, which differs between native and WebAssembly. */
+const LAYOUT = ["std.mem.size_of", "std.mem.align_of", "std.meta.layout"];
 /** The traits whose implementations the language alone writes. */
 const BUILT_IN = new Set(["Clone", "Copy", "Discard"]);
 /** The traits that the engine may implement. No method of theirs takes a function. */
@@ -172,6 +174,8 @@ function effectOf({ name, kind, file, sig }, { uses, definitions }, memory) {
     return `is host code in ${file}`;
   if (!isStd(definitions.get(name)) && [...uses.get(name)].some((used) => TARGET.has(used)))
     return "asks which host it runs on";
+  if (!isStd(definitions.get(name)) && LAYOUT.some((layout) => uses.get(name).has(layout)))
+    return "depends on the memory layout of the target";
   return null;
 }
 
@@ -210,7 +214,8 @@ function openingOf({ name, kind, sig }, { uses, definitions, source }) {
   };
   // Any implementation for such a type, also a derived one, could run the code of a host.
   if (["struct", "enum", "refined"].includes(kind)) {
-    if (sig.includes("<")) return "takes a type from its caller";
+    // Not the `<` of a refinement, as in `type Offset = u64 where self < 9`.
+    if (/\b(struct|enum|type)\s+[\w.]+\s*</.test(sig)) return "takes a type from its caller";
     return holds(name) ? "holds a function" : null;
   }
   if (kind !== "fn") return null;

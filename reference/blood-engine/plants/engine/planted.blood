@@ -157,3 +157,18 @@ priv trait Own { fn same(value: Self) -> u64 }
 
 // pure
 impl Own for One { fn same(value: One) -> u64 { value.at } }
+
+pub struct Sized { pub text: str, pub count: u64 }
+
+// refused: depends on the memory layout of the target
+/// 7 on Linux and 6 as WebAssembly, for a type with as many pointers as a diagnostic.
+pub fn sized(bytes: u64) -> u64 { bytes / std.mem.size_of<Sized>() }
+
+// refused: depends on the memory layout of the target
+priv fn aligned() -> u64 { std.mem.align_of<Sized>() }
+
+// refused: engine.planted.sized depends on the memory layout of the target
+pub fn sized_below(bytes: u64) -> u64 { sized(bytes) + 1 }
+
+// pure
+pub type Offset = u64 where self < 1000
