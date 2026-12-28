@@ -256,7 +256,7 @@ for (const [name, contents, problem] of [
 
 test("the packaging script refuses a Cargo target directory other than target/ and writes no tarball", async (t) => {
   const fixture = workspace(t);
-  // Cargo would write the module there, while Nx restores mara-wasm:build's module to target/.
+  // Cargo would write the module there instead of target/.
   const redirected = path.join(fixture.repo, "target", "custom");
   const moved = path.join(redirected, "wasm32-unknown-unknown", "release", "mara_wasm.wasm");
   fs.mkdirSync(path.dirname(moved), { recursive: true });
@@ -313,13 +313,13 @@ async function packNative(fixture: Fixture, { addon = true } = {}) {
 }
 
 test("review bundled notices when the Soufflé archive or SDK changes", () => {
-  for (const script of ["build-souffle.sh", "build-souffle-wasm.sh"]) {
-    const source = fs.readFileSync(path.join(root, "scripts", script), "utf8");
+  for (const script of ["build.sh", "build-wasm.sh"]) {
+    const source = fs.readFileSync(path.join(root, "souffle", script), "utf8");
     const pins = [
       "VERSION=2.5",
       "SHA256=5d009ad6c74ccec10207d865c059716afac625759bff7c8070e529bd80385067",
     ];
-    if (script === "build-souffle-wasm.sh") {
+    if (script === "build-wasm.sh") {
       pins.push("EMSDK_VERSION=6.0.12");
       assert.match(source, /^ +-fexceptions$/m);
     } else {

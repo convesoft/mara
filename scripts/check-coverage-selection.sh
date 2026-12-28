@@ -7,8 +7,10 @@
 # 1. An edit of one function of the engine must execute the tests that cargo-affected selects, no
 #    others, and with them every case below. The list is written by hand, not read from the rules in
 #    Cargo.toml, so that a renamed test or a changed filter shows up here.
-# 2. The same edit selects a part of mara-in-process at most. The whole suite of that crate must run
-#    when the baseline was collected in another context, here another TMPDIR, and when there is none.
+# 2. An edit of a non-Rust file that coverage does not track (crates/mara/templates/lean/config.toml)
+#    must select every test.
+# 3. The engine edit selects a part of mara-in-process at most. Without target/affected/coverage.db,
+#    the whole suite of that crate must run.
 #
 # Collect the baseline at HEAD, under the NEXTEST_PROFILE of this run. With an older one the commits
 # since also select tests, which can hide a rule that does not match, so the check refuses it.
@@ -40,21 +42,24 @@ fail() { note "$*"; exit 1; }
 took() { note "$* took $((SECONDS - mark)) s"; mark=$SECONDS; }
 mark=$SECONDS
 
-export LC_ALL=C NX_DAEMON=false NX_USE_LOCAL=true NX_RUST_TEST_MODE=affected
+export LC_ALL=C
 here=$(git rev-parse --show-toplevel)
-for file in coverage.db nx-rust-context.json; do
-    [[ -s $here/target/affected/$file ]] || fail "target/affected/$file is missing"
-done
+[[ -s $here/target/affected/coverage.db ]] || fail "target/affected/coverage.db is missing"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 clone=$scratch/clone
 
 git clone --quiet --shared "$here" "$clone"
 mkdir -p "$clone/target/affected"
-cp "$here"/target/affected/{coverage.db,nx-rust-context.json} "$clone/target/affected/"
+cp "$here/target/affected/coverage.db" "$clone/target/affected/"
 for directory in debug souffle-2.5 souffle-2.5-wasm; do
     if [[ -d $here/target/$directory ]]; then
         cp -a --reflink=auto "$here/target/$directory" "$clone/target/"
+    fi
+done
+for file in mara.wasm souffle.js souffle.wasm operations.d.ts; do
+    if [[ -f $here/packages/mara-browser/$file ]]; then
+        cp -a --reflink=auto "$here/packages/mara-browser/$file" "$clone/packages/mara-browser/$file"
     fi
 done
 cd "$clone"
@@ -62,14 +67,23 @@ took "the clone with its copy of the builds"
 pnpm install --frozen-lockfile > /dev/null
 took "pnpm install"
 
-# Runs tests with the Nx command after $1 and writes the cases of the JUnit reports to $1.
+profile=${NEXTEST_PROFILE:-default}
+junit=target/nextest/$profile/junit.xml
+extra=()
+if [[ $profile == ci-affected ]]; then
+    extra=(-E 'not binary_id(=mara::performance)')
+fi
+
+# Runs `cargo affected run` with the nextest args after $1 and writes the cases of the JUnit
+# report to $1.
 execute() {
-    rm -rf target/nx-rust/junit
-    pnpm nx "${@:2}" --skip-nx-cache --output-style=static > "$scratch/log" 2>&1 ||
+    rm -f "$junit"
+    cargo affected run -- --workspace --locked "${@:2}" > "$scratch/log" 2>&1 ||
         { cat "$scratch/log" >&2; fail "the affected run failed"; }
     # Cargo's build times and nextest's summaries, which split the time of the run.
     sed 's/\x1b\[[0-9;]*m//g' "$scratch/log" | grep -E 'Finished `|Summary \[' | sed 's/^ */  /' >&2 || true
-    sed -nE 's/.*<testcase name="([^"]+)" classname="([^"]+)".*/\2 \1/p' target/nx-rust/junit/*.xml | sort > "$1"
+    [[ -s $junit ]] || fail "nextest wrote no JUnit report at $junit"
+    sed -nE 's/.*<testcase name="([^"]+)" classname="([^"]+)".*/\2 \1/p' "$junit" | sort > "$1"
 }
 
 # Fails with $3 and the differing cases unless the files $1 and $2 hold the same cases.
@@ -80,32 +94,55 @@ same() {
 source=crates/mara-engine/src/relink.rs
 sed -i '/^pub fn rename(/a\    // An edit for the selection.' "$source"
 git diff --quiet && fail "$source has no function rename to edit"
-cargo affected status --report-json "$scratch/report.json" --report-detail full -- --workspace --locked > "$scratch/log" 2>&1 ||
+cargo affected status --report-json "$scratch/report.json" --report-detail full -- --workspace --locked "${extra[@]}" > "$scratch/log" 2>&1 ||
     { cat "$scratch/log" >&2; fail "cargo-affected gave no report"; }
 jq -e '.cache.status == "hit-exact" and .selection.summary.skipped > 0' "$scratch/report.json" > /dev/null ||
     fail "the check needs a baseline collected at HEAD that narrows the tests: $(jq -c '[.cache.status, .selection.summary]' "$scratch/report.json")"
 jq -r '.selection.selected_tests[] | "\(.binary_id) \(.test_name)"' "$scratch/report.json" | sort > "$scratch/selected"
+missing=$(comm -23 <(sort <<< "$expected") "$scratch/selected")
+[[ -z $missing ]] || fail "cargo-affected did not select these cases for $source. Correct the rules in Cargo.toml, or this script after a rename:"$'\n'"$missing"
 took "cargo-affected's report"
-execute "$scratch/executed" affected -t test --base=HEAD
+execute "$scratch/executed" "${extra[@]}"
 took "the affected run"
 same "$scratch/selected" "$scratch/executed" "the run executed other cases (>) than cargo-affected selected (<)"
 missing=$(comm -23 <(sort <<< "$expected") "$scratch/executed")
 [[ -z $missing ]] || fail "an edit of $source does not run these cases. Correct the rules in Cargo.toml, or this script after a rename:"$'\n'"$missing"
 note "an edit of $source ran $(wc -l < "$scratch/executed") cases, the $(wc -l <<< "$expected") expected ones among them"
 
+# A non-Rust file that coverage cannot narrow must select every test.
+git checkout -- "$source"
+non_rust=crates/mara/templates/lean/config.toml
+echo '# An edit for the selection.' >> "$non_rust"
+cargo affected status --report-json "$scratch/non-rust.json" -- --workspace --locked "${extra[@]}" > "$scratch/log" 2>&1 ||
+    { cat "$scratch/log" >&2; fail "cargo-affected gave no report for $non_rust"; }
+jq -e '.cache.status == "hit-exact" and .selection.summary.skipped == 0 and (.selection.summary.selected > 0 or .selection.summary.mode != "selection")' "$scratch/non-rust.json" > /dev/null ||
+    fail "an edit of $non_rust did not select every test: $(jq -c '[.cache.status, .selection.summary]' "$scratch/non-rust.json")"
+git checkout -- "$non_rust"
+took "the non-Rust path check"
+
+# A JavaScript dependency change must select every host test.
+lockfile=pnpm-lock.yaml
+echo '# An edit for the selection.' >> "$lockfile"
+cargo affected status --report-json "$scratch/lockfile.json" --report-detail full -- --workspace --locked "${extra[@]}" > "$scratch/log" 2>&1 ||
+    { cat "$scratch/log" >&2; fail "cargo-affected gave no report for $lockfile"; }
+jq -e '.cache.status == "hit-exact"' "$scratch/lockfile.json" > /dev/null ||
+    fail "expected hit-exact for $lockfile: $(jq -c '[.cache.status, .selection.summary]' "$scratch/lockfile.json")"
+jq -r '.selection.selected_tests[] | "\(.binary_id) \(.test_name)"' "$scratch/lockfile.json" | sort > "$scratch/lockfile-selected"
+expected_hosts=$(grep '^mara::hosts ' <<< "$expected" | sort)
+missing=$(comm -23 <(printf '%s\n' "$expected_hosts") "$scratch/lockfile-selected")
+[[ -z $missing ]] || fail "cargo-affected did not select these host cases for $lockfile. Correct the rules in Cargo.toml:"$'\n'"$missing"
+git checkout -- "$lockfile"
+took "the JS lockfile host check"
+
 cargo nextest list --workspace --locked -E 'package(=mara-in-process)' --message-format json 2> "$scratch/log" |
     jq -r '."rust-suites"[] | ."binary-id" as $binary | .testcases | to_entries[]
         | select(.value."filter-match".status == "matches") | "\($binary) \(.key)"' | sort > "$scratch/suite" ||
     { cat "$scratch/log" >&2; fail "cannot list the tests of mara-in-process"; }
 [[ -n $(comm -13 "$scratch/executed" "$scratch/suite") ]] ||
-    fail "the edit of $source already ran every listed test of mara-in-process, so the runs below would prove nothing"
-mkdir "$scratch/tmp"
+    fail "the edit of $source already ran every listed test of mara-in-process, so the run below would prove nothing"
 took "listing the suite of mara-in-process"
-TMPDIR=$scratch/tmp execute "$scratch/incompatible" run mara-in-process:test
-took "the run with an incompatible baseline"
-same "$scratch/suite" "$scratch/incompatible" "with an incompatible baseline the run executed other cases (>) than the suite (<)"
 rm -r target/affected
-execute "$scratch/absent" run mara-in-process:test
+execute "$scratch/absent" -E 'package(=mara-in-process)'
 took "the run without a baseline"
 same "$scratch/suite" "$scratch/absent" "without a baseline the run executed other cases (>) than the suite (<)"
-note "with an incompatible baseline and with none, the $(wc -l < "$scratch/suite") cases of mara-in-process ran"
+note "without a baseline, the $(wc -l < "$scratch/suite") cases of mara-in-process ran"

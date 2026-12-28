@@ -270,8 +270,7 @@ beforeAll(async () => {
   for (const tarball of registry === null ? Object.values(tarballs) : []) {
     check(
       existsSync(tarball),
-      `no tarball ${tarball}: run nx run mara-npm:pack-dispatcher and ` +
-        "nx run mara-npm:pack-native:release first",
+      `no tarball ${tarball}: run dev pack-dispatcher and dev pack-native first`,
     );
   }
   const socket = path.join(runtimeDirectory, "mara", "0123456789abcdef.sock");

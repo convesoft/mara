@@ -1,7 +1,6 @@
 /target/
 
-# Node and Nx: dependencies, build output and Nx's own folders, anchored so that nothing under
-# docs/ or .mara/ is ignored
+# Node: dependencies and build outputs, anchored so that nothing under docs/ or .mara/ is ignored
 /node_modules
 /dist
 /tmp
@@ -10,14 +9,12 @@
 /packages/**/dist
 /packages/**/tmp
 /packages/**/out-tsc
-/.nx/cache
-/.nx/workspace-data
-/.nx/polygraph
-/.nx/self-healing
-/.nx/migrate-runs
 
-# The browser package's WebAssembly modules and the operations' types, which `nx run
-# mara-browser:build` copies there
+# Left behind by earlier checkouts before Nx was removed; keep git status clean on main
+/.nx/
+
+# The browser package's WebAssembly modules and the operations' types, which `dev browser` copies
+# there
 /packages/mara-browser/operations.d.ts
 /packages/mara-browser/mara.wasm
 /packages/mara-browser/souffle.js

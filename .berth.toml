@@ -1,44 +1,24 @@
 skip = [
   "* {--help,-h,--version,-V}",
-  "nx {show,graph,watch,format:check}",
-  "nx {--watch,--watch=true}",
 ]
 
 shared = [
   "cargo {build,b,check,c,clippy,test,t,doc,d,rustc,run,r}",
   "cargo nextest run",
-  "pnpm checks:fast",
-  "pnpm test",
-  "pnpm test:affected",
-  "pnpm test:evidence",
-  "scripts/build-souffle.sh",
-  "scripts/build-souffle-wasm.sh",
-  "scripts/cached-souffle.sh",
+  "cargo affected run",
+  "souffle/build.sh",
+  "souffle/build-wasm.sh",
+  "souffle/cached.sh",
+  "scripts/collect-coverage.sh",
   "scripts/check-coverage-selection.sh",
-  "nx {build,test,lint,check,typecheck,validate,souffle,souffle-wasm,run-many,affected}",
-  "nx *:{build,test,lint,check,typecheck,validate,souffle,souffle-wasm}",
-  "nx *:{build,test,lint,check,typecheck,validate,souffle,souffle-wasm}:*",
 ]
 
-# Full checks include the release performance test.
+# Release tests and benchmarks run alone.
 exclusive = [
   "cargo bench",
   "hyperfine",
-  "pnpm checks",
-  "nx mara:test:performance",
-  "nx mara:test {-c,--configuration}=performance",
-  "nx mara:test {-c,--configuration} performance",
-  "nx test mara {-c,--configuration}=performance",
-  "nx test mara {-c,--configuration} performance",
-  "nx {run-many,affected} {-c,--configuration}=performance",
-  "nx {run-many,affected} {-c,--configuration} performance",
   "cargo {test,t} {--release,-r,--profile=release}",
   "cargo {test,t} --profile release",
   "cargo nextest run {--release,-r,--cargo-profile=release}",
   "cargo nextest run --cargo-profile release",
-  "nx bench",
-  "nx *:bench",
-  "nx *:bench:*",
-  "nx {-t,--target,--targets} *bench*",
-  "nx {-t,--target,--targets}=*bench*",
 ]

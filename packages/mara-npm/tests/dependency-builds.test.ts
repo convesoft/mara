@@ -37,18 +37,23 @@ function repository(t: TestContext) {
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
   standIn("berth", 'exec "$@"');
   standIn("cargo", 'echo "cargo $*" >>"$CALLS"; exit "${CARGO_STATUS:-0}"');
-  standIn(
-    "pnpm",
-    `echo "pnpm $1 $2 $3" >>"$CALLS"; [ "$1" = nx ] || exit 0
-eval "\${DURING:-}"
-mkdir -p target/affected && echo x >target/affected/coverage.db && echo x >target/affected/nx-rust-context.json`,
-  );
+  standIn("pnpm", 'echo "pnpm $*" >>"$CALLS"');
 
   git(directory, "init", "--quiet", "--bare", "--initial-branch=main", "origin.git");
   git(directory, "clone", "--quiet", "origin.git", "main");
   git(main, "checkout", "--quiet", "-B", "main");
   fs.mkdirSync(path.join(main, "crates", "mara"), { recursive: true });
+  fs.mkdirSync(path.join(main, "scripts"), { recursive: true });
   fs.writeFileSync(path.join(main, "crates", "mara", "Cargo.toml"), "");
+  fs.writeFileSync(
+    path.join(main, "scripts", "collect-coverage.sh"),
+    `#!/bin/sh
+echo "scripts/collect-coverage.sh\${*:+ $*}" >>"$CALLS"
+eval "\${DURING:-}"
+mkdir -p target/affected && echo x >target/affected/coverage.db
+`,
+    { mode: 0o755 },
+  );
   fs.writeFileSync(path.join(main, ".gitignore"), "target\n");
   git(main, "add", ".");
   git(main, "commit", "--quiet", "--message", "first");
@@ -227,9 +232,9 @@ test("a copy that fails leaves no build and does not fail the setup", (t) => {
 test("a refresh builds the main checkout's tests once", (t) => {
   const { build, refresh } = repository(t);
   const all = [
-    "pnpm install --frozen-lockfile ",
+    "pnpm install --frozen-lockfile",
     "cargo nextest run --workspace --locked --no-run",
-    "pnpm nx run cargo-workspace:coverage-baseline",
+    "scripts/collect-coverage.sh",
   ];
   // A build that fails leaves the baseline to be collected.
   assert.deepEqual(refresh({ CARGO_STATUS: "1" }), all);
@@ -239,7 +244,7 @@ test("a refresh builds the main checkout's tests once", (t) => {
   assert.deepEqual(refresh(), []);
 });
 
-const collection = "pnpm nx run cargo-workspace:coverage-baseline";
+const collection = "scripts/collect-coverage.sh";
 
 test("a refresh during which main moves leaves the new commits to the next one", (t) => {
   const { build, refresh } = repository(t);

@@ -37,7 +37,7 @@ On Linux, permit `close_range`, no-new-privileges, Landlock, and seccomp in the 
 | The directory that holds the interpreter, after symbolic links | Read files: the shared libraries |
 | `/etc/ld.so.cache` | Read |
 
-- The loader's directory holds every library of the Soufflé that Mara runs: the one it ships or that `scripts/build-souffle.sh` builds, linked only against the C library, `libm` and the loader, which glibc installs together ([Build Soufflé](../distribution.mara.md#build-soufflé)); Mara never runs another. A Soufflé whose libraries lie elsewhere (RPATH, `/opt`, Nix with nix-ld, Homebrew on Linux) cannot load them: its fault names the library and this rule.
+- The loader's directory holds every library of the Soufflé that Mara runs: the one it ships or that `souffle/build.sh` builds, linked only against the C library, `libm` and the loader, which glibc installs together ([Build Soufflé](../distribution.mara.md#build-soufflé)); Mara never runs another. A Soufflé whose libraries lie elsewhere (RPATH, `/opt`, Nix with nix-ld, Homebrew on Linux) cannot load them: its fault names the library and this rule.
 - The child can still read file metadata outside (`stat`, `access`), which Landlock does not restrict, and it can run code it maps from memory, inside the same sandbox.
 - A denied call fails with an error. Soufflé reports a file it cannot read, so the evaluation is a fault; it skips an output file it cannot open without a message, so such a write is stopped and the outcome holds the program's rows.
 - On macOS Soufflé runs without a sandbox.

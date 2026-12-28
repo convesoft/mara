@@ -94,12 +94,10 @@ jobs:
       - uses: ./.github/actions/emscripten
       # Match the offline inventory. A target-only fetch omits some workspace crates on wasm32.
       - run: cargo metadata --format-version 1 --locked --filter-platform wasm32-unknown-unknown > /dev/null
-      # Builds the engine's WebAssembly module (`mara-wasm:build`, release, for
-      # wasm32-unknown-unknown) and, through `cargo-workspace:souffle-wasm`, Soufflé's from source,
-      # since no cache is restored, then packs the dispatcher with both.
-      - run: pnpm nx run mara-npm:pack-dispatcher --output-style=static
-        env:
-          NX_DAEMON: "false"
+      # Builds the engine's WebAssembly module (`crates:wasm`, release, for
+      # wasm32-unknown-unknown) and, through `souffle:wasm`, Soufflé's from source, since no cache
+      # is restored, then packs the dispatcher with both.
+      - run: dev pack-dispatcher
       - uses: actions/upload-artifact@v7
         with:
           name: npm-dispatcher
@@ -126,8 +124,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: cargo metadata --format-version 1 --locked --filter-platform "$(rustc --print host-tuple)" > /dev/null
-      # Builds `mara`, the Node addon `mara-node` and, through `cargo-workspace:souffle`, Soufflé
-      # from source, since no cache is restored, then packs the native package.
+      # Builds `mara`, the Node addon `mara-node` and, through `souffle:native`, Soufflé from
+      # source, since no cache is restored, then packs the native package.
       - name: Check GCC and pack the native package
         run: |
           for compiler in "$CC" "$CXX"; do
@@ -136,11 +134,10 @@ jobs:
               exit 1
             }
           done
-          pnpm nx run mara-npm:pack-native:release --output-style=static
+          dev pack-native
         env:
           CC: gcc-11
           CXX: g++-11
-          NX_DAEMON: "false"
       # For Verify install alone. The name keeps it out of `npm-*`, the verified packages.
       - uses: actions/upload-artifact@v7
         with:
@@ -199,9 +196,7 @@ jobs:
           path: dist/npm
       # The browser of the install verification's browser case, as CI installs it.
       - run: pnpm exec playwright install --with-deps --no-shell chromium
-      - run: pnpm nx run mara-npm:verify-install --output-style=static
-        env:
-          NX_DAEMON: "false"
+      - run: dev verify-install
       # Records the SHA-256 of the tarballs that the install verification ran on, which the jobs
       # that publish or attach them compare, and keeps the native one for the artifact.
       - name: Record the verified tarballs
@@ -366,7 +361,6 @@ jobs:
         run: .github/scripts/release-npx-check.sh
       # The browser of the install verification's browser case, as CI installs it.
       - run: pnpm exec playwright install --with-deps --no-shell chromium
-      - run: pnpm nx run mara-npm:verify-install "--registry=$VERSION" --output-style=static
+      - run: dev verify-install -- "--registry=$VERSION"
         env:
-          NX_DAEMON: "false"
           VERSION: ${{ needs.prepare.outputs.version }}

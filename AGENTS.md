@@ -2,23 +2,23 @@
 
 ## Project
 
-Mara keeps goals, requirements, decisions and risks in Markdown and checks their links to each other, to code and to tests. The Rust workspace is in `crates/`, the npm and browser packages are in `packages/`, and Nx runs every build and check. `docs/` specifies the behavior and zban tracks the work in `.zban/`.
+Mara keeps goals, requirements, decisions and risks in Markdown and checks their links to each other, to code and to tests. The Rust workspace is in `crates/`, the npm and browser packages are in `packages/`, Soufflé's build scripts are in `souffle/`, and `dev` runs every build and check. `docs/` specifies the behavior and zban tracks the work in `.zban/`.
 
 ## Commands
 
-`dev` runs the commands of [dev.toml](dev.toml) ([ADR-DEV-COMMANDS](docs/decisions.mara.md#01MAVE7890ZSQFAGAFHH5EFQDG)). `dev list` prints them, and each must exit 0. Add a command there with `/set-up-project-commands`. Where `dev` is missing, run the commands of `dev.toml` directly with its `[env]`. Durations are uncached runs on a 32-thread machine with warm builds.
+`dev` runs the commands of [dev.toml](dev.toml) ([ADR-DEV-COMMANDS](docs/decisions.mara.md#01MAVE7890ZSQFAGAFHH5EFQDG)). `dev list` prints them, and each must exit 0. Add a command there with `/set-up-project-commands`. Where `dev` is missing, run the commands of `dev.toml` directly with its `[env]`. Durations are on a 32-thread machine with warm builds.
 
-Build with `dev build`, which writes `target/debug/mara`. Run one test suite with `NX_DAEMON=false NX_USE_LOCAL=true pnpm nx run mara:test --test <suite>`, which first builds what that suite needs.
+Build with `dev build`, which writes `target/debug/mara`. Run one test suite with `cargo nextest run --locked -p mara --test <suite>` after `dev build` (and `dev addon` and `dev browser` for `hosts`).
 
 | Command | Tools and environment | Duration | Tests run | Report format and path if any |
 | --- | --- | --- | --- | --- |
-| `dev test` | The full suites of every project. | 60 to 80 s | 1,107 nextest and 279 Vitest cases. The ignored `_64x` tests stay out. | JUnit per crate in `target/nx-rust/junit/<crate>.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
-| `dev test --variant affected` | The tests that a change since `origin/main` can affect. For [another base](docs/distribution.mara.md#select-tests-locally), run its package script. Needs cargo-affected and a baseline. | 28 to 88 s | 102 of `mara`'s 812 nextest cases for a narrow edit, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `dev test`. | Those of `dev test`, for the suites that ran. |
-| `dev test --variant evidence` | `dev test`, then its reports as Mara evidence of the candidate. | `dev test` and 26 s | Those of `dev test`, or of the projects you name. | Rows of the result views as JSON in `target/evidence/`, [combined from those of `dev test`](docs/distribution.mara.md#combine-the-local-test-reports). |
+| `dev test` | The full suites of every project. | 60 to 80 s | 1,107 nextest and 219 Vitest cases. The ignored `_64x` tests stay out. | JUnit in `target/nextest/default/junit.xml`, and Vitest JSON in `target/vitest/mara-npm.json`. |
+| `dev test --changed --variant affected` | The tests that a change since `origin/main` can affect. For [another base](docs/distribution.mara.md#select-tests-locally), add `--base <ref>`. Needs cargo-affected and a baseline. | 28 to 88 s | 102 of `mara`'s 812 nextest cases for a narrow edit, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `dev test`. | Those of `dev test`, for the suites that ran. |
+| `dev evidence` | `dev test`, then its reports as Mara evidence of the candidate. | `dev test` and 26 s | Those of `dev test`, or of the projects you name. | Rows of the result views as JSON in `target/evidence/`, [combined from those of `dev test`](docs/distribution.mara.md#combine-the-local-test-reports). |
 | `dev check` | Formatting, lint and types. | 17 s | None. | None. |
-| `dev check --variant assumptions` | `mara project validate` on a fresh build, and `zban check`. | 16 s | None. | None. |
+| `dev assumptions` | `mara project validate` on a fresh build, and `zban check`. | 16 s | None. | None. |
 
-- `dev checks` runs `dev test`, `dev check` and `dev check --variant assumptions` as one Nx run before submission. Leave `NEXTEST_PROFILE` unset. Run `dev setup` once in a fresh worktree that T3 Code did not set up.
+- `dev checks` runs `dev test`, `dev check` and `dev assumptions` before submission. Leave `NEXTEST_PROFILE` unset. Run `dev setup` once in a fresh worktree that T3 Code did not set up.
 - When you begin an issue, start `scripts/refresh-coverage-baseline.sh` in the background. Merges from other machines leave this machine's main checkout stale. When that is current, it only pulls `main`.
 - A new machine needs the [test dependencies](docs/distribution.mara.md#continuous-integration). Cache the grammars with `mara code add rust`, then the same with `typescript`.
 - The checks copy Soufflé and its WebAssembly module from a [per-user cache](docs/distribution.mara.md#build-soufflé). Only a cache miss needs the Emscripten SDK, installed outside the checkout.
@@ -27,8 +27,8 @@ Build with `dev build`, which writes `target/debug/mara`. Run one test suite wit
 ## Verification
 
 - For changed paths, `mara query view affected-tests --input path=<path>` lists the test files that carry `@mara verifies <ID>` for the contracts of those paths.
-- For changes to performance-sensitive code, run `dev checks --variant performance`, which waits to run alone. It adds both `wasm32` checks and `mara:test:performance`, which writes its JUnit reports below `target/nx-rust/junit/configurations/performance/`. Required CI otherwise covers them ([ADR-CI-CHECKS](docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES)).
-- To see what the tests prove for a candidate, run `dev test --variant evidence`. Read other reports with [`mara results read`](docs/results.mara.md).
+- For changes to performance-sensitive code, run `dev checks --variant performance`, which waits to run alone. It adds both `wasm32` checks and `mara`'s release `performance` suite, which writes its JUnit report to `target/nextest/default/junit.xml`. Required CI otherwise covers them ([ADR-CI-CHECKS](docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES)).
+- To see what the tests prove for a candidate, run `dev evidence`. Read other reports with [`mara results read`](docs/results.mara.md).
 
 ## Work & intent tracking
 
@@ -42,7 +42,7 @@ Build with `dev build`, which writes `target/debug/mara`. Run one test suite wit
 
 ### Intent & enforcement (`.mara/`)
 
-- Read and change `docs/` with the installed Mara: its MCP tools, or the `mara` CLI where a skill names a command. When your change to the rules, schema or engine makes the installed release disagree, `pnpm nx run mara:validate` decides, because it builds `mara` from your worktree.
+- Read and change `docs/` with the installed Mara: its MCP tools, or the `mara` CLI where a skill names a command. When your change to the rules, schema or engine makes the installed release disagree, `dev assumptions` decides, because it builds `mara` from your worktree.
 - Ground before editing: `mara query view file-grounding --input path=<file-or-dir/>` for a path, or `mara query view grounding --id <ID>` for a requirement or decision. Read each item with `mara get <ID>`. If a path returns nothing, widen to its parent directory, then use `mara search`.
 - Write a new goal, requirement or decision before its production code. Keep a requirement, and a decision with `Enforcement`, Draft until its checks land, then accept it. An Accepted item that you change stays Accepted.
 - Start at [the docs index](docs/index.mara.md). Keep durable knowledge in `docs/**/*.mara.md` and list each page in the index. README, AGENTS.md and issues link to it.
@@ -96,29 +96,4 @@ Defaults for the children that this project's threads start, under the names `or
 - A new code language adds [its catalog entry, queries and table rows](docs/code.mara.md#add-a-built-in-language).
 - Code that suites of `mara` share goes in `crates/mara/tests/support/`, and each suite includes it by path. CI derives [suite selection](docs/distribution.mara.md#continuous-integration) from those includes ([ADR-TEST-SUPPORT-MODULES](docs/decisions.mara.md#01MAQ6TEC3K0DJX05RZMZB11DF)).
 - A new test runner adds [its table entry, tests and documentation](docs/results.mara.md#add-a-runner).
-- Keep README within 60 lines and AGENTS.md within 120 lines outside the managed Nx block.
-- The Nx block below names an Nx MCP server and `nx_docs`; neither is configured here.
-
-<!-- nx configuration start-->
-<!-- Leave the start & end comments to automatically receive updates. -->
-
-# General Guidelines for working with Nx
-
-- For navigating/exploring the workspace, invoke the `nx-workspace` skill first - it has patterns for querying projects, targets, and dependencies
-- When running tasks (for example build, lint, test, e2e, etc.), always prefer running the task through `nx` (i.e. `nx run`, `nx run-many`, `nx affected`) instead of using the underlying tooling directly
-- Prefix nx commands with the workspace's package manager (e.g., `pnpm nx build`, `npm exec nx test`) - avoids using globally installed CLI
-- You have access to the Nx MCP server and its tools, use them to help the user
-- For Nx plugin best practices, check `node_modules/@nx/<plugin>/PLUGIN.md`. Not all plugins have this file - proceed without it if unavailable.
-- NEVER guess CLI flags - always check nx_docs or `--help` first when unsure
-
-## Scaffolding & Generators
-
-- For scaffolding tasks (creating apps, libs, project structure, setup), ALWAYS invoke the `nx-generate` skill FIRST before exploring or calling MCP tools
-
-## When to use nx_docs
-
-- USE for: advanced config options, unfamiliar flags, migration guides, plugin configuration, edge cases
-- DON'T USE for: basic generator syntax (`nx g @nx/react:app`), standard commands, things you already know
-- The `nx-generate` skill handles generator discovery internally - don't call nx_docs just to look up generator syntax
-
-<!-- nx configuration end-->
+- Keep README within 60 lines and AGENTS.md within 120 lines.

@@ -74,7 +74,7 @@ export interface Installation {
 export function install(dir: string, { binary = true, addon: withAddon = true } = {}): Installation {
   if (withAddon && (addon === undefined || !existsSync(addon))) {
     throw new Error(
-      `the Node cases need the built addon at ${addon}: build it with \`nx run mara-node:build\``,
+      `the Node cases need the built addon at ${addon}: build it with \`dev addon\``,
     );
   }
   assert.ok(nativeName, `no native package for ${process.platform} ${process.arch}`);

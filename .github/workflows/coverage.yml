@@ -5,9 +5,9 @@ on:
   # Every test, from a build made from scratch.
   schedule:
     - cron: "23 2 * * *"
-  # After each merge, so that a pull request compares against a recent main. nx-rust decides
-  # whether it re-collects the affected tests or every test. No test reads the issues, so a merge
-  # of issues alone neither starts a refresh nor cancels the one of the code before it.
+  # After each merge, so that a pull request compares against a recent main. collect-coverage.sh
+  # decides whether it re-collects the affected tests or every test. No test reads the issues, so a
+  # merge of issues alone neither starts a refresh nor cancels the one of the code before it.
   push:
     branches: [main]
     paths-ignore: [".zban/**"]
@@ -45,8 +45,6 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
-      NX_DAEMON: "false"
-      NX_USE_LOCAL: "true"
       NEXTEST_PROFILE: ci-affected
     steps:
       - uses: actions/checkout@v7
@@ -58,7 +56,7 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5
-          key: souffle-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh', 'scripts/souffle-records.patch') }}
+          key: souffle-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('souffle/build.sh', 'souffle/records.patch') }}
 
       # The host tests are part of the baseline: Soufflé's WebAssembly module, Chromium and the
       # grammars, as the hosts job of checks.yml sets them up.
@@ -67,7 +65,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5-wasm
-          key: souffle-wasm-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle-wasm.sh', 'scripts/souffle-records.patch', 'scripts/souffle-emscripten.patch', 'scripts/souffle-wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
+          key: souffle-wasm-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('souffle/build-wasm.sh', 'souffle/records.patch', 'souffle/emscripten.patch', 'souffle/wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
       - name: Install the Emscripten SDK
         if: steps.souffle-wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/emscripten
@@ -75,8 +73,8 @@ jobs:
         uses: ./.github/actions/host-prerequisites
 
       # A refresh starts from the newest baseline and from the builds of the dependencies, which
-      # nx-rust keeps in target/affected/build-local. The nightly run restores neither, so that
-      # nothing stale outlives a night.
+      # scripts/collect-coverage.sh keeps in target/affected/build-local. The nightly run restores
+      # neither, so that nothing stale outlives a night.
       - name: Restore the newest baseline
         if: env.FULL != 'true'
         uses: actions/cache/restore@v6
@@ -85,9 +83,8 @@ jobs:
           path: &baseline-paths |
             target/affected/bin/cargo-affected
             target/affected/coverage.db
-            target/affected/nx-rust-context.json
-          key: affected-v2-${{ runner.arch }}-${{ github.sha }}-
-          restore-keys: affected-v2-${{ runner.arch }}-
+          key: affected-v3-${{ runner.arch }}-${{ github.sha }}-
+          restore-keys: affected-v3-${{ runner.arch }}-
       - name: Restore the builds of the dependencies
         id: builds
         if: env.FULL != 'true'
@@ -98,7 +95,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target/affected/build-local
-          key: affected-build-v2-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/workspace-hack/Cargo.toml') }}
+          key: affected-build-v3-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/workspace-hack/Cargo.toml') }}
       # After the baseline, whose copy of the tool may be of an earlier pin.
       - name: Restore cargo-affected
         id: tool
@@ -122,22 +119,22 @@ jobs:
         run: |
           rustup component add llvm-tools
           export PATH="$PWD/target/affected/bin:$PATH"
-          collect() { pnpm nx run cargo-workspace:coverage-baseline --output-style=static "$@"; }
-          record=target/affected/nx-rust-context.json
+          collect() { scripts/collect-coverage.sh "$@"; }
+          record=target/affected/coverage.db
           log=$RUNNER_TEMP/collect.log
           source scripts/coverage-baseline-kept.sh
           if [[ "$FULL" == true ]]; then
-            collect --fullCollect
+            collect --full
             echo "full=true" >> "$GITHUB_OUTPUT"
           elif collect 2>&1 | tee "$log"; then
-            # nx-rust collects every test by itself where re-collecting the affected ones would
-            # leave whole crates to run, and says so.
-            if grep -q 'collects the coverage of every test' "$log"; then
+            # scripts/collect-coverage.sh collects every test by itself where re-collecting the
+            # affected ones would leave whole crates to run, and says so.
+            if grep -q 'collect-coverage: collecting every test' "$log"; then
               echo "full=true" >> "$GITHUB_OUTPUT"
             fi
           elif [[ ! -s $record ]]; then
             echo "the refresh lost the baseline; collecting every test" >&2
-            collect --fullCollect
+            collect --full
             echo "full=true" >> "$GITHUB_OUTPUT"
           # A merge that changes no test's coverage stores nothing, which cargo-affected reports as
           # a failure with the baseline intact.
@@ -150,7 +147,7 @@ jobs:
 
       # Before publication, so that pull requests keep the previous baseline when this fails. The
       # check needs every test collected at HEAD, which only a full collection gives: the one
-      # asked for, the one nx-rust chose, or the one after a lost baseline.
+      # asked for, the one collect-coverage.sh chose, or the one after a lost baseline.
       - name: Check which tests the baseline selects
         if: steps.collect.outputs.full == 'true'
         run: |
@@ -188,7 +185,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: *baseline-paths
-          key: affected-v2-${{ runner.arch }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: affected-v3-${{ runner.arch }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       # Once per lockfile and toolchain. A fresh checkout rebuilds the workspace's own crates, so
       # only the dependencies are worth keeping.
       - name: Remove workspace artifacts before saving dependencies

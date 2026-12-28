@@ -1,7 +1,7 @@
 // scripts/test-evidence.mjs (ADR-TEST-EVIDENCE) in a disposable repository, with stand-ins for
-// `pnpm`, whose suites write the reports of a plan, and for `cargo`, whose `mara` reads them as rows
-// and answers each query with the rows of the plan, two to a page. The report of a crate holds its rows
-// behind the ID of its run, as nextest writes it.
+// `pnpm` (Vitest) and `cargo` (`nextest`, `metadata`, and `mara`), whose suites write the reports
+// of a plan and whose `mara` reads them as rows and answers each query with the rows of the plan,
+// two to a page. The nextest report holds its rows behind the ID of its run, as nextest writes it.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -11,17 +11,19 @@ import { type TestContext, test } from "vitest";
 import { environment, git, run, temporaryDirectory } from "./support.ts";
 
 const SCRIPT = fileURLToPath(new URL("../../../scripts/test-evidence.mjs", import.meta.url));
-const ENGINE = "target/nx-rust/junit/mara-engine.xml";
+const NEXTEST = "target/nextest/default/junit.xml";
 const NPM = "target/vitest/mara-npm.json";
 const HARNESS = "mara-engine::diagnostic_memory diagnostic_memory";
 
 type Row = (string | number)[];
 
 interface Plan {
-  // What `pnpm run test` writes, by path, before it exits with the status.
+  // What the test runners write, by path, before they exit with the status.
   writes: Record<string, unknown>;
   status: number;
-  // The run ID that the suites print, where another run wrote the report of the crate.
+  // Exit status for `cargo test --doc` when it differs from `status`.
+  doctestStatus?: number;
+  // The run ID that nextest prints, where another run wrote the JUnit report.
   printed?: string;
   answers: Record<string, Row[]>;
 }
@@ -34,7 +36,7 @@ const executed = (state: string, missing = ""): Row =>
     : ["", 0, "", "", 0, 0, "", state, missing];
 
 const passing: Plan = {
-  writes: { [ENGINE]: [caseRow(HARNESS)], [NPM]: [caseRow("adds")] },
+  writes: { [NEXTEST]: [caseRow(HARNESS)], [NPM]: [caseRow("adds")] },
   status: 0,
   answers: {
     "test-results": [linked("pass"), linked("pass"), linked("not_run")],
@@ -48,23 +50,37 @@ const fs = require("node:fs");
 const path = require("node:path");
 const plan = JSON.parse(fs.readFileSync(process.env.PLAN, "utf8"));
 fs.appendFileSync(process.env.CALLS, JSON.stringify(["pnpm", ...process.argv.slice(2)]) + "\\n");
-console.log("Nextest run ID " + (plan.printed ?? "run-1") + " with nextest profile: default");
 for (const [name, content] of Object.entries(plan.writes)) {
+  if (name.endsWith(".xml")) continue;
   const file = name === "${NPM}" ? process.env.MARA_NPM_TEST_REPORT : name;
-  const head = name.endsWith(".xml") ? '<testsuites name="nextest-run" uuid="run-1">\\n' : "";
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, head + JSON.stringify(content));
+  fs.writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content));
 }
 process.exit(plan.status);
 `;
 
 const CARGO = `#!/usr/bin/env node
 const fs = require("node:fs");
+const path = require("node:path");
 const plan = JSON.parse(fs.readFileSync(process.env.PLAN, "utf8"));
 const args = process.argv.slice(2);
 if (args[0] === "metadata") {
   console.log(JSON.stringify({ packages: [{ name: "mara-engine" }] }));
   process.exit();
+}
+if (args[0] === "nextest") {
+  fs.appendFileSync(process.env.CALLS, JSON.stringify(["cargo", ...args]) + "\\n");
+  console.log("Nextest run ID " + (plan.printed ?? "run-1") + " with nextest profile: default");
+  for (const [name, content] of Object.entries(plan.writes)) {
+    if (!name.endsWith(".xml")) continue;
+    fs.mkdirSync(path.dirname(name), { recursive: true });
+    fs.writeFileSync(name, '<testsuites name="nextest-run" uuid="run-1">\\n' + JSON.stringify(content));
+  }
+  process.exit(plan.status);
+}
+if (args[0] === "test") {
+  fs.appendFileSync(process.env.CALLS, JSON.stringify(["cargo", ...args]) + "\\n");
+  process.exit(plan.doctestStatus ?? plan.status);
 }
 const mara = args.slice(args.indexOf("--") + 1);
 fs.appendFileSync(process.env.CALLS, JSON.stringify(mara) + "\\n");
@@ -89,7 +105,8 @@ function project(t: TestContext) {
   };
   write(path.join(bin, "pnpm"), PNPM, 0o755);
   write(path.join(bin, "cargo"), CARGO, 0o755);
-  write(path.join(root, "scripts", "cached-souffle.sh"), "#!/bin/sh\n", 0o755);
+  write(path.join(root, "souffle", "cached.sh"), "#!/bin/sh\n", 0o755);
+  fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
   fs.copyFileSync(SCRIPT, path.join(root, "scripts", "test-evidence.mjs"));
   write(path.join(root, ".gitignore"), "/target/\n");
   const base = environment(directory);
@@ -126,20 +143,39 @@ function project(t: TestContext) {
 }
 
 const marksComplete = (calls: string[][]) => calls.some((call) => call.includes("--complete"));
+const maraCalls = (calls: string[][]) =>
+  calls.filter((call) => call[0] !== "cargo" && call[0] !== "pnpm");
 
 // @mara verifies ADR-TEST-EVIDENCE
 test("one run combines the reports of every suite for one candidate", async (t) => {
   const { commit, read, run } = project(t);
   const { status, output, calls } = await run(passing);
   assert.equal(status, 0, output);
-  assert.deepEqual(calls[0], ["pnpm", "run", "test", "--skip-nx-cache"]);
+  assert.deepEqual(calls[0], [
+    "cargo",
+    "nextest",
+    "run",
+    "--locked",
+    "--no-tests",
+    "pass",
+    "--workspace",
+  ]);
+  assert.deepEqual(calls[1], ["cargo", "test", "--locked", "--workspace", "--doc"]);
+  assert.deepEqual(calls[2], [
+    "pnpm",
+    "exec",
+    "vitest",
+    "run",
+    "--config",
+    "packages/mara-npm/vitest.config.ts",
+  ]);
   assert.deepEqual(read("cases.json"), [caseRow(HARNESS), caseRow("adds")]);
   for (const [name, rows] of Object.entries(passing.answers)) {
     assert.deepEqual(read(`${name}.json`), rows);
   }
   assert.deepEqual(read("run.json"), {
     candidate: commit,
-    suites: ["mara-engine", "mara-npm"],
+    suites: ["crates", "mara-npm"],
     passed: true,
     complete: true,
   });
@@ -148,7 +184,7 @@ test("one run combines the reports of every suite for one candidate", async (t) 
     reads.map((call) => call[call.indexOf("--candidate") + 1]),
     [commit, commit],
   );
-  const queries = calls.slice(1).filter((call) => call[0] !== "results");
+  const queries = maraCalls(calls).filter((call) => call[0] !== "results");
   assert.deepEqual(
     new Set(queries.map((call) => call.slice(0, 3).join(" "))),
     new Set([
@@ -168,10 +204,10 @@ test("one run combines the reports of every suite for one candidate", async (t) 
 // @mara verifies ADR-TEST-EVIDENCE
 test("the report of an earlier run never stands for a suite that wrote none", async (t) => {
   const { evidence, run } = project(t);
-  const { [ENGINE]: engine, [NPM]: npm } = passing.writes;
+  const { [NEXTEST]: engine, [NPM]: npm } = passing.writes;
   for (const [missing, writes] of [
-    ["mara-npm", { [ENGINE]: engine }],
-    ["mara-engine", { [NPM]: npm }],
+    ["mara-npm", { [NEXTEST]: engine }],
+    ["crates", { [NPM]: npm }],
   ] as const) {
     for (const status of [0, 1]) {
       assert.equal((await run(passing)).status, 0);
@@ -181,7 +217,7 @@ test("the report of an earlier run never stands for a suite that wrote none", as
         assert.equal(result.status, 1, result.output);
         assert.match(result.stderr, new RegExp(`no evidence: no report of ${missing}$`, "m"));
         assert.equal(fs.existsSync(evidence), false);
-        assert.equal(result.calls.length, 1, "nothing was read");
+        assert.equal(maraCalls(result.calls).length, 0, "nothing was read");
       }
     }
   }
@@ -197,19 +233,24 @@ test("a report that another run left during this one is no evidence", async (t) 
 
   const { status, stderr, calls } = await run({ ...passing, printed: "run-2" });
   assert.equal(status, 1);
-  assert.match(stderr, /another run replaced the report of mara-engine/);
+  assert.match(stderr, /another run replaced the report of crates/);
   assert.equal(fs.existsSync(evidence), false);
-  assert.equal(calls.length, 1, "nothing was read");
+  assert.equal(maraCalls(calls).length, 0, "nothing was read");
 });
 
 // @mara verifies ADR-TEST-EVIDENCE
 test("a failed run fails and its reports are not marked complete", async (t) => {
   const { read, run } = project(t);
-  const { status, output, calls } = await run({ ...passing, status: 1 });
-  assert.equal(status, 1);
-  assert.match(output, /a suite failed/);
-  assert.equal(marksComplete(calls), false);
-  assert.equal(read("run.json").complete, false);
+  for (const plan of [
+    { ...passing, status: 1 },
+    { ...passing, doctestStatus: 1 },
+  ]) {
+    const { status, output, calls } = await run(plan);
+    assert.equal(status, 1);
+    assert.match(output, /a suite failed/);
+    assert.equal(marksComplete(calls), false);
+    assert.equal(read("run.json").complete, false);
+  }
 });
 
 // @mara verifies ADR-TEST-EVIDENCE
@@ -229,11 +270,47 @@ test("the run of some suites is partial and leaves out the other reports", async
     "mara-npm",
   );
   assert.equal(status, 0, output);
-  assert.deepEqual(calls[0], ["pnpm", "run", "test", "--skip-nx-cache", "--projects=mara-npm"]);
+  assert.deepEqual(calls[0], [
+    "pnpm",
+    "exec",
+    "vitest",
+    "run",
+    "--config",
+    "packages/mara-npm/vitest.config.ts",
+  ]);
   assert.deepEqual(read("cases.json"), [caseRow("adds")]);
   assert.equal(marksComplete(calls), false);
   assert.match(output, /PARTIAL evidence, only of mara-npm/);
   assert.match(output, /missing: test_case/);
+
+  const singleCrate = await run(
+    {
+      ...passing,
+      writes: { [NEXTEST]: [caseRow(HARNESS)] },
+    },
+    "mara-engine",
+  );
+  assert.equal(singleCrate.status, 0, singleCrate.output);
+  assert.deepEqual(singleCrate.calls[0], [
+    "cargo",
+    "nextest",
+    "run",
+    "--locked",
+    "--no-tests",
+    "pass",
+    "-p",
+    "mara-engine",
+  ]);
+  assert.deepEqual(singleCrate.calls[1], [
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "mara-engine",
+    "--doc",
+  ]);
+  assert.equal(marksComplete(singleCrate.calls), false);
+
   assert.equal((await run(passing, "mara-browser")).status, 2);
 });
 
@@ -254,7 +331,7 @@ test("a contradicted contract and an unexplained case fail the run", async (t) =
       /unmatched case: ambiguous other/,
     ],
     [
-      { ...passing, writes: { ...passing.writes, [ENGINE]: [caseRow("tests")] } },
+      { ...passing, writes: { ...passing.writes, [NEXTEST]: [caseRow("tests")] } },
       /not reported: mara-engine::diagnostic_memory/,
     ],
   ];

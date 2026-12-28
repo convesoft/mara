@@ -10,29 +10,22 @@ import { root } from "../scripts/packages.mjs";
 import { environment, temporaryDirectory } from "./support.ts";
 
 const refusal = "Error: refusing to overwrite stored coverage\n";
-const stored = "coverage-baseline: cargo-affected failed and stored nothing\n";
 const passed = "     Summary [   1.204s] 6 tests run: 6 passed, 771 skipped\n";
 const failed = "     Summary [   1.204s] 6 tests run: 5 passed, 1 failed, 771 skipped\n";
 const outputs: [string, string, boolean][] = [
-  ["every test passed", passed + refusal + stored, true],
-  ["one test passed", passed.replace("6 tests run: 6", "1 test run: 1") + refusal + stored, true],
+  ["every test passed", passed + refusal, true],
+  ["one test passed", passed.replace("6 tests run: 6", "1 test run: 1") + refusal, true],
   [
     "the summary is coloured",
     passed.replace("Summary", "\x1b[32;1mSummary\x1b[0m").replace(/6/g, "\x1b[1m6\x1b[0m") +
-      refusal +
-      stored,
+      refusal,
     true,
   ],
-  ["a test failed", failed + refusal + stored, false],
-  ["the last of two summaries has a failed test", passed + failed + refusal + stored, false],
-  [
-    "the run was cancelled",
-    passed.replace("6 tests run: 6", "2/6 tests run: 2") + refusal + stored,
-    false,
-  ],
-  ["no test ran", refusal + stored, false],
-  ["cargo-affected failed otherwise", passed + stored, false],
-  ["the baseline changed", passed + refusal, false],
+  ["a test failed", failed + refusal, false],
+  ["the last of two summaries has a failed test", passed + failed + refusal, false],
+  ["the run was cancelled", passed.replace("6 tests run: 6", "2/6 tests run: 2") + refusal, false],
+  ["no test ran", refusal, false],
+  ["cargo-affected failed otherwise", passed, false],
 ];
 
 // A repository with one commit on `main` that its origin has too.
@@ -56,11 +49,25 @@ function repository(t: TestContext) {
     return git("rev-parse", "HEAD");
   };
   fs.mkdirSync(bin);
-  fs.mkdirSync(main);
+  fs.mkdirSync(path.join(main, "scripts"), { recursive: true });
   git("init", "--quiet", "--initial-branch=main");
   git("init", "--quiet", "--bare", "../origin.git");
   git("remote", "add", "origin", "../origin.git");
   fs.writeFileSync(path.join(main, ".gitignore"), "target\n");
+  fs.writeFileSync(
+    path.join(main, "scripts", "collect-coverage.sh"),
+    `#!/bin/sh
+if [ "$1" = --full ]; then
+  mkdir -p target/affected
+  echo full >target/affected/coverage.db
+  exit 0
+fi
+eval "\${DURING:-}"
+cat "$OUTPUT"
+exit 1
+`,
+    { mode: 0o755 },
+  );
   const first = commit("code");
   git("branch", "--quiet", "--set-upstream-to=origin/main");
   return { directory, main, bin, env, git, commit, first };
@@ -75,17 +82,17 @@ function refresh(
 ) {
   const affected = path.join(main, "target", "affected");
   fs.mkdirSync(affected, { recursive: true });
-  fs.writeFileSync(path.join(affected, "nx-rust-context.json"), "{}");
+  fs.writeFileSync(path.join(affected, "coverage.db"), "db");
   fs.writeFileSync(path.join(directory, "output"), output);
   const standIn = (name: string, text: string) =>
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
   standIn("berth", 'exec "$@"');
   standIn("cargo", "exit 0");
-  standIn("pnpm", `[ "$1" = nx ] || exit 0\n${during}\ncat "$OUTPUT"\nexit 1`);
+  standIn("pnpm", "exit 0");
   const script = path.join(scripts, "refresh-coverage-baseline.sh");
   const result = spawnSync(script, {
     cwd: main,
-    env: { ...env, OUTPUT: path.join(directory, "output"), SCRIPTS: scripts },
+    env: { ...env, OUTPUT: path.join(directory, "output"), SCRIPTS: scripts, DURING: during },
     encoding: "utf8",
   });
   return { ...result, done: fs.existsSync(path.join(affected, "refreshed-commit")) };
@@ -98,13 +105,28 @@ for (const [name, output, kept] of outputs) {
   });
 }
 
+test("a refresh collects every test when a failed refresh loses the baseline", (t) => {
+  const checkout = repository(t);
+  const result = refresh(
+    checkout,
+    passed + refusal,
+    path.join(root, "scripts"),
+    "rm -f target/affected/coverage.db",
+  );
+  assert.deepEqual([result.status, result.done], [0, true], result.stderr);
+  assert.equal(
+    fs.readFileSync(path.join(checkout.main, "target", "affected", "coverage.db"), "utf8").trim(),
+    "full",
+  );
+});
+
 test("a refresh ends as usual when the worktree of its script is removed during it", (t) => {
   const checkout = repository(t);
   const scripts = path.join(checkout.directory, "scripts");
   fs.mkdirSync(scripts);
   for (const name of ["refresh-coverage-baseline.sh", "coverage-baseline-kept.sh"])
     fs.copyFileSync(path.join(root, "scripts", name), path.join(scripts, name));
-  const result = refresh(checkout, passed + refusal + stored, scripts, 'rm -r "$SCRIPTS"');
+  const result = refresh(checkout, passed + refusal, scripts, 'rm -r "$SCRIPTS"');
   assert.ok(!fs.existsSync(scripts));
   assert.deepEqual([result.status, result.done], [0, true], result.stderr);
 });
@@ -112,7 +134,7 @@ test("a refresh ends as usual when the worktree of its script is removed during 
 test("a refresh leaves a checkout alone that has changes or is on another branch", (t) => {
   const checkout = repository(t);
   const skipped = () => {
-    const result = refresh(checkout, passed + refusal + stored);
+    const result = refresh(checkout, passed + refusal);
     assert.deepEqual([result.status, result.done], [0, false], result.stderr);
     assert.match(result.stderr, /is not on a clean main; nothing collected/);
   };
@@ -129,7 +151,7 @@ test("a refresh leaves a checkout alone that has changes or is on another branch
 test("a refresh ends with Git's error when Git cannot tell whether the checkout is clean", (t) => {
   const checkout = repository(t);
   checkout.git("config", "status.showUntrackedFiles", "unknown");
-  const result = refresh(checkout, passed + refusal + stored);
+  const result = refresh(checkout, passed + refusal);
   assert.notEqual(result.status, 0);
   assert.ok(!result.done);
   assert.match(result.stderr, /fatal: bad config variable 'status.showuntrackedfiles'/);

@@ -1,8 +1,8 @@
 // The check of Cargo's target directory that `pack.mjs dispatcher` and
-// `packages/mara-browser/copy-module.mjs` share. `mara-wasm:build` declares its module at `target/`
-// of the workspace, where Nx restores a cached build. When Cargo writes elsewhere, through
-// `CARGO_TARGET_DIR` or `build.target-dir`, the module in Cargo's directory may be older than the
-// build that Nx restored, so both refuse (mara-6z7bjs).
+// `packages/mara-browser/copy-module.mjs` share. Both scripts read the built WebAssembly module
+// from `target/` of the workspace. When Cargo writes elsewhere, through `CARGO_TARGET_DIR` or
+// `build.target-dir`, the module in `target/` may be older than this build, so both refuse
+// (mara-6z7bjs).
 
 import { realpathSync } from "node:fs";
 import path from "node:path";
@@ -25,8 +25,8 @@ export function targetDirectoryProblem(root, targetDirectory, action) {
     return undefined;
   }
   return (
-    `Cargo writes to ${targetDirectory}, not ${expected}, where mara-wasm:build leaves the ` +
-    "module that Nx stores, so the package could get a module that this build did not write. " +
+    `Cargo writes to ${targetDirectory}, not ${expected}, where the browser module is read ` +
+    "from, so the package could get a module that this build did not write. " +
     `${action} without CARGO_TARGET_DIR or build.target-dir (mara-6z7bjs).`
   );
 }

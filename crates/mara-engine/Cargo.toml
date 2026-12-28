@@ -22,7 +22,3 @@ workspace-hack = { version = "0.4.1-rc.4", path = "../workspace-hack" }
 [[test]]
 name = "diagnostic_memory"
 harness = false
-
-# The `wasm32` architecture check of the local checks: `nx run mara-engine:build:wasm32`.
-[package.metadata.nx.targets.build.configurations.wasm32]
-targetTriple = "wasm32-unknown-unknown"

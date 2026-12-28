@@ -8,19 +8,18 @@
 # A baseline is stale when its last refresh is 10 or more commits behind `main`, not counting those
 # that change only the issues in `.zban/`, which no test reads, or when a commit since changed
 # `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`: cargo-affected refuses a baseline of other
-# dependencies or another toolchain, and nx-rust runs every test of a crate whose manifest differs.
-# `--force` collects every test again.
+# dependencies or another toolchain. `--force` collects every test again.
 #
 # A refresh re-collects the tests that the commits since the last one affect, or every test where
-# nx-rust finds that necessary. After commits that change no Rust code cargo-affected has nothing
-# to store and ends with an error, and nx-rust keeps the baseline and its record. The script accepts
-# that failure by the two messages that name it, and only if every test that ran passed, since
-# cargo-affected reports the same when a test failed. After another failure it collects every test
-# if the record is gone, and otherwise fails, since the record also stays where no collection
-# started, as without a tool or while another collection holds the lock. The commit of the last
-# refresh is kept beside the baseline, since the database names only the commits at which coverage
-# was stored. It runs with 8 test threads through Berth where that is installed, so that other work
-# on the machine goes on.
+# scripts/collect-coverage.sh finds that necessary. After commits that change no Rust code
+# cargo-affected has nothing to store and ends with an error while keeping the baseline intact. The
+# script accepts that failure by the message that names it, and only if every test that ran passed,
+# since cargo-affected reports the same when a test failed. After another failure it collects every
+# test if the database is gone, and otherwise fails, since the database also stays where no
+# collection started, as without a tool or while another collection holds the lock. The commit of
+# the last refresh is kept beside the baseline, since the database names only the commits at which
+# coverage was stored. It runs with 8 test threads through Berth where that is installed, so that
+# other work on the machine goes on.
 set -euo pipefail
 
 # First, because the worktree of this script can be removed or switched while the script waits for
@@ -62,9 +61,9 @@ warm() {
         || echo "refresh-coverage-baseline: cannot build the tests; worktrees copy older builds" >&2
 }
 
-record=target/affected/nx-rust-context.json
+baseline=target/affected/coverage.db
 refreshed=target/affected/refreshed-commit
-if [[ $force == false && -s target/affected/coverage.db && -s $record && -s $refreshed ]]; then
+if [[ $force == false && -s $baseline && -s $refreshed ]]; then
     last=$(< "$refreshed")
     if git cat-file -e "$last^{commit}" 2> /dev/null; then
         behind=$(git rev-list --count "$last..HEAD" -- . ':(exclude).zban')
@@ -79,20 +78,19 @@ if [[ $force == false && -s target/affected/coverage.db && -s $record && -s $ref
 fi
 
 collect() {
-    NX_DAEMON=false NX_USE_LOCAL=true NEXTEST_TEST_THREADS=8 ${queue[@]+"${queue[@]}"} \
-        pnpm nx run cargo-workspace:coverage-baseline --output-style=static "$@"
+    NEXTEST_TEST_THREADS=8 ${queue[@]+"${queue[@]}"} scripts/collect-coverage.sh "$@"
 }
 pnpm install --frozen-lockfile > /dev/null
 warm
 if [[ $force == true ]]; then
-    collect --fullCollect
+    collect --full
 else
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     if ! collect 2>&1 | tee "$log"; then
-        if [[ ! -s $record ]]; then
+        if [[ ! -s $baseline ]]; then
             echo "refresh-coverage-baseline: the refresh lost the baseline; collecting every test" >&2
-            collect --fullCollect
+            collect --full
         elif baseline_kept "$log"; then
             echo "refresh-coverage-baseline: nothing new to store; the baseline is kept"
         else
@@ -101,4 +99,5 @@ else
         fi
     fi
 fi
+mkdir -p "$(dirname "$refreshed")"
 echo "$start" > "$refreshed"

@@ -30,8 +30,6 @@ jobs:
       # from the binaries and build cache on disposable runners.
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
-      NX_DAEMON: "false"
-      NX_USE_LOCAL: "true"
     steps:
       - name: Reject an unknown suite or shard before any check can be skipped
         env:
@@ -42,7 +40,7 @@ jobs:
           [[ "$SUITE" =~ ^(hosts|native|release)$ ]]
           [[ "$SHARD" =~ ^[1-9]$ && "$SHARDS" =~ ^[1-9]$ ]] && (( SHARD <= SHARDS ))
 
-      # Full history and tags: the conversion tests and the key of `mara:test` read `v0.3.0`.
+      # Full history and tags: the conversion tests read `v0.3.0`.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -115,7 +113,7 @@ jobs:
             target/wasm32-unknown-unknown
           key: ${{ steps.cache.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/workspace-hack/Cargo.toml') }}
           restore-keys: ${{ steps.cache.outputs.prefix }}
-      # Soufflé comes only from its own entry: scripts/build-souffle.sh keeps an existing binary that
+      # Soufflé comes only from its own entry: souffle/build.sh keeps an existing binary that
       # passes its checks, so a binary of an older script must not be restored.
       - name: Restore Soufflé
         id: souffle
@@ -126,9 +124,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5
-          key: souffle-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle.sh', 'scripts/souffle-records.patch') }}
+          key: souffle-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('souffle/build.sh', 'souffle/records.patch') }}
 
-      # Soufflé's WebAssembly module, likewise from its own entry: scripts/build-souffle-wasm.sh
+      # Soufflé's WebAssembly module, likewise from its own entry: souffle/build-wasm.sh
       # keeps an existing module that passes its smoke run. The script pins the Emscripten SDK, and
       # the patches, the smoke run and the output-size guard that the smoke run checks are its inputs.
       - name: Restore Soufflé's WebAssembly module
@@ -138,7 +136,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: target/souffle-2.5-wasm
-          key: souffle-wasm-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-souffle-wasm.sh', 'scripts/souffle-records.patch', 'scripts/souffle-emscripten.patch', 'scripts/souffle-wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
+          key: souffle-wasm-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('souffle/build-wasm.sh', 'souffle/records.patch', 'souffle/emscripten.patch', 'souffle/wasm-smoke.mjs', 'packages/mara-browser/output-limit.js') }}
 
       - name: Restore the newest baseline for this architecture
         background: true
@@ -148,13 +146,12 @@ jobs:
           path: |
             target/affected/bin/cargo-affected
             target/affected/coverage.db
-            target/affected/nx-rust-context.json
           # No key matches exactly: each baseline's key ends in the number of its run. The newest
           # of the base commit comes first, then the newest of any commit.
-          key: affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
+          key: affected-v3-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
           restore-keys: |
-            affected-v2-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
-            affected-v2-${{ runner.arch }}-
+            affected-v3-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}-
+            affected-v3-${{ runner.arch }}-
 
       # Waits for every background step above and fails the job when one of them failed. Their
       # outputs and the tools exist only from here on.
@@ -179,7 +176,7 @@ jobs:
           path: *toolchain-paths
           key: ${{ steps.toolchain.outputs.cache-primary-key }}
 
-      # The Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, only to build
+      # The Emscripten SDK of the version that souffle/build-wasm.sh pins, only to build
       # the module.
       - name: Install the Emscripten SDK
         if: steps.job.outputs.hosts == 'true' && steps.scope.outputs.browser == 'true' && steps.souffle-wasm.outputs.cache-hit != 'true'
@@ -216,10 +213,11 @@ jobs:
           BROWSER: ${{ steps.scope.outputs.browser }}
           SHARD: ${{ inputs.shard }}
           SHARDS: ${{ inputs.shards }}
-          NX_RUST_TEST_MODE: full
         run: |
           if (( SHARD == 1 )); then
-            pnpm nx run-many -t validate zban-check --skip-nx-cache --output-style=static
+            souffle/cached.sh native
+            cargo run --locked --quiet --bin mara -- --no-daemon project validate
+            zban check
           fi
           if [[ "$SCOPE" == validate ]]; then exit 0; fi
 
@@ -229,13 +227,16 @@ jobs:
           # also runs the npm tests, beside its own: two of those take most of its time and leave
           # cores idle.
           if [[ "$SCOPE" == full ]]; then
-            pnpm nx run-many -t build -p mara-browser mara-node --output-style=static
             # The tests of the library install native Soufflé. The validation builds it in the
             # first job. Another job has it only from the cache, which a change to its build empties.
-            pnpm nx run cargo-workspace:souffle --output-style=static
+            souffle/cached.sh native
+            souffle/cached.sh wasm
+            cargo build --locked --release --target wasm32-unknown-unknown --package mara-wasm
+            node packages/mara-browser/copy-module.mjs
+            cargo build --locked --package mara-node
             npm=
             if (( SHARD == SHARDS )); then
-              pnpm nx run-many -t test -p mara-npm --skip-nx-cache --output-style=static &
+              pnpm exec vitest run --config packages/mara-npm/vitest.config.ts &
               npm=$!
             fi
             hosts=0
@@ -245,7 +246,11 @@ jobs:
           fi
           if [[ "$SCOPE" == suites ]]; then
             if [[ "$BROWSER" == true ]]; then
-              pnpm nx run-many -t build -p mara-browser mara-node --output-style=static
+              souffle/cached.sh native
+              souffle/cached.sh wasm
+              cargo build --locked --release --target wasm32-unknown-unknown --package mara-wasm
+              node packages/mara-browser/copy-module.mjs
+              cargo build --locked --package mara-node
             fi
             read -ra names <<< "$SUITES"
             targets=()
@@ -257,7 +262,17 @@ jobs:
           # Coverage does not reach the code that runs inside Node or a browser, so changes to the
           # packages and the addon run the host tests by path, beside the other affected tests.
           if [[ "$SCOPE" == packages || "$SCOPE" == node ]]; then
-            NEXTEST_PROFILE=ci-units pnpm nx affected -t test --base="$BASE" --head=HEAD --skip-nx-cache --output-style=static
+            souffle/cached.sh native
+            souffle/cached.sh wasm
+            cargo build --locked --release --target wasm32-unknown-unknown --package mara-wasm
+            node packages/mara-browser/copy-module.mjs
+            cargo build --locked --package mara-node
+            if [[ "$SCOPE" == packages ]]; then
+              pnpm exec vitest run --config packages/mara-npm/vitest.config.ts
+              cargo nextest run --locked --workspace --profile ci-units
+            else
+              cargo nextest run --locked --package mara-node --profile ci-units --no-tests pass
+            fi
             integrations='binary_id(=mara::hosts)'
             if [[ "$SCOPE" == node ]]; then integrations='binary_id(=mara::hosts) & test(/^library_/)'; fi
             cargo nextest run --locked --workspace --profile ci-functional -E "$integrations"
@@ -266,17 +281,30 @@ jobs:
 
           # The nightly baseline holds the coverage of every test under ci-affected, the CLI's
           # integration tests with the `mara` they start among them. Without a usable baseline
-          # nx-rust runs the full suites of the affected projects under the same profile.
-          if [[ -x target/affected/bin/cargo-affected && -s target/affected/coverage.db && -s target/affected/nx-rust-context.json ]]; then
-            export PATH="$PWD/target/affected/bin:$PATH"
-            export NX_RUST_TEST_MODE=affected
-          fi
-          export NEXTEST_PROFILE=ci-affected
+          # every test runs under the same profile.
           if [[ "$SCOPE" == in-process ]]; then
-            pnpm nx run mara-in-process:test --skip-nx-cache --output-style=static
+            if [[ -x target/affected/bin/cargo-affected && -s target/affected/coverage.db ]]; then
+              PATH="$PWD/target/affected/bin:$PATH" NEXTEST_PROFILE=ci-affected \
+                cargo affected run -- --locked --package mara-in-process
+            else
+              cargo nextest run --locked --package mara-in-process --profile ci-affected
+            fi
             exit 0
           fi
-          pnpm nx affected -t test --base="$BASE" --head=HEAD --skip-nx-cache --output-style=static
+
+          souffle/cached.sh native
+          souffle/cached.sh wasm
+          cargo build --locked --release --target wasm32-unknown-unknown --package mara-wasm
+          node packages/mara-browser/copy-module.mjs
+          cargo build --locked --package mara-node
+          if [[ -x target/affected/bin/cargo-affected && -s target/affected/coverage.db ]]; then
+            PATH="$PWD/target/affected/bin:$PATH" NEXTEST_PROFILE=ci-affected \
+              cargo affected run -- --workspace --locked -E 'not binary_id(=mara::performance)'
+          else
+            cargo nextest run --locked --workspace --profile ci-affected -E 'not binary_id(=mara::performance)'
+          fi
+          cargo test --locked --workspace --doc
+          dev test --project packages/mara-npm --changed --base "$BASE"
 
           # The baseline leaves the performance binary out. Its debug run is short: keep it whole.
           cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'binary_id(=mara::performance)'
@@ -292,7 +320,7 @@ jobs:
           SHARD: ${{ inputs.shard }}
           SHARDS: ${{ inputs.shards }}
         run: |
-          pnpm nx run cargo-workspace:souffle --output-style=static
+          souffle/cached.sh native
           cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()' --partition "hash:$SHARD/$SHARDS"
           if (( SHARD == 1 )); then cargo test --locked --workspace --doc; fi
 
@@ -300,29 +328,36 @@ jobs:
         if: inputs.suite == 'release' && steps.scope.outputs.scope != 'validate'
         env:
           SCOPE: ${{ steps.scope.outputs.scope }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          CARGO_BUILD_WARNINGS: deny
         run: |
-          # Nx treats changes to a crate's own tests as affecting its
-          # dependents. For private tests only their owner needs linting.
+          cargo fmt --all -- --check
+          oxfmt --check .
+          oxlint
+          tsc --noEmit --project packages/mara-npm/tests/tsconfig.json
+          tsc --noEmit --project crates/mara/tests/hosts/node/tsconfig.json
+          cargo hakari generate --diff
+          cargo hakari manage-deps --dry-run
+          # For private tests only their owner needs linting.
           case "$SCOPE" in
-            full) tasks=(run-many) ;;
-            suites) tasks=(run-many -p mara) ;;
-            in-process) tasks=(run-many -p mara-in-process) ;;
-            node) tasks=(run-many -p mara-node) ;;
-            *) tasks=(affected --base="$BASE" --head=HEAD) ;;
+            suites) cargo clippy --locked --package mara --all-targets ;;
+            in-process) cargo clippy --locked --package mara-in-process --all-targets ;;
+            node) cargo clippy --locked --package mara-node --all-targets ;;
+            packages) ;;
+            *) cargo clippy --locked --workspace --all-targets ;;
           esac
-          pnpm nx "${tasks[@]}" -t fmt-check lint typecheck --output-style=static
 
       - name: Check WebAssembly targets
         if: inputs.suite == 'release' && steps.scope.outputs.wasm == 'true'
+        env:
+          CARGO_BUILD_WARNINGS: deny
         run: |
-          pnpm nx run mara-engine:build:wasm32 --output-style=static
-          pnpm nx run mara-wasm:lint:wasm32 --output-style=static
+          cargo build --locked --package mara-engine --target wasm32-unknown-unknown
+          cargo clippy --locked --package mara-wasm --lib --target wasm32-unknown-unknown
 
       - name: Check optimized behavior and deterministic work counts
         if: inputs.suite == 'release' && steps.scope.outputs.release == 'true'
         run: |
-          pnpm nx run cargo-workspace:souffle --output-style=static
+          souffle/cached.sh native
           cargo nextest run --locked --release --package mara --test performance --profile ci
 
       # A fresh checkout rebuilds the workspace crates. Keep third-party

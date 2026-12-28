@@ -272,7 +272,7 @@ async function errors(): Promise<void> {
   await client.run("item_create");
   const listed = await client.run("item_list");
   // @ts-expect-error: a result member that the operation does not return
-  listed.results;
+  void listed.results;
 }
 
 export { everyOperation, errors };

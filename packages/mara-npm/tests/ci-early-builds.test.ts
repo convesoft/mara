@@ -43,16 +43,15 @@ test("Each Hosts job starts the WebAssembly build only for the run in which it b
   assert.ok(workflow.indexOf(early) < workflow.indexOf(check));
   assert.equal(condition(check), "steps.job.outputs.hosts == 'true'");
   assert.equal(condition(early), `${condition(check)} && steps.scope.outputs.scope == 'full'`);
+  const command = background(early);
   assert.equal(
-    background(early),
+    command,
     "cargo build --locked --release --target wasm32-unknown-unknown --package mara-wasm",
   );
-  // Nx builds the module of `mara-browser` with that same command, which every Hosts job of a full
-  // run reaches unless an earlier check fails the job.
-  assert.ok(
-    check.includes(
-      '          if [[ "$SCOPE" == full ]]; then\n' +
-        "            pnpm nx run-many -t build -p mara-browser mara-node --output-style=static\n",
-    ),
-  );
+  // Every Hosts job of a full run runs that same command before copying the module into
+  // `packages/mara-browser`, unless an earlier check fails the job.
+  const full =
+    check.match(/^ {10}if \[\[ "\$SCOPE" == full \]\]; then\n((?: {12}.*\n)+) {10}fi\n/m)?.[1] ??
+    assert.fail("the Hosts step has no part for a full run");
+  assert.ok(full.includes(`            ${command}\n`));
 });
