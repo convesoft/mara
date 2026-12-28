@@ -115,12 +115,12 @@ function selected(needs, artifacts, directory, absent = false) {
 }
 
 /**
- * Runs `suites` in `checkout` on the artifacts below `directory` and writes their reports to
- * `reports`. `withControls` runs each again without the artifacts, because a test that passes then
+ * Runs `suites` in `checkout` on the artifacts below `directory` and writes their reports there.
+ * `withControls` runs each again without the artifacts, because a test that passes then
  * says nothing about them. `everyTest` is what a full proof has to run.
  */
 export async function runSuites(checkout, suites, options) {
-  const { artifacts, directory, reports, filter, withControls, full } = options;
+  const { artifacts, directory, filter, withControls, full } = options;
   const results = {};
   if (Object.keys(suites).length > 0) {
     await prepareSuites(checkout, Object.values(suites), artifacts, directory);
@@ -136,7 +136,7 @@ export async function runSuites(checkout, suites, options) {
       runSuite(checkout, suite, {
         env: selected(suite.needs, artifacts, directory, absent),
         filter,
-        report: path.join(reports, file),
+        report: path.join(directory, file),
       });
     const report = `${name}.xml`;
     results[name] = { ...(await start(report, false)), report, enabled, release: isRelease(suite) };

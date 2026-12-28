@@ -4,7 +4,6 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -71,13 +70,7 @@ export const sources: Record<string, string> = {
   }),
 };
 
-const scripts = [
-  "blood-evidence.mjs",
-  "blood-checks.mjs",
-  "blood-process.mjs",
-  "blood-saved.mjs",
-  "blood-suites.mjs",
-];
+const scripts = ["blood-evidence.mjs", "blood-checks.mjs", "blood-process.mjs", "blood-suites.mjs"];
 
 // Beside no checkout, as a store has to be.
 export function temporary(t: TestContext) {
@@ -97,6 +90,7 @@ export function write(directory: string, files: Record<string, string>) {
 export class Project {
   readonly directory: string;
   readonly environment: NodeJS.ProcessEnv;
+  private saved: string | undefined;
 
   constructor(t: TestContext, changes: Record<string, string> = {}) {
     this.directory = temporary(t);
@@ -137,37 +131,39 @@ export class Project {
     git(this.directory, this.environment, "commit", "--quiet", "--message", "test: change it");
   }
 
+  head() {
+    return git(this.directory, this.environment, "rev-parse", "HEAD").trim();
+  }
+
   evidence(...args: string[]) {
     return this.evidenceFrom(this.directory, ...args);
   }
 
   // Runs the command as a caller in the directory `cwd` does.
-  evidenceFrom(cwd: string, ...args: string[]) {
+  async evidenceFrom(cwd: string, ...args: string[]) {
     const script = path.join(this.directory, "scripts/blood-evidence.mjs");
-    return run(process.execPath, [script, ...args], {
+    const result = await run(process.execPath, [script, ...args], {
       cwd,
       env: this.environment,
     });
+    this.saved = /^Saved: (.+)\/$/m.exec(result.stdout)?.[1];
+    return result;
   }
 
+  // A file of the evidence that the last run saved.
   file(name: string) {
-    return path.join(this.directory, "target/blood-evidence", name);
+    assert.ok(this.saved, "the last run saved no evidence");
+    return path.join(this.directory, this.saved, name);
+  }
+
+  // The names of all that is where runs save their evidence.
+  runs() {
+    const directory = path.join(this.directory, "target/blood-evidence");
+    return fs.existsSync(directory) ? fs.readdirSync(directory).sort() : [];
   }
 
   json(name: string) {
     return JSON.parse(fs.readFileSync(this.file(name), "utf8"));
-  }
-
-  // Gives the saved evidence the commit and tree of the source that is here now, and `changes`.
-  relabel(changes: Record<string, unknown> = {}) {
-    const { directory, environment } = this;
-    const parsed = git(directory, environment, "rev-parse", "HEAD", "HEAD^{tree}");
-    const [commit, tree] = parsed.split("\n");
-    const source = { commit, tree, clean: true };
-    const { label: _, source: _source, ...others } = { ...this.json("run.json"), ...changes };
-    const text = JSON.stringify({ source, ...others });
-    const label = `${commit}+blood.${createHash("sha256").update(text).digest("hex").slice(0, 24)}`;
-    fs.writeFileSync(this.file("run.json"), JSON.stringify({ source, ...others, label }));
   }
 
   blood(store: string, ...args: string[]) {

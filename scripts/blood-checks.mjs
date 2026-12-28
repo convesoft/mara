@@ -1,5 +1,5 @@
-// What scripts/blood-evidence.mjs decides from data alone: whether a report of `blood test` is of
-// the source that Blood reads now, what Mara's rows leave unproven, and which contracts that only
+// What scripts/blood-evidence.mjs decides from data alone: whether a report of `blood test` and the
+// artifacts are of the source that Blood reads, what Mara's rows leave unproven, and which contracts that only
 // Rust checked have a proven replacement. Each function returns the problems it finds.
 
 /** The artifacts that a full proof needs (ADR-PORT-REPORTS). */
@@ -90,6 +90,21 @@ export function reportProblems(report, identity) {
   return [...reportFaults(report, identity), ...failed];
 }
 
+/** Why the `artifacts` of a run are not known to be of one evaluated source. */
+export function sourceProblems(artifacts) {
+  const all = Object.entries(artifacts);
+  const digests = all.map(([name, { evaluated }]) => `${name} of ${evaluated}`);
+  const unnamed = all.filter(
+    ([, { evaluated }]) => typeof evaluated !== "string" || evaluated === "",
+  );
+  return [
+    ...unnamed.map(([name]) => `Blood names no evaluated source of the artifact ${name}`),
+    ...(new Set(all.map(([, { evaluated }]) => evaluated)).size > 1
+      ? [`the artifacts are of different source: ${digests.join(", ")}`]
+      : []),
+  ];
+}
+
 /** The rows of Mara's views for one candidate, by their columns. */
 export const executionOf = ([path, line, suite, test, , , name, state, missing]) => ({
   path,
@@ -134,18 +149,6 @@ export function suiteProblems(suite, enabled, rows) {
   ];
 }
 
-/** Why the `saved` report of a suite is not one of the source that gave the rows `fresh`. */
-export function changedCases(suite, saved, fresh) {
-  const [before, now] = [resultsOf(saved), resultsOf(fresh)];
-  return [...new Set([...before.keys(), ...now.keys()])]
-    .filter((name) => before.get(name) !== now.get(name))
-    .map(
-      (name) =>
-        `stale report: ${suite}: ${name} is ${before.get(name) ?? "absent"}, ` +
-        `and this source gives ${now.get(name) ?? "no result"}`,
-    );
-}
-
 const binaryOf = (name) => name.split(" ")[0];
 
 /**
@@ -176,20 +179,25 @@ export function coverageProblems({ debug, release }, suites) {
 
 /**
  * Gives whether Cargo's debug or release build has a test that a file below crates/mara/tests
- * declares. The binary of the file's directory has it, or any for a directory that they share.
+ * declares: in the binary and the module of the file, or in any for a file of support/, which the
+ * suites include by path. A test of the same name elsewhere says nothing of a file that none compiles.
  */
 function builtTests({ debug, release }) {
-  const binaries = new Map();
-  for (const name of [...debug.all, ...release.all]) {
+  const cases = [...debug.all, ...release.all].map((name) => {
     const [binary, test] = name.split(" ");
-    if (!binaries.has(binary)) binaries.set(binary, new Set());
     // The name of a declared function is a module of the cases that a macro makes of it.
-    for (const part of test.split("::")) binaries.get(binary).add(part);
-  }
+    return { binary, parts: test.split("::") };
+  });
   return ({ path, test }) => {
-    const [, name] = /^crates\/mara\/tests\/([^/.]+)/.exec(path);
-    const own = binaries.get(`mara::${name}`);
-    return own ? own.has(test) : [...binaries.values()].some((tests) => tests.has(test));
+    const [target, ...modules] = path.replace(/^crates\/mara\/tests\/|\.rs$/g, "").split("/");
+    if (["main", "mod"].includes(modules.at(-1))) modules.pop();
+    return cases.some(({ binary, parts }) =>
+      target === "support"
+        ? parts.includes(test)
+        : binary === `mara::${target}` &&
+          modules.every((module, at) => parts[at] === module) &&
+          parts.slice(modules.length).includes(test),
+    );
   };
 }
 

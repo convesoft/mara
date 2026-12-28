@@ -9,7 +9,12 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { describe, test } from "vitest";
-import { contractResults, identityOf, reportProblems } from "../../../scripts/blood-checks.mjs";
+import {
+  contractResults,
+  identityOf,
+  reportProblems,
+  sourceProblems,
+} from "../../../scripts/blood-checks.mjs";
 import {
   CONTRACT,
   Project,
@@ -63,6 +68,34 @@ test("a contract is proven only by linked cases that passed and ran the artifact
   ]);
 });
 
+// @mara verifies ADR-PORT-REPORTS
+test("the artifacts of a run need one evaluated source", () => {
+  assert.deepEqual(sourceProblems({}), []);
+  assert.deepEqual(sourceProblems({ test: { evaluated: "a" }, addon: { evaluated: "a" } }), []);
+  assert.deepEqual(sourceProblems({ release: { evaluated: "a" }, browser: { evaluated: "b" } }), [
+    "the artifacts are of different source: release of a, browser of b",
+  ]);
+  for (const evaluated of [undefined, null, ""]) {
+    assert.deepEqual(sourceProblems({ addon: { evaluated }, browser: { evaluated } }), [
+      "Blood names no evaluated source of the artifact addon",
+      "Blood names no evaluated source of the artifact browser",
+    ]);
+  }
+});
+
+/** What is below `directory`: each path with its bytes, and the target of each link. */
+const contentsOf = (directory: string) =>
+  Object.fromEntries(
+    fs
+      .readdirSync(directory, { recursive: true, withFileTypes: true })
+      .filter((entry) => !entry.isDirectory())
+      .map((entry) => {
+        const file = path.join(entry.parentPath, entry.name);
+        const isLink = entry.isSymbolicLink();
+        return [file, isLink ? fs.readlinkSync(file) : fs.readFileSync(file, "base64")];
+      }),
+  );
+
 describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
   // @mara verifies ADR-PORT-REPORTS
   // @mara verifies ADR-TEST-EVIDENCE
@@ -77,8 +110,6 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
     assert.match(passed.stdout, /Parts: all of the full proof/);
     assert.match(passed.stdout, /Contracts of Rust alone: 1 proven, 0 not/);
     assert.match(project.gate(), /gate tests-passed: passed/);
-    const checked = await project.evidence("check");
-    assert.equal(checked.status, 0, checked.output);
   });
 
   // @mara verifies ADR-PORT-REPORTS
@@ -99,44 +130,39 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
 
   // @mara verifies ADR-PORT-REPORTS
   // @mara verifies ADR-TEST-EVIDENCE
-  test("older evidence never counts for newer source, whatever its label says", async (t) => {
+  test("a planted report or earlier evidence changes nothing in a run", async (t) => {
     const project = new Project(t);
     const passed = await project.evidence("tests", "release");
     assert.equal(passed.status, 0, passed.output);
+    const earlier = project.file("");
+    const directory = path.dirname(path.resolve(earlier));
     project.commit(failing);
-    const stale = await project.evidence("check");
-    assert.equal(stale.status, 1);
-    assert.match(stale.stderr, /stale evidence: it is of/);
-    assert.match(stale.stdout, /Contracts of Rust alone: 0 proven, 1 not/);
+    // The passing evidence also where a run has its own reports, and as that of the new commit.
+    fs.cpSync(earlier, directory, { recursive: true });
+    const { commit: _, ...source } = project.json("run.json").source;
+    const run = { ...project.json("run.json"), source: { commit: project.head(), ...source } };
+    fs.writeFileSync(path.join(directory, "run.json"), JSON.stringify(run));
+    const before = contentsOf(directory);
 
-    // The passing report under the commit and tree of the new source.
-    const forge = async (changes: Record<string, unknown> = {}) => {
-      project.relabel(changes);
-      const forged = await project.evidence("check");
-      assert.equal(forged.status, 1);
-      assert.doesNotMatch(forged.stderr, /stale evidence: it is of|relabeled/);
-      // The report of the older source passed, and has no case for this one.
-      assert.match(forged.stdout, /INVALID evidence/);
-      assert.match(forged.stdout, /Cases: 0 of 0 passed/);
-      assert.match(forged.stdout, /Contracts of Rust alone: 0 proven, 1 not/);
-      return forged.stderr;
-    };
-    const relabeled = await forge();
-    assert.match(relabeled, /stale report: `evaluated` is/);
-    assert.match(relabeled, /stale report: engine\.returns two reached other source/);
-    assert.match(relabeled, /stale artifact: this source builds another release/);
-    assert.match(
-      await forge({ requested: "full" }),
-      /partial evidence is marked as the full proof/,
-    );
-    fs.rmSync(project.file("blood.json"));
-    const absent = await project.evidence("check");
-    assert.equal(absent.status, 1);
-    assert.match(absent.stderr, /no evidence: blood\.json is missing/);
-    const fresh = await project.evidence("tests");
+    const fresh = await project.evidence("tests", "release");
     assert.equal(fresh.status, 1);
+    assert.match(fresh.stderr, /fail: .* engine\.returns two/);
+    assert.match(fresh.stdout, /FAILED run/);
     assert.match(fresh.stdout, /Cases: 1 of 2 passed/);
     assert.match(fresh.stdout, /Contracts of Rust alone: 0 proven, 1 not/);
+    const { passed: isPassed, complete, problems } = project.json("result.json");
+    assert.deepEqual([isPassed, complete], [false, false]);
+    assert.match(problems.join("\n"), /engine\.returns two/);
+    assert.notEqual(project.file(""), earlier);
+    const after = contentsOf(directory);
+    for (const [file, content] of Object.entries(before)) assert.equal(after[file], content, file);
+    assert.ok(Object.keys(after).length > Object.keys(before).length);
+
+    // There is no way to have saved evidence judged again.
+    const check = await project.evidence("check");
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /no part check/);
+    assert.deepEqual(contentsOf(directory), after);
   });
 
   // @mara verifies ADR-PORT-REPORTS
@@ -149,7 +175,7 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
     const absent = await project.evidence();
     assert.equal(absent.status, 1);
     assert.match(absent.stderr, /has no build of addon/);
-    assert.ok(!fs.existsSync(project.file("")));
+    assert.deepEqual(project.runs(), []);
     write(project.directory, failing);
     const dirty = await project.evidence();
     assert.equal(dirty.status, 1);
@@ -258,19 +284,19 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
   });
 
   // @mara verifies ADR-TEST-EVIDENCE
-  test("a refused run leaves no evidence, not even that of an earlier run", async (t) => {
+  test("a refused run leaves no evidence, and that of an earlier run as it is", async (t) => {
     const project = new Project(t);
     assert.equal((await project.evidence("tests")).status, 0);
     assert.ok(fs.existsSync(project.file("run.json")));
+    const before = contentsOf(path.join(project.directory, "target"));
     const twice = 'namespace engine\n\ntest "is small" { assert true }\n';
     project.commit({ "blood/engine/twice_tests.blood": twice });
     const refused = await project.evidence("tests");
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /Blood lists no tests/);
-    assert.ok(!fs.existsSync(project.file("")));
-    const absent = await project.evidence("check");
-    assert.equal(absent.status, 1);
-    assert.match(absent.stderr, /no evidence in/);
+    assert.doesNotMatch(refused.stdout, /Saved|proven/);
+    assert.deepEqual(contentsOf(path.join(project.directory, "target")), before);
+    assert.equal(project.runs().length, 1);
   });
 
   // @mara verifies ADR-PORT-HOOKS
@@ -343,38 +369,29 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
   });
 
   // @mara verifies ADR-PORT-REPORTS
-  test("artifacts alone are also evidence of one Blood source", async (t) => {
-    const project = new Project(t);
-    assert.equal((await project.evidence("release")).status, 0);
-    // The executable has the same bytes, because only a test changes.
-    const file = "blood/engine/value_tests.blood";
-    project.commit({ [file]: sources[file].replace("value() < 10", "value() < 11") });
-    project.relabel();
-    const stale = await project.evidence("check");
-    assert.equal(stale.status, 1);
-    assert.match(stale.stderr, /stale evidence: Blood gives another `evaluated` for this source/);
-  });
-
-  // @mara verifies ADR-PORT-REPORTS
-  // @mara verifies ADR-TEST-EVIDENCE
-  test("a check rebuilds the saved rows from the saved reports", async (t) => {
-    const project = new Project(t);
-    assert.equal((await project.evidence("tests")).status, 0);
-    assert.match(project.gate(), /gate tests-passed: passed/);
-    for (const name of ["cases.json", "test-execution.json", "contracts.json"]) {
-      const rows = fs.readFileSync(project.file(name), "utf8");
-      fs.rmSync(project.file(name));
-      const missing = await project.evidence("check");
-      assert.equal(missing.status, 1, name);
-      assert.match(missing.stderr, new RegExp(`no evidence: ${name} is missing`));
-      fs.writeFileSync(project.file(name), JSON.stringify(JSON.parse(rows).slice(1)));
-      const other = await project.evidence("check");
-      assert.equal(other.status, 1, name);
-      assert.match(other.stderr, new RegExp(`${name} has other rows than the saved reports give`));
-      fs.writeFileSync(project.file(name), rows);
-    }
-    const restored = await project.evidence("check");
-    assert.equal(restored.status, 0, restored.output);
+  test("artifacts of different source fail the run, whichever they are", async (t) => {
+    // Writes an ignored source for the addon alone, so the tree and that file end as they began.
+    const wrapper = `#!/bin/sh
+cd "$(dirname "$0")/../blood"
+value=1
+case "$*" in *wasm32*) ;; *cdylib*) value=2 ;; esac
+printf 'namespace engine\\n\\npub fn made() -> u64 { %s }\\n' "$value" >engine/made.blood
+exec blood --frozen "$@"
+`;
+    const project = new Project(t, { ".gitignore": "/target/\n/blood/engine/made.blood\n" });
+    const file = path.join(project.directory, "scripts/blood");
+    fs.writeFileSync(file, wrapper, { mode: 0o755 });
+    project.commit();
+    const same = await project.evidence("test", "release", "browser");
+    assert.equal(same.status, 0, same.output);
+    const mixed = await project.evidence("addon", "browser");
+    assert.equal(mixed.status, 1);
+    assert.match(mixed.stderr, /the artifacts are of different source: addon of \w+, browser of/);
+    assert.equal(project.json("result.json").passed, false);
+    // Only the last build differs, so its source is not that of the run.
+    const changed = await project.evidence("addon");
+    assert.equal(changed.status, 1);
+    assert.match(changed.stderr, /no evidence: the run changed its own source/);
   });
 
   // @mara verifies ADR-PORT-REPORTS
@@ -386,10 +403,8 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
     assert.ok(installed);
     const mara = path.relative(cwd, installed);
     assert.ok(mara.startsWith(".."));
-    for (const args of [["release"], ["check"]]) {
-      const relative = await project.evidenceFrom(cwd, ...args, "--mara", mara);
-      assert.equal(relative.status, 0, relative.output);
-    }
+    const relative = await project.evidenceFrom(cwd, "release", "--mara", mara);
+    assert.equal(relative.status, 0, relative.output);
     const kept = path.join(project.directory, "target/kept");
     fs.copyFileSync(project.file("artifacts/release/mara"), kept);
     const artifact = `release=${path.relative(cwd, kept)}`;
@@ -408,179 +423,87 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
       ["mara-that-is-absent", /no command mara-that-is-absent on PATH/],
     ] as const;
     for (const [name, reason] of refused) {
-      for (const part of ["release", "check"]) {
-        const absent = await project.evidenceFrom(cwd, part, "--mara", name);
-        assert.equal(absent.status, 1, name);
-        assert.match(absent.stderr, reason);
-      }
+      const absent = await project.evidenceFrom(cwd, "release", "--mara", name);
+      assert.equal(absent.status, 1, name);
+      assert.match(absent.stderr, reason);
     }
-    const ended = await project.evidence("check");
-    assert.equal(ended.status, 1);
-    assert.match(ended.stderr, /a later run started and saved none/);
   });
 
   // @mara verifies ADR-PORT-REPORTS
   // @mara verifies ADR-TEST-EVIDENCE
-  test("a run neither removes the files that it is given nor lets older evidence stand", async (t) => {
+  test("a run only reads the files that it is given and changes nothing that it finds", async (t) => {
     const project = new Project(t);
     const outside = temporary(t);
     const at = (name: string) => path.join(outside, name);
     assert.equal((await project.evidence("release")).status, 0);
     const built = project.file("artifacts/release/mara");
-    const bytes = fs.readFileSync(built);
-    fs.mkdirSync(at("package/bin"), { recursive: true });
+    write(outside, { "package/package.json": "{}" });
+    fs.mkdirSync(at("package/bin"));
     fs.copyFileSync(built, at("package/bin/mara"));
-    execFileSync("tar", ["-czf", at("port.tgz"), "-C", outside, "package"]);
-    const packed = await project.evidence("release", "--package", at("port.tgz"));
+    const tarball = at("port.tgz");
+    execFileSync("tar", ["-czf", tarball, "-C", outside, "package"]);
+    const packed = await project.evidence("release", "--package", tarball);
     assert.equal(packed.status, 0, packed.output);
+    const kept = project.file(`packages/${path.basename(tarball)}`);
+    const target = path.join(project.directory, "target");
+    const directory = path.join(target, "blood-evidence");
 
-    // Links into the evidence, from it, and from outside through it to a file that stays.
+    // Files of the caller, links into earlier evidence and out of it, and what a killed run left.
     fs.symlinkSync(built, at("into"));
-    fs.symlinkSync(at("package/bin/mara"), project.file("from"));
-    fs.symlinkSync(project.file("from"), at("through"));
-    fs.symlinkSync(built, project.file("mara"));
-    const before = fs.readdirSync(project.file(""), { recursive: true });
-    // A check replaces nothing, so it takes them.
-    const inPlace = await project.evidence("check", "--artifact", `release=${at("into")}`);
-    assert.equal(inPlace.status, 0, inPlace.output);
+    fs.copyFileSync(built, at("mara"));
+    fs.symlinkSync(at("mara"), path.join(directory, "from"));
+    fs.linkSync(built, path.join(directory, "hard"));
+    write(directory, { "notes.txt": "user data\n", "other/run.json": "{}", "a.partial/b": "" });
+    const before = [contentsOf(target), contentsOf(outside)];
+    const isUnchanged = () => {
+      const now = contentsOf(target);
+      for (const [file, content] of Object.entries(before[0])) {
+        assert.equal(now[file], content, file);
+      }
+      assert.deepEqual(contentsOf(outside), before[1]);
+    };
+    const names = project.runs();
     const refused = [
-      [["--artifact", `release=${built}`], /needs target\/blood-evidence, which a run replaces/],
-      [["--artifact", `release=${at("into")}`], /into needs target\/blood-evidence/],
-      [["--artifact", `release=${project.file("from")}`], /from needs target\/blood-evidence/],
-      [["--artifact", `release=${at("through")}`], /through needs target\/blood-evidence/],
-      [["--package", project.file("packages/port.tgz")], /port\.tgz needs target\/blood-evidence/],
-      [["--mara", project.file("mara")], /mara needs target\/blood-evidence/],
-      [["--artifact", `test=${at("package/bin/mara")}`], /this run builds no such artifact/],
+      [["--artifact", `test=${built}`], /this run builds no such artifact/],
       [["unknown"], /no part unknown/],
       [["--package", at("absent.tgz")], /no file .*absent\.tgz/],
       [["--unknown"], /Unknown option '--unknown'/],
-      [["--package", at("port.tgz"), "--package", at("port.tgz")], /two packages have the same/],
+      [["--package", tarball, "--package", kept], /two packages have the same/],
     ] as const;
     for (const [args, reason] of refused) {
       const result = await project.evidence("release", ...args);
       assert.notEqual(result.status, 0, args.join(" "));
       assert.match(result.stderr, reason);
-      // The files stay, but the attempt ends what they proved.
-      const ended = await project.evidence("check");
-      assert.equal(ended.status, 1);
-      assert.match(ended.stderr, /a later run started and saved none/);
-      assert.deepEqual(fs.readdirSync(project.file(""), { recursive: true }), before);
-      assert.deepEqual(fs.readFileSync(built), bytes);
+      assert.deepEqual(project.runs(), names);
+      isUnchanged();
     }
-    const beside = () => fs.readdirSync(path.join(project.directory, "target")).sort();
-    assert.deepEqual(beside(), ["blood-evidence", "blood-evidence.runs"]);
+    for (const file of [built, at("into"), path.join(directory, "from")]) {
+      const result = await project.evidence("release", "--artifact", `release=${file}`);
+      assert.equal(result.status, 0, result.output);
+      isUnchanged();
+    }
+    const again = await project.evidence("release", "--package", kept);
+    assert.equal(again.status, 0, again.output);
+    isUnchanged();
+    assert.equal(project.runs().length, names.length + 4);
 
-    fs.symlinkSync(at("package/bin/mara"), at("link"));
-    const given = ["--artifact", `release=${at("link")}`, "--package", at("port.tgz")];
-    const linked = await project.evidence("release", ...given);
-    assert.equal(linked.status, 0, linked.output);
-    assert.deepEqual(fs.readFileSync(at("link")), bytes);
-    assert.ok(fs.lstatSync(at("link")).isSymbolicLink());
-    assert.deepEqual(beside(), ["blood-evidence", "blood-evidence.runs"]);
-    assert.equal((await project.evidence("check")).status, 0);
-
-    // With right options, a source that cannot run still ends the older evidence.
     project.commit({ "reference/blood-evidence.json": "{}" });
-    const unreadable = await project.evidence("release", ...given);
+    const unreadable = await project.evidence("release");
     assert.equal(unreadable.status, 1);
     assert.match(unreadable.stderr, /`format_version` is not 1/);
-    const ended = await project.evidence("check");
-    assert.equal(ended.status, 1);
-    assert.match(ended.stderr, /a later run started and saved none/);
-    assert.deepEqual(fs.readFileSync(at("link")), bytes);
+    isUnchanged();
+    assert.equal(project.runs().length, names.length + 4);
   });
 
   // @mara verifies ADR-PORT-REPORTS
-  test("a run writes to no file that it finds, whatever its name", async (t) => {
+  test("a run without a place for its evidence fails and keeps what is there", async (t) => {
     const project = new Project(t);
-    const target = path.join(project.directory, "target");
-    const kept = path.join(target, "saved-package");
-    const text = "user data\n";
-    fs.mkdirSync(target, { recursive: true });
-    const keepsFilesAt = async (at: string, ended: RegExp) => {
-      for (const kind of ["file", "link", "hard link"]) {
-        const input = kind === "file" ? at : kept;
-        fs.writeFileSync(input, text);
-        if (kind === "link") fs.symlinkSync(input, at);
-        if (kind === "hard link") fs.linkSync(input, at);
-        for (const args of [
-          ["--package", input, "--unknown"],
-          ["--package", input],
-        ]) {
-          const refused = await project.evidence("release", ...args);
-          assert.notEqual(refused.status, 0);
-          for (const file of [input, at]) {
-            assert.equal(fs.readFileSync(file, "utf8"), text, `${kind} ${at}`);
-          }
-          const checked = await project.evidence("check");
-          assert.equal(checked.status, 1);
-          assert.match(checked.stderr, ended);
-        }
-        fs.rmSync(at);
-      }
-    };
-    await keepsFilesAt(path.join(target, "blood-evidence.invalid"), /no evidence in/);
-
-    // Where a run cannot leave its marker, the evidence has none and is not valid either.
-    assert.equal((await project.evidence("release")).status, 0);
-    const runs = path.join(target, "blood-evidence.runs");
-    const old = path.join(target, "blood-evidence.old-runs");
-    fs.renameSync(runs, old);
-    const [marker] = fs.readdirSync(old);
-    await keepsFilesAt(runs, /a later run started and saved none/);
-
-    // A link to a directory is not the directory of the runs, and that directory can have files.
-    fs.symlinkSync(old, runs);
-    const linked = await project.evidence("release");
-    assert.equal(linked.status, 1);
-    assert.match(linked.stderr, /blood-evidence\.runs is no directory: move it away/);
-    assert.deepEqual(fs.readdirSync(old), [marker]);
-    fs.rmSync(runs);
-    fs.renameSync(old, runs);
-    fs.writeFileSync(path.join(runs, "note"), text);
-    const beside = await project.evidence("release");
-    assert.equal(beside.status, 0, beside.output);
-    assert.equal(fs.readFileSync(path.join(runs, "note"), "utf8"), text);
-    assert.equal((await project.evidence("check")).status, 0);
-
-    // Evidence without the ID of a run is of none, also when no run is left.
-    const saved = project.file("");
-    const attempt = project.file("attempt");
-    const id = fs.readFileSync(attempt, "utf8");
-    fs.rmdirSync(path.join(runs, id));
-    for (const other of ["", `${id}\n`, "not a run"]) {
-      fs.writeFileSync(attempt, other);
-      const unnamed = await project.evidence("check");
-      assert.equal(unnamed.status, 1, JSON.stringify(other));
-      assert.match(unnamed.stderr, /not of the last run/);
-    }
-
-    // Nor does a run replace what is no evidence, in the place of the evidence.
-    fs.rmSync(saved, { recursive: true });
-    write(project.directory, { "target/blood-evidence/notes.txt": text });
-    const directory = await project.evidence("release");
-    assert.equal(directory.status, 1);
-    assert.match(directory.stderr, /blood-evidence is no evidence of an earlier run/);
-    assert.equal(fs.readFileSync(project.file("notes.txt"), "utf8"), text);
-    // Another tool can have a run.json, and even a file with the name of the marker.
-    const foreign = { "run.json": '{"name":"not Mara"}', "my-work.md": text };
-    const candidates: Record<string, string>[] = [foreign, { ...foreign, attempt: id }];
-    for (const files of candidates) {
-      for (const [name, content] of Object.entries(files)) {
-        fs.writeFileSync(project.file(name), content);
-      }
-      const unowned = await project.evidence("release");
-      assert.equal(unowned.status, 1);
-      assert.match(unowned.stderr, /blood-evidence is no evidence of an earlier run/);
-      for (const [name, content] of Object.entries(files)) {
-        assert.equal(fs.readFileSync(project.file(name), "utf8"), content, name);
-      }
-    }
-    fs.rmSync(saved, { recursive: true });
-    fs.writeFileSync(path.join(target, "blood-evidence"), text);
+    write(project.directory, { "target/blood-evidence": "user data\n" });
     const file = await project.evidence("release");
     assert.equal(file.status, 1);
-    assert.equal(fs.readFileSync(path.join(target, "blood-evidence"), "utf8"), text);
+    assert.match(file.stderr, /cannot save evidence/);
+    const kept = path.join(project.directory, "target/blood-evidence");
+    assert.equal(fs.readFileSync(kept, "utf8"), "user data\n");
   });
 });
 
@@ -634,93 +557,71 @@ async function pausedIn(
   return { status: child.exitCode, stdout, stderr };
 }
 
-async function changeDuring(project: Project, phase: string, change: () => void) {
-  const { status, stdout, stderr } = await pausedIn(project, ["check"], phase, change);
-  assert.equal(status, 1, `${phase}: ${stdout}`);
-  assert.doesNotMatch(stdout, /Contracts of Rust alone/);
-  return stderr;
-}
-
 // Not beside the tests above, whose synchronous commands would delay the pause.
 // @mara verifies ADR-PORT-REPORTS
 // @mara verifies ADR-TEST-EVIDENCE
 test.skipIf(!isInstalled)(
-  "a source or evidence that changes during a check is refused",
+  "a source or artifact that changes during a run is refused",
   async (t) => {
     const project = new Project(t);
-    assert.equal((await project.evidence("tests")).status, 0);
     const source = path.join(project.directory, "blood/engine/value.blood");
     const added = path.join(project.directory, "added.txt");
-    const [report, rows] = [project.file("blood.json"), project.file("cases.json")];
     const ofSource = /no evidence: the source changed during the run/;
-    const ofEvidence = /no evidence: the saved evidence changed during the check/;
-    const cases: [string, string, () => void, RegExp][] = [
+    const cases: [string, string, (scratch: string) => void, RegExp][] = [
       ["stores", source, () => write(project.directory, failing), ofSource],
-      ["saved-rows", source, () => write(project.directory, failing), ofSource],
-      ["rows", added, () => fs.writeFileSync(added, ""), ofSource],
-      ["saved-rows", report, () => fs.appendFileSync(report, "\n"), ofEvidence],
-      ["rows", rows, () => fs.rmSync(rows), ofEvidence],
+      ["project", source, () => write(project.directory, failing), ofSource],
+      ["project", added, () => fs.writeFileSync(added, ""), ofSource],
+      [
+        "project",
+        source,
+        (scratch) => write(path.join(scratch, "source"), failing),
+        /no evidence: the run changed its own source/,
+      ],
+      [
+        "project",
+        source,
+        (scratch) => fs.appendFileSync(path.join(scratch, "evidence/artifacts/release/mara"), "\n"),
+        /the artifact release changed/,
+      ],
     ];
     for (const [phase, file, change, reason] of cases) {
       const before = fs.existsSync(file) ? fs.readFileSync(file) : undefined;
-      assert.match(await changeDuring(project, phase, change), reason, `${phase}: ${file}`);
+      const { status, stdout, stderr } = await pausedIn(
+        project,
+        ["tests", "release"],
+        phase,
+        (_, scratch) => change(scratch),
+      );
+      assert.equal(status, 1, `${phase}: ${stdout}`);
+      assert.doesNotMatch(stdout, /Contracts of Rust alone/);
+      assert.match(stderr, reason, `${phase}: ${file}`);
       if (before === undefined) fs.rmSync(file);
       else fs.writeFileSync(file, before);
     }
-    const unchanged = await project.evidence("check");
+    assert.deepEqual(project.runs(), []);
+    const unchanged = await project.evidence("tests", "release");
     assert.equal(unchanged.status, 0, unchanged.output);
   },
 );
 
 // @mara verifies ADR-PORT-REPORTS
 // @mara verifies ADR-TEST-EVIDENCE
-test.skipIf(!isInstalled)("only the run that started last saves its evidence", async (t) => {
-  const project = new Project(t);
-  // Only a run that saves evidence makes a new directory.
-  const directory = () => fs.statSync(project.file("")).ino;
-  const superseded = /no evidence: a later run started, so this one saves nothing/;
-  // Before the earlier run removes older evidence, and before it saves its own.
-  for (const phase of ["source", "rows"]) {
-    let saved = 0;
-    const earlier = await pausedIn(project, ["release"], phase, async () => {
-      const later = await project.evidence("release");
-      assert.equal(later.status, 0, later.output);
-      saved = directory();
+test.skipIf(!isInstalled)(
+  "runs beside each other or after a killed one save their own",
+  async (t) => {
+    const project = new Project(t);
+    const killed = await pausedIn(project, ["release"], "project", (child, scratch) => {
+      t.onTestFinished(() => fs.rmSync(scratch, { recursive: true, force: true }));
+      child.kill("SIGKILL");
     });
-    assert.equal(earlier.status, 1, `${phase}: ${earlier.stdout}`);
-    assert.match(earlier.stderr, superseded);
-    assert.equal(directory(), saved);
-    const checked = await project.evidence("check");
-    assert.equal(checked.status, 0, checked.output);
-  }
-
-  // A later run that fails also ends the earlier one, whose evidence would look like the last.
-  const failed = await pausedIn(project, ["release"], "rows", async () => {
-    assert.equal((await project.evidence("release", "--unknown")).status, 2);
-  });
-  assert.equal(failed.status, 1);
-  assert.match(failed.stderr, superseded);
-  assert.equal((await project.evidence("check")).status, 1);
-
-  // One that is killed leaves its marker, which the next run replaces.
-  const killed = await pausedIn(project, ["release"], "rows", (child, scratch) => {
-    t.onTestFinished(() => fs.rmSync(scratch, { recursive: true, force: true }));
-    child.kill("SIGKILL");
-  });
-  assert.equal(killed.status, null);
-  const abandoned = await project.evidence("check");
-  assert.equal(abandoned.status, 1);
-  const recovered = await project.evidence("release");
-  assert.equal(recovered.status, 0, recovered.output);
-  assert.equal((await project.evidence("check")).status, 0);
-
-  const together = await Promise.all([1, 2, 3, 4].map(() => project.evidence("release")));
-  const passed = together.filter(({ status }) => status === 0);
-  assert.ok(passed.length > 0);
-  for (const { status, stderr } of together) if (status !== 0) assert.match(stderr, superseded);
-  const target = path.join(project.directory, "target");
-  const last = fs.readFileSync(project.file("attempt"), "utf8");
-  assert.deepEqual(fs.readdirSync(path.join(target, "blood-evidence.runs")), [last]);
-  assert.deepEqual(fs.readdirSync(target).sort(), ["blood-evidence", "blood-evidence.runs"]);
-  assert.equal((await project.evidence("check")).status, 0);
-});
+    assert.equal(killed.status, null);
+    assert.deepEqual(project.runs(), []);
+    const together = await Promise.all([1, 2, 3, 4].map(() => project.evidence("release")));
+    for (const { status, output } of together) assert.equal(status, 0, output);
+    const saved = together.map(
+      ({ stdout }) => /^Saved: target\/blood-evidence\/(.+)\/$/m.exec(stdout)?.[1],
+    );
+    assert.equal(new Set(saved).size, 4);
+    assert.deepEqual(project.runs(), saved.sort());
+  },
+);
