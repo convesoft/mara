@@ -18,3 +18,5 @@ Confirm the real executable passes every applicable suite and all internal contr
 Mara items: ADR-PORT-CHECKS, ADR-PORT-BASELINE, ADR-PORT-PARITY, ADR-PORT-PROOF, ADR-PORT-EVIDENCE, REQ-NEAR-LINEAR-SCALING, REQ-TIME-BUDGETS.
 
 Check in disposable projects. Run all executable suites, compare both Rust baselines, dev verify cli and dev verify writes with an implementation trace, native sandbox reports and dev benchmark cli. Collect profile and source provenance, counters, scaling and $interrogate results. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
+
+Keep the reproductions for ADR-PORT-REFERENCE-DEFECTS. The reference remains unchanged. Show the separate Blood regressions that satisfy the original deletion and conversion contracts.

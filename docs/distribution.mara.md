@@ -643,3 +643,19 @@ On each native platform that [Packages](#packages) lists for a published version
 - **Decision** After the executable passes, use Blood exports and a small Node-API adapter in place of the Cargo and napi-rs build. Keep the same module name, declarations, messages and memory ownership. Check failures on the calling thread.
 - **Decision** After the addon passes, build the existing browser ABI with Blood and a freestanding host adapter. Keep the existing clock and random imports separate from the import-free engine check. The native file timestamp window does not apply to a browser workspace with its own logical clock.
 - **Rejected** Linking native host services into the browser engine. A trial asked the WebAssembly linker for `getentropy`. The two explicit browser imports suffice.
+
+---
+
+<a id="01MAYSHT3EE2EFQ3Y0Z049VESM"></a>
+
+### Keep the Rust reference intact when a defect contradicts a contract
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-REFERENCE-DEFECTS |
+| Status | Accepted |
+
+- **Decision** Leave the Rust implementation and its tests unchanged. When the pinned build demonstrably violates a Mara contract, reproduce the defect on a disposable project and check the Blood result against that contract. Keep both results and the regression case. Keep all existing suites, limits and comparisons.
+- **Decision** A final UTF-8 character may occupy several bytes. An otherwise permitted item deletion must remove the intended range without panicking or changing any unrelated byte. Keep all checks for incoming references and for changes during the edit.
+- **Decision** After an interruption, a conversion must preserve each inverse relation whether the document that asserts it sorts before or after its target. Compare the rerun with every byte of an uninterrupted conversion, including the report. Keep the approved file formats and write order.
+- **Rejected** Fixing the Rust reference first or accepting the loss of a relation to match a successful Rust exit. The reference remains available for comparison. An unexplained difference still needs [review](#01MAYP88FBNBSZQ5QSV6HVH908).

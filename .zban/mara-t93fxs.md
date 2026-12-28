@@ -18,3 +18,5 @@ Mara items: REQ-CREATE-ITEM, REQ-UPDATE-ITEM, REQ-DELETE-ITEM, REQ-EDIT-RELATION
 Check in disposable projects. Compare all original authoring and relation tests, full trial successes and refusals, every input line ending and deliberately wrong in-memory edits. Reread, compare unrelated bytes and retain every refusal. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
 
 Use ADR-PORT-SPANS. Check the original parse and reread the result before committing an edit. Without the second check the trial accepted 519 changes Rust refused.
+
+Apply ADR-PORT-REFERENCE-DEFECTS. Prove successful deletion across two-, three- and four-byte final characters with no final newline, LF and CRLF, unrelated prose and following items. Compare exact remaining bytes and preserve all deletion refusals. Keep the Rust panic reproduction separate.
