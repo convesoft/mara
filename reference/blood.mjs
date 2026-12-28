@@ -49,7 +49,7 @@ const PURE_TESTS = [
   "mara/resources_tests.blood",
   "textnorm/textnorm_tests.blood",
 ];
-const PURE_COUNT = 40;
+const PURE_COUNT = 52;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
