@@ -33,6 +33,7 @@ import {
   rounds,
   SAVED,
   scratchDirectory,
+  settle,
   SIZES,
   withDaemon,
 } from "./timing.mjs";
@@ -260,6 +261,7 @@ async function main() {
         const file = test.edits ?? test.saved;
         const pristine = path.join(scratch, "pristine.md");
         if (file) fs.copyFileSync(path.join(root, file), pristine);
+        await settle(root);
         for (let round = 0; round < count; round++) {
           for (let turn = 0; turn < executables.length; turn++) {
             const executable = executables[(turn + round) % executables.length];
