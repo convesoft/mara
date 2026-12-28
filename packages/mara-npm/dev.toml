@@ -1,0 +1,5 @@
+format = 1
+
+[task.publish]
+extension = "npm"
+args = ["{version}", "../../dist/npm"]

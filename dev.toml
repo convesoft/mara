@@ -42,3 +42,9 @@ run = "pnpm run checks:fast"
 [task.checks.variant.performance]
 run = "pnpm run checks"
 weight = "exclusive"
+
+[release]
+tag = "v{version}"
+version = { extension = "cargo" }
+publish = { task = "publish" }
+assets = ["dist/npm/*.tgz", "dist/npm/SHA256SUMS"]

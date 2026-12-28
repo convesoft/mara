@@ -9,12 +9,10 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { buffer as readBody } from "node:stream/consumers";
-import { type TestContext, afterAll, beforeAll } from "vitest";
+import type { TestContext } from "vitest";
 import { releasePackages, root } from "../scripts/packages.mjs";
 
 const scripts = path.join(root, ".github", "scripts");
-// A version without a prerelease part: npm 12 refuses a dry run only of such a published version.
 export const version = "0.0.1";
 export interface ReleasePackage {
   name: string;
@@ -25,7 +23,7 @@ export const packages: ReleasePackage[] = releasePackages(version);
 export const natives = packages.filter((entry) => entry.native);
 export const others = packages.filter((entry) => !entry.native);
 
-export const sha1 = (buffer: BinaryLike) => createHash("sha1").update(buffer).digest("hex");
+const sha1 = (buffer: BinaryLike) => createHash("sha1").update(buffer).digest("hex");
 export const sha256 = (buffer: BinaryLike) => createHash("sha256").update(buffer).digest("hex");
 
 // A new directory under TMPDIR, removed after the test.
@@ -156,29 +154,6 @@ export function pack(directory: string, name: string, { program }: { program?: s
   return fs.readFileSync(path.join(source, filename));
 }
 
-// A directory holding a tarball of every package of the version, named as `npm pack` names it.
-function tarballDirectory(directory: string) {
-  const tarballs = path.join(directory, "tarballs");
-  fs.mkdirSync(tarballs, { recursive: true });
-  for (const entry of packages) {
-    fs.writeFileSync(path.join(tarballs, entry.tarball), pack(directory, entry.name));
-  }
-  return tarballs;
-}
-
-// The tarball directory that the tests of one file share, packed before them and removed after
-// them. The path is known once the tests run.
-export function suiteTarballs() {
-  let shared: string;
-  let tarballs: string;
-  beforeAll(() => {
-    shared = fs.mkdtempSync(path.join(os.tmpdir(), "mara-release-"));
-    tarballs = tarballDirectory(shared);
-  });
-  afterAll(() => fs.rmSync(shared, { recursive: true, force: true }));
-  return () => tarballs;
-}
-
 function listen(server: http.Server): Promise<number> {
   return new Promise((resolve) =>
     server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)),
@@ -189,8 +164,6 @@ function json(response: http.ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json" });
   response.end(typeof value === "string" ? value : JSON.stringify(value));
 }
-
-export type DistTags = Record<string, string>;
 
 interface PackageVersion {
   version: string;
@@ -203,22 +176,10 @@ interface RegistryVersion {
   file: string;
   shasum: string;
   integrity: string;
-  hiddenReads: number;
 }
 
 interface RegistryDocument {
   versions: Record<string, RegistryVersion>;
-  tags: DistTags;
-  // What the next `taggedReads` reads see instead of `tags`.
-  oldTags?: DistTags;
-  taggedReads: number;
-}
-
-// The body of `npm publish`'s PUT.
-interface Publication {
-  versions: Record<string, PackageVersion>;
-  "dist-tags": DistTags;
-  _attachments: Record<string, { data: string }>;
 }
 
 export interface RegistryAnswer {
@@ -226,18 +187,14 @@ export interface RegistryAnswer {
   body: unknown;
 }
 
-export type Registry = Awaited<ReturnType<typeof startRegistry>>;
-
-// A loopback stub of npm's registry: package documents, tarballs and `npm publish`'s PUT, which
-// needs the token `test-token`. Each request is logged as `METHOD name`.
+// A loopback stub of npm's registry serving package documents and tarballs. Each request is logged
+// as `METHOD name`.
 export async function startRegistry(t: TestContext) {
   const documents = new Map<string, RegistryDocument>();
   const queued = new Map<string, RegistryAnswer[]>();
-  const afterPublish = new Map<string, RegistryAnswer[]>();
   const log: string[] = [];
   let base: string;
-  const server = http.createServer(async (request, response) => {
-    const body = await readBody(request);
+  const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? "", base);
     const tarballPath = url.pathname.match(/^\/(.+)\/-\/([^/]+\.tgz)$/);
     const name = decodeURIComponent(tarballPath ? tarballPath[1] : url.pathname.slice(1));
@@ -263,10 +220,6 @@ export async function startRegistry(t: TestContext) {
       }
       const versions: Record<string, unknown> = {};
       for (const [key, entry] of Object.entries(document.versions)) {
-        if (entry.hiddenReads > 0) {
-          entry.hiddenReads -= 1;
-          continue;
-        }
         versions[key] = {
           ...entry.manifest,
           dist: {
@@ -276,30 +229,7 @@ export async function startRegistry(t: TestContext) {
           },
         };
       }
-      const tags = document.taggedReads > 0 ? document.oldTags : document.tags;
-      document.taggedReads = Math.max(0, document.taggedReads - 1);
-      return json(response, 200, { name, "dist-tags": tags, versions });
-    }
-    if (request.method === "PUT") {
-      if (request.headers.authorization !== "Bearer test-token") {
-        return json(response, 401, { error: "unauthorized" });
-      }
-      const published: Publication = JSON.parse(body.toString("utf8"));
-      const [key] = Object.keys(published.versions);
-      if (document?.versions[key] !== undefined) {
-        return json(response, 403, {
-          error: "You cannot publish over the previously published versions",
-        });
-      }
-      const [file, attachment] = Object.entries(published._attachments)[0];
-      const tarball = Buffer.from(attachment.data, "base64");
-      const stored = registry.add(name, published.versions[key], tarball, {
-        hiddenReads: registry.hiddenReads,
-      });
-      stored.versions[key].file = file.replace(/^.*\//, "");
-      Object.assign(stored.tags, published["dist-tags"]);
-      registry.answer(name, ...(afterPublish.get(name) ?? []));
-      return json(response, 200, { ok: true });
+      return json(response, 200, { name, "dist-tags": {}, versions });
     }
     return json(response, 405, { error: "method not allowed" });
   });
@@ -311,16 +241,9 @@ export async function startRegistry(t: TestContext) {
   const registry = {
     url: base,
     log,
-    // How many reads a version that `npm publish` sends stays absent, as on npm's replicas.
-    hiddenReads: 0,
     // Adds a version, as published before the test.
-    add(
-      name: string,
-      manifest: PackageVersion,
-      tarball: Buffer,
-      { hiddenReads = 0 }: { hiddenReads?: number } = {},
-    ): RegistryDocument {
-      const document = documents.get(name) ?? { versions: {}, tags: {}, taggedReads: 0 };
+    add(name: string, manifest: PackageVersion, tarball: Buffer): RegistryDocument {
+      const document = documents.get(name) ?? { versions: {} };
       documents.set(name, document);
       document.versions[manifest.version] = {
         manifest: {
@@ -332,62 +255,15 @@ export async function startRegistry(t: TestContext) {
         file: `${name.replace(/^.*\//, "")}-${manifest.version}.tgz`,
         shasum: sha1(tarball),
         integrity: `sha512-${createHash("sha512").update(tarball).digest("base64")}`,
-        hiddenReads,
       };
       return document;
-    },
-    // Sets a package's dist-tags; with `reads`, the next that many reads see `old` instead.
-    tags(
-      name: string,
-      tags: DistTags,
-      { old, reads = 0 }: { old?: DistTags; reads?: number } = {},
-    ) {
-      const document = documents.get(name) ?? { versions: {}, tags: {}, taggedReads: 0 };
-      documents.set(name, document);
-      document.tags = tags;
-      document.oldTags = old;
-      document.taggedReads = reads;
     },
     // Answers the next reads of a package with these {status, body}, in order.
     answer(name: string, ...answers: RegistryAnswer[]) {
       queued.set(name, [...(queued.get(name) ?? []), ...answers]);
     },
-    // Answers the reads of a package that follow its publication with these, in order.
-    answerAfterPublish(name: string, ...answers: RegistryAnswer[]) {
-      afterPublish.set(name, answers);
-    },
-    shasum(name: string, key: string) {
-      return documents.get(name)?.versions[key]?.shasum;
-    },
-    puts() {
-      return log.filter((line) => line.startsWith("PUT ")).map((line) => line.slice(4));
-    },
   };
   return registry;
-}
-
-// The npm configuration of a test that publishes to the registry stub: its token alone.
-export function npmLogin(env: Environment, registry: Registry): Environment {
-  const host = registry.url.replace(/^http:/, "");
-  fs.writeFileSync(env.npm_config_userconfig, `${host}/:_authToken=test-token\n`);
-  return { ...env, NPM_REGISTRY: registry.url };
-}
-
-interface Asset {
-  id: number;
-  name: string;
-  state: string;
-  content: Buffer;
-  // Null for an asset whose digest GitHub does not give; the content's when absent.
-  digest?: string | null;
-}
-
-interface Release {
-  id: number;
-  tag: string;
-  body?: string;
-  prerelease: boolean;
-  assets: Asset[];
 }
 
 // A run of a workflow, as the API gives it, with its jobs and artifacts.
@@ -403,55 +279,21 @@ export interface WorkflowRun {
   artifacts: { id: number; name: string; expired: boolean }[];
 }
 
-export type NewAsset = Omit<Asset, "id" | "state"> & { state?: string };
-
 export type GitHub = Awaited<ReturnType<typeof startGitHub>>;
 
 // A loopback stub of GitHub's REST API for the repository `o/r`, reached as gh reaches
-// `github.localhost`: through an HTTP proxy, which is the stub, at `api.github.localhost` and
-// `uploads.github.localhost`. It refuses every CONNECT, which an HTTPS request through the proxy
-// would send, and logs it. Each request is logged as `METHOD path`.
+// `github.localhost`: through an HTTP proxy, which is the stub, at `api.github.localhost`. It
+// refuses every CONNECT, which an HTTPS request through the proxy would send, and logs it. Each
+// request is logged as `METHOD path`.
 export async function startGitHub(t: TestContext) {
-  const releases = new Map<string, Release>();
   const runs = new Map<string, WorkflowRun[]>();
   const failures = new Map<string, RegistryAnswer>();
   const log: string[] = [];
-  let nextId = 1;
-  let lookups: number[] = [];
-  const releaseJson = (release: Release) => ({
-    id: release.id,
-    tag_name: release.tag,
-    name: release.tag,
-    body: release.body,
-    prerelease: release.prerelease,
-    upload_url: `http://uploads.github.localhost/repos/o/r/releases/${release.id}/assets{?name,label}`,
-    assets: release.assets.map((asset) => ({
-      id: asset.id,
-      name: asset.name,
-      state: asset.state,
-      size: asset.content.length,
-      ...(asset.digest === null
-        ? {}
-        : { digest: asset.digest ?? `sha256:${sha256(asset.content)}` }),
-      url: `http://api.github.localhost/repos/o/r/releases/assets/${asset.id}`,
-      browser_download_url: `http://github.localhost/o/r/releases/download/${release.tag}/${asset.name}`,
-    })),
-  });
-  const findAsset = (id: number) => {
-    for (const release of releases.values()) {
-      const asset = release.assets.find((candidate) => candidate.id === id);
-      if (asset !== undefined) {
-        return { release, asset };
-      }
-    }
-    return undefined;
-  };
-  const server = http.createServer(async (request, response) => {
-    const body = await readBody(request);
+  const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? "", "http://api.github.localhost");
     log.push(`${request.method} ${url.host}${url.pathname}`);
-    let match: RegExpMatchArray | null;
-    if ((match = url.pathname.match(/^\/repos\/o\/r\/actions\/(.+)$/))) {
+    const match = url.pathname.match(/^\/repos\/o\/r\/actions\/(.+)$/);
+    if (match) {
       const failure = failures.get(match[1]);
       if (failure !== undefined) {
         return json(response, failure.status, failure.body);
@@ -468,48 +310,6 @@ export async function startGitHub(t: TestContext) {
       if (found !== undefined && (key === "jobs" || key === "artifacts")) {
         return json(response, 200, { total_count: found[key].length, [key]: found[key] });
       }
-      return json(response, 404, { message: "Not Found" });
-    }
-    if ((match = url.pathname.match(/^\/repos\/o\/r\/releases\/tags\/(.+)$/))) {
-      const status = lookups.shift();
-      if (status !== undefined) {
-        return json(response, status, { message: "stubbed" });
-      }
-      const release = releases.get(decodeURIComponent(match[1]));
-      return release === undefined
-        ? json(response, 404, { message: "Not Found" })
-        : json(response, 200, releaseJson(release));
-    }
-    if (request.method === "POST" && url.pathname === "/repos/o/r/releases") {
-      const created: { tag_name: string; prerelease?: boolean; body?: string } = JSON.parse(
-        body.toString("utf8"),
-      );
-      const release = github.release(created.tag_name, created);
-      return json(response, 201, releaseJson(release));
-    }
-    if ((match = url.pathname.match(/^\/repos\/o\/r\/releases\/(\d+)\/assets$/))) {
-      const id = Number(match[1]);
-      const release = [...releases.values()].find((candidate) => candidate.id === id);
-      const name = url.searchParams.get("name");
-      if (release === undefined || name === null) {
-        return json(response, 404, { message: "Not Found" });
-      }
-      const asset = { id: nextId++, name, state: "uploaded", content: body };
-      release.assets.push(asset);
-      return json(response, 201, releaseJson(release).assets.at(-1));
-    }
-    if ((match = url.pathname.match(/^\/repos\/o\/r\/releases\/assets\/(\d+)$/))) {
-      const found = findAsset(Number(match[1]));
-      if (found === undefined) {
-        return json(response, 404, { message: "Not Found" });
-      }
-      if (request.method === "DELETE") {
-        found.release.assets = found.release.assets.filter((asset) => asset !== found.asset);
-        response.writeHead(204);
-        return response.end();
-      }
-      response.writeHead(200, { "content-type": "application/octet-stream" });
-      return response.end(found.asset.content);
     }
     return json(response, 404, { message: "Not Found" });
   });
@@ -524,8 +324,8 @@ export async function startGitHub(t: TestContext) {
   const proxy = `http://127.0.0.1:${port}`;
   const github = {
     log,
-    // The environment that sends gh and curl to the stub: the Tag job's variables, with the API at
-    // `api.github.localhost`, and every proxy variable naming the stub.
+    // The environment that sends gh to the stub at `api.github.localhost`, with every proxy
+    // variable naming the stub.
     env: {
       GH_TOKEN: "test-token",
       GH_HOST: "github.localhost",
@@ -541,45 +341,12 @@ export async function startGitHub(t: TestContext) {
       https_proxy: proxy,
       HTTPS_PROXY: proxy,
     },
-    // Adds a release of the tag, with assets of {name, content, state, digest}; a digest of null
-    // leaves it out, as GitHub did for assets uploaded before it computed them.
-    release(
-      tag: string,
-      {
-        prerelease = false,
-        assets = [],
-        body,
-      }: { prerelease?: boolean; assets?: NewAsset[]; body?: string } = {},
-    ): Release {
-      const release = {
-        id: nextId++,
-        tag,
-        body,
-        prerelease,
-        assets: assets.map((asset) => ({ id: nextId++, state: "uploaded", ...asset })),
-      };
-      releases.set(tag, release);
-      return release;
-    },
-    removeRelease(tag: string) {
-      releases.delete(tag);
-    },
-    notes(tag: string) {
-      return releases.get(tag)?.body;
-    },
-    assets(tag: string) {
-      return releases.get(tag)?.assets ?? [];
-    },
     run(file: string, run: WorkflowRun) {
       runs.set(file, [...(runs.get(file) ?? []), run]);
     },
     // Answers every request for a path below `actions/` with this {status, body}.
     failActions(path: string, answer: RegistryAnswer) {
       failures.set(path, answer);
-    },
-    // Answers the next lookups of a release by tag with these statuses, in order.
-    lookups(...statuses: number[]) {
-      lookups = statuses;
     },
   };
   return github;
