@@ -22,6 +22,6 @@ Check in disposable projects. Compare real Rust and TypeScript downloads, loopba
 
 Use ADR-PORT-FETCH. Include the precise NO_PROXY semantics, the start of the connection budget after DNS resolution, and non-ASCII URI cases.
 
-Exercise a missing TLS close on an HTTPS body with no declared length, conflicting redirect targets and an immediate pause after the Location line over loopback. Keep the redirect successful when the next complete header arrives before the pause. Check an ordinary successful retry after each refusal, first use and an existing cache, byte preservation, module validation, durable staging, deadlines, size and pin checks. These are the only three approved changes.
+Exercise a missing TLS close on an HTTPS body with no declared length, conflicting redirect targets and an immediate pause after the Location line over loopback. Keep the redirect successful when the next complete header arrives before the pause. Check an ordinary successful retry after each refusal, first use and an existing cache, byte preservation, module validation, durable staging, deadlines, size and pin checks. Keep all three cases under ADR-PORT-DOWNLOADS.
 
-Preserve the 200 response decision independently of redirects. The additional refusal requires its own approval and regression cases. See mara-dtdxsb.
+Also refuse an HTTP 200 response with conflicting Location fields as approved in mara-dtdxsb. Preserve success on equal values, with no second request. Check both grammar and query using first-use, populated and damaged caches. Require unchanged bytes and metadata on refusal and successful ordinary retries. No other changes are approved.
