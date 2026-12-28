@@ -482,3 +482,19 @@ To find the reason for a requirement, run `mara relation list <ID>` and follow `
 - Every crate inherits the workspace's lints, except two. `mara-wasm` repeats the lint because Cargo refuses a lint level of its own beside the inherited ones. `workspace-hack` has no code and stays without it. The `lint` target also fails on a new crate without a `[lints]` table.
 - `mara-wasm` is empty on the host. Only `mara-wasm:lint:wasm32` lints its code.
 - **Rejected** the other Clippy lints for needless clones and conversions that are off by default. Most of their reports asked for a change of style or for worse code.
+
+---
+
+<a id="01MAYZHPAVMW28X8M1BC7JZGFW"></a>
+
+## Quote a failed ignore pattern in file order in Blood
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-IGNORE |
+| Status | Accepted |
+| Justifies | [REQ-REFUSED-EDIT-CHANGES-NOTHING](authoring/writes.mara.md#01M7BF6HHTMM6D6QAF0BHFBCE6) |
+
+- **Decision** Only when several groups of [ignore patterns](#01M7CMW6YZ0S1DPP7T8AD7A3DQ) with different fixed extensions fail to compile, let Blood quote the first failing extension group in file order. Retain the parser's message for that group. For example, with eight invalid groups ending in `.e0` through `.e7`, the Rust library quotes the pattern ending in `.e7` on x64. Blood quotes the one ending in `.e0`. Both report `error parsing pattern 0`.
+- **Decision** This is a [library wording difference](distribution.mara.md#01MAYP88FBNBSZQ5QSV6HVH908). Keep `unsupported-gitignore`, its path and line, exit status, refusal and every input decision. Check both file orders, one invalid group and mixed valid and invalid groups. A refused edit must leave every byte untouched.
+- **Rejected** Reproducing the Rust hash map's iteration order. Even the pinned Rust library can quote different groups on x64 and arm64 for the same file.
