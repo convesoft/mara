@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 use mara_engine::work::WorkCounts;
 use serde_json::{Map, Value};
 
+use crate::binary::mara_bin;
 use crate::corpus::{CANDIDATE, Corpus, ITEM_VALIDATION_RUNS, RESULTS, VALIDATION_RUNS};
 use crate::cpu_time;
 
@@ -285,7 +286,7 @@ impl Process {
         env: &[(&str, &Path)],
         stdin: Stdio,
     ) -> Process {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_mara"))
+        let mut child = Command::new(mara_bin())
             .arg("--debug-stats")
             .args(args)
             .current_dir(directory)

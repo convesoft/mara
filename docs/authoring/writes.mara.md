@@ -147,6 +147,23 @@ When two Mara processes edit the same project at the same time, neither edit is 
 
 ---
 
+<a id="01MAYBZGPH8F7MAD31V8AQY83Q"></a>
+
+### Model the write procedure in TLA+
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-WRITE-MODEL |
+| Status | Accepted |
+| Justifies | [REQ-INTERRUPTED-EDIT-LOSES-NOTHING](#01M7BF6HJ3758Y06V61901ZSKK) |
+| Justifies | [REQ-WRITERS-SERIALIZED](#01M7CXC2N8EZYVHGY7T2GPPB3X) |
+
+- **Decision** Check the order of the [write procedure](#write-procedure) with TLC, over two writers, an outside save and a stop at every step. The tests stop a writer at chosen steps and cannot try every order. `dev verify writes` runs it.
+- **Decision** Keep the tests as the proof of the code. The model shows that the procedure is right, not that an implementation follows it.
+- Reconsider it when a write takes other steps, such as a journal, or when a writer no longer holds the lock from its load to its end.
+
+---
+
 <a id="01M7BF6GW5PH28XAS4VF6EJF8G"></a>
 
 ### Order multi-file writes instead of journaling them

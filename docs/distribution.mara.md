@@ -238,6 +238,7 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 - The candidate is the commit. With uncommitted changes, it is the commit and the Git tree of the files, as `<commit>+tree.<tree>`.
 - Another test run in the same checkout can replace the report of a crate. The command then stops without evidence. Run it again.
 - The run fails when a suite fails, a linked test has the state `fail`, `error`, `flaky`, `ambiguous`, `stale` or `not_a_test`, or a case fits no test. It lists linked tests that are `not_run` or `skipped` and counts those that are `unavailable`, without failing.
+- `dev verify cli` and `dev verify writes` run under no test runner, so the markers in their files are `not_a_test`. The run lists them with their command and does not fail. It neither runs them nor counts them as proof. The script names both files, and a marker without a test in any other file still fails the run.
 - The tests of the [installed packages](#release-workflow) need packed tarballs, so they are `not_run` here. Their own report, `dist/verify-install.json`, stays apart.
 - `mara-engine::diagnostic_memory` has its own test harness, so no test in source fits its case. The script names it as the one accepted unmatched case and fails if its suite ran without reporting it.
 
@@ -259,6 +260,43 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 - Take only reports of this run. Give Vitest a file in a new directory, which no other run writes or removes. The path of nextest's report (`target/nextest/default/junit.xml`) is fixed, so require that the output of the run names the run ID in the report.
 - **Rejected** Combining the reports of an earlier `dev test`. No report names the source that it tested, so an old one would count for the new candidate.
 - **Rejected** Comparing the times of reports and files. A checkout changes the times of files, and a report that another run wrote is as recent.
+
+---
+
+### Check a port
+
+Another implementation of `mara`, such as a port to Blood, has to pass the checks of the Rust one. Both take any executable. Put the pinned `souffle` beside it, as the [native package](#packages) does.
+
+```sh
+MARA_BIN=/path/to/mara cargo nextest run --locked --package mara \
+  -E 'kind(test) & not binary(hosts)'
+dev verify cli /path/to/mara
+```
+
+- `MARA_BIN` names the executable that the tests in `crates/mara/tests/` start, by its absolute path. Without it they start the `mara` of the build. The suite `hosts` ignores it, because it tests the Node addon and the WebAssembly modules of this build.
+- On 2026-12-28, 651 of the 660 tests outside `hosts` and `performance` failed with an executable that does nothing. The published 0.4.1-rc.5 failed 65 of them, because a release build has no [test hooks](authoring/writes.mara.md#01M7FCGJEWJ4EG946TYEVJAMW1). The test build of a port needs the hooks that `crates/mara/src/hooks.rs` lists.
+- The unit tests in `crates/*/src` and the suites of `mara-engine` and `mara-in-process` test only Rust code. A port needs tests of its own for what they cover. [ADR-SOUFFLE-SANDBOX](rules/decisions.mara.md#01M7K4XZPESXME0JGJMP2CAXPS) and [ADR-SANDBOX-REQUIRED](rules/decisions.mara.md#01M7K4XZRS4DDAREPZSWC0WZF7) have no other proof.
+- `dev verify cli` runs the cases of `reference/cases.mjs` with the executable and with the published release that `reference/cli.mjs` pins, on the same disposable projects. It compares output, exit status, files and modes. Without an executable it compares `target/debug/mara`. `--only <prefix>` selects cases by ID, and `--whole` prints long texts instead of their hashes. The first run downloads the release and checks its integrity.
+- It replaces only the directory, the version, each new MID and, where a new MID exists, hashes. It runs in direct mode, so the daemon, timing and the debug hooks are left to the suites.
+- The cases `wording/` hold the messages of the TOML library, and `markdown/` generated documents, on which a parser of another library can differ.
+
+---
+
+<a id="01MAYBZGPH9R19GWBBYAW04QP7"></a>
+
+### Hold a port to the suites and to a published release
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-CHECKS |
+| Status | Accepted |
+| Enforcement | Behavioral |
+
+- **Decision** Run the suites that start `mara` against any executable, and compare its output and files with a pinned published release. The suites prove the requirements, and the comparison finds what no test asserts.
+- **Decision** Take each expected value from the release. Its package has a checksum, needs no build and is what users run.
+- **Decision** Move the pin in a change of its own that gives the reason for each case that it changes. Keep `dev verify cli` out of `dev checks`, because `main` may differ from the last release on purpose.
+- **Rejected** Recorded outputs in the repository. They would be refreshed from the candidate sooner or later.
+- **Rejected** A second test suite for the port. The two would drift apart, and the first already starts the executable as users do.
 
 ---
 

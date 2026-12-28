@@ -5,6 +5,8 @@
 //! temporary directory, `MARA_NO_DAEMON` and, when set, `LLVM_PROFILE_FILE`; it finds the pinned
 //! `souffle` beside its own `target/` directory.
 
+#[path = "../support/binary.rs"]
+mod binary;
 mod consumers;
 mod explain;
 mod faults;
@@ -28,6 +30,8 @@ use tempfile::TempDir;
 
 use rule_projects::programs::{SCHEMA, config};
 use rule_projects::{item, mid};
+
+use binary::mara_bin;
 
 /// An invariant entry of `severity` on `relation` of `program`, a path below `.mara/rules/`.
 pub fn invariant(name: &str, program: &str, relation: &str, severity: &str) -> String {
@@ -149,7 +153,7 @@ impl Sandbox {
     /// `mara <args>` in the project, with only `HOME`, `TMPDIR`, `MARA_NO_DAEMON` and, when the
     /// test process has it, `LLVM_PROFILE_FILE` set.
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
+        let mut command = Command::new(mara_bin());
         command
             .args(args)
             .current_dir(self.project())

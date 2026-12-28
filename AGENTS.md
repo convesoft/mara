@@ -16,6 +16,8 @@ Build with `dev build`, which writes `target/debug/mara`. Run one Rust suite wit
 | `dev test --changed --variant affected` | The tests that a change since `origin/main` can affect. `--base <ref>` changes the base for `dev`'s project selection; inside `crates/`, `cargo-affected` ignores `--base` and `DEV_BASE` and diffs against [the baseline](docs/distribution.mara.md#select-tests-locally). Needs cargo-affected and a baseline. | 28 to 88 s | 102 of `mara`'s 812 nextest cases for a narrow edit, and about 570 for one that most tests reach, by [coverage](docs/distribution.mara.md#select-tests-locally). Whole suites without a baseline. Never stands for `dev test`. | Those of `dev test`, for the suites that ran. |
 | `dev evidence` | `dev test`, then its reports as Mara evidence of the candidate. | `dev test` and 26 s | Those of `dev test`, or of the projects you name. | Rows of the result views as JSON in `target/evidence/`, [combined from those of `dev test`](docs/distribution.mara.md#combine-the-local-test-reports). |
 | `dev check` | Formatting, lint and types. | 17 s | None. | None. |
+| `dev verify cli [CANDIDATE]` | A `mara` executable, by default `target/debug/mara`, [compared with the pinned release](docs/distribution.mara.md#check-a-port) on the same projects. The first run downloads the release. Not part of `dev checks`. | 20 s | 322 cases of `reference/cases.mjs`. | Rows as JSON in `target/verify/cli.json`. |
+| `dev verify writes` | The order of the write procedure, checked with TLA+. Needs Java. Not part of `dev checks`. | 2 s | 828 states, and four broken variants that must fail. | None. |
 | `dev check --root --variant assumptions` | `mara project validate` on a fresh build, and `zban check` (shorthand: `dev assumptions`). | 16 s | None. | None. |
 
 - `dev checks` runs `dev test`, `dev check` and `dev assumptions` before submission (about 50 s warm). Leave `NEXTEST_PROFILE` unset. Run `dev setup` once in a fresh worktree that T3 Code did not set up.
@@ -28,6 +30,9 @@ Build with `dev build`, which writes `target/debug/mara`. Run one Rust suite wit
 
 - For changed paths, `mara query view affected-tests --input path=<path>` lists the test files that carry `@mara verifies <ID>` for the contracts of those paths.
 - For changes to performance-sensitive code, run `dev checks --variant performance`, which waits to run alone. It adds both `wasm32` checks and `mara`'s release `performance` suite, which writes its JUnit report to `target/nextest/default/junit.xml`. Required CI otherwise covers them ([ADR-CI-CHECKS](docs/decisions.mara.md#01M82C8WTKTJW5PRD24K1XRBES)).
+- To see a change work as a user does, drive `mara` with [verify-mara](.agents/skills/verify-mara/SKILL.md).
+- For a change to `crates/mara/src/write.rs` or the order of an edit's files, follow [verify-writes](.agents/skills/verify-writes/SKILL.md).
+- To test a port, set `MARA_BIN` for the suites and pass it to `dev verify cli` ([Check a port](docs/distribution.mara.md#check-a-port)).
 - To see what the tests prove for a candidate, run `dev evidence`. Read other reports with [`mara results read`](docs/results.mara.md).
 
 ## Work & intent tracking
@@ -48,7 +53,7 @@ Build with `dev build`, which writes `target/debug/mara`. Run one Rust suite wit
 - Start at [the docs index](docs/index.mara.md). Keep durable knowledge in `docs/**/*.mara.md` and list each page in the index. README, AGENTS.md and issues link to it.
 - Keep unresolved matters as bullets under `## Open questions` on the topic page. Remove the bullet when you settle it.
 - This repository uses [lean](docs/project.mara.md#ground-a-change-in-a-lean-project). Keep the [schema](.mara/schema.toml), rules and [configuration](.mara/config.toml) aligned with the shipped lean template except for the configured code languages.
-- Mark an implementation boundary with `@mara implements`, a type, lint or CI guard with `@mara enforces` and a test with `@mara verifies`. Never strip a marker. Markers count only in comments of [indexed files](docs/code.mara.md#index-code-comments): `crates/**/*.rs` and `packages/mara-npm/tests/**/*.ts`.
+- Mark an implementation boundary with `@mara implements`, a type, lint or CI guard with `@mara enforces` and a test with `@mara verifies`. Never strip a marker. Markers count only in comments of [indexed files](docs/code.mara.md#index-code-comments): `crates/**/*.rs`, `packages/mara-npm/tests/**/*.ts`, `reference/*.mjs` and `.agents/skills/**/*.tla`.
 - Each accepted requirement, and each accepted decision with `Enforcement`, needs a `verifies` or `enforces` marker. An `implements` marker proves nothing. Report missing proof to the maintainer. Never lower acceptance or invent a waiver.
 - Before committing, run `project fix`, `schema validate` and `project validate`. Inspect `query view enforcement-map` for missing or unavailable checks.
 

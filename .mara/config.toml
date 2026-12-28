@@ -21,6 +21,15 @@ comment_prefixes = ["//"]
 grammar = { version = "0.23.2", checksum = "blake3:5ca218b308ae51189c7c2fbae1282d1efb0cdaa1998fa2ca69a111e8027d0b86" }
 tests = { commit = "f5de49e19e36587bcc63ba94f00bc0a45d155f57", checksum = "blake3:e884f580e6b6f22c3e68eefd24623b347281c20679d12f8dc24b7905f6ba4aa6" }
 
+# The checks outside the test suites. Mara reads their comments at the basic level, without a grammar.
+[code.languages.reference]
+include = ["reference/*.mjs"]
+comment_prefixes = ["//"]
+
+[code.languages.tla]
+include = [".agents/skills/**/*.tla"]
+comment_prefixes = ['\*']
+
 [rules]
 programs = [".mara/rules/*.dl"]
 

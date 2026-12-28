@@ -24,6 +24,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 
+#[path = "../support/binary.rs"]
+mod binary;
 #[cfg(debug_assertions)]
 #[path = "../support/derived.rs"]
 mod derived;
@@ -51,6 +53,8 @@ mod writes;
 use client::{no_work, nothing};
 use support::Daemons;
 
+use binary::mara_bin;
+
 /// How long a test waits for a process to end, or for a daemon to start or exit.
 const WAIT: Duration = Duration::from_secs(10);
 /// How long a run of `mara` may take: `daemon start` waits up to 10 s for a held lock.
@@ -58,7 +62,7 @@ const RUN_WAIT: Duration = Duration::from_secs(30);
 
 /// The binary under test.
 fn mara() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mara"))
+    mara_bin().clone()
 }
 
 /// A run of `mara` whose stdout and stderr both reached end of file.

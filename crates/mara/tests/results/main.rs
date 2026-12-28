@@ -4,6 +4,8 @@
 
 #![cfg(unix)]
 
+#[path = "../support/binary.rs"]
+mod binary;
 #[path = "../support/reporters.rs"]
 mod reporters;
 mod runners;
@@ -22,6 +24,8 @@ use runners::{
     lspec, nextest, nextest_rows, pg_prove_rows, pytest, row, runner, vitest, vitest_test,
     write_for,
 };
+
+use binary::mara_bin;
 
 /// A disposable directory with an empty lean project in `project` and a `HOME` of its own.
 struct Dir {
@@ -75,7 +79,7 @@ impl Dir {
     }
 
     fn mara_in(&self, directory: &Path, args: &[&str]) -> Finished {
-        let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+        let output = Command::new(mara_bin())
             .args(args)
             .current_dir(directory)
             .env_clear()

@@ -2,6 +2,8 @@
 
 //! Check template selection, write order and conflicts through the CLI in disposable projects.
 
+#[path = "support/binary.rs"]
+mod binary;
 #[path = "support/command.rs"]
 mod command;
 #[cfg(debug_assertions)]

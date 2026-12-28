@@ -35,13 +35,28 @@ const nextestReport = path.join(target, "nextest", "default", "junit.xml");
 // the crate that runs them. Each must be reported when its crate ran.
 const harnessCases = { "mara-engine": ["mara-engine::diagnostic_memory diagnostic_memory"] };
 
+// Files whose `verifies` markers stand on a check that no test runner reports, by the command that
+// runs it. Their markers are `not_a_test`, which the summary shows as unproven by this run.
+const standaloneChecks = {
+  "reference/cli.mjs": "dev verify cli",
+  ".agents/skills/verify-writes/Writes.tla": "dev verify writes",
+};
+
 // States of a linked test that contradict its contract. `not_run`, `unavailable` and `skipped` are
 // missing evidence, which the summary shows without failing.
 const contradictions = ["fail", "error", "flaky", "ambiguous", "stale", "not_a_test"];
 
+/** The command of the standalone check that a row of `test-results` stands for, if any. */
+const standalone = ([, , file, , , , state]) =>
+  state === "not_a_test" && Object.hasOwn(standaloneChecks, file)
+    ? standaloneChecks[file]
+    : undefined;
+
 const env = { ...process.env };
 // Another profile can leave out tests or write the JUnit report to another folder.
 delete env.NEXTEST_PROFILE;
+// The results of another executable are no evidence of this checkout.
+delete env.MARA_BIN;
 
 const capture = (command, args, more = {}) =>
   execFileSync(command, args, {
@@ -263,7 +278,7 @@ async function main(scratch) {
   const problems = [
     ...(passed ? [] : ["a suite failed, so its report can lack cases"]),
     ...results
-      .filter((row) => contradictions.includes(row[6]))
+      .filter((row) => contradictions.includes(row[6]) && !standalone(row))
       .map(([, id, file, line, , , state]) => `${id}: ${state} ${file}:${line}`),
     ...unmatched
       .filter(([name]) => !listed.includes(name))
@@ -272,7 +287,7 @@ async function main(scratch) {
   ];
   // A partial run leaves most linked tests `unavailable`, which the count below tells.
   const counted = ["pass", "unavailable", ...contradictions];
-  const unproven = results.filter((row) => !counted.includes(row[6]));
+  const unproven = results.filter((row) => !counted.includes(row[6]) || standalone(row));
   const reportCount = (runRust ? 1 : 0) + (runVitest ? 1 : 0);
 
   console.log(`\nTest evidence of ${candidate}`);
@@ -283,8 +298,10 @@ async function main(scratch) {
     `Cases: ${reported.size} from ${reportCount} ${reportCount === 1 ? "report" : "reports"}`,
   );
   console.log(`Linked tests (test-results): ${count(results.map((row) => row[6]))}`);
-  for (const [, id, file, line, , , state] of unproven) {
-    console.log(`  ${state} ${id} ${file}:${line}`);
+  for (const row of unproven) {
+    const [, id, file, line, , , state] = row;
+    const command = standalone(row);
+    console.log(`  ${state} ${id} ${file}:${line}${command ? ` (run \`${command}\`)` : ""}`);
   }
   console.log(
     `All tests (test-execution): ${count(execution.filter((row) => row[0] !== "").map((row) => row[7]))}`,

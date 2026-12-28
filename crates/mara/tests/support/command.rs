@@ -3,10 +3,12 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::binary::mara_bin;
+
 /// `mara` in `directory`, without arguments. Its environment is empty except for
 /// `MARA_NO_DAEMON` and, when set, `LLVM_PROFILE_FILE`. Stdin is null, stdout and stderr are pipes.
 pub fn mara(directory: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
+    let mut command = Command::new(mara_bin());
     command
         .current_dir(directory)
         .env_clear()

@@ -8,6 +8,8 @@
 
 mod add;
 mod apex;
+#[path = "../support/binary.rs"]
+mod binary;
 mod blood;
 mod catalog;
 mod css;
@@ -49,6 +51,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use grammar_server::{GrammarServer, code_add};
+
+use binary::mara_bin;
 pub use pauses::paused;
 pub use tree::{Tree, unchanged};
 
@@ -358,7 +362,7 @@ impl Project {
 /// `mara <args>` in the root of `project`, with its `HOME` and catalog, isolated from the test's environment but for what is set here. The
 /// test's `TMPDIR` receives the private directories of program runs.
 fn client(project: &Project, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
+    let mut command = Command::new(mara_bin());
     command
         .args(args)
         .current_dir(project.root())

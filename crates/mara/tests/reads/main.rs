@@ -1,5 +1,7 @@
 //! Read disposable projects through the CLI with each project's own configuration.
 
+#[path = "../support/binary.rs"]
+mod binary;
 mod items;
 mod nodes;
 mod paging;
@@ -21,6 +23,8 @@ use serde_json::Value;
 pub use project::Project;
 pub use run::Run;
 use run::finish;
+
+use binary::mara_bin;
 
 /// The configuration: every `*.mara.md` file below the root is a document.
 pub const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\n\
@@ -106,7 +110,7 @@ impl Run {
 /// Runs `mara --debug-stats <args>` in `directory` with an empty environment, so that it reaches
 /// no user configuration.
 pub fn run_in(directory: &Path, args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+    let output = Command::new(mara_bin())
         .arg("--debug-stats")
         .args(args)
         .current_dir(directory)

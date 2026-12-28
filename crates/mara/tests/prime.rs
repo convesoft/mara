@@ -2,6 +2,8 @@
 
 //! `mara prime` through the real binary in disposable directories: the CLI side of guide tests.
 
+#[path = "support/binary.rs"]
+mod binary;
 #[path = "support/guide.rs"]
 mod shared;
 
@@ -13,6 +15,8 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 use shared::{HEADING, full_guide};
+
+use binary::mara_bin;
 
 /// The operations the full guide leaves to the notes, `prime` itself, the MCP server, `code add`,
 /// `code update`, `results read` and the daemon's control.
@@ -75,7 +79,7 @@ fn run(directory: &Path, args: &[&str]) -> String {
 /// Runs `mara <args>` in `directory` with an environment of only `MARA_NO_DAEMON` and, when set,
 /// `LLVM_PROFILE_FILE`: exit status, stdout, stderr.
 fn run_any(directory: &Path, args: &[&str]) -> (i32, String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+    let output = Command::new(mara_bin())
         .args(args)
         .current_dir(directory)
         .env_clear()

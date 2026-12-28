@@ -4,6 +4,7 @@
 
 use std::process::{Command, Stdio};
 
+use crate::binary::mara_bin;
 use crate::corpus::Corpus;
 use crate::{SEED, cli};
 
@@ -25,7 +26,7 @@ fn a_release_build_has_no_pause_points() {
         .into_iter()
         .find(|case| case.args[..2] == ["item", "create"])
         .expect("the case of `item create`");
-    let status = Command::new(env!("CARGO_BIN_EXE_mara"))
+    let status = Command::new(mara_bin())
         .args(&case.args)
         .current_dir(corpus.root())
         .env_clear()
@@ -62,7 +63,7 @@ fn a_release_binary_holds_no_test_hook() {
     if cfg!(debug_assertions) {
         panic!("the test hooks are absent from a release build only");
     }
-    let binary = std::fs::read(env!("CARGO_BIN_EXE_mara")).expect("read the mara binary");
+    let binary = std::fs::read(mara_bin()).expect("read the mara binary");
     let prefix = b"MARA_TEST_";
     let found: Vec<String> = (0..binary.len().saturating_sub(prefix.len() - 1))
         .filter(|&at| binary[at..].starts_with(prefix))
