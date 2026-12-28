@@ -162,15 +162,17 @@ async function compareLine(result, { rust, port }, line, scratch) {
   if (later) result.leftToOperation += 1;
   const words = namesOperation(line);
   const refusal = `this build in Blood does not run \`${words}\` yet; use the Rust build`;
-  const text = actual.stdout.startsWith("{") ? JSON.parse(actual.stdout).error : actual.stderr;
-  result.same(
-    line.map(String),
-    typeof text === "string"
-      ? `mara: error[unavailable-operation]: ${refusal}\n`
-      : { code: "unavailable-operation", message: refusal, diagnostics: [] },
-    text,
+  // From the line, never from the answer: the port must choose the format that was asked for.
+  const json = line.some(
+    (word, index) =>
+      word === "--format=json" || (word === "--format" && line[index + 1] === "json"),
   );
-  result.same([...line.map(String), "status"], 2, actual.status);
+  const error = { code: "unavailable-operation", message: refusal, diagnostics: [] };
+  const wanted = json
+    ? { stdout: `${JSON.stringify({ format_version: 1, error })}\n`, stderr: "" }
+    : { stdout: "", stderr: `mara: error[unavailable-operation]: ${refusal}\n` };
+  const { status, stdout, stderr } = actual;
+  result.same(line.map(String), { status: 2, ...wanted }, { status, stdout, stderr });
 }
 
 const escaped = (arg) =>
@@ -217,9 +219,12 @@ async function session(rust, args, calls, scratch) {
   }
 }
 
+/** The largest `u64`, written in full. A number of JavaScript would round it. */
+const MAX_U64 = JSON.rawJSON("18446744073709551615");
+
 /** Tool calls that are wrong or right in every way that a schema allows. Keys are in byte order. */
 function callsOf(tools) {
-  const values = [null, "", "x", 5, 0, -1, 5.5, 18446744073709551615n, true, [], ["a=b"], [1], {}, { a: 1 }, { a: "b", c: [["d", 1]] }]; // prettier-ignore
+  const values = [null, "", "x", 5, 0, -1, 5.5, MAX_U64, true, [], ["a=b"], [1], {}, { a: 1 }, { a: "b", c: [["d", 1]] }]; // prettier-ignore
   return tools.flatMap(({ name, inputSchema: { properties, required = [] } }) => {
     const sample = ({ type }) =>
       ({ string: "a=b", integer: 1, array: ["a=b"], object: { a: "b" } })[type];
@@ -232,8 +237,7 @@ function callsOf(tools) {
       { ...base, project: "p" },
     ];
     for (const key of Object.keys(properties))
-      for (const value of values)
-        calls.push({ ...base, [key]: typeof value === "bigint" ? Number(value) : value });
+      for (const value of values) calls.push({ ...base, [key]: value });
     return calls.map((call) => [name, Object.fromEntries(Object.entries(call).sort(byKey))]);
   });
 }
