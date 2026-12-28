@@ -129,7 +129,7 @@ jq -e '.cache.status == "hit-exact"' "$scratch/lockfile.json" > /dev/null ||
     fail "expected hit-exact for $lockfile: $(jq -c '[.cache.status, .selection.summary]' "$scratch/lockfile.json")"
 jq -r '.selection.selected_tests[] | "\(.binary_id) \(.test_name)"' "$scratch/lockfile.json" | sort > "$scratch/lockfile-selected"
 expected_hosts=$(grep '^mara::hosts ' <<< "$expected" | sort)
-missing=$(comm -23 <<< "$expected_hosts" "$scratch/lockfile-selected")
+missing=$(comm -23 <(printf '%s\n' "$expected_hosts") "$scratch/lockfile-selected")
 [[ -z $missing ]] || fail "cargo-affected did not select these host cases for $lockfile. Correct the rules in Cargo.toml:"$'\n'"$missing"
 git checkout -- "$lockfile"
 took "the JS lockfile host check"

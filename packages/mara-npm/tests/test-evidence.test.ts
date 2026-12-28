@@ -21,6 +21,8 @@ interface Plan {
   // What the test runners write, by path, before they exit with the status.
   writes: Record<string, unknown>;
   status: number;
+  // Exit status for `cargo test --doc` when it differs from `status`.
+  doctestStatus?: number;
   // The run ID that nextest prints, where another run wrote the JUnit report.
   printed?: string;
   answers: Record<string, Row[]>;
@@ -75,6 +77,10 @@ if (args[0] === "nextest") {
     fs.writeFileSync(name, '<testsuites name="nextest-run" uuid="run-1">\\n' + JSON.stringify(content));
   }
   process.exit(plan.status);
+}
+if (args[0] === "test") {
+  fs.appendFileSync(process.env.CALLS, JSON.stringify(["cargo", ...args]) + "\\n");
+  process.exit(plan.doctestStatus ?? plan.status);
 }
 const mara = args.slice(args.indexOf("--") + 1);
 fs.appendFileSync(process.env.CALLS, JSON.stringify(mara) + "\\n");
@@ -145,8 +151,17 @@ test("one run combines the reports of every suite for one candidate", async (t) 
   const { commit, read, run } = project(t);
   const { status, output, calls } = await run(passing);
   assert.equal(status, 0, output);
-  assert.deepEqual(calls[0], ["cargo", "nextest", "run", "--locked", "--workspace"]);
-  assert.deepEqual(calls[1], [
+  assert.deepEqual(calls[0], [
+    "cargo",
+    "nextest",
+    "run",
+    "--locked",
+    "--no-tests",
+    "pass",
+    "--workspace",
+  ]);
+  assert.deepEqual(calls[1], ["cargo", "test", "--locked", "--workspace", "--doc"]);
+  assert.deepEqual(calls[2], [
     "pnpm",
     "exec",
     "vitest",
@@ -226,11 +241,16 @@ test("a report that another run left during this one is no evidence", async (t) 
 // @mara verifies ADR-TEST-EVIDENCE
 test("a failed run fails and its reports are not marked complete", async (t) => {
   const { read, run } = project(t);
-  const { status, output, calls } = await run({ ...passing, status: 1 });
-  assert.equal(status, 1);
-  assert.match(output, /a suite failed/);
-  assert.equal(marksComplete(calls), false);
-  assert.equal(read("run.json").complete, false);
+  for (const plan of [
+    { ...passing, status: 1 },
+    { ...passing, doctestStatus: 1 },
+  ]) {
+    const { status, output, calls } = await run(plan);
+    assert.equal(status, 1);
+    assert.match(output, /a suite failed/);
+    assert.equal(marksComplete(calls), false);
+    assert.equal(read("run.json").complete, false);
+  }
 });
 
 // @mara verifies ADR-TEST-EVIDENCE
@@ -276,8 +296,18 @@ test("the run of some suites is partial and leaves out the other reports", async
     "nextest",
     "run",
     "--locked",
+    "--no-tests",
+    "pass",
     "-p",
     "mara-engine",
+  ]);
+  assert.deepEqual(singleCrate.calls[1], [
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "mara-engine",
+    "--doc",
   ]);
   assert.equal(marksComplete(singleCrate.calls), false);
 

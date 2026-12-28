@@ -141,7 +141,13 @@ function prepareHosts() {
 
 async function main(scratch) {
   const metadata = capture("cargo", ["metadata", "--format-version", "1", "--no-deps"]);
-  const crates = JSON.parse(metadata).packages.map((crate) => crate.name);
+  const packages = JSON.parse(metadata).packages;
+  const crates = packages.map((crate) => crate.name);
+  const doctestCrates = new Set(
+    packages
+      .filter((pkg) => !pkg.targets || pkg.targets.some((target) => target.doctest))
+      .map((pkg) => pkg.name),
+  );
   const validSuites = new Set([rustSuite, vitestSuite, ...crates]);
 
   const named = process.argv.slice(2);
@@ -170,9 +176,23 @@ async function main(scratch) {
   let rustOutput = "";
   if (runRust) {
     const scope = runAllRust ? ["--workspace"] : rustCrates.flatMap((crate) => ["-p", crate]);
-    const rust = await runCommand("cargo", ["nextest", "run", "--locked", ...scope]);
+    const rust = await runCommand("cargo", [
+      "nextest",
+      "run",
+      "--locked",
+      "--no-tests",
+      "pass",
+      ...scope,
+    ]);
     passed &&= rust.passed;
     rustOutput = rust.output;
+    const docScope = runAllRust
+      ? ["--workspace"]
+      : rustCrates.filter((crate) => doctestCrates.has(crate)).flatMap((crate) => ["-p", crate]);
+    if (docScope.length > 0) {
+      const doctest = await runCommand("cargo", ["test", "--locked", ...docScope, "--doc"]);
+      passed &&= doctest.passed;
+    }
   }
   if (runVitest) {
     const vitest = await runCommand(
