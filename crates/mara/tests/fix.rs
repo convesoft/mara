@@ -2,6 +2,8 @@
 
 #![cfg(unix)]
 
+#[path = "support/binary.rs"]
+mod binary;
 #[path = "support/command.rs"]
 mod command;
 #[path = "support/file_limit.rs"]

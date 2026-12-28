@@ -10,6 +10,7 @@ use mara_engine::work::WorkCounts;
 use serde_json::Value;
 
 use super::{Daemon, check_edit};
+use crate::binary::mara_bin;
 use crate::corpus::{Corpus, VALIDATION_RUNS};
 use crate::{NIGHTLY_SIZE, SEED, cli, restore};
 
@@ -67,7 +68,10 @@ fn validation(response: &Value) {
 fn sample(daemon: &Daemon, project: &Project, args: &[&str], cold: bool) -> (Duration, WorkCounts) {
     let runtime = daemon.runtime.dir.path();
     let report = runtime.join("sample.json");
-    let binary = env!("CARGO_BIN_EXE_mara").replace('\'', "'\\''");
+    let binary = mara_bin()
+        .to_str()
+        .expect("a UTF-8 path")
+        .replace('\'', "'\\''");
     let mode = if cold { "--no-daemon" } else { "" };
     let command = format!(
         "'{binary}' --debug-stats --format json {mode} {}",

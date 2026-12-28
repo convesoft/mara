@@ -1,5 +1,7 @@
 //! Exercise `item move` and `item rename` through the CLI in disposable projects.
 
+#[path = "../support/binary.rs"]
+mod binary;
 #[path = "../support/file_limit.rs"]
 mod file_limit;
 mod interrupted;
@@ -18,6 +20,8 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use serde_json::Value;
+
+use binary::mara_bin;
 
 pub use pauses::paused;
 pub use project::Project;
@@ -63,7 +67,7 @@ impl Project {
 
     /// Runs `mara <args>` in the project root with an empty environment.
     pub fn mara(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
+        let mut command = Command::new(mara_bin());
         command
             .args(args)
             .current_dir(self.root())

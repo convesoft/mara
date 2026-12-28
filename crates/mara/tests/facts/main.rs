@@ -1,5 +1,7 @@
 //! Read the generated facts through `query execute`.
 
+#[path = "../support/binary.rs"]
+mod binary;
 mod rows;
 #[path = "../support/rule_projects.rs"]
 mod rule_projects;
@@ -10,6 +12,8 @@ use std::process::Command;
 
 use serde_json::Value;
 use tempfile::TempDir;
+
+use binary::mara_bin;
 
 /// A disposable project of [`rule_projects::facts::files`].
 pub struct Project {
@@ -50,7 +54,7 @@ impl Project {
     /// `mara <args> --format json`, with its exit status. Its environment holds only `TMPDIR`,
     /// `MARA_NO_DAEMON` and, when set, `LLVM_PROFILE_FILE`.
     pub fn mara_any(&self, args: &[&str]) -> (i32, Value) {
-        let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+        let output = Command::new(mara_bin())
             .args(args)
             .args(["--format", "json"])
             .current_dir(fs::canonicalize(self.dir.path()).unwrap())

@@ -7,11 +7,12 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use crate::binary::mara_bin;
 use crate::daemon::Runtime;
 
 /// `mara` with `args` in a runtime directory of its own, with nothing else in its environment.
 pub fn mara(runtime: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+    let output = Command::new(mara_bin())
         .args(args)
         .current_dir(runtime)
         .env_clear()

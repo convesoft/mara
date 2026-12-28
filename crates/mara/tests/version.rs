@@ -3,11 +3,16 @@
 //! `mara --version` through the real binary: alone it prints the version that `mara mcp` reports,
 //! beside another argument it is rejected.
 
+#[path = "support/binary.rs"]
+mod binary;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
+
+use binary::mara_bin;
 
 /// A disposable directory under `$TMPDIR` with a project and a home of its own.
 struct Dir {
@@ -29,7 +34,7 @@ impl Dir {
 
     /// `mara <args>` in the project directory, in direct mode, with `HOME`, `TMPDIR` and `MARA_NO_DAEMON=1`.
     fn mara(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mara"));
+        let mut command = Command::new(mara_bin());
         command
             .args(args)
             .current_dir(self.root.join("project"))

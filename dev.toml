@@ -40,6 +40,15 @@ needs = ["check", "assumptions"]
 [task.checks.variant.performance]
 needs = ["checks"]
 
+# Not part of `checks`: the first compares an executable with a published release, from which `main`
+# may differ on purpose, and the second needs Java.
+[task.verify.variant.cli]
+needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
+run = "node reference/cli.mjs {args}"
+
+[task.verify.variant.writes]
+run = "node .agents/skills/verify-writes/check.mjs {args}"
+
 [task.evidence]
 run = "node scripts/test-evidence.mjs"
 

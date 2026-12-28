@@ -343,6 +343,34 @@ test("a contradicted contract and an unexplained case fail the run", async (t) =
 });
 
 // @mara verifies ADR-TEST-EVIDENCE
+test("a standalone check is left to its command, and any other marker without a test fails", async (t) => {
+  const { run } = project(t);
+  const marked = (file: string, state: string): Row => ["mid", "REQ-A", file, 3, "", "", state];
+  const answer = (...rows: Row[]): Plan => ({
+    ...passing,
+    answers: { ...passing.answers, "test-results": rows },
+  });
+  const checks = await run(
+    answer(
+      marked("reference/cli.mjs", "not_a_test"),
+      marked(".agents/skills/verify-writes/Writes.tla", "not_a_test"),
+    ),
+  );
+  assert.equal(checks.status, 0, checks.output);
+  assert.match(checks.output, /not_a_test REQ-A reference\/cli\.mjs:3 \(run `dev verify cli`\)/);
+  assert.match(checks.output, /Writes\.tla:3 \(run `dev verify writes`\)/);
+
+  for (const row of [
+    marked("reference/cases.mjs", "not_a_test"),
+    marked("reference/cli.mjs", "fail"),
+  ]) {
+    const { status, stderr } = await run(answer(row));
+    assert.equal(status, 1);
+    assert.match(stderr, /REQ-A: (not_a_test|fail) reference\//);
+  }
+});
+
+// @mara verifies ADR-TEST-EVIDENCE
 test("uncommitted source has a name of its own and may not change during the run", async (t) => {
   const { commit, evidence, read, run, write } = project(t);
   write("new.txt", "one\n");

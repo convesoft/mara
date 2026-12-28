@@ -5,11 +5,13 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use crate::binary::mara_bin;
+
 /// The name of every runner, from the refusal of an unknown `--reporter`. `mara` refuses it before
 /// it looks for a project.
 pub fn reporters() -> Vec<String> {
     let args = ["results", "read", "report", "--reporter", "unknown"];
-    let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+    let output = Command::new(mara_bin())
         .args(args)
         .current_dir(std::env::temp_dir())
         .env_clear()

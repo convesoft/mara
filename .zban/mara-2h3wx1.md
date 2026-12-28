@@ -1,0 +1,28 @@
+---
+title: Port Mara to Blood
+status: draft
+type: epic
+tags:
+  - blood
+  - maintainer
+related:
+  - mara-f4cgt2
+  - mara-sryn9a
+created_at: 2026-12-28T13:25:20Z
+---
+
+**Outcome.** A `mara` written in Blood passes the checks of the Rust one ([Check a port](../docs/distribution.mara.md#check-a-port), ADR-PORT-CHECKS), and the maintainer has decided whether it replaces it.
+
+This is a draft. The maintainer plans the port and has not started it. Each question below needs an answer before the work that depends on it. The recommendations are the agent's, and none of them has been tried in Blood code.
+
+## Open questions
+
+- [ ] **How does the port load grammars?** Mara runs each language's tree-sitter grammar as a pinned WebAssembly module. Blood's `pkg/tree_sitter` at v0.0.25 reads tables of its own format, `.bstb` v2, that are extracted ahead of time. Its README lists as missing: compiling a grammar at run time, minimum-cost error recovery, and external scanners other than JavaScript's. Recommendation: first prototype only this, as either a WebAssembly runtime called through FFI or tables converted from the pinned grammars. Compare its declarations and tests with those of the pinned release on this repository. Stop the port here if neither matches.
+- [ ] **How does the port sandbox Soufflé?** The Rust code restricts it with Landlock and seccomp, and no Blood wrapper for either was found. ADR-SOUFFLE-SANDBOX and ADR-SANDBOX-REQUIRED have only Rust tests as proof. Recommendation: call the system interfaces through FFI, write tests that start the executable first, and accept no port that runs Soufflé without the sandbox.
+- [ ] **Does the port include the browser module and the Node addon?** Blood builds WebAssembly and shared libraries, so both look possible. Neither was tried. Recommendation: port the executable first and keep the Rust hosts until it passes.
+- [ ] **May the port use Blood's TLS and BLAKE3?** Blood calls its cryptography and TLS unaudited and not for production. Mara downloads grammars over TLS and checks them with BLAKE3. Recommendation: use audited C libraries through FFI for both.
+- [ ] **Which differences from the release are acceptable?** The cases `wording/` of `dev verify cli` hold messages of the TOML library, and `markdown/` holds documents on which parsers can differ. Recommendation: accept other wording of library messages, case by case, and no difference in Markdown that changes an item, a link or a written byte.
+- [ ] **Does the port get the debug hooks and the counters of `--debug-stats`?** The suites that pause, stop or stall a process need the hooks of `crates/mara/src/hooks.rs`, and the scaling tests need the counters. Recommendation: yes to both, with the hooks only in a test build.
+- [ ] **What replaces the tests that reach only Rust code?** These are the unit tests in `crates/*/src` and the suites of `mara-engine` and `mara-in-process`. Recommendation: list the contracts that only they prove, and move each to a test that starts the executable where one can.
+- [ ] **Which Blood release does the port pin?** The installed compiler is 0.0.25, and Mara's grammar and test reader for Blood follow 0.0.24. Blood promises no compatibility before 1.0. Recommendation: pin one exact release, and move the compiler, the grammar and the reader together.
+- [ ] **Is mara-sryn9a fixed first?** Until then a Blood test can get the result of another test with the same name in a file that Mara does not index. Recommendation: fix it before evidence of the port counts.

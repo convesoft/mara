@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Drives one `mara` executable in a disposable project, with its own home and daemon.
+#
+#   session new                 start a session and print its directory
+#   session doctor DIR          show which executable, project and daemon the session uses
+#   session run DIR ARG...      run `mara ARG...` in the project and record it
+#   session mcp DIR FILE        send the JSON-RPC lines of FILE to `mara mcp` and record the answers
+#   session files DIR           record the project's documents
+#   session end DIR             stop the session's daemon and remove DIR, but not the evidence
+#
+# MARA_BIN names the executable by its absolute path. Without it, a session drives the
+# target/debug/mara of this checkout. The evidence goes to target/verify/sessions/<name>/transcript.txt.
+set -euo pipefail
+
+checkout=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
+fail() { echo "session: $*" >&2; exit 2; }
+usage() { sed -n '2,13s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2; }
+
+[ $# -ge 1 ] || usage
+command=$1
+shift
+
+if [ "$command" = new ]; then
+  binary=${MARA_BIN:-$checkout/target/debug/mara}
+  case $binary in /*) ;; *) fail "MARA_BIN must be an absolute path" ;; esac
+  [ -x "$binary" ] || fail "no executable at $binary; run \`dev build\`"
+  if [ -z "${TMPDIR:-}" ]; then
+    TMPDIR=$HOME/.tmp
+    mkdir -p -m 700 "$TMPDIR"
+  fi
+  directory=$(mktemp -d "$TMPDIR/mara-session.XXXXXXXX")
+  # The daemon refuses a runtime directory that others can read.
+  mkdir -m 700 "$directory/home" "$directory/run" "$directory/tmp"
+  mkdir "$directory/project"
+  printf '%s\n' "$binary" >"$directory/binary"
+  mkdir -p "$checkout/target/verify/sessions/$(basename "$directory")"
+  echo "$directory"
+  exit
+fi
+
+[ $# -ge 1 ] || usage
+directory=$(cd "$1" && pwd) || fail "no session at $1"
+shift
+[ -f "$directory/binary" ] || fail "$directory is no session"
+binary=$(cat "$directory/binary")
+evidence=$checkout/target/verify/sessions/$(basename "$directory")
+transcript=$evidence/transcript.txt
+
+mara() {
+  (cd "$directory/project" && env -i PATH="$PATH" HOME="$directory/home" \
+    XDG_RUNTIME_DIR="$directory/run" TMPDIR="$directory/tmp" "$binary" "$@")
+}
+record() {
+  local status=0
+  mara "$@" >"$directory/stdout" 2>"$directory/stderr" || status=$?
+  {
+    printf '$ mara'
+    printf ' %q' "$@"
+    printf '\n'
+    cat "$directory/stdout"
+    sed 's/^/stderr: /' "$directory/stderr"
+    printf 'exit %s\n\n' "$status"
+  } | tee -a "$transcript"
+  return "$status"
+}
+
+case $command in
+  doctor)
+    echo "executable $binary, $(mara --version)"
+    echo "sha256 $(sha256sum "$binary" | cut -d' ' -f1)"
+    echo "project    $directory/project"
+    echo "evidence   $transcript"
+    mara daemon status
+    ;;
+  run)
+    record "$@"
+    ;;
+  mcp)
+    [ $# -eq 1 ] || usage
+    record mcp <"$1"
+    ;;
+  files)
+    (cd "$directory/project" && find . -name '*.md' -type f | sort |
+      while read -r file; do printf '== %s\n' "$file"; cat "$file"; done) | tee -a "$transcript"
+    ;;
+  end)
+    mara daemon stop
+    rm -rf "$directory"
+    echo "evidence $transcript"
+    ;;
+  *) usage ;;
+esac

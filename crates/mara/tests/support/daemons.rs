@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::binary::mara_bin;
+
 /// The daemons of one runtime directory, killed when dropped.
 pub struct Daemons {
     /// The runtime directory, as the test sets `XDG_RUNTIME_DIR`.
@@ -55,7 +57,7 @@ impl Daemons {
     /// may not inspect, is none of them and no failure.
     fn scan(&self, failed: &mut Option<String>) -> Vec<u32> {
         let entry = [&b"XDG_RUNTIME_DIR="[..], self.base.as_os_str().as_bytes()].concat();
-        let binary = Path::new(env!("CARGO_BIN_EXE_mara"));
+        let binary = mara_bin().as_path();
         let mut fail = |what: &dyn Debug, error: io::Error| {
             failed.get_or_insert_with(|| format!("read {what:?}: {error}"));
         };

@@ -1,5 +1,7 @@
 //! Work-counter and scaling tests of the real `mara` binary on generated corpora.
 
+#[path = "../support/binary.rs"]
+mod binary;
 mod cli;
 mod code_add;
 mod code_get;

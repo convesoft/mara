@@ -6,6 +6,8 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Map, Value, json};
 
+use crate::binary::mara_bin;
+
 /// An operation as the CLI's usage lists it: its words, positional arguments and options.
 #[derive(Debug)]
 pub struct Usage {
@@ -17,7 +19,7 @@ pub struct Usage {
 
 /// The operations that bare `mara` lists.
 pub fn usage() -> Vec<Usage> {
-    let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+    let output = Command::new(mara_bin())
         .current_dir(std::env::temp_dir())
         .env_clear()
         // cargo-affected names the file for this test's coverage; without it an instrumented

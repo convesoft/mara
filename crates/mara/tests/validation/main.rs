@@ -1,5 +1,7 @@
 //! Run validation through the CLI on disposable projects with their own configuration.
 
+#[path = "../support/binary.rs"]
+mod binary;
 mod nested;
 mod rendering;
 mod rows;
@@ -14,6 +16,8 @@ use std::process::Command;
 
 use serde_json::Value;
 use tempfile::TempDir;
+
+use binary::mara_bin;
 
 /// A configuration whose documents are every `*.mara.md` below `docs/`.
 pub const CONFIG: &str = "format_version = 1\nschema = \".mara/schema.toml\"\n\n[documents]\nformat_version = 1\ninclude = [\"docs/**/*.mara.md\"]\n";
@@ -152,7 +156,7 @@ pub fn at(code: &str, path: &str, line: usize) -> (String, String, u64) {
 /// Runs `mara --debug-stats <args>` in `directory` with an empty environment, so it reaches no
 /// user configuration or daemon.
 pub fn mara(directory: &Path, args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+    let output = Command::new(mara_bin())
         .arg("--debug-stats")
         .args(args)
         .current_dir(directory)

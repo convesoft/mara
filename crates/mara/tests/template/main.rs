@@ -8,6 +8,8 @@
 //! `LLVM_PROFILE_FILE` if the test has it; it finds the pinned `souffle` beside its own `target/`
 //! directory.
 
+#[path = "../support/binary.rs"]
+mod binary;
 mod changes;
 mod code;
 #[path = "../support/grammars.rs"]
@@ -26,6 +28,8 @@ use std::process::Command;
 
 use serde_json::Value;
 use tempfile::TempDir;
+
+use binary::mara_bin;
 
 /// One item of a test document, its type given by its ID's prefix.
 #[derive(Clone, Debug)]
@@ -172,7 +176,7 @@ impl Project {
     /// `mara <args> --format json` in the project, in direct mode, with only `HOME`,
     /// `TMPDIR`, the grammar load limit and any inherited `LLVM_PROFILE_FILE` set.
     pub fn mara(&self, args: &[&str]) -> Run {
-        let output = Command::new(env!("CARGO_BIN_EXE_mara"))
+        let output = Command::new(mara_bin())
             .args(args)
             .args(["--format", "json"])
             .current_dir(self.path())
