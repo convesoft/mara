@@ -14,6 +14,11 @@
 //   --package <tarball>       refuse the run unless this npm package holds the artifacts it built
 //   --filter <expression>     only these nextest cases of the suites (partial evidence only)
 //
+// A relative file is one of the caller's directory. A new run ends the evidence of the last one before
+// it checks its options, by its marker in target/blood-evidence.runs/. Only the run that started last
+// saves its evidence. It refuses a file that needs target/blood-evidence/, which it replaces, and then
+// leaves that in place.
+//
 // `check` takes all but --filter, and compares the given files with what this source builds now. A
 // report of nextest does not say which source it tested, so `check` runs the suites again.
 //
@@ -40,6 +45,7 @@ import {
   linkOf,
   readTable,
   replacementColumns,
+  reportFaults,
   reportProblems,
   rowProblems,
   suiteProblems,
@@ -57,6 +63,13 @@ import {
   sourceOf,
   stop,
 } from "./blood-process.mjs";
+import {
+  discardSaved,
+  requireValid,
+  savedDirectory,
+  saveEvidence,
+  startAttempt,
+} from "./blood-saved.mjs";
 import { runSuites } from "./blood-suites.mjs";
 
 const configurationFile = "reference/blood-evidence.json";
@@ -269,6 +282,23 @@ function hookProblems(checkout, artifacts, directory, complete) {
   return problems;
 }
 
+/** The file of the command `name`, which is a path if it has a separator, and else one of PATH. */
+function commandFile(name) {
+  const isCommand = (file) => {
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const isPath = name.includes(path.sep);
+  const directories = isPath ? [""] : (environment.PATH ?? "").split(path.delimiter);
+  // Commands run in a copy of the source, so a path relative to the caller's directory ends here.
+  const file = directories.map((directory) => path.resolve(directory, name)).find(isCommand);
+  return file ?? stop(isPath ? `no executable file ${name}` : `no command ${name} on PATH`);
+}
+
 /** The files that the options name, which must exist before a long run starts. */
 function givenFiles(options) {
   const existing = (file) => {
@@ -281,13 +311,28 @@ function givenFiles(options) {
       /^([^=]+)=(.+)$/.exec(given) ?? stop(`--artifact ${given}: <name>=<file>`);
     return { name, file: existing(file) };
   });
-  return { executables, packages: (options.package ?? []).map(existing) };
+  const packages = (options.package ?? []).map(existing);
+  return { executables, packages, mara: commandFile(options.mara) };
+}
+
+/** Every file that the options name, which a run may not remove. */
+const filesOf = ({ executables, packages, mara }) => [
+  ...executables.map(({ file }) => file),
+  ...packages,
+  mara,
+];
+
+/** Stops if `executables` name an artifact that is not among the `built`. */
+function requireBuilt(executables, built) {
+  for (const { name } of executables) {
+    if (!built.includes(name)) stop(`--artifact ${name}: this run builds no such artifact`);
+  }
 }
 
 /** Why `executables` are not the artifacts that this source builds. */
 function executableProblems(executables, artifacts) {
+  requireBuilt(executables, Object.keys(artifacts));
   return executables.flatMap(({ name, file }) => {
-    if (artifacts[name] === undefined) stop(`--artifact ${name}: this run builds no such artifact`);
     return fileHash(file) === artifacts[name].sha256
       ? []
       : [`${file} is not the artifact ${name} that this source builds`];
@@ -355,7 +400,8 @@ async function projectOf(source, scratch, mara, hasSuites) {
 /**
  * Has Mara match the reports of `ran` with the tests of `project`, and judges the result. The rows
  * go to the new directory `rows`. `ran` has the paths of the reports: `tests` of Blood, and those of
- * the suites in `results`, below `reports`. Its `problems` say why these are not of a run that passed.
+ * the suites in `results`, below `reports`. Its `problems` say why these are not of a run that
+ * passed. Without `isValid`, Blood's report is not of this source, and none of its cases counts.
  */
 async function judge(project, evidence, ran, rows) {
   const { label } = evidence;
@@ -370,7 +416,8 @@ async function judge(project, evidence, ran, rows) {
 
   const cases = [];
   const problems = [...ran.problems];
-  if (ran.tests !== undefined) {
+  const hasTests = ran.tests !== undefined && ran.isValid;
+  if (hasTests) {
     const named = project.sources.flatMap((file) => ["--source", file]);
     const args = [ran.tests, "--reporter", "blood", ...named, "--candidate", label];
     cases.push(...(await read("cases-blood", ["results", "read", ...args])));
@@ -406,7 +453,7 @@ async function judge(project, evidence, ran, rows) {
     ...rowProblems({
       execution,
       unmatched,
-      ranBloodTests: ran.tests !== undefined,
+      ranBloodTests: hasTests,
       complete: full,
       built: ran.everyTest,
     }),
@@ -442,12 +489,14 @@ function labelOf({ source, ...rest }) {
   return `${name}+blood.${sha256(JSON.stringify({ source, ...rest })).slice(0, 24)}`;
 }
 
-function report(evidence, { problems, execution, contracts }, directory) {
+function report(evidence, { problems, execution, contracts, isStale }, directory) {
   const ran = execution.filter(({ name }) => name !== "");
   const passed = ran.filter(({ state }) => state === "pass").length;
   const { tests } = evidence;
   console.log(`\nBlood evidence of ${evidence.label}`);
-  if (evidence.requested !== "full") {
+  if (isStale) {
+    console.log("INVALID evidence: the run is not one of this source. It proves nothing.");
+  } else if (evidence.requested !== "full") {
     console.log(
       `PARTIAL evidence, only of ${evidence.parts.join(", ")}. It does not prove the port.`,
     );
@@ -487,15 +536,14 @@ async function record(options, given, named, scratch) {
   if (complete && options.filter !== undefined) {
     stop("--filter gives only partial evidence: name parts");
   }
-  // Evidence of an earlier run may not stand for this one.
-  const saved = path.join(root, "target", "blood-evidence");
-  fs.rmSync(saved, { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(saved), { recursive: true });
+  const packageNames = given.packages.map((file) => path.basename(file));
+  if (new Set(packageNames).size !== packageNames.length) stop("two packages have the same name");
+  const version = (await run(given.mara, ["--version"])).stdout.trim();
 
   const checkout = await copyOf(source, path.join(scratch, "source"));
   const configuration = configurationOf(checkout);
-  const suiteNames = Object.keys(configuration.suites);
   const replacements = replacementsOf(checkout);
+  const suiteNames = Object.keys(configuration.suites);
   const every = partsOf(configuration);
   const unknown = named.filter((part) => !every.includes(part));
   if (unknown.length > 0) stop(`no part ${unknown.join(", ")}: name some of ${every.join(", ")}`);
@@ -506,6 +554,8 @@ async function record(options, given, named, scratch) {
       parts.includes(name) ||
       suites.some((suite) => configuration.suites[suite].needs.includes(name)),
   );
+  requireBuilt(given.executables, wanted);
+  await discardSaved(filesOf(given));
   const undefinedArtifacts = wanted.filter((name) => configuration.artifacts[name] === null);
   if (undefinedArtifacts.length > 0) {
     stop(`no evidence: ${configurationFile} has no build of ${undefinedArtifacts.join(", ")}`);
@@ -517,6 +567,7 @@ async function record(options, given, named, scratch) {
   const identity = await blood.identity();
   const problems = [];
   const ofReports = [];
+  let isValid = true;
 
   const evidence = {
     format_version: 1,
@@ -543,6 +594,7 @@ async function record(options, given, named, scratch) {
       executed: value.executed,
     };
     ofReports.push(...reportProblems(value, identity));
+    isValid = reportFaults(value, identity).length === 0;
   }
   for (const name of wanted) {
     evidence.artifacts[name] = await blood.build(
@@ -565,7 +617,6 @@ async function record(options, given, named, scratch) {
   fs.mkdirSync(path.join(directory, "packages"));
   for (const file of packages) {
     const name = path.basename(file);
-    if (evidence.packages[name] !== undefined) stop(`two packages are named ${name}`);
     fs.copyFileSync(file, path.join(directory, "packages", name));
     evidence.packages[name] = fileHash(file);
   }
@@ -598,8 +649,7 @@ async function record(options, given, named, scratch) {
     stop("no evidence: the run changed its own source");
   }
   evidence.label = labelOf(evidence);
-  const version = (await run(options.mara, ["--version"])).stdout.trim();
-  const project = await projectOf(source, scratch, options.mara, suites.length > 0);
+  const project = await projectOf(source, scratch, given.mara, suites.length > 0);
   const judged = await judge(
     project,
     evidence,
@@ -608,6 +658,7 @@ async function record(options, given, named, scratch) {
       ...(evidence.tests && { tests: path.join(directory, evidence.tests.report) }),
       reports: directory,
       replacements,
+      isValid,
       problems: ofReports,
     },
     path.join(scratch, "rows"),
@@ -621,11 +672,8 @@ async function record(options, given, named, scratch) {
     problems: judged.problems,
   });
   fs.cpSync(judged.rows, directory, { recursive: true });
-  // The cache can be on another file system, so an interrupted copy must not look complete.
-  const partial = `${saved}.${path.basename(scratch)}`;
-  await run("cp", ["-a", "--reflink=auto", directory, partial]);
-  fs.renameSync(partial, saved);
-  report(evidence, judged, saved);
+  await saveEvidence(directory, filesOf(given));
+  report(evidence, judged, savedDirectory);
 }
 
 /** The hash of each file below `directory`, by its path. */
@@ -647,7 +695,10 @@ async function recheck(options, given, original, scratch) {
   const evidence = readJson(path.join(directory, "run.json"));
   if (evidence.format_version !== 1) stop("run.json has another `format_version`");
   const { label, ...rest } = evidence;
+  // `problems` say that the evidence is not of this source, which takes all its credit, and `others`
+  // what is wrong with a run of it.
   const problems = [];
+  const others = [];
   if (labelOf(rest) !== label) problems.push("relabeled: the label is not that of run.json");
   const saved = [
     ...(evidence.tests ? [[evidence.tests.report, evidence.tests.sha256]] : []),
@@ -704,6 +755,7 @@ async function recheck(options, given, original, scratch) {
   }
   const tests = evidence.tests && path.join(directory, evidence.tests.report);
   const ofTests = tests ? reportProblems(readJson(tests), identity) : [];
+  const isValid = !tests || reportFaults(readJson(tests), identity).length === 0;
   if (!same(await blood.generated(), evidence.generated)) {
     problems.push("stale evidence: the generated sources differ");
   }
@@ -720,16 +772,16 @@ async function recheck(options, given, original, scratch) {
       problems.push(`stale artifact: this source builds another ${name}`);
     }
   }
-  problems.push(...hookProblems(checkout, evidence.artifacts, directory, full));
-  problems.push(...executableProblems(given.executables, artifacts));
+  others.push(...hookProblems(checkout, evidence.artifacts, directory, full));
+  others.push(...executableProblems(given.executables, artifacts));
   const kept = Object.keys(evidence.packages).map((name) => path.join(directory, "packages", name));
-  problems.push(
+  others.push(
     ...(await packageProblems(kept, artifacts, configuration, scratch, full)),
     ...(await packageProblems(given.packages, artifacts, configuration, scratch, false)),
   );
   const ofRun = Object.values(evidence.packages);
   for (const file of ofRun.length > 0 ? given.packages : []) {
-    if (!ofRun.includes(fileHash(file))) problems.push(`${file} is no package of the run`);
+    if (!ofRun.includes(fileHash(file))) others.push(`${file} is no package of the run`);
   }
 
   const suites = {};
@@ -766,13 +818,14 @@ async function recheck(options, given, original, scratch) {
 
   // Nextest names each run anew, so the saved rows can only be those of the saved reports. Only the
   // fresh reports earn credit.
-  const project = await projectOf(source, scratch, options.mara, Object.keys(suites).length > 0);
+  const project = await projectOf(source, scratch, given.mara, Object.keys(suites).length > 0);
   const { everyTest } = ran;
   const earlier = await judge(
     project,
     evidence,
     {
       tests,
+      isValid,
       reports: directory,
       results: before,
       everyTest,
@@ -798,6 +851,7 @@ async function recheck(options, given, original, scratch) {
     evidence,
     {
       tests,
+      isValid,
       reports,
       results: ran.results,
       everyTest,
@@ -809,31 +863,41 @@ async function recheck(options, given, original, scratch) {
   for (const [name, fresh] of Object.entries(judged.suites)) {
     problems.push(...changedCases(name, earlier.suites[name], fresh));
   }
-  problems.push(...result.problems, ...earlier.problems);
-  judged.problems = [...new Set([...problems, ...judged.problems])];
+  judged.isStale = problems.length > 0 || !isValid;
+  if (judged.isStale) {
+    judged.contracts = judged.contracts?.map((contract) => ({ ...contract, proven: false }));
+  }
+  const all = [...problems, ...others, ...result.problems, ...earlier.problems];
+  judged.problems = [...new Set([...all, ...judged.problems])];
   await requireUnchanged(source, scratch);
   if (!fs.existsSync(original) || !same(hashesOf(original), hashesOf(directory))) {
     stop("no evidence: the saved evidence changed during the check");
   }
+  requireValid(original);
   report(evidence, judged, original);
 }
 
-const { values, positionals } = (() => {
+const command = {
+  allowPositionals: true,
+  options: {
+    mara: { type: "string", default: "mara" },
+    artifact: { type: "string", multiple: true },
+    package: { type: "string", multiple: true },
+    filter: { type: "string" },
+  },
+};
+
+/** Reads the arguments. A run has started before a wrong one ends it. */
+async function argumentsOfRun() {
+  if (parseArgs({ ...command, strict: false }).positionals[0] !== "check") await startAttempt();
   try {
-    return parseArgs({
-      allowPositionals: true,
-      options: {
-        mara: { type: "string", default: "mara" },
-        artifact: { type: "string", multiple: true },
-        package: { type: "string", multiple: true },
-        filter: { type: "string" },
-      },
-    });
+    return parseArgs(command);
   } catch (error) {
     console.error(`blood-evidence: ${error.message}`);
-    process.exit(2);
+    return process.exit(2);
   }
-})();
+}
+
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
 // On disk and outside every checkout, as the store of a copy has to be.
 const work = path.join(userCache, "mara-build", "blood-evidence");
@@ -841,12 +905,14 @@ fs.mkdirSync(work, { recursive: true });
 const scratch = fs.mkdtempSync(path.join(work, "run-"));
 process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }));
 try {
+  const { values, positionals } = await argumentsOfRun();
   const given = givenFiles(values);
   if (positionals[0] === "check") {
-    const directory = path.resolve(positionals[1] ?? path.join(root, "target", "blood-evidence"));
+    const directory = path.resolve(positionals[1] ?? savedDirectory);
     if (positionals.length > 2 || !fs.existsSync(path.join(directory, "run.json"))) {
       stop(`no evidence in ${directory}`);
     }
+    requireValid(directory);
     await recheck(values, given, directory, scratch);
   } else await record(values, given, positionals, scratch);
 } catch (error) {

@@ -44,10 +44,10 @@ export function identityOf(listing) {
 }
 
 /**
- * Why `report` is no complete, uncached run of the source of `identity`. Neither Blood's `head` nor
- * its `generation` tells one source from another.
+ * Why `report` is no complete, uncached run of the source of `identity`, so that none of its cases
+ * counts. Neither Blood's `head` nor its `generation` tells one source from another.
  */
-export function reportProblems(report, identity) {
+export function reportFaults(report, identity) {
   const problems = [];
   for (const [key, expected] of Object.entries(testProfile)) {
     if (report[key] !== expected) {
@@ -81,8 +81,13 @@ export function reportProblems(report, identity) {
     problems.push("stale report: Blood now skips other tests");
   }
   if (choices.length === 0) problems.push("the report has no test");
-  if (report.ok !== true) problems.push(`Blood's run failed: ${report.failed ?? "?"} failed`);
   return problems;
+}
+
+/** Why `report` is no passing run of the source of `identity`. A failed one still has its cases. */
+export function reportProblems(report, identity) {
+  const failed = report.ok === true ? [] : [`Blood's run failed: ${report.failed ?? "?"} failed`];
+  return [...reportFaults(report, identity), ...failed];
 }
 
 /** The rows of Mara's views for one candidate, by their columns. */

@@ -71,7 +71,13 @@ export const sources: Record<string, string> = {
   }),
 };
 
-const scripts = ["blood-evidence.mjs", "blood-checks.mjs", "blood-process.mjs", "blood-suites.mjs"];
+const scripts = [
+  "blood-evidence.mjs",
+  "blood-checks.mjs",
+  "blood-process.mjs",
+  "blood-saved.mjs",
+  "blood-suites.mjs",
+];
 
 // Beside no checkout, as a store has to be.
 export function temporary(t: TestContext) {
@@ -132,9 +138,14 @@ export class Project {
   }
 
   evidence(...args: string[]) {
+    return this.evidenceFrom(this.directory, ...args);
+  }
+
+  // Runs the command as a caller in the directory `cwd` does.
+  evidenceFrom(cwd: string, ...args: string[]) {
     const script = path.join(this.directory, "scripts/blood-evidence.mjs");
     return run(process.execPath, [script, ...args], {
-      cwd: this.directory,
+      cwd,
       env: this.environment,
     });
   }

@@ -282,6 +282,14 @@ describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () 
     assert.equal(stateOf("runs_nightly_64x"), "not_run");
     const checked = await project.evidence("check", "--package", tarball);
     assert.equal(checked.status, 0, checked.output);
+
+    const absent = await project.evidence("--package", `${tarball}.absent`);
+    assert.equal(absent.status, 1);
+    assert.match(absent.stderr, /no file .*\.absent/);
+    const ended = await project.evidence("check");
+    assert.equal(ended.status, 1);
+    assert.match(ended.stderr, /a later run started and saved none/);
+    assert.doesNotMatch(ended.stdout, /full proof|proven/);
   });
 
   // @mara verifies ADR-PORT-PROOF
