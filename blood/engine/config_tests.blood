@@ -1,0 +1,244 @@
+namespace engine.config
+
+/// `<line> <code>` of each diagnostic.
+priv fn codes(problems: [engine.Diagnostic]) -> str { std.text.join(["${p.line} ${p.code}" for p in problems], ", ") }
+
+priv fn patterns_in(config: Config) -> Vec<str> { [setting.path.clone() for setting in config.include ?? []] }
+
+priv fn schema_path(config: Config) -> str { if config.schema is .Some(setting) { setting.path.clone() } else { "" } }
+
+priv const BASE: str = "format_version = 1\nschema = \"s.toml\"\n[documents]\nformat_version = 1\ninclude = []\n"
+
+// @mara verifies ADR-TOML-PROJECT-FILES
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "unknown settings are reported and the rest is read" {
+    let text = "format_version = 1\nschema = \".mara/schema.toml\"\nname = \"x\"\n\n[documents]\nformat_version = 1\ninclude = [\"docs/*.mara.md\"]\nexclude = []\n\n[daemon]\nport = 1\n"
+    let (config, problems) = parse_config(text)
+    assert codes(problems) == "3 unknown-key, 8 unknown-key, 10 unknown-key"
+    assert problems[0].path == CONFIG_PATH
+    assert "${problems[0]}" == ".mara/config.toml:3: error[unknown-key]: unknown key `name` in the configuration; the keys are `format_version`, `schema`, `documents`, `code`, `rules`, `queries`, `views`, `invariants`, `gates`"
+    assert patterns_in(config) == ["docs/*.mara.md"]
+    assert schema_path(config) == ".mara/schema.toml"
+}
+
+// @mara verifies ADR-TOML-PROJECT-FILES
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "each missing setting is reported" {
+    let (config, problems) = parse_config("[documents]\n")
+    assert codes(problems) == "1 missing-key, 1 missing-key, 1 missing-key, 1 missing-key"
+    assert config == Config {}
+    let (_, others) = parse_config("format_version = 1\nschema = \"s.toml\"\n")
+    assert others[0].message == "the configuration has no `[documents]`"
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+// @mara verifies ADR-TOML-PROJECT-FILES
+test "paths outside the project and values of the wrong type are refused" {
+    let text = "format_version = \"1\"\nschema = \"/etc/schema.toml\"\n[documents]\nformat_version = 1\ninclude = [\"../other/*.mara.md\", \"docs/*.mara.md\", 3, \"./x.mara.md\", \"docs//a.mara.md\"]\n"
+    let (config, problems) = parse_config(text)
+    assert codes(problems) == "1 invalid-value, 2 invalid-value, 5 invalid-value, 5 invalid-value, 5 invalid-value, 5 invalid-value"
+    assert config.schema is .None
+    assert patterns_in(config) == ["docs/*.mara.md"]
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "one problem never hides another" {
+    let (config, problems) = parse_config("format_version = \"one\"\nschema = \"../schema.toml\"\ndocuments = [\"docs\"]\nname = 1\n")
+    assert codes(problems) == "1 invalid-value, 2 invalid-value, 3 invalid-value, 4 unknown-key"
+    assert config == Config {}
+}
+
+// @mara verifies ADR-TOML-PROJECT-FILES
+test "no document of a newer document syntax is read" {
+    let text = "format_version = 1\nschema = \"s.toml\"\n[documents]\nformat_version = 2\ninclude = [\"*.mara.md\"]\nfuture = 1\n"
+    let (config, problems) = parse_config(text)
+    assert codes(problems) == "4 unsupported-format-version"
+    assert config.include is .None
+    assert schema_path(config) == "s.toml"
+}
+
+// @mara verifies ADR-TOML-PROJECT-FILES
+test "bytes that are not UTF-8 have their line, also inside a character" {
+    let cases: [([u8], u64)] = [
+        ([0xFFu8], 1)
+        ([0x61u8, 0x0A, 0x23, 0xE2, 0x82], 2)
+        ([0x61u8, 0x0A, 0x0A, 0xE2, 0x82, 0x0A, 0x0A], 3)
+        ([0xC3u8, 0xA9, 0x0D, 0x0A, 0xED, 0xA0, 0x80], 2)
+    ]
+    for (bytes, line) in cases {
+        let (config, problems) = parse_config(bytes)
+        assert config == Config {}
+        assert problems.len() == 1
+        assert "${problems[0]}" == ".mara/config.toml:$line: error[toml-syntax]: the file is not UTF-8 text"
+    }
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "syntax errors have their line" {
+    let (config, problems) = parse_config("format_version = 1\n\nschema = \n")
+    assert codes(problems) == "3 toml-syntax"
+    assert config == Config {}
+    let (_, others) = parse_config(b"format_version = 1\nschema = \"\xff\"\n")
+    assert codes(others) == "2 toml-syntax"
+}
+
+/// Whether the only language keeps its pins, and the problems.
+priv fn kept(line: str) -> (bool, str) {
+    let (config, problems) = parse_config("$BASE[code]\nformat_version = 1\n[code.languages.rust]\ninclude = []\ncomment_prefixes = [\"//\"]\n$line")
+    (config.code[0].keep_pins, codes(problems))
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+// @mara verifies ADR-TOML-PROJECT-FILES
+test "code languages are read in their order without the invalid ones" {
+    let code = "[code]\nformat_version = 1\n
+[code.languages.typescript]\ninclude = [\"web/**/*.ts\"]\ncomment_prefixes = [\"//\", \"*\"]\n
+[code.languages.rust]\ninclude = [\"src/**/*.rs\", \"../x.rs\"]\ncomment_prefixes = [\"//\"]\n
+[code.languages.Bad]\ninclude = []\ncomment_prefixes = [\"#\"]\n
+[code.languages.spaced]\ninclude = []\ncomment_prefixes = [\"# x\", \"#\", \"#\"]\n
+[code.languages.empty]\ninclude = []\ncomment_prefixes = []\ngrammar = 1\n
+[code.languages.missing]\n".replace("\n\n", "\n")
+    let (config, problems) = parse_config("$BASE$code")
+    assert [l.name.clone() for l in config.code] == ["typescript", "rust"]
+    assert config.code[0].prefixes == ["//", "*"]
+    assert [p.path.clone() for p in config.code[1].include] == ["src/**/*.rs"]
+    assert codes(problems) == "12 invalid-value, 14 invalid-value, 19 invalid-value, 19 duplicate-name, 22 invalid-value, 23 invalid-value, 24 missing-key, 24 missing-key"
+    assert kept("") == (false, "")
+    assert kept("keep_pins = true\n") == (true, "")
+    assert kept("keep_pins = \"yes\"\n") == (false, "11 invalid-value")
+    // `[code]` without a language declares none, and is no problem.
+    let (none, silent) = parse_config("$BASE[code]\nformat_version = 1\n")
+    assert none.code.is_empty() && silent.is_empty()
+    let (newer, refused) = parse_config("$BASE[code]\nformat_version = 2\n")
+    assert newer.code.is_empty()
+    assert codes(refused) == "7 unsupported-format-version"
+}
+
+priv fn repeated(text: str, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(text) }
+    out
+}
+
+/// The hash whose bytes are all 0xab.
+priv const HASH: [u8; 32] = [0xab; 32]
+
+// @mara verifies ADR-GRAMMAR-TRUST-ON-FIRST-USE
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "a language with an invalid grammar pin is read at the basic level" {
+    let hex = repeated("ab", 32)
+    let pins = [
+        "grammar = { version = \"0.24.2\", checksum = \"blake3:$hex\" }",
+        "grammar = { version = \"../x\", checksum = \"blake3:$hex\" }",
+        "grammar = { version = \"1\", checksum = \"sha256:00\" }",
+        "grammar = { version = \"1\", extra = 1 }",
+        "[code.languages.e.grammar]\nversion = \"1\"",
+        "grammar = { version = \"1\", checksum = \"blake3:$hex\", repository = \"HTTP://127.0.0.1:8080/g/\" }",
+        "grammar = { version = \"1\", checksum = \"blake3:$hex\", repository = \"http://example.com/g\" }",
+    ]
+    let names = ["a", "b", "c", "d", "e", "f", "g"]
+    let text = "$BASE[code]\nformat_version = 1\n"
+    for i in 0..7u64 { text.push("[code.languages.${names[i]}]\ninclude = []\ncomment_prefixes = [\"//\"]\n${pins[i]}\n") }
+    let (config, problems) = parse_config(text)
+    assert [l.name.clone() for l in config.code] == names
+    for i in 0..7u64 { assert config.code[i].grammar.is_some() == (i == 0 || i == 5) }
+    assert config.code[0].grammar == .Some(GrammarPin { version: "0.24.2", checksum: HASH, repository: .None, line: 11 })
+    let known = GrammarPin { version: "1", checksum: HASH, repository: .Some("http://127.0.0.1:8080/g"), line: 32 }
+    assert config.code[5].grammar == .Some(known)
+    assert codes(problems) == "15 invalid-value, 19 invalid-value, 23 unknown-key, 23 missing-key, 27 missing-key, 36 invalid-value"
+}
+
+/// The first language of a configuration with `text` in its table, and the problems.
+priv fn language_with(text: str) -> (Language, str) {
+    let (config, problems) = parse_config("$BASE[code]\nformat_version = 1\n[code.languages.a]\ninclude = []\ncomment_prefixes = [\"//\"]\n$text")
+    (config.code[0].clone(), codes(problems))
+}
+
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies ADR-OWN-TEST-QUERIES
+test "a test query pin is read only beside a valid grammar" {
+    let hex = repeated("ab", 32)
+    let commit = repeated("0a", 20)
+    let grammar = "grammar = { version = \"1\", checksum = \"blake3:$hex\" }\n"
+    let tests = "tests = { commit = \"$commit\", checksum = \"blake3:$hex\" }\n"
+    let (alone, none) = language_with(grammar)
+    assert alone.grammar_key() == .Some(HASH) && alone.tests is .None && none == ""
+    let (both, fine) = language_with("$grammar$tests")
+    assert both.tests == .Some(TestsPin { commit: commit.clone(), checksum: HASH, line: 12 }) && fine == ""
+    // The hash of both checksums, one after the other.
+    let twice = std.bytes.Bytes.new()
+    twice.push_bytes(HASH)
+    twice.push_bytes(HASH)
+    assert both.grammar_key() == .Some(std.hash.blake3(twice)) && both.grammar_key() != .Some(HASH)
+    let (bare, needs) = language_with(tests)
+    assert bare.grammar_key() is .None && bare.tests is .None && needs == "11 invalid-value"
+    for other in ["main", "v0.4.0", "0a0a0a0", repeated("0A", 20)] {
+        let (read, refused) = language_with("$grammar${tests.replace(commit, other)}")
+        assert read.grammar_key() == .Some(HASH) && read.tests is .None && refused == "12 invalid-value"
+    }
+}
+
+priv fn takes(url: str) -> bool { (try Repository.read(url)).is_ok() }
+
+// @mara verifies REQ-ONLY-CODE-COMMANDS-DOWNLOAD
+// @mara verifies ADR-UREQ-RUSTLS-FETCH
+test "a repository is https, or plain http to a loopback address" {
+    let taken = [
+        "https://github.com/tree-sitter/tree-sitter-rust/releases/download", "HTTPS://example.com",
+        "http://127.0.0.1:8080/grammars", "http://127.1.2.3", "http://[::1]:9000/",
+    ]
+    assert [url.clone() for url in taken if !takes(url)] == []
+    let refused = [
+        "http://example.com/g", "http://localhost:8080", "http://128.0.0.1", "http://[::2]", "ftp://127.0.0.1/g",
+        "file:///tmp/g", "127.0.0.1:8080", "https://", "https://user:secret@example.com/g",
+        "https://example.com/g?x=1", "https://example.com/g#x", "https://example.com/a b",
+        "https://example.org:abc/g", "https://example.org:/g", "https://example.org:0/g",
+        "https://example.org:65536/g", "https://example.org:123456/g", "https://example.org:443:443/g",
+        "https://exa_mple.org/g", "https://example..org/g", "https://%65xample.org/g", "https://[::1/g",
+        "https://[example.org]/g", "https://example.org\\@other.org/g", "",
+    ]
+    assert [url.clone() for url in refused if takes(url)] == []
+}
+
+// @mara verifies ADR-GRAMMAR-TRUST-ON-FIRST-USE
+test "each repository has one form" {
+    let cases: [(str, str, u16); 8] = [
+        ("https://example.com/g", "https://example.com/g", 443),
+        ("HTTPS://Example.COM:443/g/", "https://example.com/g", 443),
+        ("https://example.com:8443//", "https://example.com:8443", 8443),
+        ("https://Example.org.:443/g", "https://example.org/g", 443),
+        ("https://example.com/G/Rust/", "https://example.com/G/Rust", 443),
+        ("http://127.0.0.1:80/", "http://127.0.0.1", 80),
+        ("Http://127.0.0.1:0080/g", "http://127.0.0.1/g", 80),
+        ("http://[0:0:0:0:0:0:0:1]:9/x", "http://[::1]:9/x", 9),
+    ]
+    for (url, form, port) in cases {
+        let read = Repository.read(url)?
+        assert read.url == form && read.port == port
+    }
+    let read = Repository.read("http://[::1]:9")?
+    assert read.host == "::1" && !read.secure
+}
+
+test "an IPv6 address is read and written as Rust does" {
+    let cases = [
+        ("::", "::"), ("1::", "1::"), ("0:0:1:0:0:0:1:0", "0:0:1::1:0"), ("1:0:0:2:0:0:3:4", "1::2:0:0:3:4"), ("1:0:2:3:4:5:6:7", "1:0:2:3:4:5:6:7"),
+        ("::FFFF:1.2.3.4", "::ffff:1.2.3.4"), ("::1.2.3.4", "::102:304"), ("64:ff9b::1.2.3.4", "64:ff9b::102:304"), ("00Ab::", "ab::"),
+        ("1:2:3:4:5:6:7::", "1:2:3:4:5:6:7:0"),
+    ]
+    for (text, form) in cases {
+        let .Some(address) = read_ipv6(text) else { assert text == ""; return }
+        assert "$address" == form
+    }
+    let refused = [
+        "", ":", ":::", "1", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1::2::3", "12345::", "::1.2.3", "::01.2.3.4", "::1.2.3.256",
+        "1.2.3.4::", "1:2:3:4:5:6:7:1.2.3.4", "::g", "1:2:3:4:5:6:7:8::", "::1%eth0", " ::1",
+    ]
+    assert [text.clone() for text in refused if read_ipv6(text).is_some()] == []
+}
+
+// @mara verifies REQ-ONE-PROJECT-PER-OPERATION
+test "a current configuration makes a project also beside an old one" {
+    assert Root.recognize(true, true) is .Some(.Project) && Root.recognize(true, false) is .Some(.Project)
+    assert Root.recognize(false, true) is .Some(.Legacy) && Root.recognize(false, false) is .None
+}

@@ -1,0 +1,333 @@
+/// The project configuration and project roots, as `crates/mara-engine/src/config.rs`.
+namespace engine.config
+
+/// The configuration, relative to the project root.
+pub const CONFIG_PATH: str = ".mara/config.toml"
+/// The configuration of a 0.3.0 project, relative to its root.
+pub const LEGACY_CONFIG_PATH: str = ".mara/project.toml"
+
+/// What the files in a directory's `.mara/` make of it.
+@derive(Copy, Eq)
+pub enum Root {
+    Project
+    /// The root of a 0.3.0 project, which only the Rust build converts.
+    Legacy
+}
+
+/// Recognizes a directory by whether `CONFIG_PATH` and `LEGACY_CONFIG_PATH` exist in it.
+pub fn Root.recognize(has_config: bool, has_legacy_config: bool) -> Option<Root> {
+    if has_config { return .Some(.Project) }
+    if has_legacy_config { return .Some(.Legacy) }
+    .None
+}
+
+/// What the configuration declares. A setting that is missing or invalid is `.None`, and an invalid include
+/// pattern is left out.
+@derive(Eq)
+pub struct Config {
+    pub schema: Option<PathSetting> = .None
+    /// Document include patterns.
+    pub include: Option<Vec<PathSetting>> = .None
+    /// The programs and their consumers. `.None` without `[rules]`.
+    pub rules: Option<Rules> = .None
+    /// The code languages that `[code]` declares, in the configuration's order, each valid one. None without
+    /// `[code]`.
+    pub code: Vec<Language> = []
+}
+
+/// A path or pattern relative to the project root, with the configuration line that sets it, where a problem
+/// with it is reported.
+@derive(Eq)
+pub struct PathSetting { pub path: str, pub line: u64 }
+
+/// A code language: the files it covers, its comment prefixes and the grammar it pins.
+@derive(Eq)
+pub struct Language {
+    pub name: str
+    /// Include patterns of its code files. An invalid pattern is left out.
+    pub include: Vec<PathSetting>
+    /// Comment prefixes, as written.
+    pub prefixes: Vec<str>
+    /// The grammar of the grammar level. `.None` at the basic level, also when the pin is invalid.
+    pub grammar: Option<GrammarPin>
+    /// The test query that finds the tests in its files. `.None` without a grammar.
+    pub tests: Option<TestsPin>
+    /// `keep_pins`: its pins stay as they are, however old.
+    pub keep_pins: bool
+}
+
+/// The hash of everything the grammar level runs for this language: its grammar's checksum, with that of its
+/// test query when it pins one. `.None` at the basic level.
+pub fn Language.grammar_key(language: Language) -> Option<[u8; 32]> {
+    let .Some(grammar) = language.grammar else { return .None }
+    let .Some(tests) = language.tests else { return .Some(grammar.checksum) }
+    let both = std.bytes.Bytes.with_capacity(64)
+    both.push_bytes(grammar.checksum)
+    both.push_bytes(tests.checksum)
+    .Some(std.hash.blake3(both))
+}
+
+/// The commit and checksum of a test query that `code add` stored in the per-user cache.
+@derive(Eq)
+pub struct TestsPin {
+    /// The commit of Mara's repository that holds it (`is_commit`).
+    pub commit: str
+    /// The BLAKE3 hash of the query.
+    pub checksum: [u8; 32]
+    /// The configuration line of `tests`, where its problems are reported.
+    pub line: u64
+}
+
+/// The version and checksum of a grammar that `code add` stored in the per-user cache, and the repository it
+/// came from.
+@derive(Eq)
+pub struct GrammarPin {
+    /// Letters, digits, `.`, `-`, `_` and `+`, not starting with `.`.
+    pub version: str
+    /// The BLAKE3 hash of the BLAKE3 hashes of the `.wasm` file and of `tags.scm`, in that order.
+    pub checksum: [u8; 32]
+    /// The repository the user gave `code add`, in the one form of `Repository.read`. `.None` for a grammar of
+    /// the built-in catalog.
+    pub repository: Option<str>
+    /// The configuration line of `grammar`, where its problems are reported.
+    pub line: u64
+}
+
+/// Whether `text` is a whole Git commit hash, which always names the same files. A branch, a tag or a short
+/// hash can come to name others.
+pub fn is_commit(text: str) -> bool {
+    if text.len() != 40 { return false }
+    all_bytes(text, { b => is_digit(b) || (b >= 'a' && b <= 'f') })
+}
+
+/// What `is_commit` takes, for a message.
+pub const COMMIT_FORM: str = "a test query's commit is its whole hash, 40 lowercase hexadecimal digits"
+
+/// The prefix of a grammar checksum's text.
+pub const CHECKSUM_PREFIX: str = "blake3:"
+
+/// Whether `version` is a grammar version: letters, digits, `.`, `-`, `_` and `+`, not starting with `.`.
+pub fn is_grammar_version(version: str) -> bool {
+    if version.is_empty() || version.starts_with(".") { return false }
+    all_bytes(version, { b =>
+        is_digit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '.' || b == '-' || b == '_' || b == '+'
+    })
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn all_bytes(text: [u8], allowed: (u8) -> bool) -> bool {
+    for i in 0..text.len() { if !allowed(text[i]) { return false } }
+    true
+}
+
+/// The hash that `text` writes in 64 lowercase hexadecimal digits.
+priv fn hash_of_hex(text: [u8]) -> Option<[u8; 32]> {
+    if text.len() != 64 { return .None }
+    let hash: [u8; 32] = [0; 32]
+    for i in 0..64u64 {
+        let b = text[i]
+        let digit = if is_digit(b) { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else { return .None }
+        hash[i / 2] = hash[i / 2] * 16 + digit
+    }
+    .Some(hash)
+}
+
+// @mara implements ADR-TOML-PROJECT-FILES
+// @mara implements REQ-REPORT-EVERY-PROBLEM
+/// Reads the contents of `CONFIG_PATH`. Every problem becomes a diagnostic, and every setting that is valid is
+/// read even when others are not.
+pub fn parse_config(bytes: [u8]) -> (Config, Vec<engine.Diagnostic>) {
+    let (file, doc) = engine.TomlFile.read(CONFIG_PATH, bytes)
+    let config = Config {}
+    if doc is .Some(d) { read(mut file, d, mut config) }
+    (config, file.finish())
+}
+
+priv fn read(mut file: engine.TomlFile, doc: tomlread.Doc, mut config: Config) {
+    let place = "the configuration"
+    let root = doc.top()
+    if !file.format_version(root, 0, place) { return }
+    file.unknown_keys(root, ROOT_KEYS, place)
+    config.rules = read_programs(mut file, doc)
+    if root.get("code") is .Some(entry) {
+        if file.table(doc, "code", entry.value) is .Some(code) {
+            config.code = languages(mut file, doc, entry.key_at.start, code)
+        }
+    }
+    if file.required(root, "schema", 0, place) is .Some(value) { config.schema = path(mut file, "schema", value) }
+    let .Some(entry) = root.get("documents") else {
+        file.error("missing-key", 0, "$place has no `[documents]`")
+        return
+    }
+    let .Some(documents) = file.table(doc, "documents", entry.value) else { return }
+    let at = entry.key_at.start
+    if !file.format_version(documents, at, "`[documents]`") { return }
+    file.unknown_keys(documents, ["format_version", "include"], "`[documents]`")
+    config.include = paths(mut file, doc, documents, "include", at, "`[documents]`")
+}
+
+/// The languages of `[code]`, whose header is at `at`, in the file's order: none without `languages`. A
+/// language with an invalid name, prefix list or include list is left out.
+priv fn languages(mut file: engine.TomlFile, doc: tomlread.Doc, at: u64, code: tomlread.Table) -> Vec<Language> {
+    if !file.format_version(code, at, "`[code]`") { return [] }
+    file.unknown_keys(code, ["format_version", "languages"], "`[code]`")
+    let .Some(entry) = code.get("languages") else { return [] }
+    let .Some(table) = file.table(doc, "languages", entry.value) else { return [] }
+    let order: Vec<u64> = [i for i in 0..table.entries.len()]
+    let items = order.items.slice_mut(0, order.len())
+    items.sort_indexed_by { a, b => table.entries[a].key_at.start.cmp(table.entries[b].key_at.start) }
+    let languages: Vec<Language> = []
+    for i in order {
+        let entry = table.entries[i]
+        if file.table(doc, entry.key, entry.value) is .Some(settings) {
+            if language(mut file, doc, entry, settings) is .Some(read) { languages.push(move read) }
+        }
+    }
+    languages
+}
+
+priv fn language(mut file: engine.TomlFile, doc: tomlread.Doc, entry: tomlread.Entry, settings: tomlread.Table) -> Option<Language> {
+    let name: view str = entry.key
+    let at = entry.key_at.start
+    let place = "`[code.languages.$name]`"
+    let named = engine.schema.is_name(name)
+    if !named {
+        file.error(
+            "invalid-value",
+            at,
+            "the language name `$name` must be lowercase ASCII letters and digits in parts joined by single `_` or `-`",
+        )
+    }
+    file.unknown_keys(settings, ["include", "comment_prefixes", "grammar", "tests", "keep_pins"], place)
+    let include = paths(mut file, doc, settings, "include", at, place)
+    let prefixes: Option<Vec<str>> = .None
+    if file.required(settings, "comment_prefixes", at, place) is .Some(value) {
+        prefixes = comment_prefixes(mut file, doc, value)
+    }
+    let pin = settings.get("grammar")
+    let grammar: Option<GrammarPin> = .None
+    if pin is .Some(e) { grammar = grammar_pin(mut file, doc, e.key_at.start, e.value) }
+    let tests: Option<TestsPin> = .None
+    if settings.get("tests") is .Some(e) {
+        if pin is .None {
+            file.error("invalid-value", e.key_at.start, "a test query needs the `grammar` that it is for")
+        } else { tests = tests_pin(mut file, doc, e.key_at.start, e.value) }
+    }
+    if grammar is .None { tests = .None }
+    let keep_pins = false
+    if settings.get("keep_pins") is .Some(e) { keep_pins = file.boolean("keep_pins", e.value) ?? false }
+    if !named { return .None }
+    .Some(Language { name: name.to_owned(), include: include?, prefixes: prefixes?, grammar, tests, keep_pins })
+}
+
+/// Comment prefixes: at least one, each non-empty without spaces, tabs or line breaks, none twice. `.None` when
+/// any is invalid.
+priv fn comment_prefixes(mut file: engine.TomlFile, doc: tomlread.Doc, value: tomlread.Value) -> Option<Vec<str>> {
+    let key = "comment_prefixes"
+    let .Some(values) = file.array(doc, key, value) else { return .None }
+    if values.is_empty() {
+        file.error("invalid-value", value.at.start, "`$key` must list at least one comment prefix")
+        return .None
+    }
+    let prefixes: Vec<str> = []
+    let known: std.BTreeSet<str> = std.BTreeSet.new()
+    let valid = true
+    for item in values {
+        let .Some(prefix) = file.string(key, item) else {
+            valid = false
+            continue
+        }
+        if prefix.is_empty() || !all_bytes(prefix, { b => b != ' ' && b != '\t' && b != '\n' && b != '\r' }) {
+            let message = "a comment prefix is not empty and has no space, tab or line break: `$prefix`"
+            file.error("invalid-value", item.at.start, message)
+            valid = false
+        } else if known.contains(prefix) {
+            file.error("duplicate-name", item.at.start, "the comment prefix `$prefix` is listed twice")
+            valid = false
+        } else {
+            let _ = known.insert(prefix.to_owned())
+            prefixes.push(prefix.to_owned())
+        }
+    }
+    if !valid { return .None }
+    .Some(prefixes)
+}
+
+/// A language's grammar pin, `{ version = "…", checksum = "blake3:…" }` and optionally `repository = "…"`,
+/// whose key is at `at`. `.None` when it is invalid: the language is then read at the basic level.
+priv fn grammar_pin(mut file: engine.TomlFile, doc: tomlread.Doc, at: u64, value: tomlread.Value) -> Option<GrammarPin> {
+    let place = "`grammar`"
+    let .Some(table) = file.table(doc, "grammar", value) else { return .None }
+    file.unknown_keys(table, ["version", "checksum", "repository"], place)
+    let version: Option<str> = .None
+    if file.required(table, "version", at, place) is .Some(v) {
+        if file.string("version", v) is .Some(text) {
+            if is_grammar_version(text) { version = .Some(text.to_owned()) } else {
+                let form = "a grammar version is letters, digits, `.`, `-`, `_` and `+`, not starting with `.`"
+                file.error("invalid-value", v.at.start, "$form: `$text`")
+            }
+        }
+    }
+    let checksum = checksum_of(mut file, table, at, place, "grammar")
+    let repository: Option<str> = .None
+    let valid = true
+    if table.get("repository") is .Some(e) {
+        valid = false
+        if file.string("repository", e.value) is .Some(url) {
+            try {
+                repository = .Some(Repository.read(url)?.url.clone())
+                valid = true
+            } catch {
+                RefusedUrl { reason } => file.error("invalid-value", e.value.at.start, reason.clone())
+            }
+        }
+    }
+    if !valid { return .None }
+    .Some(GrammarPin { version: version?, checksum: checksum?, repository, line: file.line(at) })
+}
+
+/// A language's test query pin, `{ commit = "…", checksum = "blake3:…" }`, whose key is at `at`. `.None` when it
+/// is invalid: the language's files then have no tests of Mara's query.
+priv fn tests_pin(mut file: engine.TomlFile, doc: tomlread.Doc, at: u64, value: tomlread.Value) -> Option<TestsPin> {
+    let place = "`tests`"
+    let .Some(table) = file.table(doc, "tests", value) else { return .None }
+    file.unknown_keys(table, ["commit", "checksum"], place)
+    let commit: Option<str> = .None
+    if file.required(table, "commit", at, place) is .Some(v) {
+        if file.string("commit", v) is .Some(text) {
+            if is_commit(text) { commit = .Some(text.to_owned()) } else {
+                file.error("invalid-value", v.at.start, "$COMMIT_FORM: `$text`")
+            }
+        }
+    }
+    let checksum = checksum_of(mut file, table, at, place, "test query")
+    .Some(TestsPin { commit: commit?, checksum: checksum?, line: file.line(at) })
+}
+
+/// The `checksum` of a pin, `table` at `at`. `what` it pins, for a message.
+priv fn checksum_of(mut file: engine.TomlFile, table: tomlread.Table, at: u64, place: str, what: str) -> Option<[u8; 32]> {
+    let .Some(value) = file.required(table, "checksum", at, place) else { return .None }
+    let .Some(text) = file.string("checksum", value) else { return .None }
+    if text.starts_with(CHECKSUM_PREFIX) {
+        if hash_of_hex(text[CHECKSUM_PREFIX.len()..text.len()]) is .Some(hash) { return .Some(hash) }
+    }
+    let form = "a $what checksum is `$CHECKSUM_PREFIX` and 64 lowercase hexadecimal digits"
+    file.error("invalid-value", value.at.start, "$form: `$text`")
+    .None
+}
+
+priv fn path(mut file: engine.TomlFile, key: str, value: tomlread.Value) -> Option<PathSetting> {
+    let .Some(path) = file.relative_path(key, value) else { return .None }
+    .Some(PathSetting { path: path.to_owned(), line: file.line(value.at.start) })
+}
+
+/// The valid paths of the required array `key` of `table`, whose header is at `at`: `.None` when it is missing
+/// or no array.
+priv fn paths(mut file: engine.TomlFile, doc: tomlread.Doc, table: tomlread.Table, key: str, at: u64, place: str) -> Option<Vec<PathSetting>> {
+    let .Some(value) = file.required(table, key, at, place) else { return .None }
+    let .Some(values) = file.array(doc, key, value) else { return .None }
+    let paths: Vec<PathSetting> = []
+    for item in values { if path(mut file, key, item) is .Some(setting) { paths.push(move setting) } }
+    .Some(paths)
+}

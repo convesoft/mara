@@ -1,0 +1,140 @@
+/// One TOML file of the project read into values and located diagnostics, as `crates/mara-engine/src/toml_file.rs`.
+/// A place is the byte where a key, value or header starts. The spans of the document are whole, and an edit
+/// takes its bytes from them.
+namespace engine
+
+/// The only `format_version` of the configuration, the schema and the document syntax.
+priv const FORMAT_VERSION: i64 = 1
+
+pub struct TomlFile {
+    priv path: str
+    priv line_starts: Vec<u64>
+    priv diagnostics: Vec<Diagnostic>
+}
+
+// @mara implements ADR-TOML-PROJECT-FILES
+/// Reads `bytes`, the file at `path`. One that is not UTF-8 TOML gives a `toml-syntax` diagnostic and no
+/// document.
+pub fn TomlFile.read(path: str, bytes: [u8]) -> (TomlFile, Option<tomlread.Doc>) {
+    let file = TomlFile { path: path.clone(), line_starts: line_starts(bytes), diagnostics: [] }
+    if first_invalid(bytes) is .Some(offset) {
+        file.error("toml-syntax", offset, "the file is not UTF-8 text")
+        return (file, .None)
+    }
+    // Valid, so nothing is replaced.
+    let text = std.text.from_utf8_lossy(bytes)
+    let doc: Option<tomlread.Doc> = try { .Some(tomlread.parse(text)?) } catch {
+        tomlread.Fault { at, message } => {
+            let start: u64 = if at is .Some(span) { span.start } else { 0 }
+            file.error("toml-syntax", start, "invalid TOML: $message")
+            .None
+        }
+    }
+    (file, doc)
+}
+
+/// The diagnostics in line order, those of one line in the order they were found.
+pub fn TomlFile.finish(move file: TomlFile) -> Vec<Diagnostic> {
+    let items = file.diagnostics.items.slice_mut(0, file.diagnostics.len())
+    items.sort_indexed_by { a, b => a.line.cmp(b.line) }
+    move file.diagnostics
+}
+
+/// The line that holds the byte at `offset`, from 1.
+pub fn TomlFile.line(file: TomlFile, offset: u64) -> u64 {
+    file.line_starts.view_of().partition_point({ start => start <= offset })
+}
+
+pub fn TomlFile.error(mut file: TomlFile, code: str, offset: u64, move message: str) {
+    let line = file.line(offset)
+    file.diagnostics.push(Diagnostic.error(code, file.path, line, message))
+}
+
+/// Checks `format_version` of `table`, whose header is at `at`. Returns `false` for a version other than 1:
+/// nothing else in the table can then be read. A missing or malformed version is reported and the table read
+/// as version 1.
+pub fn TomlFile.format_version(mut file: TomlFile, table: tomlread.Table, at: u64, place: str) -> bool {
+    let .Some(value) = file.required(table, "format_version", at, place) else { return true }
+    let .Some(version) = value.integer() else {
+        file.error("invalid-value", value.at.start, "`format_version` of $place must be the integer $FORMAT_VERSION")
+        return true
+    }
+    if version == FORMAT_VERSION { return true }
+    let advice = if version > FORMAT_VERSION { "upgrade Mara" } else { "set it to 1" }
+    file.error(
+        "unsupported-format-version",
+        value.at.start,
+        "$place has `format_version` $version, and this Mara reads only version $FORMAT_VERSION; $advice",
+    )
+    false
+}
+
+/// Reports each key of `table` that is not in `known`.
+pub fn TomlFile.unknown_keys(mut file: TomlFile, table: tomlread.Table, known: [str], place: str) {
+    for entry in table.entries {
+        if is_among(entry.key, known) { continue }
+        let expected = std.text.join(["`$key`" for key in known], ", ")
+        file.error("unknown-key", entry.key_at.start, "unknown key `${entry.key}` in $place; the keys are $expected")
+    }
+}
+
+/// Whether `name` is one of the few `names`.
+pub fn is_among(name: str, names: [str]) -> bool {
+    for each in names { if each == name { return true } }
+    false
+}
+
+/// The value of `key`, reported as missing from `place`, whose header is at `at`, when absent.
+pub fn TomlFile.required(mut file: TomlFile, table: tomlread.Table, key: str, at: u64, place: str) -> Option<view tomlread.Value> from { table } {
+    if table.get(key) is .Some(entry) { return .Some(entry.value) }
+    file.error("missing-key", at, "$place has no `$key`")
+    .None
+}
+
+pub fn TomlFile.string(mut file: TomlFile, key: str, value: tomlread.Value) -> Option<view str> from { value } {
+    let text = value.as_str()
+    if text is .None { file.wrong_type(key, value, "a string") }
+    text
+}
+
+/// A string that must not be empty.
+pub fn TomlFile.text(mut file: TomlFile, key: str, value: tomlread.Value) -> Option<view str> from { value } {
+    let .Some(text) = file.string(key, value) else { return .None }
+    if textnorm.trim_start(text) < text.len() { return .Some(text) }
+    file.error("invalid-value", value.at.start, "`$key` must not be empty")
+    .None
+}
+
+pub fn TomlFile.boolean(mut file: TomlFile, key: str, value: tomlread.Value) -> Option<bool> {
+    if value.node is .Scalar(.Boolean(boolean)) { return .Some(boolean) }
+    file.wrong_type(key, value, "`true` or `false`")
+    .None
+}
+
+pub fn TomlFile.table(mut file: TomlFile, doc: tomlread.Doc, key: str, value: tomlread.Value) -> Option<view tomlread.Table> from { doc } {
+    let table = doc.table(value)
+    if table is .None { file.wrong_type(key, value, "a table") }
+    table
+}
+
+pub fn TomlFile.array(mut file: TomlFile, doc: tomlread.Doc, key: str, value: tomlread.Value) -> Option<[tomlread.Value]> from { doc } {
+    let items = doc.items(value)
+    if items is .None { file.wrong_type(key, value, "an array") }
+    items
+}
+
+/// A path or pattern relative to the project root.
+pub fn TomlFile.relative_path(mut file: TomlFile, key: str, value: tomlread.Value) -> Option<view str> from { value } {
+    let .Some(path) = file.string(key, value) else { return .None }
+    if is_project_path(path) { return .Some(path) }
+    file.error(
+        "invalid-value",
+        value.at.start,
+        "`$key` must be relative to the project root, with `/` between non-empty parts and no `.` or `..` part: `$path`",
+    )
+    .None
+}
+
+priv fn TomlFile.wrong_type(mut file: TomlFile, key: str, value: tomlread.Value, expected: str) {
+    file.error("invalid-value", value.at.start, "`$key` must be $expected; found ${value.type_name()}")
+}

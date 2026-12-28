@@ -21,3 +21,5 @@ Use ADR-PORT-ABI. Test the clock and random imports from the actual browser work
 ADR-PORT-CONVERSION leaves project convert exclusively in Rust. Keep legacy project detection, refusal without changes and accurate guidance to the Rust command. Do not expose a Blood conversion command, tool or API, or call Rust from Blood. Run the shared assertions and record conversion evidence separately under mara-7j7vjx.
 
 Run the host checks of mara-7j7vjx on the Blood browser module, including client typing, Chromium parity and unavailable operations. Require every shared assertion that also mentions conversion. Retain all original checks on Rust.
+
+The engine's file snapshot accepts a path with a NUL character and a file below another file, as Rust's engine does. Refuse both in the browser host before it makes the snapshot, with the messages of `Workspace::new` and `checked` in `crates/mara/src/cli/workspace.rs`.

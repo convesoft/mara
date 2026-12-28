@@ -1,0 +1,74 @@
+/// What `engine.json` makes of each line `ID<tab>HEX`, in the lines that `reader.rs` prints. `reference/json.mjs` adds
+/// it to a copy of the workspace. The tasks `std` and `strict` read with `std.json` alone, as a control.
+namespace jsontrial
+
+priv fn numbers(mut out: std.bytes.Bytes, v: std.json.Value) {
+    match v {
+        .Number(_) => {
+            let unsigned = if v.as_u64() is .Some(n) { "$n" } else { "-" }
+            let signed = if v.as_i64() is .Some(n) { "$n" } else { "-" }
+            let float = if v.as_f64() is .Some(x) { "${x.to_bits()}" } else { "-" }
+            out.push_str(" $unsigned,$signed,$float")
+        },
+        .List(items) => for i in 0..items.len() { numbers(mut out, items.get(i)) },
+        .Object { values, .. } => for i in 0..values.len() { numbers(mut out, values.get(i)) },
+        _ => {},
+    }
+}
+priv fn describe(mut out: std.bytes.Bytes, id: str, v: std.json.Value) {
+    out.push_str("$id value ${std.json.encode(v)}\n$id numbers")
+    numbers(mut out, v)
+    out.push_str("\n$id members")
+    if v is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            if engine.json.member(v, keys.get(i)) is .Some(m) { out.push_str(" ${std.json.encode(m)}") }
+        }
+    }
+    out.push_str("\n")
+}
+priv fn stream(mut out: std.bytes.Bytes, id: str, bytes: [u8]) {
+    out.push_str("$id stream")
+    let s = engine.json.Stream.new()
+    loop {
+        let next = try { s.next(bytes)? } catch {
+            f => {
+                out.push_str(" ${s.byte_offset()} ${if f.is_eof() { "cut" } else { "wrong" }}: ${f.message()}")
+                break
+            }
+        }
+        let .Some(v) = next else { out.push_str(" ${s.byte_offset()} end"); break }
+        out.push_str(" ${s.byte_offset()}:${std.json.encode(v)}")
+    }
+    out.push_str("\n")
+}
+priv fn answer(mut out: std.bytes.Bytes, task: str, id: str, bytes: [u8]) {
+    if task == "work" {
+        out.push_str("$id ${try { engine.json.read(bytes)?; true } catch { _ => false }}\n")
+    } else if task == "read" {
+        try { describe(mut out, id, engine.json.read(bytes)?) } catch { f => out.push_str("$id error ${f.message()}\n") }
+        stream(mut out, id, bytes)
+    } else if task == "envelope" {
+        // A message in its own order, written again by the standard library.
+        let same = try { std.bytes.of_str(std.json.encode(std.json.Value.parse_bytes(bytes)?)).view_of().eq(bytes) } catch { _ => false }
+        out.push_str("$id $same\n")
+    } else {
+        try {
+            let v = if task == "strict" {
+                std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { max_depth: 127, surrogates: .Reject })?.to_value()
+            } else { std.json.Value.parse_bytes(bytes)? }
+            describe(mut out, id, v)
+        } catch { b => out.push_str("$id error ${b.format()}\n") }
+    }
+}
+
+/// The lines for `text`, the whole of an input file.
+pub fn run(task: str, text: str) -> std.bytes.Bytes fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    for line in text.lines() {
+        let tab = line.find("\t") ?? 0
+        let input = std.bytes.Bytes.new()
+        let _ = input.push_hex_decoded(line[tab + 1..line.len()])?
+        answer(mut out, task, line[0..tab], input.view_of())
+    }
+    out
+}

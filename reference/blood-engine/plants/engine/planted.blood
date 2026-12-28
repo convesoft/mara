@@ -42,6 +42,10 @@ priv fn timed_uncalled() -> u64 { std.perf.now_ns() }
 // refused: std.perf.heap_allocs is host code
 pub fn allocations() -> u64 { std.perf.heap_allocs() }
 
+// refused: std.perf.steps is host code
+/// Two calls with the same arguments give two answers.
+pub fn steps() -> u64 { std.perf.steps() }
+
 // refused: std.dbg prints
 priv fn debugged(value: u64) -> u64 { dbg(value) }
 
@@ -101,6 +105,7 @@ pub fn visits(values: [u64], visit: u64 -> u64) -> u64 { visited(values, visit) 
 // refused: takes a function from its caller
 pub fn visits_pointer(visit: fn(u64) -> u64) -> u64 { visit(1) }
 
+// refused: holds a function
 /// An innocent name for a type that holds a function.
 pub struct Hidden { pub settings: planted.Settings }
 
@@ -120,3 +125,50 @@ pub fn shows<T: Show>(value: T) -> str { "$value" }
 // pure
 /// Copying and dropping are the language's own, so no code of the caller runs.
 pub fn repeated<T: Clone>(value: T, count: u64) -> Vec<T> { Vec.filled(count, value.clone()) }
+
+// pure
+pub struct One { pub at: u64 }
+
+// refused: holds a function
+/// Showing it runs the function of its caller.
+pub struct Label { pub render: fn(u64) -> u64 }
+
+// refused: takes a type from its caller
+/// Showing it runs the `Show` of its caller.
+pub struct Entry<T> { pub value: T }
+
+// refused: implements `planted.Show`, which a host can use
+/// Not the trait of `std`.
+impl planted.Show for One { fn show(value: One, visit: fn(u64) -> u64) -> u64 { visit(value.at) } }
+
+// refused: is a trait that a host can use
+pub trait Visit { fn apply(value: Self, visit: fn(u64) -> u64) -> u64 }
+
+// pure
+/// The trait is refused, and its implementations go with it.
+impl Visit for One { fn apply(value: One, visit: fn(u64) -> u64) -> u64 { visit(value.at) } }
+
+// refused: implements `planted.Measure`, which a host can use
+impl planted.Measure for One { fn measure(value: One) -> u64 { value.at } }
+
+// pure
+/// No host can name it.
+priv trait Own { fn same(value: Self) -> u64 }
+
+// pure
+impl Own for One { fn same(value: One) -> u64 { value.at } }
+
+pub struct Sized { pub text: str, pub count: u64 }
+
+// refused: depends on the memory layout of the target
+/// 7 on Linux and 6 as WebAssembly, for a type with as many pointers as a diagnostic.
+pub fn sized(bytes: u64) -> u64 { bytes / std.mem.size_of<Sized>() }
+
+// refused: depends on the memory layout of the target
+priv fn aligned() -> u64 { std.mem.align_of<Sized>() }
+
+// refused: engine.planted.sized depends on the memory layout of the target
+pub fn sized_below(bytes: u64) -> u64 { sized(bytes) + 1 }
+
+// pure
+pub type Offset = u64 where self < 1000

@@ -1,0 +1,196 @@
+namespace engine.json
+
+/// What serde_json prints for the value, or for its refusal.
+priv fn shown(json: [u8]) -> str {
+    try { std.json.encode(read(json)?) } catch { f => f.message() }
+}
+/// `opening`, `bytes` and `closing`, for input that is no UTF-8.
+priv fn around(opening: str, bytes: [u8], closing: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(opening)
+    out.push_bytes(bytes)
+    out.push_str(closing)
+    out
+}
+/// Each document of `json` with the offset after it, then the end or the fault.
+priv fn streamed(json: [u8]) -> str {
+    let out: str = ""
+    let s = Stream.new()
+    loop {
+        let next = try { s.next(json)? } catch {
+            f => {
+                let kind = if f.is_eof() { "cut" } else { "wrong" }
+                out.push("${s.byte_offset()} $kind: ${f.message()}")
+                break
+            }
+        }
+        let .Some(v) = next else { out.push("${s.byte_offset()} end"); break }
+        out.push("${s.byte_offset()}:${std.json.encode(v)} ")
+    }
+    out
+}
+priv fn nested(depth: u64) -> str { "${"[".repeat(depth)}${"]".repeat(depth)}" }
+
+// Every expected text here is what serde_json 1.0.154 gives. `dev verify json` reads these and many more
+// inputs with both.
+
+// @mara verifies ADR-PORT-JSON
+test "an object keeps the last value of each key, in the order of their bytes" {
+    assert shown("{\"b\":1,\"a\":2,\"b\":{\"z\":0,\"y\":1}}") == "{\"a\":2,\"b\":{\"y\":1,\"z\":0}}"
+    assert shown("{\"a\":1,\"a\":2,\"a\":3}") == "{\"a\":3}"
+    assert shown("{\"\\u0061\":1,\"a\":2}") == "{\"a\":2}"
+    assert shown("{\"aa\":1,\"a\":2,\"10\":3,\"9\":4,\"\":5}") == "{\"\":5,\"10\":3,\"9\":4,\"a\":2,\"aa\":1}"
+    assert shown("{\"é\":1,\"z\":2,\"Z\":3,\"🦀\":4,\"\\uffff\":5}") == "{\"Z\":3,\"z\":2,\"é\":1,\"\u{ffff}\":5,\"🦀\":4}"
+}
+
+// @mara verifies ADR-PORT-JSON
+test "a number keeps the type and the spelling that serde_json gives it" {
+    for (given, want) in [
+        ("0", "0"), ("-0", "-0.0"), ("-1", "-1"), ("1e2", "100.0"), ("1.10", "1.1"), ("0e999999999999", "0.0"),
+        ("18446744073709551615", "18446744073709551615"), ("18446744073709551616", "1.8446744073709552e+19"),
+        ("-9223372036854775808", "-9223372036854775808"), ("-9223372036854775809", "-9.223372036854776e+18"),
+        ("1e16", "1e+16"), ("0.00001234", "0.00001234"), ("1e-7", "1e-7"), ("1e-400", "0.0"),
+        // The nearest `f64` prints as 1e-23.
+        ("1e-23", "1.0000000000000001e-23"),
+    ] {
+        assert shown(given) == want
+    }
+}
+
+// @mara verifies ADR-PORT-JSON
+test "a number answers only for the types that hold it" {
+    let v = try { read("[7, -7, 7.0, 18446744073709551615]")? } catch { f => .Str(f.message()) }
+    let .List(items) = v else { assert false; return }
+    assert items.get(0).as_u64() == .Some(7) && items.get(0).as_i64() == .Some(7)
+    assert items.get(1).as_u64().is_none() && items.get(1).as_i64() == .Some(-7)
+    assert items.get(2).as_u64().is_none() && items.get(2).as_i64().is_none() && items.get(2).as_f64() == .Some(7.0)
+    assert items.get(3).as_u64() == .Some(std.u64.MAX) && items.get(3).as_i64().is_none()
+}
+
+// @mara verifies ADR-PORT-JSON
+test "a number out of range or of another grammar is refused where serde_json refuses it" {
+    for (given, want) in [
+        ("1e400", "number out of range at line 1 column 5"), ("-1e309", "number out of range at line 1 column 6"),
+        ("01", "invalid number at line 1 column 2"), ("+1", "expected value at line 1 column 1"),
+        ("-", "EOF while parsing a value at line 1 column 1"), ("-x", "invalid number at line 1 column 2"),
+        ("1.", "EOF while parsing a value at line 1 column 2"), ("1.x", "invalid number at line 1 column 3"),
+        ("1e+", "EOF while parsing a value at line 1 column 3"), ("NaN", "expected value at line 1 column 1"),
+        ("0x10", "trailing characters at line 1 column 2"),
+    ] {
+        assert shown(given) == want
+    }
+}
+
+// @mara verifies ADR-PORT-JSON
+test "a string is decoded, and refused when it stands for no Unicode text" {
+    for (given, want) in [
+        ("\"\\u00e9\\ud83e\\udd80\\/\\b\\f\"", "\"é🦀/\\b\\f\""),
+        ("\"\\ud800\"", "unexpected end of hex escape at line 1 column 8"),
+        ("\"\\ud800\\u0041\"", "lone leading surrogate in hex escape at line 1 column 13"),
+        ("\"\\udc00\"", "lone leading surrogate in hex escape at line 1 column 7"),
+        ("\"\\u00g0\"", "invalid escape at line 1 column 7"), ("\"\\x\"", "invalid escape at line 1 column 3"),
+        ("\"a\nb\"", "control character (\\u0000-\\u001F) found while parsing a string at line 2 column 0"),
+        ("\"a", "EOF while parsing a string at line 1 column 2"),
+        ("\"\\u12\"", "EOF while parsing a string at line 1 column 6"),
+    ] {
+        assert shown(given) == want
+    }
+}
+
+// @mara verifies ADR-PORT-JSON
+test "bytes that are no UTF-8 are refused where the text before them ends" {
+    assert shown(around("\"ab", [0xff], "c\"")) == "invalid unicode code point at line 1 column 4"
+    assert shown(around("\"é", [0xe2, 0x82], "\"")) == "invalid unicode code point at line 1 column 4"
+    assert shown(around("\n [\"\\n", [0xed, 0xa0, 0x80], "\"]")) == "invalid unicode code point at line 2 column 6"
+    assert shown(around("", [0xff], "")) == "expected value at line 1 column 1"
+}
+
+// @mara verifies ADR-PORT-JSON
+test "a malformed document is refused at its line and its column in bytes" {
+    for (given, want) in [
+        ("", "EOF while parsing a value at line 1 column 0"), ("\n\n ", "EOF while parsing a value at line 3 column 1"),
+        ("\r\n[1,\r\n2,\r\nx]", "expected value at line 4 column 1"), ("[1,]", "trailing comma at line 1 column 4"),
+        ("[1 2]", "expected `,` or `]` at line 1 column 4"), ("[1", "EOF while parsing a list at line 1 column 2"),
+        ("{\"a\" 1}", "expected `:` at line 1 column 6"), ("{1:2}", "key must be a string at line 1 column 2"),
+        ("{\"a\":1", "EOF while parsing an object at line 1 column 6"),
+        ("{\"a\":1 \"b\":2}", "expected `,` or `}` at line 1 column 8"),
+        ("nulL", "expected ident at line 1 column 4"), ("[\"é\" x]", "expected `,` or `]` at line 1 column 7"),
+        ("[] []", "trailing characters at line 1 column 4"),
+    ] {
+        assert shown(given) == want
+    }
+}
+
+// @mara verifies ADR-PORT-JSON
+test "127 containers in each other are read and 128 are refused" {
+    assert shown(nested(127)) == nested(127)
+    assert shown(nested(128)) == "recursion limit exceeded at line 1 column 128"
+    // A list and an object count alike, and one that has ended does not count.
+    assert shown("${"[{\"a\":".repeat(64)}1") == "recursion limit exceeded at line 1 column 380"
+    assert shown("[${nested(126)},${nested(126)}]") == "[${nested(126)},${nested(126)}]"
+    // A deep input without an end costs no more than its first 128 containers.
+    assert shown("[".repeat(100000)) == "recursion limit exceeded at line 1 column 128"
+}
+
+// @mara verifies ADR-PORT-JSON
+test "documents that follow each other are read with the offset after each" {
+    assert streamed("{\"b\":1}\n [2]3 \"x\"null ") == "7:{\"b\":1} 12:[2] 13:3 17:\"x\" 21:null 22 end"
+    assert streamed(" \n") == "2 end"
+    assert streamed("1 2x") == "1:1 3 wrong: trailing characters at line 1 column 4"
+    assert streamed("[1] nul") == "3:[1] 4 cut: EOF while parsing a value at line 1 column 7"
+    assert streamed("{\"a\":1}\n{\"a\":") == "7:{\"a\":1} 8 cut: EOF while parsing a value at line 2 column 5"
+    assert streamed("{} ]{}") == "2:{} 3 wrong: expected value at line 1 column 4"
+}
+
+// @mara verifies ADR-PORT-JSON
+test "a stream ends at its first fault, also at one behind a scalar" {
+    let s = Stream.new()
+    assert try { s.next("[1,] 2")?.is_some() } catch { f => f.reason == .TrailingComma }
+    assert s.next("[1,] 2")?.is_none()
+    let t = Stream.new()
+    assert try { t.next("1x")?.is_some() } catch { f => f.reason == .TrailingCharacters }
+    assert t.byte_offset() == 1
+    assert t.next("1x")?.is_none()
+}
+
+// @mara verifies ADR-PORT-JSON
+test "a member is found by its key in what was read" {
+    let v = try { read("{\"b\":1,\"a\":2,\"c\":3,\"é\":4,\"b\":5}")? } catch { f => .Str(f.message()) }
+    for (key, want) in [("a", 2u64), ("b", 5), ("c", 3), ("é", 4)] {
+        assert (if member(v, key) is .Some(m) { m.as_u64() } else { Option<u64>.None }) == .Some(want)
+    }
+    for key in ["", "aa", "d", "ê"] { assert member(v, key).is_none() }
+    assert member(.Null, "a").is_none()
+    assert member(.Str("a"), "a").is_none()
+}
+
+/// `n` texts of `part`, separated by commas.
+priv fn joined(n: u64, part: u64 -> str) -> str {
+    let out: str = ""
+    for i in 0..n {
+        if i > 0 { out.push(",") }
+        out.push(part(i))
+    }
+    out
+}
+/// Documents of `n` parts for which a reader could do more than linear work.
+priv fn costly(n: u64) -> Vec<str> {
+    [
+        "{${joined(n) { i => "\"k${10000000 + n - i}\":1" }}}", "{${joined(n) { i => "\"k${10000000 + i * 7919 % n}\":1" }}}",
+        "{${joined(n) { i => "\"k\":$i" }}}", "\"${"\\u00e9\\b".repeat(n)}\"", "[\n${"1,\n".repeat(n)}x",
+        "[${joined(n) { i => "$i.37e-3" }}]", "[${joined(n / 100) { _ => nested(100) }}]", "7".repeat(n), "[${" ".repeat(n)}",
+    ]
+}
+/// 8,000 steps for each of 2,000 parts.
+@budget(max_steps: 16000000)
+priv fn shown_small(json: str) -> str { shown(json) }
+/// As many for each of 32,000. A look at every earlier part would take more.
+@budget(max_steps: 256000000)
+priv fn shown_large(json: str) -> str { shown(json) }
+
+// `dev verify json -- --growth` counts the instructions of the release build.
+// @mara verifies ADR-PORT-JSON
+test "the steps for each part stay within one budget from 2,000 to 32,000 parts" {
+    for json in costly(2000) { assert !shown_small(json).is_empty() }
+    for json in costly(32000) { assert !shown_large(json).is_empty() }
+}

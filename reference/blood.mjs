@@ -38,12 +38,17 @@ const VERSION_TESTS = ["engine/version_tests.blood"];
 const PURE_TESTS = [
   ...VERSION_TESTS,
   "cmark/cmark_tests.blood",
+  "engine/config_tests.blood",
   "engine/diagnostic_tests.blood",
   "engine/document/items_tests.blood",
   "engine/document/problems_tests.blood",
   "engine/document/words_tests.blood",
   "engine/edit_tests.blood",
   "engine/files_tests.blood",
+  "engine/json/read_tests.blood",
+  "engine/pattern_tests.blood",
+  "engine/rules_tests.blood",
+  "engine/schema_tests.blood",
   "engine/span_tests.blood",
   "engine/work_tests.blood",
   "mara/guide_tests.blood",
@@ -51,8 +56,9 @@ const PURE_TESTS = [
   "mara/program_tests.blood",
   "mara/resources_tests.blood",
   "textnorm/textnorm_tests.blood",
+  "tomlread/reader_tests.blood",
 ];
-const PURE_COUNT = 102;
+const PURE_COUNT = 158;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));

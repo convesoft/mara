@@ -1,0 +1,290 @@
+/// The programs a configuration declares and their consumers: `[rules]`, `[queries.<name>]`, `[views.<name>]`,
+/// `[invariants.<name>]` and `[gates.<name>]`, as `crates/mara-engine/src/config/rules.rs`.
+namespace engine.config
+
+/// The keys of the configuration's top level.
+priv const ROOT_KEYS: [str; 9] =
+    ["format_version", "schema", "documents", "code", "rules", "queries", "views", "invariants", "gates"]
+
+/// The time limit of an evaluation when `[rules]` sets none (REQ-EVALUATION-TIME-LIMIT in
+/// `docs/rules/evaluation.mara.md`).
+pub const DEFAULT_TIME_LIMIT_SECONDS: u32 = 10
+
+/// The longest time limit a configuration may set: an hour.
+priv const MAX_TIME_LIMIT_SECONDS: i64 = 3600
+
+/// `[rules]` and the entries that consume its programs.
+@derive(Eq)
+pub struct Rules {
+    /// The patterns that declare program files.
+    pub programs: Vec<PathSetting>
+    /// The time limit of one evaluation, with the line that sets it. `.None` for the default.
+    pub time_limit: Option<TimeLimit>
+    /// The line of `[rules]`.
+    pub line: u64
+    /// Every entry that could be read, in the order of the tables, then by name.
+    pub entries: Vec<Entry>
+}
+
+@derive(Copy, Eq)
+pub struct TimeLimit { pub seconds: u32, pub line: u64 }
+
+/// The time limit of one evaluation, in seconds.
+pub fn Rules.time_limit_seconds(rules: Rules) -> u32 {
+    if rules.time_limit is .Some(limit) { limit.seconds } else { DEFAULT_TIME_LIMIT_SECONDS }
+}
+
+/// The configuration line that declares the program at `path`: the line of the first pattern that matches it,
+/// else the line of `[rules]`.
+pub fn Rules.declaring_line(rules: Rules, path: str) -> u64 {
+    // One at a time: a pattern after the first match costs nothing.
+    for setting in rules.programs {
+        if engine.pattern.Patterns.new([setting.path.clone()]).matches(path) { return setting.line }
+    }
+    rules.line
+}
+
+priv fn patterns_of(programs: [PathSetting]) -> engine.pattern.Patterns { engine.pattern.Patterns.new([setting.path.clone() for setting in programs]) }
+
+/// The four kinds of consumer.
+@derive(Copy, Eq)
+pub enum EntryKind { Query, View, Invariant, Gate }
+
+/// Its name in a result and a message.
+pub fn EntryKind.name(kind: EntryKind) -> str {
+    match kind { .Query => "query", .View => "view", .Invariant => "invariant", .Gate => "gate" }
+}
+
+/// The table that holds entries of this kind.
+pub fn EntryKind.table(kind: EntryKind) -> str {
+    match kind { .Query => "queries", .View => "views", .Invariant => "invariants", .Gate => "gates" }
+}
+
+/// A name in the configuration, with its line.
+@derive(Eq)
+pub struct Named { pub name: str, pub line: u64 }
+
+/// One configuration entry: a consumer of a program's relations.
+@derive(Eq)
+pub struct Entry {
+    pub kind: EntryKind
+    pub name: str
+    /// The line of the entry's name.
+    pub line: u64
+    pub program: PathSetting
+    /// Required for queries, views and gates. An invariant's defaults to its message.
+    pub description: str
+    /// The inputs a request supplies. An invariant has none: validation supplies no input.
+    pub inputs: Vec<Named>
+    pub consumer: Consumer
+}
+
+/// What a consumer reads of its program.
+@derive(Eq)
+pub enum Consumer {
+    /// A query or a view: the rows of one relation.
+    Rows { relation: Named }
+    /// Each row of the relation is one failure.
+    Invariant { relation: Named, severity: engine.Severity, message: str }
+    /// "Gate scope and outcome".
+    Gate { subjects: Vec<Named>, conditions: Vec<Named>, unavailable: Vec<Named> }
+}
+
+/// Every relation it reads of its program's outputs.
+pub fn Entry.relations(entry: Entry) -> Vec<Named> {
+    match entry.consumer {
+        .Rows { relation } => [relation.clone()]
+        .Invariant { relation, .. } => [relation.clone()]
+        .Gate { subjects, conditions, unavailable } => {
+            let all = subjects.clone()
+            all.append_cloned(conditions)
+            all.append_cloned(unavailable)
+            all
+        }
+    }
+}
+
+// @mara implements REQ-PROJECT-AUTHORED-LOGIC
+// @mara implements ADR-CONSUMERS-IN-CONFIGURATION
+/// Reads `[rules]` and the entry tables of the configuration `doc`. Every problem becomes a diagnostic. An entry
+/// is left out when its name or a value it needs is invalid, but not for an unknown key.
+priv fn read_programs(mut file: engine.TomlFile, doc: tomlread.Doc) -> Option<Rules> {
+    let root = doc.top()
+    let kinds: [EntryKind; 4] = [.Query, .View, .Invariant, .Gate]
+    let .Some(entry) = root.get("rules") else {
+        for kind in kinds {
+            if root.get(kind.table()) is .Some(first) {
+                let message = "entries consume programs, and the configuration declares none: add `[rules]` with `programs`"
+                file.error("missing-key", first.key_at.start, message)
+                return .None
+            }
+        }
+        return .None
+    }
+    let .Some(table) = file.table(doc, "rules", entry.value) else { return .None }
+    let rules = read_rules(mut file, doc, table, entry.key_at.start)
+    let patterns = patterns_of(rules.programs)
+    // Each name with the line of the entry that took it.
+    let names: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    for kind in kinds {
+        let .Some(held) = root.get(kind.table()) else { continue }
+        let .Some(table) = file.table(doc, kind.table(), held.value) else { continue }
+        for entry in table.entries {
+            let name = entry.key.clone()
+            let at = entry.key_at.start
+            // An entry with a name that cannot address it is still checked, then left out.
+            let addressable = false
+            if !valid_name(name) {
+                let form = "must start with a lowercase ASCII letter and hold only lowercase ASCII letters, digits, `-` and `_`"
+                file.error("invalid-value", at, "the entry name `$name` $form")
+            } else if names.get_cloned(name) is .Some(earlier) {
+                let why = "a request addresses an entry only by its name"
+                file.error("duplicate-name", at, "an entry named `$name` already exists at line $earlier: $why")
+            } else {
+                names.insert(name.clone(), file.line(at))
+                addressable = true
+            }
+            let .Some(settings) = file.table(doc, name, entry.value) else { continue }
+            let read = read_entry(mut file, doc, settings, kind, name, at, patterns)
+            if read is .Some(e) { if addressable { rules.entries.push(move e) } }
+        }
+    }
+    .Some(rules)
+}
+
+priv fn read_rules(mut file: engine.TomlFile, doc: tomlread.Doc, table: tomlread.Table, at: u64) -> Rules {
+    let place = "`[rules]`"
+    let line = file.line(at)
+    file.unknown_keys(table, ["programs", "time_limit_seconds"], place)
+    let programs = paths(mut file, doc, table, "programs", at, place) ?? []
+    let time_limit: Option<TimeLimit> = .None
+    if table.get("time_limit_seconds") is .Some(entry) {
+        let start = entry.value.at.start
+        let seconds = entry.value.integer() ?? 0
+        if seconds >= 1 && seconds <= MAX_TIME_LIMIT_SECONDS {
+            time_limit = .Some(TimeLimit { seconds: seconds.to_u32(), line: file.line(start) })
+        } else {
+            file.error("invalid-value", start, "`time_limit_seconds` must be an integer from 1 to $MAX_TIME_LIMIT_SECONDS")
+        }
+    }
+    Rules { programs, time_limit, line, entries: [] }
+}
+
+priv fn read_entry(
+    mut file: engine.TomlFile,
+    doc: tomlread.Doc,
+    table: tomlread.Table,
+    kind: EntryKind,
+    name: str,
+    at: u64,
+    patterns: engine.pattern.Patterns,
+) -> Option<Entry> {
+    let place = "`[${kind.table()}.$name]`"
+    let known: Vec<str> = match kind {
+        .Query | .View => ["program", "description", "relation", "inputs"]
+        .Invariant => ["program", "description", "relation", "severity", "message"]
+        .Gate => ["program", "description", "subjects", "conditions", "unavailable", "inputs"]
+    }
+    file.unknown_keys(table, known, place)
+    let program: Option<PathSetting> = .None
+    if file.required(table, "program", at, place) is .Some(value) {
+        program = path(mut file, "program", value)
+        if program is .Some(setting) && !patterns.matches(setting.path) {
+            let message = "no pattern of `[rules] programs` declares `${setting.path}`, so it is no program"
+            file.error("invalid-value", value.at.start, message)
+            program = .None
+        }
+    }
+    let description: Option<str> = .None
+    if table.get("description") is .Some(entry) { description = owned(file.text("description", entry.value)) }
+    else if kind is .Invariant { description = .Some("") }
+    else { let _ = file.required(table, "description", at, place) }
+    let inputs: Option<Vec<Named>> = .Some([])
+    if !(kind is .Invariant) && table.get("inputs") is .Some(entry) {
+        inputs = named_list(mut file, doc, "inputs", entry.value, true)
+    }
+    let consumer: Option<Consumer> = match kind {
+        .Query | .View => rows(mut file, table, at, place)
+        .Invariant => invariant(mut file, table, at, place)
+        .Gate => gate(mut file, doc, table, at, place)
+    }
+    let (program, description, inputs, consumer) = (program?, description?, inputs?, consumer?)
+    if description.is_empty() && consumer is .Invariant { message, .. } { description = message.clone() }
+    .Some(Entry { kind, name: name.clone(), line: file.line(at), program, description, inputs, consumer })
+}
+
+priv fn owned(text: Option<view str>) -> Option<str> { if text is .Some(t) { .Some(t.to_owned()) } else { .None } }
+
+priv fn rows(mut file: engine.TomlFile, table: tomlread.Table, at: u64, place: str) -> Option<Consumer> {
+    let relation = relation_of(mut file, table, at, place)
+    .Some(Consumer.Rows { relation: relation? })
+}
+
+priv fn relation_of(mut file: engine.TomlFile, table: tomlread.Table, at: u64, place: str) -> Option<Named> {
+    let .Some(value) = file.required(table, "relation", at, place) else { return .None }
+    let .Some(name) = file.text("relation", value) else { return .None }
+    .Some(Named { name: name.to_owned(), line: file.line(value.at.start) })
+}
+
+priv fn invariant(mut file: engine.TomlFile, table: tomlread.Table, at: u64, place: str) -> Option<Consumer> {
+    let relation = relation_of(mut file, table, at, place)
+    let severity: Option<engine.Severity> = .None
+    if file.required(table, "severity", at, place) is .Some(value) {
+        if file.string("severity", value) is .Some(text) {
+            if text == "error" { severity = .Some(.Error) }
+            else if text == "warning" { severity = .Some(.Warning) }
+            else { file.error("invalid-value", value.at.start, "`severity` must be `error` or `warning`, not `$text`") }
+        }
+    }
+    let message: Option<str> = .None
+    if file.required(table, "message", at, place) is .Some(value) { message = owned(file.text("message", value)) }
+    .Some(Consumer.Invariant { relation: relation?, severity: severity?, message: message? })
+}
+
+priv fn gate(mut file: engine.TomlFile, doc: tomlread.Doc, table: tomlread.Table, at: u64, place: str) -> Option<Consumer> {
+    let subjects: Option<Vec<Named>> = .None
+    if file.required(table, "subjects", at, place) is .Some(value) {
+        subjects = named_list(mut file, doc, "subjects", value, false)
+    }
+    let conditions: Option<Vec<Named>> = .None
+    if file.required(table, "conditions", at, place) is .Some(value) {
+        conditions = named_list(mut file, doc, "conditions", value, false)
+    }
+    let unavailable: Option<Vec<Named>> = .Some([])
+    if table.get("unavailable") is .Some(entry) {
+        unavailable = named_list(mut file, doc, "unavailable", entry.value, true)
+    }
+    .Some(Consumer.Gate { subjects: subjects?, conditions: conditions?, unavailable: unavailable? })
+}
+
+/// A list of relation names, each with its line. None is repeated, and it is not empty unless `may_be_empty`.
+priv fn named_list(mut file: engine.TomlFile, doc: tomlread.Doc, key: str, value: tomlread.Value, may_be_empty: bool) -> Option<Vec<Named>> {
+    let .Some(values) = file.array(doc, key, value) else { return .None }
+    if values.is_empty() && !may_be_empty {
+        file.error("invalid-value", value.at.start, "`$key` must name at least one relation")
+        return .None
+    }
+    let named: Vec<Named> = []
+    let known: std.BTreeSet<str> = std.BTreeSet.new()
+    let valid = true
+    for item in values {
+        let .Some(name) = file.text(key, item) else {
+            valid = false
+            continue
+        }
+        if !known.insert(name.to_owned()) {
+            file.error("duplicate-name", item.at.start, "`$key` names `$name` twice")
+            valid = false
+            continue
+        }
+        named.push(Named { name: name.to_owned(), line: file.line(item.at.start) })
+    }
+    if !valid { return .None }
+    .Some(named)
+}
+
+/// An entry name: a lowercase ASCII letter, then lowercase ASCII letters, digits, `-` and `_`.
+priv fn valid_name(name: [u8]) -> bool {
+    if name.is_empty() || name[0] < 'a' || name[0] > 'z' { return false }
+    all_bytes(name, { b => (b >= 'a' && b <= 'z') || is_digit(b) || b == '-' || b == '_' })
+}

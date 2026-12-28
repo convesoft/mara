@@ -100,7 +100,8 @@ pub enum PathError {
     Repeated { path: str }
 }
 
-/// The path of a project file, from the bytes that a host has for it.
+/// The path of a project file, from the bytes that a host has for it. As in Rust, the browser's workspace refuses a NUL
+/// and a file below another file itself, before it makes a snapshot: no filesystem gives a host either of them.
 pub fn project_path(path: [u8]) -> str fails { PathError } {
     let text = std.bytes.to_str(path) catch { std.Malformed { .. } => fail .NotUtf8 { path: path.to_vec() } }
     if !is_project_path(text) { fail .NotInProject { path: text } }

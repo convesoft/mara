@@ -1,0 +1,394 @@
+namespace engine.schema
+
+priv const PATH: str = ".mara/schema.toml"
+
+/// The schema of `text`, and `<line> <code>` of each problem.
+priv fn parsed(text: str) -> (Option<Schema>, str) {
+    let (schema, problems) = parse_schema(PATH, text)
+    for problem in problems { assert problem.path == PATH }
+    (schema, std.text.join(["${p.line} ${p.code}" for p in problems], ", "))
+}
+
+priv fn must(schema: Option<Schema>) -> Schema {
+    assert schema is .Some(_)
+    schema.clone() ?? Schema {}
+}
+priv fn type_names(schema: Schema) -> Vec<str> { [each.name.clone() for each in schema.types] }
+
+/// The type `name`, which the schema must have.
+priv fn type_in(schema: Schema, name: str) -> view TypeDecl from { schema } {
+    let .Some(found) = schema.type_named(name) else { return schema.types[schema.types.len()] }
+    found
+}
+priv fn field_in(schema: Schema, type_name: str, name: str) -> view FieldDecl from { schema } {
+    let found = type_in(schema, type_name)
+    for i in 0..found.fields.len() { if found.fields[i].name == name { return found.fields[i] } }
+    found.fields[found.fields.len()]
+}
+priv fn relation_in(schema: Schema, name: str) -> view RelationDecl from { schema } {
+    let .Some(found) = schema.relation_named(name) else { return schema.relations[schema.relations.len()] }
+    found
+}
+/// `source: types` of each target.
+priv fn targets_in(schema: Schema, name: str) -> str {
+    std.text.join(["${t.source}: ${std.text.join(t.types, " ")}" for t in relation_in(schema, name).targets], ", ")
+}
+priv fn inverse_in(schema: Schema, name: str) -> Option<str> { relation_in(schema, name).inverse.clone() }
+
+/// Every kind of declaration, a required field included.
+priv fn example() -> str {
+    std.text.join([
+        "format_version = 1",
+        "statuses = [\"draft\", \"accepted\", \"retired\"]",
+        "",
+        "[types.risk]",
+        "id_prefix = \"RISK-\"",
+        "description = \"An uncertain cause with an adverse consequence.\"",
+        "",
+        "[types.risk.fields.likelihood]",
+        "kind = \"enum\"",
+        "values = [\"rare\", \"unlikely\", \"possible\", \"likely\", \"almost-certain\"]",
+        "",
+        "[types.need]",
+        "id_prefix = \"NEED-\"",
+        "description = \"A stakeholder capability.\"",
+        "",
+        "[types.requirement]",
+        "id_prefix = \"REQ-\"",
+        "description = \"One verifiable obligation.\"",
+        "",
+        "[types.requirement.fields.rationale]",
+        "kind = \"text\"",
+        "required = true",
+        "",
+        "[types.design]",
+        "id_prefix = \"DES-\"",
+        "description = \"A durable realization.\"",
+        "",
+        "[types.verification]",
+        "id_prefix = \"VER-\"",
+        "description = \"How conformity is established.\"",
+        "",
+        "[types.verification.fields.methods]",
+        "kind = \"enum\"",
+        "values = [\"test\", \"analysis\"]",
+        "repeatable = true",
+        "",
+        "[relations.satisfies]",
+        "inverse = \"satisfied_by\"",
+        "description = \"The source is intended to fulfil the target.\"",
+        "targets = { requirement = [\"need\"], design = [\"requirement\"] }",
+        "",
+        "[relations.implements]",
+        "inverse = \"implemented_by\"",
+        "description = \"Code realizes the target.\"",
+        "targets = { code = [\"requirement\", \"design\", \"verification\"] }",
+        "",
+        "[relations.decomposes]",
+        "inverse = \"decomposed_by\"",
+        "description = \"Child to parent.\"",
+        "targets = { requirement = [\"requirement\"], design = [\"design\"] }",
+        "same_type = true",
+        "acyclic = true",
+        "",
+    ], "\n")
+}
+
+// @mara verifies REQ-SCHEMA-DEFINES-VOCABULARY
+test "every declaration is read" {
+    let (read, problems) = parsed(example())
+    assert problems == ""
+    let schema = must(read)
+    assert schema.statuses == ["draft", "accepted", "retired"]
+    assert type_names(schema) == ["design", "need", "requirement", "risk", "verification"]
+    assert type_in(schema, "risk").id_prefix == .Some("RISK-")
+    assert type_in(schema, "risk").description == "An uncertain cause with an adverse consequence."
+    let likelihood = field_in(schema, "risk", "likelihood")
+    assert likelihood.kind == .Enum(["rare", "unlikely", "possible", "likely", "almost-certain"])
+    assert !likelihood.required && !likelihood.repeatable
+    let rationale = field_in(schema, "requirement", "rationale")
+    assert rationale.kind == .Text && rationale.required && !rationale.repeatable
+    assert field_in(schema, "verification", "methods").repeatable
+    assert type_in(schema, "need").fields.is_empty()
+    let satisfies = relation_in(schema, "satisfies")
+    assert satisfies.inverse == .Some("satisfied_by") && !satisfies.same_type && !satisfies.acyclic
+    assert targets_in(schema, "satisfies") == "design: requirement, requirement: need"
+    let .Some(from_code) = relation_in(schema, "implements").targets_of(CODE_SOURCE) else { assert false; return }
+    assert std.text.join(from_code.to_vec(), " ") == "requirement design verification"
+    let decomposes = relation_in(schema, "decomposes")
+    assert decomposes.same_type && decomposes.acyclic
+    // A relation belongs only to a declared type that is one of its sources.
+    assert schema.relation_from("design", "satisfies").is_some() && schema.relation_from("need", "satisfies").is_none()
+    assert schema.relation_from("code", "implements").is_none() && schema.relation_from("design", "absent").is_none()
+}
+
+// @mara verifies REQ-SCHEMA-DEFINES-VOCABULARY
+test "a schema may declare no type or relation" {
+    let (read, problems) = parsed("format_version = 1\nstatuses = [\"open\"]\n")
+    let schema = must(read)
+    assert problems == "" && schema.types.is_empty() && schema.relations.is_empty()
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "only what is invalid is left out" {
+    let text = std.text.join([
+        "format_version = 1",
+        "statuses = [\"draft\", \"Draft\", \"draft\", 4]",
+        "colour = \"blue\"",
+        "",
+        "[types.code]",
+        "id_prefix = \"CODE-\"",
+        "description = \"Not allowed.\"",
+        "",
+        "[types.Risk]",
+        "id_prefix = \"R-\"",
+        "description = \"Not a name.\"",
+        "",
+        "[types.risk]",
+        "id_prefix = \"risk-\"",
+        "description = \"\"",
+        "icon = \"x\"",
+        "",
+        "[types.risk.fields.status]",
+        "kind = \"text\"",
+        "",
+        "[types.risk.fields.likelihood]",
+        "kind = \"enum\"",
+        "values = [\"rare\", \"rare\", \"very_\"]",
+        "",
+        "[types.risk.fields.owner]",
+        "kind = \"text\"",
+        "values = [\"a\"]",
+        "",
+        "[types.risk.fields.score]",
+        "kind = \"number\"",
+        "",
+        "[types.risk.fields.level]",
+        "kind = \"enum\"",
+        "values = []",
+        "",
+        "[types.risk.fields.notes]",
+        "kind = \"text\"",
+        "repeatable = \"yes\"",
+        "",
+    ], "\n")
+    let (read, problems) = parsed(text)
+    assert problems == "2 invalid-value, 2 duplicate-name, 2 invalid-value, 3 unknown-key, 5 reserved-name, 9 invalid-value, 14 invalid-value, 15 invalid-value, 16 unknown-key, 18 reserved-name, 23 duplicate-name, 23 invalid-value, 27 invalid-value, 30 invalid-value, 34 invalid-value, 38 invalid-value"
+    let schema = must(read)
+    assert schema.statuses == ["draft"] && type_names(schema) == ["risk"]
+    let risk = type_in(schema, "risk")
+    assert risk.id_prefix is .None && risk.description == ""
+    assert [field.name.clone() for field in risk.fields] == ["likelihood", "notes", "owner"]
+    assert field_in(schema, "risk", "likelihood").kind == .Enum(["rare"])
+    assert !field_in(schema, "risk", "notes").repeatable
+}
+
+// @mara verifies REQ-SCHEMA-DEFINES-VOCABULARY
+test "relation endpoints and names are checked" {
+    let text = std.text.join([
+        "format_version = 1",
+        "statuses = [\"draft\"]",
+        "",
+        "[types.need]",
+        "id_prefix = \"NEED-\"",
+        "description = \"A need.\"",
+        "",
+        "[types.need.fields.satisfies]",
+        "kind = \"text\"",
+        "",
+        "[types.requirement]",
+        "id_prefix = \"REQ-\"",
+        "description = \"A requirement.\"",
+        "",
+        "[relations.satisfies]",
+        "inverse = \"satisfied_by\"",
+        "description = \"Fulfils.\"",
+        "targets = { requirement = [\"need\", \"goal\", \"need\", \"code\"], need = [\"need\"], goal = [\"need\"], test = [] }",
+        "",
+        "[relations.refines]",
+        "inverse = \"satisfies\"",
+        "description = \"Refines.\"",
+        "targets = { requirement = [\"requirement\"] }",
+        "",
+        "[relations.derives]",
+        "inverse = \"satisfied_by\"",
+        "description = \"Derives.\"",
+        "targets = { requirement = [\"requirement\"] }",
+        "",
+        "[relations.decomposes]",
+        "inverse = \"Decomposed by\"",
+        "description = \"Child to parent.\"",
+        "same_type = true",
+        "targets = { requirement = [\"requirement\", \"need\"], code = [\"need\"] }",
+        "",
+        "[relations.id]",
+        "inverse = \"id_of\"",
+        "description = \"Reserved.\"",
+        "targets = { need = [\"need\"] }",
+        "",
+        "[relations.empty]",
+        "inverse = \"empty_of\"",
+        "description = \"No source.\"",
+        "targets = {}",
+        "",
+        "[relations.missing]",
+        "description = \"Nothing else.\"",
+        "",
+    ], "\n")
+    let (read, problems) = parsed(text)
+    assert problems == "15 duplicate-name, 18 undeclared-type, 18 undeclared-type, 18 duplicate-name, 18 undeclared-type, 18 undeclared-type, 18 invalid-value, 21 duplicate-name, 26 duplicate-name, 31 invalid-value, 34 invalid-value, 34 invalid-value, 36 reserved-name, 44 invalid-value, 46 missing-key, 46 missing-key"
+    let schema = must(read)
+    assert type_in(schema, "need").fields.is_empty()
+    assert targets_in(schema, "satisfies") == "need: need, requirement: need"
+    assert inverse_in(schema, "satisfies") == .Some("satisfied_by")
+    assert inverse_in(schema, "refines").is_none() && inverse_in(schema, "derives").is_none()
+    assert inverse_in(schema, "decomposes").is_none()
+    assert targets_in(schema, "decomposes") == "requirement: requirement"
+    assert schema.relation_named("id").is_none() && schema.relation_named("missing").is_none()
+    assert relation_in(schema, "empty").targets.is_empty()
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "one problem of a schema never hides another" {
+    let text = std.text.join([
+        "format_version = 1",
+        "statuses = [\"open\"]",
+        "",
+        "[types.Risk]",
+        "id_prefix = \"risk\"",
+        "",
+        "[types.code]",
+        "description = \"\"",
+        "",
+        "[types.risk]",
+        "id_prefix = \"RISK-\"",
+        "description = \"A risk.\"",
+        "",
+        "[types.risk.fields.score]",
+        "kind = \"number\"",
+        "required = \"yes\"",
+        "repeatable = \"yes\"",
+        "",
+        "[types.risk.fields.Status]",
+        "values = [\"Low\"]",
+        "",
+        "[types.risk.fields.level]",
+        "kind = 3",
+        "values = \"high\"",
+        "",
+        "[relations.Mitigates]",
+        "inverse = \"Mitigated by\"",
+        "description = \"\"",
+        "targets = { goal = [\"need\"], code = [], risk = [\"risk\"] }",
+        "same_type = true",
+        "",
+    ], "\n")
+    let (read, problems) = parsed(text)
+    assert problems == "4 invalid-value, 4 missing-key, 5 invalid-value, 7 reserved-name, 7 missing-key, 8 invalid-value, 15 invalid-value, 16 invalid-value, 17 invalid-value, 19 invalid-value, 19 missing-key, 20 invalid-value, 23 invalid-value, 24 invalid-value, 26 invalid-value, 27 invalid-value, 28 invalid-value, 29 invalid-value, 29 invalid-value, 29 undeclared-type, 29 undeclared-type"
+    let schema = must(read)
+    assert type_names(schema) == ["risk"] && type_in(schema, "risk").fields.is_empty() && schema.relations.is_empty()
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "a collision is reported whether or not its declarations are kept" {
+    let text = std.text.join([
+        "format_version = 1",
+        "statuses = [\"open\"]",
+        "",
+        "[types.requirement]",
+        "id_prefix = \"REQ-\"",
+        "description = \"A requirement.\"",
+        "",
+        "[types.requirement.fields.refines]",
+        "kind = \"number\"",
+        "",
+        "[relations.refines]",
+        "inverse = \"same\"",
+        "description = \"Refines.\"",
+        "targets = { requirement = [\"requirement\"] }",
+        "",
+        "[relations.derives]",
+        "inverse = \"same\"",
+        "description = \"Derives.\"",
+        "",
+    ], "\n")
+    let (read, problems) = parsed(text)
+    assert problems == "9 invalid-value, 11 duplicate-name, 16 missing-key, 17 duplicate-name"
+    let schema = must(read)
+    assert type_in(schema, "requirement").fields.is_empty()
+    assert inverse_in(schema, "refines") == .Some("same") && schema.relation_named("derives").is_none()
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "a repeated name is reported at its later occurrence" {
+    let text = std.text.join([
+        "format_version = 1",
+        "statuses = [\"open\"]",
+        "",
+        "[types.requirement]",
+        "id_prefix = \"REQ-\"",
+        "description = \"A requirement.\"",
+        "",
+        "[relations.a]",
+        "inverse = \"b\"",
+        "description = \"A.\"",
+        "targets = { requirement = [\"requirement\"] }",
+        "",
+        "[relations.b]",
+        "inverse = \"b_of\"",
+        "description = \"B.\"",
+        "targets = { requirement = [\"requirement\"] }",
+        "",
+        "[relations.c]",
+        "inverse = \"c\"",
+        "description = \"C.\"",
+        "targets = { requirement = [\"requirement\"] }",
+        "",
+    ], "\n")
+    let (read, problems) = parse_schema(PATH, text)
+    assert ["$p" for p in problems] == [
+        ".mara/schema.toml:13: error[duplicate-name]: relation name `b` repeats inverse name `b` of relation `a`",
+        ".mara/schema.toml:19: error[duplicate-name]: inverse name `c` of relation `c` repeats relation name `c`",
+    ]
+    let schema = must(read)
+    assert inverse_in(schema, "a").is_none() && inverse_in(schema, "b") == .Some("b_of") && inverse_in(schema, "c").is_none()
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "a repeated entry is reported even when it is invalid" {
+    let (_, targets) = parsed("format_version = 1\nstatuses = [\"open\"]\n[relations.r]\ninverse = \"r_of\"\ndescription = \"R\"\ntargets = { code = [\"missing\", \"missing\"] }\n")
+    assert targets == "6 undeclared-type, 6 duplicate-name, 6 undeclared-type"
+    let (named, statuses) = parsed("format_version = 1\nstatuses = [\"Open\", \"Open\", \"done\", \"done\"]\n")
+    assert statuses == "2 invalid-value, 2 duplicate-name, 2 invalid-value, 2 duplicate-name"
+    assert must(named).statuses == ["done"]
+    let (levels, values) = parsed("format_version = 1\nstatuses = [\"open\"]\n[types.risk]\nid_prefix = \"RISK-\"\ndescription = \"A risk.\"\n[types.risk.fields.level]\nkind = \"enum\"\nvalues = [\"High\", \"High\", \"low\"]\n")
+    assert values == "8 invalid-value, 8 duplicate-name, 8 invalid-value"
+    let schema = must(levels)
+    assert field_in(schema, "risk", "level").kind == .Enum(["low"])
+}
+
+// @mara verifies ADR-TOML-PROJECT-FILES
+test "another format version and invalid TOML give no schema" {
+    let (newer, version) = parsed("format_version = 2\nstatuses = 1\n")
+    assert newer is .None && version == "1 unsupported-format-version"
+    let (broken, syntax) = parsed("format_version = 1\n[types.a\n")
+    assert broken is .None && syntax == "2 toml-syntax"
+}
+
+// @mara verifies REQ-SCHEMA-DEFINES-VOCABULARY
+test "a missing status list is reported" {
+    let (read, problems) = parsed("format_version = 1\n")
+    assert problems == "1 missing-key" && must(read).statuses.is_empty()
+}
+
+// @mara verifies REQ-SCHEMA-DEFINES-VOCABULARY
+test "names and ID prefixes have their form" {
+    let named = ["risk", "derives_from", "almost-certain", "p1", "2fa"]
+    let unnamed = ["", "Risk", "a__b", "a_", "_a", "a b", "größe", "a-_b"]
+    assert [name.clone() for name in named if !is_name(name)] == []
+    assert [name.clone() for name in unnamed if is_name(name)] == []
+    let prefixes = ["REQ-", "A-", "RISK2-", "SUB-SYS-"]
+    let others = ["", "-", "REQ", "req-", "2A-", "A--", "A-b-", "A_B-"]
+    assert [prefix.clone() for prefix in prefixes if !is_id_prefix(prefix)] == []
+    assert [prefix.clone() for prefix in others if is_id_prefix(prefix)] == []
+}

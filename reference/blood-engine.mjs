@@ -29,7 +29,7 @@ const REVIEWED = "0.0.25";
 const HOST = /^std\/(rt|sys|os|perf|sync|tasks|hot|ffi|sim|test|log)(\/|\.blood$)/;
 /** What the engine may use of the runtime, which only allocates, copies and frees memory. */
 const MEMORY = ["std.rt.str_with_capacity"];
-/** Functions of the `HOST` files that name the target of the build, or count steps. */
+/** Functions of the `HOST` files that name the target of the build. */
 const TARGET = new Set([
   "std.os.linux",
   "std.os.macos",
@@ -37,9 +37,15 @@ const TARGET = new Set([
   "std.os.target",
   "std.os.target_os",
 ]);
-const PURE = new Set([...TARGET, "std.perf.steps", "std.test.Asserts"]);
+const PURE = new Set([...TARGET, "std.test.Asserts"]);
+/** Functions that give the memory layout of a type, which differs between native and WebAssembly. */
+const LAYOUT = ["std.mem.size_of", "std.mem.align_of", "std.meta.layout"];
 /** The traits whose implementations the language alone writes. */
 const BUILT_IN = new Set(["Clone", "Copy", "Discard"]);
+/** The traits that the engine may implement. No method of theirs takes a function. */
+const VALUE_TRAITS = new Set(
+  ["Clone", "Copy", "Discard", "Eq", "Hash", "Ord", "Show"].map((name) => `std.${name}`),
+);
 
 /** The compiler and all that the engine reaches in `std` and its packages. */
 const REACH = path.join(checkout, "target/verify/blood-engine-reach.json");
@@ -143,7 +149,10 @@ async function graphOf(copy, reviewed = REVIEWED) {
         visit(used);
       }
   };
-  for (const { name } of engineOf(definitions)) visit(name);
+  for (const { name, kind } of engineOf(definitions)) {
+    if (DATA.has(kind)) types.add(name);
+    visit(name);
+  }
   const sources = JSON.parse(await ask("--json", "show", ...types));
   if (!sources.ok || sources.items?.length !== types.size)
     throw new Undecided("Blood did not show every type");
@@ -165,6 +174,8 @@ function effectOf({ name, kind, file, sig }, { uses, definitions }, memory) {
     return `is host code in ${file}`;
   if (!isStd(definitions.get(name)) && [...uses.get(name)].some((used) => TARGET.has(used)))
     return "asks which host it runs on";
+  if (!isStd(definitions.get(name)) && LAYOUT.some((layout) => uses.get(name).has(layout)))
+    return "depends on the memory layout of the target";
   return null;
 }
 
@@ -183,7 +194,31 @@ function within(text, open, close) {
 
 /** How a host could give a public function of the engine code to run, besides a service. */
 function openingOf({ name, kind, sig }, { uses, definitions, source }) {
-  if (kind !== "fn" || sig.startsWith("priv ")) return null;
+  // Blood's graph holds no methods of a trait, so a trait that a host can name is refused whole.
+  if (kind === "trait" && !sig.startsWith("priv ")) return "is a trait that a host can use";
+  if (kind === "impl") {
+    // By the full name, since a dependency can have a trait with the name of one of `std`.
+    const traits = [...uses.get(name)].filter((used) => definitions.get(used)?.kind === "trait");
+    const other = traits.find((used) => !VALUE_TRAITS.has(used) && !used.startsWith("engine."));
+    if (other) return `implements \`${other}\`, which a host can use`;
+    if (!traits.length) return "implements a trait that Blood does not name";
+  }
+  if (sig.startsWith("priv ")) return null;
+  const holds = (type, seen = new Set()) => {
+    if (seen.has(type)) return false;
+    seen.add(type);
+    if (source.get(type)?.includes("->")) return true;
+    return [...uses.get(type)].some(
+      (used) => DATA.has(definitions.get(used)?.kind) && holds(used, seen),
+    );
+  };
+  // Any implementation for such a type, also a derived one, could run the code of a host.
+  if (["struct", "enum", "refined"].includes(kind)) {
+    // Not the `<` of a refinement, as in `type Offset = u64 where self < 9`.
+    if (/\b(struct|enum|type)\s+[\w.]+\s*</.test(sig)) return "takes a type from its caller";
+    return holds(name) ? "holds a function" : null;
+  }
+  if (kind !== "fn") return null;
   const generic = /^[^(]*?</.test(sig) ? within(sig, "<", ">") : "";
   const traits = [...generic.matchAll(/[:+]\s*(\??)([\w.]+)/g)]
     .filter(([, optional]) => !optional)
@@ -195,14 +230,6 @@ function openingOf({ name, kind, sig }, { uses, definitions, source }) {
     "(",
     ")",
   );
-  const holds = (type, seen = new Set()) => {
-    if (seen.has(type)) return false;
-    seen.add(type);
-    if (source.get(type)?.includes("->")) return true;
-    return [...uses.get(type)].some(
-      (used) => DATA.has(definitions.get(used)?.kind) && holds(used, seen),
-    );
-  };
   const named = [...uses.get(name)].filter(
     (used) =>
       source.has(used) && new RegExp(`(^|[^\\w])${used.split(".").at(-1)}\\b`).test(parameters),
@@ -340,7 +367,9 @@ function plantsOf(source) {
   for (const line of source.split("\n")) {
     const comment = /^\/\/ (?:refused: (.*)|pure)$/.exec(line);
     if (comment) expected = comment[1] ?? "";
-    const name = /^(?:pub |priv )?(?:extern )?(?:fn|service) (\w+)/.exec(line)?.[1];
+    const name =
+      /^(?:pub |priv )?(?:extern )?(?:fn|service|trait|struct) (\w+)/.exec(line)?.[1] ??
+      /^impl ([\w.]+ for \w+)/.exec(line)?.[1].replace(" for ", "_for_").replace(".", "_");
     if (name && expected !== null) {
       plants[`engine.planted.${name}`] = expected;
       expected = null;
