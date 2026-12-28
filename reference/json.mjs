@@ -18,12 +18,12 @@
 //
 // @mara verifies ADR-PORT-JSON
 
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { copyWorkspace } from "./blood-workspace.mjs";
+import { Copy, run as runToEnd } from "./blood-copy.mjs";
 import { cases, item, LEAN_RUST, SELF } from "./cases.mjs";
 import { cacheGrammars, checkout, write } from "./support.mjs";
 
@@ -50,15 +50,11 @@ const DAMAGE = {
 };
 
 /** Runs a command to its end, and fails with its output unless it succeeds. */
-function run(file, args, options) {
-  return new Promise((resolve, reject) => {
-    const settings = { timeout: DEADLINE, maxBuffer: 2 ** 30, ...options };
-    const child = execFile(file, args, settings, (error, stdout, stderr) => {
-      if (error) reject(new Error(`${file} ${args.join(" ")}: ${stderr || error.message}`));
-      else resolve({ stdout, stderr });
-    });
-    child.stdin.end();
-  });
+async function run(file, args, options) {
+  const settings = { maxBuffer: 2 ** 30, ...options };
+  const { status, stdout, stderr } = await runToEnd(file, args, settings);
+  if (status) throw new Error(`${file} ${args.join(" ")}: ${stderr || `exit status ${status}`}`);
+  return { stdout, stderr };
 }
 
 /** Waits for all of `work`, also after a failure, so that nothing still writes to the scratch files. */
@@ -97,17 +93,9 @@ async function buildReference(scratch) {
 }
 
 /** A copy of the Blood workspace with the trial programs, and a store of its own. */
-class Trial {
+class Trial extends Copy {
   constructor(scratch, name) {
-    this.root = path.join(scratch, name);
-    this.env = {
-      ...process.env,
-      XDG_CACHE_HOME: path.join(scratch, `${name}-cache`),
-      BLOOD_PKG_CACHE:
-        process.env.BLOOD_PKG_CACHE ??
-        path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "blood/v1/pkgs"),
-    };
-    copyWorkspace(checkout, this.root);
+    super(scratch, name);
     this.edit(
       "blood/workspace.blood",
       "members: [",
@@ -125,40 +113,13 @@ class Trial {
     });
   }
 
-  file(name) {
-    return path.join(this.root, name);
-  }
-
-  /** Replaces the only occurrence of `from`. */
-  edit(name, from, to) {
-    const parts = fs.readFileSync(this.file(name), "utf8").split(from);
-    if (parts.length !== 2) throw new Error(`${name} does not hold ${JSON.stringify(from)} once`);
-    fs.writeFileSync(this.file(name), parts.join(to));
-  }
-
-  async build(...args) {
-    const output = this.file(args.at(-1));
-    await run(this.file("scripts/blood"), ["build", ...args.slice(0, -1), "-o", output], {
-      cwd: this.root,
-      env: this.env,
-    });
-    return output;
-  }
-
   native() {
-    return this.build("jsonmain.main", "--release", "trial");
+    return this.build(["build", "jsonmain.main", "--release", "-o", "../trial"]);
   }
 
   web() {
-    return this.build(
-      "jsonweb",
-      "--release",
-      "--target",
-      "wasm32-unknown-unknown",
-      "--emit",
-      "cdylib",
-      "trial.wasm",
-    );
+    const target = ["--target", "wasm32-unknown-unknown", "--emit", "cdylib"];
+    return this.build(["build", "jsonweb", "--release", ...target, "-o", "../trial.wasm"]);
   }
 }
 
@@ -689,7 +650,10 @@ const SIZES = [100_000, 200_000, 400_000, 800_000];
 /** Sorting takes n log n steps, which is 2.12 at these sizes. */
 const LARGEST_STEP = 2.4;
 
-/** The instructions of a program in user space, without those it needs for an empty document. */
+/**
+ * The instructions of a program in user space. CPU time would also hold the page faults of buffers
+ * that grow, which come in steps and vary between runs.
+ */
 async function instructions(program, file) {
   const args = ["stat", "-x,", "-e", "instructions:u", "--", program, "work", file];
   const { stderr } = await run("perf", args, { env: { ...process.env, LC_ALL: "C" } });
