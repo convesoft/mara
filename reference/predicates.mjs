@@ -2,7 +2,7 @@
 // ADR-PORT-PREDICATES): Mara's `query` in crates/mara/src/grammar.rs over tree-sitter, and
 // `regex::bytes::Regex` for the expressions of `#match?`.
 //
-//   node reference/predicates.mjs [SEED]
+//   dev verify predicates [SEED]
 //
 // The tests in blood/predicates/ prove single cases. This asks Blood and Rust about the queries of
 // all shipped grammars on real sources, faulty queries, every Unicode property on every scalar
@@ -402,7 +402,7 @@ async function checkFaults(scratch, cases) {
 async function main() {
   const [given = "1", ...more] = process.argv.slice(2);
   if (more.length || !/^\d{1,9}$/.test(given))
-    throw new Error("usage: node reference/predicates.mjs [SEED]");
+    throw new Error("usage: dev verify predicates [SEED]");
   const temporary = process.env.TMPDIR || path.join(os.homedir(), ".tmp");
   fs.mkdirSync(temporary, { recursive: true, mode: 0o700 });
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-predicates-")));

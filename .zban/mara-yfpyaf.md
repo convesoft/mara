@@ -16,5 +16,13 @@ Parse the raw predicate steps and captures that tree-sitter supplies and impleme
 
 Mara items: ADR-PORT-GRAMMARS, ADR-PORT-PREDICATES, ADR-PORT-ENGINE, ADR-LIMIT-STOPS-NOT-CRASHES, REQ-TEST-DECLARATIONS, REQ-CODE-MARKER-LINKS.
 
-- [ ] Compile and search in memory. Compare predicate decisions, settings, quantifiers and failures against the locked Rust binding and the queries of all 13 languages. Test the size and depth boundaries, malformed sequences, Unicode breaks, byte offsets and expressions beyond the package limits.
-- [ ] Include the previous differences and negative controls. Check the actual cache and work growth. Keep license notices and reproducible table sources. Run dev checks and the Blood workspace checks in disposable copies. Verify the public interface used for evaluating actual captures in mara-fqebca.
+- [x] Compile and search in memory. Compare predicate decisions, settings, quantifiers and failures against the locked Rust binding and the queries of all 13 languages. Test the size and depth boundaries, malformed sequences, Unicode breaks, byte offsets and expressions beyond the package limits.
+- [x] Include the previous differences and negative controls. Check the actual cache and work growth. Keep license notices and reproducible table sources. Run dev checks and the Blood workspace checks in disposable copies. Verify the public interface used for evaluating actual captures in mara-fqebca.
+
+## Proof
+
+`dev verify predicates` passes 28 of 28 checks with the seeds 1 and 20261228. Each run compares 27,404 or 27,399 answers with the locked crates, among them 11,081 lines for the queries of all 13 languages with real captures, and finds all 18 planted faults. The original inputs of the trial also agree: 1,439 expressions at limits, 3,105 with break properties, 462 others, 344 on every scalar value and 1,066 sizes. `dev blood test` passes 56 tests, cold and warm. The two that count work run each time. `dev blood check`, `dev verify blood` (99 of 99) and `dev checks` pass.
+
+A search follows all ways through the expression at each byte, so it takes at most the steps of the program times the bytes. The crate caches sets of steps instead. It is up to about 180 times faster where a few sets repeat (250 nested stars on 256 KiB: 55 ms against 0.3 ms), and slower than Blood on the expressions with the most steps (`[ab]{0,20000}c` on 20,000 bytes: 0.9 s against 1.5 s). The slowest expression to read is a class that repeats `\w`: 17 µs for each against 1.1 µs, in step with its length.
+
+Ruled out: giving the expression to `pkg/regex`, which has smaller limits and lacks the break properties, and raising a limit after a refusal.
