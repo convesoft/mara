@@ -5,18 +5,21 @@
 //
 // The tests in blood/ prove what the code answers. This proves that they run on the sources of
 // their own checkout, with the pinned compiler, packages and version, also from a warm store and
-// beside another run, and that the release program holds no test hook. Each check has a control that
-// must fail. It prints one JSON array with a row {id, expected, actual} for each check and exits as
+// beside another run, that the release program holds no test hook, and that the texts it embeds are
+// those of the Rust program. Each check has a control that must fail. It prints one JSON array with a row {id, expected, actual} for each check and exits as
 // `dev verify cli` does. The first run downloads one package of Blood.
 //
 // @mara verifies ADR-PORT-BASELINE
 // @mara verifies ADR-PORT-HOOKS
+// @mara verifies ADR-GUIDE-IN-BINARY
+// @mara verifies REQ-AGENT-GUIDE
 
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { copyWorkspace, inputsOf } from "./blood-workspace.mjs";
 import { checkout } from "./support.mjs";
 
 /** The compiler that ADR-PORT-BASELINE names, and the commit of its release. */
@@ -27,48 +30,18 @@ const ROWS = path.join(checkout, "target/verify/blood.json");
 const DEBUG = ["build", "mara.debug.main", "--dev", "-o", "../debug-mara"];
 const RELEASE = ["build", "mara.main", "--release", "-o", "../release-mara"];
 
-/**
- * All that a build of the Blood workspace reads. A new input of scripts/blood, such as the source of
- * another generated file, belongs here too.
- */
-const INPUTS = ["blood", "scripts/blood", "Cargo.toml"];
-/** What scripts/blood writes there, also while it does. */
-const GENERATED = /^blood\/engine\/release\.blood(\.\d+)?$/;
+/** What scripts/blood generates from the texts of the Rust program. */
+const RESOURCES = "blood/mara/resources.blood";
 
-/**
- * The files of `INPUTS` below `root`, as Blood finds them: also those that Git ignores, but no hidden
- * ones. Refuses a link, as Blood does, since a check that edits a copy could write through it.
- */
-function inputsOf(root) {
-  const workspace = fs.readFileSync(path.join(root, "blood/workspace.blood"), "utf8");
-  // Blood reads another repository inside a member, but not one beside the members.
-  const unrelated = (directory, name) =>
-    directory === "blood" &&
-    fs.existsSync(path.join(root, directory, name, ".git")) &&
-    !workspace.includes(`"${name}"`);
-  const files = [];
-  const visit = (file) => {
-    if (GENERATED.test(file)) return;
-    const stat = fs.lstatSync(path.join(root, file));
-    if (stat.isDirectory()) {
-      for (const name of fs.readdirSync(path.join(root, file)))
-        if (!name.startsWith(".") && !unrelated(file, name)) visit(`${file}/${name}`);
-    } else if (stat.isFile()) files.push(file);
-    else throw new Error(`${file} is a link or another special file; use a regular file`);
-  };
-  INPUTS.forEach(visit);
-  return files;
-}
-
-/** Runs `file` to its end, whatever its status. */
-function run(file, args, options) {
+/** Runs `file` to its end, whatever its status, with `input` on stdin. */
+function run(file, args, options, input) {
   return new Promise((resolve, reject) => {
     const settings = { timeout: DEADLINE, maxBuffer: 2 ** 28, ...options };
     const child = execFile(file, args, settings, (error, stdout, stderr) => {
       if (error && typeof error.code !== "number") reject(error);
       else resolve({ status: error?.code ?? 0, stdout, stderr });
     });
-    child.stdin.end();
+    child.stdin.end(input);
   });
 }
 
@@ -85,10 +58,7 @@ class Copy {
       process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"),
       "blood/v1/pkgs",
     );
-    for (const file of inputsOf(from)) {
-      fs.mkdirSync(path.dirname(this.file(file)), { recursive: true });
-      fs.copyFileSync(path.join(from, file), this.file(file), fs.constants.COPYFILE_FICLONE);
-    }
+    copyWorkspace(from, this.root);
   }
 
   /** Records a check and explains a mismatch. */
@@ -161,8 +131,14 @@ const VERSION_TESTS = ["engine/version_tests.blood"];
  * The files whose tests must all stay pure, so that Blood caches their verdicts, and how many tests
  * they hold at least. Tests of hosts belong in other files, because they run each time.
  */
-const PURE_TESTS = [...VERSION_TESTS, "mara/hooks_tests.blood", "mara/program_tests.blood"];
-const PURE_COUNT = 5;
+const PURE_TESTS = [
+  ...VERSION_TESTS,
+  "mara/guide_tests.blood",
+  "mara/hooks_tests.blood",
+  "mara/program_tests.blood",
+  "mara/resources_tests.blood",
+];
+const PURE_COUNT = 12;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
@@ -446,7 +422,7 @@ test "${name} ${index}" {
     { ignored: true, generated: false, unrelated: false },
     {
       ignored: holds(ignored),
-      generated: holds("blood/engine/release.blood"),
+      generated: holds("blood/engine/release.blood") || holds(RESOURCES),
       unrelated: holds(unrelated),
     },
   );
@@ -492,6 +468,105 @@ test "${name} ${index}" {
     fs.unlinkSync(source.file(linked));
     fs.renameSync(aside, source.file(linked));
   }
+
+  // The same for the source of a generated file, and for a directory above one.
+  const catalog = "crates/mara/src/cli/code/catalog.toml";
+  /** Why a copy of `source` is refused, and whether it wrote nothing. */
+  const refused = (name) => {
+    const to = path.join(scratch, name);
+    try {
+      copyWorkspace(source.root, to);
+    } catch (error) {
+      return { message: error.message, absent: !fs.existsSync(to) };
+    }
+    return { message: "", absent: false };
+  };
+  for (const [id, input, damage, message] of [
+    ["linked-resource", catalog, (target) => fs.symlinkSync(aside, target), "is a link"],
+    ["linked-parent", "crates/mara/src", (target) => fs.symlinkSync(aside, target), "is a link"],
+    [
+      "linked-templates",
+      "crates/mara/templates",
+      (target) => fs.symlinkSync(aside, target),
+      "is a link",
+    ],
+    ["special-file", "queries/go/tests.scm", (target) => run("mkfifo", [target], {}), "is a link"],
+    ["missing-resource", catalog, () => {}, "is missing"],
+  ]) {
+    const target = source.file(input);
+    fs.renameSync(target, aside);
+    await damage(target);
+    const { message: why, absent } = refused(id);
+    source.row(
+      `inputs/${id}`,
+      { refused: true, absent: true },
+      { refused: why.startsWith(`${input} ${message}`), absent },
+    );
+    fs.rmSync(target, { force: true });
+    fs.renameSync(aside, target);
+  }
+
+  // A destination may hold other files. One with a file of the workspace, or with a link where the
+  // copy would write, stays as it is.
+  const kinds = {
+    "other-files": (to) => fs.writeFileSync(path.join(to, "note"), "kept"),
+    "existing-input": (to) => fs.writeFileSync(path.join(to, "Cargo.toml"), "kept"),
+    "linked-destination": (to) =>
+      fs.symlinkSync(path.join(scratch, "away"), path.join(to, "crates")),
+  };
+  fs.mkdirSync(path.join(scratch, "away"));
+  for (const [id, prepare] of Object.entries(kinds)) {
+    const to = path.join(scratch, id);
+    fs.mkdirSync(to);
+    prepare(to);
+    const [held] = fs.readdirSync(to);
+    const content = () => (held === "crates" ? "" : fs.readFileSync(path.join(to, held), "utf8"));
+    const before = content();
+    let copied = true;
+    try {
+      copyWorkspace(source.root, to);
+    } catch {
+      copied = false;
+    }
+    source.row(
+      `inputs/to-${id}`,
+      { copied: id === "other-files", kept: true, alone: id !== "other-files", away: [] },
+      {
+        copied,
+        kept: content() === before,
+        alone: fs.readdirSync(to).length === 1,
+        away: fs.readdirSync(path.join(scratch, "away")),
+      },
+    );
+  }
+
+  // A copy takes no generated file, not even a stale one, and generates its own from its sources.
+  const good = fs.readFileSync(source.file(RESOURCES), "utf8");
+  const stale = good.replace("# Mara workflow", "# Stale");
+  fs.writeFileSync(source.file(RESOURCES), stale);
+  const again = new Copy(scratch, "again", source.root);
+  const without = !fs.existsSync(again.file(RESOURCES));
+  // Without a build: `--version` generates too.
+  const generated = async () => {
+    const { status } = await again.blood(["--version"]);
+    return { status, text: fs.readFileSync(again.file(RESOURCES), "utf8") };
+  };
+  const first = await generated();
+  fs.appendFileSync(again.file(catalog), "# changed\n");
+  const changed = await generated();
+  source.row(
+    "inputs/regenerated-in-copy",
+    { without: true, statuses: [0, 0], same: true, changed: true, source: true },
+    {
+      without,
+      statuses: [first.status, changed.status],
+      same: first.text === good,
+      changed: changed.text !== good && changed.text.includes("# changed\\n"),
+      source:
+        fs.readFileSync(source.file(RESOURCES), "utf8") === stale &&
+        !fs.readFileSync(source.file(catalog), "utf8").includes("# changed"),
+    },
+  );
 }
 
 async function checkCompiler(copy) {
@@ -612,6 +687,220 @@ pub fn ${probe}() needs { Hooks, std.sys.Stdio } {
   );
 }
 
+/** The pairs of path and text that the Rust `mara project init` writes, in its order. */
+async function initialized(rust, directory, template) {
+  fs.mkdirSync(directory);
+  const args = ["--format", "json", "project", "init", "--template", template];
+  const { status, stdout, stderr } = await rust(args, directory);
+  if (status !== 0) throw new Error(`mara project init --template ${template}: ${stderr}`);
+  const { created } = JSON.parse(stdout);
+  return created.map((name) => [name, fs.readFileSync(path.join(directory, name), "utf8")]);
+}
+
+/** The instructions of the Rust MCP server started in `cwd` with `args`. */
+async function instructions(rust, args, cwd) {
+  const params = {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "verify", version: "1" },
+  };
+  const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params });
+  const { stdout } = await rust([...args, "mcp"], cwd, `${request}\n`);
+  return JSON.parse(stdout.split("\n")[0]).result.instructions;
+}
+
+/** The texts that the port embeds, printed by a program of the workspace, against the Rust ones. */
+async function checkResources(copy) {
+  const surfaces = ["Cli", "McpBound", "McpUnbound"];
+  const guides = ["Project", "Nothing"].flatMap((found) =>
+    surfaces.map((surface) => ({ key: `${found} ${surface}`, args: `.${found}, .${surface}` })),
+  );
+  const probe = copy.fresh();
+  // The guide is private to its namespace, and a second `main` needs one of its own.
+  copy.add(
+    `blood/mara/${probe}.blood`,
+    `namespace mara
+
+@derive(std.Json)
+pub struct ProbeText { pub group: str, pub key: str, pub text: str }
+
+pub fn ${probe}() -> Vec<ProbeText> {
+    let all = [
+        ProbeText { group: "shared", key: "catalog", text: mara.resources.CATALOG.clone() },
+        ProbeText { group: "shared", key: "reporters", text: mara.resources.REPORTERS.clone() },
+${guides.map(({ key, args }) => `        ProbeText { group: "guide", key: "${key}", text: render_guide(${args}) },`).join("\n")}
+    ]
+    for file in mara.resources.TEMPLATES {
+        all.push(ProbeText { group: file.template.clone(), key: file.path.clone(), text: file.text.clone() })
+    }
+    for file in mara.resources.QUERIES {
+        all.push(ProbeText { group: "queries", key: file.path.clone(), text: file.text.clone() })
+    }
+    all
+}
+`,
+  );
+  copy.add(
+    `blood/mara/${probe}_main.blood`,
+    `namespace mara.${probe}_main
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let written = try std.sys.Stdio.write_out(std.json.encode(mara.${probe}()))
+    if written.is_ok() { 0 } else { 1 }
+}
+`,
+  );
+  const build = ["build", `mara.${probe}_main.main`, "--dev", "-o", "../resources-mara"];
+  /** The pairs of key and text of each group, in the order of the program. */
+  const embedded = async () => {
+    const { status, stdout } = await run(await copy.build(build), [], { cwd: copy.scratch });
+    if (status !== 0) throw new Error("the program that prints the resources failed");
+    const groups = {};
+    for (const { group, key, text } of JSON.parse(stdout)) (groups[group] ??= []).push([key, text]);
+    return groups;
+  };
+  const textOf = (groups, group, key) => Object.fromEntries(groups[group])[key];
+  const source = (file) => fs.readFileSync(copy.file(file), "utf8");
+  /** Whether both are the same bytes; two long texts would hide the difference in the report. */
+  const same = (id, expected, actual) =>
+    copy.row(
+      id,
+      true,
+      expected !== undefined && JSON.stringify(expected) === JSON.stringify(actual),
+    );
+
+  const cold = await embedded();
+  const generated = source(RESOURCES);
+  const catalog = "crates/mara/src/cli/code/catalog.toml";
+  same("resources/catalog", source(catalog), textOf(cold, "shared", "catalog"));
+  same(
+    "resources/reporters",
+    source("crates/mara/src/cli/results/reporters.toml"),
+    textOf(cold, "shared", "reporters"),
+  );
+  const queries = inputsOf(copy.root).filter((file) => file.startsWith("queries/"));
+  same(
+    "resources/queries",
+    queries.sort().map((file) => [file, source(file)]),
+    cold.queries,
+  );
+
+  // The Rust program of this checkout, in projects of its own.
+  const home = path.join(copy.scratch, "projects");
+  fs.mkdirSync(home);
+  const env = { HOME: home, TMPDIR: home, MARA_NO_DAEMON: "1" };
+  const rust = (args, cwd, input) =>
+    run(path.join(checkout, "target/debug/mara"), args, { cwd, env }, input);
+  for (const name of ["lean", "engineering", "empty"])
+    same(
+      `resources/template-${name}`,
+      await initialized(rust, path.join(home, name), name),
+      cold[name],
+    );
+  const [project, nothing] = [path.join(home, "lean"), path.join(home, "none")];
+  fs.mkdirSync(nothing);
+  for (const [found, cwd] of Object.entries({ Project: project, Nothing: nothing })) {
+    const shown = {
+      Cli: (await rust(["prime"], cwd)).stdout,
+      McpBound: await instructions(rust, ["--project", cwd], home),
+      McpUnbound: await instructions(rust, [], cwd),
+    };
+    for (const [surface, text] of Object.entries(shown))
+      same(
+        `resources/guide-${found}-${surface}`,
+        text,
+        textOf(cold, "guide", `${found} ${surface}`),
+      );
+  }
+
+  // The same sources give the same file, whatever was there: nothing, or a damaged one.
+  const states = [];
+  for (const damage of [
+    () => fs.rmSync(copy.file(RESOURCES)),
+    () => fs.writeFileSync(copy.file(RESOURCES), generated.replace("# Mara workflow", "# Stale")),
+  ]) {
+    damage();
+    const { status } = await copy.blood(["check"]);
+    states.push({ status, same: source(RESOURCES) === generated });
+  }
+  copy.row("resources/regenerated", Array(2).fill({ status: 0, same: true }), states);
+  // An unchanged file keeps its time, so that Blood keeps its verdicts.
+  const time = () => fs.statSync(copy.file(RESOURCES)).mtimeMs;
+  const before = time();
+  await copy.blood(["check"]);
+  copy.row("resources/unchanged-file", before, time());
+
+  // One changed source, with every kind of character that a literal must escape, reaches the program.
+  const odd = '\n# \\ \\n "$x" ${y} $$ \t \r\n \u0001 \u007f \u00e9 \ufeff \u2028 \u{1f600}';
+  const template = "crates/mara/templates/lean/rules/results.dl";
+  for (const [id, file, at] of [
+    ["catalog", catalog, ["shared", "catalog"]],
+    ["template", template, ["lean", ".mara/rules/results.dl"]],
+    ["query", "queries/go/tests.scm", ["queries", "queries/go/tests.scm"]],
+  ]) {
+    const kept = source(file);
+    fs.writeFileSync(copy.file(file), kept + odd);
+    const text = textOf(await embedded(), ...at);
+    // The control: the text before the change is another one.
+    copy.row(
+      `resources/changed-${id}`,
+      { same: true, stale: false },
+      { same: text === kept + odd, stale: text === kept },
+    );
+    fs.writeFileSync(copy.file(file), kept);
+  }
+
+  // A source that the generator cannot read in full stops Blood, and the last file stays.
+  const refuses = async (id, damage, message) => {
+    const restore = damage();
+    const answer = refusal(await copy.blood(["check"]), message);
+    copy.row(
+      `resources/${id}`,
+      { ...REFUSED, kept: true },
+      { ...answer, kept: source(RESOURCES) === generated },
+    );
+    restore();
+  };
+  await copy.blood(["check"]);
+  await refuses(
+    "missing-source",
+    () => {
+      const [file, aside] = [copy.file(catalog), copy.file("aside")];
+      fs.renameSync(file, aside);
+      return () => fs.renameSync(aside, file);
+    },
+    `cannot read ${catalog}`,
+  );
+  await refuses(
+    "not-utf8",
+    () => {
+      const kept = source(catalog);
+      fs.writeFileSync(copy.file(catalog), Buffer.concat([Buffer.from(kept), Buffer.of(255)]));
+      return () => fs.writeFileSync(copy.file(catalog), kept);
+    },
+    `cannot read ${catalog}`,
+  );
+  await refuses(
+    "template-not-embedded",
+    () => {
+      const extra = "crates/mara/templates/lean/rules/extra.dl";
+      copy.add(extra, "");
+      return () => fs.rmSync(copy.file(extra));
+    },
+    "does not embed each file",
+  );
+  await refuses(
+    "unknown-rust-form",
+    () =>
+      copy.edit(
+        "crates/mara/src/cli/init.rs",
+        '"empty" => Some(EMPTY),',
+        '"empty" => EMPTY_FILES,',
+      ),
+    "cannot read",
+  );
+}
+
 async function checkPackages(copy) {
   // A member of its own, so that the packages of the port do not matter. Its lock starts empty.
   const lock = copy.file("blood/package.lock");
@@ -669,6 +958,7 @@ async function main() {
       checkTurns,
       checkVersion,
       checkHooks,
+      checkResources,
       checkPackages,
     ];
     // All of them end before the copies go.

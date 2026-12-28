@@ -6,7 +6,8 @@
 # refuses one inside the checkout. A store remembers the checkout that created it: Blood would read
 # the sources of that one, with only a warning, when another checkout used it. Nothing here touches
 # the store of another checkout. First writes the version of Cargo.toml to
-# blood/engine/release.blood.
+# blood/engine/release.blood, and with scripts/blood-resources.mjs the texts that the Rust program
+# embeds to blood/mara/resources.blood.
 #
 # Runs in one checkout take turns, because a run that opens the store can end another with "source
 # was superseded by a newer owner". Other checkouts have other locks.
@@ -76,6 +77,8 @@ if [[ ! -f $file || $(<"$file") != "$text" ]]; then
     printf '%s\n' "$text" >"$new"
     mv -f "$new" "$file"
 fi
+command -v node >/dev/null || fail "Node.js is not installed"
+node "$root/scripts/blood-resources.mjs" || exit 2
 
 # Whatever the caller set: a program for every CPU of its architecture, without the relocations
 # that glibc 2.35 refuses (ADR-PORT-TARGETS).
