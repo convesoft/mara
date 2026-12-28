@@ -1,7 +1,7 @@
 // Compares a `mara` executable with the published release that REFERENCE pins, on the same
 // disposable projects (docs/distribution.mara.md, Check a port).
 //
-//   dev verify cli [CANDIDATE] [--only PREFIX]... [--whole]
+//   dev verify cli [CANDIDATE] [-- [--only PREFIX]... [--whole]]
 //
 // Without a candidate it compares target/debug/mara. The candidate needs its Soufflé beside it, as
 // a package has it. Every expected value comes from the release, never from the candidate.
@@ -67,12 +67,20 @@ async function reference() {
   return file;
 }
 
+/** The project for which the test runners printed the reports among the fixtures. */
+const PRINTED_FOR = "/workspace";
+
+/** Writes `files` below `root`. A report then names the sources of this project. */
 function write(root, files) {
   for (const [name, content] of Object.entries(files)) {
     const file = path.join(root, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (typeof content.link === "string") fs.symlinkSync(content.link, file);
-    else fs.writeFileSync(file, content.bytes ?? content);
+    else {
+      const bytes = Buffer.from(content.bytes ?? content);
+      const moved = bytes.includes(PRINTED_FOR);
+      fs.writeFileSync(file, moved ? bytes.toString("utf8").replaceAll(PRINTED_FOR, root) : bytes);
+    }
     if (content.mode) fs.chmodSync(file, content.mode);
   }
 }
@@ -85,7 +93,7 @@ function snapshot(root) {
       const file = path.join(directory, name);
       const stat = fs.lstatSync(file);
       const key = path.relative(root, file);
-      const mode = (stat.mode & 0o777).toString(8);
+      const mode = (stat.mode & 0o7777).toString(8);
       if (stat.isSymbolicLink()) files[key] = `link to ${fs.readlinkSync(file)}`;
       else if (stat.isDirectory()) {
         files[`${key}/`] = mode;
@@ -104,19 +112,25 @@ function snapshot(root) {
   return files;
 }
 
+/** What `after` holds otherwise than `before`, with `null` for what is gone. */
+function changes(before, after) {
+  const differs = (name) => JSON.stringify(before[name]) !== JSON.stringify(after[name]);
+  const names = Object.keys({ ...before, ...after }).filter(differs);
+  return Object.fromEntries(names.map((name) => [name, after[name] ?? null]));
+}
+
 const MID = /\b0[0-7][0-9A-HJKMNP-TV-Z]{24}\b/g;
 const HASH = /\b[0-9a-f]{64}\b/g;
 
 /**
- * Replaces what may differ between two correct runs: the directory, the version of the executable
- * and each new MID, by the order in which they first occur. A MID that the case supplies stays. A
- * hash stays too, unless a new MID exists that it can cover.
+ * Replaces what may differ between two correct runs: the directory and each new MID, by the order in
+ * which they first occur. A MID that the case supplies stays. A hash stays too, unless a new MID
+ * exists that it can cover.
  */
-function normalize(text, root, version, supplied) {
+function normalize(text, root, supplied) {
   const generated = new Map();
   const known = new Set(supplied.match(MID));
-  let out = text.replaceAll(root, "<root>").replaceAll(version, "<version>");
-  out = out.replace(MID, (mid) => {
+  const out = text.replaceAll(root, "<root>").replace(MID, (mid) => {
     if (known.has(mid)) return mid;
     if (!generated.has(mid)) generated.set(mid, `<new MID ${generated.size + 1}>`);
     return generated.get(mid);
@@ -174,7 +188,8 @@ async function session(file, cwd, messages, env) {
   clearTimeout(timer);
   if (status === "SIGKILL") throw new Error(`${file} mcp: no answer in ${DEADLINE} ms`);
   // The order of the keys of a message means nothing. Inside a text block it stays as printed.
-  return { mcp: lines().map((line) => sorted(JSON.parse(line))), status, stderr };
+  const rest = output.slice(output.lastIndexOf("\n") + 1);
+  return { mcp: lines().map((line) => sorted(JSON.parse(line))), rest, status, stderr };
 }
 
 function sorted(value) {
@@ -187,41 +202,51 @@ function sorted(value) {
   );
 }
 
+/** The scan hash of a verification snapshot, which covers the version of Mara, and the hash of its
+ * rows in the cursor. */
+const SNAPSHOT_HASHES = /("snapshot",\s*"scan",\s*"|"next_cursor":\s*")[0-9a-f]{64}/g;
+
+/** Replaces the version of the executable in the answers that depend on it, and nowhere else. */
+function withoutVersion(step, answer, version) {
+  if (step.args?.includes("--version"))
+    return { ...answer, stdout: answer.stdout.replace(`mara ${version}\n`, "mara <version>\n") };
+  if (step.args?.includes("verification-snapshot"))
+    return { ...answer, stdout: answer.stdout.replace(SNAPSHOT_HASHES, "$1<hash>") };
+  for (const { result } of answer.mcp ?? [])
+    if (result?.serverInfo?.version === version) result.serverInfo.version = "<version>";
+  return answer;
+}
+
 /** Runs the steps of `test` with one executable, in directories of its own. */
-async function observe({ file, version }, scratch, test) {
+async function observe({ file, version, home }, scratch, test) {
   const base = fs.mkdtempSync(path.join(scratch, "case-"));
   const self = test.files === SELF;
-  const root = self ? path.join(scratch, "self") : path.join(base, "project");
-  if (!self) {
+  const root = path.join(base, "project");
+  if (self) fs.cpSync(path.join(scratch, "self"), root, { recursive: true });
+  else {
     fs.mkdirSync(root);
     write(root, test.files);
   }
+  const before = self ? snapshot(root) : {};
   // No daemon: `mara` answers from the files in its own process.
-  const env = {
-    PATH: "/usr/bin:/bin",
-    HOME: path.join(scratch, "home"),
-    TMPDIR: base,
-    MARA_NO_DAEMON: "1",
-  };
+  const env = { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: base, MARA_NO_DAEMON: "1" };
   const steps = [];
   for (const step of test.steps) {
     const cwd = path.join(root, step.cwd ?? ".");
-    steps.push(
-      step.mcp ? await session(file, cwd, step.mcp, env) : await command(file, cwd, step.args, env),
-    );
-    if (!self) steps.push({ files: snapshot(root) });
+    const answer = step.mcp
+      ? await session(file, cwd, step.mcp, env)
+      : await command(file, cwd, step.args, env);
+    // The `self` project is large, so only what a step changed in it is kept.
+    steps.push(withoutVersion(step, answer, version), { files: changes(before, snapshot(root)) });
   }
   fs.rmSync(base, { recursive: true });
-  const supplied = self ? "" : JSON.stringify(test.files);
-  // Nothing of the `self` project is generated, so no MID in it is replaced.
   const text = JSON.stringify(steps, null, 1);
-  return self
-    ? text.replaceAll(root, "<root>").replaceAll(version, "<version>")
-    : normalize(text, root, version, supplied);
+  // Nothing of the `self` project is generated, so no MID in it is replaced.
+  return self ? text.replaceAll(root, "<root>") : normalize(text, root, JSON.stringify(test.files));
 }
 
-/** The files of the release's commit, and the grammars that its configuration pins, in `scratch`. */
-function prepareSelf(scratch) {
+/** The files of the release's commit in `scratch`, and the grammars that they pin in each home. */
+function prepareSelf(scratch, homes) {
   const root = path.join(scratch, "self");
   fs.mkdirSync(root);
   const archive = git("archive", REFERENCE.commit, ".mara", "docs", "crates", "packages");
@@ -232,7 +257,7 @@ function prepareSelf(scratch) {
   let count = 0;
   for (const [, language, version, grammar, commit, tests] of config.matchAll(pins)) {
     const fixture = path.join(root, "crates/mara/tests/fixtures/grammars", language);
-    write(path.join(scratch, "home/.cache/mara"), {
+    const files = {
       [`grammars/${language}/${version}/${grammar}/grammar.wasm`]: fs.readFileSync(
         path.join(fixture, `tree-sitter-${language}.wasm`),
       ),
@@ -243,7 +268,8 @@ function prepareSelf(scratch) {
         "show",
         `${commit}:queries/${language}/tests.scm`,
       ),
-    });
+    };
+    for (const home of homes) write(path.join(home, ".cache/mara"), files);
     count += 1;
   }
   if (count !== 2) throw new Error(`found ${count} grammar pins in the release, not 2`);
@@ -306,7 +332,10 @@ async function main() {
   const rows = Array.from({ length: selected.length });
   let failed = 0;
   try {
-    prepareSelf(scratch);
+    // A home for each, so that neither executable reads what the other cached.
+    pinned.home = path.join(scratch, "home-pinned");
+    tested.home = path.join(scratch, "home-tested");
+    prepareSelf(scratch, [pinned.home, tested.home]);
     let next = 0;
     const work = async () => {
       while (next < selected.length) {

@@ -16,7 +16,7 @@ TLA+ fits because the danger is in the order of steps, not in the data. [ADR-WRI
 
 ```sh
 dev verify writes             # about 2 s
-dev verify writes --traces    # also prints the counterexample of each rule
+dev verify writes -- --traces # also prints the counterexample of each rule
 ```
 
 It needs `java` 11 or later on the `PATH`. The first run downloads TLC 1.7.4 and checks its SHA-256. It exits with 0 only when the procedure holds in all 828 states and TLC finds the expected failure without each of the four rules. It exits with 1 when one of these does not hold, and with 2 on a broken setup.

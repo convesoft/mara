@@ -25,5 +25,5 @@ Preconditions: the seed.
 ## Gotchas
 
 - `[code]` needs `format_version = 1`. Without it every command fails with `invalid-project`.
-- The lean template has no gates. `query list` prints 20 rows, so pass `--limit 100`.
+- The only gate of the lean template is `tests-passed`, which needs the [rows of a test run](../../../../docs/results.mara.md). `query list` prints 20 rows, so pass `--limit 100`.
 - The rules run in the `souffle` beside the executable. Where it is missing, only the commands that need rules fail.

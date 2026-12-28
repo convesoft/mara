@@ -73,7 +73,10 @@ fn initialize_answers_with_the_requested_version_or_the_latest() {
         assert_eq!(result["protocolVersion"], answered, "{response}");
         assert_eq!(result["capabilities"], json!({"tools": {}}), "{response}");
         assert_eq!(result["serverInfo"]["name"], "mara");
-        assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            result["serverInfo"]["version"],
+            crate::binary_version::mara_version()
+        );
         let (status, _) = server.finish();
         assert!(status.success());
     }

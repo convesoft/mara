@@ -18,6 +18,7 @@ pub fn mara_bin() -> &'static PathBuf {
             "MARA_BIN is not the absolute path of a file: {}",
             path.display()
         );
-        path
+        // A daemon is found by the file that it runs, which is never a link.
+        path.canonicalize().expect("resolve MARA_BIN")
     })
 }

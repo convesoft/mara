@@ -26,6 +26,8 @@ use serde_json::Value;
 
 #[path = "../support/binary.rs"]
 mod binary;
+#[path = "../support/binary_version.rs"]
+mod binary_version;
 #[cfg(debug_assertions)]
 #[path = "../support/derived.rs"]
 mod derived;
@@ -970,7 +972,7 @@ fn build_key() -> String {
     let executable = fs::canonicalize(mara()).unwrap();
     let metadata = fs::metadata(&executable).unwrap();
     mara::daemon::Build {
-        version: env!("CARGO_PKG_VERSION"),
+        version: binary_version::mara_version(),
         executable,
         size: metadata.size(),
         modified: (metadata.mtime(), metadata.mtime_nsec()),

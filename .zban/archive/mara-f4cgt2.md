@@ -47,3 +47,15 @@ Mara items: ADR-PORT-CHECKS, ADR-WRITE-MODEL.
 - `not_a_test` as a state that never fails the evidence. A misplaced marker would go unnoticed.
 
 The port and its open questions are in mara-2h3wx1.
+
+## Changes after the review of b3c78183
+
+Two reviewers found eight defects, all fixed:
+
+- `Writes.tla` marks ADR-WRITE-MODEL instead of three requirements, whose gate `tests-passed` failed on a marker without a test. The gate passes again for all three.
+- `dev verify cli` gives each run its own copy of the release's project and compares what changed in it. It also compares special permission bits and output after the last MCP answer. It replaces the version only in the answers that depend on it.
+- The reports of nextest, Vitest and Go name the sources of the project, so their rows have paths.
+- `MARA_BIN` can be a symbolic link and can have a version of its own.
+- Two wrong lines in the skills.
+
+**Proof.** A build of Mara with the version 0.1.0 matches in all 322 cases, and started through a link it passes all 660 tests outside `hosts` and `performance`. `dev verify cli` rejects the release behind a wrapper that writes a stray file, sets a sticky bit or adds text after the last MCP answer.

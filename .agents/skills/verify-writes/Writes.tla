@@ -111,15 +111,15 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
-\* @mara verifies REQ-INTERRUPTED-EDIT-LOSES-NOTHING
+\* The model of ADR-WRITE-MODEL. SKILL.md names the requirement behind each invariant. The markers
+\* of those requirements stay on the tests, because no test runner reports this check.
+\* @mara verifies ADR-WRITE-MODEL
 ItemKept == \E f \in Files : "item" \in disk[f]
 
-\* @mara verifies REQ-WRITERS-SERIALIZED
 EditsKept ==
     /\ pc["adder"] = "finished" => \A f \in Files : "note" \in disk[f]
     /\ pc["mover"] = "finished" => "item" \in disk["dst"] /\ "item" \notin disk["src"]
 
-\* @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
 EarlyChangeRefused == \A w \in Writers : early[w] => done[w] = 0
 
 (* The last check of a file guards an outside save up to the documented gap. *)
