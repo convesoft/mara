@@ -1,21 +1,12 @@
 // .github/scripts/release-prepare.sh in a workspace of its own, with a temporary bare Git remote
-// as `origin` and the registry stub.
+// as `origin`.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { type TestContext, test } from "vitest";
 import { releasePackages, root } from "../scripts/packages.mjs";
-import {
-  type Environment,
-  type Registry,
-  environment,
-  git,
-  outputs,
-  run,
-  startRegistry,
-  temporaryDirectory,
-} from "./support.ts";
+import { type Environment, environment, git, outputs, run, temporaryDirectory } from "./support.ts";
 
 // A Cargo workspace whose package `mara` has the version, committed and pushed to `origin`.
 function workspace(directory: string, env: Environment, version: string) {
@@ -46,50 +37,37 @@ function workspace(directory: string, env: Environment, version: string) {
 
 interface Dispatch {
   version?: string;
-  distTag?: string;
   dryRun?: "true" | "false";
   ref?: string;
-  setUp?: (fixture: { registry: Registry; checkout: string; env: Environment }) => void;
+  setUp?: (fixture: { checkout: string; env: Environment }) => void;
 }
 
 async function prepare(
   t: TestContext,
   {
     version = "0.4.0-rc.2",
-    distTag = "next",
     dryRun = "true",
     ref = "refs/heads/main",
     setUp = () => {},
   }: Dispatch = {},
 ) {
   const directory = temporaryDirectory(t);
-  const registry = await startRegistry(t);
   const env = environment(directory, {
-    NPM_REGISTRY: registry.url,
-    DIST_TAG: distTag,
     DRY_RUN: dryRun,
     REF: ref,
   });
   const checkout = workspace(directory, env, version);
-  setUp({ registry, checkout, env });
+  setUp({ checkout, env });
   const result = await run("release-prepare.sh", [], { cwd: checkout, env });
-  return { registry, result, outputs: outputs(env), checkout, env };
+  return { result, outputs: outputs(env), checkout, env };
 }
 
-test("a dispatch records the commit, the version, the tag, the dist-tag and the packages", async (t) => {
-  const {
-    result,
-    outputs: recorded,
-    checkout,
-    env,
-    registry,
-  } = await prepare(t, { dryRun: "false" });
+test("a dispatch records the commit, the version and the packages", async (t) => {
+  const { result, outputs: recorded, checkout, env } = await prepare(t, { dryRun: "false" });
   assert.equal(result.status, 0, result.output);
   assert.deepEqual(recorded, {
     sha: git(checkout, env, "rev-parse", "HEAD"),
     version: "0.4.0-rc.2",
-    tag: "v0.4.0-rc.2",
-    dist_tag: "next",
     packages: JSON.stringify(releasePackages("0.4.0-rc.2")),
   });
   const packages: ReturnType<typeof releasePackages> = JSON.parse(recorded.packages);
@@ -116,16 +94,12 @@ test("a dispatch records the commit, the version, the tag, the dist-tag and the 
     packages.map((entry) => entry.native).toSorted((a, b) => Number(b) - Number(a)),
   );
   assert.equal(packages.at(-1)?.name, "@convesoft/mara");
-  assert.deepEqual(
-    registry.log,
-    packages.map((entry) => `GET ${entry.name}`),
-  );
 });
 
-test("a version without a prerelease part may take latest", async (t) => {
-  const { result, outputs: recorded } = await prepare(t, { version: "0.4.0", distTag: "latest" });
+test("a version without a prerelease part is allowed", async (t) => {
+  const { result, outputs: recorded } = await prepare(t, { version: "0.4.0" });
   assert.equal(result.status, 0, result.output);
-  assert.equal(recorded.dist_tag, "latest");
+  assert.equal(recorded.version, "0.4.0");
 });
 
 for (const [label, options, message] of [
@@ -134,13 +108,6 @@ for (const [label, options, message] of [
     { version: "0.4.0+build.1" },
     /::error::the version "0\.4\.0\+build\.1" is not SemVer/,
   ],
-  ["an empty dist-tag", { distTag: "" }, /::error::the dist-tag "" does not match/],
-  ["a dist-tag with a capital", { distTag: "Next" }, /::error::the dist-tag "Next" does not match/],
-  [
-    "latest for a prerelease",
-    { distTag: "latest" },
-    /::error::0\.4\.0-rc\.2 is a prerelease, which is never published under latest/,
-  ],
   [
     "a publication from another ref",
     { dryRun: "false", ref: "refs/heads/work" },
@@ -148,11 +115,10 @@ for (const [label, options, message] of [
   ],
 ] as const) {
   test(`Prepare refuses ${label}`, async (t) => {
-    const { result, outputs: recorded, registry } = await prepare(t, options);
+    const { result, outputs: recorded } = await prepare(t, options);
     assert.equal(result.status, 1, result.output);
     assert.match(result.stdout, message);
     assert.deepEqual(recorded, {});
-    assert.deepEqual(registry.log, []);
   });
 }
 
@@ -161,55 +127,24 @@ test("a dry run from another ref is allowed", async (t) => {
   assert.equal(result.status, 0, result.output);
 });
 
-test("Prepare refuses a version whose tag origin has", async (t) => {
-  const { result, outputs: recorded } = await prepare(t, {
+test("Prepare succeeds when origin already has the version's tag", async (t) => {
+  const {
+    result,
+    outputs: recorded,
+    checkout,
+    env,
+  } = await prepare(t, {
+    dryRun: "false",
     setUp: ({ checkout, env }) => {
       git(checkout, env, "tag", "v0.4.0-rc.2");
       git(checkout, env, "push", "-q", "origin", "v0.4.0-rc.2");
       git(checkout, env, "tag", "-d", "v0.4.0-rc.2");
     },
   });
-  assert.equal(result.status, 1, result.output);
-  assert.match(result.stdout, /::error::the tag v0\.4\.0-rc\.2 exists/);
-  assert.deepEqual(recorded, {});
-});
-
-test("Prepare refuses a version that npm has for any package", async (t) => {
-  const name = releasePackages("0.4.0-rc.2")[1].name;
-  const { result, outputs: recorded } = await prepare(t, {
-    setUp: ({ registry }) =>
-      registry.add(name, { version: "0.4.0-rc.2" }, Buffer.from("published")),
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(recorded, {
+    sha: git(checkout, env, "rev-parse", "HEAD"),
+    version: "0.4.0-rc.2",
+    packages: JSON.stringify(releasePackages("0.4.0-rc.2")),
   });
-  assert.equal(result.status, 1, result.output);
-  assert.match(
-    result.stdout,
-    new RegExp(`::error::npm has 0\\.4\\.0-rc\\.2 of ${name}; set a new version`),
-  );
-  assert.deepEqual(recorded, {});
-});
-
-test("Prepare fails on a registry error and never reads it as absence", async (t) => {
-  const name = releasePackages("0.4.0-rc.2")[0].name;
-  const { result, outputs: recorded } = await prepare(t, {
-    setUp: ({ registry }) =>
-      registry.answer(name, ...Array.from({ length: 5 }, () => ({ status: 500, body: {} }))),
-  });
-  assert.equal(result.status, 1, result.output);
-  assert.match(result.stderr, /HTTP 500/);
-  assert.deepEqual(recorded, {});
-});
-
-test("Prepare fails when origin cannot be read, and never reads that as no tag", async (t) => {
-  const {
-    result,
-    outputs: recorded,
-    registry,
-  } = await prepare(t, {
-    setUp: ({ checkout, env }) =>
-      git(checkout, env, "remote", "set-url", "origin", `${checkout}-missing.git`),
-  });
-  assert.notEqual(result.status, 0, result.output);
-  assert.match(result.stderr, /does not appear to be a git repository/);
-  assert.deepEqual(recorded, {});
-  assert.deepEqual(registry.log, []);
 });

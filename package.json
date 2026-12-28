@@ -11,6 +11,9 @@
   },
   "dependencies": {},
   "devDependencies": {
+    "@convesoft/dev": "0.5.0",
+    "@convesoft/dev-cargo": "0.5.0",
+    "@convesoft/dev-npm": "0.5.0",
     "@convesoft/nx-rust": "1.0.0-rc.8",
     "@convesoft/zban": "1.0.0",
     "@nx/js": "24.0.6",
