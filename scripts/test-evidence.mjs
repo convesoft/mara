@@ -39,6 +39,7 @@ const harnessCases = { "mara-engine": ["mara-engine::diagnostic_memory diagnosti
 // runs it. Their markers are `not_a_test`, which the summary shows as unproven by this run.
 const standaloneChecks = {
   "reference/cli.mjs": "dev verify cli",
+  "reference/blood.mjs": "dev verify blood",
   ".agents/skills/verify-writes/Writes.tla": "dev verify writes",
 };
 

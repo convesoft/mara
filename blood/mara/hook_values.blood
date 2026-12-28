@@ -1,0 +1,30 @@
+namespace mara.debug
+
+/// Each hook and its variable, which no other file names.
+priv const VARIABLES: [(mara.Hook, str); 12] = [
+    (.Pause, "MARA_TEST_PAUSE"),
+    (.PauseEvaluation, "MARA_TEST_PAUSE_EVALUATION"),
+    (.PauseWatch, "MARA_TEST_PAUSE_WATCH"),
+    (.Derived, "MARA_TEST_DERIVED"),
+    (.IdleSeconds, "MARA_TEST_IDLE_SECONDS"),
+    (.GrammarLoadMs, "MARA_TEST_GRAMMAR_LOAD_MS"),
+    (.GrammarBudgetMs, "MARA_TEST_GRAMMAR_BUDGET_MS"),
+    (.GrammarStall, "MARA_TEST_GRAMMAR_STALL"),
+    (.GrammarLoadStall, "MARA_TEST_GRAMMAR_LOAD_STALL"),
+    (.GrammarEvents, "MARA_TEST_GRAMMAR_EVENTS"),
+    (.GrammarCatalog, "MARA_TEST_GRAMMAR_CATALOG"),
+    (.PauseAnswer, "MARA_TEST_PAUSE_ANSWER"),
+]
+
+/// The value of every hook whose variable is set and not empty in `environment`.
+pub fn hook_values(environment: Vec<std.sys.EnvEntryBytes>) -> Map<mara.Hook, std.bytes.Bytes> {
+    let values: Map<mara.Hook, std.bytes.Bytes> = Map.new()
+    for (hook, name) in VARIABLES {
+        for entry in environment {
+            if !entry.value.is_empty() && entry.key.view_of() == std.bytes.of_str(name).view_of() {
+                values.insert(hook, entry.value.clone())
+            }
+        }
+    }
+    values
+}
