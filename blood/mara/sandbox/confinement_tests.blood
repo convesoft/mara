@@ -88,7 +88,7 @@ priv fn run(launch: Launch, abi: Option<i32>, budget_ns: u64) -> Left needs { Ma
     let errors = std.sys.Fs.open("$at/stderr.txt", .CreateNew)?
     defer std.sys.Fs.close_quiet(move errors)
     let ended: Result<Ended, Refused> = match move try start_at_most(launch, output, errors, abi) {
-        .Ok(child) => .Ok(Child.wait(move child, budget_ns, { => false }, { ns => sleep(ns) })?)
+        .Ok(child) => .Ok(wait_for(move child, budget_ns, { => false }, { ns => sleep(ns) })?)
         .Err(refused) => .Err(refused)
     }
     Left { ended, errors: std.text.from_utf8_lossy(std.sys.Fs.read("$at/stderr.txt")?) }
@@ -403,14 +403,14 @@ priv fn converse(launch: Launch, abi: Option<i32>, commands: str) -> (Ended, str
     let at = launch.directory.to_str_lossy()
     let errors = std.sys.Fs.open("$at/stderr.txt", .CreateNew)?
     defer std.sys.Fs.close_quiet(move errors)
-    let (child, input, output) = Console.into_parts(start_console_at_most(launch, errors, abi)?)
+    let (child, input, output) = into_parts(start_console_at_most(launch, errors, abi)?)
     // The helper may be gone already.
     let _ = try std.sys.Fs.write_all(input, commands)
     std.sys.Fs.close_quiet(move input)
     let replies = std.bytes.Bytes.new()
     let read = try { while std.sys.Fs.read_some(output, mut replies)? > 0 {} }
     std.sys.Fs.close_quiet(move output)
-    let ended = Child.wait(move child, TIME_NS, { => false }, { ns => sleep(ns) })?
+    let ended = wait_for(move child, TIME_NS, { => false }, { ns => sleep(ns) })?
     read?
     (ended, std.text.from_utf8_lossy(replies), std.text.from_utf8_lossy(std.sys.Fs.read("$at/stderr.txt")?))
 }
@@ -492,7 +492,7 @@ priv fn refuse_on_this_thread(call: Refusal) needs { Thread } fails { std.os.Err
     program.push(Instruction { code: RETURN, yes: 0, no: 0, value: DENY })
     program.push(Instruction { code: RETURN, yes: 0, no: 0, value: ALLOW })
     let filter = Filter { instructions: program, own_pid: 0 }
-    let bytes = filter.bytes()
+    let bytes = bytes_of(filter)
     defer keep(bytes)
     let address = Thread.address(bytes.view_of(), bytes.view_of()[0].to_i32(), bytes.len())
     // `PR_SET_NO_NEW_PRIVS`, then `PR_SET_SECCOMP` with `SECCOMP_MODE_FILTER`.
@@ -502,7 +502,7 @@ priv fn refuse_on_this_thread(call: Refusal) needs { Thread } fails { std.os.Err
 
 /// The number of a system call on this architecture.
 priv fn here(x64: u32, arm64: u32) -> u32 needs { Native } {
-    if Architecture.of_number(Native.architecture()) == .Some(.X64) { x64 } else { arm64 }
+    if architecture_of(Native.architecture()) == .Some(.X64) { x64 } else { arm64 }
 }
 
 /// Evaluates in `at` on a thread where `refusal` holds, and gives why Soufflé was not started, or
@@ -516,7 +516,7 @@ priv fn evaluate_refusing(refusal: Refusal, at: str) -> str needs { Machine, Thr
             let children = std.sys.Fs.read("/proc/thread-self/children")?
             if !children.is_empty() { return "a child is left" }
             match left.ended {
-                .Ok(ended) => if ended.succeeded() { "succeeded" } else { "ended" }
+                .Ok(ended) => if succeeded(ended) { "succeeded" } else { "ended" }
                 .Err(refused) => refused.message.clone()
             }
         } catch {
@@ -661,11 +661,11 @@ test "the running Soufflé has every restriction and limit" {
         let watcher = std.sys.Signals.open([.Hup])?
         defer { let _ = try std.sys.Signals.close(move watcher) }
         let child = start_endless("${new_root()?}/run")?
-        let proc = "/proc/${child.id()}"
+        let proc = "/proc/${child.pid}"
         let read: Option<(str, str, Vec<u8>)> = move try {
             (std.sys.Fs.read_text("$proc/status")?, std.sys.Fs.read_text("$proc/limits")?, std.sys.Fs.read("$proc/environ")?)
         }
-        child.stop()?
+        stop_child(move child)?
         let own = std.sys.Fs.read_text("/proc/self/limits")?
         let .Some((status, limits, environment)) = move read else { std.test.fail_msg("no /proc of the child"); return }
         assert field(status, "Name:") == "souffle"
@@ -687,9 +687,9 @@ test "the running Soufflé has every restriction and limit" {
 test "an evaluation is stopped at its time limit and leaves no child" {
     provide { Real } {
         let child = start_endless("${new_root()?}/run")?
-        let pid = child.id()
+        let pid = child.pid
         let began = std.perf.now_ns()
-        assert Child.wait(move child, SECOND / 5, { => false }, { ns => sleep(ns) })? == .TimedOut
+        assert wait_for(move child, SECOND / 5, { => false }, { ns => sleep(ns) })? == .TimedOut
         let took = std.perf.now_ns() - began
         assert took >= SECOND / 5 && took < 5 * SECOND
         assert !std.sys.Fs.exists("/proc/$pid")?
@@ -700,9 +700,9 @@ test "an evaluation is stopped at its time limit and leaves no child" {
 test "the caller stops an evaluation and leaves no child" {
     provide { Real } {
         let child = start_endless("${new_root()?}/run")?
-        let pid = child.id()
+        let pid = child.pid
         let looks: u64 = 0
-        assert Child.wait(move child, TIME_NS, { => looks += 1; looks == 3 }, { ns => sleep(ns) })? == .Stopped
+        assert wait_for(move child, TIME_NS, { => looks += 1; looks == 3 }, { ns => sleep(ns) })? == .Stopped
         assert looks == 3
         assert !std.sys.Fs.exists("/proc/$pid")?
     }
@@ -724,8 +724,8 @@ test "Soufflé ends with the thread that started it" {
         let .Ok(thread) = move spawned else { std.test.fail_msg("no thread"); return }
         let pid = std.sys.Thread.join(move thread)
         assert pid > 0
-        // Killed by the kernel, not by `wait`, which has no reason to.
-        assert Child.wait(Child { pid }, TIME_NS, { => false }, { ns => sleep(ns) })? == .Signaled(9)
+        // Killed by the kernel, not by `wait_for`, which has no reason to.
+        assert wait_for(Child { pid }, TIME_NS, { => false }, { ns => sleep(ns) })? == .Signaled(9)
     }
 }
 
@@ -736,7 +736,7 @@ test "a file past the output limit ends Soufflé by its signal" {
         prepare(at, ".decl n(x: number)\nn(0).\nn(x + 1) :- n(x), x < 100000.\n.output n(IO=file, filename=\"out/n.csv\")\n")?
         let launch = launch(SOUFFLE, at)?
         launch.output_bytes = 65536
-        assert run(launch, .None, TIME_NS)?.end()?.exceeded_output()
+        assert exceeded_output(run(launch, .None, TIME_NS)?.end()?)
         assert std.sys.Fs.stat("$at/out/n.csv")?.len <= 65536
     }
 }
@@ -753,9 +753,9 @@ test "Soufflé past its memory limit is no success" {
             let launch = launch(SOUFFLE, at)?
             launch.memory_bytes = 67_108_864
             let ended = run(launch, .None, TIME_NS)?.end()?
-            assert ended.succeeded() == (name == "small")
+            assert succeeded(ended) == (name == "small")
             // Without the limit it would reach the one on its output.
-            assert ended != .TimedOut && !ended.exceeded_output()
+            assert ended != .TimedOut && !exceeded_output(ended)
         }
     }
 }

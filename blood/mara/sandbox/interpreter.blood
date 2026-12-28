@@ -21,7 +21,7 @@ priv const PT_INTERP: u64 = 3
 /// a length, and gives nothing where the file does not hold all of those bytes. The size of the
 /// table is checked before it is read.
 // @mara implements ADR-SOUFFLE-SANDBOX
-pub fn interpreter(read: (u64, u64) -> Option<Vec<u8>>) -> Option<std.path.OsPath> fails { Unreadable } {
+priv fn interpreter(read: (u64, u64) -> Option<Vec<u8>>) -> Option<std.path.OsPath> fails { Unreadable } {
     let .Some(header) = read(0, HEADER_BYTES) else { fail .NotElf }
     let magic: Vec<u8> = [0x7f, 'E', 'L', 'F', 2, 1]
     if header.view_of()[0..6] != magic.view_of() { fail .NotElf }

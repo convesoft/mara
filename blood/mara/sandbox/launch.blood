@@ -1,6 +1,8 @@
 /// The one place where Mara starts Soufflé: confined by Landlock and seccomp, with bounded
 /// resources, or not at all. It takes files that Mara generated and gives back how Soufflé ended.
 /// What a program means and what Soufflé printed belong to the caller.
+/// Its functions stay private until the evaluation calls them, because `blood lint` refuses a public
+/// function that no production code reaches.
 namespace mara.sandbox
 
 /// The calls in `launch.c`.
@@ -57,7 +59,7 @@ pub struct Launch {
 @derive(Eq, Show)
 pub struct Refused { pub message: str }
 
-/// A running Soufflé. `wait` or `stop` ends and reaps it. The kernel ends it with the thread that
+/// A running Soufflé. `wait_for` or `stop_child` ends and reaps it. The kernel ends it with the thread that
 /// started it.
 pub linear struct Child { priv pid: i32 }
 
@@ -83,20 +85,20 @@ pub enum Ended {
 /// `SIGXFSZ` on both architectures.
 priv const FILE_TOO_LARGE: u8 = 25
 
-pub fn Ended.succeeded(ended: Ended) -> bool { ended == .Exited(0) }
+priv fn succeeded(ended: Ended) -> bool { ended == .Exited(0) }
 
 /// Whether the system ended it for a file past `Launch.output_bytes`.
-pub fn Ended.exceeded_output(ended: Ended) -> bool { ended == .Signaled(FILE_TOO_LARGE) }
+priv fn exceeded_output(ended: Ended) -> bool { ended == .Signaled(FILE_TOO_LARGE) }
 
 /// Starts Soufflé with an empty standard input. It prints into `output` and `errors`, which stay
 /// open here.
 // @mara implements ADR-SOUFFLE-AS-PROCESS
-pub fn start(launch: Launch, output: std.os.Fd, errors: std.os.Fd) -> Child needs { Native, std.sys.Fs } fails { Refused } {
+priv fn start(launch: Launch, output: std.os.Fd, errors: std.os.Fd) -> Child needs { Native, std.sys.Fs } fails { Refused } {
     start_at_most(launch, output, errors, .None)?
 }
 
 /// Starts Soufflé with pipes for its standard input and output. It prints errors into `errors`.
-pub fn start_console(launch: Launch, errors: std.os.Fd) -> Console needs { Native, std.sys.Fs, std.sys.ProcSys } fails { Refused } {
+priv fn start_console(launch: Launch, errors: std.os.Fd) -> Console needs { Native, std.sys.Fs, std.sys.ProcSys } fails { Refused } {
     start_console_at_most(launch, errors, .None)?
 }
 
@@ -132,7 +134,7 @@ priv fn pipe() -> (std.os.Fd, std.os.Fd) needs { std.sys.ProcSys } fails { Refus
 }
 
 /// The child, the end that sends its commands and the end that reads its replies.
-pub fn Console.into_parts(move console: Console) -> (Child, std.os.Fd, std.os.Fd) {
+priv fn into_parts(move console: Console) -> (Child, std.os.Fd, std.os.Fd) {
     let Console { child, commands, replies } = move console
     (move child, move commands, move replies)
 }
@@ -142,7 +144,7 @@ pub fn Console.into_parts(move console: Console) -> (Child, std.os.Fd, std.os.Fd
 // @mara implements ADR-PORT-SANDBOX
 priv fn confined(launch: Launch, input: std.os.Fd, output: std.os.Fd, errors: std.os.Fd, most: Option<i32>) -> Child
     needs { Native, std.sys.Fs } fails { Refused } {
-    let .Some(architecture) = Architecture.of_number(Native.architecture()) else {
+    let .Some(architecture) = architecture_of(Native.architecture()) else {
         fail Refused { message: "Mara runs Soufflé only in its sandbox, and has no seccomp filter for this architecture" }
     }
     let filter = filter(architecture)
@@ -165,7 +167,7 @@ priv fn confined(launch: Launch, input: std.os.Fd, output: std.os.Fd, errors: st
     let souffle = terminated(launch.souffle)?
     let directory = terminated(launch.directory)?
     let step = Word {}
-    let pid = Native.start(souffle, directory, arguments, plan, filter.bytes(), mut step) catch {
+    let pid = Native.start(souffle, directory, arguments, plan, bytes_of(filter), mut step) catch {
         e => fail Refused { message: start_problem(step.value, e) }
     }
     Child { pid }
@@ -284,7 +286,7 @@ priv fn loader_of(path: std.path.OsPath) -> Option<std.path.OsPath> needs { Nati
 
 /// The fault of a Soufflé that ended because its dynamic loader could not load a shared library in
 /// the sandbox, from what it printed in `errors`, or none for any other end.
-pub fn library_fault(souffle: std.path.OsPath, errors: [u8]) -> Option<str> needs { Native, std.sys.Fs } {
+priv fn library_fault(souffle: std.path.OsPath, errors: [u8]) -> Option<str> needs { Native, std.sys.Fs } {
     let .Some(line) = library_line(std.text.from_utf8_lossy(errors)) else { return .None }
     let library = line.split(":")[0].clone()
     let place = match try loader_of(souffle) {
@@ -311,7 +313,7 @@ priv const LONGEST_PAUSE: u64 = 2_000_000
 /// to wait at most, in which a caller with a console can take replies. When `stop` answers true or
 /// the budget is spent, it kills Soufflé. In every case no child is left.
 // @mara implements REQ-EVALUATION-TIME-LIMIT
-pub fn Child.wait(move child: Child, budget_ns: u64, stop: () -> bool, pause: u64 -> ()) -> Ended
+priv fn wait_for(move child: Child, budget_ns: u64, stop: () -> bool, pause: u64 -> ()) -> Ended
     needs { Native } fails { std.os.Errno } {
     let Child { pid } = move child
     let started = std.perf.now_ns()
@@ -328,13 +330,10 @@ pub fn Child.wait(move child: Child, budget_ns: u64, stop: () -> bool, pause: u6
 }
 
 /// Kills Soufflé.
-pub fn Child.stop(move child: Child) needs { Native } fails { std.os.Errno } {
+priv fn stop_child(move child: Child) needs { Native } fails { std.os.Errno } {
     let Child { pid } = move child
     end(pid)?
 }
-
-/// The process ID.
-pub fn Child.id(child: Child) -> i32 { child.pid }
 
 priv fn end(pid: i32) needs { Native } fails { std.os.Errno } {
     let _ = Native.kill(pid)?

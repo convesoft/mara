@@ -9,7 +9,7 @@ pub enum Architecture {
     Arm64
 }
 
-pub fn Architecture.of_number(number: i32) -> Option<Architecture> {
+priv fn architecture_of(number: i32) -> Option<Architecture> {
     match number {
         1 => .Some(.X64)
         2 => .Some(.Arm64)
@@ -42,7 +42,7 @@ pub struct Rights {
 
 /// Every right that Landlock ABI `abi` knows, so that each is denied unless a rule allows it.
 // @mara implements ADR-SOUFFLE-SANDBOX
-pub fn handled(abi: i32) -> Rights {
+priv fn handled(abi: i32) -> Rights {
     let files = FIRST_ABI
     if abi >= 2 { files |= REFER }
     if abi >= 3 { files |= TRUNCATE }
@@ -61,7 +61,7 @@ pub struct Call {
     pub arm64: Option<u32>
 }
 
-pub fn Call.number(call: Call, architecture: Architecture) -> Option<u32> {
+priv fn number_of(call: Call, architecture: Architecture) -> Option<u32> {
     match architecture {
         .X64 => .Some(call.x64)
         .Arm64 => call.arm64
@@ -138,7 +138,7 @@ priv const SECOND_ARGUMENT_AT: u32 = 24
 priv const X32_BIT: u32 = 0x40000000
 
 /// `AUDIT_ARCH_X86_64` or `AUDIT_ARCH_AARCH64`.
-pub fn Architecture.audit(architecture: Architecture) -> u32 {
+priv fn audit_of(architecture: Architecture) -> u32 {
     match architecture {
         .X64 => 0xc000003e
         .Arm64 => 0xc00000b7
@@ -183,10 +183,10 @@ pub struct Filter {
 /// so do those of `SELF_ONLY` unless their first argument is the child's process ID, `fcntl` with a
 /// command of `FCNTL_DENIED` and `ioctl` with any request but `IOCTL_ALLOWED`.
 // @mara implements ADR-SOUFFLE-SANDBOX
-pub fn filter(architecture: Architecture) -> Filter {
+priv fn filter(architecture: Architecture) -> Filter {
     let drafts: Vec<Draft> = []
     drafts.push(Draft { code: LOAD, value: ARCHITECTURE_AT })
-    drafts.push(Draft { code: IF_EQUAL, value: architecture.audit(), no: .Deny })
+    drafts.push(Draft { code: IF_EQUAL, value: audit_of(architecture), no: .Deny })
     drafts.push(Draft { code: LOAD, value: NUMBER_AT })
     if architecture is .X64 { drafts.push(Draft { code: IF_AT_LEAST, value: X32_BIT, yes: .Deny }) }
     for call in DENIED { branch(mut drafts, call, architecture, .Deny) }
@@ -249,13 +249,13 @@ priv fn Labels.skipped(labels: Labels, at: u64, to: To) -> u8 {
 
 /// Adds a jump to `to` for `call`, where the architecture has it.
 priv fn branch(mut drafts: Vec<Draft>, call: Call, architecture: Architecture, to: To) {
-    if call.number(architecture) is .Some(number) {
+    if number_of(call, architecture) is .Some(number) {
         drafts.push(Draft { code: IF_EQUAL, value: number, yes: to })
     }
 }
 
 /// The bytes of the instructions as C lays them out.
-pub fn Filter.bytes(filter: Filter) -> std.bytes.Bytes {
+priv fn bytes_of(filter: Filter) -> std.bytes.Bytes {
     let bytes = std.bytes.Bytes.new()
     for instruction in filter.instructions {
         bytes.push_u16_le(instruction.code)

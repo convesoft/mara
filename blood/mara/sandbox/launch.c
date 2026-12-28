@@ -128,7 +128,10 @@ static _Noreturn void enter(const struct plan *plan, const int *held, int out, p
     /* The kernel kills Soufflé when the thread that started it ends. A parent that ended before
      * this call is no longer the parent. */
     if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) refuse(out, PREPARE);
-    if (getppid() != parent) _exit(127);
+    if (getppid() != parent) {
+        errno = ESRCH;
+        refuse(out, PREPARE);
+    }
     for (int to = 0; to < 3; to++)
         if (dup2(held[to], to) < 0) refuse(out, PREPARE);
     if (chdir(directory) != 0) refuse(out, PREPARE);

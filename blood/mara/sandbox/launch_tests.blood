@@ -25,13 +25,13 @@ test "an end is an exit status or a signal" {
 }
 
 test "only an exit with status 0 is a success" {
-    assert Ended.Exited(0).succeeded()
-    for ended in [Ended.Exited(1), .Exited(127), .Signaled(9), .TimedOut, .Stopped] { assert !ended.succeeded() }
+    assert succeeded(Ended.Exited(0))
+    for ended in [Ended.Exited(1), .Exited(127), .Signaled(9), .TimedOut, .Stopped] { assert !succeeded(ended) }
 }
 
 test "only the signal for a large file is the output limit" {
-    assert Ended.Signaled(25).exceeded_output()
-    for ended in [Ended.Exited(25), .Signaled(6), .Signaled(9), .TimedOut, .Stopped] { assert !ended.exceeded_output() }
+    assert exceeded_output(Ended.Signaled(25))
+    for ended in [Ended.Exited(25), .Signaled(6), .Signaled(9), .TimedOut, .Stopped] { assert !exceeded_output(ended) }
 }
 
 test "the line of a missing library is found among other output" {

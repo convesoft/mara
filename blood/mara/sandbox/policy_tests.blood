@@ -24,8 +24,8 @@ priv fn answer(filter: Filter, own_pid: u32, audit: u32, number: u32, first: u32
 priv const OWN: u32 = 4242
 
 priv fn answered(architecture: Architecture, call: Call, first: u32, second: u32) -> Option<u32> {
-    let .Some(number) = call.number(architecture) else { return .None }
-    .Some(answer(filter(architecture), OWN, architecture.audit(), number, first, second))
+    let .Some(number) = number_of(call, architecture) else { return .None }
+    .Some(answer(filter(architecture), OWN, audit_of(architecture), number, first, second))
 }
 
 priv fn assert_denied_calls(architecture: Architecture, expected: u64) {
@@ -77,22 +77,22 @@ test "the arm64 filter limits fcntl and ioctl" { assert_descriptor_commands(.Arm
 
 test "each filter lets Soufflé read, write and exit" {
     // `read`, `write` and `exit_group`.
-    for number in [0u32, 1, 231] { assert answer(filter(.X64), OWN, Architecture.X64.audit(), number, 0, 0) == ALLOW }
-    for number in [63u32, 64, 94] { assert answer(filter(.Arm64), OWN, Architecture.Arm64.audit(), number, 0, 0) == ALLOW }
+    for number in [0u32, 1, 231] { assert answer(filter(.X64), OWN, audit_of(Architecture.X64), number, 0, 0) == ALLOW }
+    for number in [63u32, 64, 94] { assert answer(filter(.Arm64), OWN, audit_of(Architecture.Arm64), number, 0, 0) == ALLOW }
 }
 
 // @mara verifies ADR-SOUFFLE-SANDBOX
 test "each filter denies the calls of another architecture" {
-    assert answer(filter(.X64), OWN, Architecture.Arm64.audit(), 63, 0, 0) == DENY
+    assert answer(filter(.X64), OWN, audit_of(Architecture.Arm64), 63, 0, 0) == DENY
     // `AUDIT_ARCH_I386`, whose numbers mean other calls.
     assert answer(filter(.X64), OWN, 0x40000003, 0, 0, 0) == DENY
-    assert answer(filter(.Arm64), OWN, Architecture.X64.audit(), 0, 0, 0) == DENY
+    assert answer(filter(.Arm64), OWN, audit_of(Architecture.X64), 0, 0, 0) == DENY
 }
 
 // @mara verifies ADR-SOUFFLE-SANDBOX
 test "the x64 filter denies the x32 ABI" {
-    assert answer(filter(.X64), OWN, Architecture.X64.audit(), 0x40000000, 0, 0) == DENY
-    assert answer(filter(.X64), OWN, Architecture.X64.audit(), 0x3fffffff, 0, 0) == ALLOW
+    assert answer(filter(.X64), OWN, audit_of(Architecture.X64), 0x40000000, 0, 0) == DENY
+    assert answer(filter(.X64), OWN, audit_of(Architecture.X64), 0x3fffffff, 0, 0) == ALLOW
 }
 
 test "a filter has the layout of C and fits the buffer of launch.c" {
@@ -100,12 +100,12 @@ test "a filter has the layout of C and fits the buffer of launch.c" {
         let filter = filter(architecture)
         assert filter.instructions.len() <= 64
         assert filter.instructions[filter.own_pid] == Instruction { code: IF_EQUAL, yes: 1, no: 0, value: 0 }
-        let bytes = filter.bytes()
+        let bytes = bytes_of(filter)
         assert bytes.len() == filter.instructions.len() * 8
         // Load the architecture, then compare it.
         let start: Vec<u8> = [0x20, 0, 0, 0, 4, 0, 0, 0, 0x15, 0, 0]
         assert bytes.view_of()[0..11] == start.view_of()
-        assert filter.instructions[1].value == architecture.audit()
+        assert filter.instructions[1].value == audit_of(architecture)
     }
 }
 
@@ -123,7 +123,7 @@ test "a domain handles every right that its ABI knows" {
 }
 
 test "an unknown architecture has no filter" {
-    assert Architecture.of_number(1) == .Some(.X64)
-    assert Architecture.of_number(2) == .Some(.Arm64)
-    for number in [-1i32, 0, 3] { assert Architecture.of_number(number) is .None }
+    assert architecture_of(1) == .Some(.X64)
+    assert architecture_of(2) == .Some(.Arm64)
+    for number in [-1i32, 0, 3] { assert architecture_of(number) is .None }
 }
