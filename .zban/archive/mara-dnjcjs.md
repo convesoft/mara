@@ -1,6 +1,6 @@
 ---
 title: Read project and schema TOML with source positions
-status: in-progress
+status: done
 type: task
 tags:
   - blood
@@ -8,6 +8,7 @@ parent: mara-2h3wx1
 blocked_by:
   - mara-bgtvwt
 created_at: 2026-12-28T16:33:02Z
+closed_at: 2026-12-28T21:22:58Z
 ---
 
 Port the configuration and schema readers and inspections. Reuse pinned pkg/toml for proven spans. Preserve table forms, ordered diagnostics, explicit defaults and source ranges. Surface spans used by edits without reformatting.
@@ -35,3 +36,5 @@ Rejected:
 - A `Map` for the keys of a table. It has no seed, so chosen keys can make each lookup slow. A `BTreeMap` cannot be slowed that way.
 
 Not here: patterns of ignore files (ADR-PORT-IGNORE), and the output of `schema list` and `schema get`, which needs the JSON writer and paging of other issues. This issue gives them the declarations and their lookups.
+
+The output of `schema list` and `schema get` moved to mara-p0w5qd.
