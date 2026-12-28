@@ -1,0 +1,28 @@
+---
+title: Prove which Blood artifacts and tests ran
+status: done
+type: task
+tags:
+  - blood
+parent: mara-2h3wx1
+blocked_by:
+  - mara-3kesx7
+created_at: 2026-12-28T16:33:01Z
+closed_at: 2026-12-28T17:43:11Z
+---
+
+Bind each fresh report to the exact clean source tree, evaluated Blood source, compiler, dependencies, target, profile and artifact bytes. Check test and release executables separately. Keep the existing dev evidence Rust workflow intact. Check a current candidate against the Rust-only contract list.
+
+Mara items: ADR-PORT-EVIDENCE, ADR-TEST-EVIDENCE, ADR-PORT-PROOF, ADR-PORT-HOOKS, REQ-LEAN-TEST-GATE, REQ-LEAN-TEST-EXECUTION.
+
+Check in disposable projects. Reproduce and reject a stale passing run relabeled with the newer failing SHA, absent paths, a wrong profile, unindexed test cases, refused cases, and missing reports. Run a positive and negative full proof through the installed results reader. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
+
+Use ADR-PORT-REPORTS. The runner must fail if it would treat a stale report as current. A package test can run without reading any MARA_* variable. Stage and compare the actual artifacts for those tests separately.
+
+**Proof** On a disposable copy of 2d81b286 with these changes, `dev checks` passed 1,110 nextest and 233 Vitest cases, including all 13 new cases with Blood 0.0.25 and the installed Rust Mara. The enforcement map has no missing checks. The revision views were complete, retained the earlier tests and grew from 1,282 to 1,295 indexed tests. The new tests exercise a passing and a failing proof of a small four-artifact fixture, ambiguity, refusals, omitted tests, an older report relabeled with the newer failing commit, a shared store, misplaced hooks, different packages and a test that can pass without an artifact.
+
+**Use** Run `dev exec node scripts/blood-evidence.mjs tests test release` for the workspace and both executables. Use `dev exec node scripts/blood-evidence.mjs check` to recheck the saved evidence. Name a suite with `suite:functional`, `suite:hosts` or `suite:performance`. Naming any part gives partial evidence only. A complete run takes `--package <tarball>` for each assembled package, a clean Git tree, every build and every suite. The evidence command checks package bytes. The install tests still need to exercise them.
+
+**Control** On a separate disposable copy with mara-xxp8ea and the port’s real workspace, the partial command ran all five tests uncached. Both builds reproduced byte for byte. Editing the version function invalidated the earlier report and both builds. A complete run refused the missing addon and browser. It credited none of the 415 contracts. Populate reference/blood-checks.tsv with actual replacement cases as they land. A named case must pass with the required markers. A nextest case that still passes with no candidate earns no credit.
+
+**Rejected** A commit label alone, a reused store, comparing package test identity directly to build identity, and treating a partial run as a complete one. Use the evaluated source from a new store with the compiler, target, profile, dependencies and outputs. A machine without the pinned Blood and Mara skips twelve integration tests. Require those tests to run for port acceptance.

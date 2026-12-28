@@ -1,0 +1,33 @@
+{
+  "format_version": 1,
+  "artifacts": {
+    "test": {
+      "build": ["--dev", "mara.debug.main"],
+      "file": "mara"
+    },
+    "release": {
+      "build": ["--release", "mara.main"],
+      "file": "mara",
+      "packaged": "bin/mara"
+    },
+    "addon": null,
+    "browser": null
+  },
+  "suites": {
+    "functional": {
+      "needs": ["test"],
+      "args": ["--package", "mara"],
+      "filter": "kind(test) & not binary(hosts) & not binary(performance)"
+    },
+    "hosts": {
+      "needs": ["test", "addon", "browser"],
+      "args": ["--package", "mara"],
+      "filter": "binary(hosts)"
+    },
+    "performance": {
+      "needs": ["release"],
+      "args": ["--release", "--package", "mara"],
+      "filter": "binary(performance)"
+    }
+  }
+}
