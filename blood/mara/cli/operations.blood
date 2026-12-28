@@ -1,0 +1,398 @@
+namespace mara.cli
+
+// @mara implements REQ-CLI-MCP-PARITY
+// @mara implements ADR-GROUP-VERB-COMMANDS
+/// Every operation of this build, in the order in which the usage and `tools/list` show them. The
+/// Rust build also has `project convert`, which the port leaves to it.
+pub fn operations() -> Vec<Operation> {
+    [
+        Operation {
+            id: .ProjectValidate, words: ["project", "validate"], run: .Document
+            summary: "Reports every problem of the project: configuration, schema, documents, built-in checks and invariants, and compiles every program. Also runs on a project whose configuration or schema has errors."
+            arguments: []
+            options: [path_option(), limit_option(), cursor_option()]
+        },
+        Operation {
+            id: .ProjectInit, words: ["project", "init"], run: .InProcess
+            summary: "Makes the directory a project: writes `.mara/config.toml`, `.mara/schema.toml` and the programs of a template, and overwrites no file."
+            arguments: []
+            options: [Opt {
+                name: "template", value: "lean|engineering|empty", check: .Template
+                help: "`lean` (default) for goals, requirements, decisions and risks, `engineering` for readiness gates, or `empty` for a schema without types or relations."
+            }]
+        },
+        Operation {
+            id: .ProjectFix, words: ["project", "fix"], run: .Document
+            summary: "Repairs what hand edits leave: items without an anchor, missing separators and blank lines, setext headings, bare-ID relation values, and stale link paths and text."
+            arguments: []
+            options: []
+        },
+        Operation {
+            id: .ItemValidate, words: ["item", "validate"], run: .Document
+            summary: "Reports the problems of one item, and those of the configuration and of the programs its invariants use."
+            arguments: [id_or_mid_argument()]
+            options: page_options()
+        },
+        Operation {
+            id: .SchemaValidate, words: ["schema", "validate"], run: .Document
+            summary: "Reports the problems of the schema file, and of the configuration's line that names it."
+            arguments: []
+            options: page_options()
+        },
+        Operation {
+            id: .Search, words: ["search"], run: .Document
+            summary: "Finds items and narrative by their words, ranked, among the nodes that match every filter."
+            arguments: [Argument { name: "query", help: "Words to find; a query without words matches every node." }]
+            options: filter_options()
+        },
+        Operation {
+            id: .Get, words: ["get"], run: .Document
+            summary: "Reads a node: an item's rows and body, a narrative unit or a whole document."
+            arguments: [node_argument()]
+            options: [cursor_option()]
+        },
+        Operation {
+            id: .RelationList, words: ["relation", "list"], run: .Document
+            summary: "Lists the relations and mentions of a node, outgoing then incoming."
+            arguments: [node_argument()]
+            options: [relation_option(), limit_option(), cursor_option()]
+        },
+        Operation {
+            id: .ItemList, words: ["item", "list"], run: .Document
+            summary: "Lists the items that match every filter."
+            arguments: []
+            options: filter_options()
+        },
+        Operation {
+            id: .SchemaList, words: ["schema", "list"], run: .Document
+            summary: "Lists the types and relations that the schema declares."
+            arguments: []
+            options: page_options()
+        },
+        Operation {
+            id: .SchemaGet, words: ["schema", "get"], run: .Document
+            summary: "Reads the declaration of a type or relation: its fields, values, targets and constraints."
+            arguments: [Argument { name: "name", help: "A type's name, or a relation's forward or inverse name." }]
+            options: page_options()
+        },
+        Operation {
+            id: .ItemMove, words: ["item", "move"], run: .Document
+            summary: "Moves an item to another document, or to another line of its own, and rewrites every link to it."
+            arguments: [
+                id_or_mid_argument(),
+                Argument { name: "path", help: "The destination document, relative to the project root." },
+            ]
+            options: [Opt {
+                name: "line", value: "n", kind: .Integer, check: .MoveLine
+                help: "The line of the destination, from 1, before which the item goes; without it, the item ends the document."
+            }]
+        },
+        Operation {
+            id: .ItemRename, words: ["item", "rename"], run: .Document
+            summary: "Changes an item's ID, and every relation link and mention that shows it."
+            arguments: [
+                id_or_mid_argument(),
+                Argument { name: "new-id", help: "The new ID, with the type's prefix." },
+            ]
+            options: []
+        },
+        Operation {
+            id: .ItemCreate, words: ["item", "create"], run: .Document
+            summary: "Creates an item with a new MID in a document, which is created when it would be an input of the project."
+            arguments: [
+                Argument { name: "type", help: "The item's type, as the schema declares it." },
+                Argument { name: "path", help: "The document, relative to the project root." },
+            ]
+            options: [
+                Opt { required: true, ..title_option() },
+                Opt { name: "id", value: "id", help: "The new item's ID, instead of the one proposed from its title." },
+                field_option(),
+                Opt { required: true, ..body_option() },
+                Opt {
+                    name: "line", value: "n", kind: .Integer, check: .CreateLine
+                    help: "The line, from 1, at which the item goes; without it, the item ends the document."
+                },
+            ]
+        },
+        Operation {
+            id: .ItemUpdate, words: ["item", "update"], run: .Document
+            summary: "Changes an item's title, fields or body."
+            arguments: [item_argument()]
+            options: [
+                title_option(),
+                field_option(),
+                Opt {
+                    name: "clear-field", value: "name", repeatable: true, check: .ClearedField
+                    help: "An optional field whose rows are all removed."
+                },
+                body_option(),
+            ]
+        },
+        Operation {
+            id: .ItemDelete, words: ["item", "delete"], run: .Document
+            summary: "Deletes an item that no other item or narrative targets."
+            arguments: [item_argument()]
+            options: []
+        },
+        Operation {
+            id: .RelationAdd, words: ["relation", "add"], run: .Document
+            summary: "Adds a relation row to the source item that links to the target item."
+            arguments: edge_arguments()
+            options: []
+        },
+        Operation {
+            id: .RelationRemove, words: ["relation", "remove"], run: .Document
+            summary: "Removes every row of the relation on the source item that links to the target item."
+            arguments: edge_arguments()
+            options: []
+        },
+        Operation {
+            id: .QueryList, words: ["query", "list"], run: .Document
+            summary: "Lists the project's queries, views, invariants and gates, each with its description and the inputs a request supplies."
+            arguments: []
+            options: page_options()
+        },
+        Operation {
+            id: .QueryExecute, words: ["query", "execute"], run: .Document
+            summary: "Runs a named query and returns the rows of its relation, or those about the items given."
+            arguments: [entry_argument()]
+            options: rows_options()
+        },
+        Operation {
+            id: .QueryView, words: ["query", "view"], run: .Document
+            summary: "Runs a named view and returns the rows of its relation, or those about the items given; the human form is a table."
+            arguments: [entry_argument()]
+            options: rows_options()
+        },
+        Operation {
+            id: .QueryGate, words: ["query", "gate"], run: .Document
+            summary: "Judges the items given with a named gate: passed, failed, unavailable or not applicable, each with the rows that caused it. Reports conditions; grants nothing."
+            arguments: [entry_argument()]
+            options: [
+                Opt { help: "An item to judge, by its ID or MID; at least one.", required: true, ..id_option() },
+                input_option(), complete_option(), limit_option(), cursor_option(),
+            ]
+        },
+        Operation {
+            id: .QueryReport, words: ["query", "report"], run: .Document
+            summary: "Explains the outcome of a named invariant or gate for one item: each row that caused it, with a proof down to the document lines and supplied inputs it rests on, or why Soufflé cannot give one."
+            arguments: [entry_argument()]
+            options: [
+                Opt {
+                    help: "The item whose outcome to explain, by its ID or MID."
+                    repeatable: false, required: true, ..id_option()
+                },
+                input_option(), complete_option(), limit_option(), cursor_option(),
+            ]
+        },
+        Operation {
+            id: .CodeAdd, words: ["code", "add"], run: .Command
+            summary: "Fetches a language's tree-sitter grammar from the built-in catalog or a given repository, and Mara's query for its tests, checks their checksums, caches them for this user and pins them in the configuration."
+            arguments: [Argument { name: "language", help: "The code language, as `[code.languages.<language>]` names it." }]
+            options: [
+                Opt {
+                    name: "repository", value: "url", check: .Repository
+                    help: "The repository to fetch from instead of the catalog: `<url>/<language>/<version>/` holds `grammar.wasm` and `tags.scm`. An `https://` URL, or `http://` to a loopback address. Needs `--version`."
+                },
+                Opt {
+                    name: "version", value: "version", check: .GrammarVersion
+                    help: "The release to fetch from `--repository`."
+                },
+                Opt {
+                    name: "tests", value: "commit", check: .Commit
+                    help: "The commit of Mara's repository, as a whole hash, to take its test query from instead of the pinned one or the catalog's."
+                },
+            ]
+        },
+        Operation {
+            id: .CodeUpdate, words: ["code", "update"], run: .Command
+            summary: "Moves each grammar and test query pin that this Mara's catalog has replaced to the catalog's, for one language or all, and caches the files for this user."
+            arguments: [Argument {
+                name: "language", count: .AtMostOnce
+                help: "The code language, as `[code.languages.<language>]` names it; all when left out."
+            }]
+            options: []
+        },
+        Operation {
+            id: .ResultsRead, words: ["results", "read"], run: .Command
+            summary: "Prints the cases of a test runner's reports as the rows of the input `test_case`."
+            arguments: [Argument {
+                name: "report", count: .OnceOrMore
+                help: "A report of the runner, or the directory where pg_prove kept its TAP, relative to the working directory."
+            }]
+            options: results_options()
+        },
+        Operation {
+            id: .DaemonStatus, words: ["daemon", "status"], run: .Command
+            summary: "Prints whether the daemon of this build runs, its process ID, the root of each open session and how many operation requests it has served."
+            arguments: []
+            options: []
+        },
+        Operation {
+            id: .DaemonStart, words: ["daemon", "start"], run: .Command
+            summary: "Starts the daemon of this build in the background unless it runs; with `--http`, one that also serves browsers of the allowed origins on the allowed projects."
+            arguments: []
+            options: [
+                Opt {
+                    name: "http", value: "", kind: .Flag
+                    help: "Listens for browsers on a loopback port, until `mara daemon stop`."
+                },
+                Opt {
+                    name: "allow-origin", value: "origin", repeatable: true, check: .Origin
+                    help: "An origin whose pages may reach the listener, as a browser sends it: `http://127.0.0.1:5173`."
+                },
+                Opt {
+                    name: "allow-project", value: "dir", repeatable: true
+                    help: "A project root that browsers may reach, absolute or relative to the working directory."
+                },
+            ]
+        },
+        Operation {
+            id: .DaemonStop, words: ["daemon", "stop"], run: .Command
+            summary: "Stops the daemon of this build and returns once it has exited."
+            arguments: []
+            options: []
+        },
+        Operation {
+            id: .Mcp, words: ["mcp"], run: .Serve
+            summary: "Serves the document operations as MCP tools over stdio."
+            arguments: []
+            options: []
+        },
+        Operation {
+            id: .Prime, words: ["prime"], run: .Command
+            summary: "Prints the agent guide for the project, or how to initialize one."
+            arguments: []
+            options: []
+        },
+    ]
+}
+
+/// The option of every request that names the project.
+pub fn project_option() -> Opt {
+    Opt {
+        name: "project", value: "dir"
+        help: "The project root, absolute or relative to the working directory. Without it, the project is found from the working directory upward."
+    }
+}
+
+/// The option that sets how results and failures are printed. Only the CLI has it.
+pub fn format_option() -> Opt {
+    Opt { name: "format", value: "human|json", help: "How results and failures are printed.", check: .Format }
+}
+
+priv fn limit_option() -> Opt {
+    Opt { name: "limit", value: "n", help: "Records per page, 1 to 100.", kind: .Integer, check: .Limit }
+}
+
+priv fn cursor_option() -> Opt {
+    Opt {
+        name: "cursor", value: "cursor", check: .Cursor
+        help: "Where the page starts: the `next_cursor` of the previous page."
+    }
+}
+
+priv fn page_options() -> Vec<Opt> { [limit_option(), cursor_option()] }
+
+priv fn path_option() -> Opt {
+    Opt {
+        name: "path", value: "path", repeatable: true, check: .ProjectPath
+        help: "Only what is in this document, or in the documents below this directory, relative to the project root."
+    }
+}
+
+priv fn relation_option() -> Opt {
+    Opt {
+        name: "relation", value: "name", repeatable: true
+        help: "Only edges of this relation: by its forward name those that leave, by its inverse name those that arrive."
+    }
+}
+
+/// The filters of `search` and `item list`, and their pages.
+priv fn filter_options() -> Vec<Opt> {
+    [
+        Opt { name: "type", value: "name", help: "Only items of this type.", repeatable: true },
+        Opt {
+            name: "field", value: "key=value", repeatable: true, check: .FieldFilter
+            help: "`<key>=<value>`: only items with this row."
+        },
+        relation_option(),
+        path_option(),
+        Opt { name: "id", value: "id-or-mid", help: "Only the items with this ID or MID.", repeatable: true },
+        limit_option(),
+        cursor_option(),
+    ]
+}
+
+priv fn title_option() -> Opt {
+    Opt { name: "title", value: "title", help: "The item's heading text: one line of Markdown.", check: .Title }
+}
+
+priv fn body_option() -> Opt {
+    Opt { name: "body", value: "text", help: "The item's body: Markdown of any number of lines." }
+}
+
+priv fn field_option() -> Opt {
+    Opt {
+        name: "field", value: "key=value", repeatable: true, check: .FieldValue
+        help: "`<key>=<value>`: a value of a field or of `Status`. The values of one key replace all its rows."
+    }
+}
+
+/// The `--id` of the query operations.
+priv fn id_option() -> Opt {
+    Opt {
+        name: "id", value: "id-or-mid", repeatable: true
+        help: "Only the rows about the item with this ID or MID."
+    }
+}
+
+priv fn input_option() -> Opt {
+    Opt {
+        name: "input", value: "name=value", repeatable: true, kind: .Inputs, check: .Input
+        help: "An input the entry lists: on the command line `<name>=<value>` for one value or `<name>=@<file>` for a JSON file of rows, relative to the working directory; in MCP an object from each input's name to one value or to its list of rows. A list for an input of one column can hold the values themselves."
+    }
+}
+
+priv fn complete_option() -> Opt {
+    Opt {
+        name: "complete", value: "input", repeatable: true
+        help: "An input that holds every record of its source, so that a record it lacks counts as missing rather than unavailable."
+    }
+}
+
+// @mara implements ADR-OUTPUT-CLI-ONLY
+priv fn output_option() -> Opt {
+    Opt { name: "output", value: "file", help: "", kind: .Output, check: .OutputFile }
+}
+
+/// The options of `query execute` and `query view`.
+priv fn rows_options() -> Vec<Opt> {
+    [id_option(), input_option(), complete_option(), limit_option(), cursor_option(), output_option()]
+}
+
+priv fn id_or_mid_argument() -> Argument { Argument { name: "id-or-mid", help: "The item's ID or MID." } }
+
+priv fn node_argument() -> Argument {
+    Argument {
+        name: "node"
+        help: "An item's ID or MID, `<path>:<line>` of an item, a narrative unit or a line of code, or the `<path>` of a document or code file."
+    }
+}
+
+priv fn item_argument() -> Argument {
+    Argument { name: "item", help: "The item: its ID, its MID or `<path>:<line>`." }
+}
+
+priv fn entry_argument() -> Argument {
+    Argument { name: "name", help: "The entry's name, as `query list` shows it." }
+}
+
+/// The arguments of `relation add` and `relation remove`.
+priv fn edge_arguments() -> Vec<Argument> {
+    [
+        Argument { name: "source", help: "The item whose table holds the row: its ID, its MID or `<path>:<line>`." },
+        Argument { name: "relation", help: "The relation's forward name, as the schema declares it." },
+        Argument { name: "target", help: "The item the row links to: its ID, its MID or `<path>:<line>`." },
+    ]
+}

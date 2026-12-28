@@ -1,0 +1,89 @@
+/// The test runners whose reports `results read` takes, as its options name them
+/// (`ADR-REPORTER-PROFILES`).
+namespace mara.cli
+
+pub struct Runner {
+    /// The runner, as `--reporter` names it.
+    pub name: str
+    /// What the help of `--reporter` says after its name.
+    pub help: str
+    /// The option that places the cases of its reports. Runners can share one.
+    pub option: Option<Opt>
+}
+
+/// Every runner, in the order in which the usage and messages name them and their options.
+pub fn runners() -> Vec<Runner> {
+    let source = Opt {
+        name: "source", value: "file", repeatable: true
+        help: "A file with the tests that ran, relative to the working directory. `lspec` and `blood` need each one."
+    }
+    [
+        Runner {
+            name: "nextest", help: ""
+            option: .Some(Opt {
+                name: "cargo-metadata", value: "file"
+                help: "The output of `cargo metadata --format-version 1 --no-deps`, relative to the working directory. nextest needs it."
+            })
+        },
+        Runner { name: "pytest", help: "", option: .None },
+        Runner { name: "vitest", help: " for its JSON report", option: .None },
+        Runner {
+            name: "go-test", help: " for the output of `go test -json`"
+            option: .Some(Opt {
+                name: "go-list", value: "file"
+                help: "The output of `go list -json` for the tested packages, relative to the working directory. `go-test` needs it."
+            })
+        },
+        Runner {
+            name: "bats", help: ""
+            option: .Some(Opt {
+                name: "base-path", value: "path", check: .BasePath
+                help: "The first test file or directory that Bats was given, relative to the working directory. Bats needs it."
+            })
+        },
+        Runner { name: "pg_prove", help: "", option: .None },
+        Runner { name: "lspec", help: " for its console report in color", option: .Some(source.clone()) },
+        Runner {
+            name: "apex", help: " for the JSON report of `sf apex run test`"
+            option: .Some(Opt {
+                name: "sfdx-project", value: "file"
+                help: "The `sfdx-project.json` of the tested Apex classes, relative to the working directory. `apex` needs it."
+            })
+        },
+        Runner { name: "blood", help: " for the output of `blood test --json`", option: .Some(source) },
+    ]
+}
+
+priv fn check_reporter(name: str) fails { Refused } {
+    let known: Vec<str> = []
+    for runner in runners() {
+        if runner.name == name { return }
+        known.push("`${runner.name}`")
+    }
+    fail Refused { why: "`$name` is no reporter that Mara reads: ${std.text.join(known, ", ")}" }
+}
+
+/// The options of `results read`: the reporter, each runner's option once, and what every runner
+/// takes.
+priv fn results_options() -> Vec<Opt> {
+    let help = "The runner that wrote the reports: "
+    let own: Vec<Opt> = []
+    let known = runners()
+    for index in 0..known.len() {
+        let runner = known[index]
+        help.push("`${runner.name}`${runner.help}")
+        let left = known.len() - index - 1
+        help.push(if left == 0 { "." } else if left == 1 { ", or " } else { ", " })
+        if runner.option is .Some(option) {
+            if !own.any({ earlier => earlier.name == option.name }) { own.push(option.clone()) }
+        }
+    }
+    let options: Vec<Opt> = [Opt { name: "reporter", value: "name", help, required: true, check: .Reporter }]
+    options.append_move(own)
+    options.push(Opt {
+        name: "candidate", value: "text", required: true, check: .Candidate
+        help: "The name of the exact source that was tested."
+    })
+    options.push(output_option())
+    options
+}

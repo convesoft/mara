@@ -56,10 +56,17 @@ function versionTest({ choices, status }) {
   return { status, cached: found.cached, stop: found.observation?.stop };
 }
 const COLD = ["status", "failed", "refused", "skipped", "executed", "cached"];
-const UNPORTED = "mara: this build in Blood answers only `mara --version`";
+const UNPORTED = "mara: error[unavailable-operation]: this build in Blood does not run `";
 const BROKEN = { status: 1, cached: false, stop: "Failed" };
 
 const names = ({ choices }) => choices.map(({ name }) => name).sort();
+
+/** The usage of the Rust build without the line of `project convert`, which must be there once. */
+function withoutConvert(usage) {
+  const parts = usage.split(/^ {2}mara project convert .*\n/m);
+  if (parts.length !== 2) throw new Error("the usage of Rust lists `project convert` not once");
+  return parts.join("");
+}
 
 /** The version of the workspace in Cargo.toml. */
 const VERSION = /^\[workspace\.package\]\nversion = "([^"]+)"$/m;
@@ -531,6 +538,8 @@ async function checkVersion(copy) {
     const unported =
       ported.status === 2 && ported.stdout === "" && ported.stderr.startsWith(UNPORTED);
     const expected = unported ? ported : await answer(args, rust);
+    // The usage of the port lacks the one operation that stays in Rust.
+    if (!args.length) expected.stdout = withoutConvert(expected.stdout);
     copy.row(`version/refuses-or-answers ${args.join(" ")}`, expected, ported);
   }
 

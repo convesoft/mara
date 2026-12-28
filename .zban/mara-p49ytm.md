@@ -1,6 +1,6 @@
 ---
 title: Match the CLI grammar and operation descriptions
-status: todo
+status: in-progress
 type: task
 tags:
   - blood
