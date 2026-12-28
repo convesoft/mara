@@ -23,6 +23,7 @@ Build with `dev build`, which writes `target/debug/mara`. Run one Rust suite wit
 | `dev check --root --variant assumptions` | `mara project validate` on a fresh build, and `zban check` (shorthand: `dev assumptions`). | 16 s | None. | None. |
 
 - `dev checks` runs `dev test`, `dev check` and `dev assumptions` before submission (about 50 s warm). Leave `NEXTEST_PROFILE` unset. Run `dev setup` once in a fresh worktree that T3 Code did not set up.
+- `dev doctor` checks the tools. After `dev setup`, run it as `PATH="$PWD/node_modules/.bin:$PATH" dev doctor`, because `dev-npm` is installed there. It also needs [`emcc`](docs/distribution.mara.md#build-soufflé), which the other commands need only on a cache miss.
 - When you begin an issue, start `scripts/refresh-coverage-baseline.sh` in the background. Merges from other machines leave this machine's main checkout stale. When that is current, it only pulls `main`.
 - A new machine needs the [test dependencies](docs/distribution.mara.md#continuous-integration). Cache the grammars with `mara code add rust`, then the same with `typescript`.
 - The checks copy Soufflé and its WebAssembly module from a [per-user cache](docs/distribution.mara.md#build-soufflé). Only a cache miss needs the Emscripten SDK, installed outside the checkout.
