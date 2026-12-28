@@ -6,7 +6,7 @@
 ///     is then empty is dropped.
 ///   - Each list of `Syntax` can come in any order. Entries of one list that cover the same bytes keep
 ///     the order given: the first of such declarations names it, so give declarations in the order in
-///     which the grammar's queries match. `CaptureReader` makes the lists from a grammar's captures so.
+///     which the grammar's queries match. `syntax_of` makes the lists from a grammar's captures so.
 ///   - No comment is inside another. Where comments overlap, a marker counts once for each of them.
 namespace engine.code
 

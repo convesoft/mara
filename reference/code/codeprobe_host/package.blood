@@ -1,0 +1,7 @@
+/// The native program of `codeprobe`: records on stdin.
+Package {
+    name: "codeprobe_host"
+    entry: "codeprobe_host.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "codeprobe", caps: [] }]
+}

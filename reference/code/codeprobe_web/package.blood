@@ -1,0 +1,7 @@
+/// The WebAssembly module of `codeprobe`.
+Package {
+    name: "codeprobe_web"
+    caps: []
+    deps: [Dep { name: "codeprobe", caps: [] }]
+    ffi: Ffi { symbols: ["codeprobe_run"] }
+}

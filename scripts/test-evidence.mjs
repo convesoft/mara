@@ -47,6 +47,7 @@ const standaloneChecks = {
   "reference/markdown.mjs": "dev verify markdown",
   "reference/toml.mjs": "dev verify toml",
   "reference/digest.mjs": "dev verify digest",
+  "reference/code.mjs": "dev verify code",
   ".agents/skills/verify-writes/Writes.tla": "dev verify writes",
 };
 
