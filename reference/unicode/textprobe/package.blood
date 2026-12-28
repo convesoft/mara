@@ -1,0 +1,2 @@
+/// Prints what `textnorm` answers, for reference/unicode.mjs. Not part of the port.
+Package { name: "textprobe", caps: [], deps: [Dep { name: "textnorm", caps: [] }] }

@@ -1,6 +1,6 @@
 ---
 title: Preserve Unicode comparisons and byte offsets in Blood
-status: todo
+status: in-progress
 type: task
 tags:
   - blood

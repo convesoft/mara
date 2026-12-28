@@ -1,0 +1,7 @@
+/// The native program of `textprobe`: records on stdin, or the argument `scalars`.
+Package {
+    name: "textprobe_host"
+    entry: "textprobe_host.main"
+    caps: [.Env, .Stdio]
+    deps: [Dep { name: "textprobe", caps: [] }]
+}

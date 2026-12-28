@@ -1,0 +1,9 @@
+/// The ways Mara compares Unicode text, as the Rust build does, with the data of Unicode 18.0.0. It
+/// has no host access and no dependency, so every package can use it. `scripts/unicode-tables.mjs`
+/// writes `tables.blood` and `conformance_tests.blood` from the files that `ucd.sha256` names.
+// @mara implements ADR-PORT-TEXT
+// @mara implements ADR-PORT-ENGINE
+Package {
+    name: "textnorm"
+    caps: []
+}

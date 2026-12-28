@@ -1,0 +1,7 @@
+/// The WebAssembly module of `textprobe`.
+Package {
+    name: "textprobe_web"
+    caps: []
+    deps: [Dep { name: "textprobe", caps: [] }]
+    ffi: Ffi { symbols: ["textprobe_run"] }
+}

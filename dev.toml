@@ -78,6 +78,8 @@ run = "node reference/blood.mjs {args}"
 [task.verify.variant.json]
 needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
 run = "node reference/json.mjs {args}"
+[task.verify.variant.unicode]
+run = "node reference/unicode.mjs {args}"
 
 # Whole processes, timed alone. The performance suite checks work counts and limits instead.
 [task.benchmark.variant.cli]
