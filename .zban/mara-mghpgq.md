@@ -26,3 +26,5 @@ Retain ADR-PORT-REFERENCE-DEFECTS checks of the final multibyte character for de
 ADR-PORT-CONVERSION leaves project convert exclusively in Rust. Keep legacy project detection, refusal without changes and accurate guidance to the Rust command. Do not expose a Blood conversion command, tool or API, or call Rust from Blood. Run the shared assertions and record conversion evidence separately under mara-7j7vjx.
 
 Retain the download controls in mara-dme363. Finish independent client work in mara-19zxmv, then require the settled outcomes before accepting the executable.
+
+Run mara-7j7vjx against the actual Blood executable. Check each shared part of CLI and MCP parity, prime, guide, selection, nested validation, init, no-network tests and the daemon browser listener. Exercise lookup of the absent command with no writes, and read a project produced by the Rust converter. Check all 322 raw cases and the dedicated Rust conversion results. The addon and browser module follow this gate.

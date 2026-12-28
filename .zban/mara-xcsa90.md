@@ -19,3 +19,5 @@ Check in disposable projects. Run hosts with all three Blood paths, browser and 
 Use ADR-PORT-ABI. Test the clock and random imports from the actual browser worker separately from the pure engine import check. Supply standard C headers and memory primitives without disabling safety checks.
 
 ADR-PORT-CONVERSION leaves project convert exclusively in Rust. Keep legacy project detection, refusal without changes and accurate guidance to the Rust command. Do not expose a Blood conversion command, tool or API, or call Rust from Blood. Run the shared assertions and record conversion evidence separately under mara-7j7vjx.
+
+Run the host checks of mara-7j7vjx on the Blood browser module, including client typing, Chromium parity and unavailable operations. Require every shared assertion that also mentions conversion. Retain all original checks on Rust.

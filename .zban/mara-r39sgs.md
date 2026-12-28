@@ -17,3 +17,5 @@ Mara items: ADR-PORT-BASELINE, ADR-PORT-CHECKS, ADR-PORT-HOSTS, ADR-PORT-SANDBOX
 Check in disposable projects. Require all suites with MARA_BIN, MARA_NODE_ADDON and MARA_BROWSER_MODULE, both CLI profiles, dev verify cli and writes, actual writer order, native sandbox checks, Rust and Blood benchmarks for cli, addon and browser, explained regressions and a final $interrogate with no open verified findings. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
 
 ADR-PORT-CONVERSION leaves project convert exclusively in Rust. Keep legacy project detection, refusal without changes and accurate guidance to the Rust command. Do not expose a Blood conversion command, tool or API, or call Rust from Blood. Run the shared assertions and record conversion evidence separately under mara-7j7vjx.
+
+Repeat the executable, Node and browser checks of mara-7j7vjx together on the same commit with all three selectors. Include every shared assertion and the full separate Rust conversion results.

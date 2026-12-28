@@ -19,3 +19,5 @@ Check in disposable projects. Select the actual .node via MARA_NODE_ADDON with M
 Use ADR-PORT-ABI and ADR-PORT-CALLS. Check exported failures on the calling thread, retain cleanup ownership and prove the next independent operation succeeds.
 
 ADR-PORT-CONVERSION leaves project convert exclusively in Rust. Keep legacy project detection, refusal without changes and accurate guidance to the Rust command. Do not expose a Blood conversion command, tool or API, or call Rust from Blood. Run the shared assertions and record conversion evidence separately under mara-7j7vjx.
+
+Run the host checks of mara-7j7vjx on the Blood addon, including client calls, type checking, parity, availability and each shared assertion that also mentions conversion. Retain all original checks on Rust.
