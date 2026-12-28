@@ -43,8 +43,9 @@ fn push_record(s: &str, out: &mut Vec<u8>) {
     field(out, "key ", &UniCase::new(s).to_folded_case());
     field(out, "name ", &label_name(s));
     field(out, "mid ", bit(is_mid(s)));
+    field(out, "trim ", s.trim());
     let start = s.len() - s.trim_start().len();
-    field(out, "trim ", &format!("{start} {}", start + s.trim().len()));
+    field(out, "ends ", &format!("{start} {}", s.trim_end().len()));
     for (at, word) in word_spans(s) {
         field(out, "at ", &format!("{at} {}", at + word.len()));
     }
