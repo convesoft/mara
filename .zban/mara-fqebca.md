@@ -1,0 +1,19 @@
+---
+title: Load and abandon the pinned WebAssembly grammars
+status: todo
+type: task
+tags:
+  - blood
+parent: mara-2h3wx1
+blocked_by:
+  - mara-4q8znw
+created_at: 2026-12-28T16:34:11Z
+---
+
+Port the actual grammar loader, module checks, worker ownership, queries and timeout behavior from the prototype branch and Rust. Keep tree-sitter 0.27.2 and Wasmtime 48.0.8. Bound loads, parses and abandoned workers. Match reloads and simultaneous callers.
+
+Mara items: ADR-PORT-GRAMMARS, ADR-GRAMMAR-WATCHDOG-THREAD, ADR-LIMIT-STOPS-NOT-CRASHES, REQ-TEST-DECLARATIONS, REQ-CODE-MARKER-LINKS.
+
+Check in disposable projects. Compare all 13 grammars, corpus and malformed inputs, missing and changed pins, shared timeouts, concurrent queries, delayed completion and recovery. Confirm controlled failures stay isolated. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
+
+Use ADR-PORT-CALLS. Set completion only after a callback succeeded. Exercise failure, late completion and unrelated success with the same worker registry.
