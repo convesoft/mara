@@ -1,0 +1,43 @@
+namespace predicates
+
+/// The steps of Blood's own machine to read `written`, and to search `text` with it. The search
+/// must find nothing, so that it reads the whole text.
+priv fn work(written: str, text: [u8]) -> (u64, u64) fails { regex.Refused } {
+    let start = std.perf.steps()
+    let matcher = expression(written)?
+    let ready = std.perf.steps()
+    assert !matcher.found_in(text)
+    (ready - start, std.perf.steps() - ready)
+}
+
+// Only a test with a tape runs in that machine, which counts steps. It draws nothing. Blood keeps
+// no verdict of a test that reads the count, so these stand apart from the pure tests.
+// @mara verifies ADR-PORT-PREDICATES
+test "a search grows in step with the text" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    // Expressions with many ways through one text, which a search that tries each would not end.
+    let many = [
+        "(?:a|a|aa)*b", "(?:(?:a*)*)*b", "a*a*a*a*b", "(?:a+)+$", "a{0,30}b", "\\b(?:a?){9}b",
+    ]
+    let written = many[seed % many.len()]
+    let texts: Vec<Vec<u8>> = []
+    for count in [400u64, 800u64] {
+        let text: Vec<u8> = Vec.filled(count, 'a')
+        text.push('c')
+        texts.push(move text)
+    }
+    let (once, twice) = (work(written, texts[0])?.1, work(written, texts[1])?.1)
+    assert once > 400 && twice * 10 <= once * 21
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "reading grows in step with the expression" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    let parts = ["ab", "(a)", "[a-f]", "\\s", "a|", "(?i:k)", "a{3}", "(?x: # c\n)"]
+    let part = parts[seed % parts.len()]
+    let (once, twice) = (work(repeated(part, 100), b"")?.0, work(repeated(part, 200), b"")?.0)
+    assert once > 100 && twice * 10 <= once * 23
+}
+
+/// `part` again and again, between ends that keep it from matching the empty text.
+priv fn repeated(part: str, count: u64) -> str { "x${nested(part, "", "", count)}y" }

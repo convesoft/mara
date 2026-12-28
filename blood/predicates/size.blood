@@ -1,0 +1,410 @@
+/// The size limit of the Rust crate `regex` 1.13.1, counted without building anything.
+///
+/// `Regex::new` gives regex-automata 0.4.18 a limit of 10 MiB for each NFA
+/// (`regex/src/builders.rs`). The builder there (`nfa/thompson/builder.rs`) counts 32 bytes for
+/// each state, 8 for each transition of a sparse state and 4 for each way out of a union, and fails
+/// once the sum passes the limit. The sum never falls, so only its end matters. `Core::new` builds
+/// a forward NFA and a reverse one, which has no capture states. An expression that a literal
+/// search answers alone has neither, so no size refuses it (`literals.blood`). These sizes hold on
+/// 64-bit targets.
+///
+/// Follows `nfa/thompson/compiler.rs`, `literal_trie.rs` and `map.rs` of regex-automata and
+/// `utf8.rs` of regex-syntax (MIT or Apache-2.0, Copyright (c) 2014 The Rust Project Developers).
+// @mara implements ADR-PORT-PREDICATES
+namespace predicates
+
+const SIZE_LIMIT: u64 = 10 * 1024 * 1024
+const STATE_BYTES: u64 = 32
+const TRANSITION_BYTES: u64 = 8
+const LINK_BYTES: u64 = 4
+
+/// How large the crate's larger NFA is, up to the first count past the limit asked for, and whether
+/// it builds none.
+@derive(Copy)
+pub struct Size { pub bytes: u64, pub literal: bool }
+
+/// Refuses the tree of an expression of `len` bytes that is too large for the crate.
+fn fits(hir: Hir, root: u64, len: u64) fails { regex.Refused } {
+    let size = size_of_tree(hir, root, SIZE_LIMIT)
+    if size.bytes > SIZE_LIMIT && !size.literal {
+        let why = "the compiled expression exceeds the limit of $SIZE_LIMIT bytes"
+        fail regex.Refused { from: 0, to: len, why }
+    }
+}
+
+/// The size of `written`, exact up to `limit`. `literal` is only told past the limit. No caller
+/// needs it to use an expression: it lets a comparison ask the crate for the same number.
+pub fn size_of(written: str, limit: u64) -> Size fails { regex.Refused } {
+    let (hir, root) = parsed(written)?
+    size_of_tree(hir, root, limit)
+}
+
+fn size_of_tree(hir: Hir, root: u64, limit: u64) -> Size {
+    let z = Sizer { limit, open: [], trie: [], slots: [], ways: [], round: 0 }
+    let forward = z.whole(hir, root, false)
+    let bytes = if forward > limit {
+        forward
+    } else {
+        std.num.max(forward, z.whole(hir, root, true))
+    }
+    Size { bytes, literal: bytes > limit && only_literals(hir, root) }
+}
+
+/// The states of one NFA so far, which also number the next, and the bytes that they hold besides.
+@derive(Copy)
+struct Count { states: u64, heap: u64 }
+
+fn Count.bytes(c: Count) -> u64 { c.states * STATE_BYTES + c.heap }
+
+fn Count.grow(mut c: Count, states: u64, heap: u64) {
+    c.states += states
+    c.heap += heap
+}
+
+/// `Compiler::compile` of one pattern.
+fn Sizer.whole(mut z: Sizer, h: Hir, root: u64, reverse: bool) -> u64 {
+    let n = h.nodes[root]
+    let c = Count { states: 0, heap: 0 }
+    // `(?s-u:.)*?` in front, or one empty state where the expression is anchored.
+    if if reverse {
+        n.at_end
+    } else {
+        n.at_start
+    } { c.grow(1, 0) } else {
+        c.grow(3, TRANSITION_BYTES + 2 * LINK_BYTES)
+    }
+    if !reverse { c.grow(1, 0) }
+    z.measure(h, root, reverse, mut c)
+    c.grow(if reverse { 1 } else { 2 }, 0)
+    c.bytes()
+}
+
+/// Counts the states of `id` in the order in which `Compiler::c` adds them. Stops past the limit.
+/// It goes as deep as the expression nests, which `parsed` limits.
+fn Sizer.measure(mut z: Sizer, h: Hir, id: u64, reverse: bool, mut c: Count) {
+    if c.bytes() > z.limit { return }
+    let n = h.nodes[id]
+    let size = n.to - n.from
+    match n.kind {
+        EMPTY => c.grow(1, 0),
+        LITERAL => c.grow(size, 0),
+        BYTES => c.grow(2, size * TRANSITION_BYTES),
+        CHARS => if h.ascii(n) {
+            c.grow(2, size * TRANSITION_BYTES)
+        } else if reverse {
+            z.chars_reverse(h, n, mut c)
+        } else {
+            z.chars_forward(h, n, mut c)
+        },
+        LOOK => c.grow(1, 0),
+        REPEAT => z.repeat(h, n, reverse, mut c),
+        CAPTURE => {
+            if !reverse { c.grow(1, 0) }
+            z.measure(h, h.kids[n.from], reverse, mut c)
+            if !reverse { c.grow(1, 0) }
+        }
+        CONCAT => for k in 0..size {
+            z.measure(h, h.kids[if reverse { n.to - 1 - k } else { n.from + k }], reverse, mut c)
+        },
+        _ => {
+            let literals = for k in n.from..n.to {
+                if h.nodes[h.kids[k]].kind != LITERAL { break false }
+            } else {
+                true
+            }
+            if literals {
+                z.literals(h, n, reverse, mut c)
+                return
+            }
+            c.grow(0, size * LINK_BYTES)
+            for k in 0..size {
+                z.measure(h, h.kids[n.from + k], reverse, mut c)
+                // The union and its end follow the second branch.
+                if k == 1 { c.grow(2, 0) }
+            }
+        }
+    }
+}
+
+/// `count` copies of `id`, each after `states` more states with `heap` more bytes.
+fn Sizer.copies(
+    mut z: Sizer,
+    h: Hir,
+    id: u64,
+    count: u64,
+    states: u64,
+    heap: u64,
+    reverse: bool,
+    mut c: Count,
+) {
+    if count == 0 { return }
+    if h.nodes[id].wide {
+        for _ in 0..count {
+            if c.bytes() > z.limit { return }
+            c.grow(states, heap)
+            z.measure(h, id, reverse, mut c)
+        }
+        return
+    }
+    // Without a class past ASCII every copy is as large as the first. Below the limit the product
+    // fits in 64 bits.
+    let first = c
+    c.grow(states, heap)
+    z.measure(h, id, reverse, mut c)
+    if c.bytes() > z.limit { return }
+    c.grow((c.states - first.states) * (count - 1), (c.heap - first.heap) * (count - 1))
+}
+
+/// `c_repetition`.
+fn Sizer.repeat(mut z: Sizer, h: Hir, n: Node, reverse: bool, mut c: Count) {
+    let sub = h.kids[n.from]
+    let link = 2 * LINK_BYTES
+    if n.min == 0 && n.max == 1 {
+        c.grow(1, link)
+        z.measure(h, sub, reverse, mut c)
+        c.grow(1, 0)
+    } else if n.max == NONE {
+        if n.min > 0 {
+            z.copies(h, sub, n.min, 0, 0, reverse, mut c)
+            c.grow(1, link)
+        } else if h.nodes[sub].shortest != NONE && h.nodes[sub].shortest > 0 {
+            c.grow(1, link)
+            z.measure(h, sub, reverse, mut c)
+        } else {
+            // `x*` where `x` can be empty is `(x+)?`.
+            z.measure(h, sub, reverse, mut c)
+            c.grow(3, 2 * link)
+        }
+    } else {
+        if n.min == 0 { c.grow(1, 0) } else { z.copies(h, sub, n.min, 0, 0, reverse, mut c) }
+        if n.min == n.max { return }
+        c.grow(1, 0)
+        z.copies(h, sub, n.max - n.min, 1, link, reverse, mut c)
+    }
+}
+
+@derive(Copy)
+struct Way { start: u8, end: u8, next: u64 }
+
+/// A node of the UTF-8 automaton whose last way still waits for its goal.
+struct Waiting { ways: Vec<Way>, last: Option<(u8, u8)> }
+
+/// A slot of one of the caches that regex-automata keeps while it writes a class of characters. A
+/// slot takes one entry, so whether a state is shared depends on the numbers of the states.
+@derive(Copy)
+struct Slot { round: u64, from: u64, to: u64, state: u64 }
+
+/// What counting reuses.
+struct Sizer {
+    limit: u64,
+    open: Vec<(u32, u32)>,
+    trie: Vec<Letter>,
+    slots: Vec<Slot>,
+    ways: Vec<Way>,
+    round: u64,
+}
+
+/// A state of regex-automata's `LiteralTrie`: its byte and next sibling, then the first way of its
+/// current chunk, how many that has, how many chunks ended before it, and whether it has any way.
+@derive(Copy)
+struct Letter { byte: u8, next: u64, first: u64, count: u64, chunks: u64, parent: bool }
+
+/// The states of an alternation of literals only: a trie, from the end of the literals in reverse.
+/// A literal that ends at a state closes its chunk of ways, so a later one does not share them.
+fn Sizer.literals(mut z: Sizer, h: Hir, n: Node, reverse: bool, mut c: Count) {
+    let bare: Letter = Letter {
+        byte: 0,
+        next: NONE,
+        first: NONE,
+        count: 0,
+        chunks: 0,
+        parent: false,
+    }
+    z.trie.clear()
+    z.trie.push(bare)
+    c.grow(1, 0)
+    for k in n.from..n.to {
+        if c.bytes() > z.limit { return }
+        let l: Node = h.nodes[h.kids[k]]
+        let at: u64 = 0
+        for i in 0..l.to - l.from {
+            let byte: u8 = h.bytes[if reverse { l.to - 1 - i } else { l.from + i }]
+            let way: u64 = z.trie[at].first
+            while way != NONE && z.trie[way].byte != byte { way = z.trie[way].next }
+            if way == NONE {
+                way = z.trie.len()
+                let up: Letter = z.trie[at]
+                z.trie.push(Letter { byte, next: up.first, ..bare })
+                // Its union, with a way to the end for each closed chunk.
+                if !up.parent { c.grow(1, up.chunks * LINK_BYTES) }
+                // The chunk is a range, or a sparse state from its second way on.
+                if up.count == 0 {
+                    c.grow(1, LINK_BYTES)
+                } else {
+                    c.grow(0, if up.count == 1 { 2 * TRANSITION_BYTES } else { TRANSITION_BYTES })
+                }
+                z.trie[at] = Letter { first: way, count: up.count + 1, parent: true, ..up }
+            }
+            at = way
+        }
+        let end: Letter = z.trie[at]
+        if end.parent {
+            c.grow(0, LINK_BYTES)
+            z.trie[at] = Letter { first: NONE, count: 0, chunks: end.chunks + 1, ..end }
+        } else if end.chunks == 0 {
+            z.trie[at] = Letter { chunks: 1, ..end }
+        }
+    }
+}
+
+/// Byte ranges that match characters one after the other: `Utf8Sequence` of regex-syntax.
+@derive(Copy)
+struct Sequence { low: [u8; 4], high: [u8; 4], len: u64 }
+
+/// The next of the sequences for the character ranges in `open`: `Utf8Sequences::next`.
+fn next_sequence(mut open: Vec<(u32, u32)>) -> Option<Sequence> {
+    while open.len() > 0 {
+        let (low, high) = open[open.len() - 1]
+        open.truncate(open.len() - 1)
+        while true {
+            if low < 0xe000 && high > 0xd7ff {
+                open.push((0xe000, high))
+                high = 0xd7ff
+                continue
+            }
+            if low > high { break }
+            let end = first_part_end(low, high)
+            if end < high {
+                open.push((end + 1, high))
+                high = end
+                continue
+            }
+            let (l, len) = encode(low)
+            let (h, _) = encode(high)
+            return .Some(Sequence { low: l, high: h, len })
+        }
+    }
+    .None
+}
+
+/// The last character of the first part of low..=high that one sequence can match, or `high` where
+/// one matches them all.
+fn first_part_end(low: u32, high: u32) -> u32 {
+    // Sequences have one length.
+    for max in [0x7fu32, 0x7ff, 0xffff] { if low <= max && max < high { return max } }
+    if high <= 0x7f { return high }
+    // Where two characters differ in one byte, all later bytes span every value.
+    for later in [0x3fu32, 0xfff, 0x3ffff] {
+        if low / (later + 1) == high / (later + 1) { continue }
+        if low & later != 0 { return low | later }
+        if high & later != later { return high - (high & later) - 1 }
+    }
+    high
+}
+
+const HASH_START: u64 = 14695981039346656037
+
+fn hashed(h: u64, x: u64) -> u64 { (h ^ x).wrapping_mul(1099511628211) }
+
+/// Begins a cache: every slot of an earlier round is free.
+fn Sizer.begin(mut z: Sizer) {
+    let free = Slot { round: 0, from: 0, to: 0, state: 0 }
+    if z.slots.len() == 0 { z.slots = Vec.filled(10_000, free) }
+    z.ways.clear()
+    z.round += 1
+}
+
+/// A class of characters backwards: `Compiler::c_unicode_class_reverse_with_suffix`, 1,000 slots.
+fn Sizer.chars_reverse(mut z: Sizer, h: Hir, n: Node, mut c: Count) {
+    z.begin()
+    let goal: u64 = c.states + 1
+    c.grow(2, 0)
+    for k in n.from..n.to {
+        let open: Vec<(u32, u32)> = [h.ranges[k]]
+        while next_sequence(mut open) is .Some(s) {
+            let end: u64 = goal
+            for i in 0..s.len {
+                let bytes: u64 = s.low[i].to_u64() * 256 + s.high[i].to_u64()
+                let at: u64 = hashed(
+                    hashed(hashed(HASH_START, end), s.low[i].to_u64()),
+                    s.high[i].to_u64(),
+                ) % 1_000
+                let slot: Slot = z.slots[at]
+                if slot.round == z.round && slot.from == end && slot.to == bytes {
+                    end = slot.state
+                    continue
+                }
+                z.slots[at] = Slot { round: z.round, from: end, to: bytes, state: c.states }
+                end = c.states
+                c.grow(1, 0)
+            }
+            c.grow(0, LINK_BYTES)
+        }
+    }
+}
+
+/// A class of characters forwards: `Utf8Compiler` of regex-automata, 10,000 slots.
+fn Sizer.chars_forward(mut z: Sizer, h: Hir, n: Node, mut c: Count) {
+    z.begin()
+    let goal: u64 = c.states
+    c.grow(1, 0)
+    let waiting: Vec<Waiting> = []
+    waiting.push(Waiting { ways: [], last: .None })
+    for k in n.from..n.to {
+        let open: Vec<(u32, u32)> = [h.ranges[k]]
+        while next_sequence(mut open) is .Some(s) {
+            let shared: u64 = 0
+            while shared < s.len && shared < waiting.len() {
+                let .Some(last) = waiting[shared].last else { break }
+                if last.0 != s.low[shared] || last.1 != s.high[shared] { break }
+                shared += 1
+            }
+            z.freeze(mut waiting, shared, goal, mut c)
+            waiting[shared].last = .Some((s.low[shared], s.high[shared]))
+            for i in shared + 1..s.len {
+                waiting.push(Waiting { ways: [], last: .Some((s.low[i], s.high[i])) })
+            }
+        }
+    }
+    z.freeze(mut waiting, 0, goal, mut c)
+    let _ = z.shared_state(waiting[0].ways, mut c)
+}
+
+/// Gives every node of `waiting` past `keep` its state, and the node there its goal.
+fn Sizer.freeze(mut z: Sizer, mut waiting: Vec<Waiting>, keep: u64, goal: u64, mut c: Count) {
+    let next: u64 = goal
+    while true {
+        let top: u64 = waiting.len() - 1
+        if waiting[top].last is .Some(last) {
+            waiting[top].ways.push(Way { start: last.0, end: last.1, next })
+            waiting[top].last = .None
+        }
+        if top <= keep { return }
+        next = z.shared_state(waiting[top].ways, mut c)
+        waiting.truncate(top)
+    }
+}
+
+/// The state with `ways`, the cached one if its slot still holds it.
+fn Sizer.shared_state(mut z: Sizer, ways: Vec<Way>, mut c: Count) -> u64 {
+    let h: u64 = HASH_START
+    for w in ways { h = hashed(hashed(hashed(h, w.start.to_u64()), w.end.to_u64()), w.next) }
+    let at: u64 = h % 10_000
+    let slot: Slot = z.slots[at]
+    if slot.round == z.round && slot.to - slot.from == ways.len() {
+        let equal = for i in 0..ways.len() {
+            let a: Way = z.ways[slot.from + i]
+            let b: Way = ways[i]
+            if a.start != b.start || a.end != b.end || a.next != b.next { break false }
+        } else {
+            true
+        }
+        if equal { return slot.state }
+    }
+    let from: u64 = z.ways.len()
+    for w in ways { z.ways.push(w) }
+    let state: u64 = c.states
+    z.slots[at] = Slot { round: z.round, from, to: z.ways.len(), state }
+    c.grow(1, ways.len() * TRANSITION_BYTES)
+    state
+}

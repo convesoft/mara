@@ -1,0 +1,50 @@
+/// The limits of regex 1.13.1 on nesting and size. Every expected value is the crate's own answer.
+namespace predicates
+
+fn bytes_of(written: str) -> u64 fails { regex.Refused } { size_of(written, SIZE_LIMIT)?.bytes }
+
+fn nested(open: str, inner: str, close: str, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(open) }
+    out.push(inner)
+    for _ in 0..count { out.push(close) }
+    out
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "an expression has the size that the crate counts" {
+    assert bytes_of("")? == 240
+    assert bytes_of("^\\w+$")? > bytes_of("(?-u:^\\w+$)")?
+    assert bytes_of("(?-u:^\\w+$)")? == 328
+    assert bytes_of("(?P<name>a)b")? == 336
+    assert bytes_of("(?-u:\\W)")? == 312
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "the limit itself is allowed and one state more is not" {
+    assert bytes_of("^a{327674}$")? == SIZE_LIMIT
+    assert accepts("^a{327674}$") && !accepts("^a{327675}$")
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "the shipped expressions are far below the limit" {
+    for e in ["^test_", "^(require)$", "^(describe|it|test)$"] { assert bytes_of(e)? < 4096 }
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a literal search has no size" {
+    // The second branch never matches, so the crate only looks for `a`.
+    let e = "a|[^\\s\\S]{200000}"
+    assert accepts(e)
+    assert !accepts("^(?:$e)") && !accepts("($e)")
+    // It looks for literals of up to 100 bytes, so a longer one has a size.
+    assert !accepts(nested("test_case_", "", "", 33000))
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "syntax nests 250 deep at most" {
+    for pair in [("(?:", ")"), ("(", ")"), ("[", "]"), ("", "*"), ("", "{1}")] {
+        assert accepts(nested(pair.0, "a", pair.1, 250))
+        assert !accepts(nested(pair.0, "a", pair.1, 251))
+    }
+}

@@ -1,0 +1,88 @@
+/// Sets of characters or bytes, as ordered ranges from a first to a last member that do not touch.
+/// Characters skip the surrogates.
+///
+/// Follows `hir/interval.rs` of regex-syntax (MIT or Apache-2.0, Copyright (c) 2014 The Rust
+/// Project Developers; see LICENSE-REGEX-MIT and LICENSE-REGEX-APACHE).
+namespace predicates
+
+/// `IntervalSet::canonicalize`: sorted, and joined where one range touches the next.
+fn canonical(move set: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    let ordered = for i in 1..std.num.max(set.len(), 1) {
+        if set[i].0 <= set[i - 1].1 + 1 { break false }
+    } else {
+        true
+    }
+    if ordered { return set }
+    set.sort()
+    let out: Vec<(u32, u32)> = []
+    for r in set {
+        let n = out.len()
+        if n > 0 && r.0 <= out[n - 1].1 + 1 {
+            out[n - 1] = (out[n - 1].0, std.num.max(out[n - 1].1, r.1))
+        } else {
+            out.push(r)
+        }
+    }
+    out
+}
+
+fn after(kind: u8, c: u32) -> u32 { if kind == CHARS && c == 0xd7ff { 0xe000 } else { c + 1 } }
+fn before(kind: u8, c: u32) -> u32 { if kind == CHARS && c == 0xe000 { 0xd7ff } else { c - 1 } }
+
+/// `IntervalSet::negate`. Two ranges that meet across the surrogates leave their own two ends, as
+/// in the crate.
+fn negate(kind: u8, set: [(u32, u32)]) -> Vec<(u32, u32)> {
+    let top = if kind == CHARS { 0x10ffffu32 } else { 255u32 }
+    if set.len() == 0 { return [(0u32, top)] }
+    let out: Vec<(u32, u32)> = []
+    if set[0].0 > 0 { out.push((0u32, before(kind, set[0].0))) }
+    for i in 1..set.len() {
+        let low = after(kind, set[i - 1].1)
+        let high = before(kind, set[i].0)
+        out.push((std.num.min(low, high), std.num.max(low, high)))
+    }
+    if set[set.len() - 1].1 < top { out.push((after(kind, set[set.len() - 1].1), top)) }
+    out
+}
+
+fn intersect(a: [(u32, u32)], b: [(u32, u32)]) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let i = 0u64
+    let j = 0u64
+    while i < a.len() && j < b.len() {
+        let low = std.num.max(a[i].0, b[j].0)
+        let high = std.num.min(a[i].1, b[j].1)
+        if low <= high { out.push((low, high)) }
+        if a[i].1 < b[j].1 { i += 1 } else { j += 1 }
+    }
+    out
+}
+
+fn subtract(kind: u8, a: [(u32, u32)], b: [(u32, u32)]) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let j = 0u64
+    for r in a {
+        let (low, high) = r
+        while j < b.len() && b[j].1 < low { j += 1 }
+        let k = j
+        let left = true
+        while k < b.len() && b[k].0 <= high {
+            if b[k].0 > low { out.push((low, before(kind, b[k].0))) }
+            if b[k].1 >= high {
+                left = false
+                break
+            }
+            low = after(kind, b[k].1)
+            k += 1
+        }
+        if left { out.push((low, high)) }
+    }
+    out
+}
+
+fn union(a: [(u32, u32)], b: [(u32, u32)]) -> Vec<(u32, u32)> {
+    let all: Vec<(u32, u32)> = Vec.with_capacity(a.len() + b.len())
+    for r in a { all.push(r) }
+    for r in b { all.push(r) }
+    canonical(move all)
+}

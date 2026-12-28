@@ -1,0 +1,214 @@
+/// Classes in brackets, with their nested classes and set operations.
+///
+/// Follows `ast/parse.rs` and `hir/translate.rs` of regex-syntax (MIT or Apache-2.0, Copyright (c)
+/// 2014 The Rust Project Developers; see LICENSE-REGEX-MIT and LICENSE-REGEX-APACHE).
+namespace predicates
+
+/// What a class bracket or the operator in it waits for.
+struct Bracket { set: Vec<(u32, u32)>, count: u64, height: u64, op: u8, negated: bool }
+
+/// The node of a class that is written from `from` to here, shared with an earlier one that is
+/// written the same.
+fn Reader.class_node(mut r: Reader, kind: u8, set: [(u32, u32)], from: u64) -> u64 {
+    let key = std.bytes.Bytes.new()
+    // The flags that change what a class means. The rest of the key is its text.
+    let flags = [r.m.fold, r.m.dot_all, r.m.crlf]
+    let mode = kind
+    for i in 0..flags.len() { if flags[i] { mode += 8u8 << i.to_u8() } }
+    key.push_byte(mode)
+    for i in from..r.at {
+        let (bytes, n) = encode(r.c[i])
+        key.push_bytes(bytes[0..n])
+    }
+    let text = key.to_str() catch { Malformed { .. } => return r.hir.class(kind, set) }
+    // With `x` a comment may end what is read as one class and not another; its text is part of the
+    // key.
+    if r.seen.lookup(text) is .Some(node) { return node }
+    let node = r.hir.class(kind, set)
+    r.seen.insert(move text, node)
+    node
+}
+
+/// The character of a literal in a class.
+fn Reader.member(r: Reader, a: Atom) -> u32 fails { regex.Refused } {
+    if a.what != IS_CHAR { fail no(r.at, "a range has a class for an end") }
+    if !r.m.unicode && a.char >= 0x80 && !a.raw {
+        fail no(r.at, "a class of bytes has a character past ASCII")
+    }
+    a.char
+}
+
+/// A class in brackets, and how deep its syntax tree is.
+fn Reader.bracketed(mut r: Reader) -> (Vec<(u32, u32)>, u64) fails { regex.Refused } {
+    let from = r.at
+    let kind = r.kind()
+    // The set that is being read, how many items it has and how deep the deepest is.
+    let set: Vec<(u32, u32)> = []
+    let count = 0u64
+    let height = 0u64
+    let stack: Vec<Bracket> = []
+    while true {
+        r.space()
+        if r.done() { fail no(from, "a class is not closed") }
+        let c = r.c[r.at]
+        if c == '[' {
+            if stack.len() > 0 {
+                if r.named() is .Some(found) {
+                    let (members, negated) = found
+                    let one = r.folded(kind, members.clone())
+                    r.gather(mut set, if negated { negate(kind, one) } else { one })
+                    count += 1
+                    continue
+                }
+            }
+            if !r.next() { fail no(from, "a class is not closed") }
+            let negated = r.c[r.at] == '^'
+            if negated && !r.next() { fail no(from, "a class is not closed") }
+            stack.push(Bracket { set: std.mem.take(mut set), count, height, op: 0, negated })
+            count = 0
+            height = 0
+            while r.c[r.at] == '-' {
+                set = [(45u32, 45u32)]
+                count += 1
+                if !r.next() { fail no(from, "a class is not closed") }
+            }
+            if count == 0 && r.c[r.at] == ']' {
+                set.push((93u32, 93u32))
+                count = 1
+                if !r.next() { fail no(from, "a class is not closed") }
+            }
+        } else if c == ']' {
+            height = r.apply(kind, mut stack, mut set, count, height)
+            let b = stack.pop() catch { NotFound { .. } => fail no(from, "a class is not open") }
+            r.at += 1
+            let whole = r.folded(kind, std.mem.take(mut set))
+            if b.negated { whole = negate(kind, whole) }
+            if height >= NEST_LIMIT {
+                fail no(r.at, "the expression nests deeper than $NEST_LIMIT")
+            }
+            if stack.len() == 0 { return (whole, height + 1) }
+            set = b.set.clone()
+            r.gather(mut set, whole)
+            count = b.count + 1
+            height = std.num.max(b.height, height + 1)
+        } else if r.follows("&&") || r.follows("--") || r.follows("~~") {
+            r.at += 2
+            height = r.apply(kind, mut stack, mut set, count, height)
+            let op = c.to_u8()
+            stack.push(Bracket { set: std.mem.take(mut set), count: 1, height, op, negated: false })
+            count = 0
+            height = 0
+        } else {
+            let first = r.class_atom()?
+            r.space()
+            if r.done() { fail no(from, "a class is not closed") }
+            count += 1
+            if r.c[r.at] != '-' || r.beyond() == ']' || r.beyond() == '-' {
+                if first.what == IS_LOOK { fail no(r.at, "a class has an assertion") }
+                if first.what == IS_CLASS { r.gather(mut set, first.set) } else {
+                    let one = r.member(first)?
+                    r.gather(mut set, [(one, one)])
+                }
+                continue
+            }
+            if !r.next() { fail no(from, "a class is not closed") }
+            let last = r.class_atom()?
+            let low = r.member(first)?
+            let high = r.member(last)?
+            if low > high { fail no(r.at, "a range ends before it starts") }
+            r.gather(mut set, [(low, high)])
+        }
+    }
+    fail no(from, "a class is not closed")
+}
+
+/// Adds `more` to the ranges of a class, which stay as they come until there are twice as many as
+/// were left the last time. So a class that repeats itself takes time for its length and not for
+/// its square. `apply` ends it.
+fn Reader.gather(mut r: Reader, mut set: Vec<(u32, u32)>, more: [(u32, u32)]) {
+    for x in more {
+        let n = set.len()
+        if n > 0 && x.0 >= set[n - 1].0 && x.0 <= set[n - 1].1 + 1 {
+            set[n - 1] = (set[n - 1].0, std.num.max(set[n - 1].1, x.1))
+        } else {
+            set.push(x)
+        }
+    }
+    if set.len() < r.room { return }
+    set = canonical(std.mem.take(mut set))
+    r.room = std.num.max(512, set.len() * 2)
+}
+
+fn Reader.class_atom(mut r: Reader) -> Atom fails { regex.Refused } {
+    let c = r.c[r.at]
+    if c == '\\' { return r.escape()? }
+    r.at += 1
+    Atom { what: IS_CHAR, char: c }
+}
+
+/// Ends the operand in `set`: joins its items, and applies the operator before it. The height of
+/// the result.
+fn Reader.apply(
+    mut r: Reader,
+    kind: u8,
+    mut stack: Vec<Bracket>,
+    mut set: Vec<(u32, u32)>,
+    count: u64,
+    height: u64,
+) -> u64 {
+    set = canonical(std.mem.take(mut set))
+    let own = if count > 1 { height + 1 } else { height }
+    if stack[stack.len() - 1].op == 0 { return own }
+    let b = stack.pop() catch { NotFound { .. } => return own }
+    let left = r.folded(kind, b.set.clone())
+    let right = r.folded(kind, std.mem.take(mut set))
+    set = if b.op == '&' {
+        intersect(left, right)
+    } else if b.op == '-' {
+        subtract(kind, left, right)
+    } else {
+        subtract(kind, union(left, right), intersect(left, right))
+    }
+    std.num.max(b.height, own) + 1
+}
+
+/// `maybe_parse_ascii_class`: the members of `[:name:]` and whether it is negated. An unknown name
+/// is no such class, and leaves `r.at` where it was.
+fn Reader.named(mut r: Reader) -> Option<(Vec<(u32, u32)>, bool)> {
+    if !r.follows("[:") { return .None }
+    let i = r.at + 2
+    let negated = i < r.c.len() && r.c[i] == '^'
+    if negated { i += 1 }
+    let name = ""
+    while i < r.c.len() && r.c[i] != ':' {
+        if r.c[i] >= 0x80 || name.len() > 8 { return .None }
+        name.push_byte(r.c[i].to_u8() & 127)
+        i += 1
+    }
+    if i + 1 >= r.c.len() || r.c[i + 1] != ']' { return .None }
+    let members = named_set(name)
+    if members.len() == 0 { return .None }
+    r.at = i + 2
+    .Some((members, negated))
+}
+
+/// The members of an ASCII class, or none if no class has the name.
+fn named_set(name: str) -> Vec<(u32, u32)> {
+    match name {
+        "alnum" => [(48u32, 57u32), (65u32, 90u32), (97u32, 122u32)],
+        "alpha" => [(65u32, 90u32), (97u32, 122u32)],
+        "ascii" => [(0u32, 127u32)],
+        "blank" => [(9u32, 9u32), (32u32, 32u32)],
+        "cntrl" => [(0u32, 31u32), (127u32, 127u32)],
+        "digit" => [(48u32, 57u32)],
+        "graph" => [(33u32, 126u32)],
+        "lower" => [(97u32, 122u32)],
+        "print" => [(32u32, 126u32)],
+        "punct" => [(33u32, 47u32), (58u32, 64u32), (91u32, 96u32), (123u32, 126u32)],
+        "space" => [(9u32, 13u32), (32u32, 32u32)],
+        "upper" => [(65u32, 90u32)],
+        "word" => perl('w', false),
+        "xdigit" => [(48u32, 57u32), (65u32, 70u32), (97u32, 102u32)],
+        _ => [],
+    }
+}

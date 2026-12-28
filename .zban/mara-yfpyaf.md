@@ -1,6 +1,6 @@
 ---
 title: Evaluate text predicates of grammar queries in Blood
-status: todo
+status: in-progress
 type: task
 tags:
   - blood
