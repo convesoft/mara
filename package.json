@@ -5,9 +5,9 @@
   "scripts": {},
   "dependencies": {},
   "devDependencies": {
-    "@convesoft/dev": "0.5.0",
-    "@convesoft/dev-cargo": "0.5.0",
-    "@convesoft/dev-npm": "0.5.0",
+    "@convesoft/dev": "0.5.1",
+    "@convesoft/dev-cargo": "0.5.1",
+    "@convesoft/dev-npm": "0.5.1",
     "@convesoft/zban": "1.0.0",
     "@types/node": "^24.0.0",
     "oxfmt": "^0.79.0",
