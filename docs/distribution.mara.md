@@ -289,6 +289,53 @@ dev verify cli /path/to/mara
 - To compare its speed and memory with those of the Rust version, use [`dev benchmark cli`](performance.mara.md#compare-executables). For the Node addon and the browser module, use [`dev benchmark addon` and `dev benchmark browser`](performance.mara.md#compare-addons-and-browser-modules).
 - The cases `wording/` hold the messages of the TOML library, and `markdown/` generated documents, on which a parser of another library can differ.
 
+### Build the native libraries of the port
+
+[`scripts/native/build.sh`](../scripts/native/build.sh) builds tree-sitter with Wasmtime, curl and OpenSSL as static libraries for the Blood executable, against glibc 2.35 as [ADR-PORT-TARGETS](#01MAYRBG0ENF3N7S5X619BR20H) requires. It cross-compiles both targets on one machine:
+
+```sh
+dev exec scripts/native/build.sh x64
+dev exec scripts/native/build.sh arm64
+BLOOD_CC="$PWD/target/native/x64/bin/clang" scripts/blood build ENTRY --release \
+  --target x86_64-unknown-linux-gnu -o ../target/OUTPUT
+```
+
+- Each build writes `target/native/<target>/` and prints the path of its `bin/clang`. Use that compiler as `BLOOD_CC`. It selects the headers, the libraries and the C library of Ubuntu 22.04. You can move the directory as a whole.
+- The build needs Cargo and rustc of `rust-toolchain.toml`, Node, Clang, LLD, `llvm-ar`, `llvm-ranlib`, CMake, Make, Perl, curl, jq, tar, xz and zstd. The first build needs the network.
+- A part whose inputs did not change is not built again. Builds of one target in one checkout take turns, and the two targets can build at once. `bin/clang` is missing until every part is built, so no program can link an unfinished build. Run the script again after a failure or an interruption.
+
+**Pins.** [`sources.tsv`](../scripts/native/sources.tsv) holds the URL and SHA-256 of each archive. The build checks the checksum before each use, also for a cached download in `${XDG_CACHE_HOME:-~/.cache}/mara-build/native/`, and stops on a mismatch.
+
+| Source | Version | Pinned in |
+| --- | --- | --- |
+| tree-sitter, Wasmtime, Cranelift | 0.27.2, 48.0.8, 0.135.8 | `Cargo.lock`, as for the Rust build. Cargo checks the crates when it downloads them. |
+| curl | 8.24.0 | `sources.tsv` |
+| OpenSSL | 3.5.10 | `sources.tsv` |
+| Rust standard library for the target | 1.100.0, the version of `rust-toolchain.toml` | `sources.tsv` |
+| glibc, libgcc and kernel headers of Ubuntu 22.04 | 2.35-0ubuntu3.20, 11.4.0-1ubuntu1~22.04.5, 5.15.0-217.227 | `sources.tsv` |
+
+The compilers and build tools of the machine are not pinned. When you change the Rust toolchain, update `rust-std` and the `std-*.crate` rows of `sources.tsv` with it. The build refuses a `rust-std` of another version or commit.
+
+**Checks.** `dev verify native` builds both targets and runs programs that link the libraries in the stock Ubuntu 22.04, arm64 under QEMU. They parse a source with every pinned grammar and check the certificate and host name of TLS servers. Programs with relative relocations, for a newer glibc or for a newer CPU must fail, and so must a build with a changed source. The check also needs Blood, OpenSSL, a glibc above 2.35, rootless Podman and QEMU's static user emulation with its arm64 binfmt entry. It does not show that an arm64 kernel accepts the executable. [`scripts/native/check-elf.sh`](../scripts/native/check-elf.sh) checks one program without running it.
+
+**Audit scope.** curl and OpenSSL have been audited, but no audit covers the exact versions that Mara links.
+
+| Library | Audits | Not covered |
+| --- | --- | --- |
+| curl 8.24.0 | [Cure53 2016, Trail of Bits 2022 and 2024 (HTTP/3), Trail of Bits and AISLE 2026](https://curl.se/docs/audits.html). AISLE examined 8.17.0 up to the 8.23.0 development cycle. | Changes in 8.24.0 |
+| OpenSSL 3.5.10 | [Quarkslab, 1.1.1, TLS 1.3 and random numbers](https://ostif.org/the-ostif-and-quarkslab-audit-of-openssl-is-complete/). [Trail of Bits, 3.1.2, libcrypto only](https://openssl-library.org/post/2024-05-02-ostif/). | Changes since those versions, and `libssl` of the 3.x releases |
+
+The libraries hold no root certificates and read no `openssl.cnf`. curl speaks HTTP/1.1 over `http` and `https` alone, with TLS 1.2 or 1.3. The program has to supply the roots.
+
+**Licenses.** A package with a program that links these libraries must carry every file of `target/native/<target>/licenses/`: 12 files, 1.9 MB. `pack.mjs` does not collect them yet, because it packs the Rust build.
+
+| Files | Texts |
+| --- | --- |
+| `crates.txt` | The 115 crates resolved for tree-sitter and Wasmtime |
+| `curl.txt`, `openssl.txt` | From the pinned archives |
+| `rust-*` | The Rust standard library, with four crates that its own notices leave out |
+| `gcc-*`, `glibc.txt` | libgcc with the GCC Runtime Library Exception 3.1, and the start code and static part of the C library |
+
 ---
 
 <a id="01MAYBZGPH9R19GWBBYAW04QP7"></a>
