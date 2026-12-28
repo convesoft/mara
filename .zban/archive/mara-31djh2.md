@@ -1,6 +1,6 @@
 ---
 title: Read JSON values once for all Blood hosts
-status: in-progress
+status: done
 type: task
 tags:
   - blood
@@ -10,6 +10,7 @@ blocked_by:
   - mara-kmkkvf
 discovered_from: mara-kmkkvf
 created_at: 2026-12-28T17:59:35Z
+closed_at: 2026-12-28T20:46:14Z
 ---
 
 Provide a pure Blood reader and streaming interface matching the locked serde_json values and refusals. Use standard library writers only for host envelopes with matching bytes. Leave the engine writer and byte-limited paging to mara-w3a0nv.
