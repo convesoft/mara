@@ -225,3 +225,19 @@ The daemon serves browsers over loopback HTTP only, and only requests that carry
 
 - Parse loopback HTTP/1.1 with `httparse` on `std::net` sockets.
 - Handwritten header parsing risks disagreements with browsers. A full HTTP server adds unused connection management.
+
+---
+
+<a id="01MAYYPFHQWBGWX8CY11MWR072"></a>
+
+### Read browser requests in Blood as `httparse` does
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-HTTP-HEAD |
+| Status | Accepted |
+| Justifies | [REQ-BROWSER-ACCESS-AUTHORIZED](#01M7BF6GR0N9J4C8Z5QQ4CSCB7) |
+
+- **Decision** Port the request line and header parsing of `httparse` 1.10.1 to a pure Blood reader. Give it the bytes from one read at a time. Keep header values as bytes and return any bytes already read past the blank line. Rust keeps [its existing reader](#01M893WJ3J77672SERBF6GFCSS).
+- **Decision** Keep the limits of 64 KiB and 64 headers. Compare each fragment with Rust, including the read on which Mara accepts the head, refuses it or closes without answering. Check every field and the remaining bytes before using the reader in the [optional listener](#01M7CQ57T4TYP96W06VB9P2W96). The listener keeps its existing timeouts, authorization checks and order of refusal.
+- **Why** The reader agreed with Rust on 39,882 inputs in memory. Blood’s `pkg/http` and an independent parser both disagreed with Rust on where a request ended or whether to accept it.
