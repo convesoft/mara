@@ -389,3 +389,123 @@ On each native platform that [Packages](#packages) lists for a published version
 - **Decision** The port keeps the checksum of each grammar, the check of its functions, and the limits after which Mara abandons a grammar that does not answer. The prototype has none of these. Try abandoning a grammar first, because a damaged grammar hung the prototype.
 - **Why** A prototype on Linux x86-64 loaded all 13 pinned grammars unchanged. Its output was identical to that of Mara's grammar code on 4,581 source files. Its source is on the branch `prototype/blood-grammars`, which is not merged.
 - **Rejected** Blood's own `pkg/tree_sitter`. At v0.0.25 it needs tables extracted ahead of time, does not recover from syntax errors at minimum cost, and runs no external scanner except JavaScript's.
+
+---
+
+<a id="01MAYP88E25197373N1TXPXJBZ"></a>
+
+### Pin the Rust reference and the Blood toolchain together
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-BASELINE |
+| Status | Accepted |
+
+- **Decision** Compare the port with Rust commit `c63a054709494004ba9bb2103f51ac964e3f06cd`. Track each subsequent Rust change through the commit under test. Keep the [published reference](#01MAYBZGPH9R19GWBBYAW04QP7) for `dev verify cli` too.
+- **Decision** Pin Blood 0.0.25. Move the compiler, the [grammar](code.mara.md#01MAT8H4B6EN04Y2RP8PXNRWZX) and the [report reader](results.mara.md#01MAT8N0R7FFFXJX81AAQNN79Q) together. Check the same sources and reports before accepting another release.
+- **Why** Blood can change syntax and reports between releases. A different parser can hide a test even when the compiler runs it.
+
+---
+
+<a id="01MAYP88EKQT7PWJBYHF256WB1"></a>
+
+### Require both Linux restrictions in the Blood executable
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-SANDBOX |
+| Status | Accepted |
+
+- **Decision** Call the Linux interfaces through FFI. Apply [Landlock and seccomp](rules/decisions.mara.md#01M7K4XZPESXME0JGJMP2CAXPS) before starting Soufflé. If either fails, [refuse evaluation](rules/decisions.mara.md#01M7K4XZRS4DDAREPZSWC0WZF7) and name the step.
+- **Decision** Exercise the restrictions through the executable on Linux x64 and arm64. Check both a successful evaluation and a refused start.
+- **Rejected** Relying on the Rust unit tests alone. They run the Rust setup even when `MARA_BIN` names a different executable.
+
+---
+
+<a id="01MAYP88EZXKDCWP1EFCPF1RH5"></a>
+
+### Verify downloads and checksums with audited C libraries
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-LIBRARIES |
+| Status | Accepted |
+
+- **Decision** Call audited C implementations of TLS and BLAKE3 through FFI. Check certificate and host identity and verify each pinned checksum before using the bytes. Keep the existing download limits and refusal behavior.
+- **Decision** Record which library versions and code the audits cover. A correct answer on a test vector alone cannot establish that coverage.
+- **Rejected** Blood's TLS and BLAKE3 implementations. Blood 0.0.25 identifies both as unaudited and unsuitable for production.
+
+---
+
+<a id="01MAYP88FBNBSZQ5QSV6HVH908"></a>
+
+### Allow a change only to the wording of a library message
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-PARITY |
+| Status | Accepted |
+
+- **Decision** Review differences in library diagnostics case by case. Record both messages and the reason each change is harmless. Preserve Mara's diagnostic codes, locations, exit status and structured results.
+- **Decision** Require identical items, links and written bytes, including Markdown and TOML outside the edited spans. Keep the [existing comparison](#01MAYBZGPH9R19GWBBYAW04QP7) and inspect every difference.
+- **Rejected** Skipping a group of reference cases. A different parser can accept the same input but attach a link to another item.
+
+---
+
+<a id="01MAYP88FPTNYVCFZZHSN44D4Z"></a>
+
+### Keep test hooks out of the release build
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-HOOKS |
+| Status | Accepted |
+
+- **Decision** Provide the hooks in `crates/mara/src/hooks.rs` only in the Blood test build. Keep the same `--debug-stats` counters and work limits in the port.
+- **Why** The [pause points](authoring/writes.mara.md#01M7FCGJEWJ4EG946TYEVJAMW1) let the suites stop a real writer at a specific step. The counters distinguish a repeated scan from a slow machine.
+- **Rejected** Enabling test hooks in the release through an environment variable. A caller could stall a writer or change what Mara loads.
+
+---
+
+<a id="01MAYP88G1TA7MKETNBKJ0ZA8C"></a>
+
+### Account for checks that still execute Rust
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-PROOF |
+| Status | Accepted |
+
+- **Decision** List each contract that only Rust checks at the pinned revision. For each, name the replacement check and record its result on the same Blood revision as the other suites.
+- **Decision** Test through the executable when the effect is observable there. Test the pure engine on in-memory inputs for the remaining behavior. Replace a compiler guarantee with a check of the same restriction.
+- **Rejected** Treating every pass under `MARA_BIN` as evidence for Blood. The unit tests and the suites of `mara-engine` and `mara-in-process` still call Rust.
+
+---
+
+<a id="01MAYP88GE8EZPF2KG5SNMBHGW"></a>
+
+### Resolve ambiguous Blood results before counting them
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-EVIDENCE |
+| Status | Accepted |
+
+- **Decision** Fix `mara-sryn9a` before counting Blood results as proof. A case that names several possible Blood tests cannot prove one because the scan missed the others.
+- **Why** The [report reader](results.mara.md#01MAT8N0R7FFFXJX81AAQNN79Q) can find a test outside the indexed files or on a line the grammar missed. A single matching declaration then gives a false pass.
+- **Rejected** Counting a green report without checking which declarations it proves.
+
+---
+
+<a id="01MAYP88GYP91284RCTY0A0042"></a>
+
+### Keep the behavior of a Rust dependency when replacing it
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-TOOLS |
+| Status | Accepted |
+
+- **Decision** A Blood implementation may replace a library or tool named in a Rust decision. Record the replacement and the check that demonstrates the same behavior and safety. Keep the Rust decision in effect for the Rust build.
+- **Decision** Preserve public and persisted formats, crash safety, checksums and the sandbox. Refer any exception beyond [library message wording](#01MAYP88FBNBSZQ5QSV6HVH908) to the maintainer.
+- **Rejected** Retiring a Rust decision when a port first builds. Rust remains in use until the maintainer decides to switch.
