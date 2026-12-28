@@ -384,10 +384,10 @@ async function checkScaling(copy) {
     const { status, choices } = await copy.test(["engine/code_growth_tests.blood"]);
     return { status, ran: choices.length };
   };
-  copy.row("scaling/code", { status: 0, ran: 1 }, await measure());
+  copy.row("scaling/code", { status: 0, ran: 2 }, await measure());
   for (const [name, file, from, to] of SLOW) {
     const restore = copy.edit(`blood/engine/${file}.blood`, from, to);
-    copy.row(`scaling/${name}`, { status: 1, ran: 1 }, await measure());
+    copy.row(`scaling/${name}`, { status: 1, ran: 2 }, await measure());
     restore();
   }
 }

@@ -209,3 +209,17 @@ test "code_files_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     }
     assert std.text.join(slow, ", ") == ""
 }
+
+// Nested declarations that all contain a comment and the blank space after it do not each read that space.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "nested declarations end in work proportional to the file" (_seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    let depth: u64 = 200
+    let text = "${repeated("a", depth)}\n#${repeated(" \n", 4000)}\nx"
+    let syntax = Syntax {}
+    for at in 0..depth { syntax.declarations.push(SyntaxDeclaration { name: "a", span: over(at, text.len()), parent_start: .None }) }
+    let without = syntax_steps(text, syntax)
+    syntax.comments.push(over(depth + 1, depth + 2))
+    let with = syntax_steps(text, syntax)
+    assert with < without * 10
+}
