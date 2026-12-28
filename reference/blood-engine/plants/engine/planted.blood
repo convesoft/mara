@@ -182,7 +182,7 @@ pub fn sorted_unstably(values: Vec<Sized>) -> Vec<Sized> {
 pub fn wide_registers() -> bool { std.cpu.has_avx512_v4() }
 
 // refused: uses std.os.UNIX_PATH_MAX, a value of the host
-pub fn longest_socket_path() -> u64 { std.os.UNIX_PATH_MAX.to_u64() }
+pub fn longest_socket_path() -> u64 { std.os.UNIX_PATH_MAX }
 
 // refused: std.path.OsPath.is_absolute > std.path.host_flavor asks which host it runs on
 pub fn rooted(path: str) -> bool { std.path.OsPath.from_str(path).is_absolute() }
