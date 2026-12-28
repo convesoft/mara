@@ -68,7 +68,10 @@ run = [
 [task.test.variant.affected]
 needs = [{ project = "souffle", task = "native" }, "addon", "browser"]
 cwd = ".."
-run = "cargo affected run -- --workspace --locked"
+run = [
+  "cargo affected run -- --workspace --locked",
+  "cargo test --locked --workspace --doc",
+]
 
 [task.wasm-check]
 cwd = ".."

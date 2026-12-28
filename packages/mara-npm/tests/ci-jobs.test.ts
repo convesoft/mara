@@ -189,7 +189,10 @@ test("a full run reaches the tests of every Hosts job, and one job has each chec
     full().match(/vitest run --config packages\/mara-npm\/vitest\.config\.ts/g)?.length,
     1,
   );
-  assert.equal(checksWorkflow.match(/cargo test .*--doc/g)?.length, 1);
+  assert.equal(`${full()}\n${step("Native tests")}`.match(/cargo test .*--doc/g)?.length, 1);
+  // Affected runs also run workspace doctests, since cargo-affected invokes nextest alone.
+  const affected = hosts.slice(hosts.lastIndexOf("          fi\n"));
+  assert.equal(affected.match(/^ +cargo test --locked --workspace --doc$/gm)?.length, 1);
 });
 
 // The commands above run only where the condition of their step holds. One that names a shard

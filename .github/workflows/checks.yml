@@ -303,6 +303,7 @@ jobs:
           else
             cargo nextest run --locked --workspace --profile ci-affected -E 'not binary_id(=mara::performance)'
           fi
+          cargo test --locked --workspace --doc
           dev test --project packages/mara-npm --changed --base "$BASE"
 
           # The baseline leaves the performance binary out. Its debug run is short: keep it whole.
