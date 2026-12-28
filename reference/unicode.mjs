@@ -12,16 +12,13 @@
 //
 // @mara verifies ADR-PORT-TEXT
 
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { generate, readDatabase, rowsOf, sequence } from "../scripts/unicode-tables.mjs";
-import { copyWorkspace } from "./blood-workspace.mjs";
+import { Copy, run } from "./blood-copy.mjs";
 import { checkout, git } from "./support.mjs";
 
-const DEADLINE = 300_000;
 const TARGET = path.join(checkout, "target/verify");
 const ROWS = path.join(TARGET, "unicode.json");
 const PROBES = ["textprobe", "textprobe_host", "textprobe_web"];
@@ -47,85 +44,21 @@ const FAULTS = [
   ],
 ];
 
-const rows = [];
-/** Records a check and explains a mismatch. */
-function row(id, expected, actual) {
-  rows.push({ id, expected, actual });
-  if (JSON.stringify(expected) !== JSON.stringify(actual))
-    console.error(
-      `${id}\n  expected: ${JSON.stringify(expected)}\n  actual:   ${JSON.stringify(actual)}`,
-    );
-}
-
-/** Runs `file` to its end with the file `input` as stdin, and returns its status and output. */
-async function run(file, args, { input = "/dev/null", ...options } = {}) {
-  const stdin = fs.openSync(input);
-  const child = spawn(file, args, {
-    timeout: DEADLINE,
-    stdio: [stdin, "pipe", "pipe"],
-    ...options,
-  });
-  fs.closeSync(stdin);
-  const [out, err] = [[], []];
-  child.stdout.on("data", (chunk) => out.push(chunk));
-  child.stderr.on("data", (chunk) => err.push(chunk));
-  const [status] = await once(child, "close");
-  return { status, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString() };
-}
-
-async function succeed(...command) {
-  const { status, stdout, stderr } = await run(...command);
-  if (status !== 0) throw new Error(`${command[0]} ${command[1].join(" ")}: ${stderr || stdout}`);
+/** The bytes that a program prints for the records `input`. */
+async function answer(file, args, input) {
+  const { status, stdout, stderr } = await run(file, args, { encoding: "buffer" }, input);
+  if (status !== 0) throw new Error(`${file}: ${stderr}`);
   return stdout;
 }
 
-/** A copy of the Blood workspace with a store of its own. */
-class Copy {
-  constructor(scratch, name) {
-    this.root = path.join(scratch, name);
-    copyWorkspace(checkout, this.root);
-    const cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
-    this.env = { ...process.env, XDG_CACHE_HOME: path.join(scratch, `${name}-cache`) };
-    this.env.BLOOD_PKG_CACHE ??= path.join(cache, "blood/v1/pkgs");
-  }
-
-  file(name) {
-    return path.join(this.root, name);
-  }
-
-  /** Replaces the only occurrence of `from`. */
-  edit(name, from, to) {
-    const before = fs.readFileSync(this.file(name), "utf8");
-    if (before.split(from).length !== 2)
-      throw new Error(`${name} does not hold ${JSON.stringify(from)} once`);
-    fs.writeFileSync(
-      this.file(name),
-      before.replace(from, () => to),
-    );
-  }
-
-  build(args) {
-    return succeed(this.file("scripts/blood"), ["build", ...args], { env: this.env });
-  }
-
-  /** What the tests of `textnorm` say: the exit status, how many ran, and those that failed. */
-  async test() {
-    const args = ["--json", "test", "textnorm"];
-    const { status, stdout, stderr } = await run(this.file("scripts/blood"), args, {
-      env: this.env,
-    });
-    let report;
-    try {
-      report = JSON.parse(stdout);
-    } catch {
-      throw new Error(`scripts/blood --json test printed no JSON: ${stdout}${stderr}`);
-    }
-    const failed = report.choices.filter(({ observation }) => observation?.stop !== "Complete");
-    return { status, refused: report.refused, failed: failed.map(({ name }) => name) };
-  }
+/** What the tests of `textnorm` say: the exit status, how many were refused, and which failed. */
+async function testsOf(copy) {
+  const { status, refused, choices } = await copy.test(["textnorm"]);
+  const failed = choices.filter(({ observation }) => observation?.stop !== "Complete");
+  return { status, refused, failed: failed.map(({ name }) => name) };
 }
 
-/** Builds the Rust program with the engine of this checkout and the crates of its lock file. */
+/** Builds oracle.rs with the engine of this checkout and the crates of its lock file. */
 async function buildOracle() {
   const lock = fs.readFileSync(path.join(checkout, "Cargo.lock"), "utf8");
   const locked = (name) => {
@@ -161,10 +94,9 @@ ${locked("unicode-normalization")}
       fs.writeFileSync(file, text);
   }
   const target = path.join(TARGET, "unicode-target");
-  await succeed("cargo", ["build", "--quiet"], {
-    cwd: root,
-    env: { ...process.env, CARGO_TARGET_DIR: target },
-  });
+  const env = { ...process.env, CARGO_TARGET_DIR: target };
+  const { status, stderr } = await run("cargo", ["build", "--quiet"], { cwd: root, env });
+  if (status !== 0) throw new Error(`cargo build: ${stderr}`);
   return path.join(target, "debug/textprobe-oracle");
 }
 
@@ -277,7 +209,7 @@ function difference(id, expected, answer) {
 }
 
 /** Compares the port and Rust with the files of Unicode themselves. */
-function checkUnicode({ texts }, native) {
+function checkUnicode(copy, { texts }, native) {
   const nfcs = recordsOf(native.conformance).map((record) => {
     return decoded(
       record
@@ -289,7 +221,7 @@ function checkUnicode({ texts }, native) {
   const wanted = rowsOf(texts["NormalizationTest.txt"]).flatMap(([, nfc, , nfkc]) => {
     return [nfc, nfc, nfc, nfkc, nfkc].map(text);
   });
-  row(
+  copy.row(
     "unicode/normalization",
     { records: wanted.length, different: 0 },
     {
@@ -308,7 +240,7 @@ function checkUnicode({ texts }, native) {
     const scalar = String.fromCodePoint(Number.parseInt(head, 10));
     return key ? [[scalar, decoded(key.slice(1))]] : [];
   });
-  row(
+  copy.row(
     "unicode/case-folding",
     { records: folds.size, different: 0 },
     {
@@ -318,23 +250,24 @@ function checkUnicode({ texts }, native) {
   );
 }
 
-async function checkAnswers(scratch, database, seed) {
-  const copy = new Copy(scratch, "probes");
+async function checkAnswers(copy, database, seed) {
   for (const name of PROBES)
     fs.cpSync(path.join(checkout, "reference/unicode", name), copy.file(`blood/${name}`), {
       recursive: true,
     });
   const added = PROBES.map((name) => `"${name}", `).join("");
   copy.edit("blood/workspace.blood", "members: [", `members: [${added}`);
-  const [program, wasm] = [copy.file("textprobe"), copy.file("textprobe.wasm")];
-  const native = ["textprobe_host.main", "--release", "-o", program];
-  const wasmArgs = ["textprobe_web", "--release", "--target", "wasm32-unknown-unknown"];
-  const [oracle] = await Promise.all([
+  const native = ["build", "textprobe_host.main", "--release", "-o", "../textprobe"];
+  const web = ["build", "textprobe_web", "--release", "--target", "wasm32-unknown-unknown"];
+  const [oracle, [program, wasm]] = await Promise.all([
     buildOracle(),
-    copy.build(native).then(() => copy.build([...wasmArgs, "--emit", "cdylib", "-o", wasm])),
+    (async () => [
+      await copy.build(native),
+      await copy.build([...web, "--emit", "cdylib", "-o", "../textprobe.wasm"]),
+    ])(),
   ]);
   const module = new WebAssembly.Module(fs.readFileSync(wasm));
-  row("wasm/imports", [], WebAssembly.Module.imports(module));
+  copy.row("wasm/imports", [], WebAssembly.Module.imports(module));
 
   const corpora = {
     scalars: null,
@@ -349,41 +282,42 @@ async function checkAnswers(scratch, database, seed) {
   const answers = {};
   await Promise.all(
     Object.entries(corpora).map(async ([name, records]) => {
-      const file = path.join(scratch, `${name}.in`);
       // A record ends with a byte that no UTF-8 text holds.
       const end = Buffer.of(0xff);
       const bytes = Buffer.concat((records ?? []).flatMap((each) => [Buffer.from(each), end]));
-      fs.writeFileSync(file, bytes);
       const args = records ? [] : ["scalars"];
       const [rust, blood] = await Promise.all([
-        succeed(oracle, args, { input: file }),
-        succeed(program, args, { input: file }),
+        answer(oracle, args, bytes),
+        answer(program, args, bytes),
       ]);
       answers[name] = blood;
       const expected = { records: records?.length ?? 0x110000 - 0x800, different: 0 };
       const id = `answers/${name}`;
-      row(`${id}-native`, expected, difference(`${id}-native`, rust, blood));
-      const web = askModule(module, bytes, !records);
-      row(`${id}-wasm`, expected, difference(`${id}-wasm`, rust, web));
+      copy.row(`${id}-native`, expected, difference(`${id}-native`, rust, blood));
+      const given = askModule(module, bytes, !records);
+      copy.row(`${id}-wasm`, expected, difference(`${id}-wasm`, rust, given));
     }),
   );
-  checkUnicode(database, answers);
+  checkUnicode(copy, database, answers);
 }
 
 /** Checks the generated files, and that the tests notice changed data. */
-async function checkTables(scratch, database) {
+async function checkTables(copy, database) {
   const directory = path.join(checkout, "blood/textnorm");
   for (const [name, wanted] of Object.entries(generate(database)))
-    row(`tables/${name}`, true, fs.readFileSync(path.join(directory, name), "utf8") === wanted);
+    copy.row(
+      `tables/${name}`,
+      true,
+      fs.readFileSync(path.join(directory, name), "utf8") === wanted,
+    );
 
   const [from, to] = ["1DF95; F; 0073 0073;", "1DF95; F; 0073 0074;"];
   const folding = database.texts["CaseFolding.txt"].replace(from, to);
   const texts = { ...database.texts, "CaseFolding.txt": folding };
-  const copy = new Copy(scratch, "changed-data");
   const file = copy.file("blood/textnorm/tables.blood");
   const before = fs.readFileSync(file, "utf8");
   fs.writeFileSync(file, generate({ ...database, texts })["tables.blood"]);
-  row(
+  copy.row(
     "tables/changed-data",
     {
       changed: true,
@@ -391,50 +325,54 @@ async function checkTables(scratch, database) {
       refused: 0,
       failed: ["textnorm.link and footnote labels match under full folding"],
     },
-    { changed: fs.readFileSync(file, "utf8") !== before, ...(await copy.test()) },
+    { changed: fs.readFileSync(file, "utf8") !== before, ...(await testsOf(copy)) },
   );
   // A changed download is refused before it can reach a table.
-  const cache = path.join(scratch, "changed-cache");
+  const cache = path.join(copy.scratch, "changed-cache");
   const changed = path.join(cache, "mara-build/ucd", database.version, "ucd/CaseFolding.txt");
   fs.mkdirSync(path.dirname(changed), { recursive: true });
   fs.writeFileSync(changed, folding);
   const script = path.join(checkout, "scripts/unicode-tables.mjs");
   const env = { ...process.env, XDG_CACHE_HOME: cache };
   const { status, stderr } = await run(process.execPath, [script, "--check"], { env });
-  row(
+  copy.row(
     "tables/changed-download",
     { status: 2, says: true },
     { status, says: stderr.includes("has the checksum") },
   );
 }
 
-async function checkFaults(scratch) {
-  const intact = new Copy(scratch, "intact").test();
+async function checkFaults(copy) {
+  const intact = testsOf(copy);
   const planted = FAULTS.map(async ([name, file, from, to]) => {
-    const copy = new Copy(scratch, name);
-    copy.edit(`blood/textnorm/${file}.blood`, from, to);
-    const { status, refused, failed } = await copy.test();
+    const damaged = new Copy(copy.scratch, name);
+    damaged.edit(`blood/textnorm/${file}.blood`, from, to);
+    const { status, refused, failed } = await testsOf(damaged);
     return [name, { status, refused, found: failed.length > 0 }];
   });
   // One that changes no answer, so that only the counted work can show it.
-  const slow = new Copy(scratch, "slow");
+  const slow = new Copy(copy.scratch, "slow");
   const scan = "if d.c == 0x3a3 {";
   slow.edit("blood/textnorm/textnorm.blood", scan, `let _ = cased_from(s, i)\n        ${scan}`);
-  const rescans = slow.test();
-  row("faults/none", { status: 0, refused: 0, failed: [] }, await intact);
+  const rescans = testsOf(slow);
+  copy.row("faults/none", { status: 0, refused: 0, failed: [] }, await intact);
   for (const [name, actual] of await Promise.all(planted))
-    row(`faults/${name}`, { status: 1, refused: 0, found: true }, actual);
-  row("faults/rescans-a-run", { status: 1, refused: 0, failed: [WORK_TEST] }, await rescans);
+    copy.row(`faults/${name}`, { status: 1, refused: 0, found: true }, actual);
+  copy.row("faults/rescans-a-run", { status: 1, refused: 0, failed: [WORK_TEST] }, await rescans);
 }
 
 /** A malformed seed is an error of the caller, not a comparison with some other seed. */
-async function checkSeeds() {
+async function checkSeeds(copy) {
   for (const args of [["x"], [""], ["-1"], ["1.5"], ["1234567890"], ["1", "2"]]) {
-    const { status, stdout, stderr } = await run(process.execPath, [import.meta.filename, ...args]);
-    row(
+    const { status, stdout, stderr } = await run(
+      process.execPath,
+      [import.meta.filename, ...args],
+      {},
+    );
+    copy.row(
       `seed/refuses ${JSON.stringify(args)}`,
       { status: 2, stdout: "", says: true },
-      { status, stdout: stdout.toString(), says: stderr.includes("usage:") },
+      { status, stdout, says: stderr.includes("usage:") },
     );
   }
 }
@@ -445,17 +383,21 @@ async function main() {
   const temporary = process.env.TMPDIR || path.join(os.homedir(), ".tmp");
   fs.mkdirSync(temporary, { recursive: true, mode: 0o700 });
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-unicode-")));
+  let rows;
   try {
     const database = await readDatabase();
-    // Side by side, each on copies of its own. All of them end before the copies go.
-    const finished = await Promise.allSettled([
-      checkAnswers(scratch, database, Number(given)),
-      checkTables(scratch, database),
-      checkFaults(scratch),
-      checkSeeds(),
-    ]);
+    const seed = Number(given);
+    // Side by side, each on copies and a cache of its own. All of them end before the copies go.
+    const finished = await Promise.allSettled(
+      [checkAnswers, checkTables, checkFaults, checkSeeds].map(async (check) => {
+        const copy = new Copy(path.join(scratch, check.name), "first");
+        await check(copy, database, seed);
+        return copy.rows;
+      }),
+    );
     const broken = finished.find(({ status }) => status === "rejected");
     if (broken) throw broken.reason;
+    rows = finished.flatMap(({ value }) => value);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
