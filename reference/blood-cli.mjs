@@ -24,7 +24,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { Copy, run, RUST_ONLY, usageOfPort, without } from "./blood-copy.mjs";
+import { Copy, DEBUG, run, RUST_ONLY, usageOfPort, without } from "./blood-copy.mjs";
 import { cases } from "./cases.mjs";
 import { changes, checkout, snapshot, write } from "./support.mjs";
 
@@ -374,7 +374,7 @@ async function main() {
     broken.edit("blood/mara/cli/operations.blood", "page, 1 to 100.", "page, 1 to 10.");
     const [[port, probe], brokenProbe] = await Promise.all([
       // One after the other, because runs in one checkout take turns.
-      buildOf(copy, "mara.main").then(async (main) => [main, await buildOf(copy, "mara.probe")]),
+      copy.build(DEBUG).then(async (main) => [main, await buildOf(copy, "mara.probe")]),
       buildOf(broken, "mara.probe"),
     ]);
     const cwd = scratch;
