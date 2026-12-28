@@ -19,3 +19,5 @@ Mara items: ADR-PROGRAM-PROFILE, REQ-PROGRAMS-ONLY-COMPUTE, REQ-PROGRAM-FAULTS-R
 Check in disposable projects. Run every internal admission case and the recorded probes including the bounded stack check. Compare the selected source location, reason and ordering on refusals. Feed admitted programs through the existing fixtures. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
 
 Use the syntax tree and locations from mara-d1mmj9. Resolve and admit the resulting program, check recursion and expansion and keep all 31 assigned contract tests on the complete admission path, including the 1 MiB stack case. A successful parse alone must never authorize evaluation.
+
+- [ ] Verify that admission works on the syntax tree of mara-d1mmj9. Moved here from that issue, because no admission code existed when the parser landed.

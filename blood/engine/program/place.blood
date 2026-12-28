@@ -1,0 +1,38 @@
+/// Where a byte offset lies in a program file, as a refusal shows it.
+namespace engine.program
+
+pub struct Place {
+    /// 1-based.
+    pub line: u64
+    /// 1-based, in characters.
+    pub column: u64
+    /// The text of the line, without its line break.
+    pub source_line: str
+}
+
+/// The offsets where the lines of one text start. Only a line feed ends a line.
+pub struct Lines { priv starts: Vec<u64> }
+
+pub fn Lines.new(text: str) -> Lines {
+    let starts: Vec<u64> = [0]
+    let bytes: [u8] = text
+    for i in 0..bytes.len { if bytes[i] == '\n' { starts.push(i + 1) } }
+    Lines { starts }
+}
+
+/// The place of byte offset `at` of `text`, the one that `lines` was made of. An offset past the
+/// end is the end. Costs the length of that line, not of the text.
+// @mara implements ADR-PORT-RULE-TREE
+pub fn Lines.place(lines: Lines, text: str, at: u32) -> Place {
+    let bytes: [u8] = text
+    let stop = std.num.min(at.to_u64(), bytes.len)
+    let line = lines.starts.view_of().partition_point({ start => start <= stop })
+    let start = lines.starts[line - 1]
+    let column: u64 = 1
+    // A character counts at its first byte.
+    for i in start..stop { if bytes[i] & 0xc0 != 0x80 { column += 1 } }
+    let end = if line < lines.starts.len() { lines.starts[line] - 1 } else { bytes.len }
+    if end > start && bytes[end - 1] == '\r' { end -= 1 }
+    let source_line: view str = text[start..end]
+    Place { line, column, source_line: source_line.to_owned() }
+}
