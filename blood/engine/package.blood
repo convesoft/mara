@@ -1,0 +1,6 @@
+/// The part of Mara that gives the same answers on every host. It has no host access.
+// @mara implements ADR-PORT-ENGINE
+Package {
+    name: "engine"
+    caps: []
+}

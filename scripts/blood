@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Runs the Blood that blood/workspace.blood pins, in blood/, such as `scripts/blood test`. Standard
+# output is Blood's own, so `scripts/blood --json test` prints one JSON document.
+#
+# Each checkout has its own store in ${XDG_CACHE_HOME:-~/.cache}/mara-build/blood/, because Blood
+# refuses one inside the checkout. A store remembers the checkout that created it: Blood would read
+# the sources of that one, with only a warning, when another checkout used it. Nothing here touches
+# the store of another checkout. First writes the version of Cargo.toml to
+# blood/engine/release.blood.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+fail() {
+    echo "scripts/blood: $*" >&2
+    exit 2
+}
+
+for argument; do
+    case $argument in
+    --db | --db=* | --slot | --slot=*) fail "the store of this checkout is fixed; drop $argument" ;;
+    --) break ;;
+    esac
+done
+
+pin=$(sed -n 's/^ *toolchain: "\([0-9][0-9.]*\)"$/\1/p' "$root/blood/workspace.blood")
+[[ $pin =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "blood/workspace.blood pins no version of Blood"
+command -v blood >/dev/null || fail "Blood $pin is not installed"
+# The variable wins over the pin, so an inherited one could select another compiler.
+export BLOOD_TOOLCHAIN=$pin
+actual=$(blood --version) || fail "cannot start Blood $pin"
+[[ $actual == "blood $pin" || $actual == "blood $pin "* ]] || fail "Blood $pin is pinned, not $actual"
+
+stores=${XDG_CACHE_HOME:-$HOME/.cache}/mara-build/blood/$pin
+store=$stores/$(printf %s "$root" | cksum | tr ' ' '-')
+if [[ ! -e $store ]]; then
+    mkdir -p "$stores"
+    # Named for its checkout before the rename publishes it. Of two first runs at once, the later
+    # rename fails, and that run uses the store of the other.
+    new=$(mktemp -d "$stores/new.XXXXXXXX")
+    printf '%s\n' "$root" >"$new/checkout"
+    mv -T "$new" "$store" 2>/dev/null || rm -rf "$new"
+fi
+owner=$(cat "$store/checkout") || fail "$store names no checkout"
+[[ $owner == "$root" ]] || fail "$store belongs to $owner"
+export BLOOD_DB=$store/db
+
+# The version has one source. Unchanged, the file keeps its time and Blood its cached verdicts.
+release=$(awk '/^\[/ { inside = $0 == "[workspace.package]" }
+    inside && /^version = "[^"]*"$/ { gsub(/^version = "|"$/, ""); print }' "$root/Cargo.toml")
+[[ $release =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+    fail "Cargo.toml has no version of the workspace"
+text="/// Written by scripts/blood from the version in Cargo.toml.
+namespace engine
+
+pub const RELEASE: str = \"$release\""
+file=$root/blood/engine/release.blood
+if [[ ! -f $file || $(<"$file") != "$text" ]]; then
+    # Complete at once for another run beside this one.
+    new=$file.$$
+    printf '%s\n' "$text" >"$new"
+    mv -f "$new" "$file"
+fi
+
+# Whatever the caller set: a program for every CPU of its architecture, without the relocations
+# that glibc 2.35 refuses (ADR-PORT-TARGETS).
+export BLOOD_CPU=generic BLOOD_NO_RELR=1
+cd "$root/blood"
+# `pkg` alone may change the lock or download a package.
+if [[ ${1:-} == pkg ]]; then exec blood "$@"; fi
+exec blood --frozen "$@"

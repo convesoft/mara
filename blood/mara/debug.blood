@@ -1,0 +1,7 @@
+/// The program for tests that set hooks, built with `scripts/blood build mara.debug.main`. The
+/// release program contains nothing from this file.
+namespace mara.debug
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    provide { mara.Hooks.Environment(mara.debug.hook_values(std.sys.Env.vars_bytes())) } { mara.run_program() }
+}

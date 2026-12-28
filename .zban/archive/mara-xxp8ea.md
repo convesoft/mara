@@ -1,0 +1,26 @@
+---
+title: Build a pinned Blood workspace beside Rust
+status: done
+type: task
+tags:
+  - blood
+parent: mara-2h3wx1
+blocked_by:
+  - mara-3kesx7
+created_at: 2026-12-28T16:33:01Z
+closed_at: 2026-12-28T17:53:44Z
+---
+
+Add the Blood 0.0.25 workspace below blood/, a pure engine package, separate native test and release roots, frozen dependencies and a per-checkout store. Carry Mara's version from the shared source. Use zban's scripts/blood as a reference. Keep Rust the default and avoid a fallback to it.
+
+Mara items: ADR-PORT-BASELINE, ADR-PORT-HOOKS, ADR-PORT-CHECKS, ADR-DEV-COMMANDS, REQ-RUN-WITHOUT-TOOLCHAIN.
+
+Check in disposable projects. Compile from empty and warm stores. Repeat ordinary pure tests to prove caching. Verify the artifact version and that the release omits the test hook names. Run both Rust and Blood builds. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
+
+Use ADR-PORT-ENGINE and ADR-PORT-TARGETS. Check a locked dependency and a clean source mutation as well as the version string.
+
+**Proof** On a disposable copy of 2d81b286 with these changes, `dev checks` passed 1,110 nextest and 220 Vitest cases. Project and schema validation and the enforcement map were clear. Both change views were complete with 1,282 tests before and after. `dev evidence` reported the Blood reference checks separately, without treating them as passed by Rust. `dev blood build`, `dev blood release`, `dev blood check` and `dev blood test` worked with Blood 0.0.25. All five tests ran in a new store and all five were cached on a second unchanged run. The lint advice for ignoring a closed output stream matches the Rust behavior.
+
+**Controls** `dev verify blood` passed 44 checks, including mistaken versions, untrusted or inherited stores, a real locked package, a changed source, a deliberately leaked hook, a host test and an unexpected effect in a previously pure test. Require every original pure test and a majority of the whole new suite to cache. A refusal of a malformed argument or the implementation of `--version` does not prove any other operation. The full CLI and its exact comparisons remain separate issues.
+
+**Rejected** An inherited toolchain or shared store that can select another checkout, a second copy of the release version, a production test-hook gate and a dependency added merely to make a lock file. The first actual external package must bring its compiler-generated lock and a verified fetch. Keep all existing Rust tasks and the installed binary in place.

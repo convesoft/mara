@@ -1,0 +1,27 @@
+namespace mara
+
+test "the release program sets no hook" {
+    provide { Hooks.Off } { assert Hooks.value(.Pause) is .None }
+}
+
+priv fn variable(name: str, value: str) -> std.sys.EnvEntryBytes {
+    std.sys.EnvEntryBytes {
+        key: std.bytes.Bytes.from_vec(std.bytes.of_str(name))
+        value: std.bytes.Bytes.from_vec(std.bytes.of_str(value))
+    }
+}
+
+test "a hook has the value of its own variable" {
+    let environment: Vec<std.sys.EnvEntryBytes> = [
+        variable("MARA_TEST_PAUSE", "/pauses"),
+        variable("MARA_TEST_IDLE_SECONDS", "3"),
+        variable("MARA_TEST_DERIVED", ""),
+        variable("MARA_TEST_PAUSE_WATCHER", "x"),
+    ]
+    // Not through `Hooks.Environment`: Blood caches no test of a layer that holds a map.
+    let values = mara.debug.hook_values(environment)
+    assert values.get(.Pause)?.to_str()? == "/pauses"
+    assert values.get(.IdleSeconds)?.to_str()? == "3"
+    // `MARA_TEST_DERIVED` is empty, which is unset, as in Rust.
+    assert values.len() == 2
+}
