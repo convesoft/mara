@@ -1,6 +1,6 @@
 ---
 title: Prove which Blood artifacts and tests ran
-status: todo
+status: in-progress
 type: task
 tags:
   - blood
