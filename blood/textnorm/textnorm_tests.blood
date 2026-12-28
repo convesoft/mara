@@ -130,9 +130,9 @@ test "trimming knows Unicode white space and keeps byte offsets" {
     assert t.start == 4 && t.end == 5
     let blank = trimmed(" \u{2003}")
     assert blank.start == blank.end
-    // U+200B is no white space, and U+0085 is.
     assert trim_start(" \u{2003}") == 4 && trim_end(" \u{2003}") == 0
     assert trim_start(" x\u{2003}") == 1 && trim_end(" x\u{2003}") == 2
+    // U+200B is no white space, and U+0085 is.
     let kept = trimmed("\u{85}\u{200b}\u{85}")
     assert kept.start == 2 && kept.end == 5
     // The nearest function of std keeps both.
