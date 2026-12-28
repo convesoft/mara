@@ -1,11 +1,10 @@
 ---
 title: Decide how Blood treats incomplete downloads and conflicting redirects
-status: todo
+status: in-progress
 type: task
 priority: high
 tags:
   - blood
-  - maintainer
 parent: mara-2h3wx1
 discovered_from: mara-19zxmv
 created_at: 2026-12-28T17:35:30Z
@@ -21,7 +20,9 @@ A loopback comparison of c63a0547 fetch.rs with Blood 0.0.25, curl 8.24.0 and Op
 
 The prototype also lacked module validation and durable staging. Restore both without exception. Retain the timing and proxy controls, the 64 MiB limit, peer identity, roots, all checksum checks and cache checks. These remain implementation obligations in mara-19zxmv, not requested exceptions.
 
-Mara items: ADR-PORT-FETCH, ADR-PORT-LIBRARIES, ADR-PORT-PARITY, ADR-UREQ-RUSTLS-FETCH, ADR-GRAMMAR-TRUST-ON-FIRST-USE, REQ-ONLY-CODE-COMMANDS-DOWNLOAD.
+Mara items: ADR-PORT-DOWNLOADS, ADR-PORT-FETCH, ADR-PORT-LIBRARIES, ADR-PORT-PARITY, ADR-UREQ-RUSTLS-FETCH, ADR-GRAMMAR-TRUST-ON-FIRST-USE, REQ-ONLY-CODE-COMMANDS-DOWNLOAD.
 
-- [ ] Decide whether to approve the three stricter outcomes for malformed or incomplete responses.
+- [x] Decide whether to approve the three stricter outcomes for malformed or incomplete responses.
 - [ ] Exercise each outcome over loopback with an ordinary successful retry. Verify no file change on refusal, including on first use and in a populated cache.
+
+**Decision** The maintainer approved precisely these three outcomes for Blood. Preserve the immediate success when one more complete header follows Location. Rust stays unchanged. See ADR-PORT-DOWNLOADS. The production tests belong to mara-19zxmv.
