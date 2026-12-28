@@ -224,9 +224,10 @@ priv fn relation_decl(mut file: engine.TomlFile, doc: tomlread.Doc, entry: tomlr
     let acyclic = flag(mut file, table, "acyclic")
     let declaration = RelationDecl { name: name.to_owned(), same_type, acyclic }
     if file.required(table, "inverse", at, place) is .Some(value) {
-        if file.string("inverse", value) is .Some(inverse) {
+        if file.string("inverse", value) is .Some(text) {
+            let inverse = text.to_owned()
             if check_name(mut file, inverse, "inverse name", value.at.start, BUILT_IN_KEYS) {
-                declaration.inverse = .Some(inverse.to_owned())
+                declaration.inverse = .Some(inverse)
             }
         }
     }
@@ -237,7 +238,7 @@ priv fn relation_decl(mut file: engine.TomlFile, doc: tomlread.Doc, entry: tomlr
         file.error("invalid-value", held.at.start, "`targets` of $place names no source type")
     }
     for each in targets.entries {
-        let source: view str = each.key
+        let source = each.key.clone()
         let source_valid = true
         if source != CODE_SOURCE && schema.type_named(source).is_none() {
             undeclared(mut file, each.key_at.start, source, place)
@@ -253,18 +254,19 @@ priv fn relation_decl(mut file: engine.TomlFile, doc: tomlread.Doc, entry: tomlr
         let written: std.BTreeSet<str> = std.BTreeSet.new()
         let kept: Vec<str> = []
         for item in list {
-            let .Some(target) = file.string(source, item) else { continue }
+            let .Some(text) = file.string(source, item) else { continue }
+            let target = text.to_owned()
             let start = item.at.start
-            let repeated = !written.insert(target.to_owned())
+            let repeated = !written.insert(target.clone())
             if repeated { file.error("duplicate-name", start, "$place lists target `$target` of source `$source` twice") }
             if schema.type_named(target).is_none() {
                 undeclared(mut file, start, target, place)
             } else if source_valid && same_type && target != source {
                 let why = "requires the same type, but source `$source` lists target `$target`"
                 file.error("invalid-value", start, "$place $why")
-            } else if !repeated { kept.push(target.to_owned()) }
+            } else if !repeated { kept.push(target) }
         }
-        if source_valid && !kept.is_empty() { declaration.targets.push(Targets { source: source.to_owned(), types: kept }) }
+        if source_valid && !kept.is_empty() { declaration.targets.push(Targets { source, types: kept }) }
     }
     .Some(declaration)
 }
@@ -345,7 +347,7 @@ priv fn check_name(mut file: engine.TomlFile, name: str, what: str, start: u64, 
         file.error("invalid-value", start, "$what `$name` $form")
         return false
     }
-    if reserved.contains(name) {
+    if engine.is_among(name, reserved) {
         file.error("reserved-name", start, "$what `$name` is reserved")
         return false
     }
@@ -360,10 +362,11 @@ priv fn names(mut file: engine.TomlFile, doc: tomlread.Doc, key: str, value: tom
     let names: Vec<str> = []
     let what = "`$key` value"
     for item in items {
-        let .Some(name) = file.string(key, item) else { continue }
-        let repeated = !written.insert(name.to_owned())
+        let .Some(text) = file.string(key, item) else { continue }
+        let name = text.to_owned()
+        let repeated = !written.insert(name.clone())
         if repeated { file.error("duplicate-name", item.at.start, "`$key` lists `$name` twice") }
-        if check_name(mut file, name, what, item.at.start, []) && !repeated { names.push(name.to_owned()) }
+        if check_name(mut file, name, what, item.at.start, []) && !repeated { names.push(name) }
     }
     names
 }

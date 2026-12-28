@@ -1,6 +1,6 @@
 ---
 title: Read project and schema TOML with source positions
-status: todo
+status: in-progress
 type: task
 tags:
   - blood

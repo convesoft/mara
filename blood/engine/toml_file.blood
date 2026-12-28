@@ -72,10 +72,16 @@ pub fn TomlFile.format_version(mut file: TomlFile, table: tomlread.Table, at: u6
 /// Reports each key of `table` that is not in `known`.
 pub fn TomlFile.unknown_keys(mut file: TomlFile, table: tomlread.Table, known: [str], place: str) {
     for entry in table.entries {
-        if known.contains(entry.key) { continue }
+        if is_among(entry.key, known) { continue }
         let expected = std.text.join(["`$key`" for key in known], ", ")
         file.error("unknown-key", entry.key_at.start, "unknown key `${entry.key}` in $place; the keys are $expected")
     }
+}
+
+/// Whether `name` is one of the few `names`.
+pub fn is_among(name: str, names: [str]) -> bool {
+    for each in names { if each == name { return true } }
+    false
 }
 
 /// The value of `key`, reported as missing from `place`, whose header is at `at`, when absent.

@@ -127,7 +127,7 @@ priv fn read_programs(mut file: engine.TomlFile, doc: tomlread.Doc) -> Option<Ru
         let .Some(held) = root.get(kind.table()) else { continue }
         let .Some(table) = file.table(doc, kind.table(), held.value) else { continue }
         for entry in table.entries {
-            let name: view str = entry.key
+            let name = entry.key.clone()
             let at = entry.key_at.start
             // An entry with a name that cannot address it is still checked, then left out.
             let addressable = false
@@ -138,7 +138,7 @@ priv fn read_programs(mut file: engine.TomlFile, doc: tomlread.Doc) -> Option<Ru
                 let why = "a request addresses an entry only by its name"
                 file.error("duplicate-name", at, "an entry named `$name` already exists at line $earlier: $why")
             } else {
-                names.insert(name.to_owned(), file.line(at))
+                names.insert(name.clone(), file.line(at))
                 addressable = true
             }
             let .Some(settings) = file.table(doc, name, entry.value) else { continue }

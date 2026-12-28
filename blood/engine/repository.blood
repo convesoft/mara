@@ -45,7 +45,7 @@ pub fn Repository.read(url: str) -> Repository fails { RefusedUrl } {
     let end: u64 = 0
     if authority.starts_with("[") {
         end = authority.find("]") ?? { fail refused(url, "its host is no IPv6 address") }
-        let .Some(address) = Ipv6.read(authority[1..end]) else { fail refused(url, "its host is no IPv6 address") }
+        let .Some(address) = read_ipv6(authority[1..end]) else { fail refused(url, "its host is no IPv6 address") }
         host = "$address"
         end += 1
     } else {
@@ -141,11 +141,12 @@ priv fn read_ipv4(text: [u8], from: u64) -> Option<([u32; 4], u64)> {
 }
 
 /// An IPv6 address, as eight numbers of 16 bits.
+@derive(Copy)
 priv struct Ipv6 { groups: [u32; 8] }
 
 /// The address that all of `text` writes, as `Ipv6Addr` of Rust reads it: one `::` stands for one or more groups
 /// of zero, and the last two groups can be an IPv4 address.
-priv fn Ipv6.read(text: [u8]) -> Option<Ipv6> {
+priv fn read_ipv6(text: [u8]) -> Option<Ipv6> {
     let groups: [u32; 8] = [0; 8]
     let (head, after, whole) = read_groups(text, 0, 8)
     for i in 0..head.len() { groups[i] = head[i] }
