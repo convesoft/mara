@@ -55,8 +55,8 @@ const standalone = ([, , file, , , , state]) =>
 const env = { ...process.env };
 // Another profile can leave out tests or write the JUnit report to another folder.
 delete env.NEXTEST_PROFILE;
-// The results of another executable are no evidence of this checkout.
-delete env.MARA_BIN;
+// The results of another build are no evidence of this checkout.
+for (const name of ["MARA_BIN", "MARA_NODE_ADDON", "MARA_BROWSER_MODULE"]) delete env[name];
 
 const capture = (command, args, more = {}) =>
   execFileSync(command, args, {

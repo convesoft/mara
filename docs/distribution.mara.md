@@ -273,11 +273,19 @@ MARA_BIN=/path/to/mara cargo nextest run --locked --package mara \
 dev verify cli /path/to/mara
 ```
 
-- `MARA_BIN` names the executable that the tests in `crates/mara/tests/` start, by its absolute path. Without it they start the `mara` of the build. The suite `hosts` ignores it, because it tests the Node addon and the WebAssembly modules of this build.
+- `MARA_BIN` names the executable that the tests in `crates/mara/tests/` start, by its absolute path. Without it they start the `mara` of the build. The filter leaves out the suite `hosts`, which tests the Node addon and the browser module.
 - On 2026-12-28, 651 of the 660 tests outside `hosts` and `performance` failed with an executable that does nothing. The published 0.4.1-rc.5 failed 65 of them, because a release build has no [test hooks](authoring/writes.mara.md#01M7FCGJEWJ4EG946TYEVJAMW1). The test build of a port needs the hooks that `crates/mara/src/hooks.rs` lists.
 - The unit tests in `crates/*/src` and the suites of `mara-engine` and `mara-in-process` test only Rust code. A port needs tests of its own for what they cover. [ADR-SOUFFLE-SANDBOX](rules/decisions.mara.md#01M7K4XZPESXME0JGJMP2CAXPS) and [ADR-SANDBOX-REQUIRED](rules/decisions.mara.md#01M7K4XZRS4DDAREPZSWC0WZF7) have no other proof.
 - `dev verify cli` runs the cases of `reference/cases.mjs` with the executable and with the published release that `reference/cli.mjs` pins, on the same disposable projects. It compares output, exit status, files and modes. Without an executable it compares `target/debug/mara`. After `--`, `--only <prefix>` selects cases by ID, and `--whole` prints long texts instead of their hashes. The first run downloads the release and checks its integrity.
 - It replaces only the directory, the version in the answers of `mara --version` and the MCP server, the scan hash of a verification snapshot, which covers that version, the cursor after its page, each new MID and, where a new MID exists, hashes. It runs in direct mode, so the daemon, timing and the debug hooks are left to the suites.
+- Test a Node addon and a browser module with the suite `hosts`, each named by its absolute path. A variable that you leave out stands for this build.
+
+  ```sh
+  MARA_BIN=/path/to/mara MARA_NODE_ADDON=/path/to/mara.node MARA_BROWSER_MODULE=/path/to/mara.wasm \
+    cargo nextest run --locked --package mara --test hosts
+  ```
+
+  The suite puts `MARA_BIN` beside the addon, compares both hosts with it, and serves the module with the workers and the Soufflé of this checkout's browser package. On 2026-12-28, nine of its ten tests passed with the published 0.4.1-rc.5. `library_daemon` failed, because it needs the test hooks. With 0.4.0, three failed for its addon and four for its module.
 - To compare its speed and memory with those of the Rust version, use [`dev benchmark cli`](performance.mara.md#compare-executables). For the Node addon and the browser module, use [`dev benchmark addon` and `dev benchmark browser`](performance.mara.md#compare-addons-and-browser-modules).
 - The cases `wording/` hold the messages of the TOML library, and `markdown/` generated documents, on which a parser of another library can differ.
 
@@ -361,6 +369,6 @@ On each native platform that [Packages](#packages) lists for a published version
 | Status | Accepted |
 
 - **Decision** A port to Blood replaces the Node addon and the browser module too, after its executable passes [the checks of a port](#check-a-port). Until then both stay built from the Rust code. The maintainer decided this on 2026-12-28.
-- **Decision** Hold each to the Rust one by its interface: the answers and times of [`dev benchmark addon` and `dev benchmark browser`](performance.mara.md#compare-addons-and-browser-modules), and the suite `hosts`, which needs a way to take another build first.
+- **Decision** Hold each to the Rust one by its interface: the answers and times of [`dev benchmark addon` and `dev benchmark browser`](performance.mara.md#compare-addons-and-browser-modules), and the suite `hosts` with `MARA_NODE_ADDON` and `MARA_BROWSER_MODULE`.
 - **Rejected** Leaving them in Rust for good. The engine would be maintained twice, and the two could answer differently.
 - **Rejected** Moving them together with the executable. Both embed the same engine, so its faults are easier to find in the executable, which has the most checks.

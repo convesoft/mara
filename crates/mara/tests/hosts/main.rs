@@ -4,6 +4,8 @@
 // The setup ends leftover processes by signal.
 #![cfg(unix)]
 
+#[path = "../support/binary.rs"]
+mod binary;
 #[allow(dead_code)]
 #[path = "../support/corpus.rs"]
 mod corpus;
