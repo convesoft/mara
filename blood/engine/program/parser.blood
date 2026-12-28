@@ -1,0 +1,768 @@
+/// The grammar of the admitted language.
+///
+/// A recursive descent over the tokens of one file. Whatever the grammar does not name is refused
+/// at the token where it stopped; no construct is admitted by default.
+namespace engine.program
+
+/// How deep terms and expressions may nest. Deeper text is refused before it can exhaust the stack.
+pub const MAX_DEPTH: u32 = 100
+
+/// Every word Soufflé 2.5's scanner reads as a keyword. None of them can name anything.
+const KEYWORDS: [str; 47] = [
+    "as", "autoinc", "band", "bnot", "bor", "brie", "bshl", "bshr", "bshru", "btree",
+    "btree_delete", "bxor", "cat", "contains", "count", "debug_delta", "eqrel", "false", "inline",
+    "input", "land", "lnot", "lor", "lxor", "magic", "match", "max", "mean", "min", "nil",
+    "no_inline", "no_magic", "ord", "output", "overridable", "printsize", "range",
+    "recursive_iteration_cnt", "stateful", "strlen", "substr", "sum", "to_float", "to_number",
+    "to_string", "to_unsigned", "true",
+]
+
+/// Names of Soufflé's own types, which name nothing else.
+const TYPE_WORDS: [str; 4] = ["symbol", "number", "float", "unsigned"]
+
+const OUTSIDE_32_BITS: str = "this number is outside signed 32 bits"
+const DOC_PLACE: str = "a doc comment is admitted only before a declaration, a fact or a rule"
+
+/// The syntax tree of `text`, or the first place where it leaves the admitted language. A tree does
+/// not admit the program. Offsets are 32-bit: a text of 4 GiB or more traps.
+// @mara implements ADR-PROGRAM-PROFILE
+pub fn parse(text: str) -> File fails { Fault } {
+    let p = Parser {
+        tokens: tokens(text), next: 0, depth: 0, term_start: std.u64.MAX, aggregate_bodies: 0,
+        exprs: [], terms: [],
+    }
+    let once = p.kind() is .Directive(name) && name == "once"
+    if once { p.advance() }
+    let items = items(mut p, text, true)?
+    File { once, items, exprs: std.mem.take(mut p.exprs), terms: std.mem.take(mut p.terms) }
+}
+
+priv struct Parser {
+    tokens: Vec<Token>
+    next: u64
+    depth: u32
+    /// The token where the current term starts: only there can a name with `.` start an atom.
+    /// Elsewhere a `.` after a name ends the clause, as in Soufflé's grammar.
+    term_start: u64
+    /// How many aggregate bodies in braces enclose the current token.
+    aggregate_bodies: u32
+    exprs: Vec<Expr>
+    terms: Vec<Term>
+}
+
+/// A term, or an expression that is not yet one: `(x + 1)` is a value only once its group closes
+/// around it alone.
+@derive(Copy)
+priv enum Piece {
+    Term(TermId)
+    Bare { expr: ExprId, at: u32 }
+}
+
+/// What a primary can be before its context decides.
+priv enum Operand {
+    Value(ExprId)
+    Atom(Atom)
+    Group(Body)
+    Boolean
+    Contains { part: ExprId, whole: ExprId }
+}
+
+priv fn Parser.kind(p: Parser) -> view Kind { p.tokens[p.next].kind }
+
+priv fn Parser.at(p: Parser) -> u32 { p.tokens[p.next].at }
+
+priv fn Parser.advance(mut p: Parser) { if p.next + 1 < p.tokens.len() { p.next += 1 } }
+
+priv fn Parser.is(p: Parser, punct: Punct) -> bool { p.kind() is .Punct(found) && found == punct }
+
+/// Whether the token after the current one is `punct`.
+priv fn Parser.is_next(p: Parser, punct: Punct) -> bool {
+    p.tokens[std.num.min(p.next + 1, p.tokens.len() - 1)].kind is .Punct(found) && found == punct
+}
+
+priv fn Parser.eat(mut p: Parser, punct: Punct) -> bool {
+    let found = p.is(punct)
+    if found { p.advance() }
+    found
+}
+
+priv fn Parser.expect(mut p: Parser, punct: Punct) fails { Fault } {
+    if !p.eat(punct) { fail p.unexpected("`${punct.text()}`") }
+}
+
+/// The current token's word, or an empty text when it is no name.
+priv fn Parser.word(p: Parser) -> str { if p.kind() is .Ident(word) { word.clone() } else { "" } }
+
+priv fn Parser.fault(p: Parser, move message: str) -> Fault { fault(p.at(), message) }
+
+priv fn Parser.expr(mut p: Parser, move expr: Expr) -> ExprId {
+    p.exprs.push(move expr)
+    ExprId { raw: (p.exprs.len() - 1).to_u32() }
+}
+
+priv fn Parser.term(mut p: Parser, move term: Term) -> TermId {
+    p.terms.push(move term)
+    TermId { raw: (p.terms.len() - 1).to_u32() }
+}
+
+/// One level deeper, refused past `MAX_DEPTH`. Every function that the parser can reach again
+/// before it returns (`term`, `operand`, `unary` and `component`; every cycle of calls passes
+/// through one of them) starts here, so no text recurses past `MAX_DEPTH`.
+// @mara implements ADR-PORT-RULE-TREE
+priv fn Parser.enter(mut p: Parser) fails { Fault } {
+    p.depth += 1
+    if p.depth > MAX_DEPTH {
+        fail p.fault("the program nests more than ${MAX_DEPTH} levels deep: each term, value, operator, group, record, call, aggregate, negation and component takes one or more")
+    }
+}
+
+priv fn Parser.unexpected(p: Parser, expected: str) -> Fault {
+    let found: str = match p.kind() {
+        .Error(message) => return p.fault(message.clone())
+        .Doc => return p.fault(DOC_PLACE.clone())
+        .Directive(name) => {
+            if directive_refusal(name) is .Some(refusal) { return p.fault(refusal) }
+            "`.${name}`"
+        }
+        .Ident(word) => "`${word}`"
+        .Number { .. } => "a number"
+        .Str(_) => "a string"
+        .Punct(punct) => "`${punct.text()}`"
+        .End => "the end of the file"
+    }
+    p.fault("expected ${expected}, found ${found}")
+}
+
+priv fn fault(at: u32, move message: str) -> Fault { Fault { at, message } }
+
+/// Why a directive is refused where it stands, unless it is an admitted one out of place.
+priv fn directive_refusal(name: str) -> Option<str> {
+    match name {
+        "input" | "output" | "printsize" | "limitsize" =>
+            .Some("`.${name}` is not admitted: Mara generates the input and output directives")
+        "once" => .Some("`.once` is admitted only before everything else in a file")
+        "plan" => .Some("`.plan` is admitted only right after a rule")
+        "include" => .Some("`.include` is admitted only outside components")
+        "override" => .Some("`.override` is admitted only in a component")
+        "decl" | "type" | "comp" | "init" => .None
+        _ => .Some("`.${name}` is not admitted")
+    }
+}
+
+priv fn listed(words: [str], word: str) -> bool {
+    for each in words { if each == word { return true } }
+    false
+}
+
+/// The precedence of the binary operator at the current token, or 0 when it is none.
+priv fn Parser.precedence(p: Parser) -> u8 {
+    match p.kind() {
+        .Punct(punct) => if punct == .Plus || punct == .Minus { 8 } else if punct == .Star { 9 } else { 0 }
+        .Ident(word) => match word {
+            "lor" => 1
+            "lxor" => 2
+            "land" => 3
+            "bor" => 4
+            "bxor" => 5
+            "band" => 6
+            "bshl" | "bshr" | "bshru" => 7
+            _ => 0
+        }
+        _ => 0
+    }
+}
+
+priv fn Parser.is_comparison(p: Parser) -> bool {
+    p.is(.Eq) || p.is(.Ne) || p.is(.Lt) || p.is(.Le) || p.is(.Gt) || p.is(.Ge)
+}
+
+/// A name that the program defines: no keyword and no name of a built-in type.
+priv fn read_name(mut p: Parser, what: str) -> Name fails { Fault } {
+    let at = p.at()
+    let text = p.word()
+    if text.is_empty() { fail p.unexpected("a name for ${what}") }
+    if listed(KEYWORDS, text) { fail p.fault("`${text}` is a reserved word and cannot name ${what}") }
+    if listed(TYPE_WORDS, text) { fail p.fault("`${text}` names a built-in type and cannot name ${what}") }
+    p.advance()
+    Name { text, at }
+}
+
+/// One part of a type's name: a declared name, `symbol` or `number`.
+priv fn type_part(mut p: Parser) -> str fails { Fault } {
+    let word = p.word()
+    if word == "float" || word == "unsigned" {
+        fail p.fault("`${word}` is not admitted: types are `symbol`, `number`, and subtypes, unions and records of them")
+    }
+    if word == "symbol" || word == "number" {
+        p.advance()
+        return word
+    }
+    let found = read_name(mut p, "a type")?
+    found.text
+}
+
+/// Parts joined by `.`, as a type or a relation is named.
+priv fn qualified(mut p: Parser, what: str) -> QualifiedName fails { Fault } {
+    let at = p.at()
+    let parts: Vec<str> = []
+    loop {
+        if what == "a type" {
+            parts.push(type_part(mut p)?)
+        } else {
+            let part = read_name(mut p, what)?
+            parts.push(part.text)
+        }
+        if !p.eat(.Dot) { break }
+    }
+    QualifiedName { parts, at }
+}
+
+priv fn items(mut p: Parser, text: str, top: bool) -> Vec<Item> fails { Fault } {
+    let found: Vec<Item> = []
+    loop {
+        let doc: Option<u32> = .None
+        while p.kind() is .Doc {
+            doc = .Some(p.at())
+            p.advance()
+        }
+        let directive: str = if p.kind() is .Directive(name) { name.clone() } else { "" }
+        let documented = doc is .Some(_)
+        if (if top { p.kind() is .End } else { p.is(.RBrace) }) && !documented { break }
+        if directive == "include" && top && !documented {
+            found.push(.Include(include(mut p, text)?))
+        } else if directive == "type" {
+            found.push(.Type(type_decl(mut p)?))
+        } else if directive == "decl" {
+            found.push(.Relation(relation_decl(mut p)?))
+        } else if directive == "comp" {
+            found.push(.Component(component(mut p, text)?))
+        } else if directive == "init" {
+            found.push(.Init(init(mut p)?))
+        } else if directive == "override" && !top {
+            // Soufflé checks that the base declares the relation `overridable`.
+            p.advance()
+            let _ = read_name(mut p, "a relation")?
+        } else if p.kind() is .Ident(_) {
+            found.push(.Clause(clause(mut p)?))
+        } else {
+            if doc is .Some(at) { fail fault(at, DOC_PLACE.clone()) }
+            fail p.unexpected(if directive.is_empty() { "a declaration, a fact or a rule" } else { "" })
+        }
+    }
+    found
+}
+
+priv fn is_path_byte(byte: u8) -> bool { is_ident(byte) || byte == '.' || byte == '-' || byte == '/' }
+
+priv fn include(mut p: Parser, text: str) -> Include fails { Fault } {
+    let directive = p.at().to_u64()
+    p.advance()
+    let at = p.at()
+    let path: str = if p.kind() is .Str(value) { value.clone() } else {
+        fail p.unexpected("the path to include, in quotes")
+    }
+    let bytes: [u8] = text
+    for byte in bytes[directive + 8..at.to_u64()] {
+        if byte != ' ' && byte != '\t' {
+            fail fault(at, "only spaces and tabs are admitted between `.include` and its path")
+        }
+    }
+    let admitted = true
+    let path_bytes: [u8] = path
+    for byte in path_bytes { if !is_path_byte(byte) { admitted = false } }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { admitted = false }
+    }
+    if !admitted {
+        fail fault(at, "an included path is relative, without `.` or `..` parts, and holds only ASCII letters, digits, `.`, `_`, `-` and `/`")
+    }
+    p.advance()
+    Include { path, at }
+}
+
+priv fn type_decl(mut p: Parser) -> TypeDecl fails { Fault } {
+    p.advance()
+    let name = read_name(mut p, "a type")?
+    if p.eat(.Subtype) {
+        return TypeDecl { name, definition: .Subtype(qualified(mut p, "a type")?) }
+    }
+    if !p.eat(.Eq) { fail p.unexpected("`<:` or `=` after the type's name") }
+    if p.eat(.LBracket) {
+        return TypeDecl { name, definition: .Record(attributes(mut p, .RBracket)?) }
+    }
+    let members: Vec<QualifiedName> = []
+    loop {
+        if p.is_next(.LBrace) { fail p.fault("algebraic data types are not admitted") }
+        members.push(qualified(mut p, "a type")?)
+        if !p.eat(.Pipe) { break }
+    }
+    TypeDecl { name, definition: .Union(move members) }
+}
+
+/// Whether a list goes on after an element: past a `,`, or not past `close`. A list is empty, or
+/// holds one or more elements without a `,` after the last.
+priv fn more(mut p: Parser, close: Punct) -> bool fails { Fault } {
+    if p.eat(close) { return false }
+    p.expect(.Comma)?
+    true
+}
+
+/// The attributes up to `close`.
+priv fn attributes(mut p: Parser, close: Punct) -> Vec<Attribute> fails { Fault } {
+    let found: Vec<Attribute> = []
+    if p.eat(close) { return found }
+    loop {
+        let name = read_name(mut p, "an attribute")?
+        p.expect(.Colon)?
+        let ty = qualified(mut p, "a type")?
+        if p.is(.Lt) { fail p.fault("lattice types are not admitted") }
+        found.push(Attribute { name, ty })
+        if !more(mut p, close)? { break }
+    }
+    found
+}
+
+priv fn relation_decl(mut p: Parser) -> RelationDecl fails { Fault } {
+    p.advance()
+    let names: Vec<Name> = []
+    loop {
+        names.push(read_name(mut p, "a relation")?)
+        if !p.eat(.Comma) { break }
+    }
+    p.expect(.LParen)?
+    let attributes = attributes(mut p, .RParen)?
+    let inlined = false
+    loop {
+        let word = p.word()
+        match word {
+            "inline" => { inlined = true }
+            "overridable" | "no_inline" | "brie" | "btree" | "eqrel" => {}
+            "input" | "output" | "printsize" =>
+                fail p.fault("the `${word}` qualifier is not admitted: Mara generates the input and output directives")
+            "magic" | "no_magic" | "btree_delete" => fail p.fault("the `${word}` qualifier is not admitted")
+            _ => break
+        }
+        p.advance()
+    }
+    if p.is(.LParen) { fail p.fault("functional dependencies are not admitted") }
+    RelationDecl { names, attributes, inlined }
+}
+
+priv fn component_ref(mut p: Parser) -> ComponentRef fails { Fault } {
+    let name = read_name(mut p, "a component")?
+    let args: Vec<QualifiedName> = []
+    if p.eat(.Lt) {
+        loop {
+            let at = p.at()
+            let part = type_part(mut p)?
+            if p.is(.Dot) {
+                fail p.fault("a component's type argument is a single name: Soufflé reads no `.` in it")
+            }
+            args.push(QualifiedName { parts: [move part], at })
+            if !more(mut p, .Gt)? { break }
+        }
+    }
+    ComponentRef { name, args }
+}
+
+priv fn component(mut p: Parser, text: str) -> Component fails { Fault } {
+    p.enter()?
+    p.advance()
+    let name = read_name(mut p, "a component")?
+    let params: Vec<Name> = []
+    if p.eat(.Lt) {
+        loop {
+            params.push(read_name(mut p, "a type parameter")?)
+            if !more(mut p, .Gt)? { break }
+        }
+    }
+    let bases: Vec<ComponentRef> = []
+    if p.eat(.Colon) {
+        loop {
+            bases.push(component_ref(mut p)?)
+            if !p.eat(.Comma) { break }
+        }
+    }
+    p.expect(.LBrace)?
+    let body = items(mut p, text, false)?
+    p.expect(.RBrace)?
+    p.depth -= 1
+    Component { name, params, bases, body }
+}
+
+priv fn init(mut p: Parser) -> Init fails { Fault } {
+    p.advance()
+    let name = read_name(mut p, "a component instance")?
+    p.expect(.Eq)?
+    let component = component_ref(mut p)?
+    Init { name, component }
+}
+
+priv fn clause(mut p: Parser) -> Clause fails { Fault } {
+    let heads: Vec<Atom> = []
+    loop {
+        heads.push(atom(mut p)?)
+        if !p.eat(.Comma) { break }
+    }
+    let body: Option<Body> = .None
+    if p.eat(.If) {
+        let pieces = pieces(mut p)?
+        body = .Some(finish(pieces)?)
+    } else if heads.len() != 1 || !p.is(.Dot) {
+        if p.is(.Le) { fail p.fault("subsumption is not admitted") }
+        fail p.unexpected("`:-`")
+    }
+    p.expect(.Dot)?
+    let plan: Option<Plan> = .None
+    if p.kind() is .Directive(name) && name == "plan" {
+        if body is .None { fail p.unexpected("") }
+        plan = .Some(plan_entries(mut p)?)
+    }
+    Clause { heads, body, plan }
+}
+
+priv fn plan_number(mut p: Parser) -> u32 fails { Fault } {
+    if p.kind() is .Number { value, decimal } {
+        if !decimal || value >= MAX_MAGNITUDE { fail p.fault("a plan's numbers are decimal and below 2^31") }
+        let written = value
+        p.advance()
+        return written
+    }
+    fail p.unexpected("a number")
+}
+
+priv fn plan_entries(mut p: Parser) -> Plan fails { Fault } {
+    let at = p.at()
+    p.advance()
+    let entries: Vec<PlanEntry> = []
+    loop {
+        let version = plan_number(mut p)?
+        p.expect(.Colon)?
+        p.expect(.LParen)?
+        let order: Vec<u32> = []
+        if !p.eat(.RParen) {
+            loop {
+                order.push(plan_number(mut p)?)
+                if !more(mut p, .RParen)? { break }
+            }
+        }
+        entries.push(PlanEntry { version, order })
+        if !p.eat(.Comma) { break }
+    }
+    Plan { at, entries }
+}
+
+priv fn atom(mut p: Parser) -> Atom fails { Fault } {
+    let name = qualified(mut p, "a relation")?
+    let args = args(mut p)?
+    Atom { name, args }
+}
+
+/// `(` values separated by `,` `)`.
+priv fn args(mut p: Parser) -> Vec<ExprId> fails { Fault } {
+    p.expect(.LParen)?
+    values(mut p, .RParen)?
+}
+
+/// The values up to `close`.
+priv fn values(mut p: Parser, close: Punct) -> Vec<ExprId> fails { Fault } {
+    let found: Vec<ExprId> = []
+    if p.eat(close) { return found }
+    loop {
+        found.push(value(mut p)?)
+        if !more(mut p, close)? { break }
+    }
+    found
+}
+
+priv fn pieces(mut p: Parser) -> Vec<Vec<Piece>> fails { Fault } {
+    let disjuncts: Vec<Vec<Piece>> = []
+    loop {
+        let conjunction: Vec<Piece> = []
+        loop {
+            conjunction.push(term(mut p)?)
+            if !p.eat(.Comma) { break }
+        }
+        disjuncts.push(move conjunction)
+        if !p.is(.Semicolon) { break }
+        if p.aggregate_bodies > 0 { fail p.fault("a disjunction in an aggregate is not admitted") }
+        p.advance()
+    }
+    disjuncts
+}
+
+priv fn term(mut p: Parser) -> Piece fails { Fault } {
+    p.enter()?
+    let piece = term_inside(mut p)?
+    p.depth -= 1
+    piece
+}
+
+priv fn term_inside(mut p: Parser) -> Piece fails { Fault } {
+    if p.eat(.Bang) {
+        return match term(mut p)? {
+            .Term(inner) => .Term(p.term(.Negation(inner)))
+            .Bare { at, .. } => fail expected_constraint(at)
+        }
+    }
+    let at = p.at()
+    p.term_start = p.next
+    let found = operand(mut p, 0)?
+    if p.is_comparison() {
+        let left = into_value(found, at)?
+        let ordered: Option<u32> = if p.is(.Eq) || p.is(.Ne) { .None } else { .Some(p.at()) }
+        p.advance()
+        let right = value(mut p)?
+        return .Term(p.term(.Compare { left, right, ordered }))
+    }
+    match move found {
+        .Atom(atom) => .Term(p.term(.Atom(move atom)))
+        .Group(body) => .Term(p.term(.Group(move body)))
+        .Boolean => .Term(p.term(.Boolean))
+        .Contains { part, whole } => .Term(p.term(.Contains { part, whole }))
+        // A value alone is a term only as the whole of a group: `(x + 1) < y`.
+        .Value(expr) => {
+            if !p.is(.RParen) { fail p.unexpected("a comparison") }
+            .Bare { expr, at }
+        }
+    }
+}
+
+priv fn value(mut p: Parser) -> ExprId fails { Fault } {
+    let at = p.at()
+    let found = operand(mut p, 0)?
+    into_value(found, at)?
+}
+
+/// Precedence climbing over the binary operators.
+priv fn operand(mut p: Parser, least: u8) -> Operand fails { Fault } {
+    p.enter()?
+    let at = p.at()
+    let left = unary(mut p, false)?
+    let found = binary_operators(mut p, move left, at, least)?
+    p.depth -= 1
+    found
+}
+
+/// The binary operators after `left`, which starts at `at`. Each one nests the tree one level
+/// deeper and counts as one.
+priv fn binary_operators(mut p: Parser, move left: Operand, at: u32, least: u8) -> Operand fails { Fault } {
+    let depth = p.depth
+    let found = move left
+    loop {
+        let precedence = p.precedence()
+        if precedence == 0 || precedence < least { break }
+        p.enter()?
+        let plus = p.is(.Plus)
+        let left_value = into_value(found, at)?
+        p.advance()
+        let right_at = p.at()
+        let right_operand = operand(mut p, precedence + 1)?
+        let right = into_value(right_operand, right_at)?
+        found = .Value(p.expr(if plus { .Plus { left: left_value, right } } else { .Arithmetic([left_value, right]) }))
+    }
+    p.depth = depth
+    found
+}
+
+/// A unary operator or a primary. `negated` is set right under a `-`, where the literal 2147483648
+/// is admitted.
+priv fn unary(mut p: Parser, negated: bool) -> Operand fails { Fault } {
+    p.enter()?
+    let found = unary_inside(mut p, negated)?
+    p.depth -= 1
+    found
+}
+
+priv fn unary_inside(mut p: Parser, negated: bool) -> Operand fails { Fault } {
+    let at = p.at()
+    if p.eat(.Minus) {
+        let inner_at = p.at()
+        let inner_operand = unary(mut p, true)?
+        let inner = into_value(inner_operand, inner_at)?
+        if p.exprs[inner.raw] is .Number(number) {
+            let opposite: i64 = -number
+            if opposite > 2_147_483_647 { fail fault(at, OUTSIDE_32_BITS.clone()) }
+            p.exprs[inner.raw] = .Number(opposite)
+            return .Value(inner)
+        }
+        return .Value(p.expr(.Arithmetic([inner])))
+    }
+    if p.kind() is .Ident(word) && (word == "bnot" || word == "lnot") {
+        p.advance()
+        let inner_at = p.at()
+        let inner_operand = unary(mut p, false)?
+        let inner = into_value(inner_operand, inner_at)?
+        return .Value(p.expr(.Arithmetic([inner])))
+    }
+    if p.kind() is .Number { value, .. } {
+        let magnitude = value
+        p.advance()
+        if magnitude == MAX_MAGNITUDE && !negated { fail fault(at, OUTSIDE_32_BITS.clone()) }
+        return .Value(p.expr(.Number(magnitude.to_i64())))
+    }
+    primary(mut p)?
+}
+
+priv fn primary(mut p: Parser) -> Operand fails { Fault } {
+    if p.kind() is .Str(_) {
+        p.advance()
+        return .Value(p.expr(.Str))
+    }
+    if p.eat(.Underscore) { return .Value(p.expr(.Wildcard)) }
+    if p.eat(.LBracket) {
+        let fields = values(mut p, .RBracket)?
+        return .Value(p.expr(.Record(move fields)))
+    }
+    if p.eat(.LParen) {
+        let pieces = pieces(mut p)?
+        p.expect(.RParen)?
+        if pieces.len() == 1 && pieces[0].len() == 1 && pieces[0][0] is .Bare { expr, .. } { return .Value(expr) }
+        return .Group(finish(pieces)?)
+    }
+    if p.kind() is .Ident(_) { return word(mut p)? }
+    fail p.unexpected("a value")
+}
+
+/// A primary that starts with a name: a built-in, a variable or an atom.
+priv fn word(mut p: Parser) -> Operand fails { Fault } {
+    let word = p.word()
+    let at = p.at()
+    match word {
+        "cat" => call(mut p, .Cat, 0, std.u64.MAX)?
+        "strlen" => call(mut p, .Strlen, 1, 1)?
+        "substr" => call(mut p, .Substr, 3, 3)?
+        "to_string" => call(mut p, .ToString, 1, 1)?
+        "to_number" => call(mut p, .ToNumber, 1, 1)?
+        "range" => call(mut p, .Range, 2, 3)?
+        "nil" => {
+            p.advance()
+            .Value(p.expr(.Nil))
+        }
+        "true" | "false" => {
+            p.advance()
+            .Boolean
+        }
+        "contains" => {
+            p.advance()
+            let args = args(mut p)?
+            if args.len() != 2 { fail fault(at, "`contains` takes two arguments") }
+            .Contains { part: args[0], whole: args[1] }
+        }
+        "count" => {
+            p.advance()
+            aggregate_body(mut p, .Count, .None, at)?
+        }
+        "sum" => aggregate(mut p, .Sum)?
+        "min" => if p.is_next(.LParen) { extreme(mut p, .Min, .Min)? } else { aggregate(mut p, .Min)? }
+        "max" => if p.is_next(.LParen) { extreme(mut p, .Max, .Max)? } else { aggregate(mut p, .Max)? }
+        _ => {
+            if listed(KEYWORDS, word) { fail fault(at, "`${word}` is not admitted here") }
+            named(mut p)?
+        }
+    }
+}
+
+/// A call of `functor`, which takes `least` to `most` arguments.
+priv fn call(mut p: Parser, functor: Functor, least: u64, most: u64) -> Operand fails { Fault } {
+    let word = p.word()
+    let at = p.at()
+    p.advance()
+    let args = args(mut p)?
+    if args.len() < least || args.len() > most {
+        fail fault(at, "`${word}` takes a different number of arguments")
+    }
+    .Value(p.expr(.Call { functor, args }))
+}
+
+/// `min(a, b, …)` is the function; `min (x + 1) : a(x)` an aggregate whose value starts with a
+/// parenthesis. The token after the first value decides.
+priv fn extreme(mut p: Parser, functor: Functor, aggregator: Aggregator) -> Operand fails { Fault } {
+    let at = p.at()
+    p.advance()
+    let paren = p.at()
+    p.advance()
+    let first = value(mut p)?
+    if p.eat(.Comma) {
+        let args: Vec<ExprId> = [first]
+        loop {
+            args.push(value(mut p)?)
+            if !more(mut p, .RParen)? { break }
+        }
+        return .Value(p.expr(.Call { functor, args }))
+    }
+    p.expect(.RParen)?
+    let found = binary_operators(mut p, .Value(first), paren, 0)?
+    let target = into_value(found, paren)?
+    aggregate_body(mut p, aggregator, .Some(target), at)?
+}
+
+/// A variable, or an atom where a term starts or a `(` follows.
+priv fn named(mut p: Parser) -> Operand fails { Fault } {
+    let at = p.at()
+    let name = if p.next == p.term_start { qualified(mut p, "a relation or a variable")? } else {
+        let only = read_name(mut p, "a variable")?
+        QualifiedName { parts: [only.text], at }
+    }
+    if p.is(.LParen) {
+        let args = args(mut p)?
+        return .Atom(Atom { name, args })
+    }
+    if name.parts.len() != 1 { fail p.unexpected("`(` after a qualified relation name") }
+    .Value(p.expr(.Var(Name { text: name.parts[0].clone(), at })))
+}
+
+priv fn aggregate(mut p: Parser, aggregator: Aggregator) -> Operand fails { Fault } {
+    let word = p.word()
+    let at = p.at()
+    p.advance()
+    if p.is(.Colon) { fail fault(at, "`${word}` needs a value to aggregate before `:`") }
+    let target = value(mut p)?
+    aggregate_body(mut p, aggregator, .Some(target), at)?
+}
+
+/// `:` and the body of an aggregate, which admits no `;` at any depth.
+priv fn aggregate_body(mut p: Parser, aggregator: Aggregator, target: Option<ExprId>, at: u32) -> Operand fails { Fault } {
+    p.expect(.Colon)?
+    let body: Vec<TermId> = []
+    if p.eat(.LBrace) {
+        p.aggregate_bodies += 1
+        let pieces = pieces(mut p)?
+        p.aggregate_bodies -= 1
+        p.expect(.RBrace)?
+        let whole = finish(pieces)?
+        for id in whole.disjuncts[whole.disjuncts.len() - 1] { body.push(id) }
+    } else {
+        let only = atom(mut p)?
+        body.push(p.term(.Atom(move only)))
+    }
+    .Value(p.expr(.Aggregate { aggregator, target, body, at }))
+}
+
+priv fn expected_constraint(at: u32) -> Fault {
+    fault(at, "expected an atom or a constraint, found a value alone")
+}
+
+priv fn into_value(found: Operand, at: u32) -> ExprId fails { Fault } {
+    match found {
+        .Value(expr) => expr
+        .Atom(atom) => fail fault(at, "`${atom.name.text()}` is a relation here, not a value: user-defined functors are not admitted")
+        _ => fail fault(at, "expected a value, found a constraint")
+    }
+}
+
+/// A body whose every piece is a term.
+priv fn finish(pieces: Vec<Vec<Piece>>) -> Body fails { Fault } {
+    let disjuncts: Vec<Vec<TermId>> = []
+    for conjunction in pieces {
+        let terms: Vec<TermId> = []
+        for piece in conjunction {
+            match piece {
+                .Term(id) => terms.push(id)
+                .Bare { at, .. } => fail expected_constraint(at)
+            }
+        }
+        disjuncts.push(move terms)
+    }
+    Body { disjuncts }
+}

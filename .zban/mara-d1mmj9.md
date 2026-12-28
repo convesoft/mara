@@ -1,6 +1,6 @@
 ---
 title: Parse a Mara rule file in memory in Blood
-status: todo
+status: in-progress
 type: task
 tags:
   - blood
