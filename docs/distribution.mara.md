@@ -81,7 +81,7 @@ export PATH="$tools/flex/bin:$PATH"
 flex --version
 ```
 
-For a WebAssembly build, install the Emscripten SDK pinned in `souffle/build-wasm.sh` outside the checkout. Put `upstream/emscripten` on `PATH` for the build.
+For a WebAssembly build, install the Emscripten SDK pinned in `souffle/build-wasm.sh` outside the checkout. Put `upstream/emscripten` on `PATH` for the build. `dev doctor` fails when `emcc` is not on `PATH`, even if a cached build lets `dev setup` succeed without the SDK.
 
 Both scripts smoke test existing outputs before reuse. The WebAssembly script rebuilds if `souffle-emscripten.patch.sha256` beside the module is missing or differs from the SHA-256 of `souffle/emscripten.patch`. To reuse a build, the WebAssembly script needs Node and `sha256sum`. The native script still checks for CMake, Bison, a C++ compiler and its other tools except Flex.
 
