@@ -543,6 +543,36 @@ On each native platform that [Packages](#packages) lists for a published version
 
 ---
 
+<a id="01MAYWWPTFYHVNPYA8NMYV6RA8"></a>
+
+### Keep the engine’s JSON bytes distinct from the host envelopes
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-JSON |
+| Status | Accepted |
+
+- **Decision** Share a pure Blood reader for JSON values across the hosts and [engine](#01MAYRB8KK0Z4AX5R64DZPRGNS). Match the pinned Rust reader on key order, repeated keys, numbers, invalid input, the nesting limit and source locations. Keep the protocol and operation checks at their respective boundaries.
+- **Decision** Use Blood’s standard JSON writer for envelopes where it produces the same bytes as Rust. For engine output, preserve the order of fields, backspace as `\u0008` and form feed as `\u000c`. Count the bytes the engine writes when dividing results into pages. In MCP, encode that page as the text inside the JSON response.
+- **Why** A reader that retains every key can change the value of an argument. Using `\b` and `\f` in the engine changes the number of records that fit on a page. Either change can alter the answer even if both strings parse as JSON.
+
+---
+
+<a id="01MAYWWPVYKAC1RQ489MX70VBZ"></a>
+
+### Preserve the three ways Mara compares Unicode text
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-TEXT |
+| Status | Accepted |
+
+- **Decision** Use the Unicode 18.0.0 tables of the [reference build](#01MAYP88E25197373N1TXPXJBZ) in pure Blood. Keep the data sources, their checksums, licenses and generation steps together. Keep source ranges in bytes of the original text.
+- **Decision** Lowercase each search word in isolation. For a `folded` fact, lowercase the supplied text and then normalize it to NFC. Compare Markdown reference and footnote labels by full case folding without NFC. Preserve Unicode white space where Rust uses it to find a boundary.
+- **Why** Context changes the final sigma in a Greek word. NFC can change byte lengths. The full fold of U+1DF95 is `ss`, while the simple fold is `ß`. A reader using only the simple fold lost a link and a footnote reference to definitions with `SS`.
+
+---
+
 <a id="01MAYRBFQHWDJT5Z7A09BBGSTG"></a>
 
 ### Edit the original Markdown and TOML bytes
