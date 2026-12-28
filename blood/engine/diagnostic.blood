@@ -1,0 +1,44 @@
+/// Problems reported with their location, as in `crates/mara-engine/src/diagnostic.rs`.
+namespace engine
+
+/// Whether a problem makes the project invalid.
+@derive(Copy, Eq)
+pub enum Severity { Error, Warning }
+
+/// `error` or `warning`, as results show it.
+pub fn Severity.as_str(severity: Severity) -> str {
+    match severity {
+        .Error => "error"
+        .Warning => "warning"
+    }
+}
+
+/// One problem at one line of one file. It owns every string, so nothing of it outlives it.
+@derive(Eq)
+pub struct Diagnostic {
+    /// Stable name of the problem: kebab-case for a built-in check, or an invariant's name, which a
+    /// configuration sets.
+    pub code: str
+    pub severity: Severity
+    pub message: str
+    /// The file, relative to the project root, with `/` separators.
+    pub path: str
+    /// From 1.
+    pub line: u64
+    /// The first `ID` value of the item the problem concerns, if it concerns an item that has one.
+    pub id: Option<str>
+    /// The MID of the item the problem concerns, if it concerns an item.
+    pub mid: Option<str>
+}
+
+/// An error at `line` of `path` that concerns no item.
+pub fn Diagnostic.error(code: str, path: str, line: u64, move message: str) -> Diagnostic {
+    Diagnostic { code: code.clone(), severity: .Error, message, path: path.clone(), line, id: .None, mid: .None }
+}
+
+/// `<path>:<line>: <severity>[<code>]: <message>`, as the CLI prints it.
+impl Show for Diagnostic {
+    fn show(problem: Diagnostic, mut out: str) {
+        out.push("${problem.path}:${problem.line}: ${problem.severity.as_str()}[${problem.code}]: ${problem.message}")
+    }
+}

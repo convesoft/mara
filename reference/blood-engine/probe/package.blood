@@ -1,0 +1,8 @@
+/// A small host of the engine, for reference/blood-engine.mjs, which copies it beside the engine. It
+/// alone has exports, so the engine needs no `ffi`.
+Package {
+    name: "probe"
+    caps: [.Env, .Stdio]
+    deps: [Dep { name: "engine", caps: [] }]
+    ffi: Ffi { symbols: ["probe_*"] }
+}

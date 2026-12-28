@@ -1,0 +1,69 @@
+namespace engine
+
+priv fn bytes(text: str) -> std.bytes.Bytes { std.bytes.Bytes.from_vec(std.bytes.of_str(text)) }
+
+/// A file with `text`, as a check at `checked` found it.
+priv fn found(text: str, checked: i64) -> Observation {
+    let stat = Stat { size: text.len(), modified: .Some(checked), changed: .Some(checked), device: 1, inode: 1 }
+    .File(FileContents.new(bytes(text), stat, checked, mut WorkCounts {}))
+}
+
+priv fn locked() -> Observation { .Unreadable(Unreadable { code: "symbolic-link", message: "locked.md is a symbolic link" }) }
+
+priv fn project() -> FileSnapshot fails { PathError } {
+    FileSnapshot.new([
+        ObservedFile { path: "a.md", found: found("old", 1) },
+        ObservedFile { path: "locked.md", found: locked() },
+        ObservedFile { path: "new.md", found: .Absent },
+    ])?
+}
+
+// @mara verifies ADR-MEMORY-FILESYSTEM
+test "a plan keeps the order of its writes and what each was computed against" {
+    let files = project()?
+    let plan = EditPlan.new()
+    plan.write(files, "new.md", bytes("created"))?
+    plan.write(files, "a.md", bytes("edited"))?
+    let writes = plan.writes()
+    assert [write.path.clone() for write in writes] == ["new.md", "a.md"]
+    assert writes[0].basis == .Absent
+    assert writes[1].basis == .Contents(files.file("a.md")?.version)
+    assert writes[1].contents.view_of() == bytes("edited").view_of()
+    // The plan writes nothing itself.
+    assert files.text("a.md")? == "old"
+}
+
+/// Whether the plan refuses to write `path`, and why.
+priv fn refusal(mut plan: EditPlan, files: FileSnapshot, path: str) -> str {
+    try { plan.write(files, path, bytes("x"))?; "none" } catch {
+        ReadError.NotSupplied { .. } => "not supplied"
+        ReadError.Unreadable { why, .. } => why.code.clone()
+        RepeatedWrite { .. } => "repeated"
+        ReadError.Absent { .. } => "absent"
+        ReadError.NotText { .. } => "not text"
+    }
+}
+
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+test "a file without a basis and a second write of one file are refused and change nothing" {
+    let files = project()?
+    let plan = EditPlan.new()
+    plan.write(files, "a.md", bytes("edited"))?
+    assert refusal(mut plan, files, "locked.md") == "symbolic-link"
+    assert refusal(mut plan, files, "elsewhere.md") == "not supplied"
+    assert refusal(mut plan, files, "a.md") == "repeated"
+    assert plan.writes().len() == 1
+    assert plan.writes()[0].contents.view_of() == bytes("edited").view_of()
+}
+
+test "a basis tells a changed file from the same contents checked again" {
+    let files = project()?
+    let absent: Basis = .Absent
+    let old: Basis = .Contents(files.file("a.md")?.version)
+    assert old.change(found("old", 7)) is .None
+    assert old.change(found("new", 1)) == .Some(.Changed)
+    assert old.change(.Absent) == .Some(.Removed)
+    assert absent.change(.Absent) is .None
+    assert absent.change(found("", 1)) == .Some(.Created)
+    for basis in [absent, old] { assert basis.change(locked()) is .Some(.Unreadable(_)) }
+}

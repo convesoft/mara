@@ -46,6 +46,9 @@ needs = ["checks"]
 needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
 run = "node reference/cli.mjs {args}"
 
+[task.verify.variant.engine]
+run = "node reference/blood-engine.mjs {args}"
+
 [task.verify.variant.writes]
 run = "node .agents/skills/verify-writes/check.mjs {args}"
 

@@ -17,9 +17,8 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { Copy, REFUSED, refusal, RESOURCES, run } from "./blood-copy.mjs";
+import { Copy, REFUSED, refusal, RESOURCES, run, verify } from "./blood-copy.mjs";
 import { checkResources } from "./blood-resources.mjs";
 import { copyWorkspace } from "./blood-workspace.mjs";
 import { checkout } from "./support.mjs";
@@ -27,7 +26,6 @@ import { checkout } from "./support.mjs";
 /** The compiler that ADR-PORT-BASELINE names, and the commit of its release. */
 const PIN = "0.0.25";
 const UPSTREAM = "427981f4d5a53da52eaa1f70b75170bd23c2de46";
-const ROWS = path.join(checkout, "target/verify/blood.json");
 const DEBUG = ["build", "mara.debug.main", "--dev", "-o", "../debug-mara"];
 const RELEASE = ["build", "mara.main", "--release", "-o", "../release-mara"];
 
@@ -39,12 +37,17 @@ const VERSION_TESTS = ["engine/version_tests.blood"];
  */
 const PURE_TESTS = [
   ...VERSION_TESTS,
+  "engine/diagnostic_tests.blood",
+  "engine/edit_tests.blood",
+  "engine/files_tests.blood",
+  "engine/span_tests.blood",
+  "engine/work_tests.blood",
   "mara/guide_tests.blood",
   "mara/hooks_tests.blood",
   "mara/program_tests.blood",
   "mara/resources_tests.blood",
 ];
-const PURE_COUNT = 12;
+const PURE_COUNT = 28;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
@@ -626,52 +629,13 @@ async function checkPackages(copy) {
   }
 }
 
-async function main() {
-  let temporary = process.env.TMPDIR;
-  if (!temporary) {
-    temporary = path.join(os.homedir(), ".tmp");
-    fs.mkdirSync(temporary, { recursive: true, mode: 0o700 });
-  }
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-blood-")));
-  let rows;
-  try {
-    // Side by side, each on a copy and a cache of its own.
-    const groups = [
-      checkCompiler,
-      checkInputs,
-      checkStore,
-      checkTurns,
-      checkVersion,
-      checkHooks,
-      checkResources,
-      checkPackages,
-    ];
-    // All of them end before the copies go.
-    const finished = await Promise.allSettled(
-      groups.map(async (check) => {
-        const copy = new Copy(path.join(scratch, check.name), "first");
-        await check(copy);
-        return copy.rows;
-      }),
-    );
-    const broken = finished.find(({ status }) => status === "rejected");
-    if (broken) throw broken.reason;
-    rows = finished.flatMap(({ value }) => value);
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
-  const text = `[\n${rows.map((entry) => JSON.stringify(entry)).join(",\n")}\n]`;
-  fs.mkdirSync(path.dirname(ROWS), { recursive: true });
-  fs.writeFileSync(ROWS, `${text}\n`);
-  console.log(text);
-  const failed = rows.filter(
-    ({ expected, actual }) => JSON.stringify(expected) !== JSON.stringify(actual),
-  ).length;
-  console.error(`${rows.length - failed} of ${rows.length} checks pass; rows in ${ROWS}`);
-  if (failed) process.exitCode = 1;
-}
-
-main().catch((error) => {
-  console.error(`blood: ${error.message}`);
-  process.exitCode = 2;
-});
+verify("blood", [
+  checkCompiler,
+  checkInputs,
+  checkStore,
+  checkTurns,
+  checkVersion,
+  checkHooks,
+  checkResources,
+  checkPackages,
+]);

@@ -1,0 +1,6 @@
+namespace engine.planted
+
+test "files and time are the business of a test" {
+    provide { std.sys.MemFs } { assert !std.sys.Fs.exists("a")? }
+    assert std.perf.now_ns() > 0
+}

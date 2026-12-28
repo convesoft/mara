@@ -1,0 +1,115 @@
+namespace engine
+
+const EMPTY: [u8; 32] = [
+    0xaf, 0x13, 0x49, 0xb9, 0xf5, 0xf9, 0xa1, 0xa6, 0xa0, 0x40, 0x4d, 0xea, 0x36, 0xdc, 0xc9, 0x49,
+    0x9b, 0xcb, 0x25, 0xc9, 0xad, 0xc1, 0x12, 0xb7, 0xcc, 0x9a, 0x93, 0xca, 0xe4, 0x1f, 0x32, 0x62,
+]
+
+priv fn stat_of(size: u64) -> Stat { Stat { size, modified: .Some(5), changed: .None, device: 1, inode: 2 } }
+
+priv fn read(contents: [u8], mut work: WorkCounts) -> Observation {
+    .File(FileContents.new(std.bytes.Bytes.from_vec(contents.to_vec()), stat_of(contents.len()), 9, mut work))
+}
+
+priv fn refused() -> Unreadable { Unreadable { code: "io-error", message: "cannot read locked.md: Permission denied (os error 13)" } }
+
+/// One file of each kind, in no order.
+priv fn sample(mut work: WorkCounts) -> FileSnapshot fails { PathError } {
+    FileSnapshot.new([
+        ObservedFile { path: "é.md", found: read("\u{feff}a\r\nb", mut work) },
+        ObservedFile { path: "locked.md", found: .Unreadable(refused()) },
+        ObservedFile { path: "gone.md", found: .Absent },
+        ObservedFile { path: "docs/binary.md", found: read([97u8, 10, 195, 40], mut work) },
+        ObservedFile { path: "empty.md", found: read("", mut work) },
+    ])?
+}
+
+/// Why `path` gives no text.
+priv fn problem(snapshot: FileSnapshot, path: str) -> Option<ReadError> {
+    try { let _ = snapshot.text(path)?; Option<ReadError>.None } catch { why => .Some(why) }
+}
+
+// @mara verifies ADR-MEMORY-FILESYSTEM
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+test "a snapshot gives back every byte, in the order of the paths" {
+    let work = WorkCounts {}
+    let files = sample(mut work)?
+    assert files.text("é.md")? == "\u{feff}a\r\nb"
+    assert files.file("docs/binary.md")?.bytes() == [97u8, 10, 195, 40]
+    assert files.text("empty.md")? == ""
+    assert [file.path.clone() for file in files.files()] == ["docs/binary.md", "empty.md", "gone.md", "locked.md", "é.md"]
+    let version = files.file("empty.md")?.version
+    assert version == Version { hash: EMPTY, stat: stat_of(0), checked: 9 }
+    // Each file is hashed once, and the read is the host's to count.
+    assert work == WorkCounts { hashes: 3 }
+}
+
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+test "a missing, an unreadable, an invalid and an unsupplied file are four different answers" {
+    let files = sample(mut WorkCounts {})?
+    assert problem(files, "gone.md") == .Some(.Absent { path: "gone.md" })
+    assert problem(files, "locked.md") == .Some(.Unreadable { path: "locked.md", why: refused() })
+    assert problem(files, "docs/binary.md") == .Some(.NotText { path: "docs/binary.md", offset: 2 })
+    assert problem(files, "docs") == .Some(.NotSupplied { path: "docs" })
+    assert problem(files, "empty.md") is .None
+    assert files.find("docs") is .None
+    assert "${refused().diagnostic(".mara/config.toml", 3)}" == ".mara/config.toml:3: error[io-error]: ${refused().message}"
+}
+
+/// Where a file that starts with `count` letters and goes on with `tail` stops being text.
+priv fn invalid_at(count: u64, tail: [u8]) -> Option<u64> {
+    let contents: Vec<u8> = Vec.filled(count, 97)
+    for byte in tail { contents.push(byte) }
+    first_invalid(contents)
+}
+
+// The offsets are those of `std::str::from_utf8(..).unwrap_err().valid_up_to()` in Rust.
+test "invalid text is found where its first bad character starts" {
+    // From below to above the blocks of 32 and 64 bytes that the validator reads at once.
+    for count in [0u64, 1, 31, 32, 33, 62, 63, 64, 65, 200] {
+        assert invalid_at(count, [195u8, 169, 240, 159, 146, 154]) is .None
+        assert invalid_at(count, [195u8, 40]) == .Some(count)
+        assert invalid_at(count, [195u8]) == .Some(count)
+        assert invalid_at(count, [128u8]) == .Some(count)
+        assert invalid_at(count, [192u8, 175]) == .Some(count)
+        assert invalid_at(count, [224u8, 128, 128]) == .Some(count)
+        assert invalid_at(count, [226u8, 130]) == .Some(count)
+        assert invalid_at(count, [226u8, 130, 40]) == .Some(count)
+        assert invalid_at(count, [237u8, 160, 128]) == .Some(count)
+        assert invalid_at(count, [240u8, 159, 146]) == .Some(count)
+        assert invalid_at(count, [240u8, 159, 146, 40]) == .Some(count)
+        assert invalid_at(count, [244u8, 144, 128, 128]) == .Some(count)
+        assert invalid_at(count, [195u8, 169, 255]) == .Some(count + 2)
+        assert invalid_at(count, [240u8, 159, 146, 154, 226, 130]) == .Some(count + 4)
+    }
+}
+
+/// Why `path` is no path of a project file.
+priv fn path_problem(path: [u8]) -> Option<PathError> {
+    try { let _ = project_path(path)?; Option<PathError>.None } catch { why => .Some(why) }
+}
+
+test "a path that is no UTF-8 keeps its bytes" {
+    let raw = [100u8, 47, 255, 46, 109, 100]
+    assert path_problem(raw) == .Some(.NotUtf8 { path: std.slice.to_vec(raw) })
+    assert std.text.from_utf8_lossy(raw) == "d/\u{fffd}.md"
+}
+
+test "a path stays below the project root" {
+    for path in ["a", "docs/a.mara.md", ".mara/config.toml", "..a/b..", "é/ b"] { assert project_path(path)? == path }
+    for path in ["", "/", "/a", "a/", "a//b", ".", "..", "a/./b", "a/../b", "../a"] {
+        assert path_problem(path) == .Some(.NotInProject { path: path.clone() })
+    }
+}
+
+/// Why no snapshot holds two absent files at `first` and `second`.
+priv fn snapshot_problem(first: str, second: str) -> Option<PathError> {
+    let files: Vec<ObservedFile> = [ObservedFile { path: path.clone(), found: .Absent } for path in [first.clone(), second.clone()]]
+    try { let _ = FileSnapshot.new(move files)?; Option<PathError>.None } catch { why => .Some(why) }
+}
+
+test "a snapshot refuses a path outside the project and a path supplied twice" {
+    assert snapshot_problem("a", "b") is .None
+    assert snapshot_problem("b", "../a") == .Some(.NotInProject { path: "../a" })
+    assert snapshot_problem("b", "b") == .Some(.Repeated { path: "b" })
+}

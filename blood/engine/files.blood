@@ -1,0 +1,181 @@
+/// The files of a project as a host supplies them: each path with what the host found there. The
+/// engine opens nothing, so a native host, a browser and a test give it the same values.
+namespace engine
+
+/// What a stat, without following a symbolic link, tells of a file. The engine only compares it.
+/// Times are nanoseconds of the host's own clock, `.None` when it has none that fits.
+@derive(Copy, Eq, Show)
+pub struct Stat {
+    pub size: u64
+    pub modified: Option<i64>
+    pub changed: Option<i64>
+    pub device: u64
+    pub inode: u64
+}
+
+/// Which contents a check read: their hash, with the file's stat and the time of that check, so that
+/// a host can tell whether a later check must read the file again.
+@derive(Copy, Eq, Show)
+pub struct Version {
+    pub hash: [u8; 32]
+    pub stat: Stat
+    /// When the check that read the contents began, by the clock of `stat`.
+    pub checked: i64
+}
+
+/// A regular file that the host read whole. It holds its bytes once: as `text` when all of them are
+/// UTF-8, otherwise as `raw`.
+pub struct FileContents {
+    priv text: str
+    priv raw: std.bytes.Bytes
+    /// Where the first character that is no UTF-8 starts.
+    priv invalid_at: Option<u64>
+    pub version: Version
+}
+
+/// The file that a check at `checked` read as `bytes`, with the stat `stat`. Hashes it and counts one
+/// hash in `work`. The host counts its read.
+pub fn FileContents.new(move bytes: std.bytes.Bytes, stat: Stat, checked: i64, mut work: WorkCounts) -> FileContents {
+    work.hashes += 1
+    let version = Version { hash: std.hash.blake3(bytes), stat, checked }
+    let invalid_at = first_invalid(bytes)
+    if invalid_at is .Some(_) { return FileContents { text: "", raw: bytes, invalid_at, version } }
+    // Valid, so nothing is replaced, and the text takes over the buffer.
+    FileContents { text: bytes.into_str_lossy(), raw: std.bytes.Bytes.new(), invalid_at, version }
+}
+
+/// How many bytes of `bytes` come before the first character that is no UTF-8, as `Utf8Error::valid_up_to`
+/// in Rust, or `.None` when all of them are text.
+priv fn first_invalid(bytes: [u8]) -> Option<u64> {
+    try { std.bytes.validate_utf8(bytes)?; Option<u64>.None } catch {
+        // `at` is the byte that does not fit, which can be inside a character that began before it.
+        std.Malformed { at } => .Some(std.bytes.utf8_safe_prefix_len(bytes, at))
+    }
+}
+
+/// Every byte as supplied, whether or not it is text.
+pub fn FileContents.bytes(file: FileContents) -> [u8] {
+    if file.invalid_at is .Some(_) { return file.raw.view_of() }
+    file.text
+}
+
+/// Why a file that the host found cannot be read: a failed read, a symbolic link, or a path that
+/// leaves the project.
+@derive(Eq, Show)
+pub struct Unreadable {
+    /// Stable name of the problem, such as `io-error` or `symbolic-link`.
+    pub code: str
+    pub message: str
+}
+
+/// The problem as an error at `line` of `path`, the place that made Mara read the file.
+pub fn Unreadable.diagnostic(why: Unreadable, path: str, line: u64) -> Diagnostic {
+    Diagnostic.error(why.code, path, line, why.message.clone())
+}
+
+/// What a host found at a path.
+pub enum Observation {
+    /// No file is there.
+    Absent
+    File(FileContents)
+    /// Something is there, or may be, and the host could not read it. Never the same as `Absent`.
+    Unreadable(Unreadable)
+}
+
+/// A path relative to the project root, with what the host found there.
+pub struct ObservedFile {
+    /// `project_path` makes one from the bytes of a host's path.
+    pub path: str
+    pub found: Observation
+}
+
+/// Why a path names no file of a project.
+@derive(Eq, Show)
+pub enum PathError {
+    /// The path as the host has it. `std.text.from_utf8_lossy` shows it to a person.
+    NotUtf8 { path: Vec<u8> }
+    /// The path is empty or absolute, or one of its parts is empty, `.` or `..`.
+    NotInProject { path: str }
+    /// A host supplied the path twice.
+    Repeated { path: str }
+}
+
+/// The path of a project file, from the bytes that a host has for it.
+pub fn project_path(path: [u8]) -> str fails { PathError } {
+    let text = std.bytes.to_str(path) catch { std.Malformed { .. } => fail .NotUtf8 { path: path.to_vec() } }
+    if !is_project_path(text) { fail .NotInProject { path: text } }
+    text
+}
+
+/// Whether `/` separates the parts of `path`, and none of them is empty, `.` or `..`.
+priv fn is_project_path(path: str) -> bool {
+    let start: u64 = 0
+    loop {
+        let end = path.find_from("/", start) ?? path.len()
+        let part: view str = path[start..end]
+        if part.is_empty() || part == "." || part == ".." { return false }
+        if end == path.len() { return true }
+        start = end + 1
+    }
+}
+
+/// Why the contents of a path cannot be used.
+@derive(Eq, Show)
+pub enum ReadError {
+    /// The host did not say what is there, which is no claim that nothing is.
+    NotSupplied { path: str }
+    Absent { path: str }
+    Unreadable { path: str, why: Unreadable }
+    /// The character that starts at `offset` is no UTF-8. `FileSnapshot.file` still gives all of them.
+    NotText { path: str, offset: u64 }
+}
+
+/// Everything that a host supplied for one request: paths and what is there. It never changes, and
+/// reading it copies nothing.
+pub struct FileSnapshot {
+    /// By the bytes of the path, each path once.
+    priv files: Vec<ObservedFile>
+}
+
+// @mara implements ADR-PORT-ENGINE
+/// The snapshot of `files`, in whatever order the host found them.
+pub fn FileSnapshot.new(move files: Vec<ObservedFile>) -> FileSnapshot fails { PathError } {
+    // The stable sort that `sort_by` uses above 256 items, here for every number of files: the one it
+    // uses below costs less for each item, so the work would more than double where the two meet.
+    let items = files.items.slice_mut(0, files.len())
+    items.sort_indexed_by { a, b => a.path.cmp(b.path) }
+    for index in 0..files.len() {
+        let path: view str = files[index].path
+        if !is_project_path(path) { fail .NotInProject { path: path.to_owned() } }
+        if index > 0 && files[index - 1].path == path { fail .Repeated { path: path.to_owned() } }
+    }
+    FileSnapshot { files }
+}
+
+/// Every path supplied, in the order of their bytes, with what is there.
+pub fn FileSnapshot.files(snapshot: FileSnapshot) -> [ObservedFile] { snapshot.files.view_of() }
+
+/// What the host found at `path`, or `.None` when it did not say.
+pub fn FileSnapshot.find(snapshot: FileSnapshot, path: str) -> Option<view Observation> from { snapshot } {
+    let files = snapshot.files.view_of()
+    let index = files.binary_search_by({ file => file.path.cmp(path) }) ?? { return .None }
+    .Some(files[index].found)
+}
+
+// @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
+/// The file at `path`, text or not.
+pub fn FileSnapshot.file(snapshot: FileSnapshot, path: str) -> view FileContents from { snapshot } fails { ReadError } {
+    let .Some(found) = snapshot.find(path) else { fail .NotSupplied { path: path.clone() } }
+    match found {
+        .File(file) => file
+        .Absent => fail .Absent { path: path.clone() }
+        .Unreadable(why) => fail .Unreadable { path: path.clone(), why: why.clone() }
+    }
+}
+
+/// The text of the file at `path`.
+pub fn FileSnapshot.text(snapshot: FileSnapshot, path: str) -> view str from { snapshot } fails { ReadError } {
+    let file = snapshot.file(path)?
+    if file.invalid_at is .Some(offset) { fail .NotText { path: path.clone(), offset } }
+    file.text
+}
