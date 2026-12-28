@@ -18,6 +18,8 @@ Build with `dev build`, which writes `target/debug/mara`. Run one Rust suite wit
 | `dev check` | Formatting, lint and types. | 17 s | None. | None. |
 | `dev verify cli [CANDIDATE]` | A `mara` executable, by default `target/debug/mara`, [compared with the pinned release](docs/distribution.mara.md#check-a-port) on the same projects. The first run downloads the release. Not part of `dev checks`. | 20 s | 322 cases of `reference/cases.mjs`. | Rows as JSON in `target/verify/cli.json`. |
 | `dev verify writes` | The order of the write procedure, checked with TLA+. Needs Java. Not part of `dev checks`. | 2 s | 828 states, and four broken variants that must fail. | None. |
+| `dev benchmark cli [NAME=PATH...]` | The time and memory of the release build, [beside other executables](docs/performance.mara.md#compare-executables) that must first give the same answers. Needs Hyperfine 2. Runs alone. Not part of `dev checks`. | 50 s with one other executable | None. | None. Markdown tables go to the terminal. |
+| `dev benchmark addon [NAME=PATH...]`, `dev benchmark browser [NAME=PATH...]` | The same for the [Node addon and the browser module](docs/performance.mara.md#compare-addons-and-browser-modules), without Hyperfine. Run alone. Not part of `dev checks`. | 60 s each with one other build | None. | None. Markdown tables go to the terminal. |
 | `dev check --root --variant assumptions` | `mara project validate` on a fresh build, and `zban check` (shorthand: `dev assumptions`). | 16 s | None. | None. |
 
 - `dev checks` runs `dev test`, `dev check` and `dev assumptions` before submission (about 50 s warm). Leave `NEXTEST_PROFILE` unset. Run `dev setup` once in a fresh worktree that T3 Code did not set up.

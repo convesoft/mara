@@ -16,7 +16,7 @@ const run = (...args) => ({ args });
 const json = (...args) => ({ args: ["--format", "json", ...args] });
 const mcp = (...messages) => ({ mcp: messages });
 const test = (id, files, ...steps) => ({ id, files, steps });
-const mid = (n) => `01M7D8DZ2663WP3A03${n.toString(16).toUpperCase().padStart(8, "0")}`;
+export const mid = (n) => `01M7D8DZ2663WP3A03${n.toString(16).toUpperCase().padStart(8, "0")}`;
 const anchor = (n) => `<a id="${mid(n)}"></a>`;
 
 /** Every file below `directory`, by its path from there, below `prefix`. */
@@ -50,7 +50,7 @@ comment_prefixes = ["//"]
 const SCHEMA = fs.readFileSync(path.join(template, "schema.toml"));
 const EMPTY = { ".mara/config.toml": CONFIG, ".mara/schema.toml": SCHEMA };
 
-const item = (n, title, rows, body = "Text.") =>
+export const item = (n, title, rows, body = "Text.") =>
   `${anchor(n)}\n\n## ${title}\n\n| Type | ${rows[0]} |\n| --- | --- |\n${rows
     .slice(1)
     .map((row) => `| ${row} |\n`)
@@ -106,7 +106,7 @@ const LEAN = {
 };
 const RESULTS = [["run", "now", "logs_in", 1, "pass", "src/login.rs", 0, "", "logs_in"]];
 /** The grammar of Rust, as the configuration of the release pins it. */
-const LEAN_RUST = {
+export const LEAN_RUST = {
   ...LEAN,
   "cases.json": JSON.stringify(RESULTS),
   ".mara/config.toml": `${LEAN[".mara/config.toml"]}grammar = { version = "0.24.2", checksum = "blake3:f03b54d5fcef88042d4645c2820c4a4bedbd4edaed2e01ad85e67b325c2d7149" }
