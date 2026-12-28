@@ -21,7 +21,16 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Copy, DEBUG, REFUSED, refusal, RELEASE, RESOURCES, run, usageOfPort } from "./blood-copy.mjs";
+import {
+  Copy,
+  DEBUG,
+  REFUSED,
+  refusal,
+  RELEASE,
+  RESOURCES,
+  run,
+  usageOfPort,
+} from "./blood-copy.mjs";
 import { checkCalls, checkOptions, checkProgram } from "./blood-program.mjs";
 import { checkResources } from "./blood-resources.mjs";
 import { copyWorkspace } from "./blood-workspace.mjs";
