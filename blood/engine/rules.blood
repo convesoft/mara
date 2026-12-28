@@ -37,8 +37,11 @@ pub fn Rules.time_limit_seconds(rules: Rules) -> u32 {
 /// The configuration line that declares the program at `path`: the line of the first pattern that matches it,
 /// else the line of `[rules]`.
 pub fn Rules.declaring_line(rules: Rules, path: str) -> u64 {
-    let patterns = patterns_of(rules.programs)
-    if patterns.first_match(patterns.after(path)) is .Some(i) { rules.programs[i].line } else { rules.line }
+    // One at a time: a pattern after the first match costs nothing.
+    for setting in rules.programs {
+        if engine.pattern.Patterns.new([setting.path.clone()]).matches(path) { return setting.line }
+    }
+    rules.line
 }
 
 priv fn patterns_of(programs: [PathSetting]) -> engine.pattern.Patterns { engine.pattern.Patterns.new([setting.path.clone() for setting in programs]) }

@@ -5,7 +5,7 @@ priv const PATH: str = ".mara/schema.toml"
 /// The schema of `text`, and `<line> <code>` of each problem.
 priv fn parsed(text: str) -> (Option<Schema>, str) {
     let (schema, problems) = parse_schema(PATH, text)
-    assert std.text.join([p.path.clone() for p in problems if p.path != PATH], "") == ""
+    for problem in problems { assert problem.path == PATH }
     (schema, std.text.join(["${p.line} ${p.code}" for p in problems], ", "))
 }
 
@@ -33,7 +33,7 @@ priv fn relation_in(schema: Schema, name: str) -> view RelationDecl from { schem
 priv fn targets_in(schema: Schema, name: str) -> str {
     std.text.join(["${t.source}: ${std.text.join(t.types, " ")}" for t in relation_in(schema, name).targets], ", ")
 }
-priv fn inverse_in(schema: Schema, name: str) -> str { relation_in(schema, name).inverse ?? "none" }
+priv fn inverse_in(schema: Schema, name: str) -> Option<str> { relation_in(schema, name).inverse.clone() }
 
 /// Every kind of declaration, a required field included.
 priv fn example() -> str {
@@ -240,9 +240,9 @@ test "relation endpoints and names are checked" {
     let schema = must(read)
     assert type_in(schema, "need").fields.is_empty()
     assert targets_in(schema, "satisfies") == "need: need, requirement: need"
-    assert inverse_in(schema, "satisfies") == "satisfied_by"
-    assert inverse_in(schema, "refines") == "none" && inverse_in(schema, "derives") == "none"
-    assert inverse_in(schema, "decomposes") == "none"
+    assert inverse_in(schema, "satisfies") == .Some("satisfied_by")
+    assert inverse_in(schema, "refines").is_none() && inverse_in(schema, "derives").is_none()
+    assert inverse_in(schema, "decomposes").is_none()
     assert targets_in(schema, "decomposes") == "requirement: requirement"
     assert schema.relation_named("id").is_none() && schema.relation_named("missing").is_none()
     assert relation_in(schema, "empty").targets.is_empty()
@@ -316,7 +316,7 @@ test "a collision is reported whether or not its declarations are kept" {
     assert problems == "9 invalid-value, 11 duplicate-name, 16 missing-key, 17 duplicate-name"
     let schema = must(read)
     assert type_in(schema, "requirement").fields.is_empty()
-    assert inverse_in(schema, "refines") == "same" && schema.relation_named("derives").is_none()
+    assert inverse_in(schema, "refines") == .Some("same") && schema.relation_named("derives").is_none()
 }
 
 // @mara verifies REQ-REPORT-EVERY-PROBLEM
@@ -351,7 +351,7 @@ test "a repeated name is reported at its later occurrence" {
         ".mara/schema.toml:19: error[duplicate-name]: inverse name `c` of relation `c` repeats relation name `c`",
     ]
     let schema = must(read)
-    assert inverse_in(schema, "a") == "none" && inverse_in(schema, "b") == "b_of" && inverse_in(schema, "c") == "none"
+    assert inverse_in(schema, "a").is_none() && inverse_in(schema, "b") == .Some("b_of") && inverse_in(schema, "c").is_none()
 }
 
 // @mara verifies REQ-REPORT-EVERY-PROBLEM

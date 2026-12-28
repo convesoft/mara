@@ -109,8 +109,11 @@ function encoded(records) {
   );
 }
 
-/** One answer for each record, as Latin-1 text. */
-const answersOf = (bytes) => bytes.toString("latin1").split("\xff").slice(0, -1);
+/** One answer for each of `count` records, as Latin-1 text. None when there are more, fewer or other bytes. */
+function answersOf(bytes, count) {
+  const answers = bytes.toString("latin1").split("\xff");
+  return answers.pop() === "" && answers.length === count ? answers : [];
+}
 
 async function ask(program, input) {
   const options = { encoding: "buffer", maxBuffer: 2 ** 30 };
@@ -229,9 +232,10 @@ async function compare(copy, all, oracle, native, module) {
     const input = encoded(records);
     const [rust, blood] = await Promise.all([ask(oracle, input), ask(native, input)]);
     const wasm = await askInThread(module, input, rust.length + 65536);
-    const wanted = answersOf(rust);
+    const wanted = answersOf(rust, records.length);
+    if (!wanted.length) throw new Error("Rust does not answer each record once");
     for (const [build, answer] of Object.entries({ native: blood, wasm })) {
-      const given = answersOf(answer);
+      const given = answersOf(answer, records.length);
       records.forEach((record, index) => {
         const id = `answers/${record.name}-${build}`;
         const row = rows.get(id);
@@ -268,9 +272,24 @@ async function plant(copy, all, planters, oracle) {
     return records.filter(({ bytes }, index) => bytes.length <= SMALL || index % step === 0);
   });
   const input = encoded(sample);
-  const wanted = answersOf(await ask(oracle, input));
+  const wanted = answersOf(await ask(oracle, input), sample.length);
+  if (!wanted.length) throw new Error("Rust does not answer each record once");
+  // The control: an answer or a byte too many, and an answer too few, are no answers.
+  const whole = Buffer.from(`${wanted.join("\xff")}\xff`, "latin1");
+  const extra = (text) => Buffer.concat([whole, Buffer.from(text, "latin1")]);
+  const framed = [
+    whole,
+    extra("x\xff"),
+    extra("x"),
+    whole.subarray(0, whole.lastIndexOf(0xff, -2) + 1),
+  ];
+  copy.row(
+    "control/framing",
+    [sample.length, 0, 0, 0],
+    framed.map((bytes) => answersOf(bytes, sample.length).length),
+  );
   const changed = async (program) => {
-    const given = answersOf(await ask(program, input));
+    const given = answersOf(await ask(program, input), sample.length);
     return wanted.filter((answer, index) => answer !== given[index]).length;
   };
   const rest = [...FAULTS];

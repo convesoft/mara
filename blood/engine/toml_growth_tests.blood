@@ -89,3 +89,22 @@ test "patterns_growth_per_doubling" (seed: u64, mut t: std.Tape) {
         before = steps
     }
 }
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "a_pattern_after_the_declaring_one_costs_nothing" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed > 0 { return }
+    let before: u64 = 0
+    for count in [80u64, 640] {
+        let programs = [
+            config.PathSetting { path: "**", line: 2 },
+            config.PathSetting { path: "${"**/".repeat(count)}x", line: 3 },
+        ]
+        let rules = config.Rules { programs, time_limit: .None, line: 1, entries: [] }
+        let start = std.perf.steps()
+        assert rules.declaring_line("a/b") == 2
+        let steps = std.perf.steps() - start
+        assert steps > 0 && (before == 0 || steps == before)
+        before = steps
+    }
+}
