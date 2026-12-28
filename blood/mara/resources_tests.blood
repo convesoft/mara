@@ -1,0 +1,45 @@
+namespace mara.resources
+
+priv fn query(path: str) -> str {
+    for file in QUERIES {
+        if file.path == path { return file.text.clone() }
+    }
+    ""
+}
+
+test "a template writes its schema first and its configuration last" {
+    for name in ["lean", "engineering", "empty"] {
+        let files = [file.path.clone() for file in TEMPLATES if file.template == name]
+        assert files.len() > 1
+        assert files[0] == ".mara/schema.toml"
+        assert files[files.len() - 1] == ".mara/config.toml"
+    }
+    for file in TEMPLATES { assert !file.text.is_empty() }
+}
+
+/// The query of a language that shares the patterns of JavaScript's: with its own sentence about the
+/// other query, and with the titles that only its grammar has at the end of each list of expressions.
+priv fn copy_of_javascript(own_note: str, own_titles: Vec<str>) -> str {
+    let note = "The TypeScript query has\n; the same patterns, with more expressions as titles.\n"
+    let end = "\n      ] @"
+    let titles = ""
+    for title in own_titles { titles.push("\n        $title") }
+    titles.push(end)
+    query("queries/javascript/tests.scm").replace(note, own_note).replace(end, titles)
+}
+
+// As `copies_of_the_javascript_test_query_add_only_their_own_titles` in
+// crates/mara/src/cli/code/catalog.rs.
+// @mara verifies REQ-TEST-DECLARATIONS
+// @mara verifies ADR-OWN-TEST-QUERIES
+test "the TypeScript test query adds only its own titles to the JavaScript one" {
+    let javascript = query("queries/javascript/tests.scm")
+    let own_titles: Vec<str> = ["(as_expression)", "(non_null_expression)", "(satisfies_expression)", "(type_assertion)"]
+    let own_note = "The JavaScript query has\n; the same patterns, without the expressions that only TypeScript has.\n"
+    assert javascript.contains("The TypeScript query has\n; the same patterns, with more expressions as titles.\n")
+    for title in own_titles { assert !javascript.contains(title) }
+    assert query("queries/typescript/tests.scm") == copy_of_javascript(own_note, own_titles)
+    // The control: one title less is another query.
+    own_titles.pop()?
+    assert query("queries/typescript/tests.scm") != copy_of_javascript(own_note, own_titles)
+}

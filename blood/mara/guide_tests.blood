@@ -1,0 +1,53 @@
+namespace mara
+
+priv const SURFACES: [Surface; 3] = [.Cli, .McpBound, .McpUnbound]
+
+// The strings of `renders_operations_as_commands_or_tools` in crates/mara/src/cli/guide.rs.
+// @mara verifies REQ-AGENT-GUIDE
+// @mara verifies ADR-GUIDE-IN-BINARY
+test "guide operations are commands on the CLI and tools in MCP" {
+    let line = "Run `{{item move <item> <path>}}` with `{{--clear-field}}`.\n"
+    assert fill_guide(line, .Cli) == "Run `mara item move <item> <path>` with `--clear-field`.\n"
+    assert fill_guide(line, .McpBound) == "Run `item_move` with `clear-field`.\n"
+    assert fill_guide(line, .McpUnbound) == "Run `item_move` with `clear-field`.\n"
+}
+
+// @mara verifies REQ-AGENT-GUIDE
+// @mara verifies ADR-GUIDE-IN-BINARY
+test "each guide surface gets its own lines" {
+    let lines = "both\ncli: CLI\nmcp: MCP\nmcp-bound: bound\nmcp-unbound: unbound\n"
+    assert fill_guide(lines, .Cli) == "both\nCLI\n"
+    assert fill_guide(lines, .McpBound) == "both\nMCP\nbound\n"
+    assert fill_guide(lines, .McpUnbound) == "both\nMCP\nunbound\n"
+}
+
+test "a guide text keeps its last line and every other byte" {
+    assert fill_guide("", .Cli) == ""
+    assert fill_guide("a\n\nb", .Cli) == "a\n\nb"
+    assert fill_guide("a cli: b\r\n\n", .Cli) == "a cli: b\r\n\n"
+    assert fill_guide("é{{get <node>}}{{--id}}é", .Cli) == "émara get <node>--idé"
+    assert fill_guide("é{{get <node>}}{{--id}}é", .McpBound) == "égetidé"
+}
+
+// @mara verifies REQ-AGENT-GUIDE
+test "every shipped guide text is complete on every surface" {
+    for surface in SURFACES {
+        let guide = render_guide(.Project, surface)
+        assert guide.starts_with("# Mara workflow\n") && guide.ends_with("\n")
+        assert !render_guide(.Nothing, surface).contains("# Mara workflow")
+        for found in [Found.Project, .Nothing, .Legacy] {
+            let text = render_guide(found, surface)
+            assert !text.contains("{{") && !text.contains("}}")
+            assert !text.contains("cli: ") && !text.contains("mcp: ") && !text.contains("bound: ")
+        }
+    }
+}
+
+test "a legacy project is sent to the Rust build and to no operation of this one" {
+    for surface in SURFACES {
+        let note = render_guide(.Legacy, surface)
+        assert note.contains("Rust build's `mara project convert`") && note.contains("cannot convert")
+        assert !note.contains("project_convert") && !note.contains("# Mara workflow")
+    }
+    assert !render_guide(.Project, .Cli).contains("convert") && !render_guide(.Nothing, .Cli).contains("convert")
+}

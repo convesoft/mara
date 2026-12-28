@@ -1,0 +1,4 @@
+rust_suite	rust_test	runner	case
+mara	cli::catalog::tests::copies_of_the_javascript_test_query_add_only_their_own_titles	blood	mara.resources.the TypeScript test query adds only its own titles to the JavaScript one
+mara	cli::guide::tests::renders_operations_as_commands_or_tools	blood	mara.each guide surface gets its own lines
+mara	cli::guide::tests::renders_operations_as_commands_or_tools	blood	mara.guide operations are commands on the CLI and tools in MCP
