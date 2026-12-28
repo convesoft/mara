@@ -16,25 +16,32 @@ affected_by = [
 ]
 
 [task.build]
+cwd = ".."
 run = "cargo build --locked --bin mara"
 
 [task.build.variant.release]
+cwd = ".."
 args = ["--release"]
 
 [task.addon]
+cwd = ".."
 run = "cargo build --locked -p mara-node"
 
 [task.addon.variant.release]
+cwd = ".."
 args = ["--release"]
 
 [task.wasm]
+cwd = ".."
 run = "cargo build --locked --release -p mara-wasm --target wasm32-unknown-unknown"
 
 [task.browser]
+cwd = ".."
 needs = ["wasm", { project = "souffle", task = "wasm" }]
-run = "node ../packages/mara-browser/copy-module.mjs"
+run = "node packages/mara-browser/copy-module.mjs"
 
 [task.lint]
+cwd = ".."
 env = { CARGO_BUILD_WARNINGS = "deny" }
 run = [
   "cargo clippy --locked --workspace --all-targets",
@@ -43,13 +50,15 @@ run = [
 ]
 
 [task.types]
-run = "pnpm exec tsc --noEmit --project mara/tests/hosts/node/tsconfig.json"
+cwd = ".."
+run = "pnpm exec tsc --noEmit --project crates/mara/tests/hosts/node/tsconfig.json"
 weight = "light"
 
 [task.check]
 needs = ["lint", "types"]
 
 [task.test]
+cwd = ".."
 needs = [{ project = "souffle", task = "native" }, "addon", "browser"]
 run = [
   "cargo nextest run --locked --workspace",
@@ -62,6 +71,7 @@ cwd = ".."
 run = "cargo affected run -- --workspace --locked"
 
 [task.wasm-check]
+cwd = ".."
 env = { CARGO_BUILD_WARNINGS = "deny" }
 run = [
   "cargo build --locked -p mara-engine --target wasm32-unknown-unknown",
@@ -69,6 +79,7 @@ run = [
 ]
 
 [task.performance]
+cwd = ".."
 needs = [{ project = "souffle", task = "native" }]
 run = "cargo nextest run --locked --release --package mara --test performance"
 weight = "exclusive"

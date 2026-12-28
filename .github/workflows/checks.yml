@@ -299,9 +299,9 @@ jobs:
           cargo build --locked --package mara-node
           if [[ -x target/affected/bin/cargo-affected && -s target/affected/coverage.db ]]; then
             PATH="$PWD/target/affected/bin:$PATH" NEXTEST_PROFILE=ci-affected \
-              cargo affected run -- --workspace --locked
+              cargo affected run -- --workspace --locked -E 'not binary_id(=mara::performance)'
           else
-            cargo nextest run --locked --workspace --profile ci-affected
+            cargo nextest run --locked --workspace --profile ci-affected -E 'not binary_id(=mara::performance)'
           fi
           dev test --project packages/mara-npm --changed --base "$BASE"
 

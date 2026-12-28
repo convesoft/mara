@@ -98,12 +98,17 @@ EOF
 chmod 0755 "$wrapper.new"
 mv "$wrapper.new" "$wrapper"
 
+extra=()
+if [[ ${NEXTEST_PROFILE:-} == ci-affected ]]; then
+    extra=(-E 'not binary_id(=mara::performance)')
+fi
+
 run_full=false
 if [[ $full == true || ! -s $affected/coverage.db ]]; then
     run_full=true
 else
     tmp_report=$scratch/status.json
-    if cargo affected status --report-json "$tmp_report" -- --workspace --locked > /dev/null 2>&1 \
+    if cargo affected status --report-json "$tmp_report" -- --workspace --locked "${extra[@]}" > /dev/null 2>&1 \
         && jq -e '.cache.status == "hit-exact" or .cache.status == "hit-stale" or .cache.status == "hit-with-divergence"' "$tmp_report" > /dev/null 2>&1; then
         run_full=false
     else
@@ -122,7 +127,7 @@ if [[ $run_full == true ]]; then
     echo "collect-coverage: collecting every test"
     rm -f "$affected"/coverage.db*
     status=0
-    cargo affected collect -- --workspace --locked --no-fail-fast || status=$?
+    cargo affected collect -- --workspace --locked --no-fail-fast "${extra[@]}" || status=$?
     if (( status != 0 )); then
         rm -f "$affected"/coverage.db*
         exit "$status"
@@ -130,7 +135,7 @@ if [[ $run_full == true ]]; then
 else
     before=$(sha256sum "$affected/coverage.db" | awk '{print $1}')
     status=0
-    cargo affected collect --diff -- --workspace --locked --no-fail-fast || status=$?
+    cargo affected collect --diff -- --workspace --locked --no-fail-fast "${extra[@]}" || status=$?
     if (( status != 0 )); then
         after=
         if [[ -s $affected/coverage.db ]]; then

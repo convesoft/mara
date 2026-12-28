@@ -23,7 +23,10 @@ weight = "light"
 needs = ["types"]
 
 [task.test]
-run = "pnpm exec vitest run"
+run = [
+  'node -e "if (!process.env.MARA_NPM_TEST_REPORT) require(\"node:fs\").rmSync(\"../../target/vitest/mara-npm.json\", { force: true })"',
+  "pnpm exec vitest run {args}",
+]
 
 [task.checks]
 needs = ["check", "test"]

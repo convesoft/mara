@@ -69,6 +69,10 @@ took "pnpm install"
 
 profile=${NEXTEST_PROFILE:-default}
 junit=target/nextest/$profile/junit.xml
+extra=()
+if [[ $profile == ci-affected ]]; then
+    extra=(-E 'not binary_id(=mara::performance)')
+fi
 
 # Runs `cargo affected run` with the nextest args after $1 and writes the cases of the JUnit
 # report to $1.
@@ -90,7 +94,7 @@ same() {
 source=crates/mara-engine/src/relink.rs
 sed -i '/^pub fn rename(/a\    // An edit for the selection.' "$source"
 git diff --quiet && fail "$source has no function rename to edit"
-cargo affected status --report-json "$scratch/report.json" --report-detail full -- --workspace --locked > "$scratch/log" 2>&1 ||
+cargo affected status --report-json "$scratch/report.json" --report-detail full -- --workspace --locked "${extra[@]}" > "$scratch/log" 2>&1 ||
     { cat "$scratch/log" >&2; fail "cargo-affected gave no report"; }
 jq -e '.cache.status == "hit-exact" and .selection.summary.skipped > 0' "$scratch/report.json" > /dev/null ||
     fail "the check needs a baseline collected at HEAD that narrows the tests: $(jq -c '[.cache.status, .selection.summary]' "$scratch/report.json")"
@@ -98,7 +102,7 @@ jq -r '.selection.selected_tests[] | "\(.binary_id) \(.test_name)"' "$scratch/re
 missing=$(comm -23 <(sort <<< "$expected") "$scratch/selected")
 [[ -z $missing ]] || fail "cargo-affected did not select these cases for $source. Correct the rules in Cargo.toml, or this script after a rename:"$'\n'"$missing"
 took "cargo-affected's report"
-execute "$scratch/executed"
+execute "$scratch/executed" "${extra[@]}"
 took "the affected run"
 same "$scratch/selected" "$scratch/executed" "the run executed other cases (>) than cargo-affected selected (<)"
 missing=$(comm -23 <(sort <<< "$expected") "$scratch/executed")
@@ -109,12 +113,26 @@ note "an edit of $source ran $(wc -l < "$scratch/executed") cases, the $(wc -l <
 git checkout -- "$source"
 non_rust=crates/mara/templates/lean/config.toml
 echo '# An edit for the selection.' >> "$non_rust"
-cargo affected status --report-json "$scratch/non-rust.json" -- --workspace --locked > "$scratch/log" 2>&1 ||
+cargo affected status --report-json "$scratch/non-rust.json" -- --workspace --locked "${extra[@]}" > "$scratch/log" 2>&1 ||
     { cat "$scratch/log" >&2; fail "cargo-affected gave no report for $non_rust"; }
 jq -e '.cache.status == "hit-exact" and .selection.summary.skipped == 0 and (.selection.summary.selected > 0 or .selection.summary.mode != "selection")' "$scratch/non-rust.json" > /dev/null ||
     fail "an edit of $non_rust did not select every test: $(jq -c '[.cache.status, .selection.summary]' "$scratch/non-rust.json")"
 git checkout -- "$non_rust"
 took "the non-Rust path check"
+
+# A JavaScript dependency change must select every host test.
+lockfile=pnpm-lock.yaml
+echo '# An edit for the selection.' >> "$lockfile"
+cargo affected status --report-json "$scratch/lockfile.json" --report-detail full -- --workspace --locked "${extra[@]}" > "$scratch/log" 2>&1 ||
+    { cat "$scratch/log" >&2; fail "cargo-affected gave no report for $lockfile"; }
+jq -e '.cache.status == "hit-exact"' "$scratch/lockfile.json" > /dev/null ||
+    fail "expected hit-exact for $lockfile: $(jq -c '[.cache.status, .selection.summary]' "$scratch/lockfile.json")"
+jq -r '.selection.selected_tests[] | "\(.binary_id) \(.test_name)"' "$scratch/lockfile.json" | sort > "$scratch/lockfile-selected"
+expected_hosts=$(grep '^mara::hosts ' <<< "$expected" | sort)
+missing=$(comm -23 <<< "$expected_hosts" "$scratch/lockfile-selected")
+[[ -z $missing ]] || fail "cargo-affected did not select these host cases for $lockfile. Correct the rules in Cargo.toml:"$'\n'"$missing"
+git checkout -- "$lockfile"
+took "the JS lockfile host check"
 
 cargo nextest list --workspace --locked -E 'package(=mara-in-process)' --message-format json 2> "$scratch/log" |
     jq -r '."rust-suites"[] | ."binary-id" as $binary | .testcases | to_entries[]

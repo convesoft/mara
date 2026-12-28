@@ -10,6 +10,9 @@
 /packages/**/tmp
 /packages/**/out-tsc
 
+# Left behind by earlier checkouts before Nx was removed; keep git status clean on main
+/.nx/
+
 # The browser package's WebAssembly modules and the operations' types, which `dev browser` copies
 # there
 /packages/mara-browser/operations.d.ts

@@ -45,6 +45,10 @@ globs = [
     "crates/mara/tests/support/facts.dl",
     "packages/mara-browser/**",
     "packages/mara-npm/**",
+    # Host tests invoke Vitest, TypeScript and Playwright from workspace node_modules.
+    "package.json",
+    "pnpm-lock.yaml",
+    "tsconfig.base.json",
     # The scripts and patches that build Soufflé, the browser's module among them.
     "souffle/**",
 ]
