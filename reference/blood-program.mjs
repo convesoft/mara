@@ -12,7 +12,7 @@ import { DEBUG, RELEASE, run } from "./blood-copy.mjs";
 /** A trap in a call that Blood makes through C to an export of its own library ends that call alone. */
 export async function checkCalls(copy) {
   const probe = copy.fresh();
-  copy.edit("blood/mara/package.blood", '["mara_main"', `["mara_main", "${probe}"`);
+  copy.edit("blood/mara/package.blood", '"mara_main"', `"mara_main", "${probe}"`);
   copy.add(
     `blood/mara/${probe}.blood`,
     `namespace mara.${probe}

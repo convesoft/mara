@@ -5,8 +5,8 @@
 /// of the program's own library that `run` calls through C. A step gets bytes and answers bytes, and
 /// owns nothing else, so a trap ends that step alone, and the supervisor cleans up on its usual path.
 ///
-/// `step_result` ends a step and `step_bytes` reads it. The names and the memory are those of
-/// `mara.daemon`. Only a static library contains a trap; a Blood executable cannot call its exports.
+/// `step_result` ends a step and `step_bytes` reads it. Only a static
+/// library contains a trap; a Blood executable cannot call its exports.
 namespace mara.mcp
 
 /// The functions of C that carry the answer of a step, and the text of the last trap on this thread.
@@ -21,7 +21,7 @@ pub shareable extern service Memory {
 
 /// How a call ended.
 pub enum Outcome {
-    Done { reply: Reply }
+    Done { reply: mara.cli.Reply }
     /// A step trapped, for this reason. Nothing that it did counts.
     Stopped { reason: str }
 }
@@ -63,23 +63,24 @@ pub fn step_failure() -> str needs { Memory } {
 }
 
 /// The reply as the bytes that a step answers.
-pub fn Reply.pack(r: Reply) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.with_capacity(r.text.len() + 1)
+priv fn pack(r: mara.cli.Reply) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(r.text.len() + 2)
     out.push_byte(if r.failed { 1 } else { 0 })
+    out.push_byte(r.status)
     out.push_str(r.text)
     out
 }
 
-/// The outcome of a step that ends with `step_result(reply.pack())` and gave `at`.
+/// The outcome of a step that ends with `step_result(pack(reply))` and gave `at`.
 // @mara implements ADR-PORT-CALLS
 pub fn Outcome.of_step(at: u64) -> Outcome needs { Memory } {
     let .Some(bytes) = step_bytes(at) else { return .Stopped { reason: step_failure() } }
     unpack(bytes)
 }
 
-/// The reply that `Reply.pack` wrote.
+/// The reply that `pack` wrote.
 priv fn unpack(bytes: [u8]) -> Outcome {
-    if bytes.len() == 0 || bytes[0] > 1 { return .Stopped { reason: "it gave no reply" } }
-    let text = std.text.from_utf8_slice(bytes[1..bytes.len()]) catch { std.Malformed { .. } => return .Stopped { reason: "its reply is not UTF-8" } }
-    .Done { reply: Reply { text, failed: bytes[0] == 1 } }
+    if bytes.len() < 2 || bytes[0] > 1 { return .Stopped { reason: "it gave no reply" } }
+    let text = std.text.from_utf8_slice(bytes[2..bytes.len()]) catch { std.Malformed { .. } => return .Stopped { reason: "its reply is not UTF-8" } }
+    .Done { reply: mara.cli.Reply { text, failed: bytes[0] == 1, status: bytes[1] } }
 }

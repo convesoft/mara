@@ -36,12 +36,11 @@ pub fn Args.push(mut args: Args, option: Opt, value: str) fails { Refused } {
 /// Whether the option `name` is given.
 pub fn Args.has(args: Args, name: str) -> bool { args.options.any({ given => given.option == name }) }
 
-// The readers below, like the tools in tool.blood, stay private to `mara.cli` until an operation or
-// the MCP server reads a request with them. They are functions and no companions, because another
-// file of the namespace cannot call a private companion.
+// The readers below stay private to `mara.cli` until an operation reads a request with them. They are
+// functions and no companions, because another file of the namespace cannot call a private companion.
 
 /// The first value of the option `name`, if given.
-priv fn value_of(args: Args, name: str) -> Option<str> {
+pub fn value_of(args: Args, name: str) -> Option<str> {
     for given in args.options { if given.option == name { return .Some(given.value.clone()) } }
     .None
 }

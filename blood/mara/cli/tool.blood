@@ -12,12 +12,12 @@ pub struct Tool {
 // @mara implements REQ-CLI-MCP-PARITY
 /// One tool for each document operation. `per_call` adds the parameter `project`, which a server
 /// started with `--project` does not have.
-priv fn tools(per_call: bool) -> Vec<Tool> {
+pub fn tools(per_call: bool) -> Vec<Tool> {
     [tool(operation, per_call) for operation in operations() if is_document(operation)]
 }
 
 /// The document operation whose tool is `name`.
-priv fn find_tool(name: str) -> Option<Operation> {
+pub fn find_tool(name: str) -> Option<Operation> {
     for operation in operations() {
         if is_document(operation) && tool_name(operation) == name { return .Some(operation.clone()) }
     }
@@ -106,7 +106,7 @@ pub struct Call {
 /// its own. A null stands for a parameter left out. Of several faults the first in the order of
 /// `given` is reported, so give an object that `engine.json.read` made, whose keys are sorted and
 /// each there once. `per_call` allows the parameter `project`.
-priv fn tool_args(operation: Operation, given: std.json.Value, per_call: bool) -> Call fails { Failure } {
+pub fn tool_args(operation: Operation, given: std.json.Value, per_call: bool) -> Call fails { Failure } {
     let .Object { keys, values } = given else { fail Failure.rejected("the arguments are no object") }
     let tool = tool_name(operation)
     let args = Args {}

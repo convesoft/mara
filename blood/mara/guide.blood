@@ -24,7 +24,7 @@ priv const LEGACY_NOTE: str = "This is a Mara 0.3.0 project (`.mara/project.toml
 
 // @mara implements REQ-AGENT-GUIDE
 /// The guide for what was found, as `surface` shows it.
-priv fn render_guide(found: Found, surface: Surface) -> str {
+pub fn render_guide(found: Found, surface: Surface) -> str {
     match found {
         .Project => fill_guide(mara.resources.GUIDE, surface),
         .Legacy => fill_guide(LEGACY_NOTE, surface),

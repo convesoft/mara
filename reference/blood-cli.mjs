@@ -24,7 +24,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { Copy, run, RUST_ONLY, usageOfPort, without } from "./blood-copy.mjs";
+import { Copy, DEBUG, run, RUST_ONLY, usageOfPort, without } from "./blood-copy.mjs";
 import { cases } from "./cases.mjs";
 import { changes, checkout, snapshot, write } from "./support.mjs";
 
@@ -150,7 +150,8 @@ async function compareLine(result, { rust, port }, line, scratch) {
     ? JSON.parse(expected.stdout).error.message
     : expected.stderr.replace(/^mara: error\[[^\]]+\]: /, "");
   const later = OF_THE_OPERATION.some((form) => form.test(message));
-  if ((expected.status === 2 && code === "invalid-argument" && !later) || !namesOperation(line)) {
+  const words = namesOperation(line);
+  if ((expected.status === 2 && code === "invalid-argument" && !later) || !words) {
     result.refused += 1;
     // Only the usage names the operation that stays in Rust.
     const usage = expected.stdout.startsWith("Usage: ");
@@ -159,8 +160,9 @@ async function compareLine(result, { rust, port }, line, scratch) {
     return;
   }
   result.accepted += 1;
+  // The input is empty, so both servers end at once.
+  if (words === "mcp") return result.same(line.map(String), expected, actual);
   if (later) result.leftToOperation += 1;
-  const words = namesOperation(line);
   const refusal = `this build in Blood does not run \`${words}\` yet; use the Rust build`;
   // From the line, never from the answer: the port must choose the format that was asked for.
   const json = line.some(
@@ -374,7 +376,7 @@ async function main() {
     broken.edit("blood/mara/cli/operations.blood", "page, 1 to 100.", "page, 1 to 10.");
     const [[port, probe], brokenProbe] = await Promise.all([
       // One after the other, because runs in one checkout take turns.
-      buildOf(copy, "mara.main").then(async (main) => [main, await buildOf(copy, "mara.probe")]),
+      copy.build(DEBUG).then(async (main) => [main, await buildOf(copy, "mara.probe")]),
       buildOf(broken, "mara.probe"),
     ]);
     const cwd = scratch;

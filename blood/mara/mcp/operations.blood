@@ -1,0 +1,76 @@
+/// The document operations behind the tools of the server.
+namespace mara.mcp
+
+pub shareable extern service Steps {
+    fn step(which: u32, input: [u8]) -> u64 = "mara_mcp_step"
+}
+
+priv const CALL: u32 = 1
+priv const GUIDE: u32 = 2
+
+/// Computes in a call of the program's own library, so a trap ends this step alone.
+// @mara implements ADR-PORT-CALLS
+@export("mara_mcp_step") pub fn step(which: u32, input: [u8]) -> u64 {
+    provide { Memory } {
+        if which == CALL { step_result(pack(answer(input))) } else { step_result(guide(input)) }
+    }
+}
+
+/// The input of the step for a call: whether it may name a project, its tool, a NUL and its arguments.
+priv fn call_input(call: Call, per_call: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(if per_call { 1 } else { 0 })
+    out.push_str(call.name)
+    out.push_byte(0)
+    out.push_str(std.json.encode(call.arguments))
+    out
+}
+
+// @mara implements REQ-CLI-MCP-PARITY
+/// Answers a call as the command line answers its operation with `--format json`.
+priv fn answer(input: [u8]) -> mara.cli.Reply {
+    let end = std.bytes.find_byte(input, 1, input.len(), 0)
+    // The session has checked both, so neither is refused here.
+    let name = std.text.from_utf8_slice(input[1..end]) ?? ""
+    let .Some(operation) = mara.cli.find_tool(name) else { return refused("unknown tool `$name`") }
+    let given = engine.json.read(input[end + 1..input.len()]) catch { fault => return refused(fault.message()) }
+    let outcome: Result<mara.cli.Response, mara.cli.Failure> = try {
+        let call = mara.cli.tool_args(operation, given, input[0] == 1)?
+        mara.run_operation(operation, call.args)?
+    }
+    mara.cli.Reply.new(outcome, true)
+}
+
+priv fn refused(message: str) -> mara.cli.Reply {
+    mara.cli.Reply.new(.Err(mara.cli.Failure.rejected(message.clone())), true)
+}
+
+/// The input of the step for the instructions: what was found, and whether the server is bound to it.
+priv fn guide_input(found: mara.Found, bound: bool) -> [u8; 2] {
+    let kind: u8 = match found { .Project => 0, .Legacy => 1, .Nothing => 2 }
+    [kind, if bound { 1 } else { 0 }]
+}
+
+priv fn guide(input: [u8]) -> Vec<u8> {
+    let found: mara.Found = match input[0] { 0 => .Project, 1 => .Legacy, _ => .Nothing }
+    std.bytes.of_str(mara.render_guide(found, if input[1] == 1 { .McpBound } else { .McpUnbound }))
+}
+
+/// The operations of this build. An operation that reads files or starts processes does so in `run`,
+/// and passes the bytes to its steps.
+pub layer Live: Operations needs { Steps, Memory, std.sys.Fs } {
+    fn run(settings: Settings, call: Call) -> Outcome {
+        Outcome.of_step(Steps.step(CALL, call_input(call, settings.project.is_none())))
+    }
+
+    /// None when the project cannot be told, as each call then reports.
+    // @mara implements REQ-AGENT-GUIDE
+    fn instructions(settings: Settings) -> Guide {
+        let .Some(found) = mara.find_project(settings.project) else { return .Ready { text: .None } }
+        let .Some(bytes) = step_bytes(Steps.step(GUIDE, guide_input(found, settings.project.is_some()))) else {
+            return .Stopped { reason: step_failure() }
+        }
+        let text = std.text.from_utf8(bytes) catch { std.Malformed { .. } => return .Stopped { reason: "they are not UTF-8" } }
+        .Ready { text: .Some(text) }
+    }
+}

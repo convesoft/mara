@@ -5,5 +5,7 @@ namespace mara.release
 /// `host.c` enters here with the arguments of the process, each ending in a NUL.
 // @mara enforces ADR-PORT-HOOKS
 @export("mara_main") pub fn entry(arguments: [u8]) -> i32 {
-    provide { std.sys.Host, mara.Hooks.Off } { mara.run_program(mara.split_arguments(arguments)).to_i32() }
+    provide { std.sys.Host, std.sys.Threads.Live, mara.mcp.Memory, mara.mcp.Steps, mara.mcp.Live, mara.Hooks.Off } {
+        mara.run_program(mara.split_arguments(arguments)).to_i32()
+    }
 }

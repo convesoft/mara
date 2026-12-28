@@ -22,7 +22,7 @@ priv enum Phase {
 
 pub struct Session {
     priv release: str
-    priv tools: Vec<Tool>
+    priv tools: Vec<mara.cli.Tool>
     priv phase: Phase
     /// The calls that wait for an answer: for each ID the number of the first call that may give it.
     priv pending: std.BTreeMap<Id, u64>
@@ -59,7 +59,7 @@ pub enum Action {
 }
 
 /// A session of the server of version `release` that offers `tools`.
-pub fn Session.new(release: str, move tools: Vec<Tool>) -> Session {
+pub fn Session.new(release: str, move tools: Vec<mara.cli.Tool>) -> Session {
     Session { release: release.clone(), tools, phase: .Opening, pending: std.BTreeMap.new(), next: 0 }
 }
 
@@ -180,7 +180,7 @@ pub fn Session.settle(mut s: Session, ticket: Ticket) -> bool {
 }
 
 /// The answer to a call that ran.
-pub fn Ticket.reply(t: Ticket, reply: Reply) -> std.bytes.Bytes { tool_reply(t.id, reply, t.modern) }
+pub fn Ticket.reply(t: Ticket, reply: mara.cli.Reply) -> std.bytes.Bytes { tool_reply(t.id, reply, t.modern) }
 
 /// The answer to a call that could not run.
 pub fn Ticket.failure(t: Ticket, reason: str) -> std.bytes.Bytes { error(t.id, INTERNAL_ERROR, "the tool stopped: $reason") }

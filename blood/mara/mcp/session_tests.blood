@@ -4,7 +4,7 @@ namespace mara.mcp
 priv fn schema() -> std.json.Value { engine.json.read(std.bytes.of_str(r#"{"type":"object","properties":{}}"#)) catch { engine.json.Fault { .. } => .Null } }
 
 priv fn session() -> Session {
-    Session.new("1.2.3", [Tool { name: "get", description: "Reads", input_schema: schema() }])
+    Session.new("1.2.3", [mara.cli.Tool { name: "get", description: "Reads", input_schema: schema() }])
 }
 
 priv fn text(message: std.bytes.Bytes) -> str { "< ${message.to_str() ?? "no text"}" }
@@ -142,7 +142,7 @@ test "calls finish in any order and a cancelled one gives no answer" {
     assert s.settle(second)
     assert !s.settle(second)
     assert s.waiting() == 0
-    assert (second.reply(Reply { text: "\"a\"", failed: true }).to_str() ?? "") == r#"{"jsonrpc":"2.0","id":"1","result":{"content":[{"type":"text","text":"\"a\""}],"isError":true}}"#
+    assert (second.reply(mara.cli.Reply { text: "\"a\"", failed: true, status: 2 }).to_str() ?? "") == r#"{"jsonrpc":"2.0","id":"1","result":{"content":[{"type":"text","text":"\"a\""}],"isError":true}}"#
 }
 
 // @mara verifies ADR-PORT-MCP
@@ -237,12 +237,14 @@ test "a stopped call is answered once and never after a cancellation" {
 // @mara verifies ADR-PORT-CALLS
 test "a step counts only with a complete reply" {
     for failed in [false, true] {
-        match unpack(Reply { text: "é", failed }.pack()) {
-            .Done { reply } => { assert reply.text == "é" && reply.failed == failed },
+        let sent = mara.cli.Reply { text: "é", failed, status: 2 }
+        match unpack(pack(sent)) {
+            .Done { reply } => { assert reply == sent },
             .Stopped { .. } => { assert false },
         }
     }
     assert unpack([]) is .Stopped { .. }
-    assert unpack([2, 'a']) is .Stopped { .. }
-    assert unpack([0, 0xff]) is .Stopped { .. }
+    assert unpack([0]) is .Stopped { .. }
+    assert unpack([2, 0, 'a']) is .Stopped { .. }
+    assert unpack([0, 0, 0xff]) is .Stopped { .. }
 }

@@ -22,8 +22,6 @@ priv struct State {
 pub struct Settings {
     /// The project of `--project`, which every call runs against.
     pub project: Option<str>
-    /// Whether every call runs in this process and starts no daemon.
-    pub direct: bool
 }
 
 /// The operations behind the tools. The worker threads use the layer, so it holds no state.

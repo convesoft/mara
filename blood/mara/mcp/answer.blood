@@ -2,20 +2,6 @@
 /// Each is one JSON object without a line end.
 namespace mara.mcp
 
-/// A tool as `tools/list` describes it.
-pub struct Tool {
-    pub name: str
-    pub description: str
-    /// The JSON Schema of the arguments, whose members are written in their order here.
-    pub input_schema: std.json.Value
-}
-
-/// What a tool answered: its JSON text, and whether the operation failed.
-pub struct Reply {
-    pub text: str
-    pub failed: bool
-}
-
 /// The codes of JSON-RPC and MCP.
 priv const INVALID_REQUEST: i64 = -32600
 priv const METHOD_NOT_FOUND: i64 = -32601
@@ -116,7 +102,7 @@ priv fn empty_list(id: Id, name: str, modern: bool) -> std.bytes.Bytes {
     }
 }
 
-priv fn tool_list(id: Id, tools: Vec<Tool>, modern: bool) -> std.bytes.Bytes {
+priv fn tool_list(id: Id, tools: Vec<mara.cli.Tool>, modern: bool) -> std.bytes.Bytes {
     result(id) { mut w =>
         put_list_head(mut w, modern)
         w.key("tools")
@@ -144,7 +130,7 @@ priv fn completion(id: Id, modern: bool) -> std.bytes.Bytes {
     }
 }
 
-priv fn tool_reply(id: Id, reply: Reply, modern: bool) -> std.bytes.Bytes {
+priv fn tool_reply(id: Id, reply: mara.cli.Reply, modern: bool) -> std.bytes.Bytes {
     result(id) { mut w =>
         if modern { w.field_str("resultType", "complete") }
         w.key("content")
