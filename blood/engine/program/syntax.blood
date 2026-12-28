@@ -1,0 +1,161 @@
+/// The syntax tree of one program file. Positions are byte offsets into the file's text.
+///
+/// Expressions and terms lie in two flat lists of the `File` and refer to each other by index, as in
+/// `apps/bawk2/syntax.blood` of Blood. Dropping or cloning them therefore takes no recursion. Only the
+/// items of components nest, at most `MAX_DEPTH` deep.
+///
+/// A tree is only syntax. It says nothing about names, types, includes or expansion, so it does not
+/// admit the program: nothing may evaluate a text because `parse` accepts it.
+// @mara implements ADR-PORT-RULE-TREE
+namespace engine.program
+
+/// Why a text is refused, and the byte offset where the reading stopped.
+pub struct Fault {
+    pub at: u32
+    pub message: str
+}
+
+/// The index of an expression in `File.exprs` of the same file.
+@derive(Copy, Eq)
+pub struct ExprId { pub raw: u32 }
+
+/// The index of a term in `File.terms` of the same file.
+@derive(Copy, Eq)
+pub struct TermId { pub raw: u32 }
+
+/// One file.
+pub struct File {
+    /// Whether the file starts with `.once`.
+    pub once: bool
+    pub items: Vec<Item>
+    /// A child comes before its parent.
+    pub exprs: Vec<Expr>
+    pub terms: Vec<Term>
+}
+
+pub enum Item {
+    Include(Include)
+    Type(TypeDecl)
+    Relation(RelationDecl)
+    Component(Component)
+    Init(Init)
+    Clause(Clause)
+}
+
+pub struct Include {
+    pub path: str
+    pub at: u32
+}
+
+pub struct Name {
+    pub text: str
+    pub at: u32
+}
+
+/// A name with `.` between its parts, such as `c.r` or `c.Type`.
+pub struct QualifiedName {
+    pub parts: Vec<str>
+    pub at: u32
+}
+
+pub fn QualifiedName.text(name: QualifiedName) -> str { std.text.join(name.parts, ".") }
+
+pub struct TypeDecl {
+    pub name: Name
+    pub definition: TypeDefinition
+}
+
+pub enum TypeDefinition {
+    /// `<: base`
+    Subtype(QualifiedName)
+    /// `= a | b`, one member for an alias.
+    Union(Vec<QualifiedName>)
+    /// `= [field: type, …]`
+    Record(Vec<Attribute>)
+}
+
+pub struct Attribute {
+    pub name: Name
+    pub ty: QualifiedName
+}
+
+pub struct RelationDecl {
+    pub names: Vec<Name>
+    pub attributes: Vec<Attribute>
+    pub inlined: bool
+}
+
+pub struct Component {
+    pub name: Name
+    pub params: Vec<Name>
+    pub bases: Vec<ComponentRef>
+    pub body: Vec<Item>
+}
+
+/// A component with its type arguments, as `.init` and a base list name it.
+pub struct ComponentRef {
+    pub name: Name
+    pub args: Vec<QualifiedName>
+}
+
+pub struct Init {
+    pub name: Name
+    pub component: ComponentRef
+}
+
+/// A fact or a rule, with its `.plan`.
+pub struct Clause {
+    pub heads: Vec<Atom>
+    pub body: Option<Body>
+    pub plan: Option<Plan>
+}
+
+/// A version with its order of atoms, both as written.
+pub struct PlanEntry {
+    pub version: u32
+    pub order: Vec<u32>
+}
+
+pub struct Plan {
+    pub at: u32
+    pub entries: Vec<PlanEntry>
+}
+
+/// Disjuncts of conjuncts.
+pub struct Body { pub disjuncts: Vec<Vec<TermId>> }
+
+pub enum Term {
+    Atom(Atom)
+    Negation(TermId)
+    Group(Body)
+    /// Two values compared; the position of `<`, `<=`, `>` or `>=`, which order them.
+    Compare { left: ExprId, right: ExprId, ordered: Option<u32> }
+    Contains { part: ExprId, whole: ExprId }
+    Boolean
+}
+
+pub struct Atom {
+    pub name: QualifiedName
+    pub args: Vec<ExprId>
+}
+
+@derive(Copy, Eq)
+pub enum Functor { Cat, Strlen, Substr, ToString, ToNumber, Range, Min, Max }
+
+@derive(Copy, Eq)
+pub enum Aggregator { Count, Sum, Min, Max }
+
+pub enum Expr {
+    Number(i64)
+    Str
+    Var(Name)
+    Wildcard
+    Nil
+    Record(Vec<ExprId>)
+    /// `+`, which also joins symbols.
+    Plus { left: ExprId, right: ExprId }
+    /// Every other operator, unary or binary: they all take and give numbers.
+    Arithmetic(Vec<ExprId>)
+    Call { functor: Functor, args: Vec<ExprId> }
+    Aggregate { aggregator: Aggregator, target: Option<ExprId>, body: Vec<TermId>, at: u32 }
+}
