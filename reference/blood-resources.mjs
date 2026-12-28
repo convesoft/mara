@@ -100,12 +100,12 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
   );
   // Read from the catalog in another way than the generator does, and never from the files there are.
   const tables = source(catalog)
-    .split(/^\[languages\./m)
+    .split(/^\s*\[languages\./m)
     .slice(1);
   const tests = tables
-    .filter((table) => /^tests = |^\w+\.tests\]/m.test(table))
-    .map((table) => `queries/${table.match(/^\w+/)[0]}/tests.scm`);
-  const tags = source(catalog).matchAll(/\/convesoft\/mara\/\w+\/(queries\/\w+\/tags\.scm)"/g);
+    .filter((table) => /^\s*tests = |^[\w-]+\.tests\]/m.test(table))
+    .map((table) => `queries/${table.match(/^[\w-]+/)[0]}/tests.scm`);
+  const tags = source(catalog).matchAll(/\/convesoft\/mara\/\w+\/(queries\/[\w-]+\/tags\.scm)"/g);
   const queries = [...new Set([...tests, ...[...tags].map(([, file]) => file)])].sort();
   const kinds = (files) => [...new Set(files.map((file) => path.basename(file)))].sort();
   copy.row(
