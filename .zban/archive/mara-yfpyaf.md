@@ -1,6 +1,6 @@
 ---
 title: Evaluate text predicates of grammar queries in Blood
-status: in-progress
+status: done
 type: task
 tags:
   - blood
@@ -10,6 +10,7 @@ blocked_by:
   - mara-xxp8ea
 discovered_from: mara-nwama4
 created_at: 2026-12-28T19:17:38Z
+closed_at: 2026-12-28T20:34:14Z
 ---
 
 Parse the raw predicate steps and captures that tree-sitter supplies and implement the same query decisions as its pinned Rust binding. This is the pure part of mara-fqebca. The C library does not evaluate these predicates. Use Blood 0.0.25, including compatible tables from pkg/regex. Preserve supported Unicode properties, byte semantics, grouping, capture quantifiers, literal comparisons and refusal reasons. Keep the 250 nesting limit and the 10 MiB size check for each compiled direction. Do not inherit smaller limits from the package or bypass the original limits.
