@@ -17,7 +17,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkout, git } from "./support.mjs";
+import { checkout } from "./support.mjs";
 
 /** The compiler that ADR-PORT-BASELINE names, and the commit of its release. */
 const PIN = "0.0.25";
@@ -28,10 +28,37 @@ const DEBUG = ["build", "mara.debug.main", "--dev", "-o", "../debug-mara"];
 const RELEASE = ["build", "mara.main", "--release", "-o", "../release-mara"];
 
 /**
- * All that a build of the Blood workspace reads, as Git paths. A new input of scripts/blood, such as
- * the source of another generated file, belongs here too.
+ * All that a build of the Blood workspace reads. A new input of scripts/blood, such as the source of
+ * another generated file, belongs here too.
  */
 const INPUTS = ["blood", "scripts/blood", "Cargo.toml"];
+/** What scripts/blood writes there, also while it does. */
+const GENERATED = /^blood\/engine\/release\.blood(\.\d+)?$/;
+
+/**
+ * The files of `INPUTS` below `root`, as Blood finds them: also those that Git ignores, but no hidden
+ * ones. Refuses a link, as Blood does, since a check that edits a copy could write through it.
+ */
+function inputsOf(root) {
+  const workspace = fs.readFileSync(path.join(root, "blood/workspace.blood"), "utf8");
+  // Blood reads another repository inside a member, but not one beside the members.
+  const unrelated = (directory, name) =>
+    directory === "blood" &&
+    fs.existsSync(path.join(root, directory, name, ".git")) &&
+    !workspace.includes(`"${name}"`);
+  const files = [];
+  const visit = (file) => {
+    if (GENERATED.test(file)) return;
+    const stat = fs.lstatSync(path.join(root, file));
+    if (stat.isDirectory()) {
+      for (const name of fs.readdirSync(path.join(root, file)))
+        if (!name.startsWith(".") && !unrelated(file, name)) visit(`${file}/${name}`);
+    } else if (stat.isFile()) files.push(file);
+    else throw new Error(`${file} is a link or another special file; use a regular file`);
+  };
+  INPUTS.forEach(visit);
+  return files;
+}
 
 /** Runs `file` to its end, whatever its status. */
 function run(file, args, options) {
@@ -45,9 +72,9 @@ function run(file, args, options) {
   });
 }
 
-/** A copy of the inputs of the Blood workspace in this checkout, also of those not yet in Git. */
+/** A copy of the inputs of the Blood workspace in a checkout, by default this one. */
 class Copy {
-  constructor(scratch, name) {
+  constructor(scratch, name, from = checkout) {
     this.root = path.join(scratch, name);
     this.scratch = scratch;
     this.rows = [];
@@ -58,14 +85,9 @@ class Copy {
       process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"),
       "blood/v1/pkgs",
     );
-    const inputs = INPUTS.map((input) => `:(top,literal)${input}`);
-    const shown = ["--cached", "--others", "--exclude-standard"];
-    const listed = git("ls-files", "-z", ...shown, "--", ...inputs);
-    const options = { mode: fs.constants.COPYFILE_FICLONE, verbatimSymlinks: true };
-    for (const file of new Set(listed.toString().split("\0").filter(Boolean))) {
-      // Git still lists a file that the working tree no longer has.
-      if (!fs.existsSync(path.join(checkout, file))) continue;
-      fs.cpSync(path.join(checkout, file), path.join(this.root, file), options);
+    for (const file of inputsOf(from)) {
+      fs.mkdirSync(path.dirname(this.file(file)), { recursive: true });
+      fs.copyFileSync(path.join(from, file), this.file(file), fs.constants.COPYFILE_FICLONE);
     }
   }
 
@@ -359,11 +381,99 @@ async function checkTurns(copy) {
   }
 }
 
+/** Checks the copies themselves, made from `source` as the others are from this checkout. */
+async function checkInputs(source) {
+  const { scratch } = source;
+  // As many tests of the host as the workspace has tests, in a file that Git ignores.
+  const { picked } = await source.test();
+  const ignored = "blood/mara/ignored_tests.blood";
+  const hostTest = (_, index) => `
+test "ignored host ${index}" {
+    provide { std.sys.Host } { assert std.sys.Env.var("PATH") is .Some(_) }
+}
+`;
+  const text = `namespace mara\n${Array.from({ length: picked }, hostTest).join("")}`;
+  fs.writeFileSync(source.file(ignored), text);
+  // A hook of Git can name another repository in the environment.
+  const own = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"));
+  const options = { cwd: source.root, env: Object.fromEntries(own) };
+  await run("git", ["init", "--quiet"], options);
+  fs.appendFileSync(source.file(".git/info/exclude"), `\n/${ignored}\n`);
+  const { status } = await run("git", ["check-ignore", "--quiet", ignored], options);
+  if (status !== 0) throw new Error(`Git does not ignore ${ignored}`);
+  // Another repository beside the members, with a link that nothing here reads.
+  fs.mkdirSync(source.file("blood/comparison/.git"), { recursive: true });
+  fs.symlinkSync("nowhere", source.file("blood/comparison/link"));
+
+  const copy = new Copy(scratch, "second", source.root);
+  const holds = (file) => fs.existsSync(copy.file(file));
+  source.row(
+    "inputs/copied",
+    { ignored: true, generated: false, unrelated: false },
+    {
+      ignored: holds(ignored),
+      generated: holds("blood/engine/release.blood"),
+      unrelated: holds("blood/comparison"),
+    },
+  );
+  await copy.test();
+  const warm = await copy.test();
+  source.row(
+    "inputs/ignored-tests",
+    { status: 0, picked: picked * 2, mostCached: false },
+    { ...pick(warm, "status", "picked"), mostCached: mostCached(warm) },
+  );
+
+  // A check that edits its copy must not reach a file outside through a link.
+  const outside = path.join(scratch, "outside");
+  const kept = path.join(scratch, "kept");
+  const code = ["blood/engine/version.blood", '"mara $', '"Mara $'];
+  const manifest = ["Cargo.toml", "[workspace.package]", "[workspace.changed]"];
+  const relative = path.relative(source.file("blood/engine"), path.join(outside, code[0]));
+  for (const [id, linked, to, edit] of [
+    ["absolute-link", code[0], path.join(outside, code[0]), code],
+    ["relative-link", code[0], relative, code],
+    ["linked-directory", "blood/engine", path.join(outside, "blood/engine"), code],
+    ["linked-manifest", "Cargo.toml", path.join(outside, "Cargo.toml"), manifest],
+  ]) {
+    const target = path.join(outside, edit[0]);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(source.file(edit[0]), target);
+    // Writing the same bytes again counts too.
+    const state = () => [fs.readFileSync(target, "utf8"), fs.statSync(target).mtimeMs].join();
+    const before = state();
+    fs.renameSync(source.file(linked), kept);
+    fs.symlinkSync(to, source.file(linked));
+    let refused = "";
+    try {
+      new Copy(scratch, id, source.root).edit(...edit);
+    } catch (error) {
+      refused = error.message;
+    }
+    source.row(
+      `inputs/${id}`,
+      { refused: true, unchanged: true },
+      { refused: refused.startsWith(`${linked} is a link`), unchanged: state() === before },
+    );
+    fs.unlinkSync(source.file(linked));
+    fs.renameSync(kept, source.file(linked));
+  }
+}
+
 async function checkCompiler(copy) {
   const pinned = fs.readFileSync(copy.file("blood/workspace.blood"), "utf8");
   copy.row("compiler/pin", PIN, pinned.match(/toolchain: "([^"]*)"/)?.[1]);
   const { stdout } = await copy.blood(["--version"]);
   copy.row("compiler/version", `blood ${PIN}`, stdout.match(/^blood \S+/)?.[0]);
+  // As `dev` starts it, with a CDPATH that makes `cd` print, or go to the scripts/ of another place.
+  const elsewhere = path.join(copy.scratch, "elsewhere");
+  fs.mkdirSync(path.join(elsewhere, "scripts"), { recursive: true });
+  const answers = [];
+  for (const CDPATH of [".", elsewhere]) {
+    const settings = { cwd: copy.root, env: { ...copy.env, CDPATH } };
+    answers.push((await run("sh", ["-c", "scripts/blood --version"], settings)).stdout);
+  }
+  copy.row("compiler/inherited-cdpath", [stdout, stdout], answers);
   const restore = copy.edit("blood/workspace.blood", `"${PIN}"`, '"0.0.0"');
   // Neither may Blood download a compiler here.
   copy.row(
@@ -523,7 +633,15 @@ async function main() {
   let rows;
   try {
     // Side by side, each on a copy and a cache of its own.
-    const groups = [checkCompiler, checkStore, checkTurns, checkVersion, checkHooks, checkPackages];
+    const groups = [
+      checkCompiler,
+      checkInputs,
+      checkStore,
+      checkTurns,
+      checkVersion,
+      checkHooks,
+      checkPackages,
+    ];
     // All of them end before the copies go.
     const finished = await Promise.allSettled(
       groups.map(async (check) => {

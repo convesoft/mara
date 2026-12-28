@@ -11,6 +11,8 @@
 # Runs in one checkout take turns, because a run that opens the store can end another with "source
 # was superseded by a newer owner". Other checkouts have other locks.
 set -euo pipefail
+# With it, `cd` can print a directory or choose another one.
+unset CDPATH
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 fail() {
     echo "scripts/blood: $*" >&2
