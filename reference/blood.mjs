@@ -127,6 +127,21 @@ class Copy {
     return this.file(args.at(-1).replace("../", ""));
   }
 
+  /** A name for code of a check, which no path and no text of the workspace holds yet. */
+  fresh() {
+    const files = inputsOf(this.root);
+    const held = files.map((file) => `${file}\n${fs.readFileSync(this.file(file), "utf8")}`);
+    for (let index = 0; ; index += 1) {
+      const name = `verify_probe_${index}`;
+      if (!held.some((text) => text.includes(name))) return name;
+    }
+  }
+
+  /** Writes a file that the workspace does not have. */
+  add(name, text) {
+    fs.writeFileSync(this.file(name), text, { flag: "wx" });
+  }
+
   /** Replaces the only occurrence of `from`, and returns a function that takes it back. */
   edit(name, from, to) {
     const before = fs.readFileSync(this.file(name), "utf8");
@@ -148,7 +163,6 @@ const VERSION_TESTS = ["engine/version_tests.blood"];
  */
 const PURE_TESTS = [...VERSION_TESTS, "mara/hooks_tests.blood", "mara/program_tests.blood"];
 const PURE_COUNT = 5;
-const HOST_TEST = "mara.the host has a search path";
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
@@ -245,12 +259,14 @@ async function checkStore(copy) {
 
   // A new test of the host runs each time. However many the workspace has, it changes no other
   // verdict of the warm store.
-  const probe = "blood/mara/host_probe_tests.blood";
-  fs.writeFileSync(
-    copy.file(probe),
+  const title = copy.fresh();
+  const hostTest = `mara.${title}`;
+  const probe = `blood/mara/${title}_tests.blood`;
+  copy.add(
+    probe,
     `namespace mara
 
-test "the host has a search path" {
+test "${title}" {
     provide { std.sys.Host } { assert std.sys.Env.var("PATH") is .Some(_) }
 }
 `,
@@ -260,25 +276,25 @@ test "the host has a search path" {
   const beside = await warmRun(copy, grown);
   copy.row(
     "store/host-test-added",
-    { ...warmed(grown), ran: [...ran(own.warm), HOST_TEST].sort() },
+    { ...warmed(grown), ran: [...ran(own.warm), hostTest].sort() },
     { ...beside.kinds, ran: ran(beside.warm) },
   );
   const added = (await copy.test([path.relative("blood", probe)])).choices;
   copy.row(
     "store/host-test-runs",
-    [{ name: HOST_TEST, cached: false }],
+    [{ name: hostTest, cached: false }],
     added.map((choice) => pick(choice, "name", "cached")),
   );
   fs.rmSync(copy.file(probe));
   // The control: a test of a pure file that reads the host still passes, but is found.
   const hooks = "blood/mara/hooks_tests.blood";
-  const [opening, title] = fs.readFileSync(copy.file(hooks), "utf8").match(/^test "(.*)" \{$/m);
+  const [opening, pureTitle] = fs.readFileSync(copy.file(hooks), "utf8").match(/^test "(.*)" \{$/m);
   const effect = 'provide { std.sys.Host } { assert std.sys.Env.var("PATH") is .Some(_) }';
   const pureAgain = copy.edit(hooks, opening, `${opening}\n    ${effect}`);
   const impure = await copy.test();
   copy.row(
     "store/effect-is-found",
-    { passed: cold.picked, uncachedPure: [`mara.${title}`] },
+    { passed: cold.picked, uncachedPure: [`mara.${pureTitle}`] },
     pick((await warmRun(copy, impure)).kinds, "passed", "uncachedPure"),
   );
   pureAgain();
@@ -384,16 +400,32 @@ async function checkTurns(copy) {
 /** Checks the copies themselves, made from `source` as the others are from this checkout. */
 async function checkInputs(source) {
   const { scratch } = source;
-  // As many tests of the host as the workspace has tests, in a file that Git ignores.
-  const { picked } = await source.test();
-  const ignored = "blood/mara/ignored_tests.blood";
-  const hostTest = (_, index) => `
-test "ignored host ${index}" {
+  /** Adds `length` tests of the host in a file of their own, and returns its name. */
+  const addHostTests = (length) => {
+    const name = source.fresh();
+    const file = `blood/mara/${name}_tests.blood`;
+    const hostTest = (_, index) => `
+test "${name} ${index}" {
     provide { std.sys.Host } { assert std.sys.Env.var("PATH") is .Some(_) }
 }
 `;
-  const text = `namespace mara\n${Array.from({ length: picked }, hostTest).join("")}`;
-  fs.writeFileSync(source.file(ignored), text);
+    source.add(file, `namespace mara\n${Array.from({ length }, hostTest).join("")}`);
+    return file;
+  };
+  // The workspace may already have a file with the name that a check would choose.
+  const existing = addHostTests(1);
+  const kept = fs.readFileSync(source.file(existing), "utf8");
+  // As many tests of the host as the workspace has tests, in a file that Git ignores.
+  const { picked } = await source.test();
+  const ignored = addHostTests(picked);
+  source.row(
+    "inputs/existing-file",
+    { another: true, unchanged: true },
+    {
+      another: ignored !== existing,
+      unchanged: fs.readFileSync(source.file(existing), "utf8") === kept,
+    },
+  );
   // A hook of Git can name another repository in the environment.
   const own = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"));
   const options = { cwd: source.root, env: Object.fromEntries(own) };
@@ -402,8 +434,10 @@ test "ignored host ${index}" {
   const { status } = await run("git", ["check-ignore", "--quiet", ignored], options);
   if (status !== 0) throw new Error(`Git does not ignore ${ignored}`);
   // Another repository beside the members, with a link that nothing here reads.
-  fs.mkdirSync(source.file("blood/comparison/.git"), { recursive: true });
-  fs.symlinkSync("nowhere", source.file("blood/comparison/link"));
+  const unrelated = `blood/${source.fresh()}`;
+  fs.mkdirSync(source.file(unrelated));
+  fs.mkdirSync(source.file(`${unrelated}/.git`));
+  fs.symlinkSync("nowhere", source.file(`${unrelated}/link`));
 
   const copy = new Copy(scratch, "second", source.root);
   const holds = (file) => fs.existsSync(copy.file(file));
@@ -413,7 +447,7 @@ test "ignored host ${index}" {
     {
       ignored: holds(ignored),
       generated: holds("blood/engine/release.blood"),
-      unrelated: holds("blood/comparison"),
+      unrelated: holds(unrelated),
     },
   );
   await copy.test();
@@ -426,7 +460,7 @@ test "ignored host ${index}" {
 
   // A check that edits its copy must not reach a file outside through a link.
   const outside = path.join(scratch, "outside");
-  const kept = path.join(scratch, "kept");
+  const aside = path.join(scratch, "aside");
   const code = ["blood/engine/version.blood", '"mara $', '"Mara $'];
   const manifest = ["Cargo.toml", "[workspace.package]", "[workspace.changed]"];
   const relative = path.relative(source.file("blood/engine"), path.join(outside, code[0]));
@@ -442,7 +476,7 @@ test "ignored host ${index}" {
     // Writing the same bytes again counts too.
     const state = () => [fs.readFileSync(target, "utf8"), fs.statSync(target).mtimeMs].join();
     const before = state();
-    fs.renameSync(source.file(linked), kept);
+    fs.renameSync(source.file(linked), aside);
     fs.symlinkSync(to, source.file(linked));
     let refused = "";
     try {
@@ -456,7 +490,7 @@ test "ignored host ${index}" {
       { refused: refused.startsWith(`${linked} is a link`), unchanged: state() === before },
     );
     fs.unlinkSync(source.file(linked));
-    fs.renameSync(kept, source.file(linked));
+    fs.renameSync(aside, source.file(linked));
   }
 }
 
@@ -551,21 +585,18 @@ async function checkHooks(copy) {
   copy.row("hooks/release", [], hooksIn(await copy.build(RELEASE)));
 
   // With code that acts on a hook in both programs, the test build alone obeys the variable.
-  fs.writeFileSync(
-    copy.file("blood/mara/hook_probe.blood"),
+  const probe = copy.fresh();
+  copy.add(
+    `blood/mara/${probe}.blood`,
     `namespace mara
 
-pub fn probe_hook() needs { Hooks, std.sys.Stdio } {
+pub fn ${probe}() needs { Hooks, std.sys.Stdio } {
     if Hooks.value(.Derived) is .Some(_) { std.sys.Stdio.eprintln("hook") }
 }
 `,
   );
-  copy.edit("blood/mara/main.blood", "run_program()", "probe_hook(); run_program()");
-  copy.edit(
-    "blood/mara/debug.blood",
-    "mara.run_program()",
-    "mara.probe_hook(); mara.run_program()",
-  );
+  copy.edit("blood/mara/main.blood", "run_program()", `${probe}(); run_program()`);
+  copy.edit("blood/mara/debug.blood", "mara.run_program()", `mara.${probe}(); mara.run_program()`);
   const env = { MARA_TEST_DERIVED: "/derived" };
   const obeys = async (file) => (await run(file, ["--version"], { env })).stderr;
   copy.row("hooks/debug-obeys", "hook\n", await obeys(await copy.build(DEBUG)));
@@ -585,16 +616,14 @@ async function checkPackages(copy) {
   // A member of its own, so that the packages of the port do not matter. Its lock starts empty.
   const lock = copy.file("blood/package.lock");
   fs.rmSync(lock, { force: true });
-  copy.edit("blood/workspace.blood", "members: [", 'members: ["locked_probe", ');
-  fs.mkdirSync(copy.file("blood/locked_probe"));
-  fs.writeFileSync(
-    copy.file("blood/locked_probe/package.blood"),
-    'Package { name: "locked_probe", caps: [], deps: [Dep { name: "graph", source: .Blood, caps: [] }] }\n',
+  const member = copy.fresh();
+  copy.edit("blood/workspace.blood", "members: [", `members: ["${member}", `);
+  fs.mkdirSync(copy.file(`blood/${member}`));
+  copy.add(
+    `blood/${member}/package.blood`,
+    `Package { name: "${member}", caps: [], deps: [Dep { name: "graph", source: .Blood, caps: [] }] }\n`,
   );
-  fs.writeFileSync(
-    copy.file("blood/locked_probe/probe.blood"),
-    "namespace locked_probe\n\npub fn probe() -> u64 { 1 }\n",
-  );
+  copy.add(`blood/${member}/probe.blood`, `namespace ${member}\n\npub fn probe() -> u64 { 1 }\n`);
   copy.row("packages/unlocked", REFUSED, refusal(await copy.blood(["check"]), "package.lock"));
   const locked = await copy.blood(["pkg", "lock"]);
   const fetched = await copy.blood(["pkg", "fetch"]);
