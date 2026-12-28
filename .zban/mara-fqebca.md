@@ -7,6 +7,8 @@ tags:
 parent: mara-2h3wx1
 blocked_by:
   - mara-4q8znw
+  - mara-f6r7jf
+  - mara-yfpyaf
 created_at: 2026-12-28T16:34:11Z
 ---
 
@@ -17,3 +19,5 @@ Mara items: ADR-PORT-GRAMMARS, ADR-GRAMMAR-WATCHDOG-THREAD, ADR-LIMIT-STOPS-NOT-
 Check in disposable projects. Compare all 13 grammars, corpus and malformed inputs, missing and changed pins, shared timeouts, concurrent queries, delayed completion and recovery. Confirm controlled failures stay isolated. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
 
 Use ADR-PORT-CALLS. Set completion only after a callback succeeded. Exercise failure, late completion and unrelated success with the same worker registry.
+
+Use the predicate reader and matcher from mara-yfpyaf for the actual grammar queries. Check the profile, load budget and abandonment with real queries as well as modules. Keep all module checks and the existing contract assignment.

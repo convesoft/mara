@@ -136,3 +136,20 @@ A one-shot converter rewrites a 0.3.0 project (its `:::mara` documents, schema a
 - **Decision** Before writing any document, the converter writes the whole report to a file in the project with its own format version. The file stays as the record of the conversion, and a rerun keeps the entries of documents already converted and returns the whole report. It is complete on every surface and survives a power loss, at the cost of one persisted file in every converted project.
 - **Rejected** Printing the report before the first write. With `--format json`, through MCP or with a lost terminal, an interrupted run would still lose the omissions of the documents it had converted.
 - **Rejected** Keeping the dropped text in the converted document as an HTML comment. Every conversion's output would carry it.
+
+---
+
+<a id="01MAZ0CWMY8XPPYNPQ1QR0NDFP"></a>
+
+### Keep project convert in the Rust executable
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-CONVERSION |
+| Status | Accepted |
+| Justifies | [REQ-CONVERT-DIRECTIVE-CORPUS](#01M7BF6H30RYJTH5Z2YERBJ690) |
+
+- **Decision** Only Rust provides `mara project convert` for projects in the old directive format. Keep the Rust command, report, writer and checks unchanged. There is no Blood command, tool or daemon operation for this migration. Blood never runs the Rust converter on a caller's behalf.
+- **Decision** Keep all other project checks in Blood, including discovery, refusal of legacy inputs and reading documents after a successful conversion. Test that asking the Blood CLI for the absent command performs no write. Command listings must describe the operations that each executable actually supports.
+- **Decision** Run and retain the original Rust conversion cases and assertions. List their results separately in the [port evidence](distribution.mara.md#01MAYP88G1TA7MKETNBKJ0ZA8C). Compare the unmodified references. Identify only the differences caused by the absent command, its listing and its instructions. A shared read, edit or validation case still requires Blood evidence.
+- **Rejected** A Blood wrapper that invokes Rust. That would make the installed toolchain part of Blood's runtime and would obscure which implementation changed the files.

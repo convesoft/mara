@@ -214,3 +214,21 @@ If Mara refuses a program that runs in Soufflé, check the [allowed constructs](
 - An internal `.decl code` remains legal. Other entries that share the program still read inputs unique to the refused entry as empty relations.
 - To migrate, rename the input, external relation and request key together, for example to `code_record`. Use `--complete code_record` and `source_complete("code_record")` for the external records. Keep `source_complete("code")` for the scan.
 - Rejecting the project at load time would block unrelated reads. In `mara.dl` v1, sharing the name lets either source certify the other. Rejecting only `--complete code` would still let a complete scan certify partial records.
+
+---
+
+<a id="01MAZ1E05S26BSHZQAZAGB1GHX"></a>
+
+## Keep program parsing separate from admission in Blood
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-RULE-TREE |
+| Status | Accepted |
+| Justifies | [REQ-PROGRAMS-ONLY-COMPUTE](index.mara.md#01M7CMW6ZTAJHSF5BR9SF9KR86) |
+| Justifies | [REQ-PROGRAM-FAULTS-REPORTED](evaluation.mara.md#01M7BF6HCZ88PSSQTFKXE8KJ81) |
+
+- **Decision** Read a rule file from its supplied text into a tree with byte offsets. Store terms and expressions in flat lists owned by that tree. Refer to a child by its index within the same tree. Report the source line and character column from the original text.
+- **Decision** Count nesting at the same four grammar productions as the Rust parser and keep its limit of 100. Check the complete [admission profile](#01M7CMW6ZGC0PY8DVYNQDSBPRH), including file inclusion, name resolution, types and expansion, before any evaluation. A successfully parsed file alone cannot start Soufflé.
+- **Why** Even a short expression can be deeply nested. Indices avoid copying nested subtrees and let the file be dropped without a recursive walk. The parser trial matched the Rust reference in native and WebAssembly builds within a 1 MiB stack. Check that bound again through admission.
+- **Rejected** Asking Soufflé whether an unchecked program parses. It would see programs Mara must refuse before execution.

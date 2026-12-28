@@ -1,0 +1,4 @@
+namespace engine
+
+/// What `mara --version` prints.
+pub fn version_line() -> str { "mara $RELEASE\n" }

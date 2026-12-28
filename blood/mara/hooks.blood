@@ -1,0 +1,49 @@
+/// The hooks that tests set through environment variables, as in `crates/mara/src/hooks.rs`
+/// (`ADR-DEBUG-PAUSE-POINT`). Code asks `Hooks.value` and acts only on what it gives. Only
+/// `mara.debug` names the variables.
+namespace mara
+
+/// A hook, by the variable that sets it.
+@derive(Copy, Eq, Hash)
+pub enum Hook {
+    /// The writer's pause points.
+    Pause,
+    /// A rule evaluation's pause point.
+    PauseEvaluation,
+    /// The watcher's pause point.
+    PauseWatch,
+    /// The report of the daemon's background derivations.
+    Derived,
+    /// The daemon's idle period (`ADR-TEST-IDLE-PERIOD`).
+    IdleSeconds,
+    /// The time a grammar may take to load.
+    GrammarLoadMs,
+    /// The time a grammar may take on a file.
+    GrammarBudgetMs,
+    /// A file that no grammar finishes parsing.
+    GrammarStall,
+    /// A grammar whose load is held.
+    GrammarLoadStall,
+    /// The directory of the grammar events and the hold.
+    GrammarEvents,
+    /// The catalog that is read instead of the built-in one.
+    GrammarCatalog,
+    /// The daemon's listener for browsers before it sends an operation's answer.
+    PauseAnswer,
+}
+
+pub service Hooks {
+    /// The bytes of `hook`'s variable when it is set and not empty.
+    fn value(hook: Hook) -> Option<std.bytes.Bytes>;
+}
+
+/// The release program: no hook is ever set.
+// @mara implements ADR-PORT-HOOKS
+pub layer Hooks.Off: Hooks {
+    fn value(_hook: Hook) -> Option<std.bytes.Bytes> { .None }
+}
+
+/// The values that `mara.debug.hook_values` read.
+pub layer Hooks.Environment(move values: Map<Hook, std.bytes.Bytes>): Hooks {
+    fn value(hook: Hook) -> Option<std.bytes.Bytes> { values.get_cloned(hook) }
+}

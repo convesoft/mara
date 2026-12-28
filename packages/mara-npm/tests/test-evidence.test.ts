@@ -353,16 +353,22 @@ test("a standalone check is left to its command, and any other marker without a 
   const checks = await run(
     answer(
       marked("reference/cli.mjs", "not_a_test"),
+      marked("reference/blood.mjs", "not_a_test"),
       marked(".agents/skills/verify-writes/Writes.tla", "not_a_test"),
     ),
   );
   assert.equal(checks.status, 0, checks.output);
   assert.match(checks.output, /not_a_test REQ-A reference\/cli\.mjs:3 \(run `dev verify cli`\)/);
+  assert.match(
+    checks.output,
+    /not_a_test REQ-A reference\/blood\.mjs:3 \(run `dev verify blood`\)/,
+  );
   assert.match(checks.output, /Writes\.tla:3 \(run `dev verify writes`\)/);
 
   for (const row of [
     marked("reference/cases.mjs", "not_a_test"),
     marked("reference/cli.mjs", "fail"),
+    marked("reference/blood.mjs", "fail"),
   ]) {
     const { status, stderr } = await run(answer(row));
     assert.equal(status, 1);

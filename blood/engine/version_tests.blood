@@ -1,0 +1,6 @@
+namespace engine
+
+test "the version line is one line with the name and the release" {
+    assert version_line() == "mara ${RELEASE}\n"
+    assert !RELEASE.is_empty() && !RELEASE.contains("\n") && !RELEASE.contains(" ")
+}

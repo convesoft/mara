@@ -1,0 +1,21 @@
+namespace mara
+
+priv fn asks_for_version(words: Vec<str>) -> bool {
+    is_version_request([std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in words])
+}
+
+test "only the version flag alone asks for the version" {
+    assert asks_for_version(["--version"])
+    assert !asks_for_version([])
+    assert !asks_for_version([""])
+    assert !asks_for_version(["-V"])
+    assert !asks_for_version(["--version=1"])
+    assert !asks_for_version(["--version", "--debug-stats"])
+    assert !asks_for_version(["--no-daemon", "--version"])
+}
+
+test "bytes that are no UTF-8 do not ask for the version" {
+    let argument = std.bytes.Bytes.from_vec(std.bytes.of_str("--version"))
+    argument.push_byte(255)
+    assert !is_version_request([argument])
+}

@@ -1,0 +1,98 @@
+/// The agent guide of `mara prime` and of the MCP server's instructions: one template, written for
+/// each surface. In it, `{{<words> <arguments>}}` names an operation and `{{--<name>}}` an option.
+/// A line that starts with `cli: ` or `mcp: ` belongs to that surface only, and one with
+/// `mcp-bound: ` or `mcp-unbound: ` to a server started with or without `--project`.
+namespace mara
+
+/// Where the guide is shown.
+@derive(Copy, Eq)
+pub enum Surface {
+    /// `mara prime`: operations as commands.
+    Cli,
+    /// The instructions of a server started with `--project`: operations as tools.
+    McpBound,
+    /// The instructions of a server that takes the project on each call.
+    McpUnbound,
+}
+
+/// What the working directory or `--project` names.
+@derive(Copy, Eq)
+pub enum Found { Project, Legacy, Nothing }
+
+/// In a 0.3.0 project. Only the Rust build converts one, so no operation of this one is named.
+priv const LEGACY_NOTE: str = "This is a Mara 0.3.0 project (`.mara/project.toml`), which this build cannot convert.\n\nConvert it with the Rust build's `mara project convert`, review its report and the diff, then read this guide again for the workflow.\n"
+
+// @mara implements REQ-AGENT-GUIDE
+/// The guide for what was found, as `surface` shows it.
+priv fn render_guide(found: Found, surface: Surface) -> str {
+    match found {
+        .Project => fill_guide(mara.resources.GUIDE, surface),
+        .Legacy => fill_guide(LEGACY_NOTE, surface),
+        .Nothing => fill_guide(mara.resources.NO_PROJECT, surface),
+    }
+}
+
+/// `template` without the lines of other surfaces, and with every name as `surface` writes it.
+priv fn fill_guide(template: str, surface: Surface) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < template.len() {
+        let end = (template.find_from("\n", at) ?? template.len() - 1) + 1
+        if guide_line(template[at..end], surface) is .Some(line) { push_guide_line(mut out, line, surface) }
+        at = end
+    }
+    out
+}
+
+/// `line` without its prefix, or nothing when it belongs to another surface.
+priv fn guide_line(line: str, surface: Surface) -> Option<str> {
+    let (prefix, shown) = if line.starts_with("cli: ") {
+        ("cli: ", surface == .Cli)
+    } else if line.starts_with("mcp: ") {
+        ("mcp: ", surface != .Cli)
+    } else if line.starts_with("mcp-bound: ") {
+        ("mcp-bound: ", surface == .McpBound)
+    } else if line.starts_with("mcp-unbound: ") {
+        ("mcp-unbound: ", surface == .McpUnbound)
+    } else {
+        ("", true)
+    }
+    if shown { .Some(line[prefix.len()..line.len()].clone()) } else { .None }
+}
+
+/// Adds `line` to `out` with its names written for `surface`.
+priv fn push_guide_line(mut out: str, line: str, surface: Surface) {
+    let at: u64 = 0
+    while std.text.find_sub_in(line, at, line.len(), "{{") is .Some(start) {
+        out.push(line[at..start])
+        let end = std.text.find_sub_in(line, start + 2, line.len(), "}}") ?? 0
+        // Every `{{` of a shipped text is closed: the tests render each on each surface.
+        assert end > start
+        push_guide_name(mut out, line[start + 2..end], surface)
+        at = end + 2
+    }
+    out.push(line[at..line.len()])
+}
+
+/// Adds an operation with its arguments, `item move <item> <path>`, or an option, `--line`: the
+/// command and the option on the CLI, and in MCP the tool, whose schema holds the arguments, and the
+/// parameter.
+priv fn push_guide_name(mut out: str, name: str, surface: Surface) {
+    let option = name.starts_with("--")
+    if surface == .Cli {
+        if !option { out.push("mara ") }
+        out.push(name)
+        return
+    }
+    if option {
+        out.push(name[2..name.len()])
+        return
+    }
+    let first = true
+    for word in name.split(" ") {
+        if word.starts_with("<") { break }
+        if !first { out.push("_") }
+        out.push(word)
+        first = false
+    }
+}

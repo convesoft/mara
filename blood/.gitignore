@@ -1,0 +1,6 @@
+# Written by scripts/blood from the version in Cargo.toml.
+/engine/release.blood
+/engine/release.blood.*
+# Written by scripts/blood-resources.mjs from the texts that the Rust program embeds.
+/mara/resources.blood
+/mara/resources.blood.*

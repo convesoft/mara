@@ -424,16 +424,17 @@ On each native platform that [Packages](#packages) lists for a published version
 
 <a id="01MAYP88EZXKDCWP1EFCPF1RH5"></a>
 
-### Verify downloads and checksums with audited C libraries
+### Use Blood’s BLAKE3 and an audited C library for TLS
 
 | Type | Decision |
 | --- | --- |
 | ID | ADR-PORT-LIBRARIES |
 | Status | Accepted |
 
-- **Decision** Call audited C implementations of TLS and BLAKE3 through FFI. Check certificate and host identity and verify each pinned checksum before using the bytes. Keep the existing download limits and refusal behavior.
-- **Decision** Record which library versions and code the audits cover. A correct answer on a test vector alone cannot establish that coverage.
-- **Rejected** Blood's TLS and BLAKE3 implementations. Blood 0.0.25 identifies both as unaudited and unsuitable for production.
+- **Decision** Use `std.hash.Blake3` from Blood 0.0.25 for every BLAKE3 digest. The maintainer accepted this implementation after reading its [unaudited status](https://github.com/anomalyco/blood/blob/v0.0.25/std/hash.blood#L1-L2). This exception applies only to BLAKE3.
+- **Decision** Preserve every digest input, byte, length, spelling and comparison. Verify the checksum of each grammar and query before using the bytes. A failed verification must leave the project and cache unchanged. Check official vectors, the Rust results, real pins and refusals on every target.
+- **Decision** Call an audited C implementation of TLS through FFI. Record the library versions and code the audits cover. Check certificate and host identity. Keep the existing download limits and refusal behavior.
+- **Rejected** Blood's TLS implementation. The maintainer's approval did not extend to it. Passing test vectors establishes compatibility only.
 
 ---
 
@@ -448,6 +449,7 @@ On each native platform that [Packages](#packages) lists for a published version
 
 - **Decision** Review differences in library diagnostics case by case. Record both messages and the reason each change is harmless. Preserve Mara's diagnostic codes, locations, exit status and structured results.
 - **Decision** Require identical items, links and written bytes, including Markdown and TOML outside the edited spans. Keep the [existing comparison](#01MAYBZGPH9R19GWBBYAW04QP7) and inspect every difference.
+- **Decision** Compare the complete case list, including [the command that remains in Rust](migration.mara.md#01MAZ0CWMY8XPPYNPQ1QR0NDFP). Identify where its absence changes a listing, instructions or an attempted invocation. Keep every other assertion in the same case.
 - **Rejected** Skipping a group of reference cases. A different parser can accept the same input but attach a link to another item.
 
 ---
@@ -476,7 +478,7 @@ On each native platform that [Packages](#packages) lists for a published version
 | ID | ADR-PORT-PROOF |
 | Status | Accepted |
 
-- **Decision** List each contract that only Rust checks at the pinned revision. For each, name the replacement check and record its result on the same Blood revision as the other suites.
+- **Decision** List each contract that only Rust checks at the pinned revision. For every shared contract, name the replacement check and record its result on the same Blood revision as the other suites. Keep [conversion](migration.mara.md#01MAZ0CWMY8XPPYNPQ1QR0NDFP) results with Rust. An assertion about shared behavior still needs Blood evidence even when the test also exercises conversion.
 - **Decision** Test through the executable when the effect is observable there. Test the pure engine on in-memory inputs for the remaining behavior. Replace a compiler guarantee with a check of the same restriction.
 - **Rejected** Treating every pass under `MARA_BIN` as evidence for Blood. The unit tests and the suites of `mara-engine` and `mara-in-process` still call Rust.
 
@@ -539,6 +541,36 @@ On each native platform that [Packages](#packages) lists for a published version
 - **Decision** Use the [pinned graph package](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/graph) for relation cycles and recursive rule plans. Give just the nodes in the graph consecutive numbers after checking the width. Compute strongly connected components without recursion.
 - **Decision** Count the original nodes and edges. Visit the edges again in input order to report the same items and lines, regardless of component numbers.
 - **Rejected** Sorting by component number. Changing only node numbers changed the numbering of 2,830 of 3,010 trial graphs. Using the original order kept the answers identical in native code and WebAssembly.
+
+---
+
+<a id="01MAYWWPTFYHVNPYA8NMYV6RA8"></a>
+
+### Keep the engine’s JSON bytes distinct from the host envelopes
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-JSON |
+| Status | Accepted |
+
+- **Decision** Share a pure Blood reader for JSON values across the hosts and [engine](#01MAYRB8KK0Z4AX5R64DZPRGNS). Match the pinned Rust reader on key order, repeated keys, numbers, invalid input, the nesting limit and source locations. Keep the protocol and operation checks at their respective boundaries.
+- **Decision** Use Blood’s standard JSON writer for envelopes where it produces the same bytes as Rust. For engine output, preserve the order of fields, backspace as `\u0008` and form feed as `\u000c`. Count the bytes the engine writes when dividing results into pages. In MCP, encode that page as the text inside the JSON response.
+- **Why** A reader that retains every key can change the value of an argument. Using `\b` and `\f` in the engine changes the number of records that fit on a page. Either change can alter the answer even if both strings parse as JSON.
+
+---
+
+<a id="01MAYWWPVYKAC1RQ489MX70VBZ"></a>
+
+### Preserve the three ways Mara compares Unicode text
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-TEXT |
+| Status | Accepted |
+
+- **Decision** Use the Unicode 18.0.0 tables of the [reference build](#01MAYP88E25197373N1TXPXJBZ) in pure Blood. Keep the data sources, their checksums, licenses and generation steps together. Keep source ranges in bytes of the original text.
+- **Decision** Lowercase each search word in isolation. For a `folded` fact, lowercase the supplied text and then normalize it to NFC. Compare Markdown reference and footnote labels by full case folding without NFC. Preserve Unicode white space where Rust uses it to find a boundary.
+- **Why** Context changes the final sigma in a Greek word. NFC can change byte lengths. The full fold of U+1DF95 is `ss`, while the simple fold is `ß`. A reader using only the simple fold lost a link and a footnote reference to definitions with `SS`.
 
 ---
 
@@ -657,5 +689,21 @@ On each native platform that [Packages](#packages) lists for a published version
 
 - **Decision** Leave the Rust implementation and its tests unchanged. When the pinned build demonstrably violates a Mara contract, reproduce the defect on a disposable project and check the Blood result against that contract. Keep both results and the regression case. Keep all existing suites, limits and comparisons.
 - **Decision** A final UTF-8 character may occupy several bytes. An otherwise permitted item deletion must remove the intended range without panicking or changing any unrelated byte. Keep all checks for incoming references and for changes during the edit.
-- **Decision** After an interruption, a conversion must preserve each inverse relation whether the document that asserts it sorts before or after its target. Compare the rerun with every byte of an uninterrupted conversion, including the report. Keep the approved file formats and write order.
+- **Decision** Keep the interrupted conversion cases as evidence about Rust. The maintainer has kept [project conversion in Rust alone](migration.mara.md#01MAZ0CWMY8XPPYNPQ1QR0NDFP). No Blood recovery changes or report entries are required.
 - **Rejected** Fixing the Rust reference first or accepting the loss of a relation to match a successful Rust exit. The reference remains available for comparison. An unexplained difference still needs [review](#01MAYP88FBNBSZQ5QSV6HVH908).
+
+---
+
+<a id="01MAYTN4TGFE3ZKBQ253D0108J"></a>
+
+### Give each checkout a Blood store and two native entry points
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-WORKSPACE |
+| Status | Accepted |
+
+- **Decision** Pin the [compiler](#01MAYP88E25197373N1TXPXJBZ) and declare the packages in `blood/workspace.blood`. Generate the version constant from the workspace version in `Cargo.toml`. Run the compiler through `scripts/blood`, which uses a separate store outside each checkout. Check its owner before use. Lock package dependencies at the compiler revision and use the frozen lock for builds and tests.
+- **Decision** Use `dev blood build` for `target/blood/debug/mara` with [test hooks](#01MAYP88FPTNYVCFZZHSN44D4Z) and `dev blood release` for `target/blood/release/mara` without them. Keep `dev build` and the installed executable on Rust. Run `dev blood check` and `dev blood test` for the workspace. Exercise the compiler pin, version, stores and entry points with `dev verify blood`.
+- **Decision** At build time, `scripts/blood` uses Node.js to generate `blood/mara/resources.blood` from the guide, catalog, reporter profiles, grammar queries and project templates that Rust ships. Take the template order from the Rust writer. Rebuild a missing or stale file and stop on incomplete input. Run `dev verify blood` to check the bytes, order and guide rendering, including [legacy projects](migration.mara.md#01MAZ0CWMY8XPPYNPQ1QR0NDFP). Checks that edit a workspace copy its source inputs and generate the files again in the copy.
+- **Rejected** Sharing a store across worktrees. Blood 0.0.25 can warn and then evaluate the file from the first checkout. Two branches with different sources can appear to pass the same test.

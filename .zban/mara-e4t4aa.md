@@ -17,3 +17,7 @@ Mara items: ADR-PORT-HOSTS, REQ-NODE-LIBRARY, ADR-NAPI-RS-ADDON, ADR-NODE-NATIVE
 Check in disposable projects. Select the actual .node via MARA_NODE_ADDON with MARA_BIN. Run hosts, npm, timing, concurrency, type and failure tests. Verify the library and daemon interaction, cleanup, bytes and dev benchmark addon. Keep every Rust assertion and reference case. Run dev checks and the checks for the changed paths.
 
 Use ADR-PORT-ABI and ADR-PORT-CALLS. Check exported failures on the calling thread, retain cleanup ownership and prove the next independent operation succeeds.
+
+ADR-PORT-CONVERSION leaves project convert exclusively in Rust. Keep legacy project detection, refusal without changes and accurate guidance to the Rust command. Do not expose a Blood conversion command, tool or API, or call Rust from Blood. Run the shared assertions and record conversion evidence separately under mara-7j7vjx.
+
+Run the host checks of mara-7j7vjx on the Blood addon, including client calls, type checking, parity, availability and each shared assertion that also mentions conversion. Retain all original checks on Rust.
