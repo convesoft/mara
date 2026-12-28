@@ -29,7 +29,7 @@ const REVIEWED = "0.0.25";
 const HOST = /^std\/(rt|sys|os|perf|sync|tasks|hot|ffi|sim|test|log)(\/|\.blood$)/;
 /** What the engine may use of the runtime, which only allocates, copies and frees memory. */
 const MEMORY = ["std.rt.str_with_capacity"];
-/** Functions of the `HOST` files that name the target of the build, or count steps. */
+/** Functions of the `HOST` files that name the target of the build. */
 const TARGET = new Set([
   "std.os.linux",
   "std.os.macos",
@@ -37,9 +37,11 @@ const TARGET = new Set([
   "std.os.target",
   "std.os.target_os",
 ]);
-const PURE = new Set([...TARGET, "std.perf.steps", "std.test.Asserts"]);
+const PURE = new Set([...TARGET, "std.test.Asserts"]);
 /** The traits whose implementations the language alone writes. */
 const BUILT_IN = new Set(["Clone", "Copy", "Discard"]);
+/** The traits of `std` that the engine may implement. No method of theirs takes a function. */
+const VALUE_TRAITS = new Set([...BUILT_IN, "Eq", "Hash", "Ord", "Show"]);
 
 /** The compiler and all that the engine reaches in `std` and its packages. */
 const REACH = path.join(checkout, "target/verify/blood-engine-reach.json");
@@ -183,6 +185,15 @@ function within(text, open, close) {
 
 /** How a host could give a public function of the engine code to run, besides a service. */
 function openingOf({ name, kind, sig }, { uses, definitions, source }) {
+  // Blood's graph holds no methods of a trait, so a trait that a host can name is refused whole.
+  if (kind === "trait" && !sig.startsWith("priv ")) return "is a trait that a host can use";
+  if (kind === "impl") {
+    const trait = /^impl(?:<.*?>)? ([\w.]+)/.exec(sig)?.[1].split(".").at(-1);
+    const own = [...uses.get(name)].some(
+      (used) => used.startsWith("engine.") && used.endsWith(`.${trait}`),
+    );
+    if (!own && !VALUE_TRAITS.has(trait)) return `implements \`${trait}\`, which a host can use`;
+  }
   if (kind !== "fn" || sig.startsWith("priv ")) return null;
   const generic = /^[^(]*?</.test(sig) ? within(sig, "<", ">") : "";
   const traits = [...generic.matchAll(/[:+]\s*(\??)([\w.]+)/g)]
@@ -340,7 +351,9 @@ function plantsOf(source) {
   for (const line of source.split("\n")) {
     const comment = /^\/\/ (?:refused: (.*)|pure)$/.exec(line);
     if (comment) expected = comment[1] ?? "";
-    const name = /^(?:pub |priv )?(?:extern )?(?:fn|service) (\w+)/.exec(line)?.[1];
+    const name =
+      /^(?:pub |priv )?(?:extern )?(?:fn|service|trait) (\w+)/.exec(line)?.[1] ??
+      /^impl ([\w.]+ for \w+)/.exec(line)?.[1].replace(" for ", "_for_").replace(".", "_");
     if (name && expected !== null) {
       plants[`engine.planted.${name}`] = expected;
       expected = null;

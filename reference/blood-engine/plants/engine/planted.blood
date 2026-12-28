@@ -42,6 +42,10 @@ priv fn timed_uncalled() -> u64 { std.perf.now_ns() }
 // refused: std.perf.heap_allocs is host code
 pub fn allocations() -> u64 { std.perf.heap_allocs() }
 
+// refused: std.perf.steps is host code
+/// Two calls with the same arguments give two answers.
+pub fn steps() -> u64 { std.perf.steps() }
+
 // refused: std.dbg prints
 priv fn debugged(value: u64) -> u64 { dbg(value) }
 
@@ -120,3 +124,22 @@ pub fn shows<T: Show>(value: T) -> str { "$value" }
 // pure
 /// Copying and dropping are the language's own, so no code of the caller runs.
 pub fn repeated<T: Clone>(value: T, count: u64) -> Vec<T> { Vec.filled(count, value.clone()) }
+
+pub struct One { pub at: u64 }
+
+// refused: is a trait that a host can use
+pub trait Visit { fn apply(value: Self, visit: fn(u64) -> u64) -> u64 }
+
+// pure
+/// The trait is refused, and its implementations go with it.
+impl Visit for One { fn apply(value: One, visit: fn(u64) -> u64) -> u64 { visit(value.at) } }
+
+// refused: implements `Measure`, which a host can use
+impl planted.Measure for One { fn measure(value: One) -> u64 { value.at } }
+
+// pure
+/// No host can name it.
+priv trait Own { fn same(value: Self) -> u64 }
+
+// pure
+impl Own for One { fn same(value: One) -> u64 { value.at } }
