@@ -8,11 +8,11 @@
 // that an unfinished port has.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { LEAN_RUST } from "./cases.mjs";
 import {
   cacheGrammars,
@@ -79,6 +79,12 @@ const quote = (word) => `'${word.replaceAll("'", "'\\''")}'`;
 
 const words = (test) => (test.plain ? test.args : ["--format", "json", ...test.args]);
 
+/** Replaces the version of the executable in the handshake of an MCP session. */
+function withoutVersion(answer, version) {
+  const server = answer.mcp?.[0]?.result?.serverInfo;
+  if (server?.version === version) server.version = "<version>";
+}
+
 /** Fails unless each executable answers and writes as the first one does. */
 async function verify(executables, root, tests) {
   const before = snapshot(root);
@@ -119,8 +125,7 @@ async function verify(executables, root, tests) {
       }
       assert.equal(answer.status, 0, `${executable.name}: ${name}: ${answer.stderr}`);
       if (name === "version") answer.stdout = answer.stdout.replace(version, "<version>");
-      const server = answer.mcp?.[0]?.result?.serverInfo;
-      if (server?.version === version) server.version = "<version>";
+      withoutVersion(answer, version);
       if (test.saved) assert.ok(answer.stdout.includes(SAVED), `${executable.name}: old answer`);
       const actual = normalize(JSON.stringify([answer, files], null, 1), root, supplied);
       expected ??= actual;
@@ -130,7 +135,7 @@ async function verify(executables, root, tests) {
 }
 
 /** The measurements of one round of one executable. */
-function hyperfine(executable, root, test, runs, scratch) {
+async function hyperfine(executable, root, test, runs, scratch) {
   const report = path.join(scratch, "report.json");
   const options = ["--shell=none", "--style=none", "--output=pipe", "--warmup=1", `--runs=${runs}`];
   if (test.edits) {
@@ -148,10 +153,10 @@ function hyperfine(executable, root, test, runs, scratch) {
   }
   const line = [executable.file, ...words(test)].map(quote).join(" ");
   // Hyperfine stops at the first run that fails. The error then includes what it printed.
-  execFileSync("hyperfine", [...options, "--export-json", report, line], {
+  // It runs beside this process, so that an interrupt can end it.
+  await promisify(execFile)("hyperfine", [...options, "--export-json", report, line], {
     cwd: root,
     env: { ...environment(executable, test), PATH: process.env.PATH },
-    stdio: ["ignore", "ignore", "pipe"],
   });
   return JSON.parse(fs.readFileSync(report, "utf8")).results[0].measurements;
 }
@@ -166,13 +171,14 @@ async function sessions(executable, root, test, runs) {
     const answer = await session(executable.file, root, test.mcp, env);
     const sample = { time_wall_clock: { value: (performance.now() - start) / 1000 } };
     assert.equal(answer.status, 0, `${executable.name}: a timed session failed: ${answer.stderr}`);
-    // The first message names the version. The others must be those of every other session.
-    const reads = JSON.stringify(answer.mcp.slice(1));
-    test.reads ??= new Map();
-    if (!test.reads.has(root)) test.reads.set(root, reads);
+    withoutVersion(answer, executable.version);
+    // Every session of a project must give the same answers.
+    const answers = JSON.stringify(answer.mcp);
+    test.sessions ??= new Map();
+    if (!test.sessions.has(root)) test.sessions.set(root, answers);
     assert.equal(
-      reads,
-      test.reads.get(root),
+      answers,
+      test.sessions.get(root),
       `${executable.name}: wrong answer in a timed session`,
     );
     if (run > 0) samples.push(sample);

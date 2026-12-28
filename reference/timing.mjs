@@ -80,14 +80,7 @@ export function scratchDirectory() {
   for (const [signal, status] of Object.entries({ SIGHUP: 129, SIGINT: 130, SIGTERM: 143 })) {
     process.once(signal, () => {
       // The children first, because one that still calls Mara could start a new daemon.
-      const children = fs.readFileSync(`/proc/self/task/${process.pid}/children`, "utf8");
-      for (const pid of children.match(/\d+/g) ?? []) {
-        try {
-          process.kill(Number(pid), "SIGKILL");
-        } catch {
-          // It ended by itself.
-        }
-      }
+      endChildren(process.pid);
       for (const { file, root, env } of running)
         spawnSync(file, ["daemon", "stop"], { cwd: root, env, timeout: 10_000 });
       remove(scratch);
@@ -95,6 +88,26 @@ export function scratchDirectory() {
     });
   }
   return scratch;
+}
+
+/** Kills every process below `parent`, each stopped first, so that it starts no other. */
+function endChildren(parent) {
+  let children;
+  try {
+    children = fs.readFileSync(`/proc/${parent}/task/${parent}/children`, "utf8").match(/\d+/g);
+  } catch {
+    return; // It ended by itself.
+  }
+  for (const pid of children ?? []) {
+    try {
+      // A stopped process keeps its children until they are listed.
+      process.kill(Number(pid), "SIGSTOP");
+      endChildren(pid);
+      process.kill(Number(pid), "SIGKILL");
+    } catch {
+      // It ended by itself.
+    }
+  }
 }
 
 /** Removes `scratch`, also while a process that was just ended still leaves files in it. */
