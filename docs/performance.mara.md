@@ -79,6 +79,24 @@ In each of five rounds, time the release CLI from launch through exit without a 
 
 Record each sample, the median, the range and any failures. Fail on any incorrect response or any 16× sample over its [limit](#01M7BF6H47MJ8H16R3B4S7750T), including the first read after an edit.
 
+### Compare executables
+
+To compare the Rust version with a port, or a change with an older build, time both on the same projects. Put [Hyperfine](https://github.com/sharkdp/hyperfine) 2 on `PATH`.
+
+```sh
+mise x hyperfine@2.0.0 -- dev benchmark cli port=/path/to/mara
+mise x hyperfine@2.0.0 -- dev benchmark cli port=/path/to/mara -- --only get --size 200
+```
+
+- `mara` is the release build of this checkout. Name any number of other executables. Each needs an optimized build, with its `souffle` where it looks for it, as in [Check a port](distribution.mara.md#check-a-port).
+- It generates lean projects of 200 and 3,200 items, the item counts of 1× and 16×, with Rust code at grammar level. Each executable has a home and a daemon of its own.
+- Before any timing, each executable must give the answers and write the file that `mara` does. The run stops at the first difference. `--only <case>` leaves out what an unfinished port lacks.
+- The cases are `version`, `get`, `get-warm`, `get-after-edit`, `mcp`, `search`, `list`, `code`, `validate`, `grounding` and `update`. `get-warm` reads from a running daemon, and `get-after-edit` does so right after another program saved the item's document. `mcp` is a whole session of `mara mcp` with a running daemon, as an agent uses it: the handshake and 20 reads, each sent after the answer to the one before it. Hyperfine cannot time that, so the script does, without the CPU time. These three report the daemon's peak memory. The others run without a daemon.
+- It prints the median, the range, the CPU time and the peak memory of each case, and the time against `mara`. The order of the executables rotates.
+- On 2026-12-28, two builds of 0.4.1-rc.5 differed by up to 8% in the cases of about 1 ms and by up to 4% in the others at 3,200 items. Do not read more into a smaller difference.
+
+It leaves out the browser module and the Node addon, because neither is an executable that another can replace.
+
 ## Profiling
 
 - Profile a release build with line tables: `[profile.profiling]` inheriting `release`, with `debug = "line-tables-only"`.
@@ -160,3 +178,21 @@ On the [reference host](#01M9V2XVATJDT64VQ511PBGQA6) at 16×, each cold CLI read
 | Justifies | [REQ-TIME-BUDGETS](#01M7BF6H47MJ8H16R3B4S7750T) |
 
 Use CPUs 0-7 on the Linux host `omahawk` (AMD Ryzen 9 9950X3D) for [reference measurements](#verify-the-reference-machine). Unrestricted placement can spread work across L3 caches of different sizes or put two threads on the same core. This placement applies only to reference runs.
+
+---
+
+<a id="01MAYEM1YXZJQ4XTP3W04V26GQ"></a>
+
+### Benchmark whole processes of any executable
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-BENCHMARK-CLI |
+| Status | Accepted |
+| Contributes to | [GOAL-FAST-AT-SCALE](product.mara.md#01M7BF6H5JHS6GZ8CMB98MBTMM) |
+
+- **Decision** Time each command from launch to exit with Hyperfine, on generated projects of fixed content. Any executable with the same command line can take part, so a port to another language runs the same benchmark.
+- **Decision** Check the answers and the written files of every executable before timing it, because a wrong answer can be fast.
+- **Decision** Report times without a limit, because they depend on the machine. The [reference run](#measure-wall-time-on-omahawk) holds the limits.
+- **Rejected** The `performance` suite with `MARA_BIN`. It proves work counts and scaling of one executable and needs the counters of `--debug-stats`, which a port can lack at first.
+- **Rejected** Benchmarks of library functions. They run inside one process and cannot run a port.

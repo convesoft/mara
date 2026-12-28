@@ -49,6 +49,15 @@ run = "node reference/cli.mjs {args}"
 [task.verify.variant.writes]
 run = "node .agents/skills/verify-writes/check.mjs {args}"
 
+# Whole processes, timed alone. The performance suite checks work counts and limits instead.
+[task.benchmark.variant.cli]
+needs = [
+  { project = "crates", task = "build", variant = "release" },
+  { project = "souffle", task = "native" },
+]
+run = "node reference/benchmark.mjs {args}"
+weight = "exclusive"
+
 [task.evidence]
 run = "node scripts/test-evidence.mjs"
 

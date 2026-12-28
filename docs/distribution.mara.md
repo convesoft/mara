@@ -278,6 +278,7 @@ dev verify cli /path/to/mara
 - The unit tests in `crates/*/src` and the suites of `mara-engine` and `mara-in-process` test only Rust code. A port needs tests of its own for what they cover. [ADR-SOUFFLE-SANDBOX](rules/decisions.mara.md#01M7K4XZPESXME0JGJMP2CAXPS) and [ADR-SANDBOX-REQUIRED](rules/decisions.mara.md#01M7K4XZRS4DDAREPZSWC0WZF7) have no other proof.
 - `dev verify cli` runs the cases of `reference/cases.mjs` with the executable and with the published release that `reference/cli.mjs` pins, on the same disposable projects. It compares output, exit status, files and modes. Without an executable it compares `target/debug/mara`. After `--`, `--only <prefix>` selects cases by ID, and `--whole` prints long texts instead of their hashes. The first run downloads the release and checks its integrity.
 - It replaces only the directory, the version in the answers of `mara --version` and the MCP server, the scan hash of a verification snapshot, which covers that version, the cursor after its page, each new MID and, where a new MID exists, hashes. It runs in direct mode, so the daemon, timing and the debug hooks are left to the suites.
+- To compare its speed and memory with those of the Rust version, use [`dev benchmark cli`](performance.mara.md#compare-executables).
 - The cases `wording/` hold the messages of the TOML library, and `markdown/` generated documents, on which a parser of another library can differ.
 
 ---
