@@ -1,8 +1,0 @@
-/// The release program. It provides no test hooks, so it reads none of their variables and holds
-/// none of their names.
-namespace mara
-
-// @mara enforces ADR-PORT-HOOKS
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    provide { Hooks.Off } { run_program() }
-}

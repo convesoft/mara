@@ -6,16 +6,26 @@ priv const SUCCESS: u8 = 0
 /// The exit status of rejected arguments: nothing ran.
 priv const REJECTED: u8 = 2
 
-/// Answers the arguments of this process and returns the exit status.
-pub fn run_program() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    // As in Rust: a closed reader is a failed write, which `print` ignores, not a signal.
-    std.sys.Process.ignore_sigpipe()
-    if is_version_request(std.os.args_bytes()) {
+/// Answers the arguments, without the program's name, and returns the exit status.
+pub fn run_program(arguments: Vec<std.bytes.Bytes>) -> u8 needs { std.sys.Stdio } {
+    if is_version_request(arguments) {
         let _ = try std.sys.Stdio.write_out(engine.version_line())
         return SUCCESS
     }
     std.sys.Stdio.eprintln("mara: this build in Blood answers only `mara --version`; use the Rust build for everything else")
     REJECTED
+}
+
+/// The arguments that `host.c` passes, each ending in a NUL.
+pub fn split_arguments(all: [u8]) -> Vec<std.bytes.Bytes> {
+    let arguments: Vec<std.bytes.Bytes> = []
+    let from: u64 = 0
+    for i in 0..all.len() {
+        if all[i] != 0 { continue }
+        arguments.push(std.bytes.Bytes.from_vec(all[from..i].to_vec()))
+        from = i + 1
+    }
+    arguments
 }
 
 /// Whether `--version` is the only argument.

@@ -12,6 +12,10 @@ const DEADLINE = 300_000;
 /** What scripts/blood generates from the texts of the Rust program. */
 export const RESOURCES = "blood/mara/resources.blood";
 
+/** Builds the programs of `dev blood build` and `dev blood release` beside a copy's blood/. */
+export const DEBUG = ["program", "debug", "-o", "../debug-mara"];
+export const RELEASE = ["program", "release", "-o", "../release-mara"];
+
 /** Runs `file` to its end, whatever its status, with `input` on stdin. */
 export function run(file, args, options, input) {
   return new Promise((resolve, reject) => {
