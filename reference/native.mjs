@@ -119,6 +119,31 @@ async function must(file, args, options) {
 
 const native = (target, ...names) => path.join(checkout, "target/native", target, ...names);
 
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const crateUrl = (name, version) =>
+  `https://static.crates.io/crates/${name}/${name}-${version}.crate`;
+
+/**
+ * The archive with the checksum `sum` among the downloads of scripts/native/build.sh. A finished build
+ * does not need it again, so it may be gone: then it is downloaded.
+ */
+async function archive(sum, url, folder = DOWNLOADS) {
+  const file = path.join(folder, sum);
+  if (!fs.existsSync(file)) {
+    const part = fs.mkdtempSync(path.join(folder, "new."));
+    const got = path.join(part, sum);
+    try {
+      await must("curl", ["-fsSL", "--retry", "3", "--proto", "=https", "-o", got, url]);
+      if (sha256(fs.readFileSync(got)) !== sum) throw new Error(`checksum mismatch for ${url}`);
+      fs.renameSync(got, file);
+    } finally {
+      fs.rmSync(part, { recursive: true, force: true });
+    }
+  }
+  if (sha256(fs.readFileSync(file)) !== sum) throw new Error(`${file} is damaged: delete it`);
+  return file;
+}
+
 /** Replaces the only occurrence of `from` in a file of a copy. */
 function edit(file, from, to) {
   const text = fs.readFileSync(file, "utf8");
@@ -464,7 +489,6 @@ const LICENSE = /(^|\/)(licen[cs]es?|copying|copyright|notice|unlicen[cs]e)([-._
 async function checkLicenses(target) {
   const folder = native(target, "licenses");
   const read = (name) => fs.readFileSync(path.join(folder, name), "utf8");
-  const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
   const normal = (text) => text.replace(/\r\n/g, "\n").trimEnd();
 
   const lock = fs.readFileSync(path.join(checkout, "Cargo.lock"), "utf8");
@@ -472,7 +496,6 @@ async function checkLicenses(target) {
   const messages = fs.readFileSync(native(target, "work/cargo.json"), "utf8");
   const built = new Set(messages.match(/(?<="package_id":")registry\+[^"]+/g));
   const crates = packages.filter(({ id }) => built.has(id));
-  const changed = [];
   const texts = [];
   await all(
     crates.map(async ({ name, version }) => {
@@ -481,11 +504,10 @@ async function checkLicenses(target) {
           `name = "${name}"\nversion = "${RegExp.escape(version)}"\n.*\nchecksum = "(\\w+)"`,
         ),
       );
-      const archive = path.join(DOWNLOADS, pin);
-      if (sha256(archive) !== pin) changed.push(`${name} ${version}`);
-      const files = (await must("tar", ["-tzf", archive])).split("\n");
+      const packed = await archive(pin, crateUrl(name, version));
+      const files = (await must("tar", ["-tzf", packed])).split("\n");
       for (const file of files.filter((file) => LICENSE.test(file) && !file.endsWith(".rs")))
-        texts.push([file, normal(await must("tar", ["-xzOf", archive, file]))]);
+        texts.push([file, normal(await must("tar", ["-xzOf", packed, file]))]);
     }),
   );
   const list = read("crates.txt");
@@ -498,8 +520,8 @@ async function checkLicenses(target) {
     .filter((crate) => !credited.has(crate));
   row(
     `licenses/${target}/crates`,
-    { built: built.size, changed: [], missing: [], uncredited: [] },
-    { built: crates.length, changed, missing: missing(list).sort(), uncredited },
+    { built: built.size, missing: [], uncredited: [] },
+    { built: crates.length, missing: missing(list).sort(), uncredited },
   );
   // The control: the same comparison finds a text that is gone.
   const [file, text] = texts.find(([name]) => /^tree-sitter-\d[^/]*\/LICENSE$/.test(name));
@@ -511,13 +533,15 @@ async function checkLicenses(target) {
 
   const pins = fs.readFileSync(path.join(checkout, "scripts/native/sources.tsv"), "utf8");
   const source = (name) => {
-    const [, sum] = pins.match(new RegExp(`^(?:any|${target})\t(\\w+)\t${name}\t`, "m"));
-    const file = path.join(DOWNLOADS, sum);
-    if (sha256(file) !== sum) throw new Error(`${file} is damaged`);
-    return file;
+    const [, sum, url] = pins.match(
+      new RegExp(`^(?:any|${target})\t(\\w+)\t${name}\t(\\S+)$`, "m"),
+    );
+    return archive(sum, url);
   };
-  const member = (name, pattern) =>
-    must("tar", ["-xOf", source(name), "--wildcards", "--no-wildcards-match-slash", pattern]);
+  const member = async (name, pattern) => {
+    const wildcards = ["--wildcards", "--no-wildcards-match-slash", pattern];
+    return must("tar", ["-xOf", await source(name), ...wildcards]);
+  };
   const [curl, openssl, ...rust] = await all([
     member("curl.tar.xz", "*/COPYING"),
     member("openssl.tar.gz", "*/LICENSE.txt"),
@@ -653,6 +677,45 @@ async function checkStartup(scratch) {
   );
 }
 
+/** What is lost after a finished build comes back, and nothing else is built again. */
+async function checkLosses(scratch) {
+  const file = copyBuild(path.join(scratch, "losses"));
+  fs.cpSync(native("x64"), file("target/native/x64"), {
+    recursive: true,
+    verbatimSymlinks: true,
+    mode: fs.constants.COPYFILE_FICLONE,
+  });
+  fs.rmSync(file("target/native/x64/licenses/crates.txt"));
+  fs.appendFileSync(file("target/native/x64/licenses/glibc.txt"), "changed");
+  fs.rmSync(file("target/native/x64/bin/clang"));
+  const { status, stderr } = await command(file("scripts/native/build.sh"), ["x64"]);
+  if (status !== 0) console.error(stderr);
+  row(
+    "controls/lost-output",
+    { status: 0, built: ["notices"], different: [] },
+    {
+      status,
+      built: [...stderr.matchAll(/built (\w+) for x64/g)].map(([, name]) => name),
+      different: ["bin", "lib", "include", "licenses"].flatMap((folder) =>
+        differences(native("x64"), file("target/native/x64"), folder),
+      ),
+    },
+  );
+
+  const downloads = path.join(scratch, "downloads");
+  fs.mkdirSync(downloads);
+  const pins = fs.readFileSync(path.join(checkout, "scripts/native/sources.tsv"), "utf8");
+  const [, sum, url] = pins.match(/^any\t(\w+)\tcurl\.tar\.xz\t(\S+)$/m);
+  await archive(sum, url, downloads);
+  const other = "0".repeat(64);
+  const refused = await archive(other, url, downloads).catch(({ message }) => message);
+  row(
+    "controls/lost-download",
+    { kept: [sum], refused: `checksum mismatch for ${url}` },
+    { kept: fs.readdirSync(downloads), refused },
+  );
+}
+
 /** scripts/native/build.sh with changed sources, in copies that hold its finished build. */
 async function checkSources(scratch) {
   const refusal = async (id, says, change) => {
@@ -660,8 +723,11 @@ async function checkSources(scratch) {
     // Without the parts that take time to copy, so that only a changed one runs.
     const work = native("x64", "work");
     fs.mkdirSync(file("target/native/x64/work"), { recursive: true });
-    for (const name of fs.readdirSync(work).filter((name) => name.endsWith(".stamp")))
+    for (const name of fs.readdirSync(work).filter((name) => name.endsWith(".stamp"))) {
       fs.copyFileSync(path.join(work, name), file(`target/native/x64/work/${name}`));
+      const sums = file(`target/native/x64/work/${name.replace(".stamp", ".sums")}`);
+      fs.writeFileSync(sums, `${sha256("")}  /dev/null\n`);
+    }
     // The compiler of the finished build, which must not outlive a failed one.
     const compiler = file("target/native/x64/bin/clang");
     fs.mkdirSync(path.dirname(compiler));
@@ -687,7 +753,10 @@ async function checkSources(scratch) {
   const pins = fs.readFileSync(path.join(checkout, "scripts/native/sources.tsv"), "utf8");
   const sum = pins.match(/^x64\t(\w+)\tlibc6\.deb\t/m)[1];
   const lock = fs.readFileSync(path.join(checkout, "Cargo.lock"), "utf8");
-  const [, crate] = lock.match(/name = "tree-sitter"\n.*\n.*\nchecksum = "(\w+)"/);
+  const [, version, crate] = lock.match(
+    /name = "tree-sitter"\nversion = "(.*)"\n.*\nchecksum = "(\w+)"/,
+  );
+  await archive(crate, crateUrl("tree-sitter", version));
   const unbuilt = ({ file }) => fs.rmSync(file("target/native/x64/work/sysroot.stamp"));
 
   await all([
@@ -759,6 +828,7 @@ async function main() {
       checkSources(scratch),
       checkSettings(scratch, env.JOBS),
       checkStartup(scratch),
+      checkLosses(scratch),
       ...targets.map(checkLicenses),
     ]);
     row("arm64/same-trees-as-x64", x64.parsed, arm64.parsed);

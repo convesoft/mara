@@ -302,7 +302,7 @@ BLOOD_CC="$PWD/target/native/x64/bin/clang" scripts/blood build ENTRY --release 
 
 - Each build writes `target/native/<target>/` and prints the path of its `bin/clang`. Use that compiler as `BLOOD_CC`. It selects the headers, the libraries and the C library of Ubuntu 22.04. You can move the directory as a whole.
 - The build needs Cargo and rustc of `rust-toolchain.toml`, Node, Clang, LLD, `llvm-ar`, `llvm-ranlib`, CMake, Make, Perl, curl, jq, tar, xz and zstd. The first build needs the network.
-- A part whose inputs did not change is not built again. Builds of one target in one checkout take turns, and the two targets can build at once. `bin/clang` is missing until every part is built, so no program can link an unfinished build. Run the script again after a failure or an interruption.
+- A part is not built again while its inputs are the same and every file that it wrote is still there unchanged. Builds of one target in one checkout take turns, and the two targets can build at once. `bin/clang` is missing until every part is built, so no program can link an unfinished build. Run the script again after a failure or an interruption.
 
 **Pins.** [`sources.tsv`](../scripts/native/sources.tsv) holds the URL and SHA-256 of each archive. The build downloads these archives and the crates of `Cargo.lock` to `${XDG_CACHE_HOME:-~/.cache}/mara-build/native/`, checks the checksum of each before it unpacks it, also when it was already there, and stops on a mismatch. It unpacks the crates into `target/native/<target>/work/` and gives Cargo no other source, so an altered crate in `~/.cargo/registry/` cannot reach the libraries.
 
