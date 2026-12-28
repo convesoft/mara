@@ -1,4 +1,4 @@
-// The per-user cache of scripts/cached-souffle.sh (ADR-SOUFFLE-USER-CACHE), with stand-ins for the
+// The per-user cache of souffle/cached.sh (ADR-SOUFFLE-USER-CACHE), with stand-ins for the
 // two build scripts: each requires of a build what the real one does before it reuses it, stamps its
 // output, writes text for Soufflé and fails without its toolchain.
 
@@ -10,18 +10,18 @@ import { fileURLToPath } from "node:url";
 import { type TestContext, test } from "vitest";
 import { type Result, environment, run, temporaryDirectory } from "./support.ts";
 
-const SCRIPT = fileURLToPath(new URL("../../../scripts/cached-souffle.sh", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../../souffle/cached.sh", import.meta.url));
 
 const KINDS = {
   native: {
-    script: "build-souffle.sh",
+    script: "build.sh",
     out: "souffle-2.5",
     main: "souffle",
     reusable: "-x $out/souffle",
     finish: 'chmod +x "$out/souffle"',
   },
   wasm: {
-    script: "build-souffle-wasm.sh",
+    script: "build-wasm.sh",
     out: "souffle-2.5-wasm",
     main: "souffle.wasm",
     reusable:
@@ -37,8 +37,8 @@ const standIn = ({ out, main, reusable, finish }: (typeof KINDS)[Kind]) => `#!/u
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/target/${out}"
-build=$(cat "$0" "$root/scripts/souffle-records.patch" | sha256sum | cut -d ' ' -f 1)
-patch=$(sha256sum <"$root/scripts/souffle-emscripten.patch" | cut -d ' ' -f 1)
+build=$(cat "$0" "$root/souffle/records.patch" | sha256sum | cut -d ' ' -f 1)
+patch=$(sha256sum <"$root/souffle/emscripten.patch" | cut -d ' ' -f 1)
 if [[ ${reusable} && -f $out/build.sha256 && $(<"$out/build.sha256") == "$build" ]]; then
     grep -q works "$out/${main}" && echo reused && exit 0
     echo "smoke run failed" >&2
@@ -59,26 +59,26 @@ function machine(t: TestContext) {
   const env = { ...environment(directory), XDG_CACHE_HOME: path.join(directory, "cache") };
   const worktree = (name: string) => {
     const root = path.join(directory, name);
-    fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
-    fs.copyFileSync(SCRIPT, path.join(root, "scripts", "cached-souffle.sh"));
+    fs.mkdirSync(path.join(root, "souffle"), { recursive: true });
+    fs.copyFileSync(SCRIPT, path.join(root, "souffle", "cached.sh"));
     for (const kind of Object.values(KINDS)) {
-      fs.writeFileSync(path.join(root, "scripts", kind.script), standIn(kind), { mode: 0o755 });
+      fs.writeFileSync(path.join(root, "souffle", kind.script), standIn(kind), { mode: 0o755 });
     }
-    fs.writeFileSync(path.join(root, "scripts", "souffle-records.patch"), "records\n");
-    fs.writeFileSync(path.join(root, "scripts", "souffle-emscripten.patch"), "emscripten\n");
+    fs.writeFileSync(path.join(root, "souffle", "records.patch"), "records\n");
+    fs.writeFileSync(path.join(root, "souffle", "emscripten.patch"), "emscripten\n");
     return {
       root,
-      append: (file: string) => fs.appendFileSync(path.join(root, "scripts", file), "# changed\n"),
+      append: (file: string) => fs.appendFileSync(path.join(root, "souffle", file), "# changed\n"),
       output: (kind: Kind) => path.join(root, "target", KINDS[kind].out),
       main: (kind: Kind) =>
         fs.readFileSync(path.join(root, "target", KINDS[kind].out, KINDS[kind].main), "utf8"),
       start: (kind: Kind) =>
-        run(path.join(root, "scripts", "cached-souffle.sh"), [kind], {
+        run(path.join(root, "souffle", "cached.sh"), [kind], {
           cwd: directory,
           env: { ...env, TOOLCHAIN: "1" },
         }),
       run: (kind: Kind, toolchain: boolean) =>
-        spawnSync(path.join(root, "scripts", "cached-souffle.sh"), [kind], {
+        spawnSync(path.join(root, "souffle", "cached.sh"), [kind], {
           cwd: directory,
           env: { ...env, TOOLCHAIN: toolchain ? "1" : "" },
           encoding: "utf8",
@@ -128,8 +128,8 @@ for (const kind of ["native", "wasm"] as const) {
     passes(worktree("fifth").run(kind, false), "reused");
   });
 
-  const inputs = [KINDS[kind].script, "souffle-records.patch"];
-  if (kind === "wasm") inputs.push("souffle-emscripten.patch");
+  const inputs = [KINDS[kind].script, "records.patch"];
+  if (kind === "wasm") inputs.push("emscripten.patch");
   for (const input of inputs) {
     // @mara verifies ADR-SOUFFLE-USER-CACHE
     test(`${kind}: a changed ${input} misses the cache`, (t) => {

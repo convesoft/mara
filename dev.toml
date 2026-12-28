@@ -1,14 +1,11 @@
 # The local commands of this repository, which `dev` runs (docs/decisions.mara.md, ADR-DEV-COMMANDS).
 format = 1
 
-[env]
-NX_DAEMON = "false"
-NX_USE_LOCAL = "true"
-
 [setup]
 run = [
   "pnpm install --frozen-lockfile",
-  "pnpm nx run-many -p cargo-workspace -t souffle souffle-wasm --output-style=static",
+  "souffle/cached.sh native",
+  "souffle/cached.sh wasm",
   "scripts/copy-coverage-baseline.sh",
   "scripts/copy-dependency-builds.sh",
 ]
@@ -16,32 +13,35 @@ run = [
 [doctor]
 programs = ["git", "node", "pnpm", "cargo", "cargo-nextest", "cargo-hakari", "cargo-affected"]
 
-[task.build]
-run = "pnpm nx run mara:build"
+[task.format]
+run = ["cargo fmt --all -- --check", "pnpm exec oxfmt --check ."]
+weight = "light"
 
-[task.test]
-run = "pnpm run test"
+[task.lint-js]
+run = "pnpm exec oxlint"
+weight = "light"
 
-[task.test.variant.affected]
-run = "pnpm run test:affected --base=origin/main"
-
-[task.test.variant.evidence]
-run = "pnpm run test:evidence"
+[task.assumptions]
+needs = [{ project = "souffle", task = "native" }]
+run = [
+  "cargo run --locked --quiet --bin mara -- --no-daemon project validate",
+  "pnpm exec zban check",
+]
 
 [task.check]
-run = "pnpm nx run-many -t fmt-check lint typecheck --output-style=static"
+needs = ["format", "lint-js"]
 
 [task.check.variant.assumptions]
-run = "pnpm nx run-many -t validate zban-check --output-style=static"
+needs = ["assumptions"]
 
-# One Nx run in place of `needs`, so that Nx orders all the tasks and they take one slot.
 [task.checks]
-run = "pnpm run checks:fast"
+needs = ["check", "assumptions"]
 
-# Adds the wasm32 checks and the performance test, which measures time.
 [task.checks.variant.performance]
-run = "pnpm run checks"
-weight = "exclusive"
+needs = ["checks"]
+
+[task.evidence]
+run = "node scripts/test-evidence.mjs"
 
 [release]
 tag = "v{version}"

@@ -16,12 +16,12 @@ use mara_engine::program::{self, Files};
 use mara_engine::work::WorkCounts;
 use serde_json::Value as Json;
 
-/// The pinned Soufflé that `scripts/build-souffle.sh` builds.
+/// The pinned Soufflé that `souffle/build.sh` builds.
 pub fn souffle() -> PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/souffle-2.5/souffle");
     assert!(
         path.is_file(),
-        "{} is missing: run scripts/cached-souffle.sh native first",
+        "{} is missing: run souffle/cached.sh native first",
         path.display()
     );
     path

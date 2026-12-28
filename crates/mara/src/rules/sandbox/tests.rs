@@ -650,7 +650,7 @@ fn a_library_outside_the_loader_directory_is_named() {
                     message.contains(&format!("only in {directory},")),
                     "{message}"
                 );
-                assert!(message.contains("scripts/build-souffle.sh"), "{message}");
+                assert!(message.contains("souffle/build.sh"), "{message}");
             }
             other => panic!("{abi:?}: not a fault that names the library: {other:?}"),
         }

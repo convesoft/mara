@@ -10,7 +10,7 @@ URL="https://github.com/souffle-lang/souffle/archive/refs/tags/${VERSION}.tar.gz
 SHA256=5d009ad6c74ccec10207d865c059716afac625759bff7c8070e529bd80385067
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-records="$root/scripts/souffle-records.patch"
+records="$root/souffle/records.patch"
 out="$root/target/souffle-$VERSION"
 bin="$out/souffle"
 work="$out/work"

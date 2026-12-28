@@ -3,7 +3,7 @@
 # builds the module it packs. Runs after the checkout.
 name: Install the Emscripten SDK
 description: >-
-  Installs the Emscripten SDK of the version that scripts/build-souffle-wasm.sh pins, from emsdk's
+  Installs the Emscripten SDK of the version that souffle/build-wasm.sh pins, from emsdk's
   archive of that tag checked against its SHA-256, and puts only its upstream/emscripten on PATH.
 runs:
   using: composite
@@ -16,7 +16,7 @@ runs:
       env:
         EMSDK_SHA256: 4dd39842a0e2cbe3b829879575fbb3fa702b224a5fd4b898c4768c00354224f9
       run: |
-        version=$(sed -n 's/^EMSDK_VERSION=//p' scripts/build-souffle-wasm.sh)
+        version=$(sed -n 's/^EMSDK_VERSION=//p' souffle/build-wasm.sh)
         dir="$RUNNER_TEMP/emsdk"
         mkdir -p "$dir"
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/emsdk.tar.gz" \

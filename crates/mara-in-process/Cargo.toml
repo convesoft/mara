@@ -21,10 +21,3 @@ libc = "0.2.191"
 
 [dependencies]
 workspace-hack = { version = "0.4.1-rc.4", path = "../workspace-hack" }
-
-[package.metadata.nx.targets.test]
-inputs = [
-  "...",
-  { env = "TMPDIR" },
-  { env = "MARA_TEST_PAUSE" },
-]

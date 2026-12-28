@@ -8,8 +8,9 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/convesoft/mara"
 
-# Clippy leaves this lint off by default, and `.env.lint` turns its warnings into failures
-# (ADR-REDUNDANT-CLONE-LINT). `mara-wasm` repeats it, because it has a lint level of its own.
+# Clippy leaves this lint off by default, and `CARGO_BUILD_WARNINGS=deny` in `crates/dev.toml`
+# turns its warnings into failures (ADR-REDUNDANT-CLONE-LINT). `mara-wasm` repeats it, because it
+# has a lint level of its own.
 [workspace.lints.clippy]
 redundant_clone = "warn"
 
@@ -30,52 +31,6 @@ debug = "line-tables-only"
 [profile.dev]
 debug = "line-tables-only"
 
-# Every `test` task runs its crate's tests with cargo-nextest, then its doctests; a task that names
-# one test target runs only that target (ADR-NX-RUST-TASKS).
-[workspace.metadata.nx]
-testRunner = "nextest"
-affectedTests = true
-
-# Nx targets of the workspace project `cargo-workspace` (ADR-NX-RUST-TASKS). `souffle` checks,
-# copies from the user's cache (ADR-SOUFFLE-USER-CACHE) or builds the pinned Soufflé that the tests
-# and `project validate` run; Nx does not cache it, because what it builds depends on the host's C++
-# toolchain and a download, and its check of an existing binary takes about a second.
-[workspace.metadata.nx.project.targets.souffle]
-command = "scripts/cached-souffle.sh native"
-outputs = ["{workspaceRoot}/target/souffle-2.5"]
-cache = false
-
-# `souffle-wasm` does the same for Soufflé built with Emscripten for the browser package, which
-# `mara-browser:build` copies; Nx does not cache it for the same reasons, with the Emscripten SDK on
-# `PATH` besides, and its check of an existing module takes under a second.
-[workspace.metadata.nx.project.targets.souffle-wasm]
-command = "scripts/cached-souffle.sh wasm"
-outputs = ["{workspaceRoot}/target/souffle-2.5-wasm"]
-cache = false
-
-# `coverage-baseline` builds an instrumented `mara` into target/affected/build. `coverage-artifacts`
-# puts Soufflé and the Node addon where that `mara` and the host tests look for them; the browser
-# package is found by its path. Nx does not cache it: it only makes two links.
-[workspace.metadata.nx.project.targets.coverage-artifacts]
-command = "scripts/coverage-artifacts.sh"
-dependsOn = [
-    "souffle",
-    { projects = ["mara-node"], target = "build" },
-    { projects = ["mara-browser"], target = "build" },
-]
-cache = false
-
-[workspace.metadata.nx.project.targets.coverage-baseline]
-dependsOn = ["coverage-artifacts"]
-
-# The tests start the `mara` that the collection built and pass it `LLVM_PROFILE_FILE`, so coverage
-# selects among them (`executableCoverage`). A `mara` that a signal ends records nothing: the rule
-# below selects the tests that end one so. No change in the repository touches a registry
-# dependency, so those are built without instrumentation (`skipDependencyCoverage`).
-[workspace.metadata.nx.project.targets.coverage-baseline.options]
-executableCoverage = true
-skipDependencyCoverage = true
-
 # cargo-affected selects tests by the coverage of a baseline. The host tests run Mara inside Node,
 # through the addon, and inside a browser, through the WebAssembly module, where that coverage does
 # not reach: this rule selects them for a change to what those hosts are built from.
@@ -90,8 +45,12 @@ globs = [
     "crates/mara/tests/support/facts.dl",
     "packages/mara-browser/**",
     "packages/mara-npm/**",
+    # Host tests invoke Vitest, TypeScript and Playwright from workspace node_modules.
+    "package.json",
+    "pnpm-lock.yaml",
+    "tsconfig.base.json",
     # The scripts and patches that build Soufflé, the browser's module among them.
-    "scripts/*souffle*",
+    "souffle/**",
 ]
 filterset = "binary_id(=mara::hosts)"
 
@@ -109,12 +68,20 @@ filterset = "(binary_id(=mara::programs) & test(/^interrupt::/)) | (binary_id(=m
 globs = ["crates/mara/tests/support/facts.dl"]
 filterset = "binary_id(=mara::facts)"
 
-# `zban check` reads `.zban/`, archive included, and its result depends on the `zban` it runs: the
-# exact devDependency in `node_modules/.bin`, which Nx puts first on the command's PATH, else one on
-# PATH. The key runs that same `zban`, found the same way also when `nx` runs without `pnpm`: its
-# `--version`, or the error of a dispatcher whose native package is missing, and the SHA-256 of the
-# file it starts from, which is the native binary when that is the one on PATH.
-[workspace.metadata.nx.project.targets.zban-check]
-command = "zban check"
-cache = true
-inputs = ["{workspaceRoot}/.zban/**/*", { runtime = "PATH=\"$PWD/node_modules/.bin:$PATH\"; zban --version 2>&1; sha256sum \"$(command -v zban)\" 2>&1; true" }]
+# Non-Rust files that tests embed with `include_str!`, read as fixtures, or depend on for test
+# execution: coverage does not record them, so a change selects every test.
+[[workspace.metadata.affected.rule]]
+globs = [
+    "crates/docs-checks/tests/fixtures/**",
+    "crates/mara/src/cli/code/catalog.toml",
+    "crates/mara/src/cli/guide.md",
+    "crates/mara/src/cli/results/reporters.toml",
+    "crates/mara/templates/**",
+    "crates/mara/tests/fixtures/**",
+    "crates/mara-engine/tests/programs/**",
+    "queries/**",
+    "souffle/**",
+    ".config/nextest.toml",
+    "rust-toolchain.toml",
+]
+filterset = "all()"

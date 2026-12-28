@@ -12,7 +12,7 @@ select_scope() {
   if [[ $scope == validate ]]; then
     scope=$1
   elif [[ $scope != "$1" ]]; then
-    # Mixed changes need the union of Nx projects and integration suites.
+    # Mixed changes need the union of affected crates, packages and integration suites.
     scope=affected
   fi
 }

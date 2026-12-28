@@ -4,8 +4,6 @@ allowBuilds:
   "@convesoft/dev": true
   "@convesoft/dev-cargo": true
   "@convesoft/dev-npm": true
-  nx: true
-  "@swc/core": false
 minimumReleaseAgeExclude:
   - "@convesoft/dev@0.5.0"
   - "@convesoft/dev-linux-arm64@0.5.0"
@@ -16,7 +14,6 @@ minimumReleaseAgeExclude:
   - "@convesoft/dev-npm@0.5.0"
   - "@convesoft/dev-npm-linux-arm64@0.5.0"
   - "@convesoft/dev-npm-linux-x64@0.5.0"
-  - "@convesoft/nx-rust@1.0.0-rc.8"
   - "@convesoft/zban-darwin-arm64@1.0.0"
   - "@convesoft/zban-darwin-x64@1.0.0"
   - "@convesoft/zban-linux-arm64@1.0.0"

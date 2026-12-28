@@ -57,8 +57,8 @@ Build the pinned Soufflé 2.5 release under UPL-1.0. Use the repository root for
 
 | Command | Output |
 | --- | --- |
-| `pnpm nx run cargo-workspace:souffle` | `target/souffle-2.5/souffle` and its licence |
-| `pnpm nx run cargo-workspace:souffle-wasm` | `target/souffle-2.5-wasm/` with `souffle.js`, `souffle.wasm`, and the licence |
+| `dev native` (`souffle/cached.sh native`) | `target/souffle-2.5/souffle` and its licence |
+| `dev wasm --project souffle` (`souffle/cached.sh wasm`) | `target/souffle-2.5-wasm/` with `souffle.js`, `souffle.wasm`, and the licence |
 
 Each command reuses a build of the same script and patches from `target/`, or else from [the per-user cache](#01MAFE8HYAVCNEF4JFV9TBR36Z). Without a match it builds Soufflé from source. Reuse needs neither Flex nor the Emscripten SDK. To clear the cache, delete `${XDG_CACHE_HOME:-~/.cache}/mara-build/souffle/`.
 
@@ -81,9 +81,9 @@ export PATH="$tools/flex/bin:$PATH"
 flex --version
 ```
 
-For a WebAssembly build, install the Emscripten SDK pinned in `scripts/build-souffle-wasm.sh` outside the checkout. Put `upstream/emscripten` on `PATH` for the build.
+For a WebAssembly build, install the Emscripten SDK pinned in `souffle/build-wasm.sh` outside the checkout. Put `upstream/emscripten` on `PATH` for the build.
 
-Both scripts smoke test existing outputs before reuse. The WebAssembly script rebuilds if `souffle-emscripten.patch.sha256` beside the module is missing or differs from the SHA-256 of `scripts/souffle-emscripten.patch`. To reuse a build, the WebAssembly script needs Node and `sha256sum`. The native script still checks for CMake, Bison, a C++ compiler and its other tools except Flex.
+Both scripts smoke test existing outputs before reuse. The WebAssembly script rebuilds if `souffle-emscripten.patch.sha256` beside the module is missing or differs from the SHA-256 of `souffle/emscripten.patch`. To reuse a build, the WebAssembly script needs Node and `sha256sum`. The native script still checks for CMake, Bison, a C++ compiler and its other tools except Flex.
 
 Native execution looks for `souffle` beside the executable or addon. The browser package ships the module and loader. The checksum stays in the build directory.
 
@@ -99,7 +99,7 @@ Native execution looks for `souffle` beside the executable or addon. The browser
 | Status | Accepted |
 | Justifies | [REQ-SAME-RESULT-ON-EVERY-HOST](engine.mara.md#01M7BF6GXHZNABX9R7NKPNGJNM) |
 
-Both builds need `patch` to apply `scripts/souffle-records.patch` to Soufflé 2.5. The WebAssembly build then applies `scripts/souffle-emscripten.patch`.
+Both builds need `patch` to apply `souffle/records.patch` to Soufflé 2.5. The WebAssembly build then applies `souffle/emscripten.patch`.
 
 The shared patch numbers records in proofs. It also lets the console read the `+` and `?` in the relation names that Soufflé makes, such as `+disconnected0`. Soufflé 2.5 crashes on a `subproof` command with such a name.
 
@@ -117,14 +117,14 @@ Each script checks `build.sha256` in its output directory before reuse. A missin
 | Status | Accepted |
 | Justifies | [REQ-SAME-RESULT-ON-EVERY-HOST](engine.mara.md#01M7BF6GXHZNABX9R7NKPNGJNM) |
 
-- `scripts/cached-souffle.sh` copies a matching entry into `target/` when that has no current build. It then runs the build script, which checks the copy as it checks any existing build. It saves a build that passed.
+- `souffle/cached.sh` copies a matching entry into `target/` when that has no current build. It then runs the build script, which checks the copy as it checks any existing build. It saves a build that passed.
 - The key holds the SHA-256 of the build script and of every patch that the build applies. The native key adds the machine architecture. A changed script or patch therefore never finds an older build.
 - Each entry lists the SHA-256 of its files. Refuse a copy that differs from the list, because a smoke test can miss damage. Publish an entry with a rename, because several worktrees can build at once.
 - Save only a build with its licence, which the native package needs.
 - The release workflow restores no cache, so it still builds with its pinned compiler.
 - **Rejected** Caching inside the build scripts. Their text is part of the checksum, so the edit would invalidate every existing build and CI's cache keys. A build script that you run directly bypasses the cache.
 - **Rejected** Symbolic links to the cache. A rebuild through a link would change Soufflé for every worktree.
-- **Rejected** Nx's cache. It belongs to one worktree.
+- **Rejected** A per-worktree task cache. It belongs to one worktree.
 
 ---
 
@@ -134,10 +134,10 @@ Each pull request and push to `main` runs [seven jobs](../.github/workflows/chec
 
 | Job | Checks |
 | --- | --- |
-| Hosts, first | Always validate the project and check zban. On a full run, also run the first part of the tests in the `ci-functional` filter. On any other run, run the selected Nx tests, doctests and integration suites. |
+| Hosts, first | Always validate the project and check zban. On a full run, also run the first part of the tests in the `ci-functional` filter. On any other run, run the selected Rust and npm tests and integration suites. |
 | Hosts, second | On a full run, run the second part of the tests in the `ci-functional` filter and the npm tests. On any other run, work out the scope and end. |
 | Native, four jobs | On a full run, run the complement of the `ci-functional` filter, the unit tests of every crate included. Each job runs the tests whose names hash to it, and the first also runs the doctests of the workspace. None exists today. On any other run, work out the scope and end, within 6 s for half of the jobs. |
-| Release | Check formatting, lint and types for the affected projects. Check WebAssembly builds and run optimized tests when their inputs change. |
+| Release | Check formatting, lint, hakari and types. Check WebAssembly builds and run optimized tests when their inputs change. |
 
 Pushes to `main` run every check in the table for the entire workspace, except that a push that changes only `.zban/` needs only project validation and zban: no test, build or package reads the issues. On PRs, [suite selection](../.github/scripts/integration-scope.sh) compares the proposed merge with its base, counting both sides of renames. Changes under `docs/` and `.zban/` need only project validation and zban. So does a change to `AGENTS.md`, which no test, build or package reads. For the other files, use this table.
 
@@ -145,20 +145,20 @@ Pushes to `main` run every check in the table for the entire workspace, except t
 | --- | --- |
 | One or more CLI suites under `crates/mara/tests/` | Run those binaries on Hosts. For a changed file of `crates/mara/tests/support/`, run every suite that includes it ([ADR-TEST-SUPPORT-MODULES](decisions.mara.md#01MAQ6TEC3K0DJX05RZMZB11DF)). Only the `hosts` binary needs Chromium. |
 | `crates/mara-in-process/tests/` | Select individual tests with nightly coverage. Keep the write pause test in a separate process because it changes the environment. |
-| `crates/mara-node/` | Affected Nx projects under `ci-units` and the `library_` host tests, including browser parity |
-| npm or browser packages | Affected Nx projects under `ci-units` and all host tests |
-| Other crate changes, shared fixtures, a support file that no suite includes or that the change deletes or renames, or mixed categories | On Hosts, the tests that nightly coverage selects in the affected Nx projects, CLI integrations among them, and the debug performance binary whole |
+| `crates/mara-node/` | Unit tests under `ci-units` and the `library_` host tests, including browser parity |
+| npm or browser packages | npm Vitest suite, unit tests under `ci-units` and all host tests |
+| Other crate changes, shared fixtures, a support file that no suite includes or that the change deletes or renames, or mixed categories | On Hosts, the Rust tests that nightly coverage selects with `cargo-affected`, affected npm tests via `dev test --project packages/mara-npm --changed`, and the debug performance binary whole |
 | Any crate manifest or other path outside these categories | Full suites on the Hosts and Native jobs |
 
 For private test edits, check formatting and lint only in the owning crate. Changes to `mara` or `mara-engine` production code require both WebAssembly checks and the `ci` profile of the optimized performance binary. Changes to `mara-wasm` require the WebAssembly checks. Changes to performance tests, their helpers or shared fixtures require the optimized tests. Combine these checks for mixed changes. Run all checks for manifest changes and unrecognized paths.
 
-For affected projects, `ci-affected` selects individual Rust tests using [nightly coverage](../.github/workflows/coverage.yml). At 02:23 UTC, or when started by hand, each architecture takes cargo-affected at commit `c21ef98`, which no release holds yet, from a cache or builds it, and collects a fresh baseline with `llvm-tools`. The baseline holds every test of `ci-affected`, which leaves out only the performance binary: the collection sets up Chromium, the grammars and Soufflé's WebAssembly module as Hosts does, builds registry dependencies without instrumentation, and records the coverage of the `mara` that the CLI tests start. PRs restore the tool, coverage database and Nx context together. An older baseline includes intervening changes. Missing or incompatible coverage runs the selected projects' full suites for that profile.
+For affected changes, `ci-affected` selects individual Rust tests using [nightly coverage](../.github/workflows/coverage.yml). At 02:23 UTC, or when started by hand, each architecture takes cargo-affected at commit `c21ef98`, which no release holds yet, from a cache or builds it, and collects a fresh baseline with `llvm-tools` through `scripts/collect-coverage.sh`. The baseline holds every test of `ci-affected`, which leaves out only the performance binary: the collection sets up Chromium, the grammars and Soufflé's WebAssembly module as Hosts does, builds registry dependencies without instrumentation through a rustc wrapper, and records the coverage of the `mara` that the CLI tests start. PRs restore the tool and coverage database together. An older baseline includes intervening changes. Missing or incompatible coverage runs the full suites for that profile.
 
-After each merge to `main` that changes more than `.zban/` the same workflow refreshes the baseline, so that a PR compares against a recent `main`. The refresh starts from the newest baseline, the tool and the builds of the dependencies, each from a cache, and lets nx-rust choose between re-collecting the affected tests and collecting every test. A newer merge cancels the refresh of an older one, and a refresh, like the rerun of any run on `main`, publishes only while `main` holds the same code, `.zban/` aside, so merges in quick succession leave the baseline further behind until one refresh completes. A refresh in which no test yields new coverage publishes nothing either, and it fails unless every test it ran passed. A PR whose base has no baseline takes the newest one, and the changes since only widen its selection. A refresh that re-collects only the affected tests does not move the other tests to the new commit, so a merged file that coverage cannot follow, such as a manifest, would keep PRs on the whole suite of its crate. nx-rust collects every test in that case and names the files. A change of comment lines alone in the root `Cargo.toml` does not count.
+After each merge to `main` that changes more than `.zban/` the same workflow refreshes the baseline, so that a PR compares against a recent `main`. The refresh starts from the newest baseline, the tool and the builds of the dependencies, each from a cache, and lets `scripts/collect-coverage.sh` choose between `cargo affected collect --diff` and a full collection. A newer merge cancels the refresh of an older one, and a refresh, like the rerun of any run on `main`, publishes only while `main` holds the same code, `.zban/` aside, so merges in quick succession leave the baseline further behind until one refresh completes. A refresh in which no test yields new coverage publishes nothing either, and it fails unless every test it ran passed. A PR whose base has no baseline takes the newest one, and the changes since only widen its selection.
 
-Coverage misses two kinds of work, and a [rule](../Cargo.toml) in `[[workspace.metadata.affected.rule]]` selects the tests of each by path. Code that runs inside Node or a browser reports none, so a change to what those hosts are built from selects the host tests. A `mara` that a signal ends writes none, so a change to the code of `mara` selects the tests that end one so. Name a new test of that kind so that the rule's filter matches it. List a new test of either kind in [the selection check](../scripts/check-coverage-selection.sh). Coverage also misses a file that `include_str!` embeds, so another rule selects the `facts` suite for a change to its program.
+Coverage misses non-Rust inputs and two kinds of runtime work, and [rules](../Cargo.toml) in `[[workspace.metadata.affected.rule]]` select tests for each by path. Code that runs inside Node or a browser reports none, so a change to what those hosts are built from selects the host tests. A `mara` that a signal ends writes none, so a change to the code of `mara` selects the tests that end one so. Name a new test of that kind so that the rule's filter matches it. List a new test of either kind in [the selection check](../scripts/check-coverage-selection.sh). Coverage also misses files that builds or tests read or embed (`include_str!`), such as `crates/mara/tests/support/facts.dl`, templates, fixtures, queries, embedded guides/catalogs, Soufflé scripts/patches, `.config/nextest.toml` and `rust-toolchain.toml`, so path rules select the relevant suite or every test (`all()`) when they change.
 
-Before a collection of every test publishes a baseline, that check edits one engine function in a private clone and runs the affected tests. The executed cases must equal the cases that cargo-affected selects and include each listed test. The check also runs one crate with an incompatible baseline and without one, and expects its full suite. A failure leaves the previous baseline in use. The check cannot find an unlisted test. It refuses a baseline that was not collected at `HEAD`, because the commits since also select tests and can hide a wrong rule. So a refresh that collects every test, by nx-rust's choice or after a lost baseline, runs the check too, and one that re-collects only the affected tests publishes without it.
+Before a collection of every test publishes a baseline, that check edits one engine function in a private clone and runs the affected tests. The executed cases must equal the cases that cargo-affected selects and include each listed test. The check also verifies that changing a non-Rust rule input selects every test, and that removing the baseline runs the full suite of `mara-in-process`. A failure leaves the previous baseline in use. The check cannot find an unlisted test. It refuses a baseline that was not collected at `HEAD`, because the commits since also select tests and can hide a wrong rule. So a refresh that collects every test, by `scripts/collect-coverage.sh`'s choice or after a lost baseline, runs the check too, and one that re-collects only the affected tests publishes without it.
 
 Put tests that call the library directly in modules under `crates/mara-in-process/tests/library/`. An edit to a test binary's root selects the whole binary.
 
@@ -188,7 +188,7 @@ The setup action and the restores of the Rust toolchain, Cargo's build directori
 
 The setup action takes pnpm from its npm package for the runner's architecture and checks it against a pinned SHA-256. After a change of `packageManager` in `package.json`, put that version and the SHA-256 of both `@pnpm/exe.linux-x64` and `@pnpm/exe.linux-arm64` of it in the [action](../.github/actions/setup/action.yml). While the two versions differ, a test fails, and every job fails in the setup with a message that names the file and the values.
 
-Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, cargo-nextest 0.9.152 and cargo-hakari 0.9.39, which every Nx run of a cached Rust task needs. Install it with `cargo install cargo-hakari --version 0.9.39 --locked`. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets and cache the pinned grammars with `mara code add rust` and `mara code add typescript` before validation.
+Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1.0 or later, the repository's pnpm, cargo-nextest 0.9.152 and cargo-hakari 0.9.39. Install cargo-hakari with `cargo install cargo-hakari --version 0.9.39 --locked`. Install dependencies with `pnpm install --frozen-lockfile` and the pinned Chromium with `pnpm exec playwright install chromium`. Build both Soufflé targets (`souffle/cached.sh native` and `souffle/cached.sh wasm`) and cache the pinned grammars with `mara code add rust` and `mara code add typescript` before validation.
 
 ---
 
@@ -215,26 +215,24 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 
 ### Select tests locally
 
-`dev test --variant affected`, which is `nx affected -t test --base=origin/main` with `NX_RUST_TEST_MODE=affected`, runs the tests that coverage and the two rules select for the change of a worktree, against the baseline in its `target/affected`. Without a baseline it runs the whole suites of the affected projects. It needs cargo-affected at the commit that the nightly pins, and never stands for the full suites before submission.
+`dev test --changed --variant affected` selects affected projects via `dev`'s `--changed` and `affected_by` rules, and inside `crates/` runs `cargo affected run -- --workspace --locked` against the baseline in `target/affected/coverage.db`. Without a baseline, `cargo-affected` runs every test. It needs cargo-affected at the commit that the nightly pins, and never stands for the full suites before submission.
 
-- The change is everything since the commit where the branch left `origin/main`, with uncommitted and untracked files. Commits that only `origin/main` has do not count.
-- To select from another base, run `NX_DAEMON=false NX_USE_LOCAL=true pnpm run test:affected --base=<revision>`. The variant cannot take one, because Nx fails when it gets `--base` twice.
-- After cloning, run `scripts/refresh-coverage-baseline.sh` once. It collects the baseline in the main checkout under the default profile: the target `coverage-artifacts` first links Soufflé and the Node addon beside the instrumented `mara` in `target/affected/build`. A worktree never collects.
-- A new worktree runs `scripts/copy-coverage-baseline.sh` in its setup, after installing the dependencies and copying Soufflé. `[setup]` in [dev.toml](../dev.toml) lists the steps, which `dev setup` runs. [t3.json](../t3.json) calls it in the script `Set up a worktree`. T3 Code runs that script only after it is imported once in the project's settings on each machine. It offers no import for a script whose name or command a saved one already has, so after a change here, edit the saved script or delete it and import again. The script copies the database and nx-rust's record of its context from the main checkout, or nothing when that has none. A baseline of an older commit stays valid: the changes since count as changes of the worktree, so selection only widens.
+- The change is everything since the merge base with the remote default branch (`origin/main`), with uncommitted and untracked files. To select against another base, pass `--base <revision>` (`dev test --changed --base <revision> --variant affected`).
+- After cloning, run `scripts/refresh-coverage-baseline.sh` once. It collects the baseline in the main checkout under the default profile through `scripts/collect-coverage.sh`, linking Soufflé and the Node addon beside the instrumented `mara` in `target/affected/build`. A worktree never collects.
+- A new worktree runs `scripts/copy-coverage-baseline.sh` in its setup, after installing the dependencies and copying Soufflé. `[setup]` in [dev.toml](../dev.toml) lists the steps, which `dev setup` runs. [t3.json](../t3.json) calls it in the script `Set up a worktree`. T3 Code runs that script only after it is imported once in the project's settings on each machine. It offers no import for a script whose name or command a saved one already has, so after a change here, edit the saved script or delete it and import again. The script copies `target/affected/coverage.db` from the main checkout, or nothing when that has none. A baseline of an older commit stays valid: the changes since count as changes of the worktree, so selection only widens.
 - After a pull request merges, the agent that followed it runs `scripts/refresh-coverage-baseline.sh` again. An agent that begins an issue runs it too, because each machine has its own main checkout and the merge may have come from another one. It refreshes when the last refresh is 10 or more commits behind `main`, not counting those that change only `.zban/`, or when a commit since changed `Cargo.lock`, a `Cargo.toml` or `rust-toolchain.toml`, and only if the main checkout is on a clean `main`, which it fast-forwards. Refreshes of one checkout run one after the other, and each records the commit at which it started, because `main` can move during a collection.
-- A refresh re-collects the tests that the commits since the last one affect, with 8 test threads and through Berth where installed, so that other work on the machine goes on. It took 30 s after a one-line edit, and the first collection of every test 4 minutes, against 90 s with all threads. After commits that change no Rust code only the six tests whose `mara` is stopped on purpose run, they yield no coverage, and cargo-affected ends with an error. nx-rust then keeps the baseline and its record, and the script accepts that failure by the two messages that name it if every test that ran passed. After another failure it collects every test if the record is gone, and otherwise fails without counting the refresh as done. `--force` collects every test in any case.
-- Read `target/affected/coverage.db` only through cargo-affected. Another reader can leave a `-wal` file beside it, and nx-rust then runs the full suites.
-- nx-rust uses a baseline only in the context of its collection, which holds `TMPDIR`, the versions of Node, nextest and the compiler, the Soufflé binary and the collector. Collect and test with the same `TMPDIR`. After an upgrade of one of the tools that changes none of the files above, run the script with `--force`, because it cannot see that the baseline no longer fits.
+- A refresh re-collects the tests that the commits since the last one affect via `cargo affected collect --diff`, with 8 test threads and through Berth where installed, so that other work on the machine goes on. After commits that change no Rust code only the tests whose `mara` is stopped on purpose run, they yield no coverage, and cargo-affected ends with an error while keeping the existing database intact. The script accepts that failure if `baseline_kept` confirms every test that ran passed. After another failure it collects every test if the database is gone, and otherwise fails without counting the refresh as done. `--force` collects every test in any case.
+- Read `target/affected/coverage.db` only through cargo-affected.
 
 ### Combine the local test reports
 
-`dev test --variant evidence` runs the suites of `dev test`, gives their reports to Mara for one candidate and prints what they prove. It writes the rows of [`test-results`, `test-execution` and `unmatched-cases`](results.mara.md#read-the-states) to `target/evidence/`. For partial evidence, name the Nx projects to run, as in `dev test --variant evidence mara-npm`.
+`dev evidence` runs the suites of `dev test`, gives their reports to Mara for one candidate and prints what they prove. It writes the rows of [`test-results`, `test-execution` and `unmatched-cases`](results.mara.md#read-the-states) to `target/evidence/`. For partial evidence, name the suites to run, as in `dev evidence mara-npm` or `dev evidence mara-engine`.
 
 `dev test` writes these reports:
 
 | Suite | Report |
 | --- | --- |
-| Each crate | `target/nx-rust/junit/<crate>.xml` |
+| Rust workspace | `target/nextest/default/junit.xml` |
 | `mara-npm` | `target/vitest/mara-npm.json` |
 
 - The candidate is the commit. With uncommitted changes, it is the commit and the Git tree of the files, as `<commit>+tree.<tree>`.
@@ -258,8 +256,7 @@ Use full Git history with the `v0.3.0` tag, the pinned Rust toolchain, Node 26.1
 - Remove the reports, run the suites and read what they wrote in one command. A suite without a report then fails the command, and no earlier report can stand for it.
 - Mark the results complete only when every suite ran and passed. After a failure a report can lack cases, because Vitest leaves out an error that no test caught.
 - Name the candidate before the run and again after the queries. Discard the evidence when they differ.
-- Take only reports of this run. Give Vitest a file in a new directory, which no other run writes or removes. The path of a crate's report is fixed, so require that the output of the run names the run ID in the report.
-- Run every suite without the Nx cache. When the same inputs ran twice, Nx can restore the report of one run with the output of the other, and the run IDs then differ.
+- Take only reports of this run. Give Vitest a file in a new directory, which no other run writes or removes. The path of nextest's report (`target/nextest/default/junit.xml`) is fixed, so require that the output of the run names the run ID in the report.
 - **Rejected** Combining the reports of an earlier `dev test`. No report names the source that it tested, so an old one would count for the new candidate.
 - **Rejected** Comparing the times of reports and files. A checkout changes the times of files, and a report that another run wrote is as recent.
 
@@ -276,9 +273,9 @@ Two pull requests can pass separately and still break `main` together. For examp
 Run `dev release apply` (with `--pre rc` for a prerelease) to update the workspace version in `Cargo.toml` and `Cargo.lock` in one commit for the release pull request. `main` may carry the next version before its release, so that a development build reports a version no published package has. Until that release, Prepare accepts a live dispatch on `main`, and only the approval of the `release` environment stops it from publishing. Use a clean checkout of that commit, including `docs/`. Pack only tracked regular docs with UTF-8 names and no line breaks. Extra files, even ignored files, or modified content fail the package check.
 
 ```sh
-pnpm nx run mara-npm:pack-dispatcher
-pnpm nx run mara-npm:pack-native:release
-pnpm nx run mara-npm:verify-install
+dev pack-dispatcher
+dev pack-native
+dev verify-install
 ```
 
 Use the default `target/` for the browser build. Leave `CARGO_BUILD_TARGET` and Cargo's `build.target` unset for native builds. The verifier installs the tarballs in `dist/npm` and runs with Chromium and no compiler on the runtime path. For a published version, use `--registry=<version>` at that commit. Both write the [Vitest report](results.mara.md#match-vitest-cases-to-linked-tests) to `dist/verify-install.json`.

@@ -203,7 +203,7 @@ pub(super) fn library_fault(souffle: &Path, stderr: &[u8]) -> Option<String> {
     Some(format!(
         "Soufflé at {} cannot load the shared library `{library}` ({line}): its sandbox lets \
          it read libraries {place}. Use the Soufflé that Mara ships or that \
-         scripts/build-souffle.sh builds, whose libraries are all there",
+         souffle/build.sh builds, whose libraries are all there",
         souffle.display()
     ))
 }

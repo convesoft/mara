@@ -1,4 +1,50 @@
 format = 1
+affected_by = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "dev.toml",
+  "crates/dev.toml",
+  "package.json",
+  "pnpm-lock.yaml",
+  "tsconfig.base.json",
+  ".config/nextest.toml",
+  "scripts/**",
+  ".github/**",
+  "souffle/**",
+  "packages/mara-browser/**",
+  "crates/mara/tests/**",
+]
+
+[task.types]
+run = "pnpm exec tsc --noEmit --project tests/tsconfig.json"
+weight = "light"
+
+[task.check]
+needs = ["types"]
+
+[task.test]
+run = [
+  'node -e "if (!process.env.MARA_NPM_TEST_REPORT) require(\"node:fs\").rmSync(\"../../target/vitest/mara-npm.json\", { force: true })"',
+  "pnpm exec vitest run {args}",
+]
+
+[task.checks]
+needs = ["check", "test"]
+
+[task.pack-dispatcher]
+needs = [{ project = "crates", task = "wasm" }, { project = "souffle", task = "wasm" }]
+run = "node scripts/pack.mjs dispatcher ../../target/souffle-2.5-wasm ../../dist/npm"
+
+[task.pack-native]
+needs = [
+  { project = "crates", task = "build", variant = "release" },
+  { project = "crates", task = "addon", variant = "release" },
+  { project = "souffle", task = "native" },
+]
+run = "node scripts/pack.mjs native ../../target/souffle-2.5/souffle ../../target/souffle-2.5/LICENSE ../../dist/npm"
+
+[task.verify-install]
+run = "node scripts/verify-install.mjs"
 
 [task.publish]
 extension = "npm"

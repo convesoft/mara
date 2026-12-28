@@ -132,10 +132,10 @@ function pack(outDir, manifest, sources, files, blobs) {
 }
 
 // A build that the packaging script reads, which must exist: `what` names it in the error.
-function built(file, what, target) {
+function built(file, what, command) {
   if (!existsSync(file)) {
     throw new Error(
-      `no ${what} at ${file}, in the artifact directory that cargo metadata names: run nx run ${target}`,
+      `no ${what} at ${file}, in the artifact directory that cargo metadata names: run ${command}`,
     );
   }
   return file;
@@ -151,7 +151,7 @@ function engineModule() {
   const file = built(
     path.join(targetDirectory, "wasm32-unknown-unknown", "release", "mara_wasm.wasm"),
     "release build of mara-wasm for wasm32-unknown-unknown",
-    "mara-npm:pack-dispatcher",
+    "dev pack-dispatcher",
   );
   let exported;
   try {
@@ -182,10 +182,7 @@ function packDispatcher(souffleWasm, outDir) {
     optionalDependencies: Object.fromEntries(platforms.map((platform) => [platform.name, version])),
     // Each file, and the folder `docs`, not each page, which npm would read as a pattern
     // (ADR-BUNDLED-DOCS).
-    files: [
-      ...Object.keys(dispatcherFiles).filter((file) => file !== "package.json"),
-      "docs",
-    ],
+    files: [...Object.keys(dispatcherFiles).filter((file) => file !== "package.json"), "docs"],
   };
   // `docs/` as Git tracks it at HEAD, read from Git's objects (ADR-BUNDLED-DOCS).
   const { files, blobs } = dispatcherContents();
@@ -233,12 +230,12 @@ function packNative(souffle, souffleLicence, outDir) {
   const mara = built(
     path.join(targetDirectory, "release", "mara"),
     "release build of mara",
-    "mara-npm:pack-native:release",
+    "dev pack-native",
   );
   const addon = built(
     path.join(targetDirectory, "release", "libmara_node.so"),
     "release build of the Node addon mara-node",
-    "mara-npm:pack-native:release",
+    "dev pack-native",
   );
   const reported = execFileSync(mara, ["--version"], { encoding: "utf8" }).trim();
   if (reported !== `mara ${version}`) {

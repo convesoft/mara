@@ -58,9 +58,11 @@ for (const [os, names] of checks) {
     const gates = [...jobs].filter(([, block]) => field(block, 4, "name") === `Checks (${os})`);
     assert.equal(gates.length, 1, `one job is named Checks (${os})`);
     const [, gate] = gates[0];
-    const needs = field(gate, 4, "needs")
-      ?.replace(/^\[|\]$/g, "")
-      .split(", ");
+    const needs = gate
+      .match(/^ {4}needs:\s*\[([\s\S]*?)\]/m)?.[1]
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean);
     assert.deepEqual(needs?.toSorted(), names.toSorted());
     // Without this condition on the job, a failed job skips the check, and a skipped check is
     // not a failure.
@@ -136,7 +138,7 @@ test("the Hosts jobs share the binaries of the default filter and the Native job
   assert.deepEqual(full().match(/^ *cargo nextest run .*$/gm), [hostsTests()]);
   // The whole script, so that no line ends it before the tests.
   assert.deepEqual(commands(script(step("Native tests"))), [
-    "          pnpm nx run cargo-workspace:souffle --output-style=static",
+    "          souffle/cached.sh native",
     `          cargo nextest run --locked --workspace --profile ci-functional --ignore-default-filter -E 'not default()' --partition "hash:$SHARD/$SHARDS"`,
     "          if (( SHARD == 1 )); then cargo test --locked --workspace --doc; fi",
   ]);
@@ -150,21 +152,32 @@ test("a full run reaches the tests of every Hosts job, and one job has each chec
     commands(hosts.slice(0, hosts.indexOf('          if [[ "$SCOPE" == full ]]; then\n'))),
     [
       "          if (( SHARD == 1 )); then",
-      "            pnpm nx run-many -t validate zban-check --skip-nx-cache --output-style=static",
+      "            souffle/cached.sh native",
+      "            cargo run --locked --quiet --bin mara -- --no-daemon project validate",
+      "            zban check",
       "          fi",
       '          if [[ "$SCOPE" == validate ]]; then exit 0; fi',
     ],
   );
-  assert.equal(checksWorkflow.match(/ validate zban-check /g)?.length, 1);
+  assert.equal(
+    checksWorkflow.match(
+      /^ +cargo run --locked --quiet --bin mara -- --no-daemon project validate$/gm,
+    )?.length,
+    1,
+  );
+  assert.equal(checksWorkflow.match(/^ +zban check$/gm)?.length, 1);
   // Every line of that part. Each job builds what its tests install, native Soufflé included,
   // which only the first job has from the validation. The last job runs the npm tests beside its
   // own, and the step fails when either of the two fails.
   assert.deepEqual(commands(full()), [
-    "            pnpm nx run-many -t build -p mara-browser mara-node --output-style=static",
-    "            pnpm nx run cargo-workspace:souffle --output-style=static",
+    "            souffle/cached.sh native",
+    "            souffle/cached.sh wasm",
+    "            cargo build --locked --release --target wasm32-unknown-unknown --package mara-wasm",
+    "            node packages/mara-browser/copy-module.mjs",
+    "            cargo build --locked --package mara-node",
     "            npm=",
     "            if (( SHARD == SHARDS )); then",
-    "              pnpm nx run-many -t test -p mara-npm --skip-nx-cache --output-style=static &",
+    "              pnpm exec vitest run --config packages/mara-npm/vitest.config.ts &",
     "              npm=$!",
     "            fi",
     "            hosts=0",
@@ -172,8 +185,14 @@ test("a full run reaches the tests of every Hosts job, and one job has each chec
     '            if [[ -n "$npm" ]]; then wait "$npm"; fi',
     '            exit "$hosts"',
   ]);
-  assert.equal(checksWorkflow.match(/ -p mara-npm /g)?.length, 1);
-  assert.equal(checksWorkflow.match(/cargo test .*--doc/g)?.length, 1);
+  assert.equal(
+    full().match(/vitest run --config packages\/mara-npm\/vitest\.config\.ts/g)?.length,
+    1,
+  );
+  assert.equal(`${full()}\n${step("Native tests")}`.match(/cargo test .*--doc/g)?.length, 1);
+  // Affected runs also run workspace doctests, since cargo-affected invokes nextest alone.
+  const affected = hosts.slice(hosts.lastIndexOf("          fi\n"));
+  assert.equal(affected.match(/^ +cargo test --locked --workspace --doc$/gm)?.length, 1);
 });
 
 // The commands above run only where the condition of their step holds. One that names a shard

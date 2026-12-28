@@ -1,5 +1,5 @@
 // The types of the browser package: a workspace and a client of the daemon's listener, each a
-// client whose operations are typed in `operations.d.ts`, which `nx run mara-browser:build` copies
+// client whose operations are typed in `operations.d.ts`, which `dev browser` copies
 // from the Node library.
 
 import type { Client } from "./operations.js";
