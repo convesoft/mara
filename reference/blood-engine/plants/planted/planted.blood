@@ -3,6 +3,9 @@ namespace planted
 
 pub trait Measure { fn measure(value: Self) -> u64 }
 
+/// The name of a trait of `std`, and another trait.
+pub trait Show { fn show(value: Self, visit: fn(u64) -> u64) -> u64 }
+
 pub struct Quiet { pub text: str }
 impl Measure for Quiet { fn measure(value: Quiet) -> u64 { value.text.len() } }
 

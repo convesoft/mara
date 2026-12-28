@@ -105,6 +105,7 @@ pub fn visits(values: [u64], visit: u64 -> u64) -> u64 { visited(values, visit) 
 // refused: takes a function from its caller
 pub fn visits_pointer(visit: fn(u64) -> u64) -> u64 { visit(1) }
 
+// refused: holds a function
 /// An innocent name for a type that holds a function.
 pub struct Hidden { pub settings: planted.Settings }
 
@@ -125,7 +126,20 @@ pub fn shows<T: Show>(value: T) -> str { "$value" }
 /// Copying and dropping are the language's own, so no code of the caller runs.
 pub fn repeated<T: Clone>(value: T, count: u64) -> Vec<T> { Vec.filled(count, value.clone()) }
 
+// pure
 pub struct One { pub at: u64 }
+
+// refused: holds a function
+/// Showing it runs the function of its caller.
+pub struct Label { pub render: fn(u64) -> u64 }
+
+// refused: takes a type from its caller
+/// Showing it runs the `Show` of its caller.
+pub struct Entry<T> { pub value: T }
+
+// refused: implements `planted.Show`, which a host can use
+/// Not the trait of `std`.
+impl planted.Show for One { fn show(value: One, visit: fn(u64) -> u64) -> u64 { visit(value.at) } }
 
 // refused: is a trait that a host can use
 pub trait Visit { fn apply(value: Self, visit: fn(u64) -> u64) -> u64 }
@@ -134,7 +148,7 @@ pub trait Visit { fn apply(value: Self, visit: fn(u64) -> u64) -> u64 }
 /// The trait is refused, and its implementations go with it.
 impl Visit for One { fn apply(value: One, visit: fn(u64) -> u64) -> u64 { visit(value.at) } }
 
-// refused: implements `Measure`, which a host can use
+// refused: implements `planted.Measure`, which a host can use
 impl planted.Measure for One { fn measure(value: One) -> u64 { value.at } }
 
 // pure

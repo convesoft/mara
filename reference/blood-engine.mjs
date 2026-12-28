@@ -40,8 +40,10 @@ const TARGET = new Set([
 const PURE = new Set([...TARGET, "std.test.Asserts"]);
 /** The traits whose implementations the language alone writes. */
 const BUILT_IN = new Set(["Clone", "Copy", "Discard"]);
-/** The traits of `std` that the engine may implement. No method of theirs takes a function. */
-const VALUE_TRAITS = new Set([...BUILT_IN, "Eq", "Hash", "Ord", "Show"]);
+/** The traits that the engine may implement. No method of theirs takes a function. */
+const VALUE_TRAITS = new Set(
+  ["Clone", "Copy", "Discard", "Eq", "Hash", "Ord", "Show"].map((name) => `std.${name}`),
+);
 
 /** The compiler and all that the engine reaches in `std` and its packages. */
 const REACH = path.join(checkout, "target/verify/blood-engine-reach.json");
@@ -145,7 +147,10 @@ async function graphOf(copy, reviewed = REVIEWED) {
         visit(used);
       }
   };
-  for (const { name } of engineOf(definitions)) visit(name);
+  for (const { name, kind } of engineOf(definitions)) {
+    if (DATA.has(kind)) types.add(name);
+    visit(name);
+  }
   const sources = JSON.parse(await ask("--json", "show", ...types));
   if (!sources.ok || sources.items?.length !== types.size)
     throw new Undecided("Blood did not show every type");
@@ -188,13 +193,27 @@ function openingOf({ name, kind, sig }, { uses, definitions, source }) {
   // Blood's graph holds no methods of a trait, so a trait that a host can name is refused whole.
   if (kind === "trait" && !sig.startsWith("priv ")) return "is a trait that a host can use";
   if (kind === "impl") {
-    const trait = /^impl(?:<.*?>)? ([\w.]+)/.exec(sig)?.[1].split(".").at(-1);
-    const own = [...uses.get(name)].some(
-      (used) => used.startsWith("engine.") && used.endsWith(`.${trait}`),
-    );
-    if (!own && !VALUE_TRAITS.has(trait)) return `implements \`${trait}\`, which a host can use`;
+    // By the full name, since a dependency can have a trait with the name of one of `std`.
+    const traits = [...uses.get(name)].filter((used) => definitions.get(used)?.kind === "trait");
+    const other = traits.find((used) => !VALUE_TRAITS.has(used) && !used.startsWith("engine."));
+    if (other) return `implements \`${other}\`, which a host can use`;
+    if (!traits.length) return "implements a trait that Blood does not name";
   }
-  if (kind !== "fn" || sig.startsWith("priv ")) return null;
+  if (sig.startsWith("priv ")) return null;
+  const holds = (type, seen = new Set()) => {
+    if (seen.has(type)) return false;
+    seen.add(type);
+    if (source.get(type)?.includes("->")) return true;
+    return [...uses.get(type)].some(
+      (used) => DATA.has(definitions.get(used)?.kind) && holds(used, seen),
+    );
+  };
+  // Any implementation for such a type, also a derived one, could run the code of a host.
+  if (["struct", "enum", "refined"].includes(kind)) {
+    if (sig.includes("<")) return "takes a type from its caller";
+    return holds(name) ? "holds a function" : null;
+  }
+  if (kind !== "fn") return null;
   const generic = /^[^(]*?</.test(sig) ? within(sig, "<", ">") : "";
   const traits = [...generic.matchAll(/[:+]\s*(\??)([\w.]+)/g)]
     .filter(([, optional]) => !optional)
@@ -206,14 +225,6 @@ function openingOf({ name, kind, sig }, { uses, definitions, source }) {
     "(",
     ")",
   );
-  const holds = (type, seen = new Set()) => {
-    if (seen.has(type)) return false;
-    seen.add(type);
-    if (source.get(type)?.includes("->")) return true;
-    return [...uses.get(type)].some(
-      (used) => DATA.has(definitions.get(used)?.kind) && holds(used, seen),
-    );
-  };
   const named = [...uses.get(name)].filter(
     (used) =>
       source.has(used) && new RegExp(`(^|[^\\w])${used.split(".").at(-1)}\\b`).test(parameters),
@@ -352,7 +363,7 @@ function plantsOf(source) {
     const comment = /^\/\/ (?:refused: (.*)|pure)$/.exec(line);
     if (comment) expected = comment[1] ?? "";
     const name =
-      /^(?:pub |priv )?(?:extern )?(?:fn|service|trait) (\w+)/.exec(line)?.[1] ??
+      /^(?:pub |priv )?(?:extern )?(?:fn|service|trait|struct) (\w+)/.exec(line)?.[1] ??
       /^impl ([\w.]+ for \w+)/.exec(line)?.[1].replace(" for ", "_for_").replace(".", "_");
     if (name && expected !== null) {
       plants[`engine.planted.${name}`] = expected;
