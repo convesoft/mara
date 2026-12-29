@@ -7,8 +7,11 @@
 // value in several contexts, the records of Unicode, Mara's own documents and random texts, and
 // checks that the generated tables are those of the pinned data. Each planted fault must fail those
 // tests. SEED, a number, gives other random texts. It prints one JSON array with a row
-// {id, expected, actual} for each check and exits as `dev verify cli` does. It needs Blood, Clang,
-// `wasm-ld` and Cargo. The first run downloads the files of Unicode.
+// {id, expected, actual} for each check and exits as `dev verify cli` does.
+//
+// Needs Blood, Clang, `wasm-ld`, Git and Cargo. The first run downloads six Unicode files. Takes
+// 20 s for 34 checks including every Unicode scalar value in context. Rows in
+// `target/verify/unicode.json`.
 //
 // @mara verifies ADR-PORT-TEXT
 

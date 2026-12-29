@@ -1,0 +1,17 @@
+namespace mara.cli
+
+// @mara verifies REQ-CLI-MCP-PARITY
+test "a failure is one JSON object or one line for people" {
+    let failure = Failure.rejected("a\"b\\c\nd\re\tf\u{1}g\u{8}\u{c}\u{7f}é\u{2028}")
+    let json = Reply.new(.Err(failure.clone()), true)
+    assert json.text == "{\"format_version\":1,\"error\":{\"code\":\"invalid-argument\",\"message\":\"a\\\"b\\\\c\\nd\\re\\tf\\u0001g\\u0008\\u000c\u{7f}é\u{2028}\",\"diagnostics\":[]}}"
+    assert json.failed && json.status == REJECTED
+    let human = Reply.new(.Err(Failure.rejected("no")), false)
+    assert human.text == "mara: error[invalid-argument]: no\n" && human.failed
+}
+
+test "a result keeps its own status and form" {
+    let response = Response { json: "{}", human: "text\n", status: FAILURE }
+    let json = Reply.new(.Ok(response), true)
+    assert json.text == "{}" && !json.failed && json.status == FAILURE
+}

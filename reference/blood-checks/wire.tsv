@@ -1,0 +1,7 @@
+rust_suite	rust_test	runner	case
+mara	cli::tests::finds_the_requested_format_even_in_rejected_arguments	blood	mara.cli.the requested format is found in rejected arguments
+mara	cli::tests::lists_every_operation_in_the_usage	blood	mara.cli.the usage lists every operation
+mara	cli::tests::normalizes_project_paths_and_refuses_those_outside	blood	mara.cli.a project path is normalized, and one outside the project is refused
+mara	cli::tests::reads_global_options_anywhere_and_operation_options_after_the_operation	blood	mara.cli.global options stand anywhere and an operation's options follow it
+mara	cli::tests::reads_the_direct_mode_flag_only_where_it_is_a_flag	blood	mara.cli.the direct-mode flag counts only where it is a flag
+mara	cli::tests::rejects_every_undeclared_or_malformed_argument	blood	mara.cli.every undeclared or malformed argument is rejected

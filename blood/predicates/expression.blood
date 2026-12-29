@@ -1,0 +1,16 @@
+/// The expressions of `#match?`: those that `regex::bytes::Regex::new` of the Rust crate `regex`
+/// 1.13.1 accepts, which reads them with regex-syntax 0.8.11 and Unicode 16.0.0.
+// @mara implements ADR-PORT-PREDICATES
+namespace predicates
+
+/// The matcher of `written`. Refuses what the crate refuses, also for its nesting or its size,
+/// before it builds a program.
+pub fn expression(written: str) -> Matcher fails { regex.Refused } {
+    let (hir, root) = parsed(written)?
+    if fits(hir, root, written.len())? {
+        // Too large to build whole, and the crate does not.
+        let (literals, either) = literal_search(move hir, root)
+        return matcher(move literals, either)
+    }
+    matcher(move hir, root)
+}

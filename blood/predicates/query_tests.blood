@@ -1,0 +1,251 @@
+/// Every expected value is the answer of tree-sitter 0.27.2 or of Mara's `query`, except where the
+/// answer of the C library itself is wrong.
+namespace predicates
+
+/// A query with the captures `@name`, `@many` and `@test.name` and one pattern. Its predicates are
+/// written as `@0` for a capture, `;` for the end of a predicate, and strings.
+fn made(words: str, quantifiers: [u32; 3]) -> Raw {
+    let strings: Vec<str> = []
+    let steps: Vec<Step> = []
+    for w in words.split(" ") {
+        if w == ";" {
+            steps.push(Step { kind: 0, value: 0 })
+        } else if w.starts_with("@") {
+            steps.push(Step { kind: 1, value: (w.byte(1) - '0').to_u32() })
+        } else if w != "" {
+            steps.push(Step { kind: 2, value: strings.len().to_u32() })
+            strings.push(w.clone())
+        }
+    }
+    let pattern = Pattern { start: 3, quantifiers: [], steps }
+    for q in quantifiers { pattern.quantifiers.push(q) }
+    Raw.Made { names: ["name", "many", "test.name"], strings, patterns: [pattern] }
+}
+
+/// Why `raw` is refused, or "".
+fn refused(source: str, raw: Raw) -> str {
+    let _ = read(source, raw) catch { Invalid { why } => return why }
+    ""
+}
+
+/// Why `words` are refused in a pattern on line 3, without the place, or "".
+fn why(words: str) -> str {
+    let found = refused("\n\n (x)", made(words, [1, 0, 0]))
+    found.replace("Query error at 3:1. Invalid predicate: ", "")
+}
+
+/// Whether a match of `a b a`, one `@many` each, and of `@name`, the last word, satisfies `words`.
+fn keeps(words: str) -> bool fails { Invalid } {
+    let captures = [
+        Capture { id: 1, from: 0, to: 1 },
+        Capture { id: 1, from: 2, to: 3 },
+        Capture { id: 1, from: 4, to: 5 },
+        Capture { id: 0, from: 4, to: 5 },
+    ]
+    holds(read("\n\n (x)", made(words, [1, 2, 0]))?, 0, captures, b"a b a")?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "eq compares every node of a capture, and any-eq one" {
+    assert keeps("eq? @0 a ;")? && !keeps("eq? @1 a ;")? && !keeps("not-eq? @1 a ;")?
+    assert keeps("any-eq? @1 b ;")? && keeps("any-not-eq? @1 a ;")? && keeps("not-eq? @1 c ;")?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "an any form without a node that fits still holds" {
+    assert keeps("any-eq? @1 c ;")? && keeps("any-match? @1 c ;")?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a predicate on a capture without a node holds" {
+    for operator in ["eq?", "any-eq?", "match?", "any-match?", "any-of?"] {
+        assert keeps("$operator @2 a ;")?
+        let other = if operator.starts_with("any-") && operator != "any-of?" {
+            operator.replace("any-", "any-not-")
+        } else {
+            "not-$operator"
+        }
+        assert keeps("$other @2 a ;")?
+    }
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "two captures are compared node by node and need as many nodes" {
+    assert keeps("eq? @1 @1 ;")? && !keeps("eq? @1 @0 ;")?
+    assert keeps("any-eq? @1 @0 ;")? && !keeps("any-not-eq? @1 @0 ;")?
+    assert !keeps("eq? @0 @2 ;")? && keeps("eq? @2 @2 ;")?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "any-of takes any number of strings" {
+    assert keeps("any-of? @1 a b ;")? && !keeps("any-of? @1 a ;")?
+    assert !keeps("not-any-of? @1 b ;")?
+    assert !keeps("any-of? @0 ;")? && keeps("not-any-of? @0 ;")?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "all text predicates of a pattern have to hold" {
+    assert keeps("match? @0 a ; any-of? @1 a b ;")? && !keeps("match? @0 a ; any-of? @1 a ;")?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "each expression keeps its place, also one that is named twice" {
+    assert keeps("match? @0 a ; not-match? @0 b ; any-match? @1 b ; match? @0 a ;")?
+    assert !keeps("match? @0 a ; match? @0 b ; match? @0 a ;")?
+    let query = read("", made("match? @0 a ; match? @1 b ; not-match? @2 a ;", [1, 1, 1]))?
+    assert query.expressions.matchers.len() == 2
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "text that is not UTF-8 is compared by its bytes" {
+    let query = read("", made("eq? @0 é ;", [1, 0, 0]))?
+    assert !holds(query, 0, [Capture { id: 0, from: 0, to: 1 }], [0xe9u8])?
+    assert holds(query, 0, [Capture { id: 0, from: 0, to: 2 }], [0xc3u8, 0xa9u8])?
+    // A capture may begin or end inside a character.
+    assert !holds(query, 0, [Capture { id: 0, from: 1, to: 2 }], [0xc3u8, 0xa9u8])?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "the number and the kind of the arguments are checked" {
+    let count = "Wrong number of arguments to"
+    let wrong = "Invalid arguments to"
+    for (words, want) in [
+        ("eq? ;", "$count #eq? predicate. Expected 2, got 0."),
+        ("any-not-eq? @0 a b ;", "$count #eq? predicate. Expected 2, got 3."),
+        ("not-match? @0 ;", "$count #match? predicate. Expected 2, got 1."),
+        ("any-of? ;", "$count #any-of? predicate. Expected at least 1, got 0."),
+        ("set! ;", "$count set! predicate. Expected 1 to 3, got 0."),
+        ("is? a b @0 c ;", "$count is? predicate. Expected 1 to 3, got 4."),
+        ("set! @0 ;", "$wrong set! predicate. Missing key argument"),
+        ("is? @0 @1 ;", "$wrong is? predicate. Unexpected second capture name @many"),
+        ("is-not? a b c ;", "$wrong is-not? predicate. Unexpected third argument @c"),
+        ("@0 ;", "Expected predicate to start with a function name. Got @name."),
+    ] { assert why(words) == want }
+    let first = "predicate must be a capture name. Got literal \"a\"."
+    assert why("eq? a @0 ;") == "First argument to #eq? $first"
+    assert why("not-any-of? a ;") == "First argument to #any-of? $first"
+    let literal = "must be a literal. Got capture @many."
+    assert why("match? @0 @1 ;") == "Second argument to #match? predicate $literal"
+    let literals = "must be literals. Got capture @many."
+    assert why("any-of? @0 a @1 ;") == "Arguments to #any-of? predicate $literals"
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "the first fault of a pattern is reported" {
+    assert why("lua-match? @0 ; match? @0 ( ; eq? ;") == "Invalid regex '('"
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "settings, properties and general predicates are kept in order" {
+    let words = "set! k v @0 ; set! line.start ; is-not? local ; strip! @0 x ;"
+    let rules = read("", made(words, [1, 0, 0]))?.rules[0].clone()
+    assert rules.settings.len() == 2 && rules.properties.len() == 1 && rules.general.len() == 1
+    let (first, second) = (rules.settings[0].clone(), rules.settings[1].clone())
+    assert first.key == "k" && (first.value ?? "") == "v" && (first.capture ?? 9) == 0
+    assert second.key == "line.start" && second.value.is_none() && second.capture.is_none()
+    assert !rules.properties[0].1 && rules.properties[0].0.key == "local"
+    assert rules.general[0].operator == "strip!" && rules.general[0].args.len() == 2
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a predicate without its end is read, and an end alone is none" {
+    // As `split` of the steps at each end does in Rust.
+    assert why("eq? @0") == "Wrong number of arguments to #eq? predicate. Expected 2, got 1."
+    assert why("; ;") == "" && !keeps("; ; eq? @0 b")?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a wrong copy of the C library's answer is refused and stops no program" {
+    let step = "A predicate has a step of the unknown kind or value"
+    for (kind, value) in [(1u32, 1u32), (2u32, 1u32), (3u32, 0u32), (std.u32.MAX, std.u32.MAX)] {
+        let steps: Vec<Step> = [Step { kind: 2, value: 0 }, Step { kind, value }]
+        let pattern = Pattern { start: 0, quantifiers: [1], steps }
+        let raw = Raw.Made { names: ["a"], strings: ["eq?"], patterns: [pattern] }
+        assert refused("", raw) == "$step $kind, $value"
+    }
+    let pattern = Pattern { start: 99, quantifiers: [1, 1], steps: [] }
+    let raw = Raw.Made { names: ["a"], strings: [], patterns: [pattern] }
+    assert refused("", raw) == "A pattern has 2 quantifiers for 1 captures"
+}
+
+/// Why a match of `pattern` with `capture` cannot be checked in `é`, or "".
+fn unchecked(pattern: u64, capture: Capture) -> str fails { Invalid } {
+    let query = read("", made("eq? @0 a ;", [1, 0, 0]))?
+    let contents = [0xc3u8, 0xa9u8]
+    let _ = holds(query, pattern, [capture], contents) catch { Invalid { why } => return why }
+    ""
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a match of no pattern or past the source is refused" {
+    let whole = Capture { id: 0, from: 0, to: 2 }
+    assert unchecked(0, whole)? == ""
+    assert unchecked(1, whole)? == "A match names the pattern 1 of 1"
+    let end = Capture { id: 0, from: 2, to: 3 }
+    assert unchecked(0, end)? == "A capture spans 2 to 3 in 2 bytes"
+    let back = Capture { id: 7, from: 2, to: 1 }
+    assert unchecked(0, back)? == "A capture spans 2 to 1 in 2 bytes"
+}
+
+/// Why Mara does not use a `tags.scm` with `words`, whose pattern has `@test.name` or not.
+fn unknown(words: str, tests: u32) -> str {
+    let tags = Part { source: "", raw: made(words, [1, 0, tests]) }
+    let _ = grammar_query(tags, .None) catch { Invalid { why } => return why }
+    ""
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a pattern that finds tests may have no predicate that Mara does not evaluate" {
+    let before = "its queries find tests with the predicate"
+    let after = "which Mara does not evaluate"
+    let general = unknown("is? local ; lua-match? @2 x ; has? ;", 1)
+    assert general == "$before `#lua-match?`, $after"
+    let property = unknown("strip! @2 ; is-not? x ; is? y ;", 1)
+    assert property == "$before `#is-not?`, $after"
+    assert unknown("lua-match? @0 x ;", 0) == "" && unknown("strip! @2 x ;", 1) == ""
+}
+
+fn reason(tags: Part, tests: Part, both: Part) -> str {
+    let files = (tests.clone(), both.clone())
+    let _ = grammar_query(tags, .Some(files)) catch { Invalid { why } => return why }
+    ""
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "the files are refused in the order tags, tests, both" {
+    let good = Part { source: "", raw: made("", [1, 0, 0]) }
+    let bad = Part { source: "(nope) @x", raw: .Refused { offset: 1, error: 2, abi: 15 } }
+    let fault = "Query error at 1:2. Invalid node type \"nope\""
+    assert reason(bad, bad, bad) == "its tags.scm is no query of the grammar: $fault"
+    assert reason(good, bad, bad) == "its test query is no query of the grammar: $fault"
+    assert reason(good, good, bad) == "its queries do not fit together: $fault"
+    assert reason(good, good, good) == ""
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a refusal of the C library names its place" {
+    let syntax = "Invalid syntax:\n"
+    assert refusal("(a)\n (b ] c\n", 7, 1, 15) == "Query error at 2:4. $syntax (b ] c\n   ^"
+    assert refusal("(a", 2, 1, 15) == "Query error at 1:3. $syntax(a\n  ^"
+    let quoted = refusal("(a \"no\\\"x\") @b", 4, 2, 15)
+    assert quoted == "Query error at 1:5. Invalid node type \"no\\\"x\""
+    assert refusal("(nœud_é-1 x)", 1, 2, 15) == "Query error at 1:2. Invalid node type \"nœud_é-1\""
+    assert refusal("(a b: (c))", 3, 3, 15) == "Query error at 1:4. Invalid field name \"b\""
+    let impossible = refusal("(a) (b (c))", 5, 5, 15)
+    assert impossible == "Query error at 1:6. Impossible pattern:\n(a) (b (c))\n     ^"
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a refusal inside a character or past the source stops no program" {
+    // The library never says so. The place is the start of the character, or the end.
+    assert refusal("é", 1, 2, 15) == "Query error at 1:1. Invalid node type \"é\""
+    assert refusal("a", 9, 1, 15) == "Query error at 1:2. Invalid syntax:\na\n ^"
+    assert refusal("", std.u64.MAX, 1, 15) == "Query error at 1:1. Invalid syntax:\nUnexpected EOF"
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a grammar of an unknown version is refused by its version" {
+    let raw = Raw.Refused { offset: 0, error: 6, abi: 12 }
+    let why = "Incompatible language version 12. Expected minimum 13, maximum 15"
+    assert refused("(a)", raw) == why
+}

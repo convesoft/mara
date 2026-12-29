@@ -418,6 +418,7 @@ On each native platform that [Packages](#packages) lists for a published version
 
 - **Decision** Call the Linux interfaces through FFI. Apply [Landlock and seccomp](rules/decisions.mara.md#01M7K4XZPESXME0JGJMP2CAXPS) before starting Soufflé. If either fails, [refuse evaluation](rules/decisions.mara.md#01M7K4XZRS4DDAREPZSWC0WZF7) and name the step.
 - **Decision** Exercise the restrictions through the executable on Linux x64 and arm64. Check both a successful evaluation and a refused start.
+- **Decision** Until the executable evaluates programs, the [Blood launcher workflow](../.github/workflows/blood-launcher.yml) runs the launcher's tests with the real Soufflé on native x64 and arm64 kernels. It pins Blood and Clang, and rejects a cached report or one from another architecture. `dev blood test` needs Soufflé and `cc` for these tests.
 - **Rejected** Relying on the Rust unit tests alone. They run the Rust setup even when `MARA_BIN` names a different executable.
 
 ---
@@ -631,7 +632,10 @@ On each native platform that [Packages](#packages) lists for a published version
 | Status | Accepted |
 
 - **Decision** Keep ownership of resources in a supervisor while a request works on private data. Confirm completion before publishing a result. Keep fallible work outside locks shared with other requests. Reap children and close descriptors after success, cancellation, timeout or failure.
+- **Decision** Open no file and start no process in a step. A trap runs no `defer`, so what a step opened would stay open until the process ends. The supervisor opens it and passes its bytes to the step.
 - **Decision** Treat a callback as failed until it marks its answer complete. A zero value returned across a foreign call can also mean the callback trapped.
+- **Decision** Build the program as a Blood static library below a small C `main`, [as the workspace does](#01MAYTN4TGFE3ZKBQ253D0108J). Run fallible work in an exported step that Blood calls through C. Blood 0.0.25 contains a trap only in an exported call of a library. In the trial, an executable that called its own export did not link or ended at the first trap.
+- **Accepted limit** A failed step can lose the heap that it held. A step that held 1,000 strings of 100 bytes lost 169 KB each time. A trap is a defect of Mara, so the servers do not restart after a number of failures. A broken contract also prints a line that starts with `blood blame:` on standard error. Exhausting the stack ends the process, as it does in Rust. The depth limits of each parser keep input from reaching it.
 - **Rejected** Catching a trap only at the outermost export. A trapped owner left a mutex unusable. A read callback that stopped early let a partial parse look complete.
 
 ---
@@ -707,5 +711,6 @@ On each native platform that [Packages](#packages) lists for a published version
 
 - **Decision** Pin the [compiler](#01MAYP88E25197373N1TXPXJBZ) and declare the packages in `blood/workspace.blood`. Generate the version constant from the workspace version in `Cargo.toml`. Run the compiler through `scripts/blood`, which uses a separate store outside each checkout. Check its owner before use. Lock package dependencies at the compiler revision and use the frozen lock for builds and tests.
 - **Decision** Use `dev blood build` for `target/blood/debug/mara` with [test hooks](#01MAYP88FPTNYVCFZZHSN44D4Z) and `dev blood release` for `target/blood/release/mara` without them. Keep `dev build` and the installed executable on Rust. Run `dev blood check` and `dev blood test` for the workspace. Exercise the compiler pin, version, stores and entry points with `dev verify blood`.
+- **Decision** Both commands run `scripts/blood program`. It builds the namespace `mara.debug` or `mara.release` as a static library with a generated header and links it with Clang below `blood/mara/host.c`, so that [a failed request ends alone](#01MAYRBG1H2WQ4ZBJ13R8H1R9V). The C program passes the arguments byte for byte. A trap outside a request ends the program with status 101 and its reason.
 - **Decision** At build time, `scripts/blood` uses Node.js to generate `blood/mara/resources.blood` from the guide, catalog, reporter profiles, grammar queries and project templates that Rust ships. Take the template order from the Rust writer. Rebuild a missing or stale file and stop on incomplete input. Run `dev verify blood` to check the bytes, order and guide rendering, including [legacy projects](migration.mara.md#01MAZ0CWMY8XPPYNPQ1QR0NDFP). Checks that edit a workspace copy its source inputs and generate the files again in the copy.
 - **Rejected** Sharing a store across worktrees. Blood 0.0.25 can warn and then evaluate the file from the first checkout. Two branches with different sources can appear to pass the same test.

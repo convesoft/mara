@@ -1,5 +1,5 @@
-// Disposable copies of the Blood workspace, runs of Blood in them, and the report of the checks that use
-// them: blood.mjs and blood-engine.mjs.
+// Disposable copies of the Blood workspace, runs of Blood in them, what Rust prints without its one
+// operation that the port lacks, and the report of the checks, for the scripts that check the port.
 
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -13,6 +13,10 @@ const DEADLINE = 300_000;
 /** What scripts/blood generates from the texts of the Rust program. */
 export const RESOURCES = "blood/mara/resources.blood";
 
+/** Builds the programs of `dev blood build` and `dev blood release` beside a copy's blood/. */
+export const DEBUG = ["program", "debug", "-o", "../debug-mara"];
+export const RELEASE = ["program", "release", "-o", "../release-mara"];
+
 /** Runs `file` to its end, whatever its status, with `input` on stdin. */
 export function run(file, args, options, input) {
   return new Promise((resolve, reject) => {
@@ -24,6 +28,20 @@ export function run(file, args, options, input) {
     child.stdin.end(input);
   });
 }
+
+/** The operation that stays in Rust (ADR-PORT-CONVERSION). */
+export const RUST_ONLY = "project convert";
+
+/** `text` of Rust without `part`, which it must hold once. */
+export function without(text, part) {
+  const parts = text.split(part);
+  if (parts.length !== 2)
+    throw new Error(`Rust has ${JSON.stringify(part)} ${parts.length - 1} times in: ${text}`);
+  return parts.join("");
+}
+
+/** What the port must print as its usage, from the `usage` of Rust. */
+export const usageOfPort = (usage) => without(usage, `  mara ${RUST_ONLY} [--status <status>]\n`);
 
 /** A copy of the inputs of the Blood workspace in a checkout, by default this one. */
 export class Copy {

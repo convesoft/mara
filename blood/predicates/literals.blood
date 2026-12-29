@@ -1,0 +1,309 @@
+/// Whether the crate `regex` answers an expression by a literal search alone, for which it builds
+/// no NFA: `meta/strategy.rs` and `meta/literal.rs` of regex-automata 0.4.18, with the extraction
+/// of prefixes of `hir/literal.rs` in regex-syntax 0.8.11 (MIT or Apache-2.0, Copyright (c) 2014
+/// The Rust Project Developers).
+// @mara implements ADR-PORT-PREDICATES
+namespace predicates
+
+/// From so many literals on, an alternation of nothing else is searched as literals.
+const MANY_LITERALS: u64 = 3000
+const MOST_IN_CLASS: u64 = 10
+const MOST_REPEATS: u64 = 10
+const LONGEST_LITERAL: u64 = 100
+const MOST_LITERALS: u64 = 250
+
+/// `exact` where the literal is a whole match, not only its beginning.
+struct Prefix { bytes: Vec<u8>, exact: bool }
+
+/// `Seq`. Without `finite` any text can begin a match.
+struct Prefixes { all: Vec<Prefix>, finite: bool }
+
+fn only_literals(h: Hir, root: u64) -> bool {
+    let n = h.nodes[root]
+    if n.at_start || n.captures || n.looks { return false }
+    let found = prefixes(h, root)
+    found.optimize()
+    if found.whole() { return true }
+    if n.kind != EITHER || n.to - n.from < MANY_LITERALS { return false }
+    for k in n.from..n.to { if h.nodes[h.kids[k]].kind != LITERAL { return false } }
+    true
+}
+
+/// The literals that the crate searches for `root`, of which `only_literals` holds, as an
+/// alternation of their own. They leave out what the expression repeats behind an earlier literal,
+/// which can be of any size.
+fn literal_search(move h: Hir, root: u64) -> (Hir, u64) {
+    let found = prefixes(h, root)
+    found.optimize()
+    // An alternation of many literals, which is no larger than it is written.
+    if !found.whole() { return (h, root) }
+    let out = new_hir()
+    for p in found.all {
+        let word = out.literal(p.bytes)
+        out.kids.push(word)
+    }
+    let to = out.kids.len()
+    let either = out.add(Node { kind: EITHER, from: 0, to })
+    (out, either)
+}
+
+fn one(move bytes: Vec<u8>) -> Prefixes {
+    Prefixes { all: [Prefix { bytes, exact: true }], finite: true }
+}
+fn anything() -> Prefixes { Prefixes { all: [], finite: false } }
+
+fn Prefixes.exact(s: Prefixes) -> bool {
+    for p in s.all { if !p.exact { return false } }
+    s.finite
+}
+
+/// Whether finding one of them is a match and nothing else is.
+fn Prefixes.whole(s: Prefixes) -> bool {
+    if !s.exact() || s.all.len() == 0 { return false }
+    for p in s.all { if p.bytes.len() == 0 { return false } }
+    true
+}
+
+fn Prefixes.inexact(s: Prefixes) -> bool {
+    for p in s.all { if p.exact { return false } }
+    true
+}
+
+fn Prefixes.make_inexact(mut s: Prefixes) { for i in 0..s.all.len() { s.all[i].exact = false } }
+
+fn Prefixes.shortest(s: Prefixes) -> u64 {
+    let least = NONE
+    for p in s.all { least = std.num.min(least, p.bytes.len()) }
+    least
+}
+
+fn Prefixes.keep(mut s: Prefixes, len: u64) {
+    for i in 0..s.all.len() {
+        if s.all[i].bytes.len() > len {
+            s.all[i].bytes.truncate(len)
+            s.all[i].exact = false
+        }
+    }
+}
+
+fn same_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// Joins neighbors with the same bytes, exact only if both are.
+fn Prefixes.dedup(mut s: Prefixes) {
+    let out: Vec<Prefix> = []
+    for p in s.all {
+        let n = out.len()
+        if n > 0 && same_bytes(out[n - 1].bytes, p.bytes) {
+            out[n - 1].exact = out[n - 1].exact && p.exact
+        } else {
+            out.push(Prefix { bytes: p.bytes.clone(), exact: p.exact })
+        }
+    }
+    s.all = out
+}
+
+/// `PreferenceTrie::minimize` with `keep_exact`: drops what an earlier literal begins.
+fn Prefixes.minimize(mut s: Prefixes) {
+    let out: Vec<Prefix> = []
+    for p in s.all {
+        let covered = for q in out {
+            let len = q.bytes.len()
+            if len <= p.bytes.len() && same_bytes(q.bytes, p.bytes.view_of()[0..len]) { break true }
+        } else {
+            false
+        }
+        if !covered { out.push(Prefix { bytes: p.bytes.clone(), exact: p.exact }) }
+    }
+    s.all = out
+}
+
+fn cross(mut a: Prefixes, b: Prefixes) {
+    if !a.finite { return }
+    if !b.finite || a.all.len() * b.all.len() > MOST_LITERALS {
+        if a.shortest() == 0 { a = anything() } else { a.make_inexact() }
+    } else {
+        let out: Vec<Prefix> = []
+        for p in a.all {
+            if !p.exact {
+                out.push(Prefix { bytes: p.bytes.clone(), exact: false })
+                continue
+            }
+            for q in b.all {
+                let bytes = p.bytes.clone()
+                for x in q.bytes { bytes.push(x) }
+                out.push(Prefix { bytes, exact: q.exact })
+            }
+        }
+        a.all = out
+        a.dedup()
+    }
+    a.keep(LONGEST_LITERAL)
+}
+
+fn unite(mut a: Prefixes, mut b: Prefixes) {
+    if a.finite && b.finite && a.all.len() + b.all.len() > MOST_LITERALS {
+        a.keep(4)
+        b.keep(4)
+        a.dedup()
+        b.dedup()
+        if a.all.len() + b.all.len() > MOST_LITERALS { b = anything() }
+    }
+    if !a.finite || !b.finite {
+        a = anything()
+        return
+    }
+    for p in b.all { a.all.push(Prefix { bytes: p.bytes.clone(), exact: p.exact }) }
+    a.dedup()
+}
+
+/// `Extractor::extract`. It goes as deep as the expression nests, which `parsed` limits.
+fn prefixes(h: Hir, id: u64) -> Prefixes {
+    let n = h.nodes[id]
+    match n.kind {
+        LITERAL => {
+            let bytes: Vec<u8> = []
+            for k in n.from..std.num.min(n.to, n.from + LONGEST_LITERAL + 1) {
+                bytes.push(h.bytes[k])
+            }
+            let s = one(move bytes)
+            s.keep(LONGEST_LITERAL)
+            s
+        }
+        BYTES | CHARS => class_prefixes(h, n),
+        REPEAT => {
+            let sub = prefixes(h, h.kids[n.from])
+            if n.min == 0 {
+                if n.max != 1 { sub.make_inexact() }
+                let empty = one([])
+                if n.greedy {
+                    unite(mut sub, mut empty)
+                    return sub
+                }
+                unite(mut empty, mut sub)
+                return empty
+            }
+            let s = one([])
+            for _ in 0..std.num.min(n.min, MOST_REPEATS) {
+                if s.inexact() { break }
+                cross(mut s, sub)
+            }
+            if n.min != n.max || n.min > MOST_REPEATS { s.make_inexact() }
+            s
+        }
+        CAPTURE => prefixes(h, h.kids[n.from]),
+        CONCAT => {
+            let s = one([])
+            for k in n.from..n.to {
+                if s.inexact() { break }
+                cross(mut s, prefixes(h, h.kids[k]))
+            }
+            s
+        }
+        EITHER => {
+            let s = Prefixes { all: [], finite: true }
+            for k in n.from..n.to {
+                if !s.finite { break }
+                let next = prefixes(h, h.kids[k])
+                unite(mut s, mut next)
+            }
+            s
+        }
+        _ => one([]),
+    }
+}
+
+fn class_prefixes(h: Hir, n: Node) -> Prefixes {
+    let count = 0u64
+    for k in n.from..n.to {
+        count += (h.ranges[k].1 - h.ranges[k].0).to_u64() + 1
+        if count > MOST_IN_CLASS { return anything() }
+    }
+    let s = Prefixes { all: [], finite: true }
+    for k in n.from..n.to {
+        for c in h.ranges[k].0..h.ranges[k].1 + 1 {
+            // Between the ends of a range of characters the crate steps over the surrogates.
+            if n.kind == CHARS && c >= 0xd800 && c < 0xe000 { continue }
+            let bytes: Vec<u8> = []
+            if n.kind == BYTES {
+                bytes.push(c.to_u8())
+            } else {
+                let (b, len) = encode(c)
+                for i in 0..len { bytes.push(b[i]) }
+            }
+            s.all.push(Prefix { bytes, exact: true })
+        }
+    }
+    s
+}
+
+/// `optimize_for_prefix_by_preference`.
+fn Prefixes.optimize(mut s: Prefixes) {
+    if !s.finite { return }
+    let before = s.all.len()
+    if s.shortest() == 0 {
+        s = anything()
+        return
+    }
+    s.minimize()
+    if s.all.len() > 0 {
+        let fix = s.all[0].bytes.len()
+        for p in s.all {
+            let k = 0u64
+            while k < fix && k < p.bytes.len() && p.bytes[k] == s.all[0].bytes[k] { k += 1 }
+            fix = k
+        }
+        if before > 1 && fix >= 1 && fix <= 3 && RANKS[s.all[0].bytes[0].to_u64()] < 200 {
+            s.keep(1)
+            s.dedup()
+            return
+        }
+        if fix > 4 || (fix > 1 && !(s.exact() && s.all.len() <= 16)) {
+            s.keep(fix)
+            s.dedup()
+        }
+    }
+    let exact = s.exact()
+    let whole: Vec<Prefix> = []
+    if exact { for p in s.all { whole.push(Prefix { bytes: p.bytes.clone(), exact: true }) } }
+    for attempt in [(5u64, 10u64), (4, 10), (3, 64), (2, 64), (1, 10)] {
+        if s.all.len() <= attempt.1 { break }
+        s.keep(attempt.0)
+        s.minimize()
+    }
+    let common = false
+    for p in s.all {
+        if p.bytes.len() == 0 || (p.bytes.len() == 1 && RANKS[p.bytes[0].to_u64()] >= 250) {
+            common = true
+        }
+    }
+    if exact && (common || s.shortest() <= 2 || s.all.len() == 0 || s.all.len() > 64) {
+        s = Prefixes { all: whole, finite: true }
+        return
+    }
+    if common { s = anything() }
+}
+
+/// `BYTE_FREQUENCIES` of regex-syntax: how often each byte occurs in ordinary files, 255 for the
+/// most frequent.
+const RANKS: [u8; 256] = [
+    55, 52, 51, 50, 49, 48, 47, 46, 45, 103, 242, 66, 67, 229, 44, 43,
+    42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 56, 32, 31, 30, 29, 28,
+    255, 148, 164, 149, 136, 160, 155, 173, 221, 222, 134, 122, 232, 202, 215, 224,
+    208, 220, 204, 187, 183, 179, 177, 168, 178, 200, 226, 195, 154, 184, 174, 126,
+    120, 191, 157, 194, 170, 189, 162, 161, 150, 193, 142, 137, 171, 176, 185, 167,
+    186, 112, 175, 192, 188, 156, 140, 143, 123, 133, 128, 147, 138, 146, 114, 223,
+    151, 249, 216, 238, 236, 253, 227, 218, 230, 247, 135, 180, 241, 233, 246, 244,
+    231, 139, 245, 243, 251, 235, 201, 196, 240, 214, 152, 182, 205, 181, 127, 27,
+    212, 211, 210, 213, 228, 197, 169, 159, 131, 172, 105, 80, 98, 96, 97, 81,
+    207, 145, 116, 115, 144, 130, 153, 121, 107, 132, 109, 110, 124, 111, 82, 108,
+    118, 141, 113, 129, 119, 125, 165, 117, 92, 106, 83, 72, 99, 93, 65, 79,
+    166, 237, 163, 199, 190, 225, 209, 203, 198, 217, 219, 206, 234, 248, 158, 239,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+]
