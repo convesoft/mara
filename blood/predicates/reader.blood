@@ -1,0 +1,345 @@
+/// Reads an expression into its tree and refuses what the parser or the translator of the crate
+/// refuses. No function here calls itself: open groups are on a stack of their own.
+///
+/// Follows `ast/parse.rs` and `hir/translate.rs` of regex-syntax (MIT or Apache-2.0, Copyright (c)
+/// 2014 The Rust Project Developers; see LICENSE-REGEX-MIT and LICENSE-REGEX-APACHE).
+// @mara implements ADR-PORT-PREDICATES
+namespace predicates
+
+/// The nesting limit of the crate's parser.
+const NEST_LIMIT: u64 = 250
+
+@derive(Copy)
+struct Modes {
+    fold: bool = false,
+    lines: bool = false,
+    dot_all: bool = false,
+    swap: bool = false,
+    unicode: bool = true,
+    crlf: bool = false,
+    spaced: bool = false,
+}
+
+/// One element of a concatenation: its node, how deep its syntax tree is, and whether it is only
+/// `(?flags)`.
+@derive(Copy)
+struct Item { node: u64, height: u64, flags: bool = false }
+
+/// An open group: where its elements and finished branches begin, its capture (0 for none) and the
+/// flags around it.
+@derive(Copy)
+struct Open { items: u64, branches: u64, capture: u64, outer: Modes }
+
+struct Reader {
+    c: Vec<u32>,
+    at: u64,
+    m: Modes,
+    hir: Hir,
+    items: Vec<Item>,
+    branches: Vec<Item>,
+    open: Vec<Open>,
+    captures: u64,
+    names: Set<str>,
+    /// How many ranges a class may gather before it is made canonical again.
+    room: u64,
+    /// The nodes of the classes met so far, by how they are written.
+    seen: Map<str, u64>,
+    /// Every character with a simple case folding, and where its whole orbit stands in `orbits`.
+    folding: Vec<(u32, u64, u64)>,
+    orbits: Vec<u32>,
+}
+
+fn no(at: u64, why: str) -> regex.Refused { regex.Refused { from: at, to: at, why: why.clone() } }
+
+/// `written` as the crate holds it. Refuses what its parser or translator refuses. The limit on
+/// nesting is the crate's.
+fn parsed(written: str) -> (Hir, u64) fails { regex.Refused } {
+    let c: Vec<u32> = []
+    for x: u32 in written.chars() { c.push(x) }
+    let r = Reader {
+        c,
+        at: 0,
+        m: Modes {},
+        hir: new_hir(),
+        items: [],
+        branches: [],
+        open: [],
+        captures: 0,
+        names: Set.new(),
+        room: 512,
+        seen: Map.new(),
+        folding: [],
+        orbits: [],
+    }
+    r.open.push(Open { items: 0, branches: 0, capture: 0, outer: r.m })
+    while true {
+        r.space()
+        if r.done() { break }
+        match r.c[r.at] {
+            '(' => r.group()?,
+            ')' => {
+                if r.open.len() == 1 { fail no(r.at, "a group is not open") }
+                let g = r.open[r.open.len() - 1]
+                let inner = r.finish(g)?
+                r.open.truncate(r.open.len() - 1)
+                r.m = g.outer
+                r.at += 1
+                let node = if g.capture > 0 {
+                    r.hir.capture(inner.node, g.capture)
+                } else {
+                    inner.node
+                }
+                r.items.push(Item { node, height: inner.height + 1 })
+            }
+            '|' => {
+                let g = r.open[r.open.len() - 1]
+                let branch = r.joined(g.items)
+                r.branches.push(branch)
+                r.at += 1
+            }
+            '[' => {
+                let from = r.at
+                let kind = r.kind()
+                let (set, height) = r.bracketed()?
+                let node = r.class_node(kind, set, from)
+                r.items.push(Item { node, height })
+            }
+            '?' => r.repeated(0, 1)?,
+            '*' => r.repeated(0, NONE)?,
+            '+' => r.repeated(1, NONE)?,
+            '{' => r.counted()?,
+            _ => {
+                let from = r.at
+                let atom = r.atom()?
+                let node = r.atom_node(atom, from)
+                r.items.push(Item { node, height: 0 })
+            }
+        }
+    }
+    if r.open.len() > 1 { fail no(r.at, "a group is not closed") }
+    let root = r.finish(r.open[0])?.node
+    (std.mem.replace(mut r.hir, new_hir()), root)
+}
+
+fn Reader.done(r: Reader) -> bool { r.at >= r.c.len() }
+/// The character at `r.at`, or one past every character.
+fn Reader.here(r: Reader) -> u32 { if r.at < r.c.len() { r.c[r.at] } else { 0x110000 } }
+fn Reader.follows(r: Reader, text: str) -> bool {
+    for i in 0..text.len() {
+        if r.at + i >= r.c.len() || r.c[r.at + i] != text.byte(i).to_u32() { return false }
+    }
+    true
+}
+fn blank(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
+fn Reader.kind(r: Reader) -> u8 { if r.m.unicode { CHARS } else { BYTES } }
+
+/// `bump_space`: with `x`, over blanks and comments.
+fn Reader.space(mut r: Reader) {
+    while r.m.spaced && !r.done() {
+        if blank(r.c[r.at]) { r.at += 1 } else if r.c[r.at] == '#' {
+            while !r.done() && r.c[r.at] != '\n' { r.at += 1 }
+        } else { return }
+    }
+}
+
+/// `bump_and_bump_space`: whether anything is left.
+fn Reader.next(mut r: Reader) -> bool {
+    r.at += 1
+    r.space()
+    !r.done()
+}
+
+/// `peek_space`. In a comment it stops at the first character that is no blank, as the crate does.
+fn Reader.beyond(r: Reader) -> u32 {
+    let i = r.at + 1
+    if r.m.spaced {
+        let comment = false
+        let k = i
+        while k < r.c.len() {
+            if blank(r.c[k]) {
+                k += 1
+            } else if !comment && r.c[k] == '#' {
+                comment = true
+                k += 1
+            } else {
+                i = k
+                break
+            }
+        }
+    }
+    if i < r.c.len() { r.c[i] } else { 0x110000 }
+}
+
+/// The elements from `from` as one, which is a level of the tree only if there are two or more.
+fn Reader.joined(mut r: Reader, from: u64) -> Item {
+    let n = r.items.len() - from
+    if n == 0 { return Item { node: EMPTY_NODE, height: 0 } }
+    let out = r.items[from]
+    if n > 1 {
+        let nodes: Vec<u64> = Vec.with_capacity(n)
+        let height = 0u64
+        for i in from..r.items.len() {
+            nodes.push(r.items[i].node)
+            height = std.num.max(height, r.items[i].height)
+        }
+        out = Item { node: r.hir.concat(nodes), height: height + 1 }
+    }
+    r.items.truncate(from)
+    out
+}
+
+/// The content of group `g`. Refuses it at once where it nests too deep: each level joins its parts
+/// anew, which would take time for the square of the depth.
+fn Reader.finish(mut r: Reader, g: Open) -> Item fails { regex.Refused } {
+    let last = r.joined(g.items)
+    if r.branches.len() == g.branches { return r.shallow(last)? }
+    let nodes: Vec<u64> = []
+    let height = last.height
+    for i in g.branches..r.branches.len() {
+        nodes.push(r.branches[i].node)
+        height = std.num.max(height, r.branches[i].height)
+    }
+    nodes.push(last.node)
+    r.branches.truncate(g.branches)
+    r.shallow(Item { node: r.hir.either(nodes), height: height + 1 })?
+}
+
+fn Reader.shallow(r: Reader, item: Item) -> Item fails { regex.Refused } {
+    if item.height > NEST_LIMIT { fail no(r.at, "the expression nests deeper than $NEST_LIMIT") }
+    item
+}
+
+fn Reader.group(mut r: Reader) fails { regex.Refused } {
+    let from = r.at
+    r.at += 1
+    r.space()
+    for look in ["?=", "?!", "?<=", "?<!"] {
+        if r.follows(look) { fail no(from, "the crate has no lookaround") }
+    }
+    let outer = r.m
+    let capture = 0u64
+    if r.follows("?P<") || r.follows("?<") {
+        while r.c[r.at] != '<' { r.at += 1 }
+        r.at += 1
+        r.name()?
+        r.captures += 1
+        capture = r.captures
+    } else if r.follows("?") {
+        r.at += 1
+        let on = true
+        let given = 0u64
+        let dangling = false
+        let seen: Vec<u32> = []
+        while true {
+            if r.done() { fail no(from, "flags are not closed") }
+            let c = r.c[r.at]
+            if c == ':' || c == ')' { break }
+            for s in seen { if s == c { fail no(r.at, "a flag is repeated") } }
+            seen.push(c)
+            given += 1
+            dangling = c == '-'
+            match c {
+                '-' => { on = false }
+                'i' => { r.m.fold = on }
+                'm' => { r.m.lines = on }
+                's' => { r.m.dot_all = on }
+                'U' => { r.m.swap = on }
+                'u' => { r.m.unicode = on }
+                'R' => { r.m.crlf = on }
+                'x' => { r.m.spaced = on }
+                _ => fail no(r.at, "a flag is unknown"),
+            }
+            r.at += 1
+        }
+        if dangling { fail no(r.at, "a negation has no flag") }
+        r.at += 1
+        if r.c[r.at - 1] == ')' {
+            if given == 0 { fail no(from, "flags are missing") }
+            r.items.push(Item { node: EMPTY_NODE, height: 0, flags: true })
+            return
+        }
+    } else {
+        r.captures += 1
+        capture = r.captures
+    }
+    r.open.push(Open { items: r.items.len(), branches: r.branches.len(), capture, outer })
+}
+
+/// `parse_capture_name`: up to and over the `>`.
+fn Reader.name(mut r: Reader) fails { regex.Refused } {
+    let from = r.at
+    let name = std.bytes.Bytes.new()
+    while !r.done() && r.c[r.at] != '>' {
+        let c = r.c[r.at]
+        let mark = c == '.' || c == '[' || c == ']'
+        let later = r.at > from && (mark || std.text.is_alphanumeric(std.text.Char(c)))
+        if c != '_' && !later && !std.text.is_alphabetic(std.text.Char(c)) {
+            fail no(r.at, "the name of a group has a character that no name has")
+        }
+        let (bytes, n) = encode(c)
+        name.push_bytes(bytes[0..n])
+        r.at += 1
+    }
+    if r.done() || r.at == from { fail no(from, "the name of a group is empty or not closed") }
+    r.at += 1
+    let text = name.to_str() catch { Malformed { .. } => fail no(from, "a group has no name") }
+    if !r.names.insert(move text) { fail no(from, "two groups have the same name") }
+}
+
+/// Repeats the last element. `r.at` is past the operator and its `?`.
+fn Reader.repeat_last(mut r: Reader, min: u64, max: u64, greedy: bool) {
+    let last = r.items.len() - 1
+    let item = r.items[last]
+    let node = r.hir.repeat(item.node, min, max, greedy != r.m.swap)
+    r.items[last] = Item { node, height: item.height + 1 }
+}
+
+fn Reader.repeatable(r: Reader) fails { regex.Refused } {
+    let n = r.items.len()
+    if n == r.open[r.open.len() - 1].items || r.items[n - 1].flags {
+        fail no(r.at, "a repetition has nothing to repeat")
+    }
+}
+
+fn Reader.repeated(mut r: Reader, min: u64, max: u64) fails { regex.Refused } {
+    r.repeatable()?
+    r.at += 1
+    let greedy = r.here() != '?'
+    if !greedy { r.at += 1 }
+    r.repeat_last(min, max, greedy)
+}
+
+/// `parse_decimal`: `NONE` without a digit.
+fn Reader.decimal(mut r: Reader) -> u64 fails { regex.Refused } {
+    while !r.done() && blank(r.c[r.at]) { r.at += 1 }
+    let value = NONE
+    while !r.done() && r.c[r.at] >= '0' && r.c[r.at] <= '9' {
+        value = (if value == NONE { 0 } else { value }) * 10 + (r.c[r.at] - '0').to_u64()
+        if value > 0xffffffff { fail no(r.at, "a count is too large") }
+        let _ = r.next()
+    }
+    while !r.done() && blank(r.c[r.at]) { let _ = r.next() }
+    value
+}
+
+fn Reader.counted(mut r: Reader) fails { regex.Refused } {
+    r.repeatable()?
+    let from = r.at
+    if !r.next() { fail no(from, "a count is not closed") }
+    let min = r.decimal()?
+    let max = min
+    if min == NONE { fail no(from, "a count is missing") }
+    if r.here() == ',' {
+        if !r.next() { fail no(from, "a count is not closed") }
+        max = NONE
+        if r.here() != '}' {
+            max = r.decimal()?
+            if max == NONE { fail no(from, "a count is missing") }
+        }
+    }
+    if r.here() != '}' { fail no(from, "a count is not closed") }
+    let greedy = !(r.next() && r.c[r.at] == '?')
+    if !greedy { r.at += 1 }
+    if min > max { fail no(from, "a count ends before it starts") }
+    r.repeat_last(min, max, greedy)
+}
