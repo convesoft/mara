@@ -21,7 +21,7 @@
 // It prints one JSON array with a row {id, expected, actual} for each case, explains each mismatch on
 // stderr, and exits as `dev verify cli` does. Linux only.
 //
-// Needs Blood, Clang, `flock`, `mkfifo` and the Rust build. Takes 60 s for 248 checks, 8 of them
+// Needs Blood, Clang, `flock`, `mkfifo` and the Rust build. Takes 60 s for 250 checks, 8 of them
 // controls. `--only PREFIX` picks rows. Writes the rows to target/verify/mcp.json.
 //
 // @mara verifies ADR-PORT-MCP
@@ -354,6 +354,16 @@ function serving(start, directory, legacy) {
           brief(server.answer(2)),
           await server.end(),
         ];
+      },
+    ],
+    "messages sent at once are answered in the order of their lines": [
+      [[1, -32600, 2, 2, 3], 0],
+      async () => {
+        const server = await open();
+        server.send(...[1, null, 2, 2, 3].map((id) => (id === null ? {} : request(id, "ping"))));
+        await server.answered(3);
+        const answers = server.lines.slice(1).map((text) => JSON.parse(text));
+        return [answers.map(({ id, error }) => id ?? error.code), await server.end()];
       },
     ],
     "a cancelled call does not answer for its ID": [
@@ -876,11 +886,9 @@ try {
           if (free) free -= 1;
           else await new Promise((resolve) => turns.push(resolve));
           try {
-            const root = path.join(scratch, "copies", name);
-            // The cache is shared, and each copy has a store of its own in it.
-            const copy = fs.existsSync(root)
-              ? copies.get(name)
-              : new Copy(path.join(scratch, "copies"), name);
+            // Each with a cache of its own: builds at once that share one can fail, since one replaces an
+            // object that another reads.
+            const copy = copies.get(name) ?? new Copy(path.join(scratch, "copies", name), "source");
             if (!copies.has(name)) change(copy);
             copies.set(name, copy);
             return start(await copy.build(args));
