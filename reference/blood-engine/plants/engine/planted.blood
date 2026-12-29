@@ -178,6 +178,20 @@ pub fn sorted_unstably(values: Vec<Sized>) -> Vec<Sized> {
     out
 }
 
+// refused: uses std.Vec.try_push, whose answer depends on the target
+/// How many fit depends on the allocator. A vector of functions took 4 on Linux and 7 as WebAssembly.
+pub fn room() -> u64 {
+    let out: Vec<Sized> = []
+    out.push(Sized { text: "", count: 0 })
+    for count in 1..10 {
+        if out.try_push(Sized { text: "", count }) is .Err(_) { break }
+    }
+    out.len()
+}
+
+// refused: uses std.Vec.cap, whose answer depends on the target
+pub fn capacity(values: Vec<Sized>) -> u64 { values.cap() }
+
 // refused: uses std.cpu.has_avx512_v4, whose answer depends on the target
 pub fn wide_registers() -> bool { std.cpu.has_avx512_v4() }
 
@@ -186,6 +200,11 @@ pub fn longest_socket_path() -> u64 { std.os.UNIX_PATH_MAX }
 
 // refused: std.path.OsPath.is_absolute > std.path.host_flavor asks which host it runs on
 pub fn rooted(path: str) -> bool { std.path.OsPath.from_str(path).is_absolute() }
+
+// refused: cli.matches_bytes asks which host it runs on
+pub fn accepted(move spec: cli.Spec, args: [std.bytes.Bytes]) -> bool {
+    try { let _ = cli.matches_bytes(move spec, args)?; true } catch { cli.Usage { .. } => false }
+}
 
 // pure
 pub type Offset = u64 where self < 1000
