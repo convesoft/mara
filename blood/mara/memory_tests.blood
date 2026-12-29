@@ -1,0 +1,9 @@
+namespace mara
+
+test "a step's memory crosses C, and a trapped step has none" {
+    provide { Memory } {
+        assert step_bytes(step_result([1, 2, 3])) == .Some([1, 2, 3])
+        assert step_bytes(step_result([])) == .Some([])
+        assert step_bytes(0) is .None
+    }
+}

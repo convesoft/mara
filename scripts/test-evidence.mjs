@@ -44,6 +44,7 @@ const standaloneChecks = {
   "reference/predicates.mjs": "dev verify predicates",
   "reference/blood-cli.mjs": "dev verify blood-cli",
   "reference/mcp.mjs": "dev verify mcp",
+  "reference/daemon.mjs": "dev verify daemon",
   "reference/json.mjs": "dev verify json",
   "reference/unicode.mjs": "dev verify unicode",
   "reference/markdown.mjs": "dev verify markdown",

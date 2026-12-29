@@ -1,0 +1,34 @@
+namespace mara.daemon
+
+test "packed values come back in order" {
+    let p = Packer.new()
+    p.number(std.u64.MAX)
+    p.flag(true)
+    p.text("é")
+    p.bytes([0xff, 0])
+    p.text("")
+    let u = Unpacker.new(Packer.finish(move p))
+    assert u.number()? == std.u64.MAX
+    assert u.flag()?
+    assert u.text()? == "é"
+    assert u.bytes()? == [0xffu8, 0]
+    assert u.text()? == ""
+    assert (try u.number()).is_err()
+}
+
+test "cut or foreign bytes are refused" {
+    let p = Packer.new()
+    p.text("abc")
+    let bytes = Packer.finish(move p)
+    for cut in 0..bytes.len() {
+        let u = Unpacker.new(bytes.slice(0, cut))
+        assert (try u.text()).is_err()
+    }
+    // A length past the end, and bytes that are no text.
+    let long = Unpacker.new(Vec.filled<u8>(16, 0xffu8))
+    assert (try long.bytes()).is_err()
+    let p = Packer.new()
+    p.bytes([0xff])
+    let u = Unpacker.new(Packer.finish(move p))
+    assert (try u.text()).is_err()
+}

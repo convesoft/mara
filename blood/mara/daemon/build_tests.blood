@@ -1,0 +1,37 @@
+namespace mara.daemon
+
+priv fn build(version: str, path: str, size: u64, modified: (i64, i64)) -> Build {
+    Build { version: version.clone(), executable: std.bytes.of_str(path), size, modified }
+}
+
+// @mara verifies ADR-DAEMON-PER-VERSION
+test "every part of a build changes its key" {
+    let keys = [
+        build("1.0.0", "/bin/mara", 10, (5, 6)).key(),
+        build("1.0.1", "/bin/mara", 10, (5, 6)).key(),
+        build("1.0.0", "/bin/mara2", 10, (5, 6)).key(),
+        build("1.0.0", "/bin/mara", 11, (5, 6)).key(),
+        build("1.0.0", "/bin/mara", 10, (5, 7)).key(),
+        build("1.0.0", "/bin/mara", 10, (6, 6)).key(),
+    ]
+    for i in 0..6u64 {
+        assert keys[i].len() == 64
+        for j in i + 1..6u64 { assert keys[i] != keys[j] }
+    }
+    assert build("1.0.0", "/bin/mara", 10, (5, 6)).key() == keys[0]
+}
+
+/// The key hashes each part after its length, so parts cannot run into each other.
+test "a key hashes the length and the bytes of each part" {
+    let bytes = std.bytes.Bytes.new()
+    for part in ["1.0.0", "/bin/mara", "10", "5.000000006"] {
+        bytes.push_u64_le(part.len())
+        bytes.push_str(part)
+    }
+    assert build("1.0.0", "/bin/mara", 10, (5, 6)).key() == std.enc.hex_32(std.hash.blake3(bytes.view_of()))
+}
+
+/// An environment of these variables, for a test's `Env` layer.
+priv fn environment(move variables: Vec<(str, str)>) -> std.sys.EnvMap {
+    (try std.sys.EnvMap.from(variables)).unwrap_or(std.sys.EnvMap.empty())
+}

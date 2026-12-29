@@ -354,6 +354,7 @@ test("a standalone check is left to its command, and any other marker without a 
     answer(
       marked("reference/cli.mjs", "not_a_test"),
       marked("reference/blood.mjs", "not_a_test"),
+      marked("reference/daemon.mjs", "not_a_test"),
       marked("reference/json.mjs", "not_a_test"),
       marked(".agents/skills/verify-writes/Writes.tla", "not_a_test"),
     ),
@@ -363,6 +364,10 @@ test("a standalone check is left to its command, and any other marker without a 
   assert.match(
     checks.output,
     /not_a_test REQ-A reference\/blood\.mjs:3 \(run `dev verify blood`\)/,
+  );
+  assert.match(
+    checks.output,
+    /not_a_test REQ-A reference\/daemon\.mjs:3 \(run `dev verify daemon`\)/,
   );
   assert.match(checks.output, /not_a_test REQ-A reference\/json\.mjs:3 \(run `dev verify json`\)/);
   assert.match(checks.output, /Writes\.tla:3 \(run `dev verify writes`\)/);

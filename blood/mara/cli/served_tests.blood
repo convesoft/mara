@@ -1,0 +1,67 @@
+namespace mara.cli
+
+priv fn caller() -> mara.daemon.Caller { mara.daemon.Caller { umask: 0o027u32, temp_dir: std.bytes.of_str("/t") } }
+
+test "the daemon runs document operations only, with their own arguments and options" {
+    provide { Registry.Table } {
+        assert mara.daemon.Registry.arguments(["get"]) == .Some(1u64)
+        assert mara.daemon.Registry.arguments(["project", "validate"]) == .Some(0u64)
+        for name in ["daemon stop", "project init", "mcp", "prime", "get x", ""] {
+            assert mara.daemon.Registry.arguments(name.split_whitespace()) is .None
+        }
+        let list: Vec<str> = ["item", "list"]
+        let none: Vec<(str, str)> = []
+        assert mara.daemon.Registry.option_fault(list, none, "limit", "5") is .None
+        assert mara.daemon.Registry.option_fault(list, none, "nothing", "5") == .Some("unknown option `nothing`")
+        // These two have their own fields in a request.
+        assert mara.daemon.Registry.option_fault(list, none, "format", "json") == .Some("unknown option `format`")
+        assert mara.daemon.Registry.option_fault(list, none, "project", "p") == .Some("unknown option `project`")
+        assert mara.daemon.Registry.option_fault(list, none, "limit", "0") is .Some(why) && why.starts_with("`limit`: ")
+        assert mara.daemon.Registry.option_fault(list, [("limit", "5")], "limit", "5") == .Some("`limit`: given twice, but it takes one value")
+        assert mara.daemon.Registry.takes_inputs(["query", "execute"]) && !mara.daemon.Registry.takes_inputs(list)
+    }
+}
+
+test "a stop waits for what writes the project or a file" {
+    provide { Registry.Table } {
+        let writes = [operation.name() for operation in operations() if mara.daemon.Registry.writes(operation.words, [])]
+        assert writes == ["project fix", "item move", "item rename", "item create", "item update", "item delete", "relation add", "relation remove"]
+        assert mara.daemon.Registry.writes(["query", "execute"], ["limit", "output"])
+        assert !mara.daemon.Registry.writes(["query", "execute"], ["limit"])
+    }
+}
+
+priv layer Json.Std: mara.daemon.Json {
+    fn read(bytes: [u8]) -> Result<std.json.Value, str> {
+        match (try std.json.Value.parse_bytes(bytes)) { .Ok(value) => .Ok(value), .Err(_) => .Err("no JSON") }
+    }
+}
+
+test "a request reaches its step whole" {
+    let .Some(operation) = find_operation(["query", "execute"]) else { assert false; return }
+    let args = Args {
+        options: [Given { option: "project", value: "p" }, Given { option: "limit", value: "5" }, Given { option: "format", value: "json" }]
+        arguments: ["q\n"]
+        supplied: [("a", .Inline("x")), ("b", .Rows(std.json.Value.parse("[[1]]")?))]
+        no_daemon: true
+    }
+    // A directory that is no UTF-8 stays as it is.
+    let request = request_of(operation, args, move [47, 0xff], move caller(), true)
+    provide { Json.Std } {
+        let read = mara.daemon.Operation.unpack(request.pack())?
+        assert read.words == ["query", "execute"] && read.arguments == ["q\n"] && read.options == [("limit", "5")] && read.json
+        assert read.project == .Some(std.bytes.of_str("p")) && read.cwd == [47u8, 0xff]
+        assert read.caller.umask == 0o027u32 && read.caller.temp_dir == std.bytes.of_str("/t")
+        assert read.supplied.len() == 2 && read.supplied[0].1 is .Inline("x")
+        assert read.supplied[1].1 is .Rows(rows) && rows.encode() == "[[1]]"
+        let whole = request.pack()
+        for cut in 0..whole.len() { assert (try mara.daemon.Operation.unpack(whole.slice(0, cut))).is_err() }
+    }
+}
+
+test "every reply counts all work" {
+    let reply = run_request(mara.daemon.Operation {
+        words: ["get"], arguments: ["x"], options: [], supplied: [], project: .None, cwd: [], caller: caller(), json: false
+    })
+    assert [name.clone() for (name, _) in reply.work] == work_counts()
+}

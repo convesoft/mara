@@ -5,13 +5,13 @@ namespace mara.mcp
 
 /// Runs the step of `call`, and holds a descriptor meanwhile. The argument `hold` names a pipe, which
 /// delays the step until its other end is closed.
-priv fn probe_run(call: Call, input: [u8]) -> Outcome needs { Steps, Memory, std.sys.Fs } {
+priv fn probe_run(call: Call, input: [u8]) -> Outcome needs { mara.Steps, mara.Memory, std.sys.Fs } {
     let owned = std.sys.Fs.open("/dev/null", std.sys.OpenHow.Read) catch { e => return .Stopped { reason: "$e" } }
     let held: Option<std.sys.IoError> = match engine.json.member(call.arguments, "hold") {
         .Some(pipe) => (try std.sys.Fs.read(pipe.as_str() ?? "")).err(),
         .None => .None,
     }
-    let outcome = if held is .Some(e) { Outcome.Stopped { reason: "$e" } } else { Outcome.of_step(Steps.step(CALL, input)) }
+    let outcome = if held is .Some(e) { Outcome.Stopped { reason: "$e" } } else { Outcome.of_step(mara.Steps.step(mara.CALL, input)) }
     std.sys.Fs.close_quiet(move owned)
     outcome
 }

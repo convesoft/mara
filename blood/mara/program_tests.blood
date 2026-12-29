@@ -20,16 +20,24 @@ test "bytes that are no UTF-8 do not ask for the version" {
     assert !is_version_request([argument])
 }
 
-priv fn answer(line: str) -> Answer {
-    printed([std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in line.split_whitespace()])
+priv fn read(words: Vec<str>) -> Line {
+    read_line([std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in words])
 }
 
-/// What a command line that starts no server prints.
-priv fn printed(arguments: Vec<std.bytes.Bytes>) -> Answer {
-    match react_to(arguments) {
-        .Print(answer) => answer.clone()
-        .Serve(_) => Answer { text: "a server", on_stderr: false, status: 255 }
+/// The answer to a line that runs nothing.
+priv fn answer(line: str) -> Answer {
+    match read(line.split_whitespace()) {
+        .Answered(answer) => answer
+        .Asked { operation, .. } => Answer { text: "runs `${operation.name()}`", on_stderr: false, status: 0 }
     }
+}
+
+/// The answer to `words` without the daemon's own commands, as `run` gives it for the reply of a step.
+priv fn answer_here(words: Vec<str>) -> Answer {
+    let .Asked { operation, args, json } = read(words) else { return Answer { text: "ran nothing", on_stderr: false, status: 0 } }
+    let request = mara.cli.request_of(operation, args, move [], move mara.daemon.Caller { umask: 0o022u32, temp_dir: [] }, json)
+    let reply = mara.cli.run_request(request)
+    shown_reply(reply.text, reply.failed, reply.status, json)
 }
 
 test "the usage is printed for no operation, whatever the format" {
@@ -50,10 +58,9 @@ test "rejected arguments are printed in the format that they ask for" {
 
 test "no operation of the table answers before it is ported" {
     for operation in mara.cli.operations() {
-        if operation.id == .Mcp { continue }
-        let words = [std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in operation.words]
-        for argument in operation.arguments { words.push(std.bytes.Bytes.from_vec(std.bytes.of_str("x"))) }
-        let refused = printed(words)
+        let words = operation.words.clone()
+        for argument in operation.arguments { words.push("x") }
+        let refused = answer_here(words)
         assert refused.on_stderr && refused.status == 2
         let needs_option = operation.id == .ItemUpdate || operation.options.any({ option => option.required })
         assert needs_option || refused.text == "mara: error[unavailable-operation]: this build in Blood does not run `${operation.name()}` yet; use the Rust build\n"
@@ -63,10 +70,9 @@ test "no operation of the table answers before it is ported" {
 // @mara verifies REQ-CLI-MCP-PARITY
 test "mcp starts a server for the project of its option" {
     for (line, project) in [("mcp", Option<str>.None), ("--no-daemon mcp --format json", .None), ("mcp --project a/b", .Some("a/b"))] {
-        let words = [std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in line.split_whitespace()]
-        match react_to(words) {
-            .Serve(settings) => { assert settings.project == project }
-            .Print(_) => { assert false }
+        match read(line.split_whitespace()) {
+            .Asked { operation, args, .. } => { assert operation.id == .Mcp && server_settings(args).project == project }
+            .Answered(_) => { assert false }
         }
     }
     assert answer("mcp x").status == 2

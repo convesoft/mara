@@ -1,0 +1,125 @@
+/// Frames: the payload's length as 4 bytes, big-endian, then the payload. Every descriptor is
+/// nonblocking, and a wait for the peer can have a deadline.
+namespace mara.daemon
+
+/// The largest frame either side accepts.
+pub const MAX_FRAME: u64 = 64 << 20
+
+priv const CHUNK: u64 = 65536
+
+/// Waits until `fd` is ready for `events`: false when `deadline` passes first.
+pub fn wait_ready(fd: i32, events: i16, deadline: Option<u64>) -> bool needs { std.os.Libc } fails { Fault } {
+    loop {
+        let millis: i32 = match deadline {
+            .None => -1
+            .Some(at) => {
+                let clock = now()
+                if clock >= at { 0 } else { std.num.min((at - clock + MILLI - 1) / MILLI, 1_000_000).to_i32() }
+            }
+        }
+        let batch = std.os.poll_batch(fd, events)
+        let ready = std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), millis) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR { continue }
+                fail os_fault(code)
+            }
+        }
+        if ready > 0 { return true }
+        if deadline is .Some(at) && now() >= at { return false }
+    }
+}
+
+priv fn timed_out() -> Fault { Fault { why: .TimedOut, code: std.os.EAGAIN, message: os_text(std.os.EAGAIN) } }
+
+priv fn cut_short() -> Fault { Fault { why: .Ended, code: 0, message: "failed to fill whole buffer" } }
+
+/// Reads into `into`: 0 at the end of the stream.
+priv fn read_part(fd: i32, mut into: [u8], silence: Option<u64>) -> u64 needs { std.os.Libc } fails { Fault } {
+    let deadline: Option<u64> = match silence { .Some(ns) => .Some(now() + ns), .None => .None }
+    loop {
+        if !wait_ready(fd, std.os.POLLIN, deadline)? { fail timed_out() }
+        let count = std.os.Libc.read(fd, mut into) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR || code == std.os.EAGAIN { continue }
+                fail os_fault(code)
+            }
+        }
+        return count.to_u64()
+    }
+}
+
+/// Reads exactly `count` bytes: `.None` when the stream ends before the first.
+priv fn read_exact(fd: i32, count: u64, silence: Option<u64>) -> Option<Vec<u8>> needs { std.os.Libc } fails { Fault } {
+    let out = std.bytes.Bytes.new()
+    let chunk = Vec.filled<u8>(std.num.min(count, CHUNK), 0u8)
+    while out.len() < count {
+        let want = std.num.min(count - out.len(), CHUNK)
+        let got = read_part(fd, mut chunk.items.slice_mut(0, want), silence)?
+        if got == 0 {
+            if out.is_empty() { return .None }
+            fail cut_short()
+        }
+        out.push_bytes(chunk[0..got])
+    }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+/// Reads one frame: `.None` when the stream ends before it starts. `silence` bounds the wait for each
+/// part that arrives. Memory grows with what arrives, not with the length that the peer names.
+pub fn read_frame(fd: i32, silence: Option<u64>) -> Option<Vec<u8>> needs { std.os.Libc } fails { Fault } {
+    let .Some(head) = read_exact(fd, 4, silence)? else { return .None }
+    let length = head[0].to_u64() << 24 | head[1].to_u64() << 16 | head[2].to_u64() << 8 | head[3].to_u64()
+    if length > MAX_FRAME { fail Fault { why: .Invalid, code: 0, message: "a frame is too large" } }
+    if length == 0 { return .Some([]) }
+    let .Some(payload) = read_exact(fd, length, silence)? else { fail cut_short() }
+    .Some(payload)
+}
+
+/// How long a frame may take to send.
+@derive(Copy)
+pub enum Bound {
+    /// Each write waits at most this long for the peer.
+    PerWrite(u64)
+    /// The whole frame is written by this time.
+    Until(u64)
+}
+
+/// Sends one frame. When that fails, the connection ends for writing: a frame cut after its length
+/// would make the peer read whatever comes next as its payload.
+pub fn send_frame(fd: i32, payload: [u8], bound: Bound) needs { std.os.Libc } fails { Fault } {
+    if (try write_frame(fd, payload, bound)) is .Err(why) {
+        let _ = try std.os.Libc.shutdown(fd, 1)
+        fail why
+    }
+}
+
+priv fn write_frame(fd: i32, payload: [u8], bound: Bound) needs { std.os.Libc } fails { Fault } {
+    if payload.len > MAX_FRAME { fail fault("the message is too large for the daemon") }
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(payload.len.to_u32())
+    write_part(fd, head.view_of(), bound)?
+    write_part(fd, payload, bound)?
+}
+
+priv fn write_part(fd: i32, bytes: [u8], bound: Bound) needs { std.os.Libc } fails { Fault } {
+    let at: u64 = 0
+    while at < bytes.len {
+        if bound is .Until(when) && now() >= when { fail timed_out() }
+        // Before any wait: only a write tells at once that the connection has ended for writing.
+        let count = std.os.Libc.write(fd, bytes[at..bytes.len]) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR { continue }
+                if code != std.os.EAGAIN { fail os_fault(code) }
+                let deadline = match bound { .PerWrite(ns) => now() + ns, .Until(when) => when }
+                if !wait_ready(fd, std.os.POLLOUT, .Some(deadline))? { fail timed_out() }
+                continue
+            }
+        }
+        at += count.to_u64()
+    }
+}
+
+/// Makes reads and writes of the socket `fd` return at once.
+pub fn set_nonblocking(fd: i32) needs { std.os.Libc } fails { std.os.Errno } {
+    let _ = std.os.Libc.fcntl(fd, 4, std.os.O_NONBLOCK)?
+}

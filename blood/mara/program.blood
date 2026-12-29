@@ -3,14 +3,16 @@ namespace mara
 
 /// Answers `arguments`, without the program's name, and returns the exit status.
 pub fn run_program(arguments: Vec<std.bytes.Bytes>) -> u8
-    needs { mara.mcp.Operations, std.sys.Stdio, std.sys.Threads }
+    needs {
+        Steps, Memory, Hooks, mara.mcp.Operations, mara.daemon.Handler, mara.daemon.Json, mara.daemon.C, std.os.Libc,
+        std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Threads,
+    }
 {
-    let answer = match react_to(arguments) {
-        .Print(answer) => answer.clone()
-        .Serve(settings) => {
-            let .Err(failure) = try serve(settings) else { return mara.cli.SUCCESS }
-            Answer { text: failure.human(), on_stderr: true, status: failure.status }
-        }
+    // Before anything else, since reading the umask can set it for a moment.
+    let caller = mara.daemon.Caller.current()
+    let answer = match read_line(arguments) {
+        .Answered(answer) => answer
+        .Asked { operation, args, json } => run(operation, args, json, move caller)
     }
     let bytes = std.bytes.of_str(answer.text)
     // A closed reader is a failed write, which Rust ignores here too.
@@ -26,54 +28,88 @@ pub struct Answer {
     pub status: u8
 }
 
-/// What the program does for a command line.
-pub enum Reaction {
-    Print(Answer)
-    /// Serves MCP until its input ends.
-    Serve(mara.mcp.Settings)
+/// A command line as far as its words alone decide.
+enum Line {
+    Answered(Answer)
+    Asked { operation: mara.cli.Operation, args: mara.cli.Args, json: bool }
 }
 
-/// Serves MCP on standard input and output.
-// @mara implements REQ-CLI-MCP-PARITY
-priv fn serve(settings: mara.mcp.Settings) needs { mara.mcp.Operations, std.sys.Stdio, std.sys.Threads } fails { mara.cli.Failure } {
-    let session = mara.mcp.Session.new(engine.RELEASE, mara.cli.tools(settings.project.is_none()))
-    mara.mcp.serve(move session, settings) catch {
-        mara.mcp.SessionError { message } => fail mara.cli.Failure {
-            code: "io-error", message: "the MCP session failed: $message", status: mara.cli.FAILURE
-        }
-    }
-}
-
-/// Reads `arguments`, the words after the program's name, and answers them unless they start a server.
-pub fn react_to(arguments: Vec<std.bytes.Bytes>) -> Reaction {
-    if is_version_request(arguments) { return .Print(Answer.text(engine.version_line())) }
+/// Reads `arguments`, the words after the program's name.
+priv fn read_line(arguments: Vec<std.bytes.Bytes>) -> Line {
+    if is_version_request(arguments) { return .Answered(Answer.text(engine.version_line())) }
     let json = mara.cli.requests_json(arguments)
-    let outcome: Result<mara.cli.Request, mara.cli.Failure> = try { mara.cli.parse(arguments)? }
-    let result: Result<mara.cli.Response, mara.cli.Failure> = match outcome {
-        .Ok(request) => {
-            // The usage is the same text with `--format json`.
-            let .Some(operation) = request.operation else { return .Print(Answer.text(mara.cli.usage())) }
-            if operation.id == .Mcp {
-                return .Serve(mara.mcp.Settings { project: mara.cli.value_of(request.args, "project") })
-            }
-            try { run_operation(operation, request.args)? }
-        }
-        .Err(failure) => .Err(failure.clone())
-    }
-    let reply = mara.cli.Reply.new(result, json)
-    let text = if json { "${reply.text}\n" } else { reply.text.clone() }
-    .Print(Answer { text, on_stderr: reply.failed && !json, status: reply.status })
+    let request = mara.cli.parse(arguments) catch { failure => return .Answered(Answer.failure(failure, json)) }
+    // The usage is the same text with `--format json`.
+    let .Some(operation) = request.operation else { return .Answered(Answer.text(mara.cli.usage())) }
+    .Asked { operation, args: request.args, json }
 }
 
 priv fn Answer.text(move text: str) -> Answer {
     Answer { text, on_stderr: false, status: mara.cli.SUCCESS }
 }
 
-/// Runs `operation` for the command line and for MCP. An operation that is not ported is refused by
-/// its name, so none can answer for another.
-pub fn run_operation(operation: mara.cli.Operation, args: mara.cli.Args) -> mara.cli.Response fails { mara.cli.Failure } {
-    args.check_options(operation)?
-    fail mara.cli.Failure.not_ported(operation)
+/// The JSON form always goes to standard output, with a line end.
+priv fn shown_reply(text: str, failed: bool, status: u8, json: bool) -> Answer {
+    Answer { text: if json { "$text\n" } else { text.clone() }, on_stderr: failed && !json, status }
+}
+
+priv fn Answer.of(outcome: Result<mara.cli.Response, mara.cli.Failure>, json: bool) -> Answer {
+    let reply = mara.cli.Reply.new(outcome, json)
+    shown_reply(reply.text, reply.failed, reply.status, json)
+}
+
+priv fn Answer.failure(failure: mara.cli.Failure, json: bool) -> Answer { Answer.of(.Err(failure.clone()), json) }
+
+/// The status of a trap outside a step, and of a panic in Rust.
+priv const DEFECT: u8 = 101
+
+/// What `mcp` starts its server with.
+priv fn server_settings(args: mara.cli.Args) -> mara.mcp.Settings {
+    mara.mcp.Settings { project: mara.cli.value_of(args, "project") }
+}
+
+/// Serves MCP on standard input and output until its input ends.
+// @mara implements REQ-CLI-MCP-PARITY
+priv fn serve(settings: mara.mcp.Settings) needs { mara.mcp.Operations, std.sys.Stdio, std.sys.Threads } fails { mara.cli.Failure } {
+    let session = mara.mcp.Session.new(engine.RELEASE, mara.cli.tools(settings.project.is_none()))
+    mara.mcp.serve(move session, settings) catch {
+        mara.mcp.SessionError { message } => fail mara.cli.Failure.io("the MCP session failed: $message")
+    }
+}
+
+/// Runs `operation`. The MCP server and the commands of the daemon run here, and every other operation
+/// in a step.
+priv fn run(operation: mara.cli.Operation, args: mara.cli.Args, json: bool, move caller: mara.daemon.Caller) -> Answer
+    needs {
+        Steps, Memory, Hooks, mara.mcp.Operations, mara.daemon.Handler, mara.daemon.Json, mara.daemon.C, std.os.Libc,
+        std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Threads,
+    }
+{
+    if operation.id == .Mcp {
+        // Its answers are written already.
+        return match (try serve(server_settings(args))) { .Ok(_) => Answer.text(""), .Err(failure) => Answer.failure(failure, false) }
+    }
+    let cwd: Result<Vec<u8>, str> = match (try working_directory()) {
+        .Ok(path) => .Ok(path)
+        .Err(e) => .Err(mara.daemon.os_text(e.code))
+    }
+    // Empty when it cannot be read.
+    let request = mara.cli.request_of(operation, args, move cwd.clone().ok() ?? [], move caller, json)
+    match operation.id {
+        .DaemonStatus => return Answer.of(try daemon_status(), json)
+        .DaemonStop => return Answer.of(try daemon_stop(), json)
+        .DaemonStart => return Answer.of(try {
+            args.check_options(operation)?
+            daemon_start(args, request.project, cwd)?
+        }, json)
+        _ => ()
+    }
+    let served = operation.run == .Document && cwd.is_ok() && !mara.daemon.direct_mode(args.no_daemon)
+    let reply = if served { run_as_client(request) } else { run_here(request) }
+    match reply {
+        .Some(reply) => shown_reply(reply.text, reply.failed, reply.status, json)
+        .None => Answer { text: "mara: a defect ended `${operation.name()}`\n", on_stderr: true, status: DEFECT }
+    }
 }
 
 /// The arguments that `host.c` passes, each ending in a NUL.

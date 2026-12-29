@@ -95,6 +95,11 @@ run = "node reference/blood-cli.mjs {args}"
 needs = [{ project = "crates", task = "build" }]
 run = "node reference/mcp.mjs {args}"
 
+# The daemon of the port as processes, beside that of Rust.
+[task.verify.variant.daemon]
+needs = [{ project = "crates", task = "build" }]
+run = "node reference/daemon.mjs {args}"
+
 # The JSON reader of the port, beside the serde_json that Cargo.lock pins.
 [task.verify.variant.json]
 needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]

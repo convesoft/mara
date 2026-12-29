@@ -1,0 +1,84 @@
+/// Directories as the system names them: the working directory, a canonical path and the root of a
+/// project.
+namespace mara
+
+priv const TYPE: u32 = 0xf000u32
+priv const DIRECTORY: u32 = 0x4000u32
+
+priv fn is_directory(st: std.sys.CStat) -> bool { std.sys.stat_mode(st).to_u32() & TYPE == DIRECTORY }
+
+/// Whether `path`, or what it links to, is a directory.
+pub fn names_directory(path: [u8]) -> bool needs { std.os.Libc } {
+    match (try std.os.stat_bytes(path)) { .Ok(st) => is_directory(st), .Err(_) => false }
+}
+
+/// The canonical path of `named`, which ends in a NUL, or else the working directory.
+priv fn path_from(named: Option<Vec<u8>>) -> Vec<u8> needs { mara.daemon.C } fails { std.os.Errno } {
+    // `PATH_MAX`, which both can exceed.
+    let room: u64 = 4096
+    loop {
+        let out = Vec.filled<u8>(room, 0u8)
+        let length = match named {
+            .Some(path) => mara.daemon.C.real_path(path, mut out.items.slice_mut(0, room))?
+            .None => mara.daemon.C.working_directory(mut out.items.slice_mut(0, room))?
+        }
+        if length.to_u64() <= room { return out.slice(0, length.to_u64()) }
+        room = length.to_u64()
+    }
+}
+
+/// The absolute path of `path` without links, `.` and `..`. It must exist.
+pub fn canonical(path: [u8]) -> Vec<u8> needs { mara.daemon.C } fails { std.os.Errno } {
+    if std.bytes.find_byte(path, 0, path.len, 0) < path.len { fail std.os.Errno { code: std.os.EINVAL } }
+    path_from(.Some(mara.daemon.ended(path)))?
+}
+
+/// The working directory of this process.
+pub fn working_directory() -> Vec<u8> needs { mara.daemon.C } fails { std.os.Errno } { path_from(.None)? }
+
+/// What a request selects, with its canonical path: the directory `project`, resolved in `cwd`, or else
+/// the nearest of `cwd` and the directories above it that is a root, else `cwd`. `.None` when Mara
+/// cannot tell, as at a `.mara` that is a link.
+// @mara implements REQ-ONE-PROJECT-PER-OPERATION
+pub fn select_project(cwd: [u8], project: Option<Vec<u8>>) -> Option<(Found, Vec<u8>)> needs { mara.daemon.C, std.os.Libc } {
+    let start = (try canonical(cwd)).ok()?
+    if project is .Some(path) {
+        let named = (try canonical(mara.daemon.resolved(start, path))).ok()?
+        return .Some(((try recognize(named)).ok()?, named))
+    }
+    let end = start.len()
+    while true {
+        let directory = if end == 0 { std.bytes.of_str("/") } else { start.slice(0, end) }
+        let found = (try recognize(directory)).ok()?
+        if found != .Nothing { return .Some((found, directory)) }
+        if end <= 1 { return .Some((.Nothing, start)) }
+        end -= 1
+        while end > 0 && start[end] != '/' { end -= 1 }
+    }
+    .None
+}
+
+/// The canonical root of the project that a request selects. `.None` when it selects none, for any
+/// reason, which the operation itself reports. A project of Mara 0.3.0 is none.
+pub fn find_root(cwd: [u8], project: Option<Vec<u8>>) -> Option<Vec<u8>> needs { mara.daemon.C, std.os.Libc } {
+    let (found, root) = select_project(cwd, project)?
+    if found == .Project { .Some(root) } else { .None }
+}
+
+priv fn exists(path: [u8]) -> Option<std.sys.CStat> needs { std.os.Libc } fails { std.os.Errno } {
+    match (try std.os.lstat_bytes(path)) {
+        .Ok(st) => .Some(st)
+        .Err(e) => if e.code == std.os.ENOENT || e.code == std.os.ENOTDIR { .None } else { fail e }
+    }
+}
+
+/// Whether `directory` is the root of a project or of a 0.3.0 project. Fails for a `.mara` that is a link
+/// or that cannot be examined: neither is followed nor skipped.
+priv fn recognize(directory: [u8]) -> Found needs { std.os.Libc } fails { std.os.Errno } {
+    let .Some(st) = exists(mara.daemon.joined(directory, std.bytes.of_str(".mara")))? else { return .Nothing }
+    if std.sys.stat_mode(st).to_u32() & TYPE == 0xa000u32 { fail std.os.Errno { code: std.os.ELOOP } }
+    if !is_directory(st) { return .Nothing }
+    if exists(mara.daemon.joined(directory, std.bytes.of_str(".mara/config.toml")))? is .Some(_) { return .Project }
+    if exists(mara.daemon.joined(directory, std.bytes.of_str(".mara/project.toml")))? is .Some(_) { return .Legacy }
+    .Nothing
+}

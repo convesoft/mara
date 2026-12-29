@@ -62,8 +62,12 @@ const PROBE = "blood/mara/mcp/probe.blood";
 /** Where the copy with the probe calls it. Its guide also traps in a project of the old format. */
 const PROBED = [
   [
-    "Outcome.of_step(Steps.step(CALL, call_input(call, settings.project.is_none())))",
+    "Outcome.of_step(mara.Steps.step(mara.CALL, call_input(call, settings.project.is_none())))",
     "probe_run(call, call_input(call, settings.project.is_none()))",
+  ],
+  [
+    "needs { mara.Steps, mara.Memory, mara.daemon.C, std.os.Libc } {",
+    "needs { mara.Steps, mara.Memory, mara.daemon.C, std.os.Libc, std.sys.Fs } {",
   ],
   [
     "    let outcome: Result<",
@@ -93,7 +97,7 @@ const FAULTS = [
   [
     "an operation computes outside a step",
     PROBE,
-    "Outcome.of_step(Steps.step(CALL, input))",
+    "Outcome.of_step(mara.Steps.step(mara.CALL, input))",
     "Outcome.Done { reply: answer(input) }",
     "a trap (index) ends only its call",
   ],

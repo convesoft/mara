@@ -1,0 +1,330 @@
+/// Where the daemon of a build lives: its lock and its socket in the user's runtime directory.
+namespace mara.daemon
+
+/// The hexadecimal digits of a build's key that name its lock and socket.
+priv const NAME_DIGITS: u64 = 16
+
+/// How long a client tries to connect while the daemon's queue of connections is full: past it, the
+/// client serves its request in-process.
+pub const CONNECT_TIMEOUT: u64 = 2 * SECOND
+
+/// The connections that may wait to be accepted, which the kernel lowers to its own limit.
+priv const BACKLOG: i32 = 4096
+
+priv const DIRECTORY: u32 = 0x4000u32
+priv const REGULAR: u32 = 0x8000u32
+priv const LINK: u32 = 0xa000u32
+priv const SOCKET: u32 = 0xc000u32
+
+pub struct Runtime {
+    pub directory: Vec<u8>
+    pub lock: Vec<u8>
+    pub socket: Vec<u8>
+}
+
+/// The runtime directory of the build with `key`, without creating anything, or why no daemon can
+/// serve it: then every call runs in direct mode. The base must be an absolute directory, no link,
+/// owned by this user with mode exactly 0700, and the socket's path must fit its address.
+pub fn Runtime.find(key: str) -> Runtime needs { std.os.Libc, std.sys.Env } fails { Fault } {
+    let named = std.os.env_bytes("XDG_RUNTIME_DIR")
+    let base: Vec<u8> = match named {
+        .Some(value) if !value.is_empty() => value.view_of().to_vec()
+        _ => std.bytes.of_str("/run/user/${user()}")
+    }
+    if base[0] != '/' { fail fault("the runtime directory's base `${shown(base)}` is not absolute") }
+    let base = plain(base)
+    let known = private_directory(base) catch {
+        why => fail fault("the runtime directory's base `${shown(base)}` ${why.message}")
+    }
+    if !known { fail fault("the runtime directory's base `${shown(base)}` does not exist") }
+    let runtime = Runtime.of(joined(base, std.bytes.of_str("mara")), key[0..NAME_DIGITS])
+    let length = runtime.socket.len()
+    if length > std.os.UNIX_PATH_MAX {
+        fail fault("the socket path `${shown(runtime.socket)}` has $length bytes, more than a socket path can hold (${std.os.UNIX_PATH_MAX} bytes)")
+    }
+    runtime
+}
+
+pub fn Runtime.of(move directory: Vec<u8>, name: str) -> Runtime {
+    Runtime {
+        lock: joined(directory, std.bytes.of_str("$name.lock"))
+        socket: joined(directory, std.bytes.of_str("$name.sock"))
+        directory
+    }
+}
+
+/// The absolute `path` without repeated or trailing `/` and without `.`. A trailing `/` would follow
+/// a link in the last place.
+priv fn plain(path: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let from: u64 = 0
+    for i in 0..=path.len {
+        if i < path.len && path[i] != '/' { continue }
+        let part = path[from..i]
+        if part.len > 0 && !(part.len == 1 && part[0] == '.') {
+            out.push_byte('/')
+            out.push_bytes(part)
+        }
+        from = i + 1
+    }
+    if out.is_empty() { out.push_byte('/') }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// What is at `path` itself, `.None` when nothing is.
+pub fn look(path: [u8]) -> Option<std.sys.CStat> needs { std.os.Libc } fails { std.os.Errno } {
+    match (try std.os.lstat_bytes(path)) {
+        .Ok(st) => .Some(st)
+        .Err(e) => if e.code == std.os.ENOENT { .None } else { fail e }
+    }
+}
+
+priv fn mode_bits(st: std.sys.CStat) -> u32 { std.sys.stat_mode(st).to_u32() & 0xfffu32 }
+
+priv fn kind_bits(st: std.sys.CStat) -> u32 { std.sys.stat_mode(st).to_u32() & 0xf000u32 }
+
+pub fn is_socket(st: std.sys.CStat) -> bool { kind_bits(st) == SOCKET }
+
+/// Four octal digits.
+priv fn octal(mode: u32) -> str {
+    let out = ""
+    for i in 0u32..4u32 { out.push_u64(((mode >> ((3u32 - i) * 3u32)) & 7u32).to_u64()) }
+    out
+}
+
+/// False only when `path` is missing. Otherwise it must be a directory of this user with mode
+/// exactly 0700. Only links above it are followed.
+priv fn private_directory(path: [u8]) -> bool needs { std.os.Libc } fails { Fault } {
+    let found = look(path) catch { std.os.Errno { code } => fail fault("cannot be examined: ${os_text(code)}") }
+    let .Some(st) = found else { return false }
+    if kind_bits(st) == LINK { fail fault("is a symbolic link") }
+    if kind_bits(st) != DIRECTORY { fail fault("is no directory") }
+    private_mode(st, 0o700u32)?
+    true
+}
+
+/// Why a file does not belong to this user with mode exactly `expected`, special bits included.
+priv fn private_mode(st: std.sys.CStat, expected: u32) fails { Fault } {
+    let owner = std.sys.stat_uid(st)
+    if owner != user() { fail fault("belongs to user $owner, not to this user") }
+    let mode = mode_bits(st)
+    if mode != expected { fail fault("has mode ${octal(mode)}, not ${octal(expected)}") }
+}
+
+priv fn private_socket(st: std.sys.CStat) fails { Fault } {
+    if !is_socket(st) { fail fault("is no socket") }
+    private_mode(st, 0o600u32)?
+}
+
+/// Creates the directory with mode 0700 if it is missing, and checks it as `check` does.
+pub fn Runtime.create(runtime: Runtime) needs { std.os.Libc, C } fails { Fault } {
+    match (try std.os.mkdir_bytes(runtime.directory, 0o700u32)) {
+        // The umask may have taken bits away. Nobody else can write in the base.
+        .Ok(_) => set_mode(runtime.directory, 0o700u32) catch {
+            std.os.Errno { code } => fail at_path(code, "cannot create", runtime.directory)
+        }
+        .Err(e) => if e.code != std.os.EEXIST { fail at_path(e.code, "cannot create", runtime.directory) }
+    }
+    let _ = runtime.check()?
+}
+
+/// Whether the directory exists, and an error unless it is a directory, no link, of this user with
+/// mode exactly 0700: then its socket can only be ours.
+// @mara implements ADR-ON-DEMAND-DAEMON
+pub fn Runtime.check(runtime: Runtime) -> bool needs { std.os.Libc } fails { Fault } {
+    private_directory(runtime.directory) catch {
+        why => fail fault("the runtime directory `${shown(runtime.directory)}` ${why.message}; remove it, and Mara creates it again")
+    }
+}
+
+/// Opens the lock without following a link. A missing one is created under another name, given mode
+/// 0600 whatever the umask and linked into place, so that no process sees it with another mode. A
+/// lock of another mode or owner is refused.
+pub fn Runtime.open_lock(runtime: Runtime, numbers: Numbers) -> std.os.Fd needs { std.os.Libc } fails { Fault } {
+    loop {
+        let st: std.sys.CStat = match move (try std.os.open_bytes(runtime.lock, std.os.O_RDWR | std.os.O_CLOEXEC | std.os.o_nofollow(), 0u32)) {
+            .Ok(fd) => match (try fd.fstat()) {
+                .Ok(st) => {
+                    if lock_is_ours(st) { return move fd }
+                    std.os.close_quiet(move fd)
+                    st
+                }
+                .Err(e) => {
+                    std.os.close_quiet(move fd)
+                    fail at_path(e.code, "cannot open the daemon lock", runtime.lock)
+                }
+            }
+            .Err(e) => {
+                if e.code == std.os.ENOENT {
+                    runtime.create_lock(numbers)?
+                    continue
+                }
+                // One that cannot be opened for writing, such as a lock of mode 0400.
+                let found = (try look(runtime.lock)).ok() ?? .None
+                if e.code == std.os.EACCES && found is .Some(st) { st } else {
+                    fail at_path(e.code, "cannot open the daemon lock", runtime.lock)
+                }
+            }
+        }
+        fail fault("the daemon lock `${shown(runtime.lock)}` is not a file of this user with mode 0600 (mode ${octal(mode_bits(st))}); remove it, and Mara creates it again")
+    }
+}
+
+priv fn lock_is_ours(st: std.sys.CStat) -> bool {
+    kind_bits(st) == REGULAR && std.sys.stat_uid(st) == user() && mode_bits(st) == 0o600u32
+}
+
+/// Numbers that a process never gives twice, for the names of new locks: threads of one process that
+/// start the daemon at once never share a name. A process keeps one and shares it with its threads.
+pub linear struct Numbers { next: Shared<std.sync.Atomic<u64>> }
+
+pub fn Numbers.new() -> Numbers { Numbers { next: Shared.new_atomic<u64>(0) } }
+
+pub fn Numbers.release(move numbers: Numbers) {
+    let Numbers { next } = move numbers
+    Shared.release_atomic(move next)
+}
+
+/// A name for a new lock that no other call of a live process uses.
+pub fn Runtime.staged_lock(runtime: Runtime, numbers: Numbers) -> Vec<u8> {
+    let number = Shared.with(numbers.next, { next => next.fetch_add(1, .Relaxed) })
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(runtime.lock)
+    out.push_str(".${std.os.current_pid()}.$number")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Links a new empty lock of mode 0600 into place, unless another process did.
+priv fn Runtime.create_lock(runtime: Runtime, numbers: Numbers) needs { std.os.Libc } fails { Fault } {
+    let staged = runtime.staged_lock(numbers)
+    // One that an earlier process of this ID left.
+    std.os.unlink_bytes_quiet(staged)
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let file = std.os.open_bytes(staged, flags, 0o600u32) catch {
+        std.os.Errno { code } => fail at_path(code, "cannot create the daemon lock", staged)
+    }
+    let linked = try {
+        std.os.fchmod(file.borrow().raw_fd(), 0o600u32)?
+        std.os.link_bytes(staged, runtime.lock)?
+    }
+    std.os.close_quiet(move file)
+    std.os.unlink_bytes_quiet(staged)
+    if linked is .Err(e) && e.code != std.os.EEXIST {
+        fail at_path(e.code, "cannot create the daemon lock", runtime.lock)
+    }
+}
+
+/// Takes the lock without waiting: false when another process holds it.
+pub fn try_lock(fd: std.os.Fd) -> bool needs { std.os.Libc } fails { Fault } {
+    match (try std.os.flock(fd, .ExclusiveNonBlocking)) {
+        .Ok(_) => true
+        .Err(e) => if e.code == std.os.EAGAIN { false } else { fail os_fault(e.code) }
+    }
+}
+
+/// The process that last took the lock, as it recorded itself there.
+pub fn Runtime.lock_holder(runtime: Runtime) -> Option<u64> needs { std.os.Libc } {
+    let fd = std.os.open_bytes(runtime.lock, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow(), 0u32) catch { std.os.Errno { .. } => return .None }
+    defer std.os.close_quiet(move fd)
+    let part = Vec.filled<u8>(64, 0u8)
+    let length = std.os.read(fd, mut part.items.slice_mut(0, 64)) catch { std.os.Errno { .. } => return .None }
+    let text = std.text.from_utf8_slice(part[0..length]) catch { std.Malformed { .. } => return .None }
+    (try std.text.parse_u64(text.trim())).ok()
+}
+
+/// Binds the socket with mode 0600 whatever the umask, and checks it. The process must run no other
+/// thread, since the umask is the process's.
+pub fn Runtime.bind(runtime: Runtime) -> std.os.Fd needs { std.os.Libc, C } fails { Fault } {
+    let listener = new_socket(0) catch { std.os.Errno { code } => fail at_path(code, "cannot listen on", runtime.socket) }
+    let umask = C.umask(0o177u32)
+    let bound = try {
+        let (address, length) = address_of(runtime.socket)?
+        C.bind(listener.borrow().raw_fd(), address, length)?
+    }
+    let _ = C.umask(umask)
+    if bound is .Err(e) {
+        std.os.close_quiet(move listener)
+        fail at_path(e.code, "cannot listen on", runtime.socket)
+    }
+    let ready = try {
+        let _ = std.os.Libc.listen(listener.borrow().raw_fd(), BACKLOG) catch {
+            std.os.Errno { code } => fail at_path(code, "cannot listen on", runtime.socket)
+        }
+        let st = std.os.lstat_bytes(runtime.socket) catch {
+            std.os.Errno { code } => fail at_path(code, "cannot restrict", runtime.socket)
+        }
+        private_socket(st) catch { why => fail fault("cannot restrict `${shown(runtime.socket)}`: ${why.message}") }
+    }
+    if ready is .Err(why) {
+        std.os.unlink_bytes_quiet(runtime.socket)
+        std.os.close_quiet(move listener)
+        fail why
+    }
+    listener
+}
+
+priv fn new_socket(flags: i32) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    std.os.from_raw(std.os.Libc.socket(std.os.AF_UNIX, std.os.SOCK_STREAM | std.os.SOCK_CLOEXEC | flags, 0)?)
+}
+
+/// Connects to the daemon of this build: `.None` when none listens. The peer must run as this user.
+/// The connection is nonblocking.
+pub fn Runtime.connect(runtime: Runtime) -> Option<std.os.Fd> needs { std.os.Libc, C, std.sys.Clock } fails { Fault } {
+    if !runtime.check()? { return .None }
+    let found = look(runtime.socket) catch { std.os.Errno { code } => fail at_path(code, "cannot examine", runtime.socket) }
+    let .Some(st) = found else { return .None }
+    private_socket(st) catch { why => fail fault("`${shown(runtime.socket)}` ${why.message}; remove it") }
+    let stream: std.os.Fd = match move (try connect_within(runtime.socket, CONNECT_TIMEOUT)) {
+        .Ok(stream) => move stream
+        .Err(why) => {
+            if why.code == std.os.ENOENT || why.code == std.os.ECONNREFUSED { return .None }
+            fail Fault { why: why.why, code: why.code, message: "cannot connect to `${shown(runtime.socket)}`: ${why.message}" }
+        }
+    }
+    let peer: Option<u32> = match (try std.os.unix_peer(stream)) { .Ok(peer) => .Some(peer.uid()), .Err(_) => .None }
+    if peer != .Some(user()) {
+        std.os.close_quiet(move stream)
+        fail fault("the daemon socket `${shown(runtime.socket)}` is served by another user")
+    }
+    .Some(move stream)
+}
+
+/// Connects to the socket at `path`, trying again while the queue of connections that the listener
+/// has not accepted is full, for at most `timeout`: a blocking connection would wait for as long as
+/// the listener accepts none.
+pub fn connect_within(path: [u8], timeout: u64) -> std.os.Fd needs { std.os.Libc, C, std.sys.Clock } fails { Fault } {
+    let deadline = now() + timeout
+    let (address, length) = address_of(path) catch { std.os.Errno { .. } => fail fault("the socket path is too long") }
+    loop {
+        let stream = new_socket(std.os.SOCK_NONBLOCK) catch { std.os.Errno { code } => fail os_fault(code) }
+        let code: i32 = match (try C.connect(stream.borrow().raw_fd(), address, length)) { .Ok(_) => 0, .Err(e) => e.code }
+        if code == std.os.EINPROGRESS {
+            if (try wait_connected(stream.borrow().raw_fd(), deadline)) is .Err(why) {
+                std.os.close_quiet(move stream)
+                fail why
+            }
+            return move stream
+        }
+        if code == 0 { return move stream }
+        std.os.close_quiet(move stream)
+        if code != std.os.EAGAIN { fail os_fault(code) }
+        if now() >= deadline {
+            fail Fault { why: .TimedOut, code: 0, message: "the daemon accepted no connection within ${timeout / SECOND} s" }
+        }
+        pause(10)
+    }
+}
+
+/// Waits until the connection in progress on `fd` is made, at most until `deadline`.
+pub fn wait_connected(fd: i32, deadline: u64) needs { std.os.Libc } fails { Fault } {
+    if !wait_ready(fd, std.os.POLLOUT, .Some(deadline))? {
+        fail Fault { why: .TimedOut, code: 0, message: "the daemon accepted no connection in time" }
+    }
+    let value = std.os.SockValue { bytes: [0; 128] }
+    let size = std.os.SockLen { len: 4u32 }
+    let _ = std.os.Libc.getsockopt(fd, std.os.SOL_SOCKET, std.os.SO_ERROR, mut value, mut size) catch {
+        std.os.Errno { code } => fail os_fault(code)
+    }
+    let code = std.os.SockValue.load_u32_le(value, 0).to_i32()
+    if code != 0 { fail os_fault(code) }
+}
