@@ -58,13 +58,10 @@ pub struct Language {
 
 /// The hash of everything the grammar level runs for this language: its grammar's checksum, with that of its
 /// test query when it pins one. `.None` at the basic level.
-pub fn Language.grammar_key(language: Language) -> Option<[u8; 32]> {
+pub fn Language.grammar_key(language: Language) -> Option<engine.Digest> {
     let .Some(grammar) = language.grammar else { return .None }
     let .Some(tests) = language.tests else { return .Some(grammar.checksum) }
-    let both = std.bytes.Bytes.with_capacity(64)
-    both.push_bytes(grammar.checksum)
-    both.push_bytes(tests.checksum)
-    .Some(std.hash.blake3(both))
+    .Some(engine.Digest.of_pair(grammar.checksum, tests.checksum))
 }
 
 /// The commit and checksum of a test query that `code add` stored in the per-user cache.
@@ -73,7 +70,7 @@ pub struct TestsPin {
     /// The commit of Mara's repository that holds it (`is_commit`).
     pub commit: str
     /// The BLAKE3 hash of the query.
-    pub checksum: [u8; 32]
+    pub checksum: engine.Digest
     /// The configuration line of `tests`, where its problems are reported.
     pub line: u64
 }
@@ -85,12 +82,32 @@ pub struct GrammarPin {
     /// Letters, digits, `.`, `-`, `_` and `+`, not starting with `.`.
     pub version: str
     /// The BLAKE3 hash of the BLAKE3 hashes of the `.wasm` file and of `tags.scm`, in that order.
-    pub checksum: [u8; 32]
+    pub checksum: engine.Digest
     /// The repository the user gave `code add`, in the one form of `Repository.read`. `.None` for a grammar of
     /// the built-in catalog.
     pub repository: Option<str>
     /// The configuration line of `grammar`, where its problems are reported.
     pub line: u64
+}
+
+/// Contents that are not those that a pin names, and the checksum they have. Nothing may use them.
+@derive(Copy, Eq)
+pub struct WrongChecksum { pub found: engine.Digest }
+
+// @mara implements ADR-PORT-LIBRARIES
+/// Refuses the files of a grammar, its `.wasm` and its `tags.scm`, that are not the pinned ones.
+pub fn GrammarPin.check(pin: GrammarPin, wasm: [u8], tags: [u8]) fails { WrongChecksum } {
+    require(pin.checksum, engine.grammar_checksum(wasm, tags))?
+}
+
+// @mara implements ADR-PORT-LIBRARIES
+/// Refuses a test query that is not the pinned one.
+pub fn TestsPin.check(pin: TestsPin, query: [u8]) fails { WrongChecksum } {
+    require(pin.checksum, engine.Digest.of_bytes(query))?
+}
+
+priv fn require(pinned: engine.Digest, found: engine.Digest) fails { WrongChecksum } {
+    if found != pinned { fail WrongChecksum { found } }
 }
 
 /// Whether `text` is a whole Git commit hash, which always names the same files. A branch, a tag or a short
@@ -119,18 +136,6 @@ priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
 priv fn all_bytes(text: [u8], allowed: (u8) -> bool) -> bool {
     for i in 0..text.len() { if !allowed(text[i]) { return false } }
     true
-}
-
-/// The hash that `text` writes in 64 lowercase hexadecimal digits.
-priv fn hash_of_hex(text: [u8]) -> Option<[u8; 32]> {
-    if text.len() != 64 { return .None }
-    let hash: [u8; 32] = [0; 32]
-    for i in 0..64u64 {
-        let b = text[i]
-        let digit = if is_digit(b) { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else { return .None }
-        hash[i / 2] = hash[i / 2] * 16 + digit
-    }
-    .Some(hash)
 }
 
 // @mara implements ADR-TOML-PROJECT-FILES
@@ -306,12 +311,10 @@ priv fn tests_pin(mut file: engine.TomlFile, doc: tomlread.Doc, at: u64, value: 
 }
 
 /// The `checksum` of a pin, `table` at `at`. `what` it pins, for a message.
-priv fn checksum_of(mut file: engine.TomlFile, table: tomlread.Table, at: u64, place: str, what: str) -> Option<[u8; 32]> {
+priv fn checksum_of(mut file: engine.TomlFile, table: tomlread.Table, at: u64, place: str, what: str) -> Option<engine.Digest> {
     let .Some(value) = file.required(table, "checksum", at, place) else { return .None }
     let .Some(text) = file.string("checksum", value) else { return .None }
-    if text.starts_with(CHECKSUM_PREFIX) {
-        if hash_of_hex(text[CHECKSUM_PREFIX.len()..text.len()]) is .Some(hash) { return .Some(hash) }
-    }
+    if engine.Digest.from_checksum(text) is .Some(digest) { return .Some(digest) }
     let form = "a $what checksum is `$CHECKSUM_PREFIX` and 64 lowercase hexadecimal digits"
     file.error("invalid-value", value.at.start, "$form: `$text`")
     .None

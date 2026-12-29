@@ -101,6 +101,9 @@ run = "node reference/unicode.mjs {args}"
 [task.verify.variant.toml]
 run = "node reference/toml.mjs {args}"
 
+[task.verify.variant.digest]
+run = "node reference/digest.mjs {args}"
+
 # Whole processes, timed alone. The performance suite checks work counts and limits instead.
 [task.benchmark.variant.cli]
 needs = [

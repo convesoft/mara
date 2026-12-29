@@ -1,0 +1,264 @@
+/// The answers that oracle.rs also prints, byte for byte.
+namespace digestprobe
+
+/// The fields of one record, read in order. Each is its length in four bytes, the lowest first, and its bytes.
+priv struct Fields { bytes: Vec<u8>, at: u64 }
+
+priv fn Fields.next(mut f: Fields) -> Vec<u8> {
+    let length: u64 = 0
+    for i in 0..4u64 { length = length * 256 + f.bytes[f.at + 3 - i].to_u64() }
+    let start = f.at + 4
+    f.at = start + length
+    f.bytes[start..start + length].to_vec()
+}
+priv fn Fields.text(mut f: Fields) -> str { std.text.from_utf8_lossy(f.next()) }
+priv fn Fields.number(mut f: Fields) -> u64 { std.num.parse_u64(f.text()) ?? 0 }
+priv fn Fields.texts(mut f: Fields) -> Vec<str> { [f.text() for _ in 0..f.number()] }
+/// The digest whose text is the next field, or `.None` for an empty one.
+priv fn Fields.optional(mut f: Fields) -> Option<engine.Digest> { engine.Digest.from_hex(f.next()) }
+priv fn Fields.digest(mut f: Fields) -> engine.Digest { f.optional() ?? engine.Digest.of_bytes("no digest") }
+priv fn Fields.diagnostics(mut f: Fields) -> Vec<engine.Diagnostic> {
+    let all: Vec<engine.Diagnostic> = []
+    for _ in 0..f.number() {
+        let code = f.text()
+        let path = f.text()
+        let line = f.number()
+        all.push(engine.Diagnostic.error(code, path, line, f.text()))
+    }
+    all
+}
+
+/// The answer to each record of `input`, on a line: a kind, the length of its fields in four bytes, the lowest
+/// first, and the fields.
+pub fn run(input: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at + 5 <= input.len() {
+        let length: u64 = 0
+        for i in 0..4u64 { length = length * 256 + input[at + 4 - i].to_u64() }
+        let kind = input[at]
+        let f = Fields { bytes: input[at + 5..at + 5 + length].to_vec(), at: 0 }
+        at += 5 + length
+        out.push_str(answer(kind, mut f))
+        out.push_byte('\n')
+    }
+    out
+}
+
+priv fn answer(kind: u8, mut f: Fields) -> str {
+    match kind {
+        'n' => "${engine.Digest.of_bytes(pattern(f.number()))}"
+        'b' => "${engine.Digest.of_bytes(f.next())}"
+        'c' => cuts(mut f)
+        'h' => if engine.Digest.from_hex(f.next()) is .Some(digest) { "$digest" } else { "none" }
+        'H' => if engine.Digest.from_checksum(f.text()) is .Some(digest) { digest.checksum() } else { "none" }
+        'P' => grammar(mut f)
+        'Q' => query(mut f)
+        'k' => script(mut f)
+        'm' => marker(mut f)
+        'y' => {
+            let configuration = f.optional()
+            "${engine.schema_layer_key(configuration, f.optional())}"
+        }
+        'r' => {
+            let layer = f.digest()
+            let path = f.text()
+            let line = f.number()
+            let address = if line == 0 { path } else { "$path:$line" }
+            "${engine.read_key(layer, "get", [address], f.diagnostics())}"
+        }
+        'i' => {
+            let layer = snapshot(mut f)
+            let _ = f.texts()
+            let parts = f.texts()
+            "${engine.read_key(layer, "item list", parts, f.diagnostics())}"
+        }
+        'q' => "${engine.read_key(f.digest(), "query list", [], [])}"
+        'v' => {
+            let request = f.texts()
+            let inputs = [f.optional() for _ in 0..f.number()]
+            "${engine.validation_key(request, inputs, f.diagnostics())}"
+        }
+        's' => scan(mut f)
+        'g' => if engine.ignore_patterns_key(f.texts()) is .Some(key) { "$key" } else { "none" }
+        'd' => "${snapshot(mut f)}"
+        'a' => code(mut f)
+        'e' => evaluation(mut f)
+        _ => "unknown"
+    }
+}
+
+/// The input of the official vectors.
+priv fn pattern(length: u64) -> Vec<u8> { [(i % 251).to_u8() for i in 0..length] }
+
+/// The digest of `bytes` cut at each of `at`, in ascending order.
+priv fn cut(bytes: [u8], at: [u64]) -> [u8; 32] {
+    let hasher = std.hash.Blake3.new()
+    let from: u64 = 0
+    for to in at {
+        hasher.update(bytes[from..to])
+        from = to
+    }
+    hasher.update(bytes[from..])
+    hasher.finish()
+}
+
+/// How often one length was cut, and the first cuts that gave another digest than the whole.
+priv struct Tried { bytes: Vec<u8>, whole: [u8; 32], count: u64, wrong: str }
+
+priv fn Tried.at(mut tried: Tried, places: [u64]) {
+    tried.count += 1
+    if tried.wrong.is_empty() && cut(tried.bytes, places) != tried.whole {
+        tried.wrong = " differs at"
+        for place in places { tried.wrong.push(" $place") }
+    }
+}
+
+/// One-shot against streaming: a way of cutting, the length, and two numbers.
+priv fn cuts(mut f: Fields) -> str {
+    let way = f.text()
+    let length = f.number()
+    let first = f.number()
+    let second = f.number()
+    let bytes = pattern(length)
+    let tried = Tried { bytes: bytes.clone(), whole: std.hash.blake3(bytes), count: 0, wrong: "" }
+    match way {
+        // Once, at each multiple of `first` and `second` bytes to each side.
+        "once" => {
+            for middle in 0..=length / first {
+                for place in middle * first..=middle * first + 2 * second {
+                    if place >= second && place - second <= length { tried.at([place - second]) }
+                }
+            }
+        }
+        // Twice, at every pair of places.
+        "twice" => { for one in 0..=length { for other in one..=length { tried.at([one, other]) } } }
+        // In every way after the first `first` bytes.
+        "every" => {
+            let free = length - first
+            for mask in 0..1u64 << free.to_u32() {
+                tried.at([first + i for i in 0..free if (mask >> i.to_u32()) & 1 == 1])
+            }
+        }
+        // In pieces of one size, for each size from `first` to `second`.
+        _ => { for size in first..=second { tried.at([i * size for i in 1..=length / size]) } }
+    }
+    "${engine.Digest.of_bytes(bytes)} ${tried.count}${tried.wrong}"
+}
+
+priv fn grammar(mut f: Fields) -> str {
+    let .Some(checksum) = engine.Digest.from_checksum(f.text()) else { return "malformed" }
+    let pin = engine.config.GrammarPin { version: "1", checksum, repository: .None, line: 1 }
+    let wasm = f.next()
+    try { pin.check(wasm, f.next())?; "pinned" } catch { engine.config.WrongChecksum { found } => "wrong $found" }
+}
+
+priv fn query(mut f: Fields) -> str {
+    let .Some(checksum) = engine.Digest.from_checksum(f.text()) else { return "malformed" }
+    let pin = engine.config.TestsPin { commit: "", checksum, line: 1 }
+    try { pin.check(f.next())?; "pinned" } catch { engine.config.WrongChecksum { found } => "wrong $found" }
+}
+
+/// A key of any parts: its kind and version, or none, and each part with its form.
+priv fn script(mut f: Fields) -> str {
+    let named = f.number() == 1
+    let kind = f.text()
+    let version = f.number().to_u32()
+    let key = if named { engine.KeyHasher.new(kind, version) } else { engine.KeyHasher.unnamed() }
+    for _ in 0..f.number() {
+        match f.text() {
+            "bytes" => key.bytes(f.next())
+            "digest" => key.digest(f.digest())
+            "optional" => key.optional(f.optional())
+            "u32" => key.u32(f.number().to_u32())
+            _ => key.u64(f.number())
+        }
+    }
+    "${key.finish()}"
+}
+
+priv fn marker(mut f: Fields) -> str {
+    let language = engine.config.Language {
+        name: "a", include: [], prefixes: f.texts(), grammar: .None, tests: .None, keep_pins: false
+    }
+    let grammar = f.optional()
+    "${engine.marker_key(engine.language_key(language, grammar), f.digest())}"
+}
+
+priv fn scan(mut f: Fields) -> str {
+    let inputs: Vec<engine.ScanInput> = []
+    for _ in 0..f.number() {
+        let kind: engine.ScanKind = match f.number() { 0 => .Version, 1 => .Setting, _ => .File }
+        let name = f.text()
+        let path = f.text()
+        inputs.push(engine.ScanInput { kind, name, path, value: f.text() })
+    }
+    "${engine.scan_hash(inputs)}"
+}
+
+// The keys below have inputs that are still to be ported. Their rules are recorded in the issues that own them,
+// and compared here so that the records are exact.
+
+/// mara-k9aje2: the configuration, the schema and each document, by path.
+priv fn snapshot(mut f: Fields) -> engine.Digest {
+    let key = engine.KeyHasher.new("mara document snapshot", 2)
+    key.optional(f.optional())
+    key.optional(f.optional())
+    for _ in 0..f.number() {
+        key.bytes(f.next())
+        key.u32(f.number().to_u32())
+        key.digest(engine.Digest.of_bytes(f.next()))
+    }
+    key.finish()
+}
+
+/// mara-gkp7rg: each code file, by path, and then the links of the layer with a snapshot.
+priv fn code(mut f: Fields) -> str {
+    let documents = snapshot(mut f)
+    let layer = engine.KeyHasher.new("mara code layer", 2)
+    for _ in 0..f.number() {
+        layer.bytes(f.next())
+        layer.digest(f.digest())
+        layer.u32(f.number().to_u32())
+    }
+    let links = engine.KeyHasher.new("mara code links", 2)
+    links.digest(documents)
+    links.digest(layer.finish())
+    "${layer.finish()} ${links.finish()}"
+}
+
+/// mara-e3swe7: the snapshot, the program's files, the supplied relations, the outputs and the limits.
+priv fn evaluation(mut f: Fields) -> str {
+    let key = engine.KeyHasher.new("mara evaluation", 2)
+    key.optional(f.optional())
+    let files = f.number()
+    key.u32(files.to_u32())
+    for _ in 0..files {
+        key.bytes(f.next())
+        key.digest(engine.Digest.of_bytes(f.next()))
+    }
+    let inputs = f.number()
+    key.u32(inputs.to_u32())
+    for _ in 0..inputs {
+        key.bytes(f.next())
+        let rows = f.number()
+        key.u32(rows.to_u32())
+        for _ in 0..rows {
+            let values = f.number()
+            key.u32(values.to_u32())
+            for _ in 0..values {
+                let symbol = f.text() == "symbol"
+                key.u32(if symbol { 0 } else { 1 })
+                // A number is its 32 bits.
+                if symbol { key.bytes(f.next()) } else { key.u32(f.number().to_u32()) }
+            }
+        }
+    }
+    let outputs = f.texts()
+    key.u32(outputs.len().to_u32())
+    for output in outputs { key.bytes(output) }
+    key.u32(f.number().to_u32())
+    key.u64(f.number())
+    key.u64(f.number())
+    "${key.finish()}"
+}

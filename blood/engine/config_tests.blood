@@ -120,8 +120,8 @@ priv fn repeated(text: str, count: u64) -> str {
     out
 }
 
-/// The hash whose bytes are all 0xab.
-priv const HASH: [u8; 32] = [0xab; 32]
+/// The digest whose bytes are all 0xab.
+priv fn pinned() -> engine.Digest { engine.Digest.from_hex(repeated("ab", 32)) ?? engine.Digest.of_bytes("") }
 
 // @mara verifies ADR-GRAMMAR-TRUST-ON-FIRST-USE
 // @mara verifies REQ-CODE-MARKER-LINKS
@@ -142,8 +142,8 @@ test "a language with an invalid grammar pin is read at the basic level" {
     let (config, problems) = parse_config(text)
     assert [l.name.clone() for l in config.code] == names
     for i in 0..7u64 { assert config.code[i].grammar.is_some() == (i == 0 || i == 5) }
-    assert config.code[0].grammar == .Some(GrammarPin { version: "0.24.2", checksum: HASH, repository: .None, line: 11 })
-    let known = GrammarPin { version: "1", checksum: HASH, repository: .Some("http://127.0.0.1:8080/g"), line: 32 }
+    assert config.code[0].grammar == .Some(GrammarPin { version: "0.24.2", checksum: pinned(), repository: .None, line: 11 })
+    let known = GrammarPin { version: "1", checksum: pinned(), repository: .Some("http://127.0.0.1:8080/g"), line: 32 }
     assert config.code[5].grammar == .Some(known)
     assert codes(problems) == "15 invalid-value, 19 invalid-value, 23 unknown-key, 23 missing-key, 27 missing-key, 36 invalid-value"
 }
@@ -162,20 +162,37 @@ test "a test query pin is read only beside a valid grammar" {
     let grammar = "grammar = { version = \"1\", checksum = \"blake3:$hex\" }\n"
     let tests = "tests = { commit = \"$commit\", checksum = \"blake3:$hex\" }\n"
     let (alone, none) = language_with(grammar)
-    assert alone.grammar_key() == .Some(HASH) && alone.tests is .None && none == ""
+    assert alone.grammar_key() == .Some(pinned()) && alone.tests is .None && none == ""
     let (both, fine) = language_with("$grammar$tests")
-    assert both.tests == .Some(TestsPin { commit: commit.clone(), checksum: HASH, line: 12 }) && fine == ""
+    assert both.tests == .Some(TestsPin { commit: commit.clone(), checksum: pinned(), line: 12 }) && fine == ""
     // The hash of both checksums, one after the other.
-    let twice = std.bytes.Bytes.new()
-    twice.push_bytes(HASH)
-    twice.push_bytes(HASH)
-    assert both.grammar_key() == .Some(std.hash.blake3(twice)) && both.grammar_key() != .Some(HASH)
+    let twice: [u8; 64] = [0xab; 64]
+    assert both.grammar_key() == .Some(engine.Digest.of_bytes(twice)) && both.grammar_key() != .Some(pinned())
     let (bare, needs) = language_with(tests)
     assert bare.grammar_key() is .None && bare.tests is .None && needs == "11 invalid-value"
     for other in ["main", "v0.4.0", "0a0a0a0", repeated("0A", 20)] {
         let (read, refused) = language_with("$grammar${tests.replace(commit, other)}")
-        assert read.grammar_key() == .Some(HASH) && read.tests is .None && refused == "12 invalid-value"
+        assert read.grammar_key() == .Some(pinned()) && read.tests is .None && refused == "12 invalid-value"
     }
+}
+
+/// The checksum that a pin was refused with.
+priv fn refused_with(wrong: Result<(), WrongChecksum>) -> Option<engine.Digest> {
+    match wrong { .Ok(_) => .None, .Err(why) => .Some(why.found) }
+}
+
+// @mara verifies ADR-PORT-LIBRARIES
+test "only the pinned contents pass, in their places" {
+    let grammar = GrammarPin {
+        version: "1", checksum: engine.grammar_checksum("wasm", "tags"), repository: .None, line: 1
+    }
+    assert refused_with(try grammar.check("wasm", "tags")) is .None
+    for (wasm, tags) in [("tags", "wasm"), ("wasmt", "ags"), ("wasm", ""), ("", "tags"), ("wasn", "tags")] {
+        assert refused_with(try grammar.check(wasm, tags)) == .Some(engine.grammar_checksum(wasm, tags))
+    }
+    let tests = TestsPin { commit: repeated("0a", 20), checksum: engine.Digest.of_bytes("query"), line: 1 }
+    assert refused_with(try tests.check("query")) is .None
+    assert refused_with(try tests.check("query\n")) == .Some(engine.Digest.of_bytes("query\n"))
 }
 
 priv fn takes(url: str) -> bool { (try Repository.read(url)).is_ok() }

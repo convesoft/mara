@@ -86,15 +86,6 @@ priv fn value(mut out: std.bytes.Bytes, v: tomlread.Value) -> Option<Rest> {
     inside
 }
 
-priv fn hex(mut out: std.bytes.Bytes, hash: [u8; 32]) {
-    let digits = "0123456789abcdef"
-    out.push_byte(' ')
-    for i in 0..32u64 {
-        out.push_byte(digits.byte((hash[i] >> 4).to_u64()))
-        out.push_byte(digits.byte((hash[i] & 15).to_u64()))
-    }
-}
-
 priv fn settings(mut out: std.bytes.Bytes, name: str, all: [engine.config.PathSetting]) {
     out.push_str(name)
     for each in all {
@@ -124,15 +115,15 @@ priv fn configuration(mut out: std.bytes.Bytes, config: engine.config.Config) {
         if language.grammar is .Some(pin) {
             out.push_str(" grammar ${pin.line}")
             text(mut out, pin.version)
-            hex(mut out, pin.checksum)
+            out.push_str(" ${pin.checksum}")
             if pin.repository is .Some(url) { text(mut out, url) }
         }
         if language.tests is .Some(pin) {
             out.push_str(" tests ${pin.line}")
             text(mut out, pin.commit)
-            hex(mut out, pin.checksum)
+            out.push_str(" ${pin.checksum}")
         }
-        if language.grammar_key() is .Some(key) { hex(mut out, key) }
+        if language.grammar_key() is .Some(key) { out.push_str(" $key") }
         settings(mut out, " include", language.include)
     }
     let .Some(rules) = config.rules else { return }
