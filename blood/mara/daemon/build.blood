@@ -1,0 +1,54 @@
+/// The program that runs: its version with the path, size and modification time of its file. One
+/// daemon serves each.
+namespace mara.daemon
+
+pub struct Build {
+    pub version: str
+    pub executable: Vec<u8>
+    pub size: u64
+    /// Seconds and nanoseconds since the epoch.
+    pub modified: (i64, i64)
+}
+
+/// The build of this process. The size and time are those of the image that runs, even when another
+/// file has since replaced it at its path.
+pub fn Build.current() -> Build needs { std.os.Libc } fails { Fault } {
+    let executable = executable_path()?
+    // Follows the kernel's link to the image itself, and needs no permission to read it.
+    let st = std.os.stat_bytes(std.bytes.of_str("/proc/self/exe")) catch { std.os.Errno { code } => fail os_fault(code) }
+    let time = std.sys.stat_mtime(st)
+    Build {
+        version: engine.RELEASE
+        executable
+        size: std.sys.stat_size(st).to_u64()
+        modified: (time.sec, time.nsec)
+    }
+}
+
+/// The path of the image that runs, which the kernel gives without links.
+pub fn executable_path() -> Vec<u8> needs { std.os.Libc } fails { Fault } {
+    let process = std.os.DirFd.open_dir("/proc/self") catch {
+        // As Rust says it.
+        std.os.Errno { code } => fail if code == std.os.ENOENT { fault("no /proc/self/exe available. Is /proc mounted?") } else { os_fault(code) }
+    }
+    defer std.os.DirFd.close_quiet(move process)
+    let path = Vec.filled<u8>(4096, 0u8)
+    let length = std.os.readlinkat(process, "exe", mut path.items.slice_mut(0, 4096)) catch {
+        std.os.Errno { code } => fail os_fault(code)
+    }
+    path.slice(0, length)
+}
+
+/// The lowercase hexadecimal BLAKE3 hash of every part of the build.
+// @mara implements ADR-DAEMON-PER-VERSION
+pub fn Build.key(build: Build) -> str {
+    let (seconds, nanos) = build.modified
+    // Nine digits, zeros first.
+    let fraction = "${1_000_000_000 + nanos}"
+    let key = engine.KeyHasher.unnamed()
+    key.bytes(std.bytes.of_str(build.version))
+    key.bytes(build.executable)
+    key.bytes(std.bytes.of_str("${build.size}"))
+    key.bytes(std.bytes.of_str("$seconds.${fraction[1..fraction.len()]}"))
+    "${key.finish()}"
+}

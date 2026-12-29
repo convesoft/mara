@@ -1,0 +1,140 @@
+/// What `mara daemon status`, `start` and `stop` do. The command line prints it.
+namespace mara.daemon
+
+/// How long a client waits for the answer to a request that does no project work.
+priv const ANSWER_TIMEOUT: u64 = 10 * SECOND
+/// How long `start` waits for another process that holds the lock to serve.
+priv const START_TIMEOUT: u64 = 10 * SECOND
+/// How often `status` and `start` look again meanwhile.
+priv const POLL_MILLIS: i64 = 20
+
+/// Sends the request `name` and gives the daemon's answer.
+priv fn ask(fd: i32, key: str, name: str) -> Control needs { Json, std.os.Libc } fails { Fault } {
+    send_frame(fd, std.bytes.of_str(plain_request(key, name)), .PerWrite(ANSWER_TIMEOUT))?
+    let .Some(frame) = read_frame(fd, .Some(ANSWER_TIMEOUT))? else {
+        fail Fault { why: .Ended, code: 0, message: "the daemon closed the connection before it answered" }
+    }
+    read_control(frame)?
+}
+
+/// The daemon of this build if one runs and takes requests: none while it stops. A failure with `Ended`
+/// leaves open whether it ended or only closed the connection.
+priv fn running(runtime: Runtime, key: str) -> Option<Running> needs { Json, std.os.Libc, C, std.sys.Clock } fails { Fault } {
+    let .Some(stream) = runtime.connect()? else { return .None }
+    defer std.os.close_quiet(move stream)
+    match ask(stream.borrow().raw_fd(), key, "status")? {
+        .Stopping { .. } => .None
+        .Refused(why) => fail fault(why)
+        .Answered(value) => .Some(read_running(value)?)
+    }
+}
+
+/// The daemon of this build. Asks again after a connection that closed before the answer, until one
+/// answers or none accepts a connection: only then has it ended. Fails once connections have closed for
+/// `ANSWER_TIMEOUT`.
+pub fn status(runtime: Runtime, key: str) -> Option<Running> needs { Json, std.os.Libc, C, std.sys.Clock } fails { Fault } {
+    let deadline: Option<u64> = .None
+    loop {
+        match (try running(runtime, key)) {
+            .Ok(found) => return found
+            .Err(why) => {
+                if why.why != .Ended { fail why }
+                // From the first that closed: however long that took, another is tried.
+                let ends = deadline ?? now() + ANSWER_TIMEOUT
+                deadline = .Some(ends)
+                if now() >= ends {
+                    fail fault("the daemon on `${shown(runtime.socket)}` closed every connection for ${ANSWER_TIMEOUT / SECOND} s without an answer: ${why.message}")
+                }
+                pause(POLL_MILLIS)
+            }
+        }
+    }
+}
+
+/// The daemon that runs after `start`.
+pub struct Started {
+    /// Whether this call started it.
+    pub started: bool
+    pub pid: u64
+    /// The listener for browsers of a daemon that ran already.
+    pub http: Option<Listening>
+}
+
+/// Starts the daemon unless one of this build runs. When another process holds the lock, as a daemon
+/// does while it starts, waits until a daemon answers. The daemon opens the session of `project`, a
+/// canonical root. The calling process must run no other thread.
+// @mara implements ADR-ON-DEMAND-DAEMON
+pub fn start(runtime: Runtime, key: str, project: Option<Vec<u8>>) -> Started
+    needs { Handler, Json, mara.Hooks, std.os.Libc, C, std.sys.Env, std.sys.Signals, std.sys.Threads, std.sys.Clock, std.sys.Process }
+    fails { Fault }
+{
+    runtime.create()?
+    let numbers = Numbers.new()
+    let opened = try runtime.open_lock(numbers)
+    Numbers.release(move numbers)
+    let lock: std.os.Fd = match move opened { .Ok(lock) => move lock, .Err(why) => fail why }
+    let deadline = now() + START_TIMEOUT
+    loop {
+        match (try running(runtime, key)) {
+            .Ok(.Some(found)) => {
+                std.os.close_quiet(move lock)
+                return Started { started: false, pid: found.pid, http: found.http }
+            }
+            .Ok(.None) => ()
+            // The lock tells whether it ended.
+            .Err(why) => if why.why != .Ended {
+                std.os.close_quiet(move lock)
+                fail why.clone()
+            }
+        }
+        match (try try_lock(lock)) {
+            .Ok(true) => return Started { started: true, pid: launch(runtime, key, move lock, project)?, http: .None }
+            .Ok(false) => ()
+            .Err(why) => {
+                std.os.close_quiet(move lock)
+                fail why.clone()
+            }
+        }
+        if now() >= deadline {
+            std.os.close_quiet(move lock)
+            let holder = match runtime.lock_holder() { .Some(pid) => "process $pid", .None => "another process" }
+            fail fault("$holder holds the daemon lock `${shown(runtime.lock)}`, but no daemon answered on `${shown(runtime.socket)}` within ${START_TIMEOUT / SECOND} s; stop that process, or run every call in direct mode")
+        }
+        pause(POLL_MILLIS)
+    }
+}
+
+/// The daemon that `stop` ended.
+pub struct Stopped { pub pid: Option<u64> }
+
+/// Asks the daemon to stop and waits until it has exited: its end of the connection closes only when
+/// the process ends. `.None` when none ran.
+pub fn stop(runtime: Runtime, key: str) -> Option<Stopped> needs { Json, std.os.Libc, C, std.sys.Clock } fails { Fault } {
+    let .Some(stream) = runtime.connect()? else { return .None }
+    defer std.os.close_quiet(move stream)
+    let fd = stream.borrow().raw_fd()
+    // Read before asking: a daemon that ends before it answers, for this request or another reason,
+    // has stopped all the same.
+    let holder = runtime.lock_holder()
+    let pid = match (try ask(fd, key, "stop")) {
+        .Ok(.Answered(value)) => pid_in(value)
+        // It ends all the same.
+        .Ok(.Stopping { pid }) => pid
+        .Ok(.Refused(why)) => fail fault(why)
+        .Err(why) => {
+            if why.why != .Ended { fail why }
+            return .Some(Stopped { pid: holder })
+        }
+    }
+    // The daemon finishes the requests that it runs before it exits.
+    loop {
+        match (try read_frame(fd, .None)) {
+            .Ok(.Some(_)) => ()
+            .Ok(.None) => return .Some(Stopped { pid })
+            .Err(why) => {
+                if why.why != .Ended { fail why.clone() }
+                return .Some(Stopped { pid })
+            }
+        }
+    }
+}

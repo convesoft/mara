@@ -1,0 +1,122 @@
+/// What the daemon knows of its requests and sessions, and when it may stop. Every function is pure:
+/// the time comes from outside.
+namespace mara.daemon
+
+/// A project that requests ran in, by its canonical root.
+pub struct Session { root: Vec<u8>, active: u64, last: u64 }
+
+pub struct State {
+    /// The daemon takes no new request.
+    stopping: bool = false
+    /// Evaluations end: set before the socket goes, so that whoever finds it gone finds them ended.
+    cancelled: bool = false
+    /// Requests being answered.
+    active: u64 = 0
+    /// Write requests being answered, which a stop lets finish.
+    writes: u64 = 0
+    /// Evaluations that a stop ends, until each has cleaned up.
+    evaluations: u64 = 0
+    /// When the last operation request arrived or ended, or when the daemon started. `status` and
+    /// `stop` do not count, so that a client that watches the daemon does not keep it alive.
+    last_request: u64
+    /// Operation requests run and answered.
+    served: u64 = 0
+    sessions: Vec<Session> = []
+    /// Whether any session was ever opened.
+    opened: bool = false
+}
+
+pub fn State.new(now: u64) -> State { State { last_request: now } }
+
+/// Counts a request as being answered, unless the daemon stops.
+pub fn State.admit(mut s: State, write: bool) -> bool {
+    if s.stopping { return false }
+    s.active += 1
+    if write { s.writes += 1 }
+    true
+}
+
+/// Counts a request that `admit` took as answered.
+pub fn State.finish(mut s: State, write: bool) {
+    s.active = fewer(s.active)
+    if write { s.writes = fewer(s.writes) }
+}
+
+/// Never a trap below zero: the caller holds the lock.
+priv fn fewer(n: u64) -> u64 { if n > 0 { n - 1 } else { 0 } }
+
+/// Begins an evaluation: false once they are cancelled.
+pub fn State.begin_evaluation(mut s: State) -> bool {
+    if s.cancelled { return false }
+    s.evaluations += 1
+    true
+}
+
+pub fn State.end_evaluation(mut s: State) { s.evaluations = fewer(s.evaluations) }
+
+/// Whether a write or an evaluation still runs, which a stop waits for.
+pub fn State.is_busy(s: State) -> bool { s.writes > 0 || s.evaluations > 0 }
+
+priv fn State.position(s: State, root: [u8]) -> Option<u64> {
+    for i in 0..s.sessions.len() { if s.sessions[i].root.view_of() == root { return .Some(i) } }
+    .None
+}
+
+/// Opens the session of `root` unless it is open, and counts `requests` in it.
+pub fn State.enter(mut s: State, root: [u8], requests: u64, now: u64) {
+    s.opened = true
+    match s.position(root) {
+        .Some(i) => {
+            s.sessions[i].active += requests
+            s.sessions[i].last = now
+        }
+        .None => s.sessions.push(Session { root: root.to_vec(), active: requests, last: now })
+    }
+}
+
+/// Counts a request that `enter` took as ended.
+pub fn State.leave(mut s: State, root: [u8], now: u64) {
+    let .Some(i) = s.position(root) else { return }
+    s.sessions[i].active = fewer(s.sessions[i].active)
+    s.sessions[i].last = now
+}
+
+/// The roots of the open sessions as text, in order.
+pub fn State.roots(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for session in s.sessions { out.push(shown(session.root)) }
+    out.sort()
+    out
+}
+
+/// What the daemon does next, unless something changes first.
+pub struct Turn {
+    /// The sessions that were idle for the idle period, now dropped.
+    pub dropped: Vec<Vec<u8>>
+    /// How long it may sleep, or `.None` when it stops: by request or signal, with its last session,
+    /// or after the idle period when it opened none.
+    pub sleep: Option<u64>
+}
+
+pub fn State.turn(mut s: State, idle: u64, now: u64) -> Turn {
+    let dropped: Vec<Vec<u8>> = []
+    if s.stopping { return Turn { dropped, sleep: .None } }
+    let kept: Vec<Session> = []
+    let due: Option<u64> = .None
+    for session in s.sessions {
+        let ends = if session.active > 0 { now + idle } else { session.last + idle }
+        if ends <= now {
+            dropped.push(session.root.clone())
+            continue
+        }
+        due = .Some(match due { .Some(at) => std.num.min(at, ends), .None => ends })
+        kept.push(session.clone())
+    }
+    s.sessions = kept
+    if !s.opened && s.last_request + idle > now { due = .Some(s.last_request + idle) }
+    if due is .Some(at) { return Turn { dropped, sleep: .Some(at - now) } }
+    // A request that runs wakes the daemon when it ends.
+    if s.active > 0 { return Turn { dropped, sleep: .Some(idle) } }
+    s.stopping = true
+    Turn { dropped, sleep: .None }
+}

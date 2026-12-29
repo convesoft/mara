@@ -1,0 +1,182 @@
+/// What an operation takes from its client's process instead of the process that runs it: the umask,
+/// which sets the mode of what it creates, and the temporary directory. In direct mode both are the
+/// process's own. The daemon serves clients at once on threads that share one umask, so it provides
+/// `Requester.Served` with the values that a client sent. An operation creates files and directories
+/// only through the functions here.
+namespace mara.daemon
+
+pub struct Caller {
+    pub umask: u32
+    /// `TMPDIR`, or the system's own directory when it is unset.
+    pub temp_dir: Vec<u8>
+}
+
+/// The client whose request runs.
+pub service Requester {
+    /// The umask to apply, or `.None` in direct mode, where the process's own applies by itself.
+    fn umask() -> Option<u32>;
+    fn temp_dir() -> Vec<u8>;
+}
+
+/// The process itself is the client.
+pub layer Requester.Direct(move temp: Vec<u8>): Requester {
+    fn umask() -> Option<u32> { .None }
+    fn temp_dir() -> Vec<u8> { temp.clone() }
+}
+
+/// The client of a request that the daemon runs. It holds for what its `provide` encloses.
+// @mara implements REQ-SAME-RESULT-ON-EVERY-HOST
+pub layer Requester.Served(move caller: Caller): Requester {
+    fn umask() -> Option<u32> { .Some(caller.umask) }
+    fn temp_dir() -> Vec<u8> { caller.temp_dir.clone() }
+}
+
+/// The values of this process. It sets the umask to read it where `/proc` does not tell it, so no
+/// other thread may create files meanwhile.
+pub fn Caller.current() -> Caller needs { std.os.Libc, C, std.sys.Env } {
+    let umask = caller_umask(own_status()) ?? {
+        let umask = C.umask(0o077u32)
+        let _ = C.umask(umask)
+        umask
+    }
+    Caller { umask, temp_dir: own_temp_dir() }
+}
+
+/// The values of this process, read without changing anything, for a host inside another program:
+/// `.None` where only setting the umask would tell it.
+pub fn Caller.unchanged() -> Option<Caller> needs { std.os.Libc, std.sys.Env } {
+    let umask = caller_umask(own_status())?
+    .Some(Caller { umask, temp_dir: own_temp_dir() })
+}
+
+priv fn own_temp_dir() -> Vec<u8> needs { std.sys.Env } {
+    match std.os.env_bytes("TMPDIR") {
+        .Some(named) => named.view_of().to_vec()
+        .None => std.bytes.of_str("/tmp")
+    }
+}
+
+priv fn own_status() -> Option<Vec<u8>> needs { std.os.Libc } {
+    let contents = std.bytes.Bytes.new()
+    if (try std.os.read_file("/proc/self/status", mut contents)) is .Err(_) { return .None }
+    .Some(std.bytes.Bytes.into_vec(move contents))
+}
+
+/// The umask that `status`, the contents of `/proc/self/status` if they could be read, reports.
+pub fn caller_umask(status: Option<Vec<u8>>) -> Option<u32> {
+    match status { .Some(status) => umask_in(status), .None => .None }
+}
+
+/// The umask in the line `Umask:` of a process's status. The other lines, such as its name, need not
+/// be UTF-8.
+pub fn umask_in(status: [u8]) -> Option<u32> {
+    let name = std.bytes.of_str("Umask:")
+    let from: u64 = 0
+    for i in 0..=status.len {
+        if i < status.len && status[i] != '\n' { continue }
+        let line = status[from..i]
+        if line.len > name.len() && line[0..name.len()] == name.view_of() { return octal_number(line[name.len()..line.len]) }
+        from = i + 1
+    }
+    .None
+}
+
+/// The octal number in `text`, which white space may surround.
+priv fn octal_number(text: [u8]) -> Option<u32> {
+    let text = std.text.from_utf8_slice(text) catch { std.Malformed { .. } => return .None }
+    let digits = text.trim()
+    if digits.is_empty() || digits.len() > 10 { return .None }
+    let out: u32 = 0
+    for i in 0..digits.len() {
+        let digit = digits.byte(i)
+        if digit < '0' || digit > '7' { return .None }
+        out = out << 3u32 | (digit - '0').to_u32()
+    }
+    .Some(out)
+}
+
+/// The umask to apply to what is created at `path`: none in a directory with a default access control
+/// list, which sets the modes of its entries itself and makes the kernel ignore every umask.
+priv fn umask_at(path: [u8]) -> Option<u32> needs { Requester, C } {
+    let umask = Requester.umask()?
+    if has_default_acl(parent_of(path)) { .None } else { .Some(umask) }
+}
+
+/// The directory that holds `path`.
+priv fn parent_of(path: [u8]) -> Vec<u8> {
+    let end = path.len
+    while end > 0 && path[end - 1] == '/' { end -= 1 }
+    while end > 0 && path[end - 1] != '/' { end -= 1 }
+    if end == 0 { return std.bytes.of_str(".") }
+    path[0..end].to_vec()
+}
+
+priv fn has_default_acl(directory: [u8]) -> bool needs { C } {
+    C.getxattr(ended(directory), ended(std.bytes.of_str("system.posix_acl_default")), 0, 0) > 0
+}
+
+/// Creates the directory `path` with the mode that direct mode gives it: 0777 less the umask.
+pub fn create_dir(path: [u8]) needs { Requester, std.os.Libc, C } fails { std.os.Errno } {
+    match umask_at(path) {
+        .None => std.os.mkdir_bytes(path, 0o777u32)?
+        .Some(umask) => {
+            std.os.mkdir_bytes(path, 0o777u32 & ~umask)?
+            set_mode(path, 0o777u32 & ~umask)?
+        }
+    }
+}
+
+/// Creates the file `path`, which must not exist, for writing, with the mode that direct mode gives
+/// it: 0666 less the umask.
+pub fn create_new(path: [u8]) -> std.os.Fd needs { Requester, std.os.Libc, C } fails { std.os.Errno } {
+    let umask = umask_at(path)
+    let mode = 0o666u32 & ~(umask ?? 0u32)
+    let file = std.os.open_bytes(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, mode)?
+    if umask is .Some(_) {
+        // The daemon's own umask may have taken other bits.
+        if (try std.os.fchmod(file.borrow().raw_fd(), mode)) is .Err(e) {
+            std.os.close_quiet(move file)
+            fail e
+        }
+    }
+    file
+}
+
+/// Creates the file `path`, which must not exist, for writing, with a mode of at most 0600.
+pub fn create_private(path: [u8]) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    std.os.open_bytes(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o600u32)?
+}
+
+/// Creates or truncates the file `path` and writes `contents`: a created file gets 0666 less the
+/// umask, an existing one keeps its mode. The open itself tells which, so a file that another process
+/// creates or removes meanwhile gets no wrong mode.
+// @mara implements REQ-MINIMAL-REWRITE
+pub fn write_file(path: [u8], contents: [u8]) needs { Requester, std.os.Libc, C } fails { std.os.Errno } {
+    let file: std.os.Fd = match move (try create_new(path)) {
+        .Ok(file) => move file
+        .Err(e) => {
+            if e.code != std.os.EEXIST { fail e }
+            std.os.open_bytes(path, std.os.O_WRONLY | std.os.O_TRUNC | std.os.O_CLOEXEC, 0u32)?
+        }
+    }
+    defer std.os.close_quiet(move file)
+    std.os.write_all(file, contents)?
+}
+
+/// Creates a new private directory, named with `prefix`, in the client's temporary directory, and
+/// returns its path: mode 0700 less the umask. The caller removes it.
+pub fn create_temp_dir(prefix: str) -> Vec<u8> needs { Requester, std.os.Libc, C } fails { std.os.Errno } {
+    let mode = 0o700u32 & ~(Requester.umask() ?? 0u32)
+    let base = Requester.temp_dir()
+    for attempt in 0..1000u64 {
+        let path = joined(base, std.bytes.of_str("$prefix${std.os.current_pid()}-${now() % SECOND}-$attempt"))
+        match (try std.os.mkdir_bytes(path, mode)) {
+            .Ok(_) => {
+                if Requester.umask() is .Some(_) { set_mode(path, mode)? }
+                return path
+            }
+            .Err(e) => if e.code != std.os.EEXIST { fail e }
+        }
+    }
+    fail std.os.Errno { code: std.os.EEXIST }
+}

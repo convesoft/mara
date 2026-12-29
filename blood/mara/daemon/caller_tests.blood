@@ -1,0 +1,102 @@
+namespace mara.daemon
+
+priv fn served(umask: u32) -> Caller { Caller { umask, temp_dir: std.bytes.of_str("/tmp") } }
+
+// @mara verifies ADR-PORT-PROOF
+test "a nested serve restores the outer caller" {
+    provide { Requester.Direct(std.bytes.of_str("/own")) } {
+        provide { Requester.Served(served(0o022)) } {
+            provide { Requester.Served(served(0o077)) } { assert Requester.umask() == .Some(0o077u32) }
+            assert Requester.umask() == .Some(0o022u32)
+            assert Requester.temp_dir() == std.bytes.of_str("/tmp")
+        }
+        assert Requester.umask() is .None
+        assert Requester.temp_dir() == std.bytes.of_str("/own")
+    }
+}
+
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+test "the umask is read from a status whose name is no UTF-8" {
+    let status = std.bytes.Bytes.new()
+    status.push_str("Name:\tmara")
+    status.push_bytes([0xff, 0xfe])
+    status.push_str("\nUmask:\t0027\nState:\tR (running)\n")
+    assert umask_in(status.view_of()) == .Some(0o027u32)
+    assert umask_in(std.bytes.of_str("Name:\tmara\nState:\tR\n")) is .None
+}
+
+test "a line without a whole octal number tells no umask" {
+    for text in ["Umask:", "Umask:\t\n", "Umask:\t8\n", "Umask:\t0x7\n", "XUmask:\t0022\n", "Umask:\t77777777777\n"] {
+        assert umask_in(std.bytes.of_str(text)) is .None
+    }
+    assert umask_in(std.bytes.of_str("Umask:\t0022")) == .Some(0o022u32)
+}
+
+/// An embedded host reads the umask only from the status: one that holds none, or that cannot be read,
+/// gives none, where `Caller.current` would set the umask to learn it.
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+// @mara verifies REQ-NODE-LIBRARY
+test "an embedded host reads the umask only from the status" {
+    assert caller_umask(.Some(std.bytes.of_str("Name:\tnode\nUmask:\t0022\n"))) == .Some(0o022u32)
+    assert caller_umask(.Some(std.bytes.of_str("Name:\tnode\nState:\tR\n"))) is .None
+    assert caller_umask(.None) is .None
+    provide { std.sys.Host, std.os.Libc, C } {
+        let before = Caller.current().umask
+        let .Some(unchanged) = Caller.unchanged() else { assert false; return }
+        assert unchanged.umask == before
+    }
+}
+
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+test "this umask is the one a child inherits" {
+    provide { std.sys.Host, std.os.Libc, C } {
+        let command = std.sys.command("sh")
+        command.args.push("-c")
+        command.args.push("umask")
+        let printed = std.sys.Process.run(command)?.stdout
+        assert umask_in(std.bytes.of_str("Umask:$printed")) == .Some(Caller.current().umask)
+    }
+}
+
+priv fn mode_of(path: str) -> u32 needs { std.os.Libc } fails { std.os.Errno } {
+    std.sys.stat_mode(std.os.lstat(path)?).to_u32() & 0o7777u32
+}
+
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+// @mara verifies REQ-MINIMAL-REWRITE
+test "write gives a created file the caller's mode and keeps an existing one's" {
+    provide { std.sys.Host, std.os.Libc, C } {
+        let dir = std.r#test.TempDir.with_prefix("mara-caller")?
+        defer std.r#test.TempDir.close(move dir)?
+        let created = dir.join("created")?
+        let existing = dir.join("existing")?
+        std.sys.write_text(existing, "old")?
+        set_mode(std.bytes.of_str(existing), 0o640u32)?
+        provide { Requester.Served(served(0o002)) } {
+            write_file(std.bytes.of_str(created), std.bytes.of_str("new"))?
+            write_file(std.bytes.of_str(existing), std.bytes.of_str("new"))?
+        }
+        assert mode_of(created)? == 0o664u32
+        assert mode_of(existing)? == 0o640u32
+        assert std.sys.Fs.read_text(existing)? == "new"
+    }
+}
+
+test "directories and private files get the caller's modes" {
+    provide { std.sys.Host, std.os.Libc, C } {
+        let dir = std.r#test.TempDir.with_prefix("mara-caller")?
+        defer std.r#test.TempDir.close(move dir)?
+        let base = std.bytes.of_str(dir.path())
+        provide { Requester.Served(Caller { umask: 0o027u32, temp_dir: base }) } {
+            create_dir(std.bytes.of_str(dir.join("d")?))?
+            std.os.close(create_private(std.bytes.of_str(dir.join("p")?))?)?
+            assert (try create_dir(std.bytes.of_str(dir.join("d")?))) is .Err(_)
+            let one = std.text.from_utf8(create_temp_dir("mara-")?)?
+            let two = std.text.from_utf8(create_temp_dir("mara-")?)?
+            assert one != two && one.starts_with(dir.path())
+            assert mode_of(one)? == 0o700u32
+        }
+        assert mode_of(dir.join("d")?)? == 0o750u32
+        assert mode_of(dir.join("p")?)? & 0o177u32 == 0
+    }
+}

@@ -1,0 +1,188 @@
+/// Writes the messages of the server with their members in the order in which rmcp 3.10.0 writes them.
+/// Each is one JSON object without a line end.
+namespace mara.mcp
+
+/// The codes of JSON-RPC and MCP.
+priv const INVALID_REQUEST: i64 = -32600
+priv const METHOD_NOT_FOUND: i64 = -32601
+priv const INVALID_PARAMS: i64 = -32602
+priv const INTERNAL_ERROR: i64 = -32603
+priv const UNSUPPORTED_VERSION: i64 = -32022
+
+priv fn put_id(mut w: std.json.Writer, id: Id) {
+    match id {
+        .Number(number) => w.field_i64("id", number),
+        .Text(text) => w.field_str("id", text),
+    }
+}
+
+/// An answer to `id` whose result has the members that `body` writes.
+priv fn result(id: Id, body: (mut std.json.Writer) -> ()) -> std.bytes.Bytes {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("jsonrpc", "2.0")
+    put_id(mut w, id)
+    w.key("result")
+    w.begin_object()
+    body(mut w)
+    w.end_object()
+    w.end_object()
+    std.json.Writer.finish_bytes(move w)
+}
+
+priv fn put_error(mut w: std.json.Writer, code: i64, message: str) {
+    w.key("error")
+    w.begin_object()
+    w.field_i64("code", code)
+    w.field_str("message", message)
+}
+
+/// An error for `id`.
+priv fn error(id: Id, code: i64, message: str) -> std.bytes.Bytes {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("jsonrpc", "2.0")
+    put_id(mut w, id)
+    put_error(mut w, code, message)
+    w.end_object()
+    w.end_object()
+    std.json.Writer.finish_bytes(move w)
+}
+
+/// The answer to JSON that is no message.
+priv fn invalid_request() -> std.bytes.Bytes {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("jsonrpc", "2.0")
+    put_error(mut w, INVALID_REQUEST, "Invalid request")
+    w.end_object()
+    w.end_object()
+    std.json.Writer.finish_bytes(move w)
+}
+
+priv fn unsupported_version(id: Id, requested: str) -> std.bytes.Bytes {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("jsonrpc", "2.0")
+    put_id(mut w, id)
+    put_error(mut w, UNSUPPORTED_VERSION, "Unsupported protocol version")
+    w.key("data")
+    w.begin_object()
+    w.field_str("requested", requested)
+    put_versions(mut w, "supported")
+    w.end_object()
+    w.end_object()
+    w.end_object()
+    std.json.Writer.finish_bytes(move w)
+}
+
+priv fn put_versions(mut w: std.json.Writer, name: str) {
+    w.key(name)
+    w.begin_array()
+    for version in VERSIONS { w.str(version) }
+    w.end_array()
+}
+
+/// The members of a list that `modern` clients may cache. The list `name` follows.
+priv fn put_list_head(mut w: std.json.Writer, modern: bool) {
+    if modern {
+        w.field_str("resultType", "complete")
+        w.field_u64("ttlMs", 0)
+        w.field_str("cacheScope", "private")
+    }
+}
+
+/// An answer with the list `name`, which is empty.
+priv fn empty_list(id: Id, name: str, modern: bool) -> std.bytes.Bytes {
+    result(id) { mut w =>
+        put_list_head(mut w, modern)
+        w.key(name)
+        w.begin_array()
+        w.end_array()
+    }
+}
+
+priv fn tool_list(id: Id, tools: Vec<mara.cli.Tool>, modern: bool) -> std.bytes.Bytes {
+    result(id) { mut w =>
+        put_list_head(mut w, modern)
+        w.key("tools")
+        w.begin_array()
+        for tool in tools {
+            w.begin_object()
+            w.field_str("name", tool.name)
+            w.field_str("description", tool.description)
+            w.field("inputSchema", tool.input_schema)
+            w.end_object()
+        }
+        w.end_array()
+    }
+}
+
+priv fn completion(id: Id, modern: bool) -> std.bytes.Bytes {
+    result(id) { mut w =>
+        if modern { w.field_str("resultType", "complete") }
+        w.key("completion")
+        w.begin_object()
+        w.key("values")
+        w.begin_array()
+        w.end_array()
+        w.end_object()
+    }
+}
+
+priv fn tool_reply(id: Id, reply: mara.cli.Reply, modern: bool) -> std.bytes.Bytes {
+    result(id) { mut w =>
+        if modern { w.field_str("resultType", "complete") }
+        w.key("content")
+        w.begin_array()
+        w.begin_object()
+        w.field_str("type", "text")
+        w.field_str("text", reply.text)
+        w.end_object()
+        w.end_array()
+        w.field_bool("isError", reply.failed)
+    }
+}
+
+/// The one capability of the server: tools.
+priv fn put_capabilities(mut w: std.json.Writer) {
+    w.key("capabilities")
+    w.begin_object()
+    w.key("tools")
+    w.begin_object()
+    w.end_object()
+    w.end_object()
+}
+
+priv fn put_server_info(mut w: std.json.Writer, name: str, release: str) {
+    w.key(name)
+    w.begin_object()
+    w.field_str("name", "mara")
+    w.field_str("version", release)
+    w.end_object()
+}
+
+priv fn initialized(id: Id, version: str, release: str, guide: Guide) -> std.bytes.Bytes {
+    result(id) { mut w =>
+        w.field_str("protocolVersion", version)
+        put_capabilities(mut w)
+        put_server_info(mut w, "serverInfo", release)
+        if guide is .Ready { text: .Some(text) } { w.field_str("instructions", text) }
+    }
+}
+
+priv fn discovered(id: Id, release: str, guide: Guide) -> std.bytes.Bytes {
+    if guide is .Stopped { reason } { return instructions_failure(id, reason) }
+    result(id) { mut w =>
+        w.field_str("resultType", "complete")
+        put_versions(mut w, "supportedVersions")
+        put_capabilities(mut w)
+        if guide is .Ready { text: .Some(text) } { w.field_str("instructions", text) }
+        w.field_u64("ttlMs", 0)
+        w.field_str("cacheScope", "private")
+        w.key("_meta")
+        w.begin_object()
+        put_server_info(mut w, "io.modelcontextprotocol/serverInfo", release)
+        w.end_object()
+    }
+}

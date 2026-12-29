@@ -1,0 +1,180 @@
+/// The test operations, and the steps that they run in.
+namespace fixture
+
+pub shareable extern service Steps {
+    fn step(which: u32, input: [u8]) -> u64 = "fixture_step"
+}
+
+priv const HEAD: u32 = 1
+priv const PREPARE: u32 = 2
+priv const RUN: u32 = 3
+
+/// Runs in the library's own call, so a trap ends the step alone.
+@export("fixture_step") pub fn step(which: u32, input: [u8]) -> u64 {
+    provide { mara.Memory, Json.Std, Registry.Test, std.os.Libc } {
+        let answer: Vec<u8> = match which {
+            HEAD => {
+                let head = mara.daemon.read_head(input)
+                // A frame that no reader could classify.
+                assert !holds(input, "trap-head")
+                head.pack()
+            }
+            PREPARE => prepared(input).pack()
+            _ => ran(input).pack()
+        }
+        mara.step_result(answer)
+    }
+}
+
+priv fn holds(input: [u8], text: str) -> bool {
+    let text = std.bytes.of_str(text)
+    for from in 0..input.len {
+        if input.len - from >= text.len() && input[from..from + text.len()] == text.view_of() { return true }
+    }
+    false
+}
+
+priv fn contained(which: u32, input: [u8]) -> Option<Vec<u8>> needs { Steps, mara.Memory } {
+    mara.step_bytes(Steps.step(which, input))
+}
+
+/// The JSON reader of std. Mara provides the engine's.
+pub layer Json.Std: mara.daemon.Json {
+    fn read(bytes: [u8]) -> Result<std.json.Value, str> {
+        match (try std.json.Value.parse_bytes(bytes)) {
+            .Ok(value) => .Ok(value)
+            .Err(bad) => .Err("expected ${bad.expected} at byte ${bad.at}")
+        }
+    }
+}
+
+/// Each operation has one argument.
+pub layer Registry.Test: mara.daemon.Registry {
+    fn arguments(words: Vec<str>) -> Option<u64> {
+        match std.text.join(words, " ") {
+            "show" | "sleep" | "write" | "make" | "evaluate" | "large" | "trap-head" | "trap-prepare" | "trap-run" => .Some(1u64)
+            _ => .None
+        }
+    }
+    fn option_fault(_words: Vec<str>, _earlier: Vec<(str, str)>, name: str, _value: str) -> Option<str> { .Some("unknown option `$name`") }
+    fn takes_inputs(_words: Vec<str>) -> bool { false }
+    fn writes(words: Vec<str>, _options: Vec<str>) -> bool { words == ["write"] || words == ["make"] }
+}
+
+/// What a request runs, apart from its JSON.
+pub struct Plan { pub word: str, pub argument: str, pub cwd: Vec<u8>, pub caller: mara.daemon.Caller }
+
+pub fn plan_of(operation: mara.daemon.Operation) -> Plan {
+    Plan { word: operation.words[0].clone(), argument: operation.arguments[0].clone(), cwd: operation.cwd.clone(), caller: operation.caller.clone() }
+}
+
+pub fn Plan.pack(plan: Plan) -> Vec<u8> {
+    let p = mara.daemon.Packer.new()
+    p.text(plan.word)
+    p.text(plan.argument)
+    p.bytes(plan.cwd)
+    p.number(plan.caller.umask.to_u64())
+    p.bytes(plan.caller.temp_dir)
+    mara.daemon.Packer.finish(move p)
+}
+
+pub fn Plan.unpack(bytes: [u8]) -> Plan fails { mara.daemon.BadPack } {
+    let u = mara.daemon.Unpacker.new(bytes.to_vec())
+    let word = u.text()?
+    let argument = u.text()?
+    let cwd = u.bytes()?
+    let umask = u.number()?.to_u32()
+    Plan { word, argument, cwd, caller: mara.daemon.Caller { umask, temp_dir: u.bytes()? } }
+}
+
+priv fn prepared(frame: [u8]) -> mara.daemon.Prepared needs { mara.daemon.Json, mara.daemon.Registry } {
+    match (try mara.daemon.read_operation(frame)) {
+        .Err(why) => .Refused(why.message)
+        .Ok(operation) => {
+            assert operation.words[0] != "trap-prepare"
+            let root: Option<Vec<u8>> = match operation.project {
+                .Some(project) => .Some(mara.daemon.resolved(operation.cwd, project))
+                .None => .None
+            }
+            .Ready { root, plan: plan_of(operation).pack() }
+        }
+    }
+}
+
+/// The part of an operation that computes.
+priv fn ran(input: [u8]) -> mara.daemon.Reply {
+    let plan = Plan.unpack(input) catch { mara.daemon.BadPack { .. } => return reply("no plan", 1) }
+    match plan.word {
+        "trap-run" => {
+            let items: Vec<u64> = []
+            reply("${items[plan.argument.len()]}", 1)
+        }
+        "show" => reply("${plan.argument} in ${mara.daemon.shown(plan.cwd)} umask ${plan.caller.umask} temp ${mara.daemon.shown(plan.caller.temp_dir)}", 0)
+        "large" => reply(std.text.repeat("x", std.text.parse_u64(plan.argument) ?? 0), 0)
+        _ => reply(plan.word, 0)
+    }
+}
+
+pub fn reply(text: str, status: u8) -> mara.daemon.Reply {
+    mara.daemon.Reply { text: text.clone(), failed: status != 0, status, work: [("runs", 1)] }
+}
+
+priv fn number_in(text: str) -> i64 { std.text.parse_i64(text) ?? 0 }
+
+/// Makes a directory with a file, a private file and a directory.
+priv fn make(root: [u8]) needs { mara.daemon.Requester, mara.daemon.C, std.os.Libc } fails { std.os.Errno } {
+    mara.daemon.create_dir(root)?
+    mara.daemon.create_dir(mara.daemon.joined(root, std.bytes.of_str("directory")))?
+    mara.daemon.write_file(mara.daemon.joined(root, std.bytes.of_str("file")), std.bytes.of_str("made"))?
+    std.os.close(mara.daemon.create_private(mara.daemon.joined(root, std.bytes.of_str("private")))?)?
+}
+
+/// Runs a plan. What waits or owns something runs here, and what can trap in a step.
+pub fn run(plan: Plan) -> mara.daemon.Outcome needs { Steps, mara.Memory, mara.daemon.C, std.os.Libc, std.sys.Clock } {
+    match plan.word {
+        // The argument is the time in milliseconds.
+        "sleep" => std.sys.Clock.sleep(std.time.millis(number_in(plan.argument)))
+        // Writes slowly, so that a stop meets it.
+        "write" => {
+            std.sys.Clock.sleep(std.time.millis(1500))
+            let written = provide { mara.daemon.Requester.Served(plan.caller.clone()) } {
+                try mara.daemon.write_file(mara.daemon.resolved(plan.cwd, std.bytes.of_str(plan.argument)), std.bytes.of_str("written"))
+            }
+            if written is .Err(e) { return .Done(reply(mara.daemon.os_text(e.code), 1)) }
+        }
+        "make" => {
+            let root = mara.daemon.resolved(plan.cwd, std.bytes.of_str(plan.argument))
+            let made = provide { mara.daemon.Requester.Served(plan.caller.clone()) } { try make(root) }
+            if made is .Err(e) { return .Done(reply(mara.daemon.os_text(e.code), 1)) }
+        }
+        _ => ()
+    }
+    let .Some(bytes) = contained(RUN, plan.pack()) else { return .Lost }
+    match (try mara.daemon.Reply.unpack(bytes)) { .Ok(reply) => .Done(reply), .Err(_) => .Lost }
+}
+
+/// Holds a directory until the daemon cancels its evaluations, as a rule evaluation holds its own.
+priv fn evaluate(plan: Plan, evaluations: mara.daemon.Evaluations) -> mara.daemon.Outcome needs { mara.daemon.C, std.os.Libc, std.sys.Clock } {
+    if !evaluations.begin() { return .Done(reply("cancelled before it began", 1)) }
+    let made = provide { mara.daemon.Requester.Served(plan.caller.clone()) } { try mara.daemon.create_temp_dir("evaluation-") }
+    if made is .Ok(directory) {
+        while !evaluations.is_cancelled() { std.sys.Clock.sleep(std.time.millis(5)) }
+        // Long enough for a stop that does not wait to leave the directory.
+        std.sys.Clock.sleep(std.time.millis(200))
+        let _ = try std.os.rmdir_bytes(directory)
+    }
+    evaluations.end()
+    .Done(reply("cancelled", 1))
+}
+
+pub layer Handler.Test: mara.daemon.Handler needs { Steps, mara.Memory, mara.daemon.C, std.os.Libc, std.sys.Clock } {
+    fn head(frame: [u8]) -> Option<mara.daemon.Head> { (try mara.daemon.Head.unpack(contained(HEAD, frame)?)).ok() }
+    fn prepare(frame: [u8]) -> Option<mara.daemon.Prepared> { (try mara.daemon.Prepared.unpack(contained(PREPARE, frame)?)).ok() }
+    fn run(plan: [u8], evaluations: mara.daemon.Evaluations) -> mara.daemon.Outcome {
+        let plan = Plan.unpack(plan) catch { mara.daemon.BadPack { .. } => return .Lost }
+        if plan.word == "evaluate" { evaluate(plan, evaluations) } else { fixture.run(plan) }
+    }
+    // The fixture keeps nothing between requests.
+    fn open(_root: [u8]) {}
+    fn forget(_root: [u8]) {}
+}

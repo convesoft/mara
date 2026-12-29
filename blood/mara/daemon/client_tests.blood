@@ -1,0 +1,7 @@
+namespace mara.daemon
+
+test "a lost request names its daemon and its operation" {
+    let rest = "The request was not run again; a write may be left interrupted, which `mara project validate` reports"
+    assert lost_message(["item", "delete"], .Some(7), "why") == "the daemon (process 7) gave no answer to `item delete`: why. $rest"
+    assert lost_message(["get"], .None, "why") == "the daemon gave no answer to `get`: why. $rest"
+}

@@ -1,0 +1,109 @@
+/// `mara daemon status`, `start` and `stop`, and a document operation as a client of the daemon.
+namespace mara
+
+/// This build's key, and its place or why no daemon can run.
+priv fn target() -> (str, Result<mara.daemon.Runtime, str>) needs { std.os.Libc, std.sys.Env } fails { mara.cli.Failure } {
+    let build = mara.daemon.Build.current() catch {
+        why => fail mara.cli.Failure.io("cannot examine the running executable: ${why.message}")
+    }
+    let key = build.key()
+    match (try mara.daemon.Runtime.find(key)) {
+        .Ok(runtime) => (key, .Ok(runtime))
+        .Err(why) => (key, .Err(why.message))
+    }
+}
+
+priv fn io(why: mara.daemon.Fault) -> mara.cli.Failure { mara.cli.Failure.io(why.message.clone()) }
+
+pub fn daemon_status() -> mara.cli.Response
+    needs { mara.daemon.Json, mara.daemon.C, std.os.Libc, std.sys.Env, std.sys.Clock } fails { mara.cli.Failure }
+{
+    let (key, runtime) = target()?
+    let found: Option<mara.daemon.Running> = match runtime {
+        .Ok(runtime) => mara.daemon.status(runtime, key) catch { why => fail io(why) }
+        .Err(_) => .None
+    }
+    mara.cli.status_response(runtime, found)
+}
+
+pub fn daemon_stop() -> mara.cli.Response
+    needs { mara.daemon.Json, mara.daemon.C, std.os.Libc, std.sys.Env, std.sys.Clock } fails { mara.cli.Failure }
+{
+    let (key, runtime) = target()?
+    let stopped: Option<mara.daemon.Stopped> = match runtime {
+        .Ok(runtime) => mara.daemon.stop(runtime, key) catch { why => fail io(why) }
+        .Err(_) => .None
+    }
+    mara.cli.stopped_response(stopped)
+}
+
+/// Starts the daemon unless it runs. It opens the session of the project that `args` select, if any.
+pub fn daemon_start(args: mara.cli.Args, project: Option<Vec<u8>>, cwd: Result<Vec<u8>, str>) -> mara.cli.Response
+    needs {
+        mara.daemon.Handler, mara.daemon.Json, mara.daemon.C, Hooks, std.os.Libc, std.sys.Env, std.sys.Signals,
+        std.sys.Threads, std.sys.Clock, std.sys.Process,
+    }
+    fails { mara.cli.Failure }
+{
+    let wanted: Option<(Vec<str>, Vec<str>)> = match mara.cli.wanted_listener(args) {
+        .Some((origins, paths)) => .Some((origins, allowed_roots(paths, cwd)?))
+        .None => .None
+    }
+    let (key, found) = target()?
+    let runtime = match found {
+        .Ok(runtime) => runtime
+        .Err(reason) => fail mara.cli.Failure.io("the daemon cannot run: $reason; every call runs in direct mode")
+    }
+    if wanted is .Some((origins, projects)) {
+        let running: Option<mara.daemon.Running> = mara.daemon.status(runtime, key) catch { why => fail io(why) }
+        let .Some(running) = running else { fail mara.cli.Failure.no_listener() }
+        mara.cli.check_listener(running.pid, running.http, origins, projects)?
+        return mara.cli.started_response(mara.daemon.Started { started: false, pid: running.pid, http: running.http })
+    }
+    // Before the fork: the daemon runs in `/`.
+    let root: Option<Vec<u8>> = match cwd { .Ok(cwd) => find_root(cwd, project), .Err(_) => .None }
+    let started = mara.daemon.start(runtime, key, root) catch { why => fail io(why) }
+    mara.cli.started_response(started)
+}
+
+priv fn refused_root(path: str, why: str) -> mara.cli.Failure { mara.cli.Failure.usage("`--allow-project`: `$path` $why") }
+
+/// The canonical paths of the directories that `--allow-project` names.
+priv fn allowed_roots(paths: Vec<str>, cwd: Result<Vec<u8>, str>) -> Vec<str> needs { mara.daemon.C, std.os.Libc } fails { mara.cli.Failure } {
+    let base = match cwd { .Ok(path) => path, .Err(why) => fail mara.cli.Failure.io("cannot read the working directory: $why") }
+    let roots: Vec<str> = []
+    for path in paths {
+        let root = canonical(mara.daemon.resolved(base, std.bytes.of_str(path))) catch {
+            std.os.Errno { code } => fail refused_root(path, "cannot be resolved: ${mara.daemon.os_text(code)}")
+        }
+        if !names_directory(root) { fail refused_root(path, "names no directory") }
+        roots.push(std.text.from_utf8(root) catch { _ => fail refused_root(path, "is not UTF-8") })
+    }
+    roots
+}
+
+/// Runs `request` for a client: through the daemon of this build when one runs, otherwise here, after
+/// starting one for the next. `.None` when a defect ended it here.
+// @mara implements REQ-FIRST-CALL-IN-PROCESS
+// @mara implements REQ-SAME-RESULT-ON-EVERY-HOST
+pub fn run_as_client(request: mara.daemon.Operation) -> Option<mara.daemon.Reply>
+    needs { Steps, Memory, mara.daemon.Json, mara.daemon.C, std.os.Libc, std.sys.Env, std.sys.Clock }
+{
+    match mara.daemon.dispatch(request, mara.cli.work_counts()) {
+        .Answered(reply) => return .Some(reply)
+        .Lost { pid, why } => {
+            let failure = mara.cli.Failure.lost(mara.daemon.lost_message(request.words, pid, why))
+            let reply = mara.cli.Reply.new(.Err(failure), request.json)
+            return .Some(mara.daemon.Reply { text: reply.text.clone(), failed: true, status: reply.status, work: [] })
+        }
+        // This process ends right after its request and leaves the launcher to the system.
+        .Not { start } => if start {
+            let project: Option<str> = match request.project { .Some(path) => .Some(mara.daemon.shown(path)), .None => .None }
+            let _ = mara.daemon.start_daemon(project)
+        }
+    }
+    run_here(request)
+}
+
+/// Runs `request` in this process, in a step of its own.
+pub fn run_here(request: mara.daemon.Operation) -> Option<mara.daemon.Reply> needs { Steps, Memory } { run_plan(request.pack()) }

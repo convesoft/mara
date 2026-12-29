@@ -7,7 +7,9 @@
 // answers yet. Every command line comes from the usage that RUST prints: each operation with too few
 // and too many arguments, and each option without a value, twice, inline and with every value below.
 // A refusal must have the same bytes and status. A line that Rust accepts then fails there for want
-// of a project, and the port must name the same operation as not ported.
+// of a project, and the port must name the same operation as not ported. The commands of the daemon and
+// `mcp` are ported: the first answer as in Rust that no daemon can run here, and the second serves an
+// empty input. `dev verify daemon` and `dev verify mcp` run them.
 //
 // `project convert` stays in Rust (ADR-PORT-CONVERSION). Rust must list it in the usage, among the
 // operations of `project` and as a tool, each once, before the comparison leaves it out. The port
@@ -118,6 +120,9 @@ class Comparison {
   differences = [];
   refused = 0;
   accepted = 0;
+  /** Those of `accepted` that the port runs, and the operations that they name. */
+  ported = 0;
+  commands = new Set();
   /** Those of `accepted` that Rust refuses with the operation. */
   leftToOperation = 0;
 
@@ -153,7 +158,8 @@ async function compareLine(result, { rust, port }, line, scratch) {
     ? JSON.parse(expected.stdout).error.message
     : expected.stderr.replace(/^mara: error\[[^\]]+\]: /, "");
   const later = OF_THE_OPERATION.some((form) => form.test(message));
-  if ((expected.status === 2 && code === "invalid-argument" && !later) || !namesOperation(line)) {
+  const words = namesOperation(line);
+  if ((expected.status === 2 && code === "invalid-argument" && !later) || !words) {
     result.refused += 1;
     // Only the usage names the operation that stays in Rust.
     const usage = expected.stdout.startsWith("Usage: ");
@@ -162,8 +168,14 @@ async function compareLine(result, { rust, port }, line, scratch) {
     return;
   }
   result.accepted += 1;
+  if (words === "mcp" || words.startsWith("daemon ")) {
+    result.ported += 1;
+    result.commands.add(words);
+    // The input is empty, so both MCP servers end at once.
+    result.same(line.map(String), expected, actual);
+    return;
+  }
   if (later) result.leftToOperation += 1;
-  const words = namesOperation(line);
   const refusal = `this build in Blood does not run \`${words}\` yet; use the Rust build`;
   // From the line, never from the answer: the port must choose the format that was asked for.
   const json = line.some(
@@ -427,9 +439,14 @@ async function main() {
       console.error(
         `${JSON.stringify(id)}\n  expected: ${JSON.stringify(wanted)}\n  actual:   ${JSON.stringify(actual)}`,
       );
-    const count = ({ refused, accepted, leftToOperation }) => ({
+    if (lines.commands.size !== 4)
+      throw new Error(
+        `of the ported operations, the lines run only ${[...lines.commands].join(", ") || "none"}`,
+      );
+    const count = ({ refused, accepted, ported, leftToOperation }) => ({
       refused,
       accepted,
+      ported,
       leftToOperation,
     });
     const report = { operations: operations.length, lines: count(lines), calls: count(tools) };

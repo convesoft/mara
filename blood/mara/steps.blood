@@ -1,0 +1,81 @@
+/// The steps of the program (`ADR-PORT-CALLS`). What can trap for one request runs in a step: an
+/// export that the program calls through C, so that a trap ends that request alone. The caller of a
+/// step, its supervisor, keeps every connection, file and process, and closes them after a trap too.
+namespace mara
+
+/// Both programs export `answer_step` under this name.
+pub shareable extern service Steps {
+    fn step(which: u32, input: [u8]) -> u64 = "mara_step"
+}
+
+/// Reads what the daemon must know of a frame.
+priv const HEAD: u32 = 1
+/// Reads and checks an operation request.
+priv const PREPARE: u32 = 2
+/// Runs one operation.
+priv const RUN: u32 = 3
+/// Answers a call of an MCP client.
+pub const CALL: u32 = 4
+/// Writes the instructions of the MCP server.
+pub const GUIDE: u32 = 5
+
+/// What a step does with `input`, to the address of its answer.
+// @mara implements ADR-PORT-CALLS
+pub fn answer_step(which: u32, input: [u8]) -> u64 needs { Memory } {
+    provide { Json.Engine, mara.cli.Registry.Table } {
+        step_result(match which {
+            HEAD => mara.daemon.read_head(input).pack()
+            PREPARE => (match (try mara.daemon.read_operation(input)) {
+                .Ok(operation) => mara.daemon.Prepared.Ready { root: .None, plan: operation.pack() }
+                .Err(why) => mara.daemon.Prepared.Refused(why.message)
+            }).pack()
+            RUN => {
+                // Only this program packs one. Without an answer, the caller reports a defect.
+                let request = mara.daemon.Operation.unpack(input) catch { mara.daemon.BadPack { .. } => return 0 }
+                mara.cli.run_request(request).pack()
+            }
+            CALL => mara.mcp.answer_call(input)
+            GUIDE => mara.mcp.guide(input)
+            _ => return 0
+        })
+    }
+}
+
+/// The JSON reader of the engine.
+pub layer Json.Engine: mara.daemon.Json {
+    fn read(bytes: [u8]) -> Result<std.json.Value, str> {
+        match (try engine.json.read(bytes)) { .Ok(value) => .Ok(value), .Err(why) => .Err(why.message()) }
+    }
+}
+
+priv fn contained(which: u32, input: [u8]) -> Option<Vec<u8>> needs { Steps, Memory } {
+    step_bytes(Steps.step(which, input))
+}
+
+/// Runs a packed request. Its process does this, and so does the daemon.
+priv fn run_plan(plan: [u8]) -> Option<mara.daemon.Reply> needs { Steps, Memory } {
+    (try mara.daemon.Reply.unpack(contained(RUN, plan)?)).ok()
+}
+
+/// The operations of Mara, as the daemon runs them. It keeps nothing between requests yet: `open` and
+/// `forget` are for the caches of a session.
+// @mara implements REQ-SAME-RESULT-ON-EVERY-HOST
+pub layer Handler.Mara: mara.daemon.Handler needs { Steps, Memory, mara.daemon.Json, mara.daemon.C, std.os.Libc } {
+    fn head(frame: [u8]) -> Option<mara.daemon.Head> { (try mara.daemon.Head.unpack(contained(HEAD, frame)?)).ok() }
+    fn prepare(frame: [u8]) -> Option<mara.daemon.Prepared> {
+        let answer = contained(PREPARE, frame)?
+        match (try mara.daemon.Prepared.unpack(move answer)) {
+            .Ok(.Ready { plan, .. }) => {
+                let operation = mara.daemon.Operation.unpack(plan) catch { mara.daemon.BadPack { .. } => return .None }
+                .Some(.Ready { root: find_root(operation.cwd, operation.project), plan: plan.clone() })
+            }
+            .Ok(.Refused(why)) => .Some(.Refused(why.clone()))
+            .Err(_) => .None
+        }
+    }
+    fn run(plan: [u8], _evaluations: mara.daemon.Evaluations) -> mara.daemon.Outcome {
+        match run_plan(plan) { .Some(reply) => .Done(reply), .None => .Lost }
+    }
+    fn open(_root: [u8]) {}
+    fn forget(_root: [u8]) {}
+}
