@@ -1,7 +1,7 @@
 namespace engine.code
 
 // How the work of scanning a code file and of linking its markers grows with the file and with what a host says
-// that its grammar found, in steps of Blood's own machine, as in toml_growth_tests.blood. No grammar gives most of
+// that its grammar found, counted as in scaling_tests.blood. No grammar gives most of
 // these ranges, but a host must not be able to stop Mara with them.
 
 @derive(Copy, Eq, Show)
@@ -53,24 +53,24 @@ priv fn repeated(part: str, count: u64) -> str {
     text
 }
 
-priv fn basic_steps(text: str) -> u64 {
-    let start = std.perf.steps()
+priv fn basic_work(text: str, meter: growth.Meter) -> u64 {
+    let start = meter.now()
     let _ = ScannedFile.scan(text, ["//", "/*", "*"], mut engine.WorkCounts {})
-    std.perf.steps() - start
+    meter.now() - start
 }
 
-priv fn syntax_steps(text: str, syntax: Syntax) -> u64 {
-    let start = std.perf.steps()
+priv fn syntax_work(text: str, syntax: Syntax, meter: growth.Meter) -> u64 {
+    let start = meter.now()
     let file = ScannedFile.scan_syntax(text, ["//"], syntax, mut engine.WorkCounts {})
     for line in 1..=file.lines { let _ = file.owner(line) }
-    std.perf.steps() - start
+    meter.now() - start
 }
 
-/// The steps of the scan alone.
-priv fn scan_steps(text: str, syntax: Syntax) -> u64 {
-    let start = std.perf.steps()
+/// The work of the scan alone.
+priv fn scan_work(text: str, syntax: Syntax, meter: growth.Meter) -> u64 {
+    let start = meter.now()
     let _ = ScannedFile.scan_syntax(text, ["#"], syntax, mut engine.WorkCounts {})
-    std.perf.steps() - start
+    meter.now() - start
 }
 
 /// A declaration, test and module at `at`.
@@ -81,7 +81,7 @@ priv fn Syntax.define(mut syntax: Syntax, at: engine.Span) {
     syntax.modules.push(NamedModule { module: node.clone(), file: "f" })
 }
 
-priv fn body_steps(part: str, count: u64) -> u64 {
+priv fn body_work(part: str, count: u64, meter: growth.Meter) -> u64 {
     let text = repeated(part, count)
     let query = GrammarQuery.new(["test.definition", "test.name", "test.open", "test.close"], [[]])
     let matches: Vec<GrammarMatch> = []
@@ -92,9 +92,9 @@ priv fn body_steps(part: str, count: u64) -> u64 {
         let close = over(at + part.len() - 2, at + part.len() - 1)
         matches.push(GrammarMatch { pattern: 0, captures: [GrammarCapture { name: 3, span: close, parent_start: .None }] })
     }
-    let start = std.perf.steps()
+    let start = meter.now()
     let _ = syntax_of(text, query, [], matches)
-    std.perf.steps() - start
+    meter.now() - start
 }
 
 priv fn marked(count: u64) -> CodeLayer {
@@ -104,13 +104,13 @@ priv fn marked(count: u64) -> CodeLayer {
     CodeLayer.new([CodeFile { path: "a", key: engine.Digest.of_bytes("k"), scanned, pinned: false }], [], [])
 }
 
-priv fn Growing.steps(growing: Growing, count: u64) -> u64 {
+priv fn Growing.work(growing: Growing, count: u64, meter: growth.Meter) -> u64 {
     let syntax = Syntax {}
     match growing {
-        .MarkedLines => basic_steps(repeated("a // @mara implements REQ-A\n", count))
-        .CommentsOfOneLine => basic_steps(repeated("/* a */ /* @mara a B-C */ ", count))
-        .WordsOfOneMarker => basic_steps("// @mara ${repeated("@mara ", count)}")
-        .PrefixesAtEachByte => basic_steps("${repeated("* ", count)}@mara a B-C")
+        .MarkedLines => basic_work(repeated("a // @mara implements REQ-A\n", count), meter)
+        .CommentsOfOneLine => basic_work(repeated("/* a */ /* @mara a B-C */ ", count), meter)
+        .WordsOfOneMarker => basic_work("// @mara ${repeated("@mara ", count)}", meter)
+        .PrefixesAtEachByte => basic_work("${repeated("* ", count)}@mara a B-C", meter)
         .Siblings => {
             let part = "// @mara a B-C\n#[a]\nfn a\n\n"
             for i in 0..count {
@@ -119,19 +119,19 @@ priv fn Growing.steps(growing: Growing, count: u64) -> u64 {
                 syntax.attributes.push(over(at + 15, at + 19))
                 syntax.define(over(at + 20, at + 24))
             }
-            syntax_steps(repeated(part, count), syntax)
+            syntax_work(repeated(part, count), syntax, meter)
         }
         .Nested => {
             for i in 0..count {
                 syntax.define(over(i * 2, count * 4 - i * 2))
                 syntax.comments.push(over(count * 2 + i * 2, count * 2 + i * 2 + 1))
             }
-            syntax_steps(repeated("{\n", count * 2), syntax)
+            syntax_work(repeated("{\n", count * 2), syntax, meter)
         }
         .OverlappingComments => {
             let text = "${repeated("a\n", count)}// @mara a B-C\n"
             for i in 0..count { syntax.comments.push(over(i * 2, text.len())) }
-            syntax_steps(text, syntax)
+            syntax_work(text, syntax, meter)
         }
         .IndentedComments => {
             // The columns fall from 9 to 0 again and again, and all of the comments end the node.
@@ -143,7 +143,7 @@ priv fn Growing.steps(growing: Growing, count: u64) -> u64 {
             }
             for _ in 0..count { syntax.define(over(0, text.len())) }
             for i in 0..count { syntax.define(over(0, text.len() - i)) }
-            syntax_steps(text, syntax)
+            syntax_work(text, syntax, meter)
         }
         .Blanks => {
             let text = "a${repeated(" \n", count)}"
@@ -152,7 +152,7 @@ priv fn Growing.steps(growing: Growing, count: u64) -> u64 {
                 syntax.define(over(i + 1, text.len()))
                 syntax.comments.push(over(i + 1, i + 2))
             }
-            syntax_steps(text, syntax)
+            syntax_work(text, syntax, meter)
         }
         .EqualStarts => {
             for i in 1..=count {
@@ -160,14 +160,14 @@ priv fn Growing.steps(growing: Growing, count: u64) -> u64 {
                 syntax.comments.push(over(0, i))
                 syntax.define(over(0, i))
             }
-            syntax_steps(repeated("a", count), syntax)
+            syntax_work(repeated("a", count), syntax, meter)
         }
         .TestsOfOneLine => {
             for i in 0..count {
                 syntax.define(over(i, i + 1))
                 syntax.define(over(i, i + 1))
             }
-            syntax_steps(repeated("a", count), syntax)
+            syntax_work(repeated("a", count), syntax, meter)
         }
         .HiddenTests => {
             for i in 0..count {
@@ -175,21 +175,21 @@ priv fn Growing.steps(growing: Growing, count: u64) -> u64 {
                 syntax.excluded.push(over(i, count * 2 - i))
                 syntax.namespaces.push(Named { name: "", span: over(i * 2, i * 2 + 1) })
             }
-            syntax_steps(repeated("a\n", count), syntax)
+            syntax_work(repeated("a\n", count), syntax, meter)
         }
-        .Bodies => body_steps("@test a {\n  a\n\n}\n", count)
-        .OpenBodies => body_steps("@test a {\n  a\n  }\n", count)
+        .Bodies => body_work("@test a {\n  a\n\n}\n", count, meter)
+        .OpenBodies => body_work("@test a {\n  a\n  }\n", count, meter)
         .Links => {
             let layer = marked(count)
             let targets = CodeTargets.new()
             for i in 0..count { targets.add("a", ["REQ-B${1000 + i}"]) }
             targets.add("a", ["REQ-A"])
             let schema = engine.schema.parse_schema("s", "format_version = 1\nstatuses = ['a']\n[types.a]\nid_prefix = 'A-'\ndescription = 'd'\n[relations.implements]\ninverse = 'i'\ndescription = 'd'\ntargets = { code = ['a'] }\n").0
-            let start = std.perf.steps()
+            let start = meter.now()
             let links = CodeLinks.new(layer, schema, targets, engine.Digest.of_bytes("s"))
-            let steps = std.perf.steps() - start
+            let spent = meter.now() - start
             assert links.links.len() == count * 2 && links.incoming(count).len() == count
-            steps
+            spent
         }
         .Layers => {
             let files: Vec<CodeFile> = []
@@ -197,58 +197,82 @@ priv fn Growing.steps(growing: Growing, count: u64) -> u64 {
                 let scanned = ScannedFile.scan("", ["//"], mut engine.WorkCounts {})
                 files.push(CodeFile { path: "src/${1000 + i * 7 % count}", key: engine.Digest.of_bytes("k"), scanned, pinned: false })
             }
-            let start = std.perf.steps()
+            let start = meter.now()
             let layer = CodeLayer.new(files, [], [])
-            let steps = std.perf.steps() - start
+            let spent = meter.now() - start
             assert layer.files().len() == count
-            steps
+            spent
         }
         .Renames => {
             let layer = marked(count)
-            let start = std.perf.steps()
+            let start = meter.now()
             let edits = try { rename(layer, "REQ-A", "REQ-LONGER")? } catch { RenameRefused { path } => { assert path == ""; [] } }
-            let steps = std.perf.steps() - start
+            let spent = meter.now() - start
             assert edits.len() == 1
-            steps
+            spent
         }
     }
 }
 
 // Blood runs each test with the seeds 0 to 7, and each has three of the cases.
-// @mara verifies REQ-NEAR-LINEAR-SCALING
-test "code_files_growth_per_doubling" (seed: u64, mut t: std.Tape) {
-    let _ = t.pick(1)
+priv fn code_files(seed: u64, meter: growth.Meter) -> str {
     let slow = Vec.new<str>()
     for i in 0..3 {
         let growing = GROWING[(seed * 3 + i) % GROWING.len()]
-        let before = growing.steps(100)
-        assert before > 100
+        let before = growing.work(100, meter)
+        assert meter.visited(before, 101)
         for count in [200u64, 400] {
-            let steps = growing.steps(count)
-            if steps * 10 > before * 23 { slow.push("$growing $count times: $steps after $before") }
-            before = steps
+            let spent = growing.work(count, meter)
+            if !meter.within(before, spent, 23) { slow.push("$growing $count times: $spent after $before") }
+            before = spent
         }
     }
-    assert std.text.join(slow, ", ") == ""
+    std.text.join(slow, ", ")
 }
 
-// Nested declarations that all contain a comment and the blank space after it do not each read that space. The
-// declarations and the text are those of `ends_nested_declarations_in_time_proportional_to_the_file` in Rust, which
-// allows ten times the time. Blood stops a case after 200 million steps, before ten times the 52 million of this
-// scan, so a scan that slow would end without a verdict. Twice the steps is stricter, and can fail here.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "code_files_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    assert code_files(seed, growth.steps()) == ""
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "code_files_bytes_growth_per_doubling" (seed: u64) { assert code_files(seed, growth.bytes()) == "" }
+
+/// The work of the scan of nested declarations that all contain a comment and the blank space after it, first
+/// without the comment and then with it. The declarations and the text are those of
+/// `ends_nested_declarations_in_time_proportional_to_the_file` in Rust. `reference/code/elapsed_tests.blood`
+/// asks for its time.
+priv fn nested_declarations(meter: growth.Meter) -> (u64, u64) {
+    let depth: u64 = 2000
+    let text = "${"a".repeat(depth)}\n#${" \n".repeat(200_000)}\nx"
+    let syntax = Syntax {}
+    for at in 0..depth { syntax.declarations.push(SyntaxDeclaration { name: "a", span: over(at, text.len()), parent_start: .None }) }
+    let without = scan_work(text, syntax, meter)
+    assert meter.visited(without, text.len() + 1)
+    syntax.comments.push(over(depth + 1, depth + 2))
+    (without, scan_work(text, syntax, meter))
+}
+
+/// What to say when the scan with the comment takes `times` the work of the other, or more.
+priv fn slower(without: u64, with: u64, times: u64) -> str {
+    if with < without * times { "" } else { "with the comment: $with after $without" }
+}
+
+// The declarations do not each read the blank space. Rust allows ten times the time. Blood stops a case after 200
+// million steps, before ten times the 52 million of this scan, so a scan that slow would end without a verdict.
+// Twice the steps is stricter, and can fail here.
 // @mara verifies REQ-NEAR-LINEAR-SCALING
 test "nested declarations end in work proportional to the file" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
     // The seed changes nothing.
     if seed > 0 { return }
-    let depth: u64 = 2000
-    let text = "${"a".repeat(depth)}\n#${" \n".repeat(200_000)}\nx"
-    let syntax = Syntax {}
-    for at in 0..depth { syntax.declarations.push(SyntaxDeclaration { name: "a", span: over(at, text.len()), parent_start: .None }) }
-    let without = scan_steps(text, syntax)
-    assert without > text.len()
-    syntax.comments.push(over(depth + 1, depth + 2))
-    let with = scan_steps(text, syntax)
-    let slow = if with < without * 2 { "" } else { "with the comment: $with after $without" }
-    assert slow == ""
+    let (without, with) = nested_declarations(growth.steps())
+    assert slower(without, with, 2) == ""
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "nested declarations end in bytes proportional to the file" {
+    let (without, with) = nested_declarations(growth.bytes())
+    assert slower(without, with, 2) == ""
 }

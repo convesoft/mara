@@ -6,4 +6,5 @@
 Package {
     name: "tomlread"
     caps: []
+    test_deps: [Dep { name: "growth", caps: [] }]
 }

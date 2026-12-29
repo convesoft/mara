@@ -8,4 +8,5 @@ Package {
     name: "cmark"
     caps: []
     deps: [Dep { name: "textnorm", caps: [] }]
+    test_deps: [Dep { name: "growth", caps: [] }]
 }

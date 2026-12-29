@@ -10,7 +10,7 @@
 // {id, expected, actual} for each check and exits as `dev verify cli` does.
 //
 // Needs Blood, Clang, `wasm-ld`, Git and Cargo. The first run downloads six Unicode files. Takes
-// 20 s for 34 checks including every Unicode scalar value in context. Rows in
+// 20 s for 35 checks including every Unicode scalar value in context. Rows in
 // `target/verify/unicode.json`.
 //
 // @mara verifies ADR-PORT-TEXT
@@ -28,6 +28,7 @@ const PROBES = ["textprobe", "textprobe_host", "textprobe_web"];
 /** Every scalar value: every code point but the surrogates. */
 const SCALARS = 0x110000 - 0x800;
 const WORK_TEST = "textnorm.the work grows in step with the text";
+const BYTES_TEST = "textnorm.the bytes grow in step with the text";
 
 /** Each must fail the tests of `textnorm`: a name, a file, its text and what replaces it. */
 const FAULTS = [
@@ -360,15 +361,21 @@ async function checkFaults(copy) {
     const { status, refused, failed } = await testsOf(damaged);
     return [name, { status, refused, found: failed.length > 0 }];
   });
-  // One that changes no answer, so that only the counted work can show it.
+  // Two that change no answer, so that only the counted work can show them. The second is a copy, which is
+  // a single step.
   const slow = new Copy(path.join(copy.scratch, "slow"), "first");
   const scan = "if d.c == 0x3a3 {";
   slow.edit("blood/textnorm/textnorm.blood", scan, `let _ = cased_from(s, i)\n        ${scan}`);
   const rescans = testsOf(slow);
+  const copying = new Copy(path.join(copy.scratch, "copying"), "first");
+  const text = "let copy = s.clone()\n        i = std.num.min(i, copy.len())";
+  copying.edit("blood/textnorm/textnorm.blood", scan, `${text}\n        ${scan}`);
+  const copies = testsOf(copying);
   copy.row("faults/none", { status: 0, refused: 0, failed: [] }, await intact);
   for (const [name, actual] of await Promise.all(planted))
     copy.row(`faults/${name}`, { status: 1, refused: 0, found: true }, actual);
   copy.row("faults/rescans-a-run", { status: 1, refused: 0, failed: [WORK_TEST] }, await rescans);
+  copy.row("faults/copies-a-text", { status: 1, refused: 0, failed: [BYTES_TEST] }, await copies);
 }
 
 /** A malformed seed is an error of the caller, not a comparison with some other seed. */

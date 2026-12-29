@@ -1,20 +1,18 @@
 namespace predicates
 
-/// The steps of Blood's own machine to read `written`, and to search `text` with it. The search
+/// The work to read `written`, and to search `text` with it. The search
 /// must find nothing, so that it reads the whole text.
-priv fn work(written: str, text: [u8]) -> (u64, u64) fails { regex.Refused } {
-    let start = std.perf.steps()
+priv fn work(written: str, text: [u8], meter: growth.Meter) -> (u64, u64) fails { regex.Refused } {
+    let start = meter.now()
     let matcher = expression(written)?
-    let ready = std.perf.steps()
+    let ready = meter.now()
     assert !matcher.found_in(text)
-    (ready - start, std.perf.steps() - ready)
+    (ready - start, meter.now() - ready)
 }
 
-// Only a test with a tape runs in that machine, which counts steps. It draws nothing. Blood keeps
-// no verdict of a test that reads the count, so these stand apart from the pure tests.
-// @mara verifies ADR-PORT-PREDICATES
-test "a search grows in step with the text" (seed: u64, mut t: std.Tape) {
-    let _ = t.pick(1)
+// ../growth/growth.blood says what is counted, and why two tests ask. Those with a tape draw nothing. Blood
+// keeps no verdict of a test that reads a count, so these stand apart from the pure tests.
+priv fn searches(seed: u64, meter: growth.Meter) fails { regex.Refused } {
     // Expressions with many ways through one text, which a search that tries each would not end.
     let many = [
         "(?:a|a|aa)*b", "(?:(?:a*)*)*b", "a*a*a*a*b", "(?:a+)+$", "a{0,30}b", "\\b(?:a?){9}b",
@@ -26,28 +24,51 @@ test "a search grows in step with the text" (seed: u64, mut t: std.Tape) {
         text.push('c')
         texts.push(move text)
     }
-    let (once, twice) = (work(written, texts[0])?.1, work(written, texts[1])?.1)
-    assert once > 400 && twice * 10 <= once * 21
+    let (once, twice) = (work(written, texts[0], meter)?.1, work(written, texts[1], meter)?.1)
+    assert meter.visited(once, 401) && meter.within(once, twice, 21)
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a search grows in step with the text" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    searches(seed, growth.steps())?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "the bytes of a search grow in step with the text" (seed: u64) { searches(seed, growth.bytes())? }
+
+priv fn reads(seed: u64, meter: growth.Meter) fails { regex.Refused } {
+    let parts = ["ab", "(a)", "[a-f]", "\\s", "a|", "(?i:k)", "a{3}", "(?x: # c\n)"]
+    let part = parts[seed % parts.len()]
+    let (once, twice) = (work(repeated(part, 100), b"", meter)?.0, work(repeated(part, 200), b"", meter)?.0)
+    assert meter.visited(once, 101) && meter.within(once, twice, 23)
 }
 
 // @mara verifies ADR-PORT-PREDICATES
 test "reading grows in step with the expression" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
-    let parts = ["ab", "(a)", "[a-f]", "\\s", "a|", "(?i:k)", "a{3}", "(?x: # c\n)"]
-    let part = parts[seed % parts.len()]
-    let (once, twice) = (work(repeated(part, 100), b"")?.0, work(repeated(part, 200), b"")?.0)
-    assert once > 100 && twice * 10 <= once * 23
+    reads(seed, growth.steps())?
 }
+
+// @mara verifies ADR-PORT-PREDICATES
+test "the bytes of reading grow in step with the expression" (seed: u64) { reads(seed, growth.bytes())? }
 
 /// `part` again and again, between ends that keep it from matching the empty text.
 priv fn repeated(part: str, count: u64) -> str { "x${nested(part, "", "", count)}y" }
 
+priv fn branches(seed: u64, meter: growth.Meter) fails { regex.Refused } {
+    // Every match of the second branch begins with the first, so the crate only looks for `a`.
+    let last = ["b[bc]", "[bc]", "(?:bc|cb)", "b?"][seed % 4]
+    let once = work("a|a${last}{400000}", b"bc", meter)?.0
+    let most = work("a|a${last}{800000}", b"bc", meter)?.0
+    assert meter.within(once, most, 11)
+}
+
 // @mara verifies ADR-PORT-PREDICATES
 test "a branch behind a literal costs nothing" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
-    // Every match of the second branch begins with the first, so the crate only looks for `a`.
-    let last = ["b[bc]", "[bc]", "(?:bc|cb)", "b?"][seed % 4]
-    let once = work("a|a${last}{400000}", b"bc")?.0
-    let most = work("a|a${last}{800000}", b"bc")?.0
-    assert most * 10 <= once * 11
+    branches(seed, growth.steps())?
 }
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a branch behind a literal costs no bytes" (seed: u64) { branches(seed, growth.bytes())? }

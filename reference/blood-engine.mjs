@@ -13,7 +13,7 @@
 // Out of scope: traps, running time, and what `std` does below the functions listed here, which is
 // reviewed once for each release of Blood.
 //
-// Needs Blood, Clang, glibc and `wasm-ld`. Takes 20 s for 87 checks. Writes the rows to
+// Needs Blood, Clang, glibc and `wasm-ld`. Takes 20 s for 88 checks. Writes the rows to
 // target/verify/blood-engine.json and the reachable code to blood-engine-reach.json there.
 //
 // @mara enforces ADR-PORT-ENGINE
@@ -581,10 +581,10 @@ async function checkScaling(copy) {
     const failed = choices.filter(({ observation }) => observation?.stop === "Failed");
     return { status, ran: choices.length, failed: failed.map(({ name }) => name).sort() };
   };
-  copy.row("scaling/engine", { status: 0, ran: 3, failed: [] }, await measure());
+  copy.row("scaling/engine", { status: 0, ran: 6, failed: [] }, await measure());
   const slower = async (id, file, from, to, test) => {
     const restore = copy.edit(file, from, to);
-    copy.row(`scaling/${id}`, { status: 1, ran: 3, failed: [test] }, await measure());
+    copy.row(`scaling/${id}`, { status: 1, ran: 6, failed: [test] }, await measure());
     restore();
   };
   // A plan that looks for a repeated path in all its writes.
@@ -594,6 +594,14 @@ async function checkScaling(copy) {
     "if !plan.paths.insert(path.clone()) { fail RepeatedWrite { path: path.clone() } }",
     "for write in plan.writes { if write.path == path { fail RepeatedWrite { path: path.clone() } } }",
     "engine.edit_plan_growth_per_doubling",
+  );
+  // A copy of all paths for each one, which is a single step.
+  await slower(
+    "copy-of-paths-is-found",
+    "blood/engine/edit.blood",
+    "if !plan.paths.insert(path.clone()) {",
+    "let known = plan.paths.clone()\n    if known.contains(path) || !plan.paths.insert(path.clone()) {",
+    "engine.edit_plan_bytes_growth_per_doubling",
   );
   // The sort of `std` that changes its method above 256 items.
   await slower(

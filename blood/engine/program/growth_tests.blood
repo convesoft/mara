@@ -1,8 +1,6 @@
 namespace engine.program
 
-// How the work of reading a program grows with its text, in steps of Blood's own machine. They depend
-// only on the program and its input. Only a test with a tape runs in that machine, and these draw
-// nothing from it. Blood keeps no verdict of a test that reads the count, so they stand apart.
+// How the work of reading a program grows with its text, counted as in ../scaling_tests.blood.
 
 /// Repeated to make a text: the lines of a program, and one clause, list or token that goes on.
 priv struct Growing { start: str, part: str, end: str }
@@ -20,38 +18,52 @@ const GROWING: [Growing; 8] = [
 
 priv fn Growing.repeated(g: Growing, count: u64) -> str { "${g.start}${g.part.repeat(count)}${g.end}" }
 
-/// The steps to read `text`, which has no fault.
-priv fn reading(text: str) -> u64 fails { Fault } {
-    let start = std.perf.steps()
+/// The work to read `text`, which has no fault.
+priv fn reading(text: str, meter: growth.Meter) -> u64 fails { Fault } {
+    let start = meter.now()
     let _ = parse(text)?
-    std.perf.steps() - start
+    meter.now() - start
+}
+
+priv fn parses(seed: u64, meter: growth.Meter) fails { Fault } {
+    let growing = GROWING[seed % GROWING.len()]
+    let before = reading(growing.repeated(128), meter)?
+    assert meter.visited(before, 128 * growing.part.len() + 1)
+    for count in [256u64, 512, 1024] {
+        let spent = reading(growing.repeated(count), meter)?
+        assert meter.within(before, spent, 23)
+        before = spent
+    }
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
 test "parse_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
-    let growing = GROWING[seed % GROWING.len()]
-    let before = reading(growing.repeated(128))?
-    assert before > 128 * growing.part.len()
-    for count in [256u64, 512, 1024] {
-        let steps = reading(growing.repeated(count))?
-        assert steps * 10 <= before * 23
-        before = steps
+    parses(seed, growth.steps())?
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "parse_bytes_growth_per_doubling" (seed: u64) { parses(seed, growth.bytes())? }
+
+priv fn places(seed: u64, meter: growth.Meter) {
+    let before: u64 = 0
+    // One place in every line: a scan of the text for each would be quadratic.
+    for count in [128u64, 256, 512, 1024] {
+        let text = "r(1). // é\r\n".repeat(count)
+        let start = meter.now()
+        let lines = Lines.new(text)
+        for i in 0..count { assert lines.place(text, (i * 13).to_u32()).line == i + 1 }
+        let spent = meter.now() - start
+        assert meter.visited(spent, count + 1) && (count == 128 || meter.within(before, spent, 23))
+        before = spent
     }
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
 test "places_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
-    let before: u64 = 0
-    // One place in every line: a scan of the text for each would be quadratic.
-    for count in [128u64, 256, 512, 1024] {
-        let text = "r(1). // é\r\n".repeat(count)
-        let start = std.perf.steps()
-        let lines = Lines.new(text)
-        for i in 0..count { assert lines.place(text, (i * 13).to_u32()).line == i + 1 }
-        let steps = std.perf.steps() - start
-        assert steps > count && (before == 0 || steps * 10 <= before * 23)
-        before = steps
-    }
+    places(seed, growth.steps())
 }
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "places_bytes_growth_per_doubling" (seed: u64) { places(seed, growth.bytes()) }

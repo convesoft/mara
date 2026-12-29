@@ -7,32 +7,39 @@ priv fn repeated(part: str, count: u64) -> str {
     text
 }
 
-/// The steps that each operation takes on `text` in Blood's own machine.
-priv fn work(text: str) -> [u64; 5] {
-    let start = std.perf.steps()
+/// The work of each operation on `text`.
+priv fn work(text: str, meter: growth.Meter) -> [u64; 5] {
+    let start = meter.now()
     let _ = lower(text)
-    let lowered = std.perf.steps()
+    let lowered = meter.now()
     let _ = nfc(text)
-    let composed = std.perf.steps()
+    let composed = meter.now()
     let _ = label_key(text)
-    let folded = std.perf.steps()
+    let folded = meter.now()
     let _ = words(text)
-    let split = std.perf.steps()
+    let split = meter.now()
     let _ = trimmed(text)
-    let end = std.perf.steps()
+    let end = meter.now()
     [lowered - start, composed - lowered, folded - composed, split - folded, end - split]
 }
 
-// Only a test with a tape runs in that machine, which counts steps. It draws nothing. Blood keeps
-// no verdict of a test that reads the count, so it stands apart from the pure tests.
-// @mara verifies ADR-PORT-TEXT
-test "the work grows in step with the text" (seed: u64, mut t: std.Tape) {
-    let _ = t.pick(1)
+// ../growth/growth.blood says what is counted, and why two tests ask. The one with a tape draws nothing. Blood
+// keeps no verdict of a test that reads a count, so these stand apart from the pure tests.
+priv fn grows(seed: u64, meter: growth.Meter) {
     // Runs that a rescan would make quadratic: ignorable scalars around sigmas, marks in falling
     // order of class, marks of one class, letters to compose, white space and expanding folds.
     let parts = ["Σ'", "'", "\u{345}\u{301}\u{316}\u{334}", "\u{301}", "e\u{301}", "\u{3000}", "ΐ "]
     let part = parts[seed % parts.len()]
-    let (once, twice) = (work(repeated(part, 100)), work(repeated(part, 200)))
-    assert once[0] > 100 && work(repeated(part, 100)) == once
-    for i in 0..5u64 { assert twice[i] * 10 <= once[i] * 21 }
+    let (once, twice) = (work(repeated(part, 100), meter), work(repeated(part, 200), meter))
+    assert meter.visited(once[0], 101) && work(repeated(part, 100), meter) == once
+    for i in 0..5u64 { assert meter.within(once[i], twice[i], 21) }
 }
+
+// @mara verifies ADR-PORT-TEXT
+test "the work grows in step with the text" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    grows(seed, growth.steps())
+}
+
+// @mara verifies ADR-PORT-TEXT
+test "the bytes grow in step with the text" (seed: u64) { grows(seed, growth.bytes()) }

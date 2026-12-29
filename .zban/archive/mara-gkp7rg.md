@@ -70,3 +70,16 @@ A review found two gaps in the proof, and no difference in behavior. The counts 
 Proof in a disposable clone: `dev verify code` 144 of 144 checks on 46,802 records, with 20 planted faults and 3 slowdowns. `dev verify digest` 104 of 104. `dev blood test` 390 pass. `dev verify engine` 87 of 87. `dev verify blood` 141 of 141. `dev check` passes.
 
 Ruled out: a native run of the growth test. It would compare times on a shared machine, and the full workload fits in the step budget.
+
+## Growth that steps do not show
+
+A review found that the growth tests counted only `std.perf.steps()`, for which a copy of a whole buffer is one step. A copy of the line index for each declaration passed the test of nested declarations (104,471,068 against 104,517,068 steps) and took 19.9 to 57.8 times as long. The statement above that the bound in steps implies that of Rust is wrong for copies.
+
+- `blood/growth/` holds one measure for all growth and work tests. No counter of Blood sees both kinds of work: steps exist only in Blood's own machine, which refuses `heap_bytes()`, and a native program counts bytes and no steps. So each of the 27 tests has a twin with the same input and bound, one for the steps and one for the bytes of all buffers made.
+- `dev verify code` also asks for the elapsed time of the nested declarations, natively in a release build, with the bound of ten times that Rust has. It compares the shortest of seven trials.
+- The copy above, and one each in `engine.edit`, `engine.document`, `cmark` and `textnorm`, are planted slowdowns that must be found.
+- No layer grows above its bound. In bytes, a run may take 4 KiB beside the bound, because buffers grow in jumps. The plan of an edit is measured from 160 files instead of 128, because at powers of two its list and its table grow in the same doubling.
+
+Not seen by any counter: a copy into room that a buffer already has (`push_bytes`, `push_str` and `append_copy` without growth, `copy_within`, `copy_from_slice`, `insert_copy`, `remove_copy`), and the comparison of two equal texts.
+
+Ruled out: `buffer_copies()` and `heap_allocs()`. In Blood's machine both stay 0 for the clone of a list, natively the first counts only some clones, and neither knows a length.

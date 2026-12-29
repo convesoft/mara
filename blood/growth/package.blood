@@ -1,0 +1,5 @@
+/// What the growth tests of the other packages count. Only tests depend on it. It has no host access.
+Package {
+    name: "growth"
+    caps: []
+}
