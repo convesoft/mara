@@ -62,6 +62,9 @@ const DOWNLOADS = path.join(
   "mara-build/native",
 );
 const PROBE = "blood/native_probe";
+/** The arguments of scripts/blood for the release builds of the probe and of `mara`. */
+const PROBE_PROGRAM = ["build", "native_probe.main", "--release"];
+const MARA_PROGRAM = ["program", "release"];
 
 /** A source for each pinned grammar, which it reads without an error. */
 const GRAMMARS = {
@@ -168,12 +171,12 @@ class Workspace {
     return path.join(this.root, name);
   }
 
-  /** Builds the release of `entry` and returns its path. */
-  async build(entry, target, clang) {
-    const name = entry.split(".")[0];
-    const args = ["build", entry, "--release", "--target", TARGETS[target].triple];
+  /** Builds a program with `args` of scripts/blood and returns its path. */
+  async build(args, target, clang) {
+    const name = args === MARA_PROGRAM ? "mara" : "native_probe";
+    const more = ["--target", TARGETS[target].triple, "-o", `../${name}`];
     const env = { ...this.env, BLOOD_CC: clang };
-    await must(this.file("scripts/blood"), [...args, "-o", `../${name}`], { env, cwd: this.root });
+    await must(this.file("scripts/blood"), [...args, ...more], { env, cwd: this.root });
     return this.file(name);
   }
 }
@@ -361,8 +364,8 @@ function answers(id, { status, stdout, stderr }) {
 async function checkTarget(scratch, target, containers, args, folder) {
   const workspace = new Workspace(scratch, target);
   const clang = native(target, "bin/clang");
-  const probe = await workspace.build("native_probe.main", target, clang);
-  const mara = await workspace.build("mara.main", target, clang);
+  const probe = await workspace.build(PROBE_PROGRAM, target, clang);
+  const mara = await workspace.build(MARA_PROGRAM, target, clang);
   const accepted = { status: 0, refused: [] };
   row(`${target}/elf-libraries`, accepted, await elf(target, probe));
   row(`${target}/elf-mara`, accepted, await elf(target, mara));
@@ -399,7 +402,7 @@ async function checkControls(scratch, containers, folder) {
   const build = async (name, compiler, change) => {
     const workspace = new Workspace(scratch, name);
     change?.(workspace);
-    const built = await workspace.build("native_probe.main", "x64", compiler);
+    const built = await workspace.build(PROBE_PROGRAM, "x64", compiler);
     const file = path.join(inside, name);
     fs.copyFileSync(built, file);
     return { ...(await elf("x64", file)), name };

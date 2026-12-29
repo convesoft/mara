@@ -51,11 +51,11 @@ run = "node .agents/skills/verify-writes/check.mjs {args}"
 
 # The port in blood/, which needs Blood. No default task runs it.
 [task.blood.variant.build]
-run = "scripts/blood build mara.debug.main --dev -o ../target/blood/debug/mara {args}"
+run = "scripts/blood program debug -o ../target/blood/debug/mara {args}"
 weight = "light"
 
 [task.blood.variant.release]
-run = "scripts/blood build mara.main --release -o ../target/blood/release/mara {args}"
+run = "scripts/blood program release -o ../target/blood/release/mara {args}"
 weight = "light"
 
 [task.blood.variant.test]
@@ -74,6 +74,7 @@ run = "node reference/blood.mjs {args}"
 # The native libraries of the port, in the stock Ubuntu 22.04 for x64 and arm64.
 [task.verify.variant.native]
 run = "node reference/native.mjs {args}"
+
 # The JSON reader of the port, beside the serde_json that Cargo.lock pins.
 [task.verify.variant.json]
 needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
