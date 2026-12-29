@@ -164,6 +164,12 @@ async function listEveryTest(checkout) {
   return { debug: await list([]), release: await list(["--release"]) };
 }
 
+const souffleScript = (checkout) => path.join(checkout, "souffle", "cached.sh");
+
+/** Puts the native Soufflé, which tests of Blood start too, below `target` of a new copy. */
+export const prepareSouffle = (checkout) =>
+  run(souffleScript(checkout), ["native"], { cwd: checkout });
+
 /** What the suites need in a new copy: compiled dependencies, Soufflé and the Node packages. */
 async function prepareSuites(checkout, suites, artifacts, directory) {
   const builds = path.join(root, "target", "debug", "build");
@@ -175,8 +181,7 @@ async function prepareSuites(checkout, suites, artifacts, directory) {
       await run("cp", ["-a", "--reflink=auto", path.join(builds, name), copy]);
     }
   }
-  const souffle = path.join(checkout, "souffle", "cached.sh");
-  await run(souffle, ["native"], { cwd: checkout });
+  await prepareSouffle(checkout);
   for (const { file } of Object.values(artifacts)) {
     fs.copyFileSync(
       path.join(checkout, "target", "souffle-2.5", "souffle"),
@@ -185,7 +190,7 @@ async function prepareSuites(checkout, suites, artifacts, directory) {
   }
   if (!suites.some(({ needs }) => needs.includes("addon") || needs.includes("browser"))) return;
   await run("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"], { cwd: checkout });
-  await run(souffle, ["wasm"], { cwd: checkout });
+  await run(souffleScript(checkout), ["wasm"], { cwd: checkout });
   // As packages/mara-browser/copy-module.mjs, but without the module of the Rust build: a test that
   // does not take the one of MARA_BROWSER_MODULE has none.
   const browser = path.join(checkout, "packages", "mara-browser");
@@ -231,10 +236,6 @@ const exactly = (name) => {
  */
 export async function runSuites(checkout, suites, options) {
   const { artifacts, directory, filter, credited, full } = options;
-  // A source can hold a link of this name, and then the builds and removals would follow it.
-  if (fs.lstatSync(path.join(checkout, "target"), { throwIfNoEntry: false })) {
-    stop("no evidence: the source holds `target`, where the run builds");
-  }
   const results = {};
   const places = [];
   let substitutes = {};

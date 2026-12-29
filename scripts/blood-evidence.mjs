@@ -61,7 +61,7 @@ import {
   sourceOf,
   stop,
 } from "./blood-process.mjs";
-import { runSuites } from "./blood-suites.mjs";
+import { prepareSouffle, runSuites } from "./blood-suites.mjs";
 
 const configurationFile = "reference/blood-evidence.json";
 const replacementsFile = "reference/blood-checks.tsv";
@@ -569,6 +569,10 @@ async function record(options, given, named, scratch) {
   const version = (await run(given.mara, ["--version"])).stdout.trim();
 
   const checkout = await copyOf(source, path.join(scratch, "source"));
+  // A source can hold a link of this name, and then the builds and removals would follow it.
+  if (fs.lstatSync(path.join(checkout, "target"), { throwIfNoEntry: false })) {
+    stop("no evidence: the source holds `target`, where the run builds");
+  }
   const configuration = configurationOf(checkout);
   const replacements = replacementsOf(checkout);
   const suiteNames = Object.keys(configuration.suites);
@@ -613,6 +617,7 @@ async function record(options, given, named, scratch) {
     suites: {},
   };
   if (parts.includes("tests")) {
+    if (fs.existsSync(path.join(checkout, "souffle"))) await prepareSouffle(checkout);
     // A verdict from the cache is of an earlier run, whatever it reached.
     const env = { BLOOD_NO_VERDICT_CACHE: "1" };
     const { text, value } = await blood.json(["test"], { env, statuses: null });
