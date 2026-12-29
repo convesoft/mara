@@ -10,7 +10,10 @@
 // and boundaries beside broken UTF-8, and checks that the generated table is that of the locked
 // crate. Each planted fault must change an answer. SEED, a number, gives other random expressions.
 // It prints one JSON array with a row {id, expected, actual} for each check and exits as
-// `dev verify cli` does. It needs Blood, Clang and Cargo.
+// `dev verify cli` does.
+//
+// Needs Blood, Clang and Cargo. Takes 140 s for 33 checks of about 41,000 answers, 21 of them with
+// planted faults. Writes the rows to target/verify/predicates.json.
 //
 // @mara verifies ADR-PORT-PREDICATES
 
