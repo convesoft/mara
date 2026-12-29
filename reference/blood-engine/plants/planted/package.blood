@@ -1,0 +1,5 @@
+/// A dependency of the engine with pure and impure definitions.
+Package {
+    name: "planted"
+    caps: []
+}

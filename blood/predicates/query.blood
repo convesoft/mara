@@ -1,0 +1,431 @@
+/// The predicates of tree-sitter queries, as the Rust crate `tree-sitter` 0.27.2 reads and
+/// evaluates them. tree-sitter's C library parses a predicate into steps and leaves the rest to its
+/// caller, so the host copies what the library answers into `Raw`, `Pattern` and `Capture`.
+///
+/// Follows `Query::new_raw`, `Query::from_raw_parts` and `QueryMatch::satisfies_text_predicates` in
+/// `binding_rust/lib.rs` (MIT, Copyright (c) 2018 Max Brunsfeld; see LICENSE-TREE-SITTER), and
+/// `query` in Mara's `crates/mara/src/grammar.rs`. The refusals have the words of both.
+// @mara implements ADR-PORT-PREDICATES
+namespace predicates
+
+/// `TSQueryPredicateStep`: `kind` is 0 at the end of a predicate, 1 for a capture and 2 for a
+/// string, and `value` the number of that capture or string.
+@derive(Copy)
+pub struct Step { pub kind: u32, pub value: u32 }
+
+priv const DONE: u32 = 0
+priv const CAPTURED: u32 = 1
+priv const STRING: u32 = 2
+
+/// One pattern: `ts_query_start_byte_for_pattern`, `ts_query_capture_quantifier_for_id` for each
+/// capture of the query (0 where the pattern lacks it) and `ts_query_predicates_for_pattern`.
+pub struct Pattern { pub start: u64, pub quantifiers: Vec<u32>, pub steps: Vec<Step> }
+
+/// What `ts_query_new` made of a source: a query, or the offset and the `TSQueryError` of its
+/// failure with `ts_language_abi_version` of the language.
+pub enum Raw {
+    Refused { offset: u64, error: u32, abi: u32 },
+    Made { names: Vec<str>, strings: Vec<str>, patterns: Vec<Pattern> },
+}
+
+/// A capture of a match, in the order of the match, with the bytes of its node.
+@derive(Copy)
+pub struct Capture { pub id: u32, pub from: u64, pub to: u64 }
+
+/// `#set!`, `#is?` or `#is-not?`.
+pub struct Property { pub key: str, pub value: Option<str>, pub capture: Option<u32> }
+
+pub enum Arg { Capture { id: u32 }, Text { value: str } }
+
+/// A predicate or directive that tree-sitter leaves to its caller.
+pub struct General { pub operator: str, pub args: Vec<Arg> }
+
+@derive(Copy, Eq)
+priv enum Kind { EqCapture, Text, Match }
+
+/// One text predicate. `all` is false for the `any-` forms. `texts` are the strings of `Text`, and
+/// `other` is the second capture of `EqCapture` or the place of the matcher of `Match`.
+priv struct Check {
+    kind: Kind,
+    capture: u32,
+    other: u64 = 0,
+    positive: bool,
+    all: bool,
+    texts: Vec<str> = [],
+}
+
+/// The predicates of one pattern.
+pub struct Rules {
+    priv checks: Vec<Check>,
+    pub settings: Vec<Property>,
+    /// With whether the property has to hold.
+    pub properties: Vec<(Property, bool)>,
+    pub general: Vec<General>,
+}
+
+/// The matchers of expressions, each read once however often queries name it.
+priv struct Expressions { matchers: Vec<Matcher>, places: Map<str, u64> }
+
+/// A query that is ready to check matches. `quantifiers` and `rules` have one entry for each
+/// pattern.
+pub struct Query {
+    pub names: Vec<str>,
+    pub quantifiers: Vec<Vec<u32>>,
+    pub rules: Vec<Rules>,
+    priv expressions: Expressions,
+}
+
+/// Why a query is refused or a match cannot be checked. For a query that Rust refuses, `why` is the
+/// text of its `QueryError`.
+pub struct Invalid { pub why: str }
+
+priv fn invalid(why: str) -> Invalid { Invalid { why: why.clone() } }
+
+/// The query of `raw`, made of `source`.
+pub fn read(source: str, raw: Raw) -> Query fails { Invalid } {
+    let expressions = Expressions { matchers: [], places: Map.new() }
+    let (names, quantifiers, rules) = read_with(source, raw, mut expressions)?
+    Query { names, quantifiers, rules, expressions }
+}
+
+/// `read`, with the expressions that earlier sources of the same grammar named.
+priv fn read_with(
+    source: str,
+    raw: Raw,
+    mut expressions: Expressions,
+) -> (Vec<str>, Vec<Vec<u32>>, Vec<Rules>) fails { Invalid } {
+    match raw {
+        .Refused { offset, error, abi } => fail invalid(refusal(source, offset, error, abi)),
+        .Made { names, strings, patterns } => {
+            let quantifiers: Vec<Vec<u32>> = []
+            let rules: Vec<Rules> = []
+            for p in patterns {
+                check_steps(p, names, strings)?
+                rules.push(rules_of(source, p, names, strings, mut expressions)?)
+                quantifiers.push(p.quantifiers.clone())
+            }
+            (names.clone(), quantifiers, rules)
+        }
+    }
+}
+
+/// Refuses what the C library never answers, so that a wrong copy of its answer stops no program.
+priv fn check_steps(pattern: Pattern, names: Vec<str>, strings: Vec<str>) fails { Invalid } {
+    if pattern.quantifiers.len() != names.len() {
+        let found = pattern.quantifiers.len()
+        fail invalid("A pattern has $found quantifiers for ${names.len()} captures")
+    }
+    for s in pattern.steps {
+        let known = if s.kind == CAPTURED { names.len() } else { strings.len() }
+        if s.kind > STRING || (s.kind != DONE && s.value.to_u64() >= known) {
+            fail invalid("A predicate has a step of the unknown kind or value ${s.kind}, ${s.value}")
+        }
+    }
+}
+
+priv fn rules_of(
+    source: str,
+    pattern: Pattern,
+    names: Vec<str>,
+    strings: Vec<str>,
+    mut expressions: Expressions,
+) -> Rules fails { Invalid } {
+    let rules = Rules { checks: [], settings: [], properties: [], general: [] }
+    let from = 0u64
+    let steps = pattern.steps
+    for at in 0..=steps.len() {
+        if at < steps.len() && steps[at].kind != DONE { continue }
+        if at > from {
+            add(mut rules, steps.view_of()[from..at], names, strings, mut expressions) catch {
+                Invalid { why } => {
+                    let line = row(source, pattern.start) + 1
+                    fail invalid("Query error at $line:1. Invalid predicate: $why")
+                }
+            }
+        }
+        from = at + 1
+    }
+    rules
+}
+
+/// The lines before the pattern that starts at `start`.
+priv fn row(source: str, start: u64) -> u64 {
+    let row = 0u64
+    for i in 0..std.num.min(start, source.len()) {
+        if source.byte(i) == '\n' { row += 1 }
+    }
+    row
+}
+
+/// Adds the predicate `p`, its operator first.
+priv fn add(
+    mut rules: Rules,
+    p: [Step],
+    names: Vec<str>,
+    strings: Vec<str>,
+    mut expressions: Expressions,
+) fails { Invalid } {
+    if p[0].kind != STRING {
+        let name = names[p[0].value.to_u64()]
+        fail invalid("Expected predicate to start with a function name. Got @$name.")
+    }
+    let operator = strings[p[0].value.to_u64()].clone()
+    let count = p.len() - 1
+    // Each group is named in a refusal by its first operator, as in Rust.
+    match operator {
+        "eq?" | "not-eq?" | "any-eq?" | "any-not-eq?" => {
+            if count != 2 {
+                fail invalid("Wrong number of arguments to #eq? predicate. Expected 2, got $count.")
+            }
+            capture_first("eq?", p, strings)?
+            let check = Check {
+                kind: .EqCapture,
+                capture: p[1].value,
+                other: p[2].value.to_u64(),
+                positive: operator == "eq?" || operator == "any-eq?",
+                all: !operator.starts_with("any-"),
+            }
+            if p[2].kind == STRING {
+                check.kind = .Text
+                check.texts.push(strings[p[2].value.to_u64()].clone())
+            }
+            rules.checks.push(move check)
+        }
+        "match?" | "not-match?" | "any-match?" | "any-not-match?" => {
+            if count != 2 {
+                fail invalid("Wrong number of arguments to #match? predicate. Expected 2, got $count.")
+            }
+            capture_first("match?", p, strings)?
+            if p[2].kind == CAPTURED {
+                let name = names[p[2].value.to_u64()]
+                fail invalid("Second argument to #match? predicate must be a literal. Got capture @$name.")
+            }
+            rules.checks.push(Check {
+                kind: .Match,
+                capture: p[1].value,
+                other: expressions.place(strings[p[2].value.to_u64()])?,
+                positive: operator == "match?" || operator == "any-match?",
+                all: !operator.starts_with("any-"),
+            })
+        }
+        "any-of?" | "not-any-of?" => {
+            if count < 1 {
+                fail invalid("Wrong number of arguments to #any-of? predicate. Expected at least 1, got $count.")
+            }
+            capture_first("any-of?", p, strings)?
+            let texts: Vec<str> = []
+            for a in p[2..] {
+                if a.kind == CAPTURED {
+                    let name = names[a.value.to_u64()]
+                    fail invalid("Arguments to #any-of? predicate must be literals. Got capture @$name.")
+                }
+                texts.push(strings[a.value.to_u64()].clone())
+            }
+            let positive = operator == "any-of?"
+            rules.checks.push(Check { kind: .Text, capture: p[1].value, positive, all: true, texts })
+        }
+        "set!" => rules.settings.push(property(operator, p[1..], names, strings)?),
+        "is?" | "is-not?" => {
+            let found = property(operator, p[1..], names, strings)?
+            rules.properties.push((move found, operator == "is?"))
+        }
+        _ => {
+            let args: Vec<Arg> = []
+            for a in p[1..] {
+                args.push(if a.kind == CAPTURED {
+                    Arg.Capture { id: a.value }
+                } else {
+                    Arg.Text { value: strings[a.value.to_u64()].clone() }
+                })
+            }
+            rules.general.push(General { operator, args })
+        }
+    }
+}
+
+/// Where the matcher of `written` stands.
+priv fn Expressions.place(mut e: Expressions, written: str) -> u64 fails { Invalid } {
+    if e.places.lookup(written) is .Some(place) { return place }
+    let matcher = expression(written) catch {
+        regex.Refused { .. } => fail invalid("Invalid regex '$written'")
+    }
+    let place = e.matchers.len()
+    e.matchers.push(move matcher)
+    e.places.insert(written.clone(), place)
+    place
+}
+
+priv fn capture_first(operator: str, p: [Step], strings: Vec<str>) fails { Invalid } {
+    if p[1].kind != CAPTURED {
+        let text = strings[p[1].value.to_u64()]
+        fail invalid(
+            "First argument to #$operator predicate must be a capture name. Got literal \"$text\".",
+        )
+    }
+}
+
+priv fn property(
+    operator: str,
+    args: [Step],
+    names: Vec<str>,
+    strings: Vec<str>,
+) -> Property fails { Invalid } {
+    if args.len() == 0 || args.len() > 3 {
+        let count = args.len()
+        fail invalid(
+            "Wrong number of arguments to $operator predicate. Expected 1 to 3, got $count.",
+        )
+    }
+    let wrong = "Invalid arguments to $operator predicate."
+    let capture: Option<u32> = .None
+    let key: Option<str> = .None
+    let value: Option<str> = .None
+    for a in args {
+        let at = a.value.to_u64()
+        if a.kind == CAPTURED {
+            if capture.is_some() { fail invalid("$wrong Unexpected second capture name @${names[at]}") }
+            capture = .Some(a.value)
+        } else if key.is_none() {
+            key = .Some(strings[at].clone())
+        } else if value.is_none() {
+            value = .Some(strings[at].clone())
+        } else {
+            fail invalid("$wrong Unexpected third argument @${strings[at]}")
+        }
+    }
+    let .Some(name) = key else { fail invalid("$wrong Missing key argument") }
+    Property { key: name, value, capture }
+}
+
+/// `TSQueryError`.
+priv const NODE_TYPE: u32 = 2
+priv const FIELD: u32 = 3
+priv const CAPTURE_NAME: u32 = 4
+priv const STRUCTURE: u32 = 5
+priv const LANGUAGE: u32 = 6
+
+/// The `Display` of the `QueryError` for a source that the C library refuses.
+priv fn refusal(source: str, reported: u64, error: u32, abi: u32) -> str {
+    if error == LANGUAGE {
+        return "Incompatible language version $abi. Expected minimum 13, maximum 15"
+    }
+    let offset = source.floor_char_boundary(std.num.min(reported, source.len()))
+    // As `str::lines`: without the end of a line, so that an offset after a CRLF counts one byte
+    // less for each line before it.
+    let start = 0u64
+    let row = 0u64
+    let line: Option<str> = .None
+    let at = 0u64
+    while at < source.len() {
+        let end = at
+        while end < source.len() && source.byte(end) != '\n' { end += 1 }
+        let next = std.num.min(end + 1, source.len())
+        if end < source.len() && end > at && source.byte(end - 1) == '\r' { end -= 1 }
+        if start + (end - at) + 1 > offset {
+            line = .Some(source[at..end].clone())
+            break
+        }
+        start += end - at + 1
+        row += 1
+        at = next
+    }
+    let column = offset - start
+    let place = "Query error at ${row + 1}:${column + 1}."
+    if error == NODE_TYPE || error == FIELD || error == CAPTURE_NAME {
+        let name = source[offset..name_end(source, offset)]
+        let what = if error == NODE_TYPE {
+            "node type"
+        } else if error == FIELD {
+            "field name"
+        } else {
+            "capture name"
+        }
+        return "$place Invalid $what \"$name\""
+    }
+    let what = if error == STRUCTURE { "Impossible pattern" } else { "Invalid syntax" }
+    let .Some(text) = line else { return "$place $what:\nUnexpected EOF" }
+    let out = "$place $what:\n$text\n"
+    for _ in 0..column { out.push(" ") }
+    out.push("^")
+    out
+}
+
+/// Where the name at `offset` ends: at its closing quote, or before the first character of no name.
+priv fn name_end(source: str, offset: u64) -> u64 {
+    let quoted = offset > 0 && source.byte(offset - 1) == '"'
+    let escapes = 0u64
+    let at = offset
+    while at < source.len() {
+        let c = std.text.decode_char(source, at)
+        if quoted {
+            if c.c == '"' && escapes % 2 == 0 { return at }
+            if c.c == '\\' { escapes += 1 } else { escapes = 0 }
+        } else if !std.text.is_alphanumeric(c.c) && c.c != '_' && c.c != '-' {
+            return at
+        }
+        at += c.len
+    }
+    at
+}
+
+/// Whether the match of pattern `pattern` with `captures` satisfies its text predicates in
+/// `contents`. A predicate on a capture without a node holds. One on two captures compares them
+/// node by node, and holds only if both have the same number, except where an `any-` form finds its
+/// pair first. Fails where the query has no such pattern, or a node ends past `contents`.
+pub fn holds(
+    query: Query,
+    pattern: u64,
+    captures: [Capture],
+    contents: [u8],
+) -> bool fails { Invalid } {
+    if pattern >= query.rules.len() {
+        fail invalid("A match names the pattern $pattern of ${query.rules.len()}")
+    }
+    for c in captures {
+        if c.from > c.to || c.to > contents.len() {
+            fail invalid("A capture spans ${c.from} to ${c.to} in ${contents.len()} bytes")
+        }
+    }
+    for c in query.rules[pattern].checks {
+        if !check_holds(c, captures, contents, query.expressions.matchers) { return false }
+    }
+    true
+}
+
+priv fn check_holds(
+    c: Check,
+    captures: [Capture],
+    contents: [u8],
+    matchers: Vec<Matcher>,
+) -> bool {
+    let i = next_of(captures, c.capture, 0)
+    let paired = c.kind == Kind.EqCapture
+    let j = if paired { next_of(captures, c.other.to_u32(), 0) } else { 0 }
+    while i < captures.len() && (!paired || j < captures.len()) {
+        let text = contents[captures[i].from..captures[i].to]
+        let same = match c.kind {
+            .EqCapture => text == contents[captures[j].from..captures[j].to],
+            .Text => one_of(c.texts, text),
+            .Match => matchers[c.other].found_in(text),
+        }
+        if same != c.positive && c.all { return false }
+        if same == c.positive && !c.all { return true }
+        i = next_of(captures, c.capture, i + 1)
+        if paired { j = next_of(captures, c.other.to_u32(), j + 1) }
+    }
+    !paired || (i == captures.len() && j == captures.len())
+}
+
+/// The next of `captures` from `at` that is capture `id`, or their number.
+priv fn next_of(captures: [Capture], id: u32, at: u64) -> u64 {
+    let i = at
+    while i < captures.len() && captures[i].id != id { i += 1 }
+    i
+}
+
+priv fn one_of(texts: Vec<str>, text: [u8]) -> bool {
+    for t in texts {
+        if std.bytes.of_str(t).view_of() == text { return true }
+    }
+    false
+}

@@ -1,0 +1,138 @@
+namespace engine
+
+// How the work of a snapshot and of a plan grows with the number of files, in steps of Blood's own
+// machine. They depend only on the program and its input, so the limit is that of the requirement,
+// without a margin for noise. Only a test with a tape runs in that machine. These draw nothing from it.
+// Blood keeps no verdict of a test that reads the count, so they stand apart from the pure tests.
+//
+// Blood runs each test with the seeds 0 to 7. Each case has one seed, and the seeds left over do
+// nothing. The order of the paths has cases of its own only where it changes the work, in the sort.
+
+/// `count` different paths, all of one length: ascending for `order` 0, descending for 1, otherwise
+/// scattered. `count` is no multiple of the prime 1237.
+priv fn paths(count: u64, order: u64) -> Vec<str> {
+    [path_at(if order == 0 { i } else if order == 1 { count - 1 - i } else { i * 1237 % count }) for i in 0..count]
+}
+
+priv fn path_at(index: u64) -> str { "${10000 + index}.md" }
+
+/// What a host found at `paths`: every sixteenth file has contents, and the others are absent.
+priv fn observed(paths: [str], mut work: WorkCounts) -> Vec<ObservedFile> {
+    let files: Vec<ObservedFile> = []
+    for path in paths {
+        let found: Observation = .Absent
+        if files.len() % 16 == 0 {
+            let stat = Stat { size: 1, modified: .None, changed: .None, device: 1, inode: files.len() }
+            found = .File(FileContents.new(std.bytes.Bytes.from_vec([97u8]), stat, 1, mut work))
+        }
+        files.push(ObservedFile { path: path.clone(), found })
+    }
+    files
+}
+
+/// Whether `work` takes at most 2.3 times the steps for each doubling of `first` files, up to 16 times
+/// as many, and at least one step for each file.
+priv fn near_linear(first: u64, work: |u64| -> u64 fails E) -> bool fails E {
+    let size = first
+    let before = work(size)?
+    if before < size { return false }
+    for _ in 0..4 {
+        size *= 2
+        let steps = work(size)?
+        if steps < size || steps * 10 > before * 23 { return false }
+        before = steps
+    }
+    true
+}
+
+// Each order of the paths, with and without a repeated one, in two ranges. `std` has another sort for at
+// most 256 items, and the first range crosses that number.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+test "file_snapshot_new_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed >= 6 { return }
+    assert near_linear(64) { size => making(size, seed / 2, seed % 2 == 1)? }?
+    assert near_linear(320) { size => making(size, seed / 2, seed % 2 == 1)? }?
+}
+
+/// The steps to make a snapshot of `size` files in `order`, or to refuse them when one is `repeated`.
+priv fn making(size: u64, order: u64, repeated: bool) -> u64 fails { PathError } {
+    let names = paths(size, order)
+    // The last path in order also stands in place of another one, so all the others are compared first.
+    if repeated {
+        let place: u64 = if names[0] == path_at(size - 1) { 1 } else { 0 }
+        names[place] = path_at(size - 1)
+    }
+    let work = WorkCounts {}
+    let files = observed(names, mut work)
+    let start = std.perf.steps()
+    let made: Option<FileSnapshot> = try { .Some(FileSnapshot.new(files)?) } catch {
+        PathError.Repeated { .. } => .None
+        why => fail why
+    }
+    let steps = std.perf.steps() - start
+    if made is .Some(snapshot) {
+        assert [file.path.clone() for file in snapshot.files()] == paths(size, 0)
+    }
+    assert made.is_none() == repeated
+    // Only reading contents counts, once for each file. Making the snapshot adds nothing.
+    assert work == WorkCounts { hashes: size / 16 }
+    steps
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "file_snapshot_lookup_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed >= 2 { return }
+    let missing = seed == 1
+    assert near_linear(128) { size =>
+        let names = paths(size, 2)
+        let files = FileSnapshot.new(observed(names, mut WorkCounts {}))?
+        // Missing paths that sort before, between and after those of the snapshot.
+        if missing { names = [["0${10000 + i}.md", "${10000 + i}.me", "z${10000 + i}.md"][i % 3].clone() for i in 0..size] }
+        let found: u64 = 0
+        let start = std.perf.steps()
+        for name in names { if files.find(name) is .Some(_) { found += 1 } }
+        let steps = std.perf.steps() - start
+        assert found == if missing { 0 } else { size }
+        steps
+    }?
+}
+
+/// How many of `names` the plan takes, and how many it refuses as repeated and as not supplied.
+priv fn planned(mut plan: EditPlan, files: FileSnapshot, names: [str]) -> [u64; 3] {
+    let answers: [u64; 3] = [0, 0, 0]
+    for name in names {
+        let answer: u64 = try { plan.write(files, name, std.bytes.Bytes.new())?; 0 } catch {
+            RepeatedWrite { .. } => 1
+            ReadError.NotSupplied { .. } => 2
+            ReadError.Absent { .. } => 3
+            ReadError.Unreadable { .. } => 3
+            ReadError.NotText { .. } => 3
+        }
+        answers[answer] += 1
+    }
+    answers
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "edit_plan_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed >= 3 { return }
+    assert near_linear(128) { size =>
+        let names = paths(size, 2 - seed)
+        let files = FileSnapshot.new(observed(names, mut WorkCounts {}))?
+        let plan = EditPlan.new()
+        // A repeated or a missing path meets a plan that already holds every file.
+        if seed > 0 { assert planned(mut plan, files, names) == [size, 0, 0] }
+        let asked = if seed == 2 { ["$name.gone" for name in names] } else { names.clone() }
+        let start = std.perf.steps()
+        let answers = planned(mut plan, files, asked)
+        let steps = std.perf.steps() - start
+        assert answers == [if seed == 0 { size } else { 0 }, if seed == 1 { size } else { 0 }, if seed == 2 { size } else { 0 }]
+        // No refusal changed the plan, which keeps the order of the calls.
+        assert [write.path.clone() for write in plan.writes()] == names
+        steps
+    }?
+}

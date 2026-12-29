@@ -1,0 +1,334 @@
+/// Single characters, escapes, assertions and Unicode properties outside and inside a class.
+///
+/// Follows `ast/parse.rs`, `hir/translate.rs` and `unicode.rs` of regex-syntax (MIT or Apache-2.0,
+/// Copyright (c) 2014 The Rust Project Developers; see LICENSE-REGEX-MIT and LICENSE-REGEX-APACHE).
+/// The Unicode data comes from `pkg/regex`, which has that of Unicode 16.0.0 as the crate does, and
+/// from `breaks.blood`.
+namespace predicates
+
+/// What one escape or character is: a literal, a class or an assertion.
+struct Atom { what: u8, char: u32 = 0, raw: bool = false, set: Vec<(u32, u32)> = [], look: u8 = 0 }
+
+const IS_CHAR: u8 = 0
+const IS_CLASS: u8 = 1
+const IS_LOOK: u8 = 2
+
+fn Reader.atom(mut r: Reader) -> Atom fails { regex.Refused } {
+    let c = r.c[r.at]
+    if c == '\\' { return r.escape()? }
+    r.at += 1
+    if c == '^' { return Atom { what: IS_LOOK, look: r.line_look(LOOK_START, 0) } }
+    if c == '$' { return Atom { what: IS_LOOK, look: r.line_look(LOOK_END, 2) } }
+    if c == '.' {
+        let top = if r.m.unicode { 0x10ffffu32 } else { 255u32 }
+        let set: Vec<(u32, u32)> = if r.m.dot_all {
+            [(0u32, top)]
+        } else if r.m.crlf {
+            [(0u32, 9u32), (11u32, 12u32), (14u32, top)]
+        } else {
+            [(0u32, 9u32), (11u32, top)]
+        }
+        return Atom { what: IS_CLASS, set }
+    }
+    Atom { what: IS_CHAR, char: c }
+}
+
+/// `whole` without `m`. With it, the start (0) or the end (2) of a line, by `R`.
+fn Reader.line_look(r: Reader, whole: u8, side: u8) -> u8 {
+    if !r.m.lines { return whole }
+    if r.m.crlf { LOOK_OTHER + side } else { LOOK_OTHER + side + 1 }
+}
+
+fn word_look(unicode: bool, which: u8) -> Atom {
+    Atom { what: IS_LOOK, look: LOOK_OTHER + 4 + which * 2 + if unicode { 1 } else { 0 } }
+}
+
+fn Reader.escape(mut r: Reader) -> Atom fails { regex.Refused } {
+    let from = r.at
+    r.at += 1
+    if r.done() { fail no(from, "an escape is not finished") }
+    let c = r.c[r.at]
+    let u = r.m.unicode
+    match c {
+        'x' => return r.hex(2)?,
+        'u' => return r.hex(4)?,
+        'U' => return r.hex(8)?,
+        'p' => return Atom { what: IS_CLASS, set: r.property()? },
+        'P' => return Atom { what: IS_CLASS, set: r.property()? },
+        _ => (),
+    }
+    r.at += 1
+    match c {
+        'd' => return Atom { what: IS_CLASS, set: perl(c, u) },
+        's' => return Atom { what: IS_CLASS, set: perl(c, u) },
+        'w' => return Atom { what: IS_CLASS, set: perl(c, u) },
+        'D' => return Atom { what: IS_CLASS, set: negate(r.kind(), perl('d', u)) },
+        'S' => return Atom { what: IS_CLASS, set: negate(r.kind(), perl('s', u)) },
+        'W' => return Atom { what: IS_CLASS, set: negate(r.kind(), perl('w', u)) },
+        'a' => return Atom { what: IS_CHAR, char: 7 },
+        'f' => return Atom { what: IS_CHAR, char: 12 },
+        't' => return Atom { what: IS_CHAR, char: 9 },
+        'n' => return Atom { what: IS_CHAR, char: 10 },
+        'r' => return Atom { what: IS_CHAR, char: 13 },
+        'v' => return Atom { what: IS_CHAR, char: 11 },
+        'A' => return Atom { what: IS_LOOK, look: LOOK_START },
+        'z' => return Atom { what: IS_LOOK, look: LOOK_END },
+        'B' => return word_look(u, 1),
+        '<' => return word_look(u, 2),
+        '>' => return word_look(u, 3),
+        'b' => {
+            if r.here() == '{' { return word_look(u, r.boundary()?) }
+            return word_look(u, 0)
+        }
+        _ => (),
+    }
+    if c < 0x80 && !std.text.is_ascii_alpha(c.to_u8()) && !std.text.is_ascii_digit(c.to_u8()) {
+        return Atom { what: IS_CHAR, char: c }
+    }
+    fail no(from, "an escape is unknown")
+}
+
+/// `maybe_parse_special_word_boundary`: 0 where `{` begins a count.
+fn Reader.boundary(mut r: Reader) -> u8 fails { regex.Refused } {
+    let from = r.at
+    if !r.next() { fail no(from, "a boundary is not closed") }
+    let name = ""
+    while !r.done() && r.c[r.at] < 0x80 {
+        let c = r.c[r.at].to_u8()
+        if c != '-' && !std.text.is_ascii_alpha(c) { break }
+        name.push_byte(c)
+        let _ = r.next()
+    }
+    if name == "" {
+        r.at = from
+        return 0
+    }
+    if r.here() != '}' { fail no(from, "a boundary is not closed") }
+    r.at += 1
+    if name == "start" {
+        2
+    } else if name == "end" {
+        3
+    } else if name == "start-half" {
+        4
+    } else if name == "end-half" {
+        5
+    } else {
+        fail no(from, "a boundary is unknown")
+    }
+}
+
+fn nibble_of(c: u32) -> Option<u32> {
+    if c >= '0' && c <= '9' {
+        .Some(c - '0')
+    } else if c >= 'a' && c <= 'f' {
+        .Some(c - 'a' + 10)
+    } else if c >= 'A' && c <= 'F' {
+        .Some(c - 'A' + 10)
+    } else {
+        .None
+    }
+}
+
+fn Reader.hex(mut r: Reader, width: u64) -> Atom fails { regex.Refused } {
+    let from = r.at
+    if !r.next() { fail no(from, "an escape is not finished") }
+    let value = 0u32
+    let digits = 0u64
+    let braced = r.c[r.at] == '{'
+    while braced || digits < width {
+        if (braced || digits > 0) && !r.next() { fail no(from, "an escape is not finished") }
+        if braced && r.c[r.at] == '}' { break }
+        let .Some(d) = nibble_of(r.c[r.at]) else { fail no(r.at, "a digit is not hexadecimal") }
+        // Past the last character nothing makes it valid again.
+        value = if value > 0x10ffff { value } else { value * 16 + d }
+        digits += 1
+    }
+    let _ = r.next()
+    if digits == 0 || value > 0x10ffff || (value >= 0xd800 && value < 0xe000) {
+        fail no(from, "an escape names no character")
+    }
+    Atom { what: IS_CHAR, char: value, raw: !braced && width == 2 }
+}
+
+fn inclusive(ranges: buf<regex.Chars>) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    for i in 0..ranges.len() {
+        let x = ranges.get(i)
+        let low = if x.lo >= 0xd800 && x.lo < 0xe000 { 0xe000 } else { x.lo }
+        let high = if x.hi > 0xd800 && x.hi <= 0xe000 { 0xd7ff } else { x.hi - 1 }
+        if low <= high { out.push((low.to_u32(), high.to_u32())) }
+    }
+    out
+}
+
+fn perl(c: u32, unicode: bool) -> Vec<(u32, u32)> {
+    if c == 'd' { if unicode { inclusive(regex.ucd.digit_ranges()) } else { [(48u32, 57u32)] } }
+    else if c == 's' {
+        if unicode { inclusive(regex.ucd.space_ranges()) } else { [(9u32, 13u32), (32u32, 32u32)] }
+    }
+    else if unicode {
+        inclusive(regex.ucd.word_ranges())
+    } else {
+        [(48u32, 57u32), (65u32, 90u32), (95u32, 95u32), (97u32, 122u32)]
+    }
+}
+
+/// `parse_unicode_class` and `hir_unicode_class`.
+fn Reader.property(mut r: Reader) -> Vec<(u32, u32)> fails { regex.Refused } {
+    let from = r.at
+    let negated = r.c[r.at] == 'P'
+    if !r.next() { fail no(from, "a property is not finished") }
+    let name = std.bytes.Bytes.new()
+    if r.c[r.at] == '{' {
+        while true {
+            if !r.next() { fail no(from, "a property is not closed") }
+            if r.c[r.at] == '}' { break }
+            let (bytes, n) = encode(r.c[r.at])
+            name.push_bytes(bytes[0..n])
+        }
+        r.at += 1
+    } else {
+        if r.c[r.at] == '\\' { fail no(from, "a property has no name") }
+        let (bytes, n) = encode(r.c[r.at])
+        name.push_bytes(bytes[0..n])
+        let _ = r.next()
+    }
+    if !r.m.unicode { fail no(from, "a property needs Unicode") }
+    let written = name.to_str() catch {
+        Malformed { .. } => fail no(from, "a property has no name")
+    }
+    let (set, unequal) = property_set(written)
+    if set.len() == 0 { fail no(from, "a property is unknown") }
+    let folded = r.folded(CHARS, move set)
+    if negated != unequal { negate(CHARS, folded) } else { folded }
+}
+
+/// The scalars of `\p{written}`, or none if the crate knows no such property, and whether a `!=` in
+/// it asks for all others. `written` is without the blanks and comments that `x` leaves out.
+fn property_set(written: str) -> (Vec<(u32, u32)>, bool) {
+    // The first `!=` wins, then the first `:`, then the first `=`, wherever they are.
+    for sign in ["!=", ":", "="] {
+        let at = written.find(sign) catch { NotFound { .. } => continue }
+        let property = loose(written[..at])
+        return (valued_set(property, loose(written[at + sign.len()..])), sign == "!=")
+    }
+    let name = loose(written)
+    let set = category_set(name)
+    if set.len() == 0 && regex.ucd.lookup_script_chars(name) is .Some(x) { set = inclusive(x) }
+    (set, false)
+}
+
+/// The scalars with `value` of `property`, both in the form of `loose`.
+fn valued_set(property: str, value: str) -> Vec<(u32, u32)> {
+    match property {
+        "gc" | "generalcategory" => {
+            // The crate counts these among the categories, and `pkg/regex` only knows them alone.
+            if value == "any" || value == "assigned" || value == "ascii" {
+                if regex.ucd.lookup_script_chars(value) is .Some(x) { return inclusive(x) }
+            }
+            return category_set(value)
+        }
+        "sc" | "script" => {
+            if regex.ucd.lookup_script_chars("sc=$value") is .Some(x) { return inclusive(x) }
+        }
+        "scx" | "scriptextensions" => {
+            let found = regex.ucd.lookup_prefixed_script_ext_chars("scx=$value")
+            if found is .Some(x) { return inclusive(x) }
+        }
+        "age" => { if regex.ucd.lookup_age_chars("age=$value") is .Some(x) { return inclusive(x) } }
+        _ => { if break_ranges(property, value) is .Some(x) { return x } }
+    }
+    []
+}
+
+fn category_set(name: str) -> Vec<(u32, u32)> {
+    // `pkg/regex` also knows `L&` and the surrogates, and would take a sign for its own.
+    if name.contains("&") || name.contains("=") || name.contains(":") { return [] }
+    let mask = regex.ucd.gc_mask_long(name)
+    if mask == 0 || mask == regex.ucd.GC_CS { return [] }
+    let table = regex.ucd.decode_gc()
+    inclusive(regex.ucd.general_ranges_from(table.slice(0, table.len()), mask))
+}
+
+/// A name as the crate compares it (`symbolic_name_normalize`, UAX44-LM3): in lowercase, without a
+/// leading `is`, blanks, `_`, `-` and what is not ASCII.
+fn loose(name: str) -> str {
+    let out = ""
+    let is = name.len() >= 2 && name.byte(0) | 32 == 'i' && name.byte(1) | 32 == 's'
+    let from = if is { 2u64 } else { 0 }
+    for i in from..name.len() {
+        let b = name.byte(i)
+        if b < 128 && b != ' ' && b != '_' && b != '-' { out.push_byte(std.text.ascii_lower(b)) }
+    }
+    // `isc` is the short name of ISO_Comment, not the category C.
+    if is && out == "c" { "isc" } else { out }
+}
+
+/// `case_fold_simple`, where `i` holds.
+fn Reader.folded(mut r: Reader, kind: u8, move set: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    if !r.m.fold { return set }
+    let more: Vec<(u32, u32)> = []
+    for x in set {
+        let (low, high) = x
+        if kind == BYTES {
+            for c in 65..91u32 {
+                if c >= low && c <= high { more.push((c + 32, c + 32)) }
+                if c + 32 >= low && c + 32 <= high { more.push((c, c)) }
+            }
+        } else {
+            let i = r.fold_from(low)
+            while i < r.folding.len() && r.folding[i].0 <= high {
+                for k in r.folding[i].1..r.folding[i].2 { more.push((r.orbits[k], r.orbits[k])) }
+                i += 1
+            }
+        }
+    }
+    if more.len() == 0 { return set }
+    union(set, more)
+}
+
+/// The first character from `c` on that has a case folding.
+fn Reader.fold_from(mut r: Reader, c: u32) -> u64 {
+    if r.folding.len() == 0 {
+        let pairs: Vec<(u32, u32)> = []
+        let folds = regex.ucd.simple_folds()
+        for i in 0..folds.len() {
+            let f = folds.get(i)
+            pairs.push((f.folded.to_u32(), f.plain.to_u32()))
+        }
+        pairs.sort()
+        let i = 0u64
+        while i < pairs.len() {
+            let from = r.orbits.len()
+            let target = pairs[i].0
+            r.orbits.push(target)
+            while i < pairs.len() && pairs[i].0 == target {
+                r.orbits.push(pairs[i].1)
+                i += 1
+            }
+            let to = r.orbits.len()
+            for k in from..to { r.folding.push((r.orbits[k], from, to)) }
+        }
+        r.folding.sort()
+    }
+    let low = 0u64
+    let high = r.folding.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if r.folding[mid].0 < c { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+fn Reader.atom_node(mut r: Reader, a: Atom, from: u64) -> u64 {
+    if a.what == IS_LOOK { return r.hir.assertion(a.look) }
+    if a.what == IS_CLASS { return r.class_node(r.kind(), a.set, from) }
+    if !r.m.unicode && a.raw && a.char >= 0x80 { return r.hir.literal([a.char.to_u8()]) }
+    if r.m.fold && (r.m.unicode || a.char < 0x80) {
+        let kind = r.kind()
+        let set = r.folded(kind, [(a.char, a.char)])
+        if set.len() > 1 || set[0].0 != set[0].1 { return r.hir.class(kind, set) }
+    }
+    r.hir.char(a.char)
+}

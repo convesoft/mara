@@ -1,0 +1,55 @@
+/// Work counters, as in `crates/mara-engine/src/work.rs`.
+namespace engine
+
+/// The work one request does. The host creates one per request, passes it by `mut` to every engine
+/// call that does counted work, adds its own I/O and reports the total. The code that does a piece of
+/// work counts it. A counter that would overflow traps instead of starting again at 0.
+@derive(Copy, Eq, Show)
+pub struct WorkCounts {
+    /// Reads of input files' contents by the host. Stats and failed reads are none.
+    pub file_reads: u64 = 0
+    /// Files hashed.
+    pub hashes: u64 = 0
+    /// Documents parsed.
+    pub parses: u64 = 0
+    /// Snapshots built, each counted once however many documents it holds.
+    pub snapshot_builds: u64 = 0
+    /// Code files scanned for markers.
+    pub code_scans: u64 = 0
+    /// Processes spawned by the host.
+    pub subprocess_spawns: u64 = 0
+    /// Items and edges visited by built-in checks, one step each.
+    pub check_steps: u64 = 0
+    /// Program evaluations started, those that then fail included.
+    pub program_runs: u64 = 0
+}
+
+/// Every counter with its name, in a fixed order.
+pub fn WorkCounts.fields(work: WorkCounts) -> [(str, u64); 8] {
+    [
+        ("file_reads", work.file_reads),
+        ("hashes", work.hashes),
+        ("parses", work.parses),
+        ("snapshot_builds", work.snapshot_builds),
+        ("code_scans", work.code_scans),
+        ("subprocess_spawns", work.subprocess_spawns),
+        ("check_steps", work.check_steps),
+        ("program_runs", work.program_runs),
+    ]
+}
+
+// @mara implements REQ-WORK-FOLLOWS-CHANGE
+/// Adds every counter of `other`: the work of two requests, or of a request and the background,
+/// together.
+pub fn WorkCounts.add(mut work: WorkCounts, other: WorkCounts) {
+    // Names every field, so that a new counter does not compile until it is added here too.
+    let WorkCounts { file_reads, hashes, parses, snapshot_builds, code_scans, subprocess_spawns, check_steps, program_runs } = other
+    work.file_reads += file_reads
+    work.hashes += hashes
+    work.parses += parses
+    work.snapshot_builds += snapshot_builds
+    work.code_scans += code_scans
+    work.subprocess_spawns += subprocess_spawns
+    work.check_steps += check_steps
+    work.program_runs += program_runs
+}

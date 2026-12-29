@@ -19,6 +19,9 @@
 // It prints one JSON array with a row {id, expected, actual} for each case, explains each mismatch on
 // stderr, and exits as `dev verify cli` does. Linux only.
 //
+// Needs Blood, Clang, `flock`, `mkfifo` and the Rust build. Takes 60 s for 226 checks, 8 of them
+// controls. `--only PREFIX` picks rows. Writes the rows to target/verify/mcp.json.
+//
 // @mara verifies ADR-PORT-MCP
 // @mara verifies ADR-PORT-CALLS
 // @mara verifies REQ-CLI-MCP-PARITY

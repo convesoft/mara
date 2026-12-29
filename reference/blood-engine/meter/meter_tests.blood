@@ -1,0 +1,45 @@
+/// The measurement of `crates/mara-engine/tests/diagnostic_memory.rs`, with its limits. It is the only
+/// test of its package, as it is alone in its binary in Rust, so that nothing else allocates.
+namespace meter
+
+/// `meter.c`.
+extern service Heap {
+    /// Bytes requested from malloc and not yet freed, in the whole process.
+    fn live() -> u64 = "meter_live_bytes"
+}
+
+priv fn drop_name(move name: str) { let _ = name.len() }
+
+/// What the readings disprove, or an empty text.
+priv fn problem(taken: u64, left: u64, before: u64, held: u64, after: u64) -> str {
+    // Otherwise the runtime keeps freed blocks and no reading counts.
+    if taken < NAME_BYTES || left != 0 { return "one name takes $taken bytes and leaves $left: run with BLOOD_RT_NOCACHE=1" }
+    if held < NAMES * NAME_BYTES { return "$NAMES names hold only $held bytes" }
+    // A table that kept each name would keep at least NAMES * NAME_BYTES bytes.
+    if after > before + NAME_BYTES { return "${after - before} bytes stay allocated after $NAMES dropped names" }
+    ""
+}
+
+// @mara verifies ADR-PORT-PROOF
+test "diagnostics keep no name alive once they are dropped" {
+    provide { Heap } {
+        drop_name(name_of(9, 9))
+        let start = Heap.live()
+        let name = name_of(9, 9)
+        let taken = Heap.live() - start
+        drop_name(move name)
+        let left = Heap.live() - start
+
+        let kept: Vec<str> = []
+        // The first round sets up whatever the process keeps once, whatever the names.
+        retire(report(0), mut kept)
+        let before = Heap.live()
+        let diagnostics = report(1)
+        let held = Heap.live() - before
+        retire(move diagnostics, mut kept)
+        let after = Heap.live()
+        assert problem(taken, left, before, held, after) == ""
+        // Read last, so that it is alive during every reading.
+        let _ = kept.len()
+    }
+}
