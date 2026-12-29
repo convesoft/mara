@@ -13,9 +13,10 @@
 // of its own record must repair that part alone. This does not show that the kernel of a real arm64
 // machine accepts `mara` when it runs on x64, nor which code of curl and OpenSSL was audited.
 //
-// Needs the tools of scripts/native/build.sh, a glibc above 2.35, Blood, OpenSSL, rootless Podman,
-// and QEMU's static user emulation with its binfmt entry for the other architecture. Each run
-// downloads the images of Ubuntu, and the first also the sources. Not part of `dev checks`.
+// Needs the tools of scripts/native/build.sh, a glibc above 2.35, Blood, the pinned Soufflé that `dev`
+// builds first, OpenSSL, rootless Podman, and QEMU's static user emulation with its binfmt entry for the
+// other architecture. Each run downloads the images of Ubuntu, and the first also the sources. Not part
+// of `dev checks`.
 //
 // Duration: 2 min on 8 CPUs of a busy machine, and 1 to 3 min more for the first build.
 // Checks: 60. It prints one JSON array with a row {id, expected, actual} for each, writes it to
