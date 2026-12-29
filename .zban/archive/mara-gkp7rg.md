@@ -58,3 +58,15 @@ Rust, by reading and not by a run: `rename` in `code.rs` would panic when overla
 - The layer key has a growth case, which stays within 2.3 times the steps for each doubling.
 
 Ruled out: comparing the links key in `dev verify code`. Its Rust program builds a snapshot from a document that the Blood probe does not get.
+
+## Same workload and bytes as Rust
+
+A review found two gaps in the proof, and no difference in behavior. The counts above are those of the time before it.
+
+- The growth test of nested declarations had 200 declarations and 4,000 blank pairs, and counted the owner lookups too. It now has the 2,000 and 200,000 of `ends_nested_declarations_in_time_proportional_to_the_file`, for the scan alone: 52 million steps. It allows twice the steps where Rust allows ten times the time, because Blood stops a test case after 200 million steps, before ten times as many. The stricter bound implies that of Rust. A planted walk over the blank space for each declaration passes the old test and fails this one. No other Rust test of this layer has a workload or limit that the port reduced.
+- `dev verify code` decoded the contents of a renamed file, so 0xff and 0xfe were equal. It now compares the bytes, and generated projects and edited files hold bytes that are no UTF-8. A planted rename that decodes the file changes 316 of 17,381 answers, and none with the old replies.
+- A planted slowdown now counts only when the assertion of growth fails in the test named for it. An engine that stops in both tests, which the old check took for growth, is a control.
+
+Proof in a disposable clone: `dev verify code` 144 of 144 checks on 46,802 records, with 20 planted faults and 3 slowdowns. `dev verify digest` 104 of 104. `dev blood test` 390 pass. `dev verify engine` 87 of 87. `dev verify blood` 141 of 141. `dev check` passes.
+
+Ruled out: a native run of the growth test. It would compare times on a shared machine, and the full workload fits in the step budget.
