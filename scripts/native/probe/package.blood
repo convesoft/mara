@@ -1,0 +1,15 @@
+/// A program for reference/native.mjs alone, which adds it to a disposable copy of the workspace. It
+/// shows how a package links the libraries of scripts/native/build.sh.
+Package {
+    name: "native_probe"
+    entry: "native_probe.main"
+    caps: [.Env]
+    ffi: Ffi {
+        symbols: ["probe_*"]
+        linux: Link {
+            c_sources: ["probe.c"]
+            // Before the libraries that they use. bin/clang knows the directories.
+            libs: ["mara_grammars", "curl", "ssl", "crypto", "m"]
+        }
+    }
+}
