@@ -66,8 +66,8 @@ const PROBED = [
     "probe_run(call, call_input(call, settings.project.is_none()))",
   ],
   [
-    "needs { mara.Steps, mara.Memory, std.os.Libc } {",
-    "needs { mara.Steps, mara.Memory, std.os.Libc, std.sys.Fs } {",
+    "needs { mara.Steps, mara.Memory, mara.daemon.C, std.os.Libc } {",
+    "needs { mara.Steps, mara.Memory, mara.daemon.C, std.os.Libc, std.sys.Fs } {",
   ],
   [
     "    let outcome: Result<",
