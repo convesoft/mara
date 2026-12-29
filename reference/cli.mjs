@@ -16,7 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { cases, SELF } from "./cases.mjs";
+import { cases, SELF, SELF_COMMIT } from "./cases.mjs";
 import {
   cacheGrammars,
   changes,
@@ -32,8 +32,6 @@ import {
 /** The oracle. Move it in a change of its own, with the reason for each row that it changes. */
 const REFERENCE = {
   version: "0.4.1-rc.5",
-  // The commit of the release, whose own files are the project of the `self` cases.
-  commit: "488c3240daaf0b684260dee74f3613bbea11c201",
   integrity: {
     x64: "diw9wKxj8nz5uCxEYwTkEvWpWvfjgj0wmuL+UF55EMluDxyymY7j//GZ8BCqopAyBaGiaVpsYjF4zy9U9ukGhw==",
     arm64:
@@ -122,7 +120,7 @@ async function observe({ file, version, home }, scratch, test) {
 function prepareSelf(scratch, homes) {
   const root = path.join(scratch, "self");
   fs.mkdirSync(root);
-  const archive = git("archive", REFERENCE.commit, ".mara", "docs", "crates", "packages");
+  const archive = git("archive", SELF_COMMIT, ".mara", "docs", "crates", "packages");
   execFileSync("tar", ["-x", "-C", root], { input: archive });
   const config = fs.readFileSync(path.join(root, ".mara/config.toml"), "utf8");
   const count = cacheGrammars(

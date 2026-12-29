@@ -265,7 +265,15 @@ priv fn fence(b: [u8], at: u64) -> u64 {
     if at >= b.len || (b[at] != '`' && b[at] != '~') { return 0 }
     let n = run_of(b, at, b[at])
     if n < 3 { return 0 }
-    if b[at] == '`' { for i in at + n..next_line(b, at + n) { if b[i] == '`' { return 0 } } }
+    // Up to the next LF, also past a lone CR, as pulldown-cmark. The first backtick ends the search, so
+    // that many fences on lines that end with CR do not each read the rest of the text.
+    if b[at] == '`' {
+        let i = at + n
+        while i < b.len && b[i] != '\n' {
+            if b[i] == '`' { return 0 }
+            i += 1
+        }
+    }
     n
 }
 

@@ -90,6 +90,20 @@ test "document_parse_deep_lines_growth_per_doubling" (seed: u64, mut t: std.Tape
     assert near_linear(16) { n => "${marker.repeat(n)}$text${line.repeat(n)}" }
 }
 
+/// Notes inside each other, which all end in the same white space.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_nested_notes_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed > 0 { return }
+    assert near_linear(16) { n =>
+        let text = ""
+        for i in 0..n { text.push("[^${1000 + i}]: - ") }
+        text.push("x")
+        text.push("\n".repeat(4 * n))
+        text
+    }
+}
+
 // @mara verifies REQ-NEAR-LINEAR-SCALING
 test "document_parse_references_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
