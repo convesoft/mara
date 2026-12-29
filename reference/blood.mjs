@@ -10,6 +10,9 @@
 // {id, expected, actual} and exit as `dev verify cli` does. The first run downloads one Blood
 // package.
 //
+// Needs Blood, Clang, Node.js, `cc`, Soufflé and the Rust build. Takes 45 s for 137 checks. Writes the
+// rows to target/verify/blood.json.
+//
 // @mara verifies ADR-PORT-BASELINE
 // @mara verifies ADR-PORT-HOOKS
 // @mara verifies ADR-PORT-CALLS
@@ -33,7 +36,7 @@ import {
 } from "./blood-copy.mjs";
 import { checkCalls, checkOptions, checkProgram } from "./blood-program.mjs";
 import { checkResources } from "./blood-resources.mjs";
-import { copyWorkspace } from "./blood-workspace.mjs";
+import { copyWorkspace, SANDBOX_SUITE } from "./blood-workspace.mjs";
 import { checkout } from "./support.mjs";
 
 /** The compiler that ADR-PORT-BASELINE names, and the commit of its release. */
@@ -43,35 +46,47 @@ const ROWS = path.join(checkout, "target/verify/blood.json");
 
 /** The tests of the engine's version line. */
 const VERSION_TESTS = ["engine/version_tests.blood"];
-/**
- * The files whose tests must all stay pure, so that Blood caches their verdicts, and how many tests
- * they hold at least. Tests of hosts belong in other files, because they run each time.
- */
-const PURE_TESTS = [
-  ...VERSION_TESTS,
-  "mara/cli/checks_tests.blood",
-  "mara/cli/parse_tests.blood",
-  "mara/cli/reply_tests.blood",
-  "mara/cli/tool_tests.blood",
-  "mara/guide_tests.blood",
-  "mara/hooks_tests.blood",
-  "mara/program_tests.blood",
-  "mara/resources_tests.blood",
-];
-const PURE_COUNT = 38;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
+
+/** The tests that start Soufflé, and the one that builds the helper of the Rust suite to pass. */
+const SANDBOX_TESTS = ["mara/sandbox/confinement_tests.blood"];
+const SANDBOX_CONTROL = "mara.sandbox.the helper without an attempt passes";
+
+/**
+ * The files whose tests use the host, so they run each time. The tests of every other file must stay
+ * pure, so that Blood caches their verdicts.
+ */
+const HOST_TESTS = [...SANDBOX_TESTS];
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
 const counts = (report) => pick(report, "status", "executed", "cached", "failed", "refused");
-/** What became of the test that a change to the version line must break. */
-function versionTest({ choices, status }) {
-  const found = choices.find(({ name }) => name === VERSION_TEST);
-  if (!found) throw new Error(`no test has the name ${VERSION_TEST}`);
+/** What became of the test `test`. */
+function testNamed({ choices, status }, test) {
+  const found = choices.find(({ name }) => name === test);
+  if (!found) throw new Error(`no test has the name ${test}`);
   return { status, cached: found.cached, stop: found.observation?.stop };
 }
+/** What became of the test that a change to the version line must break. */
+const versionTest = (report) => testNamed(report, VERSION_TEST);
 const COLD = ["status", "failed", "refused", "skipped", "executed", "cached"];
 const UNPORTED = "mara: error[unavailable-operation]: this build in Blood does not run `";
 const BROKEN = { status: 1, cached: false, stop: "Failed" };
+
+/** The test files of `copy` outside `HOST_TESTS`, and how many tests they declare. */
+function pureTests(copy) {
+  const root = copy.file("blood");
+  const files = fs
+    .readdirSync(root, { recursive: true })
+    .filter((file) => file.endsWith("_tests.blood"))
+    .sort();
+  const missing = HOST_TESTS.filter((file) => !files.includes(file));
+  if (missing.length) throw new Error(`HOST_TESTS names no file: ${missing}`);
+  const pure = files.filter((file) => !HOST_TESTS.includes(file));
+  const declared = pure.flatMap(
+    (file) => fs.readFileSync(path.join(root, file), "utf8").match(/^test "/gm) ?? [],
+  );
+  return { files: pure, count: declared.length };
+}
 
 const names = ({ choices }) => choices.map(({ name }) => name).sort();
 
@@ -91,7 +106,7 @@ const warmed = (before) => ({
   omitted: 0,
   passed: before.picked,
   sameTests: true,
-  enoughPure: true,
+  allPure: true,
   uncachedPure: [],
 });
 
@@ -105,12 +120,13 @@ const mostCached = ({ cached, picked }) => cached * 2 > picked;
 async function warmRun(copy, before) {
   const warm = await copy.test();
   // Blood reports no file for a test, so a run of the pure files alone names theirs.
-  const pure = names(await copy.test(PURE_TESTS));
+  const { files, count } = pureTests(copy);
+  const pure = names(await copy.test(files));
   const kept = new Set(names({ choices: warm.choices.filter(({ cached }) => cached) }));
   const kinds = {
     ...pick(warm, "status", "failed", "refused", "skipped", "omitted", "passed"),
     sameTests: JSON.stringify(names(warm)) === JSON.stringify(names(before)),
-    enoughPure: pure.length >= PURE_COUNT,
+    allPure: pure.length === count,
     uncachedPure: pure.filter((name) => !kept.has(name)),
   };
   return { kinds, warm };
@@ -345,6 +361,15 @@ test "${name} ${index}" {
     "inputs/ignored-tests",
     { status: 0, picked: picked * 2, mostCached: false },
     { ...pick(warm, "status", "picked"), mostCached: mostCached(warm) },
+  );
+
+  // The tests of the sandbox build the helper of their own copy.
+  const main = "int main(int argc, char **argv) {";
+  copy.edit(SANDBOX_SUITE, main, `${main} return 3;`);
+  source.row(
+    "inputs/changed-helper",
+    BROKEN,
+    testNamed(await copy.test(SANDBOX_TESTS), SANDBOX_CONTROL),
   );
 
   // A check that edits its copy must not reach a file outside through a link.

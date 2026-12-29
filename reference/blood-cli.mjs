@@ -16,6 +16,9 @@
 // It prints the counts of what it compared, explains each difference on stderr, and exits with 0
 // only when there is none. A control changes one text of the table and must be found.
 //
+// Needs Blood, Node.js, Bash and the Rust build. Takes 25 s for about 8,000 command lines and 3,500
+// tool calls.
+//
 // @mara verifies REQ-CLI-MCP-PARITY
 // @mara verifies ADR-PORT-CONVERSION
 
