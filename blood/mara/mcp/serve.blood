@@ -36,10 +36,23 @@ pub shareable service Operations {
     fn instructions(settings: Settings) -> Guide;
 }
 
+/// A message for the client.
+priv struct Outgoing {
+    message: std.bytes.Bytes
+    /// Whether the thread that reads waits until it is written.
+    awaited: bool
+}
+
+priv linear struct Writer {
+    queue: std.sync.Receiver<Outgoing>
+    /// Whether each awaited message was written.
+    written: std.sync.Sink<bool>
+}
+
 priv linear struct Worker {
     calls: std.sync.Receiver<Call>
     state: std.sync.Shared<std.sync.Mutex<State>>
-    answers: std.sync.Sink<std.bytes.Bytes>
+    answers: std.sync.Sink<Outgoing>
     drained: std.sync.Sink<()>
     settings: Settings
 }
@@ -53,14 +66,16 @@ pub fn serve(
     move session: Session,
     settings: Settings,
 ) needs { Operations, std.sys.Stdio, std.sys.Threads } fails { SessionError } {
-    let answers = std.sync.Channel.unbounded<std.bytes.Bytes>()
-    let queue = answers.with_receiver { r => r.share() }
-    let writer = match std.sys.Thread.spawn(move queue, { move q => write_answers(move q) }) {
+    let answers = std.sync.Channel.unbounded<Outgoing>()
+    let written = std.sync.Channel.new<bool>(1)
+    let writing = Writer { queue: answers.with_receiver { r => r.share() }, written: written.sink() }
+    let writer = match std.sys.Thread.spawn(move writing, { move w => write_answers(move w) }) {
         .Ok(thread) => thread,
         .Err(refused) => {
             let std.sys.Thread.SpawnError { arg, error } = move refused
-            std.sync.Receiver.release(move arg)
+            release_writer(move arg)
             std.sync.Channel.release(move answers)
+            std.sync.Channel.release(move written)
             fail SessionError { message: "cannot start a thread: $error" }
         },
     }
@@ -69,30 +84,41 @@ pub fn serve(
     let state = std.sync.Shared.new_mutex(State { session, load: 0, ending: false, over: false })
     let workers = Vec.new_linear<std.sys.Thread<()>>()
     let stopped: Option<str> = .None
+    let open = true
 
     let lines = Lines.new()
     let chunk = std.bytes.Bytes.new()
-    while stopped.is_none() {
+    while open {
         chunk.clear()
         // As in Rust, an input that cannot be read has ended.
         let count = std.sys.Stdio.read_in_max(mut chunk, CHUNK) catch { std.sys.IoError { .. } => 0 }
         if count == 0 { break }
         let at: u64 = 0
-        while stopped.is_none() && lines.next(chunk, mut at) {
+        while open && lines.next(chunk, mut at) {
             if lines.line().is_empty() { continue }
             let incoming = read_message(lines.line())
             let guide: Guide = if incoming.asks_guide() { Operations.instructions(settings) } else { .Ready { text: .None } }
             let action = state.with_mutex { mut s => s.session.receive(move incoming, guide) }
             match move action {
                 .Wait => {},
-                .Send { message } => { let _ = answers.send(move message) },
+                .Send { message } => { let _ = answers.send(Outgoing { message, awaited: false }) },
                 .Greet { message } => {
                     message.push_byte('\n')
                     try { std.sys.Stdio.write_out_no_sigpipe(message)? } catch {
-                        e => { stopped = .Some("$e") }
+                        e => {
+                            stopped = .Some("$e")
+                            open = false
+                        }
                     }
                 },
-                .Stop { reason } => { stopped = .Some(reason) },
+                .Refuse { message } => {
+                    let _ = answers.send(Outgoing { message, awaited: true })
+                    open = written.recv() catch { std.sync.ChannelClosed { .. } => false }
+                },
+                .Stop { reason } => {
+                    stopped = .Some(reason)
+                    open = false
+                },
                 .Run { call } => {
                     let load = state.with_mutex { mut s =>
                         s.load += 1
@@ -118,7 +144,7 @@ pub fn serve(
                                         s.load -= 1
                                         s.session.settle(call.ticket)
                                     }
-                                    if wanted { let _ = answers.send(move answer) }
+                                    if wanted { let _ = answers.send(Outgoing { message: answer, awaited: false }) }
                                     continue
                                 }
                             },
@@ -143,6 +169,7 @@ pub fn serve(
     std.sys.Thread.join(move writer)
     std.sync.Channel.release(move calls)
     std.sync.Channel.release(move answers)
+    std.sync.Channel.release(move written)
     std.sync.Channel.release(move drained)
     std.sync.Shared.release_mutex(move state)
     if stopped is .Some(message) { fail SessionError { message } }
@@ -171,7 +198,7 @@ priv fn work(move worker: Worker) needs { Operations } {
         // The lock covers the send, so that the end of the session sees either both or neither.
         worker.state.with_mutex { mut s =>
             s.load -= 1
-            if s.session.settle(ticket) && !s.over { let _ = worker.answers.send(move answer) }
+            if s.session.settle(ticket) && !s.over { let _ = worker.answers.send(Outgoing { message: answer, awaited: false }) }
             if s.ending && s.session.waiting() == 0 { let _ = worker.drained.try_send(()) }
         }
     }
@@ -187,15 +214,23 @@ priv fn release_worker(move worker: Worker) {
 }
 
 /// Writes the answers in their order, one a line. As in Rust, a client that closed its end loses them
-/// and the session goes on until the input ends. After a failed write none follows, since the client
+/// and the session goes on until the input ends or a message is awaited. After a failed write none follows, since the client
 /// could take it for the rest of the line that broke off.
-priv fn write_answers(move queue: std.sync.Receiver<std.bytes.Bytes>) needs { std.sys.Stdio } {
+priv fn write_answers(move writer: Writer) needs { std.sys.Stdio } {
     let readable = true
     loop {
-        let message = queue.recv() catch { std.sync.ChannelClosed { .. } => { break } }
-        if !readable { continue }
-        message.push_byte('\n')
-        readable = (try std.sys.Stdio.write_out_no_sigpipe(message)).is_ok()
+        let Outgoing { message, awaited } = writer.queue.recv() catch { std.sync.ChannelClosed { .. } => { break } }
+        if readable {
+            message.push_byte('\n')
+            readable = (try std.sys.Stdio.write_out_no_sigpipe(message)).is_ok()
+        }
+        if awaited { let _ = writer.written.send(readable) }
     }
+    release_writer(move writer)
+}
+
+priv fn release_writer(move writer: Writer) {
+    let Writer { queue, written } = move writer
     std.sync.Receiver.release(move queue)
+    std.sync.Sink.release(move written)
 }

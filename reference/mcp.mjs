@@ -8,6 +8,8 @@
 // tool `schema_list` does. Everything else in that copy is the production code. The rows:
 //   debug/same/, release/same/    the same bytes to both servers. The answers must have the same bytes
 //           in the same order. Only the answers of tools may come later, since calls run at once.
+//           Also for servers that start without a standard stream, and for a client that closed the
+//           output: whether the session fails, and whether it waits for the end of the input.
 //   debug/port/, release/port/    what the port does otherwise: operations that are not ported, and
 //           the note on a project of the old format.
 //   debug/serving/, release/serving/    what the port promises while calls run, with the expected
@@ -19,7 +21,7 @@
 // It prints one JSON array with a row {id, expected, actual} for each case, explains each mismatch on
 // stderr, and exits as `dev verify cli` does. Linux only.
 //
-// Needs Blood, Clang, `flock`, `mkfifo` and the Rust build. Takes 60 s for 226 checks, 8 of them
+// Needs Blood, Clang, `flock`, `mkfifo` and the Rust build. Takes 60 s for 248 checks, 8 of them
 // controls. `--only PREFIX` picks rows. Writes the rows to target/verify/mcp.json.
 //
 // @mara verifies ADR-PORT-MCP
@@ -27,6 +29,7 @@
 // @mara verifies REQ-CLI-MCP-PARITY
 
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -127,6 +130,13 @@ const FAULTS = [
     "same/version/2025-06-18",
   ],
 ];
+/** How a shell starts a server without standard streams. */
+const CLOSED = {
+  "standard input": "<&-",
+  "standard output": ">&-",
+  "standard error": "2>&-",
+  "all streams": "<&- >&- 2>&-",
+};
 /** One server process. `lines` holds its complete answers in their order. */
 class Server {
   constructor([program, args, options]) {
@@ -185,6 +195,36 @@ class Server {
     if (!(await this.until(() => this.status !== null))) this.child.kill("SIGKILL");
     return this.status;
   }
+}
+
+/** What a client that has closed the output sends, and whether it first opens the session. */
+const GONE = {
+  "no message before the handshake": [false, "{}"],
+  "a ping before the handshake": [false, request(1, "ping")],
+  initialize: [false, initialize("2025-11-25", 1)],
+  "server/discover": [false, request(1, "server/discover", { _meta: meta("2026-07-28") })],
+  "no message": [true, "{}"],
+  "a ping": [true, request(1, "ping")],
+  "a ping and then no message": [true, request(1, "ping"), "{}"],
+};
+
+/** Whether the server ends while its input is open after `messages`, its status and whether it failed. */
+async function withoutReader(start, [opens, ...messages], waits) {
+  const server = new Server(start);
+  if (opens) {
+    server.send(initialize("2025-11-25"));
+    await server.answered(0);
+  }
+  const closed = once(server.child.stdout, "close");
+  server.child.stdout.destroy();
+  await closed;
+  server.send(...messages);
+  // Only a session that goes on takes this long.
+  await server.until(() => false, waits);
+  const alone = server.status !== null;
+  const status = await server.end();
+  const failed = server.stderr.startsWith("mara: error[io-error]: the MCP session failed: ");
+  return { ended: alone ? "alone" : "after its input", status, failed, silent: !server.stderr };
 }
 
 const TOOL_TEXT = /"type":"text","text":"(?:[^"\\]|\\.)*"/;
@@ -943,6 +983,25 @@ try {
         actual: await transcript(entered(await port()), handshake),
       };
     });
+    for (const [name, given] of Object.entries(GONE))
+      add(`${mode}/same/closed by the client/${name}`, async () => {
+        const waits = name === "a ping" ? 2000 : DEADLINE;
+        return {
+          expected: await withoutReader(rust, given, waits),
+          actual: await withoutReader(await port(), given, waits),
+        };
+      });
+    for (const [name, closed] of Object.entries(CLOSED)) {
+      const without = ([program, args, settings]) => [
+        "bash",
+        ["-c", `exec "$@" ${closed}`, "bash", program, ...args],
+        settings,
+      ];
+      add(`${mode}/same/closed/${name}`, async () => ({
+        expected: ofPort(await transcript(without(rust), handshake, "joined")),
+        actual: await transcript(without(await port()), handshake, "joined"),
+      }));
+    }
     for (const [name, [cwd, more]] of Object.entries(legacy))
       add(`${mode}/port/instructions/${name}`, async () => {
         const { answers } = await transcript(at(await port(), cwd, more), [

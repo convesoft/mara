@@ -26,3 +26,9 @@ Use ADR-PORT-MCP. Pinned package versions refuse 2024-11-05 and 2025-03-26. Test
 - `dev verify blood`: 136 of 136. `dev verify blood-cli`: 0 differences. `dev blood check` and `dev checks`: exit 0.
 
 Ruled out: a separate test program with its own C host, which did not run the production entry; the MCP session of the pinned package (ADR-PORT-MCP); providing the steps below the entry, which Blood refuses. Requests sent at once with one ID are compared one after the other, because Rust drops some of their answers by chance.
+
+## Closed streams and outputs
+
+- As Rust's runtime does, the program opens `/dev/null` in place of a standard stream that is closed when it starts.
+- A client that closed its output ends the session with the next line that is no message, with status 0, also before the handshake. An unwritten answer to `initialize`, `ping` or `server/discover` before the handshake still fails the session.
+- `dev verify mcp` has 22 new rows for these, 248 in all. On the program before, 4 of the 11 rows of each build fail.

@@ -15,6 +15,7 @@ priv fn say(mut s: Session, line: str) -> str {
         .Wait => "",
         .Send { message } => text(message),
         .Greet { message } => text(message),
+        .Refuse { message } => text(message),
         .Run { call } => "run ${call.name} ${std.json.encode(call.arguments)}",
         .Stop { reason } => "! $reason",
     }
