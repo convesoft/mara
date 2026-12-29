@@ -1,0 +1,52 @@
+/// The dynamic loader that a program names, read from its ELF headers.
+namespace mara.sandbox
+
+/// Why the headers give no answer.
+@derive(Copy, Eq, Show)
+pub enum Unreadable {
+    NotElf
+    Oversized
+}
+
+priv const HEADER_BYTES: u64 = 64
+/// The most bytes of program headers that are read, and the longest path of a loader.
+priv const TABLE_BYTES: u64 = 65536
+priv const PATH_BYTES: u64 = 4096
+/// The size of an entry of the table in a 64-bit file.
+priv const ENTRY_BYTES: u64 = 56
+priv const PT_INTERP: u64 = 3
+
+/// The path in `PT_INTERP` of the 64-bit little-endian ELF file that `read` reads: the dynamic
+/// loader that the kernel starts with it, and none for a static program. `read` takes an offset and
+/// a length, and gives nothing where the file does not hold all of those bytes. The size of the
+/// table is checked before it is read.
+// @mara implements ADR-SOUFFLE-SANDBOX
+priv fn interpreter(read: (u64, u64) -> Option<Vec<u8>>) -> Option<std.path.OsPath> fails { Unreadable } {
+    let .Some(header) = read(0, HEADER_BYTES) else { fail .NotElf }
+    let magic: Vec<u8> = [0x7f, 'E', 'L', 'F', 2, 1]
+    if header.view_of()[0..6] != magic.view_of() { fail .NotElf }
+    let offset = little_endian(header, 0x20, 8)
+    let size = little_endian(header, 0x36, 2)
+    let count = little_endian(header, 0x38, 2)
+    if size < ENTRY_BYTES { fail .NotElf }
+    if size * count > TABLE_BYTES { fail .Oversized }
+    let .Some(table) = read(offset, size * count) else { fail .NotElf }
+    for index in 0..count {
+        let entry = index * size
+        if little_endian(table, entry, 4) != PT_INTERP { continue }
+        let length = little_endian(table, entry + 32, 8)
+        if length > PATH_BYTES { fail .NotElf }
+        let .Some(path) = read(little_endian(table, entry + 8, 8), length) else { fail .NotElf }
+        let end: u64 = 0
+        while end < path.len() && path[end] != 0 { end += 1 }
+        return .Some(std.path.OsPath.from_bytes(path.view_of()[0..end]))
+    }
+    .None
+}
+
+/// The number in the `size` bytes at `at`.
+priv fn little_endian(bytes: [u8], at: u64, size: u64) -> u64 {
+    let number: u64 = 0
+    for index in 0..size { number = number << 8 | bytes[at + size - 1 - index].to_u64() }
+    number
+}
