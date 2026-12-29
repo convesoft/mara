@@ -1,0 +1,9 @@
+/// The release program. It provides no test hooks, so it reads none of their variables and holds
+/// none of their names. A namespace of its own, because a library of `mara` would hold `mara.debug`.
+namespace mara.release
+
+/// `host.c` enters here with the arguments of the process, each ending in a NUL.
+// @mara enforces ADR-PORT-HOOKS
+@export("mara_main") pub fn entry(arguments: [u8]) -> i32 {
+    provide { std.sys.Host, mara.Hooks.Off } { mara.run_program(mara.split_arguments(arguments)).to_i32() }
+}

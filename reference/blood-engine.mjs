@@ -13,6 +13,9 @@
 // Out of scope: traps, running time, and what `std` does below the functions listed here, which is
 // reviewed once for each release of Blood.
 //
+// Needs Blood, Clang, glibc and `wasm-ld`. Takes 20 s for 82 checks. Writes the rows to
+// target/verify/blood-engine.json and the reachable code to blood-engine-reach.json there.
+//
 // @mara enforces ADR-PORT-ENGINE
 
 import fs from "node:fs";

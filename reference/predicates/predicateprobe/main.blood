@@ -1,0 +1,297 @@
+/// predicateprobe queries|expressions|scalars|sizes IN OUT: the answers of blood/predicates, in the
+/// form in which oracle.rs writes those of Rust. A word is `:` and its bytes, `%xx` for some.
+namespace predicateprobe
+
+fn unescape(word: str) -> Vec<u8> {
+    let d = std.bytes.of_str(word)
+    let out: Vec<u8> = []
+    let i = 1u64
+    while i < d.len() {
+        if d[i] == '%' {
+            out.push(nibble(d[i + 1]) * 16 + nibble(d[i + 2]))
+            i += 3
+        } else {
+            out.push(d[i])
+            i += 1
+        }
+    }
+    out
+}
+
+fn nibble(b: u8) -> u8 { if b >= 'a' { b - 'a' + 10 } else { b - '0' } }
+
+fn text(word: str) -> str { std.text.from_utf8(unescape(word)) ?? "INPUT IS NOT UTF-8" }
+
+fn push(mut out: std.bytes.Bytes, bytes: [u8]) {
+    let hex = "0123456789abcdef"
+    out.push_byte(':')
+    for b in bytes {
+        if b >= 33 && b < 127 && b != '%' { out.push_byte(b) } else {
+            out.push_byte('%')
+            out.push_byte(hex.byte((b >> 4).to_u64()))
+            out.push_byte(hex.byte((b & 15).to_u64()))
+        }
+    }
+}
+
+fn number(word: str) -> u64 { std.num.parse_u64(word) ?? std.u64.MAX }
+
+fn property(mut out: std.bytes.Bytes, p: predicates.Property) {
+    push(mut out, std.bytes.of_str(p.key))
+    out.push_byte(' ')
+    if p.value is .Some(v) { push(mut out, std.bytes.of_str(v)) } else { out.push_byte('-') }
+    out.push_byte(' ')
+    if p.capture is .Some(c) { out.push_u64(c.to_u64()) } else { out.push_str("-1") }
+}
+
+fn describe(mut out: std.bytes.Bytes, query: predicates.Query) {
+    for i in 0..query.rules.len() {
+        out.push_str("pattern $i")
+        for p in query.rules[i].settings {
+            out.push_str(" set ")
+            property(mut out, p)
+        }
+        for p in query.rules[i].properties {
+            out.push_str(if p.1 { " is true " } else { " is false " })
+            property(mut out, p.0)
+        }
+        for g in query.rules[i].general {
+            out.push_str(" other ")
+            push(mut out, std.bytes.of_str(g.operator))
+            for a in g.args {
+                match a {
+                    .Capture { id } => out.push_str(" @$id"),
+                    .Text { value } => {
+                        out.push_byte(' ')
+                        push(mut out, std.bytes.of_str(value))
+                    }
+                }
+            }
+        }
+        out.push_byte('\n')
+    }
+}
+
+fn finish(mut parts: Vec<predicates.Part>, mut out: std.bytes.Bytes) -> Option<predicates.Query> {
+    let all = std.mem.take(mut parts)
+    // The reference stops at the first part that the C library refuses, but writes every part.
+    let tests: Option<(predicates.Part, predicates.Part)> = .None
+    if all.len() == 3 { tests = .Some((all[1].clone(), all[2].clone())) }
+    let query = predicates.grammar_query(all[0], tests) catch {
+        predicates.Invalid { why } => {
+            out.push_str("refused ")
+            push(mut out, std.bytes.of_str(why))
+            out.push_byte('\n')
+            return .None
+        }
+    }
+    describe(mut out, query)
+    .Some(query)
+}
+
+/// Answers all cases of `input`.
+fn cases(input: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let parts: Vec<predicates.Part> = []
+    let query: Option<predicates.Query> = .None
+    let names: Vec<str> = []
+    let strings: Vec<str> = []
+    let patterns: Vec<predicates.Pattern> = []
+    let source = ""
+    let open = false
+    let contents: Vec<u8> = []
+    for line in input.split("\n") {
+        let words = line.split(" ")
+        let what = words[0]
+        // The end of a part, and of all parts of a case.
+        if open && (what == "part" || what == "case" || what == "file" || what == "") {
+            let raw = predicates.Raw.Made {
+                names: std.mem.take(mut names),
+                strings: std.mem.take(mut strings),
+                patterns: std.mem.take(mut patterns),
+            }
+            parts.push(predicates.Part { source: source.clone(), raw })
+            open = false
+        }
+        if parts.len() > 0 && (what == "case" || what == "file" || what == "") {
+            query = finish(mut parts, mut out)
+        }
+        match what {
+            "case" => {
+                query = .None
+                out.push_str("$line\n")
+            }
+            "part" => {
+                source = text(words[1])
+                open = true
+            }
+            "error" => {
+                open = false
+                let raw = predicates.Raw.Refused {
+                    offset: number(words[1]),
+                    error: number(words[2]).to_u32(),
+                    abi: number(words[3]).to_u32(),
+                }
+                parts.push(predicates.Part { source: source.clone(), raw })
+            }
+            "names" => { for w in words[1..] { names.push(text(w)) } }
+            "strings" => { for w in words[1..] { strings.push(text(w)) } }
+            "pattern" => {
+                let quantifiers: Vec<u32> = []
+                for w in words[2..] { quantifiers.push(number(w).to_u32()) }
+                let start = number(words[1])
+                patterns.push(predicates.Pattern { start, quantifiers, steps: [] })
+            }
+            "steps" => {
+                let i = 1u64
+                let last = patterns.len() - 1
+                while i < words.len() {
+                    let (kind, value) = (number(words[i]), number(words[i + 1]))
+                    let step = predicates.Step { kind: kind.to_u32(), value: value.to_u32() }
+                    patterns[last].steps.push(step)
+                    i += 2
+                }
+            }
+            "file" => {
+                contents = unescape(words[1])
+                out.push_str("file\n")
+            }
+            "match" => {
+                let captures: Vec<predicates.Capture> = []
+                let i = 2u64
+                while i < words.len() {
+                    let id = number(words[i]).to_u32()
+                    let (from, to) = (number(words[i + 1]), number(words[i + 2]))
+                    captures.push(predicates.Capture { id, from, to })
+                    i += 3
+                }
+                if query is .Some(q) {
+                    let kept = predicates.holds(q, number(words[1]), captures, contents) catch {
+                        predicates.Invalid { why } => {
+                            out.push_str("$why\n")
+                            false
+                        }
+                    }
+                    if kept { out.push_str("$line\n") }
+                }
+            }
+            _ => (),
+        }
+    }
+    out
+}
+
+fn expressions(input: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let texts: Vec<Vec<u8>> = []
+    for line in input.split("\n") {
+        if line.starts_with("text ") { texts.push(unescape(line[5..])) }
+        if !line.starts_with("regex ") { continue }
+        out.push_str(line[6..])
+        let m = predicates.expression(text(line[6..])) catch {
+            regex.Refused { .. } => {
+                out.push_str(" invalid\n")
+                continue
+            }
+        }
+        out.push_byte(' ')
+        for t in texts { out.push_byte(if m.found_in(t) { '1' } else { '0' }) }
+        out.push_byte('\n')
+    }
+    out
+}
+
+fn ranges(m: predicates.Matcher, mut out: std.bytes.Bytes) {
+    let from: Option<u64> = .None
+    let one = std.bytes.Bytes.new()
+    for c in 0..0x110001u64 {
+        let found = false
+        if c < 0x110000 && (c < 0xd800 || c > 0xdfff) {
+            one.clear()
+            scalar(mut one, c)
+            found = m.found_in(one.view_of())
+        }
+        if found {
+            if from is .None { from = .Some(c) }
+        } else if from is .Some(f) {
+            out.push_str(" $f-${c - 1}")
+            from = .None
+        }
+    }
+    out.push_byte('\n')
+}
+
+fn scalar(mut out: std.bytes.Bytes, c: u64) {
+    if c < 0x80 {
+        out.push_byte(c.to_u8())
+        return
+    }
+    if c < 0x800 { out.push_byte((0xc0 + (c >> 6)).to_u8()) } else {
+        if c < 0x10000 { out.push_byte((0xe0 + (c >> 12)).to_u8()) } else {
+            out.push_byte((0xf0 + (c >> 18)).to_u8())
+            out.push_byte((0x80 + ((c >> 12) & 63)).to_u8())
+        }
+        out.push_byte((0x80 + ((c >> 6) & 63)).to_u8())
+    }
+    out.push_byte((0x80 + (c & 63)).to_u8())
+}
+
+/// What each expression of `input` matches among all scalars.
+fn scalars(input: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for line in input.split("\n") {
+        if line == "" { continue }
+        out.push_str(line)
+        let m = predicates.expression(text(line)) catch {
+            regex.Refused { .. } => {
+                out.push_str(" invalid\n")
+                continue
+            }
+        }
+        ranges(m, mut out)
+    }
+    out
+}
+
+/// For each expression its size (`any` where the crate builds no NFA), and whether the adapter
+/// accepts it.
+fn sizes(input: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for line in input.split("\n") {
+        if line == "" { continue }
+        out.push_str(line)
+        let written = text(line)
+        out.push_str(size(written))
+        let _ = predicates.expression(written) catch {
+            regex.Refused { .. } => {
+                out.push_str(" refused\n")
+                continue
+            }
+        }
+        out.push_str(" accepted\n")
+    }
+    out
+}
+
+fn size(written: str) -> str {
+    let least = predicates.size_of(written, 0) catch { regex.Refused { .. } => return " invalid" }
+    if least.literal { return " any" }
+    let whole = predicates.size_of(written, 32 << 20) catch {
+        regex.Refused { .. } => return " invalid"
+    }
+    if whole.bytes > 32 << 20 { " over" } else { " ${whole.bytes}" }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        let input = std.sys.Fs.read_text(a[1])?
+        let out = match a[0] {
+            "queries" => cases(input),
+            "expressions" => expressions(input),
+            "scalars" => scalars(input),
+            _ => sizes(input),
+        }
+        std.sys.Fs.write(a[2], out.into_vec())?
+    }
+}

@@ -1,0 +1,390 @@
+/// An expression as regex-syntax 0.8.11 holds it after parsing: its `Hir`, simplified by the same
+/// constructors, because their result decides which states regex-automata builds (`size.blood`).
+///
+/// Follows `hir/mod.rs` of regex-syntax (MIT or Apache-2.0, Copyright (c) 2014 The Rust Project
+/// Developers; see LICENSE-REGEX-MIT and LICENSE-REGEX-APACHE).
+namespace predicates
+
+const NONE: u64 = std.u64.MAX
+
+const EMPTY: u8 = 0
+const LITERAL: u8 = 1
+const BYTES: u8 = 2
+const CHARS: u8 = 3
+const LOOK: u8 = 4
+const REPEAT: u8 = 5
+const CAPTURE: u8 = 6
+const CONCAT: u8 = 7
+const EITHER: u8 = 8
+
+const LOOK_START: u8 = 1
+const LOOK_END: u8 = 2
+/// Every other assertion, numbered from here so that two of them compare equal only if they are the
+/// same.
+const LOOK_OTHER: u8 = 3
+
+/// A part of an expression. `LITERAL` spans `bytes`, `BYTES` and `CHARS` span `ranges`, and
+/// `REPEAT`, `CAPTURE`, `CONCAT` and `EITHER` span `kids`. The rest are the `Properties` that
+/// decide something.
+@derive(Copy)
+struct Node {
+    kind: u8,
+    from: u64,
+    to: u64,
+    /// Of a repetition. `max` is `NONE` without a bound.
+    min: u64 = 0,
+    max: u64 = 0,
+    greedy: bool = true,
+    /// Which assertion, or which capture.
+    index: u64 = 0,
+    /// `minimum_len` and `maximum_len`, `NONE` where the crate has none.
+    shortest: u64 = 0,
+    longest: u64 = 0,
+    captures: bool = false,
+    looks: bool = false,
+    /// The match must begin at the start, or end at the end, of the text.
+    at_start: bool = false,
+    at_end: bool = false,
+    /// Holds a class past ASCII, whose states depend on the numbers of earlier states.
+    wide: bool = false,
+}
+
+struct Hir { nodes: Vec<Node>, kids: Vec<u64>, bytes: Vec<u8>, ranges: Vec<(u32, u32)> }
+
+const EMPTY_NODE: u64 = 0
+const FAIL_NODE: u64 = 1
+
+fn new_hir() -> Hir {
+    let h = Hir { nodes: [], kids: [], bytes: [], ranges: [] }
+    let _ = h.add(Node { kind: EMPTY, from: 0, to: 0 })
+    let _ = h.add(Node { kind: BYTES, from: 0, to: 0, shortest: NONE, longest: NONE })
+    h
+}
+
+fn Hir.add(mut h: Hir, n: Node) -> u64 {
+    h.nodes.push(n)
+    h.nodes.len() - 1
+}
+
+fn Hir.literal(mut h: Hir, bytes: [u8]) -> u64 {
+    if bytes.len() == 0 { return EMPTY_NODE }
+    let from = h.bytes.len()
+    for b in bytes { h.bytes.push(b) }
+    let to = h.bytes.len()
+    h.add(Node { kind: LITERAL, from, to, shortest: to - from, longest: to - from })
+}
+
+fn encode(c: u32) -> ([u8; 4], u64) {
+    if c < 0x80 { return ([c.to_u8(), 0, 0, 0], 1) }
+    let last = (0x80 | (c & 0x3f)).to_u8()
+    if c < 0x800 { return ([(0xc0 | (c >> 6)).to_u8(), last, 0, 0], 2) }
+    let third = (0x80 | ((c >> 6) & 0x3f)).to_u8()
+    if c < 0x10000 { return ([(0xe0 | (c >> 12)).to_u8(), third, last, 0], 3) }
+    ([(0xf0 | (c >> 18)).to_u8(), (0x80 | ((c >> 12) & 0x3f)).to_u8(), third, last], 4)
+}
+
+fn Hir.char(mut h: Hir, c: u32) -> u64 {
+    let (bytes, n) = encode(c)
+    h.literal(bytes[0..n])
+}
+
+/// `Hir::class` of a canonical set.
+fn Hir.class(mut h: Hir, kind: u8, set: [(u32, u32)]) -> u64 {
+    if set.len() == 0 { return FAIL_NODE }
+    let (low, high) = set[0]
+    if set.len() == 1 && low == high {
+        if kind == BYTES { return h.literal([low.to_u8()]) }
+        return h.char(low)
+    }
+    let from = h.ranges.len()
+    for r in set { h.ranges.push(r) }
+    let to = h.ranges.len()
+    let top = set[set.len() - 1].1
+    let (shortest, longest) = if kind == BYTES {
+        (1u64, 1u64)
+    } else {
+        (encode(low).1, encode(top).1)
+    }
+    h.add(Node { kind, from, to, shortest, longest, wide: kind == CHARS && top >= 0x80 })
+}
+
+fn Hir.assertion(mut h: Hir, which: u8) -> u64 {
+    h.add(Node {
+        kind: LOOK,
+        from: 0,
+        to: 0,
+        index: which.to_u64(),
+        looks: true,
+        at_start: which == LOOK_START,
+        at_end: which == LOOK_END,
+    })
+}
+
+fn times(a: u64, b: u64) -> u64 { if a != 0 && b > (NONE - 1) / a { NONE } else { a * b } }
+
+/// `Hir::repetition`.
+fn Hir.repeat(mut h: Hir, sub: u64, least: u64, most: u64, greedy: bool) -> u64 {
+    let s = h.nodes[sub]
+    let min = least
+    let max = most
+    if s.longest == 0 {
+        min = std.num.min(min, 1)
+        max = std.num.min(max, 1)
+    }
+    if min == 0 && max == 0 { return EMPTY_NODE }
+    if min == 1 && max == 1 { return sub }
+    let from = h.kids.len()
+    h.kids.push(sub)
+    // A least length only grows; past the largest number it is still a length.
+    let shortest = if s.shortest == NONE {
+        NONE
+    } else {
+        std.num.min(times(s.shortest, min), NONE - 1)
+    }
+    let longest = if max == NONE || s.longest == NONE { NONE } else { times(s.longest, max) }
+    h.add(Node {
+        kind: REPEAT,
+        from,
+        to: from + 1,
+        min,
+        max,
+        greedy,
+        index: 0,
+        shortest,
+        longest,
+        at_start: min > 0 && s.at_start,
+        at_end: min > 0 && s.at_end,
+        ..s
+    })
+}
+
+fn Hir.capture(mut h: Hir, sub: u64, index: u64) -> u64 {
+    let s = h.nodes[sub]
+    let from = h.kids.len()
+    h.kids.push(sub)
+    h.add(Node {
+        kind: CAPTURE,
+        from,
+        to: from + 1,
+        min: 0,
+        max: 0,
+        greedy: true,
+        index,
+        captures: true,
+        ..s
+    })
+}
+
+fn add_lengths(a: u64, b: u64) -> u64 {
+    if a == NONE || b == NONE || a > NONE - 1 - b { NONE } else { a + b }
+}
+
+/// `Hir::concat`: flat, without empty parts, neighboring literals joined.
+fn Hir.concat(mut h: Hir, parts: [u64]) -> u64 {
+    let flat: Vec<u64> = Vec.with_capacity(parts.len())
+    for p in parts {
+        let n = h.nodes[p]
+        if n.kind == CONCAT {
+            for k in n.from..n.to { flat.push(h.kids[k]) }
+        } else if n.kind != EMPTY { flat.push(p) }
+    }
+    let joined: Vec<u64> = []
+    let i = 0u64
+    while i < flat.len() {
+        let end = i
+        while end < flat.len() && h.nodes[flat[end]].kind == LITERAL { end += 1 }
+        if end <= i + 1 {
+            joined.push(flat[i])
+            i += 1
+            continue
+        }
+        let from = h.bytes.len()
+        while i < end {
+            let n = h.nodes[flat[i]]
+            for k in n.from..n.to {
+                let b = h.bytes[k]
+                h.bytes.push(b)
+            }
+            i += 1
+        }
+        let to = h.bytes.len()
+        let length = to - from
+        joined.push(h.add(Node { kind: LITERAL, from, to, shortest: length, longest: length }))
+    }
+    if joined.len() == 0 { return EMPTY_NODE }
+    if joined.len() == 1 { return joined[0] }
+    let out = Node { kind: CONCAT, from: h.kids.len(), to: h.kids.len() + joined.len() }
+    for k in joined {
+        let n = h.nodes[k]
+        out.shortest = if n.shortest == NONE || out.shortest == NONE {
+            NONE
+        } else {
+            std.num.min(add_lengths(out.shortest, n.shortest), NONE - 1)
+        }
+        out.longest = add_lengths(out.longest, n.longest)
+        out.captures = out.captures || n.captures
+        out.looks = out.looks || n.looks
+        out.wide = out.wide || n.wide
+        h.kids.push(k)
+    }
+    for k in joined {
+        let n = h.nodes[k]
+        out.at_start = out.at_start || n.at_start
+        if n.longest != 0 { break }
+    }
+    let back = joined.len()
+    while back > 0 {
+        back -= 1
+        let n = h.nodes[joined[back]]
+        out.at_end = out.at_end || n.at_end
+        if n.longest != 0 { break }
+    }
+    h.add(out)
+}
+
+/// `Hir::alternation`: flat, a class where every branch is a character or a class, and a common
+/// beginning moved in front.
+fn Hir.either(mut h: Hir, branches: [u64]) -> u64 {
+    let flat: Vec<u64> = Vec.with_capacity(branches.len())
+    for b in branches {
+        let n = h.nodes[b]
+        if n.kind == EITHER { for k in n.from..n.to { flat.push(h.kids[k]) } } else { flat.push(b) }
+    }
+    if flat.len() == 0 { return FAIL_NODE }
+    if flat.len() == 1 { return flat[0] }
+    if h.as_class(flat) is .Some(class) { return class }
+    let common = h.common(flat)
+    if common == 0 {
+        let out = Node {
+            kind: EITHER,
+            from: h.kids.len(),
+            to: h.kids.len() + flat.len(),
+            shortest: NONE - 1,
+            at_start: true,
+            at_end: true,
+        }
+        for k in flat {
+            let n = h.nodes[k]
+            out.shortest = if n.shortest == NONE || out.shortest == NONE {
+                NONE
+            } else {
+                std.num.min(out.shortest, n.shortest)
+            }
+            out.longest = std.num.max(out.longest, n.longest)
+            out.captures = out.captures || n.captures
+            out.looks = out.looks || n.looks
+            out.wide = out.wide || n.wide
+            out.at_start = out.at_start && n.at_start
+            out.at_end = out.at_end && n.at_end
+            h.kids.push(k)
+        }
+        return h.add(out)
+    }
+    let first = h.nodes[flat[0]].from
+    let parts: Vec<u64> = []
+    for k in first..first + common { parts.push(h.kids[k]) }
+    let rests: Vec<u64> = Vec.with_capacity(flat.len())
+    for f in flat {
+        let n = h.nodes[f]
+        let rest: Vec<u64> = []
+        for k in n.from + common..n.to { rest.push(h.kids[k]) }
+        rests.push(h.concat(rest))
+    }
+    parts.push(h.either(rests))
+    h.concat(parts)
+}
+
+/// Whether the class `n` holds only ASCII, as an empty one does.
+fn Hir.ascii(h: Hir, n: Node) -> bool { n.to == n.from || h.ranges[n.to - 1].1 < 0x80 }
+
+/// The character that `bytes` are, if they are exactly one.
+fn one_char(bytes: [u8]) -> Option<u32> {
+    if bytes.len() == 0 || bytes.len() > 4 { return .None }
+    let text = std.text.from_utf8_slice(bytes) catch { Malformed { .. } => return .None }
+    let d = std.text.decode_char(text, 0)
+    if d.len == bytes.len() { .Some(std.text.scalar_at(text, 0)) } else { .None }
+}
+
+/// The class that `branches` make together, if all are single characters, single bytes or classes.
+fn Hir.as_class(mut h: Hir, branches: [u64]) -> Option<u64> {
+    let literal = h.nodes[branches[0]].kind == LITERAL
+    let set: Vec<(u32, u32)> = []
+    let singles: Vec<(u32, u32)> = []
+    let chars = true
+    let bytes = true
+    for b in branches {
+        let n = h.nodes[b]
+        if literal {
+            if n.kind != LITERAL { return .None }
+            if chars {
+                if one_char(h.bytes.view_of()[n.from..n.to]) is .Some(c) {
+                    set.push((c, c))
+                } else {
+                    chars = false
+                }
+            }
+            if n.to - n.from == 1 {
+                let c = h.bytes[n.from].to_u32()
+                singles.push((c, c))
+            } else {
+                bytes = false
+            }
+            if !chars && !bytes { return .None }
+        } else {
+            if n.kind != BYTES && n.kind != CHARS { return .None }
+            if !h.ascii(n) { if n.kind == BYTES { chars = false } else { bytes = false } }
+            for k in n.from..n.to { set.push(h.ranges[k]) }
+        }
+    }
+    if chars { return .Some(h.class(CHARS, canonical(move set))) }
+    if bytes {
+        return .Some(h.class(BYTES, canonical(if literal { move singles } else { move set })))
+    }
+    .None
+}
+
+/// How many parts begin every one of `branches`, when all are concatenations.
+fn Hir.common(h: Hir, branches: [u64]) -> u64 {
+    let first = h.nodes[branches[0]]
+    if first.kind != CONCAT { return 0 }
+    let common = first.to - first.from
+    for b in branches[1..] {
+        let n = h.nodes[b]
+        if n.kind != CONCAT { return 0 }
+        let k = 0u64
+        while k < common && k < n.to - n.from && h.same(
+            h.kids[first.from + k],
+            h.kids[n.from + k],
+        ) {
+            k += 1
+        }
+        common = k
+        if common == 0 { return 0 }
+    }
+    common
+}
+
+fn Hir.same(h: Hir, left: u64, right: u64) -> bool {
+    let open: Vec<(u64, u64)> = [(left, right)]
+    while open.len() > 0 {
+        let (l, r) = open[open.len() - 1]
+        open.truncate(open.len() - 1)
+        if l == r { continue }
+        let a = h.nodes[l]
+        let b = h.nodes[r]
+        if a.kind != b.kind || a.to - a.from != b.to - b.from { return false }
+        if a.min != b.min || a.max != b.max || a.greedy != b.greedy || a.index != b.index {
+            return false
+        }
+        for k in 0..a.to - a.from {
+            if a.kind == LITERAL {
+                if h.bytes[a.from + k] != h.bytes[b.from + k] { return false }
+            } else if a.kind == BYTES || a.kind == CHARS {
+                let (al, ah) = h.ranges[a.from + k]
+                let (bl, bh) = h.ranges[b.from + k]
+                if al != bl || ah != bh { return false }
+            } else { open.push((h.kids[a.from + k], h.kids[b.from + k])) }
+        }
+    }
+    true
+}
