@@ -1,0 +1,11 @@
+namespace engine
+
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+test "a diagnostic shows its path, line, severity, code and message" {
+    let problem = Diagnostic.error("unknown-field", "docs/ä.mara.md", 12, "no field `x`")
+    assert "$problem" == "docs/ä.mara.md:12: error[unknown-field]: no field `x`"
+    assert problem.id is .None && problem.mid is .None
+    let warning = Diagnostic { severity: .Warning, id: .Some("REQ-A"), mid: .Some("01M7BF6GXHZNABX9R7NKPNGJNM"), ..problem.clone() }
+    assert "$warning" == "docs/ä.mara.md:12: warning[unknown-field]: no field `x`"
+    assert warning != problem
+}

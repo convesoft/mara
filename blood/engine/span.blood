@@ -1,0 +1,72 @@
+/// Places in a file: byte spans and line numbers. An offset counts bytes of the contents as supplied.
+namespace engine
+
+/// The bytes from `start` up to but not including `end`. `Span.new` alone makes one, so `end` is
+/// never before `start`.
+@derive(Copy, Eq, Show)
+pub struct Span {
+    priv start: u64
+    priv end: u64
+}
+
+/// The bytes `start..end`, or `.None` when `end` is before `start`.
+pub fn Span.new(start: u64, end: u64) -> Option<Span> {
+    if end < start { return .None }
+    .Some(Span { start, end })
+}
+
+pub fn Span.start(span: Span) -> u64 { span.start }
+
+pub fn Span.end(span: Span) -> u64 { span.end }
+
+/// How many bytes the span covers.
+pub fn Span.len(span: Span) -> u64 { span.end - span.start }
+
+/// Whether the span covers the byte at `offset`.
+pub fn Span.covers(span: Span, offset: u64) -> bool { span.start <= offset && offset < span.end }
+
+/// The bytes that the span covers in `contents`, or `.None` when it ends past them.
+pub fn Span.of_bytes(span: Span, contents: [u8]) -> Option<[u8]> from { contents } {
+    if span.end > contents.len() { return .None }
+    .Some(contents[span.start..span.end])
+}
+
+/// The text that the span covers in `contents`, or `.None` when it ends past it or cuts a character.
+pub fn Span.of_text(span: Span, contents: str) -> Option<view str> from { contents } {
+    if span.end > contents.len() { return .None }
+    if !contents.is_char_boundary(span.start) || !contents.is_char_boundary(span.end) { return .None }
+    .Some(contents[span.start..span.end])
+}
+
+/// The offsets where the lines of `text` start, the one after a final line feed included. Only a
+/// line feed ends a line, as in a TOML file or a rule program.
+pub fn line_starts(text: [u8]) -> Vec<u64> {
+    let starts: Vec<u64> = [0]
+    for offset in 0..text.len() {
+        if text[offset] == '\n' { starts.push(offset + 1) }
+    }
+    starts
+}
+
+/// The lines of a document, each ended by a line feed, by a carriage return and a line feed, or by a
+/// carriage return alone.
+pub struct LineIndex {
+    /// The offset where each line starts.
+    priv starts: Vec<u64>
+}
+
+pub fn LineIndex.new(contents: [u8]) -> LineIndex {
+    let starts: Vec<u64> = [0]
+    let count = contents.len()
+    for offset in 0..count {
+        let byte = contents[offset]
+        let returns = byte == '\r' && (offset + 1 == count || contents[offset + 1] != '\n')
+        if byte == '\n' || returns { starts.push(offset + 1) }
+    }
+    LineIndex { starts }
+}
+
+/// The line that holds the byte at `offset`, from 1. An offset past the end is on the last line.
+pub fn LineIndex.line(index: LineIndex, offset: u64) -> u64 {
+    index.starts.view_of().partition_point({ start => start <= offset })
+}

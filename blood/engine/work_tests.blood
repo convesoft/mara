@@ -1,0 +1,24 @@
+namespace engine
+
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+test "a request starts with no work and adds every counter under its name" {
+    assert [count for (_, count) in WorkCounts {}.fields()] == [0u64, 0, 0, 0, 0, 0, 0, 0]
+    let work = WorkCounts {
+        file_reads: 1, hashes: 2, parses: 3, snapshot_builds: 4, code_scans: 5, subprocess_spawns: 6, check_steps: 7, program_runs: 8,
+    }
+    let more = WorkCounts {
+        file_reads: 10, hashes: 20, parses: 30, snapshot_builds: 40, code_scans: 50, subprocess_spawns: 60, check_steps: 70, program_runs: 80,
+    }
+    work.add(more)
+    assert work.fields() == [
+        ("file_reads", 11u64), ("hashes", 22), ("parses", 33), ("snapshot_builds", 44),
+        ("code_scans", 55), ("subprocess_spawns", 66), ("check_steps", 77), ("program_runs", 88),
+    ]
+    assert more.file_reads == 10
+}
+
+test "a counter holds the largest number" {
+    let work = WorkCounts { check_steps: std.u64.MAX - 1 }
+    work.add(WorkCounts { check_steps: 1 })
+    assert work == WorkCounts { check_steps: std.u64.MAX }
+}

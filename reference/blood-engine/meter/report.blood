@@ -1,0 +1,27 @@
+/// The diagnostics that the test holds and drops. Once Blood has the configuration reader and
+/// `invariant_findings`, `report` builds them from a configuration and a snapshot, as
+/// `crates/mara-engine/tests/diagnostic_memory.rs` does. The rest of the test stays.
+namespace meter
+
+pub const NAMES: u64 = 1000
+pub const NAME_BYTES: u64 = 64
+
+/// The invariant name of the Rust test: `r{round}-{index:04}-`, filled with `x` to `NAME_BYTES`.
+pub fn name_of(round: u64, index: u64) -> str {
+    let digits = "$index"
+    let name = "r$round-${std.text.repeat("0", 4 - digits.len())}$digits-"
+    name.push(std.text.repeat("x", NAME_BYTES - name.len()))
+    name
+}
+
+/// One diagnostic of each of `NAMES` invariants with distinct names.
+pub fn report(round: u64) -> Vec<engine.Diagnostic> {
+    let found: Vec<engine.Diagnostic> = []
+    for index in 0..NAMES {
+        let name = name_of(round, index)
+        let problem = engine.Diagnostic.error(name, "s.toml", 1, "m")
+        assert problem.code == name
+        found.push(problem)
+    }
+    found
+}

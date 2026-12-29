@@ -1,0 +1,8 @@
+/// The end of a report. The control of reference/blood-engine.mjs replaces this file with one that
+/// keeps the names.
+namespace meter
+
+/// Drops `diagnostics`. `kept` is where a table that outlives them would be. Nothing goes in.
+pub fn retire(move diagnostics: Vec<engine.Diagnostic>, mut kept: Vec<str>) {
+    let _ = (diagnostics.len(), kept.len())
+}

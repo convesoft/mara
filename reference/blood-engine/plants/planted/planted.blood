@@ -1,0 +1,30 @@
+/// What `engine/planted.blood` reaches in a dependency. Alone, nothing here is a fault of the engine.
+namespace planted
+
+pub trait Measure { fn measure(value: Self) -> u64 }
+
+/// The name of a trait of `std`, and another trait.
+pub trait Show { fn show(value: Self, visit: fn(u64) -> u64) -> u64 }
+
+pub struct Quiet { pub text: str }
+impl Measure for Quiet { fn measure(value: Quiet) -> u64 { value.text.len() } }
+
+pub struct Timed { pub text: str }
+impl Measure for Timed { fn measure(value: Timed) -> u64 { value.text.len() + std.perf.now_ns() } }
+
+/// Equal at some times.
+pub struct Moment { pub at: u64 }
+impl Eq for Moment { fn eq(a: Moment, b: Moment) -> bool { a.at + std.perf.now_ns() == b.at } }
+
+pub struct Options { pub on_line: fn(u64) -> u64 }
+pub struct Settings { pub inner: Option<Options> }
+
+pub fn clean(text: str) -> u64 { text.len() }
+pub fn clock() -> u64 { std.perf.now_ns() }
+pub fn printed(value: u64) -> u64 { dbg(value) }
+pub fn size(path: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read(path) ?? []).len() }
+pub fn each(values: [u64], visit: u64 -> u64) -> u64 {
+    let sum: u64 = 0
+    for value in values { sum += visit(value) }
+    sum
+}

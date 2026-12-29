@@ -1,5 +1,5 @@
-// Disposable copies of the Blood workspace, runs of Blood in them, and what Rust prints without its one
-// operation that the port lacks, for the checks of blood.mjs and blood-cli.mjs.
+// Disposable copies of the Blood workspace, runs of Blood in them, what Rust prints without its one
+// operation that the port lacks, and the report of the checks, for the scripts that check the port.
 
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -129,3 +129,51 @@ export const refusal = ({ status, stdout, stderr }, message) => ({
   says: (stdout + stderr).includes(message),
 });
 export const REFUSED = { refused: true, says: true };
+
+/**
+ * Runs `groups` side by side, each with a copy and a cache of its own. Prints their rows as one JSON
+ * array, writes it to target/verify/`name`.json, and sets the exit status: 1 when a check fails, and
+ * 2 when one cannot answer.
+ */
+export async function verify(name, groups) {
+  try {
+    const file = path.join(checkout, `target/verify/${name}.json`);
+    const rows = await rowsOf(name, groups);
+    const text = `[\n${rows.map((entry) => JSON.stringify(entry)).join(",\n")}\n]`;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${text}\n`);
+    console.log(text);
+    const failed = rows.filter(
+      ({ expected, actual }) => JSON.stringify(expected) !== JSON.stringify(actual),
+    ).length;
+    console.error(`${rows.length - failed} of ${rows.length} checks pass; rows in ${file}`);
+    if (failed) process.exitCode = 1;
+  } catch (error) {
+    console.error(`${name}: ${error.message}`);
+    process.exitCode = 2;
+  }
+}
+
+async function rowsOf(name, groups) {
+  let temporary = process.env.TMPDIR;
+  if (!temporary) {
+    temporary = path.join(os.homedir(), ".tmp");
+    fs.mkdirSync(temporary, { recursive: true, mode: 0o700 });
+  }
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, `mara-${name}-`)));
+  try {
+    // All of them end before the copies go.
+    const finished = await Promise.allSettled(
+      groups.map(async (check) => {
+        const copy = new Copy(path.join(scratch, check.name), "first");
+        await check(copy);
+        return copy.rows;
+      }),
+    );
+    const broken = finished.find(({ status }) => status === "rejected");
+    if (broken) throw broken.reason;
+    return finished.flatMap(({ value }) => value);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}

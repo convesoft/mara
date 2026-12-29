@@ -22,7 +22,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import {
   Copy,
@@ -33,6 +32,7 @@ import {
   RESOURCES,
   run,
   usageOfPort,
+  verify,
 } from "./blood-copy.mjs";
 import { checkCalls, checkOptions, checkProgram } from "./blood-program.mjs";
 import { checkResources } from "./blood-resources.mjs";
@@ -42,7 +42,6 @@ import { checkout } from "./support.mjs";
 /** The compiler that ADR-PORT-BASELINE names, and the commit of its release. */
 const PIN = "0.0.25";
 const UPSTREAM = "427981f4d5a53da52eaa1f70b75170bd23c2de46";
-const ROWS = path.join(checkout, "target/verify/blood.json");
 
 /** The tests of the engine's version line. */
 const VERSION_TESTS = ["engine/version_tests.blood"];
@@ -705,56 +704,17 @@ async function checkFetch(copy) {
   );
 }
 
-async function main() {
-  let temporary = process.env.TMPDIR;
-  if (!temporary) {
-    temporary = path.join(os.homedir(), ".tmp");
-    fs.mkdirSync(temporary, { recursive: true, mode: 0o700 });
-  }
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-blood-")));
-  let rows;
-  try {
-    // Side by side, each on a copy and a cache of its own.
-    const groups = [
-      checkCompiler,
-      checkInputs,
-      checkStore,
-      checkTurns,
-      checkVersion,
-      checkHooks,
-      checkCalls,
-      checkProgram,
-      checkOptions,
-      checkResources,
-      checkPackages,
-      checkFetch,
-    ];
-    // All of them end before the copies go.
-    const finished = await Promise.allSettled(
-      groups.map(async (check) => {
-        const copy = new Copy(path.join(scratch, check.name), "first");
-        await check(copy);
-        return copy.rows;
-      }),
-    );
-    const broken = finished.find(({ status }) => status === "rejected");
-    if (broken) throw broken.reason;
-    rows = finished.flatMap(({ value }) => value);
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
-  const text = `[\n${rows.map((entry) => JSON.stringify(entry)).join(",\n")}\n]`;
-  fs.mkdirSync(path.dirname(ROWS), { recursive: true });
-  fs.writeFileSync(ROWS, `${text}\n`);
-  console.log(text);
-  const failed = rows.filter(
-    ({ expected, actual }) => JSON.stringify(expected) !== JSON.stringify(actual),
-  ).length;
-  console.error(`${rows.length - failed} of ${rows.length} checks pass; rows in ${ROWS}`);
-  if (failed) process.exitCode = 1;
-}
-
-main().catch((error) => {
-  console.error(`blood: ${error.message}`);
-  process.exitCode = 2;
-});
+verify("blood", [
+  checkCompiler,
+  checkInputs,
+  checkStore,
+  checkTurns,
+  checkVersion,
+  checkHooks,
+  checkCalls,
+  checkProgram,
+  checkOptions,
+  checkResources,
+  checkPackages,
+  checkFetch,
+]);
