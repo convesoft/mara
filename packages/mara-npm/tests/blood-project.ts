@@ -63,6 +63,7 @@ export const sources: Record<string, string> = {
 };
 
 const scripts = [
+  "blood-cargo.mjs",
   "blood-evidence.mjs",
   "blood-checks.mjs",
   "blood-process.mjs",

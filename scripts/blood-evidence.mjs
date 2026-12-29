@@ -49,12 +49,14 @@ import {
   sourceProblems,
   suiteProblems,
 } from "./blood-checks.mjs";
+import { prepareCargo } from "./blood-cargo.mjs";
 import {
   Stop,
   copyOf,
   environment,
   fileHash,
   git,
+  ownFile,
   readJson,
   root,
   run,
@@ -369,8 +371,8 @@ async function packageProblems(packages, artifacts, configuration, scratch, comp
   return problems;
 }
 
-/** A copy of `source` that Mara reads: with the Blood sources indexed, and what Cargo says of it. */
-async function projectOf(source, scratch, mara, hasSuites) {
+/** A copy of `source` that Mara reads: with the Blood sources indexed, and what `cargo` says of it. */
+async function projectOf(source, scratch, mara, cargo) {
   const directory = await copyOf(source, path.join(scratch, "project"));
   const sources = (await git(directory, ["ls-files", "-z", "--", "blood"]))
     .split("\0")
@@ -387,14 +389,11 @@ async function projectOf(source, scratch, mara, hasSuites) {
     // The fixtures of Mara's own tests hold Blood files whose markers name no item.
     const narrowed = added.replace('include = ["**/*.blood"]', 'include = ["blood/**/*.blood"]');
     if (narrowed === added) stop("`mara code add blood` indexes other files than **/*.blood");
-    fs.writeFileSync(configuration, narrowed);
+    fs.writeFileSync(ownFile(directory, configuration), narrowed);
   }
 
   const metadata = path.join(scratch, "metadata.json");
-  if (hasSuites) {
-    const args = ["metadata", "--format-version", "1", "--no-deps"];
-    fs.writeFileSync(metadata, (await run("cargo", args, { cwd: directory })).stdout);
-  }
+  if (cargo !== undefined) fs.writeFileSync(metadata, await cargo.metadata(directory, "--no-deps"));
   return { directory, sources, metadata, mara };
 }
 
@@ -550,6 +549,27 @@ async function requireUnchanged({ source, generated, artifacts }, blood, directo
   }
 }
 
+/**
+ * Stops if a run cannot keep to `checkout`, a new copy of the source, or to its settings. The build
+ * scripts, npm, Mara and Blood write there too, so no link may lead them elsewhere.
+ */
+async function requireOwnSource(checkout) {
+  const own = `${fs.realpathSync(checkout)}${path.sep}`;
+  for (const name of (await git(checkout, ["ls-files", "-z"])).split("\0").filter(Boolean)) {
+    const file = path.join(checkout, name);
+    if (/(^|\/)\.cargo(\/config(\.toml)?)?$/.test(name)) {
+      stop(`no evidence: a run does not read ${name}, so the source may not depend on it`);
+    }
+    if (!fs.lstatSync(file).isSymbolicLink()) continue;
+    if (!fs.existsSync(file) || !fs.realpathSync(file).startsWith(own)) {
+      stop(`no evidence: the link ${name} does not lead to a file of the source`);
+    }
+  }
+  if (fs.existsSync(path.join(checkout, "target"))) {
+    stop("no evidence: the source holds `target`, where the run builds");
+  }
+}
+
 /** Makes the directory of all evidence, before a long run would fail for want of it. */
 function prepareSaved() {
   try {
@@ -585,10 +605,7 @@ async function record(options, given, named, scratch) {
   const version = (await run(given.mara, ["--version"])).stdout.trim();
 
   const checkout = await copyOf(source, path.join(scratch, "source"));
-  // A source can hold a link of this name, and then the builds and removals would follow it.
-  if (fs.lstatSync(path.join(checkout, "target"), { throwIfNoEntry: false })) {
-    stop("no evidence: the source holds `target`, where the run builds");
-  }
+  await requireOwnSource(checkout);
   const configuration = configurationOf(checkout);
   const replacements = replacementsOf(checkout);
   const suiteNames = Object.keys(configuration.suites);
@@ -667,10 +684,18 @@ async function record(options, given, named, scratch) {
   });
   problems.push(...(await packageProblems(packages, artifacts, configuration, scratch, complete)));
 
+  const hasSuites = suites.length > 0;
+  let cargo;
+  if (hasSuites || (complete && fs.existsSync(path.join(checkout, "Cargo.toml")))) {
+    const own = path.join(scratch, "cargo");
+    fs.mkdirSync(own);
+    cargo = await prepareCargo(checkout, own);
+  }
   const ran = await runSuites(
     checkout,
     Object.fromEntries(suites.map((name) => [name, configuration.suites[name]])),
     {
+      cargo,
       artifacts,
       directory,
       filter: options.filter,
@@ -697,7 +722,7 @@ async function record(options, given, named, scratch) {
   }
 
   evidence.label = labelOf(evidence);
-  const project = await projectOf(source, scratch, given.mara, suites.length > 0);
+  const project = await projectOf(source, scratch, given.mara, hasSuites ? cargo : undefined);
   const judged = await judge(
     project,
     evidence,

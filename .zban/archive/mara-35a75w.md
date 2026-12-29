@@ -77,3 +77,13 @@ The settings no longer hold arguments, so the `args` named above are gone. An ar
 **Proof** The reproductions, written in the old settings, fail on the scripts of 86814991. In a disposable clone all 264 Vitest cases, `dev check`, `dev assumptions` and 137 of 137 checks of `dev verify blood` passed. `tests test release` on the real workspace passed 120 of 120 Blood cases, credited 2 of the 415 contracts and stayed partial.
 
 **Rejected** Refusing more arguments. Each round found another one that the refusals missed. A `profile` setting for a suite, because it could only repeat or contradict the executable.
+
+**Seventh review** Six defects reproduced at e0e75412, all from settings that the run read from outside itself. An `[env]` table or a runner of Cargo's configuration, and extra arguments, a wrapper or a default filter of nextest's, let a broken candidate pass. A compiler from an included file built release tests with debug assertions. A path of nextest's report replaced a file of the user, and so did a link in `packages/mara-browser`.
+
+The run no longer reads such settings. `scripts/blood-cargo.mjs` starts Cargo and nextest in `/`, with the pinned toolchain, a Cargo home made for the run and a nextest configuration that it writes. That keeps the repository's rule for `library_timing`. A source with a Cargo configuration, or with a link that leads out of it, is refused. Writes of the command into its copy go through `ownFile`.
+
+**Cost** The dependencies are compiled again in each run with a suite, because the copy of an earlier build does not fit another Cargo home. One debug build took 59 s instead of 13 s.
+
+**Proof** The new tests fail on the scripts of e0e75412. In a disposable clone all 266 Vitest cases, `dev check` and `dev assumptions` passed. `tests test release` passed 120 of 120 Blood cases with the same artifacts and the same 415 contracts, 2 of them proven, as at e0e75412. `suite:functional --filter 'test(version)'` gave the same 10 failures of the unfinished executable at both. In a trace of that run, Cargo and nextest opened no configuration outside the run.
+
+**Rejected** Refusing or overriding settings one by one, which failed in four rounds. Cargo's registry through a link, because Cargo would write there without the lock of its usual home.

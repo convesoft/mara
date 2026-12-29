@@ -18,7 +18,6 @@ const inherited = [
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
   "XDG_RUNTIME_DIR",
-  "CARGO_HOME",
   "RUSTUP_HOME",
   "BLOOD_CC",
   "BLOOD_PKG_CACHE",
@@ -37,6 +36,20 @@ export const stop = (message) => {
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export const fileHash = (file) => sha256(fs.readFileSync(file));
 export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+
+/**
+ * The file `name` below `directory`, which a run writes or removes there. Every write of these scripts
+ * into a copy of the source goes through here, because a source can hold a link to a file of the user.
+ */
+export function ownFile(directory, name) {
+  const file = path.resolve(directory, name);
+  const parent = `${fs.realpathSync(path.dirname(file))}${path.sep}`;
+  const isLink = fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  if (isLink || !parent.startsWith(`${fs.realpathSync(directory)}${path.sep}`)) {
+    stop(`no evidence: ${file} is a link or outside ${directory}`);
+  }
+  return file;
+}
 
 /** Runs a command to its end. Its standard output is the result, and other output is shown. */
 export async function run(command, args, { cwd = root, env = {}, statuses = [0] } = {}) {

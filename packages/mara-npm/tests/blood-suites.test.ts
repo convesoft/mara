@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { type TestContext, describe, test } from "vitest";
 import {
@@ -14,8 +15,9 @@ import {
   rowProblems,
   suiteProblems,
 } from "../../../scripts/blood-checks.mjs";
+import { nextestConfiguration } from "../../../scripts/blood-cargo.mjs";
+import { ownFile } from "../../../scripts/blood-process.mjs";
 import { buildSubstitute } from "../../../scripts/blood-substitutes.mjs";
-import { removeBuilt } from "../../../scripts/blood-suites.mjs";
 import {
   CONTRACT,
   MARKED,
@@ -26,6 +28,7 @@ import {
   temporary,
   write,
 } from "./blood-project.ts";
+import { git } from "./support.ts";
 
 const HEADING = "rust_suite\trust_test\trunner\tcase\n";
 const BY_NEXTEST = `${CONTRACT}\tnextest\tmara::value prints_two\n`;
@@ -104,6 +107,33 @@ function withSuites(
   });
   project.commit();
   return project;
+}
+
+// A compiler that builds with other settings than Cargo says.
+const rustcWrapper = '#!/bin/sh\nexec rustc "$@" -C debug-assertions=yes\n';
+// A setup script of nextest that selects the executable `file`.
+const setup = (file: string) => `#!/bin/sh\necho "MARA_BIN=${file}" >>"$NEXTEST_ENV"\n`;
+
+/**
+ * Gives the runs of `project` a user of their own, whose files are in the directory `user`: Cargo's
+ * `home`, `config` for other tools, and the caches in `above/cache`, where a run works.
+ */
+function surround(t: TestContext, project: Project) {
+  const user = temporary(t);
+  const cache = path.join(user, "above/cache");
+  const real = process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache");
+  // What the user's tools keep there stays in reach, such as Mara's grammars and the built Soufflé.
+  const shared = fs.readdirSync(real).filter((name) => name !== "mara-build");
+  fs.mkdirSync(path.join(cache, "mara-build"), { recursive: true });
+  for (const name of [...shared, "mara-build/souffle"]) {
+    fs.symlinkSync(path.join(real, name), path.join(cache, name));
+  }
+  Object.assign(project.environment, {
+    CARGO_HOME: path.join(user, "home"),
+    XDG_CACHE_HOME: cache,
+    XDG_CONFIG_HOME: path.join(user, "config"),
+  });
+  return user;
 }
 
 // @mara verifies ADR-PORT-REPORTS
@@ -220,19 +250,37 @@ test("a case counts only where each build that ran it has the test", () => {
 });
 
 // @mara verifies ADR-PORT-REPORTS
-test("a run removes only executables in the directory of its own builds", (t) => {
+test("a run writes and removes only files of its own copy, and through no link", (t) => {
   const directory = temporary(t);
   const at = (name: string) => path.join(directory, name);
-  write(directory, { "target/debug/mara": "", "target/debug/other": "", "user/mara": "kept" });
-  fs.symlinkSync(at("user"), at("target/linked"));
-  const outside = [at("user/mara"), at("target/linked/mara"), at("target/../user/mara")];
-  for (const file of outside) {
-    assert.throws(() => removeBuilt(at("target"), [at("target/debug/mara"), file]), /outside/);
+  write(directory, { "copy/debug/mara": "", "user/mara": "" });
+  fs.symlinkSync(at("user"), at("copy/linked"));
+  fs.symlinkSync("mara", at("copy/debug/link"));
+  fs.symlinkSync(at("user/absent"), at("copy/debug/dangling"));
+  for (const name of ["debug/mara", "debug/new", at("copy/debug/mara")]) {
+    assert.equal(ownFile(at("copy"), name), path.resolve(at("copy"), name));
   }
-  assert.equal(fs.readFileSync(at("user/mara"), "utf8"), "kept");
-  assert.ok(fs.existsSync(at("target/debug/mara")));
-  removeBuilt(at("target"), [at("target/debug/mara")]);
-  assert.deepEqual(fs.readdirSync(at("target/debug")), ["other"]);
+  const refused = ["linked", "linked/mara", "debug/link", "debug/dangling", "../user/mara"];
+  for (const name of [...refused, at("user/mara")]) {
+    assert.throws(() => ownFile(at("copy"), name), /is a link or outside/, name);
+  }
+});
+
+// @mara verifies ADR-PORT-REPORTS
+test("nextest's configuration of a run has the rules of the repository's default profile", () => {
+  const read = (file: string) => fs.readFileSync(path.join(repository, file), "utf8");
+  const tables = (text: string) =>
+    text
+      .split(/^(?=\[)/m)
+      .filter((table) => /^\[+profile\.default\b/.test(table))
+      .map((table) => table.replace(/#.*$/gm, "").trim());
+  const [report, ...rules] = tables(read(".config/nextest.toml"));
+  const inRun = tables(nextestConfiguration("/store"));
+  // Without the name of the binary, which nextest refuses where a source does not have it.
+  const carried = rules.map((rule) => rule.replace("binary_id(=mara::hosts) & ", ""));
+  assert.deepEqual(inRun, [report, ...carried]);
+  assert.match(inRun[1], /'test\(=library_timing\)'/);
+  assert.match(read("crates/mara/tests/hosts/main.rs"), /^fn library_timing\(/m);
 });
 
 // @mara verifies ADR-PORT-REPORTS
@@ -554,17 +602,82 @@ fn prints_nightly() {
   });
 
   // @mara verifies ADR-PORT-REPORTS
-  test("no flag of Cargo's configuration changes which tests a build has", async (t) => {
-    const project = withSuites(t, { performance: releaseSuite });
-    for (const table of ["build", "target.'cfg(all())'"]) {
-      const flags = `[${table}]\nrustflags = ["-C", "debug-assertions=yes"]\n`;
-      project.commit({ ".cargo/config.toml": flags });
-      const result = await project.evidence("suite:performance");
-      assert.equal(result.status, 0, result.output);
-      const report = fs.readFileSync(project.file("performance.xml"), "utf8");
-      assert.match(report, /needs_a_release_build/, table);
-      assert.doesNotMatch(report, /needs_a_debug_build/, table);
+  test("no setting of the user or the source changes what a run proves", async (t) => {
+    const project = withSuites(t, { functional: debugSuite, performance: releaseSuite });
+    const user = surround(t, project);
+    const older = path.join(user, "older");
+    write(user, { older: "#!/bin/sh\necho 2\n", rustc: rustcWrapper, tests: setup(older) });
+    for (const name of ["older", "rustc", "tests"]) {
+      fs.chmodSync(path.join(user, name), 0o755);
     }
+    // The first suite has two tests that fail on this candidate, and the older one passes them.
+    const broken = sources["blood/app/debug.blood"].replace("${engine.value()}", "3");
+    project.commit({ "blood/app/debug.blood": broken });
+    const nextest = path.join(project.directory, ".config/nextest.toml");
+    const report = cargo[".config/nextest.toml"];
+    const profile = report.replace("[profile.default.junit]", "[profile.default]\n%\n$&");
+    const scripts = (kind: string, command: string) =>
+      `experimental = ["${kind}-scripts"]\n${report}[scripts.${kind}.x]\ncommand = '${command}'\n` +
+      `[[profile.default.scripts]]\nfilter = "all()"\n`;
+    const [home, above] = ["home/config.toml", "above/.cargo/config.toml"].map((name) =>
+      path.join(user, name),
+    );
+    const settings = [
+      ["env", home, `[env]\nMARA_BIN = { value = '${older}', force = true }\n`],
+      ["runner", above, `[target.'cfg(all())']\nrunner = ["env", "MARA_BIN=${older}"]\n`],
+      ["arguments", nextest, profile.replace("%", 'run-extra-args = ["--list"]')],
+      ["filter", nextest, profile.replace("%", "default-filter = 'test(prints_a_line)'")],
+      ["wrapper", nextest, `${scripts("wrapper", "true")}run-wrapper = "x"\n`],
+      ["setup", nextest, `${scripts("setup", path.join(user, "tests"))}setup = "x"\n`],
+    ];
+    for (const [name, file, text] of settings) {
+      write(path.dirname(file), { [path.basename(file)]: text });
+      const result = await project.evidence("suite:functional");
+      assert.equal(result.status, 1, `${name}: ${result.output}`);
+      assert.match(result.stdout, /Cases: 1 of 3 passed/, name);
+      assert.match(result.stderr, /fail: .*value\.rs:\d+ mara::value prints_two/, name);
+      if (file === nextest) write(project.directory, { ".config/nextest.toml": report });
+      else fs.rmSync(file);
+    }
+
+    // What Cargo's messages do not show: another compiler, from an included file, and a linker.
+    write(user, {
+      "home/config.toml": "include = ['more.toml']\n",
+      "home/more.toml":
+        `[build]\nrustc = '${path.join(user, "rustc")}'\n` +
+        "[target.'cfg(all())']\nlinker = '/nonexistent/linker'\n",
+    });
+    const compiled = await project.evidence("suite:performance");
+    assert.equal(compiled.status, 0, compiled.output);
+    const xml = fs.readFileSync(project.file("performance.xml"), "utf8");
+    assert.match(xml, /needs_a_release_build/);
+    assert.doesNotMatch(xml, /needs_a_debug_build/);
+  });
+
+  // @mara verifies ADR-PORT-REPORTS
+  test("a run opens no configuration of Cargo or nextest but its own", async (t) => {
+    const project = withSuites(t, { functional: debugSuite, performance: releaseSuite });
+    const user = surround(t, project);
+    // Whichever of these files Cargo or nextest opened would end the run.
+    const invalid = "no TOML\n";
+    write(user, {
+      "home/config": invalid,
+      "home/config.toml": invalid,
+      "home/credentials.toml": invalid,
+      "above/.cargo/config.toml": invalid,
+      "above/.config/nextest.toml": invalid,
+      "config/nextest/config.toml": invalid,
+    });
+    project.commit({ ".config/nextest.toml": invalid });
+    const result = await project.evidence("suite:functional", "suite:performance");
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.stdout, /Cases: 4 of 4 passed/);
+
+    // In the source it can matter to other builds, and a run would not show that.
+    project.commit({ "crates/mara/.cargo/config.toml": "" });
+    const refused = await project.evidence("suite:functional");
+    assert.equal(refused.status, 1, refused.output);
+    assert.match(refused.stderr, /a run does not read crates\/mara\/\.cargo\/config\.toml/);
   });
 
   // @mara verifies ADR-PORT-REPORTS
@@ -578,22 +691,27 @@ fn prints_nightly() {
       assert.deepEqual(fs.readdirSync(shared, { recursive: true }).sort(), ["debug", "debug/mara"]);
       assert.equal(fs.readFileSync(kept, "utf8"), "the build of the user\n");
     };
-    project.commit({ ".cargo/config.toml": directories });
-    const elsewhere = await project.evidence("suite:functional");
-    isUnchanged();
-    assert.equal(elsewhere.status, 0, elsewhere.output);
-
     // The user's own configuration and environment, and an alias in place of nextest.
     const home = temporary(t);
-    write(home, { "config.toml": directories });
+    const alias = `[alias]\nnextest = ["test", "--target-dir", '${shared}', "--"]\n`;
+    write(home, { "config.toml": alias + directories });
     Object.assign(project.environment, {
       CARGO_HOME: home,
       CARGO_TARGET_DIR: shared,
       CARGO_BUILD_TARGET_DIR: shared,
       CARGO_BUILD_BUILD_DIR: shared,
     });
-    const alias = `[alias]\nnextest = ["test", "--target-dir", '${shared}', "--"]\n`;
-    project.commit({ ".cargo/config.toml": alias + directories });
+    // The places where nextest writes its report.
+    for (const where of [
+      `[profile.default.junit]\npath = '${kept}'\n`,
+      `[store]\ndir = '${shared}'\n${cargo[".config/nextest.toml"]}`,
+    ]) {
+      project.commit({ ".config/nextest.toml": where });
+      const reported = await project.evidence("suite:functional");
+      isUnchanged();
+      assert.equal(reported.status, 0, reported.output);
+    }
+    project.commit({ ".config/nextest.toml": cargo[".config/nextest.toml"] });
     const inherited = await project.evidence("suite:functional");
     isUnchanged();
     assert.equal(inherited.status, 0, inherited.output);
@@ -623,11 +741,11 @@ fn prints_nightly() {
     // Git ignores a directory `target/`, but not a link of that name.
     fs.rmSync(path.join(project.directory, "target"), { recursive: true });
     fs.symlinkSync(shared, path.join(project.directory, "target"));
-    project.commit({ ".cargo/config.toml": "" });
+    project.commit();
     const linked = await project.evidence("suite:functional");
     assert.equal(fs.readFileSync(kept, "utf8"), "the build of the user\n");
     assert.equal(linked.status, 1, linked.output);
-    assert.match(linked.stderr, /the source holds `target`, where the run builds/);
+    assert.match(linked.stderr, /the link target does not lead to a file of the source/);
   });
 
   // @mara verifies ADR-PORT-PROOF
@@ -842,5 +960,20 @@ fn starts_the_tools() {
     assert.equal(passed.status, 0, passed.output);
     assert.match(passed.stdout, /Cases: 1 of 1 passed/);
     assert.match(passed.stdout, /Contracts of Rust alone: 1 proven, 0 not/);
+
+    // Where the run puts the modules of the browser package.
+    const user = path.join(temporary(t), "types.d.ts");
+    fs.writeFileSync(user, "// The types of the user\n");
+    const types = "packages/mara-browser/operations.d.ts";
+    fs.symlinkSync(user, path.join(project.directory, types));
+    git(project.directory, project.environment, "add", "--force", types);
+    project.commit();
+    const linked = await project.evidence("suite:hosts");
+    assert.equal(fs.readFileSync(user, "utf8"), "// The types of the user\n");
+    assert.equal(linked.status, 1, linked.output);
+    assert.match(
+      linked.stderr,
+      /the link .*operations\.d\.ts does not lead to a file of the source/,
+    );
   });
 });
