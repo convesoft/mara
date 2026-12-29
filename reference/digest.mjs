@@ -7,12 +7,12 @@
 // around its blocks, chunks and batches, one-shot against streaming for every way of cutting the input, texts
 // of digests, and the keys of parts that would collide without their lengths. Every real pin of this
 // repository must take the contents it names and refuse others. Then each planted fault must change an answer.
-// The keys of a snapshot, a code layer and an evaluation have no Blood code yet: the probe holds their rules,
+// The keys of a snapshot and an evaluation have no Blood code yet: the probe holds their rules,
 // which the issues that own them record. SEED gives other random parts. It prints one JSON array with a row
 // {id, expected, actual} for each check and exits as `dev verify cli` does. It needs Blood, Clang, `wasm-ld`,
 // Git with the history of this repository, and Cargo.
 //
-// Needs Blood, Clang, `wasm-ld`, Git history and Cargo. Takes 30 s for 101 checks on about 20,000
+// Needs Blood, Clang, `wasm-ld`, Git history and Cargo. Takes 30 s for 104 checks on about 20,000
 // records. Rows in `target/verify/digest.json`.
 //
 // @mara verifies ADR-PORT-LIBRARIES
@@ -96,6 +96,14 @@ const FAULTS = [
     "hasher.update(bytes[from..])",
     "hasher.update(bytes[from..std.num.min(bytes.len(), from + 1024)])",
   ],
+  [
+    "a-layer-forgets-what-fell-back",
+    "engine/code_links",
+    "key.u32(if file.fell_back() { 1 } else { 0 })",
+    "",
+  ],
+  ["links-forget-the-snapshot", "engine/code_links", "key.digest(snapshot)", ""],
+  ["links-forget-the-layer", "engine/code_links", "key.digest(layer.key())", ""],
   [
     "every-pin-passes",
     "engine/config",

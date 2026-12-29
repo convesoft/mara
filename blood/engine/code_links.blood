@@ -7,10 +7,15 @@ pub const INVALID_MARKER: str = "invalid-marker"
 pub const UNRESOLVED_MARKER: str = "unresolved-marker"
 pub const DISALLOWED_TARGET: str = "disallowed-target"
 
+/// The version of the keys of the layer and of its links.
+priv const LAYER_VERSION: u32 = 2
+
 /// One scanned code file.
 pub struct CodeFile {
     /// Relative to the project root.
     pub path: str
+    /// Its `engine.marker_key`.
+    pub key: engine.Digest
     pub scanned: ScannedFile
     /// Whether the configuration pins a grammar for its language.
     pub pinned: bool
@@ -22,6 +27,7 @@ pub fn CodeFile.fell_back(file: CodeFile) -> bool { file.pinned && file.scanned.
 /// Every code file that the configuration declares and the request read, by path.
 pub struct CodeLayer {
     priv files: Vec<CodeFile>
+    priv key: engine.Digest
     /// The problems that may hide code: a code file that cannot be read, or a place that may hold one. Code
     /// is completely read when there is none.
     pub unread: Vec<engine.Diagnostic>
@@ -33,8 +39,17 @@ pub struct CodeLayer {
 pub fn CodeLayer.new(move files: Vec<CodeFile>, move unread: Vec<engine.Diagnostic>, move fallbacks: Vec<engine.Diagnostic>) -> CodeLayer {
     files.sort_by({ a, b => a.path.cmp(b.path) })
     fallbacks.sort_by({ a, b => a.line.cmp(b.line) })
-    CodeLayer { files, unread, fallbacks }
+    let key = engine.KeyHasher.new("mara code layer", LAYER_VERSION)
+    for file in files {
+        key.bytes(file.path)
+        key.digest(file.key)
+        key.u32(if file.fell_back() { 1 } else { 0 })
+    }
+    CodeLayer { files, key: key.finish(), unread, fallbacks }
 }
+
+/// The key of the files in path order: of each its path, its key and whether it fell back.
+pub fn CodeLayer.key(layer: CodeLayer) -> engine.Digest { layer.key }
 
 /// In path order.
 pub fn CodeLayer.files(layer: CodeLayer) -> [CodeFile] { layer.files }
@@ -105,17 +120,21 @@ pub struct CodeLinks {
     pub links: Vec<CodeLink>
     /// `invalid-marker`, `unresolved-marker` and `disallowed-target`, in path and line order.
     pub problems: Vec<engine.Diagnostic>
+    priv key: engine.Digest
     /// The links that target each item.
     priv incoming: Lists<u64, u64>
     priv naming: Lists<str, MarkerPlace>
 }
 
 // @mara implements REQ-CODE-MARKER-LINKS
-/// Resolves every marker of `layer` against the items `targets`: one pass over the markers, each looked up
-/// once. A project without a schema has no code links, and only the markers whose words are malformed are
-/// problems.
-pub fn CodeLinks.new(layer: CodeLayer, schema: Option<engine.schema.Schema>, targets: CodeTargets) -> CodeLinks {
-    let all = CodeLinks { links: [], problems: [], incoming: Lists.new(), naming: Lists.new() }
+/// Resolves every marker of `layer` against `targets`, the items of the snapshot whose key is `snapshot`:
+/// one pass over the markers, each looked up once. A project without a schema has no code links, and only the
+/// markers whose words are malformed are problems.
+pub fn CodeLinks.new(layer: CodeLayer, schema: Option<engine.schema.Schema>, targets: CodeTargets, snapshot: engine.Digest) -> CodeLinks {
+    let key = engine.KeyHasher.new("mara code links", LAYER_VERSION)
+    key.digest(snapshot)
+    key.digest(layer.key())
+    let all = CodeLinks { links: [], problems: [], key: key.finish(), incoming: Lists.new(), naming: Lists.new() }
     let from_code: Vec<str> = []
     if schema is .Some(declared) {
         for relation in declared.relations {
@@ -180,6 +199,9 @@ priv fn names(names: [str]) -> str {
     if names.len() > NAMED { listed.push("and ${names.len() - NAMED} more") }
     std.text.join(listed, ", ")
 }
+
+/// The key of the snapshot and the layer together.
+pub fn CodeLinks.key(all: CodeLinks) -> engine.Digest { all.key }
 
 /// The links that target the item `item`, as indices of `links`, in path and line order.
 pub fn CodeLinks.incoming(all: CodeLinks, item: u64) -> [u64] from { all } {

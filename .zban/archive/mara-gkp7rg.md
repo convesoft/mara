@@ -33,12 +33,12 @@ The streams use `KeyHasher` of `blood/engine/digest.blood`: `new(kind, version)`
 
 Proof, all in a disposable copy:
 
-- `dev verify code`: 138 of 138 checks for the default seed on 68,686 records, in about 45 s, native and as a WebAssembly module without imports. Seeds 2 and 3 with 60,000 records and seed 4 with the default count also pass. No answer differs from Rust. All 13 pinned grammars read the files of this repository in their language, the examples of the code tests and edited ones. Each of 18 planted faults changes an answer, and each of 2 planted slowdowns fails the growth test.
+- `dev verify code`: 138 of 138 checks on 68,686 records (a default run has about 47,000), in about 45 s, native and as a WebAssembly module without imports. Seeds 2 and 3 with 60,000 records and seed 4 with the default count also pass. No answer differs from Rust. All 13 pinned grammars read the files of this repository in their language, the examples of the code tests and edited ones. Each of 18 planted faults changes an answer, and each of 2 planted slowdowns fails the growth test.
 - `dev blood test`: 165 pass, among them the 14 tests of `code/tests.rs`, except the assertions on keys. `dev blood check` passes, and lint gives no advice on the new files.
 - `dev verify blood`: 99 of 99. `dev verify engine`: 70 of 70.
 - `dev checks`: passes, with 1,110 nextest cases.
 
-Not ported here: the keys of markers, languages and layers with `SCANNER_VERSION` and `LAYER_VERSION`, and the key assertions of `keys_markers_by_prefixes_and_contents`. They need the digests of mara-4q8znw.
+The keys came later, with the digests of mara-4q8znw: see "Keys" below.
 
 Not proven: combinations of captures that no pinned grammar and query gives, because Rust reads captures only from a real tree. Nested suites with tests at each level still take work in proportion to the length of their joined names.
 
@@ -48,3 +48,13 @@ Ruled out:
 - Handing the engine a grammar or a callback: a browser host can supply only values.
 
 Rust, by reading and not by a run: `rename` in `code.rs` would panic when overlapping comments list one marker twice. No pinned grammar gives such comments. Blood renames the marker once.
+
+## Keys
+
+`CodeFile.key` holds the marker key, `CodeLayer.key` gives the code layer key and `CodeLinks.key` the code links key. `CodeLinks.new` takes the key of the snapshot whose items the targets are. `code_tests.blood` has every key assertion of `keys_markers_by_prefixes_and_contents`.
+
+- `dev verify code`: 140 of 140 checks on 46,802 records. The generated projects, whose files come in any order and can fall back, give the layer keys of Rust, native and as WebAssembly. A layer key without the paths is found.
+- `dev verify digest`: 104 of 104 checks on 19,804 records. The probe now calls the engine for both keys in place of the rules it held, with real snapshot keys. Three more planted faults are found: a layer key without what fell back, and a links key without the snapshot or without the layer.
+- The layer key has a growth case, which stays within 2.3 times the steps for each doubling.
+
+Ruled out: comparing the links key in `dev verify code`. Its Rust program builds a snapshot from a document that the Blood probe does not get.

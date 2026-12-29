@@ -1,7 +1,7 @@
 namespace engine.code
 
 priv fn code_file(path: str, text: [u8]) -> CodeFile {
-    CodeFile { path: path.clone(), scanned: ScannedFile.scan(text, ["//"], mut engine.WorkCounts {}), pinned: false }
+    CodeFile { path: path.clone(), key: engine.Digest.of_bytes("k"), scanned: ScannedFile.scan(text, ["//"], mut engine.WorkCounts {}), pinned: false }
 }
 
 // @mara verifies REQ-MINIMAL-REWRITE
@@ -29,7 +29,7 @@ test "a marker of two comments that overlap is renamed once" {
     for start in [0u64, 3] { if engine.Span.new(start, text.len()) is .Some(span) { comments.push(span) } }
     let scanned = ScannedFile.scan_syntax(text, ["//"], Syntax { comments }, mut engine.WorkCounts {})
     assert scanned.markers.len() == 2
-    let edits = rename(CodeLayer.new([CodeFile { path: "a", scanned, pinned: true }], [], []), "B-C", "D-E")?
+    let edits = rename(CodeLayer.new([CodeFile { path: "a", key: engine.Digest.of_bytes("k"), scanned, pinned: true }], [], []), "B-C", "D-E")?
     assert std.text.from_utf8_lossy(edits[0].contents) == "/*\n// @mara a D-E\n*/"
 }
 
@@ -56,6 +56,47 @@ test "a layer is in path order and its fallbacks in line order" {
     assert file.fell_back()
 }
 
+priv fn layer_key(files: [(str, str, bool)]) -> engine.Digest {
+    let all: Vec<CodeFile> = []
+    for (path, key, pinned) in files {
+        let file = code_file(path, "")
+        file.key = engine.Digest.of_bytes(key)
+        file.pinned = pinned
+        all.push(file)
+    }
+    CodeLayer.new(all, [], []).key()
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "the key of a layer covers paths, markers and what fell back, in any order given" {
+    let key = layer_key([("a", "1", false), ("b", "2", false)])
+    assert key == layer_key([("b", "2", false), ("a", "1", false)])
+    let others = [
+        layer_key([("a", "2", false), ("b", "1", false)])
+        layer_key([("a", "1", false), ("c", "2", false)])
+        layer_key([("a", "1", false), ("b", "2", true)])
+        layer_key([("a", "1", false)])
+        layer_key([])
+    ]
+    for i in 0..others.len() {
+        assert others[i] != key
+        for j in 0..i { assert others[i] != others[j] }
+    }
+}
+
+priv fn links_key(layer: CodeLayer, snapshot: str) -> engine.Digest {
+    CodeLinks.new(layer, .None, CodeTargets.new(), engine.Digest.of_bytes(snapshot)).key()
+}
+
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "the key of links covers the snapshot and the layer" {
+    let one = CodeLayer.new([code_file("a", "")], [], [])
+    let other = CodeLayer.new([code_file("b", "")], [], [])
+    assert links_key(one, "s") == links_key(one, "s")
+    assert links_key(one, "s") != links_key(one, "t")
+    assert links_key(one, "s") != links_key(other, "s")
+}
+
 priv const SCHEMA: str = "format_version = 1\nstatuses = ['draft']\n[types.decision]\nid_prefix = 'ADR-'\ndescription = 'd'\n[types.goal]\nid_prefix = 'GOAL-'\ndescription = 'd'\n[types.requirement]\nid_prefix = 'REQ-'\ndescription = 'd'\n[relations.implements]\ninverse = 'implemented_by'\ndescription = 'd'\ntargets = { code = ['requirement', 'decision'] }\n[relations.refines]\ninverse = 'refined_by'\ndescription = 'd'\ntargets = { requirement = ['goal'] }\n[relations.verifies]\ninverse = 'verified_by'\ndescription = 'd'\ntargets = { code = ['requirement'] }\n"
 
 // @mara verifies REQ-CODE-MARKER-LINKS
@@ -71,7 +112,7 @@ test "each marker becomes a link or a problem in path and line order" {
     ], [], [])
     let (schema, problems) = engine.schema.parse_schema("s", SCHEMA)
     assert problems.is_empty()
-    let all = CodeLinks.new(layer, schema, targets)
+    let all = CodeLinks.new(layer, schema, targets, engine.Digest.of_bytes("s"))
     assert ["$problem" for problem in all.problems] == [
         "a:1: error[invalid-marker]: a marker is `@mara`, a relation's forward name and an ID, and nothing after them, such as `@mara implements REQ-LOGIN`"
         "a:2: error[unresolved-marker]: no item has the ID `REQ-B`: correct the marker, or rename it with the item if its ID changed"
@@ -88,7 +129,7 @@ test "each marker becomes a link or a problem in path and line order" {
     assert all.in_file(0).len() == 1 && all.in_file(1).len() == 3 && all.in_file(2).is_empty()
 
     // Without a schema only malformed markers are problems, but every ID counts as named.
-    let bare = CodeLinks.new(layer, .None, targets)
+    let bare = CodeLinks.new(layer, .None, targets, engine.Digest.of_bytes("s"))
     assert bare.links.is_empty() && bare.problems.len() == 1 && bare.naming("REQ-B").len() == 1
 }
 

@@ -364,6 +364,7 @@ fn project(out: &mut String, input: &mut Input) {
         out.push('\n');
     }
     writeln!(out, "{:?}", layer.file("a/none")).unwrap();
+    writeln!(out, "key {}", layer.key()).unwrap();
     layer
         .fallbacks
         .iter()

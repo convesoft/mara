@@ -29,14 +29,17 @@ priv enum Growing {
     /// Tests without the end of their body.
     OpenBodies
     Links
+    /// The key of a layer of files.
+    Layers
     Renames
 }
 
-priv const GROWING: [Growing; 16] = [
+priv const GROWING: [Growing; 17] = [
     .MarkedLines, .CommentsOfOneLine, .WordsOfOneMarker, .PrefixesAtEachByte,
     .Siblings, .Nested, .OverlappingComments, .IndentedComments,
     .Blanks, .EqualStarts, .TestsOfOneLine, .HiddenTests,
-    .Bodies, .OpenBodies, .Links, .Renames,
+    .Bodies, .OpenBodies, .Links, .Layers,
+    .Renames,
 ]
 
 priv fn over(start: u64, end: u64) -> engine.Span {
@@ -91,7 +94,7 @@ priv fn marked(count: u64) -> CodeLayer {
     let text = ""
     for i in 0..count { text.push("// @mara implements REQ-A\n// @mara implements REQ-B${1000 + i}\n") }
     let scanned = ScannedFile.scan(text, ["//"], mut engine.WorkCounts {})
-    CodeLayer.new([CodeFile { path: "a", scanned, pinned: false }], [], [])
+    CodeLayer.new([CodeFile { path: "a", key: engine.Digest.of_bytes("k"), scanned, pinned: false }], [], [])
 }
 
 priv fn Growing.steps(growing: Growing, count: u64) -> u64 {
@@ -176,9 +179,21 @@ priv fn Growing.steps(growing: Growing, count: u64) -> u64 {
             targets.add("a", ["REQ-A"])
             let schema = engine.schema.parse_schema("s", "format_version = 1\nstatuses = ['a']\n[types.a]\nid_prefix = 'A-'\ndescription = 'd'\n[relations.implements]\ninverse = 'i'\ndescription = 'd'\ntargets = { code = ['a'] }\n").0
             let start = std.perf.steps()
-            let links = CodeLinks.new(layer, schema, targets)
+            let links = CodeLinks.new(layer, schema, targets, engine.Digest.of_bytes("s"))
             let steps = std.perf.steps() - start
             assert links.links.len() == count * 2 && links.incoming(count).len() == count
+            steps
+        }
+        .Layers => {
+            let files: Vec<CodeFile> = []
+            for i in 0..count {
+                let scanned = ScannedFile.scan("", ["//"], mut engine.WorkCounts {})
+                files.push(CodeFile { path: "src/${1000 + i * 7 % count}", key: engine.Digest.of_bytes("k"), scanned, pinned: false })
+            }
+            let start = std.perf.steps()
+            let layer = CodeLayer.new(files, [], [])
+            let steps = std.perf.steps() - start
+            assert layer.files().len() == count
             steps
         }
         .Renames => {
@@ -192,13 +207,13 @@ priv fn Growing.steps(growing: Growing, count: u64) -> u64 {
     }
 }
 
-// Blood runs each test with the seeds 0 to 7, and each has two of the cases.
+// Blood runs each test with the seeds 0 to 7, and each has three of the cases.
 // @mara verifies REQ-NEAR-LINEAR-SCALING
 test "code_files_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
     let slow = Vec.new<str>()
-    for i in 0..2 {
-        let growing = GROWING[(seed * 2 + i) % GROWING.len()]
+    for i in 0..3 {
+        let growing = GROWING[(seed * 3 + i) % GROWING.len()]
         let before = growing.steps(100)
         assert before > 100
         for count in [200u64, 400] {

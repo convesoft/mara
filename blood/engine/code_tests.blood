@@ -66,7 +66,28 @@ test "a marker ends at the end of its HTML comment" {
     assert scan("// @mara implements REQ-A -->\n", ["//"]) == "1 ?"
 }
 
-// The part of `keys_markers_by_prefixes_and_contents` that is about the scan. The keys come with the digests.
+priv fn language(prefixes: [str], grammar: Option<engine.Digest>) -> engine.Digest {
+    let language = engine.config.Language { name: "rust", include: [], prefixes: prefixes.to_vec(), grammar: .None, tests: .None, keep_pins: false }
+    engine.language_key(language, grammar)
+}
+
+// The keys of `keys_markers_by_prefixes_and_contents`. The next test has its scans.
+// @mara verifies REQ-CODE-MARKER-LINKS
+test "markers have a key of prefixes, grammar and contents" {
+    let file = engine.Digest.of_file("x", mut engine.WorkCounts {})
+    let rust = language(["//"], .None)
+    assert rust == language(["//"], .None)
+    assert rust != language(["//", "*"], .None)
+    // As many prefixes, but others.
+    let shell = language(["#"], .None)
+    assert rust != shell
+    assert engine.marker_key(rust, file) != engine.marker_key(shell, file)
+    let with_grammar = language(["//"], .Some(engine.Digest.of_bytes("grammar")))
+    assert rust != with_grammar
+    assert with_grammar != language(["//"], .Some(engine.Digest.of_bytes("other")))
+    assert engine.marker_key(rust, file) != engine.marker_key(rust, engine.Digest.of_bytes("y"))
+}
+
 // @mara verifies REQ-CODE-MARKER-LINKS
 test "a file without markers keeps no contents and counts its lines" {
     let work = engine.WorkCounts {}

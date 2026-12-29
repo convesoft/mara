@@ -251,7 +251,9 @@ priv fn project(mut out: std.bytes.Bytes, mut input: Input) {
         let path = input.text()
         let pinned = input.number() == 1
         let read = basic(mut input)
-        files.push(engine.code.CodeFile { path, scanned: read.scanned, pinned })
+        let language = engine.config.Language { name: "", include: [], prefixes: [], grammar: .None, tests: .None, keep_pins: false }
+        let key = engine.marker_key(engine.language_key(language, .None), engine.Digest.of_bytes(read.contents))
+        files.push(engine.code.CodeFile { path, key, scanned: read.scanned, pinned })
     }
     let count = files.len()
     let fallbacks: Vec<engine.Diagnostic> = []
@@ -272,7 +274,7 @@ priv fn project(mut out: std.bytes.Bytes, mut input: Input) {
         for id in held { ids.push(id.clone()) }
     }
     let layer = engine.code.CodeLayer.new(files, [], fallbacks)
-    let links = engine.code.CodeLinks.new(layer, schema, targets)
+    let links = engine.code.CodeLinks.new(layer, schema, targets, engine.Digest.of_bytes(""))
     for file in layer.files() {
         out.push_str("file ${file.fell_back()} ")
         index(mut out, layer.file(file.path))
@@ -281,6 +283,8 @@ priv fn project(mut out: std.bytes.Bytes, mut input: Input) {
     }
     index(mut out, layer.file("a/none"))
     out.push_str("\n")
+    // `dev verify digest` compares the key of the links, which needs that of a snapshot.
+    out.push_str("key ${layer.key()}\n")
     for each in layer.fallbacks { out.push_str("$each\n") }
     for each in links.problems { out.push_str("$each\n") }
     for link in links.links {

@@ -12,7 +12,7 @@
 // part of the same records. SEED gives other random records and COUNT their number. It prints one JSON array
 // with a row {id, expected, actual} for each check and exits as `dev verify cli` does.
 //
-// Needs Blood, Clang, `wasm-ld`, Git and Cargo. Takes 60 s for 139 checks on about 69,000 records, by
+// Needs Blood, Clang, `wasm-ld`, Git and Cargo. Takes 60 s for 140 checks on about 47,000 records, by
 // default. Rows in `target/verify/code.json`.
 //
 // @mara verifies ADR-PORT-TOOLS
@@ -100,6 +100,7 @@ const FAULTS = [
     "fallbacks.sort_by({ a, b => a.line.cmp(b.line) })",
     "",
   ],
+  ["a-layer-key-forgets-the-paths", "code_links", "key.bytes(file.path)", ""],
   ["one-word-of-a-message", "code_links", "does not lead from code;", "leads not from code;"],
 ];
 
