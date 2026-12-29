@@ -300,9 +300,11 @@ BLOOD_CC="$PWD/target/native/x64/bin/clang" scripts/blood build ENTRY --release 
   --target x86_64-unknown-linux-gnu -o ../target/OUTPUT
 ```
 
-- Each build writes `target/native/<target>/` and prints the path of its `bin/clang`. Use that compiler as `BLOOD_CC`. It selects the headers, the libraries and the C library of Ubuntu 22.04. You can move the directory as a whole.
+`scripts/blood program release` links the `mara` executable itself with the same compiler.
+
+- Each build writes `target/native/<target>/` and prints the path of its `bin/clang`. Use that compiler as `BLOOD_CC`. It selects the headers, the libraries and the C library of Ubuntu 22.04. You can move the directory as a whole, and the script can continue a moved or copied build.
 - The build needs Cargo and rustc of `rust-toolchain.toml`, Node, Clang, LLD, `llvm-ar`, `llvm-ranlib`, CMake, Make, Perl, curl, jq, tar, xz and zstd. The first build needs the network.
-- A part is not built again while its inputs are the same and every file that it wrote is still there unchanged. Builds of one target in one checkout take turns, and the two targets can build at once. `bin/clang` is missing until every part is built, so no program can link an unfinished build. Run the script again after a failure or an interruption.
+- A part is not built again while its inputs are the same and everything that it wrote is unchanged: files, links with their targets, and permissions. Builds of one target in one checkout take turns, and the two targets can build at once. `bin/clang` is missing until every part is built, so no program can link an unfinished build. Run the script again after a failure or an interruption.
 
 **Pins.** [`sources.tsv`](../scripts/native/sources.tsv) holds the URL and SHA-256 of each archive. The build downloads these archives and the crates of `Cargo.lock` to `${XDG_CACHE_HOME:-~/.cache}/mara-build/native/`, checks the checksum of each before it unpacks it, also when it was already there, and stops on a mismatch. It unpacks the crates into `target/native/<target>/work/` and gives Cargo no other source, so an altered crate in `~/.cargo/registry/` cannot reach the libraries.
 
@@ -318,7 +320,7 @@ BLOOD_CC="$PWD/target/native/x64/bin/clang" scripts/blood build ENTRY --release 
 
 The compilers and build tools of the machine are not pinned. When you change the Rust toolchain, update `rust-std` and the `std-*.crate` rows of `sources.tsv` with it. The build refuses a `rust-std` of another version or commit.
 
-**Checks.** `dev verify native` builds both targets and runs programs that link the libraries in the stock Ubuntu 22.04, arm64 under QEMU. They parse a source with every pinned grammar and check the certificate and host name of TLS servers. Programs with relative relocations, for a newer glibc or for a newer CPU must fail, and so must a build with a changed source or crate archive. A second x64 build, among settings such as `CFLAGS` and in another directory, must give the same files. The check also needs Blood, OpenSSL, a glibc above 2.35, rootless Podman and QEMU's static user emulation with its arm64 binfmt entry. It does not show that an arm64 kernel accepts the executable. [`scripts/native/check-elf.sh`](../scripts/native/check-elf.sh) checks one program without running it.
+**Checks.** `dev verify native` builds both targets and runs programs that link the libraries in the stock Ubuntu 22.04, arm64 under QEMU. They parse a source with every pinned grammar and check the certificate and host name of TLS servers. Programs with relative relocations, for a newer glibc or for a newer CPU must fail, and so must a build with a changed source or crate archive. A lost or changed output must come back, and a moved build must not read the original checkout. A second x64 build, among settings such as `CFLAGS` and in another directory, must give the same files. The check also needs Blood, Soufflé, OpenSSL, a glibc above 2.35, rootless Podman and QEMU's static user emulation with its arm64 binfmt entry. It does not show that an arm64 kernel accepts the executable. [`scripts/native/check-elf.sh`](../scripts/native/check-elf.sh) checks one program without running it.
 
 **Audit scope.** curl and OpenSSL have been audited, but no audit covers the exact versions that Mara links.
 
