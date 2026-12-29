@@ -83,3 +83,5 @@ A review found that the growth tests counted only `std.perf.steps()`, for which 
 Not seen by any counter: a copy into room that a buffer already has (`push_bytes`, `push_str` and `append_copy` without growth, `copy_within`, `copy_from_slice`, `insert_copy`, `remove_copy`), and the comparison of two equal texts.
 
 Ruled out: `buffer_copies()` and `heap_allocs()`. In Blood's machine both stay 0 for the clone of a list, natively the first counts only some clones, and neither knows a length.
+
+Proof in disposable clones: `dev verify code` 148 of 148, `dev verify engine` 88 of 88, `dev verify markdown` 52 of 52, `dev verify unicode` 35 of 35, `dev verify toml` 53 of 53, `dev verify digest` 104 of 104, `dev verify blood` 141 of 141. `dev blood test` passes 490 tests, 27 more than before. `dev check` passes.
