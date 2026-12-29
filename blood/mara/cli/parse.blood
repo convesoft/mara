@@ -1,0 +1,149 @@
+/// The command line: which operation its words name, and its options and arguments.
+namespace mara.cli
+
+/// A command line that is well formed.
+pub struct Request {
+    /// None for a line without words, which asks for the usage.
+    pub operation: Option<Operation>
+    pub args: Args
+}
+
+/// Whether `arguments` ask for JSON, so that rejected arguments are reported in that form too. The
+/// last valid `--format` counts.
+pub fn requests_json(arguments: [std.bytes.Bytes]) -> bool {
+    let json = false
+    let is_value = false
+    for argument in arguments {
+        let text: Option<str> = try { .Some(argument.to_str()?) } catch { std.Malformed { .. } => .None }
+        let word = text ?? ""
+        let value = if is_value { word } else if word.starts_with("--format=") { word[9..].clone() } else { "" }
+        is_value = !is_value && word == "--format"
+        if value == "json" { json = true } else if value == "human" { json = false }
+    }
+    json
+}
+
+/// `argument` as text. An argument that is no UTF-8 is refused, never replaced.
+priv fn text_of(argument: std.bytes.Bytes) -> str fails { Failure } {
+    argument.to_str() catch {
+        std.Malformed { .. } => fail Failure.usage("the argument `${std.text.from_utf8_lossy(argument)}` is not UTF-8")
+    }
+}
+
+/// Whether `words` begin with `first`.
+priv fn begins_with(words: Vec<str>, first: Vec<str>) -> bool {
+    if words.len() < first.len() { return false }
+    for i in 0..first.len() { if words[i] != first[i] { return false } }
+    true
+}
+
+/// The positional arguments of `operation`, for a message.
+priv fn describe_arguments(operation: Operation) -> str {
+    if operation.arguments.is_empty() { return "no argument" }
+    std.text.join([argument.shown() for argument in operation.arguments], " ")
+}
+
+/// Whether `operation` takes another argument after `given` ones.
+priv fn takes_another(operation: Operation, given: u64) -> bool {
+    let declared = operation.arguments.len()
+    given < declared || (declared > 0 && operation.arguments[declared - 1].count == .OnceOrMore)
+}
+
+// @mara implements REQ-CLI-MCP-PARITY
+/// Reads `arguments`, the words after the program's name. `--project`, `--format`, `--debug-stats`
+/// and `--no-daemon` can stand anywhere. An operation's options follow its words.
+pub fn parse(arguments: [std.bytes.Bytes]) -> Request fails { Failure } {
+    let known = operations()
+    let globals: Vec<Opt> = [project_option(), format_option()]
+    let words: Vec<str> = []
+    let found: Option<u64> = .None
+    let args = Args {}
+    let next: u64 = 0
+    while next < arguments.len() {
+        let word = text_of(arguments[next])?
+        next += 1
+        if word.starts_with("--") {
+            let (name, inline) = split_option(word)
+            if name == "debug-stats" || name == "no-daemon" {
+                if inline is .Some(_) { fail Failure.usage("`--$name` takes no value") }
+                if name == "no-daemon" { args.no_daemon = true }
+                continue
+            }
+            // `--version` alone is answered before this. An operation can have an option of that name.
+            if name == "version" && found is .None {
+                fail Failure.usage("`mara --version` takes no value and no other argument")
+            }
+            let option = find_option(globals, name)
+            let place = ""
+            if found is .Some(index) {
+                if option is .None { option = find_option(known[index].options, name) }
+                place = " of `${known[index].name()}`"
+            }
+            let .Some(option) = option else { fail Failure.usage("unknown option `--$name`$place") }
+            let value = inline.clone() ?? ""
+            if option.kind == .Flag {
+                if inline is .Some(_) { fail Failure.usage("`--$name` takes no value") }
+            } else if inline is .None {
+                if next == arguments.len() {
+                    fail Failure.usage("`--$name` needs a value: `--$name <${option.value}>`")
+                }
+                value = text_of(arguments[next])?
+                next += 1
+            }
+            args.push(option, value) catch { Refused { why } => fail Failure.usage("`--$name`: $why") }
+        } else if word.starts_with("-") {
+            fail Failure.usage("unknown option `$word`")
+        } else if found is .Some(index) {
+            if !takes_another(known[index], args.arguments.len()) {
+                fail Failure.usage("unexpected argument `$word`: `${known[index].name()}` takes ${describe_arguments(known[index])}")
+            }
+            args.arguments.push(word)
+        } else {
+            words.push(word)
+            let starts: u64 = 0
+            for index in 0..known.len() {
+                if begins_with(known[index].words, words) {
+                    starts += 1
+                    if known[index].words.len() == words.len() { found = .Some(index) }
+                }
+            }
+            if starts == 0 { fail Failure.usage("unknown operation `${std.text.join(words, " ")}`") }
+        }
+    }
+    let .Some(index) = found else {
+        if words.is_empty() { return Request { operation: .None, args } }
+        let named = ["`${operation.name()}`" for operation in known if begins_with(operation.words, words)]
+        fail Failure.usage("`${std.text.join(words, " ")}` is not an operation; the operations it starts: ${std.text.join(named, ", ")}")
+    }
+    let operation = known[index].clone()
+    let needed: u64 = 0
+    for argument in operation.arguments { if argument.count != .AtMostOnce { needed += 1 } }
+    if args.arguments.len() < needed {
+        fail Failure.usage("`${operation.name()}` takes ${describe_arguments(operation)}")
+    }
+    Request { operation: .Some(operation), args }
+}
+
+/// The name of the option `word`, which starts with `--`, and the value after its first `=`.
+priv fn split_option(word: str) -> (str, Option<str>) {
+    let option = word[2..].clone()
+    if cut(option, "=") is .Some((name, value)) { return (name.clone(), .Some(value.clone())) }
+    (option, .None)
+}
+
+priv fn find_option(options: Vec<Opt>, name: str) -> Option<Opt> {
+    for option in options { if option.name == name { return .Some(option.clone()) } }
+    .None
+}
+
+/// What bare `mara` prints.
+pub fn usage() -> str {
+    let out = "Usage: mara ${project_option().shown()} ${format_option().shown()} [--debug-stats] [--no-daemon] <operation>\n       mara --version\n\nOperations:\n"
+    for operation in operations() {
+        out.push("  mara ${operation.name()}")
+        for argument in operation.arguments { out.push(" ${argument.shown()}") }
+        for option in operation.options { out.push(" ${option.shown()}") }
+        out.push("\n")
+    }
+    out
+}

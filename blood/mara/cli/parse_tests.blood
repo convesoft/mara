@@ -1,0 +1,165 @@
+namespace mara.cli
+
+priv fn words(line: str) -> Vec<std.bytes.Bytes> {
+    [std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in line.split_whitespace()]
+}
+
+priv fn read(line: str) -> Request fails { Failure } { parse(words(line))? }
+
+/// The name of the operation that `line` asks for, or nothing.
+priv fn named(request: Request) -> str {
+    if request.operation is .Some(operation) { operation.name() } else { "" }
+}
+
+/// The failure of `line`, which must have one.
+priv fn failure_of(line: str) -> Failure {
+    try { let _ = read(line)?; Failure { code: "accepted", message: line.clone(), status: 0 } } catch { e => e }
+}
+
+// @mara verifies REQ-CLI-MCP-PARITY
+// @mara verifies ADR-GROUP-VERB-COMMANDS
+test "global options stand anywhere and an operation's options follow it" {
+    let request = read("--format json project --project=x validate --path a --path b")?
+    assert named(request) == "project validate"
+    assert value_of(request.args, "format") == .Some("json")
+    assert value_of(request.args, "project") == .Some("x")
+    assert values_of(request.args, "path") == ["a", "b"]
+    let item = read("item validate REQ-A --limit 5")?
+    assert named(item) == "item validate"
+    assert item.args.arguments == ["REQ-A"] && limit_of(item.args) == 5
+    assert limit_of(read("item list")?.args) == DEFAULT_LIMIT
+    assert read("results read a --candidate c b")?.args.arguments == ["a", "b"]
+    assert read("--debug-stats")?.operation is .None
+    // An operation can have an option named as the flag that stands alone.
+    assert value_of(read("code add rust --version 1.2")?.args, "version") == .Some("1.2")
+    assert read("code update")?.args.arguments.is_empty()
+    assert value_of(read("item list --type=")?.args, "type") == .Some("")
+    assert value_of(read("query view v --input a=b=c")?.args, "input") == .Some("a=b=c")
+}
+
+// @mara verifies REQ-REFUSED-EDIT-CHANGES-NOTHING
+// @mara verifies REQ-CLI-MCP-PARITY
+test "every undeclared or malformed argument is rejected" {
+    let cases: [(str, str); 35] = [
+        ("--no-such-option", "unknown option `--no-such-option`"),
+        ("--limit 1 project validate", "unknown option `--limit`;"),
+        ("schema validate --path a", "unknown option `--path` of `schema validate`"),
+        ("project validate -x", "unknown option `-x`"),
+        ("project", "`project` is not an operation; the operations it starts: `project validate`, `project init`, `project fix`;"),
+        ("project check", "unknown operation `project check`"),
+        ("item validate", "`item validate` takes <id-or-mid>"),
+        ("item validate A B", "unexpected argument `B`: `item validate` takes <id-or-mid>;"),
+        ("project validate extra", "unexpected argument `extra`: `project validate` takes no argument;"),
+        ("results read", "`results read` takes <report>..."),
+        ("code update a b", "unexpected argument `b`: `code update` takes [<language>];"),
+        ("item move A", "`item move` takes <id-or-mid> <path>;"),
+        ("project validate --limit", "`--limit` needs a value: `--limit <n>`;"),
+        ("project validate --limit 0", "`--limit`: a page holds 1 to 100"),
+        ("project validate --limit 1 --limit 2", "`--limit`: given twice, but it takes one value"),
+        ("--format json project validate --format json", "`--format`: given twice"),
+        ("project validate --cursor x", "`--cursor`: `x` is not a cursor"),
+        ("--format xml", "`--format`: the format is `human` or `json`"),
+        ("--debug-stats=1", "`--debug-stats` takes no value"),
+        ("--no-daemon=1", "`--no-daemon` takes no value"),
+        ("daemon start --http=1", "`--http` takes no value"),
+        ("daemon start --http --http", "`--http`: given twice"),
+        ("--version --debug-stats", "`mara --version` takes no value and no other"),
+        ("--debug-stats --version", "`mara --version` takes no value and no other"),
+        ("--version=1", "`mara --version` takes no value and no other"),
+        ("--version project validate", "`mara --version` takes no value"),
+        ("project --version", "`mara --version` takes no value"),
+        ("project validate --version", "unknown option `--version` of `project validate`"),
+        ("project validate -- --no-daemon", "unknown option `--` of"),
+        ("--help", "unknown option `--help`"),
+        ("-h", "unknown option `-h`"),
+        ("-", "unknown option `-`"),
+        ("project convert", "unknown operation `project convert`"),
+        ("project --status x", "unknown option `--status`;"),
+        ("item validate A --output x", "unknown option `--output` of `item validate`"),
+    ]
+    for case in cases {
+        let failure = failure_of(case.0)
+        assert failure.code == "invalid-argument" && failure.status == REJECTED
+        assert failure.message.starts_with(case.1) && failure.message.ends_with("; run `mara` for the usage")
+    }
+}
+
+test "an argument that is no UTF-8 is refused and not replaced" {
+    let broken = std.bytes.Bytes.from_vec(std.bytes.of_str("a"))
+    broken.push_byte(255)
+    broken.push_str("b")
+    let refused = "the argument `a\u{FFFD}b` is not UTF-8; run `mara` for the usage"
+    // As a word, an argument and the value of an option.
+    for line in ["", "search", "item list --type"] {
+        let arguments = words(line)
+        arguments.push(broken.clone())
+        let message = try { let _ = parse(arguments)?; "accepted" } catch { Failure { message, .. } => message }
+        assert message == refused
+    }
+}
+
+// @mara verifies ADR-ON-DEMAND-DAEMON
+test "the direct-mode flag counts only where it is a flag" {
+    let cases: [(str, bool); 6] = [
+        ("--no-daemon item list", true),
+        ("item list --no-daemon --limit 2", true),
+        ("item list", false),
+        ("item list --path --no-daemon", false),
+        ("item list --path=--no-daemon", false),
+        ("query view v --input x=--no-daemon", false),
+    ]
+    for case in cases { assert read(case.0)?.args.no_daemon == case.1 }
+    assert value_of(read("item list --path --no-daemon")?.args, "path") == .Some("--no-daemon")
+}
+
+// @mara verifies REQ-CLI-MCP-PARITY
+test "the requested format is found in rejected arguments" {
+    assert requests_json(words("--bogus --format json"))
+    assert requests_json(words("--format=json"))
+    assert requests_json(words("--format json --format xml"))
+    assert !requests_json(words("--format json --format human"))
+    assert !requests_json(words("--format --format json"))
+    assert !requests_json(words("project validate"))
+}
+
+// @mara verifies REQ-CLI-MCP-PARITY
+test "the usage lists every operation" {
+    let text = usage()
+    let lines = text.lines()
+    let known = operations()
+    assert lines.len() == known.len() + 4
+    for index in 0..known.len() {
+        let line = lines[index + 4]
+        assert line == "  mara ${known[index].name()}" || line.starts_with("  mara ${known[index].name()} ")
+    }
+    assert text.contains("mara item validate <id-or-mid> [--limit <n>] [--cursor <cursor>]\n")
+    assert text.contains("mara code update [<language>]\n")
+    assert text.contains("mara results read <report>... [--reporter <name>] ")
+    assert text.contains("mara daemon start [--http] [--allow-origin <origin>]... ")
+    assert text.contains("\n       mara --version\n")
+    assert !text.contains("convert")
+}
+
+test "options that need or exclude one another are refused before an operation runs" {
+    let cases: [(str, str); 13] = [
+        ("--format json item update A --project p", "`item update` needs `--title`, `--field`, `--clear-field` or `--body`"),
+        ("item update A --body=", ""),
+        ("item create requirement a.md --body b", "`item create` needs `--title <title>`"),
+        ("item create requirement a.md --title t", "`item create` needs `--body <text>`"),
+        ("query gate g", "`query gate` needs `--id <id-or-mid>`: the items to judge"),
+        ("query report g", "`query report` needs `--id <id-or-mid>`: the item whose outcome to explain"),
+        ("results read r --candidate c", "`results read` needs `--reporter <name>`"),
+        ("results read r --reporter pytest", "`results read` needs `--candidate <text>`"),
+        ("query view v --output o --cursor ${std.text.repeat("0", 64)}.1 --limit 1", "`--limit` picks a page, and `--output` writes every row: leave one of them out"),
+        ("daemon start --allow-project .", "`--allow-origin` and `--allow-project` need `--http`"),
+        ("daemon start --http --allow-project .", "`--http` needs `--allow-origin <origin>` and `--allow-project <dir>`, each at least once"),
+        ("daemon start --http --allow-project . --allow-origin http://a", ""),
+        ("item create requirement a.md --title t --body=", ""),
+    ]
+    for case in cases {
+        let request = read(case.0)?
+        let .Some(operation) = request.operation else { fail Failure.rejected("no operation in ${case.0}") }
+        let message = try { request.args.check_options(operation)?; "" } catch { Failure { message, .. } => message }
+        assert message == (if case.1 == "" { "" } else { "${case.1}; run `mara` for the usage" })
+    }
+}

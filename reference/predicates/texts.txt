@@ -1,0 +1,73 @@
+
+a
+b
+ab
+abc
+aab
+ABC
+aaa
+a.b
+a-b
+a b
+a\nb
+a\r\nb
+a\n
+\n
+\r\n
+ 
+\t
+test
+test_login
+Test
+TestLogin
+Testé
+été
+ÉTÉ
+straße
+STRASSE
+ſ
+K
+k
+σς
+Σ
+日本語
+日本語 text
+１２
+٣
+123
+3.14
+0x1F
+foo_bar
+foo-bar
+foo.bar
+foo::bar
+"quoted"
+'it''s'
+()
+[x]
+{x}
+a{2}
+a+b
+a*b
+$x
+^x
+x|y
+\\
+\\d
+#tag
+@test
+/* c */
+// c
+caf\xe9
+\xff
+a\xffb
+\xc3
+é\xff
+e\xcc\x81
+🦀
+a\x00b
+x\x1fy
+user@example.com
+2026-12-28
+one two three
+line one\nline two\n

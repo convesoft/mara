@@ -1,0 +1,53 @@
+/// `\p{Grapheme_Cluster_Break=X}`, `\p{Sentence_Break=X}` and `\p{Word_Break=X}`, which
+/// regex-syntax 0.8.11 knows and `pkg/regex` 0.0.25 does not. The matcher takes all other
+/// properties from `pkg/regex`.
+// @mara implements ADR-PORT-PREDICATES
+namespace predicates
+
+/// The first and last scalar of each range of a value, in order. None if the crate knows no scalar
+/// of it, as of `Other`. Both names have the form of `loose`.
+fn break_ranges(property: str, value: str) -> Option<Vec<(u32, u32)>> {
+    for b in BREAKS {
+        if !spells(b.property, property) || !spells(b.value, value) { continue }
+        let out: Vec<(u32, u32)> = []
+        let at = 0u64
+        let next = 0u32
+        while at < b.ranges.len() {
+            let from = next + number_at(b.ranges, mut at)
+            let to = from + number_at(b.ranges, mut at)
+            out.push((from, to))
+            next = to + 1
+        }
+        return .Some(out)
+    }
+    .None
+}
+
+fn spells(list: str, name: str) -> bool {
+    for one in list.split(" ") { if one == name { return true } }
+    false
+}
+
+/// A number of `Break.ranges`, which `encoded` of scripts/break-tables.mjs wrote: five bits each,
+/// the lowest first. `0-9A-V` end it.
+fn number_at(s: str, mut at: u64) -> u32 {
+    let out = 0u32
+    let shift = 0u32
+    loop {
+        let b = s.byte(at)
+        at += 1
+        if b >= '0' && b <= '9' { return out | ((b - '0').to_u32() << shift) }
+        if b >= 'A' && b <= 'V' { return out | ((b - 'A' + 10).to_u32() << shift) }
+        let more = if b >= 'a' {
+            b - 'a'
+        } else if b >= 'W' {
+            b - 'W' + 26
+        } else if b == '+' {
+            30
+        } else {
+            31
+        }
+        out = out | (more.to_u32() << shift)
+        shift += 5
+    }
+}

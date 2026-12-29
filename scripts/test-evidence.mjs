@@ -40,6 +40,9 @@ const harnessCases = { "mara-engine": ["mara-engine::diagnostic_memory diagnosti
 const standaloneChecks = {
   "reference/cli.mjs": "dev verify cli",
   "reference/blood.mjs": "dev verify blood",
+  "reference/predicates.mjs": "dev verify predicates",
+  "reference/blood-cli.mjs": "dev verify blood-cli",
+  "reference/json.mjs": "dev verify json",
   "reference/unicode.mjs": "dev verify unicode",
   "reference/markdown.mjs": "dev verify markdown",
   "reference/json.mjs": "dev verify json",

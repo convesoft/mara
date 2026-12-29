@@ -1,0 +1,154 @@
+/// The properties of Unicode by name. Every expected value is the answer of regex 1.13.1.
+namespace predicates
+
+fn ranges_of(written: str) -> Vec<(u32, u32)> { property_set(written).0 }
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a break property is the set of its scalars" {
+    assert ranges_of("wb=CR") == [(13u32, 13u32)]
+    assert ranges_of("gcb=RI") == [(0x1f1e6u32, 0x1f1ffu32)]
+    let spaces: Vec<(u32, u32)> = [
+        (0x20u32, 0x20u32),
+        (0x1680u32, 0x1680u32),
+        (0x2000u32, 0x2006u32),
+        (0x2008u32, 0x200au32),
+        (0x205fu32, 0x205fu32),
+        (0x3000u32, 0x3000u32),
+    ]
+    assert ranges_of("wb=WSegSpace") == spaces
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "names are loose, and one of three signs parts them" {
+    for written in [
+        "Grapheme_Cluster_Break=LF",
+        "gcb:lf",
+        "is GCB=Is-L_f",
+        "Sentence-Break=LF",
+        "sb:LF",
+        "word break=LF",
+        "wbé=LF",
+        "wb!=LF",
+    ] { assert ranges_of(written) == [(10u32, 10u32)] }
+    assert property_set("wb!=LF").1 && !property_set("wb=LF").1
+    // The same names for the properties that `pkg/regex` has.
+    let greek = ranges_of("Greek")
+    for written in ["sc=Greek", "is-Script:isGRÉEK", "s c!=Is_Grek", "isgreek"] {
+        assert ranges_of(written) == greek
+    }
+    assert ranges_of("is_gc=is_Lu") == ranges_of("Lu")
+    assert ranges_of("isAge=1 . 1") == ranges_of("age=v1_1")
+    assert ranges_of("Is Script_Extensions=grek") == ranges_of("scx=Greek")
+    assert ranges_of("scx=Greek") != greek
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "the categories have names for all, all assigned and ASCII" {
+    assert ranges_of("gc=ASCII") == [(0u32, 127u32)] && ranges_of("ascii") == [(0u32, 127u32)]
+    assert ranges_of("gc=Any") == ranges_of("Any") && ranges_of("gc=Any").len() > 0
+    assert ranges_of("General_Category:Assigned") == ranges_of("Assigned")
+    for written in [
+        "sc=Any", "scx=ASCII", "gc=Alphabetic", "sc=Lu",
+    ] { assert ranges_of(written) == [] }
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "`isc` is a property without a set and not the category C" {
+    for written in ["isc", "Is_C", "is-c", "gc=isc"] { assert ranges_of(written) == [] }
+    assert ranges_of("isco") == ranges_of("Co") && ranges_of("C") == ranges_of("gc=Other")
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a name without a set is unknown" {
+    for written in [
+        "wb",
+        "wb=",
+        "=CR",
+        "wb=Other",
+        "wb=XX",
+        "gcb=E_Base",
+        "gcb=ALetter",
+        "sb=ZWJ",
+        "wb==CR",
+        "wb=CR=",
+        "wb!CR",
+        "lb=CR",
+        "InCB=Extend",
+        "sc=Greek=x",
+        "gc=L&",
+        "L&",
+        "Cs",
+        "gc=Surrogate",
+        "^Greek",
+        "",
+    ] { assert ranges_of(written) == [] }
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "every value has ordered, separate ranges of scalars" {
+    let count = 0u64
+    for b in BREAKS {
+        let named = b.property.split(" ")[0]
+        let .Some(ranges) = break_ranges(named, b.value.split(" ")[0]) else {
+            assert false
+            return
+        }
+        let next = 0u32
+        for r in ranges {
+            assert r.0 >= next && r.1 >= r.0 && r.1 <= 0x10ffff && (r.1 < 0xd800 || r.0 > 0xdfff)
+            next = r.1 + 1
+        }
+        count += ranges.len()
+    }
+    assert count == 4935
+}
+
+// `v` is left out: gcb_kind of 0.0.25 lacks U+16D63 and U+16D67 to U+16D6A, which Unicode 16.0.0
+// and the crate have.
+// @mara verifies ADR-PORT-PREDICATES
+test "the grapheme values but `v` are those that pkg/regex uses for its own \\X" {
+    let kinds = [
+        "cr", "lf", "control", "zwj", "ri", "extend", "spacingmark", "prepend", "l", "", "t", "lv",
+        "lvt",
+    ]
+    for i in 0..kinds.len() {
+        if kinds[i] == "" { continue }
+        let .Some(ranges) = break_ranges("gcb", kinds[i]) else {
+            assert false
+            return
+        }
+        for r in ranges {
+            for c in [r.0, r.1] { assert regex.ucd.gcb_kind(c).to_u64() == i + 1 }
+        }
+    }
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a property is no end of a range" {
+    for e in [
+        "[\\p{wb=CR}-a]", "[\\p{wb=CR}-\\n]", "(?x)[\\p{wb=CR} - a]", "(?x)[\\p{wb=CR}- # a\n]",
+    ] { assert !accepts(e) }
+    for e in [
+        "[\\p{wb=CR}-]", "[\\p{wb=CR}--a]", "(?x)[\\p{wb=CR} - ]", "\\p{wb=CR}-a",
+        "[a]\\p{wb=CR}-a",
+    ] { assert accepts(e) }
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a matcher refuses and accepts break properties as the crate does" {
+    for e in [
+        "\\p{wb=Other}", "(?-u)\\p{wb=CR}", "[a-\\p{wb=CR}]", "[\\p{wb=CR}-a]", "\\p{^wb=CR}",
+        "\\p{wb}",
+    ] { assert !accepts(e) }
+    for e in [
+        "\\p{wb=ALetter}{3}", "[\\p{sb=Lower}--[a-z]]", "(?x)[ \\P{ gcb : L V } ]",
+    ] { assert accepts(e) }
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "case folds before a property is negated" {
+    let lower = expression("^(?i)\\p{sb=Lower}$")?
+    assert lower.found_in(b"A") && lower.found_in(b"a") && !lower.found_in(b"1")
+    let rest = expression("^(?i)\\P{sb=Lower}$")?
+    assert !rest.found_in(b"A") && !rest.found_in(b"a") && rest.found_in(b"1")
+}
