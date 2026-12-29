@@ -391,7 +391,8 @@ async function checkFaults(scratch, cases) {
   const quick = quickCases(scratch, cases);
   /** The kinds of cases that show the fault. */
   const shown = async (name, edits) => {
-    const copy = new Copy(scratch, `fault-${name}`);
+    // Each with a cache of its own, since builds at once that share one can fail.
+    const copy = new Copy(path.join(scratch, `fault-${name}`), "copy");
     for (const [file, from, to] of edits) copy.edit(`blood/predicates/${file}.blood`, from, to);
     const program = await copy.build();
     const found = await Promise.all(

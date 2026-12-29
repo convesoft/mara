@@ -4,7 +4,7 @@ namespace mara.debug
 
 /// `host.c` enters here with the arguments of the process, each ending in a NUL.
 @export("mara_main") pub fn entry(arguments: [u8]) -> i32 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.Threads.Live, mara.mcp.Memory, mara.mcp.Steps, mara.mcp.Live } {
         provide { mara.Hooks.Environment(mara.debug.hook_values(std.sys.Env.vars_bytes())) } {
             mara.run_program(mara.split_arguments(arguments)).to_i32()
         }

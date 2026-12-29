@@ -1,0 +1,272 @@
+/// Reads one JSON-RPC message as rmcp 3.10.0 reads a `ClientJsonRpcMessage`.
+namespace mara.mcp
+
+/// The ID of a request. The number 1 and the text "1" are two IDs.
+@derive(Eq, Ord, Show)
+pub enum Id {
+    Number(i64)
+    Text(str)
+}
+
+/// What the `_meta` of a request says about its sender.
+pub struct Meta {
+    /// The protocol version that the request itself names.
+    pub version: Option<str>
+    /// The metadata of the revision 2026-07-28 that is left out or has another form.
+    pub missing: Vec<str>
+}
+
+pub const VERSION_KEY: str = "io.modelcontextprotocol/protocolVersion"
+pub const CAPABILITIES_KEY: str = "io.modelcontextprotocol/clientCapabilities"
+
+/// A method with parameters of its form.
+pub enum Method {
+    Initialize { version: str }
+    Discover
+    Ping
+    Complete
+    ListPrompts
+    ListResources
+    ListResourceTemplates
+    ListTools
+    /// `arguments` is an object.
+    CallTool { name: str, arguments: std.json.Value }
+    /// A method that the server does not have, or one whose parameters have another form.
+    Unknown { method: str }
+}
+
+pub enum Message {
+    Request { id: Id, meta: Meta, method: Method }
+    /// The client no longer waits for the request `id`.
+    Cancelled { id: Id }
+    /// Any other notification, which changes nothing.
+    Notification
+    /// An answer or an error, although the server sends no requests.
+    Answer
+}
+
+/// What a line holds.
+pub enum Incoming {
+    Message { message: Message }
+    /// No JSON, or a notification of another protocol, such as LSP. It gets no answer.
+    Ignored
+    /// JSON that is no message. It gets an error without an ID.
+    Invalid
+}
+
+/// Whether the answer to this message may hold the instructions of the server.
+pub fn Incoming.asks_guide(i: Incoming) -> bool {
+    let .Message { message: .Request { method, .. } } = i else { return false }
+    method is .Initialize { .. } || method is .Discover
+}
+
+/// Reads a line without its line end.
+pub fn read_message(line: [u8]) -> Incoming {
+    let bytes = if line.len() >= 3 && line[0] == 0xEF && line[1] == 0xBB && line[2] == 0xBF { line[3..line.len()] } else { line }
+    let end = bytes.len()
+    let document = try { engine.json.read(bytes)? } catch {
+        fault => {
+            if !(fault.reason is .TrailingCharacters) { return .Ignored }
+            // serde reads the message before it looks at what follows, so the message decides. A line
+            // is one line of JSON, and the column counts from 1.
+            end = fault.column - 1
+            engine.json.read(bytes[0..end]) catch { engine.json.Fault { .. } => return .Ignored }
+        }
+    }
+    let complete = end == bytes.len()
+    if message(document, std.json.Cursor.new(bytes[0..end])) is .Some(found) {
+        return if complete { .Message(found) } else { .Ignored }
+    }
+    if complete && is_foreign_notification(document) { .Ignored } else { .Invalid }
+}
+
+/// The methods of MCP that name a request, whichever side sends it.
+priv const REQUESTS: [str; 18] = [
+    "initialize", "ping", "server/discover", "prompts/get", "prompts/list", "resources/list", "resources/read",
+    "resources/subscribe", "resources/unsubscribe", "resources/templates/list", "subscriptions/listen", "tools/call",
+    "tools/list", "completion/complete", "elicitation/create", "logging/setLevel", "roots/list",
+    "sampling/createMessage",
+]
+priv const NOTIFICATIONS: [str; 10] = [
+    "notifications/cancelled", "notifications/initialized", "notifications/message", "notifications/progress",
+    "notifications/prompts/list_changed", "notifications/resources/list_changed", "notifications/resources/updated",
+    "notifications/roots/list_changed", "notifications/subscriptions/acknowledged", "notifications/tools/list_changed",
+]
+
+priv fn is_one_of(name: str, names: [str]) -> bool {
+    for each in names { if each == name { return true } }
+    false
+}
+
+/// Whether a document that is no message is a notification that MCP does not know.
+priv fn is_foreign_notification(document: std.json.Value) -> bool {
+    let .Some(value) = engine.json.member(document, "method") else { return false }
+    let .Some(method) = value.as_str_view() else { return false }
+    if is_one_of(method, NOTIFICATIONS) { return false }
+    method.starts_with("notifications/") || (engine.json.member(document, "id").is_none() && !is_one_of(method, REQUESTS))
+}
+
+/// Whether the object at `raw` holds none of `names` twice. `engine.json.read` keeps only the last.
+priv fn is_single(raw: std.json.Cursor, names: [str]) -> bool {
+    let seen = Vec.filled<bool>(names.len(), false)
+    let members = raw
+    try {
+        while members.next_field()? is .Some(member) {
+            for n in 0..names.len() {
+                if member.key_eq(names[n]) {
+                    if seen[n] { return false }
+                    seen[n] = true
+                }
+            }
+        }
+        true
+    } catch { std.json.Bad { .. } => false }
+}
+
+/// `document` as a message. `raw` is its text.
+priv fn message(document: std.json.Value, raw: std.json.Cursor) -> Option<Message> {
+    if !document.is_object() { return .None }
+    if engine.json.member(document, "jsonrpc") is .Some(version) {
+        if version.as_str() != .Some("2.0") { return .None }
+    } else {
+        return .None
+    }
+    if !is_single(raw, ["jsonrpc", "id"]) { return .None }
+    let id = engine.json.member(document, "id")
+    let has_result = engine.json.member(document, "result").is_some()
+    let has_error = engine.json.member(document, "error").is_some()
+    let .Some(named) = engine.json.member(document, "method") else {
+        if has_result == has_error { return .None }
+        if has_result { return if is_single(raw, ["result"]) && read_id(id).is_some() { .Some(.Answer) } else { .None } }
+        let unnamed = if id is .Some(value) { value.is_null() } else { true }
+        if !unnamed && read_id(id).is_none() { return .None }
+        return if is_single(raw, ["error"]) && has_error_form(raw) { .Some(.Answer) } else { .None }
+    }
+    if has_result || has_error || !is_single(raw, ["method", "params"]) { return .None }
+    let .Some(method) = named.as_str() else { return .None }
+    let given = engine.json.member(document, "params")
+    if given is .Some(value) { if value.is_null() { given = .None } }
+    let meta: Option<view std.json.Value> = .None
+    if given is .Some(params) {
+        if !params.is_object() || !is_single(params_of(raw), ["_meta"]) { return .None }
+        meta = engine.json.member(params, "_meta")
+        if meta is .Some(value) {
+            if value.is_null() { meta = .None } else if !value.is_object() { return .None }
+        }
+    }
+    if id.is_none() {
+        if method == "notifications/cancelled" {
+            if given is .Some(params) {
+                if cancelled(params, params_of(raw)) is .Some(request) { return .Some(.Cancelled { id: request }) }
+            }
+        }
+        return .Some(.Notification)
+    }
+    let .Some(request) = read_id(id) else { return .None }
+    .Some(.Request { id: request, meta: read_meta(meta), method: read_method(method, given, raw) })
+}
+
+/// The text of the parameters, which the caller knows to be there.
+priv fn params_of(raw: std.json.Cursor) -> std.json.Cursor { raw.field("params") catch { std.json.Bad { .. } => raw } }
+
+/// 2 to the power 53. A float below it is an integer when it has no fraction.
+priv const EXACT: f64 = 9007199254740992.0
+
+priv fn read_id(value: Option<view std.json.Value>) -> Option<Id> {
+    let .Some(id) = value else { return .None }
+    if id.as_str() is .Some(text) { return .Some(.Text(text)) }
+    if id.as_i64() is .Some(number) { return .Some(.Number(number)) }
+    let .Some(number) = id.as_f64() else { return .None }
+    if number > -EXACT && number < EXACT && std.f64.trunc(number) == number && id.as_u64().is_none() {
+        .Some(.Number(number.to_i64()))
+    } else {
+        .None
+    }
+}
+
+/// Whether `error` has a code of 32 bits and a message.
+priv fn has_error_form(raw: std.json.Cursor) -> bool {
+    let error = try { raw.field("error")?.decode<std.json.Value>()? } catch { std.json.Bad { .. } => return false }
+    let .Some(at) = fields(error, ["code", "message", "data"]) else { return false }
+    required(error, at[0], is_error_code) && required(error, at[1], is_text)
+}
+priv fn is_error_code(v: std.json.Value) -> bool {
+    let .Some(code) = v.as_i64() else { return false }
+    // serde reads -0 as a float.
+    std.json.encode(v) != "-0" && code >= -2147483648 && code <= 2147483647
+}
+
+/// The request that `notifications/cancelled` names, when its parameters have their form.
+priv fn cancelled(params: std.json.Value, raw: std.json.Cursor) -> Option<Id> {
+    if !is_single(raw, ["requestId", "reason"]) || !is_absent_or(params, "reason", is_text) { return .None }
+    read_id(engine.json.member(params, "requestId"))
+}
+
+/// Whether `object` holds `name` in `form`, as null or not at all.
+priv fn is_absent_or(object: std.json.Value, name: str, form: fn(std.json.Value) -> bool) -> bool {
+    let .Some(value) = engine.json.member(object, name) else { return true }
+    value.is_null() || form(value)
+}
+
+priv fn read_meta(meta: Option<view std.json.Value>) -> Meta {
+    let version: Option<str> = .None
+    let capable = false
+    if meta is .Some(object) {
+        if engine.json.member(object, VERSION_KEY) is .Some(value) { version = value.as_str() }
+        if engine.json.member(object, CAPABILITIES_KEY) is .Some(value) { capable = is_client_capabilities(value) }
+    }
+    let missing: Vec<str> = []
+    if version.is_none() { missing.push(VERSION_KEY.clone()) }
+    if !capable { missing.push(CAPABILITIES_KEY.clone()) }
+    Meta { version, missing }
+}
+
+/// The method `name` with the parameters `given`, whose object is in the text of the message `raw`.
+priv fn read_method(name: str, given: Option<view std.json.Value>, raw: std.json.Cursor) -> Method {
+    match name {
+        "ping" => return .Ping,
+        "prompts/list" => return .ListPrompts,
+        "resources/list" => return .ListResources,
+        "resources/templates/list" => return .ListResourceTemplates,
+        "tools/list" => return .ListTools,
+        _ => {},
+    }
+    // The other methods need an object.
+    if given is .Some(params) {
+        match name {
+            "server/discover" => return .Discover,
+            "initialize" => {
+                if typed(raw) is .Some(value) {
+                    if requested_version(value) is .Some(version) { return .Initialize { version } }
+                }
+            },
+            "completion/complete" => {
+                if typed(raw) is .Some(value) { if is_completion(value) { return .Complete } }
+            },
+            "tools/call" => {
+                if is_single(params_of(raw), ["name", "arguments", "inputResponses", "requestState"])
+                    && is_absent_or(params, "arguments", is_object) && is_absent_or(params, "inputResponses", is_object)
+                    && is_absent_or(params, "requestState", is_text)
+                {
+                    if engine.json.member(params, "name") is .Some(value) {
+                        if value.as_str() is .Some(tool) { return .CallTool { name: tool, arguments: arguments_of(params) } }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    .Unknown { method: name.clone() }
+}
+
+/// The parameters with their repeated members.
+priv fn typed(raw: std.json.Cursor) -> Option<std.json.Value> {
+    try { .Some(params_of(raw).decode<std.json.Value>()?) } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn arguments_of(params: std.json.Value) -> std.json.Value {
+    if engine.json.member(params, "arguments") is .Some(value) {
+        if value.is_object() { return value.to_owned() }
+    }
+    std.json.object().finish()
+}

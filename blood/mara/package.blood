@@ -3,11 +3,14 @@
 Package {
     name: "mara"
     deps: [Dep { name: "engine", caps: [] }]
-    caps: [.Env, .Fs, .Process, .Stdio]
-    test_caps: [.Clock, .Scheduler]
+    caps: [.Env, .Fs, .Process, .Scheduler, .Stdio]
+    test_caps: [.Clock]
     ffi: Ffi {
+        // `mara.mcp` reads the answers of its steps from memory of C.
         // `prctl` and `memchr` are for the tests of sandbox/, which refuse a call on their own thread.
-        symbols: ["mara_main", "mara_sandbox_*", "prctl", "memchr"]
+        symbols: [
+            "mara_main", "mara_mcp_step", "blood_last_trap_msg", "free", "malloc", "memcpy", "mara_sandbox_*", "prctl", "memchr"
+        ]
         linux: Link { c_sources: ["sandbox/launch.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
     }
 }

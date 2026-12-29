@@ -1,0 +1,86 @@
+/// The boundary around what can trap in a tool (`ADR-PORT-CALLS`).
+///
+/// A worker thread supervises its call. It owns each lock, descriptor, child process and thread of the
+/// call, and runs `Operations.run`. The code that computes there runs in a step: an exported function
+/// of the program's own library that `run` calls through C. A step gets bytes and answers bytes, and
+/// owns nothing else, so a trap ends that step alone, and the supervisor cleans up on its usual path.
+///
+/// `step_result` ends a step and `step_bytes` reads it. Only a static
+/// library contains a trap; a Blood executable cannot call its exports.
+namespace mara.mcp
+
+/// The functions of C that carry the answer of a step, and the text of the last trap on this thread.
+pub shareable extern service Memory {
+    fn malloc(size: u64) -> u64 = "malloc"
+    fn free(at: u64) = "free"
+    fn put(to: u64, @ptr from: [u8], size: u64) -> u64 = "memcpy"
+    fn length(mut to: u64, from: u64, size: u64) -> u64 = "memcpy"
+    fn take(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
+    fn trap() -> Option<std.ffi.CStr> = "blood_last_trap_msg"
+}
+
+/// How a call ended.
+pub enum Outcome {
+    Done { reply: mara.cli.Reply }
+    /// A step trapped, for this reason. Nothing that it did counts.
+    Stopped { reason: str }
+}
+
+/// The text for a client that opens a session, or why there is none to give.
+pub enum Guide {
+    Ready { text: Option<str> }
+    Stopped { reason: str }
+}
+
+/// Ends a step: copies `answer` into memory of C, after its length. The last thing that a step does,
+/// since nothing after it may trap. 0, as after a trap, when there is no memory.
+pub fn step_result(answer: [u8]) -> u64 needs { Memory } {
+    let out = std.bytes.Bytes.with_capacity(answer.len() + 8)
+    out.push_u64_le(answer.len())
+    out.push_bytes(answer)
+    let at = Memory.malloc(out.len())
+    if at != 0 { let _ = Memory.put(at, out.view_of(), out.len()) }
+    at
+}
+
+/// The answer of a step that gave `at`, which this frees. `.None` when it trapped.
+pub fn step_bytes(at: u64) -> Option<Vec<u8>> needs { Memory } {
+    if at == 0 { return .None }
+    let length: u64 = 0
+    let _ = Memory.length(mut length, at, 8)
+    let out = Vec.filled<u8>(length, 0u8)
+    if length > 0 { let _ = Memory.take(mut out.items.slice_mut(0, length), at + 8, length) }
+    Memory.free(at)
+    .Some(out)
+}
+
+/// Why the last step on this thread trapped. Ask right after `step_bytes` gave nothing.
+pub fn step_failure() -> str needs { Memory } {
+    let unknown = "it gave no answer"
+    let .Some(text) = Memory.trap() else { return unknown }
+    let reason = text.to_str() ?? unknown
+    if reason.is_empty() { unknown } else { reason }
+}
+
+/// The reply as the bytes that a step answers.
+priv fn pack(r: mara.cli.Reply) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(r.text.len() + 2)
+    out.push_byte(if r.failed { 1 } else { 0 })
+    out.push_byte(r.status)
+    out.push_str(r.text)
+    out
+}
+
+/// The outcome of a step that ends with `step_result(pack(reply))` and gave `at`.
+// @mara implements ADR-PORT-CALLS
+pub fn Outcome.of_step(at: u64) -> Outcome needs { Memory } {
+    let .Some(bytes) = step_bytes(at) else { return .Stopped { reason: step_failure() } }
+    unpack(bytes)
+}
+
+/// The reply that `pack` wrote.
+priv fn unpack(bytes: [u8]) -> Outcome {
+    if bytes.len() < 2 || bytes[0] > 1 { return .Stopped { reason: "it gave no reply" } }
+    let text = std.text.from_utf8_slice(bytes[2..bytes.len()]) catch { std.Malformed { .. } => return .Stopped { reason: "its reply is not UTF-8" } }
+    .Done { reply: mara.cli.Reply { text, failed: bytes[0] == 1, status: bytes[1] } }
+}

@@ -1,0 +1,37 @@
+/// Joins a copy of the server in reference/mcp.mjs, which calls these from the marked places of
+/// blood/mara/mcp/operations.blood: `schema_list` echoes its arguments, waits and traps on request,
+/// as no operation of Mara does.
+namespace mara.mcp
+
+/// Runs the step of `call`, and holds a descriptor meanwhile. The argument `hold` names a pipe, which
+/// delays the step until its other end is closed.
+priv fn probe_run(call: Call, input: [u8]) -> Outcome needs { Steps, Memory, std.sys.Fs } {
+    let owned = std.sys.Fs.open("/dev/null", std.sys.OpenHow.Read) catch { e => return .Stopped { reason: "$e" } }
+    let held: Option<std.sys.IoError> = match engine.json.member(call.arguments, "hold") {
+        .Some(pipe) => (try std.sys.Fs.read(pipe.as_str() ?? "")).err(),
+        .None => .None,
+    }
+    let outcome = if held is .Some(e) { Outcome.Stopped { reason: "$e" } } else { Outcome.of_step(Steps.step(CALL, input)) }
+    std.sys.Fs.close_quiet(move owned)
+    outcome
+}
+
+/// The echo, unless the call has an argument that the probe does not know.
+priv fn probe_answer(operation: mara.cli.Operation, arguments: std.json.Value) -> Option<mara.cli.Reply> {
+    if operation.id != .SchemaList { return .None }
+    // Memory that the trap has to give back.
+    let words: Vec<str> = [std.json.encode(arguments)]
+    if engine.json.member(arguments, "trap") is .Some(kind) {
+        match kind.as_str() ?? "" {
+            "index" => { return .Some(echo(words[words.len()])) }
+            "slice" => { return .Some(echo("é"[1..2])) }
+            "overflow" => { return .Some(echo("${words.len() - 2}")) }
+            _ => assert words.is_empty()
+        }
+    }
+    let .Object { keys, .. } = arguments else { return .None }
+    for i in 0..keys.len() { if keys.get(i) != "hold" && keys.get(i) != "tag" { return .None } }
+    .Some(echo(words[0]))
+}
+
+priv fn echo(text: str) -> mara.cli.Reply { mara.cli.Reply { text: text.clone(), failed: false, status: 0 } }

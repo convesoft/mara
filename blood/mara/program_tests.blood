@@ -21,7 +21,15 @@ test "bytes that are no UTF-8 do not ask for the version" {
 }
 
 priv fn answer(line: str) -> Answer {
-    answer_to([std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in line.split_whitespace()])
+    printed([std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in line.split_whitespace()])
+}
+
+/// What a command line that starts no server prints.
+priv fn printed(arguments: Vec<std.bytes.Bytes>) -> Answer {
+    match react_to(arguments) {
+        .Print(answer) => answer.clone()
+        .Serve(_) => Answer { text: "a server", on_stderr: false, status: 255 }
+    }
 }
 
 test "the usage is printed for no operation, whatever the format" {
@@ -42,13 +50,26 @@ test "rejected arguments are printed in the format that they ask for" {
 
 test "no operation of the table answers before it is ported" {
     for operation in mara.cli.operations() {
+        if operation.id == .Mcp { continue }
         let words = [std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in operation.words]
         for argument in operation.arguments { words.push(std.bytes.Bytes.from_vec(std.bytes.of_str("x"))) }
-        let refused = answer_to(words)
+        let refused = printed(words)
         assert refused.on_stderr && refused.status == 2
         let needs_option = operation.id == .ItemUpdate || operation.options.any({ option => option.required })
         assert needs_option || refused.text == "mara: error[unavailable-operation]: this build in Blood does not run `${operation.name()}` yet; use the Rust build\n"
     }
+}
+
+// @mara verifies REQ-CLI-MCP-PARITY
+test "mcp starts a server for the project of its option" {
+    for (line, project) in [("mcp", Option<str>.None), ("--no-daemon mcp --format json", .None), ("mcp --project a/b", .Some("a/b"))] {
+        let words = [std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in line.split_whitespace()]
+        match react_to(words) {
+            .Serve(settings) => { assert settings.project == project }
+            .Print(_) => { assert false }
+        }
+    }
+    assert answer("mcp x").status == 2
 }
 
 test "arguments keep every byte, and empty ones count" {
