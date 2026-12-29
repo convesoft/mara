@@ -13,7 +13,7 @@
 // Out of scope: traps, running time, and what `std` does below the functions listed here, which is
 // reviewed once for each release of Blood.
 //
-// Needs Blood, Clang, glibc and `wasm-ld`. Takes 20 s for 82 checks. Writes the rows to
+// Needs Blood, Clang, glibc and `wasm-ld`. Takes 20 s for 84 checks. Writes the rows to
 // target/verify/blood-engine.json and the reachable code to blood-engine-reach.json there.
 //
 // @mara enforces ADR-PORT-ENGINE
@@ -46,10 +46,11 @@ const PURE = new Set([...TARGET, "std.test.Asserts"]);
 /**
  * Functions whose answer differs with the target. The size of a type differs between native and
  * WebAssembly. An unstable sort chooses its algorithm by that size, so equal elements end in another
- * order, and `bind` charges its budget by it. The rest ask the processor.
+ * order, and `bind` charges its budget by it. The spare room of a value is what the allocator gave,
+ * so its capacity, `try_push` and what writes into that room differ too. The rest ask the processor.
  */
 const BY_TARGET =
-  /^(std\.(mem\.(size_of|align_of)|meta\.layout|cpu\..+|crypto\..+\.has_hw|(Vec|slice)\.sort_unstable\w*)|bind\..+)$/;
+  /^(std\.(mem\.(size_of|align_of)|meta\.layout|cpu\..+|crypto\..+\.has_hw|(Vec|slice)\.sort_unstable\w*|(Vec|buf)\.try_push|(\w+\.)+(cap|capacity)|bytes\.SpareWriter\..+|json\.\w+_spare)|bind\..+)$/;
 /** The traits whose implementations the language alone writes. */
 const BUILT_IN = new Set(["Clone", "Copy", "Discard"]);
 /** The traits that the engine may implement. No method of theirs takes a function. */
