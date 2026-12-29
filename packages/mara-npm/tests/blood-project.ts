@@ -53,18 +53,10 @@ export const sources: Record<string, string> = {
   "reference/blood-evidence.json": JSON.stringify({
     format_version: 1,
     artifacts: {
-      test: { build: ["--dev", "app.debug.main"], file: "mara" },
-      release: { build: ["--release", "app.main"], file: "mara", packaged: "bin/mara" },
-      addon: {
-        build: ["--release", "--emit", "cdylib", "abi"],
-        file: "mara.node",
-        packaged: "bin/mara.node",
-      },
-      browser: {
-        build: ["--release", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "abi"],
-        file: "mara.wasm",
-        packaged: "browser/mara.wasm",
-      },
+      test: { module: "app.debug.main" },
+      release: { module: "app.main" },
+      addon: { module: "abi" },
+      browser: { module: "abi" },
     },
     suites: {},
   }),

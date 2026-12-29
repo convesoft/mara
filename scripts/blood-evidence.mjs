@@ -32,6 +32,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
+  artifactKinds,
   artifactNames,
   contractColumns,
   contractResults,
@@ -166,11 +167,13 @@ class Blood {
   }
 
   /** Builds an artifact into `directory` and gives what it is. */
-  async build(name, { build, file }, directory) {
+  async build(name, { program, module }, directory) {
+    const { options, file } = artifactKinds[name];
     const output = path.join(directory, name, file);
     fs.mkdirSync(path.dirname(output), { recursive: true });
     // The executable of the port is linked by `scripts/blood program`, and other artifacts by Blood.
-    const command = build[0] === "program" ? build : ["build", ...build];
+    const command =
+      program === undefined ? ["build", ...options, module] : ["program", program, ...options];
     const { value } = await this.json([...command, "-o", output], { statuses: null });
     if (value.ok !== true || !fs.existsSync(output)) {
       const why = value.message ?? value.error ?? JSON.stringify(value.diagnostics ?? value);
@@ -178,7 +181,7 @@ class Blood {
     }
     return {
       file: path.join("artifacts", name, file),
-      build,
+      build: command,
       evaluated: value.evaluated,
       size: fs.statSync(output).size,
       sha256: fileHash(output),
@@ -193,34 +196,47 @@ const partsOf = ({ suites }) => [
   ...Object.keys(suites).map((name) => `suite:${name}`),
 ];
 
-/** The configuration of a source, checked, because a misread one would leave out a part. */
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const moduleName = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
+// Also the name of files in the evidence.
+const suiteName = /^[a-z][a-z0-9-]*$/;
+
+/**
+ * The configuration of a source, checked, because a misread one would leave out a part. No setting
+ * is an argument of a command: each has its own values, and this script writes all arguments.
+ */
 function configurationOf(checkout) {
   const file = path.join(checkout, configurationFile);
   if (!fs.existsSync(file)) stop(`no ${configurationFile}`);
   const configuration = readJson(file);
   const wrong = (why) => stop(`${configurationFile}: ${why}`);
-  const strings = (value) =>
-    Array.isArray(value) && value.every((entry) => typeof entry === "string");
-  if (configuration.format_version !== 1) wrong("`format_version` is not 1");
+  const requireKeys = (value, keys, what) => {
+    if (!isRecord(value)) wrong(`${what} is no object`);
+    const unknown = Object.keys(value).filter((key) => !keys.includes(key));
+    if (unknown.length > 0) wrong(`${what} has no setting \`${unknown.join("`, `")}\``);
+  };
+  if (configuration?.format_version !== 1) wrong("`format_version` is not 1");
+  requireKeys(configuration, ["format_version", "artifacts", "suites"], "the file");
   const { artifacts, suites } = configuration;
   if (!same(Object.keys(artifacts ?? {}).sort(), [...artifactNames].sort())) {
     wrong(`\`artifacts\` does not name exactly ${artifactNames.join(", ")}`);
   }
   for (const [name, artifact] of Object.entries(artifacts)) {
     if (artifact === null) continue;
-    if (!strings(artifact.build) || typeof artifact.file !== "string") {
-      wrong(`the artifact ${name} needs \`build\` and \`file\``);
-    }
-    if (path.basename(artifact.file) !== artifact.file) wrong(`the file of ${name} is a path`);
-    // A build of the wrong profile would pass every check but those of speed and of hooks.
-    const profile = name === "test" ? "--dev" : "--release";
-    if (!artifact.build.includes(profile)) wrong(`the artifact ${name} is no ${profile} build`);
-    if (name !== "test" && typeof artifact.packaged !== "string") {
-      wrong(`the artifact ${name} needs \`packaged\``);
+    requireKeys(artifact, ["program", "module"], `the artifact ${name}`);
+    const { program, module } = artifact;
+    const isProgram = ["debug", "release"].includes(program) && ["test", "release"].includes(name);
+    const isModule = typeof module === "string" && moduleName.test(module);
+    if (Object.keys(artifact).length !== 1 || !(isProgram || isModule)) {
+      wrong(`the artifact ${name} is neither a \`program\` nor a \`module\``);
     }
   }
-  for (const [name, suite] of Object.entries(suites ?? wrong("no `suites`"))) {
-    const [executable, ...modules] = strings(suite.needs) ? suite.needs : [];
+  if (!isRecord(suites)) wrong("no `suites`");
+  for (const [name, suite] of Object.entries(suites)) {
+    if (!suiteName.test(name)) wrong(`${JSON.stringify(name)} is no name of a suite`);
+    requireKeys(suite, ["needs", "filter", "ignored"], `the suite ${name}`);
+    const { needs, filter, ignored } = suite;
+    const [executable, ...modules] = Array.isArray(needs) ? needs : [];
     // MARA_BIN selects one executable, so a second one would replace the first.
     if (
       !["test", "release"].includes(executable) ||
@@ -229,13 +245,9 @@ function configurationOf(checkout) {
     ) {
       wrong(`\`needs\` of the suite ${name} is not one executable, then addon or browser`);
     }
-    if (!strings(suite.args) || typeof suite.filter !== "string") {
-      wrong(`the suite ${name} needs \`args\` and \`filter\``);
-    }
-    // The tests ask their own build whether the executable has hooks.
-    const profiles = suite.args.filter((arg) => /^(-r|--release|--cargo-profile.*)$/.test(arg));
-    if (!same(profiles, executable === "release" ? ["--release"] : [])) {
-      wrong(`the suite ${name} tests the ${executable} executable in another profile`);
+    if (typeof filter !== "string") wrong(`the suite ${name} needs a \`filter\``);
+    if (!["only", "all", undefined].includes(ignored)) {
+      wrong(`\`ignored\` of the suite ${name} is neither only nor all`);
     }
   }
   return configuration;
@@ -329,8 +341,8 @@ async function packageProblems(packages, artifacts, configuration, scratch, comp
     const directory = fs.realpathSync(fs.mkdtempSync(path.join(scratch, "package-")));
     await run("tar", ["-xzf", tarball, "-C", directory]);
     for (const name of artifactNames) {
-      const packaged = configuration.artifacts[name]?.packaged;
-      if (packaged === undefined) continue;
+      const { packaged } = artifactKinds[name];
+      if (packaged === undefined || configuration.artifacts[name] === null) continue;
       const file = path.join(directory, "package", packaged);
       if (!fs.existsSync(file)) continue;
       holdsArtifact = true;
@@ -450,7 +462,11 @@ async function judge(project, evidence, ran, directory) {
     query("view", "test-results").then((all) => all.map(linkOf)),
     query("execute", "unmatched-cases"),
   ]);
-  const execution = placedRows(rows, ran.places);
+  const builds = [
+    ...Object.values(ran.results).map(({ places, enabled }) => ({ places, ran: enabled })),
+    ...Object.values(ran.everyTest ?? {}).map(({ places }) => ({ places })),
+  ];
+  const execution = placedRows(rows, builds);
   problems.push(
     ...rowProblems({ execution, unmatched, ranBloodTests: hasTests, complete: full, links }),
   );

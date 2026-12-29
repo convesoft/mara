@@ -2,8 +2,25 @@
 // artifacts are of the source that Blood reads, what Mara's rows leave unproven, and which contracts that only
 // Rust checked have a proven replacement. Each function returns the problems it finds.
 
-/** The artifacts that a full proof needs (ADR-PORT-REPORTS). */
-export const artifactNames = ["test", "release", "addon", "browser"];
+/**
+ * The artifacts that a full proof needs (ADR-PORT-REPORTS): the options that build each, its file,
+ * and its place in an npm package.
+ */
+export const artifactKinds = {
+  test: { options: ["--dev"], file: "mara" },
+  release: { options: ["--release"], file: "mara", packaged: "bin/mara" },
+  addon: {
+    options: ["--release", "--emit", "cdylib"],
+    file: "mara.node",
+    packaged: "bin/mara.node",
+  },
+  browser: {
+    options: ["--release", "--target", "wasm32-unknown-unknown", "--emit", "cdylib"],
+    file: "mara.wasm",
+    packaged: "browser/mara.wasm",
+  },
+};
+export const artifactNames = Object.keys(artifactKinds);
 
 // How a run that proves contracts tests: the native development build of every test, each with all
 // its cases and no chosen input.
@@ -205,20 +222,28 @@ const integrationTests = "crates/mara/tests/";
 
 /**
  * The rows of `execution`, each of an integration test with `built`: whether a build has this very
- * declaration. The compiler gives the file and line of each test in `places`, and only the declaration
- * on exactly that line is the test: one that a macro makes elsewhere decides nothing about it. A case
- * whose test is elsewhere gets the state `misplaced`.
+ * declaration, and for a case, whether each build that ran it does. The compiler gives the file and
+ * line of each test in the `places` of a build, and only the declaration on exactly that line is the
+ * test: one that a macro makes elsewhere decides nothing about it, nor does one of another build. A
+ * case whose test is elsewhere gets the state `misplaced`. Each of `builds` is the build of a suite,
+ * with the cases that `ran` in it, or one of the lists of every test, in which none did.
  */
-export function placedRows(execution, places) {
-  const at = Map.groupBy(places, ({ path, line }) => `${path}:${line}`);
+export function placedRows(execution, builds) {
+  const all = builds.map(({ places, ran = [] }) => ({
+    at: Map.groupBy(places, ({ path, line }) => `${path}:${line}`),
+    ran: new Set(ran),
+  }));
   return execution.map((row) => {
     if (!row.path.startsWith(integrationTests)) return row;
     const declared = `::${row.suite === "" ? "" : `${row.suite}::`}${row.test}`;
-    const built = (at.get(`${row.path}:${row.line}`) ?? []).some(
-      ({ name }) =>
-        (row.name === "" || row.name === name) &&
-        `::${name.slice(name.indexOf(" ") + 1)}`.endsWith(declared),
-    );
+    const isIn = ({ at }) =>
+      (at.get(`${row.path}:${row.line}`) ?? []).some(
+        ({ name }) =>
+          (row.name === "" || row.name === name) &&
+          `::${name.slice(name.indexOf(" ") + 1)}`.endsWith(declared),
+      );
+    const own = all.filter(({ ran }) => ran.has(row.name));
+    const built = row.name === "" ? all.some(isIn) : own.length > 0 && own.every(isIn);
     return { ...row, built, state: row.name === "" || built ? row.state : "misplaced" };
   });
 }

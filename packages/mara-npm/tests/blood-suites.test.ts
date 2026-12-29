@@ -15,6 +15,7 @@ import {
   suiteProblems,
 } from "../../../scripts/blood-checks.mjs";
 import { buildSubstitute } from "../../../scripts/blood-substitutes.mjs";
+import { removeBuilt } from "../../../scripts/blood-suites.mjs";
 import {
   CONTRACT,
   MARKED,
@@ -68,12 +69,8 @@ fn runs_nightly_64x() {
 }
 `;
 
-const debugSuite = { needs: ["test"], args: ["--package", "mara"], filter: "kind(test)" };
-const releaseSuite = {
-  needs: ["release"],
-  args: ["--release", "--package", "mara"],
-  filter: "kind(test)",
-};
+const debugSuite = { needs: ["test"], filter: "kind(test)" };
+const releaseSuite = { needs: ["release"], filter: "kind(test)" };
 
 const configured = (suites: Record<string, unknown>) =>
   JSON.stringify({ ...JSON.parse(sources["reference/blood-evidence.json"]), suites });
@@ -164,13 +161,14 @@ test("a declared integration test that no build has is a problem", () => {
     // Another declaration of the file starts at line 9.
     const { path } = changes;
     const other = { ...row, path, line: 9, test: "z", name: "mara::value z", state: "pass" };
+    const built = [...places, ["mara::value z", path, 9] as Place].map(([name, path, line]) => ({
+      name,
+      path,
+      line,
+    }));
     const execution = placedRows(
       [{ ...row, ...changes }, other],
-      [...places, ["mara::value z", path, 9] as Place].map(([name, path, line]) => ({
-        name,
-        path,
-        line,
-      })),
+      [{ places: built, ran: ["mara::value a", "mara::value z"] }],
     );
     return rowProblems({ execution, unmatched: [], ranBloodTests: true, complete: true });
   };
@@ -202,6 +200,39 @@ test("a declared integration test that no build has is a problem", () => {
   assert.deepEqual(check(ran, [["mara::value a", "crates/mara/tests/b.rs", 3]]), [
     `misplaced: ${TESTS}:3 mara::value a`,
   ]);
+});
+
+// @mara verifies ADR-PORT-REPORTS
+test("a case counts only where each build that ran it has the test", () => {
+  const name = "mara::value a";
+  const row = { path: TESTS, line: 3, suite: "", test: "a", name, state: "pass", missing: "" };
+  const [here, elsewhere] = [3, 9].map((line) => [{ name, path: TESTS, line }]);
+  const stateOf = (...builds: { places: typeof here; ran?: string[] }[]) =>
+    placedRows([row], builds)[0].state;
+  const ran = [name];
+  assert.equal(stateOf({ places: here, ran }), "pass");
+  assert.equal(stateOf({ places: here, ran }, { places: elsewhere }), "pass");
+  // The test is there in a build that ran other cases, or in a list of every test.
+  assert.equal(stateOf({ places: elsewhere, ran }, { places: here, ran: [] }), "misplaced");
+  assert.equal(stateOf({ places: elsewhere, ran }, { places: here }), "misplaced");
+  assert.equal(stateOf({ places: elsewhere, ran }, { places: here, ran }), "misplaced");
+  assert.equal(stateOf({ places: here }), "misplaced");
+});
+
+// @mara verifies ADR-PORT-REPORTS
+test("a run removes only executables in the directory of its own builds", (t) => {
+  const directory = temporary(t);
+  const at = (name: string) => path.join(directory, name);
+  write(directory, { "target/debug/mara": "", "target/debug/other": "", "user/mara": "kept" });
+  fs.symlinkSync(at("user"), at("target/linked"));
+  const outside = [at("user/mara"), at("target/linked/mara"), at("target/../user/mara")];
+  for (const file of outside) {
+    assert.throws(() => removeBuilt(at("target"), [at("target/debug/mara"), file]), /outside/);
+  }
+  assert.equal(fs.readFileSync(at("user/mara"), "utf8"), "kept");
+  assert.ok(fs.existsSync(at("target/debug/mara")));
+  removeBuilt(at("target"), [at("target/debug/mara")]);
+  assert.deepEqual(fs.readdirSync(at("target/debug")), ["other"]);
 });
 
 // @mara verifies ADR-PORT-REPORTS
@@ -430,8 +461,7 @@ fn prints_nightly() {
 }
 `;
     const names = ["starts_the_rust_build", "starts_the_build", "prints_two"];
-    const only = { ...debugSuite, args: [...debugSuite.args, "--run-ignored", "only"] };
-    const nightly = { ...only, filter: "test(=prints_nightly)" };
+    const nightly = { ...debugSuite, ignored: "only", filter: "test(=prints_nightly)" };
     const project = withSuites(
       t,
       { functional: debugSuite, nightly, performance: releaseSuite },
@@ -487,6 +517,42 @@ fn prints_nightly() {
     }
   });
 
+  // @mara verifies ADR-PORT-PROOF
+  // @mara verifies ADR-PORT-REPORTS
+  test("a declaration of one build takes no result of another build", async (t) => {
+    const marked = "// @mara verifies REQ-TWO\n#[test]\nfn prints_two() {";
+    assert.ok(rustTests.includes(marked));
+    // The debug build ignores the declaration, and the release build has only the test of the macro.
+    const debugOnly = marked.replace(
+      "#[test]",
+      '#[cfg(debug_assertions)]\n#[test]\n#[ignore = "never runs"]',
+    );
+    const macro =
+      "macro_rules! check { ($name:ident) => {\n" +
+      '    #[test] fn $name() { assert_eq!(printed(), "2\\n"); }\n} }\n' +
+      "#[cfg(not(debug_assertions))]\ncheck!(prints_two);\n";
+    const suites = { functional: debugSuite, performance: releaseSuite };
+    const project = withSuites(t, suites, {
+      [TESTS]: rustTests.replace(marked, debugOnly) + macro,
+    });
+    const isRefused = ({
+      status,
+      stdout,
+      stderr,
+      output,
+    }: Awaited<ReturnType<Project["evidence"]>>) => {
+      assert.equal(status, 1, output);
+      assert.match(stderr, /misplaced: .*value\.rs:\d+ mara::value prints_two/);
+      assert.match(stdout, /Contracts of Rust alone: 0 proven, 1 not/);
+      assert.equal(project.json("result.json").complete, false);
+    };
+    isRefused(await project.evidence("suite:functional", "suite:performance"));
+    const packed = await project.evidence("release", "addon", "browser");
+    assert.equal(packed.status, 0, packed.output);
+    // Also beside the lists of every test, one of which has the declaration.
+    isRefused(await project.evidence("--package", project.pack()));
+  });
+
   // @mara verifies ADR-PORT-REPORTS
   test("no flag of Cargo's configuration changes which tests a build has", async (t) => {
     const project = withSuites(t, { performance: releaseSuite });
@@ -508,11 +574,51 @@ fn prints_nightly() {
     const kept = path.join(shared, "debug/mara");
     write(shared, { "debug/mara": "the build of the user\n" });
     const directories = `[build]\ntarget-dir = '${shared}'\nbuild-dir = '${shared}'\n`;
+    const isUnchanged = () => {
+      assert.deepEqual(fs.readdirSync(shared, { recursive: true }).sort(), ["debug", "debug/mara"]);
+      assert.equal(fs.readFileSync(kept, "utf8"), "the build of the user\n");
+    };
     project.commit({ ".cargo/config.toml": directories });
     const elsewhere = await project.evidence("suite:functional");
-    assert.deepEqual(fs.readdirSync(shared, { recursive: true }).sort(), ["debug", "debug/mara"]);
-    assert.equal(fs.readFileSync(kept, "utf8"), "the build of the user\n");
+    isUnchanged();
     assert.equal(elsewhere.status, 0, elsewhere.output);
+
+    // The user's own configuration and environment, and an alias in place of nextest.
+    const home = temporary(t);
+    write(home, { "config.toml": directories });
+    Object.assign(project.environment, {
+      CARGO_HOME: home,
+      CARGO_TARGET_DIR: shared,
+      CARGO_BUILD_TARGET_DIR: shared,
+      CARGO_BUILD_BUILD_DIR: shared,
+    });
+    const alias = `[alias]\nnextest = ["test", "--target-dir", '${shared}', "--"]\n`;
+    project.commit({ ".cargo/config.toml": alias + directories });
+    const inherited = await project.evidence("suite:functional");
+    isUnchanged();
+    assert.equal(inherited.status, 0, inherited.output);
+
+    // No setting of a suite is an argument.
+    const names = project.runs();
+    for (const args of [
+      ["--package", "mara", "--target-dir", shared],
+      ["--package", "mara", `--target-dir=${shared}`],
+      ["--package", "mara", "--config", `build.target-dir='${shared}'`],
+    ]) {
+      const suites = configured({ functional: { ...debugSuite, args } });
+      project.commit({ "reference/blood-evidence.json": suites });
+      const redirected = await project.evidence("suite:functional");
+      isUnchanged();
+      assert.equal(redirected.status, 1, redirected.output);
+      assert.match(redirected.stderr, /the suite functional has no setting `args`/);
+    }
+    const escaping = configured({ "../../functional": debugSuite });
+    project.commit({ "reference/blood-evidence.json": escaping });
+    const escaped = await project.evidence("tests");
+    assert.equal(escaped.status, 1, escaped.output);
+    assert.match(escaped.stderr, /"\.\.\/\.\.\/functional" is no name of a suite/);
+    assert.deepEqual(project.runs(), names);
+    project.commit({ "reference/blood-evidence.json": configured({ functional: debugSuite }) });
 
     // Git ignores a directory `target/`, but not a link of that name.
     fs.rmSync(path.join(project.directory, "target"), { recursive: true });
@@ -536,11 +642,19 @@ fn prints_nightly() {
   // @mara verifies ADR-PORT-HOOKS
   test("a suite runs in the profile of its executable", async (t) => {
     const project = new Project(t, {
-      "reference/blood-evidence.json": configured({ wrong: { ...debugSuite, needs: ["release"] } }),
+      "reference/blood-evidence.json": configured({
+        wrong: { ...debugSuite, needs: ["release"], profile: "debug" },
+      }),
     });
+    // The executable alone decides the profile: the full proof above runs the tests of both.
     const wrong = await project.evidence("tests");
     assert.equal(wrong.status, 1);
-    assert.match(wrong.stderr, /suite wrong tests the release executable in another profile/);
+    assert.match(wrong.stderr, /the suite wrong has no setting `profile`/);
+    const ignored = configured({ wrong: { ...debugSuite, ignored: "--release" } });
+    project.commit({ "reference/blood-evidence.json": ignored });
+    const chosen = await project.evidence("tests");
+    assert.equal(chosen.status, 1);
+    assert.match(chosen.stderr, /`ignored` of the suite wrong is neither only nor all/);
 
     // MARA_BIN could name either of two executables.
     for (const [suite, needs] of [

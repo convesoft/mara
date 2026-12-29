@@ -67,3 +67,13 @@ Each run now writes a new directory `target/blood-evidence/<time>-<uuid>/`, whic
 **Rejected** Searching the tests for `CARGO_BIN_EXE_mara`. The host tests use it to find the directory of the build, and a test can find the executable without it.
 
 **Controls** With Rust's own builds in place of the artifacts, all 663 functional and 10 hosts cases passed with Cargo's `mara` removed. On the substitutes no hosts case passed, and 9 functional cases did, the same 9 that pass without any artifact. Each guard, removed alone, fails its test.
+
+**Sixth review** Three defects reproduced at 86814991. A second `--target-dir` in the `args` of a suite made the command delete `debug/mara` of a shared target directory. A result of the release build counted for a declaration that only the debug build has and ignores. A release artifact with `--release --dev` was accepted.
+
+The settings no longer hold arguments, so the `args` named above are gone. An artifact names its `program` or its `module`. A suite names what it `needs`, its `filter` and, for ignored tests, `ignored` with `only` or `all`. The command derives the profile from the executable, writes every argument and refuses other settings. Each report counts only at the places of the build that ran it. An executable is removed only from the directory that the run made.
+
+**Also fixed** An alias `nextest` in Cargo's configuration replaced `cargo nextest` and could build in another directory. The run now starts `cargo-nextest` itself. A suite's name also names its report, so it can hold no path.
+
+**Proof** The reproductions, written in the old settings, fail on the scripts of 86814991. In a disposable clone all 264 Vitest cases, `dev check`, `dev assumptions` and 137 of 137 checks of `dev verify blood` passed. `tests test release` on the real workspace passed 120 of 120 Blood cases, credited 2 of the 415 contracts and stayed partial.
+
+**Rejected** Refusing more arguments. Each round found another one that the refusals missed. A `profile` setting for a suite, because it could only repeat or contradict the executable.

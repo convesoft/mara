@@ -3,6 +3,8 @@
 //
 // Cargo builds the tests of a suite once. nextest then starts these files without Cargo, after the
 // `mara` that Cargo built with them is removed: no test can take an answer from it.
+//
+// The settings of a suite name no option of Cargo or nextest. The arguments are all written here.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -17,25 +19,50 @@ const selectors = {
 };
 const integrationTests = "crates/mara/tests";
 
-const expressionOf = (suite, filter) => (filter ? `(${suite.filter}) & (${filter})` : suite.filter);
-const isRelease = (suite) => suite.args.includes("--release");
+// In parentheses, no filter reads as an option.
+const expressionOf = ({ filter }, only) =>
+  [filter, only]
+    .filter((each) => each !== undefined)
+    .map((each) => `(${each})`)
+    .join(" & ");
+// The tests ask their own build whether the executable has hooks, so it has the same profile.
+const isRelease = ({ needs }) => needs.includes("release");
+
+/** Where Cargo builds: in the copy of the source, which has no `target` before the run makes it. */
+const targetOf = (checkout) => path.join(checkout, "target");
 
 /**
- * Runs Cargo so that it writes only below `checkout`, and so that its messages show every setting of
- * the compiler. These variables precede all configuration files, which can name another directory,
- * and flags or wrappers that Cargo's messages leave out.
+ * The environment in which Cargo writes only below `checkout`, and in which its messages show every
+ * setting of the compiler. These variables precede all configuration files, which can name another
+ * directory, and flags or wrappers that Cargo's messages leave out. The caller's do not reach a run.
  */
-const cargo = (checkout, args) => {
-  const target = path.join(checkout, "target");
-  const env = {
-    CARGO_TARGET_DIR: target,
-    CARGO_BUILD_BUILD_DIR: target,
-    CARGO_ENCODED_RUSTFLAGS: "",
-    RUSTC_WRAPPER: "",
-    RUSTC_WORKSPACE_WRAPPER: "",
-  };
-  return run("cargo", args, { cwd: checkout, env });
+const cargoEnvironment = (checkout) => ({
+  CARGO_TARGET_DIR: targetOf(checkout),
+  CARGO_BUILD_BUILD_DIR: targetOf(checkout),
+  CARGO_ENCODED_RUSTFLAGS: "",
+  RUSTC_WRAPPER: "",
+  RUSTC_WORKSPACE_WRAPPER: "",
+});
+
+/** Runs nextest itself, because an alias in Cargo's configuration can replace `cargo nextest`. */
+const nextest = (args, options) => run("cargo-nextest", ["nextest", ...args], options);
+
+/** What Cargo says of the workspace in `checkout`. */
+const metadataOf = async (checkout, ...args) => {
+  const command = ["metadata", "--format-version", "1", "--locked", ...args];
+  return (await run("cargo", command, { cwd: checkout, env: cargoEnvironment(checkout) })).stdout;
 };
+
+/** Removes the executables `files`, each of which must be in `directory`, where the run built it. */
+export function removeBuilt(directory, files) {
+  const own = `${fs.realpathSync(directory)}${path.sep}`;
+  for (const file of files) {
+    // A link of this name is removed itself, but one above it leads elsewhere.
+    const parent = `${fs.realpathSync(path.dirname(file))}${path.sep}`;
+    if (!parent.startsWith(own)) stop(`no evidence: Cargo built ${file} outside ${directory}`);
+  }
+  for (const file of files) fs.rmSync(file, { force: true });
+}
 
 /**
  * The place in source of each test of a test binary, as the compiler recorded it, without the tests
@@ -64,26 +91,20 @@ async function placesOf(checkout, id, file) {
     });
 }
 
-/** The options of a suite that choose what runs, and not what Cargo builds. */
-const runOptions = (args) => {
-  const at = args.indexOf("--run-ignored");
-  return at === -1 ? [] : args.slice(at, at + 2);
-};
-const buildOptions = (args) => {
-  const chosen = runOptions(args);
-  return args.filter((arg) => !chosen.includes(arg));
-};
-
 /**
- * Builds the tests that the Cargo options of `args` select. Gives the options with which nextest
- * uses these files, the places of the integration tests, and the executables built beside them.
+ * Builds the tests of `mara` in the release or the debug profile. Gives the options with which
+ * nextest uses these files, the places of the integration tests, and the executables built beside
+ * them.
  */
-async function buildTests(checkout, args) {
-  const options = buildOptions(args);
-  const release = options.includes("--release");
-  const command = ["nextest", "list", "--locked", "--list-type", "binaries-only", ...options];
+async function buildTests(checkout, release) {
+  const command = ["list", "--locked", "--list-type", "binaries-only", "--package", "mara"];
+  if (release) command.push("--release");
+  command.push("--target-dir", targetOf(checkout));
   const formats = ["--message-format", "json", "--cargo-message-format", "json-render-diagnostics"];
-  const { stdout } = await cargo(checkout, [...command, ...formats]);
+  const { stdout } = await nextest([...command, ...formats], {
+    cwd: checkout,
+    env: cargoEnvironment(checkout),
+  });
   const messages = stdout
     .split("\n")
     .filter(Boolean)
@@ -99,8 +120,7 @@ async function buildTests(checkout, args) {
     path.join(target, name),
   );
   fs.writeFileSync(path.join(checkout, binaries), JSON.stringify(built));
-  const ofCargo = await cargo(checkout, ["metadata", "--format-version", "1", "--locked"]);
-  fs.writeFileSync(path.join(checkout, metadata), ofCargo.stdout);
+  fs.writeFileSync(path.join(checkout, metadata), await metadataOf(checkout));
 
   const meta = built["rust-build-meta"];
   const tests = Object.values(built["rust-binaries"]).filter(({ kind }) => kind === "test");
@@ -121,17 +141,17 @@ async function buildTests(checkout, args) {
 async function runTests(checkout, build, { args, expression, env, report }) {
   const junit = path.join(checkout, "target", "nextest", "default", "junit.xml");
   fs.rmSync(junit, { force: true });
-  const command = ["nextest", "run", "--no-fail-fast", ...build.options, ...args, "-E", expression];
-  const { status } = await run("cargo", command, { cwd: checkout, env, statuses: null });
-  if (!fs.existsSync(junit)) stop(`no evidence: no report of cargo ${command.join(" ")}`);
+  const command = ["run", "--no-fail-fast", ...build.options, ...args, "-E", expression];
+  const { status } = await nextest(command, { cwd: checkout, env, statuses: null });
+  if (!fs.existsSync(junit)) stop(`no evidence: no report of cargo nextest ${command.join(" ")}`);
   fs.copyFileSync(junit, report);
-  return { command: ["cargo", ...command], passed: status === 0 };
+  return { command: ["cargo-nextest", "nextest", ...command], passed: status === 0 };
 }
 
 /** The tests of a build that run, by the names that Mara gives their cases. */
 async function enabledTests(checkout, build, args) {
-  const command = ["nextest", "list", "--message-format", "json", ...build.options, ...args];
-  const { stdout } = await run("cargo", command, { cwd: checkout });
+  const command = ["list", "--message-format", "json", ...build.options, ...args];
+  const { stdout } = await nextest(command, { cwd: checkout });
   return Object.entries(JSON.parse(stdout)["rust-suites"]).flatMap(([binary, { testcases }]) =>
     Object.entries(testcases)
       .filter(([, { "filter-match": match }]) => match.status === "matches")
@@ -147,8 +167,7 @@ async function listEveryTest(checkout) {
   const files = await git(checkout, ["ls-files", "--", `${integrationTests}/*.rs`]);
   let hasTests = false;
   if (fs.existsSync(path.join(checkout, "Cargo.toml"))) {
-    const args = ["metadata", "--format-version", "1", "--no-deps", "--locked"];
-    const { packages } = JSON.parse((await cargo(checkout, args)).stdout);
+    const { packages } = JSON.parse(await metadataOf(checkout, "--no-deps"));
     const targets = packages.find(({ name }) => name === "mara")?.targets ?? [];
     hasTests = targets.some(({ kind }) => kind.includes("test"));
   }
@@ -156,12 +175,12 @@ async function listEveryTest(checkout) {
     if (files !== "") stop(`no evidence: Cargo builds no test of ${integrationTests}`);
     return { debug: { enabled: [], places: [] }, release: { enabled: [], places: [] } };
   }
-  const list = async (args) => {
-    const build = await buildTests(checkout, ["--package", "mara", ...args]);
+  const list = async (release) => {
+    const build = await buildTests(checkout, release);
     const every = ["--ignore-default-filter", "-E", "kind(test)"];
     return { enabled: await enabledTests(checkout, build, every), places: build.places };
   };
-  return { debug: await list([]), release: await list(["--release"]) };
+  return { debug: await list(false), release: await list(true) };
 }
 
 const souffleScript = (checkout) => path.join(checkout, "souffle", "cached.sh");
@@ -232,26 +251,24 @@ const exactly = (name) => {
  * Runs `suites` in `checkout` on the artifacts below `directory` and writes their reports there.
  * The tests of `credited` prove contracts, so two controls run them again: each suite without the
  * artifacts, and these tests on substitutes. One that passes then says nothing about the artifacts.
- * `everyTest` is what a full proof has to run, and `places` is where the tests of all builds are.
+ * `everyTest` is what a full proof has to run. Each result and each of its lists has the `places` of
+ * the tests in its own build.
  */
 export async function runSuites(checkout, suites, options) {
   const { artifacts, directory, filter, credited, full } = options;
   const results = {};
-  const places = [];
   let substitutes = {};
   if (Object.keys(suites).length > 0) {
     await prepareSuites(checkout, Object.values(suites), artifacts, directory);
     if (credited.size > 0) substitutes = await substitutesOf(checkout, artifacts, directory);
   }
   const everyTest = full ? await listEveryTest(checkout) : undefined;
-  for (const { places: found } of Object.values(everyTest ?? {})) places.push(...found);
   for (const [name, suite] of Object.entries(suites)) {
-    const build = await buildTests(checkout, suite.args);
-    places.push(...build.places);
-    const args = runOptions(suite.args);
+    const build = await buildTests(checkout, isRelease(suite));
+    const args = suite.ignored === undefined ? [] : ["--run-ignored", suite.ignored];
     const expression = expressionOf(suite, filter);
     const enabled = await enabledTests(checkout, build, [...args, "-E", expression]);
-    for (const file of build.executables) fs.rmSync(file, { force: true });
+    removeBuilt(targetOf(checkout), build.executables);
     const start = async (file, fileOf, only = expression) => {
       const env = selected(suite.needs, fileOf);
       const report = path.join(directory, file);
@@ -264,6 +281,7 @@ export async function runSuites(checkout, suites, options) {
     results[name] = {
       ...(await start(`${name}.xml`, artifact)),
       enabled,
+      places: build.places,
       release: isRelease(suite),
       controls: [],
     };
@@ -282,5 +300,5 @@ export async function runSuites(checkout, suites, options) {
     );
     controls.push({ kind: "substitute", report: substituted.report, enabled: named });
   }
-  return { results, everyTest, places };
+  return { results, everyTest };
 }

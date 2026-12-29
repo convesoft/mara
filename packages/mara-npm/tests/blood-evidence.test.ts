@@ -302,8 +302,8 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
   // @mara verifies ADR-PORT-HOOKS
   test("the release has no hook, the test build has them, and other files are refused", async (t) => {
     const configuration = JSON.parse(sources["reference/blood-evidence.json"]);
-    configuration.artifacts.release.build = ["--release", "app.debug.main"];
-    configuration.artifacts.test.build = ["--dev", "app.main"];
+    configuration.artifacts.release.module = "app.debug.main";
+    configuration.artifacts.test.module = "app.main";
     const project = new Project(t);
     const built = await project.evidence("test", "release");
     assert.equal(built.status, 0, built.output);
@@ -324,6 +324,37 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
     assert.equal(swapped.status, 1);
     assert.match(swapped.stderr, /the artifact release has the hooks MARA_TEST_PAUSE/);
     assert.match(swapped.stderr, /the artifact test has no hook/);
+  });
+
+  // @mara verifies ADR-PORT-REPORTS
+  test("no setting of an artifact changes the profile that its name gives it", async (t) => {
+    const project = new Project(t);
+    const built = await project.evidence("test", "release");
+    assert.equal(built.status, 0, built.output);
+    const { artifacts } = project.json("run.json");
+    assert.deepEqual(artifacts.test.build, ["build", "--dev", "app.debug.main"]);
+    assert.deepEqual(artifacts.release.build, ["build", "--release", "app.main"]);
+
+    const names = project.runs();
+    const configuration = JSON.parse(sources["reference/blood-evidence.json"]);
+    const packaged = { file: "mara", packaged: "bin/mara" };
+    const refused = [
+      // scripts/blood takes the last of two profiles.
+      [{ build: ["program", "release", "--release", "--dev"], ...packaged }, /no setting `build`/],
+      [{ module: "app.main", file: "../../mara" }, /no setting `file`/],
+      [{ module: "--dev" }, /neither a `program` nor a `module`/],
+      [{ program: "--dev" }, /neither a `program` nor a `module`/],
+      [{ program: "release", module: "app.main" }, /neither a `program` nor a `module`/],
+      [{}, /neither a `program` nor a `module`/],
+    ] as const;
+    for (const [release, reason] of refused) {
+      const changed = { ...configuration, artifacts: { ...configuration.artifacts, release } };
+      project.commit({ "reference/blood-evidence.json": JSON.stringify(changed) });
+      const result = await project.evidence("tests");
+      assert.equal(result.status, 1, JSON.stringify(release));
+      assert.match(result.stderr, reason);
+      assert.deepEqual(project.runs(), names);
+    }
   });
 
   // @mara verifies ADR-PORT-PROOF
