@@ -72,19 +72,17 @@ const COLD = ["status", "failed", "refused", "skipped", "executed", "cached"];
 const UNPORTED = "mara: error[unavailable-operation]: this build in Blood does not run `";
 const BROKEN = { status: 1, cached: false, stop: "Failed" };
 
-/** The test files of `copy` that must stay pure, and how many tests they declare. */
-function pureTests(copy) {
+/** The test files of `copy` that must stay pure without the files `host`, and how many tests they declare. */
+function pureTests(copy, host) {
   const root = copy.file("blood");
   const files = fs
     .readdirSync(root, { recursive: true })
     .filter((file) => file.endsWith("_tests.blood"))
     .sort();
-  const missing = HOST_TESTS.filter((file) => !files.includes(file));
-  if (missing.length) throw new Error(`HOST_TESTS names no file: ${missing}`);
+  const missing = host.filter((file) => !files.includes(file));
+  if (missing.length) throw new Error(`no test file is named ${missing}`);
   const text = (file) => fs.readFileSync(path.join(root, file), "utf8");
-  const pure = files.filter(
-    (file) => !HOST_TESTS.includes(file) && !/\bstd\.perf\./.test(text(file)),
-  );
+  const pure = files.filter((file) => !host.includes(file) && !/\bstd\.perf\./.test(text(file)));
   const declared = pure.flatMap((file) => text(file).match(/^test "/gm) ?? []);
   return { files: pure, count: declared.length };
 }
@@ -116,12 +114,12 @@ const mostCached = ({ cached, picked }) => cached * 2 > picked;
 
 /**
  * Runs the unchanged workspace again after the run `before`. Gives what `warmed` expects of it, and
- * its report.
+ * its report. The tests of the files `host` run each time.
  */
-async function warmRun(copy, before) {
+async function warmRun(copy, before, host = HOST_TESTS) {
   const warm = await copy.test();
   // Blood reports no file for a test, so a run of the pure files alone names theirs.
-  const { files, count } = pureTests(copy);
+  const { files, count } = pureTests(copy, host);
   const pure = names(await copy.test(files));
   const kept = new Set(names({ choices: warm.choices.filter(({ cached }) => cached) }));
   const kinds = {
@@ -167,7 +165,8 @@ async function checkStore(copy) {
   // verdict of the warm store.
   const title = copy.fresh();
   const hostTest = `mara.${title}`;
-  const probe = `blood/mara/${title}_tests.blood`;
+  const file = `mara/${title}_tests.blood`;
+  const probe = `blood/${file}`;
   copy.add(
     probe,
     `namespace mara
@@ -179,13 +178,13 @@ test "${title}" {
   );
   const grown = await copy.test();
   const ran = ({ choices }) => names({ choices: choices.filter(({ cached }) => !cached) });
-  const beside = await warmRun(copy, grown);
+  const beside = await warmRun(copy, grown, [...HOST_TESTS, file]);
   copy.row(
     "store/host-test-added",
     { ...warmed(grown), ran: [...ran(own.warm), hostTest].sort() },
     { ...beside.kinds, ran: ran(beside.warm) },
   );
-  const added = (await copy.test([path.relative("blood", probe)])).choices;
+  const added = (await copy.test([file])).choices;
   copy.row(
     "store/host-test-runs",
     [{ name: hostTest, cached: false }],
