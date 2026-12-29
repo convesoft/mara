@@ -774,8 +774,8 @@ On each native platform that [Packages](#packages) lists for a published version
 | ID | ADR-PORT-APPROVED-DIFFERENCES |
 | Status | Accepted |
 
-- **Decision** The maintainer settled seven open questions about Mara's behavior on 2026-12-29 for the Blood build alone. Rust and its tests stay unchanged. The comparison expects exactly these differences, states both answers and refuses every other one. The change that builds a behavior also describes it on its page.
-- **Decision** Input whose type cannot be determined: report `io-error` at a directory entry where an input could be, and count the entry as code that may be missing. A rename or deletion that could miss a marker there is refused (mara-vh5nxn).
+- **Decision** The maintainer settled seven open questions about Mara's behavior on 2026-12-29 for the Blood build alone. Rust and its tests stay unchanged. For these questions the comparison expects only the differences below and states both answers. Differences that other items allow keep their own rules. The change that builds a behavior also describes it on its page.
+- **Decision** Input whose type cannot be determined: report `io-error` at a directory entry where an input could be, at line 1. Where a pattern for code could match the entry or a path below it, count it as code that may be missing, so a rename or deletion can be refused (mara-vh5nxn).
 - **Decision** Output that cannot be written: print `cannot write the output` with the cause on standard error. Exit with 1 where the status would have been 0, and keep 1 and 2. A closed pipe stays silent and keeps its status. The files of an edit may already be on disk (mara-ej5yqc).
 - **Decision** Proxy variable that is not UTF-8: refuse the fetch with `fetch-failed` before any connection. An absent or empty variable stays ignored (mara-56dyfj).
 - **Decision** Connection of `daemon stop` that closes without an answer: check for at most 10 s that the daemon has ended, then fail with `io-error` (mara-cxa3hz).

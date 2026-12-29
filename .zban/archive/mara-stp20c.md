@@ -31,4 +31,4 @@ Checked: read at `40e41cec`.
 
 ## Decision of 2026-12-29
 
-The maintainer chose option 1. The reader stays until it first costs a release change. Whoever meets that replaces it with a fixed form. No code changed.
+The maintainer chose option 1. The reader stays until it gets in the way. What replaces it then is open. No code changed.
