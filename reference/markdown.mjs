@@ -13,7 +13,7 @@
 // documents. It prints one JSON array with a row {id, expected, actual} for each check and exits as
 // `dev verify cli` does.
 //
-// Needs Blood, Clang, `wasm-ld`, Cargo and the Git history back to that release. Takes 60 s for 50
+// Needs Blood, Clang, `wasm-ld`, Cargo and the Git history back to that release. Takes 60 s for 52
 // checks: 214,882 documents, 200,000 of them generated, 16 planted faults and 8 that only cost time. Rows in
 // `target/verify/markdown.json`.
 //
