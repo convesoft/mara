@@ -7,10 +7,10 @@
 // concurrent builds. Check that release builds omit test hooks. Compare embedded texts with
 // Rust in blood-resources.mjs. Check in blood-program.mjs that a trap ends one request alone and
 // that an unfinished build leaves the last program. Include controls that must fail. Print one JSON array of rows
-// {id, expected, actual} and exit as `dev verify cli` does. The first run downloads one Blood
-// package.
+// {id, expected, actual} and exit as `dev verify cli` does. Each run downloads the packages of
+// the port, and the first one more.
 //
-// Needs Blood, Clang, Node.js, `cc`, Soufflé and the Rust build. Takes 45 s for 137 checks. Writes the
+// Needs Blood, Clang, Node.js, `cc`, Soufflé and the Rust build. Takes 45 s for 141 checks. Writes the
 // rows to target/verify/blood.json.
 //
 // @mara verifies ADR-PORT-BASELINE
@@ -673,6 +673,38 @@ async function checkPackages(copy) {
   }
 }
 
+/** A machine without the packages of the port gets them, but only those that the lock file names. */
+async function checkFetch(copy) {
+  const lock = copy.file("blood/package.lock");
+  const text = fs.readFileSync(lock, "utf8");
+  // Git reaches no server through a proxy that is not there.
+  const offline = { https_proxy: "http://127.0.0.1:1" };
+  const check = async (cache, env = {}) => {
+    const BLOOD_PKG_CACHE = path.join(copy.scratch, cache);
+    const answer = await copy.blood(["check"], { BLOOD_PKG_CACHE, ...env });
+    return { ...answer, lock: fs.readFileSync(lock, "utf8") };
+  };
+  // The control: without it, the third row would not show that a full cache needs no network.
+  copy.row("fetch/offline", REFUSED, refusal(await check("empty", offline), "cannot fetch"));
+  const fresh = await check("packages");
+  copy.row(
+    "fetch/fresh",
+    { status: 0, lockKept: true },
+    { status: fresh.status, lockKept: fresh.lock === text },
+  );
+  copy.row("fetch/cached-offline", 0, (await check("packages", offline)).status);
+  const first = text.match(/hash: "blake3:(.)/);
+  if (!first) throw new Error("package.lock holds no hash");
+  const wrong = text.replace(first[0], `hash: "blake3:${first[1] === "0" ? "1" : "0"}`);
+  fs.writeFileSync(lock, wrong);
+  const refused = await check("wrong");
+  copy.row(
+    "fetch/wrong-hash",
+    { ...REFUSED, lockKept: true },
+    { ...refusal(refused, "hash mismatch"), lockKept: refused.lock === wrong },
+  );
+}
+
 async function main() {
   let temporary = process.env.TMPDIR;
   if (!temporary) {
@@ -695,6 +727,7 @@ async function main() {
       checkOptions,
       checkResources,
       checkPackages,
+      checkFetch,
     ];
     // All of them end before the copies go.
     const finished = await Promise.allSettled(

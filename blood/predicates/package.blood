@@ -1,0 +1,11 @@
+/// The text predicates of tree-sitter queries, and the expressions of `#match?` as the Rust crate
+/// `regex` reads them. It has no host access. `read` and `holds` are for a query and its matches,
+/// `grammar_query` for the queries of a grammar. `scripts/break-tables.mjs` writes
+/// `breaks_table.blood`. `regex` is Blood's own package, here only for its Unicode tables.
+// @mara implements ADR-PORT-PREDICATES
+// @mara implements ADR-PORT-ENGINE
+Package {
+    name: "predicates"
+    deps: [Dep { name: "regex", source: .Blood }]
+    caps: []
+}
