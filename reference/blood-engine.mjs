@@ -416,7 +416,7 @@ async function checkPlanted(copy) {
   const engine = "blood/engine/package.blood";
   const dependency = 'Dep { name: "planted", caps: [] }';
   if (/\bdeps:\s*\[/.test(bare(fs.readFileSync(copy.file(engine), "utf8"))))
-    copy.edit(engine, "deps: [", `deps: [${dependency}, `);
+    copy.edit(engine, "\n    deps: [", `\n    deps: [${dependency}, `);
   else copy.edit(engine, "caps: []", `caps: []\n    deps: [${dependency}]`);
   take(copy, path.join(PARTS, "plants/engine"), "blood/engine");
   const plants = plantsOf(fs.readFileSync(copy.file("blood/engine/planted.blood"), "utf8"));
@@ -582,9 +582,9 @@ async function checkScaling(copy) {
     return { status, ran: choices.length, failed: failed.map(({ name }) => name).sort() };
   };
   copy.row("scaling/engine", { status: 0, ran: 6, failed: [] }, await measure());
-  const slower = async (id, file, from, to, test) => {
+  const slower = async (id, file, from, to, ...tests) => {
     const restore = copy.edit(file, from, to);
-    copy.row(`scaling/${id}`, { status: 1, ran: 6, failed: [test] }, await measure());
+    copy.row(`scaling/${id}`, { status: 1, ran: 6, failed: tests }, await measure());
     restore();
   };
   // A plan that looks for a repeated path in all its writes.
@@ -609,6 +609,7 @@ async function checkScaling(copy) {
     "blood/engine/files.blood",
     "items.sort_indexed_by {",
     "items.sort_by {",
+    "engine.file_snapshot_new_bytes_growth_per_doubling",
     "engine.file_snapshot_new_growth_per_doubling",
   );
 }
