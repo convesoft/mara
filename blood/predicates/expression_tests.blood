@@ -1,0 +1,114 @@
+/// The expressions. Every expected value is the answer of regex 1.13.1.
+namespace predicates
+
+fn accepts(written: str) -> bool {
+    let _ = expression(written) catch { regex.Refused { .. } => return false }
+    true
+}
+
+fn finds(written: str, text: [u8]) -> bool fails { regex.Refused } {
+    expression(written)?.found_in(text)
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "what only pkg/regex reads is refused" {
+    for e in [
+        "(?!a)", "a(?!b)", "(?x)( ?!a)", "\\0", "[\\0]", "\\p{^Greek}", "\\p{L&}",
+        "(?x)(?-x: #)\\0",
+    ] { assert !accepts(e) }
+    for e in [
+        "\\(?!a", "[(?!a)]", "\\\\0", "(?x)a # \\0", "(?x: a # (?!b)\n)", "\\P{Greek}",
+    ] { assert accepts(e) }
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a bracket class with an unknown name is a class of its characters" {
+    assert finds("^[[:nope:]]+$", b"pen:on")? && !finds("^[[:nope:]]+$", b"x")?
+    assert finds("^[[:alpha:]-]+$", b"a-z")? && !finds("^[[:alpha:]-]+$", b":")?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a dot matches a character and no byte that is not UTF-8" {
+    assert !finds("^caf.$", ['c', 'a', 'f', 0xe9u8])?
+    assert finds("^caf.$", ['c', 'a', 'f', 0xc3u8, 0xa9u8])?
+    assert finds("^caf(?-u:.)$", ['c', 'a', 'f', 0xe9u8])?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a dash before a comment in a class is read as the crate reads it" {
+    // The crate looks at the first character of the comment. A `}` there begins a range, a `-` or
+    // `]` does not.
+    assert !accepts("(?x)[a-# }\n]") && accepts("(?x)[a- # - \n\\p{L}]")
+    assert accepts("(?x)[a-# ]\n]")
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "classes and groups nest as deep as the crate allows" {
+    assert finds(nested("[", "a", "]", 250), b"a")? && !finds(nested("[", "a", "]", 250), b"b")?
+    assert finds(nested("[^", "a", "]", 249), b"b")? && !finds(nested("[^", "a", "]", 249), b"a")?
+    assert finds(nested("^(?:x?", "a", ")?$", 60), b"a")?
+    assert !accepts(nested("[", "a", "]", 251)) && !accepts(nested("(", "a", ")", 251))
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "names of groups are those of the crate" {
+    for e in [
+        "(?P<a>a)", "(?<_>a)", "(?<a.b[0]>a)", "(?<\u{540d}>a)", "(?<a\u{be}>a)",
+    ] { assert accepts(e) }
+    for e in [
+        "(?P<>a)", "(?P<1a>a)", "(?<a>a)(?<a>b)", "(?<a", "(?P<a-b>a)", "(?<\u{be}>a)",
+    ] { assert !accepts(e) }
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "literals, repeats and empty parts" {
+    assert finds("^(?:ab|a|abc|b)$", b"abc")?
+    assert finds("^(?:ab|a|abc|b)$", b"a")?
+    assert !finds("^(?:ab|a|abc|b)$", b"ac")?
+    assert finds("^(?:|ab|)$", b"")?
+    assert finds("^(?:a*)*b{2,3}$", b"aabbb")?
+    assert !finds("^a{2,3}$", b"aaaa")?
+    assert !finds("^a{2,}$", b"a")?
+    assert finds("a|[^\\s\\S]{200000}", b"a")?
+    assert !finds("[^\\s\\S]{2}", b"a")?
+    assert finds("^(?:[^\\s\\S]{2})*$", b"")?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "an expression that is nested without end is refused" {
+    // Long before its end, or this would take minutes.
+    for (open, close) in [("(", ")"), ("[", "]"), ("(?:a|", ")"), ("[a&&", "]"), ("", "*")] {
+        assert !accepts(nested(open, "a", close, 100000))
+        assert open == "" || !accepts(nested(open, "", "", 100000))
+    }
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a class that is written twice is read by the flags of each place" {
+    assert !finds("^[a ](?x:[a ])$", b"a ")? && finds("^[a ](?x:[a ])$", b" a")?
+    assert finds("^(?x:[a ])[a ]$", b"a ")? && !finds("^(?x:[a ])[a ]$", b" a")?
+    assert !finds("^[k](?i:[k])$", b"Kk")? && finds("^[k](?i:[k])$", b"kK")?
+    assert !finds("^.(?s:.)$", b"\na")? && finds("^.(?s:.)$", b"a\n")?
+    assert finds("^.(?R:.)$", b"\ra")? && !finds("^.(?R:.)$", b"a\r")?
+    assert finds("^\\w(?-u:\\w)$", [0xc3u8, 0xa9u8, 'a'])?
+    assert !finds("^\\w(?-u:\\w)$", ['a', 0xc3u8, 0xa9u8])?
+}
+
+// @mara verifies ADR-PORT-PREDICATES
+test "a boundary sees the character before bytes that continue nothing" {
+    for look in ["\\b{start-half}", "\\B"] {
+        assert finds("(?-u:\\x80)$look", ['#', 0x80u8])?
+        assert !finds("(?-u:\\x80)$look", [0x80u8])?
+        // The crate looks back four bytes.
+        assert finds("^(?s-u:.{4})$look", ['#', 0x80u8, 0x80u8, 0x80u8])?
+        assert !finds("^(?s-u:.{5})$look", ['#', 0x80u8, 0x80u8, 0x80u8, 0x80u8])?
+        // Inside a character there is none.
+        assert !finds("^(?s-u:.)$look", [0xc2u8, 0xa1u8])?
+    }
+    for look in ["\\b", "\\>", "\\b{end}"] {
+        assert finds("(?-u:\\x80)$look", ['a', 0x80u8])?
+        assert !finds("(?-u:\\x80)$look", ['#', 0x80u8])?
+    }
+    // What follows must begin right there.
+    assert !finds("^a\\b{end-half}", ['a', 0x80u8, '#'])?
+}

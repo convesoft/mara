@@ -160,15 +160,32 @@ impl Own for One { fn same(value: One) -> u64 { value.at } }
 
 pub struct Sized { pub text: str, pub count: u64 }
 
-// refused: depends on the memory layout of the target
+// refused: uses std.mem.size_of, whose answer depends on the target
 /// 7 on Linux and 6 as WebAssembly, for a type with as many pointers as a diagnostic.
 pub fn sized(bytes: u64) -> u64 { bytes / std.mem.size_of<Sized>() }
 
-// refused: depends on the memory layout of the target
+// refused: uses std.mem.align_of, whose answer depends on the target
 priv fn aligned() -> u64 { std.mem.align_of<Sized>() }
 
-// refused: engine.planted.sized depends on the memory layout of the target
+// refused: engine.planted.sized uses std.mem.size_of, whose answer depends on the target
 pub fn sized_below(bytes: u64) -> u64 { sized(bytes) + 1 }
+
+// refused: uses std.Vec.sort_unstable_by, whose answer depends on the target
+/// Equal elements end in another order as WebAssembly.
+pub fn sorted_unstably(values: Vec<Sized>) -> Vec<Sized> {
+    let out = values.clone()
+    out.sort_unstable_by { a, b => a.count.cmp(b.count) }
+    out
+}
+
+// refused: uses std.cpu.has_avx512_v4, whose answer depends on the target
+pub fn wide_registers() -> bool { std.cpu.has_avx512_v4() }
+
+// refused: uses std.os.UNIX_PATH_MAX, a value of the host
+pub fn longest_socket_path() -> u64 { std.os.UNIX_PATH_MAX }
+
+// refused: std.path.OsPath.is_absolute > std.path.host_flavor asks which host it runs on
+pub fn rooted(path: str) -> bool { std.path.OsPath.from_str(path).is_absolute() }
 
 // pure
 pub type Offset = u64 where self < 1000

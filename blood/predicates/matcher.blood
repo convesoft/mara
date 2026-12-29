@@ -1,0 +1,354 @@
+/// Whether an expression is found in a text, as `regex::bytes::Regex::is_match` of regex 1.13.1
+/// says. It runs the tree of `tree.blood` itself, so the only limits are those of the crate:
+/// nesting (`parsed`) and size (`fits`).
+///
+/// The threads of a position are a set, so a search takes at most the steps of the program times
+/// the bytes of the text. Assertions follow `util/look.rs` of regex-automata 0.4.18 (MIT or
+/// Apache-2.0, Copyright (c) 2014 The Rust Project Developers).
+// @mara implements ADR-PORT-PREDICATES
+namespace predicates
+
+const FAIL: u8 = 0
+const FOUND: u8 = 1
+const SPLIT: u8 = 2
+const ONE_BYTE: u8 = 3
+const BYTE_SET: u8 = 4
+const CHAR_SET: u8 = 5
+const ASSERT: u8 = 6
+/// The ways out of a node of a tree of literals. `next` is also taken, without a byte, where a
+/// literal ends.
+const WAYS: u8 = 7
+
+/// `a` is the second way of `SPLIT`, the byte, the assertion or the start of ranges or ways, and
+/// `b` the end of those.
+@derive(Copy)
+struct Op { kind: u8, a: u64 = 0, b: u64 = 0, next: u64 = 0 }
+
+/// An expression that is ready to search.
+pub struct Matcher {
+    priv steps: Vec<Op>,
+    priv ways: Vec<(u8, u64)>,
+    priv ranges: Vec<(u32, u32)>,
+    priv word: Vec<(u32, u32)>,
+    priv start: u64,
+    priv anchored: bool,
+}
+
+/// Whether each node can match nothing at all, not even the empty text. A node stands after its
+/// parts.
+fn impossible(h: Hir) -> Vec<bool> {
+    let out: Vec<bool> = Vec.with_capacity(h.nodes.len())
+    for n in h.nodes {
+        out.push(match n.kind {
+            BYTES => n.from == n.to,
+            REPEAT => n.min > 0 && out[h.kids[n.from]],
+            CAPTURE => out[h.kids[n.from]],
+            CONCAT => for k in n.from..n.to { if out[h.kids[k]] { break true } } else { false },
+            EITHER => for k in n.from..n.to { if !out[h.kids[k]] { break false } } else { true },
+            _ => false,
+        })
+    }
+    out
+}
+
+fn matcher(move h: Hir, root: u64) -> Matcher {
+    let never = impossible(h)
+    let m = Matcher {
+        steps: [Op { kind: FAIL }, Op { kind: FOUND }],
+        ways: [],
+        ranges: [],
+        word: [],
+        start: 0,
+        anchored: h.nodes[root].at_start,
+    }
+    m.start = m.build(h, never, root, 1)
+    m.ranges = std.mem.take(mut h.ranges)
+    m
+}
+
+fn Matcher.add(mut m: Matcher, s: Op) -> u64 {
+    m.steps.push(s)
+    m.steps.len() - 1
+}
+
+/// The step that begins node `id` where `next` follows it. Its depth is that of the syntax tree, at
+/// most 250.
+fn Matcher.build(mut m: Matcher, h: Hir, never: Vec<bool>, id: u64, next: u64) -> u64 {
+    if never[id] { return 0 }
+    let n = h.nodes[id]
+    let at = next
+    match n.kind {
+        LITERAL => {
+            let k = n.to
+            while k > n.from {
+                k -= 1
+                at = m.add(Op { kind: ONE_BYTE, a: h.bytes[k].to_u64(), next: at })
+            }
+        }
+        BYTES => { at = m.add(Op { kind: BYTE_SET, a: n.from, b: n.to, next }) }
+        CHARS => { at = m.add(Op { kind: CHAR_SET, a: n.from, b: n.to, next }) }
+        LOOK => {
+            if n.index > LOOK_OTHER.to_u64() + 3 && n.index % 2 == 0 && m.word.len() == 0 {
+                m.word = perl('w', true)
+            }
+            at = m.add(Op { kind: ASSERT, a: n.index, next })
+        }
+        CAPTURE => { at = m.build(h, never, h.kids[n.from], next) }
+        CONCAT => {
+            let k = n.to
+            while k > n.from {
+                k -= 1
+                at = m.build(h, never, h.kids[k], at)
+            }
+        }
+        EITHER => {
+            let literals = for k in n.from..n.to {
+                if h.nodes[h.kids[k]].kind != LITERAL { break false }
+            } else {
+                true
+            }
+            if literals { return m.tree(h, n, next) }
+            let k = n.to - 1
+            at = m.build(h, never, h.kids[k], next)
+            while k > n.from {
+                k -= 1
+                let first = m.build(h, never, h.kids[k], next)
+                at = m.add(Op { kind: SPLIT, a: at, next: first })
+            }
+        }
+        REPEAT => {
+            let sub = h.kids[n.from]
+            // Only a repetition from 0 comes here with a part that never matches.
+            if never[sub] { return next }
+            let least = n.min
+            if n.max == NONE {
+                let loop_ = m.add(Op { kind: SPLIT, a: next })
+                let body = m.build(h, never, sub, loop_)
+                m.steps[loop_].next = body
+                if least == 0 {
+                    at = loop_
+                } else {
+                    at = body
+                    least -= 1
+                }
+            } else {
+                for _ in n.min..n.max {
+                    let body = m.build(h, never, sub, at)
+                    at = m.add(Op { kind: SPLIT, a: next, next: body })
+                }
+            }
+            for _ in 0..least { at = m.build(h, never, sub, at) }
+        }
+        _ => (),
+    }
+    at
+}
+
+/// The branches of `n`, all literals, as one tree by their bytes: a text leaves at most one thread
+/// in it.
+fn Matcher.tree(mut m: Matcher, h: Hir, n: Node, next: u64) -> u64 {
+    let words: Vec<(u64, u64)> = Vec.with_capacity(n.to - n.from)
+    for k in n.from..n.to {
+        let w = h.nodes[h.kids[k]]
+        words.push((w.from, w.to))
+    }
+    let bytes = h.bytes.view_of()
+    words.sort_by { a, b => order(bytes[a.0..a.1], bytes[b.0..b.1]) }
+    let root = m.add(Op { kind: WAYS })
+    // Words from..to share their first `depth` bytes and go on at `step`.
+    let open: Vec<(u64, u64, u64, u64)> = [(root, 0u64, words.len(), 0u64)]
+    while open.len() > 0 {
+        let (step, from, to, depth) = open[open.len() - 1]
+        open.truncate(open.len() - 1)
+        let i = from
+        while i < to && words[i].1 - words[i].0 == depth { i += 1 }
+        let first = m.ways.len()
+        let ends = i > from
+        while i < to {
+            let b = bytes[words[i].0 + depth]
+            let same = i
+            while i < to && bytes[words[i].0 + depth] == b { i += 1 }
+            let child = m.add(Op { kind: WAYS })
+            m.ways.push((b, child))
+            open.push((child, same, i, depth + 1))
+        }
+        m.steps[step] = Op {
+            kind: WAYS,
+            a: first,
+            b: m.ways.len(),
+            next: if ends { next } else { 0 },
+        }
+    }
+    root
+}
+
+fn order(a: [u8], b: [u8]) -> Ordering {
+    for i in 0..std.num.min(a.len(), b.len()) {
+        if a[i] < b[i] { return .Less }
+        if a[i] > b[i] { return .Greater }
+    }
+    if a.len() < b.len() { .Less } else if a.len() > b.len() { .Greater } else { .Equal }
+}
+
+fn in_ranges(ranges: Vec<(u32, u32)>, from: u64, to: u64, c: u32) -> bool {
+    let low = from
+    let high = to
+    while low < high {
+        let mid = (low + high) / 2
+        if ranges[mid].1 < c { low = mid + 1 } else { high = mid }
+    }
+    low < to && ranges[low].0 <= c
+}
+
+/// The character of UTF-8 that begins at `at`, and its bytes: 0 of them if none does.
+fn char_at(d: [u8], at: u64) -> (u32, u64) {
+    let b = d[at]
+    if b < 0x80 { return (b.to_u32(), 1) }
+    let n = if b >= 0xc2 && b < 0xe0 {
+        2u64
+    } else if b >= 0xe0 && b < 0xf0 {
+        3
+    } else if b >= 0xf0 && b < 0xf5 {
+        4
+    } else {
+        return (0, 0)
+    }
+    if at + n > d.len() { return (0, 0) }
+    let c = b.to_u32() & (if n == 2 { 0x1fu32 } else if n == 3 { 0x0f } else { 0x07 })
+    for i in at + 1..at + n {
+        if d[i] & 0xc0 != 0x80 { return (0, 0) }
+        c = (c << 6) | (d[i] & 0x3f).to_u32()
+    }
+    let overlong = (n == 3 && c < 0x800) || (n == 4 && c < 0x10000)
+    if overlong || (c >= 0xd800 && c < 0xe000) || c > 0x10ffff {
+        return (0, 0)
+    }
+    (c, n)
+}
+
+/// The same for the character before `at`, which is not 0: `decode_last` of `util/utf8.rs`. It need
+/// not end at `at`, because the crate also takes the one before up to three bytes that continue
+/// nothing. A character that goes on past `at` is none.
+fn char_before(d: [u8], at: u64) -> (u32, u64) {
+    let from = at - 1
+    while from > 0 && at - from < 4 && d[from] & 0xc0 == 0x80 { from -= 1 }
+    char_at(d[0..at], from)
+}
+
+fn word_byte(b: u8) -> bool { b == '_' || std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) }
+
+/// Whether assertion `which` of `tree.blood` holds in `d` at `at`.
+fn Matcher.holds_at(m: Matcher, which: u64, d: [u8], at: u64) -> bool {
+    let end = d.len()
+    match which {
+        1 => return at == 0,
+        2 => return at == end,
+        3 => {
+            if at == 0 || d[at - 1] == '\n' { return true }
+            return d[at - 1] == '\r' && (at == end || d[at] != '\n')
+        }
+        4 => return at == 0 || d[at - 1] == '\n',
+        5 => return at == end || d[at] == '\r' || (d[at] == '\n' && (at == 0 || d[at - 1] != '\r')),
+        6 => return at == end || d[at] == '\n',
+        _ => (),
+    }
+    let kind = (which - 7) / 2
+    let before = false
+    let after = false
+    if (which - 7) % 2 == 0 {
+        before = at > 0 && word_byte(d[at - 1])
+        after = at < end && word_byte(d[at])
+    } else {
+        // `\B` and the half boundaries hold nowhere beside bytes that are no character.
+        if at > 0 {
+            let (c, n) = char_before(d, at)
+            if n == 0 && (kind == 1 || kind == 4) { return false }
+            before = n > 0 && in_ranges(m.word, 0, m.word.len(), c)
+        }
+        if at < end {
+            let (c, n) = char_at(d, at)
+            if n == 0 && (kind == 1 || kind == 5) { return false }
+            after = n > 0 && in_ranges(m.word, 0, m.word.len(), c)
+        }
+    }
+    match kind {
+        0 => before != after,
+        1 => before == after,
+        2 => !before && after,
+        3 => before && !after,
+        4 => !before,
+        _ => !after,
+    }
+}
+
+/// Whether the expression is found anywhere in `d`.
+pub fn Matcher.found_in(m: Matcher, d: [u8]) -> bool {
+    // The position after which each step was last taken.
+    let taken: Vec<u64> = Vec.filled(m.steps.len(), 0)
+    // The steps that go on at the position `at % 5`: a character has at most four bytes.
+    let waiting: Vec<Vec<u64>> = [[], [], [], [], []]
+    let count = 0u64
+    for at in 0..=d.len() {
+        let open = std.mem.take(mut waiting[at % 5])
+        count -= open.len()
+        if at == 0 || !m.anchored { open.push(m.start) }
+        let char = 0u32
+        let len = 9u64
+        while open.len() > 0 {
+            let i = open[open.len() - 1]
+            open.truncate(open.len() - 1)
+            if taken[i] == at + 1 { continue }
+            taken[i] = at + 1
+            let s = m.steps[i]
+            // The bytes that the step takes, if it does.
+            let takes = 0u64
+            let to = s.next
+            match s.kind {
+                FOUND => return true,
+                SPLIT => {
+                    open.push(s.a)
+                    open.push(s.next)
+                }
+                ASSERT => { if m.holds_at(s.a, d, at) { open.push(s.next) } }
+                ONE_BYTE => { if at < d.len() && d[at].to_u64() == s.a { takes = 1 } }
+                BYTE_SET => {
+                    if at < d.len() && in_ranges(m.ranges, s.a, s.b, d[at].to_u32()) { takes = 1 }
+                }
+                CHAR_SET => {
+                    if at < d.len() {
+                        if len == 9 {
+                            let (c, n) = char_at(d, at)
+                            char = c
+                            len = n
+                        }
+                        if len > 0 && in_ranges(m.ranges, s.a, s.b, char) { takes = len }
+                    }
+                }
+                WAYS => {
+                    if s.next != 0 { open.push(s.next) }
+                    if at < d.len() {
+                        let low = s.a
+                        let high = s.b
+                        while low < high {
+                            let mid = (low + high) / 2
+                            if m.ways[mid].0 < d[at] { low = mid + 1 } else { high = mid }
+                        }
+                        if low < s.b && m.ways[low].0 == d[at] {
+                            takes = 1
+                            to = m.ways[low].1
+                        }
+                    }
+                }
+                _ => (),
+            }
+            if takes > 0 {
+                waiting[(at + takes) % 5].push(to)
+                count += 1
+            }
+        }
+        // Keeps the room of the list for a later position.
+        waiting[at % 5] = move open
+        if m.anchored && count == 0 { return false }
+    }
+    false
+}

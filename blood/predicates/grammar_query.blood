@@ -1,0 +1,64 @@
+/// Mara's checks of the queries of a grammar: `query` in `crates/mara/src/grammar.rs`.
+// @mara implements ADR-PORT-PREDICATES
+namespace predicates
+
+/// A source of queries and what `ts_query_new` made of it.
+pub struct Part { pub source: str, pub raw: Raw }
+
+/// The query of a grammar's `tags.scm`, or with `tests` of both files: the parts are `tags.scm`,
+/// the test query and both, joined by a line feed. The reason why Mara does not use them is that of
+/// Rust.
+pub fn grammar_query(tags: Part, tests: Option<(Part, Part)>) -> Query fails { Invalid } {
+    let expressions = Expressions { matchers: [], places: Map.new() }
+    let made = part(tags, "its tags.scm is no query of the grammar", mut expressions)?
+    if tests is .Some(two) {
+        let _ = part(two.0, "its test query is no query of the grammar", mut expressions)?
+        made = part(two.1, "its queries do not fit together", mut expressions)?
+    }
+    let (names, quantifiers, rules) = move made
+    let query = Query { names, quantifiers, rules, expressions }
+    check_tests(query)?
+    query
+}
+
+priv fn part(
+    p: Part,
+    what: str,
+    mut expressions: Expressions,
+) -> (Vec<str>, Vec<Vec<u32>>, Vec<Rules>) fails { Invalid } {
+    read_with(p.source, p.raw, mut expressions) catch {
+        Invalid { why } => fail invalid("$what: $why")
+    }
+}
+
+/// Refuses a pattern that finds tests by a predicate that Mara does not evaluate: tree-sitter hands
+/// it back and matches as if it held. The first such pattern decides, and in it a general predicate
+/// before a property.
+priv fn check_tests(query: Query) fails { Invalid } {
+    for i in 0..query.rules.len() {
+        if !finds_tests(query, i) { continue }
+        let unknown = first_unknown(query.rules[i])
+        if unknown == "" { continue }
+        fail invalid(
+            "its queries find tests with the predicate `#$unknown`, which Mara does not evaluate",
+        )
+    }
+}
+
+/// The first predicate that Mara does not evaluate, or nothing.
+priv fn first_unknown(rules: Rules) -> str {
+    for g in rules.general {
+        if g.operator.ends_with("?") { return g.operator.clone() }
+    }
+    if rules.properties.len() == 0 { return "" }
+    if rules.properties[0].1 { "is?" } else { "is-not?" }
+}
+
+priv fn finds_tests(query: Query, pattern: u64) -> bool {
+    for c in 0..query.names.len() {
+        let name = query.names[c]
+        let special = name.starts_with("test.") || name.starts_with("namespace.")
+        if special && query.quantifiers[pattern][c] != 0 { return true }
+    }
+    false
+}

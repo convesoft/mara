@@ -14,8 +14,9 @@
 // because a process ended early or a rule was not evaluated, is reported as unavailable and fails.
 //
 // It prints one JSON array with a row {id, expected, actual} for each check and exits as
-// `dev verify cli` does. It needs Blood, Cargo, Python 3 and the full Git
-// history, and `perf` for --growth.
+// `dev verify cli` does. It needs Blood, Clang with a WebAssembly linker, Cargo, Python 3 and the
+// full Git history, and `perf` for --growth. It takes 60 s for 21 checks on 26,202 inputs, or 13 s for
+// 7 checks with --growth. The rows are in target/verify/json.json or json-growth.json.
 //
 // @mara verifies ADR-PORT-JSON
 
