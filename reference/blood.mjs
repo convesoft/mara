@@ -1,16 +1,18 @@
 // Checks the Blood workspace in blood/ and the script that runs it (docs/distribution.mara.md,
-// ADR-PORT-BASELINE and ADR-PORT-HOOKS), on disposable copies with stores of their own.
+// ADR-PORT-BASELINE, ADR-PORT-HOOKS and ADR-PORT-CALLS), on disposable copies with stores of their own.
 //
 //   dev verify blood
 //
 // Check the source checkout, pin, packages and version on a cold and a warm store and during
 // concurrent builds. Check that release builds omit test hooks. Compare embedded texts with
-// Rust in blood-resources.mjs. Include controls that must fail. Print one JSON array of rows
+// Rust in blood-resources.mjs. Check in blood-program.mjs that a trap ends one request alone and
+// that an unfinished build leaves the last program. Include controls that must fail. Print one JSON array of rows
 // {id, expected, actual} and exit as `dev verify cli` does. The first run downloads one Blood
 // package.
 //
 // @mara verifies ADR-PORT-BASELINE
 // @mara verifies ADR-PORT-HOOKS
+// @mara verifies ADR-PORT-CALLS
 // @mara verifies ADR-GUIDE-IN-BINARY
 // @mara verifies REQ-AGENT-GUIDE
 
@@ -19,17 +21,16 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Copy, REFUSED, refusal, RESOURCES, run } from "./blood-copy.mjs";
+import { Copy, DEBUG, REFUSED, refusal, RELEASE, RESOURCES, run } from "./blood-copy.mjs";
+import { checkCalls, checkOptions, checkProgram } from "./blood-program.mjs";
 import { checkResources } from "./blood-resources.mjs";
-import { copyWorkspace } from "./blood-workspace.mjs";
+import { copyWorkspace, SANDBOX_SUITE } from "./blood-workspace.mjs";
 import { checkout } from "./support.mjs";
 
 /** The compiler that ADR-PORT-BASELINE names, and the commit of its release. */
 const PIN = "0.0.25";
 const UPSTREAM = "427981f4d5a53da52eaa1f70b75170bd23c2de46";
 const ROWS = path.join(checkout, "target/verify/blood.json");
-const DEBUG = ["build", "mara.debug.main", "--dev", "-o", "../debug-mara"];
-const RELEASE = ["build", "mara.main", "--release", "-o", "../release-mara"];
 
 /** The tests of the engine's version line. */
 const VERSION_TESTS = ["engine/version_tests.blood"];
@@ -43,18 +44,27 @@ const PURE_TESTS = [
   "mara/hooks_tests.blood",
   "mara/program_tests.blood",
   "mara/resources_tests.blood",
+  "mara/sandbox/interpreter_tests.blood",
+  "mara/sandbox/launch_tests.blood",
+  "mara/sandbox/policy_tests.blood",
 ];
-const PURE_COUNT = 12;
+const PURE_COUNT = 38;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
+
+/** The tests that start Soufflé, and the one that builds the helper of the Rust suite to pass. */
+const SANDBOX_TESTS = ["mara/sandbox/confinement_tests.blood"];
+const SANDBOX_CONTROL = "mara.sandbox.the helper without an attempt passes";
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
 const counts = (report) => pick(report, "status", "executed", "cached", "failed", "refused");
-/** What became of the test that a change to the version line must break. */
-function versionTest({ choices, status }) {
-  const found = choices.find(({ name }) => name === VERSION_TEST);
-  if (!found) throw new Error(`no test has the name ${VERSION_TEST}`);
+/** What became of the test `test`. */
+function testNamed({ choices, status }, test) {
+  const found = choices.find(({ name }) => name === test);
+  if (!found) throw new Error(`no test has the name ${test}`);
   return { status, cached: found.cached, stop: found.observation?.stop };
 }
+/** What became of the test that a change to the version line must break. */
+const versionTest = (report) => testNamed(report, VERSION_TEST);
 const COLD = ["status", "failed", "refused", "skipped", "executed", "cached"];
 const UNPORTED = "mara: this build in Blood answers only `mara --version`";
 const BROKEN = { status: 1, cached: false, stop: "Failed" };
@@ -333,6 +343,15 @@ test "${name} ${index}" {
     { ...pick(warm, "status", "picked"), mostCached: mostCached(warm) },
   );
 
+  // The tests of the sandbox build the helper of their own copy.
+  const main = "int main(int argc, char **argv) {";
+  copy.edit(SANDBOX_SUITE, main, `${main} return 3;`);
+  source.row(
+    "inputs/changed-helper",
+    BROKEN,
+    testNamed(await copy.test(SANDBOX_TESTS), SANDBOX_CONTROL),
+  );
+
   // A check that edits its copy must not reach a file outside through a link.
   const outside = path.join(scratch, "outside");
   const aside = path.join(scratch, "aside");
@@ -569,8 +588,12 @@ pub fn ${probe}() needs { Hooks, std.sys.Stdio } {
 }
 `,
   );
-  copy.edit("blood/mara/main.blood", "run_program()", `${probe}(); run_program()`);
-  copy.edit("blood/mara/debug.blood", "mara.run_program()", `mara.${probe}(); mara.run_program()`);
+  for (const entry of ["release", "debug"])
+    copy.edit(
+      `blood/mara/${entry}.blood`,
+      "mara.run_program(",
+      `mara.${probe}(); mara.run_program(`,
+    );
   const env = { MARA_TEST_DERIVED: "/derived" };
   const obeys = async (file) => (await run(file, ["--version"], { env })).stderr;
   copy.row("hooks/debug-obeys", "hook\n", await obeys(await copy.build(DEBUG)));
@@ -578,7 +601,7 @@ pub fn ${probe}() needs { Hooks, std.sys.Stdio } {
   const ignored = { stderr: await obeys(release), held: hooksIn(release) };
   copy.row("hooks/release-ignores", { stderr: "", held: [] }, ignored);
   // The control: the same check finds the names in a release build of the program with the hooks.
-  const leaking = await copy.build(["build", "mara.debug.main", ...RELEASE.slice(2)]);
+  const leaking = await copy.build(["program", "debug", "--release", ...RELEASE.slice(2)]);
   copy.row(
     "hooks/leaking-release-is-found",
     { stderr: "hook\n", found: true },
@@ -643,6 +666,9 @@ async function main() {
       checkTurns,
       checkVersion,
       checkHooks,
+      checkCalls,
+      checkProgram,
+      checkOptions,
       checkResources,
       checkPackages,
     ];

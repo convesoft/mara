@@ -51,14 +51,15 @@ run = "node .agents/skills/verify-writes/check.mjs {args}"
 
 # The port in blood/, which needs Blood. No default task runs it.
 [task.blood.variant.build]
-run = "scripts/blood build mara.debug.main --dev -o ../target/blood/debug/mara {args}"
+run = "scripts/blood program debug -o ../target/blood/debug/mara {args}"
 weight = "light"
 
 [task.blood.variant.release]
-run = "scripts/blood build mara.main --release -o ../target/blood/release/mara {args}"
+run = "scripts/blood program release -o ../target/blood/release/mara {args}"
 weight = "light"
 
 [task.blood.variant.test]
+needs = [{ project = "souffle", task = "native" }]
 run = "scripts/blood test {args}"
 weight = "light"
 
@@ -68,7 +69,7 @@ weight = "light"
 
 # The workspace of the port, on disposable copies.
 [task.verify.variant.blood]
-needs = [{ project = "crates", task = "build" }]
+needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
 run = "node reference/blood.mjs {args}"
 
 # The JSON reader of the port, beside the serde_json that Cargo.lock pins.
