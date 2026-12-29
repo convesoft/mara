@@ -635,9 +635,11 @@ On each native platform that [Packages](#packages) lists for a published version
 | ID | ADR-PORT-SPANS |
 | Status | Accepted |
 
-- **Decision** Read Markdown in Blood with source ranges for tables, links, references, notes and HTML. Keep the Rust parser as a comparison during the port. Use the concrete syntax ranges of the [TOML package](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/toml) for the forms the reference accepts.
+- **Decision** Read Markdown in Blood with source ranges for tables, links, references, notes and HTML. Keep the Rust parser as a comparison during the port.
+- **Decision** Read TOML with a port of the Rust reader that Mara locks, in the package `tomlread`, with its licenses. It gives the same values, ranges, first error and wording as the reference.
 - **Decision** Keep all bytes outside the selected edits. Check ownership before the change, then read the result and compare it with the requested change before writing. Follow the Rust order of checks and file replacements. A replacement keeps the mode. Other hard links retain the old contents. Leave untouched files and their metadata alone.
 - **Rejected** Editing the output of a generic renderer. The Markdown package changed which links Mara found. The TOML setter changed comments and indentation and accepted forms that Mara refuses.
+- **Rejected** The ranges of Blood's own [TOML package](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/toml). It gave another answer than the reference for 16,851 of 49,287 generated files.
 
 ---
 

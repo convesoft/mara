@@ -1,0 +1,161 @@
+/// Include patterns: which paths below the project root the configuration declares, as
+/// `crates/mara-engine/src/pattern.rs`. A pattern is matched one path part at a time, so a walk knows, at each
+/// directory, whether a pattern can still match something below it. Ignore files have patterns of their own
+/// kind, which are not read here.
+namespace engine.pattern
+
+/// Compiled include patterns.
+pub struct Patterns { priv patterns: Vec<Vec<Part>> }
+
+priv enum Part {
+    /// `**`: any number of path parts, none included.
+    Any
+    /// One path part: `*` matches any run of characters, `?` one character.
+    Glob(str)
+}
+
+/// Where the patterns stand after the parts of a path: for each pattern, the parts it can match next, in
+/// order. A part equal to the pattern's length means it matched the path.
+@derive(Eq)
+pub struct Positions { priv at: Vec<Position> }
+
+@derive(Copy, Eq)
+priv struct Position { pattern: u64, part: u64 }
+
+/// Compiles patterns written as "Project configuration" requires: relative, with `/` between non-empty parts.
+/// No pattern is invalid.
+pub fn Patterns.new(patterns: [str]) -> Patterns {
+    let compiled: Vec<Vec<Part>> = []
+    for pattern in patterns {
+        let parts: Vec<Part> = []
+        let start: u64 = 0
+        loop {
+            let end = pattern.find_from("/", start) ?? pattern.len()
+            let part: view str = pattern[start..end]
+            parts.push(if part == "**" { Part.Any } else { Part.Glob(part.to_owned()) })
+            if end == pattern.len() { break }
+            start = end + 1
+        }
+        compiled.push(move parts)
+    }
+    Patterns { patterns: compiled }
+}
+
+/// The positions at the project root, before any part.
+pub fn Patterns.start(p: Patterns) -> Positions {
+    let at: Vec<Position> = []
+    for pattern in 0..p.patterns.len() { p.enter(mut at, pattern, 0) }
+    Positions { at }
+}
+
+/// The positions after one more path part, `name`.
+pub fn Patterns.advance(p: Patterns, positions: Positions, name: str) -> Positions {
+    let at: Vec<Position> = []
+    for here in positions.at {
+        let parts = p.patterns[here.pattern].view_of()
+        if here.part == parts.len() { continue }
+        match parts[here.part] {
+            .Any => p.enter(mut at, here.pattern, here.part)
+            .Glob(glob) => if glob_matches(glob, name) { p.enter(mut at, here.pattern, here.part + 1) }
+        }
+    }
+    let items = at.items.slice_mut(0, at.len())
+    items.sort_indexed_by { a, b => if a.pattern == b.pattern { a.part.cmp(b.part) } else { a.pattern.cmp(b.pattern) } }
+    let kept: Vec<Position> = []
+    for position in at {
+        if kept.is_empty() || kept[kept.len() - 1] != position { kept.push(position) }
+    }
+    Positions { at: kept }
+}
+
+/// Whether the pattern at `here` has matched every part of the path.
+priv fn Patterns.is_whole(p: Patterns, here: Position) -> bool { here.part == p.patterns[here.pattern].len() }
+
+/// Whether a pattern matches the path that led to `at`.
+pub fn Patterns.is_match(p: Patterns, at: Positions) -> bool { p.first_match(at).is_some() }
+
+/// Whether one of the patterns from number `from` up to but not including `to` matches the path that led to
+/// `positions`.
+pub fn Patterns.is_match_among(p: Patterns, positions: Positions, from: u64, to: u64) -> bool {
+    for here in positions.at {
+        if from <= here.pattern && here.pattern < to && p.is_whole(here) { return true }
+    }
+    false
+}
+
+/// The number of the first pattern that matches the path that led to `positions`.
+pub fn Patterns.first_match(p: Patterns, positions: Positions) -> Option<u64> {
+    for here in positions.at {
+        if p.is_whole(here) { return .Some(here.pattern) }
+    }
+    .None
+}
+
+/// Whether a pattern can match a path below the one that led to `positions`.
+pub fn Patterns.can_continue(p: Patterns, positions: Positions) -> bool {
+    for here in positions.at {
+        if !p.is_whole(here) { return true }
+    }
+    false
+}
+
+/// Whether a pattern matches `path`, a relative path with `/` between its parts.
+pub fn Patterns.matches(p: Patterns, path: str) -> bool { p.is_match(p.after(path)) }
+
+/// The positions after every part of `path`.
+pub fn Patterns.after(p: Patterns, path: str) -> Positions {
+    let at = p.start()
+    let start: u64 = 0
+    loop {
+        let end = path.find_from("/", start) ?? path.len()
+        at = p.advance(at, path[start..end])
+        if end == path.len() { return at }
+        start = end + 1
+    }
+}
+
+/// Adds the position `part` of `pattern`, and the positions after each `**` from there, which can match no
+/// part at all.
+priv fn Patterns.enter(p: Patterns, mut at: Vec<Position>, pattern: u64, part: u64) {
+    let parts = p.patterns[pattern].view_of()
+    let next = part
+    at.push(Position { pattern, part: next })
+    while next < parts.len() && parts[next] is .Any {
+        next += 1
+        at.push(Position { pattern, part: next })
+    }
+}
+
+/// Whether `name` matches `glob`, in which `*` matches any run of characters and `?` one character, and every
+/// other character matches itself.
+priv fn glob_matches(glob: [u8], name: [u8]) -> bool {
+    let g: u64 = 0
+    let n: u64 = 0
+    // After the last `*`: the place in the glob after it and the place in the name it is matched up to.
+    let star: Option<(u64, u64)> = .None
+    while n < name.len() {
+        if g < glob.len() && glob[g] == '*' {
+            g += 1
+            star = .Some((g, n))
+        } else if g < glob.len() && glob[g] == '?' {
+            g += 1
+            n += char_length(name[n])
+        } else if g < glob.len() && glob[g] == name[n] {
+            // Byte by byte: no UTF-8 character begins another one, so a match ends where a character does.
+            g += 1
+            n += 1
+        } else {
+            let .Some((after, matched)) = star else { return false }
+            g = after
+            n = matched + char_length(name[matched])
+            star = .Some((g, n))
+        }
+    }
+    while g < glob.len() && glob[g] == '*' { g += 1 }
+    g == glob.len()
+}
+
+/// The length of the UTF-8 character that starts with `byte`.
+priv fn char_length(byte: u8) -> u64 {
+    if byte >= 0xF0 { 4 } else if byte >= 0xE0 { 3 } else if byte >= 0xC0 { 2 } else { 1 }
+}

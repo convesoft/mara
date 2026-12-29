@@ -1,0 +1,70 @@
+namespace engine.config
+
+priv const HEAD: str = "format_version = 1\nschema = \"s.toml\"\n[documents]\nformat_version = 1\ninclude = [\"*.mara.md\"]\n"
+
+/// The rules of a configuration that ends with `text`, and each problem with its line in `text`.
+priv fn rules_in(text: str) -> (Option<Rules>, str) {
+    let (config, problems) = parse_config("$HEAD$text")
+    (move config.rules, std.text.join(["${p.line - 5} ${p.code}" for p in problems], ", "))
+}
+
+// @mara verifies ADR-CONSUMERS-IN-CONFIGURATION
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "each problem of an entry has its line" {
+    let text = "[rules]\nprograms = [\"rules/*.dl\"]\ntime_limit_seconds = 0\n[queries.q]\nprogram = \"other/q.dl\"\nrelation = \"r\"\n[views.Upper]\nprogram = \"rules/v.dl\"\n[invariants.i]\nprogram = \"rules/i.dl\"\nrelation = \"r\"\nseverity = \"fatal\"\nmessage = \"m\"\ninputs = []\n[gates.q]\nprogram = \"rules/g.dl\"\n[gates.g]\nprogram = \"rules/g.dl\"\ndescription = \"d\"\nsubjects = []\nconditions = [\"c\", \"c\"]\n"
+    let (rules, problems) = rules_in(text)
+    assert problems == "3 invalid-value, 4 missing-key, 5 invalid-value, 7 invalid-value, 7 missing-key, 7 missing-key, 12 invalid-value, 14 unknown-key, 15 duplicate-name, 15 missing-key, 15 missing-key, 15 missing-key, 20 invalid-value, 21 duplicate-name"
+    let .Some(read) = rules else { assert false; return }
+    assert read.time_limit is .None && read.entries.is_empty()
+}
+
+// @mara verifies REQ-EVALUATION-TIME-LIMIT
+// @mara verifies ADR-CONSUMERS-IN-CONFIGURATION
+test "a time limit is read and entries need rules" {
+    let (limited, none) = rules_in("[rules]\nprograms = []\ntime_limit_seconds = 2\n")
+    let .Some(read) = limited else { assert false; return }
+    assert none == "" && read.time_limit_seconds() == 2 && read.time_limit == .Some(TimeLimit { seconds: 2, line: 8 })
+    let (alone, missing) = rules_in("[queries.q]\nprogram = \"p.dl\"\n")
+    assert missing == "1 missing-key" && alone is .None
+    // The first table in the order of the kinds, not of the file.
+    let (tables, first) = rules_in("[gates.g]\n[views.v]\n")
+    assert first == "2 missing-key" && tables is .None
+    let forms: [(str, u32); 4] = [("0x1F", 31), ("0o17", 15), ("0b11", 3), ("1_0", 10)]
+    for (value, seconds) in forms {
+        let (rules, silent) = rules_in("[rules]\nprograms = []\ntime_limit_seconds = $value\n")
+        let .Some(read) = rules else { assert false; return }
+        assert silent == "" && read.time_limit_seconds() == seconds
+    }
+    let (longest, fine) = rules_in("[rules]\nprograms = []\ntime_limit_seconds = 3600\n")
+    assert fine == "" && longest.is_some()
+    let (over, refused) = rules_in("[rules]\ntime_limit_seconds = 3601\n")
+    assert refused == "1 missing-key, 2 invalid-value"
+    let .Some(standard) = over else { assert false; return }
+    assert standard.time_limit_seconds() == DEFAULT_TIME_LIMIT_SECONDS
+}
+
+// An entry with a name that cannot address it is left out, and its other problems are still reported.
+// @mara verifies ADR-CONSUMERS-IN-CONFIGURATION
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "an entry whose name is invalid or taken is still checked" {
+    let text = "[rules]\nprograms = [\"r/*.dl\"]\n[invariants.Bad]\nprogram = \"r/p.dl\"\nrelation = \"r\"\nseverity = \"error\"\nmessage = \"m\"\noops = 1\n[invariants.good]\nprogram = \"r/p.dl\"\nrelation = \"r\"\nseverity = \"error\"\nmessage = \"m\"\n[queries.good]\nprogram = \"r/p.dl\"\nrelation = \"r\"\ndescription = \"d\"\nextra = 2\n"
+    let (rules, problems) = rules_in(text)
+    assert problems == "3 invalid-value, 8 unknown-key, 9 duplicate-name, 18 unknown-key"
+    // `Bad` lacks nothing but a name that can address it. Queries are read first, so the invariant `good` takes
+    // a name already taken.
+    let .Some(read) = rules else { assert false; return }
+    assert ["${entry.kind.name()} ${entry.name}" for entry in read.entries] == ["query good"]
+}
+
+// @mara verifies ADR-CONSUMERS-IN-CONFIGURATION
+test "every kind of consumer is read with its relations and lines" {
+    let text = "[rules]\nprograms = [\"r/a.dl\", \"r/*.dl\"]\n[gates.g]\nprogram = \"r/p.dl\"\ndescription = \"d\"\nsubjects = [\"s\"]\nconditions = [\"c\"]\nunavailable = [\"u\"]\ninputs = [\"i\"]\n[invariants.i]\nprogram = \"r/p.dl\"\nrelation = \"r\"\nseverity = \"warning\"\nmessage = \"m\"\n"
+    let (rules, problems) = rules_in(text)
+    let .Some(read) = rules else { assert false; return }
+    assert problems == "" && ["${entry.kind.table()} ${entry.line}" for entry in read.entries] == ["invariants 15", "gates 8"]
+    // An invariant without a description has its message.
+    assert read.entries[0].description == "m" && read.entries[0].relations() == [Named { name: "r", line: 17 }]
+    assert [named.name.clone() for named in read.entries[1].relations()] == ["s", "c", "u"]
+    assert read.entries[1].inputs == [Named { name: "i", line: 14 }]
+    assert read.declaring_line("r/a.dl") == 7 && read.declaring_line("other.dl") == 6
+}

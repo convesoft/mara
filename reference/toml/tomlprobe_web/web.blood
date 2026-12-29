@@ -1,0 +1,9 @@
+namespace tomlprobe_web
+
+/// Runs `tomlprobe.run` and returns the length of its answer, which is in `out` when it fits.
+@export("tomlprobe_run")
+pub fn run(input: [u8], mut out: [u8]) -> u64 {
+    let answer = tomlprobe.run(input)
+    if answer.len() <= out.len { let _ = std.slice.copy_bytes(mut out, answer) }
+    answer.len()
+}

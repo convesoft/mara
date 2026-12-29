@@ -1,0 +1,7 @@
+/// The native program of `tomlprobe`: records on stdin.
+Package {
+    name: "tomlprobe_host"
+    entry: "tomlprobe_host.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "tomlprobe", caps: [] }]
+}
