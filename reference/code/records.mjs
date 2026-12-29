@@ -564,6 +564,8 @@ export function parts(bytes) {
   const reader = new Reader(bytes);
   const all = [];
   while (reader.at < bytes.length) all.push(reader.text());
+  if (reader.at !== bytes.length)
+    throw new Error("the answer of `oracle events` ends within a text");
   return all;
 }
 

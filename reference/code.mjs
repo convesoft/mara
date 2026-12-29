@@ -10,15 +10,17 @@
 // generated records of reference/code/records.mjs, with ranges that no grammar gives, and projects with
 // their links, problems and a rename. Every byte must agree. Then each of the planted faults must show in a
 // part of the same records. SEED gives other random records and COUNT their number. It prints one JSON array
-// with a row {id, expected, actual} for each check and exits as `dev verify cli` does. It needs Blood,
-// Clang, `wasm-ld` and Cargo.
+// with a row {id, expected, actual} for each check and exits as `dev verify cli` does.
+//
+// Needs Blood, Clang, `wasm-ld`, Git and Cargo. Takes 60 s for 139 checks on about 69,000 records, by
+// default. Rows in `target/verify/code.json`.
 //
 // @mara verifies ADR-PORT-TOOLS
 
 import fs from "node:fs";
 import path from "node:path";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { Copy, run, verify } from "./blood-copy.mjs";
+import { Copy, answersOf, checkFraming, run, verify } from "./blood-copy.mjs";
 import { groups, parts, sources, sourcesRecord } from "./code/records.mjs";
 import { checkout } from "./support.mjs";
 
@@ -128,8 +130,8 @@ function encoded(records) {
   );
 }
 
-/** One answer for each record, as Latin-1 text. */
-const answersOf = (bytes) => bytes.toString("latin1").split("\xff").slice(0, -1);
+/** What ends each answer, a byte that no text holds. */
+const END = "\xff";
 
 async function ask(program, input, args = [], env = process.env) {
   const options = { encoding: "buffer", maxBuffer: 2 ** 30, env };
@@ -284,8 +286,7 @@ function explain(id, { bytes }, wanted, given = "") {
 /** The answers of Rust to `records`, of which the real files have theirs. */
 async function answersOfRust(oracle, records) {
   const asked = records.filter(({ wanted }) => wanted === undefined);
-  const answers = answersOf(await ask(oracle, encoded(asked)));
-  if (answers.length !== asked.length) throw new Error(`Rust gives ${answers.length} answers`);
+  const answers = answersOf("Rust", await ask(oracle, encoded(asked)), END, asked.length);
   return records.map(({ wanted }) => wanted ?? answers.shift());
 }
 
@@ -308,7 +309,7 @@ async function compare(copy, all, oracle, native, module) {
   for (const { name } of all)
     for (const build of ["native", "wasm"]) {
       const id = `answers/${name}-${build}`;
-      if (!rows.has(id)) rows.set(id, { records: 0, different: 0, given: 0 });
+      if (!rows.has(id)) rows.set(id, { records: 0, different: 0 });
       rows.get(id).records += 1;
     }
   const reached = Object.fromEntries(Object.keys(REACHED).map((name) => [name, 0]));
@@ -320,11 +321,10 @@ async function compare(copy, all, oracle, native, module) {
     const size = wanted.reduce((sum, answer) => sum + answer.length + 1, 65536);
     const wasm = await askInThread(module, input, size);
     for (const [build, answer] of Object.entries({ native: blood, wasm })) {
-      const given = answersOf(answer);
+      const given = answersOf(build, answer, END, records.length);
       records.forEach((record, index) => {
         const id = `answers/${record.name}-${build}`;
         const row = rows.get(id);
-        if (given[index] !== undefined) row.given += 1;
         if (wanted[index] === given[index]) return;
         row.different += 1;
         if (row.different <= 2) explain(id, record, wanted[index], given[index]);
@@ -335,8 +335,8 @@ async function compare(copy, all, oracle, native, module) {
       if (/^test \d/m.test(answer)) tests.add(records[index].name);
     });
   });
-  for (const [id, { records, different, given }] of rows)
-    copy.row(id, { records, different: 0 }, { records: given, different });
+  for (const [id, { records, different }] of rows)
+    copy.row(id, { records, different: 0 }, { records, different });
   for (const [name, count] of Object.entries(reached)) {
     console.error(`${name}: ${count} answers`);
     copy.row(`reached/${name}`, { reached: true }, { reached: count > 0 });
@@ -359,14 +359,17 @@ async function plant(copy, all, planters, oracle) {
   });
   const input = encoded(sample);
   const wanted = await answersOfRust(oracle, sample);
+  const whole = Buffer.from(wanted.map((answer) => answer + END).join(""), "latin1");
+  checkFraming(copy, whole, END, sample.length);
   const changed = async (program) => {
-    const given = answersOf(await ask(program, input));
+    // A fault that leaves an answer out is not found by the answers that are missing.
+    const given = answersOf(program, await ask(program, input), END, sample.length);
     return wanted.filter((answer, index) => answer !== given[index]).length;
   };
   const rest = [...FAULTS];
-  await sideBySide(planters, PLANTERS, async (planter) => {
+  await sideBySide([...planters.entries()], PLANTERS, async ([index, planter]) => {
     // Without a fault the same copy, build and records show no difference.
-    copy.row(`faults/none-${planter.root.at(-1)}`, 0, await changed(await buildNative(planter)));
+    copy.row(`faults/none-${index}`, 0, await changed(await buildNative(planter)));
     for (let fault = rest.shift(); fault; fault = rest.shift()) {
       const [name, file, from, to] = fault;
       const restore = planter.edit(`blood/engine/${file}.blood`, from, to);
@@ -419,7 +422,9 @@ const checkAll = (seed, count) =>
     await checkArguments(copy);
     const planters = Array.from(
       { length: PLANTERS },
-      (_, at) => new Copy(copy.scratch, `planter-${at}`),
+      // Each with a cache of its own: builds at once that share one can fail, since one replaces an
+      // object that another reads.
+      (_, at) => new Copy(path.join(copy.scratch, `planter-${at}`), "first"),
     );
     for (const each of [copy, ...planters]) addProbes(each);
     const web = ["build", "codeprobe_web", "--release", "--target", "wasm32-unknown-unknown"];
