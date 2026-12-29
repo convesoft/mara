@@ -82,8 +82,8 @@ function pureTests(copy, host) {
   if (missing.length) throw new Error(`no test file is named ${missing}`);
   const text = (file) => fs.readFileSync(path.join(root, file), "utf8");
   // In code only: a comment that names it must not exempt the file.
-  const counts = (file) => /\bstd\.perf\./.test(text(file).replace(/\/\/.*/g, ""));
-  const pure = files.filter((file) => !host.includes(file) && !counts(file));
+  const countsSteps = (file) => /\bstd\.perf\./.test(text(file).replace(/\/\/.*/g, ""));
+  const pure = files.filter((file) => !host.includes(file) && !countsSteps(file));
   const declared = pure.flatMap((file) => text(file).match(/^test "/gm) ?? []);
   return { files: pure, count: declared.length };
 }
