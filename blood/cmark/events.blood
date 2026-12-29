@@ -1,0 +1,178 @@
+/// Markdown events with their source ranges, equal to those of pulldown-cmark 0.13.6 with tables, footnotes,
+/// strikethrough and task lists turned on.
+namespace cmark
+
+@derive(Copy, Eq)
+pub enum Edge { Start, End, Leaf }
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Paragraph, Heading, Quote, CodeBlock, HtmlBlock, List, Item, Footnote, Table, TableHead, TableRow, TableCell
+    Emphasis, Strong, Strikethrough, Link, Image
+    Text, Code, Html, InlineHtml, FootnoteReference, SoftBreak, HardBreak, Rule, Task
+}
+
+/// How a link or image names its destination.
+@derive(Copy, Eq)
+pub enum Form { None, Inline, Reference, Collapsed, Shortcut, Autolink, Email }
+
+/// The bytes of the source from `start` up to but not including `end`.
+@derive(Copy, Eq)
+pub struct Range { pub start: u64, pub end: u64 }
+
+@derive(Eq)
+pub struct Event {
+    pub edge: Edge
+    pub kind: Kind
+    pub at: Range
+    /// The content of a leaf, the destination of a link or image, the label of a footnote or the info string of code.
+    pub text: str = ""
+    pub title: str = ""
+    pub form: Form = .None
+    /// The definition that a reference uses.
+    pub definition: Option<Range> = .None
+    /// The level of a heading, the first number of an ordered list, 1 for a checked task or 1 for a fenced code block.
+    pub number: Option<u64> = .None
+    /// The label of a reference as written, the folded label of a footnote or its reference, or for a table the
+    /// alignment of each column: `l`, `r`, `c` or `-`.
+    pub label: str = ""
+}
+
+/// What `document` keeps.
+pub struct Document {
+    pub events: Vec<Event>
+    /// The link reference definitions that count, the first of each label, in source order.
+    pub definitions: Vec<Range>
+}
+
+/// Passes the events of a document to `on` in order, without keeping them, and returns its link reference definitions,
+/// used or not, as `Document.definitions`. The events depend on nothing but `text`.
+pub fn each(text: str, on: (move Event) -> ()) -> Vec<Range> {
+    let bytes = std.bytes.of_str(text)
+    let b = bytes.view_of()
+    let p = parser(b, false)
+    first_pass(mut p, b)
+    walk(mut p, b, on)
+    definitions_of(p)
+}
+
+/// The events of `each`, kept. Of a large document they take many times its size, so prefer `each` where one pass is enough.
+pub fn parse(text: str) -> Vec<Event> { document(text).events }
+
+/// The events of `each`, kept, and the link reference definitions of the document.
+pub fn document(text: str) -> Document {
+    let bytes = std.bytes.of_str(text)
+    let b = bytes.view_of()
+    let p = parser(b, false)
+    first_pass(mut p, b)
+    let events: Vec<Event> = Vec.with_capacity(p.tree.nodes.len())
+    walk(mut p, b) { move x => events.push(move x) }
+    Document { events, definitions: definitions_of(p) }
+}
+
+priv fn definitions_of(p: Parse) -> Vec<Range> {
+    let out: Vec<Range> = []
+    p.defs.for_each { _, d => out.push(Range { start: d.s, end: d.e }) }
+    out.sort_by { x, y => x.start.cmp(y.start) }
+    out
+}
+
+/// Whether plain CommonMark, without tables and footnotes, reads no event in `text`: only blank lines and link definitions.
+pub fn is_empty(text: str) -> bool {
+    let bytes = std.bytes.of_str(text)
+    let b = bytes.view_of()
+    let p = parser(b, true)
+    let ix: u64 = 0
+    while ix < b.len {
+        ix = block(mut p, b, ix)
+        if p.tree.nodes.len() > 1 { return false }
+    }
+    true
+}
+
+priv fn parser(b: [u8], plain: bool) -> Parse {
+    let p = Parse {
+        tree: Tree { nodes: Vec.with_capacity(std.num.max(128, b.len / 16)), spine: [], cur: 0, plain }
+        defs: std.BTreeMap.new(), notes: std.BTreeSet.new()
+        inline: Inlines { copies: std.num.max(b.len, 100_000), ticks_of: std.BTreeMap.new() }
+    }
+    p.tree.nodes.push(node(.Root, 0, 0))
+    p
+}
+
+priv fn walk(mut p: Parse, b: [u8], on: (move Event) -> ()) {
+    p.tree.cur = if p.tree.nodes.len() > 1 { 1 } else { 0 }
+    loop {
+        let at = p.tree.cur
+        if at == 0 {
+            let ended = ascend(mut p.tree)
+            if ended == 0 { return }
+            let n = p.tree.nodes[ended]
+            if n.body != .TightParagraph { on(Event { edge: .End, kind: kind_of(n.body), at: Range { start: n.s, end: n.e } }) }
+            p.tree.cur = n.next
+            continue
+        }
+        let first = p.tree.nodes[at].body
+        if first == .TightParagraph { descend(mut p.tree); continue }
+        if first is .MaybeEmphasis | .MaybeCode | .MaybeHtml | .MaybeLinkOpen | .MaybeLinkClose | .MaybeImage { resolve(mut p, b) }
+        let n = p.tree.nodes[at]
+        let x = event(mut p, b, n)
+        if x.edge == .Start { descend(mut p.tree) } else { p.tree.cur = n.next }
+        on(move x)
+    }
+}
+
+priv fn kind_of(b: Body) -> Kind {
+    match b {
+        .Paragraph | .TightParagraph => .Paragraph
+        .Heading => .Heading
+        .Quote => .Quote
+        .Fenced | .Indented => .CodeBlock
+        .HtmlBlock => .HtmlBlock
+        .List => .List
+        .Item => .Item
+        .Footnote => .Footnote
+        .Table => .Table
+        .TableHead => .TableHead
+        .TableRow => .TableRow
+        .TableCell => .TableCell
+        .Emphasis => .Emphasis
+        .Strong => .Strong
+        .Strikethrough => .Strikethrough
+        .Link => .Link
+        .Image => .Image
+        .Code => .Code
+        .Html => .Html
+        .InlineHtml | .OwnedHtml => .InlineHtml
+        .FootnoteReference => .FootnoteReference
+        .SoftBreak => .SoftBreak
+        .HardBreak => .HardBreak
+        .Rule => .Rule
+        .Task => .Task
+        .Text | .Synthetic | .Root | .MaybeEmphasis | .MaybeCode | .MaybeHtml | .MaybeLinkOpen | .MaybeLinkClose | .MaybeImage => .Text
+    }
+}
+
+priv fn event(mut p: Parse, b: [u8], n: Node) -> Event {
+    let kind = kind_of(n.body)
+    let leaf = kind is .Text | .Code | .Html | .InlineHtml | .FootnoteReference | .SoftBreak | .HardBreak | .Rule | .Task
+    let x = Event { edge: if leaf { .Leaf } else { .Start }, kind, at: Range { start: n.s, end: n.e } }
+    if n.body is .Text | .Html | .InlineHtml { if n.s < n.e { x.text = text_of(b, n.s, n.e) } }
+    else if n.body is .Synthetic | .Code | .OwnedHtml | .FootnoteReference | .Fenced | .Footnote { x.text = std.mem.take(mut p.owned[n.n]) }
+    else if n.body is .Link | .Image {
+        let form = p.targets[n.n].form
+        x.form = form
+        if form is .Reference | .Collapsed | .Shortcut {
+            if p.defs.get_view(textnorm.label_key(p.targets[n.n].label)) is .Some(d) { x.definition = .Some(Range { start: d.s, end: d.e }) }
+        }
+        x.label = std.mem.take(mut p.targets[n.n].label)
+        x.text = std.mem.take(mut p.targets[n.n].dest)
+        x.title = std.mem.take(mut p.targets[n.n].title)
+    }
+    else if n.body == .Table { x.label = p.owned[n.n].clone() }
+    else if n.body == .Heading || (n.body == .List && (n.mark == '.' || n.mark == ')')) { x.number = .Some(n.n) }
+    else if n.body == .Task { x.number = .Some(if n.x { 1 } else { 0 }) }
+    if n.body is .FootnoteReference | .Footnote { x.label = textnorm.label_key(x.text) }
+    if n.body == .Fenced { x.number = .Some(1) }
+    x
+}

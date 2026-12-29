@@ -1,0 +1,7 @@
+/// The WebAssembly module of `tomlprobe`.
+Package {
+    name: "tomlprobe_web"
+    caps: []
+    deps: [Dep { name: "tomlprobe", caps: [] }]
+    ffi: Ffi { symbols: ["tomlprobe_run"] }
+}

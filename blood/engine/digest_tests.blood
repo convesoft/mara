@@ -1,0 +1,123 @@
+namespace engine
+
+const EMPTY: str = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+
+// @mara verifies ADR-PORT-LIBRARIES
+test "contents are hashed with BLAKE3 and each hash is counted" {
+    let work = WorkCounts {}
+    let empty = Digest.of_file("", mut work)
+    assert "$empty" == EMPTY
+    assert Digest.of_file("a", mut work) == Digest.of_file("a", mut work)
+    assert Digest.of_file("a", mut work) != empty
+    assert work == WorkCounts { hashes: 4 }
+}
+
+priv fn key_of(kind: str, version: u32, parts: [str]) -> Digest {
+    let key = KeyHasher.new(kind, version)
+    for part in parts { key.bytes(part) }
+    key.finish()
+}
+
+priv fn optional_key(digest: Option<Digest>) -> Digest {
+    let key = KeyHasher.new("a", 1)
+    key.optional(digest)
+    key.finish()
+}
+
+test "keys separate kinds, versions and parts" {
+    let base = key_of("a", 1, ["xy"])
+    assert base == key_of("a", 1, ["xy"])
+    assert base != key_of("b", 1, ["xy"])
+    assert base != key_of("a", 2, ["xy"])
+    assert base != key_of("a", 1, ["x", "y"])
+    assert optional_key(.None) != optional_key(.Some(Digest { bytes: [0; 32] }))
+}
+
+test "a digest is read back from its text alone" {
+    let digest = Digest.of_file("a", mut WorkCounts {})
+    let text = "$digest"
+    assert Digest.from_hex(text) == .Some(digest)
+    assert Digest.from_hex(text.upper()) is .None
+    assert Digest.from_hex("ab") is .None
+    assert Digest.from_hex("g".repeat(64)) is .None
+    for wrong in ["", "${text}0", "${text[..63]}", "0x${text[2..]}", " ${text[1..]}", "${text[..62]}é"] {
+        assert Digest.from_hex(wrong) is .None
+    }
+    // Each side of each range of digits.
+    for wrong in ["/", ":", "`", "A", "F"] { assert Digest.from_hex("${text[..63]}$wrong") is .None }
+}
+
+test "a checksum has the one prefix and the text of a digest" {
+    let digest = Digest.of_bytes("a")
+    assert digest.checksum() == "blake3:$digest" && Digest.from_checksum(digest.checksum()) == .Some(digest)
+    for wrong in ["", "blake3:", "$digest", "BLAKE3:$digest", "sha256:$digest", " blake3:$digest", "blake3: ${"$digest"[1..]}"] {
+        assert Digest.from_checksum(wrong) is .None
+    }
+}
+
+// The layout itself, with every number written out.
+test "a key is the hash of its parts, their lengths and the version" {
+    let one = Digest.of_bytes("one")
+    let key = KeyHasher.new("ab", 0x01020304)
+    key.bytes("c")
+    key.digest(one)
+    key.optional(.None)
+    key.optional(.Some(one))
+    key.u32(0xfffefdfc)
+    key.u64(0x0102030405060708)
+    let stream = std.bytes.Bytes.new()
+    stream.push_bytes([2u8, 0, 0, 0, 0, 0, 0, 0, 'a', 'b', 4, 3, 2, 1])
+    stream.push_bytes([1u8, 0, 0, 0, 0, 0, 0, 0, 'c'])
+    stream.push_bytes(one.bytes)
+    stream.push_byte(0)
+    stream.push_byte(1)
+    stream.push_bytes(one.bytes)
+    stream.push_bytes([0xfcu8, 0xfd, 0xfe, 0xff])
+    stream.push_bytes([8u8, 0, 0, 0, 0, 0, 0, 0, 8, 7, 6, 5, 4, 3, 2, 1])
+    assert key.finish() == Digest.of_bytes(stream)
+    // An end does not close the key.
+    key.u32(0)
+    stream.push_bytes([0u8, 0, 0, 0])
+    assert key.finish() == Digest.of_bytes(stream)
+}
+
+priv fn setting(name: str, path: str, value: str) -> ScanInput {
+    ScanInput { kind: .Setting, name: name.clone(), path: path.clone(), value: value.clone() }
+}
+
+// @mara verifies REQ-SCAN-HASH
+test "every part and the order of the scan inputs change the scan hash" {
+    let base = [setting("a", "p", "1"), setting("b", "p", "2")]
+    let others = [
+        scan_hash([setting("b", "p", "2"), setting("a", "p", "1")]),
+        scan_hash([setting("a", "p", "1")]),
+        scan_hash([setting("ap", "", "1"), setting("b", "p", "2")]),
+        scan_hash([setting("a", "p1", ""), setting("b", "p", "2")]),
+        scan_hash([setting("a", "p", "3"), setting("b", "p", "2")]),
+        scan_hash([ScanInput { kind: .File, name: "a", path: "p", value: "1" }, setting("b", "p", "2")]),
+        scan_hash([ScanInput { kind: .Version, name: "a", path: "p", value: "1" }, setting("b", "p", "2")]),
+    ]
+    for i in 0..others.len() {
+        assert others[i] != scan_hash(base)
+        for j in 0..i { assert others[i] != others[j] }
+    }
+}
+
+// @mara verifies REQ-SCAN-HASH
+test "the order of ignore patterns counts, and no pattern has no digest" {
+    assert ignore_patterns_key([]) is .None
+    assert ignore_patterns_key(["p", "q"]) != ignore_patterns_key(["q", "p"])
+    assert ignore_patterns_key(["p", "q"]) != ignore_patterns_key(["pq"])
+    assert ignore_patterns_key([""]) is .Some(_)
+}
+
+test "a read key covers the message of a diagnostic, and a validation key does not" {
+    let layer = Digest.of_bytes("layer")
+    let one = [Diagnostic.error("c", "p", 1, "one")]
+    let other = [Diagnostic.error("c", "p", 1, "other")]
+    assert read_key(layer, "get", ["a"], one) != read_key(layer, "get", ["a"], other)
+    assert validation_key(["v"], [], one) == validation_key(["v"], [], other)
+    assert validation_key(["v"], [], one) != validation_key(["v"], [], [Diagnostic.error("c", "p", 2, "one")])
+    assert validation_key(["v"], [.None], []) != validation_key(["v"], [], [])
+    assert schema_layer_key(.None, .Some(layer)) != schema_layer_key(.Some(layer), .None)
+}

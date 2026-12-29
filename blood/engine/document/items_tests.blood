@@ -1,0 +1,298 @@
+namespace engine.document
+
+// The tests of `crates/mara-engine/src/document/tests.rs`: this file has those of items and narrative, and
+// what the other test files share.
+
+const A: str = "01M7D8DZ2663WP3A037SR2HJH2"
+const B: str = "01M7D8DZ2RBHGQBYAV7V3789H7"
+const C: str = "01M7D8DZ39AMW9NPW9NA17D4S4"
+
+priv fn parsed(text: str) -> Document { parse(text, mut engine.WorkCounts {}) }
+
+/// `<line> <code>` of each problem, one after another.
+priv fn problems(text: str) -> str { problems_of(parsed(text)) }
+priv fn problems_of(document: Document) -> str {
+    std.text.join(["${problem.line} ${problem.code}" for problem in document.diagnostics("docs/a.mara.md")], ", ")
+}
+
+priv fn anchor(mid: str) -> str { "<a id=\"$mid\"></a>" }
+
+/// A complete item with ID `REQ-<name>`: anchor on its first line, heading on its third, table from its
+/// fifth to its eighth, body on its tenth.
+priv fn item(mid: str, name: str) -> str {
+    "${anchor(mid)}\n\n### $name\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-$name |\n| Status | Draft |\n\nBody of $name.\n"
+}
+
+/// The ID of each item, one after another. An item without one is `-`.
+priv fn ids(document: Document) -> str {
+    let found: Vec<str> = []
+    for each in document.items {
+        if each.value("id") is .Some(id) { found.push(id.to_owned()) } else { found.push("-") }
+    }
+    std.text.join(found, " ")
+}
+
+priv fn at(text: str, span: engine.Span) -> str { text[span.start()..span.end()].clone() }
+
+/// Where `needle` first is in `text`, which holds it.
+priv fn place(text: str, needle: str) -> u64 { text.find(needle) ?? std.u64.MAX }
+
+/// What follows `text` before the first `mark`.
+priv fn after(text: str, mark: str) -> str { text[place(text, mark) + mark.len()..text.len()].clone() }
+
+/// `text` with its line endings cycling through LF, lone CR and CRLF.
+priv fn mixed_endings(text: str) -> str {
+    let out = ""
+    let line: u64 = 0
+    for c: u32 in text.chars() {
+        if c != '\n' { out.push_scalar(c); continue }
+        out.push(["\n", "\r", "\r\n"][line % 3])
+        line += 1
+    }
+    out
+}
+
+// @mara verifies ADR-MARKDOWN-NATIVE-ITEMS
+test "thematic breaks outside code separate regions" {
+    let text = "# Breaks\n\n***\n\n${item(A, "A")}\n___\n\n${item(B, "B")}\n```text\n---\n```\n\n- - -\n\n${item(C, "C")}"
+    let document = parsed(text)
+    assert problems_of(document) == ""
+    assert ids(document) == "REQ-A REQ-B REQ-C"
+    assert at(text, document.items[1].body).ends_with("---\n```")
+}
+
+// @mara verifies ADR-MARKDOWN-NATIVE-ITEMS
+test "a break inside a block ends the region after that block" {
+    let text = "${item(A, "A")}\n> quoted\n>\n> ***\n\n${item(B, "B")}"
+    let document = parsed(text)
+    assert problems_of(document) == ""
+    assert ids(document) == "REQ-A REQ-B"
+    assert at(text, document.items[0].body).ends_with("> ***")
+}
+
+// @mara verifies ADR-MARKDOWN-NATIVE-ITEMS
+// @mara verifies REQ-SOURCE-IS-PUBLISHED-FORM
+test "YAML front matter at the start is skipped" {
+    let whole = "---\ntitle: Breaks\nlist:\n\n  - a [m](#$B)\n---\n\n${item(A, "A")}"
+    for text in [whole.clone(), "\u{feff}$whole", whole.replace("\n", "\r\n"), whole.replace("\n", "\r")] {
+        let document = parsed(text)
+        assert problems_of(document) == "" && document.mentions.is_empty()
+        let found: view Item = document.items[0]
+        assert (found.line, found.rows[1].line, found.span.start()) == (8, 14, place(text, "<a id"))
+        assert at(text, found.body) == "Body of A."
+    }
+    // The block holds any lines, a blank first one included, with any line ending. An unclosed `---`
+    // reports nothing either.
+    for text in ["---\ntitle: x\n---\n", "---\n\ntitle: x\n---\n", "---\rtitle: x\r---\r", "---\n---\n", "---\n\nText.\n"] {
+        assert problems(text) == ""
+    }
+    let document = parsed("---\rtitle: x\r---\r\r${item(A, "A")}\r---\r\r${item(B, "B")}".replace("\n", "\r"))
+    assert problems_of(document) == "" && ids(document) == "REQ-A REQ-B" && document.items[1].line == 18
+    // A `---` line that is never closed is a thematic break.
+    let open = parsed("---\ntitle: x\n\nSee [A](#$A).\n")
+    assert problems_of(open) == "" && open.mentions[0].line == 4
+    // A file that starts with a separator reads up to its next `---` as front matter: an item there is
+    // reported and not read, and narrative there is skipped without a problem.
+    let lost = parsed("---\n\n${item(A, "A")}\n---\n\n${item(B, "B")}")
+    assert problems_of(lost) == "3 item-in-front-matter" && ids(lost) == "REQ-B"
+    let narrative = parsed("---\n\nIntro.\n\n---\n\n${item(A, "A")}")
+    assert problems_of(narrative) == "" && ids(narrative) == "REQ-A"
+}
+
+// @mara verifies ADR-MARKDOWN-NATIVE-ITEMS
+test "labels match case-insensitively" {
+    let text = item(A, "A").replace("| ID |", "| id |")
+        .replace("| Status | Draft |", "| STATUS | Draft |\n| Derives From | [REQ-B](#$B) |")
+    assert [row.name.clone() for row in parsed(text).items[0].rows] == ["type", "id", "status", "derives_from"]
+    assert textnorm.label_name("Almost-certain") == "almost-certain"
+    assert textnorm.label_name("Derives  from") == "derives__from"
+}
+
+priv fn shown(link: Link) -> str { "${link.line} ${link.text} ${link.path} ${link.fragment ?? "-"}" }
+
+// @mara verifies ADR-RELATIONS-ONLY-IN-TABLE
+test "relation links stand in the table and mentions outside it" {
+    let changed = "| Status | Draft |\n| Satisfies | [NEED-X](../needs.mara.md#$B) |\n| Derives from | see [REQ-B](#$B) |\n\nBody of A, after [b][ref].\n\n| Case | Target |\n| --- | --- |\n| One | [C](sub/c.mara.md#$C) |\n\n[ref]: b.mara.md#$B"
+    let document = parsed("# Doc\n\nSee [the first](#$A), [the web](https://example.com/a.mara.md#$A) and [an anchor](other.mara.md#intro).\n\n---\n\n${item(A, "A").replace("| Status | Draft |\n\nBody of A.", changed)}")
+    assert problems_of(document) == ""
+    assert [shown(link) for link in document.mentions] == ["3 the first  $A"]
+    let found: view Item = document.items[0]
+    assert [if row.link is .Some(link) { link.path.clone() } else { "none" } for row in found.rows]
+        == ["none", "none", "none", "../needs.mara.md", "none"]
+    assert [shown(link) for link in found.mentions] == ["18 b b.mara.md $B", "22 C sub/c.mara.md $C"]
+}
+
+/// Asserts what holds for every item: its span starts at an exact anchor of its MID and ends with its last
+/// block, whose last line is that of `last_lines`, which has a line for each item, and its line is that of the
+/// anchor.
+priv fn assert_contract(text: str, document: Document, last_lines: str) {
+    let lines = engine.LineIndex.new(text)
+    let ends = last_lines.split("\n")
+    assert document.items.len() == ends.len()
+    for i in 0..ends.len() {
+        let found: view Item = document.items[i]
+        let (start, end) = (found.span.start(), found.span.end())
+        assert text.matches_at(start, anchor(found.mid)) && found.line == lines.line(start)
+        // The whole last line, not only its end.
+        assert text[0..end].ends_with(ends[i])
+        let line = end - ends[i].len()
+        assert line == 0 || text.byte(line - 1) == '\n'
+        assert end == text.len() || std.text.is_whitespace(text.decode_char(end).c)
+        assert found.body.start() >= start && found.body.end() == end
+    }
+}
+
+const TAIL: str = "\n\n## T\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-T |\n| Status | Accepted |\n\nBody."
+
+// @mara verifies ADR-MID-IN-HTML-ANCHOR
+test "an item is recovered only from an exact anchor at its place" {
+    // An opening tag alone is no anchor: no item, and the heading after the paragraph that holds it
+    // starts an item that lacks its separator and its anchor.
+    let opened = parsed("Text <a id=\"$B\">$TAIL")
+    assert problems_of(opened) == "3 missing-separator, 3 incomplete-item" && opened.items.is_empty()
+    // A merged first anchor makes the region an item, with every other problem reported.
+    let merged = parsed("${anchor(B)} tail\n\n## T\n\n| ID | REQ-T |\n| --- | --- |\n| Status | |\n")
+    assert problems_of(merged) == "1 merged-anchor, 1 empty-body, 1 incomplete-item, 7 malformed-row"
+    assert merged.items.is_empty()
+    // The item starts at its anchor, and links before it are narrative.
+    let text = "[See](#$A)\n${anchor(B)}$TAIL"
+    let document = parsed(text)
+    assert problems_of(document) == "2 merged-anchor"
+    assert (document.items[0].line, document.items[0].span) == (2, span_of(place(text, "<a id"), text.len()))
+    assert document.mentions[0].text == "See" && document.items[0].mentions.is_empty()
+    assert_contract(text, document, "Body.")
+    let plain = "Text\n${anchor(B)}$TAIL"
+    let found = parsed(plain)
+    assert (found.items[0].line, found.items[0].span) == (2, span_of(5, plain.len()))
+    // Two merged anchors, or one in a heading or another block, make no item and are reported once each.
+    for (source, expected) in [
+        ("${anchor(B)} ${anchor(A)}$TAIL", "1 merged-anchor, 1 merged-anchor"),
+        ("## T ${anchor(B)}\n\n| Type | Requirement |\n| --- | --- |\n| ID |\n\nBody.\n", "1 merged-anchor, 5 malformed-row"),
+        ("- ${anchor(B)}$TAIL", "1 merged-anchor"),
+        ("<div>\n${anchor(B)}\n</div>$TAIL", "2 merged-anchor"),
+    ] {
+        let read = parsed(source)
+        assert problems_of(read) == expected && read.items.is_empty()
+    }
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "every recovered item keeps what holds for items" {
+    let tail = TAIL
+    for (text, expected, names, ends) in [
+        // A missing separator, with a malformed row in the recovered item.
+        ("${item(A, "A")}\n${anchor(B)}\n\n## U\n\n| Type | Requirement |\n| --- | --- |\n| Status |\n\nBody.",
+            "12 missing-separator, 18 malformed-row", "REQ-A -", "Body of A.\nBody."),
+        // A merged first anchor.
+        ("Text ${anchor(B)}$tail", "1 merged-anchor", "REQ-T", "Body."),
+        // A missing blank line.
+        ("${anchor(B)}\n## T\n${tail[7..tail.len()]}", "1 merged-anchor", "REQ-T", "Body."),
+        // A setext heading read as the title.
+        ("${anchor(B)}\n\nT\n=${tail[6..tail.len()]}", "4 setext-heading", "REQ-T", "Body."),
+        // Excess cells.
+        ("${anchor(B)}${tail.replace("| ID | REQ-T |", "| ID | REQ-T | x |")}", "7 malformed-row", "REQ-T", "Body."),
+        // An empty body.
+        ("${anchor(B)}${tail.replace("\n\nBody.", "")}", "1 empty-body", "REQ-T", "| Status | Accepted |"),
+    ] {
+        let document = parsed(text)
+        assert problems_of(document) == expected && ids(document) == names
+        assert_contract(text, document, ends)
+    }
+}
+
+// @mara verifies REQ-READ-NODE
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+test "narrative splits into units at headings and region boundaries" {
+    let text = "Lead text with [one](#$A).\n\n# First\n\nUnder first.\n\n## Second\n\n> Quoted [two](#$B).\n\n---\n\nAfter the break.\n\n---\n\n${item(A, "X")}\n---\n\n### Not an item\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-Y |\n\nIts text.\n"
+    let document = parsed(text)
+    assert ["${unit.line} ${unit.heading ?? "-"}: ${at(text, unit.span)}" for unit in document.units] == [
+        "1 -: Lead text with [one](#$A).",
+        "3 First: # First\n\nUnder first.",
+        "7 Second: ## Second\n\n> Quoted [two](#$B).",
+        "13 -: After the break.",
+        "30 Not an item: ### Not an item\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-Y |\n\nIts text.",
+    ]
+    assert [(unit.mentions.start, unit.mentions.end) for unit in document.units] == [(0, 1), (1, 1), (1, 2), (2, 2), (2, 2)]
+    assert document.mentions.len() == 2
+    assert unit_words(document, .Heading) == "an first item not second"
+    let body = unit_words(document, .Body).split(" ")
+    assert body.contains("quoted") && body.contains("lead")
+}
+
+/// The words that a narrative unit has in `zone`.
+priv fn unit_words(document: Document, zone: Zone) -> str {
+    let found: Vec<str> = []
+    for word in document.words {
+        if word.postings.any({ posting => posting.zone == zone && posting.node is .Unit(_) }) { found.push(word.text.clone()) }
+    }
+    std.text.join(found, " ")
+}
+
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+test "text before a merged anchor is a unit of its own" {
+    let text = "Before [it](#$B) ${anchor(A)} afterword\n\n### T\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-T |\n\nBody.\n"
+    let document = parsed(text)
+    assert ids(document) == "REQ-T" && document.units.len() == 1
+    let unit: view Unit = document.units[0]
+    assert at(text, unit.span) == "Before [it](#$B)" && unit.line == 1 && unit.mentions == Indices { start: 0, end: 1 }
+    assert postings(document, "before")[0].node == .Unit(0)
+    // The text after the anchor starts the body of the item.
+    assert at(text, document.items[0].lead) == "afterword"
+    assert document.items[0].span.start() == place(text, "<a id")
+    let posting = postings(document, "afterword")[0]
+    assert posting.node == .Item(0) && posting.zone == .Body && text.matches_at(posting.at.to_u64(), "afterword")
+    // Without text after the anchor, the lead is empty.
+    assert parsed(item(A, "T")).items[0].lead.len() == 0
+}
+
+/// Where `word` occurs, or nothing.
+priv fn postings(document: Document, word: str) -> Vec<Posting> {
+    for each in document.words { if each.text == word { return each.postings.clone() } }
+    []
+}
+
+// @mara verifies REQ-SAME-RESULT-ON-EVERY-HOST
+test "a document reads alike with every line ending" {
+    let text = "---\ntitle: Whole\n---\n\n# Whole\n\nIntro with [a mention](#$A).\n\n---\n\n${anchor(A)}\n\n### First\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-FIRST |\n| Status | Accepted |\n| Satisfies | [NEED-X](needs.mara.md#$B) |\n\nBody with [the second](#$C).\n\n```text\n---\n${anchor(A)}\n```\n\n- one\n- two [link](other.mara.md#$B)\n\n> quoted\n> text\n\n<details>\n<summary>More</summary>\n</details>\n\n---\n\n${anchor(C)}\n\n### Second\n\n| Type | Design |\n| --- | --- |\n| ID | DES-SECOND |\n| Status | Draft |\n| Satisfies | [REQ-FIRST][] |\n\nBody.\n\n[REQ-FIRST]: #$A\n"
+    let document = parsed(text)
+    assert problems_of(document) == "" && ids(document) == "REQ-FIRST DES-SECOND"
+    let links: u64 = 0
+    for each in document.items { for row in each.rows { if row.link.is_some() { links += 1 } } }
+    assert links == 2 && document.mentions.len() + document.items[0].mentions.len() == 3
+    // A lone CR keeps every byte offset, so the whole result is the same.
+    assert parsed(text.replace("\n", "\r")) == document
+    assert without_spans(parsed(mixed_endings(text))) == without_spans(document)
+}
+
+/// `document` without byte ranges, which CRLF line endings shift.
+priv fn without_spans(move document: Document) -> Document {
+    let none = span_of(0, 0)
+    for i in 0..document.blocks.len() { document.blocks[i] = none }
+    for i in 0..document.definitions.len() { document.definitions[i] = none }
+    for reference in mut document.references {
+        reference.span = none
+        if reference.inline_close.is_some() { reference.inline_close = .Some(0) }
+        if reference.definition.is_some() { reference.definition = .Some(none) }
+    }
+    for each in mut document.items {
+        each.region_end = 0
+        each.span = none
+        each.lead = none
+        each.table = none
+        each.body = none
+        for row in mut each.rows {
+            row.span = none
+            row.value_span = none
+            if row.link is .Some(link) {
+                let kept = link.clone()
+                kept.span = none
+                row.link = .Some(kept)
+            }
+        }
+        for link in mut each.mentions { link.span = none }
+    }
+    for link in mut document.mentions { link.span = none }
+    for unit in mut document.units { unit.span = none }
+    for word in mut document.words { for i in 0..word.postings.len() { word.postings[i].at = 0 } }
+    document
+}

@@ -17,7 +17,7 @@ pub struct Stat {
 /// a host can tell whether a later check must read the file again.
 @derive(Copy, Eq, Show)
 pub struct Version {
-    pub hash: [u8; 32]
+    pub hash: Digest
     pub stat: Stat
     /// When the check that read the contents began, by the clock of `stat`.
     pub checked: i64
@@ -36,8 +36,7 @@ pub struct FileContents {
 /// The file that a check at `checked` read as `bytes`, with the stat `stat`. Hashes it and counts one
 /// hash in `work`. The host counts its read.
 pub fn FileContents.new(move bytes: std.bytes.Bytes, stat: Stat, checked: i64, mut work: WorkCounts) -> FileContents {
-    work.hashes += 1
-    let version = Version { hash: std.hash.blake3(bytes), stat, checked }
+    let version = Version { hash: Digest.of_file(bytes, mut work), stat, checked }
     let invalid_at = first_invalid(bytes)
     if invalid_at is .Some(_) { return FileContents { text: "", raw: bytes, invalid_at, version } }
     // Valid, so nothing is replaced, and the text takes over the buffer.

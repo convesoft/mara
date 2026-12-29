@@ -1,0 +1,229 @@
+/// Digests, their text, and the keys that Mara derives from them, as `crates/mara-engine/src/hash.rs`.
+///
+/// Another release or host compares a digest that this one wrote, so every stream below is that of Rust
+/// byte for byte: its parts, their order, their lengths and the version of its derivation.
+// @mara implements ADR-PORT-LIBRARIES
+namespace engine
+
+/// A BLAKE3 digest. Its text is 64 lowercase hexadecimal digits.
+@derive(Copy, Eq, Ord, Hash)
+pub struct Digest { priv bytes: [u8; 32] }
+
+/// The digest of the contents of one input file. Counts one hash in `work`.
+pub fn Digest.of_file(contents: [u8], mut work: WorkCounts) -> Digest {
+    work.hashes += 1
+    Digest.of_bytes(contents)
+}
+
+/// The digest of bytes that are no input file, such as an item's region. Counts nothing.
+pub fn Digest.of_bytes(bytes: [u8]) -> Digest { Digest { bytes: std.hash.blake3(bytes) } }
+
+/// The digest whose text is `text`. Uppercase digits are refused, as is any other length.
+pub fn Digest.from_hex(text: [u8]) -> Option<Digest> {
+    if text.len() != 64 { return .None }
+    let bytes: [u8; 32] = [0; 32]
+    for i in 0..64u64 {
+        let b = text[i]
+        let digit = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else { return .None }
+        bytes[i / 2] = bytes[i / 2] * 16 + digit
+    }
+    .Some(Digest { bytes })
+}
+
+/// The digest that a pin writes as `config.CHECKSUM_PREFIX` and its text.
+pub fn Digest.from_checksum(text: str) -> Option<Digest> {
+    let prefix = config.CHECKSUM_PREFIX
+    if !text.starts_with(prefix) { return .None }
+    Digest.from_hex(text[prefix.len()..])
+}
+
+/// `digest` as a pin writes it.
+pub fn Digest.checksum(digest: Digest) -> str { "${config.CHECKSUM_PREFIX}$digest" }
+
+impl Show for Digest {
+    fn show(digest: Digest, mut out: str) {
+        let digits = "0123456789abcdef"
+        for b in digest.bytes {
+            out.push(digits[(b >> 4).to_u64()..(b >> 4).to_u64() + 1])
+            out.push(digits[(b & 15).to_u64()..(b & 15).to_u64() + 1])
+        }
+    }
+}
+
+/// Builds a digest from parts. No two sequences of `bytes` give the same stream, because each part
+/// follows its length. The other parts have one length each, so the caller adds them at fixed places or
+/// after their number.
+pub struct KeyHasher { priv hasher: std.hash.Blake3 }
+
+/// The start of a key of the kind `kind`. Keys of different kinds or derivation versions never collide.
+pub fn KeyHasher.new(kind: str, version: u32) -> KeyHasher {
+    let key = KeyHasher.unnamed()
+    key.bytes(kind)
+    key.u32(version)
+    key
+}
+
+/// The start of a stream that names no kind, for those that Rust hashes without one.
+pub fn KeyHasher.unnamed() -> KeyHasher { KeyHasher { hasher: std.hash.Blake3.new() } }
+
+/// Adds the length of `bytes` in eight bytes, the lowest first, and then `bytes`.
+pub fn KeyHasher.bytes(mut key: KeyHasher, bytes: [u8]) {
+    key.little_endian(bytes.len(), 8)
+    key.hasher.update(bytes)
+}
+
+/// Adds the 32 bytes of `digest` without a length.
+pub fn KeyHasher.digest(mut key: KeyHasher, digest: Digest) { key.hasher.update(digest.bytes) }
+
+/// Adds the byte 1 and `digest`, or the byte 0 for an absent one.
+pub fn KeyHasher.optional(mut key: KeyHasher, digest: Option<Digest>) {
+    key.little_endian(if digest is .Some(_) { 1 } else { 0 }, 1)
+    if digest is .Some(present) { key.digest(present) }
+}
+
+/// Adds `value` in four bytes, the lowest first, without a length.
+pub fn KeyHasher.u32(mut key: KeyHasher, value: u32) { key.little_endian(value.to_u64(), 4) }
+
+/// Adds `value` as a part of eight bytes, the lowest first, after their length.
+pub fn KeyHasher.u64(mut key: KeyHasher, value: u64) {
+    key.little_endian(8, 8)
+    key.little_endian(value, 8)
+}
+
+/// The digest of what was added so far.
+pub fn KeyHasher.finish(key: KeyHasher) -> Digest { Digest { bytes: key.hasher.finish() } }
+
+/// Adds the lowest `count` bytes of `value`, the lowest first.
+priv fn KeyHasher.little_endian(mut key: KeyHasher, value: u64, count: u64) {
+    let bytes: [u8; 8] = [0; 8]
+    for i in 0..count { bytes[i] = ((value >> (8 * i).to_u32()) & 255).to_u8() }
+    key.hasher.update(bytes[0..count])
+}
+
+/// The digest of the bytes of two digests, one after the other.
+pub fn Digest.of_pair(first: Digest, second: Digest) -> Digest {
+    let both = KeyHasher.unnamed()
+    both.digest(first)
+    both.digest(second)
+    both.finish()
+}
+
+/// The checksum of a grammar's files, its `.wasm` and its `tags.scm`.
+pub fn grammar_checksum(wasm: [u8], tags: [u8]) -> Digest {
+    Digest.of_pair(Digest.of_bytes(wasm), Digest.of_bytes(tags))
+}
+
+/// The version of what a scan of code gives, as `SCANNER_VERSION` of `crates/mara-engine/src/code.rs`.
+pub const SCANNER_VERSION: u32 = 4
+/// The version of what the scan hash covers and how.
+pub const SCAN_VERSION: u32 = 1
+/// The version of the reads whose keys a cursor carries.
+priv const READ_VERSION: u32 = 2
+priv const VALIDATION_VERSION: u32 = 1
+
+/// The key of what a language's scan depends on: its comment prefixes, and `grammar`, its
+/// `Language.grammar_key`, when a grammar scans its files. `.None` at the basic level.
+pub fn language_key(language: config.Language, grammar: Option<Digest>) -> Digest {
+    let key = KeyHasher.new("mara code language", SCANNER_VERSION)
+    key.u32(language.prefixes.len().to_u32())
+    for prefix in language.prefixes { key.bytes(prefix) }
+    // Four bytes, unlike `optional`.
+    key.u32(if grammar is .Some(_) { 1 } else { 0 })
+    if grammar is .Some(present) { key.digest(present) }
+    key.finish()
+}
+
+/// The key of the markers of a code file whose contents have the digest `file`, scanned as `language`,
+/// a `language_key`, says.
+pub fn marker_key(language: Digest, file: Digest) -> Digest {
+    let key = KeyHasher.new("mara code markers", SCANNER_VERSION)
+    key.digest(language)
+    key.digest(file)
+    key.finish()
+}
+
+/// The key of the schema layer: the configuration and the schema file as read, `.None` for one that could
+/// not be read.
+pub fn schema_layer_key(configuration: Option<Digest>, schema: Option<Digest>) -> Digest {
+    let key = KeyHasher.new("mara schema layer", READ_VERSION)
+    key.optional(configuration)
+    key.optional(schema)
+    key.finish()
+}
+
+/// The key of a read result, which its cursors carry: the key of the layer it reads, the operation, every
+/// input but the page size and the cursor, and the diagnostics it carries that no layer key covers.
+pub fn read_key(layer: Digest, operation: str, parts: [str], diagnostics: [Diagnostic]) -> Digest {
+    let key = KeyHasher.new("mara read result", READ_VERSION)
+    key.digest(layer)
+    key.bytes(operation)
+    key.u64(parts.len())
+    for part in parts { key.bytes(part) }
+    for problem in diagnostics {
+        key.place(problem)
+        key.bytes(problem.message)
+    }
+    key.finish()
+}
+
+/// The key of a validation result: the operation with its arguments that select diagnostics, the keys of
+/// the inputs it read, and the diagnostics that no input key covers, without their messages.
+pub fn validation_key(request: [str], inputs: [Option<Digest>], located: [Diagnostic]) -> Digest {
+    let key = KeyHasher.new("mara validation result", VALIDATION_VERSION)
+    key.u32(request.len().to_u32())
+    for part in request { key.bytes(part) }
+    for input in inputs { key.optional(input) }
+    for problem in located { key.place(problem) }
+    key.finish()
+}
+
+priv fn KeyHasher.place(mut key: KeyHasher, problem: Diagnostic) {
+    key.bytes(problem.code)
+    key.bytes(problem.path)
+    key.u64(problem.line)
+}
+
+@derive(Copy, Eq)
+pub enum ScanKind { Version, Setting, File }
+
+pub fn ScanKind.name(kind: ScanKind) -> str {
+    match kind {
+        .Version => "version"
+        .Setting => "setting"
+        .File => "file"
+    }
+}
+
+/// One thing that the scan hash covers. No two of a project have the same kind, name and path.
+@derive(Eq)
+pub struct ScanInput {
+    pub kind: ScanKind
+    /// What has the version, the dotted key of the setting, or what the file is: `schema`, `program` or
+    /// `gitignore`.
+    pub name: str
+    /// The file that holds it, relative to the project root. Empty for a version.
+    pub path: str
+    /// The value as TOML. For a file, the digest of what counts of its contents.
+    pub value: str
+}
+
+// @mara implements REQ-SCAN-HASH
+/// The hash of all `inputs` of a project, in their order.
+pub fn scan_hash(inputs: [ScanInput]) -> Digest {
+    let key = KeyHasher.new("mara scan", SCAN_VERSION)
+    for input in inputs {
+        key.bytes(input.kind.name())
+        key.bytes(input.name)
+        key.bytes(input.path)
+        key.bytes(input.value)
+    }
+    key.finish()
+}
+
+/// The digest of the patterns of one `.gitignore` file, in the file's order. `.None` without any.
+pub fn ignore_patterns_key(patterns: [str]) -> Option<Digest> {
+    if patterns.is_empty() { return .None }
+    let key = KeyHasher.new("mara ignore patterns", SCAN_VERSION)
+    for pattern in patterns { key.bytes(pattern) }
+    .Some(key.finish())
+}

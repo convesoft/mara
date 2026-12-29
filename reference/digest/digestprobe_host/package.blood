@@ -1,0 +1,7 @@
+/// The native program of `digestprobe`: records on stdin.
+Package {
+    name: "digestprobe_host"
+    entry: "digestprobe_host.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "digestprobe", caps: [] }]
+}

@@ -1,0 +1,16 @@
+/// Hands the arguments of this process to probe.c.
+namespace native_probe
+
+extern service Probe {
+    fn argument(text: std.ffi.CStr) = "probe_argument"
+    fn run() -> i32 = "probe_run"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Probe, std.mem.Arena } {
+        for argument in std.os.args() {
+            Probe.argument(std.ffi.CStr.from_str(argument) catch { std.Malformed { .. } => return 2 })
+        }
+        if Probe.run() == 0 { 0 } else { 1 }
+    }
+}

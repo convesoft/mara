@@ -1,0 +1,105 @@
+/// The lines of a document, what is blank in it, and where its Markdown starts.
+namespace engine.document
+
+/// A MID anchor and the byte where its line starts.
+@derive(Eq)
+pub struct FrontAnchor { pub mid: str, pub offset: u64 }
+
+/// Splits before percent-decoding, so that `%3F` and `%23` stay in the path: the length of the path of
+/// `url`, before its query and its fragment.
+pub fn path_len(url: str) -> u64 { url.find_byte_from(0, { byte => byte == '?' || byte == '#' }) ?? url.len() }
+
+/// Whether a link destination starts with a URL scheme, as an absolute URL does.
+pub fn has_scheme(destination: str) -> bool {
+    for i in 0..destination.len() {
+        let byte = destination.byte(i)
+        if byte == ':' { return i > 0 }
+        let letter = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
+        let other = (byte >= '0' && byte <= '9') || byte == '+' || byte == '-' || byte == '.'
+        if !letter && (i == 0 || !other) { return false }
+    }
+    false
+}
+
+/// Where the Markdown of `text` starts: after a UTF-8 byte order mark and a YAML front matter block. Also
+/// the MID anchor lines of that block.
+pub fn front_matter(text: str) -> (u64, Vec<FrontAnchor>) {
+    let bom: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    let at = line_end(text, bom)
+    if !is_fence(text[bom..at]) { return (bom, []) }
+    let anchors: Vec<FrontAnchor> = []
+    while at < text.len() {
+        let end = line_end(text, at)
+        let line: view str = text[at..end]
+        if is_fence(line) { return (end, anchors) }
+        if anchor_line(line) is .Some(mid) { anchors.push(FrontAnchor { mid: mid.to_owned(), offset: at }) }
+        at = end
+    }
+    (bom, [])
+}
+
+priv fn is_fence(line: str) -> bool { line.starts_with("---") && textnorm.trim_end(line) == 3 }
+
+/// `text` with each lone CR read as LF. CommonMark ends a line at either, but the parser does not end
+/// fenced code, indented code or an HTML block at a lone CR. One byte replaces one byte, so every offset
+/// stays that of the file.
+priv fn lone_cr_as_lf(text: str) -> str {
+    if !text.contains("\r") { return text.clone() }
+    let bytes = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        let lone = byte == '\r' && !(i + 1 < text.len() && text.byte(i + 1) == '\n')
+        bytes.push_byte(if lone { '\n' } else { byte })
+    }
+    // One ASCII byte for another, so nothing is replaced.
+    bytes.into_str_lossy()
+}
+
+const ANCHOR_START: str = "<a id=\""
+const ANCHOR_END: str = "\"></a>"
+/// The bytes of `<a id="<MID>"></a>`.
+const ANCHOR_LEN: u64 = 39
+
+/// The MID of `line` when it is a MID anchor on a line of its own: exactly `<a id="<MID>"></a>` between
+/// spaces, tabs and its line ending.
+pub fn anchor_line(line: str) -> Option<view str> from { line } {
+    let at = trim(line, 0, line.len())
+    if at.len() != ANCHOR_LEN || !line.matches_at(at.start(), ANCHOR_START) || !line.matches_at(at.end() - 6, ANCHOR_END) { return .None }
+    let mid: view str = line[at.start() + 7..at.end() - 6]
+    if textnorm.is_mid(mid) { .Some(mid) } else { .None }
+}
+
+/// Where the line that holds byte `at` ends, after its `\n`, `\r\n` or lone `\r`.
+pub fn line_end(text: str, at: u64) -> u64 {
+    let end = text.find_byte_from(at, { byte => byte == '\n' || byte == '\r' }) ?? { return text.len() }
+    if text.matches_at(end, "\r\n") { end + 2 } else { end + 1 }
+}
+
+/// The line endings in `text`: LF, CRLF or a lone CR each.
+pub fn line_count(text: str) -> u64 {
+    let count: u64 = 0
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if byte == '\n' || (byte == '\r' && !text.matches_at(i + 1, "\n")) { count += 1 }
+    }
+    count
+}
+
+/// Whether `line`, with its line ending, holds only spaces and tabs.
+pub fn is_blank(line: str) -> bool { trim(line, 0, line.len()).len() == 0 }
+
+/// The bytes `start..end` of `text` without the spaces, tabs and line endings around their text.
+priv fn trim(text: str, start: u64, end: u64) -> engine.Span {
+    let (from, to) = (start, end)
+    while from < to && blank(text.byte(from)) { from += 1 }
+    while to > from && blank(text.byte(to - 1)) { to -= 1 }
+    span_of(from, to)
+}
+
+priv fn blank(byte: u8) -> bool { byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n' }
+
+/// `start..end`, where `end` is never before `start`.
+priv fn span_of(start: u64, end: u64) -> engine.Span {
+    let .Some(span) = engine.Span.new(start, end) else { return span_of(start, start) }
+    span
+}

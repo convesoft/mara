@@ -50,3 +50,7 @@ Ruled out: `client_tests.blood` among the host tests. Blood takes `Env.Fixed` fo
 - A start without standard input no longer overwrites the lock's descriptor: the program opens `/dev/null` first.
 - The build is read with `stat` of `/proc/self/exe`, so a program of mode 0111 serves too.
 - `dev verify daemon` has 3 new cases for both builds, 96 checks in all. All 3 fail on the program before.
+
+## Digest (from mara-4q8znw)
+
+`Build::key` in `crates/mara/src/daemon.rs` hashes four parts with `KeyHasher.unnamed()` and `bytes` of `blood/engine/digest.blood`: the version, the raw bytes of the canonical path of the executable, its size in decimal digits, and its modification time as `<seconds>.<nanoseconds>` with nine digits after the point. The key is the digest's text. `dev verify digest` compares the form of the stream, not these four values: check them against the runtime directory that the Rust executable makes.

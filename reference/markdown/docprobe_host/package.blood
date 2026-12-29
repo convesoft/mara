@@ -1,0 +1,7 @@
+/// The native program of `docprobe`: records on stdin, and the argument `full` for whole answers.
+Package {
+    name: "docprobe_host"
+    entry: "docprobe_host.main"
+    caps: [.Env, .Stdio]
+    deps: [Dep { name: "docprobe", caps: [] }]
+}

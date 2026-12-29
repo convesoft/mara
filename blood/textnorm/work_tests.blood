@@ -1,0 +1,38 @@
+namespace textnorm
+
+priv fn repeated(part: str, count: u64) -> str {
+    let text = "Α"
+    for _ in 0..count { text.push(part) }
+    text.push("Σ")
+    text
+}
+
+/// The steps that each operation takes on `text` in Blood's own machine.
+priv fn work(text: str) -> [u64; 5] {
+    let start = std.perf.steps()
+    let _ = lower(text)
+    let lowered = std.perf.steps()
+    let _ = nfc(text)
+    let composed = std.perf.steps()
+    let _ = label_key(text)
+    let folded = std.perf.steps()
+    let _ = words(text)
+    let split = std.perf.steps()
+    let _ = trimmed(text)
+    let end = std.perf.steps()
+    [lowered - start, composed - lowered, folded - composed, split - folded, end - split]
+}
+
+// Only a test with a tape runs in that machine, which counts steps. It draws nothing. Blood keeps
+// no verdict of a test that reads the count, so it stands apart from the pure tests.
+// @mara verifies ADR-PORT-TEXT
+test "the work grows in step with the text" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    // Runs that a rescan would make quadratic: ignorable scalars around sigmas, marks in falling
+    // order of class, marks of one class, letters to compose, white space and expanding folds.
+    let parts = ["Σ'", "'", "\u{345}\u{301}\u{316}\u{334}", "\u{301}", "e\u{301}", "\u{3000}", "ΐ "]
+    let part = parts[seed % parts.len()]
+    let (once, twice) = (work(repeated(part, 100)), work(repeated(part, 200)))
+    assert once[0] > 100 && work(repeated(part, 100)) == once
+    for i in 0..5u64 { assert twice[i] * 10 <= once[i] * 21 }
+}

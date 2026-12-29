@@ -1,0 +1,125 @@
+/// Link labels, backslash escapes and character references.
+namespace cmark
+
+/// The character reference at `at`: its length and value, or length 0.
+priv fn entity(b: [u8], at: u64) -> (u64, str) {
+    let i = at + 1
+    if is_at(b, i, '#') {
+        i += 1
+        let hex = i < b.len && (b[i] | 0x20) == 'x'
+        if hex { i += 1 }
+        let (n, value) = number(b, i, if hex { 6 } else { 7 }, hex)
+        i += n
+        if n == 0 || !is_at(b, i, ';') { return (0, "") }
+        let valid = value != 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff)
+        return (i + 1 - at, std.text.from_scalar(if valid { value.to_u32() } else { 0xfffd }))
+    }
+    while i < b.len && is_alnum(b[i]) { i += 1 }
+    if !is_at(b, i, ';') || i == at + 1 { return (0, "") }
+    let (lo, hi) = (0u64, ENTITIES.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        match order(ENTITIES[mid].0, b[at + 1..i]) {
+            .Less => lo = mid + 1
+            .Greater => hi = mid
+            .Equal => return (i + 1 - at, ENTITIES[mid].1.clone())
+        }
+    }
+    (0, "")
+}
+
+/// The order of the bytes of `name` and `written`.
+priv fn order(name: str, written: [u8]) -> Ordering {
+    for i in 0..std.num.min(name.len(), written.len) {
+        if name.byte(i) != written[i] { return name.byte(i).cmp(written[i]) }
+    }
+    name.len().cmp(written.len)
+}
+
+/// `b[s..e]` without backslash escapes, character references and carriage returns.
+priv fn unescape(b: [u8], s: u64, e: u64, table: bool) -> str {
+    let plain = for i in s..e { if b[i] == '\\' || b[i] == '&' || b[i] == '\r' { break false } } else { true }
+    if plain { return text_of(b, s, e) }
+    let src = b[0..e]
+    let out = std.bytes.Bytes.new()
+    let mark = s
+    let i = s
+    while i < e {
+        if src[i] == '\\' && table && has(src, i + 1, "\\|") { out.push_bytes(src[mark..i]); mark = i + 2; i += 3; continue }
+        if src[i] == '\\' && i + 1 < e && is_ascii_punctuation(src[i + 1]) { out.push_bytes(src[mark..i]); mark = i + 1; i += 2; continue }
+        if src[i] == '&' {
+            let (n, value) = entity(src, i)
+            if n > 0 { out.push_bytes(src[mark..i]); out.push_str(value); i += n; mark = i; continue }
+        }
+        if src[i] == '\r' { out.push_bytes(src[mark..i]); mark = i + 1 }
+        i += 1
+    }
+    out.push_bytes(src[mark..e])
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// What a line ending in a label does: end the label, pass the container markers, or pass them unless a block starts there.
+@derive(Copy, Eq)
+priv enum Breaks { Refuse, Skip, Block }
+
+/// The label after `[`: the length of its source without `]`, and its text with each run of white space as one space.
+priv fn label_at(t: Tree, b: [u8], at: u64, breaks: Breaks, table: bool) -> Option<(u64, str)> {
+    let out = std.bytes.Bytes.new()
+    let mark = at
+    let i = at
+    let empty = true
+    let size: u64 = 0
+    loop {
+        if size >= 1000 || i >= b.len { return .None }
+        let c = b[i]
+        if c == '[' { return .None }
+        if c == ']' { break }
+        if c == '|' && table && i > at && b[i - 1] == '\\' {
+            // Here `\\|`: the escaped backslash was passed as a pair.
+            if i > mark { out.push_bytes(b[mark..i - 1]) }
+            out.push_byte('|')
+            i += 1
+            empty = false
+            mark = i
+        } else if c == '\\' && table && is_at(b, i + 1, '|') {
+            out.push_bytes(b[mark..i])
+            out.push_byte('|')
+            i += 2
+            size += 1
+            empty = false
+            mark = i
+        } else if c == '\\' && i + 1 >= b.len { return .None }
+        else if c == '\\' && is_ascii_punctuation(b[i + 1]) { i += 2; size += 2; empty = false }
+        else if is_space(c) {
+            let from = i
+            let (width, lines) = (0u64, 0u64)
+            while i < b.len && is_space(b[i]) {
+                if eol(b, i) is .Some(n) {
+                    lines += 1
+                    if lines > 1 { return .None }
+                    let .Some(next) = after_break(t, b, i + n, breaks) else { return .None }
+                    i = next
+                    width += 2
+                } else { width += if b[i] == ' ' { 1 } else { 2 }; i += 1 }
+            }
+            if width > 1 { out.push_bytes(b[mark..from]); out.push_byte(' '); mark = i; size += i - from } else { size += 1 }
+        } else { empty = false; i += 1; if c >= 0x80 { size += 1 } }
+    }
+    if empty { return .None }
+    out.push_bytes(b[mark..i])
+    let text = out.view_of()
+    let (s, e) = (0u64, text.len)
+    while s < e && trimmed(text[s]) { s += 1 }
+    while e > s && trimmed(text[e - 1]) { e -= 1 }
+    .Some((i - at, text_of(text, s, e)))
+}
+priv fn trimmed(c: u8) -> bool { c == ' ' || c == '\r' || c == '\n' || c == '\t' }
+
+priv fn after_break(t: Tree, b: [u8], at: u64, breaks: Breaks) -> Option<u64> {
+    if breaks == .Refuse { return .None }
+    let line = line_at(at)
+    let count = containers(t, b, mut line)
+    if breaks == .Skip || space(b, mut line, 4) { return .Some(line.ix) }
+    let current = count == t.spine.len()
+    if interrupts(t, b, line.ix, current) || (current && setext(b, line.ix).1 > 0) { .None } else { .Some(line.ix) }
+}

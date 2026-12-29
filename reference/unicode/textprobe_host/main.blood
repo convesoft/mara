@@ -1,0 +1,11 @@
+namespace textprobe_host
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let scalars = std.os.args().len() > 0
+        let input = if scalars { std.bytes.Bytes.new() }
+            else { std.sys.Stdio.read_all_bytes(std.u64.MAX)? }
+        std.sys.Stdio.write_out(textprobe.run(input, scalars).view_of())?
+        0
+    }
+}

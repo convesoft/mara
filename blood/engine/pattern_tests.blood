@@ -1,0 +1,66 @@
+namespace engine.pattern
+
+/// The paths of `paths` whose match with `patterns` is not `wanted`.
+priv fn others(patterns: [str], paths: [str], wanted: bool) -> Vec<str> {
+    let compiled = Patterns.new(patterns)
+    let found: Vec<str> = []
+    for path in paths { if compiled.matches(path) != wanted { found.push(path.clone()) } }
+    found
+}
+
+// @mara verifies ADR-GITIGNORE-FILTERS-INPUTS
+test "the documented example matches at any depth" {
+    let patterns = ["docs/**/*.mara.md"]
+    assert others(patterns, ["docs/a.mara.md", "docs/x/a.mara.md", "docs/x/y/.mara.md", "docs/.hidden/a.mara.md"], true) == []
+    let not = ["a.mara.md", "notes/a.mara.md", "docs/a.md", "docs/a.mara.md/b", "documents/a.mara.md", "docs"]
+    assert others(patterns, not, false) == []
+}
+
+// @mara verifies ADR-GITIGNORE-FILTERS-INPUTS
+test "a star stays within one part" {
+    let patterns = ["*.mara.md", "docs/*/*.mara.md"]
+    assert others(patterns, ["a.mara.md", "docs/x/a.mara.md"], true) == []
+    assert others(patterns, ["docs/a.mara.md", "docs/x/y/a.mara.md", "x/a.mara.md"], false) == []
+}
+
+// @mara verifies ADR-GITIGNORE-FILTERS-INPUTS
+test "a double star matches any number of parts" {
+    assert others(["**/*.mara.md"], ["a.mara.md", "x/y/z/a.mara.md"], true) == []
+    assert others(["docs/**"], ["docs/a", "docs/a/b/c"], true) == []
+    assert others(["a/**/**/b"], ["a/b", "a/x/y/b"], true) == []
+    assert others(["a/**/**/b"], ["a/x/y/c"], false) == []
+    // `**` inside a part is two stars.
+    assert others(["a**.md"], ["abc.md"], true) == []
+    assert others(["a**.md"], ["a/b.md"], false) == []
+}
+
+// @mara verifies ADR-GITIGNORE-FILTERS-INPUTS
+test "wildcards match characters and everything else is literal" {
+    let patterns = ["d?cs/[a]{b,c}.mara.md", "é?/*ü*.mara.md"]
+    let matching = [
+        "docs/[a]{b,c}.mara.md", "dxcs/[a]{b,c}.mara.md", "éñ/xüy.mara.md", "éa/ü.mara.md", "é€/€ü.mara.md", "é𝄞/𝄞ü.mara.md",
+    ]
+    assert others(patterns, matching, true) == []
+    assert others(patterns, ["docs/ab.mara.md", "é/ü.mara.md", "éñ/xu.mara.md"], false) == []
+    assert others(["*a*a*b"], ["aaab", "xaxxaxb"], true) == []
+    assert others(["*a*a*b"], ["aab ", "ab"], false) == []
+}
+
+// @mara verifies ADR-GITIGNORE-FILTERS-INPUTS
+test "a path without wildcards matches itself" {
+    assert others(["docs/index.mara.md"], ["docs/index.mara.md"], true) == []
+    assert others(["docs/index.mara.md"], ["docs/index.mara.mdx", "docs/Index.mara.md"], false) == []
+}
+
+// @mara verifies ADR-GITIGNORE-FILTERS-INPUTS
+test "a walk knows which pattern matched and whether one can still match below" {
+    let patterns = Patterns.new(["docs/*.md", "docs/**"])
+    let docs = patterns.after("docs")
+    // `**` matches no part too.
+    assert patterns.first_match(docs) is .Some(1) && patterns.can_continue(docs)
+    let page = patterns.advance(docs, "a.md")
+    assert patterns.first_match(page) is .Some(0)
+    assert patterns.is_match_among(page, 1, 2) && !patterns.is_match_among(page, 2, 9) && !patterns.is_match_among(page, 1, 1)
+    assert !patterns.can_continue(patterns.after("src")) && !patterns.is_match(patterns.start())
+    assert Patterns.new(["a/**/b"]).after("a/a/a") == Patterns.new(["a/**/b"]).after("a/x")
+}

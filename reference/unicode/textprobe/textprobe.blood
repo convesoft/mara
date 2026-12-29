@@ -1,0 +1,79 @@
+/// The answers that oracle.rs also prints, byte for byte.
+namespace textprobe
+
+/// With `scalars`, every scalar value alone and in contexts, without `input`. Otherwise every
+/// function on each record of `input`, ended by byte 0xff.
+pub fn run(input: [u8], scalars: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    if scalars {
+        push_scalars(mut out)
+        return out
+    }
+    let from: u64 = 0
+    for i in 0..input.len {
+        if input[i] == 0xff {
+            // The caller sends UTF-8, as every text of the engine.
+            push_record(std.text.from_utf8_lossy(input[from..i]), mut out)
+            from = i + 1
+        }
+    }
+    out
+}
+
+priv fn field(mut out: std.bytes.Bytes, name: str, value: str) {
+    out.push_str(name)
+    out.push_str(value)
+    out.push_byte(0xfe)
+}
+
+priv fn push_record(s: str, mut out: std.bytes.Bytes) {
+    field(mut out, "lower ", textnorm.lower(s))
+    field(mut out, "same ", if textnorm.is_lower(s) { "1" } else { "0" })
+    field(mut out, "nfc ", textnorm.nfc(s))
+    field(mut out, "fold ", textnorm.fold(s))
+    field(mut out, "key ", textnorm.label_key(s))
+    field(mut out, "name ", textnorm.label_name(s))
+    field(mut out, "mid ", if textnorm.is_mid(s) { "1" } else { "0" })
+    let t = textnorm.trimmed(s)
+    field(mut out, "trim ", s[t.start..t.end])
+    field(mut out, "ends ", "${textnorm.trim_start(s)} ${textnorm.trim_end(s)}")
+    let at: u64 = 0
+    while textnorm.next_word(s, at) is .Some(w) {
+        field(mut out, "at ", "${w.start} ${w.end}")
+        at = w.end
+    }
+    for w in textnorm.words(s) { field(mut out, "word ", w) }
+    out.push_byte(0xff)
+}
+
+priv fn push_scalars(mut out: std.bytes.Bytes) {
+    for v in 0u32..0x110000 {
+        if v >= 0xd800 && v < 0xe000 { continue }
+        let c = std.text.from_scalar(v)
+        out.push_u64(v.to_u64())
+        out.push_byte(if std.text.is_alphanumeric(std.text.Char(v)) { 'w' } else { '-' })
+        out.push_byte(if std.text.is_whitespace(std.text.Char(v)) { 's' } else { '-' })
+        // Whether `c` lets, stops or makes a final sigma: after it, between it and a letter, and
+        // before it.
+        for text in ["aΣ$c", "aΣ${c}b", "${c}Σ", "a${c}Σ"] {
+            out.push_byte(if textnorm.lower(text).contains("ς") { '1' } else { '0' })
+        }
+        change(mut out, 'l', c, textnorm.lower(c))
+        change(mut out, 'k', c, textnorm.label_key(c))
+        change(mut out, 'n', c, textnorm.nfc(c))
+        // Composition with a mark after it, with a letter before it, and its class among marks of
+        // classes 1, 220 and 230.
+        for text in ["$c\u{301}", "e$c", "a\u{301}\u{316}$c\u{334}\u{308}"] {
+            change(mut out, 'c', text, textnorm.nfc(text))
+        }
+        out.push_byte(0xff)
+    }
+}
+
+priv fn change(mut out: std.bytes.Bytes, tag: u8, before: str, after: str) {
+    if before != after {
+        out.push_byte(tag)
+        out.push_str(after)
+    }
+    out.push_byte(0xfe)
+}

@@ -1,0 +1,399 @@
+/// Tokens and the grammar pass, after `toml_parser` 1.1.5 (MIT OR Apache-2.0, the toml-rs authors).
+///
+/// The crate reports the first grammar error of the whole file before any error in a string, number, key or
+/// table. It recovers and goes on, but its caller keeps only that first error, so this pass stops there.
+namespace tomlread
+
+/// Bytes `start..end` of the file, a BOM included.
+@derive(Copy, Eq)
+pub struct Span { pub start: u64, pub end: u64 }
+
+/// The first error. `at` is `.None` only where the crate gives no place.
+pub struct Fault { pub at: Option<Span>, pub message: str }
+
+priv fn fault(start: u64, end: u64, message: str) -> Fault { Fault { at: .Some(Span { start, end }), message: message.clone() } }
+
+@derive(Copy, Eq)
+priv enum Kind { Dot, Equals, Comma, OpenSquare, CloseSquare, OpenCurly, CloseCurly, Space, Comment, Newline, Literal, Basic, MlLiteral, MlBasic, Atom, Eof }
+
+@derive(Copy)
+priv struct Token { kind: Kind, at: Span }
+
+@derive(Copy, Eq)
+priv enum What { TableOpen, ArrayTableOpen, TableClose, InlineOpen, InlineClose, ArrayOpen, ArrayClose, Key, KeySep, KeyValSep, Scalar, ValueSep }
+
+/// A step of the document. `form` tells how a key or scalar is written; `Atom` is unquoted.
+@derive(Copy)
+priv struct Event { what: What, form: Kind, at: Span }
+
+/// Containers that a value may nest, and the segments a key may have less one.
+priv const DEPTH: u64 = 80
+
+priv fn seek(s: [u8], from: u64, stop: (u8) -> bool) -> u64 {
+    let i = from
+    while i < s.len && !stop(s[i]) { i += 1 }
+    i
+}
+priv fn triple(s: [u8], i: u64, quote: u8) -> bool { i + 2 < s.len && s[i] == quote && s[i + 1] == quote && s[i + 2] == quote }
+
+/// One past the quoted token at `i`. A token without its closing quote ends at the line or file end.
+priv fn quoted_end(s: [u8], i: u64) -> (u64, Kind) {
+    let quote = s[i]
+    let basic = quote == '"'
+    if triple(s, i, quote) {
+        let at = i + 3
+        while at < s.len && !triple(s, at, quote) {
+            let escape = basic && s[at] == '\\'
+            at += 1
+            if escape && at < s.len && (s[at] == '\\' || s[at] == '"') { at += 1 }
+        }
+        if at < s.len {
+            at += 3
+            for _ in 0..2 { if at < s.len && s[at] == quote { at += 1 } }
+        }
+        return (at, if basic { Kind.MlBasic } else { Kind.MlLiteral })
+    }
+    let at = i + 1
+    while at < s.len && s[at] != quote && s[at] != '\n' {
+        let escape = basic && s[at] == '\\'
+        at += 1
+        if escape && at < s.len && (s[at] == '\\' || s[at] == '"') { at += 1 }
+    }
+    if at < s.len && s[at] == quote { at += 1 }
+    (at, if basic { Kind.Basic } else { Kind.Literal })
+}
+
+priv fn lex(s: [u8]) -> Vec<Token> {
+    let tokens: Vec<Token> = Vec.with_capacity(s.len / 7 * 2 + 1)
+    let i: u64 = if s.len >= 3 && s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF { 3 } else { 0 }
+    while i < s.len {
+        let (end, kind): (u64, Kind) = match s[i] {
+            '.' => (i + 1, .Dot),
+            '=' => (i + 1, .Equals),
+            ',' => (i + 1, .Comma),
+            '[' => (i + 1, .OpenSquare),
+            ']' => (i + 1, .CloseSquare),
+            '{' => (i + 1, .OpenCurly),
+            '}' => (i + 1, .CloseCurly),
+            ' ' | '\t' => (seek(s, i, { b => b != ' ' && b != '\t' }), .Space),
+            '#' => (seek(s, i, { b => b == '\r' || b == '\n' }), .Comment),
+            '\n' => (i + 1, .Newline),
+            '\r' => (if i + 1 < s.len && s[i + 1] == '\n' { i + 2 } else { i + 1 }, .Newline),
+            '\'' | '"' => quoted_end(s, i),
+            _ => (seek(s, i, { b => b == '.' || b == '=' || b == ',' || b == '[' || b == ']' || b == '{' || b == '}' || b == ' ' || b == '\t' || b == '#' || b == '\r' || b == '\n' }), .Atom),
+        }
+        tokens.push(Token { kind, at: Span { start: i, end } })
+        i = end
+    }
+    tokens.push(Token { kind: .Eof, at: Span { start: i, end: i } })
+    tokens
+}
+
+priv struct Grammar { tokens: Vec<Token>, next: u64, depth: u64, events: Vec<Event> }
+
+priv fn peek(g: Grammar) -> Token { g.tokens[if g.next < g.tokens.len() { g.next } else { g.tokens.len() - 1 }] }
+priv fn take(mut g: Grammar) -> Token {
+    let t = peek(g)
+    if g.next < g.tokens.len() { g.next += 1 }
+    t
+}
+priv fn eat(mut g: Grammar, kind: Kind) -> Option<Token> { if peek(g).kind == kind { .Some(take(mut g)) } else { .None } }
+priv fn emit(mut g: Grammar, what: What, start: u64, end: u64) { g.events.push(Event { what, form: .Atom, at: Span { start, end } }) }
+priv fn emit_text(mut g: Grammar, what: What, t: Token) { g.events.push(Event { what, form: t.kind, at: t.at }) }
+/// Where the last token that is no blank or comment ends.
+priv fn last_end(g: Grammar) -> u64 {
+    let i = g.next
+    while i > 0 {
+        i -= 1
+        let t = g.tokens[i]
+        if !(t.kind is .Space | .Comment | .Newline | .Eof) { return t.at.end }
+    }
+    0
+}
+priv fn enter(mut g: Grammar, what: What, t: Token) fails { Fault } {
+    g.depth += 1
+    if g.depth > DEPTH { fail fault(t.at.start, t.at.end, "cannot recurse further; max recursion depth met") }
+    emit(mut g, what, t.at.start, t.at.end)
+}
+priv fn leave(mut g: Grammar, what: What, t: Token) {
+    g.depth -= 1
+    emit(mut g, what, t.at.start, t.at.end)
+}
+priv fn newline(s: [u8], t: Token) fails { Fault } {
+    if s[t.at.start] == '\r' && t.at.end - t.at.start == 1 { fail fault(t.at.end, t.at.end, "carriage return must be followed by newline, expected newline") }
+}
+/// A comment runs to a line end or the file end, so nothing else can follow it.
+priv fn comment(mut g: Grammar, s: [u8], t: Token) fails { Fault } {
+    let bad = seek(s[0..t.at.end], t.at.start, { b => (b < 0x20 && b != '\t') || b == 0x7F })
+    if bad < t.at.end { fail fault(bad, bad, "invalid comment character, expected printable characters") }
+    if eat(mut g, .Newline) is .Some(n) { newline(s, n)? }
+}
+priv fn line_end(mut g: Grammar, s: [u8]) fails { Fault } {
+    let _ = eat(mut g, .Space)
+    let t = take(mut g)
+    match t.kind {
+        .Comment => comment(mut g, s, t)?,
+        .Newline => newline(s, t)?,
+        .Eof => {},
+        _ => fail fault(t.at.start, t.at.start, "unexpected key or value, expected newline, `#`"),
+    }
+}
+
+/// The key segments after the first. A missing segment is an empty key, which the reading pass refuses,
+/// unless the grammar fails first. Returns whether the last segment is there.
+priv fn more_keys(mut g: Grammar) -> bool {
+    let _ = eat(mut g, .Space)
+    while eat(mut g, .Dot) is .Some(dot) {
+        emit(mut g, .KeySep, dot.at.start, dot.at.end)
+        loop {
+            let t = peek(g)
+            match t.kind {
+                .Space => { let _ = take(mut g) },
+                .Dot => {
+                    let _ = take(mut g)
+                    emit(mut g, .Key, t.at.start, t.at.start)
+                    emit(mut g, .KeySep, t.at.start, t.at.end)
+                },
+                .Literal | .Basic | .MlLiteral | .MlBasic | .Atom => {
+                    let _ = take(mut g)
+                    emit_text(mut g, .Key, t)
+                    let _ = eat(mut g, .Space)
+                    break
+                },
+                _ => {
+                    emit(mut g, .Key, t.at.start, t.at.start)
+                    return false
+                },
+            }
+        }
+    }
+    true
+}
+/// A key from its first token on, which `t` is. `false` when its last segment is missing.
+priv fn key(mut g: Grammar) -> bool {
+    loop {
+        let t = peek(g)
+        match t.kind {
+            .Space => { let _ = take(mut g) },
+            .Dot => {
+                let _ = take(mut g)
+                emit(mut g, .Key, t.at.start, t.at.start)
+                emit(mut g, .KeySep, t.at.start, t.at.end)
+            },
+            .Literal | .Basic | .MlLiteral | .MlBasic | .Atom => {
+                let _ = take(mut g)
+                emit_text(mut g, .Key, t)
+                return more_keys(mut g)
+            },
+            _ => {
+                emit(mut g, .Key, t.at.start, t.at.start)
+                return false
+            },
+        }
+    }
+}
+
+priv fn header(mut g: Grammar, s: [u8], open: Token) fails { Fault } {
+    let array = false
+    if eat(mut g, .OpenSquare) is .Some(second) {
+        array = true
+        emit(mut g, .ArrayTableOpen, open.at.start, second.at.end)
+    } else { emit(mut g, .TableOpen, open.at.start, open.at.end) }
+    let valid = key(mut g)
+    let _ = eat(mut g, .Space)
+    if eat(mut g, .CloseSquare) is .Some(close) {
+        let end = close.at.end
+        if array {
+            let .Some(second) = eat(mut g, .CloseSquare) else { fail fault(end, end, "unclosed array table, expected `]`") }
+            end = second.at.end
+        }
+        emit(mut g, .TableClose, close.at.start, end)
+        line_end(mut g, s)?
+        return
+    }
+    if valid {
+        let i = g.next - 1
+        while i > 0 && g.tokens[i].kind is .Space { i -= 1 }
+        let end = g.tokens[i].at.end
+        fail fault(end, end, if array { "unclosed array table, expected `]]`" } else { "unclosed table, expected `]`" })
+    }
+    // The empty key fails later. Until then the rest of the line can hold a grammar error of its own.
+    loop {
+        let t = take(mut g)
+        match t.kind {
+            .Comment => { comment(mut g, s, t)?; return },
+            .Newline => { newline(s, t)?; return },
+            .Eof => return,
+            _ => {},
+        }
+    }
+}
+
+priv fn statement(mut g: Grammar, s: [u8], first: Token) fails { Fault } {
+    let dot = first.kind is .Dot
+    if dot {
+        emit(mut g, .Key, first.at.start, first.at.start)
+        g.next -= 1
+    } else { emit_text(mut g, .Key, first) }
+    let _ = more_keys(mut g)
+    let t = peek(g)
+    if t.kind != Kind.Equals { fail fault(t.at.start, t.at.start, if dot { "missing value for key, expected `=`" } else { "key with no value, expected `=`" }) }
+    assigned(mut g, s, take(mut g))?
+}
+priv fn assigned(mut g: Grammar, s: [u8], equals: Token) fails { Fault } {
+    emit(mut g, .KeyValSep, equals.at.start, equals.at.end)
+    let _ = eat(mut g, .Space)
+    let t = take(mut g)
+    match t.kind {
+        .Equals => fail fault(t.at.start, t.at.end, "extra `=`, expected nothing"),
+        .Comment | .Comma | .Newline | .Eof | .Space => {
+            emit(mut g, .Scalar, t.at.start, t.at.start)
+            g.next -= 1
+        },
+        .OpenCurly => inline_table(mut g, s, t)?,
+        .CloseCurly => fail fault(t.at.start, t.at.start, "missing inline table opening, expected `{`"),
+        .OpenSquare => array(mut g, s, t)?,
+        .CloseSquare => fail fault(t.at.start, t.at.start, "missing array opening, expected `[`"),
+        _ => scalar(mut g, t),
+    }
+    line_end(mut g, s)?
+}
+/// An unquoted scalar takes in dots, and a space before more of it, as in a date and time.
+priv fn scalar(mut g: Grammar, t: Token) {
+    if !(t.kind is .Dot | .Atom) { emit_text(mut g, .Scalar, t); return }
+    let end = t.at.end
+    loop {
+        let more = peek(g)
+        if more.kind is .Space && g.next + 1 < g.tokens.len() && g.tokens[g.next + 1].kind is .Atom {
+            end = g.tokens[g.next + 1].at.end
+            g.next += 2
+        } else if more.kind is .Dot | .Atom {
+            end = more.at.end
+            g.next += 1
+        } else { break }
+    }
+    emit(mut g, .Scalar, t.at.start, end)
+}
+
+priv fn array(mut g: Grammar, s: [u8], open: Token) fails { Fault } {
+    enter(mut g, .ArrayOpen, open)?
+    let needs_value = true
+    loop {
+        let t = take(mut g)
+        if !needs_value && !(t.kind is .Comment | .Space | .Newline | .Eof | .Comma | .Equals | .CloseSquare) {
+            fail fault(t.at.start, t.at.start, "missing comma between array elements, expected `,`")
+        }
+        match t.kind {
+            .Comment => comment(mut g, s, t)?,
+            .Space => {},
+            .Newline => newline(s, t)?,
+            .Eof => {
+                let end = last_end(g)
+                fail fault(end, end, "unclosed array, expected `]`")
+            },
+            .Comma => {
+                if needs_value { fail fault(t.at.start, t.at.end, "extra comma in array, expected value") }
+                emit(mut g, .ValueSep, t.at.start, t.at.end)
+                needs_value = true
+            },
+            .Equals => fail fault(t.at.start, t.at.end, "unexpected `=` in array, expected value, `]`"),
+            .CloseCurly => fail fault(t.at.start, t.at.start, "missing inline table opening, expected `{`"),
+            .CloseSquare => { leave(mut g, .ArrayClose, t); return },
+            .OpenCurly => { inline_table(mut g, s, t)?; needs_value = false },
+            .OpenSquare => { array(mut g, s, t)?; needs_value = false },
+            _ => { scalar(mut g, t); needs_value = false },
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Needs { Key, Equals, Value, Comma }
+priv fn wanted(what: str, needs: Needs) -> str {
+    let next = match needs { .Key => "key", .Equals => "`=`", .Value => "value", .Comma => "`,`" }
+    "$what, expected $next"
+}
+priv fn inline_table(mut g: Grammar, s: [u8], open: Token) fails { Fault } {
+    enter(mut g, .InlineOpen, open)?
+    let needs: Needs = .Key
+    loop {
+        let t = take(mut g)
+        let start = t.at.start
+        match t.kind {
+            .Comment => comment(mut g, s, t)?,
+            .Space => {},
+            .Newline => newline(s, t)?,
+            .Eof => {
+                let end = last_end(g)
+                fail fault(end, end, "unclosed inline table, expected `}`")
+            },
+            .Comma => {
+                if !(needs is .Comma) { fail fault(start, start, wanted("extra comma in inline table", needs)) }
+                emit(mut g, .ValueSep, start, t.at.end)
+                needs = .Key
+            },
+            .Equals => {
+                if needs is .Value | .Comma { fail fault(start, start, wanted("extra assignment between key-value pairs", needs)) }
+                if needs is .Key { emit(mut g, .Key, start, start) }
+                emit(mut g, .KeyValSep, start, t.at.end)
+                needs = .Value
+            },
+            .OpenCurly | .OpenSquare => {
+                if needs is .Key | .Comma { fail fault(start, start, wanted("missing key for inline table element", needs)) }
+                if needs is .Equals { fail fault(start, start, wanted("missing assignment between key-value pairs", needs)) }
+                if t.kind is .OpenCurly { inline_table(mut g, s, t)? } else { array(mut g, s, t)? }
+                needs = .Comma
+            },
+            .CloseCurly => {
+                // A key without its value leaves an empty quoted string, which the reading pass refuses.
+                if needs is .Equals { emit(mut g, .KeyValSep, start, start) }
+                if needs is .Equals | .Value { g.events.push(Event { what: .Scalar, form: .Literal, at: Span { start, end: start } }) }
+                leave(mut g, .InlineClose, t)
+                return
+            },
+            .CloseSquare => {
+                if needs is .Value { fail fault(start, start, "missing array opening, expected `[`") }
+                fail fault(start, start, wanted("invalid inline table element", needs))
+            },
+            _ => {
+                if needs is .Equals { fail fault(start, start, wanted("missing assignment between key-value pairs", needs)) }
+                if needs is .Comma { fail fault(start, start, wanted("missing comma between key-value pairs", needs)) }
+                if needs is .Value {
+                    scalar(mut g, t)
+                    needs = .Comma
+                } else {
+                    if t.kind is .Dot {
+                        emit(mut g, .Key, start, start)
+                        g.next -= 1
+                    } else { emit_text(mut g, .Key, t) }
+                    let _ = more_keys(mut g)
+                    needs = .Equals
+                }
+            },
+        }
+    }
+}
+
+priv fn events(s: [u8]) -> Vec<Event> fails { Fault } {
+    let tokens = lex(s)
+    let capacity = tokens.len()
+    let g = Grammar { tokens: move tokens, next: 0, depth: 0, events: Vec.with_capacity(capacity) }
+    loop {
+        let t = take(mut g)
+        let start = t.at.start
+        match t.kind {
+            .Eof => break,
+            .Space => {},
+            .Newline => newline(s, t)?,
+            .Comment => comment(mut g, s, t)?,
+            .OpenSquare => header(mut g, s, t)?,
+            .CloseSquare => fail fault(start, start, "missing table open, expected `[`"),
+            .Comma | .OpenCurly | .CloseCurly => fail fault(start, start, "invalid key-value pair, expected key"),
+            .Equals => {
+                emit(mut g, .Key, start, start)
+                assigned(mut g, s, t)?
+            },
+            _ => statement(mut g, s, t)?,
+        }
+    }
+    move g.events
+}

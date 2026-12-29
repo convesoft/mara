@@ -1,0 +1,17 @@
+# tree-sitter and Wasmtime as one static library with their C interfaces, built as `mara` in Rust
+# builds them. scripts/native/build.sh copies this and Cargo.lock of the repository, which decides
+# every version, so the requirement here is open.
+[package]
+name = "mara-grammars"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+tree-sitter = { version = "*", features = ["wasm"] }
+
+[workspace]

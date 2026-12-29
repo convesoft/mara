@@ -45,15 +45,10 @@ pub fn Build.key(build: Build) -> str {
     let (seconds, nanos) = build.modified
     // Nine digits, zeros first.
     let fraction = "${1_000_000_000 + nanos}"
-    let bytes = std.bytes.Bytes.new()
-    push_part(mut bytes, std.bytes.of_str(build.version))
-    push_part(mut bytes, build.executable)
-    push_part(mut bytes, std.bytes.of_str("${build.size}"))
-    push_part(mut bytes, std.bytes.of_str("$seconds.${fraction[1..fraction.len()]}"))
-    std.enc.hex_32(std.hash.blake3(bytes.view_of()))
-}
-
-priv fn push_part(mut out: std.bytes.Bytes, part: [u8]) {
-    out.push_u64_le(part.len)
-    out.push_bytes(part)
+    let key = engine.KeyHasher.unnamed()
+    key.bytes(std.bytes.of_str(build.version))
+    key.bytes(build.executable)
+    key.bytes(std.bytes.of_str("${build.size}"))
+    key.bytes(std.bytes.of_str("$seconds.${fraction[1..fraction.len()]}"))
+    "${key.finish()}"
 }

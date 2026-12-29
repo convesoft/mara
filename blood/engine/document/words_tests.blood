@@ -1,0 +1,263 @@
+namespace engine.document
+
+// The tests of `crates/mara-engine/src/document/tests.rs` for search words, links and references.
+
+/// The words that `zone` of the only item holds.
+priv fn zone_words(document: Document, zone: Zone) -> str {
+    let found: Vec<str> = []
+    for word in document.words { if word.postings.any({ posting => posting.zone == zone }) { found.push(word.text.clone()) } }
+    std.text.join(found, " ")
+}
+
+/// An item whose body is `body`, with `rows` after its `ID` row and `title` as its heading.
+priv fn item_with(title: str, rows: str, body: str) -> str {
+    "${anchor(A)}\n\n### $title\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-X |\n$rows\n$body"
+}
+
+// @mara verifies REQ-SOURCE-IS-PUBLISHED-FORM
+test "every kind of link is measured in full" {
+    assert parsed("[REQ-T][]\n\n[REQ-T]: #$A\n").mentions[0].span == span_of(0, 9)
+    let definitions = "\n[REQ-T]: #$A\n[ref]: b.mara.md#$A\n"
+    for link in ["[REQ-T][]", "[REQ-T][ref]", "[REQ-T]", "[REQ-T](#$A)", "<https://example.com/#$A>"] {
+        let text = "See $link.\n$definitions"
+        let found = [at(text, mention.span) for mention in parsed(text).mentions]
+        assert found == if link.starts_with("<") { [] } else { [link.clone()] }
+        let row = item(B, "B").replace("| Status | Draft |", "| Status | Draft |\n| Satisfies | $link |")
+        let whole = "$row$definitions"
+        let document = parsed(whole)
+        assert problems_of(document) == "" && document.items[0].rows[3].value == link
+        assert if document.items[0].rows[3].link is .Some(found) { at(whole, found.span) == link } else { false }
+    }
+}
+
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+test "words of documents and queries are normalized alike" {
+    let text = "Hello, WORLD-wide 42x ÄBC _x_ façade"
+    let query = textnorm.words(text)
+    assert query == ["hello", "world", "wide", "42x", "äbc", "x", "façade"]
+    query.sort()
+    assert [word.text.clone() for word in parsed(text).words] == query
+}
+
+priv fn zones(document: Document, word: str) -> str {
+    let found = ""
+    for posting in postings(document, word) {
+        found.push(match posting.node { .Item(index) => "$index", .Unit(_) => "unit" })
+        found.push(match posting.zone { .Id => "id ", .Title => "title ", .Heading => "heading ", .Metadata => "metadata ", .Body => "body " })
+    }
+    found
+}
+
+// @mara verifies REQ-SEARCH-RANKING
+test "each word is kept once per item and zone in the order of its bytes" {
+    let second = item(B, "Alpha").replace("Body of Alpha.", "Zeta and alpha, *alpha*.")
+    let document = parsed("${item(A, "Zeta zeta")}\n---\n\n$second")
+    assert zones(document, "alpha") == "1id 1title 1body "
+    assert zones(document, "zeta") == "0id 0title 0body 1body "
+    for i in 1..document.words.len() { assert document.words[i - 1].text < document.words[i].text }
+    assert Zone.Id.ranks_high() && Zone.Title.ranks_high() && Zone.Heading.ranks_high()
+    assert !Zone.Metadata.ranks_high() && !Zone.Body.ranks_high()
+}
+
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+test "every block boundary separates words" {
+    let body = "p1\n\np2\nsoft1\nsoft2  \nhard1\n\n#### head1\n\nafter1\n\n> quote1\n>\n> quote2\n\n```\ncode1\ncode2\n```\n\n- outer1\n  - inner1\n- outer2\n\n| c1 | c2 |\n| --- | --- |\n| c3 | c4 |\n\nhtml1<br>html2\n\nem*ph*asis co`de`span li[n](x)k\n\n1. ord1\n2. ord2\n"
+    let document = parsed(item_with("T", "", body))
+    assert zone_words(document, .Body) == "after1 c1 c2 c3 c4 code1 code2 codespan emphasis hard1 html1 html2 inner1 link ord1 ord2 outer1 outer2 p1 p2 quote1 quote2 soft1 soft2"
+    // A heading in the body ranks as a heading (REQ-SEARCH-RANKING).
+    assert zone_words(document, .Heading) == "head1"
+}
+
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+test "no destination or HTML is indexed" {
+    let rows = "| Description | See [label](https://secret.example/hidden) now |\n| Owner | [Whole](https://whole.example/x) |\n| Note | a <b>bold</b> c |\n"
+    let body = "![alt words](https://img.example/pic.png) and [ref text][r], [r] and\n<https://auto.example/page>.\n\n[r]: https://refdest.example/x\n"
+    let document = parsed(item_with("Title [tl](https://titledest.example/y)", rows, body))
+    assert problems_of(document) == ""
+    assert [row.text.clone() for row in document.items[0].rows] == ["Requirement", "REQ-X", "See label now", "Whole", "a bold c"]
+    assert zone_words(document, .Metadata) == "a bold c label now requirement see whole"
+    assert zone_words(document, .Title) == "title tl"
+    // The text of an autolink is its address, which is what GitHub shows.
+    assert zone_words(document, .Body) == "alt and auto example https page r ref text words"
+    for hidden in ["secret", "hidden", "img", "pic", "png", "refdest", "titledest", "b"] { assert postings(document, hidden).is_empty() }
+}
+
+/// Every boundary between search words in every place that search text is collected from: the title, a
+/// metadata value and the body. An empty text marks a place where Markdown cannot put that boundary,
+/// because a table cell and an ATX heading hold one line.
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+test "every boundary separates words in every place" {
+    for (title, value, body) in [
+        ("", "", "- alpha\n- beta"),
+        ("", "", "| alpha | beta |\n| --- | --- |"),
+        ("alpha\nbeta\n===", "", "alpha\nbeta"),
+        ("alpha\\\nbeta\n===", "", "alpha  \nbeta"),
+        ("### alpha<br>beta", "alpha<br>beta", "alpha<br>beta"),
+        ("", "", "- alpha\n  <!-- a comment -->\n  beta"),
+    ] {
+        let titled = "${anchor(A)}\n\n$title\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-X |\n\nBody.\n"
+        assert title.is_empty() || separates(titled, .Title)
+        assert value.is_empty() || separates(item_with("T", "| Description | $value |\n", "Body.\n"), .Metadata)
+        assert separates(item_with("T", "", "$body\n"), .Body)
+    }
+}
+
+/// Whether `zone` of the only item of `text` has `alpha` and `beta` as words of their own.
+priv fn separates(text: str, zone: Zone) -> bool {
+    let document = parsed(text)
+    let words = " ${zone_words(document, zone)} "
+    document.items.len() == 1 && words.contains(" alpha ") && words.contains(" beta ") && !words.contains(" alphabeta ")
+}
+
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+test "an HTML tag in a metadata value separates words" {
+    let document = parsed(item_with("T", "| Description | alpha<br>beta |\n", "Body.\n"))
+    assert document.items[0].rows[2].text == "alpha beta" && zone_words(document, .Metadata) == "alpha beta requirement"
+}
+
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+test "lowercase words keep the first source byte across Markdown and case changes" {
+    let text = item_with("T", "| Owner | ` a\\|βeta ` |\n", "café CAFÉ ΟΣ ος ǅ İ ` padded ` &#233;lan inter**nation**al.\n")
+    let document = parsed(text)
+    for (word, source) in [
+        ("βeta", "βeta"), ("café", "café"), ("ος", "ΟΣ"), ("ǆ", "ǅ"), ("i\u{307}", "İ")
+        ("padded", "padded"), ("élan", "&#233;"), ("international", "inter**")
+    ] {
+        let found = postings(document, word)
+        assert found.len() == 1 && found[0].at.to_u64() == place(text, source)
+    }
+}
+
+// @mara verifies REQ-SEARCH-RANKING
+test "nested headings are headings and each word keeps its source offset" {
+    let text = item_with("T", "| Owner | Ann Lee |\n", "> #### Quoted heading\n\n- ### Listed\n\nAn inter**nation**al `code` [link](https://x.example/dest) word.\n")
+    let document = parsed(text)
+    assert problems_of(document) == "" && zone_words(document, .Heading) == "heading listed quoted"
+    for (word, source) in [
+        ("international", "inter**"), ("code", "code`"), ("link", "link]"), ("word", "word."), ("quoted", "Quoted")
+        ("lee", "Lee |"), ("t", "T\n"), (A.lower(), A.clone())
+    ] { assert text.matches_at(postings(document, word)[0].at.to_u64(), source) }
+}
+
+/// Where the first `needle` of `text` stands.
+priv fn spot(text: str, needle: str) -> engine.Span {
+    let start = place(text, needle)
+    span_of(start, start + needle.len())
+}
+
+// @mara verifies ADR-LINK-DESTINATION-SPELLING
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+test "every reference is recorded with what resolves it, and the blocks" {
+    let text = "---\nx: 1\n---\nSee [a][r], [r][], [R], [inline](#$A), ![img][r], <https://x.test> and a note[^n].\n\n[r]: #$B \"Title\"\n[r]: #$C\n\n[^n]: The note.\n\n- one\n- two\n"
+    let document = parsed(text)
+    let first = spot(text, "[r]: #$B \"Title\"")
+    let note = spot(text, "[^n]: The note.")
+    let shown: Vec<str> = []
+    for each in document.references {
+        let by = if each.definition is .Some(span) { if span == first { "first" } else if span == note { "note" } else { "other" } } else { "none" }
+        shown.push("${each.kind} ${at(text, each.span)} ${each.destination} ${each.title} $by")
+    }
+    assert shown == [
+        "ReferenceKind.Link [a][r] #$B Title first"
+        "ReferenceKind.Link [r][] #$B Title first"
+        "ReferenceKind.Link [R] #$B Title first"
+        "ReferenceKind.Link [inline](#$A) #$A  none"
+        "ReferenceKind.Image ![img][r] #$B Title first"
+        "ReferenceKind.Link <https://x.test> https://x.test  none"
+        "ReferenceKind.Footnote [^n] n  note"
+    ]
+    assert document.references[3].inline_close == .Some(place(text, "](#$A"))
+    let paragraph = span_of(place(text, "See"), place(text, "[^n].") + 5)
+    assert document.blocks == [paragraph, note, span_of(place(text, "- one"), text.len() - 1)]
+    // A later definition of a label resolves nothing.
+    assert document.definitions == [first]
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+// @mara verifies ADR-PORT-TEXT
+test "footnotes keep the label as written and the first matching definition" {
+    for (first, source, label) in [
+        ("note", "NOTE", "NOTE"), ("straße", "STRASSE", "STRASSE"), ("SS", "ß", "ß"), ("ß", "SS", "SS"), ("σ", "ς", "ς")
+        ("die  straße", " die\t STRASSE ", "die STRASSE"), ("ss", "\u{1df95}", "\u{1df95}")
+    ] {
+        let definition = "[^$first]: First."
+        let text = "See [^$source].\n\n$definition\n\n[^$label]: Later.\n"
+        let document = parsed(text)
+        assert document.references.len() == 1
+        let reference: view Reference = document.references[0]
+        assert reference.kind == .Footnote && at(text, reference.span) == "[^$source]" && reference.destination == label
+        assert if reference.definition is .Some(span) { at(text, span) == definition } else { false }
+        let start = place(text, definition)
+        assert if document.footnotes.at(start) is .Some(note) { note.matches == 2 } else { false }
+        assert document.footnotes.at(start + 1) is .None
+    }
+}
+
+// @mara verifies ADR-PORT-TEXT
+// @mara verifies ADR-PORT-SPANS
+test "a link finds a definition whose label folds alike" {
+    let document = parsed("[\u{1df95}] [ẞ][] [x][SS]\n\n[ss]: /u\n")
+    assert [reference.destination.clone() for reference in document.references] == ["/u", "/u", "/u"]
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+test "equal notes at other places have equal events" {
+    let document = parsed("[^a]: *x* [b][r] and [r]\n\nText\n\n[^c]: *x* [b][r] and [r]\n\n[r]: /u\n")
+    let notes = document.footnotes.first.view_of()
+    let events = document.footnotes.events.view_of()
+    assert notes.len == 2
+    // Apart from the label of the definition itself, the first event.
+    let (one, two) = (notes[0].events, notes[1].events)
+    assert one.end - one.start > 5 && events[one.start + 1..one.end] == events[two.start + 1..two.end]
+    assert notes[0].references != notes[1].references
+}
+
+/// Whether the text can be split at `mark`, a `|` that stands in the gap between two blocks.
+priv fn splits(marked: str) -> bool {
+    let mark = place(marked, "|")
+    let text = "${marked[0..mark]}${marked[mark + 1..marked.len()]}"
+    let document = parsed(text)
+    document.definition_boundary(text, span_of(document.blocks[0].end(), document.blocks[1].start()), mark)
+}
+
+// @mara verifies ADR-READ-BACK-EVERY-EDIT
+test "a gap splits only between link definitions" {
+    assert splits("a\n|\n[x]: /u\n\nb") && splits("a\n\n[x]: /u\n|\nb") && splits("a\n\n[x]: /u\n|[y]: /v\n\nb")
+    assert !splits("a\n\n[x]:\n|/u\n\nb") && !splits("a\n\n[x]: /u\n|'t'\n\nb") && !splits("a\n\n[x|]: /u\n\nb")
+    // A shadowed label, which the document does not name.
+    assert splits("a\n\n[x]: /u\n[x]: /v\n|[x]: /w\n\nb") && !splits("a\n\n[x]: /u\n[x]:\n|[x]: /w\n\nb")
+}
+
+// @mara verifies ADR-PORT-PROOF
+test "no text makes the reader trap" {
+    let example = "${item(A, "A")}\n---\n\n${item(B, "B")}"
+    // Each start of a document has at most the items of the whole.
+    for end in 0..=example.len() { assert parsed(example[0..end]).items.len() <= 2 }
+    for text in ["", "\n\r\n \t", "---", "---\n---", "| a | b |\n| - | - |"] { assert parsed(text).items.is_empty() }
+    let one = item(A, "A")
+    for (text, items) in [
+        ("$one${"word [link](#x) ".repeat(250_000)}", 1u64),
+        ("${">".repeat(50_000)}$one", 0),
+        ("${"- ".repeat(20_000)}x", 0),
+        ("${"[".repeat(100_000)}${"](#x)".repeat(1000)}", 0),
+        ("${anchor(A)}".repeat(10_000), 0),
+    ] { assert parsed(text).items.len() == items }
+}
+
+// @mara verifies ADR-PORT-PROOF
+test "a document of many blocks is read to its last item" {
+    let filler = "# H\n\nWord *em* `code` [l](#x) &amp; \\* é.\n\n- one\n  > two\n\n| a | b |\n| - | - |\n| c | d |\n\n"
+    // The sizes stand around those at which a buffer or an offset could change its width.
+    let sizes: [u64; 8] = [127 * 1024 - 1, 127 * 1024, 128 * 1024 - 1, 128 * 1024, 128 * 1024 + 1, 256 * 1024 - 1, 256 * 1024, 256 * 1024 + 1]
+    for size in sizes {
+        let last = "\n---\n\n${item(B, "LAST")}"
+        let count = (size - last.len()) / filler.len()
+        let rest = size - last.len() - count * filler.len()
+        let text = "${filler.repeat(count)}${"x".repeat(rest)}\n$last"
+        assert text.len() == size + 1
+        let document = parsed(text)
+        assert problems_of(document) == "" && ids(document) == "REQ-LAST"
+        assert document.items[0].span.end() == size && document.units.len() == count
+        assert text.matches_at(postings(document, "last")[0].at.to_u64(), "LAST")
+    }
+}
