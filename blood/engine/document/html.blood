@@ -1,0 +1,85 @@
+/// MID anchors and block endings that the Markdown parser misses in raw HTML, as in
+/// `crates/mara-engine/src/document/html.rs`.
+namespace engine.document
+
+const END_TAG_CASE: str = "html-end-tag-case"
+const END_TAG_MISMATCH: str = "html-end-tag-mismatch"
+
+/// The end tags of the blocks that end at a line holding their end tag.
+const RAW_ENDS: [str; 4] = ["</script>", "</pre>", "</style>", "</textarea>"]
+
+/// One HTML block, read line by line.
+priv struct HtmlBlock {
+    started: bool = false
+    /// The end tag of a `script`, `pre`, `style` or `textarea` block, until a line holds it. Empty for none.
+    end_tag: str = ""
+    /// GitHub ends the block here, but the parser reads on as HTML.
+    swallowed: bool = false
+}
+
+priv enum HtmlLine {
+    Other
+    /// The line is a MID anchor, with its MID.
+    Anchor(str)
+    MissedEnd { code: str, message: str }
+}
+
+// @mara implements REQ-SOURCE-IS-PUBLISHED-FORM
+// @mara implements REQ-REPORT-EVERY-PROBLEM
+priv fn html_line(mut block: HtmlBlock, line: str) -> HtmlLine {
+    if !block.started {
+        block.started = true
+        block.end_tag = raw_end_tag(line)
+    }
+    if block.swallowed { return .Other }
+    if !block.end_tag.is_empty() {
+        // Both readers end at the end of the line, whatever tags stand before it.
+        if line.contains(block.end_tag) { block.end_tag = "" }
+        else if closing_tag(line) is .Some(found) {
+            block.swallowed = true
+            let end = block.end_tag.clone()
+            if found.lower() == end {
+                return .MissedEnd { code: END_TAG_CASE, message: "write this end tag in lowercase, `$end`: Mara's Markdown parser ends the HTML block only there, so it reads what follows as HTML, unlike GitHub" }
+            }
+            return .MissedEnd { code: END_TAG_MISMATCH, message: "GitHub ends this HTML block at `$found`, but Mara reads on until `$end`. Close the block with `$end` on this line or put the example in a fenced code block" }
+        }
+    }
+    if anchor_line(line) is .Some(mid) { .Anchor(mid.to_owned()) } else { .Other }
+}
+
+/// Whether `what`, in lowercase, stands at byte `at` of `text` in either case.
+priv fn holds_name(text: str, at: u64, what: str) -> bool {
+    if at + what.len() > text.len() { return false }
+    for i in 0..what.len() {
+        let byte = text.byte(at + i)
+        if (if byte >= 'A' && byte <= 'Z' { byte + 32 } else { byte }) != what.byte(i) { return false }
+    }
+    true
+}
+
+/// The end tag of a block whose first line opens `script`, `pre`, `style` or `textarea`, as CommonMark
+/// recognizes those blocks, or an empty text.
+priv fn raw_end_tag(line: str) -> str {
+    let at: u64 = 0
+    while at < line.len() && line.byte(at) == ' ' { at += 1 }
+    if !line.matches_at(at, "<") { return "" }
+    for end in RAW_ENDS {
+        // `script>` of `</script>`.
+        let size = end.len() - 3
+        if !holds_name(line, at + 1, end[2..2 + size]) { continue }
+        let after = at + 1 + size
+        if after == line.len() { return end.clone() }
+        let byte = line.byte(after)
+        if blank(byte) || byte == 12 || byte == '>' { return end.clone() }
+    }
+    ""
+}
+
+/// The first end tag of such a block in `line`, as written.
+priv fn closing_tag(line: str) -> Option<view str> from { line } {
+    let at = line.find("</") ?? { return .None }
+    loop {
+        for end in RAW_ENDS { if holds_name(line, at, end) { return .Some(line[at..at + end.len()]) } }
+        at = line.find_from("</", at + 2) ?? { return .None }
+    }
+}

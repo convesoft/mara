@@ -1,0 +1,553 @@
+/// Scanners for fragments of CommonMark. Each takes the source and an absolute offset. The end of the slice is the end of
+/// the input, so a caller limits a scan by passing a shorter slice.
+namespace cmark
+
+/// The start of a line. Tabs stand for spaces up to a stop of four, so a tab can be passed in part: `spaces` is what is
+/// left of it before `ix`. `tab` follows the last tab. No thematic break starts before `rule`.
+@derive(Copy)
+priv struct Line { ix: u64, tab: u64, spaces: u64, rule: u64 }
+
+priv fn line_at(ix: u64) -> Line { Line { ix, tab: ix, spaces: 0, rule: 0 } }
+
+/// Passes up to `want` columns of white space and returns how many are missing.
+priv fn space_missing(b: [u8], mut l: Line, want: u64) -> u64 {
+    let left = std.num.min(l.spaces, want)
+    l.spaces -= left
+    let n = want - left
+    while n > 0 && l.ix < b.len {
+        if b[l.ix] == ' ' { l.ix += 1; n -= 1 }
+        else if b[l.ix] == '\t' {
+            let width = 4 - (l.ix - l.tab) % 4
+            l.ix += 1
+            l.tab = l.ix
+            let used = std.num.min(width, n)
+            n -= used
+            l.spaces = width - used
+        } else { break }
+    }
+    n
+}
+priv fn space(b: [u8], mut l: Line, want: u64) -> bool { space_missing(b, mut l, want) == 0 }
+priv fn space_upto(b: [u8], mut l: Line, most: u64) -> u64 { most - space_missing(b, mut l, most) }
+priv fn all_space(b: [u8], mut l: Line) {
+    l.spaces = 0
+    while l.ix < b.len && (b[l.ix] == ' ' || b[l.ix] == '\t') { l.ix += 1 }
+}
+priv fn at_eol(b: [u8], l: Line) -> bool { l.ix >= b.len || b[l.ix] == '\r' || b[l.ix] == '\n' }
+priv fn is_at(b: [u8], i: u64, c: u8) -> bool { i < b.len && b[i] == c }
+
+priv fn quote_marker(b: [u8], mut l: Line) -> bool {
+    if !is_at(b, l.ix, '>') { return false }
+    l.ix += 1
+    let _ = space(b, mut l, 1)
+    true
+}
+
+@derive(Copy)
+priv struct Marker { ch: u8, start: u64, indent: u64 }
+
+priv fn list_marker(b: [u8], mut l: Line, indent: u64) -> Option<Marker> {
+    let save = l
+    if l.ix < b.len {
+        let c = b[l.ix]
+        if c == '-' || c == '+' || c == '*' {
+            if l.ix >= l.rule {
+                let (found, n) = rule(b, l.ix)
+                if found { return .None }
+                l.rule = l.ix + n
+                save.rule = l.rule
+            }
+            l.ix += 1
+            if space(b, mut l, 1) || at_eol(b, l) { return .Some(after_marker(b, mut l, c, 0, indent + 2)) }
+        } else if is_digit(c) {
+            let first = l.ix
+            let ix = first + 1
+            let start = (c - '0').to_u64()
+            while ix < b.len && ix - first < 10 {
+                let d = b[ix]
+                ix += 1
+                if is_digit(d) { start = start * 10 + (d - '0').to_u64(); continue }
+                if d == ')' || d == '.' {
+                    l.ix = ix
+                    if space(b, mut l, 1) || at_eol(b, l) { return .Some(after_marker(b, mut l, d, start, indent + 1 + ix - first)) }
+                }
+                break
+            }
+        }
+    }
+    l = save
+    .None
+}
+
+priv fn after_marker(b: [u8], mut l: Line, ch: u8, start: u64, indent: u64) -> Marker {
+    if blank_line(b, l.ix).is_some() { return Marker { ch, start, indent } }
+    let save = l
+    let more = space_upto(b, mut l, 4)
+    if more < 4 { return Marker { ch, start, indent: indent + more } }
+    l = save
+    Marker { ch, start, indent }
+}
+
+/// `[ ]` or `[x]` before white space: whether it is checked.
+priv fn task_marker(b: [u8], mut l: Line) -> Option<bool> {
+    let save = l
+    let _ = space_upto(b, mut l, 3)
+    if is_at(b, l.ix, '[') && l.ix + 3 < b.len && b[l.ix + 2] == ']' && is_space(b[l.ix + 3]) {
+        let c = b[l.ix + 1]
+        if is_blank(c) || c == 'x' || c == 'X' { l.ix += 3; return .Some(!is_blank(c)) }
+    }
+    l = save
+    .None
+}
+
+// Bytes
+
+priv fn is_space(c: u8) -> bool { (c >= 9 && c <= 13) || c == ' ' }
+priv fn is_blank(c: u8) -> bool { c == '\t' || c == 11 || c == 12 || c == ' ' }
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn is_alpha(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+priv fn is_alnum(c: u8) -> bool { is_alpha(c) || is_digit(c) }
+priv fn is_ascii_punctuation(c: u8) -> bool { (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126) }
+
+priv fn is_punctuation(c: u32) -> bool {
+    if c < 128 { return is_ascii_punctuation(c.to_u8()) }
+    let (lo, hi) = (0u64, PUNCTUATION.len() / 2)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c < PUNCTUATION[mid * 2] { hi = mid } else if c > PUNCTUATION[mid * 2 + 1] { lo = mid + 1 } else { return true }
+    }
+    false
+}
+
+/// The character that starts at `at`, in text known to be UTF-8.
+priv fn char_at(b: [u8], at: u64) -> u32 {
+    let c = b[at]
+    if c < 0x80 { return c.to_u32() }
+    let more: u64 = if c < 0xe0 { 1 } else if c < 0xf0 { 2 } else { 3 }
+    let out = (c & (if more == 1 { 31 } else if more == 2 { 15 } else { 7 })).to_u32()
+    for i in 1..=more { out = (out << 6) | (b[at + i] & 63).to_u32() }
+    out
+}
+priv fn char_before(b: [u8], at: u64) -> u32 {
+    let i = at - 1
+    while (b[i] & 0xc0) == 0x80 { i -= 1 }
+    char_at(b, i)
+}
+
+priv fn text_of(b: [u8], s: u64, e: u64) -> str { std.text.from_utf8_lossy(b[s..e]) }
+priv fn run_of(b: [u8], at: u64, c: u8) -> u64 {
+    let i = at
+    while i < b.len && b[i] == c { i += 1 }
+    i - at
+}
+priv fn past_blanks(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len && is_blank(b[i]) { i += 1 }
+    i
+}
+/// How many blanks end `b[from..to]`.
+priv fn blanks_before(b: [u8], from: u64, to: u64) -> u64 {
+    let i = to
+    while i > from && is_blank(b[i - 1]) { i -= 1 }
+    to - i
+}
+/// The length of the line ending at `i`. The end of the input is one of length 0.
+priv fn eol(b: [u8], i: u64) -> Option<u64> {
+    if i >= b.len { return .Some(0) }
+    if b[i] == '\n' { return .Some(1) }
+    if b[i] == '\r' { return .Some(if is_at(b, i + 1, '\n') { 2 } else { 1 }) }
+    .None
+}
+/// The length of the rest of a line that is blank, with its ending.
+priv fn blank_line(b: [u8], at: u64) -> Option<u64> {
+    let i = past_blanks(b, at)
+    if eol(b, i) is .Some(n) { .Some(i + n - at) } else { .None }
+}
+priv fn next_line(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len { i += 1; if b[i - 1] == '\n' { break } }
+    i
+}
+priv fn has(b: [u8], at: u64, what: str) -> bool {
+    if at + what.len() > b.len { return false }
+    for i in 0..what.len() { if b[at + i] != what.byte(i) { return false } }
+    true
+}
+/// The same for ASCII letters of either case. `what` is in lower case.
+priv fn has_name(b: [u8], at: u64, what: str) -> bool {
+    if at + what.len() > b.len { return false }
+    for i in 0..what.len() { let c = b[at + i]; if (if c >= 'A' && c <= 'Z' { c + 32 } else { c }) != what.byte(i) { return false } }
+    true
+}
+
+// Blocks
+
+/// Offset and columns of the indentation at `at`. The offset is of the last byte looked at, as in pulldown-cmark.
+priv fn indent_at(b: [u8], at: u64, most: u64) -> (u64, u64) {
+    let (columns, offset) = (0u64, 0u64)
+    for i in at..b.len {
+        offset = i - at
+        if b[i] == ' ' { columns += 1; if columns == most { break } }
+        else if b[i] == '\t' {
+            let wide = columns + 4 - (columns & 3)
+            if wide > most { break }
+            columns = wide
+        } else { break }
+    }
+    (offset, columns)
+}
+
+/// Whether a thematic break is at `at`, and its length or how far there is none.
+priv fn rule(b: [u8], at: u64) -> (bool, u64) {
+    if at + 3 > b.len { return (false, 0) }
+    let c = b[at]
+    if c != '*' && c != '-' && c != '_' { return (false, 0) }
+    let n: u64 = 0
+    let i = at
+    while i < b.len {
+        if eol(b, i) is .Some(k) { i += k; break }
+        if b[i] == c { n += 1 } else if b[i] != ' ' && b[i] != '\t' { return (false, i - at) }
+        i += 1
+    }
+    (n >= 3, i - at)
+}
+
+/// The level of the ATX heading at `at`, or 0.
+priv fn atx(b: [u8], at: u64) -> u64 {
+    let n = run_of(b, at, '#')
+    if n > 6 || (at + n < b.len && !is_space(b[at + n])) { 0 } else { n }
+}
+
+/// Length and level of a setext underline. Level 0 is none.
+priv fn setext(b: [u8], at: u64) -> (u64, u64) {
+    if at >= b.len || (b[at] != '=' && b[at] != '-') { return (0, 0) }
+    let n = run_of(b, at, b[at])
+    if blank_line(b, at + n) is .Some(rest) { (n + rest, if b[at] == '=' { 1 } else { 2 }) } else { (0, 0) }
+}
+
+/// Length and columns of the delimiter row of a table. Length 0 is none.
+priv fn table_head(b: [u8], at: u64) -> (u64, u64) {
+    let (offset, columns) = indent_at(b, at, 4)
+    let i = at + offset
+    if columns > 3 || i >= b.len { return (0, 0) }
+    let cells: u64 = 0
+    let fresh = true
+    let hyphen = false
+    let hyphen_here = false
+    let pipe = b[i] == '|'
+    if pipe { i += 1 }
+    while i < b.len {
+        if eol(b, i) is .Some(n) { i += n; break }
+        let c = b[i]
+        if c == ':' { fresh = false }
+        else if c == '-' { fresh = false; hyphen = true; hyphen_here = true }
+        else if c == '|' {
+            if !hyphen_here { return (0, 0) }
+            fresh = true
+            pipe = true
+            hyphen_here = false
+            cells += 1
+        } else if c != ' ' { return (0, 0) }
+        i += 1
+    }
+    if !pipe || !hyphen { return (0, 0) }
+    (i - at, if fresh { cells } else { cells + 1 })
+}
+
+/// The number of columns of a header row, from its unescaped pipes.
+priv fn header_columns(b: [u8], pipes: u64, start: u64, last_pipe: u64) -> u64 {
+    let n = if is_at(b, past_blanks(b, start), '|') { pipes - 1 } else { pipes }
+    if blank_line(b, last_pipe + 1).is_some() { n } else { n + 1 }
+}
+
+/// The length of an opening code fence, or 0.
+priv fn fence(b: [u8], at: u64) -> u64 {
+    if at >= b.len || (b[at] != '`' && b[at] != '~') { return 0 }
+    let n = run_of(b, at, b[at])
+    if n < 3 { return 0 }
+    // Up to the next LF, also past a lone CR, as pulldown-cmark. The first backtick ends the search, so
+    // that many fences on lines that end with CR do not each read the rest of the text.
+    if b[at] == '`' {
+        let i = at + n
+        while i < b.len && b[i] != '\n' {
+            if b[i] == '`' { return 0 }
+            i += 1
+        }
+    }
+    n
+}
+
+/// The length of a closing code fence without its line ending.
+priv fn closing_fence(b: [u8], at: u64, c: u8, least: u64) -> Option<u64> {
+    if at >= b.len { return .Some(0) }
+    let n = run_of(b, at, c)
+    if n < least { return .None }
+    let i = at + n
+    i += run_of(b, i, ' ')
+    if eol(b, i).is_some() { .Some(i - at) } else { .None }
+}
+
+/// The value of up to `most` digits at `at`, and their count.
+priv fn number(b: [u8], at: u64, most: u64, hex: bool) -> (u64, u64) {
+    let (n, value) = (0u64, 0u64)
+    while n < most && at + n < b.len {
+        let c = b[at + n]
+        let low = c | 0x20
+        let digit: u64 = if is_digit(c) { (c - '0').to_u64() } else if hex && low >= 'a' && low <= 'f' { (low - 'a').to_u64() + 10 } else { break }
+        value = value * (if hex { 16 } else { 10 }) + digit
+        n += 1
+    }
+    (n, value)
+}
+
+/// Whether a list item here ends a paragraph: not an empty one, nor a number other than 1, inside the paragraph's container.
+priv fn item_interrupts(t: Tree, b: [u8], at: u64, current: bool) -> bool {
+    if at >= b.len { return false }
+    let c = b[at]
+    let i = at + 1
+    let start: u64 = 0
+    if is_digit(c) {
+        let (n, value) = number(b, at, 9, false)
+        start = value
+        i = at + n
+        if i >= b.len || (b[i] != '.' && b[i] != ')') { return false }
+        i += 1
+    } else if c != '-' && c != '+' && c != '*' { return false }
+    let (offset, columns) = indent_at(b, i, 5)
+    if columns == 0 && eol(b, i).is_none() { return false }
+    if !current || in_table(t) { return true }
+    if blank_line(b, i).is_some() { return false }
+    !is_digit(c) || start == 1
+}
+
+/// What ends an HTML block of the types 1 to 5 that `<` before `at` starts, or "".
+priv fn html_end(b: [u8], at: u64) -> str {
+    let names: [str; 4] = ["pre", "style", "script", "textarea"]
+    let ends: [str; 4] = ["</pre>", "</style>", "</script>", "</textarea>"]
+    for i in 0..4 {
+        if has_name(b, at, names[i]) {
+            let after = at + names[i].len()
+            if after >= b.len || is_space(b[after]) || b[after] == '>' { return ends[i].clone() }
+        }
+    }
+    if has(b, at, "!--") { return "-->" }
+    if has(b, at, "?") { return "?>" }
+    if has(b, at, "![CDATA[") { return "]]>" }
+    if at + 1 < b.len && b[at] == '!' && is_alpha(b[at + 1]) { ">" } else { "" }
+}
+
+priv const TAGS: [str; 62] = [
+    "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center", "col", "colgroup", "dd", "details", "dialog",
+    "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6",
+    "head", "header", "hr", "html", "iframe", "legend", "li", "link", "main", "menu", "menuitem", "nav", "noframes", "ol", "optgroup", "option",
+    "p", "param", "search", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "track", "ul",
+]
+
+/// Whether `<` before `at` starts an HTML block of type 6.
+priv fn html_type_6(b: [u8], at: u64) -> bool {
+    let s = if is_at(b, at, '/') { at + 1 } else { at }
+    let e = s
+    while e < b.len && is_alnum(b[e]) { e += 1 }
+    if e == s || e - s > 10 || (e < b.len && !(b[e] == ' ' || b[e] == '\t' || b[e] == '\r' || b[e] == '\n' || b[e] == '>' || has(b, e, "/>"))) { return false }
+    for tag in TAGS { if tag.len() == e - s && has_name(b, s, tag) { return true } }
+    false
+}
+
+// Inline HTML and autolinks
+
+/// Source that a tag spans, without the container markers between its lines. `text` stays empty when there are none.
+priv struct Kept { text: std.bytes.Bytes, from: u64 }
+
+/// Passes a line ending inside a tag and the container markers after it. A block's first line (`!many`) allows none.
+priv fn tag_line(t: Tree, b: [u8], at: u64, n: u64, many: bool, mut kept: Kept) -> Option<u64> {
+    if !many { return .None }
+    let i = at + n
+    let next = skip_prefix(t, b, i)
+    if next > i { kept.text.push_bytes(b[kept.from..i]); kept.from = next }
+    .Some(next)
+}
+
+priv fn tag_space(t: Tree, b: [u8], at: u64, many: bool, mut kept: Kept) -> Option<u64> {
+    let i = at
+    while i < b.len && is_space(b[i]) {
+        if eol(b, i) is .Some(n) { let .Some(next) = tag_line(t, b, i, n, many, mut kept) else { return .None }; i = next } else { i += 1 }
+    }
+    .Some(i)
+}
+
+priv fn tag_attribute(t: Tree, b: [u8], at: u64, many: bool, mut kept: Kept) -> Option<u64> {
+    if at >= b.len || !(is_alpha(b[at]) || b[at] == '_' || b[at] == ':') { return .None }
+    let i = at + 1
+    while i < b.len && (is_alnum(b[i]) || b[i] == '_' || b[i] == '.' || b[i] == ':' || b[i] == '-') { i += 1 }
+    // White space without `=` belongs to the next attribute, so look ahead first.
+    let peek = Kept { text: std.bytes.Bytes.new(), from: i }
+    let .Some(sign) = tag_space(t, b, i, many, mut peek) else { return .None }
+    if !is_at(b, sign, '=') { return .Some(i) }
+    let .Some(equals) = tag_space(t, b, i, many, mut kept) else { return .None }
+    let .Some(value) = tag_space(t, b, equals + 1, many, mut kept) else { return .None }
+    i = value
+    if i >= b.len { return .None }
+    let quote = b[i]
+    if quote == '"' || quote == '\'' {
+        i += 1
+        while i < b.len {
+            if b[i] == quote { return .Some(i + 1) }
+            if eol(b, i) is .Some(n) { let .Some(next) = tag_line(t, b, i, n, many, mut kept) else { return .None }; i = next } else { i += 1 }
+        }
+        return .None
+    }
+    while i < b.len && !unquoted_end(b[i]) { i += 1 }
+    if i == value && quote != '\'' && quote != '"' { .None } else { .Some(i) }
+}
+priv fn unquoted_end(c: u8) -> bool { c == '\'' || c == '"' || c == ' ' || c == '=' || c == '>' || c == '<' || c == '`' || c == '\n' || c == '\r' }
+
+/// The end of the open or closing tag whose `<` is at `at`, and its text if container markers were left out of it.
+priv fn html_tag(t: Tree, b: [u8], at: u64, many: bool) -> Option<(u64, str)> {
+    let closing = is_at(b, at + 1, '/')
+    let i = if closing { at + 2 } else { at + 1 }
+    if i >= b.len || !is_alpha(b[i]) { return .None }
+    while i < b.len && (is_alnum(b[i]) || b[i] == '-') { i += 1 }
+    let kept = Kept { text: std.bytes.Bytes.new(), from: at }
+    if !closing {
+        loop {
+            let before = i
+            loop {
+                i = past_blanks(b, i)
+                let .Some(n) = eol(b, i) else { break }
+                if n == 0 { return .None }
+                let .Some(next) = tag_line(t, b, i, n, many, mut kept) else { return .None }
+                i = next
+            }
+            if is_at(b, i, '/') || is_at(b, i, '>') { break }
+            if before == i { return .None }
+            let .Some(next) = tag_attribute(t, b, i, many, mut kept) else { return .None }
+            i = next
+        }
+    }
+    i = past_blanks(b, i)
+    if !closing && is_at(b, i, '/') { i += 1 }
+    if !is_at(b, i, '>') { return .None }
+    i += 1
+    if kept.text.len() == 0 { return .Some((i, "")) }
+    kept.text.push_bytes(b[kept.from..i])
+    .Some((i, std.text.from_utf8_lossy(kept.text.view_of())))
+}
+
+/// Offsets before which a search for the end of each kind of inline HTML is known to fail.
+@derive(Copy)
+priv struct Guard { comment: u64 = 0, cdata: u64 = 0, declaration: u64 = 0, processing: u64 = 0 }
+
+/// The end of the comment, CDATA section or declaration after `<!`.
+priv fn html_declaration(b: [u8], at: u64, mut g: Guard) -> Option<u64> {
+    if at >= b.len { return .None }
+    let c = b[at]
+    let i = at + 1
+    if c == '-' && i > g.comment {
+        if !is_at(b, i, '-') { return .None }
+        i -= 1
+        while i < b.len {
+            if b[i] != '-' { i += 1; continue }
+            i += 1
+            g.comment = i
+            if has(b, i, "->") { return .Some(i + 2) }
+        }
+        return .None
+    }
+    if c == '[' && has(b, i, "CDATA[") && i > g.cdata {
+        i += 6
+        while i < b.len && b[i] != ']' { i += 1 }
+        let n = run_of(b, i, ']')
+        i += n
+        if n > 0 && is_at(b, i, '>') { return .Some(i + 1) }
+        g.cdata = i
+        return .None
+    }
+    if is_alpha(c) && i > g.declaration {
+        while i < b.len && b[i] != '>' { i += 1 }
+        if i < b.len { return .Some(i + 1) }
+        g.declaration = i
+    }
+    .None
+}
+
+/// The end of the processing instruction after `<?`.
+priv fn html_processing(b: [u8], at: u64, mut g: Guard) -> Option<u64> {
+    if at <= g.processing { return .None }
+    let i = at
+    let last = at
+    while i < b.len {
+        i += 1
+        if b[i - 1] == '?' { last = i; if is_at(b, i, '>') { return .Some(i + 1) } }
+    }
+    g.processing = last
+    .None
+}
+
+/// The end of the autolink after `<`, past its `>`, and whether it is an e-mail address.
+priv fn autolink(b: [u8], at: u64) -> Option<(u64, bool)> {
+    if uri(b, at) is .Some(e) { return .Some((e, false)) }
+    if email(b, at) is .Some(e) { return .Some((e, true)) }
+    .None
+}
+priv fn uri(b: [u8], at: u64) -> Option<u64> {
+    if at >= b.len || !is_alpha(b[at]) { return .None }
+    let i = at + 1
+    while i < b.len {
+        let c = b[i]
+        i += 1
+        if c == ':' { break }
+        if !(is_alnum(c) || c == '.' || c == '-' || c == '+') { return .None }
+    }
+    if i - at < 3 || i - at > 33 { return .None }
+    while i < b.len {
+        if b[i] == '>' { return .Some(i + 1) }
+        if b[i] <= ' ' || b[i] == '<' { return .None }
+        i += 1
+    }
+    .None
+}
+priv fn email(b: [u8], at: u64) -> Option<u64> {
+    let i = at
+    while i < b.len {
+        let c = b[i]
+        i += 1
+        if c == '@' && i > at + 1 { break }
+        let mark = c == '.' || c == '!' || (c >= '#' && c <= '\'') || c == '*' || c == '+' || c == '/' || c == '=' || c == '?' || (c >= '^' && c <= '`') || (c >= '{' && c <= '~') || c == '-'
+        if !is_alnum(c) && !mark { return .None }
+    }
+    loop {
+        let first = i
+        while i < b.len && (is_alnum(b[i]) || (b[i] == '-' && i > first)) { i += 1 }
+        if is_at(b, i, '-') || i == first || i - first > 63 || b[i - 1] == '-' { return .None }
+        if !is_at(b, i, '.') { break }
+        i += 1
+    }
+    if is_at(b, i, '>') { .Some(i + 1) } else { .None }
+}
+
+/// The text range of a link destination and the offset after it.
+@derive(Copy)
+priv struct Dest { s: u64, e: u64, after: u64 }
+
+priv fn link_dest(b: [u8], at: u64) -> Option<Dest> {
+    let i = at
+    if is_at(b, at, '<') {
+        i += 1
+        while i < b.len {
+            let c = b[i]
+            if c == '\n' || c == '\r' || c == '<' { return .None }
+            if c == '>' { return .Some(Dest { s: at + 1, e: i, after: i + 1 }) }
+            i += if c == '\\' && i + 1 < b.len && is_ascii_punctuation(b[i + 1]) { 2 } else { 1 }
+        }
+        return .None
+    }
+    let depth: u64 = 0
+    while i < b.len {
+        let c = b[i]
+        if c <= ' ' { break }
+        if c == '(' { if depth > 32 { return .None }; depth += 1 }
+        if c == ')' { if depth == 0 { break }; depth -= 1 }
+        i += if c == '\\' && i + 1 < b.len && is_ascii_punctuation(b[i + 1]) { 2 } else { 1 }
+    }
+    if depth != 0 { .None } else { .Some(Dest { s: at, e: i, after: i }) }
+}

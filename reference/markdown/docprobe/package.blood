@@ -1,0 +1,2 @@
+/// Prints what `cmark` and `engine.document` read, for reference/markdown.mjs. Not part of the port.
+Package { name: "docprobe", caps: [], deps: [Dep { name: "cmark", caps: [] }, Dep { name: "engine", caps: [] }] }

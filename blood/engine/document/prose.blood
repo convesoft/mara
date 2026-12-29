@@ -1,0 +1,146 @@
+/// Text without Markdown syntax, link destinations or HTML, and where each word of it is in the source, as in
+/// `crates/mara-engine/src/document/region.rs`.
+namespace engine.document
+
+/// A piece of collected text: where it starts in the text, the source that it was read from, and whether
+/// that source holds exactly its characters.
+@derive(Copy)
+priv struct Mark { at: u64, start: u64, end: u64, exact: bool }
+
+/// Text with where each piece of it starts in the source.
+@derive(std.Default)
+priv struct Prose {
+    text: str = ""
+    /// The pieces of `text`, in order.
+    marks: Vec<Mark> = []
+}
+
+priv fn push_piece(mut prose: Prose, piece: str, start: u64, end: u64, exact: bool) {
+    prose.marks.push(Mark { at: prose.text.len(), start, end, exact })
+    prose.text.push(piece)
+}
+
+/// A space that ends the word before it.
+priv fn push_space(mut prose: Prose) { prose.text.push(" ") }
+
+/// The source offset of byte `at` of the text, where a word starts: in an exact piece as far from the start
+/// of its source as from its own start, in another piece the start of its source.
+priv fn Prose.source(prose: Prose, at: u64) -> u64 {
+    // The text grows only by pieces and by spaces, which hold no word, so a piece comes before `at`.
+    let mark = prose.marks[prose.marks.view_of().partition_point({ mark => mark.at <= at }) - 1]
+    let distance = at - mark.at
+    if mark.exact && distance < mark.end - mark.start { mark.start + distance } else { mark.start }
+}
+
+/// A run of rendered text, `from..to`, and the source that it was read from: exactly its characters when
+/// `exact`, else something that CommonMark renders as it.
+@derive(Copy)
+priv struct Run { from: u64, to: u64, start: u64, end: u64, exact: bool }
+
+/// The runs of a rendered text, which together are the whole of it.
+priv struct Runs { first: Run, rest: Vec<Run> = [] }
+
+priv fn one_run(size: u64, start: u64, end: u64, exact: bool) -> Runs { Runs { first: Run { from: 0, to: size, start, end, exact } } }
+
+/// Aligns `rendered`, the text that the parser read from `start..end` of `text`, with that range, by the only
+/// differences that CommonMark allows there: a backslash escape read as its character (`\|` read as `|` in
+/// a table cell) and, in a code span, one space less at each end when both ends hold one and not every
+/// character is one. Text that does not follow from its source by these rules, such as a decoded entity,
+/// is one run at the start of its source.
+priv fn align(text: str, rendered: str, start: u64, end: u64, code: bool) -> Runs {
+    let whole = one_run(rendered.len(), start, end, false)
+    let (at, stop) = (start, end)
+    if code && end - start > 1 && text.byte(start) == ' ' && text.byte(end - 1) == ' ' && !only_spaces(text, start, end) {
+        at += 1
+        stop -= 1
+    }
+    if stop - at == rendered.len() && text.matches_at(at, rendered) { return one_run(rendered.len(), at, stop, true) }
+    let runs = one_run(0, at, at, true)
+    // The run that grows. The first one is `runs.first` until another begins.
+    let run = runs.first
+    let more = false
+    // An escape stands only before an ASCII character, so bytes compare as characters do.
+    for i in 0..rendered.len() {
+        if at == stop { return whole }
+        let byte = rendered.byte(i)
+        if text.byte(at) != byte {
+            if text.byte(at) != '\\' || at + 1 == stop || text.byte(at + 1) != byte || !rendered.is_char_boundary(i) { return whole }
+            at += 1
+            if i == 0 { run.start = at } else {
+                if more { runs.rest.push(run) } else { runs.first = run }
+                more = true
+                run = Run { from: i, to: i, start: at, end: at, exact: true }
+            }
+        }
+        at += 1
+        run.to = i + 1
+        run.end = at
+    }
+    if at != stop { return whole }
+    if more { runs.rest.push(run) } else { runs.first = run }
+    runs
+}
+
+priv fn only_spaces(text: str, start: u64, end: u64) -> bool {
+    for i in start..end { if text.byte(i) != ' ' { break false } } else { true }
+}
+
+/// `text` with each run of white space as one space, and none at its ends.
+priv fn spaced(text: str) -> str {
+    let out = ""
+    let gap = false
+    let at: u64 = 0
+    while at < text.len() {
+        let next = text.decode_char(at)
+        if std.text.is_whitespace(next.c) { gap = true } else {
+            if gap && !out.is_empty() { out.push(" ") }
+            gap = false
+            out.push(text[at..at + next.len])
+        }
+        at += next.len
+    }
+    out
+}
+
+/// The search words of the nodes read so far.
+priv struct Index {
+    /// The place in `words` of each word. An ordered map, so that no words can be chosen to collide.
+    places: std.BTreeMap<str, u64>
+    words: Vec<Word> = []
+}
+
+// @mara implements REQ-SEARCH-ITEMS-AND-NARRATIVE
+/// Adds the words of `prose` between its bytes `from` and `to` to `zone` of `node`. The zones of a node come
+/// in their order and the nodes in theirs, so the postings of each word stay in that order. A posting
+/// keeps the source of the first occurrence in its zone.
+priv fn add_words(mut index: Index, node: Node, zone: Zone, prose: Prose, from: u64, to: u64) {
+    let text: view str = prose.text[0..to]
+    let at = from
+    while textnorm.next_word(text, at) is .Some(found) {
+        at = found.end
+        let key = textnorm.lower(text[found.start..found.end])
+        let place = index.places.get_cloned(key) ?? index.words.len()
+        if place == index.words.len() {
+            index.places.insert(key.clone(), place)
+            index.words.push(Word { text: move key, postings: [] })
+        }
+        let postings = index.words[place].postings.len()
+        if postings > 0 {
+            let last = index.words[place].postings[postings - 1]
+            if last.node == node && last.zone == zone { continue }
+        }
+        // `MAX_DOCUMENT_BYTES` bounds every offset.
+        index.words[place].postings.push(Posting { node, zone, at: prose.source(found.start).to_u32() })
+    }
+}
+
+priv fn add_all_words(mut index: Index, node: Node, zone: Zone, prose: Prose) { add_words(mut index, node, zone, prose, 0, prose.text.len()) }
+
+/// The words in the order of their bytes.
+priv fn sorted_words(mut index: Index) -> Vec<Word> {
+    let out: Vec<Word> = Vec.with_capacity(index.words.len())
+    let places: Vec<u64> = Vec.with_capacity(index.words.len())
+    index.places.for_each { _, place => places.push(place) }
+    for place in places { out.push(std.mem.replace(mut index.words[place], Word { text: "", postings: [] })) }
+    out
+}

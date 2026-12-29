@@ -1,0 +1,44 @@
+/// What reading allocates. Blood keeps no verdict of a test that counts it, so these stand apart from the pure tests.
+namespace cmark
+
+/// Work that must grow with the input and not with its square: twice the input makes about twice the events and allocations.
+priv fn allocations(text: str) -> u64 {
+    let before = std.perf.heap_allocs()
+    let events = parse(text)
+    assert events.len() > 0
+    std.perf.heap_allocs() - before
+}
+test "allocations grow in step with the input" {
+    for unit in ["[", "[a](", "*a_ ", "`a``b", "a <!-- ", "> ", "- a\n", "|a|b|\n|-|-|\n"] {
+        let one = allocations(unit.repeat(400))
+        let two = allocations(unit.repeat(800))
+        assert two <= one * 5 / 2 + 16
+    }
+}
+
+/// The bytes that `each` and `document` allocate for one text.
+priv fn bytes_of_each(text: str) -> u64 {
+    let before = std.perf.heap_bytes()
+    let n: u64 = 0
+    let _ = each(text) { move _ => n += 1 }
+    assert n > 0
+    std.perf.heap_bytes() - before
+}
+priv fn bytes_of_document(text: str) -> u64 {
+    let before = std.perf.heap_bytes()
+    assert document(text).events.len() > 0
+    std.perf.heap_bytes() - before
+}
+test "each_allocated_bytes_growth_per_doubling" {
+    for unit in ["- ", "[", "[a](", "*a_ ", "> ", "- a\n", "|a|b|\n|-|-|\n"] {
+        // The `x` keeps a line of `- ` from being a thematic break.
+        let one = bytes_of_each("${unit.repeat(4000)}x")
+        let two = bytes_of_each("${unit.repeat(8000)}x")
+        assert two <= one * 5 / 2 + 4096
+    }
+}
+test "each does not pay for the events of a line of item markers" {
+    let text = "${"- ".repeat(16000)}x"
+    // `document` holds two events for each marker, and `each` holds none.
+    assert bytes_of_document(text) >= bytes_of_each(text) + 32000 * 64
+}

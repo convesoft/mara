@@ -1,0 +1,621 @@
+/// The event pass: top-level blocks grouped into regions, each read as an item or as narrative, as in
+/// `crates/mara-engine/src/document/region.rs`.
+namespace engine.document
+
+/// Reads the events of one document in order.
+priv struct Reader {
+    lines: engine.LineIndex
+    /// Open block tags: 0 between top-level blocks.
+    depth: u64 = 0
+    /// The open top-level block. It holds nothing at depth 0.
+    block: OpenBlock
+    /// The finished top-level blocks of the current region.
+    blocks: Vec<Block> = []
+    /// A thematic break inside the open top-level block ends the region after that block.
+    break_pending: bool = false
+    index: Index
+    document: Document = Document {}
+}
+
+@derive(Copy, Eq)
+priv enum BlockKind {
+    /// A paragraph that is exactly `<a id="<MID>"></a>`.
+    Anchor
+    /// A paragraph of inline HTML only, without a MID anchor.
+    Html
+    /// Any other paragraph.
+    Paragraph
+    Heading
+    /// A table where the metadata table of an item can be.
+    Table
+    Other
+}
+
+/// A finished top-level block.
+priv struct Block {
+    kind: BlockKind
+    /// The MID of an anchor or the text of a heading.
+    name: str
+    /// Without trailing blank lines.
+    span: engine.Span
+    /// Of a table.
+    rows: Vec<TableRow>
+    /// Every link in the block, in source order.
+    links: Vec<Link>
+    /// The MID anchors in the block, unless the block is one.
+    anchors: Vec<BlockAnchor>
+    /// The text of the block, without HTML, link destinations or the text of nested headings.
+    plain: Prose
+    /// The text of the headings inside the block, such as one in a block quote or a list.
+    headings: Prose
+}
+
+/// A MID anchor inside a block: its MID, its offset, and how much of the text of the block precedes it.
+priv struct BlockAnchor { mid: str, offset: u64, before: u64 }
+
+priv struct TableRow {
+    span: engine.Span
+    /// The cells written in the source, up to the column count of the table.
+    cells: Vec<Cell> = []
+    /// The source has more cells than the table has columns, which the parser drops.
+    excess: bool = false
+}
+
+priv struct Cell {
+    /// Without the spaces around it.
+    span: engine.Span
+    /// As written, with `\|` read as `|`.
+    text: str
+    /// Without Markdown syntax, link destinations or HTML.
+    plain: Prose
+    /// The links of the cell in `Block.links`.
+    links: Indices
+}
+
+/// Whether the first two cells, key and value, both have text.
+priv fn TableRow.has_value(row: TableRow) -> bool { row.cells.len() >= 2 && !row.cells[0].text.is_empty() && !row.cells[1].text.is_empty() }
+
+priv fn TableRow.is_type(row: TableRow) -> bool { row.has_value() && textnorm.label_name(row.cells[0].text) == "type" }
+
+priv struct OpenBlock {
+    kind: BlockKind
+    span: engine.Span
+    /// The text of a heading.
+    title: str = ""
+    /// The inline HTML of a paragraph, and whether the paragraph holds nothing else.
+    html: str = ""
+    html_only: bool = true
+    /// Of a table: the finished rows, the open row, the open cell with its first link, and its text.
+    rows: Vec<TableRow> = []
+    row: Option<TableRow> = .None
+    cell: Option<(engine.Span, u64)> = .None
+    cell_plain: Prose = Prose {}
+    links: Vec<Link> = []
+    /// The links whose end has not been seen, with their text so far.
+    open_links: Vec<OpenLink> = []
+    anchors: Vec<BlockAnchor> = []
+    /// The HTML block being read, if any.
+    html_block: HtmlBlock = HtmlBlock {}
+    /// The text of the block, with a space at each boundary inside it.
+    plain: Prose = Prose {}
+    /// The text of the headings nested in the block.
+    headings: Prose = Prose {}
+    /// A nested heading is open.
+    in_heading: bool = false
+}
+
+priv struct OpenLink { text: str, destination: str, span: engine.Span }
+
+/// A boundary inside the block, which separates the words on either side of it, in every text that is being
+/// collected.
+priv fn OpenBlock.boundary(mut block: OpenBlock) {
+    if block.in_heading { push_space(mut block.headings) } else { push_space(mut block.plain) }
+    if block.cell.is_some() { push_space(mut block.cell_plain) }
+}
+
+/// `rendered`, the text that the parser read, in its runs.
+priv fn OpenBlock.add(mut block: OpenBlock, rendered: str, runs: Runs) {
+    block.html_only = false
+    block.add_run(rendered, runs.first)
+    for run in runs.rest { block.add_run(rendered, run) }
+    if block.kind == .Heading { block.title.push(rendered) }
+    let open = block.open_links.len()
+    if open > 0 { block.open_links[open - 1].text.push(rendered) }
+}
+
+priv fn OpenBlock.add_run(mut block: OpenBlock, rendered: str, run: Run) {
+    let piece: view str = rendered[run.from..run.to]
+    if block.in_heading { push_piece(mut block.headings, piece, run.start, run.end, run.exact) }
+    else { push_piece(mut block.plain, piece, run.start, run.end, run.exact) }
+    if block.cell.is_some() { push_piece(mut block.cell_plain, piece, run.start, run.end, run.exact) }
+}
+
+/// The MID anchor `mid` at `offset`, after the text collected so far.
+priv fn OpenBlock.anchor(mut block: OpenBlock, mid: str, offset: u64) {
+    block.anchors.push(BlockAnchor { mid: mid.clone(), offset, before: block.plain.text.len() })
+}
+
+priv fn OpenBlock.finish(move block: OpenBlock, text: str) -> Block {
+    let (kind, name) = (block.kind, block.title)
+    if kind == .Paragraph && block.html_only {
+        if anchor_line(block.html) is .Some(mid) {
+            kind = .Anchor
+            name = mid.to_owned()
+        } else if block.anchors.is_empty() && !block.html.is_empty() { kind = .Html }
+    }
+    Block {
+        kind
+        name
+        span: trim(text, block.span.start(), block.span.end())
+        rows: block.rows
+        links: block.links
+        anchors: if kind == .Anchor { [] } else { block.anchors }
+        plain: block.plain
+        headings: block.headings
+    }
+}
+
+/// Where the parts of an item are among the first blocks of a region.
+priv struct Head {
+    anchor: Option<Anchor>
+    heading: Option<u64>
+    /// The metadata table: the table after the place of the heading, or in it.
+    table: Option<u64>
+}
+
+/// The MID anchor that starts a region: a paragraph of its own, or the one anchor merged into the first
+/// paragraph of the region.
+priv struct Anchor {
+    mid: str
+    offset: u64
+    /// The anchor is a paragraph of its own.
+    exact: bool
+    /// How much of the text of the first block precedes it.
+    before: u64
+}
+
+priv fn kind_at(blocks: [Block], index: u64) -> Option<BlockKind> { if index < blocks.len() { .Some(blocks[index].kind) } else { .None } }
+
+priv fn Head.of(blocks: [Block]) -> Head {
+    let anchor: Option<Anchor> = .None
+    let first = kind_at(blocks, 0)
+    if first == .Some(.Anchor) { anchor = .Some(Anchor { mid: blocks[0].name.clone(), offset: blocks[0].span.start(), exact: true, before: 0 }) }
+    else if first == .Some(.Paragraph) && blocks[0].anchors.len() == 1 {
+        let merged: view BlockAnchor = blocks[0].anchors[0]
+        anchor = .Some(Anchor { mid: merged.mid.clone(), offset: merged.offset, exact: false, before: merged.before })
+    }
+    // The place of the heading: the first block when it is a heading, else the block after an anchor or a
+    // paragraph of inline HTML.
+    let place: u64 = if anchor.is_some() || first == .Some(.Html) { 1 } else { 0 }
+    let heading: Option<u64> = if kind_at(blocks, place) == .Some(.Heading) { .Some(place) } else { .None }
+    // Another block in the place of the heading leaves the table after it in its place.
+    let at = if kind_at(blocks, place) == .Some(.Table) { place } else { place + 1 }
+    let table: Option<u64> = if kind_at(blocks, at) == .Some(.Table) { .Some(at) } else { .None }
+    Head { anchor, heading, table }
+}
+
+/// Whether the region is meant as an item: it starts with a MID anchor, or, after an optional paragraph of
+/// inline HTML, with a heading and a table with a `Type` row.
+priv fn Head.is_item(head: Head, blocks: [Block]) -> bool {
+    if head.anchor.is_some() { return true }
+    let .Some(table) = head.table else { return false }
+    head.heading.is_some() && blocks[table].rows.view_of().any({ row => row.is_type() })
+}
+
+/// Whether a table after a heading that is not the first block of its region makes an item that lacks its
+/// separator: its first row is a `Type` row, and it has an `ID` or a `Status` row, whatever their values.
+/// A table of field types with a `Type` column and neither row belongs to no item.
+priv fn is_item_table(rows: [TableRow]) -> bool {
+    if rows.is_empty() || !rows[0].is_type() { return false }
+    for row in rows[1..rows.len()] {
+        if row.cells.is_empty() { continue }
+        let key = textnorm.label_name(row.cells[0].text)
+        if key == "id" || key == "status" { break true }
+    } else { false }
+}
+
+/// Whether a tag of `kind` is inline, so that its text goes on with the text around it.
+priv fn is_inline(kind: cmark.Kind) -> bool { kind is .Emphasis | .Strong | .Strikethrough | .Link | .Image }
+
+priv fn closed_block() -> OpenBlock { OpenBlock { kind: .Other, span: span_of(0, 0) } }
+
+priv fn new_reader(move lines: engine.LineIndex) -> Reader {
+    Reader { lines, block: closed_block(), index: Index { places: std.BTreeMap.new() } }
+}
+
+priv fn read_event(mut r: Reader, text: str, move event: cmark.Event) {
+    let (start, end) = (event.at.start, event.at.end)
+    if event.edge == .Start {
+        if r.depth == 0 {
+            if r.break_pending { r.end_region(text, .Some(start)) }
+            r.block = r.open(event.kind, span_of(start, end))
+        }
+        r.depth += 1
+        r.start(event)
+        return
+    }
+    if event.edge == .End {
+        r.end(text, event.kind, span_of(start, end))
+        r.depth -= 1
+        if r.depth == 0 { r.push(text, std.mem.replace(mut r.block, closed_block())) }
+        return
+    }
+    match event.kind {
+        .Rule => {
+            if r.depth == 0 { r.end_region(text, .Some(start)); return }
+            r.break_pending = true
+            r.block.boundary()
+        }
+        .Text => r.block.add(event.text, align(text, event.text, start, end, false))
+        .Code => r.block.add(event.text, code_runs(text, event.text, start, end))
+        .SoftBreak | .HardBreak => r.block.add(" ", one_run(1, start, end, false))
+        .InlineHtml => {
+            r.block.boundary()
+            // Only the full spelling `<a id="<MID>"></a>` is an anchor.
+            if event.text.ends_with(">") && text.matches_at(end, "</a>") {
+                let whole = "${event.text}</a>"
+                if anchor_line(whole) is .Some(mid) { r.block.anchor(mid.to_owned(), start) }
+            }
+            if r.block.kind == .Paragraph { r.block.html.push(event.text) }
+        }
+        .Html => {
+            let at: u64 = 0
+            while at < event.text.len() {
+                let next = line_end(event.text, at)
+                match html_line(mut r.block.html_block, event.text[at..next]) {
+                    .Other => {}
+                    .Anchor(mid) => r.block.anchor(mid, start + at)
+                    .MissedEnd { code, message } => r.problem(code, start + at, message)
+                }
+                at = next
+            }
+        }
+        _ => r.block.html_only = false
+    }
+}
+
+/// The runs of the code span `start..end`, which holds the backticks around the code.
+priv fn code_runs(text: str, code: str, start: u64, end: u64) -> Runs {
+    // A code span over several lines is one run at its start.
+    for i in start..end { if text.byte(i) == '\n' || text.byte(i) == '\r' { return one_run(code.len(), start, start + 1, false) } }
+    let (from, to) = (start, end)
+    while from < end && text.byte(from) == '`' { from += 1 }
+    while to > from && text.byte(to - 1) == '`' { to -= 1 }
+    align(text, code, from, to, true)
+}
+
+priv fn finish_reader(move r: Reader, text: str) -> Document {
+    r.end_region(text, .None)
+    r.document.problems.sort_by { a, b => a.line.cmp(b.line) }
+    r.document.words = sorted_words(mut r.index)
+    r.document
+}
+
+priv fn Reader.open(r: Reader, kind: cmark.Kind, span: engine.Span) -> OpenBlock {
+    let opened: BlockKind = match kind {
+        .Paragraph => .Paragraph
+        .Heading => .Heading
+        // A table after a heading may make an item that lacks its separator.
+        .Table => if r.blocks.len() <= 2 || r.after_heading() { .Table } else { .Other }
+        _ => .Other
+    }
+    OpenBlock { kind: opened, span }
+}
+
+priv fn Reader.start(mut r: Reader, event: cmark.Event) {
+    let nested = r.depth > 1
+    let span = span_of(event.at.start, event.at.end)
+    if nested { r.block.html_only = false }
+    if !is_inline(event.kind) { r.block.boundary() }
+    // A heading inside another block, such as a block quote or a list, collects its text apart, for the
+    // heading zone.
+    if nested && event.kind == .Heading { r.block.in_heading = true }
+    match event.kind {
+        .Link => r.block.open_links.push(OpenLink { text: "", destination: event.text.clone(), span })
+        .HtmlBlock => r.block.html_block = HtmlBlock {}
+        .TableHead | .TableRow => if r.block.kind == .Table { r.block.row = .Some(TableRow { span }) }
+        .TableCell => if r.block.kind == .Table { r.block.cell = .Some((span, r.block.links.len())) }
+        _ => {}
+    }
+}
+
+priv fn Reader.end(mut r: Reader, text: str, kind: cmark.Kind, span: engine.Span) {
+    if kind == .Heading { r.check_setext(text, span) }
+    if !is_inline(kind) { r.block.boundary() }
+    if kind == .Heading && r.block.in_heading {
+        r.block.in_heading = false
+        r.block.boundary()
+    }
+    match kind {
+        .Link => if r.block.open_links.try_pop() is .Some(link) {
+            let line = r.lines.line(link.span.start())
+            r.block.links.push(new_link(link.text, link.destination, link.span, line))
+        }
+        .TableCell => r.block.end_cell(text)
+        .TableHead | .TableRow => r.block.end_row(text)
+        _ => {}
+    }
+}
+
+priv fn new_link(text: str, destination: str, span: engine.Span, line: u64) -> Link {
+    let hash = destination.find("#") ?? { return Link { text: text.clone(), path: destination.clone(), fragment: .None, span, line } }
+    let fragment = destination[hash + 1..destination.len()].clone()
+    Link { text: text.clone(), path: destination[0..hash].clone(), fragment: .Some(fragment), span, line }
+}
+
+/// A body or narrative link that is not an absolute URL and whose fragment is a MID.
+priv fn is_mention(link: Link) -> bool { if link.fragment is .Some(mid) { textnorm.is_mid(mid) && !has_scheme(link.path) } else { false } }
+
+priv fn OpenBlock.end_cell(mut block: OpenBlock, text: str) {
+    let plain = std.mem.take(mut block.cell_plain)
+    let .Some((span, first)) = std.mem.take(mut block.cell) else { return }
+    let .Some(row) = std.mem.take(mut block.row) else { return }
+    // The parser adds empty cells at the end of the row for missing ones.
+    if span.start() < row.span.end() {
+        let at = trim(text, span.start(), span.end())
+        let written = text[at.start()..at.end()].clone()
+        written = written.replace("\\|", "|")
+        row.cells.push(Cell { span: at, text: written, plain, links: Indices { start: first, end: block.links.len() } })
+    }
+    block.row = .Some(row)
+}
+
+priv fn OpenBlock.end_row(mut block: OpenBlock, text: str) {
+    let .Some(row) = std.mem.take(mut block.row) else { return }
+    let end = row.span.end()
+    let at = if row.cells.is_empty() { row.span.start() } else { std.num.min(row.cells[row.cells.len() - 1].span.end(), end) }
+    while at < end && (text.byte(at) == ' ' || text.byte(at) == '\t') { at += 1 }
+    if at < end && text.byte(at) == '|' { at += 1 }
+    row.excess = textnorm.trim_start(text[at..end]) != end - at
+    block.rows.push(row)
+}
+
+/// Reports a setext heading: its underline is the last line of its source.
+priv fn Reader.check_setext(mut r: Reader, text: str, span: engine.Span) {
+    let at = span.end()
+    while at > span.start() && ends_line(text.byte(at - 1)) { at -= 1 }
+    while at > span.start() && !ends_line(text.byte(at - 1)) { at -= 1 }
+    if at == span.start() { return }
+    r.problem("setext-heading", at, "a line of `-` or `=` directly under text makes a setext heading; put a blank line above it, or write the heading with `#`")
+}
+
+priv fn ends_line(byte: u8) -> bool { byte == '\n' || byte == '\r' }
+
+/// Adds a finished top-level block to the region, reporting the MID anchors that it holds in a place other
+/// than a paragraph of their own.
+priv fn Reader.push(mut r: Reader, text: str, move open: OpenBlock) {
+    let block = open.finish(text)
+    r.document.blocks.push(block.span)
+    for anchor in block.anchors {
+        r.problem("merged-anchor", anchor.offset, "the anchor of MID ${anchor.mid} must be a paragraph of its own, `<a id=\"${anchor.mid}\"></a>`, at the start of a region")
+    }
+    let count = r.blocks.len()
+    if block.kind == .Table && r.after_heading() && is_item_table(block.rows)
+        && Head.of(r.blocks).heading != .Some(count - 1) && r.blocks[count - 2].anchors.is_empty() { r.split_before_heading(text) }
+    if block.kind == .Anchor && !r.blocks.is_empty() {
+        let start = block.span.start()
+        r.problem("missing-separator", start, "the anchor of MID ${block.name} is not the first block of its region; put a `---` line, with a blank line on each side, before it")
+        // Read on as if the separator were there, so that the item still loads.
+        r.end_region(text, .Some(start))
+    }
+    r.blocks.push(block)
+}
+
+/// Starts a new region at the last block of the region, a heading followed by the table of an item that lacks
+/// the `---` before it, or at the paragraph of inline HTML right before that heading, which stands in the
+/// place of the anchor. Reports `missing-separator` where the `---` belongs.
+priv fn Reader.split_before_heading(mut r: Reader, text: str) {
+    let .Some(heading) = r.blocks.try_pop() else { return }
+    let html: Option<Block> = .None
+    let last = r.blocks.len() - 1
+    if last > 0 && r.blocks[last].kind == .Html { html = r.blocks.try_pop() }
+    let (start, place) = (heading.span.start(), "before the heading")
+    if html is .Some(block) { start = block.span.start(); place = "before the HTML above the heading" }
+    r.problem("missing-separator", start, "the heading `${heading.name}` and the table after it, with `Type` and `ID` or `Status` rows, make an item, but it is not the first block of its region, so it reads as text of what comes before. If it is an item, put a `---` line, with a blank line on each side, $place. If it is an example, put it in a fenced code block, or put a paragraph between the heading and the table")
+    // Read on as if the separator were there, so that what comes before ends at it.
+    r.end_region(text, .Some(start))
+    r.document.unseparated.push(start)
+    if move html is .Some(block) { r.blocks.push(block) }
+    r.blocks.push(heading)
+}
+
+/// Whether the last finished block of the region is a heading.
+priv fn Reader.after_heading(r: Reader) -> bool { !r.blocks.is_empty() && r.blocks[r.blocks.len() - 1].kind == .Heading }
+
+/// Reads the finished region. `next` is where the next region starts, `.None` at the end of the document.
+priv fn Reader.end_region(mut r: Reader, text: str, next: Option<u64>) {
+    r.break_pending = false
+    let blocks = std.mem.take(mut r.blocks)
+    if blocks.is_empty() { return }
+    let head = Head.of(blocks)
+    if head.is_item(blocks) { r.read_item(text, head, mut blocks, next) } else { r.read_narrative(mut blocks, .None) }
+}
+
+/// Reads a region that is no item as narrative units, each a heading and the blocks up to the next one, or
+/// the blocks before the first heading, and adds its mentions, except those in the block at `table`, to
+/// the narrative.
+priv fn Reader.read_narrative(mut r: Reader, mut blocks: Vec<Block>, table: Option<u64>) {
+    let start: u64 = 0
+    for end in 1..=blocks.len() {
+        if end < blocks.len() && blocks[end].kind != .Heading { continue }
+        r.read_unit(mut blocks, start, end, table)
+        start = end
+    }
+}
+
+/// Adds the narrative unit of the blocks `start..end`, the first of which may be its heading.
+priv fn Reader.read_unit(mut r: Reader, mut blocks: Vec<Block>, start: u64, end: u64, table: Option<u64>) {
+    let mentions = r.document.mentions.len()
+    for i in start..end {
+        if table == .Some(i) { continue }
+        for link in move std.mem.take(mut blocks[i].links) { if is_mention(link) { r.document.mentions.push(link) } }
+    }
+    let node: Node = .Unit(r.document.units.len())
+    let titled = blocks[start].kind == .Heading
+    for i in start..end {
+        if titled && i == start { add_all_words(mut r.index, node, .Heading, blocks[i].plain) }
+        add_all_words(mut r.index, node, .Heading, blocks[i].headings)
+    }
+    for i in start..end { if !titled || i > start { add_all_words(mut r.index, node, .Body, blocks[i].plain) } }
+    let span = span_of(blocks[start].span.start(), blocks[end - 1].span.end())
+    r.document.units.push(Unit {
+        heading: if titled { .Some(blocks[start].name.clone()) } else { .None }
+        span
+        line: r.lines.line(span.start())
+        mentions: Indices { start: mentions, end: r.document.mentions.len() }
+    })
+}
+
+/// Reads a region meant as an item, reporting each problem of its structure, and keeps it as an item when it
+/// has an anchor, a heading and a `Type` row.
+priv fn Reader.read_item(mut r: Reader, text: str, head: Head, mut blocks: Vec<Block>, next: Option<u64>) {
+    let first = blocks[0].span
+    // An item starts at its anchor, even one merged into its first block.
+    let start = if head.anchor is .Some(anchor) { anchor.offset } else { first.start() }
+    if head.anchor is .Some(anchor) {
+        if anchor.exact && !blank_line_follows(text, first.end()) {
+            r.problem("merged-anchor", start, "the anchor of MID ${anchor.mid} needs a blank line after it")
+        }
+    }
+    let name = ""
+    if head.heading is .Some(index) { name = "`${blocks[index].name}`" }
+    else if head.anchor is .Some(anchor) { name = "with MID ${anchor.mid}" }
+    let rows: Vec<Row> = []
+    // The text of the value of each row, by the place of its row in the table.
+    let values: Vec<u64> = []
+    if head.table is .Some(index) {
+        let after: Option<u64> = if index + 1 < blocks.len() { .Some(blocks[index + 1].span.start()) } else { .None }
+        rows = r.metadata_rows(text, blocks[index], if after.is_some() { after } else { next }, mut values)
+        if after.is_none() { r.problem("empty-body", start, "the item $name has no body after its metadata table") }
+    }
+
+    let missing: Vec<str> = []
+    // An anchor merged into another block is reported as `merged-anchor` already.
+    if head.anchor.is_none() && blocks[0].anchors.is_empty() {
+        missing.push(if blocks[0].kind == .Html {
+            "the HTML before its heading is not a MID anchor, `<a id=\"<MID>\"></a>` with a 26-character uppercase ULID"
+        } else { "it has no MID anchor before its heading" })
+    }
+    if head.heading.is_none() { missing.push("it has no heading after its anchor") }
+    if !rows.view_of().any({ row => row.name == "type" }) { missing.push("it has no metadata table with a `Type` row after its heading") }
+    let end = blocks[blocks.len() - 1].span.end()
+    if !missing.is_empty() { r.problem("incomplete-item", start, "the item $name is not read: ${std.text.join(missing, "; ")}") }
+    if missing.is_empty() && head.anchor is .Some(anchor) && head.heading is .Some(heading) && head.table is .Some(table) {
+        r.keep_item(text, anchor, heading, table, rows, values, mut blocks, start, end, next ?? text.len())
+        return
+    }
+    // Only the anchor is missing, and the heading comes first, so the anchor goes right before it.
+    if head.heading == .Some(0) && missing.len() == 1 && blocks[0].anchors.is_empty() {
+        r.document.anchorless.push(Anchorless { span: span_of(start, end), heading: first, rows, line: r.lines.line(start) })
+    }
+    r.read_narrative(mut blocks, head.table)
+}
+
+/// Adds a complete item, `start..end`, and the narrative before an anchor merged into its first paragraph.
+priv fn Reader.keep_item(
+    mut r: Reader, text: str, anchor: Anchor, heading: u64, table: u64, move rows: Vec<Row>, values: [u64],
+    mut blocks: Vec<Block>, start: u64, end: u64, region_end: u64
+) {
+    let first = blocks[0].span
+    // Text before a merged anchor is narrative: a unit of its own. The text after it in its paragraph
+    // starts the body of the item.
+    let before = trim(text, first.start(), start)
+    let lead = if anchor.exact { span_of(start, start) } else { trim(text, std.num.min(start + ANCHOR_LEN, first.end()), first.end()) }
+    let narrative = r.document.mentions.len()
+    let mentions: Vec<Link> = []
+    for i in 0..blocks.len() {
+        if i == table { continue }
+        for link in move std.mem.take(mut blocks[i].links) {
+            if !is_mention(link) { continue }
+            if link.span.start() < start { r.document.mentions.push(link) } else { mentions.push(link) }
+        }
+    }
+    if before.len() > 0 {
+        add_words(mut r.index, .Unit(r.document.units.len()), .Body, blocks[0].plain, 0, anchor.before)
+        r.document.units.push(Unit {
+            heading: .None
+            span: before
+            line: r.lines.line(before.start())
+            mentions: Indices { start: narrative, end: r.document.mentions.len() }
+        })
+    }
+    let node: Node = .Item(r.document.items.len())
+    let mid = Prose {}
+    // The MID stands after `<a id="` in its anchor.
+    push_piece(mut mid, anchor.mid, start + 7, start + 33, true)
+    add_all_words(mut r.index, node, .Id, mid)
+    let cells: view Vec<TableRow> = blocks[table].rows
+    for i in 0..rows.len() { if rows[i].name == "id" { add_all_words(mut r.index, node, .Id, cells[values[i]].cells[1].plain) } }
+    add_all_words(mut r.index, node, .Title, blocks[heading].plain)
+    for i in table + 1..blocks.len() {
+        if blocks[i].kind == .Heading { add_all_words(mut r.index, node, .Heading, blocks[i].plain) }
+        add_all_words(mut r.index, node, .Heading, blocks[i].headings)
+    }
+    for i in 0..rows.len() { if rows[i].name != "id" { add_all_words(mut r.index, node, .Metadata, cells[values[i]].cells[1].plain) } }
+    if !anchor.exact { add_words(mut r.index, node, .Body, blocks[0].plain, anchor.before, blocks[0].plain.text.len()) }
+    for i in table + 1..blocks.len() { if blocks[i].kind != .Heading { add_all_words(mut r.index, node, .Body, blocks[i].plain) } }
+    r.document.items.push(Item {
+        mid: anchor.mid.clone()
+        title: blocks[heading].name.clone()
+        rows
+        mentions
+        span: span_of(start, end)
+        region_end
+        line: r.lines.line(start)
+        end_line: r.lines.line(std.num.max(if end > 0 { end - 1 } else { 0 }, start))
+        lead
+        table: blocks[table].span
+        body: if table + 1 < blocks.len() { span_of(blocks[table + 1].span.start(), end) } else { span_of(end, end) }
+    })
+}
+
+// @mara implements REQ-INVALID-ROWS-REPORTED
+/// The rows of the metadata table `table` that have a key and a value, reporting malformed ones. Puts the
+/// place of each in the table into `values`. `next` is where the block after the table starts, if any.
+priv fn Reader.metadata_rows(mut r: Reader, text: str, table: Block, next: Option<u64>, mut values: Vec<u64>) -> Vec<Row> {
+    let read: Vec<Row> = []
+    for i in 0..table.rows.len() {
+        let row: view TableRow = table.rows[i]
+        let start = row.span.start()
+        if !row.has_value() {
+            r.problem("malformed-row", start, "this metadata row lacks a key or a value: a row is `| Key | Value |`, and the table ends only at a blank line")
+            continue
+        }
+        if row.cells.len() > 2 || row.excess {
+            r.problem("malformed-row", start, "this metadata row has more than two cells, and only its first two are read; write `|` inside a value as `\\|`")
+        }
+        let (key, value): (view Cell, view Cell) = (row.cells[0], row.cells[1])
+        let link: Option<Link> = .None
+        if value.links.end == value.links.start + 1 && table.links[value.links.start].span == value.span {
+            link = .Some(table.links[value.links.start].clone())
+        }
+        read.push(Row {
+            key: key.text.clone()
+            name: textnorm.label_name(key.text)
+            value: value.text.clone()
+            text: spaced(value.plain.text)
+            link
+            line: r.lines.line(start)
+            span: trim(text, start, row.span.end())
+            value_span: value.span
+        })
+        values.push(i)
+    }
+    if next is .Some(at) {
+        let end = table.span.end()
+        if r.lines.line(at) == r.lines.line(if end > 0 { end - 1 } else { 0 }) + 1 {
+            r.problem("malformed-row", at, "the metadata table ends at a blank line, but this line follows it directly")
+        }
+    }
+    read
+}
+
+/// Whether the line after the one that holds byte `offset` exists and is blank.
+priv fn blank_line_follows(text: str, offset: u64) -> bool {
+    let line = line_end(text, offset)
+    line < text.len() && is_blank(text[line..line_end(text, line)])
+}
+
+priv fn Reader.problem(mut r: Reader, code: str, offset: u64, message: str) {
+    r.document.problems.push(Problem { code: code.clone(), message: message.clone(), offset, line: r.lines.line(offset) })
+}

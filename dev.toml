@@ -77,6 +77,9 @@ weight = "light"
 needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
 run = "node reference/blood.mjs {args}"
 
+[task.verify.variant.markdown]
+run = "node reference/markdown.mjs {args}"
+
 # The native libraries of the port, in the stock Ubuntu 22.04 for x64 and arm64.
 [task.verify.variant.native]
 needs = [{ project = "souffle", task = "native" }]
@@ -91,6 +94,7 @@ run = "node reference/blood-cli.mjs {args}"
 [task.verify.variant.json]
 needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
 run = "node reference/json.mjs {args}"
+
 [task.verify.variant.unicode]
 run = "node reference/unicode.mjs {args}"
 

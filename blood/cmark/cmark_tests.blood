@@ -1,0 +1,148 @@
+/// Expectations written by hand from the CommonMark and GFM rules and from Mara's needs. No test reads a file or the host,
+/// so a verdict stays cached until `cmark` changes.
+namespace cmark
+
+/// Each event as its kind and source text. An end is `/Kind`. A link has its destination and title.
+priv fn seen(text: str) -> str {
+    let out = ""
+    for x in parse(text) {
+        if !out.is_empty() { out.push(" ") }
+        if x.edge == .End { out.push("/") }
+        let from = text[x.at.start..x.at.end].clone()
+        out.push(match x.kind {
+            .Paragraph => "p", .Heading => "h", .Quote => "quote", .CodeBlock => "pre", .HtmlBlock => "html", .List => "list", .Item => "item", .Footnote => "note"
+            .Table => "table", .TableHead => "head", .TableRow => "row", .TableCell => "cell", .Emphasis => "em", .Strong => "strong", .Strikethrough => "del"
+            .Link => "a", .Image => "img", .Text => "", .Code => "code", .Html => "raw", .InlineHtml => "tag", .FootnoteReference => "ref", .SoftBreak => "sb", .HardBreak => "br", .Rule => "hr", .Task => "task"
+        })
+        if x.edge == .Leaf || x.kind is .Link | .Image && x.edge == .Start { out.push("<${from.replace("\n", "/")}>") }
+        if x.kind is .Link | .Image && x.edge == .Start { out.push("=${x.text}") }
+        if !x.title.is_empty() { out.push("\"${x.title}\"") }
+    }
+    out
+}
+
+test "a paragraph, its emphasis and its breaks" {
+    assert seen("a *b* **c**\nd  \ne") == "p <a > em <b> /em < > strong <c> /strong sb</> <d> br<  /> <e> /p"
+    assert seen("***x***") == "p em strong <x> /strong /em /p"
+    assert seen("a_b_c ~~d~~") == "p <a_b_c > del <d> /del /p"
+}
+
+test "a link carries its whole range, destination and title" {
+    assert seen("[t](u 'v') x") == "p a<[t](u 'v')>=u\"v\" <t> /a < x> /p"
+    assert seen("![i](<a b>)") == "p img<![i](<a b>)>=a b <i> /img /p"
+    assert seen("<http://x.y>") == "p a<<http://x.y>>=http://x.y <http://x.y> /a /p"
+}
+
+test "a reference finds the first definition by its folded label" {
+    let events = parse("[T][ẞ x]\n\n[SS  X]: /one 'q'\n[ss x]: /two\n")
+    let link: view Event = events[1]
+    assert link.form == .Reference && link.text == "/one" && link.title == "q"
+    assert link.at == Range { start: 0, end: 10 }
+    assert link.definition == .Some(Range { start: 12, end: 29 })
+}
+
+test "a link holds no link, but an image may" {
+    assert seen("[a [b](c)](d)") == "p <[> <a > a<[b](c)>=c <b> /a <]> <(d)> /p"
+    assert seen("[![b](c)](d)") == "p a<[![b](c)](d)>=d img<![b](c)>=c <b> /img /a /p"
+}
+
+test "cells in a table: escaped pipes, code, missing and extra cells" {
+    let events = parse("| a | b |\n|---|---|\n| `x\\|y` |\n| 1 | 2 | 3 |\n")
+    let codes = 0u64
+    let cells = 0u64
+    for x in events {
+        if x.kind == .Code { codes += 1; assert x.text == "x|y" }
+        if x.kind == .TableCell && x.edge == .Start { cells += 1 }
+        if x.kind == .Text { assert x.text != "3" }
+    }
+    assert codes == 1 && cells == 6
+}
+
+test "blocks in containers keep their source offsets" {
+    assert seen("> - a\n>   b\n\n---\n") == "quote list item <a> sb</> <b> /item /list /quote hr<---/>"
+    assert seen("- [x] t\n- [ ] u") == "list item task<[x]> <t> /item item task<[ ]> <u> /item /list"
+    assert seen("1. a\n\n   b") == "list item p <a> /p p <b> /p /item /list"
+}
+
+test "code blocks and HTML blocks are raw" {
+    assert seen("```\n*a*\n```") == "pre <*a*/> /pre"
+    assert seen("    a\n\n\nb") == "pre <a/> /pre p <b> /p"
+    assert seen("<div>\n*a*\n\n*b*") == "html raw<<div>/> raw<*a*/> /html p em <b> /em /p"
+    assert seen("<a id=\"x\"></a>") == "p tag<<a id=\"x\">> tag<</a>> /p"
+}
+
+test "headings drop their closing marks" {
+    assert seen("## a # b ##  \n") == "h <a # b> /h"
+    assert parse("a\nb\n---\n")[0].number == .Some(2)
+    assert parse("###### x")[0].number == .Some(6)
+    assert parse("####### x")[0].kind == .Paragraph
+}
+
+test "footnotes need a definition" {
+    assert seen("a[^1]\n\n[^1]: b") == "p <a> ref<[^1]> /p note p <b> /p /note"
+    assert seen("a[^1]") == "p <a> <[> <^1> <]> /p"
+}
+
+test "character references and escapes" {
+    let text = ""
+    for x in parse("&amp;&#x41;&nope;\\*\\a&#0;") { text.push(x.text) }
+    assert text == "&A&nope;*\\a\u{fffd}"
+}
+
+test "CRLF and CR end lines" {
+    assert seen("a\r\nb").len() > 0
+    assert parse("a\r\nb")[2].at == Range { start: 1, end: 3 }
+    assert parse("# a\r\n\r\nb").len() == 6
+    assert parse("").len() == 0
+}
+
+/// The events and definitions of `each` against those of `document`, field by field.
+priv fn agrees(text: str) -> bool {
+    let kept = document(text)
+    let i: u64 = 0
+    let same = true
+    let definitions = each(text) { move x =>
+        if i < kept.events.len() {
+            let y: view Event = kept.events[i]
+            if !(x.edge == y.edge && x.kind == y.kind && x.at == y.at && x.text == y.text && x.title == y.title) { same = false }
+            if !(x.form == y.form && x.definition == y.definition && x.number == y.number && x.label == y.label) { same = false }
+        }
+        i += 1
+    }
+    same && i == kept.events.len() && definitions == kept.definitions
+}
+test "each passes the events of document in order, and returns its definitions" {
+    for text in ["", "a", "[a]: /u\n", "- [x] *a* [t](u 'v')\n- b\n\n|a|b|\n|:-|-:|\n| `c` |\n", "[A  b] [b][]\n\n[a b]: /u 'q'\n[b]: /v\n[B]: /w\n", "a[^N]\n\n[^n]: ~~z~~\n\n```rs\nx\n```\n"] {
+        assert agrees(text)
+    }
+}
+
+test "each without events still returns the definitions" {
+    let n: u64 = 0
+    let definitions = each("[b]: /1\n[a]: /2\n[B]: /3\n") { move _ => n += 1 }
+    assert n == 0 && definitions == [Range { start: 0, end: 7 }, Range { start: 8, end: 15 }]
+}
+
+test "a table gives its column alignments" {
+    assert parse("|a|b|c|d|\n|:-|-:|:-:|-|\n")[0].label == "lrc-"
+    assert parse("a|b\n::- | -\n")[0].label == "c-"
+}
+
+test "definitions come in source order, the first of each label, used or not" {
+    let d = document("[b]: /1\n[a]: /2\n[B]: /3\n\ntext\n")
+    assert d.definitions == [Range { start: 0, end: 7 }, Range { start: 8, end: 15 }]
+}
+
+test "plain CommonMark reads nothing in blank lines and definitions" {
+    assert is_empty("") && is_empty(" \n\r\n[a]: /b\n\n[^n]: x\n")
+    assert !is_empty("[a]: /b c") && !is_empty("-") && !is_empty("[^n]: x y")
+    // The table that follows would end the definition's title in Mara's dialect, but not here.
+    assert !is_empty("[a]: /b\n|x|\n|-|\n")
+}
+
+test "what tells two equal events apart" {
+    let x = parse("[t][A  b] [^N]\n\n[a b]: /u\n\n[^n]: z\n\n```rs\n```\n")
+    assert x[1].label == "A b"
+    for e in x { if e.kind == .FootnoteReference { assert e.label == "n" && e.text == "N" } }
+    for e in x { if e.kind == .CodeBlock && e.edge == .Start { assert e.number == .Some(1) && e.text == "rs" } }
+}

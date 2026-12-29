@@ -1,0 +1,9 @@
+namespace docprobe_web
+
+/// Runs `docprobe.run` and returns the length of its answer, which is in `out` when it fits.
+@export("docprobe_run")
+pub fn run(input: [u8], full: u32, mut out: [u8]) -> u64 {
+    let answer = docprobe.run(input, full != 0)
+    if answer.len() <= out.len { let _ = std.slice.copy_bytes(mut out, answer) }
+    answer.len()
+}

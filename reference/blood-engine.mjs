@@ -69,7 +69,7 @@ const BY_TARGET =
 const BUILT_IN = new Set(["Clone", "Copy", "Discard"]);
 /** The traits that the engine may implement. No method of theirs takes a function. */
 const VALUE_TRAITS = new Set(
-  ["Clone", "Copy", "Discard", "Eq", "Hash", "Ord", "Show"].map((name) => `std.${name}`),
+  ["Clone", "Copy", "Default", "Discard", "Eq", "Hash", "Ord", "Show"].map((name) => `std.${name}`),
 );
 
 /** The compiler and all that the engine reaches in `std` and its packages. */

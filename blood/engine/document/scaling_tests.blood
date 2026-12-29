@@ -1,0 +1,160 @@
+namespace engine.document
+
+// How the work of reading a document grows with its length, in steps of Blood's own machine, as in
+// ../scaling_tests.blood. Each text makes a careless reader visit something again for each of its parts.
+// A test with a tape runs with the seeds 0 to 7, and each case has one seed. The sizes are small, so that
+// the tests take seconds. `dev verify markdown` plants faults that these tests must find at these sizes.
+
+/// Whether reading `make(n)` takes at most 2.3 times the steps for each doubling of `first`, up to 16
+/// times as many, and at least one step for each byte of the text at the end.
+priv fn near_linear(first: u64, make: |u64| -> str) -> bool {
+    let size = first
+    let before = reading(make(size))
+    for _ in 0..4 {
+        size *= 2
+        let steps = reading(make(size))
+        if steps * 10 > before * 23 { return false }
+        before = steps
+    }
+    before >= make(size).len()
+}
+
+/// The steps to read `text`. It is read once, whatever it holds.
+priv fn reading(text: str) -> u64 {
+    let work = engine.WorkCounts {}
+    let start = std.perf.steps()
+    let document = parse(text, mut work)
+    let steps = std.perf.steps() - start
+    assert work == engine.WorkCounts { parses: 1 } && document.refusal("a.mara.md") is .None
+    steps
+}
+
+/// Reads `n` times one of `parts`, by the seed, with the text after it.
+priv fn repeated(seed: u64, mut t: std.Tape, parts: [(str, str)]) -> bool {
+    let _ = t.pick(1)
+    if seed >= parts.len { return true }
+    let (part, end) = parts[seed].clone()
+    near_linear(16) { n => "${part.repeat(n)}$end" }
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_brackets_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    assert repeated(seed, mut t, [("[", "x"), ("[a](", ""), ("![[]()", ""), ("[a](<b", ""), ("[a](b 'c", ""), ("[a][", "]"), ("a]", ""), ("[^", "]")])
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_emphasis_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    assert repeated(seed, mut t, [("*a_ ", ""), ("*", "a"), ("a **b ", "c* d*"), ("a**b_c* ", ""), ("~~a ~b ", ""), ("*a **a ", ""), ("_a", "__")])
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_code_and_html_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    // No line starts with `<`, which would make all of it one HTML block. The long words
+    // make a second look at the rest of the text cost more than all other work.
+    let long = "a".repeat(200)
+    assert repeated(seed, mut t, [
+        ("`a``b", ""), ("a <!-- $long ", ""), ("a <?$long ", ""), ("a <!X$long ", ""), ("a <![CDATA[$long", ""), ("<a b='$long", ""), ("&amp", ""), ("\\", "")
+    ])
+}
+
+/// Runs of 1, 2, 3 … backticks: `n` bytes hold about the square root of it, and none has an end.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_backtick_runs_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed > 0 { return }
+    assert near_linear(512) { n =>
+        let text = ""
+        let run: u64 = 1
+        while text.len() < n {
+            text.push("`".repeat(run))
+            text.push(" ")
+            run += 1
+        }
+        text
+    }
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_containers_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    assert repeated(seed, mut t, [(">", " a"), ("> ", "a\nb"), ("- ", "x"), ("- a\n", ""), ("> a\n\n", ""), ("1. a\n\n", ""), ("[^a]: ", "x"), ("* ", "")])
+}
+
+/// Many lines inside many containers, `n` of each. The empty lines go on with every list, and the lazy ones
+/// with none.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_deep_lines_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    let ends = [("- ", "x", "\n"), ("- ", "```", "\n"), ("- ", "<div>", "\n"), ("- > - ", "x", "\n"), ("> ", "x\n", "a\n")]
+    if seed >= ends.len { return }
+    let (marker, text, line) = ends[seed].clone()
+    assert near_linear(16) { n => "${marker.repeat(n)}$text${line.repeat(n)}" }
+}
+
+/// Notes inside each other, which all end in the same white space.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_nested_notes_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed > 0 { return }
+    assert near_linear(16) { n =>
+        let text = ""
+        for i in 0..n { text.push("[^${1000 + i}]: - ") }
+        text.push("x")
+        text.push("\n".repeat(4 * n))
+        text
+    }
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_references_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed >= 5 { return }
+    assert near_linear(16) { n =>
+        let text = ""
+        for i in 0..n {
+            text.push(match seed {
+                0 => "[l$i]: /u$i\n"
+                1 => "[l$i] [L$i][]\n\n[l$i]: /u$i\n\n"
+                2 => "[^l$i] a\n\n[^l$i]: b\n\n"
+                3 => "[^a]: b\n\n"
+                _ => "[a]: /u\n[a\n"
+            })
+        }
+        text
+    }
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_tables_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed >= 5 { return }
+    assert near_linear(16) { n =>
+        match seed {
+            0 => "|a|b|\n|-|-|\n${"|a|b|\n".repeat(n)}"
+            1 => "|a|b|\n|-|-|\n|c|\n\n".repeat(n)
+            2 => "|a|b\n".repeat(n)
+            // One wide table, and the escaped pipes of one cell.
+            3 => "|${"a|".repeat(n)}\n|${"-|".repeat(n)}\n|${"b|".repeat(n)}\n"
+            _ => "|a|b|\n|-|-|\n|${"\\|`".repeat(n)}|c|\n"
+        }
+    }
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_items_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    if seed >= 6 { return }
+    assert near_linear(8) { n =>
+        let text = ""
+        for i in 0..n {
+            text.push(match seed {
+                0 => "${item(A, "N$i")}\n---\n\n"
+                1 => item(A, "N$i")
+                2 => "${lacking("N$i")}\n"
+                3 => "# H$i\n\nw$i [a](#$A)\n\n"
+                4 => "${anchor(A)} "
+                _ => "<pre>\n</SCRIPT>\n</pre>\n\n"
+            })
+        }
+        text
+    }
+}

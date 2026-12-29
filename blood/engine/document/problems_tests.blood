@@ -1,0 +1,306 @@
+namespace engine.document
+
+// The tests of `crates/mara-engine/src/document/tests.rs` that name the problems of a document.
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+// @mara verifies REQ-SOURCE-IS-PUBLISHED-FORM
+test "each item anchor in front matter is reported" {
+    let text = "---\ntitle: x\n${anchor(A)}\n\n### A\n  ${anchor(B)}  \n---\n\n${item(C, "C")}"
+    for ending in ["\n", "\r\n", "\r"] {
+        let document = parsed(text.replace("\n", ending))
+        assert problems_of(document) == "3 item-in-front-matter, 6 item-in-front-matter"
+        assert ids(document) == "REQ-C" && document.items[0].line == 9
+    }
+    // Only an anchor of the exact spelling on a line of its own counts.
+    assert problems("---\nanchor: ${anchor(A)}\n<a id='$A'></a>\n${anchor(A.lower())}\n---\n") == ""
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "incomplete items are reported" {
+    let table = "| Type | Requirement |\n| --- | --- |\n| ID | REQ-X |\n\nBody.\n"
+    for (text, expected) in [
+        // An anchor without a heading.
+        ("${anchor(A)}\n\nText.\n\n$table", "1 incomplete-item"),
+        // A heading without a table, and a table without a `Type` row.
+        ("Intro.\n\n---\n\n${anchor(A)}\n\n## T\n\nText.\n\n$table", "5 incomplete-item"),
+        ("${anchor(A)}\n\n## T\n\n| ID | REQ-X |\n| --- | --- |\n\nBody.\n", "1 incomplete-item"),
+        // No anchor, or an anchor that is not a MID.
+        ("## T\n\n$table", "1 incomplete-item"),
+        ("${anchor(A.lower())}\n\n## T\n\n$table", "1 incomplete-item"),
+        ("<a id='$A'></a>\n\n## T\n\n$table", "1 incomplete-item"),
+    ] {
+        let document = parsed(text)
+        assert problems_of(document) == expected && document.items.is_empty()
+    }
+    // Narrative that does not start like an item is not reported.
+    assert problems("## Types\n\nText.\n\n| Type | Meaning |\n| --- | --- |\n\n<a id=\"intro\"></a>\n") == ""
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "misplaced anchors are reported and their items still read" {
+    // A missing separator: the second item is read as if it were there.
+    let text = "${item(A, "A")}\n${item(B, "B")}"
+    let document = parsed(text)
+    assert problems_of(document) == "12 missing-separator" && ids(document) == "REQ-A REQ-B"
+    assert document.items[0].body.end() == place(text, "\n\n<a id")
+    // An anchor merged into a paragraph or placed inside another block.
+    let merged = parsed("${item(A, "A")}\nText\n${anchor(B)}\n\n- ${anchor(C)}\n")
+    assert problems_of(merged) == "13 merged-anchor, 15 merged-anchor" && ids(merged) == "REQ-A"
+}
+
+/// An item without its anchor and its separator: the heading and the table that follows it.
+priv fn lacking(name: str) -> str { after(item(A, name), "\n\n") }
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+// @mara verifies ADR-MARKDOWN-NATIVE-ITEMS
+test "an item heading that is not the first block of its region is reported" {
+    // After another item: the item before ends at the heading, with its mentions.
+    let end = "Body of A, see [A](#$A)."
+    let text = "${item(A, "A").replace("Body of A.", end)}${lacking("B")}"
+    let document = parsed(text)
+    assert problems_of(document) == "11 missing-separator, 11 incomplete-item" && ids(document) == "REQ-A"
+    let heading = place(text, "### B")
+    assert document.items[0].span.end() == heading - 1 && document.items[0].mentions.len() == 1
+    assert document.anchorless.len() == 1
+    assert (document.anchorless[0].line, document.anchorless[0].span.start()) == (11, heading)
+    assert_contract(text, document, end)
+    // After a title and an introduction, or after another heading.
+    for (source, expected) in [
+        ("# Auth\n\nHow users sign in.\n\n${lacking("B")}", "5 missing-separator, 5 incomplete-item"),
+        ("# Auth\n\n${lacking("B")}", "3 missing-separator, 3 incomplete-item"),
+    ] {
+        let read = parsed(source)
+        assert problems_of(read) == expected && read.anchorless.len() == 1
+        assert [unit.heading.clone() ?? "-" for unit in read.units] == ["Auth", "B"]
+        assert read.units[0].span.end() == place(source, "\n\n### B")
+    }
+}
+
+const FIELDS: str = "### Fields\n\n| Type | Meaning |\n| --- | --- |\n"
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+// @mara verifies ADR-MARKDOWN-NATIVE-ITEMS
+test "the rows of a table decide whether a heading before it starts an item" {
+    // A table whose first row is a `Type` row and that has an `ID` or a `Status` row belongs to an item,
+    // whatever their values: an ID with a typo, no `ID` row, or a table of field types that happens to
+    // have such a row. HTML right before the heading goes with it.
+    for body in [
+        lacking("B").replace("REQ-B", "REQ-b"),
+        lacking("B").replace("| ID | REQ-B |\n", ""),
+        "$FIELDS| ID | The identifier |\n\nText.\n",
+        "$FIELDS| Status | The state |\n\nText.\n",
+        "<a id=\"passkeys\"></a>\n\n${lacking("B")}",
+    ] {
+        let text = "${item(A, "A")}\n$body"
+        let document = parsed(text)
+        assert problems_of(document) == "12 missing-separator, 12 incomplete-item"
+        let end = place(text, "Body of A.") + 10
+        assert document.items[0].span.end() == end && document.unseparated == [end + 2]
+    }
+    // A table with `Type` rows that makes no item stays body text.
+    let table = "| Type | Requirement |\n| --- | --- |\n| ID | REQ-X |\n"
+    for body in [
+        "$FIELDS| Requirement | What must hold |\n",
+        "### Kinds\n\n| Type | Requirement |\n| --- | --- |\n",
+        "### Fields\n\n| Key | Value |\n| --- | --- |\n| Type | Requirement |\n| ID | REQ-X |\n",
+        "### Example\n\nText.\n\n$table",
+        "Text.\n\n$table",
+        "- ### In a list\n\n  ${table.replace("\n", "\n  ")}",
+        "> ### In a quote\n>\n> ${table.replace("\n", "\n> ")}",
+        "```markdown\n### In code\n\n$table```\n",
+        // A MID anchor merged into the block before the heading is reported as merged.
+        "Text ${anchor(B)}.\n\n### B\n\n$table",
+    ] {
+        let text = "${item(A, "A")}\n$body"
+        let document = parsed(text)
+        assert problems_of(document) == if body.contains(B) { "12 merged-anchor" } else { "" }
+        assert document.items[0].span.end() == textnorm.trim_end(text)
+    }
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "setext headings are reported" {
+    let document = parsed("Narrative\n===\n\n---\n\n${item(A, "A")}Last line\n---\n".replace("### A", "Title A\n======="))
+    assert problems_of(document) == "2 setext-heading, 9 setext-heading, 18 setext-heading"
+    assert document.items[0].title == "Title A"
+}
+
+// @mara verifies REQ-INVALID-ROWS-REPORTED
+test "malformed rows are reported and the others kept" {
+    let document = parsed("${anchor(A)}\n\n## T\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-T |\n| Aliases | a | b |\n| Status |\n| Satisfies | |\n| Methods | Test \\| Analysis |\nNot a row\n\nBody.\n\n---\n\n${anchor(B)}\n\n## U\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-U |\n- list directly after the table\n\nBody.\n")
+    assert problems_of(document) == "8 malformed-row, 9 malformed-row, 10 malformed-row, 12 malformed-row, 25 malformed-row"
+    assert ["${row.key}=${row.value}" for row in document.items[0].rows] == ["Type=Requirement", "ID=REQ-T", "Aliases=a", "Methods=Test | Analysis"]
+    assert ids(document) == "REQ-T REQ-U"
+    // A metadata table with three columns.
+    let wide = item(A, "A").replace("| Type | Requirement |\n| --- | --- |", "| Type | Requirement | X |\n| --- | --- | --- |")
+    assert problems(wide) == "5 malformed-row"
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "an empty body is reported" {
+    let document = parsed(item(A, "A").replace("\nBody of A.\n", ""))
+    assert problems_of(document) == "1 empty-body" && document.items.len() == 1
+}
+
+priv fn bytes_of(before: str, broken: [u8], rest: str) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(before)
+    bytes.push_bytes(broken)
+    bytes.push_str(rest)
+    bytes
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "a document that is not UTF-8 is reported" {
+    let text = item(A, "A")
+    let document = parse(bytes_of(text[0..45], [0xc3, 0x28], text[45..text.len()]), mut engine.WorkCounts {})
+    assert problems_of(document) == "3 invalid-utf8" && document.items.is_empty()
+}
+
+// @mara verifies REQ-SOURCE-IS-PUBLISHED-FORM
+test "anchor lines inside HTML blocks are reported" {
+    // Attribute contents are no anchor. An anchor line is one, after a `script` element or an attribute that
+    // looks like one.
+    let one = anchor(A)
+    for (text, expected) in [
+        ("<div title='$one'>\n</div>", ""),
+        ("<div title=\"<script>\">\n$one\n</div>", "2 merged-anchor"),
+        ("<div>\n<script>text</script >\n$one\n</div>", "3 merged-anchor"),
+        ("> <div>\n>   $one\t\n> </div>\n", "2 merged-anchor"),
+        ("<pre>\r$one\r</pre>\r", "2 merged-anchor"),
+        // An anchor line inside a comment or a script block counts, as the rule says.
+        ("<!--\n$one\n-->\n", "2 merged-anchor"),
+        ("<script>\n$one\n</script>\n", "2 merged-anchor"),
+        // An anchor that shares its line with other HTML does not.
+        ("<div>\n<b>x</b> $one\n<A ID=\"$A\"></A>\n</div>\n", ""),
+        // Nor does code.
+        ("`$one`\n\n```html\n$one\n```\n\n    $one\n", ""),
+    ] { assert problems(text) == expected }
+}
+
+// @mara verifies REQ-SOURCE-IS-PUBLISHED-FORM
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "an end tag that the parser misses is reported" {
+    // The block swallows the rest, and nothing in it is reported.
+    let swallowed = parsed("<script>\ntext\n</SCRIPT>\n\n***\n\n${anchor(A)}$TAIL")
+    assert problems_of(swallowed) == "3 html-end-tag-case" && swallowed.items.is_empty()
+    for (text, expected) in [
+        ("<PRE class=\"x\">\ncode\n</Pre>\n", "3 html-end-tag-case"),
+        ("<style>a {}</STYLE>\n", "1 html-end-tag-case"),
+        ("<textarea>\n</TEXTAREA> and </TEXTAREA>\n", "2 html-end-tag-case"),
+        // A lowercase end tag on the same line, or no end tag in another case, is fine.
+        ("<script>\n</SCRIPT></script>\n", ""),
+        ("<script>\nlet a;\n</script>\n\n***\n\n${anchor(A)}$TAIL", ""),
+        // A different tag ends the block on GitHub, even with a later matching one.
+        ("<pre>\n</SCRIPT>\n</pre>\n", "2 html-end-tag-mismatch"),
+        ("<pre>\n</SCRIPT></pre>\n", ""),
+        ("<scripts>\n</SCRIPTS>\n", ""),
+    ] { assert problems(text) == expected }
+}
+
+// @mara verifies REQ-SOURCE-IS-PUBLISHED-FORM
+test "only the first missed ending of each raw HTML block is reported" {
+    let text = "> <PRE class=x>\n> </sTyLe>\n> </PRE>\n> </pre>\n\n- <textarea>\n  </PRE>\n  </textarea>\n\n<script>let s = \"</textarea>\";\n</script>\n\n<style>body {}</style>\n\n<!--\n<pre>\n</style>\n-->\n\n`<pre></STYLE>`\n\n    <script>\n    </PRE>\n"
+    for ending in ["\n", "\r\n", "\r"] {
+        let document = parsed(text.replace("\n", ending))
+        assert problems_of(document) == "2 html-end-tag-mismatch, 7 html-end-tag-mismatch, 10 html-end-tag-mismatch"
+        assert [end.line for end in document.missed_ends()] == [2, 7, 10]
+    }
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "a missing blank line after an anchor is reported" {
+    let document = parsed("${anchor(A)}\n## T\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-T |\n| Status | Accepted |\n\nBody.\n")
+    assert problems_of(document) == "1 merged-anchor" && ids(document) == "REQ-T"
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "every independent problem of a region is reported" {
+    let table = "\n\n| Type | Requirement |\n| --- | --- |\n"
+    for (text, expected, names) in [
+        // A missing anchor with a malformed row, or with a `Type` row of too many cells.
+        ("## T$table| Status | |\n\nBody.\n", "1 incomplete-item, 5 malformed-row", ""),
+        ("## T\n\n| Key | Value |\n| --- | --- |\n| Type | Requirement | extra |\n\nBody.\n", "1 incomplete-item, 5 malformed-row", ""),
+        // A narrative table whose `Type` header has more than two cells is still a `Type` row.
+        ("## Types\n\n| Type | Meaning | Since |\n| --- | --- | --- |\n\nText.\n", "1 incomplete-item, 3 malformed-row", ""),
+        // No blank line after the anchor, a malformed row and no body.
+        ("${anchor(A)}\n## T$table| ID | REQ-T |\n| Status |\n", "1 merged-anchor, 1 empty-body, 7 malformed-row", "REQ-T"),
+        // A missing anchor, a setext heading, a malformed row and no body.
+        ("Title\n=====$table| Aliases | a | b |\n", "1 empty-body, 1 incomplete-item, 2 setext-heading, 6 malformed-row", ""),
+        // An anchor merged into the first paragraph, and a malformed row.
+        ("Text ${anchor(A)}\n\n## T$table| ID | REQ-T |\n| Status | |\n\nBody.\n", "1 merged-anchor, 8 malformed-row", "REQ-T"),
+        // A missing separator, no blank line after the anchor and a malformed row.
+        ("${item(A, "A")}\n${anchor(B)}\n## U$table| Status |\n\nBody.\n", "12 missing-separator, 12 merged-anchor, 17 malformed-row", "REQ-A -"),
+        // A paragraph in the place of the heading, a malformed row and no body.
+        ("${anchor(A)}\n\nTitle$table| Status |\n", "1 empty-body, 1 incomplete-item, 7 malformed-row", ""),
+        // HTML that is not a MID anchor, and a malformed row.
+        ("<a id=\"intro\"></a>\n\n## T$table| ID |\n\nBody.\n", "1 incomplete-item, 7 malformed-row", ""),
+    ] {
+        let document = parsed(text)
+        assert problems_of(document) == expected && ids(document) == names
+    }
+}
+
+// @mara verifies ADR-MID-IN-HTML-ANCHOR
+test "an anchor needs a blank line after it even at the end" {
+    let one = anchor(B)
+    for text in [one.clone(), "$one\n", "$one\r", "$one\n***\n"] { assert problems(text) == "1 merged-anchor, 1 incomplete-item" }
+    for text in ["$one\n\n", "$one\r\n  \r\n"] { assert problems(text) == "1 incomplete-item" }
+}
+
+// @mara verifies ADR-MID-IN-HTML-ANCHOR
+test "code never supplies an anchor with any line ending" {
+    let one = anchor(B)
+    for text in ["```\n$one\n```", "Text\n\n    $one\n    more\n\nAfter.\n", "Text `$one` here.\n"] {
+        for ending in ["\n", "\r\n", "\r"] {
+            let document = parsed(text.replace("\n", ending))
+            assert problems_of(document) == "" && document.items.is_empty()
+        }
+    }
+}
+
+// @mara verifies REQ-REPORT-EVERY-PROBLEM
+test "each problem is reported alike with every line ending" {
+    for (text, expected) in [
+        ("---\ntitle: x\n${anchor(A)}\n---\n\nText.\n", "3 item-in-front-matter"),
+        ("<script>\nx\n</SCRIPT>\n", "3 html-end-tag-case"),
+        ("${item(A, "A")}\n${item(B, "B")}", "12 missing-separator"),
+        ("# T\n\n- ${anchor(A)}\n", "3 merged-anchor"),
+        ("Title\n===\n\nText.\n", "2 setext-heading"),
+        ("## T\n\n| Type | Requirement |\n| --- | --- |\n| ID | REQ-T |\n\nBody.\n", "1 incomplete-item"),
+        (item(A, "A").replace("\nBody of A.\n", ""), "1 empty-body"),
+        (item(A, "A").replace("| Status | Draft |", "| Status |"), "8 malformed-row"),
+    ] {
+        for form in [text.clone(), text.replace("\n", "\r"), mixed_endings(text)] { assert problems(form) == expected }
+    }
+    for ending in ["\n", "\r", "\r\n"] {
+        let document = parse(bytes_of("# T$ending${ending}ok$ending", [0xff], ending), mut engine.WorkCounts {})
+        assert problems_of(document) == "4 invalid-utf8"
+    }
+}
+
+priv fn refusal(document: Document) -> str {
+    if document.refusal("a.mara.md") is .Some(found) { "${found.path}:${found.line} ${found.code}" } else { "read" }
+}
+
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+test "a document longer than its offsets can reach is refused" {
+    let text = item(A, "LIMIT")
+    let whole = parse_within(text, text.len(), mut engine.WorkCounts {})
+    assert problems_of(whole) == "" && whole.items.len() == 1
+    let work = engine.WorkCounts {}
+    let over = parse_within(text, text.len() - 1, mut work)
+    assert problems_of(over) == "1 document-too-large" && refusal(over) == "a.mara.md:1 document-too-large"
+    assert over.items.is_empty() && over.units.is_empty() && over.words.is_empty()
+    assert work == engine.WorkCounts { parses: 1 } && MAX_DOCUMENT_BYTES == std.u32.MAX.to_u64()
+}
+
+// @mara verifies REQ-UNAVAILABLE-NOT-PARTIAL
+test "only a document that was not read at all is refused" {
+    let broken = parse(bytes_of("# A\n", [0xff], "\n"), mut engine.WorkCounts {})
+    assert refusal(broken) == "a.mara.md:2 invalid-utf8"
+    // Read, without and with a problem of its contents.
+    assert refusal(parsed("# A\n")) == "read"
+    let found = parsed("${anchor(A)}\n")
+    assert problems_of(found) != "" && refusal(found) == "read"
+}

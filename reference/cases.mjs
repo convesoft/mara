@@ -9,6 +9,9 @@ import path from "node:path";
 /** Stands for the files of the release's own commit. The steps of such a case only read. */
 export const SELF = Symbol("self");
 
+/** That commit. */
+export const SELF_COMMIT = "488c3240daaf0b684260dee74f3613bbea11c201";
+
 const fixtures = path.resolve(import.meta.dirname, "../crates/mara/tests/fixtures/results");
 const template = path.resolve(import.meta.dirname, "../crates/mara/templates/lean");
 
