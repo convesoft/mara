@@ -192,6 +192,14 @@ pub fn room() -> u64 {
 // refused: uses std.Vec.cap, whose answer depends on the target
 pub fn capacity(values: Vec<Sized>) -> u64 { values.cap() }
 
+// refused: uses std.f64.to_bits, whose answer depends on the target
+/// The bits of a result that is no number.
+pub fn bits(a: f64, b: f64) -> u64 { (a - b).to_bits() }
+
+// refused: uses std.f32.fma, whose answer depends on the target
+/// 2143289345 on Linux and 4290772992 as WebAssembly for the bits 0, 2139095040 and 2139095041.
+pub fn fused(a: f32, b: f32, c: f32) -> f32 { std.f32.fma(a, b, c) }
+
 // refused: uses std.cpu.has_avx512_v4, whose answer depends on the target
 pub fn wide_registers() -> bool { std.cpu.has_avx512_v4() }
 
