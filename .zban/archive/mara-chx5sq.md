@@ -1,6 +1,6 @@
 ---
 title: Serve the Unix daemon wire protocol and lifecycle in Blood
-status: in-progress
+status: done
 type: task
 tags:
   - blood
@@ -8,6 +8,7 @@ parent: mara-2h3wx1
 blocked_by:
   - mara-xxp8ea
 created_at: 2026-12-28T16:35:09Z
+closed_at: 2026-12-29T11:57:47Z
 ---
 
 Port caller context, socket naming and permissions, peer and version checks, locks, frames, first-call and restart behavior, signaling, deadlines, heartbeat, stop and idle exit. Use typed dispatch and no Rust subprocess fallback. Keep a request failure isolated from other callers.
