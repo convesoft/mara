@@ -6,14 +6,15 @@
 //
 // For each document, both sides print every event with its byte range, every definition and everything that
 // Mara keeps of the document: items, rows, links, words, references, footnotes, problems. The documents are
-// the examples of CommonMark, every Markdown file of this repository, those of reference/cases.mjs, every
-// scalar value beside each delimiter, some that are hard to read in linear time, and COUNT generated ones.
-// Each planted fault must show in the generated ones, or in a growth test if it only costs time. SEED, a number, gives other generated documents. It
-// prints one JSON array with a row {id, expected, actual} for each check and exits as `dev verify cli`
-// does. It needs Blood, Clang, `wasm-ld` and Cargo.
+// the examples of CommonMark, every Markdown file of this repository and of the pinned release, those of
+// reference/cases.mjs, every scalar value beside each delimiter, some that are hard to read in linear time,
+// and COUNT generated ones. A missing, cut or extra reply fails. Each planted fault must show in the
+// generated documents, or in a growth test if it only costs time. SEED, a number, gives other generated
+// documents. It prints one JSON array with a row {id, expected, actual} for each check and exits as
+// `dev verify cli` does.
 //
-// Needs Blood, Clang, `wasm-ld` and Cargo. Takes 40 s for 42 checks: 212,890 documents, 200,000
-// of them generated, 16 planted faults and 4 that only cost time. Rows in
+// Needs Blood, Clang, `wasm-ld`, Cargo and the Git history back to that release. Takes 60 s for 48
+// checks: 214,882 documents, 200,000 of them generated, 16 planted faults and 6 that only cost time. Rows in
 // `target/verify/markdown.json`.
 //
 // @mara verifies ADR-PORT-SPANS
@@ -31,6 +32,7 @@ import {
   HANDMADE,
   hostile,
   references,
+  released,
   tables,
 } from "./markdown/corpora.mjs";
 import { generated } from "./markdown/generate.mjs";
@@ -145,31 +147,45 @@ const FAULTS = [
 const SLOW_FAULTS = [
   [
     "empty lines pass open lists at once",
-    "deep_lines",
+    "engine.document.document_parse_deep_lines",
     "cmark/tree",
     "if line.spaces == 0 && at_eol(b, line) {\n            let next",
     "if false {\n            let next",
   ],
   [
     "a failed search for an opener counts",
-    "emphasis",
+    "engine.document.document_parse_emphasis",
     "cmark/inline",
     "raise_floor(mut i, c, n, both)\n    .None",
     ".None",
   ],
   [
     "empty lines after another pass open lists at once",
-    "deep_lines",
+    "engine.document.document_parse_deep_lines",
     "cmark/tree",
     "if eol && t.nodes[at].y && line.spaces == 0 { return count }",
     "",
   ],
   [
     "a comment without an end is looked for once",
-    "code_and_html",
+    "engine.document.document_parse_code_and_html",
     "cmark/scan",
     "g.comment = i\n",
     "",
+  ],
+  [
+    "notes that nest pass the white space after them once",
+    "engine.document.document_parse_nested_notes",
+    "engine/document/document",
+    "if at.end() < r.blank.start() || at.end() > r.blank.end() {",
+    "if true {",
+  ],
+  [
+    "a backtick ends the search for one after a fence",
+    "cmark.cmark_each_lone_cr_fences",
+    "cmark/scan",
+    "if b[i] == '`' { return 0 }\n            i += 1\n        }",
+    "i += 1\n        }\n        for j in at + n..i { if b[j] == '`' { return 0 } }",
   ],
 ];
 
@@ -284,7 +300,7 @@ const askModule = (module) => (input, full, count) =>
   limited(
     () =>
       new Promise((resolve, reject) => {
-        const size = full ? 64 << 20 : 8 * count;
+        const size = full ? 64 << 20 : DIGEST * count;
         const worker = new Worker(path.join(SOURCES, "module.mjs"), {
           workerData: { module, input, full, size },
         });
@@ -293,14 +309,57 @@ const askModule = (module) => (input, full, count) =>
       }),
   );
 
-/** The places of the documents whose digests differ. */
+/** The bytes of the digest of one document. */
+const DIGEST = 8;
+
+/** The places of the documents whose digests differ, or are missing or cut in `given`. */
 function differing(wanted, given, count) {
-  if (wanted.length !== 8 * count) throw new Error(`Rust answers with ${wanted.length} bytes`);
+  if (wanted.length !== DIGEST * count)
+    throw new Error(`Rust answers ${count} documents with ${wanted.length} bytes`);
+  const digest = (answer, at) => answer.subarray(DIGEST * at, DIGEST * (at + 1));
   const found = [];
   for (let at = 0; at < count; at += 1)
-    if (!wanted.subarray(8 * at, 8 * at + 8).equals(given.subarray(8 * at, 8 * at + 8)))
-      found.push(at);
+    if (!digest(wanted, at).equals(digest(given, at))) found.push(at);
   return found;
+}
+
+/** What a port must give for `count` documents: as many replies as Rust, whole and equal. */
+const same = (count) => ({ replies: count, different: 0 });
+/** What it gives. A reply that was cut is a fraction, and one too many counts too. */
+const outcome = (given, found) => ({
+  replies: given.length / DIGEST,
+  different: found.length,
+});
+
+/** The control: a missing, cut, changed or extra reply is a mismatch, on both sides. */
+function checkReplies(copy, whole, count) {
+  const changed = Buffer.from(whole);
+  changed[changed.length - 1] ^= 1;
+  const answers = {
+    whole,
+    missing: whole.subarray(0, -DIGEST),
+    cut: whole.subarray(0, -1),
+    changed,
+    longer: Buffer.concat([whole, whole.subarray(0, 1)]),
+    extra: Buffer.concat([whole, whole.subarray(0, DIGEST)]),
+  };
+  const passes = (wanted, given) => {
+    try {
+      const actual = outcome(given, differing(wanted, given, count));
+      return JSON.stringify(actual) === JSON.stringify(same(count));
+    } catch {
+      return false;
+    }
+  };
+  const names = Object.keys(answers);
+  copy.row(
+    "control/replies",
+    { port: ["whole"], rust: ["whole"] },
+    {
+      port: names.filter((name) => passes(whole, answers[name])),
+      rust: names.filter((name) => passes(answers[name], whole)),
+    },
+  );
 }
 
 /** Shows the first line on which two answers to `document` differ. */
@@ -313,7 +372,7 @@ async function explain(id, document, rust, port) {
   console.error(`${id}: ${source}\n  Rust:  ${wanted[line]}\n  Blood: ${given[line]}`);
 }
 
-/** Compares the answers to `documents`, and says how many differ. */
+/** Compares the answers to `documents`, and says how many each port gives and how many differ. */
 async function compare(copy, id, documents, rust, ports) {
   const input = packed(documents);
   const count = documents.length;
@@ -331,7 +390,7 @@ async function compare(copy, id, documents, rust, ports) {
     // The shortest one says most.
     const shortest = found.toSorted((a, b) => documents[a].length - documents[b].length)[0];
     if (found.length) await explain(`${id}-${name}`, documents[shortest], rust, ask);
-    counts[name] = found.length;
+    counts[name] = outcome(given, found);
   }
   return counts;
 }
@@ -344,12 +403,15 @@ async function checkDocuments(copy, { oracle, parser, samples, seed, count }) {
 
   const { specification, own } = samples;
   copy.row("documents/commonmark-examples", 652, specification.length);
+  const replies = await askProgram(rust)(packed(specification), false);
+  checkReplies(copy, replies, specification.length);
   const every = tables(parser);
   copy.row("documents/character-references", 2125, every.names);
   const corpora = {
     commonmark: endings(specification.map((text) => Buffer.from(text))),
     "pulldown-cmark": endings(own.map((text) => Buffer.from(text))),
     committed: endings(committed()),
+    released: endings(released()),
     references: endings(references()),
     handmade: endings(HANDMADE.map((text) => Buffer.from(text))),
     tables: every.documents,
@@ -360,12 +422,12 @@ async function checkDocuments(copy, { oracle, parser, samples, seed, count }) {
     const counts = await compare(copy, name, documents, askProgram(rust), ports);
     copy.row(
       `answers/${name}`,
-      { documents: documents.length, native: 0, wasm: 0 },
-      { documents: documents.length, ...counts },
+      { native: same(documents.length), wasm: same(documents.length) },
+      counts,
     );
   });
   // Only as many parts at once as there is work for, so that few documents are in memory.
-  const total = { native: 0, wasm: 0 };
+  const total = { native: same(0), wasm: same(0) };
   let part = 0;
   const lane = async () => {
     while (part * PART < count) {
@@ -374,15 +436,14 @@ async function checkDocuments(copy, { oracle, parser, samples, seed, count }) {
       const size = Math.min(PART, count - from * PART);
       const documents = generated(seed * 1000 + from, size, [...specification, ...own]);
       const counts = await compare(copy, "generated", documents, askProgram(rust), ports);
-      for (const name of Object.keys(total)) total[name] += counts[name];
+      for (const [name, sum] of Object.entries(total)) {
+        sum.replies += counts[name].replies;
+        sum.different += counts[name].different;
+      }
     }
   };
   await all([...checks, lane(), lane(), lane()]);
-  copy.row(
-    "answers/generated",
-    { documents: count, native: 0, wasm: 0 },
-    { documents: count, ...total },
-  );
+  copy.row("answers/generated", { native: same(count), wasm: same(count) }, total);
 }
 
 async function checkFaults(copy, { oracle, samples, seed }) {
@@ -413,7 +474,7 @@ async function checkFaults(copy, { oracle, samples, seed }) {
 /** Runs the growth tests as they are, then each against the fault that it must find. */
 async function checkGrowth(copy) {
   const run = async (from, name) => {
-    const test = `engine.document.document_parse_${name}_growth_per_doubling`;
+    const test = `${name}_growth_per_doubling`;
     const { status, executed, failed, refused } = await limited(() => from.test([test]));
     return { status, executed, failed, refused };
   };

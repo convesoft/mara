@@ -32,3 +32,16 @@ Not run: `dev test`. No Rust or npm source changed.
 - Blood's own Markdown package, for the spans that ADR-PORT-SPANS names.
 - Only one letter in the generated code spans: a posting keeps the first place of a word, so no wrong offset showed.
 - HTML growth texts whose line starts with `<`: the whole text is one HTML block and never reaches the inline scan.
+
+## Changes after review
+
+- Footnotes that nest pass the white space after them once. `document.rs` trims it again for each of them, so Rust stays quadratic there.
+- The search for a backtick after an opening fence stops at the first one. `scan_code_fence` of pulldown-cmark looks for the next LF first, so Rust stays quadratic on lines that end with a lone CR. Both readers still look past a lone CR, so the answers are the same.
+- Each has a growth test that fails on the old code, and `dev verify markdown` plants both faults.
+- The comparison reads every reference document with the bytes it has, `refuse/not-utf8` included, and every Markdown file of the release commit.
+- A missing, cut, changed or extra reply fails the comparison on both sides, with the control `control/replies`. The old rule passes an extra reply to that control.
+- The two item tests compare the whole last line and whole words, as in Rust.
+
+`dev verify markdown` passes 48 of 48 checks in 60 s on 214,882 documents, 200,000 of them generated, native and as WebAssembly.
+
+Ruled out: stopping the fence search at a lone CR. It would be linear too, but gives other answers than pulldown-cmark.
