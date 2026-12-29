@@ -196,7 +196,11 @@ function effectOf({ name, kind, file, sig }, { uses, definitions }, memory) {
   if (name === "std.dbg") return "prints";
   if (HOST.test(file) && !DATA.has(kind) && kind !== "trait" && !memory.includes(name))
     return `is host code in ${file}`;
-  if (!SAME_ANSWER.has(name) && [...uses.get(name)].some((used) => TARGET.has(used)))
+  if (
+    !SAME_ANSWER.has(name) &&
+    !memory.includes(name) &&
+    [...uses.get(name)].some((used) => TARGET.has(used))
+  )
     return "asks which host it runs on";
   if (isStd(definitions.get(name))) return null;
   for (const used of uses.get(name)) {
