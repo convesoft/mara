@@ -175,3 +175,17 @@ test "a socket is private whatever the umask, and none that listens is no daemon
         std.os.rmdir_bytes(runtime.directory)?
     }
 }
+
+priv fn direct(move variables: Vec<(str, str)>, flag: bool) -> bool {
+    provide { std.sys.Env.Fixed(environment(move variables)) } { direct_mode(flag) }
+}
+
+// Here and not in client_tests.blood, because Blood takes `Env.Fixed` for a use of the host.
+test "CI, the variable and the flag each select direct mode" {
+    assert !direct([], false)
+    assert direct([], true)
+    assert direct([("CI", "false")], false)
+    assert !direct([("CI", "")], false)
+    assert direct([("MARA_NO_DAEMON", "1")], false)
+    assert !direct([("MARA_NO_DAEMON", "true")], false)
+}

@@ -35,7 +35,7 @@ export const FAULTS = [
 
 /** Builds the fixture in `copy`, as scripts/blood builds the program of Mara, and returns it. */
 export async function build(copy, mode) {
-  copy.edit("blood/workspace.blood", '"mara"]', '"mara", "fixture"]');
+  copy.edit("blood/workspace.blood", "members: [", 'members: ["fixture", ');
   const out = copy.file(`fixture${mode}`);
   fs.mkdirSync(out);
   const [library, header] = ["fixture.a", "fixture.h"].map((name) => path.join(out, name));
