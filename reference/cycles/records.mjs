@@ -139,6 +139,15 @@ function programs() {
         },
       ]),
     ),
+    // Each recursive atom has its own version of the plan, also those of one relation.
+    ...[2, 3, 4].flatMap((count) =>
+      [1, count].map((size) =>
+        program(size, 0, 0, [
+          { heads: [0], reads: list(count, (at) => [0, at % size]) },
+          ...list(size, (at) => ({ heads: [at], reads: [[0, 0]] })),
+        ]),
+      ),
+    ),
     // The planned rule is in the ring, or only leads to it.
     program(20000, 0, 0, ring(20000, 0)),
     program(20000, 1, 19999, ring(20000, 0)),
