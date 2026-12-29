@@ -1,0 +1,25 @@
+# What scripts/native/build.sh downloads: target, SHA-256, file, URL. Of tree-sitter, Wasmtime and
+# their crates, Cargo.lock holds the versions and checksums.
+#
+# curl and OpenSSL: checked once against the signatures of keys 27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2
+# and B146647E45A7B33947AB226B2A2C87D161692D40. The packages of Ubuntu 22.04: from `apt-get download`
+# in that release, which checks the signature of the archive. Rust: the checksums that
+# static.rust-lang.org publishes, without a signature. Its version is that of rust-toolchain.toml.
+# std-*.crate: only for their licenses. Rust's standard library contains them, but its own notices
+# leave them out. Versions and checksums are those of library/Cargo.lock at the commit of that Rust.
+any	fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174	curl.tar.xz	https://curl.se/download/curl-8.24.0.tar.xz
+any	809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03	openssl.tar.gz	https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+any	e567177890eb1617b1f774005b66b26b2377afd138a2ca37aae7d8f0c81429d4	std-addr2line.crate	https://static.crates.io/crates/addr2line/addr2line-0.27.1.crate
+any	320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa	std-adler2.crate	https://static.crates.io/crates/adler2/adler2-2.0.1.crate
+any	b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c	std-miniz_oxide.crate	https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.9.1.crate
+any	2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b	std-object.crate	https://static.crates.io/crates/object/object-0.39.1.crate
+x64	4591b6486594ded52ecd6135db95bf9355bbd3ca7a380888b141528bbcf9a5d4	rust-std.tar.xz	https://static.rust-lang.org/dist/rust-std-1.100.0-x86_64-unknown-linux-gnu.tar.xz
+x64	14ab238f55befd2808dad0a9b6ac1b2de5217fcd0ec9ea437b46c78de7bcf0c5	libc6.deb	https://launchpad.net/ubuntu/+archive/primary/+files/libc6_2.35-0ubuntu3.20_amd64.deb
+x64	b3fdfb80631e6b3b66aec793e56a473469854c9b3f52dff6970994bf378e5d5b	libc6-dev.deb	https://launchpad.net/ubuntu/+archive/primary/+files/libc6-dev_2.35-0ubuntu3.20_amd64.deb
+x64	c605e7b7e63d3ed23e53378332024ca1519f684ef4a1849c641580b9ff2dc933	libgcc-11-dev.deb	https://launchpad.net/ubuntu/+archive/primary/+files/libgcc-11-dev_11.4.0-1ubuntu1~22.04.5_amd64.deb
+x64	7e5f2a1181c314052df5287b1dd52eb2615a5f6faf205d25e72c68c6ca4d1a5c	linux-libc-dev.deb	https://launchpad.net/ubuntu/+archive/primary/+files/linux-libc-dev_5.15.0-217.227_amd64.deb
+arm64	c73f62fbe5d837f9807ed9e0076575dd8d3475c79af2b30e3570d328e6713f8f	rust-std.tar.xz	https://static.rust-lang.org/dist/rust-std-1.100.0-aarch64-unknown-linux-gnu.tar.xz
+arm64	dc2b7ffb8a7adce6b352157af192cdecf169ee48c24dce3b2bd1056f7ec133f5	libc6.deb	https://launchpad.net/ubuntu/+archive/primary/+files/libc6_2.35-0ubuntu3.20_arm64.deb
+arm64	0708cf7c31fb4e98df8f4214be489b86011f422326d91628f70b7380f5bfaa93	libc6-dev.deb	https://launchpad.net/ubuntu/+archive/primary/+files/libc6-dev_2.35-0ubuntu3.20_arm64.deb
+arm64	1517142b4cb66c7cabc7cc63d3bde6ee1579242f936b27665b94fa2c78167b92	libgcc-11-dev.deb	https://launchpad.net/ubuntu/+archive/primary/+files/libgcc-11-dev_11.4.0-1ubuntu1~22.04.5_arm64.deb
+arm64	8ed6a869ab518766f9f7d55c9c176b63b669135c92ecb7993aa754874420a971	linux-libc-dev.deb	https://launchpad.net/ubuntu/+archive/primary/+files/linux-libc-dev_5.15.0-217.227_arm64.deb

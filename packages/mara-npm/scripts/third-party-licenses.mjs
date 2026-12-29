@@ -117,20 +117,23 @@ function keptLicence(crate) {
   return undefined;
 }
 
-// The crates that Cargo builds for the workspace members `packageNames` on `triple`: their normal
-// and build dependencies, transitively, without workspace members. `cargo metadata` resolves the
-// features of the whole workspace, so the set may hold more crates than a build. For wasm32 it leaves
-// out the build dependencies that `workspace-hack` declares for the Linux hosts: Cargo compiles
-// them, but its build script is empty, so nothing of them ships (ADR-HAKARI-FEATURES).
-// Fetch the workspace dependencies for the target during build setup so packing works offline.
-function buildCrates(root, packageNames, triple) {
-  const metadata = JSON.parse(
+function cargoMetadata(root, triple) {
+  return JSON.parse(
     execFileSync(
       "cargo",
       ["metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", triple],
       { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
     ),
   );
+}
+
+// The crates that Cargo builds for the workspace members `packageNames` on `triple`: their normal
+// and build dependencies, transitively, without workspace members. `cargo metadata` resolves the
+// features of the whole workspace, so the set may hold more crates than a build. For wasm32 it leaves
+// out the build dependencies that `workspace-hack` declares for the Linux hosts: Cargo compiles
+// them, but its build script is empty, so nothing of them ships (ADR-HAKARI-FEATURES).
+// Fetch the workspace dependencies for the target during build setup so packing works offline.
+function buildCrates(metadata, packageNames) {
   const members = new Set(metadata.workspace_members);
   const packages = new Map(metadata.packages.map((crate) => [crate.id, crate]));
   const nodes = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));
@@ -162,8 +165,15 @@ function buildCrates(root, packageNames, triple) {
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
 
-export function thirdPartyLicenses(root, packageNames, version, triple) {
-  const crates = buildCrates(root, packageNames, triple).map((crate) => ({
+// `metadata` is what `cargo metadata` says of `root` for `triple`.
+export function thirdPartyLicenses(
+  root,
+  packageNames,
+  version,
+  triple,
+  metadata = cargoMetadata(root, triple),
+) {
+  const crates = buildCrates(metadata, packageNames).map((crate) => ({
     crate,
     files: licenceFiles(crate),
   }));
