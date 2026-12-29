@@ -19,7 +19,7 @@
 // of `dev checks`.
 //
 // Duration: 2 min on 8 CPUs of a busy machine, and 1 to 3 min more for the first build.
-// Checks: 60. It prints one JSON array with a row {id, expected, actual} for each, writes it to
+// Checks: 61. It prints one JSON array with a row {id, expected, actual} for each, writes it to
 // target/verify/native.json, and exits as `dev verify cli` does.
 //
 // With the argument `startup` it only starts the servers, pulls the images and cleans up, which the
@@ -757,6 +757,7 @@ async function checkLosses(scratch) {
     loss("lost-output", ["notices"], (file) => {
       fs.rmSync(file("licenses/crates.txt"));
       fs.appendFileSync(file("licenses/glibc.txt"), "changed");
+      fs.chmodSync(file("licenses/gcc-NOTICES.txt"), 0o600);
       fs.rmSync(file("bin/clang"));
     }),
     // A link to a directory.
@@ -776,6 +777,23 @@ async function checkLosses(scratch) {
       fs.chmodSync(file("build/clang"), 0o644),
     ),
   ]);
+
+  // The finished build for x64 in the place of the one for arm64, which must start from its sources.
+  const file = await copyBuilt(path.join(scratch, "other-target"));
+  fs.renameSync(file("target/native/x64"), file("target/native/arm64"));
+  const offline = { XDG_CACHE_HOME: file("cache"), https_proxy: "http://127.0.0.1:1" };
+  const { status, stderr } = await command(file("scripts/native/build.sh"), ["arm64"], {
+    env: { ...process.env, ...offline },
+  });
+  row(
+    "controls/other-target",
+    { refused: true, says: true, compiler: false },
+    {
+      refused: status !== 0,
+      says: stderr.includes("cannot download"),
+      compiler: fs.existsSync(file("target/native/arm64/bin/clang")),
+    },
+  );
 
   const downloads = path.join(scratch, "downloads");
   fs.mkdirSync(downloads);

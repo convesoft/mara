@@ -118,14 +118,15 @@ stamp() {
 }
 
 # step NAME INPUT...: runs the function NAME, unless the same inputs built it before and what it wrote
-# is still there.
+# is still there. It starts without its old outputs, whose permissions a copy over them would keep.
 step() {
-    local name=$1 key now
+    local name=$1 key now output
     shift
-    key=$({ clang --version; cat "$here/build.sh" "$here/sources.tsv" "$@"; } | sha256sum)
+    key=$({ echo "$target"; clang --version; cat "$here/build.sh" "$here/sources.tsv" "$@"; } | sha256sum)
     if [[ -f $work/$name.stamp ]] && now=$(stamp "$name" "$key" 2>/dev/null) &&
         [[ $(<"$work/$name.stamp") == "$now" ]]; then return; fi
     rm -f "${work:?}/${name:?}.stamp" "${out:?}/bin/clang"
+    for output in ${outputs[$name]}; do rm -rf "${out:?}/${output:?}"; done
     # Not in a condition, where `set -e` would not hold inside the function.
     ("$name") >"$work/$name.log" 2>&1 &
     if ! wait $!; then
@@ -145,7 +146,7 @@ unpack() {
 
 sysroot() {
     local new=$work/sysroot package file link
-    rm -rf "${work:?}/sysroot" "${out:?}/sysroot"
+    rm -rf "${work:?}/sysroot"
     # As on Ubuntu, where the directories of the root are links.
     mkdir -p "$new/usr/lib" "$new/usr/lib64"
     ln -s usr/lib "$new/lib"
@@ -187,7 +188,6 @@ openssl() {
         no-legacy no-autoload-config no-ssl3 no-tls1 no-tls1_1 no-dtls no-quic no-comp -fPIC
     make -j"$jobs"
     make DESTDIR="$work/openssl/installed" install_sw
-    rm -rf "${out:?}/include/openssl"
     cp -r installed/nonexistent/mara/include/openssl "$out/include/"
     cp installed/nonexistent/mara/lib/lib{ssl,crypto}.a "$out/lib/"
     cp LICENSE.txt "$out/licenses/openssl.txt"
@@ -221,7 +221,6 @@ libcurl() {
         -DCURL_ZLIB=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF -DENABLE_UNIX_SOCKETS=OFF \
         -DENABLE_THREADED_RESOLVER=ON
     cmake --build "$work/curl-build" -j"$jobs"
-    rm -rf "${out:?}/include/curl"
     cp -r "$work/curl/include/curl" "$out/include/"
     cp "$work/curl-build/lib/libcurl.a" "$out/lib/"
     cp "$work/curl/COPYING" "$out/licenses/curl.txt"
@@ -256,7 +255,7 @@ grammars() {
     for name in COPYRIGHT LICENSE-APACHE LICENSE-MIT; do
         cp "$rust.new/$name" "$out/licenses/rust-$name.txt"
     done
-    rm -rf "${rust:?}" "${crate:?}" "${crates:?}" "${work:?}"/{cargo,cargo-home}
+    rm -rf "${rust:?}" "${crate:?}" "${work:?}"/{cargo,cargo-home}
     mv "$rust.new/rust-std-$triple" "$rust"
     rm -rf "${rust:?}.new"
     mkdir "$crate"
@@ -303,7 +302,6 @@ EOF
     local tree_sitter wasmtime
     tree_sitter=$(jq -er '.packages[] | select(.name == "tree-sitter").manifest_path | rtrimstr("/Cargo.toml")' "$metadata")
     wasmtime=$(jq -er 'select(.reason == "build-script-executed" and (.package_id | contains("wasmtime-c-api-impl@"))).out_dir' "$work/cargo.json")
-    rm -rf "${out:?}"/include/{tree_sitter,wasmtime,wasmtime.h,wasmtime.hh,wasm.h,wasm.hh,wasi.h,doc-wasm.h}
     cp -r "$tree_sitter/include/tree_sitter" "$wasmtime/include/." "$out/include/"
     # `notices` reads both, perhaps after the directory was copied or moved.
     for file in "$metadata" "$work/cargo.json"; do
